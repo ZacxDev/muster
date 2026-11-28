@@ -970,7 +970,7 @@ const (
 	// each at most MaxReviewSubmitBytes characters of JSON (a review's is the
 	// large one: its decisions and notes, never more than its Save), and all
 	// of them together at most maxKeepTotal characters. 16 keys at the
-	// per-key bound would be 13.6M characters, past a 5 MB sessionStorage;
+	// per-key bound would be 19.9M characters, past a 5 MB sessionStorage;
 	// maxKeepTotal (2M characters, 4 MiB as UTF-16) is under it however the
 	// browser counts. A keep past either bound, or one the browser refuses
 	// (QuotaExceeded), is answered "not kept": the page goes on, unsaved

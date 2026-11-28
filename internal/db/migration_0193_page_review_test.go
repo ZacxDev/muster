@@ -9,9 +9,9 @@ import (
 )
 
 // TestMigration0193PageReview: at 0192 the largest review Save — 200
-// Changes with 2000-letter notes under 64-character ids, ~820 KB of JSON —
-// is refused by the data CHECK (the control). At 0193 it inserts; data past
-// 1 MiB is still refused, and a version's size bound is unchanged (512 KiB).
+// Changes with notes of 2000 three-byte runes under 64-character ids, ~1.2
+// MB of JSON — is refused by the data CHECK (the control). At 0193 it
+// inserts; data past 1.5 MiB is still refused, and a version's size bound is unchanged (512 KiB).
 // Re-applying 0116's body (what --rls-on does) narrows nothing, and the
 // header's ROLLBACK block runs as written and the file applies again after
 // it.
@@ -31,7 +31,7 @@ func TestMigration0193PageReview(t *testing.T) {
 	}
 	ds := make([]decision, 200)
 	for i := range ds {
-		ds[i] = decision{ID: fmt.Sprintf("i%063d", i), Decision: "change", Note: strings.Repeat("é", 2000)}
+		ds[i] = decision{ID: fmt.Sprintf("i%063d", i), Decision: "change", Note: strings.Repeat("漢", 2000)}
 	}
 	largest, _ := json.Marshal(map[string]any{"decisions": ds})
 	response := func(data []byte) error {
@@ -52,8 +52,8 @@ func TestMigration0193PageReview(t *testing.T) {
 		t.Fatalf("0193 refused the largest review response (%d bytes of JSON): %v", len(largest), err)
 	}
 	t.Logf("the largest review response: %d bytes of JSON", len(largest))
-	if err := response(pad(1 << 20)); err == nil {
-		t.Error("0193 accepted a response past 1 MiB")
+	if err := response(pad(3 << 19)); err == nil {
+		t.Error("0193 accepted a response past 1.5 MiB")
 	}
 	if err := version(1, 524288); err != nil {
 		t.Fatalf("a 512 KiB version: %v", err)

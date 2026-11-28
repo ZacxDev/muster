@@ -349,7 +349,7 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 		`typeof d.key!=="string"||KEEPS.indexOf(d.key)<0)
    return reply(false,"muster does not take that");`,
 		`var pre="muster-picks:"+location.pathname+"|",sk=pre+d.key;`,
-		`if(kv.length>851968)return reply(false,"too much to keep");`,
+		`if(kv.length>1245184)return reply(false,"too much to keep");`,
 		`if(isNew&&KEEPS.indexOf(kk.slice(pre.length))<0){sessionStorage.removeItem(kk);continue;}
     held++;if(kk!==sk)total+=(sessionStorage.getItem(kk)||"").length;}}`,
 		`if(isNew&&held>=16)return reply(false,"too much to keep");`,

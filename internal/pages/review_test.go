@@ -191,7 +191,7 @@ func TestCheckSubmitStoresAReviewsDecisions(t *testing.T) {
 	}
 	a := DescribeAnswer(blocks, "posts", []byte(got))
 	if a.Heading != "Posts to approve" || len(a.Lines) != 3 || a.Lines[0].Value != "1 to change, 1 dropped" ||
-		a.Lines[1] != (AnswerLine{Label: "Change: Tip 1", Value: "shorter hook"}) || a.Lines[2] != (AnswerLine{Label: "Dropped", Value: "Tip 3"}) {
+		a.Lines[1] != (AnswerLine{Label: "Dropped", Value: "Tip 3"}) || a.Lines[2] != (AnswerLine{Label: "Change: Tip 1", Value: "shorter hook"}) {
 		t.Errorf("described as %+v", a)
 	}
 }
@@ -242,34 +242,43 @@ func TestCheckSubmitRefusesWhatAReviewDoesNotSend(t *testing.T) {
 }
 
 // TestTheLargestReviewSubmitFitsItsCap is the measurement
-// MaxReviewSubmitBytes was derived from: 200 items with 64-character ids, every one
-// a Change with a 2000-letter note of two-byte letters. It passes
+// MaxReviewSubmitBytes was derived from: 200 items with 64-character ids,
+// every one a Change with a 2000-rune note — of three-byte runes (CJK), the
+// widest a note typed in the page runs, and of two-byte letters. Each passes
 // MaxSubmitBytes many times over, fits the review's cap, and is taken; every
 // other component still keeps MaxSubmitBytes.
 func TestTheLargestReviewSubmitFitsItsCap(t *testing.T) {
 	items := make([]GalleryItem, MaxReviewItems)
-	ds := make([]ReviewDecision, MaxReviewItems)
 	for i := range items {
-		id := fmt.Sprintf("i%063d", i)
-		items[i] = GalleryItem{ID: id, Title: "T", Body: &ReviewBody{Text: "x"}}
-		ds[i] = ReviewDecision{ID: id, Decision: DecisionChange, Note: strings.Repeat("é", MaxReviewNoteRunes)}
+		items[i] = GalleryItem{ID: fmt.Sprintf("i%063d", i), Title: "T", Body: &ReviewBody{Text: "x"}}
 	}
 	blocks, _, err := Validate([]Block{{Type: BlockReview, ID: "posts", Items: items}, {Type: BlockQuestion, ID: "q", Label: "Q"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(map[string]any{"decisions": ds})
-	t.Logf("200 Changes of 2000 two-byte letters: %d bytes (%d KiB); the cap is %d KiB", len(data), len(data)>>10, MaxReviewSubmitBytes>>10)
-	// The bound as a literal (pinned, not derived here): 832 KiB, the worst
-	// case rounded up to 64 KiB.
-	if MaxReviewSubmitBytes != 851968 || MaxReviewItems != 200 {
-		t.Errorf("MaxReviewSubmitBytes %d (MaxReviewItems %d), want 851968 (200)", MaxReviewSubmitBytes, MaxReviewItems)
+	worst := func(letter string) []byte {
+		ds := make([]ReviewDecision, MaxReviewItems)
+		for i := range ds {
+			ds[i] = ReviewDecision{ID: items[i].ID, Decision: DecisionChange, Note: strings.Repeat(letter, MaxReviewNoteRunes)}
+		}
+		data, _ := json.Marshal(map[string]any{"decisions": ds})
+		return data
 	}
-	if len(data) <= MaxSubmitBytes || len(data) > MaxReviewSubmitBytes {
-		t.Fatalf("the largest review submit is %d bytes: not between MaxSubmitBytes %d and MaxReviewSubmitBytes %d", len(data), MaxSubmitBytes, MaxReviewSubmitBytes)
+	// The bound as a literal (pinned, not derived here): 1216 KiB, the
+	// three-byte worst case rounded up to 64 KiB.
+	if MaxReviewSubmitBytes != 1245184 || MaxReviewItems != 200 {
+		t.Errorf("MaxReviewSubmitBytes %d (MaxReviewItems %d), want 1245184 (200)", MaxReviewSubmitBytes, MaxReviewItems)
 	}
-	if _, err := CheckSubmit(blocks, "posts", data); err != nil {
-		t.Fatalf("the largest review submit was refused: %v", err)
+	var data []byte
+	for _, c := range []struct{ name, letter string }{{"three-byte runes (CJK)", "漢"}, {"two-byte letters", "é"}} {
+		data = worst(c.letter)
+		t.Logf("200 Changes of 2000 %s: %d bytes (%d KiB); the cap is %d KiB", c.name, len(data), len(data)>>10, MaxReviewSubmitBytes>>10)
+		if len(data) <= MaxSubmitBytes || len(data) > MaxReviewSubmitBytes {
+			t.Fatalf("%s: the largest review submit is %d bytes: not between MaxSubmitBytes %d and MaxReviewSubmitBytes %d", c.name, len(data), MaxSubmitBytes, MaxReviewSubmitBytes)
+		}
+		if _, err := CheckSubmit(blocks, "posts", data); err != nil {
+			t.Fatalf("%s: the largest review submit was refused: %v", c.name, err)
+		}
 	}
 	big := `{"answer":"` + strings.Repeat("a", MaxSubmitBytes) + `"}`
 	if _, err := CheckSubmit(blocks, "q", json.RawMessage(big)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "larger than 32 KiB") {
@@ -277,7 +286,7 @@ func TestTheLargestReviewSubmitFitsItsCap(t *testing.T) {
 	}
 	over := append([]byte(nil), data...)
 	over = append(over[:len(over)-2], []byte(`,`+strings.Repeat(" ", MaxReviewSubmitBytes)+`]}`)...)
-	if _, err := CheckSubmit(blocks, "posts", over); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "larger than 832 KiB") {
+	if _, err := CheckSubmit(blocks, "posts", over); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "larger than 1216 KiB") {
 		t.Errorf("a review submit over its cap: %v", err)
 	}
 }

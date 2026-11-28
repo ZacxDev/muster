@@ -3,10 +3,12 @@
 --
 -- A page's review block holds up to 200 items, and its Save sends a decision
 -- per item, a Change with a note of up to 2000 characters: at most
--- pages.MaxReviewSubmitBytes (832 KiB) of JSON. 0116's bound on a response's
+-- pages.MaxReviewSubmitBytes (1216 KiB) of JSON. 0116's bound on a response's
 -- data is far below that, and is widened here, in place (same name):
 --
---   page_responses.data   pg_column_size at most 1048576 (1 MiB), was 40000.
+--   page_responses.data   pg_column_size at most 1572864 (1.5 MiB), was 40000:
+--       the largest Save (200 notes of 2000 three-byte runes) is 1,220,815
+--       bytes of JSON, and jsonb stores it at about that size.
 --       Every other component's data is still held to pages.MaxSubmitBytes
 --       (32 KiB) by the server, before it is stored.
 --
@@ -35,4 +37,4 @@
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE public.page_responses DROP CONSTRAINT IF EXISTS page_responses_data_check;
-ALTER TABLE public.page_responses ADD CONSTRAINT page_responses_data_check CHECK (pg_column_size(data) <= 1048576);
+ALTER TABLE public.page_responses ADD CONSTRAINT page_responses_data_check CHECK (pg_column_size(data) <= 1572864);

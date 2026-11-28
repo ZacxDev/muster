@@ -42,7 +42,7 @@ proves). Any other page reads as `no such page`.
 | `page_get{page_id}` | Title, versions, links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages. |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
-| `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. |
+| `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
 | `page_link_revoke{page_id, link_id}` | Revokes a pending or live link at once. Only the page owner's **Let my agents share pages without asking** (on unless they turned it off) lets a tool make a link live. |
 | `page_asset_upload{page_id, path, content_type?}` | Attaches an image or video file to the page ([below](#images-and-video)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only, for now: a dispatched agent is not offered it (or `page_asset_delete`). |
 | `page_asset_delete{page_id, asset_id}` | Deletes an asset no version of the page uses (one a version uses is refused, naming the versions), and its bytes. |
@@ -169,8 +169,16 @@ with its own text, on one page:
   "change", "note": "a shorter hook"}]}`, in the items' order. Its push says
   how many of each were decided (*12 approved, 3 to change, 1 dropped*),
   never an item or a note; `page_responses` hands it over like any other
-  response. A review's data may be up to 832 KiB — 200 Changes with
-  2000-character notes (every other component's, 32 KiB).
+  response. A review's data may be up to 1216 KiB — 200 Changes with notes
+  of 2000 three-byte characters (CJK) (every other component's, 32 KiB). A
+  link stores at most 64 MiB of responses in all; a Save past that is refused
+  (*This link has stored the most it may: 64 MiB of responses. Ask the page's
+  owner for a new link.*).
+- On the page's screen a Save reads as the tally, then what was dropped
+  (titles only), each Change with its note, then what was approved. A large
+  one is cut there, saying how much more there is, with **Read every
+  decision**: that response alone, every decision and note, to anyone who
+  may read the page's responses.
 - It is muster's own component, not an `html` block: a page of reviews and
   other built-in blocks sends from your own view without
   [*Send as you?*](#the-owners-view).
@@ -1138,7 +1146,9 @@ means a push service accepted it, not that the device showed it.
 | versions per page | 100 (a page muster makes for a [scheduled host job](host-jobs.md#the-page) keeps its newest 100 instead: the oldest version nothing references is dropped) |
 | a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters |
 | pending and live links per page | 10 |
-| a submit's data | 32 KiB; a review's 832 KiB |
+| a submit's data | 32 KiB; a review's 1216 KiB |
+| responses' data per link | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |
+| one `page_responses` read | 100 responses and 2 MiB, whichever comes first (the largest Save fits whole) |
 | responses per link | 1000, files included ([feedback](#feedback) apart) |
 | files per link | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
 | a page's files in all | `MUSTER_PAGES_UPLOAD_BYTES` (500 MiB) |

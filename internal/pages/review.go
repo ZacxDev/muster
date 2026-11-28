@@ -344,9 +344,30 @@ var reviewDone = map[string]string{DecisionApprove: "approved", DecisionChange: 
 // reviewButton is each decision's button.
 var reviewButton = map[string]string{DecisionApprove: "Approve", DecisionChange: "Change", DecisionDrop: "Drop"}
 
+// maxReviewAnswerBudget is what a review's summary (DescribeAnswer) may draw
+// in all, in runes, before the rest is one "N more not shown here" line and
+// DescribeAnswerCut's cut: four times any other response's (maxAnswerBudget), so a review
+// of tens of items with notes is read whole on the owner's screen; past it the
+// screen links the whole (DescribeAnswerWhole).
+const maxReviewAnswerBudget = 4 * maxAnswerBudget
+
+// DescribeAnswerWhole is DescribeAnswer with nothing cut for a review: every
+// decision with its note, for the owner's view of one response. Any other
+// response is DescribeAnswer's.
+func DescribeAnswerWhole(blocks []Block, component string, data []byte) Answer {
+	if b, ok := Find(blocks, component); ok && b.Type == BlockReview {
+		a, _ := describeReview(b, data, true)
+		return a
+	}
+	return DescribeAnswer(blocks, component, data)
+}
+
 // describeReview is a review response as its owner reads it: the tally, then
-// each Change by its item's title with its note, then what was dropped.
-func describeReview(b Block, data []byte) Answer {
+// what was dropped (titles only, a few lines), then each Change by its item's
+// title with its note, then what was approved (titles only). whole false
+// bounds it to maxReviewAnswerBudget (cut reports it); true keeps every
+// line. Every label and value is still cut to its own bound.
+func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 	var in struct {
 		Decisions []ReviewDecision `json:"decisions"`
 	}
@@ -361,20 +382,81 @@ func describeReview(b Block, data []byte) Answer {
 		}
 		return id
 	}
-	lines := []AnswerLine{{Label: "Decided", Value: ReviewTally(data)}}
-	var dropped []string
+	var dropped, approved []string
+	var changes []AnswerLine
 	for _, d := range in.Decisions {
 		switch d.Decision {
 		case DecisionChange:
-			lines = append(lines, AnswerLine{Label: "Change: " + name(d.ID), Value: orEmpty(d.Note)})
+			changes = append(changes, AnswerLine{Label: "Change: " + name(d.ID), Value: orEmpty(d.Note)})
 		case DecisionDrop:
 			dropped = append(dropped, name(d.ID))
+		case DecisionApprove:
+			approved = append(approved, name(d.ID))
 		}
 	}
-	if len(dropped) > 0 {
-		lines = append(lines, AnswerLine{Label: "Dropped", Value: strings.Join(dropped, ", ")})
+	lines := []AnswerLine{{Label: "Decided", Value: ReviewTally(data)}}
+	lines = append(lines, titleLines("Dropped", dropped)...)
+	lines = append(lines, changes...)
+	lines = append(lines, titleLines("Approved", approved)...)
+	for i := range lines {
+		lines[i].Label = cutRunes(lines[i].Label, MaxReviewTitleRunes+20)
+		lines[i].Value = cutRunes(lines[i].Value, maxAnswerValueRunes)
 	}
-	return Answer{Heading: orHeading(b.Label, "A review"), Lines: lines}
+	a := Answer{Heading: cutRunes(orHeading(b.Label, "A review"), maxAnswerLabelRunes), Lines: lines}
+	cut := false
+	if !whole {
+		a.Lines, cut = budgeted(lines, maxReviewAnswerBudget)
+	}
+	return a, cut
+}
+
+// titleLines is titles joined with ", " as lines of at most
+// maxAnswerValueRunes each, the first labelled label, the rest "label
+// (continued)": a long list is never cut by a line's own bound.
+func titleLines(label string, titles []string) []AnswerLine {
+	var out []AnswerLine
+	var cur strings.Builder
+	runes := 0
+	flush := func() {
+		if runes == 0 {
+			return
+		}
+		l := label
+		if len(out) > 0 {
+			l += " (continued)"
+		}
+		out = append(out, AnswerLine{Label: l, Value: cur.String()})
+		cur.Reset()
+		runes = 0
+	}
+	for _, t := range titles {
+		n := utf8.RuneCountInString(t)
+		if runes > 0 && runes+2+n > maxAnswerValueRunes {
+			flush()
+		}
+		if runes > 0 {
+			cur.WriteString(", ")
+			runes += 2
+		}
+		cur.WriteString(t)
+		runes += n
+	}
+	flush()
+	return out
+}
+
+// budgeted is lines up to budget runes (labels and values; the first line
+// always), the rest one "N more not shown here" line; cut reports it.
+func budgeted(lines []AnswerLine, budget int) ([]AnswerLine, bool) {
+	used := 0
+	for i, l := range lines {
+		cost := utf8.RuneCountInString(l.Label) + utf8.RuneCountInString(l.Value)
+		if i > 0 && used+cost > budget {
+			return append(lines[:i:i], moreLine(len(lines)-i)), true
+		}
+		used += cost
+	}
+	return lines, false
 }
 
 // renderReview is a review's markup: its label; with variants, the switch;

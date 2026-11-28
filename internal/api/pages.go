@@ -367,6 +367,9 @@ func pageStoreRefusal(err error) (int, string, string) {
 	switch {
 	case errors.Is(err, pages.ErrInvalid):
 		return http.StatusBadRequest, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": "), "invalid"
+	case errors.Is(err, pages.ErrLinkDataFull):
+		return http.StatusRequestEntityTooLarge, "This link has stored the most it may: " + pages.CapWords(pages.MaxResponseBytesPerLink) +
+			" of responses. Ask the page's owner for a new link.", "full"
 	case errors.Is(err, pages.ErrTooMany):
 		return http.StatusConflict, "This page is not taking any more responses.", "full"
 	case errors.Is(err, pages.ErrResponseTooLarge):
@@ -988,7 +991,19 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// is the next (older) screen. One more than a screen is read to know
 	// whether there is one.
 	before, _ := strconv.ParseInt(r.URL.Query().Get("responses_before"), 10, 64)
-	resps, rerr := s.ext.Pages.ResponsesBefore(ctx, id, before, pageResponsesPerScreen+1)
+	// ?response=<id> is ONE response drawn whole (a review's every decision
+	// and note: pageResponseHTML's whole), linked from its cut card.
+	one, _ := strconv.ParseInt(r.URL.Query().Get("response"), 10, 64)
+	var resps []pages.Response
+	var rerr error
+	if one > 0 {
+		resps, rerr = s.ext.Pages.Responses(ctx, id, one-1, 1)
+		if len(resps) == 1 && resps[0].ID != one {
+			resps = nil
+		}
+	} else {
+		resps, rerr = s.ext.Pages.ResponsesBefore(ctx, id, before, pageResponsesPerScreen+1)
+	}
 	olderFrom := int64(0)
 	if len(resps) > pageResponsesPerScreen {
 		resps = resps[:pageResponsesPerScreen]
@@ -1155,7 +1170,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 `)
 	}
 	// Responses: only when there is one (or an older screen of them).
-	if len(resps) > 0 || before > 0 {
+	if len(resps) > 0 || before > 0 || one > 0 {
 		b.WriteString(`<section class="flex flex-col gap-2" data-page-responses>
 <div class="flex items-center gap-1"><h2 id="responses" class="text-sm font-semibold text-fg">Responses</h2>` +
 			ui.InfoSheetHTML(ui.InfoSheet{ID: "page-responses-about", Label: "About responses", Heading: "Responses",
@@ -1168,11 +1183,18 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		byName := s.pageResponderNames(ctx, resps)
 		for _, x := range resps {
 			blocks, read := blocksOf[x.Version]
-			b.WriteString(pageResponseHTML(x, blocks, read, now, admin, byName[x.ResponderUser]))
+			b.WriteString(pageResponseHTML(x, blocks, read, now, admin, byName[x.ResponderUser], one > 0))
 		}
 		b.WriteString(`</ul>
 `)
-		if olderFrom > 0 || before > 0 {
+		if one > 0 && len(resps) == 0 {
+			b.WriteString(`<p class="text-sm text-fg2" data-response-missing>That response is not on this page.</p>
+`)
+		}
+		if one > 0 {
+			b.WriteString(`<div class="flex flex-wrap items-center gap-2" data-responses-pages><a href="` + base + `#responses" class="inline-flex min-h-[44px] items-center text-sm text-accent underline" data-responses-newest>All responses</a></div>
+`)
+		} else if olderFrom > 0 || before > 0 {
 			b.WriteString(`<div class="flex flex-wrap items-center gap-2" data-responses-pages>`)
 			if before > 0 {
 				b.WriteString(`<a href="` + base + `#responses" class="inline-flex min-h-[44px] items-center text-sm text-accent underline" data-responses-newest>Newest responses</a>`)
@@ -1403,10 +1425,15 @@ func orJSONNull(raw []byte) []byte {
 // by is the sender's name for an owner-view response someone OTHER than the
 // reader sent (a team member's, on a team's page: pageResponderNames); ""
 // draws it as the reader's own ("Sent by you").
-func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now time.Time, admin bool, by string) string {
+//
+// whole draws a review's response with every decision and note
+// (pages.DescribeAnswerWhole: the page's ?response=<id>); otherwise a review
+// cut at its budget links that view ("Read every decision").
+func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now time.Time, admin bool, by string, whole bool) string {
 	esc := html.EscapeString
 	rid := strconv.FormatInt(x.ID, 10)
 	var a pages.Answer
+	cut := false
 	if x.Kind == pages.KindFeedback {
 		// A Feedback pill's message: its words, whatever its version's form.
 		a = pages.DescribeFeedback(x.Data)
@@ -1416,7 +1443,10 @@ func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now tim
 			a.Heading = "A file"
 		}
 	} else {
-		a = pages.DescribeAnswer(blocks, x.Component, x.Data)
+		a, cut = pages.DescribeAnswerCut(blocks, x.Component, x.Data)
+		if whole {
+			a = pages.DescribeAnswerWhole(blocks, x.Component, x.Data)
+		}
 		if !read {
 			a.Heading = "A response"
 		}
@@ -1454,6 +1484,10 @@ func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now tim
 			b.WriteString(`<div><dt class="text-xs text-fg2">` + esc(l.Label) + `</dt><dd class="whitespace-pre-wrap break-words text-sm text-fg" data-response-value>` + esc(l.Value) + `</dd></div>`)
 		}
 		b.WriteString("</dl>\n")
+		if cut && !whole {
+			b.WriteString(`<a href="` + pagePath(x.PageID) + `?response=` + rid + `#responses" class="inline-flex min-h-[44px] items-center self-start text-sm text-accent underline" data-response-whole>Read every decision</a>
+`)
+		}
 	}
 	b.WriteString("</li>\n")
 	return b.String()

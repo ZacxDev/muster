@@ -75,7 +75,7 @@ func TestAPageScreenStaysSmallWhateverStrangersSend(t *testing.T) {
 }
 
 // TestAResponseTooLargeToKeepIsRefusedPlainly: a response whose stored form
-// the data column's CHECK refuses (past 1 MiB stored since 0193, which
+// the data column's CHECK refuses (past 1.5 MiB stored since 0193, which
 // widened it from 40000 bytes for a review's Save)
 // is ErrResponseTooLarge from the store and a 413 in plain words to the
 // viewer — never a server error.
@@ -83,7 +83,7 @@ func TestAResponseTooLargeToKeepIsRefusedPlainly(t *testing.T) {
 	f := newPageFixture(t)
 	id := f.create(t, f.agent, "Huge", `[{"type":"html","html":"<p>x</p>"}]`)
 	l := f.liveLink(t, f.owner, id)
-	noise := make([]byte, 1<<20+1000)
+	noise := make([]byte, 3<<19+1000)
 	for i := range noise {
 		noise[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[(i*7919+i*i*104729)%62]
 	}
