@@ -72,6 +72,12 @@ func (w *outboundWorld) sweepUntil(done func() bool) {
 // noticed only by a page's read, which sends nothing.
 func TestADecidedOrExpiredPairingRequestWithdrawsItsNotification(t *testing.T) {
 	w := newOutboundWorldWith(t, true, outboundFixture{pushes: true})
+	// No real re-check timers: approve, deny and the sweep's withdrawal each
+	// arm one pushBroadcastTimeout out. A test running past it would have one
+	// fire on its own goroutine — a second withdrawal (2, want 1), and its
+	// pushInFlight.Add from zero concurrent with a WaitForPushes. Nothing here
+	// fires them; TestAPairingWithdrawalIsSentAgainAfterOneFanOut covers it.
+	w.srv.clearRetry.after = (&capturedAfter{}).after
 	approved, _ := w.pair(pairBody)
 	denied, _ := w.pair(strings.Replace(pairBody, "example-paired", "example-other-pair", 1))
 	lapsed, _ := w.pair(strings.Replace(pairBody, "example-paired", "example-late", 1))
