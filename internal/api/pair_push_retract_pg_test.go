@@ -18,9 +18,21 @@ import (
 // undecided — noticed by the Attention sweep, not only when a page reads it,
 // and withdrawn once. Names only identifiers that exist before the change.
 
-// pairNotes is user 1's pushes under request id's tag: shown, withdrawn.
+// pairNotes is user 1's pushes under request id's tag: shown, withdrawn,
+// once every send started so far has landed.
+//
+// It waits on WaitForPushes, so it must not run while anything else can
+// start a send: sync.WaitGroup requires an Add from zero to happen before a
+// Wait, and the race detector reports one that does not. sweepUntil's done
+// therefore uses pairNotesNow.
 func (w *outboundWorld) pairNotes(id int64) (shown, withdrawn int) {
 	w.srv.WaitForPushes()
+	return w.pairNotesNow(id)
+}
+
+// pairNotesNow is pairNotes without the wait: the pushes the pusher has
+// received so far. Safe while the sweep runs.
+func (w *outboundWorld) pairNotesNow(id int64) (shown, withdrawn int) {
 	for _, p := range w.pusher.to(retryEP) {
 		if p.Tag != "pair-"+strconv.FormatInt(id, 10) {
 			continue
@@ -35,7 +47,8 @@ func (w *outboundWorld) pairNotes(id int64) (shown, withdrawn int) {
 }
 
 // sweepUntil runs the Attention sweep (its first pass; the next is an hour
-// off) until done reports true or 5 s pass, then stops it.
+// off) until done reports true or 5 s pass, then stops it. done runs while
+// the sweep may be sending, so it must not call WaitForPushes (pairNotes).
 func (w *outboundWorld) sweepUntil(done func() bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
@@ -79,7 +92,7 @@ func TestADecidedOrExpiredPairingRequestWithdrawsItsNotification(t *testing.T) {
 	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE plugin_pair_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, ids["expired"]); err != nil {
 		t.Fatal(err)
 	}
-	expired := func() bool { _, gone := w.pairNotes(ids["expired"]); return gone > 0 }
+	expired := func() bool { _, gone := w.pairNotesNow(ids["expired"]); return gone > 0 }
 	// Two sweeps: the second must not withdraw it again.
 	w.sweepUntil(expired)
 	w.sweepUntil(func() bool { return false })
