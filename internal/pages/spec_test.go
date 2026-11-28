@@ -78,7 +78,7 @@ func TestParseRefusesWhatABlockDoesNotTake(t *testing.T) {
 func TestParseRefusesAVersionOverTheCap(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("[")
-	for i := 0; i < 3; i++ {
+	for i := 0; i < MaxVersionBytes/MaxHTMLBytes+1; i++ {
 		if i > 0 {
 			b.WriteString(",")
 		}

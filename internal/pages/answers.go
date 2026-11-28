@@ -49,10 +49,21 @@ const customHeading = "Sent by the page's own script"
 // Every label, value and the heading are bounded (maxAnswerLabelRunes,
 // maxAnswerValueRunes): the caller draws them as they come.
 func DescribeAnswer(blocks []Block, component string, data []byte) Answer {
+	a, _ := DescribeAnswerCut(blocks, component, data)
+	return a
+}
+
+// DescribeAnswerCut is DescribeAnswer, and whether it left part of the
+// response out: a review's summary has its own, larger budget
+// (describeReview), past which DescribeAnswerWhole has every line.
+func DescribeAnswerCut(blocks []Block, component string, data []byte) (Answer, bool) {
+	if b, ok := Find(blocks, component); ok && b.Type == BlockReview {
+		return describeReview(b, data, false)
+	}
 	a := describeAnswer(blocks, component, data)
 	a.Heading = cutRunes(a.Heading, maxAnswerLabelRunes)
 	a.Lines = bounded(a.Lines)
-	return a
+	return a, false
 }
 
 // unreadVersionHeading heads a response whose version could not be read.
@@ -134,6 +145,10 @@ func describeAnswer(blocks []Block, component string, data []byte) Answer {
 			v = "Nothing picked"
 		}
 		return Answer{Heading: orHeading(heading, "A gallery"), Lines: []AnswerLine{{Label: "Picked", Value: v}}}
+	}
+	if b.Type == BlockReview {
+		a, _ := describeReview(b, data, false)
+		return a
 	}
 	var v any
 	_ = json.Unmarshal(data, &v)

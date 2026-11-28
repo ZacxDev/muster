@@ -119,8 +119,8 @@ var ErrAssetInUse = errors.New("pages: a version of the page refers to this asse
 var assetRefPattern = regexp.MustCompile(`asset:([A-Za-z0-9_-]+)`)
 
 // AssetRefs is every asset the blocks refer to — in a markdown block's text,
-// an html block's markup or a gallery's items — each once, in first-seen
-// order.
+// an html block's markup, a gallery's items or a review's bodies and meta —
+// each once, in first-seen order.
 func AssetRefs(blocks []Block) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -131,6 +131,19 @@ func AssetRefs(blocks []Block) []string {
 			s = b.Text
 		case BlockHTML:
 			s = b.HTML
+		case BlockReview:
+			// Its bodies and meta lines are the page's markdown.
+			var all strings.Builder
+			for _, it := range b.Items {
+				if it.Body != nil {
+					all.WriteString(it.Body.Text)
+					for _, v := range b.Variants {
+						all.WriteString("\n" + it.Body.Variants[v])
+					}
+				}
+				all.WriteString("\n" + it.Meta + "\n")
+			}
+			s = all.String()
 		case BlockGallery:
 			for _, it := range b.Items {
 				if id := strings.TrimPrefix(it.Asset, AssetScheme); len(id) == 22 && !seen[id] {

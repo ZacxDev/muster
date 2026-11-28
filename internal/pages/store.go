@@ -523,7 +523,7 @@ func (s *PGStore) TitleSearch(ctx context.Context, text string, limit int) ([]Pa
 // answered a question the page no longer asks as it was, so it does not count:
 //
 //	(a) a component that MUST be answered has no response at that version: an
-//	    approval; a question or choice marked required; a form with a
+//	    approval; a question, choice or review marked required; a form with a
 //	    required field; a gallery whose pick is required. (An upload has no
 //	    required mark, so it is never one.) Or
 //	(b) the version has an answerable component (answerableTypes, or a
@@ -563,7 +563,7 @@ func (s *PGStore) Waiting(ctx context.Context, ids []int64) (map[int64]bool, err
 		SELECT id FROM comp GROUP BY id, version
 		HAVING bool_or(must AND NOT answered)
 		    OR NOT EXISTS (SELECT 1 FROM page_responses r WHERE r.page_id = comp.id AND r.version = comp.version AND r.kind IN ($6, $7))`,
-		ids, BlockApproval, []string{BlockQuestion, BlockChoice}, BlockForm, BlockGallery, string(KindSubmit), string(KindUpload), answerableTypes)
+		ids, BlockApproval, []string{BlockQuestion, BlockChoice, BlockReview}, BlockForm, BlockGallery, string(KindSubmit), string(KindUpload), answerableTypes)
 	if err != nil {
 		return nil, wrap("waiting", err)
 	}
@@ -1176,8 +1176,11 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 	// 🔴 FEEDBACK HAS ITS OWN BUDGET (MaxFeedbackPerLink), and is not counted
 	// against the form's (MaxResponsesPerLink): a viewer's messages from the
 	// Feedback pill never use up the room a page's own form has.
+	// The bytes a responder's submits hold (their data as JSON text) are
+	// capped too (MaxResponseBytesPerLink): a review's Save may be 1216 KiB.
 	const counts = `SELECT count(*) FILTER (WHERE kind <> 'feedback'), count(*) FILTER (WHERE kind = 'upload'),
-		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)) FROM page_responses WHERE `
+		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)),
+		coalesce(sum(octet_length(data::text)) FILTER (WHERE kind = 'submit'), 0) FROM page_responses WHERE `
 	who, count := "this link", counts+`link_id = $1`
 	arg := any(linkID)
 	if byOwner {
@@ -1188,7 +1191,8 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 		who += " has"
 	}
 	var all, files, feedback int
-	if err := tx.QueryRow(ctx, count, arg, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback); err != nil {
+	var stored int64
+	if err := tx.QueryRow(ctx, count, arg, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback, &stored); err != nil {
 		return Response{}, err
 	}
 	if kind == KindFeedback {
@@ -1202,6 +1206,9 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 	}
 	if kind == KindUpload && files >= MaxUploadsPerLink {
 		return Response{}, fmt.Errorf("%w: %s recorded %d files, the most one link may", ErrTooMany, who, files)
+	}
+	if kind == KindSubmit && stored+int64(len(data)) > MaxResponseBytesPerLink {
+		return Response{}, fmt.Errorf("%w: %s stored %d KiB of responses; this one would pass the %s one link may hold", ErrLinkDataFull, who, stored>>10, CapWords(MaxResponseBytesPerLink))
 	}
 	out, err := scanResponse(tx.QueryRow(ctx, `INSERT INTO page_responses (owner_id, page_id, link_id, by_owner, version, component, kind, data, upload_public_id)
 		VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+responseCols, page, link, byOwner, v, component, string(kind), data, uploadID, owner))
@@ -1269,7 +1276,7 @@ func wrap(op string, err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, e := range []error{ErrNotFound, ErrLinkNotFound, ErrInvalid, ErrTooMany, ErrNotPending, ErrNoLinkKey, ErrLinkUnreadable, ErrClosing, ErrResponseTooLarge, ErrAssetInUse, ErrAssetType} {
+	for _, e := range []error{ErrNotFound, ErrLinkNotFound, ErrInvalid, ErrTooMany, ErrNotPending, ErrNoLinkKey, ErrLinkUnreadable, ErrClosing, ErrResponseTooLarge, ErrLinkDataFull, ErrAssetInUse, ErrAssetType} {
 		if errors.Is(err, e) {
 			return err
 		}

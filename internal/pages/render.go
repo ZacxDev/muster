@@ -181,6 +181,9 @@ func Content(v Version, o RenderOptions) string {
 	if HasGallery(v.Blocks) {
 		b.WriteString("\n" + galleryCSS)
 	}
+	if HasReview(v.Blocks) {
+		b.WriteString("\n" + reviewCSS)
+	}
 	b.WriteString("</style>\n<script>")
 	var blocks strings.Builder
 	for _, blk := range v.Blocks {
@@ -286,6 +289,8 @@ func renderBlock(b Block, o RenderOptions) string {
 			`<button type="submit" name="decision" value="decline" class="mp-secondary">Decline</button></div>` + status + `</form></section>`
 	case BlockGallery:
 		return renderGallery(b)
+	case BlockReview:
+		return renderReview(b, o)
 	}
 	return ""
 }
@@ -652,7 +657,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
  ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();keyHints();
+ gal();rev();toc();keyHints();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
 }
@@ -749,7 +754,7 @@ R(AEL,D,["keydown",function(ev){
  if(!(ev.ctrlKey||ev.metaKey)||ev.shiftKey||ev.altKey)return;
  ev.preventDefault();
  var kind=sec.getAttribute("data-muster-kind");
- if(kind==="gallery"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
+ if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
  var sub=kind==="approval"?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
  if(!sub){
@@ -769,7 +774,7 @@ function keyHints(){
 // (The frame does not know what was answered before it loaded.)
 var sentHere=[];
 function answerable(s){
- if(s.getAttribute("data-muster-kind")==="gallery")return !!s.querySelector("[data-muster-save]");
+ var k=s.getAttribute("data-muster-kind");if(k==="gallery"||k==="review")return !!s.querySelector("[data-muster-save]");
  return !!s.querySelector('form[data-muster-form] button[type="submit"]');
 }
 function next(sec){
@@ -778,7 +783,7 @@ function next(sec){
  for(var i=0;i<l.length;i++){
   var s=l[i];if(s===sec){after=true;continue;}
   if(!after||sentHere.indexOf(s)>=0||!answerable(s))continue;
-  var c=s.querySelector(s.getAttribute("data-muster-kind")==="gallery"?".mp-gallery-pick,[data-muster-save]":
+  var sk=s.getAttribute("data-muster-kind"),c=s.querySelector(sk==="gallery"?".mp-gallery-pick,[data-muster-save]":sk==="review"?"[data-muster-decide],[data-muster-save]":
    'input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),button:not([disabled])');
   if(!c)continue;
   try{s.scrollIntoView({block:"center"});}catch(e){}
@@ -820,6 +825,28 @@ R(AEL,W,["pointerdown",function(ev){if(ev.isTrusted===true&&landing(R(gTarget,ev
 R(AEL,W,["click",function(ev){if(landing(R(gTarget,ev,[]))){ev.preventDefault();R(SIP,ev,[]);}},true]);
 R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))){ev.preventDefault();R(SIP,ev,[]);}},true]);
 ` + galleryJS(v) + `
+` + reviewJS(v) + `
+// THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
+// headings — a markdown block's ## (never one inside a review's body) and a
+// review's group headings — gets a list of them at the top of its content,
+// each link an in-document anchor that scrolls to its heading (and gives it
+// the keyboard). On a phone it is one folded row. Drawn once, after the
+// blocks are in the page.
+function toc(){
+ var m=D.querySelector("main.mp");if(!m)return;
+ var hs=m.querySelectorAll("section.mp-markdown h2,.mp-review-group");if(hs.length<3)return;
+ var nav=D.createElement("nav");nav.className="mp-toc";nav.setAttribute("aria-label","On this page");nav.setAttribute("data-muster-toc","");
+ var dt=D.createElement("details");dt.open=!(W.matchMedia&&W.matchMedia("(max-width: 640px)").matches);
+ var sm=D.createElement("summary");sm.textContent="On this page";dt.appendChild(sm);
+ var ol=D.createElement("ol");
+ for(var i=0;i<hs.length;i++)(function(h,k){
+  if(!h.id)h.id="mp-h-"+k;h.setAttribute("tabindex","-1");
+  var li=D.createElement("li"),a=D.createElement("a");a.href="#"+h.id;a.textContent=h.textContent;a.setAttribute("data-muster-toc-link","");
+  a.addEventListener("click",function(e){e.preventDefault();try{h.scrollIntoView({block:"start"});}catch(x){}h.focus({preventScroll:true});});
+  li.appendChild(a);ol.appendChild(li);
+ })(hs[i],i+1);
+ dt.appendChild(ol);nav.appendChild(dt);m.insertBefore(nav,m.firstChild);
+}
 })();`
 }
 
@@ -902,7 +929,11 @@ button.mp-secondary{background:transparent;color:var(--fg);border:1px solid var(
 .mp-send{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 .mp-kbd{font:12px/1.5 ui-monospace,monospace;color:var(--fg2);padding:0 5px;border:1px solid var(--line);border-radius:4px}
 @media (hover:none) and (pointer:coarse){.mp-kbd{display:none}}
-[data-muster-asset]{display:block;width:100%;aspect-ratio:16/9;background:var(--line);border-radius:8px;object-fit:contain;max-height:80vh}`
+[data-muster-asset]{display:block;width:100%;aspect-ratio:16/9;background:var(--line);border-radius:8px;object-fit:contain;max-height:80vh}
+.mp-toc{margin:0 0 20px;border:1px solid var(--line);border-radius:12px;padding:4px 14px}
+.mp-toc summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.mp-toc ol{margin:0 0 10px;padding-left:1.4em;display:flex;flex-direction:column;gap:4px}
+.mp-toc a{display:inline-block;padding:4px 0;overflow-wrap:anywhere}`
 
 // The shell's header is ONE slim row (shellHeaderPx high) laid OVER the frame,
 // which fills the window; the content document leaves room for it at its top
@@ -934,9 +965,19 @@ const (
 	// confirmMaxChars bounds the confirm's summary: a send whose summary is
 	// longer is refused, never shown in part.
 	confirmMaxChars = "65536"
-	// maxKeeps bounds the galleries' kept picks under one page path (the
-	// shell's relay): keys, each at most 16 KiB of JSON.
-	maxKeeps = "16"
+	// maxKeeps bounds the kept state under one page path (the shell's relay):
+	// keys — a gallery's picks, a review's decisions, the review variant —
+	// each at most MaxReviewSubmitBytes characters of JSON (a review's is the
+	// large one: its decisions and notes, never more than its Save), and all
+	// of them together at most maxKeepTotal characters. 16 keys at the
+	// per-key bound would be 19.9M characters, past a 5 MB sessionStorage;
+	// maxKeepTotal (2M characters, 4 MiB as UTF-16) is under it however the
+	// browser counts. A keep past either bound, or one the browser refuses
+	// (QuotaExceeded), is answered "not kept": the page goes on, unsaved
+	// decisions just do not survive a reload (reviewJS says so), and Save
+	// still sends them.
+	maxKeeps     = "16"
+	maxKeepTotal = "2097152"
 )
 
 // ShellView is what the shell draws.
@@ -1361,7 +1402,7 @@ func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	keepJSON, _ := json.Marshal(keeps)
 	return `(function(){"use strict";
 var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
-var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxSubmitBytes+4<<10) + `;
+var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}
 function setHidden(h){
  if(!hdr||h===hidden())return;
@@ -1505,7 +1546,8 @@ function relay(d){
  function reply(ok,x){port.postMessage(ok?{muster:1,id:d.id,ok:true,result:x}:{muster:1,id:d.id,ok:false,error:String(x)});}
  // A gallery's unsaved picks (gallery.go), kept in THIS window's
  // sessionStorage (the frame has none): under this page's own path and the
- // version and gallery the key names, at most 16 KiB of JSON. Nothing is sent.
+ // version and gallery (or review) the key names, at most ` + strconv.Itoa(MaxReviewSubmitBytes) + `
+ // characters of JSON, and ` + maxKeepTotal + ` under the path. Nothing is sent.
  // 🔴 ONLY A KEY THE SERVER NAMED (KEEPS: the shown version's pick
  // galleries), so a page's script forging gallery sections cannot fill this
  // origin's sessionStorage; and a NEW key first drops this path's keys of
@@ -1517,12 +1559,13 @@ function relay(d){
   try{
    if(d.op==="recall"){var kept=sessionStorage.getItem(sk);return reply(true,kept?JSON.parse(kept):null);}
    var kv=JSON.stringify(d.value===undefined?null:d.value);
-   if(kv.length>16384)return reply(false,"too much to keep");
-   if(sessionStorage.getItem(sk)===null){
-    var held=0;
-    for(var ki=sessionStorage.length-1;ki>=0;ki--){var kk=sessionStorage.key(ki);if(kk&&kk.indexOf(pre)===0){if(KEEPS.indexOf(kk.slice(pre.length))<0)sessionStorage.removeItem(kk);else held++;}}
-    if(held>=` + maxKeeps + `)return reply(false,"too much to keep");
-   }
+   if(kv.length>` + strconv.Itoa(MaxReviewSubmitBytes) + `)return reply(false,"too much to keep");
+   var isNew=sessionStorage.getItem(sk)===null,held=0,total=kv.length;
+   for(var ki=sessionStorage.length-1;ki>=0;ki--){var kk=sessionStorage.key(ki);if(kk&&kk.indexOf(pre)===0){
+    if(isNew&&KEEPS.indexOf(kk.slice(pre.length))<0){sessionStorage.removeItem(kk);continue;}
+    held++;if(kk!==sk)total+=(sessionStorage.getItem(kk)||"").length;}}
+   if(isNew&&held>=` + maxKeeps + `)return reply(false,"too much to keep");
+   if(total>` + maxKeepTotal + `)return reply(false,"too much to keep");
    sessionStorage.setItem(sk,kv);return reply(true,null);
   }catch(e){return reply(false,"it could not be kept");}
  }

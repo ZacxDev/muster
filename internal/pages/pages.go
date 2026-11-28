@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -31,7 +32,9 @@ import (
 // The limits (docs/design/pages.md#limits-and-quotas). Vars where a test
 // lowers them.
 const (
-	// MaxVersionBytes bounds one version's blocks as JSON (0116's CHECK).
+	// MaxVersionBytes bounds one version's blocks as JSON (0116's CHECK). A
+	// review of MaxReviewItems items at a real page's density fits it with
+	// room to spare (TestARealisticReviewFitsAVersion).
 	MaxVersionBytes = 512 << 10
 	// MaxBlocksInputBytes bounds the blocks as a REQUEST carries them, before
 	// they are parsed (Parse): twice MaxVersionBytes, because the caller's
@@ -56,6 +59,21 @@ const (
 	MaxMarkdownBytes = 64 << 10
 	// MaxSubmitBytes bounds a submit's data as JSON.
 	MaxSubmitBytes = 32 << 10
+	// MaxReviewSubmitBytes bounds a REVIEW's submit (review.go) instead,
+	// derived from its worst case: MaxReviewItems decisions, each a Change
+	// with a 64-character id and a note of MaxReviewNoteRunes runes of THREE
+	// bytes (CJK). A four-byte rune (an emoji) is two of the note box's
+	// maxlength units, so a note typed in the page is at most 4000 bytes of
+	// them too; a hand-made Save of 2000 emoji per note passes the cap and is
+	// refused. Plus each decision's JSON framing
+	// (reviewDecisionFraming), rounded up to the next 64 KiB: 1216 KiB. The
+	// worst cases measure 1,220,815 bytes (CJK) and 820,815 (two-byte
+	// letters) (TestTheLargestReviewSubmitFitsItsCap). Every other component
+	// keeps MaxSubmitBytes. 0193 widens the data column's CHECK to match.
+	MaxReviewSubmitBytes = (MaxReviewItems*(64+3*MaxReviewNoteRunes+reviewDecisionFraming) + 64<<10 - 1) / (64 << 10) * (64 << 10)
+	// reviewDecisionFraming is one decision's JSON beyond its id and note
+	// text, rounded up: {"id":"","decision":"change","note":""}, is 41 bytes.
+	reviewDecisionFraming = 48
 	// MaxTitleRunes bounds a page's title (0116's CHECK).
 	MaxTitleRunes = 200
 )
@@ -73,6 +91,14 @@ var (
 	MaxOpenLinksPerPage = 10
 	// MaxResponsesPerLink bounds what one link may record, uploads included.
 	MaxResponsesPerLink = 1000
+	// MaxResponseBytesPerLink bounds the bytes one link's submits may hold in
+	// all (their data as JSON text), and so do the owner's own: 64 MiB. A
+	// review's Save may be MaxReviewSubmitBytes (1216 KiB), and
+	// MaxResponsesPerLink of those would be 1.2 GiB from one stranger's
+	// link; 64 MiB is 53 worst-case Saves, or thousands of real ones (a
+	// 200-item review's decisions with a few notes are a few KiB), and no
+	// other component can reach it (1000 × 32 KiB is 31 MiB).
+	MaxResponseBytesPerLink int64 = 64 << 20
 	// MaxUploadsPerLink bounds the files one link may record.
 	MaxUploadsPerLink = 50
 	// MaxFeedbackPerLink bounds the feedback messages one link may record
@@ -83,6 +109,15 @@ var (
 	// cap (only its rate limit).
 	MaxFeedbackPerLink = 200
 )
+
+// CapWords is a byte bound as a refusal names it: "64 MiB" for whole MiB,
+// else whole KiB ("20 KiB").
+func CapWords(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return strconv.FormatInt(n>>20, 10) + " MiB"
+	}
+	return strconv.FormatInt(n>>10, 10) + " KiB"
+}
 
 // FeedbackCapWindow is MaxFeedbackPerLink's window.
 const FeedbackCapWindow = 24 * time.Hour
@@ -110,6 +145,9 @@ var (
 	// ErrClosing is a new link asked of a page whose delete has begun
 	// (CloseLinks ran): it gets none — press Delete again to finish it.
 	ErrClosing = errors.New("pages: this page is being deleted; it takes no new link")
+	// ErrLinkDataFull is a submit that would take its link (or the owner's
+	// own view) past MaxResponseBytesPerLink of stored responses.
+	ErrLinkDataFull = errors.New("pages: this link holds as much as it may")
 	// ErrResponseTooLarge is a response its stored form is too large to keep
 	// (the data column's CHECK), whatever its JSON text's size.
 	ErrResponseTooLarge = errors.New("pages: response too large")

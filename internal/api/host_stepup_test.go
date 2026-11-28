@@ -53,7 +53,7 @@ var mirrorToolDefFuncs = map[string]func() []agents.ToolDef{
 	"routeReplyToolDef":          func() []agents.ToolDef { return []agents.ToolDef{routeReplyToolDef()} },
 	"pluginMessageRouteToolDefs": pluginMessageRouteToolDefs,
 	"dispatchHoldToolDefs":       dispatchHoldToolDefs,
-	"pageToolDefs":               pageToolDefs,
+	"mirrorPageToolDefs":         mirrorPageToolDefs,
 	"pageAssetToolDefs":          pageAssetToolDefs,
 	"agentReportDoneToolDef":     func() []agents.ToolDef { return []agents.ToolDef{agentReportDoneToolDef()} },
 	"hostOfficerToolDefs":        hostOfficerToolDefs,

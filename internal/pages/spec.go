@@ -22,7 +22,20 @@ const (
 	BlockApproval = "approval"
 	BlockHTML     = "html"
 	BlockGallery  = "gallery"
+	BlockReview   = "review"
 )
+
+// A review's decisions (Block.Decisions; review.go), in the order its
+// buttons are drawn.
+const (
+	DecisionApprove = "approve"
+	DecisionChange  = "change"
+	DecisionDrop    = "drop"
+)
+
+// reviewDecisions is every decision a review may offer, in the order its
+// buttons are drawn: the set a review without decisions offers.
+var reviewDecisions = []string{DecisionApprove, DecisionChange, DecisionDrop}
 
 // A gallery's layouts (Block.Layout): a grid of thumbnails (the default), or
 // one image per row.
@@ -62,6 +75,15 @@ const (
 	MaxGalleryItems = 200
 	maxCaptionRunes = 120
 	maxGroupRunes   = 80
+	// MaxReviewItems bounds a review's items (review.go); MaxReviewTitleRunes
+	// an item's title, maxReviewMetaRunes its meta line, MaxReviewNoteRunes a
+	// Change's note, MaxReviewVariants and maxVariantRunes the variants.
+	MaxReviewItems      = 200
+	MaxReviewTitleRunes = 200
+	maxReviewMetaRunes  = 500
+	MaxReviewNoteRunes  = 2000
+	MaxReviewVariants   = 6
+	maxVariantRunes     = 24
 )
 
 // Block is one block of a version. Which fields a block reads depends on its
@@ -98,16 +120,36 @@ type Block struct {
 	Pick *GalleryPick `json:"pick,omitempty"`
 	// Layout is a gallery's layout: GalleryGrid ("" too) or GalleryRows.
 	Layout string `json:"layout,omitempty"`
+	// Variants are a review's body variants (e.g. two languages), in the
+	// order its switch draws them; none: one body per item.
+	Variants []string `json:"variants,omitempty"`
+	// Decisions are what a review's viewer may decide of each item, a subset
+	// of reviewDecisions; none offers all three.
+	Decisions []string `json:"decisions,omitempty"`
 }
 
-// GalleryItem is one image of a gallery: an asset of the page's (asset:<id>),
-// its caption (its alt text and its name in a pick) and the group it is
-// headed under.
+// GalleryItem is one item of a gallery or a review (Block.Items): a block's
+// type reads its own fields of it and refuses the others.
+//
+// A gallery's is one image: an asset of the page's (asset:<id>), its caption
+// (its alt text and its name in a pick) and the group it is headed under.
+//
+// A review's (review.go) is one thing to decide: its id (what a decision
+// names), its group, its one-line title, its markdown body (one, or one per
+// variant of the block's) and an optional one-line markdown meta note.
 type GalleryItem struct {
-	Asset   string `json:"asset"`
+	Asset   string `json:"asset,omitempty"`
 	Caption string `json:"caption,omitempty"`
 	Group   string `json:"group,omitempty"`
+	// A review item's fields.
+	ID    string      `json:"id,omitempty"`
+	Title string      `json:"title,omitempty"`
+	Body  *ReviewBody `json:"body,omitempty"`
+	Meta  string      `json:"meta,omitempty"`
 }
+
+// ReviewItem is a review's item: a GalleryItem's review fields.
+type ReviewItem = GalleryItem
 
 // GalleryPick is how a gallery's items are picked: several (Multiple nil or
 // true) or one, at least one when Required, saved by a button reading
@@ -232,7 +274,7 @@ func Validate(blocks []Block) ([]Block, int, error) {
 // component reports whether a block of type t is a component (has an id).
 func component(t string) bool {
 	switch t {
-	case BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockGallery:
+	case BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockGallery, BlockReview:
 		return true
 	}
 	return false
@@ -244,7 +286,7 @@ func component(t string) bool {
 // (Store.Waiting). A markdown block answers nothing, and an html block's
 // script may send anything or nothing (CustomComponent), so neither can be
 // said to be waiting.
-var answerableTypes = []string{BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval}
+var answerableTypes = []string{BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockReview}
 
 func validateBlock(b *Block) error {
 	b.Label = strings.TrimSpace(b.Label)
@@ -256,9 +298,9 @@ func validateBlock(b *Block) error {
 		return invalid("submit_label is longer than %d characters", maxSubmitLabel)
 	}
 	switch b.Type {
-	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery:
+	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview:
 	default:
-		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html or gallery)", b.Type)
+		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html, gallery or review)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -294,6 +336,8 @@ func validateBlock(b *Block) error {
 		"items":        len(b.Items) > 0,
 		"pick":         b.Pick != nil,
 		"layout":       b.Layout != "",
+		"variants":     len(b.Variants) > 0,
+		"decisions":    len(b.Decisions) > 0,
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -304,8 +348,9 @@ func validateBlock(b *Block) error {
 		BlockUpload:   {"label", "multiple", "submit_label"},
 		BlockApproval: {"label", "comment"},
 		BlockGallery:  {"label", "items", "pick", "layout"},
+		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions"},
 	}[b.Type]
-	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout"} {
+	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -342,6 +387,8 @@ func validateBlock(b *Block) error {
 		b.Options = opts
 	case BlockGallery:
 		return validateGallery(b)
+	case BlockReview:
+		return validateReview(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")
@@ -386,6 +433,8 @@ func validateGallery(b *Block) error {
 		it.Caption = strings.TrimSpace(it.Caption)
 		it.Group = strings.TrimSpace(it.Group)
 		switch {
+		case it.ID != "" || it.Title != "" || it.Body != nil || it.Meta != "":
+			return invalid("item %d: a gallery's item takes asset, caption and group only (id, title, body and meta are a review's)", i+1)
 		case !galleryAssetPattern.MatchString(it.Asset):
 			return invalid("item %d: asset %q is not an asset reference (asset:<id>, as page_asset_upload returned it)", i+1, cutRunes(it.Asset, 40))
 		case utf8.RuneCountInString(it.Caption) > maxCaptionRunes:
@@ -511,9 +560,16 @@ func UploadTarget(blocks []Block, component string) bool {
 // data as stored (normalised JSON). The component must be one of the blocks'
 // (or CustomComponent on a version with an html block, whose data is any JSON
 // up to MaxSubmitBytes), and the data must be what that component sends.
+//
+// The data's bound is MaxSubmitBytes, but a review's is MaxReviewSubmitBytes
+// (its decisions on up to MaxReviewItems items, each with a note).
 func CheckSubmit(blocks []Block, component string, data json.RawMessage) (json.RawMessage, error) {
-	if len(data) > MaxSubmitBytes {
-		return nil, invalid("the data is larger than %d KiB", MaxSubmitBytes>>10)
+	limit := MaxSubmitBytes
+	if b, ok := Find(blocks, component); ok && b.Type == BlockReview {
+		limit = MaxReviewSubmitBytes
+	}
+	if len(data) > limit {
+		return nil, invalid("the data is larger than %d KiB", limit>>10)
 	}
 	if component == CustomComponent {
 		if !HasHTML(blocks) {
@@ -621,6 +677,8 @@ func CheckSubmit(blocks []Block, component string, data json.RawMessage) (json.R
 		return nil, invalid("%q is an upload: send a file", component)
 	case BlockGallery:
 		return checkGalleryPicks(b, dec)
+	case BlockReview:
+		return checkReviewDecisions(b, dec)
 	}
 	return nil, invalid("%q takes no submit", component)
 }

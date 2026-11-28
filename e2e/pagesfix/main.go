@@ -15,6 +15,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix themed-clear <owner>
 //	  go run ./e2e/pagesfix feedback <owner>    the feedback page (pages-feedback.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix feedback-clear <owner>
+//	  go run ./e2e/pagesfix review <owner>    the review page (pages-review.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled <owner> <title>   one plain page (palette-everything.spec.ts); prints its id
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled-clear <owner> <title>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search <owner>   the search pages (pages-search.spec.ts), {venue, budget, notes, room, ledger, number}
@@ -22,7 +24,8 @@
 //
 // phone and phone-clear touch only the page titled PhoneTitle; themed and
 // themed-clear only the page titled ThemedTitle; feedback and
-// feedback-clear only the one titled FeedbackTitle; titled and
+// feedback-clear only the one titled FeedbackTitle; review and review-clear
+// only the one titled ReviewTitle; titled and
 // titled-clear only the pages titled <title>.
 //
 // The pages (all synthetic), each made by a mirrored session ("Release
@@ -76,8 +79,9 @@ func run(args []string) error {
 	}
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
-		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "search" && args[0] != "search-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "search" && args[0] != "search-clear" &&
+		args[0] != "review" && args[0] != "review-clear")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | review <owner> | review-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -110,15 +114,17 @@ func run(args []string) error {
 		}
 		return titledPage(as, pages.NewPG(pool), args[2])
 	}
-	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") {
-		// Only the phone, theme or feedback page: every other page of the
-		// owner's is left alone.
+	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") {
+		// Only the phone, theme, feedback or review page: every other page of
+		// the owner's is left alone.
 		title := PhoneTitle
 		switch {
 		case strings.HasPrefix(args[0], "themed"):
 			title = ThemedTitle
 		case strings.HasPrefix(args[0], "feedback"):
 			title = FeedbackTitle
+		case strings.HasPrefix(args[0], "review"):
+			title = ReviewTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
@@ -143,6 +149,9 @@ func run(args []string) error {
 	}
 	if args[0] == "feedback" {
 		return feedbackPage(as, st)
+	}
+	if args[0] == "review" {
+		return linkedPage(as, st, ReviewTitle, reviewBlocks())
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -351,6 +360,30 @@ func linkedPage(ctx context.Context, st *pages.PGStore, title string, in []pages
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "token": l.Token})
+}
+
+// ReviewTitle is the review page's title (e2e/tests/pages-review.spec.ts).
+const ReviewTitle = "Review check"
+
+// reviewBlocks is the review page: a markdown block with one ## heading, then
+// a review of three groups ("Module A" to "Module C") of four items each
+// (ids a-1 … c-4, titles "Tip A1" …), every body in two variants whose text
+// names its item and its language ("Cuerpo A1" / "Body A1"), and a source
+// line. Not required, so a Save of some items is taken.
+func reviewBlocks() []pages.Block {
+	var items []pages.GalleryItem
+	for _, g := range []string{"A", "B", "C"} {
+		for n := 1; n <= 4; n++ {
+			k := g + strconv.Itoa(n)
+			items = append(items, pages.GalleryItem{ID: strings.ToLower(g) + "-" + strconv.Itoa(n), Group: "Module " + g, Title: "Tip " + k,
+				Body: &pages.ReviewBody{Variants: map[string]string{"ES": "Cuerpo " + k + "\n\n1. Paso uno", "EN": "Body " + k + "\n\n1. Step one"}},
+				Meta: "Source: notes " + k})
+		}
+	}
+	return []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "## Overview\n\nDecide each tip below."},
+		{Type: pages.BlockReview, ID: "posts", Label: "12 tips to approve", Variants: []string{"ES", "EN"}, Items: items},
+	}
 }
 
 // FeedbackTitle is the feedback page's title (e2e/tests/pages-feedback.spec.ts).
