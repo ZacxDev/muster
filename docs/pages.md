@@ -71,7 +71,7 @@ naming it.
 | `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}` |
 | `html` | `html` (≤ 256 KiB) | anything its script sends |
 | `gallery` | `id`, `label`, `items` (1 to 200: `asset`, `caption`, `group`), `pick` (`multiple`, `required`, `submit_label`), `layout` | with `pick`: `{picks: [{index, asset, caption}]}` ([below](#gallery)) |
-| `review` | `id`, `label`, `items` (1 to 200: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `required`, `submit_label` | `{decisions: [{id, decision, note?}]}`, the decided items only ([below](#review)) |
+| `review` | `id`, `label`, `items` (1 to 200: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `rank`, `required`, `submit_label` | `{decisions: [{id, decision, note?, rank?}]}`, the decided items only ([below](#review)) |
 
 A component's `id` is a letter followed by up to 63 letters, digits, `_` or
 `-`, unique on the page; `custom` is reserved. muster checks every submit
@@ -181,7 +181,52 @@ with its own text, on one page:
   may read the page's responses.
 - It is muster's own component, not an `html` block: a page of reviews and
   other built-in blocks sends from your own view without
-  [*Send as you?*](#the-owners-view).
+  [*Send as you?*](#the-owners-view). A review with `rank` is too.
+
+#### Ranking
+
+`"rank": true` lets the viewer put each group's items in order as well as
+decide them — the posts of each module, best first — by tapping, with no
+dragging:
+
+- Each item has a round badge before its title. It reads **–** (and cannot
+  be pressed) until the item is approved or changed, then **Rank**. A tap
+  gives the item the next number in its group: the first tapped is **1**,
+  the next **2**, and so on. A tap on a ranked item takes its number away,
+  and the group's later numbers move up one to close the gap.
+- Only an approved or changed item is ranked: a Change is revised, not
+  removed, so it keeps its place. **Drop** on a ranked item, or taking its
+  decision back, takes its number away the same way.
+- Ranks are per group: every group starts at 1. Each group's heading says
+  how many are ranked of the items that may be (*3 of 6 ranked*) and has
+  **Clear ranking** for that group. Items with no group are one group, under
+  a heading of just those two. With `rank`, a group's items must be together
+  (a group that starts again further down is refused at publish).
+- Ranking is optional: an approved item may be left unranked, in any group.
+  `required` still asks only for a decision on every item.
+- The badge is a button, about 44 px, reached by **Tab** and pressed with
+  **Space** or **Enter**. After a press it ignores another for half a second,
+  so a double tap ranks once (it never ranks and unranks).
+- The ranks travel in the one Save, as `rank` (1 first) on each ranked
+  decision, and survive a reload with the unsaved decisions:
+
+  ```json
+  {"decisions": [{"id": "tip-01", "decision": "approve", "rank": 2},
+                 {"id": "tip-02", "decision": "change", "note": "a shorter hook", "rank": 1},
+                 {"id": "tip-03", "decision": "approve"},
+                 {"id": "tip-04", "decision": "drop"}]}
+  ```
+
+  The server refuses a Save whose ranks are not, in each group, 1 to the
+  number ranked with no gap and none twice (*group "Module A": 2 items are
+  ranked, so their ranks are 1 to 2 with no gap, and 2 is missing*), a rank
+  on a review without `rank`, and a rank on a Drop (*item "tip-04": a
+  dropped item takes no rank; only an approved or changed item is ranked*).
+  `rank` also needs `decisions` to offer `approve` or `change`.
+- On the page's screen a ranked Save reads, after the Changes, as each
+  group's order — *Ranked: Module A — 1. Tip 2, 2. Tip 1* — then what was
+  approved and not ranked; its push counts them (*…, 8 ranked*).
+  `page_responses` hands over the ranks as stored.
 
 **A long review belongs on the page.** 200 items of ~1 KB across two
 variants (a real page's density) are about 250 KiB, half of a version's
@@ -685,7 +730,9 @@ muster's own components can be answered without the mouse, on any page:
   folds and the keyboard moves to the **next undecided item**, unfolded, on
   its first decision button — through the same half-second window, so a
   double press decides one item, never two. **Change** moves the keyboard to
-  its note instead.
+  its note instead. With [ranking](#ranking), Tab also reaches each
+  approved or changed item's rank badge (before its title), and Space or
+  Enter ranks it; the badge then ignores a press for the same half second.
 
 Your header starts with **breadcrumbs** where the instance's name would be:
 **Pages ›**, a tap back to the Pages screen, and on a team's page the team's

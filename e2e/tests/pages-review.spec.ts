@@ -25,7 +25,14 @@ import { startServer, Running } from '../lib/server';
 //   - Save (Ctrl+Enter) records exactly ONE response, holding exactly the
 //     decided items, in the items' order;
 //   - the jump list lists the four headings and scrolls to a group; on a
-//     phone it is one folded row.
+//     phone it is one folded row;
+//   - RANKING (a second page, e2e/pagesfix rank: a review with rank of
+//     "Module A" a-1 … a-4 and "Module B" b-1 … b-3): taps rank 1, 2, 3 in
+//     tap order; un-tapping 2 moves 3 up to 2; a Drop of a ranked item does
+//     the same; each group counts from 1 on its own; a reload keeps the
+//     ranks; Save sends them on the ranked decisions only; Tab reaches a
+//     badge, Space ranks and a second press at once is held; on a phone
+//     the badge is a 44px tap target.
 //
 // ⚠ WHAT THIS CANNOT SHOW: a real phone's keyboard, or a screen reader.
 
@@ -34,8 +41,10 @@ const KEY = Buffer.alloc(32, 0x6e).toString('base64');
 let server: Running | undefined;
 let token = '';
 let pageID = 0;
+let rankToken = '';
+let rankPageID = 0;
 
-const fix = (cmd: 'review' | 'review-clear') =>
+const fix = (cmd: 'review' | 'review-clear' | 'rank' | 'rank-clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_CONNECTOR_ENCRYPTION_KEY: KEY },
@@ -57,10 +66,15 @@ test.beforeAll(async () => {
   token = out.token;
   pageID = out.page;
   expect(token.length, 'the fixture made a live link').toBeGreaterThan(20);
+  const ranked = JSON.parse(fix('rank')) as { page: number; token: string };
+  rankToken = ranked.token;
+  rankPageID = ranked.page;
+  expect(rankToken.length, 'the rank fixture made a live link').toBeGreaterThan(20);
 });
 
 test.afterAll(async () => {
   if (server) fix('review-clear');
+  if (server) fix('rank-clear');
   await server?.stop();
 });
 
@@ -91,12 +105,12 @@ const shown = (f: FrameLocator, lang: string) =>
   f.locator(`[data-muster-variant-body="${lang}"]`).evaluateAll((els) => els.filter((e) => !(e as HTMLElement).hidden).length);
 
 // ownerReads is a stored response, through the owner's own raw route.
-async function ownerReads(browser: Browser, id: number): Promise<Record<string, unknown>> {
+async function ownerReads(browser: Browser, id: number, pid = pageID): Promise<Record<string, unknown>> {
   const ctx = await browser.newContext();
   try {
     const p = await ctx.newPage();
     await signIn(p, origin);
-    const r = await p.request.get(`${origin}/pages/${pageID}/responses/${id}/raw`);
+    const r = await p.request.get(`${origin}/pages/${pid}/responses/${id}/raw`);
     expect(r.status(), 'the owner reads the response').toBe(200);
     return (await r.json()) as Record<string, unknown>;
   } finally {
@@ -265,5 +279,210 @@ test.describe('phone', () => {
     await expect(f.locator('[data-muster-toc-link]').first()).toBeVisible();
     await f.locator('[data-muster-toc-link]', { hasText: 'Module B' }).tap();
     await expect(f.locator('h3.mp-review-group', { hasText: 'Module B' })).toBeFocused();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// RANKING (rank: true)
+
+const RANKED = ['a-1', 'a-2', 'a-3', 'a-4', 'b-1', 'b-2', 'b-3'];
+const badge = (f: FrameLocator, id: string) => item(f, id).locator('[data-muster-rank]');
+const rankCount = (f: FrameLocator, g: number) => f.locator(`[data-muster-rank-count="${g}"]`);
+
+// openRank is the ranking page's link, once its review is drawn and its
+// recall answered.
+async function openRank(page: Page, decided = 0): Promise<FrameLocator> {
+  await page.goto(`${origin}/s/${rankToken}`);
+  const f = page.frameLocator('iframe#page');
+  await expect(f.locator('li[data-muster-item]')).toHaveCount(7);
+  await expect(f.locator('.mp-review-bar [data-muster-progress]')).toHaveText(`${decided} of 7 decided`);
+  return f;
+}
+
+// ranks is every item's badge, by id: its number, "Rank" or "–".
+async function ranks(f: FrameLocator): Promise<Record<string, string>> {
+  return f.locator('li[data-muster-item]').evaluateAll((els) =>
+    Object.fromEntries(els.map((e) => [e.getAttribute('data-muster-id') ?? '', e.querySelector('[data-muster-rank]')?.textContent ?? '?'])),
+  );
+}
+
+// want is every item's badge: "Rank" for those named approved, the numbers
+// given, "–" for the rest.
+function want(approved: string[], ranked: Record<string, number>): Record<string, string> {
+  return Object.fromEntries(RANKED.map((id) => [id, ranked[id] ? String(ranked[id]) : approved.includes(id) ? 'Rank' : '–']));
+}
+
+// approveAll approves every item of the ranking page (its two groups' Approve
+// all remaining).
+async function approveAll(f: FrameLocator) {
+  await f.locator('[data-muster-approve-group="1"]').click();
+  await f.locator('[data-muster-approve-group="2"]').click();
+  await expect(f.locator('.mp-review-bar [data-muster-progress]')).toHaveText('7 of 7 decided');
+}
+
+test.describe('ranking', () => {
+  test('an undecided item cannot be ranked; taps rank 1, 2, 3 in tap order', async ({ page }) => {
+    const f = await openRank(page);
+    expect(await ranks(f), 'nothing decided: every badge is –').toEqual(want([], {}));
+    await expect(badge(f, 'a-1')).toBeDisabled();
+    await expect(rankCount(f, 1)).toHaveText('None to rank yet');
+    await approveAll(f);
+    expect(await ranks(f)).toEqual(want(RANKED, {}));
+    await expect(rankCount(f, 1)).toHaveText('0 of 4 ranked');
+    await badge(f, 'a-3').click();
+    await badge(f, 'a-1').click();
+    await badge(f, 'a-4').click();
+    expect(await ranks(f), 'the tap order').toEqual(want(RANKED, { 'a-3': 1, 'a-1': 2, 'a-4': 3 }));
+    await expect(rankCount(f, 1)).toHaveText('3 of 4 ranked');
+    await expect(badge(f, 'a-1')).toHaveAttribute('aria-pressed', 'true');
+    await expect(badge(f, 'a-2')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('un-tapping 2 moves 3 up to 2', async ({ page }) => {
+    const f = await openRank(page);
+    await approveAll(f);
+    for (const id of ['a-2', 'a-4', 'a-1']) await badge(f, id).click();
+    expect(await ranks(f)).toEqual(want(RANKED, { 'a-2': 1, 'a-4': 2, 'a-1': 3 }));
+    await badge(f, 'a-4').click();
+    expect(await ranks(f), 'a-4 lost 2, and a-1 closed the gap').toEqual(want(RANKED, { 'a-2': 1, 'a-1': 2 }));
+    await expect(rankCount(f, 1)).toHaveText('2 of 4 ranked');
+    // A tap on it at once is held (the landing window: a double tap ranks
+    // once); past the window a-4 is the group's next: 3.
+    await badge(f, 'a-4').click();
+    expect(await ranks(f), 'a second tap at once is held').toEqual(want(RANKED, { 'a-2': 1, 'a-1': 2 }));
+    await page.waitForTimeout(700);
+    await badge(f, 'a-4').click();
+    expect(await ranks(f)).toEqual(want(RANKED, { 'a-2': 1, 'a-1': 2, 'a-4': 3 }));
+  });
+
+  test('a Drop of a ranked item takes its rank away and the rest close the gap', async ({ page }) => {
+    const f = await openRank(page);
+    await approveAll(f);
+    for (const id of ['a-1', 'a-2', 'a-3']) await badge(f, id).click();
+    await decide(f, 'a-1', 'drop').click();
+    await expect(item(f, 'a-1')).toHaveAttribute('data-muster-decision', 'drop');
+    const now = await ranks(f);
+    expect(now, 'a-1 dropped: no rank, and a-2, a-3 are 1, 2').toEqual({ ...want(RANKED, { 'a-2': 1, 'a-3': 2 }), 'a-1': '–' });
+    await expect(badge(f, 'a-1')).toBeDisabled();
+    await expect(rankCount(f, 1)).toHaveText('2 of 3 ranked');
+    // A Change keeps its rank (a Change is ranked too).
+    await decide(f, 'a-3', 'change').click();
+    await expect(badge(f, 'a-3')).toHaveText('2');
+    // Clear ranking clears its group only.
+    await badge(f, 'b-1').click();
+    await f.locator('[data-muster-rank-clear="1"]').click();
+    expect((await ranks(f))['a-2'], 'Module A cleared').toBe('Rank');
+    expect((await ranks(f))['b-1'], 'Module B untouched').toBe('1');
+  });
+
+  test('each group ranks from 1 on its own', async ({ page }) => {
+    const f = await openRank(page);
+    await approveAll(f);
+    await badge(f, 'a-2').click();
+    await badge(f, 'b-3').click();
+    await badge(f, 'a-1').click();
+    await badge(f, 'b-1').click();
+    expect(await ranks(f)).toEqual(want(RANKED, { 'a-2': 1, 'a-1': 2, 'b-3': 1, 'b-1': 2 }));
+    await expect(rankCount(f, 1)).toHaveText('2 of 4 ranked');
+    await expect(rankCount(f, 2)).toHaveText('2 of 3 ranked');
+    // Un-tapping Module A's 1 renumbers Module A only.
+    await badge(f, 'a-2').click();
+    expect(await ranks(f)).toEqual(want(RANKED, { 'a-1': 1, 'b-3': 1, 'b-1': 2 }));
+  });
+
+  test('a reload keeps the ranks, and Save sends them on the ranked decisions', async ({ page, browser }) => {
+    const submits: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit')) submits.push(r.postData() ?? '');
+    });
+    let f = await openRank(page);
+    await decide(f, 'a-1', 'approve').click();
+    await decide(f, 'a-2', 'drop').click();
+    // The Drop moved the keyboard to a-3's Approve, which holds a press for
+    // the landing window.
+    await page.waitForTimeout(700);
+    await decide(f, 'a-3', 'approve').click();
+    await decide(f, 'a-4', 'change').click();
+    await item(f, 'a-4').locator('textarea[data-muster-note]').fill('A shorter hook');
+    await decide(f, 'b-2', 'approve').click();
+    await badge(f, 'a-4').click();
+    await badge(f, 'a-1').click();
+    await badge(f, 'b-2').click();
+    const before = await ranks(f);
+    expect(before).toEqual({ 'a-1': '2', 'a-2': '–', 'a-3': 'Rank', 'a-4': '1', 'b-1': '–', 'b-2': '1', 'b-3': '–' });
+
+    await page.reload();
+    f = page.frameLocator('iframe#page');
+    await expect(f.locator('.mp-review-bar [data-muster-progress]')).toHaveText('5 of 7 decided');
+    await expect.poll(() => ranks(f), 'the reload keeps the ranks').toEqual(before);
+    await expect(rankCount(f, 1)).toHaveText('2 of 3 ranked');
+    expect(submits, 'nothing was sent before Save').toHaveLength(0);
+
+    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit'));
+    await f.locator('[data-muster-save]').click();
+    const r = await answered;
+    expect(r.status(), 'the Save was recorded').toBe(200);
+    const { id } = (await r.json()) as { id: number };
+    await expect(f.locator('.mp-review-bar [data-muster-status]')).toHaveText('Saved.');
+    expect(submits, 'exactly one submit').toHaveLength(1);
+    const stored = await ownerReads(browser, id, rankPageID);
+    expect(stored.part).toBe('ranked');
+    expect(stored.data).toEqual({
+      decisions: [
+        { id: 'a-1', decision: 'approve', rank: 2 },
+        { id: 'a-2', decision: 'drop' },
+        { id: 'a-3', decision: 'approve' },
+        { id: 'a-4', decision: 'change', note: 'A shorter hook', rank: 1 },
+        { id: 'b-2', decision: 'approve', rank: 1 },
+      ],
+    });
+  });
+
+  test('Tab reaches a badge, Space and Enter rank, a press at once is held, and Ctrl+Enter saves', async ({ page }) => {
+    const f = await openRank(page);
+    await approveAll(f);
+    await item(f, 'a-1').locator('.mp-review-toggle').focus();
+    await page.keyboard.press('Tab'); // a-1's Approve (a-1 is folded: its body is hidden)
+    await page.keyboard.press('Tab'); // Change
+    await page.keyboard.press('Tab'); // Drop
+    await page.keyboard.press('Tab'); // a-2's badge
+    await expect(badge(f, 'a-2'), 'Tab reaches the next item’s badge').toBeFocused();
+    // Two presses at once: the first ranks a-2, the second is held.
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    await expect(badge(f, 'a-2')).toHaveText('1');
+    await page.waitForTimeout(700);
+    // Past the window, a press takes the rank away; Enter gives it back.
+    await page.keyboard.press('Space');
+    await expect(badge(f, 'a-2'), 'a press past the window unranks').toHaveText('Rank');
+    await page.waitForTimeout(700);
+    await page.keyboard.press('Enter');
+    await expect(badge(f, 'a-2'), 'Enter ranks').toHaveText('1');
+    await page.waitForTimeout(700);
+    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit'));
+    await page.keyboard.press('Control+Enter');
+    expect((await answered).status(), 'Ctrl+Enter on a badge saves').toBe(200);
+    await expect(f.locator('.mp-review-bar [data-muster-status]')).toHaveText('Saved.');
+  });
+});
+
+test.describe('ranking on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test('the badge is a 44px tap target that ranks in tap order, and its group says how many are ranked', async ({ page }) => {
+    const f = await openRank(page);
+    await f.locator('[data-muster-approve-group="1"]').tap();
+    const box = await badge(f, 'a-3').boundingBox();
+    expect(box, 'the badge is drawn').not.toBeNull();
+    expect(box!.width, 'the badge is at least 44px wide').toBeGreaterThanOrEqual(44);
+    expect(box!.height, 'and 44px tall').toBeGreaterThanOrEqual(44);
+    await expect(badge(f, 'a-3')).toHaveText('Rank');
+    await expect(badge(f, 'b-1')).toHaveText('–');
+    await badge(f, 'a-3').tap();
+    await badge(f, 'a-1').tap();
+    await expect(badge(f, 'a-3')).toHaveText('1');
+    await expect(badge(f, 'a-1')).toHaveText('2');
+    await expect(rankCount(f, 1)).toHaveText('2 of 4 ranked');
+    await expect(rankCount(f, 1)).toBeVisible();
+    await expect(f.locator('[data-muster-rank-clear="1"]')).toBeEnabled();
   });
 });

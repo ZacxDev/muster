@@ -968,7 +968,8 @@ const (
 	// maxKeeps bounds the kept state under one page path (the shell's relay):
 	// keys — a gallery's picks, a review's decisions, the review variant —
 	// each at most MaxReviewSubmitBytes characters of JSON (a review's is the
-	// large one: its decisions and notes, never more than its Save), and all
+	// large one: its decisions, notes and ranks; the widest a page keeps is
+	// 843,328 characters, TestARankedReviewsKeepFitsItsBound), and all
 	// of them together at most maxKeepTotal characters. 16 keys at the
 	// per-key bound would be 19.9M characters, past a 5 MB sessionStorage;
 	// maxKeepTotal (2M characters, 4 MiB as UTF-16) is under it however the

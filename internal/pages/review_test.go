@@ -244,22 +244,23 @@ func TestCheckSubmitRefusesWhatAReviewDoesNotSend(t *testing.T) {
 // TestTheLargestReviewSubmitFitsItsCap is the measurement
 // MaxReviewSubmitBytes was derived from: 200 items with 64-character ids,
 // every one a Change with a 2000-rune note — of three-byte runes (CJK), the
-// widest a note typed in the page runs, and of two-byte letters. Each passes
-// MaxSubmitBytes many times over, fits the review's cap, and is taken; every
-// other component still keeps MaxSubmitBytes.
+// widest a note typed in the page runs, and of two-byte letters — and, in a
+// review with rank, every one ranked in its one group (1 to 200, the widest
+// ranks). Each passes MaxSubmitBytes many times over, fits the review's cap,
+// and is taken; every other component still keeps MaxSubmitBytes.
 func TestTheLargestReviewSubmitFitsItsCap(t *testing.T) {
 	items := make([]GalleryItem, MaxReviewItems)
 	for i := range items {
 		items[i] = GalleryItem{ID: fmt.Sprintf("i%063d", i), Title: "T", Body: &ReviewBody{Text: "x"}}
 	}
-	blocks, _, err := Validate([]Block{{Type: BlockReview, ID: "posts", Items: items}, {Type: BlockQuestion, ID: "q", Label: "Q"}})
+	blocks, _, err := Validate([]Block{{Type: BlockReview, ID: "posts", Rank: true, Items: items}, {Type: BlockQuestion, ID: "q", Label: "Q"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	worst := func(letter string) []byte {
 		ds := make([]ReviewDecision, MaxReviewItems)
 		for i := range ds {
-			ds[i] = ReviewDecision{ID: items[i].ID, Decision: DecisionChange, Note: strings.Repeat(letter, MaxReviewNoteRunes)}
+			ds[i] = ReviewDecision{ID: items[i].ID, Decision: DecisionChange, Note: strings.Repeat(letter, MaxReviewNoteRunes), Rank: MaxReviewItems - i}
 		}
 		data, _ := json.Marshal(map[string]any{"decisions": ds})
 		return data

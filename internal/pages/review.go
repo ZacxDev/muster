@@ -155,7 +155,13 @@ func validateReview(b *Block) error {
 			seen[d] = true
 		}
 	}
+	if b.Rank && !contains(b.ReviewDecisions(), DecisionApprove) && !contains(b.ReviewDecisions(), DecisionChange) {
+		return invalid("rank orders the approved and changed items, so its decisions must offer approve or change")
+	}
 	ids := map[string]int{}
+	// began is where each group's run began, for rank's check that a group's
+	// items are together.
+	began := map[string]int{}
 	for i := range b.Items {
 		it := &b.Items[i]
 		it.ID = strings.TrimSpace(it.ID)
@@ -192,6 +198,14 @@ func validateReview(b *Block) error {
 			return invalid("item %d: id %q is used twice (item %d has it)", i+1, it.ID, j)
 		}
 		ids[strings.ToLower(it.ID)] = i + 1
+		if b.Rank {
+			if j, ok := began[it.Group]; ok && b.Items[i-1].Group != it.Group {
+				return invalid("item %d (%s): with rank, a group's items are together, and %s began at item %d and ended before this one (ranks are per group)", i+1, it.ID, groupWords(it.Group), j)
+			}
+			if _, ok := began[it.Group]; !ok {
+				began[it.Group] = i + 1
+			}
+		}
 		if err := validateReviewBody(b, i, it); err != nil {
 			return err
 		}
@@ -242,24 +256,50 @@ func validateReviewBody(b *Block, i int, it *GalleryItem) error {
 }
 
 // ReviewDecision is one item's decision as a submit sends it and as it is
-// stored: the item's id, the decision, and a Change's note.
+// stored: the item's id, the decision, a Change's note and, in a review with
+// rank, the item's place in its group (1 first; 0, left out, for none).
 type ReviewDecision struct {
 	ID       string `json:"id"`
 	Decision string `json:"decision"`
 	Note     string `json:"note,omitempty"`
+	Rank     int    `json:"rank,omitempty"`
+}
+
+// reviewDecisionIn is a decision as a submit sends it: its rank read as it
+// was written, so a 0, a 1.5, a -1 or a "2" is refused by name.
+type reviewDecisionIn struct {
+	ID       string          `json:"id"`
+	Decision string          `json:"decision"`
+	Note     string          `json:"note"`
+	Rank     json.RawMessage `json:"rank"`
+}
+
+// rankable reports whether an item decided d may be ranked: one going on, an
+// Approve or a Change (a Change is revised, not removed), never a Drop.
+func rankable(d string) bool { return d == DecisionApprove || d == DecisionChange }
+
+// groupWords names group g in a sentence: group "Module A", or the items
+// with no group.
+func groupWords(g string) string {
+	if g == "" {
+		return "the items with no group"
+	}
+	return "group " + strconv.Quote(cutRunes(g, 40))
 }
 
 // checkReviewDecisions checks a review's {decisions} — each an item of the
 // block's, named by its id, once; a decision of the block's set; a note with
 // a Change (required, at most MaxReviewNoteRunes) and with nothing else; at
-// least one decision, and every item when the review is required — and
-// returns them as stored, in the block's item order.
+// least one decision, and every item when the review is required; and a
+// rank only in a review with rank, only on an Approve or a Change, and each
+// group's ranks 1 to k (k its ranked items) with no gap and none twice —
+// and returns them as stored, in the block's item order.
 func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	var in struct {
-		Decisions []ReviewDecision `json:"decisions"`
+		Decisions []reviewDecisionIn `json:"decisions"`
 	}
 	if err := dec.Decode(&in); err != nil {
-		return nil, invalid("a review sends {decisions: [{id, decision, note?}]}")
+		return nil, invalid("a review sends {decisions: [{id, decision, note?, rank?}]}")
 	}
 	index := make(map[string]int, len(b.Items))
 	for i, it := range b.Items {
@@ -267,7 +307,8 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	}
 	allowed := b.ReviewDecisions()
 	got := make(map[int]ReviewDecision, len(in.Decisions))
-	for _, d := range in.Decisions {
+	for _, x := range in.Decisions {
+		d := ReviewDecision{ID: x.ID, Decision: x.Decision, Note: x.Note}
 		i, ok := index[d.ID]
 		if !ok {
 			return nil, invalid("%q is not an item of this review", cutRunes(d.ID, 70))
@@ -287,6 +328,18 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 		case utf8.RuneCountInString(d.Note) > MaxReviewNoteRunes:
 			return nil, invalid("item %q: the note is longer than %d characters", d.ID, MaxReviewNoteRunes)
 		}
+		if len(x.Rank) > 0 && string(x.Rank) != "null" {
+			n, err := strconv.Atoi(string(x.Rank))
+			switch {
+			case !b.Rank:
+				return nil, invalid("item %q: this review does not rank its items (its block has no rank: true), so a decision takes no rank", d.ID)
+			case err != nil || n < 1:
+				return nil, invalid("item %q: a rank is a whole number from 1, the item's place in its group", d.ID)
+			case !rankable(d.Decision):
+				return nil, invalid("item %q: a dropped item takes no rank; only an approved or changed item is ranked", d.ID)
+			}
+			d.Rank = n
+		}
 		got[i] = d
 	}
 	if len(got) == 0 {
@@ -294,6 +347,9 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	}
 	if b.Required && len(got) < len(b.Items) {
 		return nil, invalid("every item must be decided: %d of %d are", len(got), len(b.Items))
+	}
+	if err := checkReviewRanks(b, got); err != nil {
+		return nil, err
 	}
 	out := struct {
 		Decisions []ReviewDecision `json:"decisions"`
@@ -306,6 +362,48 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
+// checkReviewRanks checks that each group's ranks (got, by item index) are
+// 1 to k, k the group's ranked items: none twice, and none missing. A group
+// is the items with one group (validateReview keeps them together under
+// rank), so one group's ranks never touch another's.
+func checkReviewRanks(b Block, got map[int]ReviewDecision) error {
+	type group struct {
+		name  string
+		by    map[int]string // rank -> item id
+		count int
+	}
+	var order []*group
+	groups := map[string]*group{}
+	for i, it := range b.Items {
+		d, ok := got[i]
+		if !ok || d.Rank == 0 {
+			continue
+		}
+		g := groups[it.Group]
+		if g == nil {
+			g = &group{name: it.Group, by: map[int]string{}}
+			groups[it.Group] = g
+			order = append(order, g)
+		}
+		if other, twice := g.by[d.Rank]; twice {
+			return invalid("%s: rank %d is given twice (items %q and %q); each place in a group is given once", groupWords(g.name), d.Rank, other, d.ID)
+		}
+		g.by[d.Rank] = d.ID
+		g.count++
+	}
+	for _, g := range order {
+		for r := 1; r <= g.count; r++ {
+			if _, ok := g.by[r]; !ok {
+				if g.count == 1 {
+					return invalid("%s: one item is ranked, so its rank is 1", groupWords(g.name))
+				}
+				return invalid("%s: %d items are ranked, so their ranks are 1 to %d with no gap, and %d is missing", groupWords(g.name), g.count, g.count, r)
+			}
+		}
+	}
+	return nil
+}
+
 // orWords is a list as "a, b or c".
 func orWords(l []string) string {
 	if len(l) == 1 {
@@ -315,16 +413,21 @@ func orWords(l []string) string {
 }
 
 // ReviewTally is a review response's decisions counted, in words: "12
-// approved, 3 to change, 1 dropped" (a count of none left out). It names no
-// item and quotes no note, so a push may carry it.
+// approved, 3 to change, 1 dropped" (a count of none left out), and with
+// ranks how many are ranked ("…, 8 ranked"). It names no item and quotes no
+// note, so a push may carry it.
 func ReviewTally(data []byte) string {
 	var in struct {
 		Decisions []ReviewDecision `json:"decisions"`
 	}
 	_ = json.Unmarshal(data, &in)
 	n := map[string]int{}
+	ranked := 0
 	for _, d := range in.Decisions {
 		n[d.Decision]++
+		if d.Rank > 0 {
+			ranked++
+		}
 	}
 	var parts []string
 	for _, d := range reviewDecisions {
@@ -334,6 +437,9 @@ func ReviewTally(data []byte) string {
 	}
 	if len(parts) == 0 {
 		return "nothing decided"
+	}
+	if ranked > 0 {
+		parts = append(parts, strconv.Itoa(ranked)+" ranked")
 	}
 	return strings.Join(parts, ", ")
 }
@@ -364,7 +470,9 @@ func DescribeAnswerWhole(blocks []Block, component string, data []byte) Answer {
 
 // describeReview is a review response as its owner reads it: the tally, then
 // what was dropped (titles only, a few lines), then each Change by its item's
-// title with its note, then what was approved (titles only). whole false
+// title with its note, then each group's ranked items in their rank order
+// ("Ranked: Module A" — "1. Tip 3, 2. Tip 1", a Change's among them), then
+// what was approved and not ranked (titles only). whole false
 // bounds it to maxReviewAnswerBudget (cut reports it); true keeps every
 // line. Every label and value is still cut to its own bound.
 func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
@@ -372,9 +480,9 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		Decisions []ReviewDecision `json:"decisions"`
 	}
 	_ = json.Unmarshal(data, &in)
-	title := map[string]string{}
+	title, group := map[string]string{}, map[string]string{}
 	for _, it := range b.Items {
-		title[it.ID] = it.Title
+		title[it.ID], group[it.ID] = it.Title, it.Group
 	}
 	name := func(id string) string {
 		if t := title[id]; t != "" {
@@ -384,20 +492,54 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 	}
 	var dropped, approved []string
 	var changes []AnswerLine
+	// ranked is each group's ranked items, in the order a group first has
+	// one (the items' order).
+	type place struct {
+		rank int
+		name string
+	}
+	ranked := map[string][]place{}
+	var groups []string
 	for _, d := range in.Decisions {
+		if d.Rank > 0 && rankable(d.Decision) {
+			g := group[d.ID]
+			if _, ok := ranked[g]; !ok {
+				groups = append(groups, g)
+			}
+			ranked[g] = append(ranked[g], place{d.Rank, name(d.ID)})
+		}
 		switch d.Decision {
 		case DecisionChange:
 			changes = append(changes, AnswerLine{Label: "Change: " + name(d.ID), Value: orEmpty(d.Note)})
 		case DecisionDrop:
 			dropped = append(dropped, name(d.ID))
 		case DecisionApprove:
-			approved = append(approved, name(d.ID))
+			if d.Rank == 0 {
+				approved = append(approved, name(d.ID))
+			}
 		}
 	}
 	lines := []AnswerLine{{Label: "Decided", Value: ReviewTally(data)}}
 	lines = append(lines, titleLines("Dropped", dropped)...)
 	lines = append(lines, changes...)
-	lines = append(lines, titleLines("Approved", approved)...)
+	for _, g := range groups {
+		ps := ranked[g]
+		sort.SliceStable(ps, func(i, j int) bool { return ps[i].rank < ps[j].rank })
+		names := make([]string, len(ps))
+		for i, p := range ps {
+			names[i] = strconv.Itoa(p.rank) + ". " + p.name
+		}
+		label := "Ranked"
+		if g != "" {
+			label += ": " + g
+		}
+		lines = append(lines, titleLines(label, names)...)
+	}
+	approvedLabel := "Approved"
+	if len(groups) > 0 {
+		approvedLabel = "Approved, not ranked"
+	}
+	lines = append(lines, titleLines(approvedLabel, approved)...)
 	for i := range lines {
 		lines[i].Label = cutRunes(lines[i].Label, MaxReviewTitleRunes+20)
 		lines[i].Value = cutRunes(lines[i].Value, maxAnswerValueRunes)
@@ -461,8 +603,10 @@ func budgeted(lines []AnswerLine, budget int) ([]AnswerLine, bool) {
 
 // renderReview is a review's markup: its label; with variants, the switch;
 // the progress and "Approve all remaining"; a heading (and its own "Approve
-// all remaining") wherever an item's group differs from the one before; per
-// item a toggle (its title, and its decision once made), its body (hidden
+// all remaining") wherever an item's group differs from the one before —
+// with rank, also the group's rank count and Clear ranking, and a heading of
+// just those for the items with no group; per item (with rank, after its
+// rank badge) a toggle (its title, and its decision once made), its body (hidden
 // until expanded; one per variant, all but the first hidden), its decision
 // buttons and, with Change, its note; and the sticky bar that saves. Every
 // author string is escaped; a body and the meta are the page's markdown
@@ -484,6 +628,9 @@ func renderReview(b Block, o RenderOptions) string {
 		`" data-muster-decisions="` + strings.Join(decs, " ") + `"`)
 	if b.Required {
 		out.WriteString(` data-muster-required`)
+	}
+	if b.Rank {
+		out.WriteString(` data-muster-rank`)
 	}
 	if b.Label != "" {
 		out.WriteString(` aria-labelledby="` + id + `-l"><p class="mp-label" id="` + id + `-l">` + esc(b.Label) + `</p>`)
@@ -514,11 +661,24 @@ func renderReview(b Block, o RenderOptions) string {
 			}
 			g++
 			gs := strconv.Itoa(g)
-			if it.Group != "" {
-				out.WriteString(`<div class="mp-review-ghead"><h3 class="mp-review-group" id="` + id + `-g` + gs + `">` + esc(it.Group) + `</h3>`)
-				if approve {
+			if it.Group != "" || b.Rank {
+				out.WriteString(`<div class="mp-review-ghead">`)
+				if it.Group != "" {
+					out.WriteString(`<h3 class="mp-review-group" id="` + id + `-g` + gs + `">` + esc(it.Group) + `</h3>`)
+				}
+				if approve && it.Group != "" {
 					out.WriteString(`<button type="button" class="mp-secondary" data-muster-approve-group="` + gs + `" aria-label="Approve all remaining in ` +
 						esc(it.Group) + `">Approve all remaining</button>`)
+				}
+				if b.Rank {
+					// The group's ranking: how many of its items that may be
+					// ranked are, and its Clear (reviewJS keeps both current).
+					in := ""
+					if it.Group != "" {
+						in = " in " + esc(it.Group)
+					}
+					out.WriteString(`<span class="mp-review-rankcount" data-muster-rank-count="` + gs + `">` + reviewNoneToRank + `</span>` +
+						`<button type="button" class="mp-secondary" data-muster-rank-clear="` + gs + `" aria-label="Clear ranking` + in + `" disabled>Clear ranking</button>`)
 				}
 				out.WriteString(`</div>`)
 			}
@@ -527,10 +687,20 @@ func renderReview(b Block, o RenderOptions) string {
 		}
 		is := strconv.Itoa(i)
 		title := esc(it.Title)
-		out.WriteString(`<li class="mp-review-item" data-muster-item="` + is + `" data-muster-id="` + esc(it.ID) + `" data-muster-name="` + title + `">` +
-			`<button type="button" class="mp-review-toggle" aria-expanded="false" aria-controls="` + id + `-b` + is + `">` +
-			`<span class="mp-review-title">` + title + `</span><span class="mp-review-said" data-muster-said></span></button>` +
-			`<div class="mp-review-body" id="` + id + `-b` + is + `" hidden>`)
+		out.WriteString(`<li class="mp-review-item" data-muster-item="` + is + `" data-muster-id="` + esc(it.ID) + `" data-muster-name="` + title + `">`)
+		if b.Rank {
+			// The item's rank badge, before its title: "–" (and disabled)
+			// until the item is approved or changed, then "Rank", then its
+			// number (reviewJS).
+			out.WriteString(`<div class="mp-review-head"><button type="button" class="mp-review-rank" data-muster-rank aria-pressed="false" aria-label="Rank ` + title +
+				`: approve or change it first" disabled>–</button>`)
+		}
+		out.WriteString(`<button type="button" class="mp-review-toggle" aria-expanded="false" aria-controls="` + id + `-b` + is + `">` +
+			`<span class="mp-review-title">` + title + `</span><span class="mp-review-said" data-muster-said></span></button>`)
+		if b.Rank {
+			out.WriteString(`</div>`)
+		}
+		out.WriteString(`<div class="mp-review-body" id="` + id + `-b` + is + `" hidden>`)
 		if it.Body != nil && it.Body.Variants != nil {
 			for j, v := range b.Variants {
 				hide := ""
@@ -566,6 +736,10 @@ func renderReview(b Block, o RenderOptions) string {
 	return out.String()
 }
 
+// reviewNoneToRank is a group's rank count while none of its items may be
+// ranked (none approved or changed).
+const reviewNoneToRank = "None to rank yet"
+
 // reviewJS is the SDK's review part for version v, inside the SDK's own
 // function (it uses send, landEl/landAt, next and the saved D, W, R, ST). A
 // version with no review gets a rev that does nothing.
@@ -584,14 +758,22 @@ func renderReview(b Block, o RenderOptions) string {
 //   - Save sends {decisions} once, the decided items only; with required,
 //     every item first; a Change needs its note. A second Save waits for
 //     the first's answer.
-//   - The unsaved decisions and notes are kept (keep/recall, KeepKeys) and
-//     recalled on load unless the viewer already pressed something.
+//   - With rank (data-muster-rank), an approved or changed item's badge
+//     ranks it in its group: a press gives it the group's next number, a
+//     press of a ranked one takes its number away and the group's later
+//     ones move up one — as a Drop of it, or its decision taken back, does.
+//     The badge then holds a press for the landing window (a double tap
+//     ranks once). A group's Clear ranking takes all of its numbers away.
+//     Save sends each ranked decision's rank.
+//   - The unsaved decisions, notes and ranks are kept (keep/recall,
+//     KeepKeys) and recalled on load unless the viewer already pressed
+//     something; recalled ranks are made 1 to k per group again.
 func reviewJS(v Version) string {
 	if !HasReview(v.Blocks) {
 		return `function rev(){}`
 	}
 	return `// THE REVIEW (review.go).
-var RVER=` + strconv.Itoa(v.Version) + `,revs=[],RLAB={approve:"Approved",change:"To change",drop:"Dropped"},RHAS=Object.prototype.hasOwnProperty;
+var RVER=` + strconv.Itoa(v.Version) + `,revs=[],RLAB={approve:"Approved",change:"To change",drop:"Dropped"},RHAS=Object.prototype.hasOwnProperty,RNONE=` + jsString(reviewNoneToRank) + `;
 function rev(){
  var l=D.querySelectorAll('section[data-muster-kind="review"]');for(var i=0;i<l.length;i++)revOne(l[i]);
  var vs=false;for(i=0;i<revs.length;i++)if(revs[i].vars.length)vs=true;
@@ -602,20 +784,21 @@ function rev(){
 function revShow(x,keep){for(var i=0;i<revs.length;i++)revs[i].show(x);if(keep)send("keep",` + jsString(ReviewVariantKey) + `,x,function(){});}
 function revOne(sec){
  var id=sec.getAttribute("data-muster-component"),req=sec.hasAttribute("data-muster-required"),key="v"+RVER+":"+id,
-  DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],
-  savedSig=null,busy=false,touched=false,keepAt=0,i;
+  DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],rk=[],
+  RANK=sec.hasAttribute("data-muster-rank"),savedSig=null,busy=false,touched=false,keepAt=0,i;
  for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",
   tg:li.querySelector(".mp-review-toggle"),body:li.querySelector(".mp-review-body"),said:li.querySelector("[data-muster-said]"),
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
-  g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");}
+  rb:li.querySelector("[data-muster-rank]"),g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");rk.push(0);}
  var n=items.length,bar=sec.querySelector(".mp-review-bar"),saveBtn=bar&&bar.querySelector("[data-muster-save]"),status=bar&&bar.querySelector("[data-muster-status]"),
-  progs=sec.querySelectorAll("[data-muster-progress]"),vbtns=sec.querySelectorAll("[data-muster-variant]"),vars=[],kept=bar&&bar.querySelector("[data-muster-kept]");
+  progs=sec.querySelectorAll("[data-muster-progress]"),vbtns=sec.querySelectorAll("[data-muster-variant]"),vars=[],kept=bar&&bar.querySelector("[data-muster-kept]"),
+  rcounts=sec.querySelectorAll("[data-muster-rank-count]"),rclears=sec.querySelectorAll("[data-muster-rank-clear]");
  for(i=0;i<vbtns.length;i++)vars.push(vbtns[i].getAttribute("data-muster-variant"));
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(t?(bad?" mp-bad":" mp-good"):"");}}
  function count(){var c=0;for(var j=0;j<n;j++)if(dec[j])c++;return c;}
  // sig is the decisions as one string, and hash a short fingerprint of it:
  // what "Saved." compares, kept in place of the saved decisions themselves.
- function sig(){var o=[];for(var j=0;j<n;j++)if(dec[j])o.push(items[j].id+"="+dec[j]+(dec[j]==="change"?":"+notes[j].trim():""));return o.join("\n");}
+ function sig(){var o=[];for(var j=0;j<n;j++)if(dec[j])o.push(items[j].id+"="+dec[j]+(rk[j]?"#"+rk[j]:"")+(dec[j]==="change"?":"+notes[j].trim():""));return o.join("\n");}
  function hash(s){var h=2166136261;for(var j=0;j<s.length;j++){h^=s.charCodeAt(j);h=Math.imul(h,16777619)>>>0;}return String(h);}
  function paintItem(k){
   var it=items[k],d=dec[k];it.li.setAttribute("data-muster-decision",d);
@@ -623,13 +806,44 @@ function revOne(sec){
   if(it.said)it.said.textContent=d?RLAB[d]:"";
   if(it.nb)it.nb.hidden=d!=="change";
  }
+ // THE RANKING (rank: true). rk[k] is item k's place in its group (0: none);
+ // only an approved or changed item has one, and a group's are 1 to k.
+ function canRank(k){return RANK&&(dec[k]==="approve"||dec[k]==="change");}
+ // unrank takes item k's rank away and closes the gap: its group's items
+ // after it move up one.
+ function unrank(k){var r=rk[k],g=items[k].g;if(!r)return;rk[k]=0;for(var j=0;j<n;j++)if(items[j].g===g&&rk[j]>r)rk[j]--;}
+ // renumber makes each group's ranks 1 to k again, in their order (a
+ // recalled keep's, whatever it held).
+ function renumber(){
+  var gs={},j;for(j=0;j<n;j++){if(!canRank(j))rk[j]=0;if(rk[j]){(gs[items[j].g]=gs[items[j].g]||[]).push(j);}}
+  for(var g in gs)if(RHAS.call(gs,g)){var l=gs[g];l.sort(function(a,b){return rk[a]-rk[b]||a-b;});for(j=0;j<l.length;j++)rk[l[j]]=j+1;}
+ }
+ function paintRanks(){
+  if(!RANK)return;var j,b,c={},m={};
+  for(j=0;j<n;j++){var it=items[j],ok=canRank(j),r=rk[j];b=it.rb;
+   if(ok){m[it.g]=(m[it.g]||0)+1;if(r)c[it.g]=(c[it.g]||0)+1;}
+   if(!b)continue;b.disabled=!ok;b.textContent=r?String(r):ok?"Rank":"–";b.setAttribute("aria-pressed",r?"true":"false");
+   b.setAttribute("aria-label",r?"Rank "+r+": "+it.name+". Press to take it away":ok?"Rank "+it.name:"Rank "+it.name+": approve or change it first");}
+  for(j=0;j<rcounts.length;j++){var g=rcounts[j].getAttribute("data-muster-rank-count");rcounts[j].textContent=m[g]?(c[g]||0)+" of "+m[g]+" ranked":RNONE;}
+  for(j=0;j<rclears.length;j++)rclears[j].disabled=!c[rclears[j].getAttribute("data-muster-rank-clear")];
+ }
+ // rankTap is a press of item k's badge: the next number in its group, or,
+ // ranked, its number taken away. The badge then holds a press for the
+ // landing window, as a control the keyboard lands on does: a double press
+ // or double tap ranks once, never ranks and unranks.
+ function rankTap(k){
+  if(busy||!canRank(k))return;touched=true;
+  if(rk[k])unrank(k);else{var m=0;for(var j=0;j<n;j++)if(items[j].g===items[k].g&&rk[j]>m)m=rk[j];rk[k]=m+1;}
+  paintRanks();paint();keep();landEl=items[k].rb;landAt=Date.now();
+ }
+ function clearRanks(g){if(busy)return;touched=true;for(var j=0;j<n;j++)if(items[j].g===g)rk[j]=0;paintRanks();paint();keep();}
  function paint(){
   var t=count()+" of "+n+" decided";for(var j=0;j<progs.length;j++)progs[j].textContent=t;
   if(!busy){if(savedSig!==null&&savedSig===hash(sig()))say("Saved.");else if(savedSig!==null)say("Changed since you saved: Save again to send these decisions.");else say("");}
  }
  function keepNow(){
-  var d={},m={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];}
-  send("keep",key,{d:d,n:m,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
+  var d={},m={},r={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];if(rk[j])r[items[j].id]=rk[j];}
+  send("keep",key,{d:d,n:m,r:r,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
  }
  // keep is keepNow, at most once per typing pause (a note's every key).
  function keep(later){if(!later)return keepNow();var t=++keepAt;R(ST,W,[function(){if(t===keepAt)keepNow();},300]);}
@@ -642,7 +856,7 @@ function revOne(sec){
  function land(el){if(!el)return;try{el.scrollIntoView({block:"center"});}catch(e){}landEl=el;landAt=Date.now();el.focus({preventScroll:true});}
  function decide(k,d){
   if(busy||k<0||k>=n||DEC.indexOf(d)<0)return;touched=true;
-  dec[k]=dec[k]===d?"":d;paintItem(k);paint();keep();
+  dec[k]=dec[k]===d?"":d;if(!canRank(k))unrank(k);paintItem(k);paintRanks();paint();keep();
   if(!dec[k])return;
   if(d==="change"){expand(k,true);if(items[k].note)items[k].note.focus();return;}
   expand(k,false);
@@ -655,7 +869,7 @@ function revOne(sec){
  function approveAll(g){
   if(busy||DEC.indexOf("approve")<0)return;touched=true;
   for(var j=0;j<n;j++){if(dec[j]||(g!==null&&items[j].g!==g))continue;dec[j]="approve";paintItem(j);expand(j,false);}
-  paint();keep();
+  paintRanks();paint();keep();
  }
  function save(){
   if(busy||!saveBtn)return;
@@ -665,7 +879,7 @@ function revOne(sec){
   for(j=0;j<n;j++)if(dec[j]==="change"&&!notes[j].trim()){say("Say what should change in “"+items[j].name+"” first.",true);expand(j,true);if(items[j].note)items[j].note.focus();return;}
   busy=true;saveBtn.disabled=true;say("Sending…");
   var data=[],s=hash(sig());
-  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();data.push(o);}
+  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];data.push(o);}
   send("submit",id,{decisions:data},function(ok,x){
    busy=false;saveBtn.disabled=false;
    if(ok){savedSig=s;keep();paint();next(sec);}else{paint();say(x||"It could not be sent.",true);}
@@ -682,22 +896,27 @@ function revOne(sec){
   if(it.tg)it.tg.addEventListener("click",function(){expand(k,!!it.body&&it.body.hidden);});
   for(var j=0;j<it.btns.length;j++)(function(b){b.addEventListener("click",function(){decide(k,b.getAttribute("data-muster-decide"));});})(it.btns[j]);
   if(it.note)it.note.addEventListener("input",function(){touched=true;notes[k]=it.note.value;paint();keep(true);});
+  if(it.rb)it.rb.addEventListener("click",function(){rankTap(k);});
  })(i);
+ for(i=0;i<rclears.length;i++)(function(b){b.addEventListener("click",function(){clearRanks(b.getAttribute("data-muster-rank-clear"));});})(rclears[i]);
  for(i=0;i<vbtns.length;i++)(function(b){b.addEventListener("click",function(){revShow(b.getAttribute("data-muster-variant"),true);});})(vbtns[i]);
  var all=sec.querySelector("[data-muster-approve-all]");if(all)all.addEventListener("click",function(){approveAll(null);});
  var gs=sec.querySelectorAll("[data-muster-approve-group]");
  for(i=0;i<gs.length;i++)(function(b){b.addEventListener("click",function(){approveAll(b.getAttribute("data-muster-approve-group"));});})(gs[i]);
  if(saveBtn)saveBtn.addEventListener("click",save);
  for(i=0;i<n;i++)paintItem(i);
+ paintRanks();
  if(n)expand(0,true);
  send("recall",key,null,function(ok,x){
   if(touched)return;
   if(ok&&x&&typeof x==="object"){
-   var d=x.d&&typeof x.d==="object"?x.d:{},m=x.n&&typeof x.n==="object"?x.n:{};
+   var d=x.d&&typeof x.d==="object"?x.d:{},m=x.n&&typeof x.n==="object"?x.n:{},r=x.r&&typeof x.r==="object"?x.r:{};
    for(var j=0;j<n;j++){var w=items[j].id;
     if(RHAS.call(d,w)&&DEC.indexOf(d[w])>=0)dec[j]=d[w];
     if(RHAS.call(m,w)&&typeof m[w]==="string")notes[j]=m[w].slice(0,` + strconv.Itoa(MaxReviewNoteRunes) + `);
+    if(RANK&&RHAS.call(r,w)&&typeof r[w]==="number"&&r[w]>=1)rk[j]=Math.floor(r[w]);
     if(items[j].note)items[j].note.value=notes[j];paintItem(j);}
+   renumber();paintRanks();
    savedSig=typeof x.h==="string"?x.h:null;
   }
   for(var k=0;k<n;k++)expand(k,false);var u=undecided(0);expand(u<0?0:u,true);paint();
@@ -729,4 +948,10 @@ const reviewCSS = `.mp-review .mp-label{margin:0 0 10px}
 .mp-review-bar{position:sticky;bottom:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:14px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
 background:var(--bg);border:1px solid var(--line);border-radius:12px}
 .mp-review-bar .mp-status{flex-basis:100%}.mp-review-bar .mp-status:empty{display:none}
-.mp-review-kept{flex-basis:100%;margin:0;font-size:14px;color:var(--fg2)}.mp-review-kept[hidden]{display:none}`
+.mp-review-kept{flex-basis:100%;margin:0;font-size:14px;color:var(--fg2)}.mp-review-kept[hidden]{display:none}
+.mp-review-head{display:flex;align-items:center;gap:8px}.mp-review-head .mp-review-toggle{flex:1;min-width:0;width:auto}
+.mp-review-rank{flex:none;align-self:center;min-width:44px;min-height:44px;padding:0 10px;border-radius:22px;border:1px solid var(--edge);background:var(--s1);color:var(--fg);
+font-weight:700;font-variant-numeric:tabular-nums;touch-action:manipulation}
+.mp-review-rank:disabled{color:var(--fg2);border-color:var(--line);opacity:.6;cursor:default}
+.mp-review-rankcount{font-size:14px;color:var(--fg2);font-variant-numeric:tabular-nums}
+.mp-review-ghead .mp-review-rankcount:first-child{flex:1}`
