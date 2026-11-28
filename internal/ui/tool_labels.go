@@ -105,6 +105,10 @@ var musterToolLabels = map[string]string{
 	"plugin_request_decide":        "Decided on a connection request",
 	"plugin_outbound_batch_get":    "Looked at planned follows and likes",
 	"plugin_outbound_batch_decide": "Decided on planned follows and likes",
+	"plugin_content_sets_get":      "Looked at scheduled posts",
+	"plugin_content_set_decide":    "Decided on scheduled posts",
+	"plugin_content_entry_veto":    "Stopped a scheduled post",
+	"plugin_content_set_suspend":   "Stopped a set of scheduled posts",
 
 	// Access to services.
 	"connectors_list":          "Checked what it can use",
@@ -133,6 +137,7 @@ var musterToolLabels = map[string]string{
 	"officer_contact_get":             "Looked up a person",
 	"officer_contact_note":            "Made a note about a person",
 	"officer_post_draft":              "Asked to post something",
+	"officer_content_due":             "Looked at its scheduled posts",
 	"officer_item_enqueue":            "Queued work for an officer",
 	"officer_my_state":                "Looked at its own work",
 	"officer_confirm_card":            "Asked you to approve something",
@@ -212,6 +217,10 @@ var musterToolDecisions = map[string]map[string][2]string{
 	"plugin_request_decide": {
 		"approve": {"Approved a connection", "Tried to approve a connection"},
 		"deny":    {"Denied a connection", "Tried to deny a connection"},
+	},
+	"plugin_content_set_decide": {
+		"approve": {"Approved scheduled posts", "Tried to approve scheduled posts"},
+		"reject":  {"Turned down scheduled posts", "Tried to turn down scheduled posts"},
 	},
 	// Read from approve_ids: "none" for an empty list, "some" otherwise.
 	"plugin_outbound_batch_decide": {

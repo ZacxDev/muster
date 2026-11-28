@@ -20,6 +20,7 @@ The verb set is pinned in two places:
 | credentials | `token ls`, `token revoke`, `whoami` |
 | session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session)) |
 | plugins | `plugins retry <message-id>` ([retry an unconfirmed message](plugins.md#retrying-an-unconfirmed-message)), `plugins deliver-to <plugin-id> officer:<id>` / `--clear` ([bind a plugin to an officer](plugins.md#a-plugin-bound-to-an-officer)) |
+| content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order) |
 | pull requests | `pr-session <owner>/<repo>#<n>` (which of your sessions created a pull request: [below](#which-session-created-a-pull-request)) |
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |

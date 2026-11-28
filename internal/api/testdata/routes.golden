@@ -87,6 +87,7 @@ GET /api/attention/summary
 GET /api/cc-accounts/usage
 GET /api/chief/openrouter-models
 GET /api/chief/openrouter-models/options
+GET /api/content-sets
 GET /api/device/config
 GET /api/device/web
 GET /api/directories
@@ -313,6 +314,7 @@ POST /agents/{name}/send
 POST /api/agents
 POST /api/agents/{name}/messages
 POST /api/chief/replace
+POST /api/content-entries/{id}/media
 POST /api/device/actions/attention/asks/{id}/answer
 POST /api/device/actions/attention/asks/{id}/cancel
 POST /api/device/challenge
@@ -328,6 +330,7 @@ POST /api/officers/defs/{officer}/items
 POST /api/officers/defs/{officer}/items/{id}/resolve
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
+POST /api/plugins/{plugin}/content-sets
 POST /api/pr-sessions
 POST /api/push/subscribe
 POST /api/push/unsubscribe
@@ -408,6 +411,7 @@ POST /pages/{id}/versions/{v}/feedback
 POST /pages/{id}/versions/{v}/submit
 POST /pages/{id}/versions/{v}/upload
 POST /plugin-handoffs
+POST /plugin/v1/content/{id}/media
 POST /plugin/v1/drafts/claim
 POST /plugin/v1/drafts/{id}/check
 POST /plugin/v1/drafts/{id}/media

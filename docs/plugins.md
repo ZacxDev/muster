@@ -1694,6 +1694,99 @@ From the owner's mirrored sessions:
 | `plugin_outbound_batch_get` | `{batch_id?}` | the open batches (or one): entries `{draft_id, plugin, venue, action, person, target_ref, because_ref, engagement, reason, created_at, blocked?}`, `waiting`, `batch_sha256`. Read-only |
 | `plugin_outbound_batch_decide` | `{batch_id, batch_sha256, approve_ids}` | the same decision as the card (`approve_ids: []` rejects them all); on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
 
+#### Approved content sets
+
+An owner who has already written a calendar of posts approves it **once**,
+as a **content set**, and the officer bound to the set's plugin posts each
+entry on its day with no click per post. The rules live in
+`internal/plugins/content_sets.go`; the schema is migration 0195.
+
+A set belongs to one plugin (bound to an officer, with draft checks) and that
+officer. It has a title, an expiry (at most **180 days**), a **veto window**
+(`veto_hours`, default **72**) and a **daily cap** (`max_per_day_per_venue`,
+default **1**). Each entry has a `key` (unique in the set), a `venue`, a
+`target_kind` (`post` only), the exact `body`, the day it may go out
+(`post_on`, `YYYY-MM-DD`, in its IANA time zone `tz`), and its media: their
+SHA-256s, or nothing for **media later**. A body is screened and held to its
+venue's rules (above) when the set is created, so an entry that could never
+be filed is refused then, naming its key.
+
+1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with a personal
+   API token, or `muster content-set put <plugin> --file set.json`. It is
+   **pending**. An officer's or an agent's own door is refused.
+2. **Decide it**: the content-set card on the Asks page (Approve all or
+   Reject, under the 12-hour sign-in rule), or `plugin_content_set_decide`
+   relaying the owner's decision from one of their mirrored sessions. The
+   decision names the set's `set_sha256` (below): a set that changed since it
+   was shown (an entry's media were bound) is refused. On a team, a team never
+   approves its own set and whoever requested it does not approve it: another
+   manager does (refused in internal/api first, and by the `content_set_guard`
+   trigger).
+3. **Bind media**: `POST /api/content-entries/{id}/media` (the owner, or
+   `muster content-set media <entry> <file>...`) or
+   `POST /plugin/v1/content/{id}/media` (the set's plugin), multipart, one
+   `media` part per file in order. muster sniffs and hashes the bytes and keeps
+   them under `uploads/plugin-content/` for the owner's thumbnails
+   ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
+   entry's veto window again** and is audited with who bound it. An entry
+   whose set named its hashes takes exactly those bytes.
+4. **Post it**: `officer_content_due` lists the officer's entries whose day
+   has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
+   the draft already filed for it. The officer files an ordinary
+   `officer_post_draft` with the entry's exact body, its media and
+   `content_entry`. The plugin checks it and uploads the bytes as for any
+   outbound draft.
+5. **At the plugin's sendable check** — the first moment the bytes exist —
+   muster approves the draft with no click **only if every rule holds**:
+   - the set is approved (not pending, rejected, suspended or closed) and not
+     expired;
+   - the draft's officer, plugin, venue, kind and body hash are the entry's;
+   - today, in the entry's zone, is on or after `post_on`;
+   - its media are bound, the veto window since the binding has passed, and it
+     is not vetoed;
+   - the uploaded bytes hash, in order, to the entry's media;
+   - the entry is not consumed;
+   - the set's daily cap on the venue is not reached.
+
+   The set's row is locked, the entry consumed (`consumed_draft_id`, UNIQUE,
+   set once) and the draft approved in the same transaction, so two drafts of
+   one entry are never both approved. The audit row is `plugin.draft.approved`
+   with `decided_via: content_set <id> entry <key>`. **If any rule fails, the
+   draft is an ordinary pending draft**: nothing is approved and the owner
+   decides it as usual. A naming that is not an entry of a set of this plugin
+   and officer is refused at the filing.
+
+The approved draft is claimed, re-checked and sent like any other, and a
+failed send retries through the existing [retry chain](#retries-approve-once)
+under the same approval. A sent result records the post's reference on the
+entry. A consumed entry stays consumed: if its draft is withdrawn or finally
+fails, it is not offered again (make a new set).
+
+**Stop switches**, the owner's alone (an officer is refused): **veto** one
+entry (`plugin_content_entry_veto`, or Veto on the Asks page's review card):
+it is never posted. **Suspend** the set (`plugin_content_set_suspend`, or
+Suspend on the officer's page): it approves nothing more; suspending is final.
+Pausing the officer stops it filing at all.
+
+**The binding.** `set_sha256` is the SHA-256 of these lines joined by `\n`:
+`muster content set v1`, `officer <officer>`, `plugin <plugin id>`,
+`expires <expiry, RFC 3339 UTC to the second>`, `veto_hours <n>`,
+`max_per_day_per_venue <n>`, then one line per entry in key order, its fields
+joined by a tab: `key`, `venue`, `kind`, `body_sha256`, `post_on`, `tz`, and
+the media SHA-256s joined by `,` (or `later`). A set's terms and an entry's
+post never change after it is created (the `content_set_guard` and
+`content_entry_guard` triggers); only an entry's media binding, its veto, its
+consumption and its post's reference move.
+
+From the owner's mirrored sessions:
+
+| tool | arguments | |
+|---|---|---|
+| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256`. Read-only |
+| `plugin_content_set_decide` | `{set_id, set_sha256, decision, reason?}` | the same decision as the card; on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
+| `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
+| `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
+
 ### Chief instructions
 
 A plugin with `chief_extension` may give your chief ONE section of standing
