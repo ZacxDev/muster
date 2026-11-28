@@ -1308,6 +1308,7 @@ func (s *Server) createDeclared(ctx context.Context, owner int64, team bool, in 
 		return builtin.DeclaredRow{}, err
 	}
 	s.logger.Printf("officers: user %d created officer %s for owner %d in the database (runtime %s, slug %s)", authz.MustFrom(ctx).UserID, row.Officer, owner, row.Fields.Runtime, row.Fields.InstanceSlug)
+	s.kickCharterSummaries() // its charter is summarised in the background
 	s.reloadAfterWrite(ctx)
 	return row, nil
 }
@@ -1397,6 +1398,7 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 		return err
 	}
 	s.logger.Printf("officers: user %d replaced officer %s of owner %d in the database", authz.MustFrom(ctx).UserID, id, owner)
+	s.kickCharterSummaries() // a changed charter is summarised in the background
 	// A move (another runtime or host) is the roster load's to tear down
 	// (teardownMoved): the old instances are not the new ones' — a pod row
 	// would block a host start of the same name. One that no longer runs at

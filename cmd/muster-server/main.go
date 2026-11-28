@@ -614,6 +614,19 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		ext.FocusSummarizer = focusSummarizer(cfg, plane)
 		ext.FocusRetention = cfg.FocusRetention
 	}
+	// An officer type's charter summary (internal/api charter_summary.go):
+	// the same client, model and per-owner key as focus, wherever there is a
+	// database for the officer store to keep it in — unless
+	// MUSTER_CHARTER_SUMMARY=off.
+	if a.pool != nil && !cfg.CharterSummaryOff {
+		ext.CharterSummarizer = focusSummarizer(cfg, plane)
+		if e2eCharterSummarizer != nil {
+			// 🔴 ONLY A `-tags e2eterm` BUILD: the browser suite's fake model.
+			if cs := e2eCharterSummarizer(cfg.FocusModel); cs != nil {
+				ext.CharterSummarizer = cs
+			}
+		}
+	}
 	// Suggested replies: the same per-owner OpenRouter key as focus, through
 	// the same plane — no new credential. MUSTER_SUGGEST=off kills them
 	// everywhere. With a database each user's own toggle governs, OFF until
@@ -1538,6 +1551,10 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 		// Schedules: unguarded at replicas > 1 — a fire is a compare-and-set
 		// on next_fire_at, so of two pods exactly one fires each due time.
 		a.loop(ctx, "a.srv.RunOfficerScheduler", func(ctx context.Context) { a.srv.RunOfficerScheduler(ctx, builtin.DefaultScheduleInterval) })
+		// Charter summaries: unguarded at replicas > 1 — a pass claims each
+		// charter version before it calls the model, so two pods summarise
+		// it once.
+		a.loop(ctx, "a.srv.RunCharterSummaries", func(ctx context.Context) { a.srv.RunCharterSummaries(ctx, 0) })
 	}
 	// The officers' declared pools, to each officer's HQ: at once (boot), then
 	// every 10 minutes. Unguarded at replicas > 1: each pod pushes the same
@@ -1878,6 +1895,18 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("officers: auto-restart OFF (%s or %s is off) — an instance in error holds its slot until an operator stops and starts it",
 			envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay)
+	}
+
+	// Officer charter summaries (internal/api charter_summary.go), in both
+	// directions: the WIRED summarizer, not the variable.
+	switch {
+	case a.cfg.CharterSummaryOff:
+		l.Printf("officers: charter summaries OFF (%s=off) — no summary is written and no model is called for one", envCharterSummary)
+	case ext.CharterSummarizer != nil:
+		l.Printf("officers: charter summaries ON — each officer type's charter is summarised in the background on its "+
+			"owner's own OpenRouter key (model %s, %s); %s=off turns them off", displayOrDefault(a.cfg.FocusModel), envFocusModel, envCharterSummary)
+	default:
+		l.Printf("officers: charter summaries OFF — no database to keep them in (%s is not read)", envCharterSummary)
 	}
 
 	switch {

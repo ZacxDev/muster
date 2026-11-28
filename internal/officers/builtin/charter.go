@@ -41,7 +41,20 @@ type Charter struct {
 	// SharedBy is how many of the owner's officers name this type (itself
 	// included: 1 is "only this one").
 	SharedBy int
+	// Summary is the type's plain-language summary of its charter (migration
+	// 0194, charter_summary.go), "" for none yet; SummaryVersion the
+	// charter_version it was written from (0: none). It is CURRENT only when
+	// SummaryVersion == Version (SummaryCurrent).
+	Summary        string
+	SummaryVersion int
+	// SummaryFailed says the last attempt at THIS version failed (its
+	// error is recorded; Summary, if any, is an earlier version's).
+	SummaryFailed bool
 }
+
+// SummaryCurrent reports whether c's summary was written from its current
+// charter.
+func (c Charter) SummaryCurrent() bool { return c.Summary != "" && c.SummaryVersion == c.Version }
 
 // CharterOf is owner's officer's type's charter (Charter); ErrNotFound when
 // owner declares no such officer in the built-in store. Read under ctx's
@@ -49,9 +62,12 @@ type Charter struct {
 func (s *Store) CharterOf(ctx context.Context, owner int64, officer string) (Charter, error) {
 	var c Charter
 	err := s.pool.QueryRow(ctx, `SELECT t.key, t.charter, t.charter_version, d.charter_briefed,
-			(SELECT count(*) FROM officer_defs d2 WHERE d2.owner_id = d.owner_id AND d2.type_key = d.type_key)
+			(SELECT count(*) FROM officer_defs d2 WHERE d2.owner_id = d.owner_id AND d2.type_key = d.type_key),
+			t.charter_summary, t.charter_summary_version,
+			t.charter_summary_error IS NOT NULL AND t.charter_summary_attempt_version = t.charter_version
 		FROM officer_defs d JOIN officer_types t ON t.owner_id = d.owner_id AND t.key = d.type_key
-		WHERE d.owner_id = $1 AND d.officer = $2`, owner, officer).Scan(&c.TypeKey, &c.Text, &c.Version, &c.Briefed, &c.SharedBy)
+		WHERE d.owner_id = $1 AND d.officer = $2`, owner, officer).Scan(&c.TypeKey, &c.Text, &c.Version, &c.Briefed, &c.SharedBy,
+		&c.Summary, &c.SummaryVersion, &c.SummaryFailed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Charter{}, ErrNotFound
 	}

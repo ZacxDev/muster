@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/suggest"
 )
 
@@ -27,6 +28,13 @@ var e2eUpstreamHooks bool
 // TestTheDefaultBuildCarriesNoUpstreamHooks pins that a default build leaves
 // it nil.
 var e2eSuggestGen func(model string) suggest.Generator
+
+// e2eCharterSummarizer, when non-nil, may replace the officer charter
+// summary's model with a fake on loopback (it returns nil to keep the real
+// one). ONLY a binary built with `-tags e2eterm` sets it (e2eupstreams.go,
+// from MUSTER_E2E_CHARTER_SUMMARY_URL); TestTheDefaultBuildCarriesNoUpstreamHooks
+// pins that a default build leaves it nil.
+var e2eCharterSummarizer func(model string) *focus.ScaleDown
 
 // e2eGoTrueSkew, when non-nil, is the GoTrue verifier's clock skew (0 =
 // gotrue.DefaultSkew). ONLY a binary built with `-tags e2eterm` sets it

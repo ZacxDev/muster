@@ -129,7 +129,7 @@ NOT_FORWARDED = {
     "its own MUSTER_INTERNAL_HTTP_TOKEN_<NAME>; there is no default to forward (docs/connectors.md#internal-http-connectors)",
     **{name: "test fixture: read only by a `-tags e2eterm` build" for name in [
         "MUSTER_E2E_HOLD_READY_DIR", "MUSTER_E2E_TERM_WINDOW", "MUSTER_E2E_GITHUB_API",
-        "MUSTER_E2E_OPENROUTER_MODELS", "MUSTER_E2E_SUGGEST_URL", "MUSTER_E2E_GOTRUE_SKEW",
+        "MUSTER_E2E_OPENROUTER_MODELS", "MUSTER_E2E_SUGGEST_URL", "MUSTER_E2E_CHARTER_SUMMARY_URL", "MUSTER_E2E_GOTRUE_SKEW",
         "MUSTER_E2E_AGENT_ENDPOINT",
     ]},
 }

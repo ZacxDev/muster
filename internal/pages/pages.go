@@ -66,14 +66,18 @@ const (
 	// maxlength units, so a note typed in the page is at most 4000 bytes of
 	// them too; a hand-made Save of 2000 emoji per note passes the cap and is
 	// refused. Plus each decision's JSON framing
-	// (reviewDecisionFraming), rounded up to the next 64 KiB: 1216 KiB. The
-	// worst cases measure 1,220,815 bytes (CJK) and 820,815 (two-byte
-	// letters) (TestTheLargestReviewSubmitFitsItsCap). Every other component
-	// keeps MaxSubmitBytes. 0193 widens the data column's CHECK to match.
+	// (reviewDecisionFraming, a rank included), rounded up to the next 64
+	// KiB: 1216 KiB. For printable text the largest cases, every item ranked
+	// in one group, measure 1,222,907 bytes (CJK) and 822,907 (two-byte
+	// letters) (TestTheLargestReviewSubmitFitsItsCap). A control character
+	// escapes larger in JSON (six bytes, \u0001), so notes of them can pass
+	// the cap: that fails safe, as the Save is refused naming it. Every other component keeps
+	// MaxSubmitBytes. 0193 widens the data column's CHECK to match.
 	MaxReviewSubmitBytes = (MaxReviewItems*(64+3*MaxReviewNoteRunes+reviewDecisionFraming) + 64<<10 - 1) / (64 << 10) * (64 << 10)
 	// reviewDecisionFraming is one decision's JSON beyond its id and note
-	// text, rounded up: {"id":"","decision":"change","note":""}, is 41 bytes.
-	reviewDecisionFraming = 48
+	// text, rounded up: {"id":"","decision":"change","note":"","rank":200},
+	// is 52 bytes (41 without the rank).
+	reviewDecisionFraming = 56
 	// MaxTitleRunes bounds a page's title (0116's CHECK).
 	MaxTitleRunes = 200
 )

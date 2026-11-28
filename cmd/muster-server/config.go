@@ -187,6 +187,10 @@ const (
 	// is generated or served. Anything else, or unset, is ON (operator
 	// decision); each user can still turn them off for themselves.
 	envSuggest = "MUSTER_SUGGEST"
+	// envCharterSummary is the officer charter summaries' off switch
+	// (internal/api charter_summary.go): off stops the loop; unset or on runs
+	// it wherever there is a database.
+	envCharterSummary = "MUSTER_CHARTER_SUMMARY"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -657,6 +661,9 @@ const (
 	// (on a fixed invented key), so the chip row's spec never calls a real
 	// model. Read only by e2eupstreams.go.
 	envE2ESuggestURL = "MUSTER_E2E_SUGGEST_URL"
+	// A fake chat-completions URL the officer charter summary's model is
+	// pointed at (on a fixed invented key). Read only by e2eupstreams.go.
+	envE2ECharterSummaryURL = "MUSTER_E2E_CHARTER_SUMMARY_URL"
 	// The GoTrue verifier's clock skew (a Go duration) instead of
 	// gotrue.DefaultSkew, so the specs that outlive an access token wait
 	// seconds rather than 35 s. Read only by e2egotrue.go.
@@ -886,6 +893,9 @@ type config struct {
 	// (suggest.Engine.On). With a database it changes nothing: each user's own
 	// switch, off until they turn it on, governs.
 	SuggestOn bool
+	// CharterSummaryOff is MUSTER_CHARTER_SUMMARY=off: no officer charter
+	// summary is written, and no model call is made for one.
+	CharterSummaryOff bool
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
@@ -2074,6 +2084,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		c.SuggestOff = true
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off (the kill switch) or on", envSuggest, v)
+	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv(envCharterSummary))); v {
+	case "", "on", "1", "true":
+	case "off", "0", "false":
+		c.CharterSummaryOff = true
+	default:
+		return config{}, fmt.Errorf("invalid %s %q: want off or on", envCharterSummary, v)
 	}
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {

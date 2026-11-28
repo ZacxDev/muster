@@ -126,6 +126,10 @@ type Block struct {
 	// Decisions are what a review's viewer may decide of each item, a subset
 	// of reviewDecisions; none offers all three.
 	Decisions []string `json:"decisions,omitempty"`
+	// Rank lets a review's viewer rank the approved and changed items of each
+	// group, in the order they tap them (review.go); a decision then carries
+	// its rank.
+	Rank bool `json:"rank,omitempty"`
 }
 
 // GalleryItem is one item of a gallery or a review (Block.Items): a block's
@@ -338,6 +342,7 @@ func validateBlock(b *Block) error {
 		"layout":       b.Layout != "",
 		"variants":     len(b.Variants) > 0,
 		"decisions":    len(b.Decisions) > 0,
+		"rank":         b.Rank,
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -348,9 +353,9 @@ func validateBlock(b *Block) error {
 		BlockUpload:   {"label", "multiple", "submit_label"},
 		BlockApproval: {"label", "comment"},
 		BlockGallery:  {"label", "items", "pick", "layout"},
-		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions"},
+		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions", "rank"},
 	}[b.Type]
-	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions"} {
+	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err

@@ -301,6 +301,20 @@ func (s *Store) MarkSeen(ctx context.Context, officerOwner int64, officer string
 	return prev, nil
 }
 
+// LastSeen is when ctx's principal (the viewer) last looked at officer of
+// officerOwner (nil: never), recording nothing: what a page drawn for
+// reading further back (a feed's Show more) marks its "new" against.
+func (s *Store) LastSeen(ctx context.Context, officerOwner int64, officer string) (*time.Time, error) {
+	var at *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT (SELECT seen_at FROM officer_seen
+		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND officer_owner = $1 AND officer = $2)`,
+		officerOwner, officer).Scan(&at)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return at, nil
+}
+
 // UnreadCounts is, in ONE query, how many items of each officer of owners
 // finished after ctx's principal last looked at that officer (MarkSeen), or
 // within UnseenWindow of now for an officer they never looked at. An officer

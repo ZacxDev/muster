@@ -354,6 +354,10 @@ type Extensions struct {
 	// summarizer through OpenRouter) — focus's only writer. nil: no focus is
 	// ever written, and RunFocusRefresh does nothing.
 	FocusSummarizer focus.Summarizer
+	// CharterSummarizer writes an officer type's charter summary
+	// (charter_summary.go: the focus summarizer's client, its own prompt).
+	// nil: no summary is written, and an officer page's head shows none.
+	CharterSummarizer CharterSummarizer
 	// FocusRetention is how long a mirrored session's focus outlives the last
 	// time a pass saw it (MUSTER_FOCUS_RETENTION); 0 keeps it forever.
 	FocusRetention time.Duration

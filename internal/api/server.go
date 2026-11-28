@@ -510,6 +510,10 @@ type Server struct {
 	// officerStore is the built-in officer backend's store (EnableOfficerStore);
 	// nil while it is off.
 	officerStore *builtin.Store
+	// charterKick wakes RunCharterSummaries (charter_summary.go), made once
+	// by charterSummaryKicks.
+	charterKick     chan struct{}
+	charterKickOnce sync.Once
 	// hostJobs is scheduled host jobs' store (EnableHostJobs, hostjobs.go);
 	// nil while they are off. hostJobsNow is its clock (nil: time.Now; a test
 	// sets it).

@@ -44,6 +44,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunConnectorBlockSweep":   configOwner, // each roster officer's owner (officerPrincipal), as the wake loop
 	"a.srv.RunOfficerAttentionSweep": rowOwners,
 	"a.srv.RunOfficerScheduler":      rowOwners,
+	"a.srv.RunCharterSummaries":      rowOwners,
 	"a.srv.RunAskSweep":              rowOwners,
 	"a.srv.RunJobReaper":             rowOwners,
 	"a.srv.RunTaskReap":              rowOwners,

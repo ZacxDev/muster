@@ -124,9 +124,14 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	if c.SharedBy > 1 {
 		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="` + strconv.Itoa(c.SharedBy) + `">` +
 			esc(fmt.Sprintf("%d officers share these instructions: a change here changes them for all %d.", c.SharedBy, c.SharedBy)) + `</p>`)
+	} else {
+		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="1">Every copy of this officer works from these instructions.</p>`)
 	}
 	if !editable {
-		b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></section>`)
+		// 🔴 COLLAPSED FOR A READER TOO: a charter is up to 32768 characters,
+		// and the head's summary says what it does.
+		b.WriteString(`<details class="flex flex-col gap-3" data-charter-body><summary class="` + ui.OfficerDisclosureClass + `">Read them</summary>` +
+			`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
 		return b.String()
 	}
 	open := ""
@@ -177,18 +182,53 @@ func charterSheet(v declaredOfficerView, c builtin.Charter) ui.InfoSheet {
 		Lead: "Its instructions belong to its type; each running copy records the version it last read.", Code: code}
 }
 
-// officerCharterHTML is the Instructions section for officer v on its page,
-// or "" for an officer whose charter muster does not keep (an HQ officer) or
-// cannot read just now (logged; the rest of the page is drawn).
-func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+// officerCharterOf is officer v's charter for its page, ok false for an
+// officer whose charter muster does not keep (an HQ officer) or cannot read
+// just now (logged; the rest of the page is drawn).
+func (s *Server) officerCharterOf(ctx context.Context, sc officerScope, v declaredOfficerView) (builtin.Charter, bool) {
 	if v.Backend != officers.BackendBuiltin || s.officerStore == nil {
-		return ""
+		return builtin.Charter{}, false
 	}
 	c, err := s.officerStore.CharterOf(ctx, sc.Owner, v.ID)
 	if err != nil {
 		if !errors.Is(err, builtin.ErrNotFound) {
 			s.logger.Printf("officers: read %s's charter for its page: %v", v.ID, err)
 		}
+		return builtin.Charter{}, false
+	}
+	return c, true
+}
+
+// charterHeadHTML is what the page's head says of the officer's charter:
+// its summary (charterSummaryState), "" for nothing.
+func charterHeadHTML(c builtin.Charter, show charterSummaryShow) string {
+	esc := html.EscapeString
+	const label = `<p class="text-xs font-medium text-fg2">What it does</p>`
+	summary := func(state string) string {
+		return `<p class="break-words text-sm text-fg" data-charter-summary="` + state + `">` + esc(c.Summary) + `</p>`
+	}
+	var b strings.Builder
+	switch show {
+	case summaryCurrent:
+		b.WriteString(label + summary("current"))
+	case summaryEarlier:
+		b.WriteString(label + summary("earlier") + `<p class="text-xs text-fg2" data-charter-summary-note>Written for an earlier version of its instructions.</p>`)
+	case summaryPending:
+		if c.Summary != "" {
+			b.WriteString(label + summary("updating") + `<p class="text-xs text-fg2" data-charter-summary-note>Updating it for the latest instructions…</p>`)
+		} else {
+			b.WriteString(label + `<p class="text-sm text-fg2" data-charter-summary="pending">Summary is being written…</p>`)
+		}
+	default:
+		return ""
+	}
+	return `<div class="flex flex-col gap-1" id="officer-summary">` + b.String() + `</div>`
+}
+
+// officerCharterHTML is the Instructions section for officer v on its page,
+// whose charter is c ("" when !ok: officerCharterOf).
+func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v declaredOfficerView, c builtin.Charter, ok bool) string {
+	if !ok {
 		return ""
 	}
 	var draft *charterDraft
@@ -244,6 +284,11 @@ func (s *Server) handleOfficerCharter(w http.ResponseWriter, r *http.Request) {
 			refused(http.StatusInternalServerError, "The instructions could not be saved. Try again in a moment.")
 		}
 		return
+	}
+	if changed {
+		// A new version: its summary is written in the background
+		// (charter_summary.go), never in this request.
+		s.kickCharterSummaries()
 	}
 	refresh := r.FormValue("refresh") == "1"
 	s.logger.Printf("officers: user %d saved officer %s's charter (owner %d): version %d, changed %v, refresh %v", authz.MustFrom(ctx).UserID, id, sc.Owner, version, changed, refresh)

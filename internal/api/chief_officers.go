@@ -474,7 +474,7 @@ func (s *Server) toolChiefOfficerRead(ctx context.Context, a agents.Agent, in ch
 					open = append(open, map[string]any{"item_id": it.ID, "kind": it.Kind, "subject": chiefFence(nonce, "an item's subject", it.SubjectKey), "status": it.Status,
 						"priority": it.Priority, "claimed_by": it.ClaimedBy, "created": it.CreatedAt, "updated": it.UpdatedAt})
 				case (it.Status == officers.StatusDone || it.Status == officers.StatusEscalated) && len(done) < 20:
-					done = append(done, map[string]any{"item_id": it.ID, "what": itemKindWords(it.Kind), "kind": it.Kind, "how": itemOutcomeWords(it),
+					done = append(done, map[string]any{"item_id": it.ID, "what": itemKindWords(it.Kind), "kind": it.Kind, "how": itemOutcomeWords(it.Status, it.Outcome),
 						"summary": chiefFence(nonce, "its summary of an item", truncateRunes(it.Summary, 400)), "at": it.UpdatedAt})
 				}
 			}
@@ -813,26 +813,6 @@ const chiefActionsShown = 30
 // officer (users.PGStore.ChiefOfficerAudit).
 type chiefAuditReader interface {
 	ChiefOfficerAudit(ctx context.Context, owner int64, object string, limit int) ([]users.AuditEntry, error)
-}
-
-// chiefActionEntries is "What it did"'s entries for the chief's acts on
-// officer id of sc, read under the viewer's principal (ctx) — none for a
-// team's officer, which no personal chief acts on.
-func (s *Server) chiefActionEntries(ctx context.Context, sc officerScope, id string, isNew func(time.Time) bool) []timelineEntry {
-	rd, ok := s.ext.Users.(chiefAuditReader)
-	if !ok || sc.Team {
-		return nil
-	}
-	rows, err := rd.ChiefOfficerAudit(ctx, sc.Owner, chiefActionObject(id), chiefActionsShown)
-	if err != nil {
-		s.logger.Printf("officers: read the chief's acts on %s for its timeline: %v", id, err)
-		return nil
-	}
-	var out []timelineEntry
-	for _, e := range rows {
-		out = append(out, timelineEntry{e.At, chiefActionEntryHTML(e, isNew(e.At))})
-	}
-	return out
 }
 
 // chiefActionWords is a chief's act, in words.

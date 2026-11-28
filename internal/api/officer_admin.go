@@ -163,6 +163,8 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Printf("officers: user %d put officer type %s (charter version %d)", adminOwner(r), t.Key, t.CharterVersion)
+	// A new charter version is summarised in the background.
+	s.kickCharterSummaries()
 	t.Charter = "" // the caller has it; the answer is the version
 	s.writeJSON(w, http.StatusOK, t)
 }

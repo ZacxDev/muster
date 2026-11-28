@@ -5,6 +5,7 @@
 //
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix seed <owner-id> <officer> <plugin-name>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix rmplugin <owner-id> <plugin-name>
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix activity <owner-id> <officer> <n>   → prints the ids as JSON
 //
 //   - seed: for an officer the spec declared (through the admin API, so its
 //     type and def are muster's own), a plugin of that name and, as an officer
@@ -60,7 +61,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: officerfix seed|spend|ask|rmplugin …")
+		return fmt.Errorf("usage: officerfix seed|spend|ask|activity|rmplugin …")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -115,6 +116,41 @@ func run(args []string) error {
 			return fmt.Errorf("ask: %w", err)
 		}
 		fmt.Println(id)
+	case "activity":
+		// The officer full view's feed (officer-full-view.spec.ts): n finished
+		// items, a minute apart, the newest an hour ago, each with its own
+		// summary ("E2E note <i>"), and one item its schedule "morning" queued
+		// (schedule_name) and finished three hours ago. Prints the ids as JSON.
+		if len(args) != 4 {
+			return fmt.Errorf("usage: activity <owner-id> <officer> <n>")
+		}
+		n, err := strconv.Atoi(args[3])
+		if err != nil || n < 0 || n > 200 {
+			return fmt.Errorf("activity: n is 0..200")
+		}
+		out := map[string]any{}
+		var done []int64
+		for i := 0; i < n; i++ {
+			var id int64
+			if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, outcome, summary, created_at, updated_at)
+				VALUES ($1, $2, 'plugin.note', 'e2e-note-' || $3::text, 'done', 'done', 'E2E note ' || $3::text,
+				        now() - make_interval(mins => 60 + $4), now() - make_interval(mins => 60 + $4)) RETURNING id`,
+				owner, args[2], strconv.Itoa(i), n-i).Scan(&id); err != nil {
+				return fmt.Errorf("activity: item %d: %w", i, err)
+			}
+			done = append(done, id)
+		}
+		out["done"] = done
+		var fired int64
+		if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, outcome, summary, schedule_name, created_at, updated_at)
+			VALUES ($1, $2, 'scheduled.pass', 'scheduled-morning', 'done', 'no_action', 'E2E scheduled pass', 'morning',
+			        now() - interval '3 hours', now() - interval '3 hours') RETURNING id`,
+			owner, args[2]).Scan(&fired); err != nil {
+			return fmt.Errorf("activity: the fired item: %w", err)
+		}
+		out["fired"] = fired
+		b, _ := json.Marshal(out)
+		fmt.Println(string(b))
 	case "rmplugin":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: rmplugin <owner-id> <plugin-name>")
