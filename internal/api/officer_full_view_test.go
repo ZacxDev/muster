@@ -106,7 +106,9 @@ func TestItemWakeSource(t *testing.T) {
 // never split — with that instant as the next cursor; a short list has none.
 func TestCutFeedPage(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	at := func(m int, name string) timelineEntry { return timelineEntry{t0.Add(time.Duration(m) * time.Minute), name} }
+	at := func(m int, name string) timelineEntry {
+		return timelineEntry{t0.Add(time.Duration(m) * time.Minute), name}
+	}
 	names := func(p feedPage) string {
 		var out []string
 		for _, e := range p.entries {
@@ -145,5 +147,25 @@ func TestScheduleRowSaysItInWords(t *testing.T) {
 	off := visibleText(scheduleRowHTML(officerScope{Owner: 1}, "scout:alpha", builtin.Schedule{Name: "x", Cron: "*/7 * * * *", Enabled: false}, true))
 	if !strings.Contains(off, "On a custom timetable (UTC)") || !strings.Contains(off, "Switched off · has not run yet") || !strings.Contains(off, "Delete") {
 		t.Fatalf("a switched-off custom schedule: %s", off)
+	}
+}
+
+// TestSchedulePresetsReadAsTheirScheduleWill: the wizard's and the page's
+// preset choices are named by cronspec.Describe — the words How it runs
+// shows once the schedule is saved — pinned literally; none reads "custom".
+func TestSchedulePresetsReadAsTheirScheduleWill(t *testing.T) {
+	want := map[string]string{
+		"hourly":   "Every hour, on the hour",
+		"daily":    "Every day at 09:00 UTC",
+		"weekdays": "Weekdays at 09:00 UTC",
+		"weekly":   "Mondays at 09:00 UTC",
+	}
+	if len(schedulePresets) != len(want) {
+		t.Fatalf("%d presets, want %d", len(schedulePresets), len(want))
+	}
+	for _, p := range schedulePresets {
+		if got := presetLabel(p.Cron); got != want[p.Key] {
+			t.Errorf("preset %s (%s) reads %q, want %q", p.Key, p.Cron, got, want[p.Key])
+		}
 	}
 }

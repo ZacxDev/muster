@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -175,12 +176,16 @@ func TestHowItRunsSaysEachScheduleInWordsAndWhatElseWokeIt(t *testing.T) {
 	finish("plugin.reply", "r-2", "", now.Add(-2*time.Hour))
 	finish("plugin.reply", "r-old", "", now.Add(-31*24*time.Hour))
 	finish(runNowKind, runNowSubject, officers.OriginOwner, now.Add(-3*time.Hour))
-	finish("scheduled.pass", "scheduled-morning", "", now.Add(-4*time.Hour))
+	finish("scheduled.pass", "scheduled-morning", "", now.Add(-4*time.Hour)) // a look-alike: no fire queued it
+	// Each schedule's real fire (both due a week on; missed fires collapse to one).
+	if fires, err := r.store.FireDue(authz.System(context.Background()), now.Add(8*24*time.Hour), 10); err != nil || len(fires) != 2 {
+		t.Fatalf("the fires: %+v, %v", fires, err)
+	}
 	finish("custom.thing", "x-1", "", now.Add(-5*time.Hour))
 	sec = section(r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String(), "officer-schedules", "</section>")
 	for _, want := range []string{
-		`data-wake="replies" data-wake-count="2"`, `data-wake="run-now" data-wake-count="1"`, `data-wake="other" data-wake-count="1"`,
-		`data-wakes-scheduled="1"`, "In the last 30 days its schedules woke it once.",
+		`data-wake="replies" data-wake-count="2"`, `data-wake="run-now" data-wake-count="1"`, `data-wake="other" data-wake-count="2"`,
+		`data-wakes-scheduled="2"`, "In the last 30 days its schedules woke it twice.",
 	} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("How it runs lacks %q:\n%s", want, visibleText(sec))
@@ -213,9 +218,10 @@ func moreHref(page string) string {
 }
 
 // TestRecentActivityMergesItsSourcesAPageAtATime: the feed merges finished
-// work, a schedule's fire and its instructions' edits newest first; the first
+// work (a schedule's item saying which schedule) and its instructions'
+// edits newest first; the first
 // page is 20 entries with Show more, whose page holds the rest with no
-// repeat and no Show more; the Schedule chip shows only fires, the
+// repeat and no Show more; the Schedule chip shows only a schedule's items, the
 // Instructions chip only edits; a Show more does not record a look.
 //
 // 🔴 RED at origin/main: no fires, no edits, no pages, no chips.
@@ -239,9 +245,18 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 		}
 		ids = append(ids, id)
 	}
-	// A schedule's item, open: a fire (at its creation), not yet finished.
-	fired, _, err := r.store.Enqueue(ctx, 1, builtin.NewItem{Officer: rdA, Kind: "scheduled.pass", SubjectKey: "scheduled-pass"}, base.Add(-time.Hour))
+	// A schedule's fire, finished before every note: its own entry, "From
+	// schedule pass" — no separate fire entry.
+	sch, err := r.store.PutSchedule(ctx, 1, rdA, builtin.Schedule{Name: "pass", Cron: "0 9 * * *", Kind: "scheduled.pass", SubjectKey: "scheduled-pass", SkipIfLive: true, Enabled: true}, base.Add(-72*time.Hour))
 	if err != nil {
+		t.Fatal(err)
+	}
+	fires, err := r.store.FireDue(authz.System(context.Background()), *sch.NextFireAt, 10)
+	if err != nil || len(fires) != 1 || fires[0].Item == 0 {
+		t.Fatalf("the fire: %+v, %v", fires, err)
+	}
+	fired := fires[0].Item
+	if _, err := r.store.ResolveItem(ctx, 1, rdA, fired, "done", "the pass found nothing", sch.NextFireAt.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	item := func(i int) string { return "item:" + strconv.FormatInt(ids[i], 10) }
@@ -261,7 +276,7 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 	}
 	seenBefore := seenAt(t, r, rdA)
 	second := r.page(t, 1, http.MethodGet, strings.TrimSuffix(more, "#"+officerTimelineID), nil).Body.String()
-	want = []string{item(4), item(3), item(2), item(1), item(0), "fired:" + strconv.FormatInt(fired, 10)}
+	want = []string{item(4), item(3), item(2), item(1), item(0), "item:" + strconv.FormatInt(fired, 10)}
 	if got := feedEntries(second); strings.Join(got, " ") != strings.Join(want, " ") || moreHref(second) != "" {
 		t.Fatalf("the second page:\n got %v (more %q)\nwant %v and no more", got, moreHref(second), want)
 	}
@@ -270,8 +285,11 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 	}
 
 	sched := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=schedule", nil).Body.String()
-	if got := feedEntries(sched); strings.Join(got, " ") != "fired:"+strconv.FormatInt(fired, 10) {
+	if got := feedEntries(sched); strings.Join(got, " ") != "item:"+strconv.FormatInt(fired, 10) || !strings.Contains(sched, `data-timeline-schedule="pass">From schedule pass</p>`) {
 		t.Fatalf("the Schedule chip: %v", got)
+	}
+	if strings.Contains(second, "Its schedule woke it") || strings.Count(second, "data-timeline-schedule=") != 1 {
+		t.Error("a fire is drawn as an entry of its own, or a look-alike says it came from a schedule")
 	}
 	if !strings.Contains(sched, `aria-current="true" data-feed-chip="schedule"`) {
 		t.Error("the Schedule chip is not marked current")

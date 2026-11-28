@@ -119,8 +119,8 @@ func run(args []string) error {
 	case "activity":
 		// The officer full view's feed (officer-full-view.spec.ts): n finished
 		// items, a minute apart, the newest an hour ago, each with its own
-		// summary ("E2E note <i>"), and one item its schedule queued three
-		// hours ago, open. Prints the ids as JSON.
+		// summary ("E2E note <i>"), and one item its schedule "morning" queued
+		// (schedule_name) and finished three hours ago. Prints the ids as JSON.
 		if len(args) != 4 {
 			return fmt.Errorf("usage: activity <owner-id> <officer> <n>")
 		}
@@ -142,8 +142,9 @@ func run(args []string) error {
 		}
 		out["done"] = done
 		var fired int64
-		if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, created_at, updated_at)
-			VALUES ($1, $2, 'scheduled.pass', 'scheduled-morning', now() - interval '3 hours', now() - interval '3 hours') RETURNING id`,
+		if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, outcome, summary, schedule_name, created_at, updated_at)
+			VALUES ($1, $2, 'scheduled.pass', 'scheduled-morning', 'done', 'no_action', 'E2E scheduled pass', 'morning',
+			        now() - interval '3 hours', now() - interval '3 hours') RETURNING id`,
 			owner, args[2]).Scan(&fired); err != nil {
 			return fmt.Errorf("activity: the fired item: %w", err)
 		}

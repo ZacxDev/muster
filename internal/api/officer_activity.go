@@ -25,9 +25,10 @@ import (
 // of its recent activity and recent actions"), replacing "What it did": ONE
 // feed, newest first, of
 //
-//   - its work: each item it finished, and each it is working on now;
+//   - its work: each item it finished, and each it is working on now (an
+//     item a schedule queued says "From schedule <name>":
+//     officer_items.schedule_name, 0194);
 //   - what it sent: each post, reply, message, follow or like its plugin sent;
-//   - its schedules' fires: each item a schedule queued;
 //   - what its chief did to it (its audit rows);
 //   - each change of its instructions (officer_types.charter_edits, 0194).
 //
@@ -39,12 +40,12 @@ import (
 // into an in-place append (hx-select of the next page's rows).
 //
 // FILTERS are chips (?activity_kind=): one kind, or all. Each kind reads only
-// its own sources.
+// its own sources; Schedule is the work its schedules queued.
 //
 // The "new since last look" mark (officer_seen, MarkSeen) is kept, on what
 // it always marked — finished work, what it sent, its chief's acts: what the
-// Officers list's "N new" counts. A pick-up, a schedule fire and an
-// instructions change are context, never marked. The page records the look
+// Officers list's "N new" counts. A pick-up and an instructions change are
+// context, never marked. The page records the look
 // only when it is drawn for itself, never for a Show more.
 // ---------------------------------------------------------------------------
 
@@ -185,15 +186,12 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			entries = append(entries, timelineEntry{at, sentEntryHTML(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0))})
 		}
 	}
-	var events []string
-	if q.wants(feedWork) {
-		events = append(events, builtin.EventFinished, builtin.EventWorking)
-	}
-	if q.wants(feedSchedule) {
-		events = append(events, builtin.EventFired)
-	}
-	if len(events) > 0 {
-		items, err := s.officerStore.ActivityItems(ctx, sc.Owner, v.ID, events, before, n)
+	// Its work: every item for All and Work; for Schedule, only the items a
+	// schedule queued (schedule_name), each drawn as its own entry with the
+	// schedule's name — a fire is not an entry of its own.
+	if q.wants(feedWork) || q.kind == feedSchedule {
+		items, err := s.officerStore.ActivityItems(ctx, sc.Owner, v.ID, []string{builtin.EventFinished, builtin.EventWorking},
+			q.kind == feedSchedule, before, n)
 		if err != nil {
 			return feedPage{}, err
 		}
@@ -210,8 +208,6 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 					link = showSessionHTML(showSession(itemorigin.Origin{}, it.ClaimedBy), false)
 				}
 				entries = append(entries, timelineEntry{it.At, workingEntryHTML(it, link)})
-			case builtin.EventFired:
-				entries = append(entries, timelineEntry{it.At, firedEntryHTML(it)})
 			}
 		}
 	}
@@ -433,6 +429,7 @@ func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 	title := itemKindWords(it.Kind) + ": " + itemOutcomeWords(it.Status, it.Outcome)
 	var b strings.Builder
 	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) + `">` + entryHead(title, it.At, fresh))
+	b.WriteString(fromScheduleHTML(it))
 	if it.Summary != "" {
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-timeline-summary>` + esc(truncateRunes(it.Summary, 400)) + `</p>`)
 	}
@@ -449,14 +446,16 @@ func workingEntryHTML(it builtin.ActivityItem, link string) string {
 		title = "Waiting on an answer: " + lowerFirstWord(itemKindWords(it.Kind))
 	}
 	return `<li class="flex flex-col gap-1 py-3" data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) + `">` +
-		entryHead(title, it.At, false) + entryFoot(link, itemSheet("timeline-working-"+id+"-info", it)) + `</li>`
+		entryHead(title, it.At, false) + fromScheduleHTML(it) + entryFoot(link, itemSheet("timeline-working-"+id+"-info", it)) + `</li>`
 }
 
-// firedEntryHTML is an item one of its schedules queued.
-func firedEntryHTML(it builtin.ActivityItem) string {
-	id := strconv.FormatInt(it.ID, 10)
-	return `<li class="flex flex-col gap-1 py-3" data-timeline-entry="fired" data-timeline-item="` + id + `">` +
-		entryHead("Its schedule woke it", it.At, false) + entryFoot("", itemSheet("timeline-fired-"+id+"-info", it)) + `</li>`
+// fromScheduleHTML is an item entry's "From schedule <name>" line, "" for an
+// item no schedule queued.
+func fromScheduleHTML(it builtin.ActivityItem) string {
+	if it.Schedule == "" {
+		return ""
+	}
+	return `<p class="text-xs text-fg2" data-timeline-schedule="` + html.EscapeString(it.Schedule) + `">From schedule ` + html.EscapeString(it.Schedule) + `</p>`
 }
 
 // charterEditEntryHTML is a change of its instructions.
@@ -472,9 +471,6 @@ func charterEditEntryHTML(e builtin.CharterEdit) string {
 // itemSheet is an item entry's ⓘ: its ids in the store's own terms.
 func itemSheet(id string, it builtin.ActivityItem) ui.InfoSheet {
 	code := "item " + strconv.FormatInt(it.ID, 10) + " · " + it.Kind + " · " + it.SubjectKey
-	if it.Schedule != "" {
-		code += " · schedule " + it.Schedule
-	}
 	if it.ClaimedBy != "" {
 		code += " · " + it.ClaimedBy
 	}

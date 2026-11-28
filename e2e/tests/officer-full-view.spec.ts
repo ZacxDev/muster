@@ -17,7 +17,8 @@ import { startServer, Running } from '../lib/server';
 //     and the head then shows the NEW charter's summary;
 //   - How it runs lists its schedule in words ("Weekdays at 09:00 UTC");
 //   - Recent activity shows 20 entries and Show more appends the rest in
-//     place; the Schedule chip narrows it to the schedule's fire.
+//     place; the Schedule chip narrows it to the item its schedule queued
+//     ("From schedule morning").
 //
 // The officer is MUSTER_OFFICERS's (a builtin pod officer), its type, def
 // and schedule put through the admin API; its history is the fixture's
@@ -154,18 +155,18 @@ for (const vp of vps) {
       expect((await more.boundingBox())!.height, 'Show more is a 44px target').toBeGreaterThanOrEqual(44);
       const url = page.url();
       await more.click();
-      // One instructions entry (its type's put) + every item + the fire.
+      // One instructions entry (its type's put) + every item + the schedule's.
       await expect(entries).toHaveCount(1 + ITEMS + 1);
       await expect(tl.locator('[data-feed-more-link]')).toHaveCount(0);
       expect(page.url(), 'Show more stayed on the page (in place)').toBe(url);
-      await expect(tl.locator(`[data-timeline-entry="fired"][data-timeline-item="${ids.fired}"]`)).toHaveText(/Its schedule woke it/);
+      await expect(tl.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveText('From schedule morning');
       await expect(tl.locator(`[data-timeline-item="${ids.done[0]}"] [data-timeline-summary]`)).toHaveText('E2E note 0');
 
-      // The Schedule chip: only the fire.
+      // The Schedule chip: only the item its schedule queued.
       await tl.locator('[data-feed-chip="schedule"]').click();
       await page.waitForURL((u) => u.searchParams.get('activity_kind') === 'schedule');
       await expect(page.locator('#officer-timeline [data-timeline] > li[data-timeline-entry]')).toHaveCount(1);
-      await expect(page.locator('#officer-timeline [data-timeline-entry="fired"]')).toHaveCount(1);
+      await expect(page.locator(`#officer-timeline [data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveCount(1);
       await noSidewaysScroll(page);
 
       // The charter: collapsed, opened, edited, saved.

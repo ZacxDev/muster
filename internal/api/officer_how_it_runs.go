@@ -67,7 +67,7 @@ var wakeLabels = map[string]string{
 }
 
 // itemWakeSource is THE rule for where one of an officer's items came from:
-// a schedule (builtin's scheduledItemSQL), a Run now — the person's
+// a schedule (its recorded officer_items.schedule_name: never inferred), a Run now — the person's
 // (run-now) or the chief's (chiefRunNowSubject) — work the owner queued
 // (origin owner: the command line, officer_item_enqueue), a plugin's message
 // (plugin.*), a refused draft's follow-up, a stopped session (the session
@@ -256,7 +256,7 @@ func scheduleAddFormHTML(sc officerScope, officer string) string {
 	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(officer)+"/schedules") + `" class="flex flex-col gap-2" id="officer-schedule-add">` + sc.ownerField() + `
 <label for="schedule-preset" class="text-sm font-medium text-fg">Add a schedule</label><select id="schedule-preset" name="schedule_preset" class="` + adminInput + `">`)
 	for _, p := range schedulePresets {
-		b.WriteString(`<option value="` + p.Key + `">` + esc(p.Label) + `</option>`)
+		b.WriteString(`<option value="` + p.Key + `">` + esc(presetLabel(p.Cron)) + `</option>`)
 	}
 	b.WriteString(`<option value="custom">Custom…</option></select>
 <label for="schedule-cron" class="text-xs text-fg2">Custom: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5">

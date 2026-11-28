@@ -25,6 +25,13 @@
 --       charter_version, and the trigger records each bump — so a new writer
 --       cannot forget to.
 --
+--   officer_items.schedule_name  the name of the schedule whose fire queued
+--       the item (FireDue writes it; nothing else does), NULL for every item
+--       a schedule did not queue — and for every item queued before 0194:
+--       those are NOT guessed at (a kind and subject match is not proof), so
+--       an old schedule fire counts as "not a schedule's". Kept when the
+--       schedule is deleted: it is the fire's record, not a reference.
+--
 --   officer_items_created   (owner_id, officer, created_at): the page's "What
 --       else wakes it" (the last 30 days' items by where they came from) and
 --       its schedule fires.
@@ -46,6 +53,7 @@
 --   DROP INDEX IF EXISTS public.officer_items_created;
 --   DROP INDEX IF EXISTS public.officer_items_finished;
 --   DROP INDEX IF EXISTS public.plugin_reply_drafts_officer_sent;
+--   ALTER TABLE public.officer_items DROP COLUMN IF EXISTS schedule_name;
 --   ALTER TABLE public.officer_types DROP COLUMN IF EXISTS charter_summary,
 --       DROP COLUMN IF EXISTS charter_summary_version, DROP COLUMN IF EXISTS charter_summary_at,
 --       DROP COLUMN IF EXISTS charter_summary_error, DROP COLUMN IF EXISTS charter_summary_attempt_version,
@@ -66,6 +74,10 @@ ALTER TABLE public.officer_types
     ADD COLUMN IF NOT EXISTS charter_summary_attempt_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS charter_edits JSONB NOT NULL DEFAULT '[]'
         CONSTRAINT officer_types_charter_edits_array CHECK (jsonb_typeof(charter_edits) = 'array');
+
+ALTER TABLE public.officer_items
+    ADD COLUMN IF NOT EXISTS schedule_name TEXT
+        CONSTRAINT officer_items_schedule_name_len CHECK (length(schedule_name) BETWEEN 1 AND 63);
 
 -- Every change of charter_version (and a type created with a charter) is one
 -- entry, newest first, the list cut to its newest 50.

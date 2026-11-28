@@ -16,14 +16,16 @@ import (
 // charter updates"). The rules are the store's (builtin charter_summary.go);
 // this is the loop that runs them and the model they call:
 //
-//   - ASYNC. A charter Save never waits for the model: it kicks the loop
-//     (kickCharterSummaries) and the page says "Summary is being written…"
+//   - ASYNC. A charter write never waits for the model: every writer in
+//     this server — the page's Save, the admin API's type put, a team's type
+//     put, the declared-officer create and update — kicks the loop
+//     (kickCharterSummaries), and the page says "Summary is being written…"
 //     until the summary for its version is stored.
-//   - PERIODIC AND AT BOOT. The loop also runs every
-//     charterSummaryInterval and once at start, so a type with a charter but
-//     no summary (made before 0194, or by the admin API or the chief, which
-//     do not kick) is backfilled, and a failed one is retried after the
-//     store's back-off.
+//   - PERIODIC AND AT BOOT. A kick wakes only this replica's loop, so the
+//     loop also runs every charterSummaryInterval and once at start: a write
+//     another replica made, and a type with a charter but no summary (made
+//     before 0194), are picked up there, and a failed one is retried after
+//     the store's back-off.
 //   - THE OWNER'S OWN KEY. ext.CharterSummarizer is the focus summarizer's
 //     client (focus.ScaleDown.SummarizeCharter: the same model, MUSTER_FOCUS_
 //     MODEL, on credentials.Plane.OpenRouterKey), called acting as the type's

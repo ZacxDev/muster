@@ -16,6 +16,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/cronspec"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -754,13 +755,18 @@ type formValues struct {
 	Kept *officers.Declaration
 }
 
-// schedulePresets are the wizard's named schedules (cron, UTC).
-var schedulePresets = []struct{ Key, Label, Cron string }{
-	{"hourly", "Every hour", "0 * * * *"},
-	{"daily", "Every day at 09:00 UTC", "0 9 * * *"},
-	{"weekdays", "Weekdays at 09:00 UTC", "0 9 * * 1-5"},
-	{"weekly", "Mondays at 09:00 UTC", "0 9 * * 1"},
+// schedulePresets are the wizard's named schedules (cron, UTC). Their words
+// are cronspec.Describe's (presetLabel) — the same words the page's How it
+// runs shows for the schedule once saved, from one place.
+var schedulePresets = []struct{ Key, Cron string }{
+	{"hourly", "0 * * * *"},
+	{"daily", "0 9 * * *"},
+	{"weekdays", "0 9 * * 1-5"},
+	{"weekly", "0 9 * * 1"},
 }
+
+// presetLabel is a preset's words (cronspec.Describe of its cron).
+func presetLabel(cron string) string { return cronspec.Describe(cron) }
 
 // presetCron is preset's cron ("" for custom or unknown).
 func presetCron(key string) string {
@@ -1291,7 +1297,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 		b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="wake" value="schedule" required` + checkedIf(f.Wake == "schedule") + describedBy(errs, "wake") + ` class="mt-1"><span class="text-sm text-fg">On a schedule</span></label>
 <div class="pl-5 flex flex-col gap-2"><label for="officer-preset" class="sr-only">Schedule</label><select id="officer-preset" name="schedule_preset" class="` + adminInput + `">`)
 		for _, p := range schedulePresets {
-			b.WriteString(`<option value="` + p.Key + `"` + map[bool]string{true: " selected", false: ""}[f.Preset == p.Key] + `>` + esc(p.Label) + `</option>`)
+			b.WriteString(`<option value="` + p.Key + `"` + map[bool]string{true: " selected", false: ""}[f.Preset == p.Key] + `>` + esc(presetLabel(p.Cron)) + `</option>`)
 		}
 		b.WriteString(`<option value="custom"` + map[bool]string{true: " selected", false: ""}[f.Preset == "custom"] + `>Custom…</option></select>
 <label for="officer-cron" class="text-xs text-fg2">Custom schedule: five fields, minute hour day month weekday, in UTC</label>

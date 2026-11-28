@@ -326,8 +326,10 @@ without reading its settings:
   wakes it. Nothing here adds a trigger.
 
   Where an item came from is read from the item itself: an item one of its
-  schedules queued carries that schedule's kind and subject and no owner
-  origin (`officer_items.origin`, 0142); a Run now is a `manual.run` item,
+  schedules queued records that schedule's name (`officer_items.
+  schedule_name`, written by the schedule's fire alone, 0194 — kept when the
+  schedule is deleted; an item from before 0194 has none and is not counted
+  as a schedule's, rather than guessed at); a Run now is a `manual.run` item,
   yours (`run-now`, origin owner) or your chief's (`chief-run-now`); work
   you queued from the command line or a session carries origin owner; a
   plugin's message is a `plugin.*` kind.
@@ -336,13 +338,14 @@ without reading its settings:
 everything that happened to it: work it finished (each item's kind and how
 it ended, with the officer's own summary) and work it is on now; what it
 sent (*Posted on X*, the text, and **See the post** where muster can build
-the address — an X post's id); each time a schedule woke it; what your
+the address — an X post's id); what your
 [chief](chief.md#your-officers) did to it (*Your chief paused it*, *Your
 chief sent it a message*, with the message); and each change of its
 instructions (*Its instructions changed: now version 3*, recorded by the
 database whatever made the change: the page, the admin API, the chief or the
-wizard). Today's spend heads it. Chips filter it to **Work**, **Sent**,
-**Schedule**, **Chief** or **Instructions**. It shows 20 entries at a time;
+wizard). Work one of its schedules queued says *From schedule <name>*.
+Today's spend heads it. Chips filter it to **Work**, **Sent**, **Schedule**
+(the work its schedules queued), **Chief** or **Instructions**. It shows 20 entries at a time;
 **Show more** adds the next 20 in place (a plain link without JavaScript).
 What it sent, and work it is on now, have **Show session**, opening the
 conversation of the copy that did it. Work finished, sent, or done by your
