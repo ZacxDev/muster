@@ -627,6 +627,11 @@ type NewOutbound struct {
 	// Context is what a reply answers, as the officer read it upstream
 	// (reply_context.go): only a reply carries one, and it is optional.
 	Context *ReplyContext
+	// ContentEntry is the content entry a post is filed for
+	// (content_sets.go): an entry of an approved set of this plugin and
+	// officer. 0 for none. Naming one never refuses the filing on the set's
+	// rules: a draft that does not meet them is an ordinary pending draft.
+	ContentEntry int64
 }
 
 // validate checks every field but the body (ScreenOutbound's).
@@ -669,6 +674,8 @@ func (in NewOutbound) validate() error {
 		return invalid("reason is at most %d characters", MaxReasonRunes)
 	case in.Context != nil && in.Target.Kind != TargetReply:
 		return invalid("only a reply carries context: the post or message it answers")
+	case in.ContentEntry < 0 || (in.ContentEntry > 0 && in.Target.Kind != TargetPost):
+		return invalid("only a post names a content_entry")
 	}
 	if in.Context != nil {
 		if err := in.Context.validate(); err != nil {
@@ -787,6 +794,13 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 				}
 			}
 		}
+		var contentEntry *int64
+		if in.ContentEntry > 0 {
+			if err := contentEntryForFiling(ctx, tx, ownerID, p.ID, in.Officer, in.ContentEntry); err != nil {
+				return err
+			}
+			contentEntry = &in.ContentEntry
+		}
 		if in.ItemID != nil {
 			// 🔴 THE ITEM WAITS ON THE DRAFT, IN THIS TRANSACTION: the instance
 			// must hold it under a live lease now (checked under the item's row
@@ -826,20 +840,20 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at, check_state, check_due_at,
 			                                 plugin_id, venue, target_kind, target_ref, media_refs, officer, officer_item_id,
 			                                 because_ref, contact_id, outreach_reason, reply_context,
-			                                 origin_agent_id, origin_session_id, origin_message_id)
+			                                 origin_agent_id, origin_session_id, origin_message_id, content_entry_id)
 			VALUES ($1, NULL, $2, $3, $4, now() + make_interval(secs => $5), 'awaiting', now() + make_interval(secs => $5),
 			        $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), $14, nullif($15, ''), $16::jsonb,
-			        $17, $18, $19) RETURNING `+draftCols,
+			        $17, $18, $19, $20) RETURNING `+draftCols,
 			ownerID, agentID, cutRunes(agentName, 100), body, DraftTTL.Seconds(),
 			p.ID, in.Venue, in.Target.Kind, ref, media, in.Officer, in.ItemID, in.BecauseRef, reached.Contact, strings.TrimSpace(in.Reason),
-			replyContext, origin[0], origin[1], origin[2]))
+			replyContext, origin[0], origin[1], origin[2], contentEntry))
 		if err != nil {
 			return err
 		}
 		return audit(ctx, tx, "plugin.draft.filed", DraftObject(d.ID), map[string]any{
 			"outbound": true, "plugin_id": p.ID, "officer": in.Officer, "agent_id": agentID, "venue": in.Venue,
 			"target_kind": in.Target.Kind, "media_refs": media, "item_id": in.ItemID, "because_ref": in.BecauseRef, "contact_id": reached.Contact,
-			"reply_context": in.Context != nil,
+			"reply_context": in.Context != nil, "content_entry_id": contentEntry,
 		})
 	})
 	if err != nil {

@@ -388,6 +388,16 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0195 (plugin_content_sets, plugin_content_entries), when this schema
+    -- has them; same reason as 0011.
+    IF to_regclass('public.plugin_content_sets') IS NOT NULL THEN
+        ALTER TABLE public.plugin_content_sets NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_sets DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_sets ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.plugin_content_entries NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_entries DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_entries ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0158 (fleet_actions), when this schema has it; same reason as 0011.
     IF to_regclass('public.fleet_actions') IS NOT NULL THEN
         ALTER TABLE public.fleet_actions NO FORCE ROW LEVEL SECURITY;

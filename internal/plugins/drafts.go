@@ -195,6 +195,16 @@ type Draft struct {
 	// recorded this draft's failed result (FinishDraft), like Refusal: never
 	// stored, never read back. internal/api acts on it.
 	Retry RetryDecision `json:"-"`
+	// ContentEntryID is the content entry an outbound post was filed for
+	// (migration 0195, content_sets.go); nil for every other draft.
+	ContentEntryID *int64 `json:"contentEntryId,omitempty"`
+	// ContentApproved and ContentRefusal are what CheckDraft DECIDED for a
+	// draft filed for a content entry, in the transaction that recorded its
+	// sendable verdict: approved with no click (the owner's standing
+	// approval of the set), or why not. Never stored; internal/api acts on
+	// them.
+	ContentApproved bool   `json:"-"`
+	ContentRefusal  string `json:"-"`
 }
 
 // RetryDecision is what FinishDraft decided about retrying a failed outbound
@@ -645,7 +655,7 @@ const draftCols = `id, owner_id, message_id, agent_id, agent_name, body, status,
 	plugin_id, venue, target_kind, target_ref, media_refs, media, officer, officer_item_id, approved_body_sha256, approved_media_sha256,
 	decision_reason, requested_by_user, because_ref, contact_id, outreach_reason,
 	retry_of, attempt, not_before, retry_last_detail, nothing_sent, auto_from, reply_context,
-	origin_agent_id, origin_session_id, origin_message_id`
+	origin_agent_id, origin_session_id, origin_message_id, content_entry_id`
 
 func draftDest(d *Draft, st *string) []any {
 	return []any{&d.ID, &d.OwnerID, (*zeroIfNull)(&d.MessageID), &d.AgentID, &d.AgentName, &d.Body, st, &d.CreatedAt, &d.ExpiresAt,
@@ -654,7 +664,7 @@ func draftDest(d *Draft, st *string) []any {
 		&d.PluginID, &d.Venue, &d.TargetKind, &d.TargetRef, &d.MediaRefs, &d.Media, &d.Officer, &d.OfficerItemID,
 		&d.ApprovedBodySHA256, &d.ApprovedMediaSHA256, &d.DecisionReason, &d.RequestedByUser, &d.BecauseRef, &d.ContactID, &d.OutreachReason,
 		&d.RetryOf, &d.Attempt, &d.NotBefore, &d.RetryLastDetail, &d.NothingSent, &d.AutoFrom, &d.ReplyContext,
-		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID)}
+		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.ContentEntryID}
 }
 
 // zeroIfNull scans a nullable bigint as 0 for NULL: an outbound draft's
@@ -1644,6 +1654,13 @@ func (s *PGStore) FinishDraft(ctx context.Context, pluginID, draftID int64, r Dr
 			}
 			return nil
 		}
+		if d.IsOutbound() {
+			// A content entry's post: its reference, on the entry
+			// (content_sets.go), for the officer's Content tab.
+			if err := contentSentTx(ctx, tx, d, r.ExternalRef); err != nil {
+				return err
+			}
+		}
 		if d.IsOutbound() && d.ContactID != nil && s.officers != nil {
 			// The person was reached: an outreach event on them, in this
 			// transaction (outreach.go), so the guards see it at once.
@@ -1977,6 +1994,30 @@ func (s *PGStore) CheckDraft(ctx context.Context, pluginID, draftID int64, v Dra
 			return err
 		}
 		fresh = true
+		if v.Sendable && d.ContentEntryID != nil {
+			// 🔴 A DRAFT FILED FOR A CONTENT ENTRY (content_sets.go): approved
+			// with no click only if every rule holds, in this transaction —
+			// in a savepoint, so a failure of any part leaves the verdict
+			// written and the draft an ordinary pending one for its owner.
+			sp, err := tx.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			got, why, aerr := s.autoApproveContentTx(ctx, sp, d)
+			switch {
+			case aerr != nil:
+				_ = sp.Rollback(ctx)
+				d.ContentRefusal = "the content set's rules could not be read: " + aerr.Error()
+			case why != "":
+				_ = sp.Rollback(ctx)
+				d.ContentRefusal = why
+			default:
+				if err := sp.Commit(ctx); err != nil {
+					return err
+				}
+				d = got
+			}
+		}
 		if !v.Sendable {
 			d.Refusal, err = refuseRouteDraftTx(ctx, tx, d, v.Detail)
 			return err
