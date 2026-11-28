@@ -785,7 +785,7 @@ function revShow(x,keep){for(var i=0;i<revs.length;i++)revs[i].show(x);if(keep)s
 function revOne(sec){
  var id=sec.getAttribute("data-muster-component"),req=sec.hasAttribute("data-muster-required"),key="v"+RVER+":"+id,
   DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],rk=[],
-  RANK=sec.hasAttribute("data-muster-rank"),savedSig=null,busy=false,touched=false,keepAt=0,i;
+  RANK=sec.hasAttribute("data-muster-rank"),heldRb=null,heldAt=0,savedSig=null,busy=false,touched=false,keepAt=0,i;
  for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",
   tg:li.querySelector(".mp-review-toggle"),body:li.querySelector(".mp-review-body"),said:li.querySelector("[data-muster-said]"),
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
@@ -828,13 +828,18 @@ function revOne(sec){
   for(j=0;j<rclears.length;j++)rclears[j].disabled=!c[rclears[j].getAttribute("data-muster-rank-clear")];
  }
  // rankTap is a press of item k's badge: the next number in its group, or,
- // ranked, its number taken away. The badge then holds a press for the
- // landing window, as a control the keyboard lands on does: a double press
- // or double tap ranks once, never ranks and unranks.
+ // ranked, its number taken away. The badge then holds a press of ITSELF
+ // for the landing window (a press inside it starts it again): a double
+ // press or double tap ranks once, never ranks and unranks. It is the
+ // badge's own hold, not the SDK's landing window (landEl), which would
+ // also swallow a Ctrl+Enter in it: Ctrl/⌘+Enter on a badge just pressed
+ // still saves.
  function rankTap(k){
+  var b=items[k].rb,t=Date.now();
+  if(b&&b===heldRb&&t-heldAt<` + landMs + `){heldAt=t;return;}
   if(busy||!canRank(k))return;touched=true;
   if(rk[k])unrank(k);else{var m=0;for(var j=0;j<n;j++)if(items[j].g===items[k].g&&rk[j]>m)m=rk[j];rk[k]=m+1;}
-  paintRanks();paint();keep();landEl=items[k].rb;landAt=Date.now();
+  paintRanks();paint();keep();heldRb=b;heldAt=t;
  }
  function clearRanks(g){if(busy)return;touched=true;for(var j=0;j<n;j++)if(items[j].g===g)rk[j]=0;paintRanks();paint();keep();}
  function paint(){

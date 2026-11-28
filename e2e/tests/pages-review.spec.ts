@@ -458,11 +458,38 @@ test.describe('ranking', () => {
     await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
     await expect(badge(f, 'a-2'), 'Enter ranks').toHaveText('1');
-    await page.waitForTimeout(700);
-    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit'));
+    // Ctrl+Enter at once — inside the badge's hold — still saves: the hold
+    // is the badge's own press, never the review's Save.
+    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit'), { timeout: 5_000 });
     await page.keyboard.press('Control+Enter');
-    expect((await answered).status(), 'Ctrl+Enter on a badge saves').toBe(200);
+    expect((await answered).status(), 'Ctrl+Enter right after a rank press saves').toBe(200);
     await expect(f.locator('.mp-review-bar [data-muster-status]')).toHaveText('Saved.');
+  });
+
+  test('a reload makes an inconsistent kept rank set 1 to k again, per group', async ({ page }) => {
+    let f = await openRank(page);
+    // Kept state no page of this version writes: Module A ranked 3 and 1 (a
+    // gap), a rank on undecided b-1, and b-2's lone 5. The shell keeps a
+    // review under "muster-picks:<path>|v<version>:<id>".
+    await page.evaluate(() => {
+      sessionStorage.setItem('muster-picks:' + location.pathname + '|v1:ranked', JSON.stringify({
+        d: { 'a-1': 'approve', 'a-2': 'approve', 'a-3': 'change', 'b-2': 'approve' },
+        n: { 'a-3': 'A shorter hook' },
+        r: { 'a-1': 3, 'a-3': 1, 'b-1': 2, 'b-2': 5 },
+        h: null,
+      }));
+    });
+    await page.reload();
+    f = page.frameLocator('iframe#page');
+    await expect(f.locator('.mp-review-bar [data-muster-progress]')).toHaveText('4 of 7 decided');
+    await expect
+      .poll(() => ranks(f), 'each group is 1 to k again; the undecided item has none')
+      .toEqual({ 'a-1': '2', 'a-2': 'Rank', 'a-3': '1', 'a-4': '–', 'b-1': '–', 'b-2': '1', 'b-3': '–' });
+    await expect(rankCount(f, 1)).toHaveText('2 of 3 ranked');
+    await expect(rankCount(f, 2)).toHaveText('1 of 1 ranked');
+    // And the next tap in Module A is 3.
+    await badge(f, 'a-2').click();
+    await expect(badge(f, 'a-2')).toHaveText('3');
   });
 });
 
