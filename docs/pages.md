@@ -37,8 +37,8 @@ proves). Any other page reads as `no such page`.
 
 | tool | what it does |
 |---|---|
-| `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current. Links keep working and show it. You are notified of each version: *Page updated: <title> (v<N>)*, opening that version, under its own toggle `page_updated` — at most 6 per 10 minutes from one agent or session, the newer replacing the older on your device ([push.md](push.md#an-agent-notifies-you)). |
+| `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 2048 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
+| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. You are notified of each version: *Page updated: <title> (v<N>)*, opening that version, under its own toggle `page_updated` — at most 6 per 10 minutes from one agent or session, the newer replacing the older on your device ([push.md](push.md#an-agent-notifies-you)). |
 | `page_get{page_id}` | Title, versions, links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages. |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
@@ -57,7 +57,7 @@ for a file,
 
 ## Blocks
 
-A version is a list of blocks, at most 100 and 512 KiB as JSON. An unknown
+A version is a list of blocks, at most 100 and 2 MiB as JSON. An unknown
 field, or a field the block's type does not take, is refused with a sentence
 naming it.
 
@@ -71,6 +71,7 @@ naming it.
 | `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}` |
 | `html` | `html` (≤ 256 KiB) | anything its script sends |
 | `gallery` | `id`, `label`, `items` (1 to 200: `asset`, `caption`, `group`), `pick` (`multiple`, `required`, `submit_label`), `layout` | with `pick`: `{picks: [{index, asset, caption}]}` ([below](#gallery)) |
+| `review` | `id`, `label`, `items` (1 to 500: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `required`, `submit_label` | `{decisions: [{id, decision, note?}]}`, the decided items only ([below](#review)) |
 
 A component's `id` is a letter followed by up to 63 letters, digits, `_` or
 `-`, unique on the page; `custom` is reserved. muster checks every submit
@@ -119,6 +120,84 @@ Many images to compare and pick from, on a phone:
   that order. Very many picks with long captions can pass a submit's 32 KiB
   and are refused.
 
+### Review
+
+Many items to decide one by one — posts to approve, drafts, rows — each
+with its own text, on one page:
+
+```json
+{"type": "review", "id": "posts", "label": "96 posts to approve",
+ "variants": ["ES", "EN"],
+ "items": [{"id": "tip-01", "group": "Module A", "title": "Tip 1: five steps",
+            "body": {"ES": "<markdown>", "EN": "<markdown>"}, "meta": "Source: notes"}],
+ "decisions": ["approve", "change", "drop"], "submit_label": "Save decisions"}
+```
+
+- `items` is 1 to 500. An item's `id` is a component id (a letter, then up
+  to 63 letters, digits, `_` or `-`), unique in the review: it is what a
+  decision names. `title` is one line of at most 200 characters. `body` is
+  markdown, drawn like a markdown block's (the page's
+  [images](#images-and-video) included), at most 64 KiB: a string, or with
+  `variants` an object of one markdown per variant — every variant, no
+  other key. A string body shows the same in every variant. `meta` is an
+  optional one-line markdown note under the body (a source line). A heading
+  is drawn wherever an item's `group` differs from the item before it, so
+  keep a group's items together.
+- `decisions` is a subset of `approve`, `change` and `drop` (all three when
+  left out); the buttons are drawn in that order. `variants` (2 to 6 labels,
+  each at most 24 characters) draws a switch at the top of the review —
+  **ES | EN** — that flips every item's body at once; the choice is kept for
+  the page in this browser tab, across its versions.
+- Each item is a row: its title, which unfolds its body, and **Approve**,
+  **Change** and **Drop**. The first undecided item starts unfolded. A press
+  marks the item at once and sends nothing (a second press of the same
+  button takes it back). After **Approve** or **Drop** the row folds and the
+  next undecided item unfolds and takes the keyboard. **Change** opens a
+  note, *What should change?* (required, at most 2000 characters).
+- **Approve all remaining**, for the whole review and under each group's
+  heading, approves only the items in its scope that have no decision yet:
+  one already decided keeps its decision.
+- The counter (*34 of 96 decided*) and **Save** sit in a bar that stays at
+  the bottom of the screen while the review scrolls. Save sends one submit of
+  the decided items only; with `required` it first asks for every item to be
+  decided, and a Change needs its note. Unsaved decisions and notes survive a
+  reload (per browser tab and page version). Saving again sends a fresh
+  response.
+- A Save is stored as `{"decisions": [{"id": "tip-01", "decision":
+  "change", "note": "a shorter hook"}]}`, in the items' order. Its push says
+  how many of each were decided (*12 approved, 3 to change, 1 dropped*),
+  never an item or a note; `page_responses` hands it over like any other
+  response. A review's data may be up to 2.5 MiB (every other component's,
+  32 KiB).
+- It is muster's own component, not an `html` block: a page of reviews and
+  other built-in blocks sends from your own view without
+  [*Send as you?*](#the-owners-view).
+
+**A long review belongs on the page.** 500 items of ~1.5 KB in two variants
+is about 1.6 MiB, inside a version's 2 MiB: put it in a review block rather
+than moving it off the page because it is long.
+
+### Blocks from a file
+
+A mirrored Claude Code session may give `page_create` and `page_update`
+`blocks_path` in place of `blocks`: a JSON file of the blocks array, relative
+to the session's working directory (or absolute inside it). Exactly one of
+the two is taken. `muster-mirror` on the session's machine reads the file —
+resolved as [`page_asset_upload`'s `path`](#images-and-video) is: after
+symlinks, inside the working directory, never a hidden file — and sends its
+contents as `blocks`, which muster checks like any others. A file over
+4096 KiB is refused with its size and the cap (*the file is 4097 KiB;
+blocks_path takes at most 4096 KiB*), as is a file that is not JSON. A
+dispatched agent is not offered it; a `blocks_path` that reaches muster
+itself (a `muster-mirror` older than it) is refused, saying so.
+
+### On this page
+
+A page with three or more headings — a markdown block's `##` and a review's
+group headings — gets a small **On this page** list of them at the top. Each
+is a link inside the page that scrolls to its heading. On a phone the list
+is one row you unfold.
+
 ### The SDK
 
 Every page carries a small script:
@@ -165,7 +244,7 @@ shell may frame it (`frame-ancestors 'self'`).
 
 The page's author attaches an image or a video **once**, and its blocks refer
 to it: a page can then carry full-size review media and short clips that a
-`data:` URI (inside the 512 KiB a version may hold) cannot.
+`data:` URI (inside the 2 MiB a version may hold) cannot.
 
 | | |
 |---|---|
@@ -221,7 +300,7 @@ Not drawn: an `http(s)` address (the frame has no network), an SVG
 (`data:image/svg+xml`) or any other `data:` type, a `data:` URI that is not
 base64, and the syntax inside a code span or a fenced block (shown as code,
 as written). An html block may use any `data:` URI the frame's policy allows.
-An inline image counts toward the 512 KiB a version may hold; a large one is
+An inline image counts toward the 2 MiB a version may hold; a large one is
 an asset.
 
 ### Written for a phone
@@ -572,8 +651,9 @@ muster's own components can be answered without the mouse, on any page:
 
 - **Tab** walks every control in page order: each option of a choice (a
   single choice is one stop; the arrow keys move between its options), the
-  fields, **Approve** and **Decline**, a gallery's **Pick** buttons, then the
-  component's submit. The control with the keyboard has a visible ring.
+  fields, **Approve** and **Decline**, a gallery's **Pick** buttons, a
+  review's item toggles and decision buttons, then the component's submit.
+  The control with the keyboard has a visible ring.
 - **Space** picks the option or presses the button that has the keyboard.
   **Approve** and **Decline** send that decision at once (one press, one
   decision, as a click).
@@ -589,6 +669,12 @@ muster's own components can be answered without the mouse, on any page:
   `html` block that is the whole loop: Space, Ctrl+Enter, the next ask. On a
   page with one, Ctrl+Enter opens **Send as you?**, and a fresh **Enter**
   after its half second sends.
+- In a [review](#review), Ctrl+Enter anywhere in it is **Save**. After
+  **Approve** or **Drop** on an item (Space or Enter on the button), that row
+  folds and the keyboard moves to the **next undecided item**, unfolded, on
+  its first decision button — through the same half-second window, so a
+  double press decides one item, never two. **Change** moves the keyboard to
+  its note instead.
 
 Your header starts with **breadcrumbs** where the instance's name would be:
 **Pages ›**, a tap back to the Pages screen, and on a team's page the team's
@@ -1047,9 +1133,9 @@ means a push service accepted it, not that the device showed it.
 |---|---|
 | pages per owner | 200 |
 | versions per page | 100 (a page muster makes for a [scheduled host job](host-jobs.md#the-page) keeps its newest 100 instead: the oldest version nothing references is dropped) |
-| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters |
+| a version | 2 MiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 500 items, each title 200 characters and body 64 KiB, each note 2000 characters |
 | pending and live links per page | 10 |
-| a submit's data | 32 KiB |
+| a submit's data | 32 KiB; a review's 2.5 MiB |
 | responses per link | 1000, files included ([feedback](#feedback) apart) |
 | files per link | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
 | a page's files in all | `MUSTER_PAGES_UPLOAD_BYTES` (500 MiB) |
@@ -1062,14 +1148,15 @@ means a push service accepted it, not that the device showed it.
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute |
 | failed link lookups per client address | 60 a minute, then 429 |
-| one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
+| one MCP request (`page_create` / `page_update`) | 4160 KiB: the blocks as sent, up to 4 MiB (twice the stored 2 MiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
+| a `blocks_path` file | 4096 KiB |
 | one MCP request (any other tool or method) | 64 KiB |
 
 The MCP request bound is one constant (`mirror.MaxMCPRequestBytes`, derived
 from the page limit) read by both hops a mirrored session's call crosses:
 muster's MCP server and the host's local proxy in `muster-mirror`. A page past
-512 KiB but inside it gets `page_create`'s own refusal ("a version holds at
-most 512 KiB"); a request past it is refused 413 by whichever hop read it,
+2 MiB but inside it gets `page_create`'s own refusal ("a version holds at
+most 2048 KiB"); a request past it is refused 413 by whichever hop read it,
 which names itself (`muster refused …` or `muster-mirror on this host
 refused …`). A `muster-mirror` older than this bound still refuses any
 request over 64 KiB with its old `{"error":"the request is too large"}`: a

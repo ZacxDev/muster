@@ -85,8 +85,11 @@ var (
 	pagePushWindow = time.Minute
 )
 
-// pageSubmitBodyMax bounds a submit's body: the data cap plus its framing.
-const pageSubmitBodyMax = pages.MaxSubmitBytes + 4<<10
+// pageSubmitBodyMax bounds a submit's body: the largest data cap (a
+// review's, pages.MaxReviewSubmitBytes) plus its framing. The body is read
+// before its component is known; pages.CheckSubmit then holds every other
+// component to pages.MaxSubmitBytes.
+const pageSubmitBodyMax = pages.MaxReviewSubmitBytes + 4<<10
 
 // pageState is the feature's process state; the zero value is ready.
 type pageState struct {
@@ -740,6 +743,11 @@ func pageResponsePushBody(blocks []pages.Block, r pages.Response) string {
 	part := pages.UploadHeading(blocks, r.Component)
 	if r.Kind != pages.KindUpload {
 		part = pages.DescribeAnswer(blocks, r.Component, nil).Heading
+	}
+	// A review's decisions, counted (pages.ReviewTally: numbers only, never
+	// an item's title or a note).
+	if b, ok := pages.Find(blocks, r.Component); ok && b.Type == pages.BlockReview && r.Kind == pages.KindSubmit {
+		return "Through “" + truncate(part, 60) + "”: " + pages.ReviewTally(r.Data) + ". Open the page in muster to see it."
 	}
 	return "Through “" + truncate(part, 60) + "”. Open the page in muster to see it."
 }

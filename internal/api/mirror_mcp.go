@@ -414,7 +414,7 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	// The page tools (page_tools.go) — a session publishing pages for its
 	// owner and asking for a link — with the page store and the feature on.
 	if s.pagesOn() {
-		out = append(out, pageToolDefs()...)
+		out = append(out, mirrorPageToolDefs()...)
 		// The page's images and video (page_assets.go): a mirrored session's
 		// only, for now — its host sends the file from where it is.
 		out = append(out, pageAssetToolDefs()...)

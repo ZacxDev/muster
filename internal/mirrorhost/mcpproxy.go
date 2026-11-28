@@ -809,6 +809,12 @@ func (p *MCPProxy) primaryRequest(w http.ResponseWriter, r *http.Request, method
 			mcpToolError(w, id, refused)
 			return nil, false
 		}
+		// page_create's and page_update's blocks_path, read here into blocks
+		// (mcpproxy_pageblocks.go).
+		if body, refused = p.pageBlocksFile(body, func() (string, string) { return p.callerRoot(r, sid) }, openCode); refused != "" {
+			mcpToolError(w, id, refused)
+			return nil, false
+		}
 	}
 	rctx := r.Context()
 	if len(made.ids) > 0 {

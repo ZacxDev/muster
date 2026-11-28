@@ -135,6 +135,9 @@ func describeAnswer(blocks []Block, component string, data []byte) Answer {
 		}
 		return Answer{Heading: orHeading(heading, "A gallery"), Lines: []AnswerLine{{Label: "Picked", Value: v}}}
 	}
+	if b.Type == BlockReview {
+		return describeReview(b, data)
+	}
 	var v any
 	_ = json.Unmarshal(data, &v)
 	return Answer{Heading: orHeading(heading, "A part of the page"), Lines: DescribeData(v)}

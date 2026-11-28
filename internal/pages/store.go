@@ -523,7 +523,7 @@ func (s *PGStore) TitleSearch(ctx context.Context, text string, limit int) ([]Pa
 // answered a question the page no longer asks as it was, so it does not count:
 //
 //	(a) a component that MUST be answered has no response at that version: an
-//	    approval; a question or choice marked required; a form with a
+//	    approval; a question, choice or review marked required; a form with a
 //	    required field; a gallery whose pick is required. (An upload has no
 //	    required mark, so it is never one.) Or
 //	(b) the version has an answerable component (answerableTypes, or a
@@ -563,7 +563,7 @@ func (s *PGStore) Waiting(ctx context.Context, ids []int64) (map[int64]bool, err
 		SELECT id FROM comp GROUP BY id, version
 		HAVING bool_or(must AND NOT answered)
 		    OR NOT EXISTS (SELECT 1 FROM page_responses r WHERE r.page_id = comp.id AND r.version = comp.version AND r.kind IN ($6, $7))`,
-		ids, BlockApproval, []string{BlockQuestion, BlockChoice}, BlockForm, BlockGallery, string(KindSubmit), string(KindUpload), answerableTypes)
+		ids, BlockApproval, []string{BlockQuestion, BlockChoice, BlockReview}, BlockForm, BlockGallery, string(KindSubmit), string(KindUpload), answerableTypes)
 	if err != nil {
 		return nil, wrap("waiting", err)
 	}

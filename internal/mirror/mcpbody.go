@@ -15,7 +15,8 @@ import (
 // tool to MCPRequestLimit.
 //
 // 🔴 WHY THE BOUND IS DERIVED FROM THE PAGE LIMIT. page_create and
-// page_update document a page of up to pages.MaxVersionBytes (512 KiB) with
+// page_update document a page of up to pages.MaxVersionBytes (2 MiB since a
+// review block; 512 KiB when this bound was made) with
 // its images inline as data: URIs. Both hops used to cap every request at a
 // flat 64 KiB, so a page with a couple of screenshots was refused HTTP 413 by
 // the host proxy (a ~440 KB page of 10 inline WebP screenshots, at af368efa)
@@ -35,7 +36,7 @@ const (
 	// MCPToolInputBytes bounds one MCP request for every method and tool but
 	// page_create and page_update (the bound all of them had before).
 	MCPToolInputBytes = 64 << 10
-	// MaxMCPRequestBytes bounds one MCP request at every hop: 1088 KiB.
+	// MaxMCPRequestBytes bounds one MCP request at every hop: 4160 KiB.
 	MaxMCPRequestBytes = pages.MaxBlocksInputBytes + MCPToolInputBytes
 
 	// MCPPageCreateTool and MCPPageUpdateTool are the two tools that take a
@@ -82,7 +83,7 @@ const (
 // the legacy unread reply to a request of n bytes.
 func MCPUnreadByOldMuster(server string, n int64) string {
 	return fmt.Sprintf("muster at %s could not read this MCP request of %d bytes: it reads at most %d KiB per request, "+
-		"so it is probably older than %s (from %s on, %s and %s take up to %d KiB); upgrade that muster, or keep the request under %d KiB",
+		"so it is probably older than %s (from %s on, %s and %s take more; a current muster up to %d KiB); upgrade that muster, or keep the request under %d KiB",
 		server, n, LegacyMCPReadBytes>>10, MCPBoundRelease, MCPBoundRelease, MCPPageCreateTool, MCPPageUpdateTool, MaxMCPRequestBytes>>10, LegacyMCPReadBytes>>10)
 }
 

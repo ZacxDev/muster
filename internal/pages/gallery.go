@@ -53,12 +53,23 @@ func HasGallery(blocks []Block) bool {
 // (ShellView.Keeps): "v<version>:<id>" for each gallery with a pick, the key
 // galleryJS builds. The shell refuses a keep or recall of any other key, so a
 // page's script cannot add keys by forging gallery sections.
+//
+// A review's decisions are kept under the same "v<version>:<id>" (reviewJS),
+// and a version with a review that has variants adds ReviewVariantKey, the
+// variant shown (one key for the page, not per version).
 func KeepKeys(v Version) []string {
 	out := []string{}
+	variants := false
 	for _, b := range v.Blocks {
-		if b.Type == BlockGallery && b.Pick != nil {
+		if (b.Type == BlockGallery && b.Pick != nil) || b.Type == BlockReview {
 			out = append(out, "v"+strconv.Itoa(v.Version)+":"+b.ID)
 		}
+		if b.Type == BlockReview && len(b.Variants) > 0 {
+			variants = true
+		}
+	}
+	if variants {
+		out = append(out, ReviewVariantKey)
 	}
 	return out
 }

@@ -31,8 +31,13 @@ import (
 // The limits (docs/design/pages.md#limits-and-quotas). Vars where a test
 // lowers them.
 const (
-	// MaxVersionBytes bounds one version's blocks as JSON (0116's CHECK).
-	MaxVersionBytes = 512 << 10
+	// MaxVersionBytes bounds one version's blocks as JSON (0116's CHECK, as
+	// 0193 widened it).
+	//
+	// 2 MiB, not 512 KiB (0193): a review block (review.go) of 500 items,
+	// each a ~1.5 KB body in two variants, is 1.5 MiB as stored (measured
+	// by TestARealisticReviewFitsAVersion), which the old bound refused.
+	MaxVersionBytes = 2 << 20
 	// MaxBlocksInputBytes bounds the blocks as a REQUEST carries them, before
 	// they are parsed (Parse): twice MaxVersionBytes, because the caller's
 	// encoder is not Go's. The stored size is Go's re-encoding (Validate),
@@ -56,6 +61,13 @@ const (
 	MaxMarkdownBytes = 64 << 10
 	// MaxSubmitBytes bounds a submit's data as JSON.
 	MaxSubmitBytes = 32 << 10
+	// MaxReviewSubmitBytes bounds a REVIEW's submit (review.go) instead:
+	// decisions on MaxReviewItems items, each a Change with a note of
+	// MaxReviewNoteRunes two-byte letters under a 64-character id, are about
+	// 2 MB as JSON (measured by TestTheLargestReviewSubmitFitsItsCap), far
+	// past MaxSubmitBytes. Every other component keeps MaxSubmitBytes. 0193
+	// widens the data column's CHECK to match.
+	MaxReviewSubmitBytes = 2560 << 10
 	// MaxTitleRunes bounds a page's title (0116's CHECK).
 	MaxTitleRunes = 200
 )

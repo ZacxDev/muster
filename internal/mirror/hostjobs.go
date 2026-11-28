@@ -67,12 +67,14 @@ const (
 	MaxJobCommandBytes = 4096
 	// MaxJobCronBytes bounds a cron expression (0166's CHECK).
 	MaxJobCronBytes = 100
-	// MaxJobStdout bounds a run's stdout: a page version's own bound
-	// (pages.MaxVersionBytes). A run that writes more FAILS: a cut-off
-	// output is never written as a page. Sent as bytes (base64 on the wire,
-	// 4/3), so a result at this bound fits one frame whatever its text
-	// (TestTheLargestJobResultFitsOneFrame).
-	MaxJobStdout = pages.MaxVersionBytes
+	// MaxJobStdout bounds a run's stdout: 512 KiB, a page version's bound
+	// when it was set (pages.MaxVersionBytes is larger now, for a review
+	// block; a job's page is one markdown block anyway). A run that writes
+	// more FAILS: a cut-off output is never written as a page. Sent as bytes
+	// (base64 on the wire, 4/3), so a result at this bound fits one frame
+	// whatever its text (TestTheLargestJobResultFitsOneFrame) — which is why
+	// it is its own number, not pages.MaxVersionBytes.
+	MaxJobStdout = 512 << 10
 	// MaxJobStderrTail bounds the stderr a result carries: its LAST bytes.
 	// Small enough that the Attention item quoting it stays inside an ask's
 	// own bound (attention.MaxQuestionRunes).

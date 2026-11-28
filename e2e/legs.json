@@ -137,7 +137,8 @@
     "tests/update.spec.ts": 83.0,
     "tests/uploads.spec.ts": 13.5,
     "tests/view-swap.spec.ts": 39.4,
-    "tests/waiting-composer.spec.ts": 7.8
+    "tests/waiting-composer.spec.ts": 7.8,
+    "tests/pages-review.spec.ts": 30.0
   },
   "legs": {
     "1": [
@@ -159,6 +160,7 @@
       "tests/open-perf.spec.ts",
       "tests/opencode-ask-media.spec.ts",
       "tests/opencode-view.spec.ts",
+      "tests/pages-review.spec.ts",
       "tests/pages-theme-width.spec.ts",
       "tests/pickers.spec.ts",
       "tests/pins.spec.ts",

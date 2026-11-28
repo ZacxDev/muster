@@ -349,7 +349,7 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 		`typeof d.key!=="string"||KEEPS.indexOf(d.key)<0)
    return reply(false,"muster does not take that");`,
 		`var pre="muster-picks:"+location.pathname+"|",sk=pre+d.key;`,
-		`if(kv.length>16384)return reply(false,"too much to keep");`,
+		`if(kv.length>2097152)return reply(false,"too much to keep");`,
 		`if(KEEPS.indexOf(kk.slice(pre.length))<0)sessionStorage.removeItem(kk);else held++;`,
 		`if(held>=16)return reply(false,"too much to keep");`,
 	} {

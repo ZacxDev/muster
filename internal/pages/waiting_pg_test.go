@@ -219,3 +219,53 @@ func TestATeamPageAnsweredByAnotherMemberIsNotWaiting(t *testing.T) {
 		t.Errorf("someone off the team reads %v (%v)", w, err)
 	}
 }
+
+// TestAReviewIsWaitingLikeAQuestion: a review is an answerable component
+// (answerableTypes), and a REQUIRED one is waiting until a Save of it, as a
+// required question is (Store.Waiting):
+//
+//   - review: an optional review, nothing saved            → waiting (b)
+//   - reviewSaved: its twin, one Save                       → not
+//   - reviewRequired: a required review unsaved, the
+//     question beside it answered                           → waiting (a)
+//   - reviewRequiredSaved: its twin, the review saved too   → not
+func TestAReviewIsWaitingLikeAQuestion(t *testing.T) {
+	s, _ := pgStore(t)
+	two := asUser(2)
+	create := func(title, raw string) Page {
+		t.Helper()
+		b, n := blocksOf(t, raw)
+		p, _, err := s.Create(two, agentA, title, b, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	answer := func(p Page, component, data string) {
+		t.Helper()
+		if _, err := s.AddOwnerResponse(two, p.ID, 1, component, KindSubmit, []byte(data), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review := func(required string) string {
+		return `[{"type":"question","id":"q1","label":"Anything else?"},{"type":"review","id":"r1"` + required +
+			`,"items":[{"id":"a","title":"A","body":"x"},{"id":"b","title":"B","body":"y"}]}]`
+	}
+	const saved = `{"decisions":[{"id":"a","decision":"approve"},{"id":"b","decision":"drop"}]}`
+	open := create("A review", review(""))
+	done := create("A review saved", review(""))
+	answer(done, "r1", saved)
+	req := create("A required review", review(`,"required":true`))
+	answer(req, "q1", `{"answer":"no"}`)
+	reqDone := create("A required review saved", review(`,"required":true`))
+	answer(reqDone, "q1", `{"answer":"no"}`)
+	answer(reqDone, "r1", saved)
+	got, err := s.Waiting(two, []int64{open.ID, done.ID, req.ID, reqDone.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]bool{open.ID: true, req.ID: true}
+	if !maps.Equal(got, want) {
+		t.Errorf("waiting = %v, want %v (open %d, saved %d, required %d, required and saved %d)", got, want, open.ID, done.ID, req.ID, reqDone.ID)
+	}
+}

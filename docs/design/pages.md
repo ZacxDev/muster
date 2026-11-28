@@ -43,7 +43,7 @@ questions, upload things, fill out a form etc."*
 
 ## Non-goals
 
-- **Hosting websites.** A page is small (512 KiB), self-contained, and has no
+- **Hosting websites.** A page is small (2 MiB), self-contained, and has no
   external network. No custom domains.
 - **Viewer accounts.** A link is a bearer capability; there is no viewer
   sign-in, and v1 records no viewer identity beyond what they submit.

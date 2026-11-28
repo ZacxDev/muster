@@ -26,7 +26,7 @@ func pageCall(size int) string {
 }
 
 // TestAPageOfScreenshotsIsForwardedWhole: a ~450 KiB page_create — under the
-// documented 512 KiB page — is forwarded to muster byte for byte (origin/main
+// 512 KiB a page once held (2 MiB now) — is forwarded to muster byte for byte (origin/main
 // refused it here, 413, at a flat 64 KiB). One past the request bound is
 // refused 413 HERE, in words naming this side, and is not forwarded.
 func TestAPageOfScreenshotsIsForwardedWhole(t *testing.T) {
@@ -48,7 +48,7 @@ func TestAPageOfScreenshotsIsForwardedWhole(t *testing.T) {
 		t.Fatalf("forwarded %d call(s); the body arrived whole: %v", up.n(), up.n() == 1 && up.body[0] == body)
 	}
 
-	huge := pageCall(1100 << 10)
+	huge := pageCall(4200 << 10)
 	w := postBody(t, p, hdr, huge)
 	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "muster-mirror on this host refused this MCP request") {
 		t.Fatalf("past the bound: %d %.300s", w.Code, w.Body)

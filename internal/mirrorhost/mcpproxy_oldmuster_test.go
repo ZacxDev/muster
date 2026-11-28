@@ -96,7 +96,7 @@ func TestAnOldMustersUnreadReplyNamesItsCause(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(rep.Result.Content[0].Text), &tool)
 	want := "muster at " + host + " could not read this MCP request of 66000 bytes: it reads at most 64 KiB per request, " +
-		"so it is probably older than v0.239.0 (from v0.239.0 on, page_create and page_update take up to 1088 KiB); " +
+		"so it is probably older than v0.239.0 (from v0.239.0 on, page_create and page_update take more; a current muster up to 4160 KiB); " +
 		"upgrade that muster, or keep the request under 64 KiB"
 	if tool.Error != want {
 		t.Fatalf("the tool error:\n got %q\nwant %q", tool.Error, want)
