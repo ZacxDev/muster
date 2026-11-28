@@ -802,6 +802,10 @@ func (s *Server) pendingDraftItems(ctx context.Context) ([]attentionItem, error)
 	// A follow or a like is on its outreach batch's ONE item (outreach_batch.go),
 	// counted from the whole batch, not from this cut.
 	out = append(out, batchAttentionItems(s.withBatches(ctx, nil), now)...)
+	// One item per pending content set (content_sets_ui.go).
+	if contentPending, _ := s.readContentCards(ctx); len(contentPending) > 0 {
+		out = append(out, contentAttentionItems(contentPending)...)
+	}
 	for _, c := range cards {
 		if c.Draft.Status != plugins.DraftPending || !c.Draft.ExpiresAt.After(now) || c.Draft.AwaitingCheck() {
 			// An unchecked draft is not the owner's to decide yet.
@@ -1969,7 +1973,9 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	default:
 		logPanel = askLogLazyHTML(r.URL.Query())
 	}
-	b.WriteString(s.asksTabsHTML(askList, answered, s.ext.Plugins != nil, pending, archived, nudges, logPanel, tab))
+	contentPending, contentReview := s.readContentCards(r.Context())
+	content := contentCardsHTML(contentPending, contentReview, time.Now(), cardPlace{})
+	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, nudges, logPanel, tab))
 	empty := ui.AsksAllClearHTML
 	if flt.on() {
 		empty = asksFilterEmptyHTML("")

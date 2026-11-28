@@ -44,6 +44,7 @@ var stepUpChannels = map[string]stepUpChannel{
 	"end_session.go:teamEndCardRefusal":                   {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"},
 	"team_dispatch.go:teamCardRefusal":                    {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"},
 	"outreach_batch.go:handleOutreachBatchDecide":         {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"}, // the Asks page's dialog, drawn with plugins off too
+	"content_sets_ui.go:handleContentSetDecide":           {how: "form", proof: "TestTheContentSetFormsConfirmInPlace"},
 	"plugin_drafts.go:decideDraft":                        {how: "form", proof: "e2e/tests/plugins.spec.ts"},
 	"session_wake.go:wakeRetryStale":                      {how: "form", proof: "TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn"},
 	"officer_operator_chat.go:handleOfficerChatCard":      {how: "form", proof: "TestAConfirmCardApprovalNeedsARecentSignIn"}, // the officer page draws draftStepUpHTML with an open card
