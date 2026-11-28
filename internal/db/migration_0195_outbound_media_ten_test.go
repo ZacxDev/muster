@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/db"
 )
 
 // TestMigration0195OutboundMediaTen: at 0194 an outbound post with 5 media
@@ -83,4 +85,41 @@ func outboundShapeOf(t *testing.T, file string) string {
 		t.Fatalf("%s: the outbound shape constraint does not end", file)
 	}
 	return src[i : i+j+len("false));")]
+}
+
+// TestRLSOnKeepsTheTenMediaBound: --rls-on re-applies 0132, whose body
+// re-creates plugin_reply_drafts_outbound_shape with the bound of 4; it must
+// re-apply 0195 after it, or a post with 10 media is refused again after an
+// rls-off/rls-on round trip.
+func TestRLSOnKeepsTheTenMediaBound(t *testing.T) {
+	f := newRLSFixture(t, "ms_0195_rls_on")
+	agent := scanID(f.mig, t, f.pool, `INSERT INTO agents (owner_id, name, namespace) VALUES (1, 'media-agent', 'ns-media') RETURNING id`)
+	plugin := scanID(f.mig, t, f.pool, `INSERT INTO plugins (owner_id, name, label, token_hash, data_scope, capabilities, deliver_to)
+		VALUES (1, 'example-relay', 'Relay', 'h-0195-rls', 'example', '{messages,draft_checks}', 'officer:example:main') RETURNING id`)
+	post := func(n int) error {
+		refs := make([]string, n)
+		for i := range refs {
+			refs[i] = fmt.Sprintf("img/%d", i+1)
+		}
+		_, err := f.pool.Exec(f.mig, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at, check_state,
+			check_due_at, plugin_id, venue, target_kind, media_refs, officer)
+			VALUES (1, NULL, $1, 'media-agent', 'a post', now() + interval '7 days', 'awaiting', now() + interval '7 days', $2, 'instagram', 'post',
+			        $3, 'example:main')`, agent, plugin, refs)
+		return err
+	}
+	if err := post(10); err != nil {
+		t.Fatalf("control: a post with 10 media after migrating: %v", err)
+	}
+	if err := db.RLSOff(f.base, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RLSOn(f.base, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := post(10); err != nil {
+		t.Fatalf("after --rls-off and --rls-on a post with 10 media is refused: %v", err)
+	}
+	if err := post(11); err == nil {
+		t.Error("after --rls-on a post with 11 media inserts")
+	}
 }
