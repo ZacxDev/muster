@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,14 +65,21 @@ func TestMeasureTheNavBuild(t *testing.T) {
 				ws = append(ws, mirror.Window{Session: "s" + strconv.Itoa(i), ID: "@" + strconv.Itoa(i+1), Index: 1, Active: true, Claude: true})
 			}
 			f.srv.ext.Mirror = &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: ws}
-			// Positive control: the build lists every session.
+			// Positive control: the build lists every session of the fixture
+			// (counted by its own names: the database may hold other tests'
+			// agents), and the sidebar's first rows come with it.
 			feat := f.srv.navFeatures(ctx)
-			if feat.Switcher == nil || feat.NavFirst == nil || len(feat.Switcher.All) != n {
-				got := -1
-				if feat.Switcher != nil {
-					got = len(feat.Switcher.All)
+			if feat.Switcher == nil || feat.NavFirst == nil {
+				t.Fatal("the build drew no bar or no sidebar rows")
+			}
+			ours := 0
+			for _, it := range feat.Switcher.All {
+				if it.Kind == "mirror" || strings.HasPrefix(it.Href, "/agents/navcost-"+stamp+"-") {
+					ours++
 				}
-				t.Fatalf("the build lists %d sessions, want %d", got, n)
+			}
+			if ours != n {
+				t.Fatalf("the build lists %d of the fixture's sessions, want %d", ours, n)
 			}
 			if !measure {
 				return
