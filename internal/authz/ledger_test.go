@@ -323,6 +323,12 @@ var (
 		// schedules and fires each with a compare-and-set, inserting the item
 		// with that schedule's own owner_id.
 		"internal/api.(*Server).RunOfficerScheduler",
+		// …and its charter summaries (charter_summary.go, migration 0194):
+		// the pass claims every owner's types whose charter has no summary
+		// for its version, and writes each one's summary (or error) on that
+		// type's own row; the model is called acting as the type's owner
+		// (officerPrincipal), on that owner's key.
+		"internal/api.(*Server).charterSummaryPass",
 		// Plugin pairing (plugin_pairing.go, migration 0122): the
 		// unauthenticated request has nobody signed in, so the owner it names
 		// is LEARNED under System (as pluginFor learns a token's owner), and the

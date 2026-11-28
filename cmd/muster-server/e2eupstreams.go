@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/suggest"
 )
@@ -27,6 +28,16 @@ func init() {
 	// The suggested replies' model: a fake chat-completions endpoint the spec
 	// runs (e2e/tests/suggested-replies.spec.ts), on a fixed invented key, so
 	// no owner needs an OpenRouter key and nothing real is ever called.
+	// The officer charter summary's model: the same kind of fake
+	// (e2e/tests/officer-full-view.spec.ts), on a fixed invented key.
+	e2eCharterSummarizer = func(model string) *focus.ScaleDown {
+		u := os.Getenv(envE2ECharterSummaryURL)
+		if u == "" {
+			return nil
+		}
+		return &focus.ScaleDown{URL: u, Model: model,
+			Key: func(context.Context, int64) (string, error) { return "e2e-charter-summary-key-not-a-real-one", nil }}
+	}
 	e2eSuggestGen = func(model string) suggest.Generator {
 		u := os.Getenv(envE2ESuggestURL)
 		if u == "" {

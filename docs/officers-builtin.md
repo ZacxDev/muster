@@ -161,6 +161,28 @@ repository, a connector or a host.
 
 An officer's page is where you deal with it. From the top:
 
+**Its head** — its title, whether it is running and where, and **What it
+does**: two or three sentences in plain words about what its instructions
+ask of it, written by the same small model as a session's focus
+(`scaledown/summarize`, or `MUSTER_FOCUS_MODEL`) on the owner's own
+OpenRouter key. The summary belongs to the officer's type, like its
+instructions, and is written again in the background each time the
+instructions change: the page says *Summary is being written…* until the
+first one exists, and *Updating it for the latest instructions…* beside the
+old one until the new one is written. It is never written in the request
+that saves the instructions. A failed attempt keeps the summary it had
+(shown as written for an earlier version) and is retried after 15 minutes.
+An owner with no OpenRouter key gets no summary, and the page says nothing
+about one. A type that had instructions before summaries existed is
+summarised by the same background pass (at start, then every 2 minutes).
+The instructions go to the model fenced, as text to describe, and the answer
+is kept to one paragraph of at most 600 characters (`officer_types.
+charter_summary`, the version it was written from, and the last attempt's
+error: migration `0194`).
+
+Right under the head, **Instructions** holds the full charter, collapsed (see
+below).
+
 **Needs you** — everything from this officer that waits on you, each one
 decided right there:
 
@@ -210,9 +232,9 @@ of its own, the card's full width, with the microphone, **Answer** and
 **Dismiss** on the row under it (the Asks page draws the same form), and
 every button is at least 44px tall.
 
-**Instructions** — the officer's charter (its type's: when several officers
-share the type, the section says how many, and a change reaches all of
-them), its version (**Version N**), and which version the officer last read.
+**Instructions** — the officer's charter (its type's: every copy of the
+officer works from it, and when several officers share the type the section
+says how many, and a change reaches all of them), its version (**Version N**), and which version the officer last read.
 An officer still working from an older version says so: *It is still working
 from version M*. **Read or change them** opens the editor, with two buttons:
 
@@ -283,18 +305,54 @@ their own chat with each officer (it follows the officer to whichever of its
 instances is running); a team's managers never read each
 other's. Details in [Chat with it](#chat-with-it).
 
-**What it did** — its finished work, newest first, in plain words: each
-item's kind and how it ended, with the officer's own summary; what it sent
-(*Posted on X*, the text, and **See the post** where muster can build the
-address — an X post's id); what your [chief](chief.md#your-officers) did to
-it (*Your chief paused it*, *Your chief sent it a message*, with the
-message); and today's spend. Work finished since your last
-visit is marked **new**. The ids muster keeps for an entry (item, draft, the
-post's reference) are behind its ⓘ.
+**How it runs** — what wakes it, in words, so you can see how it works
+without reading its settings:
 
-Below those: where it runs and why it is not running when it is not, its
-instances (a machine instance's window opens its mirrored view), its raw
-queue and its schedules (add and delete them there). The page does not
+- **Its schedules**, each in plain words — *Weekdays at 09:00 UTC*, *Every
+  15 minutes*, *On the 1st of every month at 06:00 UTC* — with when it next
+  runs and when it last ran. A timetable the words cannot say exactly (a
+  step that does not divide the hour evenly, a month restriction) reads *On
+  a custom timetable (UTC)*. The raw cron is behind each one's ⓘ. Add and
+  delete them here, as before. How many times its schedules woke it in the
+  last 30 days is counted under them.
+- **What else wakes it**: where its work actually came from in the last 30
+  days, counted — *You pressed Run now*, *Your chief asked it to run*,
+  *Messages from your chief*, *Replies to its posts*, *People engaging with
+  its posts*, *Messages from an app connected to it*, *A post it drafted was
+  turned down*, *One of your sessions stopped*, *Work you sent it from one of
+  your sessions or the command line*, and *Other work sent to it* for
+  anything else. Only what really woke it is listed; with nothing else,
+  *Only its schedules wake it*. It also says when its chat on the page
+  wakes it. Nothing here adds a trigger.
+
+  Where an item came from is read from the item itself: an item one of its
+  schedules queued carries that schedule's kind and subject and no owner
+  origin (`officer_items.origin`, 0142); a Run now is a `manual.run` item,
+  yours (`run-now`, origin owner) or your chief's (`chief-run-now`); work
+  you queued from the command line or a session carries origin owner; a
+  plugin's message is a `plugin.*` kind.
+
+**Recent activity** — one feed, newest first, of everything it did and
+everything that happened to it: work it finished (each item's kind and how
+it ended, with the officer's own summary) and work it is on now; what it
+sent (*Posted on X*, the text, and **See the post** where muster can build
+the address — an X post's id); each time a schedule woke it; what your
+[chief](chief.md#your-officers) did to it (*Your chief paused it*, *Your
+chief sent it a message*, with the message); and each change of its
+instructions (*Its instructions changed: now version 3*, recorded by the
+database whatever made the change: the page, the admin API, the chief or the
+wizard). Today's spend heads it. Chips filter it to **Work**, **Sent**,
+**Schedule**, **Chief** or **Instructions**. It shows 20 entries at a time;
+**Show more** adds the next 20 in place (a plain link without JavaScript).
+What it sent, and work it is on now, have **Show session**, opening the
+conversation of the copy that did it. Work finished, sent, or done by your
+chief since your last visit is marked **new**; reading further back with Show
+more does not count as a visit. The ids muster keeps for an entry (item,
+draft, schedule, the post's reference) are behind its ⓘ. A type keeps its
+newest 50 instruction changes.
+
+Below those: its instances (a machine instance's window opens its mirrored
+view) and its raw queue. The page does not
 repeat the machine-user warning (the wizard shows it where you choose a
 machine), and has no Shadow / Live button: Shadow is set on Edit, through the
 admin API or in `MUSTER_OFFICERS`. It shows no "last pass": the wake loop's memory of

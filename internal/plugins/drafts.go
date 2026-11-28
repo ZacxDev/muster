@@ -931,6 +931,28 @@ func (s *PGStore) DraftCards(ctx context.Context, limit int) ([]DraftCard, error
 	return s.draftCards(ctx, `WHERE NOT `+supersededAttempt+` ORDER BY (d.status = 'pending') DESC, d.id DESC LIMIT $1`, draftsPendingFirst, limit, limit)
 }
 
+// SentByOfficer is owner's officer's SENT drafts sent strictly before
+// before — at coalesce(finished_at, created_at), newest first — at most
+// limit (migration 0194's plugin_reply_drafts_officer_sent): an officer
+// page's Recent activity, a page at a time. Read under ctx's principal
+// (row-level security).
+func (s *PGStore) SentByOfficer(ctx context.Context, owner int64, officer string, before time.Time, limit int) ([]Draft, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
+		WHERE owner_id = $1 AND officer = $2 AND status = 'sent' AND coalesce(finished_at, created_at) < $3
+		ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $4`, owner, officer, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Draft, error) { return scanDraft(r) })
+	if out == nil {
+		out = []Draft{}
+	}
+	return out, err
+}
+
 // supersededAttempt is true of a draft d that a later attempt of its retry
 // chain follows (draft_retry.go): the lists show a chain as its latest.
 const supersededAttempt = `EXISTS (SELECT 1 FROM plugin_reply_drafts n

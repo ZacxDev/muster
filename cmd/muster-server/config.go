@@ -657,6 +657,9 @@ const (
 	// (on a fixed invented key), so the chip row's spec never calls a real
 	// model. Read only by e2eupstreams.go.
 	envE2ESuggestURL = "MUSTER_E2E_SUGGEST_URL"
+	// A fake chat-completions URL the officer charter summary's model is
+	// pointed at (on a fixed invented key). Read only by e2eupstreams.go.
+	envE2ECharterSummaryURL = "MUSTER_E2E_CHARTER_SUMMARY_URL"
 	// The GoTrue verifier's clock skew (a Go duration) instead of
 	// gotrue.DefaultSkew, so the specs that outlive an access token wait
 	// seconds rather than 35 s. Read only by e2egotrue.go.

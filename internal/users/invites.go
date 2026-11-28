@@ -241,6 +241,18 @@ func (s *PGStore) ChiefOfficerAudit(ctx context.Context, owner int64, object str
 		limit, owner, object, ChiefOfficerActionPrefix)
 }
 
+// ChiefOfficerAuditBefore is ChiefOfficerAudit's rows strictly before
+// before (newest first, at most limit): an officer page's Recent activity, a
+// page at a time.
+func (s *PGStore) ChiefOfficerAuditBefore(ctx context.Context, owner int64, object string, before time.Time, limit int) ([]AuditEntry, error) {
+	if owner <= 0 {
+		return nil, nil
+	}
+	return s.auditRows(ctx, `SELECT id, at, COALESCE(user_id, 0), via, action, object, detail
+		FROM audit_log WHERE user_id = $2 AND team_id IS NULL AND object = $3 AND starts_with(action, $4) AND at < $5 ORDER BY at DESC, id DESC LIMIT $1`,
+		limit, owner, object, ChiefOfficerActionPrefix, before)
+}
+
 // auditRows runs one audit_log read.
 func (s *PGStore) auditRows(ctx context.Context, q string, args ...any) ([]AuditEntry, error) {
 	rows, err := s.pool.Query(ctx, q, args...)

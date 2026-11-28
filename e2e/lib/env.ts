@@ -635,6 +635,13 @@ export const officerPageRedesignConnectPort = port + 497;
 // clear of the blocks above), so no other server caches the theme it saves.
 export const pagesThemeWidthPort = port + 498;
 export const pagesThemeWidthConnectPort = port + 499;
+// tests/officer-full-view.spec.ts: an officer page's head summary, How it
+// runs and Recent activity — its own e2eterm server (+504), the connect
+// listener a pod officer needs (+505) and its fake charter-summary model
+// (+506): clear of the blocks above.
+export const officerFullViewPort = port + 504;
+export const officerFullViewConnectPort = port + 505;
+export const officerFullViewSummaryPort = port + 506;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
