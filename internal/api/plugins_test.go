@@ -548,3 +548,7 @@ func TestAValidDraftResultIsReadWhateverItsJSONEscaping(t *testing.T) {
 // VisibleServerApps: this fake has no server apps (every page's app tabs read
 // it since core PR 1h.2).
 func (*countingPlugins) VisibleServerApps(context.Context) ([]plugins.Plugin, error) { return nil, nil }
+
+// List is what a nav page's global switcher bar reads (navFeatures):
+// none, so the bar's build reaches no other method of the embedded nil Store.
+func (pluginsTestAgents) List(context.Context) ([]agents.Agent, error) { return nil, nil }

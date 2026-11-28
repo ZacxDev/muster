@@ -426,13 +426,16 @@ test('an open after a boosted swap is measured from the swap, in its own trace',
   await page.waitForTimeout(3000);
   const before = faroItems('measurements').filter((m) => m.type === 'muster_open' && m.context?.view === 'agent').length;
   // A boosted link in the shell's body, as a notification row is: htmx swaps
-  // the agent's page in without a navigation.
+  // the agent's page in without a navigation. At the top of the board's
+  // <main> (inside the boosted body), not after everything: the window's foot
+  // is the global switcher bar's (internal/ui/switcher_global.go), which only
+  // the page's own content is padded clear of.
   await page.evaluate(() => {
     const a = document.createElement('a');
     a.href = '/agents/docs-sweeper';
     a.id = 'e2e-boosted';
     a.textContent = 'open';
-    document.body.appendChild(a);
+    document.querySelector('main')!.prepend(a);
     (window as any).htmx.process(a);
   });
   await page.click('#e2e-boosted');

@@ -5,7 +5,13 @@
 header drag of Phase 2 is moot, and Phases 4 and 5 are proposed.** Where an
 older section below still describes the full snap or "no swipe changes a dock
 tab", decision 8 supersedes it, and the code (`internal/ui/switcher_dock.go`)
-is the authority. The operator decisions
+is the authority. **Since the global bar (`internal/ui/switcher_global.go`),
+the bar — and so the dock it opens — is on every signed-in sidebar page, not
+only a session's:** pinned to the window's foot on the shell's tabs, Asks,
+Officers, Pages, Account, Features, Admin, a task's page and an app tab, with
+no page session (no ⋯); a session page keeps its bar above the composer.
+Where this page says "every session page" about where the bar is drawn, read
+"every sidebar page". The operator decisions
 below, including the answers to this page's open questions (decisions 5–7,
 and the amendment to decision 3), are **decided**. Every other section is the recommended design. Where
 this page says how muster works today, it cites `file:line` at `main`
@@ -37,7 +43,7 @@ phase below.
 | Snap points | **One: half**, 60% of the visual viewport, never less than the header and three rows; the list scrolls inside it (decision 8: no full snap) |
 | How it closes | A tap on the grip at its top; a tap on the backdrop; the × button; Escape (after a first Escape has cleared a typed filter); Android back. **The dock touches no history**: back reaches it through the modal dialog's own close watcher in a browser, and through a small `back-claim` bridge message in the Android shell. The list only scrolls; it never moves the sheet |
 | Content | A filter box under the grip, tabs Recent / Waiting / Pins / All under it (a sideways swipe on the list walks them), then vertical rows: whole name, host, current focus title, waiting badge (stalled and needs-you badges in Phase 5). Recent lists up to 30 in the dock, 8 on the bar (decision 6). A row tap is a real load, like a pill |
-| Where the data comes from | **The bar already on the page.** Its four rows are server-rendered with every session page; the dock draws its rows from them when it opens. No new request, no second copy of the markup. Two new attributes per pill (host, focus title), and an ordered href list for Recent's entries 9–30 (each one already a pill in the All row) |
+| Where the data comes from | **The bar already on the page.** Its four rows are server-rendered with every page that draws the bar (every sidebar page); the dock draws its rows from them when it opens. No new request, no second copy of the markup. Two new attributes per pill (host, focus title), and an ordered href list for Recent's entries 9–30 (each one already a pill in the All row) |
 | Filter | The palette's in-page rule (`window.musterPaletteRank`) over the shown tab, previous titles included through `data-switcher-prev`. No server search: the palette stays the full-history search |
 | Gesture rules | The touch layout gets gestures; the mouse layout gets the chevron. A drag starts **only** on the bar's row or the sheet's header. Never on xterm, the composer, or anywhere while the soft keyboard is up. A sideways swipe changes a tab **only on the dock's list** (decision 8), nowhere else. Release snaps by position only |
 | Phases | 1 dock + tap to open + Back + Recent to 30 (shipped); 2 gestures (the header drag is moot: one snap); 3 filter (shipped); 4 desktop chevron; 5 session state for Waiting and the badges. Each ships alone |

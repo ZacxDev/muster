@@ -158,10 +158,15 @@ func TestTheSessionViewsFrameTheOwnersViewerOriginsAndNoOtherPageChanges(t *test
 			t.Errorf("GET %s draws plugin chips %v", path, ids)
 		}
 	}
-	// One read each for a page that draws the nav: its app tabs (plugin_app.go,
-	// meetings PR 1b) — /tasks draws it, / redirects. Never the viewer list.
-	if st.lists-lists != 1 {
-		t.Errorf("the pages that are not a session view read the plugin list %d times; want 1 (/tasks' app tabs)", st.lists-lists)
+	// Two reads for a page that draws the nav: its app tabs (plugin_app.go,
+	// meetings PR 1b), and the sidebar list's preview-mark gate
+	// (gatePreviewMarks: this fixture's windows have previews) — which a page
+	// with the global switcher bar now runs in its own first paint
+	// (navFeatures → navListExtras) instead of in the lazy GET
+	// ui.NavAgentsPath it no longer makes on load. /tasks draws it, /
+	// redirects. No chip is drawn from it (above).
+	if st.lists-lists != 2 {
+		t.Errorf("the pages that are not a session view read the plugin list %d times; want 2 (/tasks' app tabs, its sidebar's preview gate)", st.lists-lists)
 	}
 }
 

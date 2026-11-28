@@ -76,7 +76,8 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// behind on the arrived-at document. bodyAttrLedger pins this set.
 				sidebar("tasks", "tasks", false, feat),
 				Div(
-					Class("lg:pl-72"),
+					// The global switcher bar's room (switcher_global.go).
+					roomed("lg:pl-72", feat),
 					// Liveness, exactly as the shell wires it: connect to /events on a
 					// WRAPPER element (never on <body>, which a boost would strand).
 					// Without this the page was write-only — a comment posted by an
@@ -124,6 +125,8 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// one) and dispatches the `muster:resync` the card listens for on
 				// focus / visibility / SSE reconnect.
 				resyncScript(),
+				// The global session switcher bar (switcher_global.go).
+				globalSwitcherBar(feat, false),
 				// Sidebar open/close + the combobox the edit/dispatch forms use.
 				// It defines window.toast, which resyncScript's listeners call — so it
 				// must be present, and it is fine for it to load after them.

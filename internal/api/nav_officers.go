@@ -55,10 +55,18 @@ var queuedStatuses = []string{officers.StatusOpen}
 // when the server keeps no officers (ui.Features.Officers, officersOn) or has
 // no officer runtime, or the request has no viewer.
 func (s *Server) navOfficers(ctx context.Context) []ui.NavOfficer {
+	out, _ := s.navOfficersRead(ctx)
+	return out
+}
+
+// navOfficersRead is navOfficers, and whether every read behind it answered
+// (false: a count or figure is missing, drawn without it — a page's first
+// paint then keeps the list's load, so the partial fills them in).
+func (s *Server) navOfficersRead(ctx context.Context) ([]ui.NavOfficer, bool) {
 	if !s.officersOn() || s.officerRT == nil {
-		return nil
+		return nil, true
 	}
-	return s.navOfficerRoster(ctx, s.officerStore)
+	return s.navOfficerRosterRead(ctx, s.officerStore)
 }
 
 // navRosterEntry is one officer of the roster, before its reads.
@@ -73,10 +81,17 @@ type navRosterEntry struct {
 
 // navOfficerRoster is navOfficers over reads.
 func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []ui.NavOfficer {
+	out, _ := s.navOfficerRosterRead(ctx, reads)
+	return out
+}
+
+// navOfficerRosterRead is navOfficerRoster and whether each of its reads
+// answered (navOfficersRead).
+func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads) ([]ui.NavOfficer, bool) {
 	viewer := requestOwner(ctx)
 	rt := s.officerRT
 	if viewer <= 0 || rt == nil {
-		return nil
+		return nil, true
 	}
 	visible := map[int64]bool{viewer: true}
 	if p, ok := authz.From(ctx); ok {
@@ -122,8 +137,10 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 	}
 	rt.declMu.Unlock()
 	if len(entries) == 0 {
-		return nil
+		return nil, true
 	}
+	// every read answered (navOfficersRead).
+	whole := true
 
 	// The batched reads.
 	var queueOwners, spendOwners, teams []int64
@@ -148,6 +165,7 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 		var err error
 		if queued, err = reads.ItemCounts(ctx, queueOwners, queuedStatuses); err != nil {
 			s.logger.Printf("officers: the sidebar's queued counts: %v (drawn without them)", err)
+			whole = false
 		} else {
 			queueOK = true
 		}
@@ -158,6 +176,7 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 		var err error
 		if spent, err = reads.SpentOn(ctx, spendOwners, rt.clock()); err != nil {
 			s.logger.Printf("officers: the sidebar's spend read: %v (drawn without a figure)", err)
+			whole = false
 		} else {
 			spendOK = true
 		}
@@ -165,6 +184,7 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 		// wake loop reads it.
 		if raised, err = reads.RaisedCapsOn(ctx, spendOwners, rt.clock()); err != nil {
 			s.logger.Printf("officers: the sidebar's raised-cap read: %v (drawn at the declared budgets)", err)
+			whole = false
 		}
 	}
 	// The "new" counts: the same owners as the queue's (builtin officers).
@@ -174,6 +194,7 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 		var err error
 		if unread, err = reads.UnreadCounts(ctx, queueOwners, rt.clock()); err != nil {
 			s.logger.Printf("officers: the sidebar's new counts: %v (drawn without them)", err)
+			whole = false
 		} else {
 			unreadOK = true
 		}
@@ -206,7 +227,7 @@ func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []
 		}
 		out = append(out, v)
 	}
-	return out
+	return out, whole
 }
 
 // navOfficerScope is owner's officers' scope for a link drawn to viewer: their
