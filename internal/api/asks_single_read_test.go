@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -98,7 +99,7 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 		barReads := 0
 		if path == attentionPath {
 			m.take()
-			if s.navFeatures(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})).Switcher == nil {
+			if s.navFeatures(httptest.NewRequest("GET", attentionPath, nil).WithContext(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}))).Switcher == nil {
 				t.Fatal("the global bar did not build")
 			}
 			// Positive control: the measurement sees the bar's reads.

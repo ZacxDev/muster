@@ -590,7 +590,12 @@ html[data-keyboard] #global-switcher {
  * window's very foot and so under the bar.
  */
 html:has(#global-switcher) {
-  scroll-padding-bottom: calc(2.8125rem + env(safe-area-inset-bottom));
+  --global-bar-h: calc(2.8125rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: var(--global-bar-h);
+}
+/* The error toasts (actionToasts, bottom-4) stand on the bar, not under it. */
+html:has(#global-switcher) #action-toasts {
+  bottom: calc(1rem + var(--global-bar-h));
 }
 @media (max-height: 30rem) {
   html [data-switcher-room="fixed"] {

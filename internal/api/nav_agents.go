@@ -39,7 +39,7 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agents", http.StatusInternalServerError)
 		return
 	}
-	officers := s.navListExtras(r.Context(), mirrors)
+	officers, _ := s.navListExtras(r.Context(), mirrors)
 	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
 		s.logger.Printf("nav agents: render: %v", err)
 	}
@@ -51,9 +51,11 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 // (navFeatures): the preview marks gated (gatePreviewMarks, in place on
 // mirrors), and the Officers group's roster (nav_officers.go: in memory, plus
 // at most three batched reads; none when the server keeps no officers).
-func (s *Server) navListExtras(ctx context.Context, mirrors []ui.MirrorCardView) []ui.NavOfficer {
+//
+// whole: every read behind the Officers roster answered (navOfficersRead).
+func (s *Server) navListExtras(ctx context.Context, mirrors []ui.MirrorCardView) (officers []ui.NavOfficer, whole bool) {
 	s.gatePreviewMarks(ctx, mirrors)
-	return s.navOfficers(ctx)
+	return s.navOfficersRead(ctx)
 }
 
 // gatePreviewMarks puts the Preview button's own gate on the sidebar's
@@ -333,7 +335,7 @@ func (s *Server) handleAgentsHome(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	st := ui.AgentsHomeState{TeamEntries: team, HostConnected: s.ownHostConnected(r.Context())}
-	if err := ui.RenderAgentsHome(w, s.navFeatures(r.Context()), st); err != nil {
+	if err := ui.RenderAgentsHome(w, s.navFeatures(r), st); err != nil {
 		s.logger.Printf("agents home: render: %v", err)
 	}
 }

@@ -1182,7 +1182,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// /tasks?new=1 is the manifest's "New task" shortcut: the board with the
 	// composer open. It is the same mechanism a share uses (ComposePage).
 	if r.URL.Query().Get("new") == "1" && tabFromPath(r.URL.Path) == "tasks" {
-		if err := ui.RenderComposePage(w, s.navFeatures(r.Context()), ""); err != nil {
+		if err := ui.RenderComposePage(w, s.navFeatures(r), ""); err != nil {
 			s.logger.Printf("error rendering composer page: %v", err)
 		}
 		return
@@ -1203,7 +1203,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get(offlineShellParam) == "1" {
 		feat = s.shellFeatures(r.Context())
 	} else {
-		feat = s.navFeatures(r.Context())
+		feat = s.navFeatures(r)
 		data = s.shellData(r.Context(), tab, feat)
 	}
 	if err := ui.RenderPageWith(w, tab, feat, data); err != nil {

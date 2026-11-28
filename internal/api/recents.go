@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"net/http"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -126,8 +128,11 @@ func (s *Server) switcherOf(ctx context.Context, cards []ui.AgentCardView, mirro
 // above the composer and never the global one, so this build would be a
 // wasted read there (TestTheGlobalBarIsOnEveryNavPageAndOnceOnSessionPages).
 //
-// No bar without a signed-in principal (a notice written before a sign-in
-// completes): the switcher is the viewer's own sessions.
+// 🔴 ONLY FOR THE PERSON'S OWN DOOR (navOwnDoor): a principal that is a
+// person signed in through the browser (a session or a paired device), never
+// a team acting principal — a handler that swaps its context to the team's
+// (teamLifecycle) must not have the team's sessions drawn as the viewer's —
+// nor a token, hook or agent. Anything else gets no bar and the lazy sidebar.
 //
 // ⚠ ITS COST, SAID OUT LOUD: the bar is server-rendered (its no-layout-shift
 // contract, switcher.go), so these pages' first byte now waits on the
@@ -137,18 +142,50 @@ func (s *Server) switcherOf(ctx context.Context, cards []ui.AgentCardView, mirro
 // list's own (navListExtras: the Officers roster). ONE BUILD SERVES BOTH: the
 // sidebar's first rows are drawn from it (ui.Features.NavFirst), so the page
 // does not ask GET ui.NavAgentsPath for the same entries again on load.
-func (s *Server) navFeatures(ctx context.Context) ui.Features {
+//
+// 🔴 AND IT IS BOUNDED (navBuildTimeout): a build that has not finished by
+// then is dropped whole — no bar, the lazy sidebar — so a slow store delays a
+// page's first byte by at most that, never by its own slowness. Its reads
+// swallow some errors (a pin or focus read that fails draws without them), so
+// the deadline is checked after the build rather than trusted to surface as
+// an error: a build the deadline cut short is never drawn as a partial one.
+func (s *Server) navFeatures(r *http.Request) ui.Features {
+	ctx := r.Context()
 	f := s.shellFeatures(ctx)
-	if _, ok := authz.From(ctx); !ok || s.ext.Agents == nil {
+	if !navOwnDoor(ctx) || s.ext.Agents == nil {
 		return f
 	}
-	cards, mirrors, err := s.agentsListEntries(ctx)
+	bctx, cancel := context.WithTimeout(ctx, navBuildTimeout)
+	defer cancel()
+	cards, mirrors, err := s.agentsListEntries(bctx)
 	if err != nil {
 		s.logger.Printf("switcher: list: %v", err)
 		return f
 	}
 	now := s.now() // one clock for the bar's focus ages and the list's
-	f.Switcher = s.switcherOf(ctx, cards, mirrors, ui.SwitcherCurrent{Now: now})
-	f.NavFirst = &ui.NavFirstPaint{List: cards, Mirrors: mirrors, Officers: s.navListExtras(ctx, mirrors), Now: now}
+	sw := s.switcherOf(bctx, cards, mirrors, ui.SwitcherCurrent{Now: now})
+	officers, whole := s.navListExtras(bctx, mirrors)
+	if err := bctx.Err(); err != nil {
+		s.logger.Printf("switcher: the nav build passed its %v bound (%v): drawn without the bar", navBuildTimeout, err)
+		return f
+	}
+	f.Switcher = sw
+	f.NavFirst = &ui.NavFirstPaint{List: cards, Mirrors: mirrors, Officers: officers, Now: now,
+		CurrentURL: r.URL.RequestURI(), Complete: whole}
 	return f
+}
+
+// navBuildTimeout bounds navFeatures' build. 300 ms: measured at 0.5 ms (30
+// sessions) and 1.0 ms (100) on a local Postgres (TestMeasureTheNavBuild),
+// it leaves two orders of magnitude for a networked database and a larger
+// list, and past it the page is better drawn at once without the bar — the
+// sidebar then loads its rows itself — than held for it.
+const navBuildTimeout = 300 * time.Millisecond
+
+// navOwnDoor is whether ctx's principal is a PERSON in their own browser —
+// a session or a paired device, not a team acting principal — the only one
+// whose sessions a page's navigation lists as the viewer's (navFeatures).
+func navOwnDoor(ctx context.Context) bool {
+	p, ok := authz.From(ctx)
+	return ok && !p.Team && (p.Via == authz.ViaSession || p.Via == authz.ViaDevice)
 }

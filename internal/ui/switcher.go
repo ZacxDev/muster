@@ -1079,6 +1079,14 @@ const (
 // once the web font has loaded, and on pageshow. It runs in the bar's own
 // script, so the first paint already has the right edges. A mask moves no
 // layout.
+//
+// 🔴 THE WINDOW'S resize AND pageshow ARE BOUND ONCE PER WINDOW, and act on
+// whichever bar the document holds NOW (window.__musterSwitcherFadeAll, which
+// each bar's script replaces): the global bar is on every sidebar page, and a
+// boosted navigation swaps the body — and the bar with its script — without a
+// new window, so a listener bound per bar would pile up, one per page visited,
+// each holding a detached bar. The row's own listeners (scroll, the
+// MutationObserver) are on the row, and go with it.
 const switcherFadeJS = `
 (function () {
   var bar = document.getElementById('` + SwitcherID + `');
@@ -1096,6 +1104,11 @@ const switcherFadeJS = `
   }
   var rows = bar.querySelectorAll('[data-switcher-list]');
   function all() { for (var i = 0; i < rows.length; i++) fade(rows[i]); }
+  // The window's listeners call the CURRENT bar's (see above).
+  window.__musterSwitcherFadeAll = function () {
+    var b = document.getElementById('` + SwitcherID + `');
+    if (b === bar) all();
+  };
   for (var i = 0; i < rows.length; i++) {
     (function (row) { row.addEventListener('scroll', function () { fade(row); }, { passive: true }); })(rows[i]);
   }
@@ -1106,8 +1119,12 @@ const switcherFadeJS = `
     });
     for (var j = 0; j < rows.length; j++) mo.observe(rows[j], { childList: true, attributes: true, attributeFilter: ['hidden'] });
   }
-  window.addEventListener('resize', all);
-  window.addEventListener('pageshow', all);
+  if (!window.__musterSwitcherFadeBound) {
+    window.__musterSwitcherFadeBound = true;
+    var each = function () { if (window.__musterSwitcherFadeAll) window.__musterSwitcherFadeAll(); };
+    window.addEventListener('resize', each);
+    window.addEventListener('pageshow', each);
+  }
   try { if (document.fonts) document.fonts.ready.then(all); } catch (e) {}
   all();
 })();

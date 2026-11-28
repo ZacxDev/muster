@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -68,7 +69,8 @@ func TestMeasureTheNavBuild(t *testing.T) {
 			// Positive control: the build lists every session of the fixture
 			// (counted by its own names: the database may hold other tests'
 			// agents), and the sidebar's first rows come with it.
-			feat := f.srv.navFeatures(ctx)
+			req := httptest.NewRequest("GET", "/officers", nil).WithContext(ctx)
+			feat := f.srv.navFeatures(req)
 			if feat.Switcher == nil || feat.NavFirst == nil {
 				t.Fatal("the build drew no bar or no sidebar rows")
 			}
@@ -88,7 +90,7 @@ func TestMeasureTheNavBuild(t *testing.T) {
 			for r := 0; r < 5; r++ {
 				res := testing.Benchmark(func(b *testing.B) {
 					for i := 0; i < b.N; i++ {
-						_ = f.srv.navFeatures(ctx)
+						_ = f.srv.navFeatures(req)
 					}
 				})
 				runs = append(runs, float64(res.NsPerOp())/1e6)

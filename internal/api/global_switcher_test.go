@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -140,6 +145,83 @@ func TestANavPageDrawsTheSidebarListFromTheBarsBuild(t *testing.T) {
 			}
 		} else if !loads || rows || !pending {
 			t.Errorf("GET %s (control, a session page): loads on load=%v, rows=%v, pending=%v; want true/false/true", tc.path, loads, rows, pending)
+		}
+	}
+}
+
+// slowListAgents is an agents store whose List answers only when its
+// context is done (or after a long while): a store slower than any bound.
+type slowListAgents struct{ *sendAgents }
+
+func (s slowListAgents) List(ctx context.Context) ([]agents.Agent, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(5 * time.Second):
+		return s.sendAgents.List(ctx)
+	}
+}
+
+// TestASlowNavBuildDrawsThePageWithoutTheBar: navFeatures' build is bounded
+// (navBuildTimeout). With a store that never answers in time, a nav page
+// still renders — promptly — with no global bar and the sidebar's lazy list
+// (its load trigger and pending line) to fill in later; the same page with a
+// prompt store draws the bar (the control).
+//
+// 🔴 REGRESSION TEST: red at c8d626ea9 (the page waited on the store).
+func TestASlowNavBuildDrawsThePageWithoutTheBar(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		s, ts := queueServer(t, queueMirror(), &memQueue{}, &turnGateway{})
+		s.ext.Recents = &memRecents{}
+		if slow {
+			s.ext.Agents = slowListAgents{newSendAgents()}
+		}
+		start := time.Now()
+		resp, page := mirrorGet(t, s, ts, "/account/features")
+		took := time.Since(start)
+		if resp.StatusCode != 200 {
+			t.Fatalf("slow=%v: GET /account/features = %d", slow, resp.StatusCode)
+		}
+		_, global, rooms := barCounts(page)
+		tag, body := navListSlot(page)
+		lazy := strings.Contains(tag, `hx-trigger="load`) && strings.Contains(body, "data-nav-agents-pending")
+		if !slow {
+			if global != 1 || lazy {
+				t.Errorf("control (a prompt store): %d global bar(s), lazy list %v; want the bar and the rows drawn", global, lazy)
+			}
+			continue
+		}
+		if took > 2*time.Second {
+			t.Errorf("the page waited %v on the slow store; want it bounded by %v", took, navBuildTimeout)
+		}
+		if global != 0 || rooms != 0 || !lazy {
+			t.Errorf("a slow build: %d global bar(s), %d room(s), lazy list %v; want no bar and the lazy list", global, rooms, lazy)
+		}
+	}
+}
+
+// TestTheNavBuildIsOnlyThePersonsOwnDoor: navFeatures builds the bar and the
+// sidebar's first rows only for a person signed in through the browser (a
+// session or a paired device); a team acting principal, a token or an agent
+// gets neither — no bar, the lazy sidebar.
+func TestTheNavBuildIsOnlyThePersonsOwnDoor(t *testing.T) {
+	s, _ := queueServer(t, queueMirror(), &memQueue{}, &turnGateway{})
+	s.ext.Recents = &memRecents{}
+	for _, tc := range []struct {
+		name string
+		p    authz.Principal
+		want bool
+	}{
+		{"session", authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}, true},
+		{"device", authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaDevice}, true},
+		{"team acting", teamActingPrincipal(5, authz.ViaTeamAdmin), false},
+		{"token", authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaToken}, false},
+		{"agent", authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaAgent}, false},
+	} {
+		r := httptest.NewRequest("GET", "/officers", nil).WithContext(authz.WithPrincipal(context.Background(), tc.p))
+		f := s.navFeatures(r)
+		if got := f.Switcher != nil && f.NavFirst != nil; got != tc.want {
+			t.Errorf("%s: built the bar and rows = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

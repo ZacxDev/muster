@@ -187,7 +187,7 @@ func (s *Server) handleAppPage(w http.ResponseWriter, r *http.Request) {
 		ref = ""
 	}
 	v := ui.AppPageView{
-		Nav:      ui.NavChrome{Feat: s.navFeatures(r.Context())},
+		Nav:      ui.NavChrome{Feat: s.navFeatures(r)},
 		ID:       p.ID,
 		Label:    *p.AppLabel,
 		Origin:   origin,

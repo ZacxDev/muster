@@ -99,13 +99,20 @@ type Features struct {
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been
 // handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
-// preview marks already gated), the Officers group, and the clock. A page that
-// is no session's marks no row current.
+// preview marks already gated), the Officers group, the clock, and the page's
+// own URL (the partial's HX-Current-URL: navCurrent marks the row of the page
+// it names — none, on a page that is no session's).
+//
+// Complete: every read behind the list answered. When one did not (an
+// Officers count drawn without its figure), the slot keeps its load as well,
+// so the partial fills the gap at once.
 type NavFirstPaint struct {
-	List     []AgentCardView
-	Mirrors  []MirrorCardView
-	Officers []NavOfficer
-	Now      time.Time
+	List       []AgentCardView
+	Mirrors    []MirrorCardView
+	Officers   []NavOfficer
+	Now        time.Time
+	CurrentURL string
+	Complete   bool
 }
 
 // visibleTabs is the subset of musterTabs a document with these features may

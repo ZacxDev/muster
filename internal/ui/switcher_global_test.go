@@ -185,3 +185,38 @@ func TestTheShellsFABsStandOnTheGlobalBar(t *testing.T) {
 		}
 	}
 }
+
+// TestTheSidebarsFirstRowsMarkThePageAndKeepTheLoadWhenIncomplete: a list
+// drawn with the page (Features.NavFirst) marks the row of the page's own URL
+// (CurrentURL, as the partial's HX-Current-URL does), and drops its load
+// only when every read behind it answered (Complete) — an incomplete one keeps
+// the load, so the partial fills the gap.
+func TestTheSidebarsFirstRowsMarkThePageAndKeepTheLoadWhenIncomplete(t *testing.T) {
+	list, mirrors := switcherFixture()
+	for _, tc := range []struct {
+		url      string
+		complete bool
+		current  bool
+		loadsNow bool
+	}{
+		{"/officers", true, false, false},
+		{"/agents/ag-three", true, true, false},
+		{"/officers", false, false, true},
+	} {
+		f := Features{Switcher: globalBarFixture(), NavFirst: &NavFirstPaint{List: list, Mirrors: mirrors, CurrentURL: tc.url, Complete: tc.complete}}
+		src := documentSource(t, NavDocument(NavDocumentView{Title: "Officers", Entry: NavOfficers, Feat: f, Main: "<p>x</p>"}))
+		slot := src[strings.Index(src, `id="`+NavAgentsListID+`"`):]
+		tag := slot[:strings.Index(slot, ">")]
+		if loads := strings.Contains(tag, `hx-trigger="load[`); loads != tc.loadsNow {
+			t.Errorf("%s complete=%v: loads on load = %v, want %v", tc.url, tc.complete, loads, tc.loadsNow)
+		}
+		if !strings.Contains(slot, `href="/agents/ag-one"`) {
+			t.Errorf("%s: the rows are not drawn with the page", tc.url)
+		}
+		row := slot[strings.Index(slot, `href="/agents/ag-three"`):]
+		row = row[:strings.Index(row, ">")]
+		if cur := strings.Contains(row, `aria-current="true"`); cur != tc.current {
+			t.Errorf("%s: ag-three's row current = %v, want %v (%s)", tc.url, cur, tc.current, row)
+		}
+	}
+}

@@ -155,7 +155,7 @@ func navAgentsSlot(overlay bool, feat Features) g.Node {
 	// pending line the partial replaces.
 	var body g.Node = P(g.Attr("data-nav-agents-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…"))
 	if first != nil {
-		body = NavAgentsWithOfficers(first.List, first.Mirrors, first.Officers, "", first.Now)
+		body = NavAgentsWithOfficers(first.List, first.Mirrors, first.Officers, first.CurrentURL, first.Now)
 	}
 	return Div(
 		ID("sidebar-agents"),
@@ -166,7 +166,7 @@ func navAgentsSlot(overlay bool, feat Features) g.Node {
 		Div(
 			ID(NavAgentsListID),
 			hx("hx-get", NavAgentsPath),
-			hx("hx-trigger", navAgentsTrigger(overlay, first != nil)),
+			hx("hx-trigger", navAgentsTrigger(overlay, first != nil && first.Complete)),
 			g.If(first != nil, g.Attr("data-nav-agents-first", "")),
 			hx("hx-swap", "innerHTML"),
 			// Its own target: the shell's body boost and the list's inherited

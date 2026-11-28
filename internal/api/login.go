@@ -476,7 +476,7 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // opts lay the page out: a *ui.NavApp (a phone app screen), navWide (the wide
 // column: a page of cards, the Asks page).
 func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code int, title, entry string, secret bool, inner string, opts ...any) {
-	v := ui.NavDocumentView{Title: title, Entry: entry, Feat: s.navFeatures(r.Context()), Main: inner, Secret: secret}
+	v := ui.NavDocumentView{Title: title, Entry: entry, Feat: s.navFeatures(r), Main: inner, Secret: secret}
 	for _, o := range opts {
 		switch o := o.(type) {
 		case *ui.NavApp:
