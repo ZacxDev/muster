@@ -3,6 +3,8 @@ package builtin_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +29,8 @@ type fakeSummarizer struct {
 	err   error
 	// during, when set, runs inside the call (a charter changed meanwhile).
 	during func()
+	// noKeyIf: a charter holding it is an owner with no key (no call made).
+	noKeyIf string
 }
 
 func (f *fakeSummarizer) fn(_ context.Context, owner int64, charter string) (string, error) {
@@ -34,6 +38,9 @@ func (f *fakeSummarizer) fn(_ context.Context, owner int64, charter string) (str
 	f.calls = append(f.calls, charter)
 	n := len(f.calls)
 	err, during := f.err, f.during
+	if f.noKeyIf != "" && strings.Contains(charter, f.noKeyIf) {
+		err = builtin.ErrNoSummaryKey
+	}
 	f.mu.Unlock()
 	if during != nil {
 		during()
@@ -42,7 +49,7 @@ func (f *fakeSummarizer) fn(_ context.Context, owner int64, charter string) (str
 		return "", err
 	}
 	first, _, _ := strings.Cut(charter, " ")
-	return "Summary #" + string(rune('0'+n)) + " of " + first + ".", nil
+	return "Summary #" + strconv.Itoa(n) + " of " + first + ".", nil
 }
 
 func (f *fakeSummarizer) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
@@ -59,7 +66,7 @@ func summaryOf(t *testing.T, w *pgWorld) builtin.Charter {
 
 func pass(t *testing.T, w *pgWorld, f *fakeSummarizer, now time.Time) builtin.CharterSummaryPass {
 	t.Helper()
-	p, err := w.store.SummarizeCharters(authz.System(context.Background()), now, 0, f.fn)
+	p, err := w.store.SummarizeCharters(authz.System(context.Background()), func() time.Time { return now }, 0, f.fn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +159,8 @@ func TestAFailedSummaryKeepsThePreviousOne(t *testing.T) {
 }
 
 // TestASummaryOfAnOutdatedCharterIsDropped: the charter changing while the
-// model answers stores nothing for the old version; the next pass
-// summarises the new one.
+// model answers stores nothing for the old version; the new one is
+// summarised (here in the same pass, which claims job by job).
 func TestASummaryOfAnOutdatedCharterIsDropped(t *testing.T) {
 	w := newPGWorld(t, false)
 	w.SetCharter("", "Triage new bug reports by area.")
@@ -166,15 +173,12 @@ func TestASummaryOfAnOutdatedCharterIsDropped(t *testing.T) {
 	}
 	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	p := pass(t, w, f, t0)
-	if len(p.Stale) != 1 || len(p.Written) != 0 {
-		t.Fatalf("a summary written while the charter changed: %d stale, %d written; want 1, 0", len(p.Stale), len(p.Written))
+	// The old version's answer is dropped; the pass then claims the new one.
+	if len(p.Stale) != 1 || p.Stale[0].Version != 2 || len(p.Written) != 1 || p.Written[0].Version != 3 {
+		t.Fatalf("stale %+v, written %+v; want version 2 dropped, version 3 written", p.Stale, p.Written)
 	}
-	if c := summaryOf(t, w); c.Summary != "" || c.SummaryVersion != 0 {
-		t.Fatalf("the outdated summary was stored: %q of version %d", c.Summary, c.SummaryVersion)
-	}
-	pass(t, w, f, t0.Add(time.Second))
-	if c := summaryOf(t, w); c.Summary != "Summary #2 of Triage." || c.SummaryVersion != c.Version || f.calls[1] != "Triage new bug reports and ping owners." {
-		t.Fatalf("the next pass: %q of version %d (charter %d), from %q", c.Summary, c.SummaryVersion, c.Version, f.calls[1])
+	if c := summaryOf(t, w); c.Summary != "Summary #2 of Triage." || c.SummaryVersion != 3 || f.calls[1] != "Triage new bug reports and ping owners." {
+		t.Fatalf("stored %q of version %d, from %q", c.Summary, c.SummaryVersion, f.calls[1])
 	}
 }
 
@@ -220,5 +224,71 @@ func TestCleanCharterSummary(t *testing.T) {
 	}
 	if _, err := builtin.CleanCharterSummary(" \n "); !errors.Is(err, builtin.ErrEmptySummary) {
 		t.Fatalf("empty: %v", err)
+	}
+}
+
+// TestAVersionTheModelAlwaysRefusesIsTriedThreeTimes: a charter the model
+// fails on every time costs MaxCharterSummaryAttempts calls, however many
+// back-offs pass — then the page reads it as failed (no summary promised);
+// a new version starts over.
+//
+// 🔴 RED at 2fb9a6640: it was claimed again after every back-off, for ever.
+func TestAVersionTheModelAlwaysRefusesIsTriedThreeTimes(t *testing.T) {
+	w := newPGWorld(t, false)
+	w.SetCharter("", "Sort the incoming mail by sender.")
+	f := &fakeSummarizer{err: errors.New("the answer is not plain sentences")}
+	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 8; i++ {
+		pass(t, w, f, t0.Add(time.Duration(i)*(builtin.CharterSummaryBackoff+time.Minute)))
+	}
+	if f.n() != builtin.MaxCharterSummaryAttempts {
+		t.Fatalf("a version the model always refuses was tried %d times over 8 back-offs, want %d", f.n(), builtin.MaxCharterSummaryAttempts)
+	}
+	if c := summaryOf(t, w); !c.SummaryFailed || c.Summary != "" {
+		t.Fatalf("after the cap: failed %v, summary %q", c.SummaryFailed, c.Summary)
+	}
+	w.SetCharter("", "Sort the incoming mail by sender and date.")
+	pass(t, w, f, t0.Add(9*time.Hour))
+	if f.n() != builtin.MaxCharterSummaryAttempts+1 {
+		t.Fatalf("a new version was not tried: %d calls", f.n())
+	}
+}
+
+// TestOwnersWithNoKeyDoNotStarveAFreshEdit: 25 types whose owner has no key
+// (no call is made for them) and one type edited after them: the edited one
+// is summarised in the FIRST pass; the no-key ones are not counted as
+// attempts and are left alone for CharterSummaryNoKeyWait, then looked at
+// again (a key may have been added).
+//
+// 🔴 RED at 2fb9a6640: the oldest 20 were claimed first, so the no-key types
+// filled the pass and the fresh edit waited.
+func TestOwnersWithNoKeyDoNotStarveAFreshEdit(t *testing.T) {
+	w := newPGWorld(t, false)
+	for i := 0; i < 25; i++ {
+		if err := w.store.PutType(ctxOp(), 1, builtin.Type{Key: fmt.Sprintf("keyless-%d", i), Name: "K", Charter: fmt.Sprintf("NOKEY charter number %d.", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(10 * time.Millisecond) // updated_at is the database's clock
+	w.SetCharter("", "Watch the deploy queue and report each failure.")
+	f := &fakeSummarizer{noKeyIf: "NOKEY"}
+	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	p := pass(t, w, f, t0)
+	if len(p.Written) != 1 || p.Written[0].Key != "triage" {
+		t.Fatalf("the first pass wrote %+v; want the freshly edited type", p.Written)
+	}
+	pass(t, w, f, t0.Add(time.Minute)) // the 6 no-key types the first pass did not reach
+	n := f.n()
+	pass(t, w, f, t0.Add(time.Minute+builtin.CharterSummaryBackoff+time.Second))
+	if f.n() != n {
+		t.Fatalf("no-key types were claimed again after the back-off: %d calls, want %d", f.n(), n)
+	}
+	pass(t, w, f, t0.Add(builtin.CharterSummaryNoKeyWait+2*time.Minute))
+	if f.n() == n {
+		t.Fatal("no-key types were never looked at again after the wait")
+	}
+	var attempts int
+	if err := w.store.Pool().QueryRow(ctxOp(), `SELECT max(charter_summary_attempts) FROM officer_types WHERE key LIKE 'keyless-%'`).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("no key counted as an attempt: max attempts %d, %v", attempts, err)
 	}
 }

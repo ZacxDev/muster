@@ -30,10 +30,24 @@ import (
 //   - A SUMMARY IS STORED ONLY FOR THE VERSION IT WAS WRITTEN FROM: if the
 //     charter changed while the model was answering, the answer is dropped
 //     and the next pass summarises the new version.
-//   - CLAIMED, SO TWO REPLICAS DO NOT PAY TWICE: a pass claims a version
-//     (charter_summary_attempt_version/_at) before calling the model; another
-//     pass skips it until CharterSummaryBackoff has passed. That is also the
-//     retry delay after a failure.
+//   - CLAIMED, SO TWO REPLICAS DO NOT PAY TWICE: a pass claims ONE version
+//     at a time, right before it calls the model for it
+//     (charter_summary_attempt_version/_at, charter_summary_retry_at = the
+//     claim's time + CharterSummaryBackoff); another pass skips it until
+//     then. That is also the retry delay after a failure. Claiming per job,
+//     at call time, is what keeps a long pass from outliving its later jobs'
+//     claims (one call is bounded by the summarizer's own timeout, 60 s).
+//   - A VERSION IS TRIED AT MOST MaxCharterSummaryAttempts TIMES
+//     (charter_summary_attempts, reset to 1 when the version changes): a
+//     charter the model always refuses costs that many calls, not one every
+//     back-off for ever. The page then shows the previous summary, or none.
+//   - NO KEY IS NOT AN ATTEMPT: an owner with no model key
+//     (ErrNoSummaryKey; no call is made) is not counted against the cap and
+//     is left for CharterSummaryNoKeyWait, so a key added later is picked up,
+//     and owners without one cannot fill every pass.
+//   - THE NEWEST EDIT FIRST: due types are claimed by updated_at, newest
+//     first, so a charter just saved is summarised in the next pass whatever
+//     is still waiting behind it.
 //   - BACKFILL IS THE SAME RULE: a type created before 0194 has version 0 for
 //     its summary, so it is due like any changed one.
 // ---------------------------------------------------------------------------
@@ -52,8 +66,19 @@ const CharterSummaryBackoff = 15 * time.Minute
 // CharterSummaryBatch bounds one pass.
 const CharterSummaryBatch = 20
 
+// MaxCharterSummaryAttempts is how many times one charter version is tried.
+const MaxCharterSummaryAttempts = 3
+
+// CharterSummaryNoKeyWait is how long a type whose owner had no model key is
+// left before it is looked at again.
+const CharterSummaryNoKeyWait = 6 * time.Hour
+
 // ErrEmptySummary is a model answer with no text in it.
 var ErrEmptySummary = errors.New("builtin: the charter summary is empty")
+
+// ErrNoSummaryKey is a CharterSummarizeFunc's answer for an owner with no
+// model key to summarise with: no call was made, and it is not an attempt.
+var ErrNoSummaryKey = errors.New("builtin: the owner has no key for a charter summary")
 
 // CharterSummaryJob is one type a pass claimed: whose, which, and the charter
 // text and version to summarise.
@@ -77,28 +102,30 @@ type CharterSummaryPass struct {
 	Written, Failed, Stale []CharterSummaryJob
 }
 
-// ClaimCharterSummaries claims at most limit types due a summary (above) at
-// now and answers them. ctx must act for every owner (the system scope).
-func (s *Store) ClaimCharterSummaries(ctx context.Context, now time.Time, limit int) ([]CharterSummaryJob, error) {
-	if limit <= 0 || limit > 200 {
-		limit = CharterSummaryBatch
-	}
-	rows, err := s.pool.Query(ctx, `UPDATE officer_types t
-		SET charter_summary_attempt_version = t.charter_version, charter_summary_attempt_at = $1
-		WHERE t.id IN (SELECT d.id FROM officer_types d
+// ClaimCharterSummary claims the one type due a summary (above) that was
+// edited last, at now, and answers it (ok false: none is due). ctx must act
+// for every owner (the system scope).
+func (s *Store) ClaimCharterSummary(ctx context.Context, now time.Time) (CharterSummaryJob, bool, error) {
+	var j CharterSummaryJob
+	err := s.pool.QueryRow(ctx, `UPDATE officer_types t
+		SET charter_summary_attempts = CASE WHEN t.charter_summary_attempt_version = t.charter_version
+		                                    THEN t.charter_summary_attempts + 1 ELSE 1 END,
+		    charter_summary_attempt_version = t.charter_version, charter_summary_attempt_at = $1,
+		    charter_summary_retry_at = $2
+		WHERE t.id = (SELECT d.id FROM officer_types d
 			WHERE d.charter <> '' AND d.charter_summary_version <> d.charter_version
 			  AND (d.charter_summary_attempt_version <> d.charter_version
-			       OR d.charter_summary_attempt_at IS NULL OR d.charter_summary_attempt_at <= $2)
-			ORDER BY d.updated_at, d.id LIMIT $3 FOR UPDATE SKIP LOCKED)
-		RETURNING t.owner_id, t.key, t.charter, t.charter_version`, now, now.Add(-CharterSummaryBackoff), limit)
-	if err != nil {
-		return nil, err
+			       OR (d.charter_summary_attempts < $3 AND (d.charter_summary_retry_at IS NULL OR d.charter_summary_retry_at <= $1)))
+			ORDER BY d.updated_at DESC, d.id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING t.owner_id, t.key, t.charter, t.charter_version`, now, now.Add(CharterSummaryBackoff), MaxCharterSummaryAttempts).
+		Scan(&j.Owner, &j.Key, &j.Charter, &j.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return j, false, nil
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CharterSummaryJob, error) {
-		var j CharterSummaryJob
-		err := r.Scan(&j.Owner, &j.Key, &j.Charter, &j.Version)
-		return j, err
-	})
+	if err != nil {
+		return j, false, err
+	}
+	return j, true, nil
 }
 
 // RecordCharterSummary stores text as owner's type key's summary of version,
@@ -120,28 +147,41 @@ func (s *Store) RecordCharterSummary(ctx context.Context, owner int64, key strin
 }
 
 // RecordCharterSummaryError records why the attempt at owner's type key's
-// version failed, and NOTHING ELSE: the summary it had is kept.
-func (s *Store) RecordCharterSummaryError(ctx context.Context, owner int64, key string, version int, why string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE officer_types SET charter_summary_error = $4
-		WHERE owner_id = $1 AND key = $2 AND charter_summary_attempt_version = $3`, owner, key, version, clampRunes(oneLineText(why), maxSummaryErrorRunes))
+// version failed, and NOTHING ELSE about the summary: the one it had is kept.
+// An ErrNoSummaryKey failure is not counted as an attempt, and the type is
+// left for CharterSummaryNoKeyWait.
+func (s *Store) RecordCharterSummaryError(ctx context.Context, owner int64, key string, version int, why error, now time.Time) error {
+	noKey := errors.Is(why, ErrNoSummaryKey)
+	_, err := s.pool.Exec(ctx, `UPDATE officer_types SET charter_summary_error = $4,
+			charter_summary_attempts = CASE WHEN $5 THEN greatest(charter_summary_attempts - 1, 0) ELSE charter_summary_attempts END,
+			charter_summary_retry_at = CASE WHEN $5 THEN $6 ELSE charter_summary_retry_at END
+		WHERE owner_id = $1 AND key = $2 AND charter_summary_attempt_version = $3`,
+		owner, key, version, clampRunes(oneLineText(why.Error()), maxSummaryErrorRunes), noKey, now.Add(CharterSummaryNoKeyWait))
 	return err
 }
 
-// SummarizeCharters is one pass: claim the due types (ClaimCharterSummaries),
-// ask fn for each one's summary, and store it or its error. ctx must act for
-// every owner; fn is called with it, and acts for the job's owner itself.
-func (s *Store) SummarizeCharters(ctx context.Context, now time.Time, limit int, fn CharterSummarizeFunc) (CharterSummaryPass, error) {
+// SummarizeCharters is one pass of at most limit jobs: claim the next due
+// type (ClaimCharterSummary, at now()), ask fn for its summary, store it or
+// its error, and again. ctx must act for every owner; fn is called with it,
+// and acts for the job's owner itself.
+func (s *Store) SummarizeCharters(ctx context.Context, now func() time.Time, limit int, fn CharterSummarizeFunc) (CharterSummaryPass, error) {
 	var pass CharterSummaryPass
-	jobs, err := s.ClaimCharterSummaries(ctx, now, limit)
-	if err != nil {
-		return pass, err
+	if limit <= 0 || limit > 200 {
+		limit = CharterSummaryBatch
 	}
 	var errs []error
-	for _, j := range jobs {
+	for i := 0; i < limit && ctx.Err() == nil; i++ {
+		j, ok, err := s.ClaimCharterSummary(ctx, now())
+		if err != nil {
+			return pass, errors.Join(append(errs, err)...)
+		}
+		if !ok {
+			break
+		}
 		text, ferr := fn(ctx, j.Owner, j.Charter)
 		if ferr == nil {
 			var stored bool
-			stored, ferr = s.RecordCharterSummary(ctx, j.Owner, j.Key, j.Version, text, now)
+			stored, ferr = s.RecordCharterSummary(ctx, j.Owner, j.Key, j.Version, text, now())
 			if ferr == nil {
 				if stored {
 					pass.Written = append(pass.Written, j)
@@ -152,7 +192,7 @@ func (s *Store) SummarizeCharters(ctx context.Context, now time.Time, limit int,
 			}
 		}
 		pass.Failed = append(pass.Failed, j)
-		if rerr := s.RecordCharterSummaryError(ctx, j.Owner, j.Key, j.Version, ferr.Error()); rerr != nil {
+		if rerr := s.RecordCharterSummaryError(ctx, j.Owner, j.Key, j.Version, ferr, now()); rerr != nil {
 			errs = append(errs, fmt.Errorf("type %s of %d: record its summary error: %w", j.Key, j.Owner, rerr))
 		}
 	}

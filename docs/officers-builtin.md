@@ -174,7 +174,12 @@ that saves the instructions. A failed attempt keeps the summary it had
 (shown as written for an earlier version) and is retried after 15 minutes.
 An owner with no OpenRouter key gets no summary, and the page says nothing
 about one. A type that had instructions before summaries existed is
-summarised by the same background pass (at start, then every 2 minutes).
+summarised by the same background pass (at start, then every 2 minutes),
+newest edit first. A version the model keeps failing on is tried at most 3
+times (then the page shows the earlier summary, or none); an owner with no
+key costs no call and is looked at again after 6 hours.
+`MUSTER_CHARTER_SUMMARY=off` turns summaries off for the whole server
+([configuration](configuration.md)).
 The instructions go to the model fenced, as text to describe, and the answer
 is kept to one paragraph of at most 600 characters (`officer_types.
 charter_summary`, the version it was written from, and the last attempt's

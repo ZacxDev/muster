@@ -2137,14 +2137,23 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// re-drawn after a POST is not the person reading what it did.
 	// …nor is a Show more of its feed (?activity_before=): the person is
 	// reading further back, not looking again.
+	// It still READS the last look (LastSeen), so an older entry is not
+	// marked new: only an unknown look (nil) marks everything new.
 	feed := feedQueryOf(r)
 	var seen *time.Time
-	if builtinBackend && r.Method == http.MethodGet && code == http.StatusOK && feed.before.IsZero() {
+	switch {
+	case builtinBackend && r.Method == http.MethodGet && code == http.StatusOK && feed.before.IsZero():
 		prev, err := s.officerStore.MarkSeen(ctx, sc.Owner, v.ID, s.officerNow())
 		if err != nil {
 			s.logger.Printf("officers: record user %d's look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
 		}
 		seen = prev
+	case builtinBackend && !feed.before.IsZero():
+		last, err := s.officerStore.LastSeen(ctx, sc.Owner, v.ID)
+		if err != nil {
+			s.logger.Printf("officers: read user %d's last look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
+		}
+		seen = last
 	}
 	b.WriteString(s.timelineHTML(ctx, sc, v, seen, feed))
 

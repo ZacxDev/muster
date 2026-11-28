@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -100,9 +101,14 @@ func (s *Server) RunCharterSummaries(ctx context.Context, interval time.Duration
 // owner, on its owner's key.
 func (s *Server) charterSummaryPass(ctx context.Context) builtin.CharterSummaryPass {
 	sum := s.ext.CharterSummarizer
-	pass, err := s.officerStore.SummarizeCharters(authz.System(ctx), s.officerNow(), builtin.CharterSummaryBatch,
+	pass, err := s.officerStore.SummarizeCharters(authz.System(ctx), s.officerNow, builtin.CharterSummaryBatch,
 		func(_ context.Context, owner int64, charter string) (string, error) {
-			return sum.SummarizeCharter(s.officerPrincipal(ctx, owner), owner, charter)
+			text, err := sum.SummarizeCharter(s.officerPrincipal(ctx, owner), owner, charter)
+			if errors.Is(err, focus.ErrNoKey) {
+				// Not an attempt: no call was made (builtin.ErrNoSummaryKey).
+				return "", fmt.Errorf("%w: %v", builtin.ErrNoSummaryKey, err)
+			}
+			return text, err
 		})
 	if err != nil {
 		s.logger.Printf("officers: charter summaries: %v", err)

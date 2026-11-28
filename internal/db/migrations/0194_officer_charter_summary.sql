@@ -13,11 +13,12 @@
 --   officer_types.charter_summary_error    the last attempt's failure in a
 --       short line (NULL: the last attempt did not fail). The previous summary
 --       is KEPT on a failure: this column is the only thing a failure writes.
---   officer_types.charter_summary_attempt_version / _attempt_at
---       the charter_version the last attempt was for, and when it started: the
---       claim that keeps two replicas from summarising one version twice, and
---       the back-off after a failure (a pass retries a version it already
---       tried only after the back-off).
+--   officer_types.charter_summary_attempt_version / _attempt_at / _attempts
+--       / _retry_at   the charter_version the last attempt was for, when it
+--       started, how many attempts that version has had (a version is tried
+--       at most 3 times; an owner with no key is not an attempt), and when it
+--       may be claimed again: the claim that keeps two replicas from
+--       summarising one version twice, and the back-off after a failure.
 --   officer_types.charter_edits            the type's recent charter changes,
 --       newest first, at most 50: [{"version": N, "at": "<timestamptz>"}].
 --       WRITTEN BY THE TRIGGER BELOW, NOT BY ANY STATEMENT: every writer of a
@@ -57,7 +58,8 @@
 --   ALTER TABLE public.officer_types DROP COLUMN IF EXISTS charter_summary,
 --       DROP COLUMN IF EXISTS charter_summary_version, DROP COLUMN IF EXISTS charter_summary_at,
 --       DROP COLUMN IF EXISTS charter_summary_error, DROP COLUMN IF EXISTS charter_summary_attempt_version,
---       DROP COLUMN IF EXISTS charter_summary_attempt_at, DROP COLUMN IF EXISTS charter_edits;
+--       DROP COLUMN IF EXISTS charter_summary_attempt_at, DROP COLUMN IF EXISTS charter_summary_attempts,
+--       DROP COLUMN IF EXISTS charter_summary_retry_at, DROP COLUMN IF EXISTS charter_edits;
 --   DELETE FROM schema_migrations WHERE version = 194;
 
 SET LOCAL lock_timeout = '3s';
@@ -72,6 +74,8 @@ ALTER TABLE public.officer_types
         CONSTRAINT officer_types_charter_summary_error_len CHECK (char_length(charter_summary_error) <= 300),
     ADD COLUMN IF NOT EXISTS charter_summary_attempt_version INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS charter_summary_attempt_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS charter_summary_attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS charter_summary_retry_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS charter_edits JSONB NOT NULL DEFAULT '[]'
         CONSTRAINT officer_types_charter_edits_array CHECK (jsonb_typeof(charter_edits) = 'array');
 

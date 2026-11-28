@@ -293,7 +293,7 @@ func featureCatalog() []features.Feature {
 			Settings: []string{officers.TokenEnvPrefix + "<NAME>", officers.AppKeyEnvPrefix + "<NAME>", officers.EscalateWebhookEnvPrefix + "<NAME>", officers.LLMKeyEnvPrefix + "<NAME>",
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
-				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay}},
+				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
 	}
 }
 

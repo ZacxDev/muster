@@ -304,6 +304,51 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 	}
 }
 
+// TestShowMoreMarksNothingOlderThanTheLastLookNew: the first look marks
+// the page's finished work new (never looked: the positive control); a Show
+// more after it reads the last look without recording one, so its older
+// entries are NOT new.
+//
+// 🔴 RED at 2fb9a6640: Show more drew with no last look at all, so every
+// older entry was marked new.
+func TestShowMoreMarksNothingOlderThanTheLastLookNew(t *testing.T) {
+	r := rdRig(t)
+	ctx := dbtest.AsOperator(context.Background())
+	// No look recorded yet (another test on this database may have looked).
+	dbtest.OwnerExec(t, dbtest.DSN(t), `DELETE FROM officer_seen WHERE officer = $1`, rdA)
+	base := time.Now().Add(-6 * time.Hour)
+	for i := 0; i < 27; i++ {
+		at := base.Add(time.Duration(i) * time.Minute)
+		id, _, err := r.store.Enqueue(ctx, 1, builtin.NewItem{Officer: rdA, Kind: "plugin.note", SubjectKey: "s-" + strconv.Itoa(i)}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.store.ResolveItem(ctx, 1, rdA, id, "done", "read "+strconv.Itoa(i), at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String()
+	if n := strings.Count(section(first, officerTimelineID, `id="officer-instances"`), "data-timeline-new"); n == 0 {
+		t.Fatal("control: a first look marks nothing new")
+	}
+	more := moreHref(first)
+	if more == "" {
+		t.Fatal("the first page has no Show more")
+	}
+	look := seenAt(t, r, rdA)
+	second := r.page(t, 1, http.MethodGet, strings.TrimSuffix(more, "#"+officerTimelineID), nil).Body.String()
+	sec := section(second, officerTimelineID, `id="officer-instances"`)
+	if len(feedEntries(second)) == 0 {
+		t.Fatal("the Show more page drew no entries")
+	}
+	if n := strings.Count(sec, "data-timeline-new"); n != 0 {
+		t.Fatalf("Show more marks %d entries older than the last look new, want 0", n)
+	}
+	if after := seenAt(t, r, rdA); !after.Equal(look) {
+		t.Errorf("Show more recorded a look: %v -> %v", look, after)
+	}
+}
+
 // seenAt is when user 1 last looked at user 1's officer id (the epoch:
 // never).
 func seenAt(t *testing.T, r *declRig, id string) time.Time {

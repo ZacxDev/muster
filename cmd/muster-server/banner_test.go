@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -285,6 +286,9 @@ var bannerLedger = []string{
 	// The officer auto-restart: `officers: auto-restart ON — …` or OFF, both
 	// variables on the one line.
 	envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay,
+	// Officer charter summaries: `officers: charter summaries ON — …` or OFF
+	// (the switch, or no database).
+	envCharterSummary,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -1021,18 +1025,20 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		t.Fatalf("banner fixture: assetLinks = %q, %v", assetLinks, err)
 	}
 	onOut = renderBannerWithPool(t, on, api.Extensions{
-		DialGuard:   on.dialGuard(),
-		AssetLinks:  assetLinks,
-		SSOOrigins:  ssoOrigins,
-		Outcomes:    agentoutcome.NewPG(nil),
-		GitHubApp:   bannerStubGitHubApp{},
-		Mirror:      mirror.NewService(nil, nil),
-		Push:        push.NewService(nil, nil, on.vapid(), nil),
-		Connectors:  bannerStubConnectorStore{},
-		Provisioner: bannerProvisioner(t, on),
-		Gateway:     bannerGateway(t, on),
-		Transcriber: bannerTranscriber(t, on),
-		Uploads:     bannerUploads(t, on),
+		// Officer charter summaries: ON is the wired summarizer.
+		CharterSummarizer: &focus.ScaleDown{},
+		DialGuard:         on.dialGuard(),
+		AssetLinks:        assetLinks,
+		SSOOrigins:        ssoOrigins,
+		Outcomes:          agentoutcome.NewPG(nil),
+		GitHubApp:         bannerStubGitHubApp{},
+		Mirror:            mirror.NewService(nil, nil),
+		Push:              push.NewService(nil, nil, on.vapid(), nil),
+		Connectors:        bannerStubConnectorStore{},
+		Provisioner:       bannerProvisioner(t, on),
+		Gateway:           bannerGateway(t, on),
+		Transcriber:       bannerTranscriber(t, on),
+		Uploads:           bannerUploads(t, on),
 		// Plugins: the banner branches on ext.Plugins and ext.PluginGateway.
 		Plugins:         bannerStubPlugins{},
 		PluginGateway:   bannerStubPluginGateway{},
