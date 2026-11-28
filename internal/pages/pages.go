@@ -67,9 +67,11 @@ const (
 	// them too; a hand-made Save of 2000 emoji per note passes the cap and is
 	// refused. Plus each decision's JSON framing
 	// (reviewDecisionFraming, a rank included), rounded up to the next 64
-	// KiB: 1216 KiB. The worst cases, every item ranked in one group, measure
-	// 1,222,907 bytes (CJK) and 822,907 (two-byte letters)
-	// (TestTheLargestReviewSubmitFitsItsCap). Every other component keeps
+	// KiB: 1216 KiB. For printable text the largest cases, every item ranked
+	// in one group, measure 1,222,907 bytes (CJK) and 822,907 (two-byte
+	// letters) (TestTheLargestReviewSubmitFitsItsCap). A control character
+	// escapes larger in JSON (six bytes, \u0001), so notes of them can pass
+	// the cap: that fails safe, as the Save is refused naming it. Every other component keeps
 	// MaxSubmitBytes. 0193 widens the data column's CHECK to match.
 	MaxReviewSubmitBytes = (MaxReviewItems*(64+3*MaxReviewNoteRunes+reviewDecisionFraming) + 64<<10 - 1) / (64 << 10) * (64 << 10)
 	// reviewDecisionFraming is one decision's JSON beyond its id and note

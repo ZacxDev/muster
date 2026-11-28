@@ -732,7 +732,8 @@ muster's own components can be answered without the mouse, on any page:
   double press decides one item, never two. **Change** moves the keyboard to
   its note instead. With [ranking](#ranking), Tab also reaches each
   approved or changed item's rank badge (before its title), and Space or
-  Enter ranks it; the badge then ignores a press for the same half second.
+  Enter ranks it; the badge then ignores a press of itself for the same
+  half second, and Ctrl+Enter still saves at once.
 
 Your header starts with **breadcrumbs** where the instance's name would be:
 **Pages ›**, a tap back to the Pages screen, and on a team's page the team's

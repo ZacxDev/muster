@@ -346,11 +346,12 @@ func TestARankedReviewIsDrawn(t *testing.T) {
 
 // TestARankedReviewsKeepFitsItsBound: the shell keeps a review's unsaved
 // state as {d, n, r, h} (decisions, notes, ranks, the saved hash), refused
-// past MaxReviewSubmitBytes characters of JSON. The widest a page can keep
-// with ranks — 200 items with 64-character ids, every one a Change ranked in
-// one group (1 to 200) with a 2000-character note of the character JSON
-// writes widest that a note box takes without a control key (", two
-// characters) — fits it. The shape is pinned to the script's own keep, so a
+// past MaxReviewSubmitBytes characters of JSON. The largest a page keeps
+// of printable text with ranks — 200 items with 64-character ids, every one
+// a Change ranked in one group (1 to 200) with a 2000-character note of the
+// printable character JSON writes widest (", two characters) — fits it. A
+// control character escapes to six and can pass it; that keep fails safe
+// ("not kept", Save still sends). The shape is pinned to the script's own keep, so a
 // field added there fails here until this bound is measured again.
 func TestARankedReviewsKeepFitsItsBound(t *testing.T) {
 	doc := Content(Version{Title: "x", Version: 1, Blocks: mustRank(t)}, RenderOptions{})
@@ -366,8 +367,8 @@ func TestARankedReviewsKeepFitsItsBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("the widest ranked keep: %d characters; the bound is %d", len(kept), MaxReviewSubmitBytes)
+	t.Logf("the largest printable ranked keep: %d characters; the bound is %d", len(kept), MaxReviewSubmitBytes)
 	if len(kept) > MaxReviewSubmitBytes {
-		t.Errorf("the widest ranked keep is %d characters, past the shell's per-key bound %d", len(kept), MaxReviewSubmitBytes)
+		t.Errorf("the largest printable ranked keep is %d characters, past the shell's per-key bound %d", len(kept), MaxReviewSubmitBytes)
 	}
 }
