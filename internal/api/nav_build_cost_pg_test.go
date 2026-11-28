@@ -24,12 +24,13 @@ import (
 // agents (real rows) and a third mirrored windows (the in-memory hub's fake),
 // every fifth agent pinned, every agent in the viewer's recents.
 //
-// Opt-in (MUSTER_MEASURE_NAV=1): a timing is a number to read, not a gate.
-// The number is the median of testing.Benchmark's ns/op, logged.
+// The fixture and its control (the one build lists every session, and the
+// sidebar's first rows come with it) always run. The TIMING is opt-in
+// (MUSTER_MEASURE_NAV=1): a number to read, not a gate — the median of
+// testing.Benchmark's ns/op over five runs, logged. (Not a t.Skip without it:
+// the suite refuses a skipped test.)
 func TestMeasureTheNavBuild(t *testing.T) {
-	if os.Getenv("MUSTER_MEASURE_NAV") != "1" {
-		t.Skip("a measurement: set MUSTER_MEASURE_NAV=1 to run it")
-	}
+	measure := os.Getenv("MUSTER_MEASURE_NAV") == "1"
 	for _, n := range []int{30, 100} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			var pool *pgxpool.Pool
@@ -71,6 +72,9 @@ func TestMeasureTheNavBuild(t *testing.T) {
 					got = len(feat.Switcher.All)
 				}
 				t.Fatalf("the build lists %d sessions, want %d", got, n)
+			}
+			if !measure {
+				return
 			}
 			var runs []float64
 			for r := 0; r < 5; r++ {

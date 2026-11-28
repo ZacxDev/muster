@@ -405,13 +405,21 @@ const paletteJS = `
   function byId(id) { return document.getElementById(id); }
   function isOpen(p) { try { return !!p && p.matches(':popover-open'); } catch (e) { return false; } }
   function hide(p) { try { if (isOpen(p)) p.hidePopover(); } catch (e) {} }
-  // The entries searched: the switcher's All row when the page has the bar
-  // (a bfcache restore redraws it: restore.go), else the sidebar's agent
-  // rows and its Officers rows (an officer's row stands in for its instance
-  // there, nav_officers.go); the page's own session left out of both.
+  // The entries searched: the switcher's All row when the page has a
+  // SESSION's bar (a bfcache restore redraws it: restore.go), else the
+  // sidebar's agent rows and its Officers rows (an officer's row stands in
+  // for its instance there, nav_officers.go); the page's own session left out
+  // of both. 🔴 THE GLOBAL BAR (switcher_global.go) DEFERS TO THE SIDEBAR:
+  // on its pages the sidebar's rows come from the same build, carry the
+  // Officers rows the bar has none of, and follow the list's live refreshes,
+  // where the bar's rows are the page load's — so they are read first, and
+  // the global bar's All row only while the sidebar holds none.
   function entries() {
-    var es = document.querySelectorAll('#` + SwitcherID + ` [data-switcher-list="all"] a[data-switcher-entry]');
-    if (!es.length) es = document.querySelectorAll('#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current]), #` + NavAgentsListID + ` a[data-nav-officer]:not([data-nav-current])');
+    var bar = '#` + SwitcherID + ` [data-switcher-list="all"] a[data-switcher-entry]';
+    var side = '#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current]), #` + NavAgentsListID + ` a[data-nav-officer]:not([data-nav-current])';
+    var global = !!document.querySelector('#` + GlobalSwitcherID + ` #` + SwitcherID + `');
+    var es = global ? document.querySelectorAll(side) : document.querySelectorAll(bar);
+    if (!es.length) es = document.querySelectorAll(global ? bar : side);
     var out = [];
     for (var i = 0; i < es.length; i++) out.push(window.musterPaletteEntry(es[i], i));
     return out;

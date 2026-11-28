@@ -582,6 +582,16 @@ html[data-keyboard] [data-switcher-room] > #session-switcher {
 html[data-keyboard] #global-switcher {
   display: none;
 }
+/*
+ * And what is scrolled INTO view — a focused control, a find-in-page hit, a
+ * fragment — lands above the bar, not under it: the document's scroll padding
+ * is the bar's room (keyboard focus never hidden behind it). Measured by
+ * e2e/tests/draft-card.spec.ts, whose Details toggle was scrolled to the
+ * window's very foot and so under the bar.
+ */
+html:has(#global-switcher) {
+  scroll-padding-bottom: calc(2.8125rem + env(safe-area-inset-bottom));
+}
 @media (max-height: 30rem) {
   html [data-switcher-room="fixed"] {
     padding-bottom: env(safe-area-inset-bottom);
