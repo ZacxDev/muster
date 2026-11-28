@@ -106,11 +106,13 @@ func pageBlocksSchema() map[string]any {
 			"(swipe or arrows through them, pinch to zoom, Back closes); items with a group are headed by it (keep a group's items together); layout \"grid\" (default) or \"rows\". " +
 			"With pick the viewer taps Pick on the images they choose (multiple defaults to true; false picks one) and saves them once; page_responses then has " +
 			"{picks:[{index, asset, caption}]} (index from 0, in the items' order). Captions are one line, at most 120 characters: write one per item, it is the image's name on its buttons and in the response; " +
-			"{type:\"review\", id, label?, items:[{id, group?, title, body, meta?}], variants?, decisions?, required?, submit_label?} — up to " + strconv.Itoa(pages.MaxReviewItems) +
+			"{type:\"review\", id, label?, items:[{id, group?, title, body, meta?}], variants?, decisions?, rank?, required?, submit_label?} — up to " + strconv.Itoa(pages.MaxReviewItems) +
 			" things to decide one by one (posts, drafts, rows), each a collapsible row: its title (one line, at most " + strconv.Itoa(pages.MaxReviewTitleRunes) + " characters), its markdown body " +
 			"(with variants such as [\"ES\",\"EN\"], an object of one markdown per variant, and the viewer switches every body at once; a string body shows in every variant), " +
 			"an optional one-line markdown meta (a source line), and Approve / Change (with a note) / Drop; decisions narrows that set; items with a group are headed by it, with an " +
-			"\"Approve all remaining\" per group and for the block. ONE Save sends {decisions:[{id, decision, note?}]} for the decided items (required: every item first). " +
+			"\"Approve all remaining\" per group and for the block. ONE Save sends {decisions:[{id, decision, note?, rank?}]} for the decided items (required: every item first). " +
+			"With rank: true the viewer also ranks each group's approved and changed items by tapping them in order (1, 2, 3…; a tap again takes the number away and the rest close the gap; " +
+			"ranking is optional, and a group's items must be together); a ranked decision then has rank, its place in its group from 1 (each group's ranks 1 to k, no gap, never on a drop). " +
 			"A long review belongs on the page: use a review block for many items; never move content off the page because it is long; " +
 			"{type:\"html\", html} — your own HTML and <script>, run in a locked-down frame (no network requests, and it is shown only inside muster's share page); it saves data with " +
 			"muster.submit(data) and files with muster.upload(file) (each returns a Promise), and reads muster.page {title, version}. " +
@@ -157,6 +159,8 @@ func pageBlocksSchema() map[string]any {
 					"description": "A review's body variants (e.g. [\"ES\",\"EN\"]): its switch's labels, 2 to " + strconv.Itoa(pages.MaxReviewVariants) + "."},
 				"decisions": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{pages.DecisionApprove, pages.DecisionChange, pages.DecisionDrop}},
 					"description": "A review's decisions (default all three)."},
+				"rank": map[string]any{"type": "boolean", "description": "A review's: the viewer may rank each group's approved and changed items in the order they tap them; " +
+					"each ranked decision then carries rank (1 first, per group)."},
 				"pick": map[string]any{"type": "object", "additionalProperties": false, "description": "A gallery's picking: omit it for a gallery to look at only.",
 					"properties": map[string]any{
 						"multiple":     map[string]any{"type": "boolean", "description": "Several picks (the default) or one."},
