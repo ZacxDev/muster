@@ -416,6 +416,8 @@ func postDraftToolDef() agents.ToolDef {
 			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefs,
 				"description": "Optional, at most 4: media refs as <angle>/<id>, which the plugin resolves on its machine."},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
+			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
+				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
 			"context": replyContextSchema(map[string]any{
 				"author": strProp(fmt.Sprintf("Who wrote it, as the venue names them (\"@ada\", \"u/ada\"), at most %d characters.", plugins.MaxReplyContextAuthorRunes)),
 				"text": strProp(fmt.Sprintf("Its WHOLE text, exactly as you read it, at most %d bytes. It is shown to your owner as the outside party's words, "+
@@ -482,6 +484,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Reason     string          `json:"reason"`
 		// A reply's context (plugins reply_context.go): what it answers.
 		Context json.RawMessage `json:"context"`
+		// The content entry a post is filed for (content_sets.go).
+		ContentEntry int64 `json:"content_entry"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
 		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?}: %v", err)
@@ -495,7 +499,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		return toolErr("%s", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
-		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext}
+		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
+		ContentEntry: in.ContentEntry}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).
@@ -530,6 +535,17 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	if n.ItemID != nil {
 		out["item"] = fmt.Sprintf("item %d now waits on this draft with no holder: do not complete or release it. muster completes it when the post goes out, "+
 			"or closes it and queues a draft.refused item if the draft is refused, rejected or expires.", *n.ItemID)
+	}
+	if d.ContentEntryID != nil {
+		out["content_entry"] = *d.ContentEntryID
+		if ps, ok := s.contentStore(); ok {
+			if why := ps.ContentFilingNote(s.officerPrincipal(ctx, o.Owner), d, time.Now()); why != "" {
+				out["content_set"] = "NOT approved with no click as things stand (" + why + "): it waits for your owner like any draft."
+			} else {
+				out["content_set"] = "filed for an approved content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
+					"if it is exactly the entry; otherwise it waits for your owner."
+			}
+		}
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))

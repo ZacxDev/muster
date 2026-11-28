@@ -1716,7 +1716,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 // officer: each acts for the caller's own (officerOf).
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
-	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef()), contactToolDefs()...)
+	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
 	return append(defs, ownStateToolDefs()...)
 }
 
@@ -2074,6 +2074,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return officerGapTask(ctx, c, caller, arguments), true // officer_gap_tasks.go
 	case officers.ToolPostDraft:
 		return s.officerPostDraft(ctx, a, o, c, arguments), true // plugin_outbound.go
+	case officers.ToolContentDue:
+		return s.officerContentDue(ctx, o), true // content_sets.go
 	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
 	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:

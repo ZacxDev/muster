@@ -316,6 +316,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Officer      string      `json:"officer"`
 		Kind         string      `json:"kind"`
 		SubjectKey   string      `json:"subject_key"`
+		SetID        json.Number `json:"set_id"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
@@ -367,6 +368,12 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		return "Queue work for an officer?", "Queue an item of kind " + fence.Cut(strings.TrimSpace(in.Kind), 64) + ", subject " +
 				fence.Cut(strings.TrimSpace(in.SubjectKey), 128) + ", as your own (a spent daily budget does not hold it back).",
 			"For officer " + fence.Cut(strings.TrimSpace(in.Officer), 64)
+	case pluginContentSetDecideTool:
+		if approve {
+			return "Approve a content set?", "Approve content set #" + in.SetID.String() + ": its officer may then post each of its entries on its day " +
+				"with no click, once the entry's media are bound and its veto window has passed.", "Content set #" + in.SetID.String()
+		}
+		return "Reject a content set?", "Reject content set #" + in.SetID.String() + ".", "Content set #" + in.SetID.String()
 	case pluginOutboundBatchDecideTool:
 		n := distinctIDs(in.ApproveIDs)
 		entries := "entries"

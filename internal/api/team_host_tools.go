@@ -72,6 +72,7 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolRelease:      teamKept(whyOfficer),
 	officers.ToolAskPerson:    teamKept(whyOfficer),
 	officers.ToolPostDraft:    teamKept(whyOfficer + "; its draft waits for a manager"),
+	officers.ToolContentDue:   teamKept(whyOfficer + "; a read of its own approved content"),
 	officers.ToolContactGet:   teamKept(whyOfficer),
 	officers.ToolContactsList: teamKept(whyOfficer),
 	officers.ToolContactNote:  teamKept(whyOfficer),
@@ -90,6 +91,9 @@ var teamHostTools = map[string]teamHostRule{
 	pluginMessageRouteTool:        teamRefused(whyOwnerAuthority),
 	pluginRequestDecideTool:       teamRefused(whyOwnerAuthority),
 	pluginOutboundBatchDecideTool: teamRefused(whyOwnerAuthority),
+	pluginContentSetDecideTool:    teamRefused(whyOwnerAuthority),
+	pluginContentEntryVetoTool:    teamRefused(whyOwnerAuthority),
+	pluginContentSetSuspendTool:   teamRefused(whyOwnerAuthority),
 	officerItemEnqueueTool:        teamRefused(whyOwnerAuthority),
 	// Every read of the owner's whole estate.
 	agentsListTool:             teamRefused(whyEstateRead),
@@ -98,6 +102,7 @@ var teamHostTools = map[string]teamHostRule{
 	pluginMessagesListTool:     teamRefused(whyEstateRead),
 	pluginRequestsListTool:     teamRefused(whyEstateRead),
 	pluginOutboundBatchGetTool: teamRefused(whyEstateRead),
+	pluginContentSetsGetTool:   teamRefused(whyEstateRead),
 	// Starting work as the owner, and the owner's chief.
 	dispatchRequestTool: teamRefused("starts an agent as the owner: a team agent is started by a manager"),
 	chiefAskTool:        teamRefused("a question to the owner's chief: a team chief does not bind to team hosts in 2b (G4)"),

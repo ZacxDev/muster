@@ -319,8 +319,11 @@ func (s *Server) handlePluginDraftCheck(w http.ResponseWriter, r *http.Request) 
 			if merr != nil {
 				m = plugins.Message{}
 			}
-			s.notifyDraftAwaiting(r.Context(), messagesOwner(p), d, m)
-			s.draftFiled(messagesOwner(p), d)
+			s.contentCheckedAftermath(d)
+			if !d.ContentApproved {
+				s.notifyDraftAwaiting(r.Context(), messagesOwner(p), d, m)
+				s.draftFiled(messagesOwner(p), d)
+			}
 		}
 		if fresh && d.RefusedByCheck() {
 			s.draftRefused(r.Context(), p, d, false, parseRetryAt(in.RetryAt))

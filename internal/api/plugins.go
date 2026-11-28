@@ -120,6 +120,10 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// form (revoke's gate), and the admin REST door behind the hook tier.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/deliver-to", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDeliverToForm)))
 	mux.HandleFunc("PUT "+pluginDeliverToAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handlePluginDeliverToAPI)))
+	// approved content sets (content_sets.go): the owner's API and CLI
+	mux.HandleFunc("POST "+contentSetsAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentSetCreate)))
+	mux.HandleFunc("GET "+contentSetsListAPIPath, s.requirePluginsOn(s.requireHookToken(s.handleContentSetsList)))
+	mux.HandleFunc("POST "+contentEntryMediaAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentEntryMediaOwner)))
 	// An outbound draft's media, as its owner sees them on the card.
 	mux.HandleFunc("GET "+pluginsPath+"/drafts/{id}/media/{n}", s.requirePluginsOn(s.requireSession(s.handleDraftMediaServe)))
 
@@ -170,6 +174,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/check", s.requirePluginToken(s.handlePluginDraftCheck, plugins.CapDraftChecks))
 	// An outbound draft's media, uploaded at its check (plugin_outbound.go).
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/media", s.requirePluginToken(s.handlePluginDraftMedia, plugins.CapDraftChecks))
+	// approved content sets (content_sets.go): the set's plugin binds an entry's media
+	mux.HandleFunc("POST "+pluginContentMediaPath, s.requirePluginToken(s.handleContentEntryMediaPlugin, plugins.CapDraftChecks))
 	// Deterministic upstream notices → one task per external key (plugin_tasks.go).
 	// messages OR tasks: the one route a tasks token opens (but /self).
 	mux.HandleFunc("POST "+pluginTasksPath, s.requirePluginToken(s.handlePluginTask, pluginCapFilesTasks))
