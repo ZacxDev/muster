@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -285,6 +286,9 @@ var bannerLedger = []string{
 	// The officer auto-restart: `officers: auto-restart ON — …` or OFF, both
 	// variables on the one line.
 	envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay,
+	// Officer charter summaries: `officers: charter summaries ON — …` or OFF
+	// (the switch, or no database).
+	envCharterSummary,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -646,6 +650,8 @@ var bannerExempt = map[string]string{
 		"pointing the model search at the pickers spec's fake catalogue; the shipped binary has no reader",
 	envE2ESuggestURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the suggested replies' model at the chip row spec's fake; the shipped binary has no reader",
+	envE2ECharterSummaryURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
+		"pointing the officer charter summary's model at the officer page spec's fake; the shipped binary has no reader",
 	envE2EAgentEndpoint: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build's fake driver " +
 		"(every agent endpoint at the answer-delivery spec's loopback fake runtime); the shipped binary has no reader",
 	envE2EGoTrueSkew: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2egotrue.go), " +
@@ -1019,18 +1025,20 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		t.Fatalf("banner fixture: assetLinks = %q, %v", assetLinks, err)
 	}
 	onOut = renderBannerWithPool(t, on, api.Extensions{
-		DialGuard:   on.dialGuard(),
-		AssetLinks:  assetLinks,
-		SSOOrigins:  ssoOrigins,
-		Outcomes:    agentoutcome.NewPG(nil),
-		GitHubApp:   bannerStubGitHubApp{},
-		Mirror:      mirror.NewService(nil, nil),
-		Push:        push.NewService(nil, nil, on.vapid(), nil),
-		Connectors:  bannerStubConnectorStore{},
-		Provisioner: bannerProvisioner(t, on),
-		Gateway:     bannerGateway(t, on),
-		Transcriber: bannerTranscriber(t, on),
-		Uploads:     bannerUploads(t, on),
+		// Officer charter summaries: ON is the wired summarizer.
+		CharterSummarizer: &focus.ScaleDown{},
+		DialGuard:         on.dialGuard(),
+		AssetLinks:        assetLinks,
+		SSOOrigins:        ssoOrigins,
+		Outcomes:          agentoutcome.NewPG(nil),
+		GitHubApp:         bannerStubGitHubApp{},
+		Mirror:            mirror.NewService(nil, nil),
+		Push:              push.NewService(nil, nil, on.vapid(), nil),
+		Connectors:        bannerStubConnectorStore{},
+		Provisioner:       bannerProvisioner(t, on),
+		Gateway:           bannerGateway(t, on),
+		Transcriber:       bannerTranscriber(t, on),
+		Uploads:           bannerUploads(t, on),
 		// Plugins: the banner branches on ext.Plugins and ext.PluginGateway.
 		Plugins:         bannerStubPlugins{},
 		PluginGateway:   bannerStubPluginGateway{},

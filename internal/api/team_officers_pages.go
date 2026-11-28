@@ -221,6 +221,7 @@ func (s *Server) handleTeamOfficerTypePut(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		s.logger.Printf("teams: manager %d put team %d's officer type %s (charter version %d)", authz.MustFrom(r.Context()).UserID, team, t.Key, t.CharterVersion)
 		s.auditTeam(r.Context(), actorOf(r), team, "officer.type.put", "officer_type:"+t.Key, map[string]any{"charter_version": t.CharterVersion})
+		s.kickCharterSummaries()
 	}
 	s.teamOfficerDone(w, r, team, "put team officer type", err)
 }

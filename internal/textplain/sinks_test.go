@@ -232,15 +232,14 @@ var apiExempt = map[string]exemption{
 	// The 2nd: the team activity list's people (auditPeople), as admin.go's.
 	"teams_pages.go Server.renderTeamPage m.DisplayName":             {2, whyPerson},
 	"passkeys.go Server.handleAdminUserPasskeysDelete u.DisplayName": {1, whyPerson},
-	// The Officers pages (O-C): the schedule presets and capability labels are
-	// fixed UI text; an escalation choice names a person (personLabel) or the
-	// team, as the teams pages do.
-	"officers_pages.go Server.officerSchedules p.Label": {1, whyStatic},
+	// The Officers pages (O-C): the capability labels are fixed UI text (a
+	// schedule preset's words are cronspec.Describe's, no Label read); an
+	// escalation choice names a person (personLabel) or the team, as the
+	// teams pages do.
 	// Browser flows: a catalogue parameter's plain Label (flows.Param), the
 	// form's field name and the Advanced ⓘ's line; compiled in, never author text.
 	"flows.go Server.writeFlowsSetup p.Label":              {2, whyStatic},
 	"officers_pages.go Server.renderOfficerForm c.Label":   {1, whyStatic},
-	"officers_pages.go Server.renderOfficerForm p.Label":   {1, whyStatic},
 	"officers_pages.go Server.renderOfficerForm who.Label": {1, whyPerson},
 	// A team dispatch's push names the member whose say-so it was (team
 	// sharing 4.7): cut to one line and sanitised by teamDispatchPushBody.

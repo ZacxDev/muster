@@ -16,6 +16,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/cronspec"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -754,13 +755,18 @@ type formValues struct {
 	Kept *officers.Declaration
 }
 
-// schedulePresets are the wizard's named schedules (cron, UTC).
-var schedulePresets = []struct{ Key, Label, Cron string }{
-	{"hourly", "Every hour", "0 * * * *"},
-	{"daily", "Every day at 09:00 UTC", "0 9 * * *"},
-	{"weekdays", "Weekdays at 09:00 UTC", "0 9 * * 1-5"},
-	{"weekly", "Mondays at 09:00 UTC", "0 9 * * 1"},
+// schedulePresets are the wizard's named schedules (cron, UTC). Their words
+// are cronspec.Describe's (presetLabel) — the same words the page's How it
+// runs shows for the schedule once saved, from one place.
+var schedulePresets = []struct{ Key, Cron string }{
+	{"hourly", "0 * * * *"},
+	{"daily", "0 9 * * *"},
+	{"weekdays", "0 9 * * 1-5"},
+	{"weekly", "0 9 * * 1"},
 }
+
+// presetLabel is a preset's words (cronspec.Describe of its cron).
+func presetLabel(cron string) string { return cronspec.Describe(cron) }
 
 // presetCron is preset's cron ("" for custom or unknown).
 func presetCron(key string) string {
@@ -1291,7 +1297,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 		b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="wake" value="schedule" required` + checkedIf(f.Wake == "schedule") + describedBy(errs, "wake") + ` class="mt-1"><span class="text-sm text-fg">On a schedule</span></label>
 <div class="pl-5 flex flex-col gap-2"><label for="officer-preset" class="sr-only">Schedule</label><select id="officer-preset" name="schedule_preset" class="` + adminInput + `">`)
 		for _, p := range schedulePresets {
-			b.WriteString(`<option value="` + p.Key + `"` + map[bool]string{true: " selected", false: ""}[f.Preset == p.Key] + `>` + esc(p.Label) + `</option>`)
+			b.WriteString(`<option value="` + p.Key + `"` + map[bool]string{true: " selected", false: ""}[f.Preset == p.Key] + `>` + esc(presetLabel(p.Cron)) + `</option>`)
 		}
 		b.WriteString(`<option value="custom"` + map[bool]string{true: " selected", false: ""}[f.Preset == "custom"] + `>Custom…</option></select>
 <label for="officer-cron" class="text-xs text-fg2">Custom schedule: five fields, minute hour day month weekday, in UTC</label>
@@ -1863,6 +1869,10 @@ func (s *Server) handleOfficerMode(w http.ResponseWriter, r *http.Request) {
 // runNowKind is the kind of item "Run now" puts in an officer's queue.
 const runNowKind = "manual.run"
 
+// runNowSubject is a person's Run now's subject (the chief's is
+// chiefRunNowSubject): one live Run now at a time.
+const runNowSubject = "run-now"
+
 // handleOfficerRunNow is Run now: one owner item in the queue. It writes the
 // QUEUE only, so an officer MUSTER_OFFICERS declares takes it too
 // (controlTarget). An owner item gets past a spent daily budget
@@ -1889,7 +1899,7 @@ func (s *Server) handleOfficerRunNow(w http.ResponseWriter, r *http.Request) {
 // first is still open returns that item, created false (the store's dedupe on
 // kind and subject).
 func (s *Server) runOfficerNow(ctx context.Context, owner int64, officer, key string) (int64, bool, error) {
-	return s.runOfficerItem(ctx, owner, key, builtin.NewItem{Officer: officer, Kind: runNowKind, SubjectKey: "run-now", Origin: officers.OriginOwner})
+	return s.runOfficerItem(ctx, owner, key, builtin.NewItem{Officer: officer, Kind: runNowKind, SubjectKey: runNowSubject, Origin: officers.OriginOwner})
 }
 
 // runOfficerItem enqueues run item it (deduplicated on its kind and subject)
@@ -2066,6 +2076,12 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	plain += "runs " + plainWhere(v)
 	b.WriteString(`<div class="flex items-center gap-1"><p class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>` + esc(plain) + `</p>` +
 		ui.InfoSheetHTML(officerHeadSheet(v)) + `</div>`)
+	// What it does: its charter's summary in plain words (charter_summary.go),
+	// its full charter in the Instructions block right below the head.
+	charter, charterOK := s.officerCharterOf(ctx, sc, v)
+	if charterOK {
+		b.WriteString(charterHeadHTML(charter, charterSummaryState(charter, s.canSummarizeFor(ctx, sc.Owner))))
+	}
 	if !v.Running && v.Reason != "" {
 		b.WriteString(`<p class="text-sm text-st-error-fg" id="officer-reason">Not running: ` + esc(plainNotRunning(v)) + `</p>`)
 	}
@@ -2090,8 +2106,12 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		b.WriteString(`<p class="text-sm text-fg2">` + esc(TeamOfficerManagerOnly) + `</p>`)
 	}
 	b.WriteString(`</section>`)
+	// Its Instructions: the full charter, collapsed, with the editor — what
+	// it was told, which version it read (officer_page_charter.go).
+	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
 
-	// Needs you, then What it did (officer_needs_you.go).
+	// Needs you (officer_needs_you.go), then How it runs, its chat and its
+	// Recent activity.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
 	needs := s.officerNeedsOf(ctx, s.readNeeds(ctx), sc.Owner, v.ID, builtinBackend)
 	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
@@ -2100,12 +2120,13 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		// answer box — once, after them (ui/dictate.go).
 		b.WriteString(ui.DictateScriptHTML(s.dictatePath()))
 	}
-	// Its Instructions: what it was told, which version it read, and the
-	// editor (officer_page_charter.go).
-	b.WriteString(s.officerCharterHTML(ctx, sc, v))
 	// Chat with it (officer_operator_chat.go), right below what waits on
-	// the person: its confirm cards are decisions too.
+	// the person: its confirm cards are decisions too. How it runs
+	// (officer_how_it_runs.go) comes first, and says the chat wakes it too.
 	chat := s.officerChatHTML(r, sc, v)
+	if builtinBackend {
+		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chat != ""))
+	}
 	b.WriteString(chat)
 	if len(needs.drafts) > 0 || officerChatHasOpenCard(chat) {
 		// The Approve's "Confirm it's you" dialog and form script — the Asks
@@ -2114,23 +2135,30 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	}
 	// 🔴 THE LOOK IS RECORDED ONLY WHEN THE PAGE IS DRAWN FOR A GET: a refusal
 	// re-drawn after a POST is not the person reading what it did.
+	// …nor is a Show more of its feed (?activity_before=): the person is
+	// reading further back, not looking again.
+	// It still READS the last look (LastSeen), so an older entry is not
+	// marked new: only an unknown look (nil) marks everything new.
+	feed := feedQueryOf(r)
 	var seen *time.Time
-	if builtinBackend && r.Method == http.MethodGet && code == http.StatusOK {
+	switch {
+	case builtinBackend && r.Method == http.MethodGet && code == http.StatusOK && feed.before.IsZero():
 		prev, err := s.officerStore.MarkSeen(ctx, sc.Owner, v.ID, s.officerNow())
 		if err != nil {
 			s.logger.Printf("officers: record user %d's look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
 		}
 		seen = prev
+	case builtinBackend && !feed.before.IsZero():
+		last, err := s.officerStore.LastSeen(ctx, sc.Owner, v.ID)
+		if err != nil {
+			s.logger.Printf("officers: read user %d's last look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
+		}
+		seen = last
 	}
-	b.WriteString(s.timelineHTML(ctx, sc, v, seen))
+	b.WriteString(s.timelineHTML(ctx, sc, v, seen, feed))
 
 	// The instances.
 	b.WriteString(s.officerInstances(ctx, sc, v))
-
-	// Schedules.
-	if builtinBackend {
-		b.WriteString(s.officerSchedules(ctx, sc, v, writable))
-	}
 
 	// The raw queue: what What it did says in words, in the store's own terms
 	// — behind a closed Technical details, never in the top layer.
@@ -2249,57 +2277,5 @@ func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declar
 		b.WriteString(`</li>`)
 	}
 	b.WriteString(`</ul></section>`)
-	return b.String()
-}
-
-// officerSchedules draws v's schedules, with add and delete when writable.
-func (s *Server) officerSchedules(ctx context.Context, sc officerScope, v declaredOfficerView, writable bool) string {
-	esc := html.EscapeString
-	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="officer-schedules"><h2 class="text-base font-semibold text-fg">Schedules</h2>`)
-	switch {
-	case err != nil:
-		b.WriteString(`<p class="text-sm text-fg2">Its schedules could not be read just now.</p>`)
-	case len(list) == 0:
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-schedules-none">None: it works only when you give it work (Run now) or a plugin sends it something.</p>`)
-	default:
-		b.WriteString(`<ul class="flex flex-col gap-2">`)
-		for _, sch := range list {
-			line := sch.Name + " · " + sch.Cron + " (UTC)"
-			if !sch.Enabled {
-				line += " · off"
-			}
-			next := ""
-			if sch.NextFireAt != nil {
-				next = "next " + fmtTime(*sch.NextFireAt)
-			}
-			if sch.LastFiredAt != nil {
-				if next != "" {
-					next += " · "
-				}
-				next += "last " + fmtTime(*sch.LastFiredAt)
-			}
-			b.WriteString(`<li class="flex flex-wrap items-center gap-2" data-schedule="` + esc(sch.Name) + `"><span class="flex min-w-0 flex-1 flex-col"><span class="text-sm text-fg">` + esc(line) + `</span><span class="text-xs text-fg2">` + esc(next) + `</span></span>`)
-			if writable {
-				b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/schedules/"+url.PathEscape(sch.Name)+"/delete") + `">` + sc.ownerField() +
-					`<button type="submit" class="` + adminQuiet + `">Delete</button></form>`)
-			}
-			b.WriteString(`</li>`)
-		}
-		b.WriteString(`</ul>`)
-	}
-	if writable {
-		b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/schedules") + `" class="flex flex-col gap-2" id="officer-schedule-add">` + sc.ownerField() + `
-<label for="schedule-preset" class="text-sm font-medium text-fg">Add a schedule</label><select id="schedule-preset" name="schedule_preset" class="` + adminInput + `">`)
-		for _, p := range schedulePresets {
-			b.WriteString(`<option value="` + p.Key + `">` + esc(p.Label) + `</option>`)
-		}
-		b.WriteString(`<option value="custom">Custom…</option></select>
-<label for="schedule-cron" class="text-xs text-fg2">Custom: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5">
-<label for="schedule-name" class="text-xs text-fg2">Name (one schedule per name)</label><input id="schedule-name" name="name" class="` + adminInput + `" placeholder="pass">
-<button type="submit" class="` + adminQuiet + `">Save schedule</button></form>`)
-	}
-	b.WriteString(`</section>`)
 	return b.String()
 }

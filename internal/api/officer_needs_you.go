@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -821,16 +820,7 @@ func navUSDWords(v float64) string {
 	return "$" + strings.TrimSuffix(s, ".00")
 }
 
-// --- what it did ------------------------------------------------------------------
-
-// timelineShown is how many entries "What it did" draws.
-const timelineShown = 30
-
-// timelineEntry is one line of "What it did".
-type timelineEntry struct {
-	at   time.Time
-	html string
-}
+// --- what it did: the words the Recent activity feed draws (officer_activity.go) ---
 
 // itemKindWords is an item's kind as a person reads it.
 func itemKindWords(kind string) string {
@@ -853,12 +843,12 @@ func itemKindWords(kind string) string {
 	return "A piece of work"
 }
 
-// itemOutcomeWords is how an item ended, in words.
-func itemOutcomeWords(it pageItem) string {
+// itemOutcomeWords is how an item ended (its status and outcome), in words.
+func itemOutcomeWords(status, outcome string) string {
 	switch {
-	case it.Status == officers.StatusEscalated:
+	case status == officers.StatusEscalated:
 		return "handed to you"
-	case it.Outcome == "no_action":
+	case outcome == "no_action":
 		return "nothing to do"
 	}
 	return "done"
@@ -896,150 +886,6 @@ func sentWords(d plugins.Draft) string {
 		return "Liked a post on " + where
 	}
 	return "Posted on " + where
-}
-
-// timelineHTML is "What it did": owner's officer id's finished items and its
-// sent drafts, newest first, at most timelineShown; seen is when the viewer
-// last looked (an entry finished after it is marked new), nil for never.
-// Today's spend heads it.
-func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOfficerView, seen *time.Time) string {
-	esc := html.EscapeString
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="officer-timeline"><h2 class="text-base font-semibold text-fg">What it did</h2>`)
-	if v.Backend != officers.BackendBuiltin {
-		b.WriteString(`<p class="text-sm text-fg2">What it did is in its HQ.</p></section>`)
-		return b.String()
-	}
-	items, err := s.officerItems(ctx, sc.Owner, v.ID, 100)
-	if err != nil {
-		s.logger.Printf("officers: read %s's items for its timeline: %v", v.ID, err)
-		b.WriteString(`<p class="text-sm text-fg2">It could not be read just now.</p></section>`)
-		return b.String()
-	}
-	// Its sent drafts, by the item each was filed for.
-	sent := map[int64]plugins.Draft{}
-	var loose []plugins.Draft
-	if s.ext.Plugins != nil {
-		if cards, err := s.ext.Plugins.DraftCards(ctx, 100); err == nil {
-			for _, c := range cards {
-				d := c.Draft
-				if d.Status != plugins.DraftSent || d.Officer == nil || *d.Officer != v.ID || d.OwnerID != sc.Owner {
-					continue
-				}
-				if d.OfficerItemID != nil {
-					sent[*d.OfficerItemID] = d
-				} else {
-					loose = append(loose, d)
-				}
-			}
-		}
-	}
-	isNew := func(t time.Time) bool { return seen == nil || t.After(*seen) }
-	var entries []timelineEntry
-	for _, it := range items {
-		if it.Status != officers.StatusDone && it.Status != officers.StatusEscalated {
-			continue
-		}
-		if d, ok := sent[it.ID]; ok {
-			delete(sent, it.ID)
-			entries = append(entries, timelineEntry{it.UpdatedAt, sentEntryHTML(d, &it, isNew(it.UpdatedAt))})
-			continue
-		}
-		entries = append(entries, timelineEntry{it.UpdatedAt, itemEntryHTML(it, isNew(it.UpdatedAt))})
-	}
-	for _, d := range sent { // sent for an item the read did not reach
-		loose = append(loose, d)
-	}
-	for _, d := range loose {
-		at := d.CreatedAt
-		if d.FinishedAt != nil {
-			at = *d.FinishedAt
-		}
-		entries = append(entries, timelineEntry{at, sentEntryHTML(d, nil, isNew(at))})
-	}
-	// What the chief did to it (chief_officers.go): each of its acts is an
-	// audit row, read back here.
-	entries = append(entries, s.chiefActionEntries(ctx, sc, v.ID, isNew)...)
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].at.After(entries[j].at) })
-	if len(entries) > timelineShown {
-		entries = entries[:timelineShown]
-	}
-	if spent, ok := s.officerSpentToday(ctx, sc.Owner, v.ID, s.officerNow()); ok {
-		b.WriteString(`<p class="text-sm text-fg2" data-timeline-spend>Today it has spent ` + esc(fmt.Sprintf("$%.2f", spent)) + `.</p>`)
-	}
-	if len(entries) == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-timeline-empty">Nothing finished yet.</p></section>`)
-		return b.String()
-	}
-	b.WriteString(`<ol class="flex flex-col divide-y divide-line" data-timeline>`)
-	for _, e := range entries {
-		b.WriteString(e.html)
-	}
-	b.WriteString(`</ol></section>`)
-	return b.String()
-}
-
-// newMark is a timeline entry's "new" mark.
-const newMark = `<span class="rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent" data-timeline-new>new</span>`
-
-// entryHead is a timeline entry's first line: its title, when, and new.
-func entryHead(title string, at time.Time, fresh bool) string {
-	n := ""
-	if fresh {
-		n = newMark
-	}
-	return `<div class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 break-words text-sm font-semibold text-fg" data-timeline-title>` +
-		html.EscapeString(title) + `</span><time class="text-xs text-fg2" datetime="` + at.UTC().Format(time.RFC3339) + `">` + html.EscapeString(fmtTime(at)) + `</time>` + n + `</div>`
-}
-
-// sentEntryHTML is a sent draft's entry: what it did and where, the text it
-// sent (cut), a link to the post where muster can build one, and its ids
-// behind an ⓘ. it is the item it was filed for, nil for none.
-func sentEntryHTML(d plugins.Draft, it *pageItem, fresh bool) string {
-	esc := html.EscapeString
-	at := d.CreatedAt
-	if d.FinishedAt != nil {
-		at = *d.FinishedAt
-	}
-	if it != nil {
-		at = it.UpdatedAt
-	}
-	id := "draft-" + strconv.FormatInt(d.ID, 10)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `">` + entryHead(sentWords(d), at, fresh))
-	if body := strings.TrimSpace(d.Body); body != "" {
-		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(truncateRunes(flows.VisibleEscape(body), 280)) + `</p>`)
-	}
-	foot := ""
-	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
-		foot = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="text-sm text-fg underline underline-offset-2" data-timeline-post-link>See the post</a>`
-	}
-	code := "draft " + strconv.FormatInt(d.ID, 10)
-	if it != nil {
-		code = "item " + strconv.FormatInt(it.ID, 10) + " · " + code
-	}
-	if d.ExternalRef != "" {
-		code += " · reference " + d.ExternalRef
-	}
-	b.WriteString(`<div class="flex items-center gap-2">` + foot + `<span class="flex-1"></span>` +
-		ui.InfoSheetHTML(ui.InfoSheet{ID: "timeline-" + id + "-info", Label: "Details of this post", Heading: "Details", Lead: "What muster records for it:", Code: code}) + `</div></li>`)
-	return b.String()
-}
-
-// itemEntryHTML is a finished item's entry: its kind and how it ended in
-// words, the officer's own summary, and its ids behind an ⓘ.
-func itemEntryHTML(it pageItem, fresh bool) string {
-	esc := html.EscapeString
-	id := strconv.FormatInt(it.ID, 10)
-	title := itemKindWords(it.Kind) + ": " + itemOutcomeWords(it)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) + `">` + entryHead(title, it.UpdatedAt, fresh))
-	if it.Summary != "" {
-		b.WriteString(`<p class="break-words text-sm text-fg2" data-timeline-summary>` + esc(truncateRunes(it.Summary, 400)) + `</p>`)
-	}
-	b.WriteString(`<div class="flex justify-end">` + ui.InfoSheetHTML(ui.InfoSheet{ID: "timeline-item-" + id + "-info", Label: "Details of this entry", Heading: "Details",
-		Lead: "What muster records for it:", Code: "item " + id + " · " + it.Kind + " · " + it.SubjectKey}) + `</div></li>`)
-	return b.String()
 }
 
 // --- the Officers list's Needs you ---------------------------------------------------

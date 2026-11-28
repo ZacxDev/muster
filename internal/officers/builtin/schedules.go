@@ -239,10 +239,13 @@ func (s *Store) fireOne(ctx context.Context, d dueSchedule, now time.Time) (Fire
 		if _, err := tx.Exec(ctx, `SAVEPOINT fire_item`); err != nil {
 			return f, false, err
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		// schedule_name (0194) is THE record that this fire queued the
+		// item: the officer page counts and labels schedule runs by it,
+		// never by a kind and subject that something else could also use.
+		err := tx.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, created_at, updated_at, schedule_name)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
 			ON CONFLICT (owner_id, officer, kind, subject_key) WHERE status IN ('open', 'claimed', 'waiting') DO NOTHING
-			RETURNING id`, d.owner, d.officer, kind, subject, payload, tier, prio, now).Scan(&f.Item)
+			RETURNING id`, d.owner, d.officer, kind, subject, payload, tier, prio, now, d.name).Scan(&f.Item)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			f.Skipped = "live"

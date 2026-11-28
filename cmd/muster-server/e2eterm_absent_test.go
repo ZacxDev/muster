@@ -33,6 +33,10 @@ func TestTheDefaultBuildCarriesNoUpstreamHooks(t *testing.T) {
 		t.Fatal("e2eSuggestGen is set in a build without -tags e2eterm; a deployable binary would let " +
 			"MUSTER_E2E_SUGGEST_URL replace the suggested replies' model")
 	}
+	if e2eCharterSummarizer != nil {
+		t.Fatal("e2eCharterSummarizer is set in a build without -tags e2eterm; a deployable binary would let " +
+			"MUSTER_E2E_CHARTER_SUMMARY_URL replace the officer charter summary's model")
+	}
 }
 
 // TestTheDefaultBuildCannotChangeTheGoTrueSkew: without the e2eterm tag the

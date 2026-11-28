@@ -1,0 +1,192 @@
+import { execFileSync } from 'node:child_process';
+import http from 'node:http';
+import { Page } from '@playwright/test';
+import { test, expect } from '../lib/fixtures';
+import { signIn } from '../lib/signin';
+import { dsn, hookToken, officerFullViewConnectPort, officerFullViewPort, officerFullViewSummaryPort, repoRoot, versionTerm } from '../lib/env';
+import { startServer, Running } from '../lib/server';
+
+// THE OFFICER'S FULL VIEW (the operator: "a full view of what the officer
+// does and how it works"), in a real browser against a real muster-server, at
+// a phone (390×844, touch) and a desktop (1440×900), each set explicitly:
+//
+//   - the head shows the officer's charter summary, written in the
+//     background by the charter-summary model (here a fake on loopback, the
+//     e2eterm build's MUSTER_E2E_CHARTER_SUMMARY_URL);
+//   - the charter opens from its collapsed block; an edit and Save stores it,
+//     and the head then shows the NEW charter's summary;
+//   - How it runs lists its schedule in words ("Weekdays at 09:00 UTC");
+//   - Recent activity shows 20 entries and Show more appends the rest in
+//     place; the Schedule chip narrows it to the item its schedule queued
+//     ("From schedule morning").
+//
+// The officer is MUSTER_OFFICERS's (a builtin pod officer), its type, def
+// and schedule put through the admin API; its history is the fixture's
+// (e2e/officerfix activity), because the harness runs no officer instance.
+//
+// 🔴 RED at origin/main: no #officer-summary, no [data-schedule-words], no
+// Show more and no chips.
+
+const origin = `http://localhost:${officerFullViewPort}`;
+const stamp = Date.now().toString(36);
+const vps = [
+  { name: 'phone 390×844', key: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop 1440×900', key: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
+];
+const typeOf = (key: string) => `e2efv${key}${stamp}`;
+const idOf = (key: string) => `${typeOf(key)}:main`;
+let server: Running | undefined;
+
+// Two charters, each with its own marker word, and the summary the fake
+// model writes for each: no constant the server writes.
+const CHARTER_1 = 'Read the release queue every weekday morning and flag each blocker. Marker: heron.';
+const CHARTER_2 = 'Read the release queue every weekday morning, flag each blocker, and ask before closing one. Marker: osprey.';
+const SUMMARY_1 = 'It reads the release queue each weekday and flags what blocks it (heron).';
+const SUMMARY_2 = 'It reads the release queue, flags blockers and asks you before closing any (osprey).';
+const ITEMS = 24;
+
+// The fake charter-summary model: an OpenAI-style chat completion whose
+// content is ScaleDown's JSON `summary`, chosen by the charter's marker.
+let summaryCalls = 0;
+const fake = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (d) => (body += d));
+  req.on('end', () => {
+    summaryCalls++;
+    const summary = body.includes('osprey') ? SUMMARY_2 : body.includes('heron') ? SUMMARY_1 : 'It does something unexpected.';
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ summary }) } }] }));
+  });
+});
+
+const fix = (...args: string[]) =>
+  execFileSync('go', ['run', './e2e/officerfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
+
+async function api(method: string, path: string, body?: unknown) {
+  return fetch(`${origin}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function noSidewaysScroll(page: Page) {
+  const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+  expect(sw, 'no horizontal scroll').toBeLessThanOrEqual(iw);
+}
+
+// summaryShows reloads page until the head's summary reads want: it is
+// written in the background, a moment after the charter is stored.
+async function summaryShows(page: Page, want: string) {
+  await expect(async () => {
+    await page.reload();
+    await expect(page.locator('#officer-summary [data-charter-summary="current"]')).toHaveText(want, { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+test.use({ storageState: { cookies: [], origins: [] } });
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  await new Promise<void>((resolve) => fake.listen(officerFullViewSummaryPort, '127.0.0.1', resolve));
+  const roster = vps.map((v) => ({ id: idOf(v.key), backend: 'builtin' }));
+  server = await startServer(versionTerm, officerFullViewPort, {
+    MUSTER_OFFICERS: JSON.stringify(roster),
+    MUSTER_FOCUS_INTERVAL: '0',
+    MUSTER_E2E_CHARTER_SUMMARY_URL: `http://127.0.0.1:${officerFullViewSummaryPort}/chat`,
+    MUSTER_CONNECTOR_ENCRYPTION_KEY: Buffer.alloc(32, 0x53).toString('base64'),
+    MUSTER_CONNECT_PORT: String(officerFullViewConnectPort),
+    MUSTER_AGENT_CONNECT_URL: `http://localhost:${officerFullViewConnectPort}`,
+    // A provisioner that starts nothing: the officer is declared, never run.
+    MUSTER_AGENT_PROVISIONER: 'noop',
+    MUSTER_AGENT_IMAGE_REPO: 'registry.example.test/runtime',
+    MUSTER_AGENT_API_URL: 'http://muster.example.test:8105',
+    MUSTER_AGENT_KINDS: 'gateway,claude-code',
+    MUSTER_AGENT_CC_IMAGE: 'ghcr.io/example-org/claude-code-agent:e2e',
+    MUSTER_AGENT_CC_ACCOUNTS: 'alpha',
+    MUSTER_AGENT_CC_TOKEN_ALPHA: 'sk-ant-oat01-FAKE-e2e-officer-full-view',
+    MUSTER_AGENT_GATEWAY: 'hooks-sha256',
+    MUSTER_AGENT_GATEWAY_MODEL: 'e2e-sentinel',
+    MUSTER_AGENT_RUNTIME_CONFIG: '{}',
+    MUSTER_AGENT_RUNTIME_INSTALL: 'true',
+  });
+});
+
+test.afterAll(async () => {
+  await server?.stop();
+  await new Promise<void>((resolve) => fake.close(() => resolve()));
+});
+
+for (const vp of vps) {
+  test.describe(vp.name, () => {
+    test.use(vp.use);
+    const id = idOf(vp.key);
+    const type = typeOf(vp.key);
+
+    test('the head summary, the charter edit, How it runs and Recent activity', async ({ page }, testInfo) => {
+      const t = await api('PUT', `/api/officers/types/${type}`, { name: `Release ${vp.key}`, charter: CHARTER_1 });
+      expect(t.status, `the type is put: ${await t.text()}`).toBeLessThan(300);
+      const d = await api('PUT', `/api/officers/defs/${encodeURIComponent(id)}`, { enabled: true });
+      expect(d.status, `the def is put: ${await d.text()}`).toBeLessThan(300);
+      const s = await api('PUT', `/api/officers/defs/${encodeURIComponent(id)}/schedules/morning`, {
+        cron: '0 9 * * 1-5', kind: 'scheduled.pass', subject_key: 'scheduled-morning',
+      });
+      expect(s.status, `the schedule is put: ${await s.text()}`).toBeLessThan(300);
+      const ids = JSON.parse(fix('activity', '1', id, String(ITEMS))) as { done: number[]; fired: number };
+      await signIn(page, origin);
+      await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
+
+      // The head: the charter's summary, from the model.
+      await summaryShows(page, SUMMARY_1);
+      await noSidewaysScroll(page);
+      await page.screenshot({ path: testInfo.outputPath(`officer-full-view-${vp.key}.png`), fullPage: true });
+
+      // How it runs: the schedule in words, its cron only behind the ⓘ.
+      const sched = page.locator('#officer-schedules [data-schedule="morning"]');
+      await expect(sched.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');
+      await expect(sched.locator('[data-schedule-when]')).toContainText('has not run yet');
+      await expect(page.locator('#officer-wakes')).toBeVisible();
+
+      // Recent activity: 20 entries, then Show more appends the rest in place.
+      const tl = page.locator('#officer-timeline');
+      const entries = tl.locator('[data-timeline] > li[data-timeline-entry]');
+      await expect(entries).toHaveCount(20);
+      const more = tl.locator('[data-feed-more-link]');
+      expect((await more.boundingBox())!.height, 'Show more is a 44px target').toBeGreaterThanOrEqual(44);
+      const url = page.url();
+      await more.click();
+      // One instructions entry (its type's put) + every item + the schedule's.
+      await expect(entries).toHaveCount(1 + ITEMS + 1);
+      await expect(tl.locator('[data-feed-more-link]')).toHaveCount(0);
+      expect(page.url(), 'Show more stayed on the page (in place)').toBe(url);
+      await expect(tl.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveText('From schedule morning');
+      await expect(tl.locator(`[data-timeline-item="${ids.done[0]}"] [data-timeline-summary]`)).toHaveText('E2E note 0');
+
+      // The Schedule chip: only the item its schedule queued.
+      await tl.locator('[data-feed-chip="schedule"]').click();
+      await page.waitForURL((u) => u.searchParams.get('activity_kind') === 'schedule');
+      await expect(page.locator('#officer-timeline [data-timeline] > li[data-timeline-entry]')).toHaveCount(1);
+      await expect(page.locator(`#officer-timeline [data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveCount(1);
+      await noSidewaysScroll(page);
+
+      // The charter: collapsed, opened, edited, saved.
+      await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
+      const charter = page.locator('#officer-charter');
+      const input = charter.locator('[data-charter-input]');
+      await expect(input).toBeHidden();
+      await charter.locator('[data-charter-body] summary').click();
+      await expect(input).toBeVisible();
+      await expect(input).toHaveValue(CHARTER_1);
+      await expect(charter.locator('[data-charter-shared]')).toHaveText('Every copy of this officer works from these instructions.');
+      await input.fill(CHARTER_2);
+      await charter.locator('[data-charter-save]').click();
+      await page.waitForURL((u) => u.searchParams.get('notice') === 'charter-saved');
+      await expect(page.locator('#officer-charter [data-charter-version-chip]')).toHaveText('Version 2');
+      // The head follows the new charter.
+      await summaryShows(page, SUMMARY_2);
+      // …and the change is in Recent activity.
+      await expect(page.locator('#officer-timeline [data-timeline-entry="instructions"][data-timeline-version="2"]')).toBeVisible();
+      expect(summaryCalls, 'the model was called for each version').toBeGreaterThanOrEqual(2);
+    });
+  });
+}
