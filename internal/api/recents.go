@@ -109,6 +109,12 @@ func (s *Server) switcherEntries(ctx context.Context, cur ui.SwitcherCurrent) *u
 		return nil
 	}
 	cur.Now = s.now() // one clock for the focus ages (ui.FocusAgeOf)
+	return s.switcherOf(ctx, cards, mirrors, cur)
+}
+
+// switcherOf is the bar over entries already built (agentsListEntries) and
+// the viewer's recents, with cur.Now as its clock.
+func (s *Server) switcherOf(ctx context.Context, cards []ui.AgentCardView, mirrors []ui.MirrorCardView, cur ui.SwitcherCurrent) *ui.Switcher {
 	return ui.NewSwitcher(cards, mirrors, s.recentRefs(ctx), cur)
 }
 
@@ -127,11 +133,22 @@ func (s *Server) switcherEntries(ctx context.Context, cur ui.SwitcherCurrent) *u
 // contract, switcher.go), so these pages' first byte now waits on the
 // switcher's build — the reads a session page's already makes (agents, their
 // last messages, pins, focus, latest sessions, mirrored windows, attention,
-// recents), with no live instance read and no Asks count.
+// recents), with no live instance read and no Asks count — plus the sidebar
+// list's own (navListExtras: the Officers roster). ONE BUILD SERVES BOTH: the
+// sidebar's first rows are drawn from it (ui.Features.NavFirst), so the page
+// does not ask GET ui.NavAgentsPath for the same entries again on load.
 func (s *Server) navFeatures(ctx context.Context) ui.Features {
 	f := s.shellFeatures(ctx)
-	if _, ok := authz.From(ctx); ok {
-		f.Switcher = s.switcherEntries(ctx, ui.SwitcherCurrent{})
+	if _, ok := authz.From(ctx); !ok || s.ext.Agents == nil {
+		return f
 	}
+	cards, mirrors, err := s.agentsListEntries(ctx)
+	if err != nil {
+		s.logger.Printf("switcher: list: %v", err)
+		return f
+	}
+	now := s.now() // one clock for the bar's focus ages and the list's
+	f.Switcher = s.switcherOf(ctx, cards, mirrors, ui.SwitcherCurrent{Now: now})
+	f.NavFirst = &ui.NavFirstPaint{List: cards, Mirrors: mirrors, Officers: s.navListExtras(ctx, mirrors), Now: now}
 	return f
 }

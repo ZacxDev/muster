@@ -12,8 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionstate"
-	"github.com/ZacxDev/muster/internal/ui"
-)
+	)
 
 // ONE HUB READ PER ASKS RENDER: the Asks list (the page, and its live refresh
 // on every SSE event and 60 s tick) reads ctx's owner's hosts ONCE and draws
@@ -91,15 +90,15 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 	s.UseExtensions(ext)
 
 	for _, path := range []string{"/attention/items", attentionPath} {
-		// The page (not the partial) also draws the GLOBAL switcher bar
-		// (navFeatures, internal/ui switcher_global.go): a separate component
-		// with its own reads of the hosts (agentsListEntries', as on every
-		// session page). Measured here by building it alone, and allowed for,
+		// The page (not the partial) also draws the GLOBAL switcher bar and
+		// the sidebar's first rows from one build (navFeatures, internal/ui
+		// switcher_global.go): a separate component with its own reads of the
+		// hosts (agentsListEntries', as on every session page). Measured here by building it alone, and allowed for,
 		// so the claim stays the LIST's: one snapshot for every part of it.
 		barReads := 0
 		if path == attentionPath {
 			m.take()
-			if s.switcherEntries(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}), ui.SwitcherCurrent{}) == nil {
+			if s.navFeatures(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})).Switcher == nil {
 				t.Fatal("the global bar did not build")
 			}
 			// Positive control: the measurement sees the bar's reads.

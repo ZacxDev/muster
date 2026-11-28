@@ -92,6 +92,16 @@ test.describe('desktop', () => {
       await expect(palette(page), `${path}: "/" in a field does not open the palette`).toBeHidden();
     }
 
+    // The sidebar's agent list comes from the SAME build as the bar: its rows
+    // are in the page, and the rail asks /ui/nav/agents for nothing on load.
+    const listLoads: string[] = [];
+    page.on('request', (r) => { if (new URL(r.url()).pathname === '/ui/nav/agents') listLoads.push(r.url()); });
+    await page.goto('/officers');
+    await expect(page.locator('#sidebar-agents-list a[data-nav-agent]').first(), 'the rail shows its rows').toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+    expect(listLoads, 'no load of the sidebar list on /officers').toEqual([]);
+
     // A Recent pill is a real load of its session, from the Asks page.
     await page.goto('/attention');
     await bar(page).locator(`[data-switcher-list="recent"] a[href^="/agents/${VISITED}"]`).click();

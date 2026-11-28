@@ -1,5 +1,7 @@
 package ui
 
+import "time"
+
 // Features says which OPTIONAL subsystems the process rendering a document
 // actually built. It is what lets a document show a surface only when there is
 // something behind it.
@@ -86,6 +88,24 @@ type Features struct {
 	// above the composer and never this one, so building it there would be a
 	// wasted read. nil draws no global bar and reserves no room.
 	Switcher *Switcher
+	// NavFirst is the sidebar's agent list drawn INTO THE FIRST PAINT, from
+	// the same build the global bar's rows came from (internal/api's
+	// navFeatures): the list slot then carries its rows from the first byte
+	// and asks NavAgentsPath for them on no load — only on its later refresh
+	// events (navAgentsSlot). nil — every session page, any page that built
+	// nothing — is the lazy partial, as before.
+	NavFirst *NavFirstPaint
+}
+
+// NavFirstPaint is the sidebar list's entries as its partial would have been
+// handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
+// preview marks already gated), the Officers group, and the clock. A page that
+// is no session's marks no row current.
+type NavFirstPaint struct {
+	List     []AgentCardView
+	Mirrors  []MirrorCardView
+	Officers []NavOfficer
+	Now      time.Time
 }
 
 // visibleTabs is the subset of musterTabs a document with these features may
