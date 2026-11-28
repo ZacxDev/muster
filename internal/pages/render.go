@@ -967,10 +967,17 @@ const (
 	confirmMaxChars = "65536"
 	// maxKeeps bounds the kept state under one page path (the shell's relay):
 	// keys — a gallery's picks, a review's decisions, the review variant —
-	// each at most maxKeepChars of JSON. A review's is the large one: its
-	// decisions and notes on up to MaxReviewItems items.
+	// each at most MaxReviewSubmitBytes characters of JSON (a review's is the
+	// large one: its decisions and notes, never more than its Save), and all
+	// of them together at most maxKeepTotal characters. 16 keys at the
+	// per-key bound would be 13.6M characters, past a 5 MB sessionStorage;
+	// maxKeepTotal (2M characters, 4 MiB as UTF-16) is under it however the
+	// browser counts. A keep past either bound, or one the browser refuses
+	// (QuotaExceeded), is answered "not kept": the page goes on, unsaved
+	// decisions just do not survive a reload (reviewJS says so), and Save
+	// still sends them.
 	maxKeeps     = "16"
-	maxKeepChars = "2097152"
+	maxKeepTotal = "2097152"
 )
 
 // ShellView is what the shell draws.
@@ -1539,8 +1546,8 @@ function relay(d){
  function reply(ok,x){port.postMessage(ok?{muster:1,id:d.id,ok:true,result:x}:{muster:1,id:d.id,ok:false,error:String(x)});}
  // A gallery's unsaved picks (gallery.go), kept in THIS window's
  // sessionStorage (the frame has none): under this page's own path and the
- // version and gallery (or review) the key names, at most ` + maxKeepChars + `
- // characters of JSON. Nothing is sent.
+ // version and gallery (or review) the key names, at most ` + strconv.Itoa(MaxReviewSubmitBytes) + `
+ // characters of JSON, and ` + maxKeepTotal + ` under the path. Nothing is sent.
  // 🔴 ONLY A KEY THE SERVER NAMED (KEEPS: the shown version's pick
  // galleries), so a page's script forging gallery sections cannot fill this
  // origin's sessionStorage; and a NEW key first drops this path's keys of
@@ -1552,12 +1559,13 @@ function relay(d){
   try{
    if(d.op==="recall"){var kept=sessionStorage.getItem(sk);return reply(true,kept?JSON.parse(kept):null);}
    var kv=JSON.stringify(d.value===undefined?null:d.value);
-   if(kv.length>` + maxKeepChars + `)return reply(false,"too much to keep");
-   if(sessionStorage.getItem(sk)===null){
-    var held=0;
-    for(var ki=sessionStorage.length-1;ki>=0;ki--){var kk=sessionStorage.key(ki);if(kk&&kk.indexOf(pre)===0){if(KEEPS.indexOf(kk.slice(pre.length))<0)sessionStorage.removeItem(kk);else held++;}}
-    if(held>=` + maxKeeps + `)return reply(false,"too much to keep");
-   }
+   if(kv.length>` + strconv.Itoa(MaxReviewSubmitBytes) + `)return reply(false,"too much to keep");
+   var isNew=sessionStorage.getItem(sk)===null,held=0,total=kv.length;
+   for(var ki=sessionStorage.length-1;ki>=0;ki--){var kk=sessionStorage.key(ki);if(kk&&kk.indexOf(pre)===0){
+    if(isNew&&KEEPS.indexOf(kk.slice(pre.length))<0){sessionStorage.removeItem(kk);continue;}
+    held++;if(kk!==sk)total+=(sessionStorage.getItem(kk)||"").length;}}
+   if(isNew&&held>=` + maxKeeps + `)return reply(false,"too much to keep");
+   if(total>` + maxKeepTotal + `)return reply(false,"too much to keep");
    sessionStorage.setItem(sk,kv);return reply(true,null);
   }catch(e){return reply(false,"it could not be kept");}
  }

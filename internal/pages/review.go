@@ -479,7 +479,8 @@ func renderReview(b Block, o RenderOptions) string {
 	}
 	out.WriteString(`<div class="mp-review-bar"><span data-muster-progress>0 of ` + n + ` decided</span><span aria-hidden="true">·</span>` +
 		`<button type="button" data-muster-save aria-keyshortcuts="Control+Enter Meta+Enter">` + esc(submitLabel(b, "Save decisions")) + `</button>` + keysHint +
-		`<p class="mp-status" role="status" data-muster-status></p></div></section>`)
+		`<p class="mp-status" role="status" data-muster-status></p>` +
+		`<p class="mp-review-kept" data-muster-kept hidden>Not kept for a reload in this tab: Save to keep these decisions.</p></div></section>`)
 	return out.String()
 }
 
@@ -526,7 +527,7 @@ function revOne(sec){
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
   g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");}
  var n=items.length,bar=sec.querySelector(".mp-review-bar"),saveBtn=bar&&bar.querySelector("[data-muster-save]"),status=bar&&bar.querySelector("[data-muster-status]"),
-  progs=sec.querySelectorAll("[data-muster-progress]"),vbtns=sec.querySelectorAll("[data-muster-variant]"),vars=[];
+  progs=sec.querySelectorAll("[data-muster-progress]"),vbtns=sec.querySelectorAll("[data-muster-variant]"),vars=[],kept=bar&&bar.querySelector("[data-muster-kept]");
  for(i=0;i<vbtns.length;i++)vars.push(vbtns[i].getAttribute("data-muster-variant"));
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(t?(bad?" mp-bad":" mp-good"):"");}}
  function count(){var c=0;for(var j=0;j<n;j++)if(dec[j])c++;return c;}
@@ -546,7 +547,7 @@ function revOne(sec){
  }
  function keepNow(){
   var d={},m={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];}
-  send("keep",key,{d:d,n:m,h:savedSig},function(){});
+  send("keep",key,{d:d,n:m,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
  }
  // keep is keepNow, at most once per typing pause (a note's every key).
  function keep(later){if(!later)return keepNow();var t=++keepAt;R(ST,W,[function(){if(t===keepAt)keepNow();},300]);}
@@ -645,4 +646,5 @@ const reviewCSS = `.mp-review .mp-label{margin:0 0 10px}
 .mp-review-note{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .mp-review-bar{position:sticky;bottom:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:14px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
 background:var(--bg);border:1px solid var(--line);border-radius:12px}
-.mp-review-bar .mp-status{flex-basis:100%}.mp-review-bar .mp-status:empty{display:none}`
+.mp-review-bar .mp-status{flex-basis:100%}.mp-review-bar .mp-status:empty{display:none}
+.mp-review-kept{flex-basis:100%;margin:0;font-size:14px;color:var(--fg2)}.mp-review-kept[hidden]{display:none}`

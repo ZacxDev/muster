@@ -20,7 +20,8 @@ import { startServer, Running } from '../lib/server';
 //   - Change needs its note: Save refuses without one, and sends nothing;
 //   - a group's "Approve all remaining" approves only that group's undecided
 //     items (a decided one keeps its decision; other groups are untouched);
-//   - a reload keeps the unsaved decisions and the note;
+//   - a reload keeps the unsaved decisions and the note; a sessionStorage at
+//     its quota loses only that (the review says so; Save still sends);
 //   - Save (Ctrl+Enter) records exactly ONE response, holding exactly the
 //     decided items, in the items' order;
 //   - the jump list lists the four headings and scrolls to a group; on a
@@ -201,6 +202,41 @@ test('Change needs a note; a group’s Approve all touches only its undecided it
       { id: 'b-4', decision: 'approve' },
     ],
   });
+});
+
+test('a full sessionStorage loses only the reload: the review says so, and Save still sends', async ({ page }) => {
+  const f = await open(page);
+  // Fill the SHELL's sessionStorage (the top document, muster's origin) to
+  // the browser's quota, so the next keep's write throws QuotaExceeded.
+  // Halving chunks down to one character, so not even a short keep fits.
+  const filled = await page.evaluate(() => {
+    let n = 0;
+    for (let size = 1 << 20; size >= 1; ) {
+      try {
+        sessionStorage.setItem('fill-' + n++, 'x'.repeat(size));
+      } catch {
+        size = Math.floor(size / 2);
+      }
+    }
+    try {
+      sessionStorage.setItem('probe', 'x');
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  expect(filled, 'the quota was reached').toBe(true);
+  const kept = f.locator('.mp-review-bar [data-muster-kept]');
+  await expect(kept).toBeHidden();
+  await decide(f, 'a-1', 'approve').click();
+  await expect(item(f, 'a-1')).toHaveAttribute('data-muster-decision', 'approve');
+  await expect(kept, 'the review says the decisions are not kept').toBeVisible();
+  await expect(kept).toHaveText('Not kept for a reload in this tab: Save to keep these decisions.');
+  const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit'));
+  await f.locator('[data-muster-save]').click();
+  expect((await answered).status(), 'Save still sends').toBe(200);
+  await expect(f.locator('.mp-review-bar [data-muster-status]')).toHaveText('Saved.');
+  await page.evaluate(() => sessionStorage.clear());
 });
 
 test('the jump list lists the headings and scrolls to a group', async ({ page }) => {

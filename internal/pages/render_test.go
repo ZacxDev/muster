@@ -310,7 +310,7 @@ func TestTheShellChecksASendsOwnCopy(t *testing.T) {
 		`summary=files.map(function(x){return show(x.name)+" ("+size(x.file.size)+")";}).join("\n");`,
 		// A several-file upload stops at the first refusal.
 		`fetchJSON(base+"/upload",opts(fd),function(ok,x){if(!ok)return done(false,x);last=x;next();});`,
-		`MAXBODY=2625536`,
+		`MAXBODY=856064`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the shell lacks %q", want)

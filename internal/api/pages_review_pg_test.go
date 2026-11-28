@@ -27,7 +27,7 @@ const reviewPageBlocks = `[
    {"id":"tip-3","group":"Module B","title":"Tip 3","body":{"ES":"Tres","EN":"Three"}}]}
 ]`
 
-var pageSizeShape = regexp.MustCompile(`^([0-9]+) KiB of 2048 KiB$`)
+var pageSizeShape = regexp.MustCompile(`^([0-9]+) KiB of 512 KiB$`)
 
 // TestAReviewPageIsPublishedWithItsSizeAndSendsWithoutTheBar: page_create and
 // page_update answer the version's size against the cap (the stored size,
@@ -149,7 +149,7 @@ func TestBlocksPathIsAMirroredSessionsAndRefusedWhenItReachesMuster(t *testing.T
 				mirrorHas = append(mirrorHas, d.Name)
 			}
 			if !strings.Contains(d.Description, "blocks_path") || !strings.Contains(d.Description, "never move content off the page because it is long") ||
-				!strings.Contains(d.Description, "a version 2048 KiB of blocks as JSON, 100 blocks, a markdown block 64 KiB, an html block 256 KiB, a review block 500 items") {
+				!strings.Contains(d.Description, "a version 512 KiB of blocks as JSON, 100 blocks, a markdown block 64 KiB, an html block 256 KiB, a review block 200 items") {
 				t.Errorf("%s's description lacks the caps or the guidance: %s", d.Name, d.Description)
 			}
 		}

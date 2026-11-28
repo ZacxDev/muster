@@ -136,7 +136,7 @@ func (f *sizeFixture) createdPage(t *testing.T, text string) (int64, int) {
 }
 
 // TestAPageOfScreenshotsIsCreatedOverEveryMCPDoor: a ~450 KiB page — ten
-// inline screenshots, under the 512 KiB pages once had (2 MiB now) — is created through
+// inline screenshots, well under the documented 512 KiB — is created through
 // the agent door, the mirror door, and a mirrored session's REAL host proxy in
 // front of a real muster listener. On origin/main muster read none of it
 // ("could not read the request") and the proxy refused it 413.
@@ -187,32 +187,32 @@ func TestAPageOfScreenshotsIsCreatedOverEveryMCPDoor(t *testing.T) {
 }
 
 // TestAPageOverTheLimitIsRefusedByThePageToolNotTheTransport: a page past
-// 2 MiB (but inside what a request may carry) reaches page_create and gets
+// 512 KiB (but inside what a request may carry) reaches page_create and gets
 // ITS refusal, through the whole proxy path; one past the request bound is
 // refused 413 by whichever hop read it, in words naming that hop.
 func TestAPageOverTheLimitIsRefusedByThePageToolNotTheTransport(t *testing.T) {
 	f := newSizeFixture(t)
-	over, size := screenshotBlocks(2, 40, 46<<10)
-	if size <= pages.MaxVersionBytes || size >= pages.MaxBlocksInputBytes {
+	over, size := screenshotBlocks(2, 12, 46<<10)
+	if size <= 512<<10 || size >= 1<<20 {
 		t.Fatalf("fixture: %d bytes is not between the page limit and the request bound", size)
 	}
 	code, raw := f.viaProxy(t, pageCreateBody(over))
 	if code != http.StatusOK {
 		t.Fatalf("an over-limit page: %d %.300s, want the page tool's own refusal", code, raw)
 	}
-	if text, isErr := replyText(t, raw); !isErr || !strings.Contains(text, "a version holds at most 2048 KiB") {
+	if text, isErr := replyText(t, raw); !isErr || !strings.Contains(text, "a version holds at most 512 KiB") {
 		t.Fatalf("an over-limit page: %v %.300s", isErr, text)
 	}
 	code, mr, raw := f.mirrorRPC(t, mirrorAs(f.ws, focusSID), pageCreateBody(over))
-	if text, isErr := toolTextRaw(t, mr); code != http.StatusOK || !isErr || !strings.Contains(text, "a version holds at most 2048 KiB") {
+	if text, isErr := toolTextRaw(t, mr); code != http.StatusOK || !isErr || !strings.Contains(text, "a version holds at most 512 KiB") {
 		t.Fatalf("an over-limit page, mirror door: %d %v %.300s", code, isErr, raw)
 	}
 
 	// Past the request bound: refused unread, 413, by the hop that read it.
-	huge, _ := screenshotBlocks(3, 80, 46<<10)
+	huge, _ := screenshotBlocks(3, 30, 40<<10)
 	code, raw = f.viaProxy(t, pageCreateBody(huge))
 	if code != http.StatusRequestEntityTooLarge || !strings.Contains(raw, "muster-mirror on this host refused this MCP request") ||
-		!strings.Contains(raw, "4160 KiB") {
+		!strings.Contains(raw, "1088 KiB") {
 		t.Fatalf("a body past the bound, at the proxy: %d %.300s", code, raw)
 	}
 	w := f.call(t, http.MethodPost, "/mirror/mcp", strings.NewReader(pageCreateBody(huge)),

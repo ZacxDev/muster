@@ -78,7 +78,7 @@ const (
 	// MaxReviewItems bounds a review's items (review.go); MaxReviewTitleRunes
 	// an item's title, maxReviewMetaRunes its meta line, MaxReviewNoteRunes a
 	// Change's note, MaxReviewVariants and maxVariantRunes the variants.
-	MaxReviewItems      = 500
+	MaxReviewItems      = 200
 	MaxReviewTitleRunes = 200
 	maxReviewMetaRunes  = 500
 	MaxReviewNoteRunes  = 2000

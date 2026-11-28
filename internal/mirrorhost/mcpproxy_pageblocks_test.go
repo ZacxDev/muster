@@ -115,7 +115,7 @@ func TestARefusedBlocksFileFailsTheCallAndNothingIsForwarded(t *testing.T) {
 		"not JSON":           {"page_create", map[string]any{"title": "T", "blocks_path": "not.json"}, "it is not JSON"},
 		"not a string":       {"page_create", map[string]any{"title": "T", "blocks_path": 7}, "blocks_path must be the file's path, a string"},
 		"an over-cap file": {"page_update", map[string]any{"page_id": 3, "blocks_path": "big.json"},
-			`big.json\": the file is 4097 KiB; blocks_path takes at most 4096 KiB (a version holds at most 2048 KiB of blocks as stored)`},
+			`big.json\": the file is 1025 KiB; blocks_path takes at most 1024 KiB (a version holds at most 512 KiB of blocks as stored)`},
 	}
 	for name, c := range cases {
 		f, srv := newFakeMusterForAsk(t)

@@ -6,19 +6,19 @@ import (
 )
 
 // TestTheMCPRequestBoundFitsTheDocumentedPage pins the bound as literals: a
-// page's 2 MiB of blocks, twice over for a caller's encoder, plus the 64
+// page's 512 KiB of blocks, twice over for a caller's encoder, plus the 64
 // KiB every other request had. Only the two page writers' tools/call may use
 // it; every other tool and method keeps 64 KiB.
 func TestTheMCPRequestBoundFitsTheDocumentedPage(t *testing.T) {
-	if MaxMCPRequestBytes != 4259840 || MCPToolInputBytes != 65536 {
+	if MaxMCPRequestBytes != 1114112 || MCPToolInputBytes != 65536 {
 		t.Fatalf("MaxMCPRequestBytes %d, MCPToolInputBytes %d", MaxMCPRequestBytes, MCPToolInputBytes)
 	}
 	for _, c := range []struct {
 		method, tool string
 		want         int
 	}{
-		{"tools/call", "page_create", 4259840},
-		{"tools/call", "page_update", 4259840},
+		{"tools/call", "page_create", 1114112},
+		{"tools/call", "page_update", 1114112},
 		{"tools/call", "page_get", 65536},
 		{"tools/call", "task_comment", 65536},
 		{"tools/call", "", 65536},
@@ -30,7 +30,7 @@ func TestTheMCPRequestBoundFitsTheDocumentedPage(t *testing.T) {
 		}
 	}
 	msg := MCPTooLarge("muster-mirror on this host")
-	for _, want := range []string{"muster-mirror on this host refused this MCP request", "4160 KiB", "page_create and page_update", "2048 KiB", "64 KiB"} {
+	for _, want := range []string{"muster-mirror on this host refused this MCP request", "1088 KiB", "page_create and page_update", "512 KiB", "64 KiB"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("MCPTooLarge lacks %q: %s", want, msg)
 		}

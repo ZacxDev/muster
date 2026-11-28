@@ -87,7 +87,7 @@ func TestParseRefusesABadReview(t *testing.T) {
 	}
 	for _, c := range []struct{ name, blocks, want string }{
 		{"no items", review("", ""), "needs items"},
-		{"too many items", review("", strings.Join(many, ",")), "at most 500 items (this one has 501)"},
+		{"too many items", review("", strings.Join(many, ",")), "at most 200 items (this one has 201)"},
 		{"a duplicate item id", review("", item("a")+","+item("b")+","+item("A")), `id "A" is used twice (item 1 has it)`},
 		{"a bad item id", review("", item("1a")), "must be a letter"},
 		{"no item id", review("", `{"title":"T","body":"x"}`), "item 1 needs an id"},
@@ -131,28 +131,40 @@ func reviewPost(lang string, n, size int) string {
 	return b.String()
 }
 
-// TestARealisticReviewFitsAVersion is the measurement MaxVersionBytes was
-// raised by (pages.go): 500 items, each a ~1.5 KB post in two variants, with
-// a group, a title and a source line. It does NOT fit the old 512 KiB, and
-// fits the bound now.
-func TestARealisticReviewFitsAVersion(t *testing.T) {
+// realisticReview is MaxReviewItems items at a real page's density: each a
+// post of ~perVariant bytes in two variants (a real page measured ~0.5-0.8 KB
+// per bilingual item; ~500 bytes a variant is ~1 KB an item), with a group, a
+// title and a source line.
+func realisticReview(perVariant int) []Block {
 	items := make([]GalleryItem, MaxReviewItems)
 	for i := range items {
-		items[i] = GalleryItem{ID: fmt.Sprintf("item-%03d", i), Group: fmt.Sprintf("Module %c · Topic for beginners", 'A'+i/40),
+		items[i] = GalleryItem{ID: fmt.Sprintf("item-%03d", i), Group: fmt.Sprintf("Module %c · Topic for beginners", 'A'+i/16),
 			Title: fmt.Sprintf("Tip %d: your first routine in five steps", i+1),
-			Body:  &ReviewBody{Variants: map[string]string{"ES": reviewPost("ES", i, 1500), "EN": reviewPost("EN", i, 1500)}},
+			Body:  &ReviewBody{Variants: map[string]string{"ES": reviewPost("ES", i, perVariant), "EN": reviewPost("EN", i, perVariant)}},
 			Meta:  "Source: notes, part " + fmt.Sprint(i%12+1)}
 	}
-	_, size, err := Validate([]Block{{Type: BlockReview, ID: "posts", Label: "500 posts", Variants: []string{"ES", "EN"}, Items: items}})
+	return []Block{{Type: BlockReview, ID: "posts", Label: "200 posts", Variants: []string{"ES", "EN"}, Items: items}}
+}
+
+// TestARealisticReviewFitsAVersion: a review of MaxReviewItems items at a
+// real page's density (~1 KB an item across two variants) fits
+// MaxVersionBytes with headroom — at most three quarters of it. The boundary:
+// the same 200 items written three times as long pass the cap and are
+// refused with a sentence that names it.
+func TestARealisticReviewFitsAVersion(t *testing.T) {
+	_, size, err := Validate(realisticReview(500))
 	if err != nil {
 		t.Fatalf("the realistic review is refused: %v", err)
 	}
-	t.Logf("500 items × ~1.5 KB × 2 variants: %d bytes as stored (%d KiB)", size, size>>10)
-	if size <= 512<<10 {
-		t.Errorf("the fixture is %d bytes, inside the old 512 KiB: it no longer measures what raised the cap", size)
+	t.Logf("200 items × ~500 bytes × 2 variants: %d bytes as stored (%d KiB of %d KiB)", size, size>>10, MaxVersionBytes>>10)
+	if size > MaxVersionBytes*3/4 {
+		t.Errorf("the realistic review is %d bytes: more than three quarters of MaxVersionBytes %d", size, MaxVersionBytes)
 	}
-	if size > MaxVersionBytes {
-		t.Errorf("the fixture is %d bytes, over MaxVersionBytes %d", size, MaxVersionBytes)
+	_, _, err = Validate(realisticReview(1500))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "KiB; a version holds at most 512 KiB") {
+		t.Errorf("200 items × ~1.5 KB × 2 variants: %v, want the refusal naming the 512 KiB cap", err)
+	} else {
+		t.Logf("the boundary is refused: %v", err)
 	}
 }
 
@@ -230,7 +242,7 @@ func TestCheckSubmitRefusesWhatAReviewDoesNotSend(t *testing.T) {
 }
 
 // TestTheLargestReviewSubmitFitsItsCap is the measurement
-// MaxReviewSubmitBytes was set by: 500 items with 64-character ids, every one
+// MaxReviewSubmitBytes was derived from: 200 items with 64-character ids, every one
 // a Change with a 2000-letter note of two-byte letters. It passes
 // MaxSubmitBytes many times over, fits the review's cap, and is taken; every
 // other component still keeps MaxSubmitBytes.
@@ -247,7 +259,12 @@ func TestTheLargestReviewSubmitFitsItsCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(map[string]any{"decisions": ds})
-	t.Logf("500 Changes of 2000 two-byte letters: %d bytes (%d KiB); the cap is %d KiB", len(data), len(data)>>10, MaxReviewSubmitBytes>>10)
+	t.Logf("200 Changes of 2000 two-byte letters: %d bytes (%d KiB); the cap is %d KiB", len(data), len(data)>>10, MaxReviewSubmitBytes>>10)
+	// The bound as a literal (pinned, not derived here): 832 KiB, the worst
+	// case rounded up to 64 KiB.
+	if MaxReviewSubmitBytes != 851968 || MaxReviewItems != 200 {
+		t.Errorf("MaxReviewSubmitBytes %d (MaxReviewItems %d), want 851968 (200)", MaxReviewSubmitBytes, MaxReviewItems)
+	}
 	if len(data) <= MaxSubmitBytes || len(data) > MaxReviewSubmitBytes {
 		t.Fatalf("the largest review submit is %d bytes: not between MaxSubmitBytes %d and MaxReviewSubmitBytes %d", len(data), MaxSubmitBytes, MaxReviewSubmitBytes)
 	}
@@ -260,7 +277,7 @@ func TestTheLargestReviewSubmitFitsItsCap(t *testing.T) {
 	}
 	over := append([]byte(nil), data...)
 	over = append(over[:len(over)-2], []byte(`,`+strings.Repeat(" ", MaxReviewSubmitBytes)+`]}`)...)
-	if _, err := CheckSubmit(blocks, "posts", over); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "larger than 2560 KiB") {
+	if _, err := CheckSubmit(blocks, "posts", over); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "larger than 832 KiB") {
 		t.Errorf("a review submit over its cap: %v", err)
 	}
 }
@@ -300,7 +317,9 @@ func TestAReviewAndMarkdownVersionIsScriptFree(t *testing.T) {
 func TestAReviewIsDrawnEscaped(t *testing.T) {
 	evil := `<img src=x onerror=alert(1)>`
 	esc := `&lt;img src=x onerror=alert(1)&gt;`
-	md := func(s string) string { return "<p>" + strings.ReplaceAll(strings.ReplaceAll(s, "<", "&lt;"), ">", "&gt;") + "</p>" }
+	md := func(s string) string {
+		return "<p>" + strings.ReplaceAll(strings.ReplaceAll(s, "<", "&lt;"), ">", "&gt;") + "</p>"
+	}
 	v := Version{Title: "x", Version: 3, Blocks: []Block{{Type: BlockReview, ID: "rv", Label: "L " + evil, Variants: []string{"ES", "E" + evil}, Required: true,
 		Items: []GalleryItem{
 			{ID: "a", Group: "G " + evil, Title: "T " + evil, Body: &ReviewBody{Variants: map[string]string{"ES": "uno", "E" + evil: "one " + evil}}, Meta: "M " + evil},
