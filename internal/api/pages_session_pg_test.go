@@ -256,7 +256,10 @@ func TestAnotherOwnersSessionIsNeverResolved(t *testing.T) {
 		t.Errorf("another owner's window was resolved: %q", href)
 	}
 	f.session = f.other
-	if w := f.get(t, "/pages/"+strconv.FormatInt(id, 10)+"/view", f.ownerHdr()); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "/mirror/view") {
+	// The refusal's own content (its <main>): the 404 is a nav page, and its
+	// global switcher bar (internal/ui switcher_global.go) links the OTHER
+	// member's own windows, which are theirs to open.
+	if w := f.get(t, "/pages/"+strconv.FormatInt(id, 10)+"/view", f.ownerHdr()); w.Code != http.StatusNotFound || strings.Contains(mainOf(t, w.Body.String()), "/mirror/view") {
 		t.Errorf("another member's view: %d", w.Code)
 	}
 }

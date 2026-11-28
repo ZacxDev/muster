@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/pins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -83,6 +84,22 @@ func (s *Server) recentRefs(ctx context.Context) []ui.RecentRef {
 // there is no agent store, or the list cannot be read (logged): the page
 // renders without it rather than failing.
 func (s *Server) switcher(ctx context.Context, cur ui.SwitcherCurrent) *ui.Switcher {
+	sw := s.switcherEntries(ctx, cur)
+	if sw == nil {
+		return nil
+	}
+	// The ☰ badge's first count is THE ONE OPEN COUNT (asks_count.go) wherever
+	// the queue is served — what handleNavWaiting answers it with afterwards.
+	if n, ok := s.menuCount(ctx); ok {
+		sw.MenuCount = &n
+	}
+	return sw
+}
+
+// switcherEntries is switcher without the ☰ badge's count (Switcher.MenuCount):
+// the bar's rows alone. The global bar (navFeatures) takes this — its page's
+// hamburger draws no switcher count, so the Asks count read would be wasted.
+func (s *Server) switcherEntries(ctx context.Context, cur ui.SwitcherCurrent) *ui.Switcher {
 	if s.ext.Agents == nil {
 		return nil
 	}
@@ -92,11 +109,29 @@ func (s *Server) switcher(ctx context.Context, cur ui.SwitcherCurrent) *ui.Switc
 		return nil
 	}
 	cur.Now = s.now() // one clock for the focus ages (ui.FocusAgeOf)
-	sw := ui.NewSwitcher(cards, mirrors, s.recentRefs(ctx), cur)
-	// The ☰ badge's first count is THE ONE OPEN COUNT (asks_count.go) wherever
-	// the queue is served — what handleNavWaiting answers it with afterwards.
-	if n, ok := s.menuCount(ctx); ok {
-		sw.MenuCount = &n
+	return ui.NewSwitcher(cards, mirrors, s.recentRefs(ctx), cur)
+}
+
+// navFeatures is shellFeatures for a SIDEBAR PAGE THAT IS NOT A SESSION PAGE
+// (the shell's tabs, every writeNavDocument page, a task's page, an app tab,
+// home's onboarding page): the same features, plus the GLOBAL session switcher
+// bar (ui.Features.Switcher, internal/ui switcher_global.go) with no page
+// session. A SESSION PAGE TAKES shellFeatures: its document draws its own bar
+// above the composer and never the global one, so this build would be a
+// wasted read there (TestTheGlobalBarIsOnEveryNavPageAndOnceOnSessionPages).
+//
+// No bar without a signed-in principal (a notice written before a sign-in
+// completes): the switcher is the viewer's own sessions.
+//
+// ⚠ ITS COST, SAID OUT LOUD: the bar is server-rendered (its no-layout-shift
+// contract, switcher.go), so these pages' first byte now waits on the
+// switcher's build — the reads a session page's already makes (agents, their
+// last messages, pins, focus, latest sessions, mirrored windows, attention,
+// recents), with no live instance read and no Asks count.
+func (s *Server) navFeatures(ctx context.Context) ui.Features {
+	f := s.shellFeatures(ctx)
+	if _, ok := authz.From(ctx); ok {
+		f.Switcher = s.switcherEntries(ctx, ui.SwitcherCurrent{})
 	}
-	return sw
+	return f
 }

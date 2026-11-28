@@ -238,6 +238,7 @@
       "tests/devices.spec.ts",
       "tests/draft-card.spec.ts",
       "tests/draft-video.spec.ts",
+      "tests/global-switcher-bar.spec.ts",
       "tests/installability.spec.ts",
       "tests/instance-theme.spec.ts",
       "tests/invites.spec.ts",

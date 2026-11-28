@@ -317,9 +317,12 @@ for (const vp of [
       expect(await pal(page).evaluate((el) => el === (window as any).__palEl), 'the bar and the sidebar open one element').toBe(true);
       await page.keyboard.press('Escape');
 
-      // A page with no bar: the account page. The palette reads the sidebar's rows.
+      // A page that is no session's: the account page. It draws the GLOBAL bar
+      // (internal/ui/switcher_global.go) — no page session, so no ⋯ — and the
+      // palette reads the sidebar's rows too.
       await page.goto(origin + '/account');
-      await expect(bar(page)).toHaveCount(0);
+      await expect(page.locator('#global-switcher #session-switcher')).toHaveCount(1);
+      await expect(page.locator('#switcher-more-btn')).toHaveCount(0);
       await openSidebar();
       await expect(page.locator('#sidebar-agents-list a[data-nav-agent]').first()).toBeVisible({ timeout: 15_000 });
       await page.locator('#sidebar-search').click();
@@ -330,13 +333,13 @@ for (const vp of [
         page.waitForURL((u) => u.pathname === '/mirror/view' && u.searchParams.get('session') === 'saffron'),
         page.keyboard.press('Enter'),
       ]);
-      // And "/" opens it on a page with no bar wherever the sidebar's button is
-      // on screen: the desktop rail (a phone's shut drawer has it off screen).
+      // And "/" opens it there at every width: the global bar's magnifier is
+      // on screen (before it, a phone's account page had only the shut
+      // drawer's button, off screen, and "/" did nothing).
       await page.goto(origin + '/account');
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await page.keyboard.press('/');
-      if (vp.w >= 1024) await expect(pal(page)).toBeVisible();
-      else await expect(pal(page)).toBeHidden();
+      await expect(pal(page)).toBeVisible();
     });
 
     // THE PIN ON A SESSION'S BAR (operator ask: "a way to pin the current

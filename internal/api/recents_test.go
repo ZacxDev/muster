@@ -202,8 +202,8 @@ func TestTheSwitchersRowsResolveTheVisitsAgainstTheList(t *testing.T) {
 // session switcher's rows WITH their entries in the document itself, so the
 // bar paints whole with the page — Recent resolved as above, the page's own
 // session left out of it. (It was the retired Agents shell's first paint;
-// GET /agents is home's redirect now, and the shell's tabs draw no switcher —
-// the control below.)
+// GET /agents is home's redirect now, and the shell's tabs draw the global bar,
+// with no page session — the control below.)
 func TestASessionPageDrawsTheSwitcherOnFirstPaint(t *testing.T) {
 	mem := &memRecents{}
 	mem.put(recents.Entry{AgentID: 7}) // the page's own agent: never in its Recent
@@ -219,10 +219,16 @@ func TestASessionPageDrawsTheSwitcherOnFirstPaint(t *testing.T) {
 		t.Errorf("first-paint Recent = %v, want %v (newest first, the page's own keen-wren left out)", got, want)
 	}
 
-	// Control: the shell (/tasks) draws no switcher at all, so the rows above
-	// are the session page's own.
-	if _, tasks := mirrorGet(t, s, ts, "/tasks"); strings.Contains(tasks, `id="switcher-list-recent"`) {
-		t.Error("the /tasks shell draws a session switcher")
+	// Control: the shell (/tasks) draws the GLOBAL bar (internal/ui
+	// switcher_global.go), with no page session — so its Recent leaves nothing
+	// out, and keen-wren, opened above, leads it. The rows above, which leave
+	// keen-wren out, are therefore the session page's own.
+	_, tasks := mirrorGet(t, s, ts, "/tasks")
+	if !strings.Contains(tasks, `id="global-switcher"`) {
+		t.Fatal("the /tasks shell draws no global switcher bar")
+	}
+	if got := rowHrefs(switcherRow(t, tasks, "switcher-list-recent")); len(got) == 0 || got[0] != "/agents/keen-wren" {
+		t.Errorf("the shell's Recent = %v, want keen-wren first (no page session to leave out)", got)
 	}
 }
 

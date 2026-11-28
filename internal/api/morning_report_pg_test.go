@@ -339,7 +339,10 @@ func TestEverySectionIsFilledFromItsSource(t *testing.T) {
 	}
 	for _, never := range []string{"acme/old-lanterns", "acme/abandoned", "Order last year", "Sweep the courtyard", "Old failure",
 		"acme/lanterns#41", "lantern-pool", "Older lanterns", "Abandoned lanterns"} {
-		if strings.Contains(page, never) {
+		// The REPORT's content (its <main>): the page's global switcher bar
+		// (internal/ui switcher_global.go) lists the viewer's sessions by
+		// name and focus, whatever window the report covers.
+		if strings.Contains(mainOf(t, page), never) {
 			t.Errorf("the page lists %q, which is outside the window or not done", never)
 		}
 	}

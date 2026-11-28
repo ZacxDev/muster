@@ -325,7 +325,7 @@ func (s *Server) handleAgentsHome(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	st := ui.AgentsHomeState{TeamEntries: team, HostConnected: s.ownHostConnected(r.Context())}
-	if err := ui.RenderAgentsHome(w, s.shellFeatures(r.Context()), st); err != nil {
+	if err := ui.RenderAgentsHome(w, s.navFeatures(r.Context()), st); err != nil {
 		s.logger.Printf("agents home: render: %v", err)
 	}
 }

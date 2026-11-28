@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionstate"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ONE HUB READ PER ASKS RENDER: the Asks list (the page, and its live refresh
@@ -89,6 +91,22 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 	s.UseExtensions(ext)
 
 	for _, path := range []string{"/attention/items", attentionPath} {
+		// The page (not the partial) also draws the GLOBAL switcher bar
+		// (navFeatures, internal/ui switcher_global.go): a separate component
+		// with its own reads of the hosts (agentsListEntries', as on every
+		// session page). Measured here by building it alone, and allowed for,
+		// so the claim stays the LIST's: one snapshot for every part of it.
+		barReads := 0
+		if path == attentionPath {
+			m.take()
+			if s.switcherEntries(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}), ui.SwitcherCurrent{}) == nil {
+				t.Fatal("the global bar did not build")
+			}
+			// Positive control: the measurement sees the bar's reads.
+			if barReads = m.take(); barReads == 0 {
+				t.Fatal("building the global bar read no hosts — the allowance below would measure nothing")
+			}
+		}
 		m.take()
 		resp, body := mirrorGet(t, s, ts, path)
 		if resp.StatusCode != http.StatusOK {
@@ -112,8 +130,8 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 				}
 			}
 		}
-		if n := m.take(); n != 1 {
-			t.Errorf("%s read the hosts %d times, want 1", path, n)
+		if n := m.take(); n != 1+barReads {
+			t.Errorf("%s read the hosts %d times, want 1 (and %d for the global bar)", path, n, barReads)
 		}
 	}
 }

@@ -78,6 +78,14 @@ type Features struct {
 	// (internal/api plugin_app.go, liveAppPlugins): one sidebar entry each,
 	// after the built-in section links (app_page.go). nil draws none.
 	Apps []AppTab
+	// Switcher is the GLOBAL session switcher bar's content (switcher_global.go):
+	// the bar pinned to the window's foot on every sidebar page that is not a
+	// session page. internal/api's navFeatures sets it; shellFeatures — what a
+	// session page (an agent's chat page, a mirrored window's Rendered view, a
+	// Terminal view) takes — leaves it nil: those documents draw their own bar
+	// above the composer and never this one, so building it there would be a
+	// wasted read. nil draws no global bar and reserves no room.
+	Switcher *Switcher
 }
 
 // visibleTabs is the subset of musterTabs a document with these features may

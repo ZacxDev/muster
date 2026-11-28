@@ -572,6 +572,24 @@ html[data-keyboard] [data-switcher-room] > #session-switcher {
     display: none;
   }
 }
+/*
+ * The GLOBAL bar (internal/ui/switcher_global.go) is not inside its room: it
+ * is fixed to the window's foot from #sidebar-root, and the page's content box
+ * carries the room (data-switcher-room="fixed"). The keyboard rule above
+ * already gives that room back; these hide the bar itself, and on a very short
+ * screen do both — fixed, it moves nothing but the room.
+ */
+html[data-keyboard] #global-switcher {
+  display: none;
+}
+@media (max-height: 30rem) {
+  html [data-switcher-room="fixed"] {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  html #global-switcher {
+    display: none;
+  }
+}
 
 /*
  * The session switcher's view menu, its ⋯ menu and the search palette

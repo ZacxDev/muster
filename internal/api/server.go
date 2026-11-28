@@ -1178,7 +1178,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// /tasks?new=1 is the manifest's "New task" shortcut: the board with the
 	// composer open. It is the same mechanism a share uses (ComposePage).
 	if r.URL.Query().Get("new") == "1" && tabFromPath(r.URL.Path) == "tasks" {
-		if err := ui.RenderComposePage(w, s.shellFeatures(r.Context()), ""); err != nil {
+		if err := ui.RenderComposePage(w, s.navFeatures(r.Context()), ""); err != nil {
 			s.logger.Printf("error rendering composer page: %v", err)
 		}
 		return
@@ -1191,9 +1191,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// sign-out's Clear-Site-Data: "cache" drops both copies.
 	w.Header().Set("Cache-Control", shellDocumentCacheControl)
 	tab := tabFromPath(r.URL.Path)
-	feat := s.shellFeatures(r.Context())
+	// The global switcher bar (navFeatures) — not on the service worker's
+	// offline copy, which is kept and shown later: its rows would be whatever
+	// was recent when the copy was fetched.
+	var feat ui.Features
 	data := ui.ShellData{}
-	if r.URL.Query().Get(offlineShellParam) != "1" {
+	if r.URL.Query().Get(offlineShellParam) == "1" {
+		feat = s.shellFeatures(r.Context())
+	} else {
+		feat = s.navFeatures(r.Context())
 		data = s.shellData(r.Context(), tab, feat)
 	}
 	if err := ui.RenderPageWith(w, tab, feat, data); err != nil {
