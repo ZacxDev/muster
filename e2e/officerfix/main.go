@@ -135,7 +135,7 @@ func run(args []string) error {
 			if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, outcome, summary, created_at, updated_at)
 				VALUES ($1, $2, 'plugin.note', 'e2e-note-' || $3::text, 'done', 'done', 'E2E note ' || $3::text,
 				        now() - make_interval(mins => 60 + $4), now() - make_interval(mins => 60 + $4)) RETURNING id`,
-				owner, args[2], i, n-i).Scan(&id); err != nil {
+				owner, args[2], strconv.Itoa(i), n-i).Scan(&id); err != nil {
 				return fmt.Errorf("activity: item %d: %w", i, err)
 			}
 			done = append(done, id)
