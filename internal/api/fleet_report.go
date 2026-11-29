@@ -15,10 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // ---------------------------------------------------------------------------
@@ -58,7 +58,7 @@ import (
 //     the prefixes is left out and not mentioned at all.
 //   - Titles, names and repos go UNSCREENED by the agent-text screen, except
 //     that credential- and token-shaped runs are cut out
-//     (flows.StripSecretShaped) and counted.
+//     (textscreen.StripSecretShaped) and counted.
 //   - NO HOST LABELS: every session's host is "", its name is the window's
 //     UNQUALIFIED title (never DisplayTitle, which adds " · <host>" when two
 //     hosts' titles clash), coverage.hosts is empty, and an offline host is a
@@ -80,7 +80,7 @@ const (
 	// fleetReportMaxIDBytes bounds a request_id.
 	fleetReportMaxIDBytes = 64
 	// fleetWithheld replaces a free-text field holding a character nobody
-	// could see (flows.HiddenCharRefusal).
+	// could see (textscreen.HiddenCharRefusal).
 	fleetWithheld = "(withheld by muster: it holds an invisible character)"
 	// fleetMaxPRs bounds a session's prs in a reply: the asking side drops a
 	// session that lists more.
@@ -455,17 +455,17 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	withheld, secrets, titlesLeft, prsLeft, unknownCwd := 0, 0, 0, 0, 0
 	field := func(v string) string {
-		v = flows.NormalizeAgentText(strings.TrimSpace(v))
+		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
 		if v == "" {
 			return v
 		}
-		if flows.HiddenCharRefusal(v) != "" {
+		if textscreen.HiddenCharRefusal(v) != "" {
 			withheld++
 			return fleetWithheld
 		}
 		if mail != nil {
 			var n int
-			v, n = flows.StripSecretShaped(v)
+			v, n = textscreen.StripSecretShaped(v)
 			secrets += n
 		}
 		return v
@@ -682,7 +682,7 @@ func parseFleetReportRequest(body string) (parsedFleetRequest, bool) {
 	var p parsedFleetRequest
 	var id string
 	if json.Unmarshal(in.RequestID, &id) == nil && id != "" && len(id) <= fleetReportMaxIDBytes && utf8.ValidString(id) &&
-		flows.HiddenCharRefusal(id) == "" && !strings.ContainsAny(id, "\n\t") {
+		textscreen.HiddenCharRefusal(id) == "" && !strings.ContainsAny(id, "\n\t") {
 		p.requestID = id
 	}
 	var v int
