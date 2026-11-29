@@ -27,7 +27,7 @@ import (
 // THE MORNING REPORT ("while you were away"; docs/features.md#morning-report).
 //
 // Once a day, at 08:00 (morning.ReportHour) in MUSTER_MORNING_REPORT_TZ
-// (America/Chicago by default), every enabled person gets one push saying what
+// (the server's local zone by default), every enabled person gets one push saying what
 // happened overnight — only on a day when something did (morning.Report.Quiet)
 // — and the push opens the report's page:
 //
