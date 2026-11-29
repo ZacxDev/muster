@@ -36,20 +36,30 @@ var ErrNoTerminal = errors.New("agents: this agent's kind has no terminal to att
 //     whatever the container's locale.
 //   - `-L ${CCD_TMUX_SOCKET:-default}`: "default" IS tmux's default socket
 //     name, so the unset case names the server ccd started.
+//   - `$2` is the attach's [TerminalLane]: "" for ccd's primary CLI, whose
+//     session is `${CCD_TMUX_TARGET:-cc}`, else a lane id, whose session is
+//     `cc-<id>` ([CCLaneTmuxPrefix] — ccd names lanes with that literal,
+//     whatever its primary's target). [TerminalCommand] refuses any other value.
 //   - `-t =…`: `=` is an EXACT session match. A bare name is a prefix match, so
 //     `cc` would also attach a session named `cc2` if one existed and `cc` did
-//     not.
+//     not — and `cc-<lane>` is exactly such a name.
 //   - `"$@"` carries `-r` for a read-only client; see TerminalCommand.
 //
 // ⚠ attach-session never STARTS a tmux server, and that matters: a server it
 // started would inherit the tag in its environment and be ended by the release
 // with the client. The tag is not in tmux's update-environment list, so it is
 // not copied into the session or its panes either.
-const terminalAttachScript = `tag=$1; shift; ` +
+const terminalAttachScript = `tag=$1; lane=$2; shift 2; ` +
+	terminalTargetScript +
 	`t="${TMPDIR:-/tmp}/` + terminalTombstoneDir + `/${tag#` + terminalTagVar + `=}"; ` +
 	`if [ -e "$t" ]; then rm -f "$t"; echo "muster: this terminal was closed before it attached" >&2; exit 0; fi; ` +
 	`exec env "$tag" TERM=xterm-256color tmux -u -L "${CCD_TMUX_SOCKET:-default}" ` +
-	`attach-session "$@" -t "=${CCD_TMUX_TARGET:-cc}"`
+	`attach-session "$@" -t "=$tgt"`
+
+// terminalTargetScript sets $tgt, the tmux session of the lane in $lane (see
+// terminalAttachScript): the ONE spelling of it, shared by the attach and the
+// size query so the two always name the same session.
+const terminalTargetScript = `if [ -n "$lane" ]; then tgt="` + CCLaneTmuxPrefix + `$lane"; else tgt="${CCD_TMUX_TARGET:-cc}"; fi; `
 
 // terminalReleaseScript ends the attach whose tag arrives on stdin, and prints
 // how many processes it ended ("released N").
@@ -165,14 +175,20 @@ func CheckTerminal(kind string) error {
 // by the browser alone: internal/agentprovision asks the window's size first
 // (TerminalSizeCommand) and never gives the client a size that would shrink it
 // (internal/termsize) — a phone renders the wider TUI in a scrolling view.
-func TerminalCommand(kind string, readOnly bool, tag TerminalTag) ([]string, error) {
+//
+// lane is the CLI to attach to ([SessionTerminalLane]: TerminalPrimary, or a
+// claude-code session's lane); anything else is refused.
+func TerminalCommand(kind string, readOnly bool, tag TerminalTag, lane TerminalLane) ([]string, error) {
 	if err := CheckTerminal(kind); err != nil {
 		return nil, err
 	}
 	if !terminalTagPattern.MatchString(string(tag)) {
 		return nil, fmt.Errorf("agents: terminal tag %q is not %s=<32 hex>", tag, terminalTagVar)
 	}
-	cmd := []string{"sh", "-c", terminalAttachScript, "muster-terminal", string(tag)}
+	if err := checkLane(lane); err != nil {
+		return nil, err
+	}
+	cmd := []string{"sh", "-c", terminalAttachScript, "muster-terminal", string(tag), string(lane)}
 	if readOnly {
 		cmd = append(cmd, TerminalReadOnlyFlag)
 	}
@@ -183,8 +199,8 @@ func TerminalCommand(kind string, readOnly bool, tag TerminalTag) ([]string, err
 // passed as $1. It runs as an ordinary exec, before
 // the attach, on the same server and target the attach names. It starts no
 // tmux server (display-message fails on a socket with none).
-const terminalSizeScript = `exec tmux -L "${CCD_TMUX_SOCKET:-default}" ` +
-	`display-message -p -t "=${CCD_TMUX_TARGET:-cc}:" "$1"`
+const terminalSizeScript = `lane=$2; ` + terminalTargetScript + `exec tmux -L "${CCD_TMUX_SOCKET:-default}" ` +
+	`display-message -p -t "=$tgt:" "$1"`
 
 // TerminalSizeCommand is the command that prints the agent session's current
 // window in the tmux format given (the caller's — internal/agentprovision
@@ -192,8 +208,15 @@ const terminalSizeScript = `exec tmux -L "${CCD_TMUX_SOCKET:-default}" ` +
 // is), for the no-shrink rule: the attach then sizes its client so the window
 // is not shrunk. Its failure — no session yet, an image without tmux — means
 // "size unknown", and the attach proceeds as it did before.
-func TerminalSizeCommand(format string) []string {
-	return []string{"sh", "-c", terminalSizeScript, "muster-terminal-size", format}
+//
+// lane is the attach's (TerminalCommand): the size is the window of the
+// session that attach shows. A lane that is not one is passed as the primary's
+// — the query is advisory, and the attach itself refuses it.
+func TerminalSizeCommand(format string, lane TerminalLane) []string {
+	if checkLane(lane) != nil {
+		lane = TerminalPrimary
+	}
+	return []string{"sh", "-c", terminalSizeScript, "muster-terminal-size", format, string(lane)}
 }
 
 // TerminalReleaseCommand is the command that ends the attach tagged

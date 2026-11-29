@@ -49,6 +49,7 @@ func (termAgents) List(context.Context) ([]agents.Agent, error) { return nil, ni
 // termCall is one AttachTerminal the fake received.
 type termCall struct {
 	agent    string
+	lane     agents.TerminalLane
 	readOnly bool
 }
 
@@ -96,9 +97,9 @@ func (f *fakeTerminal) signal() {
 	}
 }
 
-func (f *fakeTerminal) AttachTerminal(ctx context.Context, a agents.Agent, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
+func (f *fakeTerminal) AttachTerminal(ctx context.Context, a agents.Agent, lane agents.TerminalLane, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
 	f.mu.Lock()
-	f.calls = append(f.calls, termCall{agent: a.Name, readOnly: readOnly})
+	f.calls = append(f.calls, termCall{agent: a.Name, lane: lane, readOnly: readOnly})
 	f.mu.Unlock()
 	if f.refuse != nil {
 		f.signal()

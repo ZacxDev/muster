@@ -247,7 +247,9 @@ for (const vp of [
       const term = menu.locator('#view-terminal');
       await expect(term).toBeVisible();
       await expect(term).toHaveAttribute('data-view-swap', 'terminal');
-      await expect(term).toHaveAttribute('href', '/agents/' + NAME + '/terminal');
+      // The Terminal of THE chat on screen (?session=): the chief runs a CLI
+      // per chat, and a bare Terminal showed another one (an operator report).
+      await expect(term).toHaveAttribute('href', new RegExp('^/agents/' + NAME + '/terminal\\?session=\\d+$'));
       // The positive control that this agent IS the chief: its menu offers no Delete.
       await expect(menu.locator('[data-agent-action="delete"]')).toHaveCount(0);
       await expect(menu.locator('[data-agent-action="rename"]')).toBeVisible();

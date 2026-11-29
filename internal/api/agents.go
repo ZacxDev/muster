@@ -1816,6 +1816,33 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 // api.TestAFailedThreadListReadIsNEVERRenderedAsAnEmptyHistory pin their behaviour so
 // a fix for the panel cannot silently reach them.
 func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, []ui.SessionView, error) {
+	active := s.viewedSession(ctx, a, sessionParam)
+	if s.isChiefAgent(ctx, a) {
+		if views, ok, err := s.chiefChatViews(ctx, a, active.ID); ok {
+			if err != nil {
+				s.logger.Printf("agents: list chats for %d: %v", a.ID, err)
+			}
+			return active, views, err
+		}
+	}
+	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
+	if err != nil {
+		// Logged HERE — the single place the read is issued — so the page surfaces that
+		// discard the error still leave a trace, and no caller has to remember to.
+		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
+	}
+	return active, s.sessionViews(ctx, a, list, active.ID), err
+}
+
+// viewedSession is THE chat session an agent's view shows for its ?session=
+// param: the chat page (resolveSessions) and its Terminal view (terminal.go:
+// the page, and the socket that attaches the session's CLI) all ask here, so
+// the Rendered | Terminal switch can never show two different sessions.
+//
+// 🔴 ONE RULE, ONE PLACE (an operator report): the Terminal used to
+// take no session at all and attach the pod's original CLI, so from the
+// chief's newest chat it showed another conversation.
+func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam string) agents.ChatSession {
 	var active agents.ChatSession
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
 		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
@@ -1839,21 +1866,7 @@ func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionPar
 	if active.ID == 0 {
 		active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
 	}
-	if chief {
-		if views, ok, err := s.chiefChatViews(ctx, a, active.ID); ok {
-			if err != nil {
-				s.logger.Printf("agents: list chats for %d: %v", a.ID, err)
-			}
-			return active, views, err
-		}
-	}
-	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
-	if err != nil {
-		// Logged HERE — the single place the read is issued — so the page surfaces that
-		// discard the error still leave a trace, and no caller has to remember to.
-		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
-	}
-	return active, s.sessionViews(ctx, a, list, active.ID), err
+	return active
 }
 
 // handleAgentSessionCreate handles POST /agents/{id}/sessions: open a chat

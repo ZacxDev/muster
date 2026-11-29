@@ -173,6 +173,22 @@ const (
 	openCodeMusterPrefix   = "muster_"
 )
 
+// MusterToolIs reports whether a stored chief call named name is muster's
+// tool base in ANY runtime's spelling: bare (a gateway chief's in-process
+// call), mcp__muster__base (a claude-code session) or muster_base (an opencode
+// session). THE one test of "is this call muster's <base>" for the chief's
+// chat — its cards (chiefToolCard), their stored state (internal/api
+// ownerCardsFor) and its page cards — so a runtime's spelling is added here
+// once, for all of them.
+//
+// 🔴 AN OPERATOR REPORT: an opencode chief session's ask_owner, stored
+// as muster_ask_owner, matched none of the open-coded two-spelling checks, so
+// its question was drawn as a plain "Asked you a question" row with no
+// buttons — no way to answer it in the chat.
+func MusterToolIs(name, base string) bool {
+	return name == base || name == claudeCodeMusterPrefix+base || name == openCodeMusterPrefix+base
+}
+
 // MusterToolBase is name's tool in muster's own namespace — mcp__muster__…
 // (Claude Code) or muster_… (opencode), or, with bare, a name with no prefix
 // at all (a gateway chief's in-process call) — and ok false for any other

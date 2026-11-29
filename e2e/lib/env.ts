@@ -616,6 +616,15 @@ export const sessionWakeMirrorMCPPort = port + 495;
 export const chiefOpenRouterPort = port + 620;
 export const chiefOpenRouterConnectPort = port + 621;
 export const chiefOpenRouterCatalogPort = port + 622;
+// tests/chief-ask-terminal-session.spec.ts: the chief's newer chat asks a
+// question (opencode's muster_ask_owner) that is answered in the Rendered view,
+// and its Terminal shows that same chat — its own server (the e2eterm binary,
+// the spend door on), its connect listener, and its fake runtime (the agent
+// endpoint and the OpenRouter catalogue). +540–+542: clear of the blocks above
+// and of the in-flight +507–+512.
+export const chiefAskTermPort = port + 540;
+export const chiefAskTermConnectPort = port + 541;
+export const chiefAskTermFakePort = port + 542;
 // tests/pages-search.spec.ts: the Pages list's search and filters — its own
 // server (pages on). +625: clear of the blocks above.
 export const pagesSearchPort = port + 625;

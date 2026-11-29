@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agentprovision/worktreetest"
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/agentspec"
 )
 
@@ -252,7 +253,7 @@ func TestATerminalAttachHoldsNoTurnCredential(t *testing.T) {
 	}
 	d.env = append(containerEnv(), "PATH="+bin+":"+os.Getenv("PATH"), "TMPDIR="+t.TempDir())
 
-	if err := a.AttachTerminal(context.Background(), workspaceAgent, false, strings.NewReader(""), io.Discard, nil); err != nil {
+	if err := a.AttachTerminal(context.Background(), workspaceAgent, agents.TerminalPrimary, false, strings.NewReader(""), io.Discard, nil); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
 	b, err := os.ReadFile(dump)

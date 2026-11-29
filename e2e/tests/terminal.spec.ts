@@ -116,7 +116,8 @@ test('a claude-code agent opens its live terminal with live keys at phone width'
   // the address following it; its own page, opened at that address, is what
   // the checks below measure at phone width.
   await open.click();
-  await page.waitForURL(origin + '/agents/' + name + '/terminal');
+  // The Terminal of the session the chat showed (?session=).
+  await page.waitForURL((u) => u.pathname === '/agents/' + name + '/terminal' && /^\d+$/.test(u.searchParams.get('session') ?? ''));
   await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).toContainText('FAKE-TUI mode=rw');
   await page.goto(origin + '/agents/' + name + '/terminal');
   // 🔴 LIVE KEYS ARE ALWAYS ON: the attach is interactive from the start and
