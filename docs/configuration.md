@@ -121,8 +121,10 @@ One client address is used for everything that names a client: every
 per-address limit (sign-in, passkeys, invites and resets, step-up, device and
 plugin pairing, share links, mirror connections), audit rows and log lines,
 and the `X-Muster-Client-IP` header muster sends to GoTrue for GoTrue's own
-rate limits. It is decided the same way on every listener (the main port,
-`MUSTER_CONNECT_PORT` and `MUSTER_BROWSER_PORT`):
+rate limits; the sign-in limits and that header count an IPv6 client as its
+/64 ([throttling](auth.md#sign-in-throttling)). It is decided the same way on
+every listener (the main port, `MUSTER_CONNECT_PORT` and
+`MUSTER_BROWSER_PORT`):
 
 - If the TCP peer is **not** inside `MUSTER_TRUSTED_PROXIES`, the address is the
   peer. Every forwarding header is ignored, because a client can type any of

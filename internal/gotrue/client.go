@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/clientaddr"
 )
 
 // ClientIPHeader is the header GoTrue buckets its rate limits on
@@ -236,7 +238,9 @@ func (c *Client) do(ctx context.Context, clientIP, method, path, bearer string, 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set(ClientIPHeader, clientIP)
+	// Its limit key, not the raw address: an IPv6 client counts as its /64,
+	// as in muster's own limits (clientaddr.RateKey).
+	req.Header.Set(ClientIPHeader, clientaddr.RateKey(clientIP))
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

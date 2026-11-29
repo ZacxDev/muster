@@ -289,3 +289,214 @@ func TestEveryPasskeyOptionsCallIsKeyedOnPurpose(t *testing.T) {
 		t.Fatalf("GoTrue passkey options calls by file and key:\n got %v\nwant %v", got, want)
 	}
 }
+
+// cookieNamed is the response cookie named name (its __Host- form), or nil.
+func cookieNamed(cs []*http.Cookie, name string) *http.Cookie {
+	for _, c := range cs {
+		if c.Name == "__Host-"+name {
+			return c
+		}
+	}
+	return nil
+}
+
+// tripCeiling fails at email from n fresh addresses (50 from none: the
+// account's ceiling).
+func (f *gtFixture) tripCeiling(t *testing.T, email string, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if c := f.login(email, "wrong password!!", "198.51."+strconv.Itoa(100+i/250)+"."+strconv.Itoa(i%250+1)).code; c != http.StatusUnauthorized {
+			t.Fatalf("distributed failure %d at %s: %d", i+1, email, c)
+		}
+	}
+}
+
+// TestAnAccountAndANonAccountAnswerAlike: the same probe — four failures
+// from one address, one from another, the first address again, then a
+// distributed attack past the ceiling — gets the same answers for a muster
+// account and for an email that is none, so the answers do not say which
+// emails are accounts.
+func TestAnAccountAndANonAccountAnswerAlike(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	probe := func(email string) []int {
+		var got []int
+		for i := 0; i < 4; i++ {
+			got = append(got, f.login(email, "wrong password!!", "203.0.113.10").code)
+		}
+		got = append(got, f.login(email, "wrong password!!", "203.0.113.11").code)
+		got = append(got, f.login(email, "wrong password!!", "203.0.113.10").code)
+		for i := 0; i < 45; i++ { // the five counted above make 50: the ceiling
+			got = append(got, f.login(email, "wrong password!!", "198.51."+strconv.Itoa(100+i/250)+"."+strconv.Itoa(i%250+1)).code)
+		}
+		got = append(got, f.login(email, "wrong password!!", "203.0.113.12").code)
+		return got
+	}
+	account, none := probe(ownerEmail), probe("nobody-here@example.com")
+	want := []int{401, 401, 401, 401, 401, 429}
+	for i := 0; i < 45; i++ {
+		want = append(want, 401)
+	}
+	want = append(want, 429)
+	if !reflect.DeepEqual(account, want) || !reflect.DeepEqual(none, want) {
+		t.Fatalf("the same probe answered %v for an account and %v for a non-account; want both %v", account, none, want)
+	}
+}
+
+// TestTheOwnersBrowserPassesTheCeilingAfterSigningOut: a browser that signed
+// in keeps a throttle-only device cookie through a sign-out (muster_device is
+// cleared, muster_signin_device is not), and with it the owner signs in past
+// a tripped ceiling from an address that never signed in. A forged cookie,
+// and another account's, pass nothing.
+func TestTheOwnersBrowserPassesTheCeilingAfterSigningOut(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	f.member("other@example.com", 2, authz.RoleMember)
+	in := do(f.edge, http.MethodPost, "/login", url.Values{"email": {ownerEmail}, "password": {ownerPW}}, fromIP("203.0.113.10"))
+	dev := cookieNamed(in.Result().Cookies(), signinDeviceCookieName)
+	at, rt := cookieNamed(in.Result().Cookies(), accessCookieName), cookieNamed(in.Result().Cookies(), refreshCookieName)
+	if in.Code != http.StatusSeeOther || dev == nil || at == nil || rt == nil {
+		t.Fatalf("sign-in: %d, throttle cookie %v", in.Code, dev)
+	}
+	out := do(f.edge, http.MethodPost, "/logout", url.Values{}, withCookies(at.Value, rt.Value), withRawCookie(dev), fromIP("203.0.113.10"))
+	if c := cookieNamed(out.Result().Cookies(), signinDeviceCookieName); c != nil && c.MaxAge < 0 {
+		t.Fatalf("sign-out cleared the throttle cookie: %v", c)
+	}
+	if c := cookieNamed(out.Result().Cookies(), knownDeviceCookieName); c == nil || c.MaxAge >= 0 {
+		t.Fatalf("control: sign-out did not clear muster_device: %v", c)
+	}
+	other := cookieNamed(do(f.edge, http.MethodPost, "/login", url.Values{"email": {"other@example.com"}, "password": {ownerPW}}, fromIP("203.0.113.20")).Result().Cookies(), signinDeviceCookieName)
+	if other == nil {
+		t.Fatal("control: the other account's sign-in set no throttle cookie")
+	}
+	f.tripCeiling(t, ownerEmail, 50)
+	const fresh = "203.0.113.30" // never signed in
+	if c := f.login(ownerEmail, ownerPW, fresh).code; c != http.StatusTooManyRequests {
+		t.Fatalf("control: at the ceiling, no cookie, a fresh address: %d, want 429", c)
+	}
+	forged := &http.Cookie{Name: dev.Name, Value: dev.Value[:len(dev.Value)-2] + "xx"}
+	if c := f.login(ownerEmail, ownerPW, fresh, withRawCookie(forged)).code; c != http.StatusTooManyRequests {
+		t.Fatalf("at the ceiling, a forged throttle cookie: %d, want 429", c)
+	}
+	if c := f.login(ownerEmail, ownerPW, fresh, withRawCookie(other)).code; c != http.StatusTooManyRequests {
+		t.Fatalf("at the ceiling, another account's throttle cookie: %d, want 429", c)
+	}
+	if c := f.login(ownerEmail, ownerPW, fresh, withRawCookie(dev)).code; c != http.StatusSeeOther {
+		t.Fatalf("at the ceiling, the owner's signed-out browser with its throttle cookie: %d, want 303", c)
+	}
+}
+
+// TestAnAddressThatSignedInPassesTheCeiling: an address the owner signed in
+// from with a password in the last 30 days passes the ceiling with no cookie
+// at all; any other address does not, and after 30 days neither does that one.
+func TestAnAddressThatSignedInPassesTheCeiling(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	const home = "2001:db8:5:5::10"
+	if c := f.login(ownerEmail, ownerPW, home).code; c != http.StatusSeeOther {
+		t.Fatalf("first sign-in: %d", c)
+	}
+	f.tripCeiling(t, ownerEmail, 50)
+	if c := f.login(ownerEmail, ownerPW, "203.0.113.30").code; c != http.StatusTooManyRequests {
+		t.Fatalf("control: at the ceiling, an address that never signed in: %d, want 429", c)
+	}
+	if c := f.login(ownerEmail, ownerPW, "2001:db8:5:5::77").code; c != http.StatusSeeOther {
+		t.Fatalf("at the ceiling, another address in the /64 the owner signed in from: %d, want 303", c)
+	}
+	f.fake.Advance(31 * 24 * time.Hour)
+	f.tripCeiling(t, ownerEmail, 50)
+	if c := f.login(ownerEmail, ownerPW, "2001:db8:5:5::78").code; c != http.StatusTooManyRequests {
+		t.Fatalf("31 days on, at the ceiling, that /64 again: %d, want 429", c)
+	}
+}
+
+// TestADeviceCookieIsItsOwnPairWhateverItsAddress: failures from a browser
+// with a device cookie put THAT browser in backoff wherever it connects from,
+// and do not touch the pair of its address.
+func TestADeviceCookieIsItsOwnPairWhateverItsAddress(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	dev := cookieNamed(do(f.edge, http.MethodPost, "/login", url.Values{"email": {ownerEmail}, "password": {ownerPW}}, fromIP("203.0.113.40")).Result().Cookies(), signinDeviceCookieName)
+	if dev == nil {
+		t.Fatal("sign-in set no throttle cookie")
+	}
+	for i := 0; i < 4; i++ {
+		if c := f.login(ownerEmail, "wrong password!!", "203.0.113.41", withRawCookie(dev)).code; c != http.StatusUnauthorized {
+			t.Fatalf("device failure %d: %d", i+1, c)
+		}
+	}
+	if c := f.login(ownerEmail, ownerPW, "203.0.113.42", withRawCookie(dev)).code; c != http.StatusTooManyRequests {
+		t.Fatalf("the device's backoff, from another address: %d, want 429 (the pair is the device)", c)
+	}
+	if c := f.login(ownerEmail, ownerPW, "203.0.113.41").code; c != http.StatusSeeOther {
+		t.Fatalf("the address the device failed from, without the cookie: %d, want 303 (its pair is untouched)", c)
+	}
+}
+
+// TestARefundLandsInThePreviousWindow: an attempt reserved in one hour and
+// refunded (it succeeded) after the count rolled into the next leaves the
+// previous hour's count, not the new one's.
+func TestARefundLandsInThePreviousWindow(t *testing.T) {
+	var l signinLimiter
+	t0 := time.Unix(946684800, 0)
+	acct := signinAccount{known: true, uid: 1}
+	ip := 0
+	fail := func(at time.Time) bool {
+		ip++
+		tk, ok := l.reserve(acct, "198.51."+strconv.Itoa(100+ip/250)+"."+strconv.Itoa(ip%250+1), at)
+		if ok {
+			l.settle(tk, outcomeFailed)
+		}
+		return ok
+	}
+	for i := 0; i < 48; i++ {
+		if !fail(t0) {
+			t.Fatalf("failure %d refused", i+1)
+		}
+	}
+	pending, ok := l.reserve(acct, "203.0.113.1", t0.Add(59*time.Minute))
+	if !ok {
+		t.Fatal("the pending attempt was refused")
+	}
+	// Past the hour: the count rolls (prev 49 at ~0.98, n 0), one failure fits.
+	at := t0.Add(time.Hour + time.Minute)
+	if !fail(at) {
+		t.Fatal("the failure after the roll was refused")
+	}
+	l.settle(pending, outcomeSucceeded) // refunded into the previous hour: prev 48
+	// 48*(59/60) + 1 = 48.2 < 50, so two more fit; without the refund
+	// 49*(59/60) + 1 = 49.18, and the second is refused.
+	if !fail(at) || !fail(at) {
+		t.Fatal("after a refund into the previous hour, two more failures did not fit under the ceiling")
+	}
+}
+
+// TestGoTrueLimitsCountAnIPv6ClientAsItsPrefix: the rate-limit key muster
+// sends GoTrue for an IPv6 client is its /64, for a password sign-in and a
+// passkey prompt alike, so GoTrue's per-address limits cannot be walked by
+// rotating addresses inside one /64; an IPv4 client's is its address.
+func TestGoTrueLimitsCountAnIPv6ClientAsItsPrefix(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	f.fake.EnablePasskeys()
+	f.fake.LimitPasskeyOptions(30)
+	f.login(ownerEmail, "wrong password!!", "2001:db8:7:7::1")
+	f.login(ownerEmail, "wrong password!!", "198.51.100.9")
+	for i := 1; i <= 30; i++ {
+		if c := postJSON(f.edge, passkeySignInOptionsPath, map[string]any{}, fromIP("2001:db8:7:7::"+strconv.FormatInt(int64(i), 16))).Code; c != http.StatusOK {
+			t.Fatalf("prompt %d inside one /64: %d", i, c)
+		}
+	}
+	if c := postJSON(f.edge, passkeySignInOptionsPath, map[string]any{}, fromIP("2001:db8:7:7::ff")).Code; c != http.StatusTooManyRequests {
+		t.Fatalf("the 31st prompt from a 31st address inside one /64: %d, want 429 (GoTrue counts the /64)", c)
+	}
+	keys := map[string]bool{}
+	for _, c := range f.fake.Calls() {
+		if c.Path == "/token" || c.Path == "/passkeys/authentication/options" {
+			keys[c.ClientIP] = true
+		}
+	}
+	if want := map[string]bool{"2001:db8:7:7::/64": true, "198.51.100.9": true}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("rate-limit keys GoTrue saw: %v, want %v", keys, want)
+	}
+}
