@@ -288,6 +288,11 @@ tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
 (umask 077; cp "$tmp/mirror-env" "$CFG/env")
 
 service=none
+# sd_booted: systemd is PID 1 here (sd_booted(3)'s /run/systemd/system). With
+# no service below, it tells "no systemd at all" (start muster-mirror by hand)
+# from "systemd, but no user session for this user" (get one).
+sd_booted=""
+[ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ] && sd_booted=1
 if [ "$OS" = linux ] && systemctl --user show-environment >/dev/null 2>&1; then
   mkdir -p "$HOME/.config/systemd/user"
   cat > "$HOME/.config/systemd/user/muster-mirror.service" <<UNIT
@@ -334,7 +339,11 @@ elif [ "$OS" = darwin ]; then
   launchctl bootstrap "gui/$(id -u)" "$plist"
   service=launchd
 else
-  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started"
+  if [ -n "$sd_booted" ]; then
+    say "systemd runs here, but this user has no systemd user session: muster-mirror is installed but not started"
+  else
+    say "no systemd here (a container, or WSL without systemd): muster-mirror is installed but not started"
+  fi
 fi
 
 # Wait for this machine to connect before the doctor looks. A muster-mirror
@@ -363,8 +372,6 @@ skip=""
 # its SKIP's fix line is the one place the by-hand command for muster-mirror
 # is printed (doctor.go, mirrorByHand). Where systemd runs but this user has
 # no user session, the doctor would FAIL it; finish_notes says what to do.
-sd_booted=""
-[ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ] && sd_booted=1
 if [ "$service" = none ]; then
   skip="this-host,mirror-hosts"
   [ -z "$sd_booted" ] && [ "$OS" = linux ] || skip="mirror-service,$skip"

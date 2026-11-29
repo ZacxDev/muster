@@ -701,7 +701,9 @@ class Guide(unittest.TestCase):
         self.assertEqual(len(doctor), 1, f"want the installer's one doctor run\n{self.calls()}\n{out}")
         self.assertIn("--skip this-host,mirror-hosts", doctor[0])
         self.assertNotIn("mirror-service", doctor[0], "the installer skipped the check whose fix line is the command")
-        self.assertIn("installed but not started", out, f"control: the no-systemd path ran\n{out}")
+        self.assertIn("no systemd here (a container, or WSL without systemd): muster-mirror is installed but not started",
+                      out, f"control: the no-systemd path ran, and says so\n{out}")
+        self.assertNotIn("user session", out, "a host with no systemd was told it lacks a user session")
         self.assertIn("doctor's `mirror-service` fix line above", out, out)
         self.assertNotIn("tmux new -d", out, "the installer spelled the by-hand command itself")
 

@@ -560,13 +560,13 @@ for one) reports `SKIP`, never `FAIL`.
   `~/.bash_profile` or `~/.profile` for `bash`); if they are away, leave it and tell them
   the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
   already; change nothing.
-- `no systemd user session here … muster-mirror is installed but not
-  started` (a container, or WSL without systemd): run the command on the
+- `no systemd here … muster-mirror is installed but not started` (a
+  container, or WSL without systemd): run the command on the
   doctor's `mirror-service` fix line, printed above (it starts muster-mirror
   in tmux). Nothing restarts it if it exits or the machine restarts: tell the
   person to run it again then. Step 5's doctor (`this-host`) shows it
-  connected. If the installer says instead that systemd runs but there is no
-  user session, do what that line says and re-run this block.
+  connected. `systemd runs here, but this user has no systemd user session`:
+  do what the installer's last lines say and re-run this block.
 - `… does not work with release … and ~/muster/.env`: a
   `docker-compose.override.yml` there needs `.env` lines that are gone
   (accounts mode turned off by deleting them, the override left behind).
