@@ -398,7 +398,7 @@ func TestARoutedBlockReadsBackWhatTheRendererWrote(t *testing.T) {
 			t.Errorf("%s: ParseRoutedBlock = %+v, %v; want %+v", name, got, ok, c.want)
 		}
 	}
-	// Not a routed block: the owner's own words quoting one, a memo relay's
+	// Not a routed block: the owner's own words quoting one, another marker's
 	// fence, and a routed block with text after it.
 	routed := renderRoutedMessageBy(routedByChief, msg, p, m, nonce)
 	for name, text := range map[string]string{

@@ -37,8 +37,8 @@ func (u unresolved) Unwrap() error { return u.err }
 
 // Unsent names a [Gateway.Send] failure that PROVES nothing was pasted into the
 // agent's session, or "" for success and for every failure that does not prove it.
-// Moved here from internal/memorelay so every deliverer of an UNSOLICITED turn
-// (the memo relay, plugin messages) reads one rule.
+// Every deliverer of an UNSOLICITED turn (plugin messages, an answer's
+// delivery, the kickoff) reads this one rule.
 //
 //   - the runtime's own TYPED refusals — 409 `busy`, 503 `not_ready`, 401 `unauthorized`, and a
 //     400 (`bad_request`, `invalid_input`) — are each answered before it pastes anything. Only
@@ -139,8 +139,8 @@ const CodeAwaitingApproval = "awaiting_approval"
 // not sent.
 //
 // It is also one of [Unsent]'s reasons (UnsentCapacity, PR #609 round 1 F1):
-// every unsolicited deliverer — a plugin delivery, an answer's delivery, the
-// memo relay — queues the turn again rather than settling it unconfirmed. A
+// every unsolicited deliverer — a plugin delivery, an answer's delivery —
+// queues the turn again rather than settling it unconfirmed. A
 // caller that must tell capacity from the other reasons (the stall check, which
 // skips rather than retries: chief_nudge.go) asks this first.
 func LanesFull(err error) bool {

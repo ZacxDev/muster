@@ -77,7 +77,7 @@ a connector grant (granted per agent, decided per request) — works unchanged.
   by TYPE (every call of `agents.Store.List` / `AgentsByNoteIDs` in the
   module) and holds a ledger: each one either skips the row
   (`agents.ProvisionedOnly`, checked in its body) — the loops that act (the
-  kickoff deliverer, the status poller, the memo relay, the watchdog, usage,
+  kickoff deliverer, the status poller, the watchdog, usage,
   stall nudges, focus) and the lists shown to a person (the agent list and
   sidebar, the palette, the chief's fleet and session lists, the fleet report)
   — or only reads it in a way it cannot mislead (lookups by name, task or
