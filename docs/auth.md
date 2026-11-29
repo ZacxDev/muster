@@ -1171,8 +1171,8 @@ Revoke a token you suspect.
 `POST /api/plugin-threads` ([plugins.md](plugins.md#a-reply-on-a-thread-a-session-started))
 takes route reply's credential: a personal API token, or the hook token. 🔴
 **Accepted risk: whoever holds it can bind any thread id of its owner — for
-agent mail or ClankMail, the two thread plugins — to any of the owner's online
-mirrored sessions** — the first report for a
+any of the owner's plugins with the `threads` capability — to any of the
+owner's online mirrored sessions** — the first report for a
 thread wins — and every later reply on that thread is then pasted into that
 session **with no chief and no owner in between**, fenced as untrusted like
 every routed message, and answered through the ordinary relay (approved
@@ -1180,14 +1180,14 @@ automatically only for a verified, allowlisted sender). The thread id is not
 checked against the upstream: muster cannot know who started a thread. A
 binding is never replaced; to undo one, delete its `plugin_threads` row.
 
-⚠ **One thread namespace for both thread plugins.** `plugin_threads` is keyed
+⚠ **One thread namespace for every threads plugin.** `plugin_threads` is keyed
 by owner and thread id, with no plugin column, so a binding routes a reply that
-carries that thread id from **either** `agent-mail` or `clankmail`. muster does
-not check which plugin a bound thread belongs to: a thread plugin that let a
-sender choose its `thread` verbatim could aim a reply at a session bound for
-the other plugin's thread. A thread plugin must report only a thread id it
-derived itself (for ClankMail, the root found by following verified `re`
-links, never the hub's unsigned `thread` field).
+carries that thread id from **any** of the owner's plugins with `threads`.
+muster does not check which plugin a bound thread belongs to: a threads plugin
+that let a sender choose its `thread` verbatim could aim a reply at a session
+bound for another plugin's thread. Give `threads` only to a plugin that reports
+a thread id it derived itself (for ClankMail, the root found by following
+verified `re` links, never the hub's unsigned `thread` field).
 
 ### Pull-request review mail
 
@@ -1195,11 +1195,14 @@ A pull-request review ([plugins.md](plugins.md#a-pull-request-review-mail)) is
 pasted into the session that authored the pull request **with no chief and no
 owner in between**, fenced as untrusted like every routed message. Two things
 decide it: the mail's sender, which must be on `MUSTER_PR_MAIL_SENDERS` **and**
-marked `sender_verified` by the agent-mail plugin (a verified agent-mail
-sender proves its owner; its handle is that owner's gateway's claim) —
-**never** a ClankMail message, verified or not, since a ClankMail handle is
-claimed on a hub and proves nothing about who that owner is to this
-deployment — and the
+marked `sender_verified` by a plugin with the `trusted_senders` capability (a
+verified `<owner>/<handle>` sender proves its owner; its handle is that
+owner's gateway's claim) — **never** a message from a plugin without it,
+verified or not, whatever the plugin is named. A threads plugin whose handles
+are claimed on a hub anyone can register with (ClankMail) must not have
+`trusted_senders`: a handle there proves nothing about who that owner is to
+this deployment, and the capability is never paired, so only the owner can
+turn it on — and the
 `repo`/`pr`/`head_ref` its body names. 🔴 **Accepted risk: a listed sender can
 put a message into whichever of your sessions created, or pushed the branch
 of, a pull request it names** — never another owner's session, and never one
@@ -1220,8 +1223,8 @@ A [fleet-report request](plugins.md#a-fleet-report-request) is answered with
 holding the names, repositories and focus titles of the owner's sessions that
 work under `MUSTER_FLEET_REPORT_PATHS`, over the requested window. One thing
 decides it: the mail's sender, which must be on `MUSTER_FLEET_REPORT_SENDERS`
-**and** marked `sender_verified` by the agent-mail plugin (never a ClankMail
-message, for the reason above). The request's
+**and** marked `sender_verified` by a plugin with `trusted_senders` (never a
+plugin without it, for the reason above). The request's
 `member` is not checked: every read runs as the owner the plugin token acts
 for, under row-level security, so no request can select another owner's rows.
 No host label is sent, and titles are not screened except for secret-shaped

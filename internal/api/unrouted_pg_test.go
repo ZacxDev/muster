@@ -22,17 +22,17 @@ import (
 // the owner's answer settles the message; and plugin_message_settle is the
 // chief's alone, for its own messages.
 
-// newUnroutedFixture is newGatedFixture whose owner's plugin is the agent-mail
-// one, one of the plugins the sweep judges (plugins.ThreadPlugins), so
-// deliveredMessage files through it. Its name is spelled here, not read from
-// plugins.AgentMailPlugin: the live plugin is named "agent-mail", and a
-// constant that drifted from it would otherwise pass with it.
+// newUnroutedFixture is newGatedFixture whose owner's plugin has the threads
+// capability, the plugins the sweep judges (plugins.CapThreads), so
+// deliveredMessage files through it.
 func newUnroutedFixture(t *testing.T) *gatedFixture {
 	t.Helper()
 	g := newGatedFixture(t)
-	if _, _, err := g.plugins.Create(g.asOwner, "agent-mail", "Agent mail", "acme"); err != nil {
+	_, p, err := g.plugins.Create(g.asOwner, "relay-mail", "Agent mail", "acme")
+	if err != nil {
 		t.Fatal(err)
 	}
+	grantThreads(t, g.plugins, g.asOwner, p.ID, plugins.CapThreads)
 	return g
 }
 
@@ -327,10 +327,10 @@ func TestAnUndeliveredMessageRaisesNoAsk(t *testing.T) {
 	}
 }
 
-// TestOnlyAgentMailRaisesAnAsk: a message from any other plugin — Discord DMs,
-// which the owner reads where they arrive — never raises an unrouted ask; an
-// agent-mail message beside it in the same sweep does.
-func TestOnlyAgentMailRaisesAnAsk(t *testing.T) {
+// TestOnlyAThreadsPluginRaisesAnAsk: a message from a plugin without threads —
+// Discord DMs, which the owner reads where they arrive — never raises an
+// unrouted ask; a threads plugin's message beside it in the same sweep does.
+func TestOnlyAThreadsPluginRaisesAnAsk(t *testing.T) {
 	g := newUnroutedFixture(t)
 	mail := g.deliveredMessage(t, g.owner, g.chief.ID, "scope-mail")
 	_, discord, err := g.plugins.Create(g.asOwner, "discord", "Discord DMs", "discord")
@@ -352,21 +352,25 @@ func TestOnlyAgentMailRaisesAnAsk(t *testing.T) {
 		t.Fatalf("a Discord message raised %d unrouted ask(s); want none", len(asks))
 	}
 	if asks := unroutedAsks(t, g, mail.ID); len(asks) != 1 {
-		t.Fatalf("an agent-mail message raised %d ask(s); want 1", len(asks))
+		t.Fatalf("a threads plugin's message raised %d ask(s); want 1", len(asks))
 	}
 }
 
-// TestAClankMailMessageRaisesAnAsk: a delivered, repliable message from the
-// plugin named "clankmail" that nobody dispositioned raises an unrouted ask,
-// like agent mail; one from a plugin named "foo", in the same sweep, raises
-// none. The names are spelled, not read from constants.
-func TestAClankMailMessageRaisesAnAsk(t *testing.T) {
+// 🔴 TestTheSweepFollowsTheCapabilityNotTheName: a delivered, repliable
+// message nobody dispositioned raises an unrouted ask when its plugin HAS the
+// threads capability, whatever it is named ("example-hub"), and none when it
+// lacks it — even a plugin NAMED "clankmail", one of the names the sweep keyed
+// on before 0195 (red at the name-keyed predicate).
+func TestTheSweepFollowsTheCapabilityNotTheName(t *testing.T) {
 	g := newGatedFixture(t)
-	submit := func(name, external string) plugins.Message {
+	submit := func(name, external string, threads bool) plugins.Message {
 		t.Helper()
 		_, p, err := g.plugins.Create(g.asOwner, name, "Example "+name, name+"-data")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if threads {
+			grantThreads(t, g.plugins, g.asOwner, p.ID, plugins.CapThreads)
 		}
 		m, _, err := g.plugins.Submit(g.asOwner, p.ID, plugins.MessageIn{ExternalID: external, Sender: "ada/chief", Body: "are you around?"})
 		if err != nil {
@@ -380,14 +384,14 @@ func TestAClankMailMessageRaisesAnAsk(t *testing.T) {
 		}
 		return m
 	}
-	clank := submit("clankmail", "scope-clank")
-	foo := submit("foo", "scope-foo")
+	hub := submit("example-hub", "scope-hub", true)
+	named := submit("clankmail", "scope-named", false)
 	unroutedSweep(t, g, 10*plugins.UnroutedAskAfter)
-	if asks := unroutedAsks(t, g, clank.ID); len(asks) != 1 {
-		t.Fatalf("a clankmail message raised %d ask(s); want 1", len(asks))
+	if asks := unroutedAsks(t, g, hub.ID); len(asks) != 1 {
+		t.Fatalf("a threads plugin's message raised %d ask(s); want 1", len(asks))
 	}
-	if asks := unroutedAsks(t, g, foo.ID); len(asks) != 0 {
-		t.Fatalf("a foo message raised %d unrouted ask(s); want none", len(asks))
+	if asks := unroutedAsks(t, g, named.ID); len(asks) != 0 {
+		t.Fatalf("a message from a plugin named clankmail WITHOUT threads raised %d unrouted ask(s); want none", len(asks))
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -213,5 +214,42 @@ func TestARevokedPluginsChiefInstructionsAreGone(t *testing.T) {
 	}
 	if code, _ := f.chiefInstr(t, tok, http.MethodPut, markdownBody(text)); code != http.StatusUnauthorized {
 		t.Fatalf("the revoked token's PUT: %d; want 401", code)
+	}
+}
+
+// TestAnUpgradeApprovedSectionSaysSoAndClearsOnNewText: a section marked
+// approved_by 'upgrade' (migration 0195's seed) is drawn on its /plugins card
+// as approved BY THE UPGRADE, not by its owner, with how to remove it; the
+// plugin storing other text makes it pending again and clears the marker in
+// the same write (red if PutChiefInstructions left approved_by: the schema
+// refuses a marker beside no approval). The control: an owner's own approval
+// is drawn as before, with no upgrade marker.
+func TestAnUpgradeApprovedSectionSaysSoAndClearsOnNewText(t *testing.T) {
+	f := newDraftToolFixture(t)
+	tok, p := f.guide(t, "example-upgraded")
+	if code, _ := f.chiefInstr(t, tok, http.MethodPut, markdownBody("Plover reviews: answer them on the plover desk.")); code != http.StatusOK {
+		t.Fatalf("PUT: %d", code)
+	}
+	c, _, err := f.plugins.ChiefInstructionsOf(f.asOwner, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.plugins.ApproveChiefInstructions(f.asOwner, p.ID, c.SHA); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.pluginsPage(t); strings.Contains(page, "approved by the upgrade") || !strings.Contains(page, `data-chief-instructions-by="owner"`) {
+		t.Fatal("control: an owner-approved section is drawn as the upgrade's")
+	}
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_chief_instructions SET approved_by = 'upgrade' WHERE plugin_id = $1`, p.ID)
+	page := f.pluginsPage(t)
+	if !strings.Contains(page, `data-chief-instructions-by="upgrade"`) ||
+		!strings.Contains(page, "approved by the upgrade, not by you (turn off Chief instructions to remove it)") {
+		t.Fatal("an upgrade-approved section is not drawn as the upgrade's")
+	}
+	if code, out := f.chiefInstr(t, tok, http.MethodPut, markdownBody("Plover reviews now go to the plover board.")); code != http.StatusOK || out["state"] != "pending" {
+		t.Fatalf("new text: %d %v; want 200 pending", code, out)
+	}
+	if c, _, err := f.plugins.ChiefInstructionsOf(f.asOwner, p.ID); err != nil || c.Approved() || c.ApprovedBy != nil {
+		t.Fatalf("after new text: approved %v by %v (%v); want pending, no marker", c.Approved(), c.ApprovedBy, err)
 	}
 }

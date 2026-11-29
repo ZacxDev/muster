@@ -167,8 +167,10 @@ func pairCodeHash(code string) string { return HashToken(NormalizePairCode(code)
 
 // PairableCapabilities is what a pairing request may name — pinned by
 // internal/db TestPluginCapabilityChecksMatchGo to the
-// plugin_pair_requests_capabilities_check list.
-var PairableCapabilities = []Capability{CapMessages, CapDraftChecks, CapTasks}
+// plugin_pair_requests_capabilities_check list. threads is pairable (0195);
+// its property trusted_senders never is (CapTrustedSenders): only the owner
+// turns that on, on /plugins.
+var PairableCapabilities = []Capability{CapMessages, CapDraftChecks, CapTasks, CapThreads}
 
 // validate checks a pairing request's fields (everything but the owner).
 func (in *PairIn) validate() error {
@@ -191,11 +193,14 @@ func (in *PairIn) validate() error {
 	}
 	for _, c := range in.Capabilities {
 		if !slices.Contains(PairableCapabilities, c) {
-			return invalid("a paired plugin may have messages, draft_checks and tasks only")
+			return invalid("a paired plugin may have messages, draft_checks, tasks and threads only")
 		}
 	}
 	if slices.Contains(in.Capabilities, CapDraftChecks) && !slices.Contains(in.Capabilities, CapMessages) {
 		return invalid("draft_checks needs messages: only a plugin that brings messages has reply drafts to check")
+	}
+	if slices.Contains(in.Capabilities, CapThreads) && !slices.Contains(in.Capabilities, CapMessages) {
+		return invalid("threads needs messages: only a plugin that brings messages has threads")
 	}
 	slices.Sort(in.Capabilities)
 	in.Capabilities = slices.Compact(in.Capabilities)

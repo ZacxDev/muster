@@ -392,9 +392,10 @@ func TestAHumanConversationRouteHasTheFourHourDeadline(t *testing.T) {
 	deadlineIs(t, "an unmarked message's route", f.routeState(t, f.route(t, unmarked)), 30*time.Minute)
 }
 
-func TestAnAgentMailRouteKeepsTheThirtyMinuteDeadline(t *testing.T) {
+func TestAThreadsPluginRouteKeepsTheThirtyMinuteDeadline(t *testing.T) {
 	f := newOwnerAnsweredFixture(t)
-	tok, _ := f.mintPlugin(t, f.owner, plugins.AgentMailPlugin)
+	tok, p := f.mintPlugin(t, f.owner, "relay-mail")
+	grantThreads(t, f.plugins, f.as(f.owner), p.ID, plugins.CapThreads)
 	m := f.message(t, tok, "stamp-mail-1", map[string]any{"thread": "7777"})
-	deadlineIs(t, "an agent-mail route", f.routeState(t, f.route(t, m)), 30*time.Minute)
+	deadlineIs(t, "a threads plugin's route", f.routeState(t, f.route(t, m)), 30*time.Minute)
 }

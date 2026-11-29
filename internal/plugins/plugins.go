@@ -193,6 +193,23 @@ const (
 	// ValidViewerLink rule), plus the owner's tab label and icon (app.go).
 	// Chosen on /plugins only (never paired), fixed at mint.
 	CapApp Capability = "app"
+	// CapThreads is a plugin whose messages carry CONVERSATION THREADS muster
+	// itself acts on (migration 0195, threads.go): a reply on a thread one of
+	// its owner's sessions started is routed straight to that session
+	// (internal/api thread_routes.go), such a session that has ended may be
+	// resumed for it (mail_resume.go), and a repliable message the chief
+	// leaves undispositioned becomes an ask (unrouted.go). A plugin without it
+	// is never routed by thread and never raises an unrouted ask, whatever it
+	// is named. Needs messages. Pairable, and toggled on the plugin's card.
+	CapThreads Capability = "threads"
+	// CapTrustedSenders is a property of CapThreads (it needs threads): the
+	// plugin's VERIFIED senders are identities this deployment can name in its
+	// sender lists (MUSTER_PR_MAIL_SENDERS, MUSTER_FLEET_REPORT_SENDERS;
+	// SenderList.Allows). A threads plugin whose handles anyone can claim (an
+	// open hub) must not have it: a listed "<owner>/<handle>" there proves
+	// nothing about who wrote it. 🔴 NEVER PAIRABLE: a plugin asking to be
+	// believed is the threat; only its owner turns it on, on /plugins.
+	CapTrustedSenders Capability = "trusted_senders"
 )
 
 // The scopes a plugin row has (migration 0172, plugins_scope_check).

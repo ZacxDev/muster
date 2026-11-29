@@ -51,7 +51,8 @@ func (g *threadTurns) count() int {
 type threadFixture struct {
 	*routeFixture
 	turns *threadTurns
-	// agentMail is the owner's agent-mail plugin and its token.
+	// agentMail is the owner's threads plugin (agent-to-agent mail) and its
+	// token.
 	agentMail plugins.Plugin
 	mailTok   string
 }
@@ -65,7 +66,8 @@ func newThreadFixture(t *testing.T) *threadFixture {
 		t.Fatal(err)
 	}
 	f.srv.pluginDeliverer = d
-	f.mailTok, f.agentMail = f.newPlugin(t, plugins.AgentMailPlugin)
+	f.mailTok, f.agentMail = f.newPlugin(t, "relay-mail")
+	f.agentMail = grantThreads(t, f.plugins, f.asOwner, f.agentMail.ID, plugins.CapThreads)
 	t.Cleanup(func() {
 		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM plugin_threads WHERE owner_id = $1`, f.owner)
 	})
@@ -294,35 +296,50 @@ func TestADiscordMessageIsNeverRoutedByThread(t *testing.T) {
 	if rs := f.routesOf(t, m); len(rs) != 0 || f.turns.count() != 1 {
 		t.Fatalf("%d routes, %d chief turns; want 0 and 1", len(rs), f.turns.count())
 	}
-	// Control: the same thread through agent mail is routed.
+	// Control: the same thread through the threads plugin is routed.
 	_, m = f.post(t, f.mailTok, "thr-discord-2", "4242")
 	if rs := f.routesOf(t, m); len(rs) != 1 {
 		t.Fatalf("control: %d routes", len(rs))
 	}
 }
 
-// TestAClankMailReplyOnABoundThreadIsRoutedToItsSession: the plugin named
-// "clankmail" is a thread plugin like agent mail — a reply on a bound thread
-// goes to the session, with no chief turn. The name is spelled here, not read
-// from a constant, so a constant that drifted from the plugin's real name
-// fails this test.
-func TestAClankMailReplyOnABoundThreadIsRoutedToItsSession(t *testing.T) {
+// grantThreads turns caps (CapThreads, then CapTrustedSenders) on for plugin
+// id as ctx's principal — its owner's card toggle (SetThreadCapability) — and
+// returns the plugin as it now is.
+func grantThreads(t *testing.T, ps *plugins.PGStore, ctx context.Context, id int64, caps ...plugins.Capability) plugins.Plugin {
+	t.Helper()
+	var p plugins.Plugin
+	for _, c := range caps {
+		var err error
+		if p, _, err = ps.SetThreadCapability(ctx, id, c, true); err != nil {
+			t.Fatalf("turn %s on for plugin %d: %v", c, id, err)
+		}
+	}
+	return p
+}
+
+// 🔴 TestThreadRoutingFollowsTheCapabilityNotTheName: a plugin WITHOUT the
+// threads capability carrying a bound thread goes to the chief — even one
+// NAMED "agent-mail", the name core keyed on before 0195, which a name check
+// would route (red at the name-keyed gate). Turning threads on for that same
+// plugin routes the next reply on the thread (the positive control, no other
+// change); turning it off again sends the next one to the chief.
+func TestThreadRoutingFollowsTheCapabilityNotTheName(t *testing.T) {
 	f := newThreadFixture(t)
-	tok, _ := f.newPlugin(t, "clankmail")
-	const thread = "m_9c41e07ab2d35f6e"
+	tok, p := f.newPlugin(t, "agent-mail")
+	const thread = "m_51d0be7c3a92f846"
 	if code, _ := f.bind(t, "", thread, routeSID); code != 201 {
 		t.Fatal("bind")
 	}
-	code, m := f.post(t, tok, "thr-clank-1", thread)
-	if code != 202 {
-		t.Fatalf("post: %d", code)
+	_, m := f.post(t, tok, "thr-cap-1", thread)
+	if rs := f.routesOf(t, m); len(rs) != 0 || f.turns.count() != 1 {
+		t.Fatalf("without threads: %d routes, %d chief turns; want 0 and 1", len(rs), f.turns.count())
 	}
+	grantThreads(t, f.plugins, f.asOwner, p.ID, plugins.CapThreads)
+	_, m = f.post(t, tok, "thr-cap-2", thread)
 	rs := f.routesOf(t, m)
-	if len(rs) != 1 || rs[0].State != plugins.RouteRouted || rs[0].TargetKey != routeSID {
-		t.Fatalf("routes: %+v; want one routed to the bound session", rs)
-	}
-	if n := f.turns.count(); n != 0 {
-		t.Fatalf("the chief took %d turn(s); a route by thread takes none", n)
+	if len(rs) != 1 || rs[0].State != plugins.RouteRouted || rs[0].TargetKey != routeSID || f.turns.count() != 1 {
+		t.Fatalf("control (threads on): routes %+v, %d chief turns; want one routed to the bound session and still 1", rs, f.turns.count())
 	}
 	var via string
 	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT detail->>'routed_via' FROM audit_log
@@ -330,26 +347,12 @@ func TestAClankMailReplyOnABoundThreadIsRoutedToItsSession(t *testing.T) {
 		via != "thread "+thread+" started by "+routeSID {
 		t.Fatalf("routed_via %q (%v)", via, err)
 	}
-}
-
-// TestAPluginOutsideTheThreadPluginsIsNeverRoutedByThread: a plugin named
-// anything else ("foo") carrying a bound thread goes to the chief; the same
-// thread through clankmail, beside it, is routed (the positive control).
-func TestAPluginOutsideTheThreadPluginsIsNeverRoutedByThread(t *testing.T) {
-	f := newThreadFixture(t)
-	foo, _ := f.newPlugin(t, "foo")
-	clank, _ := f.newPlugin(t, "clankmail")
-	const thread = "m_51d0be7c3a92f846"
-	if code, _ := f.bind(t, "", thread, routeSID); code != 201 {
-		t.Fatal("bind")
+	if _, _, err := f.plugins.SetThreadCapability(f.asOwner, p.ID, plugins.CapThreads, false); err != nil {
+		t.Fatal(err)
 	}
-	_, m := f.post(t, foo, "thr-foo-1", thread)
-	if rs := f.routesOf(t, m); len(rs) != 0 || f.turns.count() != 1 {
-		t.Fatalf("foo: %d routes, %d chief turns; want 0 and 1", len(rs), f.turns.count())
-	}
-	_, m = f.post(t, clank, "thr-foo-2", thread)
-	if rs := f.routesOf(t, m); len(rs) != 1 || f.turns.count() != 1 {
-		t.Fatalf("control (clankmail): %d routes, %d chief turns; want 1 and still 1", len(rs), f.turns.count())
+	_, m = f.post(t, tok, "thr-cap-3", thread)
+	if rs := f.routesOf(t, m); len(rs) != 0 || f.turns.count() != 2 {
+		t.Fatalf("threads off again: %d routes, %d chief turns; want 0 and 2", len(rs), f.turns.count())
 	}
 }
 
