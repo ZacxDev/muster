@@ -300,7 +300,7 @@ type ExpiredPair struct {
 // claim. Under the system scope (every owner's); ctx needs no principal.
 func (s *PGStore) TakeExpiredPairs(ctx context.Context, now time.Time) ([]ExpiredPair, error) {
 	rows, err := s.pool.Query(authz.System(ctx), `UPDATE plugin_pair_requests SET push_withdrawn_at = $1
-		WHERE status = 'pending' AND expires_at <= $1 AND push_withdrawn_at IS NULL RETURNING id, owner_id`, now)
+		WHERE status = 'pending' AND expires_at <= $1 RETURNING id, owner_id`, now)
 	if err != nil {
 		return nil, err
 	}
