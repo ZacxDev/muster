@@ -71,8 +71,6 @@ type Server struct {
 	// StatsToken is the bearer token /v1/stats requires; "" turns /v1/stats
 	// off (404).
 	StatsToken string
-	// Limit is the per-install rate limit; nil is DefaultLimit.
-	Limit *Limiter
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -87,16 +85,8 @@ func (s *Server) now() time.Time {
 	return time.Now()
 }
 
-func (s *Server) limit() *Limiter {
-	if s.Limit == nil {
-		s.Limit = NewLimiter(DefaultLimit, DefaultWindow, DefaultMaxTracked)
-	}
-	return s.Limit
-}
-
 // Handler serves POST /v1/ping, GET /v1/stats and GET /healthz.
 func (s *Server) Handler() http.Handler {
-	s.limit()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/ping", s.ping)
 	mux.HandleFunc("GET /v1/stats", s.stats)
@@ -127,11 +117,10 @@ func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// No per-install rate limit: a repeat the same day only replaces that
+	// day's one row, so it can add nothing, and a limiter's table filling up
+	// would refuse real installs.
 	now := s.now()
-	if !s.limit().Allow(p.InstallID, now) {
-		http.Error(w, "rate limited", http.StatusTooManyRequests)
-		return
-	}
 	if err := s.Store.Upsert(r.Context(), day(now), p, now); err != nil {
 		http.Error(w, "not stored", http.StatusServiceUnavailable)
 		return
@@ -184,65 +173,4 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(st)
-}
-
-// The default rate limit: at most DefaultLimit heartbeats per install id per
-// DefaultWindow (a real install sends one a day), tracking at most
-// DefaultMaxTracked ids at once.
-const (
-	DefaultLimit      = 6
-	DefaultWindow     = time.Hour
-	DefaultMaxTracked = 100_000
-)
-
-// Limiter is a fixed-window count per install id, in memory.
-type Limiter struct {
-	limit      int
-	window     time.Duration
-	maxTracked int
-
-	mu      sync.Mutex
-	windows map[string]*fixedWindow
-}
-
-type fixedWindow struct {
-	start time.Time
-	n     int
-}
-
-// NewLimiter allows limit requests per id per window, tracking at most
-// maxTracked ids (a new id past that, after expired ones are dropped, is
-// refused).
-func NewLimiter(limit int, window time.Duration, maxTracked int) *Limiter {
-	return &Limiter{limit: limit, window: window, maxTracked: maxTracked, windows: map[string]*fixedWindow{}}
-}
-
-// Allow counts one request for id at now and reports whether it is within
-// the limit.
-func (l *Limiter) Allow(id string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	w, ok := l.windows[id]
-	if ok && now.Sub(w.start) >= l.window {
-		w.start, w.n = now, 0
-	}
-	if !ok {
-		if len(l.windows) >= l.maxTracked {
-			for k, v := range l.windows {
-				if now.Sub(v.start) >= l.window {
-					delete(l.windows, k)
-				}
-			}
-			if len(l.windows) >= l.maxTracked {
-				return false
-			}
-		}
-		w = &fixedWindow{start: now}
-		l.windows[id] = w
-	}
-	if w.n >= l.limit {
-		return false
-	}
-	w.n++
-	return true
 }

@@ -123,43 +123,24 @@ func TestBodyLimit(t *testing.T) {
 	}
 }
 
-func TestRateLimitPerInstallID(t *testing.T) {
+// TestRepeatsAreAcceptedNotLimited: there is no per-install rate limit (a
+// repeat the same day only replaces that day's row), so twenty heartbeats from
+// one install in a minute, and one from many installs, are all accepted.
+func TestRepeatsAreAcceptedNotLimited(t *testing.T) {
 	f := &fakeStore{}
-	now := time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
-	s := &Server{Store: f, Limit: NewLimiter(3, time.Hour, 100), Now: func() time.Time { return now }}
-	h := s.Handler()
-	for i := 1; i <= 3; i++ {
+	h := (&Server{Store: f}).Handler()
+	for i := range 20 {
 		if code := post(t, h, mirrorBody(idA, "1")); code != http.StatusNoContent {
-			t.Fatalf("request %d: %d", i, code)
+			t.Fatalf("repeat %d from one install: %d, want 204", i+1, code)
 		}
 	}
-	if code := post(t, h, mirrorBody(idA, "1")); code != http.StatusTooManyRequests {
-		t.Fatalf("the 4th in the hour: %d, want 429", code)
+	for _, id := range []string{idB, idC} {
+		if code := post(t, h, mirrorBody(id, "1")); code != http.StatusNoContent {
+			t.Fatalf("install %s: %d, want 204", id, code)
+		}
 	}
-	// Another install is not limited by the first.
-	if code := post(t, h, mirrorBody(idB, "1")); code != http.StatusNoContent {
-		t.Fatalf("another install: %d, want 204", code)
-	}
-	now = now.Add(time.Hour)
-	if code := post(t, h, mirrorBody(idA, "1")); code != http.StatusNoContent {
-		t.Fatalf("an hour later: %d, want 204", code)
-	}
-	if f.n != 5 {
-		t.Fatalf("stored %d, want 5", f.n)
-	}
-}
-
-func TestLimiterRefusesNewIDsWhenFull(t *testing.T) {
-	l := NewLimiter(1, time.Hour, 2)
-	t0 := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	if !l.Allow(idA, t0) || !l.Allow(idB, t0) {
-		t.Fatal("first two")
-	}
-	if l.Allow(idC, t0) {
-		t.Fatal("a third id while full was allowed")
-	}
-	if !l.Allow(idC, t0.Add(time.Hour)) {
-		t.Fatal("after the window, the expired ids are dropped and a new one is allowed")
+	if f.n != 22 {
+		t.Fatalf("stored %d, want 22", f.n)
 	}
 }
 

@@ -4,8 +4,7 @@
 // anyone can read exactly what is received and kept (internal/pingcollector).
 //
 //	POST /v1/ping    a heartbeat: strict JSON (usageping.Payload.Validate),
-//	                 at most usageping.MaxBody bytes, rate-limited per install
-//	                 id; 204 when kept.
+//	                 at most usageping.MaxBody bytes; 204 when kept.
 //	GET  /v1/stats   aggregates for the last ?days=N (1-90, default 30):
 //	                 installs and active hosts per day, by version and deploy
 //	                 mode. Needs `Authorization: Bearer $MUSTER_PING_STATS_TOKEN`;

@@ -67,8 +67,8 @@ The receiving end is `muster-ping-collector`, in this repository
 a heartbeat can be read:
 
 - It accepts only the schema above (unknown fields, a raw count instead of a
-  band, or a body over 1 KiB are refused) and at most 6 heartbeats per install
-  id an hour.
+  band, or a body over 1 KiB are refused). It has no per-install rate limit:
+  a repeat the same day only replaces that day's row.
 - It keeps **one row per install id, kind and UTC day**: the payload's fields
   and when that day's row was last written. A second heartbeat the same day
   replaces the row.
