@@ -461,7 +461,8 @@ unset GIT_CONFIG_GLOBAL
 # refusal ending the turn. Then the lane's Terminal (cmd/ccd/opencode_tui.go)
 # on the same binary, in a private tmux server: the TUI started on demand and
 # showing the session live, typed turns handed to muster, a ccd turn's reply
-# kept to its own turn with a second writer, a busy refusal, Esc ending a ccd
+# kept to its own turn with a second writer, a ccd turn waiting out a typed
+# one, Esc ending a ccd
 # turn as interrupted, busy across sessions, the reaper, and the TUI killed
 # with its lane. No credential, no real model, nothing off loopback.
 opencode --version | grep -qF "$OPENCODE_VERSION" || fail "opencode is not the pinned $OPENCODE_VERSION: $(opencode --version 2>&1)"

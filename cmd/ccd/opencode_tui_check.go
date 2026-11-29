@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +33,8 @@ import (
 //   - 🔴 TWO WRITERS: a ccd turn with a turn typed in the TUI while it runs
 //     answers with its own reply only, and the typed turn is listed with ITS
 //     answer;
-//   - a ccd turn sent while a TUI-typed turn runs is refused busy;
+//   - a ccd turn sent while a TUI-typed turn runs waits for it, unposted,
+//     and answers with its own reply;
 //   - Esc in the TUI during a ccd turn ends that turn as interrupted, at once,
 //     and the next ccd turn runs;
 //   - 🔴 the lane counts BUSY while ANOTHER session on its server runs (the
@@ -257,7 +259,8 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 	logf("ok: two writers — ccd's reply is its own turn's only, the typed turn is listed with its own answer")
 
-	// 9. A ccd turn sent while a typed turn runs is refused busy.
+	// 9. A ccd turn sent while a typed turn runs waits for it, unposted, then
+	// answers with its own reply.
 	if err := e.waitRunning(ctx, false, 20*time.Second); err != nil {
 		return err
 	}
@@ -267,15 +270,49 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	if err := e.waitRunning(ctx, true, 20*time.Second); err != nil {
 		return err
 	}
-	code, out := e.turn(ctx, "ECHO sent-while-the-terminal-runs")
-	e.fake.release()
-	if code != http.StatusConflict || !strings.Contains(out, "typed in its Terminal") {
-		return fmt.Errorf("a ccd turn while a typed turn ran: HTTP %d %s (want 409 busy)", code, trimOut(out))
+	go func() {
+		c, o := e.turn(ctx, "ECHO sent-while-the-terminal-runs")
+		done <- fmt.Sprintf("%d %s", c, o)
+	}()
+	time.Sleep(2 * time.Second)
+	select {
+	case r := <-done:
+		return fmt.Errorf("a ccd turn sent while a typed turn ran answered before that turn ended: %s", trimOut(r))
+	default:
 	}
-	if _, err := e.waitTerminalTurn(ctx, "SLOW ECHO typed-and-slow", 30*time.Second); err != nil {
+	if strings.Contains(e.screen(), "sent-while-the-terminal-runs") {
+		return fmt.Errorf("🔴 the ccd turn was posted into the Terminal's run:\n%s", e.screen())
+	}
+	e.fake.release()
+	select {
+	case ccdReply = <-done:
+	case <-time.After(60 * time.Second):
+		return errors.New("the ccd turn that waited for a typed turn never ended")
+	}
+	if !strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "fake-reply-to[ECHO sent-while-the-terminal-runs]") ||
+		strings.Contains(ccdReply, "typed-and-slow") {
+		return fmt.Errorf("the ccd turn that waited for a typed turn: %s (want its own reply only)", trimOut(ccdReply))
+	}
+	t, err = e.waitTerminalTurn(ctx, "SLOW ECHO typed-and-slow", 30*time.Second)
+	if err != nil {
 		return err
 	}
-	logf("ok: a ccd turn sent while a typed turn runs is refused busy")
+	if !strings.Contains(partsText(t), "fake-reply-to[SLOW ECHO typed-and-slow]") || strings.Contains(partsText(t), "sent-while") {
+		return fmt.Errorf("the slow typed turn is listed with answer %q", partsText(t))
+	}
+	// tui-since is in opencode's own unit: the typed message's created time
+	// (ms, the server's) lies between the lane's first TUI and now.
+	since, _ := ocTUISince(filepath.Join(e.srv.lanes.ocCfg.dataDir, ln.id))
+	msgs, err := ln.client.Messages(ctx, ocSessionID(e.key), opencodeMessageWindow)
+	if err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		if m.ID == t.ID && (m.Time.Created < since || m.Time.Created > float64(time.Now().UnixMilli())) {
+			return fmt.Errorf("a typed message created at %v is outside [tui-since %v, now]: the units differ", m.Time.Created, since)
+		}
+	}
+	logf("ok: a ccd turn sent while a typed turn runs waits for it, unposted, and answers with its own reply")
 
 	// 10. Esc in the TUI interrupts a ccd turn cleanly.
 	if err := e.waitRunning(ctx, false, 20*time.Second); err != nil {

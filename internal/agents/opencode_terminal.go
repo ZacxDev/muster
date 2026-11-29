@@ -26,7 +26,8 @@ const (
 	// OpencodeTerminalTurns.
 	OpencodeTerminalTurnsPath = "/v1/opencode/turns"
 	// OpencodeTurnsAfter is the query parameter naming the newest turn muster
-	// already has (OpencodeTerminalTurn.ID): only newer turns are answered.
+	// already has (OpencodeTerminalTurn.ID): only turns listed after it in the
+	// session are answered (by place, not by comparing ids).
 	OpencodeTurnsAfter = "after"
 	// OpencodeTerminalVersion is the version both answers carry.
 	OpencodeTerminalVersion = 1
@@ -55,8 +56,8 @@ type OpencodeTerminalTurns struct {
 // OpencodeTerminalTurn is one turn typed in the TUI: its user message and
 // what the model answered it with.
 type OpencodeTerminalTurn struct {
-	// ID is opencode's id of the turn's user message: time-ascending, so
-	// muster asks for turns after the newest it has.
+	// ID is opencode's id of the turn's user message: muster asks for the
+	// turns after the newest it has stored (OpencodeTurnsAfter).
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	// Done: the turn has ended (an idle record, or the next message, follows

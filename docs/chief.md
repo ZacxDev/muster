@@ -1326,8 +1326,7 @@ chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
 
 - it is stopped with its server (at the cap, a pod restart, a crash), because
   a new server has a new port and password the TUI cannot follow, and after
-  `CCD_OC_TUI_GRACE` (5 minutes) with no Terminal attached. The next open
-  starts it again.
+  5 minutes with no Terminal attached. The next open starts it again.
 - A turn you type there is stored in the chat (read from `ccd`'s
   `GET /v1/opencode/turns` while the Terminal is open and for up to ten minutes
   after, while it is still answering), its line marked **Typed in the
@@ -1336,8 +1335,14 @@ chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
 - Typed while muster's own turn runs, your message joins that run (opencode
   has no per-client lock). muster's reply then holds only what came before
   your message, and the rest is the Terminal turn's. A turn sent from the chat
-  while a Terminal turn is running is refused with "send this again when it
-  has finished".
+  while a Terminal turn is running waits for it, then runs and answers on its
+  own. Only if the Terminal turn outlasts three quarters of the turn budget is
+  it refused, with nothing sent ("try again when it has finished").
+- A turn typed there that muster has not read yet when the session's server
+  stops (the cap evicting it, a pod restart) reaches the chat the next time
+  its Terminal is opened (opencode keeps the conversation on disk). It is
+  missed for good if more than 200 messages follow it before that read. While
+  a Terminal is open the reads are every 3 seconds.
 - **Esc** in the TUI interrupts the running turn, muster's included. That turn
   ends at once as interrupted, and the next one runs normally.
 - The TUI counts as the session's own process for `owner_asked`, and the

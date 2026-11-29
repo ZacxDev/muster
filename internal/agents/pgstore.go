@@ -1182,12 +1182,13 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	if m.Kind == "" {
 		m.Kind = "text"
 	}
-	// ON CONFLICT DO NOTHING: the one unique index a row can conflict on is a
-	// terminal turn's user row (0195); its second copy is refused, not stored.
+	// ON CONFLICT on 0195's index (named by its columns and predicate, so any
+	// OTHER conflict is still an error): a terminal turn's user row already in
+	// the session is refused, not stored.
 	stored, err := scanChatMessage(s.pool.QueryRow(ctx, `
 		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn)
 		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT DO NOTHING
+		ON CONFLICT (session_id, terminal_turn) WHERE terminal_turn IS NOT NULL AND role = 'user' DO NOTHING
 		RETURNING `+chatMessageCols,
 		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m)))
 	if errors.Is(err, pgx.ErrNoRows) && m.TerminalTurn != "" {
@@ -1281,9 +1282,16 @@ var ErrTerminalTurnStored = errors.New("agents: that terminal turn is already in
 
 // LatestTerminalTurn implements TerminalTurnStore.
 func (s *PGStore) LatestTerminalTurn(ctx context.Context, sessionID int64) (string, error) {
+	// The newest by the ROW's order (ids ascend with insertion, and turns are
+	// stored in the order ccd lists them), never by comparing opencode ids as
+	// text.
 	var id string
-	err := s.pool.QueryRow(ctx, `SELECT coalesce(max(terminal_turn), '') FROM chat_messages
-		WHERE session_id = $1 AND role = 'user' AND terminal_turn IS NOT NULL`, sessionID).Scan(&id)
+	err := s.pool.QueryRow(ctx, `SELECT terminal_turn FROM chat_messages
+		WHERE session_id = $1 AND role = 'user' AND terminal_turn IS NOT NULL
+		ORDER BY id DESC LIMIT 1`, sessionID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
 	return id, err
 }
 

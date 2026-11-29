@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,14 +40,17 @@ import (
 //     during a two-step ccd turn landed after the tool step, before the
 //     answer). Collecting up to the idle put the TUI's answer in muster's
 //     reply.
-//   - a ccd turn is REFUSED while the server reports the session running
-//     (runOCTurn's busy wait): a turn typed in the TUI is in progress, and a
-//     prompt posted now would wait inside it.
+//   - a ccd turn WAITS, unposted, while the server reports the session
+//     running (a turn typed in the TUI), and is sent when it ends — so its
+//     answer is its own and its deadline never interrupts the TUI's turn.
+//     Only past three quarters of its budget is it refused busy
+//     (runOCTurn, waitNotRunning).
 //   - every turn typed in the TUI is handed to muster (GET
 //     agents.OpencodeTerminalTurnsPath), which stores it in the chat log
 //     marked as typed in the Terminal. A turn is the TUI's when its user
-//     message's id is not ccd's: ccd SIGNS its own (ocOwnMessageID), with a key
-//     kept in the lane's data directory, so it knows them across restarts.
+//     message's id is not ccd's: ccd MARKS its own (ocOwnMessageID: a fixed
+//     marker in the id's random part), so it knows them across restarts with
+//     nothing to keep.
 //   - Esc in the TUI interrupts the run, ccd's turn included: ccd answers it as
 //     interrupted at once (ocTurnOutcome), and its next turn runs normally.
 //
@@ -65,21 +66,12 @@ import (
 // Terminal was open. And the lane counts busy while ANY session on its server
 // runs: the TUI can open another session ("+") on the same server.
 
-// envOCTUIGrace overrides ocTUIGrace.
-const envOCTUIGrace = "CCD_OC_TUI_GRACE"
-
 // ocTUIGrace is how long a lane's TUI is kept with no client attached.
 const ocTUIGrace = 5 * time.Minute
 
 // ocTUIStartCheck is how long a new TUI is watched for exiting at once (a
 // refused password, a broken binary): its session ends, and the start fails.
 const ocTUIStartCheck = 750 * time.Millisecond
-
-// ocBusyWait bounds how long a ccd turn waits for a session the server says is
-// running before it is refused: long enough to ride out the moment between a
-// turn's idle record and the server's own active list catching up, too short to
-// hold a request behind a turn typed in the Terminal.
-const ocBusyWait = 3 * time.Second
 
 // ocTUITerminal is the tmux session an opencode lane's TUI runs in
 // (tmuxTerminal with target `oc-<laneID>`).
@@ -452,7 +444,7 @@ func (s *server) handleOpencodeTurns(w http.ResponseWriter, r *http.Request) {
 				writeFailure(w, &failure{Status: http.StatusServiceUnavailable, Type: failNotReady, Message: "opencode did not answer: " + err.Error()})
 				return
 			}
-			out.Turns = ocTerminalTurns(msgs, since, func(id string) bool { return isOCOwnMessageID(ln.ownKey, id) },
+			out.Turns = ocTerminalTurns(msgs, since, isOCOwnMessageID,
 				r.URL.Query().Get(agents.OpencodeTurnsAfter))
 		}
 	}
@@ -462,11 +454,14 @@ func (s *server) handleOpencodeTurns(w http.ResponseWriter, r *http.Request) {
 
 // ocTerminalTurns is the turns typed in the TUI among msgs (a session's
 // messages, oldest first): every USER message that ccd did not send (own),
-// created at or after since (the lane's first TUI: before it nothing but ccd
-// wrote to the session, and ccd's messages from before it signed them read as
-// foreign), with an id after after; each with the assistant messages that
-// follow it up to the next user message or idle record — done once one of
-// those follows.
+// created at or after since (Time.Created, unix milliseconds: the lane's
+// first TUI — before it nothing but ccd wrote to the session, and ccd's
+// messages from before it marked them read as foreign), and listed AFTER the
+// user message whose id is after (by its place in msgs, the server's own
+// order — never by comparing ids; when after is not among msgs, every turn
+// is answered and muster's store keeps one copy); each with the assistant
+// messages that follow it up to the next user message or idle record — done
+// once one of those follows.
 func ocTerminalTurns(msgs []opencodehost.Message, since float64, own func(string) bool, after string) []agents.OpencodeTerminalTurn {
 	out := []agents.OpencodeTerminalTurn{}
 	var cur *agents.OpencodeTerminalTurn
@@ -477,11 +472,19 @@ func ocTerminalTurns(msgs []opencodehost.Message, since float64, own func(string
 			cur = nil
 		}
 	}
+	if after != "" {
+		for i, m := range msgs {
+			if m.ID == after {
+				msgs = msgs[i+1:]
+				break
+			}
+		}
+	}
 	for _, m := range msgs {
 		switch m.Type {
 		case "user":
 			end()
-			if own(m.ID) || m.Time.Created < since || (after != "" && m.ID <= after) {
+			if own(m.ID) || m.Time.Created < since {
 				continue
 			}
 			cur = &agents.OpencodeTerminalTurn{ID: m.ID, Text: m.Text, Parts: []agents.OpencodeTerminalPart{}}
@@ -539,56 +542,34 @@ func ocTUISince(laneDir string) (float64, bool) {
 	return float64(n), true
 }
 
-// ocOwnKeyFile holds the key ccd signs its own message ids with
-// (ocOwnMessageID), in the lane's data directory.
-const ocOwnKeyFile = "ccd-own.key"
-
-// loadOCOwnKey is the lane's signing key, made the first time.
-func loadOCOwnKey(laneDir string) ([]byte, error) {
-	p := filepath.Join(laneDir, ocOwnKeyFile)
-	if b, err := os.ReadFile(p); err == nil {
-		if k, err := hex.DecodeString(strings.TrimSpace(string(b))); err == nil && len(k) == 32 {
-			return k, nil
-		}
-	}
-	k, err := hex.DecodeString(randomSecret() + randomSecret()[:16])
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(p, []byte(hex.EncodeToString(k)), 0o600); err != nil {
-		return nil, err
-	}
-	return k, nil
-}
+// ocOwnMarker starts the random part of ccd's own message ids
+// (ocOwnMessageID). Not a secret and not a signature: it tells ccd's prompts
+// from the TUI's, whose 14 random characters begin with it once in 62^7
+// (about 3.5e12). A process that forges it can only keep its own turn out of
+// the chat log.
+const ocOwnMarker = "ccdMstr"
 
 // ocIDChars is opencode's identifier alphabet (opencodehost's idChars).
 const ocIDChars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 // ocOwnMessageID is a message id in opencode's format ("msg_", 12 hex digits
 // of the millisecond counter, 14 characters of its alphabet —
-// opencodehost.NewMessageID) whose 14 characters are a MAC of the rest under
-// key instead of random: ccd's own prompts, told apart from the TUI's by
-// isOCOwnMessageID.
-func ocOwnMessageID(key []byte, now time.Time) string {
+// opencodehost.NewMessageID) whose 14 characters start with ocOwnMarker: ccd's
+// own prompts, told apart from the TUI's by isOCOwnMessageID.
+func ocOwnMessageID(now time.Time) string {
 	head := fmt.Sprintf("msg_%012x", (uint64(now.UnixMilli())*0x1000+1)&(1<<48-1))
-	return head + ocIDTail(key, head)
+	b := make([]byte, 14-len(ocOwnMarker))
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	tail := ocOwnMarker
+	for _, c := range b {
+		tail += string(ocIDChars[int(c)%len(ocIDChars)])
+	}
+	return head + tail
 }
 
-func ocIDTail(key []byte, head string) string {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte(head))
-	sum := m.Sum(nil)
-	var b strings.Builder
-	for _, c := range sum[:14] {
-		b.WriteByte(ocIDChars[int(c)%len(ocIDChars)])
-	}
-	return b.String()
-}
-
-// isOCOwnMessageID reports whether id is one ocOwnMessageID made under key.
-func isOCOwnMessageID(key []byte, id string) bool {
-	if len(key) == 0 || len(id) != len("msg_")+12+14 || !strings.HasPrefix(id, "msg_") {
-		return false
-	}
-	return hmac.Equal([]byte(id[len(id)-14:]), []byte(ocIDTail(key, id[:len(id)-14])))
+// isOCOwnMessageID reports whether id is one ocOwnMessageID made.
+func isOCOwnMessageID(id string) bool {
+	return len(id) == len("msg_")+12+14 && strings.HasPrefix(id, "msg_") && strings.HasPrefix(id[len(id)-14:], ocOwnMarker)
 }

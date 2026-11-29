@@ -293,43 +293,105 @@ func TestTheTUIIsTheLanesOwnProcess(t *testing.T) {
 	}
 }
 
-// TestACcdTurnIsRefusedWhileTheTerminalsTurnRuns: while the server runs the
-// session (a turn typed in the Terminal), ccd's turn is refused busy after
-// its wait, and nothing is posted into the run. Red before: it was posted.
-func TestACcdTurnIsRefusedWhileTheTerminalsTurnRuns(t *testing.T) {
+// TestACcdTurnWaitsForTheTerminalsTurn: while the server runs the session (a
+// turn typed in the Terminal), ccd's turn is NOT posted into that run — it
+// waits, and is posted once the run ends, answering with its own reply. Red
+// before: it was posted at once, into the run.
+func TestACcdTurnWaitsForTheTerminalsTurn(t *testing.T) {
 	srv, _, fl := ocTestServer(t, 3)
-	srv.lanes.ocCfg.busyWait = 300 * time.Millisecond
 	rec := httptest.NewRecorder()
 	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "first"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("control turn: %d %s", rec.Code, rec.Body)
 	}
+	sid := ocSessionID(ocTestKey)
 	fl.f.mu.Lock()
-	fl.f.running[ocSessionID(ocTestKey)] = true // a turn typed in the TUI
+	fl.f.running[sid] = true // a turn typed in the TUI
 	n := len(fl.f.prompts)
 	fl.f.mu.Unlock()
-	rec = httptest.NewRecorder()
-	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "while the terminal runs"))
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), failBusy) {
-		t.Fatalf("a ccd turn while the session runs: %d %s, want 409 busy", rec.Code, rec.Body)
-	}
-	fl.f.mu.Lock()
-	posted := len(fl.f.prompts) - n
-	fl.f.mu.Unlock()
-	if posted != 0 {
-		t.Fatalf("%d prompts were posted into the Terminal's run", posted)
-	}
-	// It ends within the wait: the turn runs (the moment after a turn of ccd's own).
+	postedWhileRunning := -1
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(700 * time.Millisecond)
 		fl.f.mu.Lock()
-		fl.f.running[ocSessionID(ocTestKey)] = false
+		postedWhileRunning = len(fl.f.prompts) - n
+		fl.f.running[sid] = false // the Terminal's turn ends
 		fl.f.mu.Unlock()
 	}()
 	rec = httptest.NewRecorder()
-	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "after"))
+	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "sent while the terminal runs"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "fake reply: sent while the terminal runs") {
+		t.Fatalf("a ccd turn sent while the Terminal's turn ran: %d %s, want its own reply once that turn ended", rec.Code, rec.Body)
+	}
+	fl.f.mu.Lock()
+	defer fl.f.mu.Unlock()
+	switch {
+	case postedWhileRunning < 0:
+		t.Fatal("the ccd turn answered before the Terminal's turn ended: it did not wait")
+	case postedWhileRunning > 0:
+		t.Fatalf("%d prompts were posted into the Terminal's run", postedWhileRunning)
+	}
+}
+
+// TestACcdTurnPastItsBudgetBehindATerminalTurnIsBusyAndSendsNothing: a
+// Terminal turn that outlasts three quarters of ccd's turn budget: the turn is
+// answered 409 busy inside its budget (so before muster's own deadline), with
+// nothing posted and NO interrupt — the Terminal's turn keeps running.
+func TestACcdTurnPastItsBudgetBehindATerminalTurnIsBusyAndSendsNothing(t *testing.T) {
+	srv, _, fl := ocTestServer(t, 3)
+	rec := httptest.NewRecorder()
+	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "first"))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("a ccd turn once the session stopped within the wait: %d %s", rec.Code, rec.Body)
+		t.Fatalf("control turn: %d %s", rec.Code, rec.Body)
+	}
+	srv.lanes.ocCfg.turnTimeout = 800 * time.Millisecond
+	fl.f.mu.Lock()
+	fl.f.running[ocSessionID(ocTestKey)] = true
+	n, ints := len(fl.f.prompts), fl.f.interrupts
+	fl.f.mu.Unlock()
+	start := time.Now()
+	rec = httptest.NewRecorder()
+	srv.handleOpencodeResponses(rec, ocTurnReq(srv, ocTestKey, ocTestModel, "behind a long terminal turn"))
+	took := time.Since(start)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), failBusy) {
+		t.Fatalf("%d %s, want 409 busy", rec.Code, rec.Body)
+	}
+	if took < 500*time.Millisecond || took > 800*time.Millisecond {
+		t.Fatalf("answered after %s, want after the wait (600ms) and inside the budget (800ms)", took)
+	}
+	fl.f.mu.Lock()
+	defer fl.f.mu.Unlock()
+	if len(fl.f.prompts) != n || fl.f.interrupts != ints || !fl.f.running[ocSessionID(ocTestKey)] {
+		t.Fatalf("posted %d, interrupted %d, the Terminal's turn running=%v; want nothing sent and it left running",
+			len(fl.f.prompts)-n, fl.f.interrupts-ints, fl.f.running[ocSessionID(ocTestKey)])
+	}
+}
+
+// TestTheTUISinceBoundIsInOpencodesUnits: markOCTUISince records unix
+// MILLISECONDS — the unit of opencode's Time.Created (measured on 2.3.2:
+// 1795923541656) — so a message one millisecond after the first TUI is a
+// terminal turn and one millisecond before is not.
+func TestTheTUISinceBoundIsInOpencodesUnits(t *testing.T) {
+	dir := t.TempDir()
+	at := time.UnixMilli(1_795_923_541_656)
+	if err := markOCTUISince(dir, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := markOCTUISince(dir, at.Add(time.Hour)); err != nil { // kept: the FIRST start
+		t.Fatal(err)
+	}
+	since, ok := ocTUISince(dir)
+	if !ok || since != 1_795_923_541_656 {
+		t.Fatalf("since = %v, %v; want 1795923541656 (ms)", since, ok)
+	}
+	none := func(string) bool { return false }
+	msgs := []opencodehost.Message{
+		ocMsg("msg_before", "user", 1_795_923_541_655, withUser("before")),
+		ocMsg("msg_ib", "idle", 1_795_923_541_655, idleRec),
+		ocMsg("msg_after", "user", 1_795_923_541_657, withUser("after")),
+		ocMsg("msg_ia", "idle", 1_795_923_541_658, idleRec),
+	}
+	if got := ocTerminalTurns(msgs, since, none, ""); len(got) != 1 || got[0].Text != "after" {
+		t.Fatalf("turns %+v, want only the one after the first TUI", got)
 	}
 }
 
@@ -430,30 +492,31 @@ func TestACcdTurnsReplyStopsAtAMessageTypedInTheTerminal(t *testing.T) {
 }
 
 // TestTheTerminalsTurnsAreTheOnesCcdDidNotSend: the turns route lists every
-// user message ccd did not sign, from the lane's first TUI on, newer than
-// `after`, each with its answer; one still running is listed not done.
+// user message ccd did not mark, from the lane's first TUI on, listed after
+// `after` (by place, not by comparing ids), each with its answer; one still
+// running is listed not done.
 func TestTheTerminalsTurnsAreTheOnesCcdDidNotSend(t *testing.T) {
-	key := []byte("0123456789abcdef0123456789abcdef")
-	mine := ocOwnMessageID(key, time.UnixMilli(1000))
-	isOwn := func(id string) bool { return isOCOwnMessageID(key, id) }
+	mine := ocOwnMessageID(time.UnixMilli(1000))
+	// The two typed ids sort the WRONG way as text: only their place counts.
+	const typedA, typedB = "msg_zzzz00000001tuiA", "msg_aaaa00000002tuiB"
 	msgs := []opencodehost.Message{
-		ocMsg("msg_000000000000old", "user", 50, withUser("ccd's, before ids were signed")),
+		ocMsg("msg_000000000000old", "user", 50, withUser("ccd's, before ids were marked")),
 		ocMsg("msg_a0", "assistant", 51, withText("old answer")),
 		ocMsg("msg_i0", "idle", 52, idleRec),
 		ocMsg(mine, "user", 100, withUser("ccd's own")),
 		ocMsg("msg_a1", "assistant", 101, withText("ccd answer")),
-		ocMsg("msg_100000000001tuiA", "user", 102, withUser("typed one")),
+		ocMsg(typedA, "user", 102, withUser("typed one")),
 		ocMsg("msg_a2", "assistant", 103, withTool("muster_task_get")),
 		ocMsg("msg_a3", "assistant", 104, withText("typed one's answer")),
 		ocMsg("msg_i1", "idle", 105, idleRec),
-		ocMsg("msg_100000000002tuiB", "user", 106, withUser("typed two")),
+		ocMsg(typedB, "user", 106, withUser("typed two")),
 		ocMsg("msg_a4", "assistant", 107, withText("partial")),
 	}
-	got := ocTerminalTurns(msgs, 60, isOwn, "")
+	got := ocTerminalTurns(msgs, 60, isOCOwnMessageID, "")
 	if len(got) != 2 {
 		t.Fatalf("turns %+v, want the two typed ones", got)
 	}
-	if got[0].ID != "msg_100000000001tuiA" || got[0].Text != "typed one" || !got[0].Done ||
+	if got[0].ID != typedA || got[0].Text != "typed one" || !got[0].Done ||
 		len(got[0].Parts) != 2 || got[0].Parts[0].Kind != "tool_call" || got[0].Parts[0].ToolName != "muster_task_get" ||
 		got[0].Parts[1].Text != "typed one's answer" {
 		t.Fatalf("the first typed turn: %+v", got[0])
@@ -461,34 +524,45 @@ func TestTheTerminalsTurnsAreTheOnesCcdDidNotSend(t *testing.T) {
 	if got[1].Text != "typed two" || got[1].Done {
 		t.Fatalf("a typed turn still running: %+v (want it not done)", got[1])
 	}
-	if got := ocTerminalTurns(msgs, 60, isOwn, "msg_100000000001tuiA"); len(got) != 1 || got[0].Text != "typed two" {
+	if got := ocTerminalTurns(msgs, 60, isOCOwnMessageID, typedA); len(got) != 1 || got[0].Text != "typed two" {
 		t.Fatalf("after the first: %+v", got)
 	}
-	// Control: with no own key every user message reads typed (the since bound
-	// keeps ccd's pre-signing messages out either way).
+	if got := ocTerminalTurns(msgs, 60, isOCOwnMessageID, typedB); len(got) != 0 {
+		t.Fatalf("after the last: %+v, want none", got)
+	}
+	// after not in the window: every turn (the store keeps one copy).
+	if got := ocTerminalTurns(msgs, 60, isOCOwnMessageID, "msg_gone"); len(got) != 2 {
+		t.Fatalf("after an id not listed: %d turns, want 2", len(got))
+	}
+	// Control: with nothing own every user message reads typed (the since
+	// bound keeps ccd's pre-marking messages out either way).
 	if got := ocTerminalTurns(msgs, 60, func(string) bool { return false }, ""); len(got) != 3 {
 		t.Fatalf("with nothing own: %d turns, want 3", len(got))
 	}
 }
 
-// TestCcdsOwnMessageIDsAreOpencodesShapeAndSigned: ccd's ids pass opencode's
-// shape, sort by time with upstream's, and only ccd's key reads them as its
-// own.
-func TestCcdsOwnMessageIDsAreOpencodesShapeAndSigned(t *testing.T) {
-	key := []byte("0123456789abcdef0123456789abcdef")
+// TestCcdsOwnMessageIDsAreOpencodesShapeAndMarked: ccd's ids pass opencode's
+// shape, sort by time with upstream's, are distinct, and only they read as
+// ccd's — never an upstream id.
+func TestCcdsOwnMessageIDsAreOpencodesShapeAndMarked(t *testing.T) {
 	at := time.UnixMilli(1_795_923_541_656)
-	id := ocOwnMessageID(key, at)
+	id, id2 := ocOwnMessageID(at), ocOwnMessageID(at)
 	up := opencodehost.NewMessageID(at)
-	if !opencodehost.ValidMessageID(id) || len(id) != len(up) || id[:16] != up[:16] {
-		t.Fatalf("own id %q against upstream's %q", id, up)
+	if !opencodehost.ValidMessageID(id) || len(id) != len(up) || id[:16] != up[:16] || id == id2 {
+		t.Fatalf("own ids %q, %q against upstream's %q", id, id2, up)
 	}
-	if !isOCOwnMessageID(key, id) {
+	if !isOCOwnMessageID(id) {
 		t.Fatal("ccd does not know its own id")
 	}
-	if isOCOwnMessageID(key, up) || isOCOwnMessageID([]byte("another key, another key, anothe"), id) || isOCOwnMessageID(nil, id) {
-		t.Fatal("an id ccd did not make reads as its own")
+	for i := 0; i < 1000; i++ {
+		if u := opencodehost.NewMessageID(at); isOCOwnMessageID(u) {
+			t.Fatalf("an upstream id reads as ccd's: %q", u)
+		}
 	}
-	if later := ocOwnMessageID(key, at.Add(time.Millisecond)); later <= id {
+	if isOCOwnMessageID("msg_ccdMstr") || isOCOwnMessageID("ses_225627e2f001ccdMstrabcdefg") {
+		t.Fatal("a malformed id reads as ccd's")
+	}
+	if later := ocOwnMessageID(at.Add(time.Millisecond)); later[:16] <= id[:16] {
 		t.Fatalf("ids do not ascend with time: %q then %q", id, later)
 	}
 }

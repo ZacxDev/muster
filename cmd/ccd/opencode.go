@@ -218,15 +218,6 @@ type ocConfig struct {
 	readyTimeout, turnTimeout time.Duration
 	poll                      time.Duration
 	mcpWait                   time.Duration
-	// busyWait is ocBusyWait unless set (tests).
-	busyWait time.Duration
-}
-
-func (c *ocConfig) busyWaitOr() time.Duration {
-	if c.busyWait > 0 {
-		return c.busyWait
-	}
-	return ocBusyWait
 }
 
 // newOCConfig is the opencode lanes' configuration from the environment, or
@@ -272,10 +263,6 @@ type ocLane struct {
 	// started (guarded by mu).
 	mu       sync.Mutex
 	mcpReady bool
-	// ownKey signs the message ids of ccd's own prompts (ocOwnMessageID), so
-	// a turn typed in the lane's Terminal is told from ccd's; read from the
-	// lane's data directory when its server starts.
-	ownKey []byte
 	// tui is the lane's Terminal TUI (opencode_tui.go), nil while none runs;
 	// tuiClosed: the lane has ended and starts no other. Guarded by tuiMu.
 	tuiMu     sync.Mutex
@@ -447,11 +434,6 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 	}
 	ln.port, ln.password = port, randomSecret()
 	ln.base = "http://127.0.0.1:" + strconv.Itoa(port)
-	// Before the client is set: a reader that sees the client (the turns
-	// route, /v1/clis) sees the key.
-	if ln.ownKey, err = loadOCOwnKey(dir); err != nil {
-		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its signing key: " + err.Error()}
-	}
 	cl, err := opencodehost.NewClient(ln.base, func() string { return ln.password })
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: " + err.Error()}
@@ -809,31 +791,37 @@ type ocTurnResult struct {
 func (l *lanes) runOCTurn(ctx context.Context, ln *ocLane, prompt string, accepted func()) (ocTurnResult, *failure) {
 	c := l.ocCfg
 	sid := ocSessionID(ln.key)
+	// ONE deadline for the whole turn, from its arrival: the wait for a
+	// Terminal turn below spends it too, so the turn still ends inside
+	// muster's own budget (agents.ClaudeCodeTurnTimeout outlasts ccd's).
+	deadline := time.Now().Add(c.turnTimeout)
 	if f := l.ensureOCSession(ctx, ln); f != nil {
 		return ocTurnResult{}, f
 	}
 	if f := ln.waitMCP(ctx, l.workspace, c.mcpWait); f != nil {
 		return ocTurnResult{}, f
 	}
-	// 🔴 NOT INTO A RUN SOMEONE ELSE STARTED (opencode_tui.go). ccd's turn slot
-	// is ccd's alone; the session's other writer is its Terminal. A prompt
-	// posted while the server runs the session waits inside that run, so the
-	// turn is refused instead — after ocBusyWait, which a turn of ccd's own
-	// that has just ended rides out.
-	if f := ln.waitNotRunning(ctx, sid, c.busyWaitOr()); f != nil {
+	// 🔴 NOT INTO A RUN SOMEONE ELSE STARTED (opencode_tui.go). While the
+	// server runs the session — a turn typed in its Terminal — the prompt
+	// WAITS here, unposted, and is sent when that turn ends: its answer is
+	// then this turn's alone. Posted at once, it would wait INSIDE that run,
+	// where this turn's deadline would interrupt the Terminal's turn too. The
+	// wait is bounded: once less than ocTurnReserve of the turn's budget is
+	// left, nothing is sent and the turn is answered busy.
+	if f := ln.waitNotRunning(ctx, sid, deadline.Add(-ocTurnReserve(c.turnTimeout))); f != nil {
 		return ocTurnResult{}, f
 	}
 	postAt := time.Now()
 	// ccd's own id (ocOwnMessageID): how a turn typed in the Terminal is told
 	// from this one, now (ocTurnOutcome) and later (ocTerminalTurns).
-	msgID := ocOwnMessageID(ln.ownKey, postAt)
+	msgID := ocOwnMessageID(postAt)
 	if _, err := ln.client.Prompt(ctx, sid, msgID, prompt); err != nil {
 		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode refused the prompt: " + err.Error()}
 	}
 	if accepted != nil {
 		accepted()
 	}
-	tctx, cancel := context.WithTimeout(ctx, c.turnTimeout)
+	tctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	tick := time.NewTicker(c.poll)
 	defer tick.Stop()
@@ -1050,10 +1038,14 @@ func hasText(items []podagent.ReplyItem) bool {
 	return false
 }
 
+// ocTurnReserve is the part of a turn's budget a wait for a Terminal turn
+// leaves for the turn itself: a quarter.
+func ocTurnReserve(budget time.Duration) time.Duration { return budget / 4 }
+
 // waitNotRunning waits until the server does not report session sid running,
-// up to d, and refuses the turn as busy when it still does.
-func (ln *ocLane) waitNotRunning(ctx context.Context, sid string, d time.Duration) *failure {
-	deadline := time.Now().Add(d)
+// until deadline, and refuses the turn as busy (nothing sent) when it still
+// does then.
+func (ln *ocLane) waitNotRunning(ctx context.Context, sid string, deadline time.Time) *failure {
 	for {
 		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		running, err := ln.client.Running(qctx)
@@ -1064,7 +1056,7 @@ func (ln *ocLane) waitNotRunning(ctx context.Context, sid string, d time.Duratio
 		}
 		if time.Now().After(deadline) {
 			return &failure{Status: http.StatusConflict, Type: failBusy,
-				Message: "this chat is running a turn typed in its Terminal; send this again when it has finished"}
+				Message: "this chat's Terminal is still running a turn typed there, past this turn's time; nothing was sent — try again when it has finished"}
 		}
 		select {
 		case <-ctx.Done():

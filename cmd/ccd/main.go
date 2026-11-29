@@ -377,9 +377,6 @@ func serve() error {
 					t.target, t.env = target, nil
 					return t
 				}
-				if ls.ocTUIGrace, err = envDuration(envOCTUIGrace, ocTUIGrace); err != nil {
-					return err
-				}
 			} else {
 				log.Printf("ccd: opencode sessions off: %s", ls.ocOff)
 			}

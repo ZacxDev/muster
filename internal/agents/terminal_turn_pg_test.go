@@ -93,4 +93,12 @@ func TestATerminalTurnIsStoredOncePerSession(t *testing.T) {
 	if got, err := store.LatestTerminalTurn(ctx, s1.ID); err != nil || got != "msg_200" {
 		t.Fatalf("LatestTerminalTurn: %q, %v; want msg_200", got, err)
 	}
+	// The newest by the row's order, not the id's text: "msg_0990" sorts
+	// before "msg_200" as text and is the later turn.
+	if _, err := add(s1, ChatMessage{Role: "user", Content: "a still later turn", TerminalTurn: "msg_0990"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.LatestTerminalTurn(ctx, s1.ID); err != nil || got != "msg_0990" {
+		t.Fatalf("LatestTerminalTurn: %q, %v; want msg_0990 (the newest row)", got, err)
+	}
 }

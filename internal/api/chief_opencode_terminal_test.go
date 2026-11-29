@@ -52,11 +52,14 @@ func (g *ocTermGateway) OpencodeTerminalTurns(_ context.Context, _ agents.Agent,
 	defer g.mu.Unlock()
 	g.afters = append(g.afters, after)
 	out := agents.OpencodeTerminalTurns{Version: 1, Lane: true, Running: g.turns.Running}
-	for _, t := range g.turns.Turns {
-		if after == "" || t.ID > after {
-			out.Turns = append(out.Turns, t)
+	turns := g.turns.Turns
+	for i, t := range turns { // after's PLACE, as ccd answers
+		if t.ID == after {
+			turns = turns[i+1:]
+			break
 		}
 	}
+	out.Turns = append(out.Turns, turns...)
 	return out, nil
 }
 
