@@ -330,14 +330,14 @@ const teamOfficersMigrationVersion = 130
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const officerContactsMigrationVersion = 132
 
-// draftProjectMigrationVersion is 0196: plugin_reply_drafts.project, which
+// draftProjectMigrationVersion is 0198: plugin_reply_drafts.project, which
 // restates 0132's plugin_reply_drafts_outbound_immutable with project in its
 // list (the project is write-once). RLSOn re-applies 0132, whose own body of
 // that function names no project, so it re-applies THIS file after it (by
 // version) whenever the column exists — or an RLS cycle would silently make
 // the project changeable again. Its body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const draftProjectMigrationVersion = 196
+const draftProjectMigrationVersion = 198
 
 // teamHostsMigrationVersion is 0133: phase 2b of team sharing (team hosts) —
 // team_members.notify, mirror_tokens.rotate_at and officer_host_spawns'

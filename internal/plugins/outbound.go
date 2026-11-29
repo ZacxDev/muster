@@ -100,7 +100,7 @@ var (
 	venueRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	mediaRefRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,127}$`)
 	sha256RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// projectRE is an outbound draft's project (0196's
+	// projectRE is an outbound draft's project (0198's
 	// plugin_reply_drafts_project_shape spells the same pattern).
 	projectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
@@ -640,7 +640,7 @@ type NewOutbound struct {
 	// (reply_context.go): only a reply carries one, and it is optional.
 	Context *ReplyContext
 	// Project is the project the draft belongs to, as the officer names it
-	// (migration 0196): "" for none. muster checks only its shape
+	// (migration 0198): "" for none. muster checks only its shape
 	// (ValidProject) and hands it to the plugin with the draft; what a
 	// project is, is the plugin's.
 	Project string

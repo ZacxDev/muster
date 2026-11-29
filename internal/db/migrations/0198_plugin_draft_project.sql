@@ -1,4 +1,4 @@
--- muster 0196 — AN OUTBOUND DRAFT NAMES ITS PROJECT (internal/plugins
+-- muster 0198 — AN OUTBOUND DRAFT NAMES ITS PROJECT (internal/plugins
 -- outbound.go NewOutbound.Project, drafts.go OutboundFields; docs/plugins.md
 -- "Outbound drafts: officer_post_draft").
 --
@@ -8,7 +8,7 @@
 --       with a letter or digit. Handed to the plugin with the draft (its
 --       check listing and its claim), so a plugin serving several projects
 --       learns which one a draft is for. NULL for a draft filed without one,
---       for every reply draft, and for every draft filed before 0196 — the
+--       for every reply draft, and for every draft filed before 0198 — the
 --       wire then carries no `project` key at all, exactly as before.
 --
 -- muster checks only the shape (plugins.ValidProject; this CHECK spells the
@@ -33,7 +33,7 @@
 -- No row-level security change: the column rides on 0016's table and 0127's
 -- team policies. Every statement is idempotent.
 --
--- Must apply after its predecessor, 0195_outbound_media_ten (the
+-- Must apply after its predecessor, 0197_chat_terminal_turn (the
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK. An older image never reads the column (its draft columns are
@@ -124,7 +124,7 @@
 -- Then, to remove it:
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_project_shape;
 --   ALTER TABLE public.plugin_reply_drafts DROP COLUMN IF EXISTS project;
---   DELETE FROM public.schema_migrations WHERE version = 196;
+--   DELETE FROM public.schema_migrations WHERE version = 198;
 
 SET LOCAL lock_timeout = '3s';
 

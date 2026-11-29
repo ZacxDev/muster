@@ -162,7 +162,7 @@ func (s *PGStore) fileRetryTx(ctx context.Context, tx pgx.Tx, failed Draft, afte
 		       f.origin_agent_id, f.origin_session_id,
 		       CASE WHEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = f.origin_message_id AND m.session_id = f.origin_session_id)
 		            THEN f.origin_message_id END,
-		       -- Its project (0196), as its root's: the plugin is told the same.
+		       -- Its project (0198), as its root's: the plugin is told the same.
 		       f.project
 		  FROM plugin_reply_drafts f
 		 WHERE f.id = $1 AND f.status = 'failed' AND f.nothing_sent AND now() + make_interval(secs => $2) < f.expires_at

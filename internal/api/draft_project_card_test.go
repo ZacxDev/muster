@@ -14,7 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
-// THE OWNER SEES THE PROJECT ON THE CARD THEY CONFIRM (migration 0196): an
+// THE OWNER SEES THE PROJECT ON THE CARD THEY CONFIRM (migration 0198): an
 // outbound draft's project decides which account its plugin posts from, so
 // every face the owner approves it on says "Project: <name>" — the step-up
 // card (its page, its Open-feed card and the phone's prompt), the Drafts

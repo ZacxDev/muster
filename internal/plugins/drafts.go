@@ -186,7 +186,7 @@ type Draft struct {
 	// nil for every other draft, and for a reply filed without one.
 	ReplyContext *ReplyContext `json:"replyContext,omitempty"`
 	// Project is the project an OUTBOUND draft belongs to, as its officer
-	// named it (migration 0196, NewOutbound.Project): handed to the plugin
+	// named it (migration 0198, NewOutbound.Project): handed to the plugin
 	// with the draft (OutboundFields). nil for none, and on every reply draft;
 	// a retry successor carries its root's.
 	Project *string `json:"project,omitempty"`
