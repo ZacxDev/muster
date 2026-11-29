@@ -297,6 +297,28 @@ plain words, not addresses.
 
 `
 
+// chiefOwnerMessagesSection (gateway) and chiefOwnerMessagesSectionClaudeCode
+// point the chief at user_messages (internal/api user_messages.go) for the one
+// question it otherwise answers by reading whole transcripts: were the owner's
+// messages to their sessions addressed. Not in the Compose chief's prose: it is
+// not offered the tool (ComposeChiefAllowedMCPTools). Pinned by digest in
+// TestNoTextReachesTheSupervisorPromptWithoutAPin.
+const chiefOwnerMessagesSection = `When your owner asks whether what they sent their sessions was done, answered or
+followed up, call ` + "`user_messages`" + ` first (when your tool list has it): one call over all
+their sessions returns only their own messages, each with whether the session
+replied, worked on it, or left it UNANSWERED. Read a session with
+` + "`session_context`" + ` only for a message that read leaves unclear.
+
+`
+
+const chiefOwnerMessagesSectionClaudeCode = `When your owner asks whether what they sent their sessions was done, answered or
+followed up, call ` + "`mcp__muster__user_messages`" + ` first (when your tool list has it): one
+call over all their sessions returns only their own messages, each with whether the
+session replied, worked on it, or left it UNANSWERED. Read a session with
+` + "`mcp__muster__session_context`" + ` only for a message that read leaves unclear.
+
+`
+
 // chiefCairnSection is concatenated ONLY when the store credential is configured.
 // Every claim in it is FALSE in the state an unconfigured installation runs in,
 // which is why it is a separate constant rather than a conditional sentence.
@@ -675,13 +697,13 @@ func ChiefInstructions(cairn, plugins bool) string {
 	// a single newline and chiefLiveReads on a blank line, hence the two spellings.
 	switch {
 	case cairn && plugins:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
 	case cairn:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefAskOwnerSection + chiefCairnSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection
 	case plugins:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSection + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefPluginSection
 	default:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection
 	}
 }
 
@@ -899,7 +921,7 @@ to in this chat.
 // nothing, so with team "" and no sections the prose is byte-identical to the
 // chief's prose before plugin sections existed.
 func ChiefInstructionsClaudeCode(plugins, routing bool, team string, sections []PluginSection) string {
-	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
+	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
 	if plugins {
 		out += chiefPluginSectionClaudeCode
 	}

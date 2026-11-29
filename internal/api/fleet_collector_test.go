@@ -225,7 +225,11 @@ func TestTheToolEncoderShowsWhatTheMailWithholds(t *testing.T) {
 // stalled.
 func TestTheCollectorAndStallLedger(t *testing.T) {
 	want := map[string]string{
-		"WindowHistory":     "api.collectFleet",
+		// user_messages' coverage line (user_messages.go umCoverage) COUNTS the
+		// sessions with focus activity in its window that it did not read —
+		// a number, never a report: it describes no session, so it is not a
+		// second report reader.
+		"WindowHistory":     "api.collectFleet,api.umCoverage",
 		"collectFleet":      "api.buildFleetReport",
 		"encodeFleetReport": "api.buildFleetReport",
 		// A fleet close card's tap reads the session's stall facts for §5.2's
