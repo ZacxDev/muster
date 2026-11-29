@@ -10,7 +10,7 @@ import (
 	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
-// TestATerminalTurnIsStoredOncePerSession (migration 0196): a turn typed in an
+// TestATerminalTurnIsStoredOncePerSession (migration 0197): a turn typed in an
 // opencode chat's Terminal keeps its id on every row (read back by the one
 // column list), its user row is refused a second time in the same session —
 // ErrTerminalTurnStored, nothing written — while the same id in ANOTHER session,

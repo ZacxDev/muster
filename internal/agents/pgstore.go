@@ -1182,7 +1182,7 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	if m.Kind == "" {
 		m.Kind = "text"
 	}
-	// ON CONFLICT on 0196's index (named by its columns and predicate, so any
+	// ON CONFLICT on 0197's index (named by its columns and predicate, so any
 	// OTHER conflict is still an error): a terminal turn's user row already in
 	// the session is refused, not stored.
 	q := s.chatQuerier(ctx)
@@ -1297,7 +1297,7 @@ func (s *PGStore) InChatTx(ctx context.Context, fn func(ctx context.Context) err
 	return tx.Commit(ctx)
 }
 
-// terminalTurnArg is m's terminal_turn (migration 0196): NULL for every row
+// terminalTurnArg is m's terminal_turn (migration 0197): NULL for every row
 // that is not part of a turn typed in an opencode chat's Terminal.
 func terminalTurnArg(m ChatMessage) any {
 	if m.TerminalTurn == "" {
@@ -1307,7 +1307,7 @@ func terminalTurnArg(m ChatMessage) any {
 }
 
 // ErrTerminalTurnStored is AddChatMessage's refusal of a terminal turn's user
-// row that session already holds (0196's unique index): the turn was
+// row that session already holds (0197's unique index): the turn was
 // ingested before, and nothing was written.
 var ErrTerminalTurnStored = errors.New("agents: that terminal turn is already in the chat")
 
