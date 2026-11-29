@@ -31,7 +31,7 @@
 --
 -- ROLLBACK (after rolling the image back; an older image ignores it):
 --   ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS charter_briefed;
---   DELETE FROM schema_migrations WHERE version = 139;
+--   DELETE FROM schema_migrations WHERE version = 140;
 
 SET LOCAL lock_timeout = '3s';
 
