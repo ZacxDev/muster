@@ -316,12 +316,6 @@ var bannerLedger = []string{
 	// the router line says NONE by design (a standalone deployment).
 	envApprovalGateURL,
 	envApprovalGateToken,
-	// The cairn memo relay: one line names both, in all three of its states
-	// (logMemoRelayBanner). Its off-state is the one a deployment waits in
-	// until the credential is issued, so it has to be readable off the log.
-	envMemoURL,
-	envMemoToken,
-	envMemoScopeMap,
 	// Dictation: the `dictation:` line names all three in both directions (ON /
 	// OFF). Its off-state — no microphone on any message box — errors nowhere.
 	envSTTURL,
@@ -513,6 +507,9 @@ var bannerLedger = []string{
 //
 // ⚠ EACH REASON BELOW WAS READ OFF THE CODE, NOT INFERRED FROM THE GROUPING.
 var bannerExempt = map[string]string{
+	envMemoURL:      "retired (the memo relay is the muster-memorelay plugin): set, it draws the one WARNING line logRetiredMemoRelay prints, pinned by TestTheRetiredMemoRelayVariablesWarnAndNeverRefuseBoot; unset there is nothing to say",
+	envMemoToken:    "retired (the memo relay is the muster-memorelay plugin): set, it draws the one WARNING line logRetiredMemoRelay prints, pinned by TestTheRetiredMemoRelayVariablesWarnAndNeverRefuseBoot; unset there is nothing to say",
+	envMemoScopeMap: "retired (the memo relay is the muster-memorelay plugin): set, it draws the one WARNING line logRetiredMemoRelay prints, pinned by TestTheRetiredMemoRelayVariablesWarnAndNeverRefuseBoot; unset there is nothing to say",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
@@ -929,12 +926,6 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		Mirror: true,
 
 		FlowAgentDenyWords: []string{"examplecluster"},
-		// The memo relay: ON needs the credential, a pool and ext.Gateway (both
-		// supplied below), which is memoRelayEnabled's whole predicate.
-		MemoURL:   "http://memos.example.invalid:8125",
-		MemoToken: "memo-credential-fixture",
-		// A synthetic split: one repository whose memos are filed under two names.
-		MemoScopeMap: "widgets=widgets,widgets-clone",
 		// Plugin tasks: the banner branches on the list (and on ext.Plugins, below).
 		PluginTaskNamespaces: []string{"tracker"},
 		PluginOrigins:        []plugins.OriginPattern{{Wildcard: true, Host: "preview.example.net"}},

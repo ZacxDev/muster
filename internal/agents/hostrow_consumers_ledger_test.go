@@ -45,7 +45,6 @@ var hostRowConsumers = map[string]string{
 	// SKIPS: loops that act on rows, and lists that show rows to a person.
 	"internal/agentkickoff/agentkickoff.go:Tick":            "skips: delivers first turns through the gateway and errors stuck rows",
 	"internal/agentstatus/agentstatus.go:Tick":              "skips: polls the provisioner for provisioning rows",
-	"internal/memorelay/relay.go:Tick":                      "skips: delivers memos to agents through the gateway",
 	"internal/api/agent_watchdog.go:AgentWatchdogPass":      "skips: marks stuck agents and pushes about them",
 	"internal/api/plugin_turns.go:handlePluginAgents":       "skips: a plugin's turn targets (a host officer's row is its window, never a target)",
 	"internal/api/consumer_usage.go:consumerUsageInstances": "skips: reads Claude usage from pods",

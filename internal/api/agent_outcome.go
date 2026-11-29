@@ -826,7 +826,7 @@ func (k *KickoffOutcomeReporter) TurnFailed(ctx context.Context, a agents.Agent,
 // OutcomeHold holds a turn of a open for the outcome watchdog — the agent is
 // working, never "silent" — and judges NOTHING: a scheduled job's turn (its
 // reply is the job's result, not the agent waiting on its owner) and a memo
-// relay turn (internal/memorelay Config.TurnHold). It neither records activity
+// plugin's turn (plugin_turns.go sendPluginTurn). It neither records activity
 // nor re-arms a waiting agent. release closes it, exactly once; a no-op when no
 // outcome is tracked.
 func (s *Server) OutcomeHold(a agents.Agent) (release func()) {

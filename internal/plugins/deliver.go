@@ -149,7 +149,8 @@ func pending(reason string) Result { return Result{Outcome: OutcomePending, Reas
 // rows, and the owner checks below refuse a chief that is not theirs anyway (a
 // store without row-level security — every fake — must still be refused).
 //
-// The order is memorelay's: everything that can fail without contacting the
+// The order is the memo relay's (now cmd/muster-memorelay's, through
+// internal/api's plugin turns): everything that can fail without contacting the
 // runtime happens first and leaves the message queued; a send that provably
 // pasted nothing (agentgateway.Unsent) leaves it queued too; anything else —
 // success, or a failure after the text may have been pasted — settles it, and it

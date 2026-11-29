@@ -1327,7 +1327,7 @@ const repromptSlack = 2 * time.Minute
 
 // Reprompt implements officers.Fleet: send up instance n text as a NEW turn of
 // its own, under its session claim — the memo relay's pattern
-// (internal/memorelay deliver), not the kickoff's.
+// (a plugin turn's, plugin_turns.go), not the kickoff's.
 //
 // 🔴 IT TOUCHES NO KICKOFF STATE, AND IT USED TO. The first version re-armed
 // the instance's first turn (RearmKickoff: kicked_off=false, a fresh

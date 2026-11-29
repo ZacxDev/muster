@@ -71,7 +71,7 @@ not reach.
 | identity | `internal/auth`, `internal/authz` (principals and roles), `internal/gotrue`, `internal/stepup` |
 | mirroring | `internal/mirror` (server hub, tunnel), `internal/mirrorhost` (the host side), `internal/cctranscript`, `internal/termsize` |
 | agents | `internal/provision` (+`/k8s`, `/provisiontest`), `internal/agentprovision`, `internal/agentspec`, `internal/agentgateway`, `internal/agentkickoff`, `internal/agentstatus`, `internal/ccpool` |
-| optional services | `internal/stt`, `internal/memorelay`, `internal/router` (permission router client) |
+| optional services | `internal/stt`, `internal/router` (permission router client) |
 | storage | `internal/db` (migrations, row-level security), `internal/dbtest` (test harness) |
 | gates | `internal/modulegate` (properties of the repository itself) |
 

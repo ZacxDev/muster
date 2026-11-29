@@ -110,7 +110,8 @@ NOT_FORWARDED = {
         "MUSTER_AGENT_CONNECT_URL", "MUSTER_OFFICER_IMAGE_PULL_SECRET", "MUSTER_CHIEF_SESSION_RUNTIMES",
         "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_TEAMS_ON_SERVER_POOL",
         "MUSTER_TEAMS_ON_GITHUB_APP",
-        # The memo relay delivers only to dispatched agents, through their gateway.
+        # Retired (the memo relay is the muster-memorelay plugin): muster-server
+        # only warns that they are set, so there is nothing to forward.
         "MUSTER_MEMO_URL", "MUSTER_MEMO_TOKEN", "MUSTER_MEMO_SCOPE_MAP",
     ]},
     **{name: "needs the chief, which needs in-cluster dispatch (docs/features.md#chief-nudges)" for name in [

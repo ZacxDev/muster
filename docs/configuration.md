@@ -258,9 +258,9 @@ Pick the header your proxy **writes**, never one it only passes on:
 | `MUSTER_ANDROID_SSO_ORIGINS` | none | no | An option for deployments behind a single sign-on proxy. The exact origins the proxy's sign-in passes through (the identity provider's sign-in pages), as `https://host` or `https://host:port`, separated by commas, at most 8. The [Android app](design/android.md) loads these in its WebView instead of the browser, so the sign-in's cookies stay with the app. They get a page load only: the app's bridge, scripts and permissions stay on muster's own origin. Served, with no credential, at `GET /api/device/web` ([auth.md](auth.md#sign-in-origins-for-a-single-sign-on-proxy)). `https` only, with no path (not even `/`), query, fragment, user info or wildcard; the host is lower-cased and `:443` dropped. A bad entry stops the server from starting. Unset, the route answers an empty list. |
 | `MUSTER_PUSH_EXTRA_HOSTS` | none | no | Your own push hosts, such as a self-hosted ntfy for the [Android app](design/android.md). Paired phones may register on them; browsers may not. Exact host names, separated by commas or spaces: no scheme, port, path or wildcard. Each is reached on `https` and the default port only. A bad entry stops the server from starting. See [push.md](push.md#which-push-services). |
 | `MUSTER_NOTIFY_LINK_HOSTS` | none | no | The external hosts an agent's notification may link to ([`notify_owner`](push.md#an-agent-notifies-you)). Exact host names, separated by commas or spaces: no scheme, port, path or wildcard, and no subdomain matches. A link to one opens only on `https`, with no user name, password or port. Unset, an agent's notification may link only a muster path. A bad entry stops the server from starting. Read only with push on. |
-| `MUSTER_MEMO_URL` | none | with the token | The base URL of the cairn memo listener, for the [memo relay](memo-relay.md). |
-| `MUSTER_MEMO_TOKEN` | none | no | A read-only cairn credential. The relay runs only while it is set, and also needs a database and an agent gateway. |
-| `MUSTER_MEMO_SCOPE_MAP` | none | no | `repo=scope,scope;…`. Use it when a repository's memos are filed under other scope names. |
+| `MUSTER_MEMO_URL` | none | no | **Retired.** The [memo relay](memo-relay.md) is the `muster-memorelay` plugin now; muster-server ignores this and logs one warning at boot while it is set. Use the plugin's `MEMO_URL`. |
+| `MUSTER_MEMO_TOKEN` | none | no | **Retired**, as above: the plugin's `MEMO_TOKEN`. |
+| `MUSTER_MEMO_SCOPE_MAP` | none | no | **Retired**, as above: the plugin's `MEMO_SCOPE_MAP`. |
 | `MUSTER_FLOW_AGENT_DENY_WORDS` | none (logs a warning) | no | Comma-separated names (your hosts, clusters or projects) that an agent may not put into [browser-flow](browser-flows.md) text, or into a [plugin](plugins.md) reply draft. An officer's outbound draft is screened against them too, except inside a link to one of its standing-read repositories and for that repository's name where it stands alone ([plugins.md](plugins.md#public-links-in-an-outbound-draft)). |
 | `MUSTER_CONNECTOR_ENCRYPTION_KEY` | none | no | 32 random bytes, as 64 hex digits (`openssl rand -hex 32`) or as base64 (`openssl rand -base64 32`). Setting it turns on members' own stored credentials; with `MUSTER_AGENT_CONNECT_URL` and `MUSTER_CONNECT_PORT` too it also turns on the agent-facing [connector store](connectors.md) (without them the agent half reports itself off at boot, and `muster doctor` FAILs on it only where agents can be dispatched or a host officer declares `connectors`), and the [postgres connector kind](connectors.md#postgres-connectors) (read-only SQL that muster-server runs itself; created by an admin on the Connectors tab, not by environment — its host, port, database, user, sslmode, TLS requirement and statement timeout are the connector's own settings, and its caps are fixed in code: statement timeout at most 30s, at most 1000 rows and 1 MiB per result, 2 connections per connector, 30 queries a minute per agent). |
 | `MUSTER_CONNECT_PORT` | none | with connectors | A listener that serves only the agent-facing connector, approval and MCP routes. |
@@ -676,6 +676,23 @@ below.
 | `PREVIEW_TTL` | `24h` | no | A preview closes this long after it opened, in use or not; reopening mints a new id. A Go duration, at least `1m`. |
 | `PREVIEW_IDLE` | `2h` | no | A preview with no request for this long closes; an open WebSocket or streamed response counts as a request in progress. A Go duration, at least `1m`. |
 | `PREVIEW_MAX_BODY` | `32MiB` | no | The largest request body one proxied request may send; past it, `413 body_too_large`. Bytes, or a number with `KiB`, `MiB` or `GiB` (powers of 1024), from `1KiB` to `1GiB`. WebSocket messages are not bodies and are not limited. |
+
+## muster-memorelay (the cairn memo relay plugin)
+
+`muster-memorelay` is the [cairn memo relay](memo-relay.md), a
+[plugin](plugins.md) that runs beside muster and reaches it through the plugin
+API alone (the [`turns` capability](plugins.md#delivering-a-turn-to-an-agent)).
+The image ships it as `/muster-memorelay`. It refuses to start, naming them,
+while a required variable is missing.
+
+| variable | default | required | what it does |
+|---|---|---|---|
+| `MUSTER_URL` | none | yes | muster's base URL, as the relay reaches it (beside muster in its pod, `http://127.0.0.1:8105`). |
+| `PLUGIN_TOKEN` | none | yes | An `mpl_` plugin token minted on `/plugins` with **Delivers turns** (the `turns` capability). |
+| `MEMO_URL` | none | yes | The cairn memo listener's base URL, `http(s)://host[:port]`. |
+| `MEMO_TOKEN` | none | yes | A read-only cairn credential. Read once, at start: after changing it, restart the relay once. |
+| `MEMO_SCOPE_MAP` | none | no | `repo=scope,scope;…`, names in cairn's normalised form: the set of scopes a repository's agents read, when it is not just the repository's own name. An entry replaces the default. A map that does not parse refuses to start. |
+| `MEMO_INTERVAL` | `1m` | no | How often it looks for memos to deliver: a Go duration from `30s` to `1h`. |
 
 ## Test and e2e harness
 

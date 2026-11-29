@@ -76,7 +76,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
 | ↳ [Plugin viewers](#plugin-viewers), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
-| [Memo relay](#memo-relay) | cairn memos delivered to dispatched agents | **cairn you host**, dispatch | off | not in the Compose stack |
+| [Memo relay](#memo-relay) | cairn memos delivered to dispatched agents | **cairn you host**, the `muster-memorelay` plugin, dispatch | off | not in the Compose stack |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
 
@@ -1074,15 +1074,19 @@ muster through a tunnel, never public. [previews.md](previews.md).
 ### Memo relay
 
 Delivers [cairn](https://github.com/ZacxDev/cairn) scope memos to dispatched
-agents, as agent turns. [memo-relay.md](memo-relay.md).
+agents, as agent turns. It is a [plugin](#plugins), `muster-memorelay`, that
+runs beside muster and uses the
+[`turns` capability](plugins.md#delivering-a-turn-to-an-agent); muster-server
+itself has no memo relay. [memo-relay.md](memo-relay.md).
 
-- **Needs cairn, which you host,** a read-only cairn credential, and
-  [dispatch](#dispatch) with an agent gateway.
-- **Not available in the Compose stack**: `MUSTER_MEMO_URL`,
-  `MUSTER_MEMO_TOKEN` and `MUSTER_MEMO_SCOPE_MAP` are not forwarded, since the
-  relay delivers only to dispatched agents.
-- **Check:** `memo relay: ON — …` (`CONFIGURED BUT NOT RUNNING` names what is
-  missing).
+- **Needs cairn, which you host,** a read-only cairn credential, a plugin token
+  with **Delivers turns**, and [dispatch](#dispatch) with an agent gateway.
+- **Not available in the Compose stack**: it delivers only to dispatched agents.
+- **Check:** the plugin's own `muster-memorelay: ON — …` line, and the plugin's
+  card on `/plugins` (turns in the last hour). muster-server's Features page
+  does not list it. `MUSTER_MEMO_URL`, `MUSTER_MEMO_TOKEN` and
+  `MUSTER_MEMO_SCOPE_MAP` are no longer read by muster-server: set, they only
+  draw one boot warning.
 
 ### Approval router
 

@@ -17,9 +17,10 @@ import (
 )
 
 // TestAMemoAfterAFreshPrimaryReachesThePrimarysLane (PR #609 round 2 N3):
-// after a fresh primary on a claude-code chief, the memo relay's send —
-// DeliveryRoute's context into agentgateway.Gateway.Send, exactly what
-// memorelay.Relay.deliver does — reaches a fake ccd naming the NEW primary's
+// after a fresh primary on a claude-code chief, a send that takes no route of
+// its own — DeliveryRoute's context into agentgateway.Gateway.Send, the path a
+// plugin's turn takes (plugin_turns.go: DeliveryRoute, then Gateway.Chat,
+// which resolves and Sends; once the in-server memo relay's) — reaches a fake ccd naming the NEW primary's
 // lane (X-Muster-CC-Session) and pinning it. Without the route the request
 // carried no session header, and a real ccd pasted it into its original CLI:
 // the archived conversation.

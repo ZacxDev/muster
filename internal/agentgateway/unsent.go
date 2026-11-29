@@ -37,8 +37,8 @@ func (u unresolved) Unwrap() error { return u.err }
 
 // Unsent names a [Gateway.Send] failure that PROVES nothing was pasted into the
 // agent's session, or "" for success and for every failure that does not prove it.
-// Moved here from internal/memorelay so every deliverer of an UNSOLICITED turn
-// (the memo relay, plugin messages) reads one rule.
+// Every deliverer of an UNSOLICITED turn (plugin messages, a plugin's turn,
+// the kickoff) reads this one rule; it was first the in-server memo relay's.
 //
 //   - the runtime's own TYPED refusals — 409 `busy`, 503 `not_ready`, 401 `unauthorized`, and a
 //     400 (`bad_request`, `invalid_input`) — are each answered before it pastes anything. Only

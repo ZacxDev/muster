@@ -379,14 +379,12 @@ const (
 	// that an AGENT's browser-flow text may not carry (internal/flows
 	// AgentTextRefusal). Configuration, not source: this repository is public.
 	envFlowAgentDenyWords = "MUSTER_FLOW_AGENT_DENY_WORDS"
-	// The cairn memo relay (internal/memorelay): the memo listener's base URL
-	// and the ONE read-only credential muster reads live memos with. The token
-	// alone decides whether the relay runs — see config.validate.
-	envMemoURL   = "MUSTER_MEMO_URL"
-	envMemoToken = "MUSTER_MEMO_TOKEN"
-	// The relay's repo → scope-set map (memorelay.ParseScopeMap's syntax,
-	// `repo=scope,scope;…`): which cairn scopes an agent working on a
-	// repository reads, when that is not just the repository's own name.
+	// RETIRED: the cairn memo relay left muster-server; it is the
+	// muster-memorelay plugin now (cmd/muster-memorelay, docs/memo-relay.md).
+	// These are read only so a deployment still setting them boots and is
+	// told, once, to move them (retiredMemoRelayVars) — never refused.
+	envMemoURL      = "MUSTER_MEMO_URL"
+	envMemoToken    = "MUSTER_MEMO_TOKEN"
 	envMemoScopeMap = "MUSTER_MEMO_SCOPE_MAP"
 	// Dictation (internal/stt; internal/api/transcribe.go): the speech-to-text
 	// service the message box's microphone is transcribed by, and the bearer
@@ -1032,13 +1030,9 @@ type config struct {
 
 	// FlowAgentDenyWords is MUSTER_FLOW_AGENT_DENY_WORDS, split on commas.
 	FlowAgentDenyWords []string
-	// MemoURL and MemoToken are the cairn memo listener the relay reads
-	// (internal/memorelay). The relay runs iff MemoToken is set; MemoURL alone
-	// is the state a deployment sits in before its credential is issued.
-	MemoURL   string
-	MemoToken string
-	// MemoScopeMap is MUSTER_MEMO_SCOPE_MAP as written; validate parses it.
-	MemoScopeMap string
+	// RetiredMemoRelayVars names the retired memo relay variables this
+	// deployment still sets (envMemoURL…): the boot log warns, nothing else.
+	RetiredMemoRelayVars []string
 	// STTURL and STTToken are the speech-to-text service behind the message
 	// box's microphone. Dictation is on iff STTToken is set; STTURL alone
 	// boots, inert (the deployment names the service before its secret
@@ -1756,9 +1750,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		SessionRouting:       envFlag(getenv, envSessionRouting),
 		RouteRelayAllowRaw:   strings.TrimSpace(getenv(envRouteRelayAllow)),
 		FlowAgentDenyWords:   splitList(getenv(envFlowAgentDenyWords)),
-		MemoURL:              strings.TrimRight(strings.TrimSpace(getenv(envMemoURL)), "/"),
-		MemoToken:            strings.TrimSpace(getenv(envMemoToken)),
-		MemoScopeMap:         strings.TrimSpace(getenv(envMemoScopeMap)),
+		RetiredMemoRelayVars: retiredMemoRelayVars(getenv),
 		STTURL:               strings.TrimRight(strings.TrimSpace(getenv(envSTTURL)), "/"),
 		STTToken:             strings.TrimSpace(getenv(envSTTToken)),
 		STTModel:             strings.TrimSpace(getenv(envSTTModel)),
@@ -2848,9 +2840,6 @@ func (c config) validate() error {
 				envRouterActor, actor, routerActorLabel, routerReservedActor, envApprovalGateURL)
 		}
 	}
-	if err := c.validateMemoRelay(); err != nil {
-		return err
-	}
 	if err := c.validateVAPID(); err != nil {
 		return err
 	}
@@ -3697,4 +3686,16 @@ func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as America/Chicago", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
+}
+
+// retiredMemoRelayVars is the retired memo relay variables getenv sets (non
+// empty), in a fixed order. They moved to the muster-memorelay plugin.
+func retiredMemoRelayVars(getenv func(string) string) []string {
+	var out []string
+	for _, name := range []string{envMemoURL, envMemoToken, envMemoScopeMap} {
+		if strings.TrimSpace(getenv(name)) != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }

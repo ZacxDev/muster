@@ -98,6 +98,11 @@ var pgBackedPackages = []string{
 	// deliberately a database-free probe — so the one test that must never skip
 	// does not depend on infrastructure that can be absent.
 	"cmd/muster-server",
+	// The cairn memo relay plugin, another `package main`. One test drives the
+	// relay against muster's REAL plugin API and store: "each memo once per
+	// agent" and "only the owner's agents" are muster's turn keys and row-level
+	// security, which a stub of the API would only restate.
+	"cmd/muster-memorelay",
 	// The mirror-chat spec's fixture maker, the third `package main` here. Its
 	// one claim is about a TRANSACTION: a message Postgres refuses leaves no
 	// agent behind, which only the real database can show.
@@ -165,11 +170,6 @@ var pgBackedPackages = []string{
 	// revoked token stops authenticating" are claims about SQL and row-level
 	// security that only a real database can falsify.
 	"internal/flows",
-	// Added by the cairn memo relay. "Each agent is sent each memo once" rests
-	// on a delivery record that survives a restart and that no other user can
-	// read — the first is a claim about SQL, the second about audit_log's
-	// row-level security, and a fake ledger can falsify neither.
-	"internal/memorelay",
 	"internal/mirror",
 	// Added by the morning report (migration 0161). "One report per owner per
 	// day", "the push is claimed once and never for a quiet day" and "one

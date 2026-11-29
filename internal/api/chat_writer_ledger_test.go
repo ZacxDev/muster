@@ -24,7 +24,7 @@ const (
 	chatPluginMessage = "a plugin message delivered to the chief or a plugin's agent"
 	chatRelayed       = "a relayed answer (attention delivery)"
 	chatTaskEvent     = "a task event (a routed task, a merged or closed PR)"
-	chatAgentSent     = "an agent's or muster's own turn (a kickoff, a job, an officer, a memo relay, a route's note)"
+	chatAgentSent     = "an agent's or muster's own turn (a kickoff, a job, an officer, a plugin's turn, a route's note)"
 	chatE2ESeed       = "e2e fixture rows (the e2e seeders; never built into the server)"
 	// chatTyperView is NOT a writer: the one place a stored row's typer is
 	// copied onto the transcript's line (ui.ChatLine.TypedBy), from which a
@@ -97,10 +97,8 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/officer_chat.go Turn → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "user", TypedBy -)`:      chatAgentSent,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
-		`internal/memorelay/relay.go (*Relay).deliver → AddChatMessage(role "user", TypedBy -)`:                    chatAgentSent,
 		`internal/api/plugin_turns.go (*Server).deliverPluginTurn → AddChatMessage(role "user", TypedBy -)`:        chatAgentSent,
 		`internal/api/plugin_turns.go (*Server).deliverPluginTurn → AddChatMessage(role "assistant", TypedBy -)`:   chatReply,
-		`internal/memorelay/relay.go (*Relay).deliver → AddChatMessage(role "assistant", TypedBy -)`:               chatReply,
 		// The e2e seeders: fixture rows from JSON, never built into the server.
 		`e2e/mkchat/main.go appendMessages → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
 		`e2e/mkchat/main.go createThreads → AddChatMessage(role not a literal: m, TypedBy -)`:  chatE2ESeed,

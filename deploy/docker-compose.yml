@@ -362,7 +362,7 @@ services:
       MUSTER_OFFICERS: ${MUSTER_OFFICERS:-}
 
       # NOT FORWARDED, ON PURPOSE: agent dispatch and what needs it (the chief's
-      # stall nudges, pod officers, the memo relay: MUSTER_AGENT_PROVISIONER,
+      # stall nudges, pod officers: MUSTER_AGENT_PROVISIONER,
       # MUSTER_CHIEF_NUDGES, …). Their provisioner uses Kubernetes in-cluster
       # credentials only, so they cannot run in this stack
       # (docs/features.md#dispatch). Nor the reserved MUSTER_TAG_AUTODISPATCH,

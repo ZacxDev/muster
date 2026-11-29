@@ -1,4 +1,4 @@
-package memorelay
+package main
 
 import (
 	"fmt"

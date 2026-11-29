@@ -95,9 +95,6 @@ var wantMetrics = map[string][]string{
 	"muster_task_session_links_skipped_total":         {"reason"},
 	"muster_flow_jobs_total":                          {"flow", "outcome"},
 	"muster_plugin_turns_total":                       {"result"},
-	"muster_memo_relay_agent_checks_total":            {"result"},
-	"muster_memo_relay_upstream_total":                {"result"},
-	"muster_memo_relay_deliveries_total":              {"result"},
 	"muster_cc_usage_push_failures_total":             {"reason"},
 }
 
@@ -142,9 +139,6 @@ func gather(t *testing.T) map[string][]string {
 	TaskSessionLinksSkipped.WithLabelValues("error")
 	FlowJobs.WithLabelValues("muse.poll", "enqueued")
 	PluginTurns.WithLabelValues("delivered")
-	MemoRelayAgentChecks.WithLabelValues("eligible")
-	MemoRelayUpstream.WithLabelValues("ok")
-	MemoRelayDeliveries.WithLabelValues("delivered")
 	CCUsagePushFailures.WithLabelValues("timeout")
 	OfficerTranscriptEvents.WithLabelValues("posted")
 	OfficerUsagePush.WithLabelValues("pushed")
