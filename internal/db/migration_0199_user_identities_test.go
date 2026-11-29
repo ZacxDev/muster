@@ -5,21 +5,21 @@ import (
 	"testing"
 )
 
-// TestMigration0200UserIdentities: before 0200 there is no user_identities (the
-// control); at 0200 it exists, empty, under forced row-level security whose
+// TestMigration0199UserIdentities: before 0199 there is no user_identities (the
+// control); at 0199 it exists, empty, under forced row-level security whose
 // only policy is scope_all. (issuer, subject) is unique — one provider account
 // links to one muster user — and so is (user_id, issuer); a link is deleted
 // with its user. Then the header's ROLLBACK block runs as written and leaves no
 // table, and the file applies again after it.
-func TestMigration0200UserIdentities(t *testing.T) {
+func TestMigration0199UserIdentities(t *testing.T) {
 	ctx := ctx0006(t)
-	pool := freshAt(ctx, t, "ms_0200_identities", 199)
+	pool := freshAt(ctx, t, "ms_0199_identities", 198)
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM user_identities`); err == nil || !strings.Contains(err.Error(), "user_identities") {
-		t.Fatalf("control: before 0200 user_identities exists: %v", err)
+		t.Fatalf("control: before 0199 user_identities exists: %v", err)
 	}
-	applyThroughFrom(ctx, t, pool, 200)
+	applyThroughFrom(ctx, t, pool, 199)
 	if n := countRows(ctx, t, pool, "user_identities"); n != 0 {
-		t.Fatalf("0200 wrote %d row(s); want none", n)
+		t.Fatalf("0199 wrote %d row(s); want none", n)
 	}
 	var rls, forced bool
 	if err := pool.QueryRow(ctx, `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'user_identities'`).Scan(&rls, &forced); err != nil || !rls || !forced {
@@ -44,11 +44,11 @@ func TestMigration0200UserIdentities(t *testing.T) {
 		t.Fatalf("policies = %q\nwant exactly [%q]", policies, want)
 	}
 
-	mustExec(ctx, t, pool, `INSERT INTO users (email, display_name, role) VALUES ('m0200@example.test', 'm', 'member')`)
+	mustExec(ctx, t, pool, `INSERT INTO users (email, display_name, role) VALUES ('m0199@example.test', 'm', 'member')`)
 	mustExec(ctx, t, pool, `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed) VALUES (1, 'https://idp.example.test', '1001', '\x01')`)
 	for name, q := range map[string]string{
 		"the same subject for another user": `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed)
-			SELECT id, 'https://idp.example.test', '1001', '\x01' FROM users WHERE email = 'm0200@example.test'`,
+			SELECT id, 'https://idp.example.test', '1001', '\x01' FROM users WHERE email = 'm0199@example.test'`,
 		"a second link to one issuer": `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed) VALUES (1, 'https://idp.example.test', '1002', '\x01')`,
 		"an empty subject":            `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed) VALUES (1, 'https://other.example.test', '', '\x01')`,
 		"no refresh token":            `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed) VALUES (1, 'https://other.example.test', '9', '')`,
@@ -60,13 +60,13 @@ func TestMigration0200UserIdentities(t *testing.T) {
 	}
 	// The positive control: the same subject at ANOTHER issuer is another account.
 	mustExec(ctx, t, pool, `INSERT INTO user_identities (user_id, issuer, subject, refresh_sealed)
-		SELECT id, 'https://other.example.test', '1001', '\x01' FROM users WHERE email = 'm0200@example.test'`)
-	mustExec(ctx, t, pool, `DELETE FROM users WHERE email = 'm0200@example.test'`)
+		SELECT id, 'https://other.example.test', '1001', '\x01' FROM users WHERE email = 'm0199@example.test'`)
+	mustExec(ctx, t, pool, `DELETE FROM users WHERE email = 'm0199@example.test'`)
 	if n := countRows(ctx, t, pool, "user_identities"); n != 1 {
 		t.Fatalf("after deleting the member, %d link(s) remain; want 1 (theirs went with them)", n)
 	}
 
-	for _, q := range asksRollbackSQL(t, "0200_user_identities.sql") {
+	for _, q := range asksRollbackSQL(t, "0199_user_identities.sql") {
 		if _, err := pool.Exec(ctx, q); err != nil {
 			t.Fatalf("rollback %q: %v", q, err)
 		}
@@ -74,7 +74,7 @@ func TestMigration0200UserIdentities(t *testing.T) {
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM user_identities`); err == nil {
 		t.Error("after the rollback user_identities still exists")
 	}
-	applyThroughFrom(ctx, t, pool, 200)
+	applyThroughFrom(ctx, t, pool, 199)
 	if n := countRows(ctx, t, pool, "user_identities"); n != 0 {
 		t.Errorf("re-applied after the rollback: %d row(s)", n)
 	}

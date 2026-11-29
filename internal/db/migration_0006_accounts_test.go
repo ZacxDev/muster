@@ -324,7 +324,7 @@ var wantForeignKeys = []string{
 	"instance_branding|instance_branding_updated_by_fkey|FOREIGN KEY (updated_by) REFERENCES users(id)",
 	// 0174: an approved app sign-in names its approver.
 	"signin_requests|signin_requests_approved_by_fkey|FOREIGN KEY (approved_by) REFERENCES users(id)",
-	// 0200: a single sign-on link names its muster user, and goes with it.
+	// 0199: a single sign-on link names its muster user, and goes with it.
 	"user_identities|user_identities_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0126: a membership names its team, its person and who added it — all
 	// users rows (a team is one); the KIND each must be is a trigger's job.
