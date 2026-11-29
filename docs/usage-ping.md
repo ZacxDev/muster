@@ -13,8 +13,8 @@ it off.
 | muster-mirror | `MUSTER_MIRROR_USAGE_PING=off` in its settings file, or `-usage-ping=false` |
 | either | `DO_NOT_TRACK=1` in its environment |
 
-`DO_NOT_TRACK` is honoured unless the binary's own setting says `on`
-explicitly. muster-server's boot log says which, on its `usage ping:` line
+`DO_NOT_TRACK` always wins: with it set, nothing is sent even if the binary's
+own setting says `on`. muster-server's boot log says which, on its `usage ping:` line
 (`usage ping: OFF (MUSTER_USAGE_PING=off) — nothing is sent`), and so does
 muster-mirror's startup log; `muster doctor` reports both. The Compose stack
 forwards `MUSTER_USAGE_PING` and `DO_NOT_TRACK` from `.env`.

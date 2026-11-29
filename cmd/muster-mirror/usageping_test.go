@@ -28,7 +28,9 @@ func TestMirrorUsagePingDecision(t *testing.T) {
 		{"DO_NOT_TRACK", false, false, map[string]string{usageping.DoNotTrackEnv: "1"}, false},
 		{"malformed variable is OFF, never on by mistake", false, false, map[string]string{envUsagePing: "of"}, false},
 		{"-usage-ping=false", true, false, map[string]string{}, false},
-		{"-usage-ping beats DO_NOT_TRACK", true, true, map[string]string{usageping.DoNotTrackEnv: "1"}, true},
+		{"DO_NOT_TRACK beats -usage-ping", true, true, map[string]string{usageping.DoNotTrackEnv: "1"}, false},
+		{"DO_NOT_TRACK beats the variable on", false, false, map[string]string{envUsagePing: "on", usageping.DoNotTrackEnv: "1"}, false},
+		{"-usage-ping alone", true, true, map[string]string{}, true},
 	} {
 		d := usagePingDecision(c.flagSet, c.flagOn, env(c.kv))
 		if d.On != c.on || (!d.On && d.Why == "") {
@@ -41,13 +43,17 @@ func TestMirrorUsagePingDecision(t *testing.T) {
 // control) sends one mirror heartbeat, its id kept in the state file.
 func TestMirrorUsagePingSendsOnlyWhenOn(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		kv   map[string]string
-		want int32
+		name    string
+		kv      map[string]string
+		flagSet bool // -usage-ping given (as true) on the command line
+		want    int32
 	}{
-		{"on (positive control)", map[string]string{}, 1},
-		{"variable off", map[string]string{envUsagePing: "off"}, 0},
-		{"DO_NOT_TRACK", map[string]string{usageping.DoNotTrackEnv: "1"}, 0},
+		{"on (positive control)", map[string]string{}, false, 1},
+		{"-usage-ping (positive control)", map[string]string{}, true, 1},
+		{"variable off", map[string]string{envUsagePing: "off"}, false, 0},
+		{"DO_NOT_TRACK", map[string]string{usageping.DoNotTrackEnv: "1"}, false, 0},
+		{"DO_NOT_TRACK beside the variable on", map[string]string{envUsagePing: "on", usageping.DoNotTrackEnv: "1"}, false, 0},
+		{"DO_NOT_TRACK beside -usage-ping", map[string]string{usageping.DoNotTrackEnv: "1"}, true, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var n atomic.Int32
@@ -61,7 +67,7 @@ func TestMirrorUsagePingSendsOnlyWhenOn(t *testing.T) {
 			defer srv.Close()
 			getenv := func(k string) string { return c.kv[k] }
 			state := filepath.Join(t.TempDir(), "usage-ping.json")
-			p, why := usagePinger(usagePingDecision(false, false, getenv), srv.URL, state, getenv, log.New(io.Discard, "", 0))
+			p, why := usagePinger(usagePingDecision(c.flagSet, c.flagSet, getenv), srv.URL, state, getenv, log.New(io.Discard, "", 0))
 			if p != nil {
 				p.Delay = func() time.Duration { return time.Millisecond }
 				ctx, cancel := context.WithCancel(context.Background())

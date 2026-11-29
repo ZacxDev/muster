@@ -74,8 +74,9 @@ func runUsagePing(t *testing.T, env map[string]string, withStore bool) (int32, s
 }
 
 // TestUsagePingOptOut: MUSTER_USAGE_PING=off and DO_NOT_TRACK=1 each send
-// nothing; unset (the default) sends one heartbeat — the positive control —
-// and so does an explicit on beside DO_NOT_TRACK. No database: nothing.
+// nothing, and so does DO_NOT_TRACK=1 beside an explicit on; unset (the
+// default) and an explicit on alone each send one heartbeat — the positive
+// controls. No database: nothing.
 func TestUsagePingOptOut(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -86,7 +87,8 @@ func TestUsagePingOptOut(t *testing.T) {
 		{"default (positive control)", map[string]string{}, true, 1},
 		{"MUSTER_USAGE_PING=off", map[string]string{envUsagePing: "off"}, true, 0},
 		{"DO_NOT_TRACK=1", map[string]string{usageping.DoNotTrackEnv: "1"}, true, 0},
-		{"explicit on beats DO_NOT_TRACK", map[string]string{envUsagePing: "on", usageping.DoNotTrackEnv: "1"}, true, 1},
+		{"DO_NOT_TRACK=1 beats an explicit on", map[string]string{envUsagePing: "on", usageping.DoNotTrackEnv: "1"}, true, 0},
+		{"explicit on (positive control)", map[string]string{envUsagePing: "on"}, true, 1},
 		{"no database", map[string]string{}, false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {

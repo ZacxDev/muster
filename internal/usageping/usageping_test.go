@@ -126,7 +126,8 @@ func TestDecide(t *testing.T) {
 		{"off", "", false, "MUSTER_X=off"},
 		{"OFF", "", false, "MUSTER_X=off"},
 		{"0", "", false, "MUSTER_X=off"},
-		{"on", "1", true, ""}, // the explicit muster setting beats DO_NOT_TRACK
+		{"on", "1", false, "DO_NOT_TRACK is set"}, // DO_NOT_TRACK wins over an explicit on
+		{"on", "", true, ""},
 		{"off", "1", false, "MUSTER_X=off"},
 	} {
 		d, err := Decide("MUSTER_X", c.sw, c.dnt)
@@ -136,6 +137,19 @@ func TestDecide(t *testing.T) {
 	}
 	if _, err := Decide("MUSTER_X", "maybe", ""); err == nil {
 		t.Error("a malformed setting was accepted")
+	}
+	for _, c := range []struct {
+		on   bool
+		dnt  string
+		want Decision
+	}{
+		{true, "", Decision{On: true}},
+		{true, "1", Decision{Why: "DO_NOT_TRACK is set"}}, // the flag cannot override it either
+		{false, "", Decision{Why: "-x=false"}},
+	} {
+		if got := DecideFlag("-x", c.on, c.dnt); got != c.want {
+			t.Errorf("DecideFlag(%v, DNT=%q) = %+v, want %+v", c.on, c.dnt, got, c.want)
+		}
 	}
 }
 

@@ -193,8 +193,8 @@ const (
 	// it wherever there is a database.
 	envCharterSummary = "MUSTER_CHARTER_SUMMARY"
 	// The anonymous usage ping (internal/usageping; docs/usage-ping.md): ON by
-	// default; off turns it off, and so does DO_NOT_TRACK unless this says on
-	// (usageping.Decide). The URL overrides the collector (a self-hosted one,
+	// default; off turns it off, and so does DO_NOT_TRACK, always, whatever
+	// this says (usageping.Decide). The URL overrides the collector (a self-hosted one,
 	// a test stub). The deploy mode is what deploy/docker-compose.yml sets
 	// (compose), so the heartbeat can say which kind of install it is.
 	envUsagePing       = "MUSTER_USAGE_PING"

@@ -59,8 +59,8 @@ const (
 )
 
 // DoNotTrackEnv is the cross-tool opt-out (consoledonottrack.com) both
-// binaries honour: set to anything but 0/false, the heartbeat is off unless
-// the binary's own setting says on explicitly (Decide).
+// binaries honour: set to anything but 0/false, the heartbeat is off, whatever
+// the binary's own setting says (Decide).
 const DoNotTrackEnv = "DO_NOT_TRACK"
 
 // kubernetesEnv is set in every Kubernetes pod by the kubelet.
@@ -202,9 +202,9 @@ type Decision struct {
 // name and value and DO_NOT_TRACK's value:
 //
 //   - its setting off: off.
-//   - its setting on, explicitly: on (an explicit muster setting beats the
-//     generic DO_NOT_TRACK).
-//   - unset: off when DO_NOT_TRACK is set, else on.
+//   - DO_NOT_TRACK set: off, ALWAYS — even beside an explicit on. The
+//     cross-tool opt-out is the person's, and no muster setting overrides it.
+//   - otherwise (unset or on): on.
 //
 // A malformed setting is an error; each binary decides what that does.
 func Decide(switchName, switchValue, dntValue string) (Decision, error) {
@@ -212,15 +212,24 @@ func Decide(switchName, switchValue, dntValue string) (Decision, error) {
 	if err != nil {
 		return Decision{}, fmt.Errorf("%s=%w", switchName, err)
 	}
+	return decide(set && !on, switchName+"=off", dntValue), nil
+}
+
+// DecideFlag is Decide for a command-line flag given explicitly (muster-mirror's
+// -usage-ping): false is off, true is on — unless DO_NOT_TRACK is set, which
+// turns it off whatever the flag says.
+func DecideFlag(flagName string, flagOn bool, dntValue string) Decision {
+	return decide(!flagOn, flagName+"=false", dntValue)
+}
+
+func decide(switchedOff bool, switchWhy, dntValue string) Decision {
 	switch {
-	case set && !on:
-		return Decision{Why: switchName + "=off"}, nil
-	case set:
-		return Decision{On: true}, nil
+	case switchedOff:
+		return Decision{Why: switchWhy}
 	case doNotTrack(dntValue):
-		return Decision{Why: DoNotTrackEnv + " is set"}, nil
+		return Decision{Why: DoNotTrackEnv + " is set"}
 	}
-	return Decision{On: true}, nil
+	return Decision{On: true}
 }
 
 // Deploy is the deployment mode, detected cheaply from the environment:

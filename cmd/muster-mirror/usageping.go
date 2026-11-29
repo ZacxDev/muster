@@ -26,10 +26,7 @@ const (
 // variable turns it OFF, logged: never fatal, and never on by mistake.
 func usagePingDecision(flagSet, flagOn bool, getenv func(string) string) usageping.Decision {
 	if flagSet {
-		if flagOn {
-			return usageping.Decision{On: true}
-		}
-		return usageping.Decision{Why: "-usage-ping=false"}
+		return usageping.DecideFlag("-usage-ping", flagOn, getenv(usageping.DoNotTrackEnv))
 	}
 	d, err := usageping.Decide(envUsagePing, getenv(envUsagePing), getenv(usageping.DoNotTrackEnv))
 	if err != nil {

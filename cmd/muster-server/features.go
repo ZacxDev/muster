@@ -294,14 +294,16 @@ func featureCatalog() []features.Feature {
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
 				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
-		// ON BY DEFAULT (the operator's decision): its one .env line is the
-		// explicit on, which also beats DO_NOT_TRACK (usageping.Decide).
+		// ON BY DEFAULT (the operator's decision), so it has no line that turns
+		// it on: off, the way back is removing what turned it off — and
+		// DO_NOT_TRACK turns it off whatever MUSTER_USAGE_PING says
+		// (usageping.Decide).
 		{ID: features.UsagePing, Name: "Usage ping",
 			PlainName:   "Anonymous usage ping",
 			OneLine:     "Once a day, tells the muster project this install exists: a random id, the version, a rough size.",
 			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
-			Enable:      []features.Var{is(envUsagePing, "on")},
-			Settings:    []string{envUsagePingURL}},
+			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
+			Settings:    []string{envUsagePing, envUsagePingURL}},
 	}
 }
 

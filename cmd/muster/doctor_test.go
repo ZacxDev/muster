@@ -1062,7 +1062,8 @@ func TestDoctorReportsTheUsagePing(t *testing.T) {
 		{"on", doctorOpts{}, statusPass, "this machine's muster-mirror ON (set MUSTER_MIRROR_USAGE_PING=off in "},
 		{"off by its switch", doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=off\n"}, statusPass, "this machine's muster-mirror OFF (MUSTER_MIRROR_USAGE_PING=off in "},
 		{"off by DO_NOT_TRACK", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\n"}, statusPass, "muster-mirror OFF (DO_NOT_TRACK is set in "},
-		{"explicit on beside DO_NOT_TRACK", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror ON"},
+		{"explicit on beside DO_NOT_TRACK is off", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror OFF (DO_NOT_TRACK is set in "},
+		{"explicit on", doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror ON"},
 		{"not a mirrored machine", doctorOpts{noMirror: true}, statusSkip, "no muster-mirror settings file"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
