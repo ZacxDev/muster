@@ -68,6 +68,9 @@ func (m *memPairs) DraftChecksDue(context.Context) ([]plugins.DueDraftCheck, err
 func (m *memPairs) UnroutedDue(context.Context, time.Time, int) ([]plugins.Message, error) {
 	return nil, nil
 }
+func (m *memPairs) UnroutedAsksToClose(context.Context, int) ([]plugins.UnroutedAsk, error) {
+	return nil, nil
+}
 
 func (m *memPairs) DecidePair(_ context.Context, id int64, approve, requireCode bool, code, _ string, now time.Time) (plugins.PairRequest, error) {
 	m.mu.Lock()
