@@ -321,6 +321,15 @@ func jitter(max time.Duration) time.Duration {
 // restart therefore never sends more than once a day per install, and a
 // fresh install is counted the day it starts.
 func (p *Pinger) Run(ctx context.Context) {
+	// 🔴 NOTHING IS TOUCHED BEFORE THERE IS A REASON TO: a test binary aimed
+	// at the real collector, or a process already stopping, returns before
+	// the Store is read — reading it CREATES the install id (a file in the
+	// user's real config directory, for muster-mirror). A test that drove the
+	// mirror's startup with a cancelled context once wrote the operator's own
+	// ~/.config/muster-mirror/usage-ping.json this way.
+	if (testing.Testing() && p.endpoint() == DefaultEndpoint) || ctx.Err() != nil {
+		return
+	}
 	wait := p.delay()
 	if st, err := p.Store.Load(ctx); err == nil && !st.LastSent.IsZero() {
 		if until := st.LastSent.Add(Interval).Sub(p.now()); until > wait {

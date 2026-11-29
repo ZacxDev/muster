@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/atomicfile"
+	"github.com/ZacxDev/muster/internal/mirrorpath"
 )
 
 // File is muster-mirror's Store: a small JSON file (mode 0600) in its config
@@ -54,8 +56,27 @@ func (f *File) write(s fileState) error {
 	return atomicfile.Write(f.Path, append(b, '\n'))
 }
 
+// errRealConfig refuses a test binary's read or write of the user's real
+// muster-mirror state file.
+var errRealConfig = errors.New("usageping: a test binary never touches the default state file (" + mirrorpath.UsagePingFileName + " in the user's config directory)")
+
+// guard is the File side of "a test never touches the real machine", like
+// SendOnce's refusal of the real collector: under `go test`, the default
+// path (mirrorpath.DefaultUsagePingFile, resolved from the PROCESS's own
+// HOME / XDG_CONFIG_HOME, which an injected getenv does not change) is
+// refused. A test uses a t.TempDir() path.
+func (f *File) guard() error {
+	if testing.Testing() && f.Path != "" && f.Path == mirrorpath.DefaultUsagePingFile() {
+		return errRealConfig
+	}
+	return nil
+}
+
 // Load implements Store.
 func (f *File) Load(context.Context) (State, error) {
+	if err := f.guard(); err != nil {
+		return State{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, err := f.read()
@@ -73,6 +94,9 @@ func (f *File) Load(context.Context) (State, error) {
 
 // MarkSent implements Store.
 func (f *File) MarkSent(_ context.Context, t time.Time) error {
+	if err := f.guard(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, err := f.read()
