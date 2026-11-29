@@ -3,7 +3,10 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -345,10 +349,11 @@ func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
 // contentReviewAttentionItems is the attention queue's one item per approved
 // set with entries in their veto window — the owner's only chance to see
 // media bound after the approval — saying which entries, when each window
-// ends, and where to veto. 🔴 ITS KEY NAMES THE NEWEST BINDING, so a new
-// binding or a re-binding is a new key. The attention sweep does NOT push a
-// plugin item: notifyContentReview does, once per key, from the binding and
-// from the set's approval.
+// ends, and where to veto. 🔴 ITS KEY NAMES EVERY BINDING IN THE WINDOW
+// (contentReviewKey: each entry's id, binding time and media hashes), so a
+// new binding or a re-binding is a new key whatever order concurrent bindings
+// committed in. The attention sweep does NOT push a plugin item:
+// notifyContentReview does, from the binding and from the set's approval.
 func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []attentionItem {
 	var out []attentionItem
 	for _, cs := range review {
@@ -358,6 +363,7 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 		}
 		var newest time.Time
 		var parts []string
+		key := contentReviewKey(cs.ID, es)
 		for _, e := range es {
 			if e.MediaBoundAt.After(newest) {
 				newest = *e.MediaBoundAt
@@ -366,7 +372,7 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 		}
 		n := strconv.Itoa(len(es))
 		title := textplain.Title(cs.Title)
-		out = append(out, attentionItem{Key: contentReviewKey(cs.ID, newest), Kind: attentionKindPlugin, Source: cs.Officer,
+		out = append(out, attentionItem{Key: key, Kind: attentionKindPlugin, Source: cs.Officer,
 			Text:   "Content to review: " + title,
 			Detail: n + " scheduled posts with new media: " + strings.Join(parts, "; ") + ". Each goes out on its day unless you veto it.",
 			Since:  newest, Link: attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#content-review-" + strconv.FormatInt(cs.ID, 10),
@@ -375,12 +381,29 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 	return out
 }
 
+// contentReviewBurst is how many review pushes one SET may send per
+// pushOwnerWindow (s.contentReviewLimit, keyed by set): past it a binding
+// still moves the item on the Asks page, but pushes nothing until the window
+// rolls — so a flood of re-bindings cannot spend the owner's shared cap
+// (pushOwnerBurst), which every other notification shares.
+const contentReviewBurst = 3
+
+// contentReviewTag is set id's ONE notification tag: each review push of a
+// set replaces the last on the owner's devices, rather than stacking.
+func contentReviewTag(id int64) string {
+	return attentionTag("content-review-" + strconv.FormatInt(id, 10))
+}
+
 // notifyContentReview pushes set id's review item (contentReviewAttentionItems)
-// to its owner's devices, under the attention toggle (attentionNotify), when
-// that item's key has not been pushed before: so once when it first appears
-// (media bound on an approved set, or a set approved with media bound) and
-// again on every new key (a new binding or a re-binding), never twice for one
-// key. Read as ctx's principal; a set it cannot read pushes nothing.
+// to its owner's devices, under the attention toggle, read AFTER the binding
+// or the approval committed (so it sees every binding committed by then):
+// once when it first appears (media bound on an approved set, or a set
+// approved with media bound) and again whenever its key differs from the one
+// last pushed for the set (a new binding or a re-binding) — never twice for
+// one key, under one tag per set (contentReviewTag), and at most
+// contentReviewBurst per set per window. Read as ctx's principal; a set it
+// cannot read pushes nothing. s.contentReviewPushed holds one key per set
+// (the last pushed), so it is bounded by the number of sets.
 func (s *Server) notifyContentReview(ctx context.Context, id int64) {
 	ps, ok := s.contentStore()
 	if !ok {
@@ -391,16 +414,31 @@ func (s *Server) notifyContentReview(ctx context.Context, id int64) {
 		return
 	}
 	for _, it := range contentReviewAttentionItems([]plugins.ContentSet{cs}, time.Now()) {
-		if _, pushed := s.contentReviewPushed.LoadOrStore(it.Key, true); pushed {
+		if last, ok := s.contentReviewPushed.Load(cs.ID); ok && last == it.Key {
 			continue
 		}
-		s.attentionNotify(cs.OwnerID, it)
+		if ok, _ := s.contentReviewLimit.allow(cs.ID, s.now()); !ok {
+			s.logger.Printf("plugins: content set %d: review push held back (more than %d in %s); the Asks page shows it", cs.ID, contentReviewBurst, pushOwnerWindow)
+			continue
+		}
+		s.contentReviewPushed.Store(cs.ID, it.Key)
+		n := attentionNotification(it, false)
+		n.Tag = contentReviewTag(cs.ID)
+		s.goNotify(cs.OwnerID, push.EventAttention, n, nil)
 	}
 }
 
-// contentReviewKey is set id's review item key, naming its newest binding.
-func contentReviewKey(id int64, newest time.Time) string {
-	return "content-review-" + strconv.FormatInt(id, 10) + "-" + strconv.FormatInt(newest.UnixMicro(), 10)
+// contentReviewKey is set id's review item key over entries es (those in
+// their veto window): a digest of each one's id, binding time and media
+// hashes. It depends on what is bound, not on which transaction committed
+// last, so a binding that committed after a later-started one still changes
+// it (a re-binding of the same bytes too: its binding time moves).
+func contentReviewKey(id int64, es []plugins.ContentEntry) string {
+	h := sha256.New()
+	for _, e := range es {
+		fmt.Fprintf(h, "%d:%d:%s\n", e.ID, e.MediaBoundAt.UnixMicro(), strings.Join(e.MediaSHA256, ","))
+	}
+	return "content-review-" + strconv.FormatInt(id, 10) + "-" + hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // --- the officer's page ------------------------------------------------------------

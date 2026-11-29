@@ -232,9 +232,12 @@ type Server struct {
 	// graceful shutdown can wait for them. Add happens on the CALLER's
 	// goroutine; see goNotify.
 	pushInFlight sync.WaitGroup
-	// contentReviewPushed is every content-review attention key already
-	// pushed (content_sets_ui.go notifyContentReview): one push per key.
+	// contentReviewPushed is each content set's last pushed review key
+	// (content_sets_ui.go notifyContentReview), by set id.
 	contentReviewPushed sync.Map
+	// contentReviewLimit is each content set's own review-push budget
+	// (contentReviewBurst per pushOwnerWindow), keyed by set id.
+	contentReviewLimit ownerRateLimit
 	// pluginInFlight registers every plugin message delivery started by the
 	// message route (plugins.go), so shutdown waits for each to record its
 	// outcome; pluginDeliverer is built by UseExtensions (nil: none wired).
@@ -803,6 +806,7 @@ func New(bus *sse.Broadcaster, authCfg AuthConfig, logger *log.Logger) *Server {
 	return &Server{
 		asks:                    askq.New(),
 		appPushLimit:            ownerRateLimit{burst: appOwnerBurst},
+		contentReviewLimit:      ownerRateLimit{burst: contentReviewBurst},
 		bus:                     bus,
 		logger:                  logger,
 		auth:                    authCfg,

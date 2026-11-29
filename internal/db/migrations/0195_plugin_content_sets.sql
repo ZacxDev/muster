@@ -52,10 +52,17 @@
 -- ROLLBACK (after rolling the image back; an older image reads none of it.
 -- The drafts filed for an entry stay, as ordinary outbound drafts). Delete
 -- the content-sets tokens first (an older image's narrower CHECK refuses
--- them), then restore 0109's scope CHECK:
---   DELETE FROM public.api_tokens WHERE scope = 'content-sets';
+-- them). api_tokens is under FORCED row-level security, so as 0068, 0095 and
+-- 0109 say, run it as the system scope in one transaction, and check the
+-- count before committing:
+--   BEGIN;
+--   SET LOCAL muster.scope = 'all';
+--   SELECT count(*) FROM public.api_tokens WHERE scope = 'content-sets';  -- note N
+--   DELETE FROM public.api_tokens WHERE scope = 'content-sets';            -- must report DELETE N
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage'));
+--   COMMIT;   -- ROLLBACK instead if the DELETE's count is not N
+-- Then:
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_content_entry_fkey;
 --   DROP TRIGGER IF EXISTS content_entry_fixed ON public.plugin_reply_drafts;
 --   DROP FUNCTION IF EXISTS public.muster_draft_content_entry_fixed();

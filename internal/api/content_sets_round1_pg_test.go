@@ -403,15 +403,15 @@ func TestThePluginReadsItsOwnEntrysMediaOnly(t *testing.T) {
 // TestTheVetoWindowIsPushed (round 2): binding an approved set's entry's
 // media DELIVERS a push to the owner's device — tagged by the review item's
 // key, naming the entry and its window — and a re-binding delivers another
-// under a new tag; the same media bound again (no new binding) delivers
-// nothing more. CONTROL: approving the set before any media pushes no review.
+// under the set's one tag (it replaces the first on the device); the same
+// media bound again (no new binding) delivers nothing more. CONTROL: approving the set before any media pushes no review.
 func TestTheVetoWindowIsPushed(t *testing.T) {
 	w := newContentWorldWith(t, outboundFixture{pushes: true})
 	reviews := func() []push.Payload {
 		w.srv.WaitForPushes()
 		var out []push.Payload
 		for _, p := range w.pusher.to(retryEP) {
-			if strings.HasPrefix(p.Tag, attentionTag("content-review-")) {
+			if strings.HasPrefix(p.Tag, attentionTag("content-review-")) && p.Type != push.TypeResolved {
 				out = append(out, p)
 			}
 		}
@@ -435,8 +435,8 @@ func TestTheVetoWindowIsPushed(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	w.bindMedia(t, cs.Entries[0].ID, 0, second)
 	got = reviews()
-	if len(got) != 2 || got[1].Tag == got[0].Tag {
-		t.Fatalf("after a re-binding: %d review pushes %+v; want 2 under different tags", len(got), got)
+	if len(got) != 2 || got[1].Tag != got[0].Tag || got[0].Tag != contentReviewTag(cs.ID) {
+		t.Fatalf("after a re-binding: %d review pushes %+v; want 2 under the set's one tag", len(got), got)
 	}
 }
 
@@ -475,5 +475,71 @@ func TestAContentSetsTokenDoesOnlyThat(t *testing.T) {
 		if rec := w.do("GET", path, "", bearerTok(tok)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "content-sets token reaches only") {
 			t.Errorf("a content-sets token on GET %s: %d %s; want 403 naming its scope", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// reviewPushes is the review pushes w's owner's device received.
+func reviewPushes(w *outboundWorld) []push.Payload {
+	w.srv.WaitForPushes()
+	var out []push.Payload
+	for _, p := range w.pusher.to(retryEP) {
+		if strings.HasPrefix(p.Tag, attentionTag("content-review-")) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// TestARebindFloodCannotSpendTheSharedPushCap (round 3, Y1): 40 re-bindings
+// of one entry push at most contentReviewBurst times (each under the set's
+// one tag), so the owner's shared cap (pushOwnerBurst) is not spent: an
+// unrelated notification sent after the flood is still delivered.
+func TestARebindFloodCannotSpendTheSharedPushCap(t *testing.T) {
+	w := newContentWorldWith(t, outboundFixture{pushes: true})
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
+	w.approveSet(t, cs.ID)
+	for i := range 40 {
+		w.bindMedia(t, cs.Entries[0].ID, 0, webp(byte(100+i)))
+	}
+	got := reviewPushes(w)
+	if len(got) == 0 || len(got) > contentReviewBurst {
+		t.Fatalf("40 re-bindings pushed %d times; want 1-%d", len(got), contentReviewBurst)
+	}
+	for _, p := range got {
+		if p.Tag != contentReviewTag(cs.ID) {
+			t.Errorf("a review push under tag %q; want the set's one tag %q", p.Tag, contentReviewTag(cs.ID))
+		}
+	}
+	w.srv.goNotify(1, push.EventAttention, RouterNotification{Type: attentionNotificationType, ID: "probe", Title: "Probe", Body: "after the flood",
+		Tag: "probe-after-flood"}, nil)
+	w.srv.WaitForPushes()
+	delivered := false
+	for _, p := range w.pusher.to(retryEP) {
+		if p.Tag == "probe-after-flood" {
+			delivered = true
+		}
+	}
+	if !delivered {
+		t.Fatal("after 40 re-bindings an unrelated notification was not delivered: the flood spent the shared cap")
+	}
+}
+
+// TestTheApprovalPushesTheReviewOnce (round 3, Y3): media bound while the set
+// is PENDING, then the owner's approval through decideContentSetAs (the
+// Asks page's and the MCP tool's one path), delivers exactly one review push.
+func TestTheApprovalPushesTheReviewOnce(t *testing.T) {
+	w := newContentWorldWith(t, outboundFixture{pushes: true})
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
+	w.bindMedia(t, cs.Entries[0].ID, 0, webp(41))
+	if n := len(reviewPushes(w)); n != 0 {
+		t.Fatalf("control: %d review pushes while the set is pending; want 0", n)
+	}
+	cur, _ := w.ps.ContentSet(w.ctx, cs.ID)
+	if _, refused := w.srv.decideContentSetAs(w.ctx, cs.ID, plugins.ContentSetDecision{Approve: true, SetSHA256: plugins.ContentSetSHA256(cur),
+		Via: plugins.DraftDecisionSource{Via: plugins.DraftViaBrowser}}); refused != nil {
+		t.Fatalf("approve: %+v", refused)
+	}
+	if got := reviewPushes(w); len(got) != 1 || !strings.Contains(got[0].Body, "d-001") {
+		t.Fatalf("after the approval: %d review pushes %+v; want exactly 1 naming d-001", len(got), got)
 	}
 }

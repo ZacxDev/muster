@@ -1415,10 +1415,15 @@ Two endpoints help with personal tokens:
   so the CLI's ordinary token cannot create agents. `muster agent create`
   reads it from `MUSTER_AGENT_CREATE_TOKEN`.
 - **Read Claude usage only** (`account-usage`): [`GET /api/cc-accounts/usage`](jobs.md#get-apicc-accountsusage),
-- **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`, `POST /api/content-entries/{id}/media` and `GET /api/content-sets` ([approved content sets](plugins.md#approved-content-sets)) — what a job that builds and binds a set holds instead of a full token. A full token reaches them too.
   your Claude accounts' utilization and who used them, and **nothing else**
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
+- **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`,
+  `POST /api/content-entries/{id}/media` and `GET /api/content-sets`
+  ([approved content sets](plugins.md#approved-content-sets)), and **nothing
+  else** (every other route answers **403**): what a job that builds a set and
+  binds its media holds instead of a full token. A full-access token reaches
+  these routes too.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
