@@ -294,7 +294,9 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 		// and for a while after (followTerminalTurns).
 		attached := make(chan struct{})
 		defer close(attached)
-		go s.followTerminalTurns(context.WithoutCancel(r.Context()), a, sess, attached)
+		safeGo(s.logger, "terminal turns follower", func() {
+			s.followTerminalTurns(context.WithoutCancel(r.Context()), a, sess, attached)
+		})
 	}
 	err = bridgeTerminal(ctx, s.logger, c, "", false, readOnly, initial, hasInitial,
 		func(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {

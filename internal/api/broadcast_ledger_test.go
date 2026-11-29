@@ -51,6 +51,11 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// chat.reply to the agent's owner, whose open chats refetch on it — the
 		// door's principal is a machine token's, not the chats' viewer.
 		"(*Server).handleAPIAgentSendMessage → broadcastTo(a.OwnerID)",
+		// Turns typed in an opencode chat's Terminal were stored
+		// (terminal_turns.go): chat.reply to the agent's owner, whose open
+		// chats refetch on it — the store ran in a background follower with
+		// no request of the chats' viewer behind it.
+		"(*Server).syncTerminalTurns → broadcastTo(a.OwnerID)",
 		"(*Server).writeChiefNote → broadcastTo(chief.OwnerID)",
 		"(*Server).applyTaskStatus → broadcast(ctx)",
 		// A claim made or released after a status write (task_claims.go): ctx
