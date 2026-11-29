@@ -21,8 +21,11 @@ import (
 // history, and a charter is the operator's private instructions.
 
 const (
-	officerTypesRoute   = "/api/officers/types"
-	officerTypeRoute    = "/api/officers/types/{key}"
+	officerTypesRoute = "/api/officers/types"
+	officerTypeRoute  = "/api/officers/types/{key}"
+	// officerTypeManaged unmarks a type managed in git (an officer-reconcile
+	// token only).
+	officerTypeManaged  = "/api/officers/types/{key}/managed"
 	officerDefsRoute    = "/api/officers/defs"
 	officerDefRoute     = "/api/officers/defs/{officer}"
 	officerItemsRoute   = "/api/officers/defs/{officer}/items"
@@ -178,11 +181,20 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 			return a.officerCall(cmd, http.MethodGet, officerTypeRoute, map[string]string{"key": args[0]}, nil, nil)
 		},
 	}
-	var name, charterFile, policy string
+	var name, charterFile, policy, managedSource string
 	put := &cobra.Command{
 		Use:   "put <key>",
 		Short: "PUT " + officerTypeRoute + " — create or replace a type (a changed charter bumps its version)",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create or replace a type. A changed charter bumps its version; the same
+charter keeps it.
+
+A type MANAGED IN GIT (type ls/get show managed and managed_source) is written
+only with a token of scope officer-reconcile: any other token's change to its
+charter, name or policy is refused (423) and names where to change it.
+--managed-source marks the type managed there (or re-points it), and needs that
+token too. Its charter_sha256 (in type ls) is the sha256 of the charter file's
+bytes, for a drift check that reads no charter.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if charterFile == "" {
 				return failf(exitUsage, "--charter-file is required (a path, or - for stdin); a charter is never taken from argv")
@@ -198,19 +210,37 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 				}
 				body["policy"] = json.RawMessage(policy)
 			}
+			if cmd.Flags().Changed("managed-source") {
+				if strings.TrimSpace(managedSource) == "" {
+					return failf(exitUsage, "--managed-source is empty: say where the type is managed")
+				}
+				body["managed_source"] = managedSource
+			}
 			return a.officerCall(cmd, http.MethodPut, officerTypeRoute, map[string]string{"key": args[0]}, nil, body)
 		},
 	}
 	put.Flags().StringVar(&name, "name", "", "the type's display name")
 	put.Flags().StringVar(&charterFile, "charter-file", "", "read the charter from this file, or - for stdin (required)")
 	put.Flags().StringVar(&policy, "policy", "", "the type's policy, a JSON object (default {})")
+	put.Flags().StringVar(&managedSource, "managed-source", "", "mark the type managed in git at this source, e.g. a repository path (an officer-reconcile token only)")
 	del := &cobra.Command{
 		Use: "delete <key>", Short: "DELETE " + officerTypeRoute + " — refused while an officer names it", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.officerCall(cmd, http.MethodDelete, officerTypeRoute, map[string]string{"key": args[0]}, nil, nil)
 		},
 	}
-	cmd.AddCommand(ls, get, put, del)
+	unmanage := &cobra.Command{
+		Use:   "unmanage <key>",
+		Short: "DELETE " + officerTypeManaged + " — stop managing a type in git (an officer-reconcile token only)",
+		Long: `Unmark a type managed in git: any writer may change it again. Only a token of
+scope officer-reconcile does this (its owner can also do it, signed in, from
+the officer's page). Recorded in the audit log.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.officerCall(cmd, http.MethodDelete, officerTypeManaged, map[string]string{"key": args[0]}, nil, nil)
+		},
+	}
+	cmd.AddCommand(ls, get, put, del, unmanage)
 	return cmd
 }
 

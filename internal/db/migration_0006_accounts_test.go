@@ -301,6 +301,8 @@ var wantForeignKeys = []string{
 	// names its type, and an item or a schedule its officer, by the composite
 	// key, so none can name another owner's.
 	"officer_types|officer_types_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0195: whose credential marked a type managed in git.
+	"officer_types|officer_types_managed_by_fkey|FOREIGN KEY (managed_by) REFERENCES users(id)",
 	"officer_defs|officer_defs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_defs|officer_defs_type_fkey|FOREIGN KEY (owner_id, type_key) REFERENCES officer_types(owner_id, key)",
 	"officer_items|officer_items_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

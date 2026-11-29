@@ -85,6 +85,7 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/raise-cap", s.requireOperatorWrite(s.handleOfficerRaiseCap))
 	// Its Instructions section's Save and Save and refresh (officer_page_charter.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter", s.requireOperatorWrite(s.handleOfficerCharter))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter/unmanage", s.requireOperatorWrite(s.handleOfficerCharterUnmanage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/delete", s.requireOperatorWrite(s.handleOfficerDeletePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules", s.requireOperatorWrite(s.handleOfficerSchedulePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules/{name}/delete", s.requireOperatorWrite(s.handleOfficerScheduleDeletePage))

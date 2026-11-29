@@ -13,6 +13,7 @@ bearer-only DELETE /api/officers/defs/{officer}
 bearer-only DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}
 bearer-only DELETE /api/officers/defs/{officer}/schedules/{name}
 bearer-only DELETE /api/officers/types/{key}
+bearer-only DELETE /api/officers/types/{key}/managed
 bearer-only DELETE /api/tasks/{id}
 bearer-only DELETE /api/tasks/{id}/comments/{cid}
 bearer-only DELETE /api/tokens/{id}
@@ -180,6 +181,7 @@ cookie POST /officers/new
 cookie POST /officers/spawns/{id}/share
 cookie POST /officers/spawns/{id}/unshare
 cookie POST /officers/{officer}/charter
+cookie POST /officers/{officer}/charter/unmanage
 cookie POST /officers/{officer}/chat
 cookie POST /officers/{officer}/chat/cards/{card}/approve
 cookie POST /officers/{officer}/chat/cards/{card}/reject

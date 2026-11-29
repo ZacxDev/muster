@@ -71,6 +71,12 @@ const (
 	// (migration 0109): the read-only view of the owner's Claude accounts'
 	// utilization, for a service that should read that and reach nothing else.
 	ScopeAccountUsage = "account-usage"
+	// ScopeOfficerReconcile reaches the officer TYPE routes and nothing else
+	// (migration 0195): a git reconciler's token. It is the one credential
+	// that writes an officer type managed in git, marks one managed, or
+	// unmarks it (internal/api officer_admin.go); a full token reads those
+	// types but cannot change them.
+	ScopeOfficerReconcile = "officer-reconcile"
 )
 
 // MaxNameLen bounds a token's label, in characters.
@@ -94,8 +100,8 @@ var (
 	// ErrNoUser: a management call with no user principal on its context (or
 	// with the System principal, which is nobody's).
 	ErrNoUser = errors.New("apitokens: no user principal on this context")
-	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate or
-	// ScopeAccountUsage.
+	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate,
+	// ScopeAccountUsage or ScopeOfficerReconcile.
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
@@ -274,6 +280,8 @@ func CleanScope(scope string) (string, error) {
 		return ScopeAgentCreate, nil
 	case ScopeAccountUsage:
 		return ScopeAccountUsage, nil
+	case ScopeOfficerReconcile:
+		return ScopeOfficerReconcile, nil
 	}
 	return "", ErrBadScope
 }

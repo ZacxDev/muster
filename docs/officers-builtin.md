@@ -1079,6 +1079,62 @@ statement names the caller as owner).
 (409) while something still names the row: a type an officer uses, an officer
 with items or schedules.
 
+#### A type managed in git
+
+A type can be **managed in git**: its charter, name and policy are then
+written by a reconciler that puts what a repository holds, and by nothing
+else, so the stored charter cannot drift from the repository. `type ls` and
+`type get` show `managed` and `managed_source` (free text: where the type is
+managed, e.g. a repository path), and every type carries `charter_sha256`, the
+sha256 of its charter's UTF-8 bytes (the bytes of the file the CLI sent), so
+a drift check compares files with `type ls` and downloads no charter.
+
+The reconciler's credential is a personal access key of the kind **Officer
+types from git only** (scope `officer-reconcile`), minted signed in at
+`/account/tokens`. It reaches the type routes and nothing else. With it:
+
+```sh
+export MUSTER_TOKEN=mst_…   # the officer-reconcile key
+
+# put the charter and mark the type managed there (or re-point it); idempotent
+muster officer type put marketing --name "Marketing" --charter-file ./marketing.md \
+  --managed-source "charters-repo:officers/marketing.md"
+
+# the daily drift check: compare each file's sha256 with charter_sha256
+muster officer type ls
+
+# stop managing it in git
+muster officer type unmanage marketing
+```
+
+While a type is managed:
+
+- Any other caller's change to its charter, name or policy is refused
+  **423** with `{"error": "officer type marketing is managed in git at
+  <source>; change it there", "code": "managed", "key", "managed": true,
+  "managed_source"}`: `muster officer type put` and `type delete` with a full
+  key or the hook token, a declared officer's edit (`PUT
+  /api/officers/declared/{officer}`, the page's Edit), the officer page's
+  Save, and a team's type form. The page draws no editor: it says where the
+  instructions are managed. A put of **identical** content is not refused and
+  does not move `charter_version`.
+- Deleting a declared officer whose own type is managed deletes the officer
+  and keeps the type.
+- Marking (`managed_source`) and unmarking (`type unmanage`, `DELETE
+  /api/officers/types/{key}/managed`) need the `officer-reconcile` key: a
+  full key or the hook token is refused **403**. The type's owner can also
+  stop managing it, signed in, with **Stop managing them from git** on the
+  officer's page; no key reaches that button. Each mark, re-point and unmark
+  is one `audit_log` row (`officer.type.manage` / `officer.type.unmanage`,
+  object `officer_type:<key>`, with the source and who asked).
+- An officer's def stays the owner's: its switch, mode, escalation and
+  pause/resume are not locked, and the reconciler's key cannot reach them.
+
+🔴 The lock is the database's (migration 0195's `officer_types_managed_lock`),
+not each route's: a statement that would change a managed type is refused
+whatever wrote it, unless muster opened the lock for the reconciler's key or
+the owner's own click.
+
 #### Charter changes reach running instances
 
 An instance is one long Claude Code conversation, resumed across
@@ -1233,7 +1289,8 @@ store rows stay.
 | method | path | body / query |
 |---|---|---|
 | GET | `/api/officers/types` | |
-| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy?}` |
+| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy?, managed_source?}` (`managed_source`: the `officer-reconcile` key only; a managed type refuses any other key's change 423: [A type managed in git](#a-type-managed-in-git)) |
+| DELETE | `/api/officers/types/{key}/managed` | stop managing the type in git (the `officer-reconcile` key only) |
 | GET | `/api/officers/defs` | |
 | PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}` |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |

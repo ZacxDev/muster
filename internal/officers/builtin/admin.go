@@ -25,12 +25,41 @@ import (
 // TypeInfo is an officer type as the admin API lists it (Charter only from
 // GetType).
 type TypeInfo struct {
-	Key            string          `json:"key"`
-	Name           string          `json:"name"`
-	Charter        string          `json:"charter,omitempty"`
-	CharterVersion int             `json:"charter_version"`
-	Policy         json.RawMessage `json:"policy,omitempty"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	Key            string `json:"key"`
+	Name           string `json:"name"`
+	Charter        string `json:"charter,omitempty"`
+	CharterVersion int    `json:"charter_version"`
+	// CharterSHA256 is the lowercase hex sha256 of the charter's UTF-8 bytes,
+	// in the list too: what a reconciler compares a file with, without
+	// reading every charter.
+	CharterSHA256 string          `json:"charter_sha256"`
+	Policy        json.RawMessage `json:"policy,omitempty"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	// Managed says the type is managed in git (managed.go) at ManagedSource,
+	// since ManagedAt, marked with user ManagedBy's credential.
+	Managed       bool       `json:"managed"`
+	ManagedSource string     `json:"managed_source,omitempty"`
+	ManagedAt     *time.Time `json:"managed_at,omitempty"`
+	ManagedBy     int64      `json:"managed_by,omitempty"`
+}
+
+// typeCols are a type's columns as TypeInfo has them (scanType's order), the
+// charter and policy included; typeListCols are the same with those two left
+// out (the list does not send up to 32 KiB a type: its sha256 is computed in
+// the database).
+const (
+	typeCols     = `key, name, charter, charter_version, ` + typeSHA + `, policy, ` + typeColsTail
+	typeListCols = `key, name, '', charter_version, ` + typeSHA + `, NULL::jsonb, ` + typeColsTail
+	typeSHA      = `encode(sha256(convert_to(charter, 'UTF8')), 'hex')`
+	typeColsTail = `updated_at, coalesce(managed_source, ''), managed_at, coalesce(managed_by, 0)`
+)
+
+func scanType(r pgx.Row) (TypeInfo, error) {
+	var t TypeInfo
+	err := r.Scan(&t.Key, &t.Name, &t.Charter, &t.CharterVersion, &t.CharterSHA256, &t.Policy, &t.UpdatedAt,
+		&t.ManagedSource, &t.ManagedAt, &t.ManagedBy)
+	t.Managed = t.ManagedSource != ""
+	return t, err
 }
 
 // ErrNotFound is a type, officer or item the owner does not have.
@@ -53,6 +82,9 @@ func classify(err error) error {
 	if !errors.As(err, &pg) {
 		return err
 	}
+	if m, ok := classifyManaged(err); ok {
+		return m
+	}
 	switch pg.Code {
 	case "23514", "22P02", "22007", "22008", "23502":
 		return fmt.Errorf("%w: %s", ErrInvalid, pg.Message)
@@ -65,17 +97,14 @@ func classify(err error) error {
 	return err
 }
 
-// ListTypes is owner's officer types, by key (no charter).
+// ListTypes is owner's officer types, by key (no charter or policy; the
+// charter's sha256 and the managed state included).
 func (s *Store) ListTypes(ctx context.Context, owner int64) ([]TypeInfo, error) {
-	rows, err := s.pool.Query(ctx, `SELECT key, name, charter_version, updated_at FROM officer_types WHERE owner_id = $1 ORDER BY key`, owner)
+	rows, err := s.pool.Query(ctx, `SELECT `+typeListCols+` FROM officer_types WHERE owner_id = $1 ORDER BY key`, owner)
 	if err != nil {
 		return nil, err
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (TypeInfo, error) {
-		var t TypeInfo
-		err := r.Scan(&t.Key, &t.Name, &t.CharterVersion, &t.UpdatedAt)
-		return t, err
-	})
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (TypeInfo, error) { return scanType(r) })
 	if out == nil {
 		out = []TypeInfo{}
 	}
@@ -84,16 +113,19 @@ func (s *Store) ListTypes(ctx context.Context, owner int64) ([]TypeInfo, error) 
 
 // GetType is owner's type key, charter and policy included.
 func (s *Store) GetType(ctx context.Context, owner int64, key string) (TypeInfo, error) {
-	var t TypeInfo
-	err := s.pool.QueryRow(ctx, `SELECT key, name, charter, charter_version, policy, updated_at FROM officer_types WHERE owner_id = $1 AND key = $2`,
-		owner, key).Scan(&t.Key, &t.Name, &t.Charter, &t.CharterVersion, &t.Policy, &t.UpdatedAt)
+	return getType(ctx, s.pool, owner, key)
+}
+
+func getType(ctx context.Context, q queryRower, owner int64, key string) (TypeInfo, error) {
+	t, err := scanType(q.QueryRow(ctx, `SELECT `+typeCols+` FROM officer_types WHERE owner_id = $1 AND key = $2`, owner, key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TypeInfo{}, ErrNotFound
 	}
 	return t, err
 }
 
-// DeleteType removes owner's type key; ErrInUse while an officer names it.
+// DeleteType removes owner's type key; ErrInUse while an officer names it,
+// ManagedError while it is managed (unmark it first: managed.go).
 func (s *Store) DeleteType(ctx context.Context, owner int64, key string) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM officer_types WHERE owner_id = $1 AND key = $2`, owner, key)
 	if err != nil {

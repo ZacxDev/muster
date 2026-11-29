@@ -395,8 +395,8 @@ func (s *Store) SetDeclaredMode(ctx context.Context, owner int64, officer, mode 
 
 // DeleteDeclared removes owner's DB-declared officer and everything that is
 // only its — its schedules, items, contacts (their events cascade) and the
-// def — and its type when no other officer of owner's names it, in one
-// transaction. It answers the row as it was (its slug, for the caller's
+// def — and its type when no other officer of owner's names it and it is not
+// managed in git (managed.go), in one transaction. It answers the row as it was (its slug, for the caller's
 // instance teardown).
 func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string) (DeclaredRow, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -418,7 +418,9 @@ func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string)
 			return DeclaredRow{}, classify(err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM officer_types t WHERE t.owner_id = $1 AND t.key = $2
+	// A type managed in git (managed.go) is KEPT: it is its reconciler's, and
+	// the lock (0195) would refuse its delete — and with it this whole one.
+	if _, err := tx.Exec(ctx, `DELETE FROM officer_types t WHERE t.owner_id = $1 AND t.key = $2 AND t.managed_source IS NULL
 		AND NOT EXISTS (SELECT 1 FROM officer_defs d WHERE d.owner_id = t.owner_id AND d.type_key = t.key)`, owner, d.TypeKey); err != nil {
 		return DeclaredRow{}, classify(err)
 	}

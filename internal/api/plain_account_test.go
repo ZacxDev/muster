@@ -286,7 +286,9 @@ func TestTheAccessKeysPageIsPlain(t *testing.T) {
 			`<time datetime="2000-01-03T03:04:05Z" data-plain-when="946868645000" data-plain-when-prefix="last used ">last used on Jan 3, 2000</time></span>`,
 		// The exact detail, in the sheets.
 		`data-info-code="">MUSTER_TOKEN</code>`,
-		"Start agents only: POST /api/agents\nRead Claude usage only: GET /api/cc-accounts/usage</code>",
+		"Start agents only: POST /api/agents\nRead Claude usage only: GET /api/cc-accounts/usage\n" +
+			"Officer types from git only: GET, PUT /api/officers/types[/{key}] and DELETE /api/officers/types/{key}/managed</code>",
+		"\nOfficer types from git only</label>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the access keys page has no %q", want)

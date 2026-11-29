@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -21,8 +22,9 @@ import (
 //
 //	GET    /api/officers/types                       the caller's types (no charters)
 //	GET    /api/officers/types/{key}                 one type, charter included
-//	PUT    /api/officers/types/{key}                 {name, charter, policy?} create or replace
+//	PUT    /api/officers/types/{key}                 {name, charter, policy?, managed_source?} create or replace
 //	DELETE /api/officers/types/{key}                 409 while an officer names it
+//	DELETE /api/officers/types/{key}/managed         unmark a type managed in git (officer-reconcile token only)
 //	GET    /api/officers/defs                        the caller's officers
 //	PUT    /api/officers/defs/{officer}              {enabled?, mode?, escalate_to?} create or replace
 //	DELETE /api/officers/defs/{officer}              409 while it has items or schedules
@@ -46,6 +48,13 @@ import (
 // reaches an instance only through officer_brief. Nothing in this repository
 // or the deployment's manifests holds one.
 //
+// 🔴 A TYPE MANAGED IN GIT (builtin managed.go, migration 0195) is written
+// only with a personal token of scope officer-reconcile (isOfficerReconciler):
+// any other caller's change to its charter, name or policy is refused 423,
+// naming where it is managed. Only that token marks a type managed (PUT's
+// managed_source) or unmarks it (DELETE …/managed); its owner can also unmark
+// it from the officer's page, signed in (officer_page_charter.go).
+//
 // 404 while the store is off (EnableOfficerStore: MUSTER_OFFICERS unset or no
 // database).
 // ---------------------------------------------------------------------------
@@ -64,6 +73,7 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("GET "+officerAdminPrefix+"/types/{key}", h(s.handleOfficerTypeGet))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/types/{key}", h(s.handleOfficerTypePut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/types/{key}", h(s.handleOfficerTypeDelete))
+	mux.HandleFunc(officerTypeUnmanagePattern, h(s.handleOfficerTypeUnmanage))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs", h(s.handleOfficerDefs))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefPut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefDelete))
@@ -76,6 +86,39 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerScheduleDelete))
 	s.registerOfficerContactRoutes(mux, h) // officer_contacts.go
 }
+
+// officerTypeUnmanagePattern unmarks a type managed in git.
+const officerTypeUnmanagePattern = "DELETE " + officerAdminPrefix + "/types/{key}/managed"
+
+// officerReconcileRoutes are the routes a token of scope officer-reconcile
+// reaches (tokenScopeRoutes): the officer type routes, and nothing else — not
+// even an officer's def, which stays the owner's (operator decision: only the
+// types are under git).
+var officerReconcileRoutes = map[string]bool{
+	"GET " + officerAdminPrefix + "/types":       true,
+	"GET " + officerAdminPrefix + "/types/{key}": true,
+	"PUT " + officerAdminPrefix + "/types/{key}": true,
+	officerTypeUnmanagePattern:                   true,
+}
+
+// officerReconcileRoutesText names officerReconcileRoutes to a person.
+const officerReconcileRoutesText = "GET, PUT " + officerAdminPrefix + "/types[/{key}] and " + officerTypeUnmanagePattern
+
+// isOfficerReconciler reports whether r was admitted with a personal token
+// of scope officer-reconcile: THE one test of "the reconciler's" request. 🔴
+// Nothing the caller sends decides it — not a header, not a body field — only
+// the scope its token was minted with, which a token cannot change and only a
+// signed-in person mints (api_tokens.go). The shared hook token is not a
+// personal token, so it is never the reconciler.
+func isOfficerReconciler(r *http.Request) bool {
+	t, ok := apiTokenFromContext(r.Context())
+	return ok && t.Scope == apitokens.ScopeOfficerReconcile
+}
+
+// ManageNeedsReconcilerRefusal is the 403 body of a mark or unmark asked for
+// with any credential but an officer-reconcile token.
+const ManageNeedsReconcilerRefusal = "marking or unmarking an officer type as managed in git needs a token of scope officer-reconcile " +
+	"(mint one at " + accountTokensPath + "); its owner can also unmark it from the officer's page"
 
 // requireOfficerStore answers 404 while the store is off.
 func (s *Server) requireOfficerStore(next http.HandlerFunc) http.HandlerFunc {
@@ -113,6 +156,7 @@ func (s *Server) decodeAdmin(w http.ResponseWriter, r *http.Request, v any) bool
 // anything else.
 func (s *Server) adminStoreErr(w http.ResponseWriter, what string, err error) {
 	var dec *officers.HQError
+	var managed *builtin.ManagedError
 	switch {
 	case errors.Is(err, builtin.ErrNotFound):
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such " + what})
@@ -120,6 +164,12 @@ func (s *Server) adminStoreErr(w http.ResponseWriter, what string, err error) {
 		s.writeJSON(w, http.StatusConflict, map[string]any{"error": what + " is in use: " + err.Error()})
 	case errors.Is(err, builtin.ErrInvalid):
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+	case errors.As(err, &managed):
+		// 423 Locked: the change belongs in git, at the source named.
+		s.writeJSON(w, http.StatusLocked, map[string]any{"error": managed.Error(), "code": "managed",
+			"key": managed.Key, "managed": true, "managed_source": managed.Source})
+	case errors.Is(err, builtin.ErrManageRefused):
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": ManageNeedsReconcilerRefusal})
 	case errors.As(err, &dec):
 		var body map[string]any
 		_ = json.Unmarshal(dec.Body, &body)
@@ -148,21 +198,45 @@ func (s *Server) handleOfficerTypeGet(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, t)
 }
 
+// handleOfficerTypePut is PUT /api/officers/types/{key}. The reconciler
+// (isOfficerReconciler) writes through the lock of a type managed in git, and
+// with managed_source marks the type managed there (or re-points it); anyone
+// else writes an unmanaged type, is refused 423 on a managed one's change,
+// and 403 on managed_source.
 func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name    string          `json:"name"`
-		Charter string          `json:"charter"`
-		Policy  json.RawMessage `json:"policy"`
+		Name          string          `json:"name"`
+		Charter       string          `json:"charter"`
+		Policy        json.RawMessage `json:"policy"`
+		ManagedSource *string         `json:"managed_source"`
 	}
 	if !s.decodeAdmin(w, r, &in) {
 		return
 	}
-	t, err := s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy})
+	typ := builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy}
+	var t builtin.TypeInfo
+	var err error
+	switch {
+	case isOfficerReconciler(r):
+		source := ""
+		if in.ManagedSource != nil {
+			if source = strings.TrimSpace(*in.ManagedSource); source == "" {
+				s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "managed_source is empty: say where the type is managed, or leave it out"})
+				return
+			}
+		}
+		t, err = s.officerStore.ReconcileType(r.Context(), adminOwner(r), typ, source)
+	case in.ManagedSource != nil:
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": ManageNeedsReconcilerRefusal})
+		return
+	default:
+		t, err = s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), typ)
+	}
 	if err != nil {
 		s.adminStoreErr(w, "type", err)
 		return
 	}
-	s.logger.Printf("officers: user %d put officer type %s (charter version %d)", adminOwner(r), t.Key, t.CharterVersion)
+	s.logger.Printf("officers: user %d put officer type %s (charter version %d, managed %v)", adminOwner(r), t.Key, t.CharterVersion, t.Managed)
 	// A new charter version is summarised in the background.
 	s.kickCharterSummaries()
 	t.Charter = "" // the caller has it; the answer is the version
@@ -177,6 +251,26 @@ func (s *Server) handleOfficerTypeDelete(w http.ResponseWriter, r *http.Request)
 	}
 	s.logger.Printf("officers: user %d deleted officer type %s", adminOwner(r), key)
 	s.writeJSON(w, http.StatusOK, map[string]any{"deleted": key})
+}
+
+// handleOfficerTypeUnmanage is DELETE /api/officers/types/{key}/managed: the
+// type is no longer managed in git, so any writer may change it again. The
+// reconciler's token only (403 for any other): unmarking with an ordinary
+// token would make "unlock, edit, relock" a silent bypass. Audited
+// (builtin.AuditTypeUnmanage). Answers the type, charter left out.
+func (s *Server) handleOfficerTypeUnmanage(w http.ResponseWriter, r *http.Request) {
+	if !isOfficerReconciler(r) {
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": ManageNeedsReconcilerRefusal})
+		return
+	}
+	t, err := s.officerStore.UnmanageType(r.Context(), adminOwner(r), r.PathValue("key"), "reconciler")
+	if err != nil {
+		s.adminStoreErr(w, "type", err)
+		return
+	}
+	s.logger.Printf("officers: user %d's reconciler unmarked officer type %s as managed", adminOwner(r), t.Key)
+	t.Charter = ""
+	s.writeJSON(w, http.StatusOK, t)
 }
 
 // officerDefView is an officer as the admin API answers it: the store's row

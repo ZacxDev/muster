@@ -21,3 +21,6 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 func InheritRequesterTx(ctx context.Context, tx pgx.Tx, owner int64, officer string, from, to int64) error {
 	return inheritRequesterTx(ctx, tx, owner, officer, from, to)
 }
+
+// Classify is classify. Test-only.
+func Classify(err error) error { return classify(err) }
