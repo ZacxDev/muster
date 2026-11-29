@@ -432,7 +432,8 @@ jobs:
       # and the formula/manifest generator on fixtures; docs/releases.md's
       # asset list against release-build.sh's, and every action SHA-pinned;
       # install.sh's platform detection, package-manager choice and checksum
-      # refusal against fakes; ghcr-push.sh's attestation outputs against a
+      # refusal against fakes; its CLI settings file and closing notes
+      # (install-cli-env-test); ghcr-push.sh's attestation outputs against a
       # fake docker. (The packaging itself runs in release-dry-run.)
       - name: release tooling (notes, manifests, platforms, action pins, install.sh platforms, ghcr-push outputs)
         if: ${{ strategy.job-index == 0 }}
@@ -441,6 +442,7 @@ jobs:
           python3 tests/release_manifests_test.py
           python3 tests/release_platforms_test.py
           tests/install-platform-test.sh
+          tests/install-cli-env-test.sh
           tests/ghcr-push-output-test.sh
           tests/publish-packages-test.sh
           tests/changelog-bump-test.sh

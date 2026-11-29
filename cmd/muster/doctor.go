@@ -126,6 +126,12 @@ type doctorSystem struct {
 	// getwd is the directory doctor runs in: Claude Code's project-scoped MCP
 	// servers are looked up for it. nil is os.Getwd.
 	getwd func() (string, error)
+	// systemdBooted: this machine booted with systemd (sd_booted(3)). nil is
+	// "yes": a check that cannot ask never turns a FAIL into a SKIP.
+	systemdBooted func() bool
+	// executable is this CLI's own path (os.Executable): muster-mirror is
+	// installed beside it. nil: not asked.
+	executable func() (string, error)
 }
 
 // newDoctorSystem is this machine, for run(). A variable so the package's
@@ -136,7 +142,15 @@ var newDoctorSystem = func() doctorSystem {
 	if u, err := user.Current(); err == nil {
 		name = u.Username
 	}
-	return doctorSystem{goos: runtime.GOOS, uid: os.Getuid(), user: name, lookPath: exec.LookPath, run: realRun}
+	return doctorSystem{goos: runtime.GOOS, uid: os.Getuid(), user: name, lookPath: exec.LookPath, run: realRun,
+		systemdBooted: sdBooted, executable: os.Executable}
+}
+
+// sdBooted is sd_booted(3): systemd creates /run/systemd/system at boot, and
+// only when it is PID 1.
+func sdBooted() bool {
+	fi, err := os.Lstat("/run/systemd/system")
+	return err == nil && fi.IsDir()
 }
 
 func realRun(ctx context.Context, name string, args ...string) (string, error) {
@@ -369,14 +383,23 @@ func (d *doctorRun) resolve(deployEnv string) error {
 			// 🔴 OFF THE ZERO-TOUCH PATH THE DEPLOY URL NEEDS THE DEPLOY TOKEN.
 			// Without one, the URL lands in the file values and pairs with the
 			// selected tenant's own token, sending it to a server that tenant
-			// file never named (round-1 audit, Y1). The zero-touch path keeps
-			// today's behaviour.
-			if !sel.zeroTouch && deploy["MUSTER_HOOK_TOKEN"] == "" {
-				return failf(exitUsage,
-					"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: with more than one tenant "+
-						"configured its URL would be paired with %s's token, and no request was sent. "+
-						"Add MUSTER_HOOK_TOKEN to it, or drop --deploy-env.",
-					deployEnv, sel.where())
+			// file never named (round-1 audit, Y1).
+			//
+			// On the zero-touch path, when the env file's token is ANOTHER
+			// server's (or the file names no URL), it is not sent: a file token
+			// goes only to the file's own URL (bindFileTokens). The doctor then
+			// runs without it (noFileToken).
+			if deploy["MUSTER_HOOK_TOKEN"] == "" {
+				switch {
+				case !sel.zeroTouch:
+					return failf(exitUsage,
+						"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: with more than one tenant "+
+							"configured its URL would be paired with %s's token, and no request was sent. "+
+							"Add MUSTER_HOOK_TOKEN to it, or drop --deploy-env.",
+						deployEnv, sel.where())
+				case fileTokenElsewhere(vals, u):
+					d.noFileToken(merged, sel.envFile, u)
+				}
 			}
 			merged[envAPIURL] = u
 			if t := deploy["MUSTER_HOOK_TOKEN"]; t != "" {
@@ -394,11 +417,31 @@ func (d *doctorRun) resolve(deployEnv string) error {
 		}
 	}
 	cfg, err := resolveSelected(sel, merged, getenv, a.flagAPIURL, a.flagToken)
+	// 🔴 THE DOCTOR DOES NOT REFUSE WHERE EVERY OTHER VERB DOES. `muster doctor
+	// --api-url <hub>` is how a joining machine checks the hub, and its
+	// muster.env may hold a token for another server: refusing would run no
+	// check at all. The token is still not sent — the doctor runs without
+	// it, its server-side checks SKIP as on any machine with no credential,
+	// and one line says why.
+	var fe *fileTokenElsewhereError
+	if err != nil && sel.zeroTouch && errors.As(err, &fe) {
+		d.noFileToken(merged, fe.envFile, fe.apiURL)
+		cfg, err = resolveSelected(sel, merged, getenv, a.flagAPIURL, a.flagToken)
+	}
 	if err != nil {
 		return err
 	}
 	d.base, d.token = cfg.apiURL, cfg.token
 	return nil
+}
+
+// noFileToken drops the env file's token from this run's values, so nothing
+// sends it to apiURL, and says so once on stderr.
+func (d *doctorRun) noFileToken(merged map[string]string, envFile, apiURL string) {
+	delete(merged, envToken)
+	delete(merged, envTokenAlias)
+	fmt.Fprintf(d.a.stderr, "doctor: the token in %s is not sent to %s (it is not that file's server); "+
+		"the checks that need a server credential SKIP\n", envFile, apiURL)
 }
 
 func (d *doctorRun) add(name string, st doctorStatus, detail, fix string) {
@@ -798,6 +841,12 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	}
 	switch d.sys.goos {
 	case "linux":
+		if why := d.noSystemd(); why != "" {
+			d.add(name, statusSkip, why+": muster-mirror cannot run as a user service on this machine",
+				"start it by hand: `"+d.mirrorByHand()+"`. It is not restarted if it exits, nor started at boot: "+
+					"run that again after a restart. `this-host` (and the hub's `mirror-hosts`) show whether it is connected")
+			return
+		}
 		out, err := d.sys.run(ctx, "systemctl", "--user", "is-active", d.unit)
 		state := strings.TrimSpace(out)
 		if err == nil && state == "active" {
@@ -825,6 +874,56 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	default:
 		d.add(name, statusSkip, "no service manager doctor knows on "+d.sys.goos, "")
 	}
+}
+
+// noSystemd says why this Linux machine has no systemd to run a user service
+// under, or "" when it has one. Only a machine where systemd is GENUINELY
+// absent answers: no `systemctl` on PATH (a minimal container), or systemd
+// installed but not booted (PID 1 is something else: a container, WSL
+// without systemd), which is sd_booted(3)'s own test, /run/systemd/system.
+// A booted systemd whose user manager is unreachable is NOT absent — that is
+// a login-session or linger problem on a machine that can run the service —
+// so it stays a FAIL.
+func (d *doctorRun) noSystemd() string {
+	if _, err := d.sys.lookPath("systemctl"); err != nil {
+		return "there is no systemd here (no systemctl on PATH)"
+	}
+	if d.sys.systemdBooted != nil && !d.sys.systemdBooted() {
+		return "systemd is installed but not running (this machine did not boot with it: a container, or WSL without systemd)"
+	}
+	return ""
+}
+
+// mirrorByHand is the command that runs muster-mirror without a service
+// manager, with the settings file the service would read: in a detached tmux
+// session, so it outlives the shell that started it. It is the ONE spelling
+// of that command: install.sh and INSTALL.md point at this fix line.
+//
+// The binary is the muster-mirror installed beside this CLI (install.sh puts
+// both in MUSTER_BIN, or the packages' directory), else the one on PATH, else
+// install.sh's default ~/.local/bin.
+//
+// `sh -c '…'` as separate arguments: tmux runs a multi-argument command
+// directly, while a single string goes through the user's default-shell,
+// which may not be POSIX (fish, nu) and would not parse `set -a; . …`.
+func (d *doctorRun) mirrorByHand() string {
+	env := d.mirrorEnv
+	if strings.HasPrefix(env, "~/") {
+		env = "$HOME/" + env[2:]
+	}
+	bin := "$HOME/.local/bin/muster-mirror"
+	if p, err := d.sys.lookPath("muster-mirror"); err == nil {
+		bin = p
+	}
+	if d.sys.executable != nil {
+		if exe, err := d.sys.executable(); err == nil {
+			sib := filepath.Join(filepath.Dir(exe), "muster-mirror")
+			if fi, err := os.Stat(sib); err == nil && fi.Mode().IsRegular() {
+				bin = sib
+			}
+		}
+	}
+	return `tmux new -d -s muster-mirror sh -c 'set -a; . "` + env + `"; set +a; exec "` + bin + `"'`
 }
 
 // launchdRunning reads `launchctl print`'s "state = running" line.
