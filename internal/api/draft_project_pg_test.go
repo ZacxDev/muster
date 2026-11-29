@@ -18,7 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
-// AN OUTBOUND DRAFT'S PROJECT (migration 0195, plugins NewOutbound.Project):
+// AN OUTBOUND DRAFT'S PROJECT (migration 0196, plugins NewOutbound.Project):
 // officer_post_draft's optional `project` is stored on the draft and handed to
 // the plugin with it — its check listing and its claim — and shown in
 // plugin_drafts_list; a draft filed without one carries no `project` key on
@@ -144,7 +144,7 @@ func TestAnOutboundDraftsProjectReachesItsPlugin(t *testing.T) {
 // letters, digits and '-' starting with a letter or digit is refused with an
 // error naming project, and nothing is filed; the 64-character boundary
 // files (positive control), one past it does not. The database refuses the
-// shape too (0195's plugin_reply_drafts_project_shape).
+// shape too (0196's plugin_reply_drafts_project_shape).
 func TestAnInvalidProjectIsRefused(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	count := func() int {
@@ -199,12 +199,12 @@ func (w *outboundWorld) copyDraftRow(id int64, set string) error {
 	return err
 }
 
-// TestAProjectCannotBeChangedOnceFiled: the project is WRITE-ONCE (0195's
+// TestAProjectCannotBeChangedOnceFiled: the project is WRITE-ONCE (0196's
 // header): an UPDATE that changes it — to another project, to none, or from
 // none to one — is refused by the database, whoever runs it, and still is
 // after a row-level security cycle (db.RLSOff then db.RLSOn re-applies 0132,
 // whose own body of the immutability trigger names no project: RLSOn must
-// re-apply 0195 after it). CONTROL: an UPDATE naming the same project is
+// re-apply 0196 after it). CONTROL: an UPDATE naming the same project is
 // taken, so the refusals are the change, not the statement.
 func TestAProjectCannotBeChangedOnceFiled(t *testing.T) {
 	w := newOutboundWorld(t, true)
@@ -320,7 +320,7 @@ func TestARetrySuccessorCarriesItsRootsProject(t *testing.T) {
 }
 
 // TestTheDatabaseRefusesARetryUnderAnotherProject: 0175's successor check,
-// restated by 0195, compares the project with the root's — so no insert can
+// restated by 0196, compares the project with the root's — so no insert can
 // file a retry of approved bytes under another project's account, whatever
 // the application does. CONTROL: the same copy naming the root's project
 // passes the check and is stopped only by the one-successor-per-attempt index,

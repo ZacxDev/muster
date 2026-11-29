@@ -630,7 +630,7 @@ func draftEndFor(d plugins.Draft, officer string, how plugins.OutboundEnd, by, d
 	fields := map[string]any{"draft_id": d.ID, "item_id": d.OfficerItemID, "venue": d.VenueText(),
 		"target": d.Target(), "media": d.MediaRefs, "status": d.Status, "by": by, "detail": detail}
 	if d.Project != nil {
-		// The project it was for (0195): a redraft names the same one. No key
+		// The project it was for (0196): a redraft names the same one. No key
 		// for a draft filed without one.
 		fields["project"] = *d.Project
 	}
@@ -731,7 +731,7 @@ func (s *Server) outboundSettledTo(ctx context.Context, owner int64, d plugins.D
 			// owner's now-answered escalation asks are withdrawn.
 			summary := "posted " + d.ExternalRef + " (draft " + strconv.FormatInt(d.ID, 10) + ")"
 			if d.Project != nil {
-				// Which project's account it went out from (0195).
+				// Which project's account it went out from (0196).
 				summary = "posted " + d.ExternalRef + " (draft " + strconv.FormatInt(d.ID, 10) + ", project " + *d.Project + ")"
 			}
 			var claimed time.Time

@@ -1238,7 +1238,7 @@ sends (`Projects: a, b`, with `no project` last when some name none), and
 
 🔴 **It is write-once.** The project decides the account the post goes out
 from, and the owner approved the draft reading it, so the database refuses any
-change to it once the draft is filed (migration `0195`'s immutability trigger),
+change to it once the draft is filed (migration `0196`'s immutability trigger),
 and refuses a retry attempt naming any project but its original's.
 
 🔴 **Any automatic approval must bind the project.** Whatever approves an
