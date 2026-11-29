@@ -13,9 +13,10 @@ import (
 
 // TestTakeExpiredPairsTakesEachExpiredPendingRequestOnce is the SQL half of
 // "a pairing request's notification is withdrawn once" (TakeExpiredPairs,
-// push_withdrawn_at, migration 0192): of four requests, only the pending one
-// that expired with its notification still out is taken, and taking again
-// returns nothing. The server half (what it does with what is taken) is
+// push_withdrawn_at, migration 0192): of five requests, only the pending ones
+// expired at or before now (one exactly at now: the boundary is inclusive)
+// with their notification still out are taken, and taking again returns
+// nothing. The server half (what it does with what is taken) is
 // internal/api TestADecidedOrExpiredPairingRequestIsWithdrawnOnce, with no
 // database.
 //
@@ -39,15 +40,18 @@ func TestTakeExpiredPairsTakesEachExpiredPendingRequestOnce(t *testing.T) {
 			'`+now.Add(-time.Minute).Format(time.RFC3339)+`', NULL),
 		(904, 2, 'take-expired-withdrawn', 'expired-withdrawn', 'x', 'example', '{messages}', '`+hash+`', '`+hash+`',
 			'pending', '`+now.Add(-time.Hour).Format(time.RFC3339)+`', '`+now.Add(-time.Second).Format(time.RFC3339)+`', NULL,
-			'`+now.Add(-time.Minute).Format(time.RFC3339)+`')`)
+			'`+now.Add(-time.Minute).Format(time.RFC3339)+`'),
+		(905, 3, 'take-expires-at-now-00', 'expires-now', 'x', 'example', '{messages}', '`+hash+`', '`+hash+`',
+			'pending', '`+now.Add(-time.Hour).Format(time.RFC3339)+`', '`+now.Format(time.RFC3339)+`', NULL, NULL)`)
 
 	ctx := authz.System(context.Background())
 	first, err := s.TakeExpiredPairs(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []ExpiredPair{{ID: 901, OwnerID: 2}}; !slices.Equal(first, want) {
-		t.Fatalf("the first take = %+v, want only the expired pending request whose notification is out: %+v", first, want)
+	slices.SortFunc(first, func(a, b ExpiredPair) int { return int(a.ID - b.ID) })
+	if want := []ExpiredPair{{ID: 901, OwnerID: 2}, {ID: 905, OwnerID: 3}}; !slices.Equal(first, want) {
+		t.Fatalf("the first take = %+v, want exactly the pending requests expired at or before now whose notification is out: %+v", first, want)
 	}
 	second, err := s.TakeExpiredPairs(ctx, now)
 	if err != nil {
