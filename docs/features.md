@@ -612,8 +612,9 @@ or a question's text.
   next report shows it); each day is counted once.
 - **Turn it on:** `MUSTER_MORNING_REPORT=1` in `.env`; the zone of its 08:00
   is `MUSTER_MORNING_REPORT_TZ` (an IANA zone, such as `Europe/Berlin`).
-  Unset, it is the server's local zone: the `TZ` variable, else the host's
-  `/etc/localtime`, else UTC.
+  Unset, it is the server's local zone: the process's `TZ` variable, else
+  `/etc/localtime`, else UTC. With Docker Compose set
+  `MUSTER_MORNING_REPORT_TZ` itself: a `TZ` in `.env` does not reach muster.
 - **Turning it off:** unset it. No report is written and `/morning` answers 404.
 - **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one push a day at
   08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ) …`, or with the zone unset
