@@ -361,7 +361,7 @@ func TestADialogRenameIsAnsweredOnThePageThatPostedIt(t *testing.T) {
 // decodes to the title exactly, a literal "&amp;" included.
 func TestTheSettledTitleIsASCIIAndExact(t *testing.T) {
 	const title = "R&amp;D “sync” 🚀 · Mirrored · muster"
-	raw := renameEvent(title, "mv-title")
+	raw := renameEvent(title, "mv-title", "")
 	for i := 0; i < len(raw); i++ {
 		if raw[i] >= 0x80 || raw[i] < 0x20 {
 			t.Fatalf("byte %d of %q is not printable ASCII", i, raw)

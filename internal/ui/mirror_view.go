@@ -537,11 +537,10 @@ func mirrorViewTitleRow(v MirrorViewView) g.Node {
 // the header past its 57px (e2e title-room measured both), and the title
 // button's z-10 hit area spans both rows, so the trigger is raised over it.
 func mirrorPlaceInfo(v MirrorViewView) g.Node {
-	if v.PlaceAddress == "" {
+	s, ok := mirrorPlaceSheet(v)
+	if !ok {
 		return nil
 	}
-	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), v.Host, v.PlaceAddress)
-	s.Inline = true
 	return s.Node()
 }
 

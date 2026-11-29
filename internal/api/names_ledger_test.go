@@ -43,7 +43,7 @@ var sessionNameCallers = []string{
 	"fleet_report.go Server.collectFleet",                        // the fleet report
 	"fleet_read.go Server.readFleet",                             // the fleet reader: the chief's fleet_list and the digest card
 	"focus_tools.go Server.toolFocusSearch",                      // the chief's focus_search hits
-	"mirror.go Server.mirrorNameUnlessTeam",                      // a mirrored terminal page's, and the Rendered view's, header and <title> (none on a team host's session, G4)
+	"mirror.go Server.mirrorNameUnlessTeamCtx",                   // a mirrored terminal page's, and the Rendered view's, header and <title>, and its question cards' Cancel dialog (mirrorWindowName) (none on a team host's session, G4)
 	"mirror.go Server.mirrorCards",                               // the sidebar rows, switcher pills and palette (mirrored)
 	"mirror_mcp.go Server.handleMirrorMCP",                       // a mirrored session's ask label
 	"name_drift.go Server.answerAgentRenamed",                    // an htmx rename answered in place: the agent page's or its Terminal page's header and <title>
@@ -106,7 +106,7 @@ var noTmuxAddress = map[string]string{
 	"fleet_report.go Server.collectFleet":                        "a report, not a notification",
 	"fleet_read.go Server.readFleet":                             "a chief tool and the digest card's rows",
 	"focus_tools.go Server.toolFocusSearch":                      "a chief tool",
-	"mirror.go Server.mirrorNameUnlessTeam":                      "a page header, not a notification",
+	"mirror.go Server.mirrorNameUnlessTeamCtx":                   "a page header and its question cards, not a notification",
 	"mirror_mcp.go Server.handleMirrorMCP":                       "an ask's STORED label: shown only when no window holds the session, so there is no address to vouch for",
 	"name_drift.go Server.answerAgentRenamed":                    "a page header redrawn in place, not a notification",
 	"name_drift.go Server.answerMirrorRenamed":                   "a page header redrawn in place, not a notification",

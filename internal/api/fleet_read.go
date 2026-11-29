@@ -96,7 +96,14 @@ type fleetSubject struct {
 	// inFlight: a message is queued to it (read only where it decides a
 	// group).
 	inFlight bool
+	// activeAt is its last activity, what active_within_hours reads (zero:
+	// unknown): a mirrored window's, or an agent's later of its start and its
+	// focus's last write. fleet_list pages in its order (chief_paging.go).
+	activeAt time.Time
 }
+
+// pageKey is sub's place in fleet_list's paged order (chief_paging.go).
+func (sub fleetSubject) pageKey() pageKey { return pageKey{At: sub.activeAt, ID: sub.row.ID} }
 
 // fleetReadResult is one read of the fleet.
 type fleetReadResult struct {
@@ -144,7 +151,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 				continue
 			}
 			out.subjects = append(out.subjects, fleetSubject{kind: chiefnudge.KindAgent, key: strconv.FormatInt(a.ID, 10), agent: a,
-				chief: isChief(a),
+				chief: isChief(a), activeAt: at,
 				row: fleetListRow{ID: sub.String(), Kind: agents.ResolveKind(a.Kind),
 					Name: fi.agentName(a).Text, Code: a.Name, Status: status, Focus: fi[sub].Title,
 					focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem()}})
@@ -176,7 +183,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			r.TaskSetAt = tasks.SetAt.UTC().Format(time.RFC3339)
 		}
 		out.subjects = append(out.subjects, fleetSubject{kind: chiefnudge.KindMirror, key: e.SessionKey(), view: e, row: r,
-			waitingNow: st.Status == mirror.StatusWaiting})
+			waitingNow: st.Status == mirror.StatusWaiting, activeAt: e.ActiveAt()})
 	}
 	// 🔴 OFF (MUSTER_FLEET_DIGEST unset), THE ROWS ARE fleet_list's AS THEY
 	// WERE: no episode read, no pull-request read, no GitHub call.
