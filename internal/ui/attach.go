@@ -154,24 +154,77 @@ func attachmentChip(ref uploads.Ref) g.Node {
 
 // promptBody is a message's text as a transcript bubble shows it: markdown,
 // with every attachment line (uploads.AgentLine) drawn as its chip in place of
-// the raw signed URL, and every block of Claude Code's paste wrapper
+// the raw signed URL, and Claude Code's paste wrapper
 // (`<pasted_content id="…">…</pasted_content id="…">`,
-// cctranscript.SplitPastedContent) drawn as a collapsed "Pasted text · N
-// lines" (pastedBlock) — never the raw tags or their id.
+// cctranscript.SplitPastedContent) never shown as its tags or their id.
+//
+// 🔴 WHICH PASTE IS FOLDED (operator decision, PR #1085): a wrapper around
+// the WHOLE message (nothing but white space outside it — how the CLI records
+// every long message muster sends) is not a paste to the person: its text is
+// drawn inline, exactly as the unwrapped message, so a long message's pending
+// bubble and its row show the same thing. A block INSIDE a larger message is
+// folded under "Pasted text · N lines" (pastedBlock) only when it is longer
+// than pasteFoldLines; a shorter one is drawn inline too.
 func promptBody(text string) g.Node {
 	segs := cctranscript.SplitPastedContent(text)
 	if len(segs) == 1 && !segs[0].Pasted {
 		return textWithChips(segs[0].Text)
 	}
+	if body, ok := wholePaste(segs); ok {
+		return textWithChips(body)
+	}
 	var out []g.Node
 	for _, seg := range segs {
-		if seg.Pasted {
+		switch {
+		case seg.Pasted && pasteLines(seg.Text) > pasteFoldLines:
 			out = append(out, pastedBlock(seg.Text))
-		} else if strings.TrimSpace(seg.Text) != "" {
+		case strings.TrimSpace(seg.Text) != "":
 			out = append(out, textWithChips(seg.Text))
 		}
 	}
 	return g.Group(out)
+}
+
+// pasteFoldLines is the longest paste block inside a larger message that is
+// drawn inline; a longer one is folded (operator decision, PR #1085).
+const pasteFoldLines = 15
+
+// wholePaste is the body of the one paste block segs hold when nothing but
+// white space is outside it.
+func wholePaste(segs []cctranscript.PastedSegment) (string, bool) {
+	body, n := "", 0
+	for _, seg := range segs {
+		if seg.Pasted {
+			body, n = seg.Text, n+1
+		} else if strings.TrimSpace(seg.Text) != "" {
+			return "", false
+		}
+	}
+	return body, n == 1
+}
+
+// pasteText is a paste block's body with its attachment lines taken out (they
+// are drawn as chips) and its edge newlines trimmed: what its fold shows, and
+// what its line count counts.
+func pasteText(body string) (string, []uploads.Ref) {
+	var rest strings.Builder
+	refs := uploads.FindRefs(body)
+	at := 0
+	for _, r := range refs {
+		rest.WriteString(body[at:r.Start])
+		at = r.End
+	}
+	rest.WriteString(body[at:])
+	return strings.Trim(rest.String(), "\n"), refs
+}
+
+// pasteLines is how many lines a paste block's text has (0 for none).
+func pasteLines(body string) int {
+	text, _ := pasteText(body)
+	if strings.TrimSpace(text) == "" {
+		return 0
+	}
+	return strings.Count(text, "\n") + 1
 }
 
 // textWithChips is text as markdown with each attachment line drawn as its
@@ -223,38 +276,61 @@ func PastedTextLabel(lines int) string {
 	return PastedTextName + " · " + strconv.Itoa(lines) + " lines"
 }
 
-// pastedBlock is the body of one paste-wrapper block: a <details> closed on
+// pastedBlock is the body of one LONG paste-wrapper block inside a larger
+// message (promptBody decides): a <details> closed on
 // its "Pasted text · N lines" summary, opening to the body drawn as message
 // text is (markdown, escape-first — never raw HTML). An attachment line
-// inside the paste (a long message muster sent is wrapped WHOLE by the CLI,
-// its attachment lines included) is drawn as its chip BELOW the fold, so the
-// attachment shows as it did while the message was pending; a block holding
-// nothing but attachment lines is just the chips.
+// inside the paste is drawn as its chip BELOW the fold, so it stays in view.
 func pastedBlock(body string) g.Node {
-	var rest strings.Builder
-	var chips []g.Node
-	at := 0
-	for _, r := range uploads.FindRefs(body) {
-		rest.WriteString(body[at:r.Start])
-		chips = append(chips, attachmentChip(r))
-		at = r.End
-	}
-	rest.WriteString(body[at:])
-	text := strings.Trim(rest.String(), "\n")
+	text, refs := pasteText(body)
 	var fold g.Node
 	if strings.TrimSpace(text) != "" {
 		fold = Details(g.Attr("data-pasted-content", ""), Class("group/paste my-1 rounded-xl bg-bg/40 ring-1 ring-inset ring-line"),
 			Summary(g.Attr("data-pasted-summary", ""),
 				Class("press flex min-h-[32px] cursor-pointer list-none items-center gap-1.5 px-2 text-xs text-fg2 [&::-webkit-details-marker]:hidden"),
 				g.Raw(`<svg class="h-3.5 w-3.5 shrink-0 transition-transform group-open/paste:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg>`),
-				g.Text(PastedTextLabel(strings.Count(text, "\n")+1))),
+				g.Text(PastedTextLabel(pasteLines(body)))),
 			Div(g.Attr("data-pasted-body", ""), Class("border-t border-line px-2 py-1"), renderMarkdown(text)))
 	}
-	var row g.Node
-	if len(chips) > 0 {
-		row = attachmentsRow(chips)
+	return g.Group([]g.Node{fold, refsRow(refs)})
+}
+
+// messageSnippet is a message as a one-line preview reads it: the paste
+// wrapper's tags taken off (cctranscript.PastedPlainText), every attachment
+// line taken out — returned, in order, to be drawn as its chip — and white
+// space folded. A preview that was cut short (ending "…": the host's bound on
+// a queued message, the send queue's preview) can end inside an attachment
+// line, which then no longer parses: "[attached: " with no "]" after it, at
+// the end, is dropped, leaving the "…".
+func messageSnippet(s string) (string, []uploads.Ref) {
+	s = cctranscript.PastedPlainText(s)
+	refs := uploads.FindRefs(s)
+	var b strings.Builder
+	at := 0
+	for _, r := range refs {
+		b.WriteString(s[at:r.Start])
+		at = r.End
 	}
-	return g.Group([]g.Node{fold, row})
+	tail := s[at:]
+	if strings.HasSuffix(tail, "…") {
+		if i := strings.LastIndex(tail, "[attached: "); i >= 0 && !strings.Contains(tail[i:], "]") {
+			tail = tail[:i] + "…"
+		}
+	}
+	b.WriteString(tail)
+	return strings.Join(strings.Fields(b.String()), " "), refs
+}
+
+// refsRow is refs drawn as the transcript's chips; nil for none.
+func refsRow(refs []uploads.Ref) g.Node {
+	if len(refs) == 0 {
+		return nil
+	}
+	chips := make([]g.Node, 0, len(refs))
+	for _, r := range refs {
+		chips = append(chips, attachmentChip(r))
+	}
+	return attachmentsRow(chips)
 }
 
 // AttachmentChipHTML is the transcript's chip for every attachment line in

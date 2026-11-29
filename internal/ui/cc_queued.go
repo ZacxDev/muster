@@ -3,14 +3,11 @@ package ui
 import (
 	"slices"
 	"strconv"
-	"strings"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
-	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/mirror"
-	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // THE MESSAGES CLAUDE CODE HAS QUEUED ITSELF (internal/mirror/ccqueue.go): a
@@ -149,39 +146,9 @@ func (t *MirrorTranscript) QueuedOps(list []string) []MirrorOp {
 // cut an attachment line short so that it no longer parses: a cut line at the
 // end is dropped, leaving the "…".
 func ccQueuedBody(s string) g.Node {
-	text, refs := ccQueuedSplit(s)
-	var chips []g.Node
-	for _, r := range refs {
-		chips = append(chips, attachmentChip(r))
-	}
-	var row g.Node
-	if len(chips) > 0 {
-		row = attachmentsRow(chips)
-	}
+	text, refs := messageSnippet(s)
 	return g.Group([]g.Node{
 		g.If(text != "", P(Class("line-clamp-2 text-xs [overflow-wrap:anywhere]"), g.Text(text))),
-		row,
+		refsRow(refs),
 	})
-}
-
-// ccQueuedSplit is s's text with every attachment line taken out, and the
-// attachments, in order.
-func ccQueuedSplit(s string) (string, []uploads.Ref) {
-	s = cctranscript.PastedPlainText(s)
-	refs := uploads.FindRefs(s)
-	var b strings.Builder
-	at := 0
-	for _, r := range refs {
-		b.WriteString(s[at:r.Start])
-		at = r.End
-	}
-	tail := s[at:]
-	// A line the bound cut: "[attached: " with no "]" after it, at the end.
-	if strings.HasSuffix(tail, "…") {
-		if i := strings.LastIndex(tail, "[attached: "); i >= 0 && !strings.Contains(tail[i:], "]") {
-			tail = tail[:i] + "…"
-		}
-	}
-	b.WriteString(tail)
-	return strings.Join(strings.Fields(b.String()), " "), refs
 }

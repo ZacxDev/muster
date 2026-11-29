@@ -22,10 +22,14 @@ import { writeFileAtomic } from '../lib/atomic';
 //      chip and thumbnail — never the raw `[attached: …]` line, its signed link
 //      or its curl command — and once the transcript row lands there is
 //      exactly ONE bubble of it, still with the chip.
-//   2. A prompt Claude Code recorded inside its paste wrapper
-//      (`<pasted_content id="…">…</pasted_content id="…">`) is drawn as a
-//      folded "Pasted text · N lines" that opens on a tap; no raw tag is
-//      shown, and a <script> inside it is text.
+//   2. The same message queued with the Queue button (muster's send queue):
+//      its row and its whole-text popover show the chip, never the raw line.
+//   3. A prompt Claude Code recorded inside its paste wrapper
+//      (`<pasted_content id="…">…</pasted_content id="…">`) never shows the
+//      raw tag: a long block (> 15 lines) inside a larger message is a folded
+//      "Pasted text · N lines" that opens on a tap, a <script> in it text; a
+//      wrapper around the WHOLE message is drawn inline, as typed (operator
+//      decision, PR #1085).
 //
 // Both on a PHONE (390×844, touch: the composer starts collapsed) and a
 // DESKTOP (1280×800) viewport, set here, not inherited.
@@ -188,12 +192,57 @@ for (const vp of VIEWPORTS) {
       await expect(ofIt).toHaveCount(1);
     });
 
-    test(`a pasted block is a folded "Pasted text", never its raw tag (${vp.name})`, async ({ page }) => {
+    test(`a message queued with the Queue button shows the attachment's chip, in its row and its whole text (${vp.name})`, async ({ page }) => {
+      // Claude Code busy: the send queue holds the message (send-queue.spec.ts).
+      writeFileAtomic(tr + '.status', JSON.stringify({ status: 'busy', statusUpdatedAt: Date.now() }));
+      try {
+        await openView(page);
+        const typed = `queued with a file ${vp.name} ${stamp}`;
+        await page.locator('#mv-file').setInputFiles({ name: `queued-${vp.name}.png`, mimeType: 'image/png', buffer: PNG });
+        const composing = page.locator('#mv-attachments [data-attachment-chip]');
+        await expect(composing).toHaveAttribute('data-state', 'ready');
+        const id = await composing.getAttribute('data-upload-id');
+        await revealBox(page);
+        await page.locator('#mv-input').fill(typed);
+        const touch = vp.name === 'phone';
+        const more = page.locator('#mv-send-more');
+        const qbtn = page.locator('#mv-queue-send');
+        if (touch) await more.tap();
+        else await more.click();
+        await expect(qbtn).toBeVisible();
+        if (touch) await qbtn.tap();
+        else await qbtn.click();
+        await expect(page.locator('#mv-note')).toHaveText('Queued.');
+
+        const row = page.locator('#mv-queue [data-queue-id]', { hasText: typed });
+        await expect(row, `the row is listed (muster-mirror log:\n${mirrorLog})`).toHaveCount(1, { timeout: 15_000 });
+        await expect(row).toHaveAttribute('data-queue-state', 'queued');
+        const rchip = row.locator(`[data-attachment-chip][data-upload-id="${id}"]`).first();
+        await expect(rchip).toBeVisible();
+        await expect(rchip.locator('img[data-attachment-thumb]')).toHaveAttribute('src', `/uploads/${id}/file`);
+        expect(await row.innerText(), 'no raw attachment line in the queued row').not.toMatch(/\[attached:|sig=|\/f\/|curl/);
+
+        // The whole text: the chip again, no raw line.
+        const opener = row.locator('[data-queue-full-open]');
+        if (touch) await opener.tap();
+        else await opener.click();
+        const pop = row.locator('[data-queue-full]');
+        await expect(pop).toBeVisible();
+        await expect(pop).toContainText(typed);
+        await expect(pop.locator(`[data-attachment-chip][data-upload-id="${id}"]`)).toBeVisible();
+        expect(await pop.innerText(), 'no raw attachment line in the whole text').not.toMatch(/\[attached:|sig=|\/f\/|curl/);
+      } finally {
+        writeFileAtomic(tr + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() }));
+      }
+    });
+
+    test(`a long pasted block inside a message is a folded "Pasted text", never its raw tag (${vp.name})`, async ({ page }) => {
       const head = `please review ${vp.name} ${stamp}`;
+      const filler = Array.from({ length: 18 }, (_, i) => `filler line ${i + 1}`).join('\n');
       fs.appendFileSync(
         tr,
         prompt(
-          `${head}\n\n<pasted_content id="fb3a">\nfirst pasted line\n<script>window.__pwned = 1</script></pasted_content id="zz">\nthird pasted line\n</pasted_content id="fb3a">\nthanks`,
+          `${head}\n\n<pasted_content id="fb3a">\nfirst pasted line\n<script>window.__pwned = 1</script></pasted_content id="zz">\n${filler}\n</pasted_content id="fb3a">\nthanks`,
         ),
       );
       await openView(page);
@@ -201,7 +250,7 @@ for (const vp of VIEWPORTS) {
       await expect(bubble, `the row is drawn (muster-mirror log:\n${mirrorLog})`).toHaveCount(1, { timeout: 15_000 });
       const fold = bubble.locator('[data-pasted-content]');
       await expect(fold).toHaveCount(1);
-      await expect(fold.locator('[data-pasted-summary]')).toHaveText('Pasted text · 3 lines');
+      await expect(fold.locator('[data-pasted-summary]')).toHaveText('Pasted text · 20 lines');
       await expect(fold.locator('[data-pasted-body]')).toBeHidden();
       const text = await bubble.innerText();
       expect(text).not.toContain('<pasted_content');
@@ -213,9 +262,23 @@ for (const vp of VIEWPORTS) {
       await expect(body).toBeVisible();
       await expect(body).toContainText('first pasted line');
       await expect(body).toContainText('<script>window.__pwned = 1</script></pasted_content id="zz">');
-      await expect(body).toContainText('third pasted line');
+      await expect(body).toContainText('filler line 18');
       expect(await bubble.locator('script').count(), 'the pasted script is text, not an element').toBe(0);
       expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+    });
+
+    test(`a message wrapped whole is drawn inline, as typed — no fold, no tag (${vp.name})`, async ({ page }) => {
+      const head = `a long message ${vp.name} ${stamp}`;
+      const lines = Array.from({ length: 30 }, (_, i) => `body line ${i + 1}`).join('\n');
+      fs.appendFileSync(tr, prompt(`\n\n<pasted_content id="c0de">\n${head}\n${lines}\n</pasted_content id="c0de">\n`));
+      await openView(page);
+      const bubble = page.locator('#mv-log [data-bubble="user"]').filter({ hasText: head });
+      await expect(bubble, `the row is drawn (muster-mirror log:\n${mirrorLog})`).toHaveCount(1, { timeout: 15_000 });
+      await expect(bubble.locator('[data-pasted-content]')).toHaveCount(0);
+      const text = await bubble.innerText();
+      expect(text).not.toContain('pasted_content');
+      expect(text).not.toContain('c0de');
+      expect(text).toContain('body line 30');
     });
   });
 }
