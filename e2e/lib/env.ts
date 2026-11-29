@@ -642,6 +642,11 @@ export const pagesThemeWidthConnectPort = port + 499;
 export const officerFullViewPort = port + 504;
 export const officerFullViewConnectPort = port + 505;
 export const officerFullViewSummaryPort = port + 506;
+// tests/chat-queued-preview.spec.ts: an attachment's chip on a message still
+// pending, and a paste block drawn folded — its own uploads-configured server
+// (+507) and fake S3 (+508): clear of the blocks above.
+export const chatPreviewPort = port + 507;
+export const chatPreviewS3Port = port + 508;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

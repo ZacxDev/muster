@@ -343,12 +343,27 @@ var mirrorComposerJS = `
     var el = document.createElement('div');
     var body = document.createElement('div');
     body.className = 'whitespace-pre-wrap [overflow-wrap:anywhere]';
-    body.textContent = p.text;
+    // 🔴 AN ATTACHMENT IS DRAWN AS THE TRANSCRIPT DRAWS IT, never as its raw
+    // line (the signed link and a curl command): the text TYPED, then the
+    // chips — the server's own markup for each line (uploadReply.Chip,
+    // ui.AttachmentChipHTML), so the bubble and the row that replaces it show
+    // the same thing and no parser of the line lives in this script.
+    var chips = p.chips && p.chips.length ? p.chips : null;
+    body.textContent = chips ? (p.typed || '').replace(/\s+$/, '') : p.text;
+    if (chips && !body.textContent) body.hidden = true;
+    el.appendChild(body);
+    if (chips) {
+      var row = document.createElement('div');
+      row.setAttribute('data-attachments', '');
+      row.className = 'my-1 flex flex-wrap gap-2';
+      row.innerHTML = chips.join('');
+      el.appendChild(row);
+    }
     var st = document.createElement('p');
     st.setAttribute('data-pending-status', '');
     st.setAttribute('role', 'status');
     st.className = 'mt-1 text-right text-[11px] text-muted';
-    el.appendChild(body); el.appendChild(st);
+    el.appendChild(st);
     var empty = log.querySelector('[data-mirror-empty]');
     if (empty) empty.remove();
     log.insertBefore(el, tail());
@@ -536,7 +551,7 @@ var mirrorComposerJS = `
     if (input.value === p.text) clearBox();
     // A message that may have landed is sent again ON PURPOSE (again=1).
     // A retry is the SAME message: written for the session it was pressed in.
-    start({ text: p.text, typed: p.typed, queued: p.queued, to: p.to, again: p.again || p.state === 'unknown', shown: p.shown });
+    start({ text: p.text, typed: p.typed, chips: p.chips, queued: p.queued, to: p.to, again: p.again || p.state === 'unknown', shown: p.shown });
   }
 
   // ---- Matching a bubble to the row it stands for. ----
@@ -740,7 +755,7 @@ var mirrorComposerJS = `
     // pressed BEFORE the refusal came wait for the person's answer to it.
     if (blocker && !first) blocker = null;
     var chiefPath = form.getAttribute('data-chief-path');
-    var p = { id: hex(8) || String(Date.now()) + String(Math.random()).slice(2), text: o.text, typed: o.typed, queued: !!o.queued, to: o.to, again: !!o.again,
+    var p = { id: hex(8) || String(Date.now()) + String(Math.random()).slice(2), text: o.text, typed: o.typed, chips: o.chips || null, queued: !!o.queued, to: o.to, again: !!o.again,
       chief: !!(chiefPath && o.to && o.to.indexOf(chiefPath) === 0),
       seq: seq, nonce: hex(16), state: blocker && !first ? 'held' : (o.queued ? 'queuing' : 'sending'), before: seenRows(), beforeCC: ccItems(),
       shown: o.shown !== undefined ? o.shown : (shownEl ? shownEl.value : '') };
@@ -863,6 +878,8 @@ var mirrorComposerJS = `
     // The message as sent: the text, then a line per attachment (attach.go).
     var typed = input.value;
     var text = att ? att.compose(typed) : typed;
+    // Read now: sent() below forgets which attachments went.
+    var chips = att && att.chips ? att.chips() : null;
     // A plain Send is never a Send again: that is the refused message's own
     // button.
     var again = !!form.querySelector('input[name="` + SendAgainField + `"]');
@@ -877,7 +894,7 @@ var mirrorComposerJS = `
     // The route: the submitting button's formaction (the Queue, the chief's
     // Send), else the form's action.
     var to = (sub && sub.getAttribute('formaction')) || form.getAttribute('action');
-    try { start({ text: text, typed: typed, queued: queued, to: to, again: again }); }
+    try { start({ text: text, typed: typed, chips: chips, queued: queued, to: to, again: again }); }
     catch (err) { input.value = text; shown(); if (to) form.setAttribute('action', to); browserSubmit(); }
   });
   input.addEventListener('input', function () { if (input.value.trim() && !noteHeld()) say(''); });

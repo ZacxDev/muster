@@ -3,11 +3,13 @@ package ui
 import (
 	"encoding/json"
 	"net/url"
+	"strconv"
 	"strings"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
+	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
@@ -32,7 +34,10 @@ import (
 //
 // In a TRANSCRIPT the same line is drawn as the same chip (promptBody), its
 // thumbnail through the OWNER's route (UploadFilePath, session-gated) — never
-// through the signed link — with Revoke beside it.
+// through the signed link — with Revoke beside it. So is a message still on
+// its way: the composer's pending bubble draws the chip the upload's reply
+// carries (uploadReply.Chip, AttachmentChipHTML), and a message Claude Code
+// holds in its queue is drawn with it too (cc_queued.go) — never the raw line.
 
 // UploadPath is where the composer posts a file.
 const UploadPath = "/uploads"
@@ -149,8 +154,29 @@ func attachmentChip(ref uploads.Ref) g.Node {
 
 // promptBody is a message's text as a transcript bubble shows it: markdown,
 // with every attachment line (uploads.AgentLine) drawn as its chip in place of
-// the raw signed URL.
+// the raw signed URL, and every block of Claude Code's paste wrapper
+// (`<pasted_content id="…">…</pasted_content id="…">`,
+// cctranscript.SplitPastedContent) drawn as a collapsed "Pasted text · N
+// lines" (pastedBlock) — never the raw tags or their id.
 func promptBody(text string) g.Node {
+	segs := cctranscript.SplitPastedContent(text)
+	if len(segs) == 1 && !segs[0].Pasted {
+		return textWithChips(segs[0].Text)
+	}
+	var out []g.Node
+	for _, seg := range segs {
+		if seg.Pasted {
+			out = append(out, pastedBlock(seg.Text))
+		} else if strings.TrimSpace(seg.Text) != "" {
+			out = append(out, textWithChips(seg.Text))
+		}
+	}
+	return g.Group(out)
+}
+
+// textWithChips is text as markdown with each attachment line drawn as its
+// chip, in place.
+func textWithChips(text string) g.Node {
 	refs := uploads.FindRefs(text)
 	if len(refs) == 0 {
 		return renderMarkdown(text)
@@ -159,7 +185,7 @@ func promptBody(text string) g.Node {
 	var chips []g.Node
 	flush := func() {
 		if len(chips) > 0 {
-			out = append(out, Div(g.Attr("data-attachments", ""), Class("my-1 flex flex-wrap gap-2"), g.Group(chips)))
+			out = append(out, attachmentsRow(chips))
 			chips = nil
 		}
 	}
@@ -179,6 +205,69 @@ func promptBody(text string) g.Node {
 		out = append(out, renderMarkdown(seg))
 	}
 	return g.Group(out)
+}
+
+// attachmentsRow is a run of attachment chips, as a bubble shows them.
+func attachmentsRow(chips []g.Node) g.Node {
+	return Div(g.Attr("data-attachments", ""), Class("my-1 flex flex-wrap gap-2"), g.Group(chips))
+}
+
+// PastedTextName is what a paste block is called where its text is not shown.
+const PastedTextName = "Pasted text"
+
+// PastedTextLabel is a paste block's summary: "Pasted text · N lines".
+func PastedTextLabel(lines int) string {
+	if lines == 1 {
+		return PastedTextName + " · 1 line"
+	}
+	return PastedTextName + " · " + strconv.Itoa(lines) + " lines"
+}
+
+// pastedBlock is the body of one paste-wrapper block: a <details> closed on
+// its "Pasted text · N lines" summary, opening to the body drawn as message
+// text is (markdown, escape-first — never raw HTML). An attachment line
+// inside the paste (a long message muster sent is wrapped WHOLE by the CLI,
+// its attachment lines included) is drawn as its chip BELOW the fold, so the
+// attachment shows as it did while the message was pending; a block holding
+// nothing but attachment lines is just the chips.
+func pastedBlock(body string) g.Node {
+	var rest strings.Builder
+	var chips []g.Node
+	at := 0
+	for _, r := range uploads.FindRefs(body) {
+		rest.WriteString(body[at:r.Start])
+		chips = append(chips, attachmentChip(r))
+		at = r.End
+	}
+	rest.WriteString(body[at:])
+	text := strings.Trim(rest.String(), "\n")
+	var fold g.Node
+	if strings.TrimSpace(text) != "" {
+		fold = Details(g.Attr("data-pasted-content", ""), Class("group/paste my-1 rounded-xl bg-bg/40 ring-1 ring-inset ring-line"),
+			Summary(g.Attr("data-pasted-summary", ""),
+				Class("press flex min-h-[32px] cursor-pointer list-none items-center gap-1.5 px-2 text-xs text-fg2 [&::-webkit-details-marker]:hidden"),
+				g.Raw(`<svg class="h-3.5 w-3.5 shrink-0 transition-transform group-open/paste:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg>`),
+				g.Text(PastedTextLabel(strings.Count(text, "\n")+1))),
+			Div(g.Attr("data-pasted-body", ""), Class("border-t border-line px-2 py-1"), renderMarkdown(text)))
+	}
+	var row g.Node
+	if len(chips) > 0 {
+		row = attachmentsRow(chips)
+	}
+	return g.Group([]g.Node{fold, row})
+}
+
+// AttachmentChipHTML is the transcript's chip for every attachment line in
+// line, as HTML: what POST /uploads answers as "chip", so the composer's
+// pending bubble draws the attachment exactly as the transcript row that
+// replaces it will — the same line, read by the same parser (uploads.FindRefs)
+// into the same markup (attachmentChip). "" when line holds none.
+func AttachmentChipHTML(line string) string {
+	var b strings.Builder
+	for _, r := range uploads.FindRefs(line) {
+		_ = attachmentChip(r).Render(&b)
+	}
+	return b.String()
 }
 
 // attachScript wires the composer's attachments: the paperclip, paste, drop,
@@ -310,6 +399,10 @@ func attachScript(path string) g.Node {
       if (!lines.length) return t;
       return (t && t.trim() ? t.replace(/\s+$/, '') + '\n' : '') + lines.join('\n');
     },
+    // chips is the transcript's chip (the server's HTML, uploadReply.Chip) of
+    // each attachment the last compose() put in the message, in order: what
+    // the pending bubble draws in place of their lines.
+    chips: function () { var out = []; for (var i = 0; i < composed.length; i++) if (composed[i].reply && composed[i].reply.chip) out.push(composed[i].reply.chip); return out; },
     // sent clears the attachments that went with the message — only those: one
     // attached while the send was out stays for the next.
     sent: function () { var done = composed; composed = []; for (var i = 0; i < done.length; i++) remove(done[i], false); }

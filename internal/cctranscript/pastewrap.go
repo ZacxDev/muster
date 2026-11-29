@@ -110,3 +110,152 @@ func UnwrapPastedContent(reported string) (body string, ok bool) {
 	}
 	return body, true
 }
+
+// PastedSegment is one run of a prompt as SplitPastedContent reads it: text
+// the person typed (Pasted false), or the body of one paste-wrapper block
+// (Pasted true). Text is as reported, with the CLI's tag escaping undone
+// (UnescapePastedContentTag) — so it is what the person typed or pasted.
+type PastedSegment struct {
+	Text   string
+	Pasted bool
+}
+
+// SplitPastedContent reads a prompt the way the person wrote it, for DRAWING
+// it: every well-formed block of the CLI's paste wrapper becomes a Pasted
+// segment holding its body, and everything around the blocks a plain one. It
+// is the reading for the view; UnwrapPastedContent (one whole-prompt block,
+// strict) stays ccd's reading for matching a turn.
+//
+// A block is an opening tag `<pasted_content id="ID">` (or a bare
+// `<pasted_content>`), ID a non-empty run of ASCII letters, digits, `_` and
+// `-`, and the FIRST closing tag after it that is either
+// `</pasted_content id="ID">` with the SAME id or a plain `</pasted_content>`.
+// A closing tag naming a different id is part of the body. Anything else — an
+// opening tag with no such close, a malformed tag, a stray close — is plain
+// text, character for character. The id is never part of any segment.
+//
+// The CLI writes a newline after the opening tag and before the closing one;
+// exactly one of each is removed from the body. Its escaping of a
+// `<pasted_content` the prompt itself holds (`<\pasted_content`,
+// `<\/pasted_content`) is undone in each segment AFTER the split, so an
+// escaped tag is never read as a delimiter: it is shown as the text it was.
+//
+// Segments are in order, adjacent plain runs never split, and empty plain
+// runs are omitted (an empty Pasted body is kept: it was a block). nil for
+// "".
+func SplitPastedContent(s string) []PastedSegment {
+	var out []PastedSegment
+	plain := func(t string) {
+		if t == "" {
+			return
+		}
+		t = UnescapePastedContentTag(t)
+		if n := len(out); n > 0 && !out[n-1].Pasted {
+			out[n-1].Text += t
+			return
+		}
+		out = append(out, PastedSegment{Text: t})
+	}
+	const openTag = "<pasted_content"
+	at := 0 // the start of what is not yet a segment
+	for from := 0; ; {
+		i := strings.Index(s[from:], openTag)
+		if i < 0 {
+			break
+		}
+		start := from + i
+		id, bodyAt, ok := pastedOpenTag(s, start+len(openTag))
+		if !ok {
+			from = start + len(openTag)
+			continue
+		}
+		bodyEnd, next, ok := pastedCloseTag(s, bodyAt, id)
+		if !ok {
+			from = start + len(openTag)
+			continue
+		}
+		plain(s[at:start])
+		body := s[bodyAt:bodyEnd]
+		body = strings.TrimPrefix(body, "\n")
+		body = strings.TrimSuffix(body, "\n")
+		out = append(out, PastedSegment{Text: UnescapePastedContentTag(body), Pasted: true})
+		at, from = next, next
+	}
+	plain(s[at:])
+	return out
+}
+
+// pastedOpenTag reads the rest of an opening tag whose `<pasted_content` ends
+// at i: `>` (no id) or ` id="ID">`. It returns the id ("" for none) and where
+// the body begins.
+func pastedOpenTag(s string, i int) (id string, bodyAt int, ok bool) {
+	if strings.HasPrefix(s[i:], ">") {
+		return "", i + 1, true
+	}
+	rest, found := strings.CutPrefix(s[i:], ` id="`)
+	if !found {
+		return "", 0, false
+	}
+	n := 0
+	for n < len(rest) && isTagNameByte(rest[n]) {
+		n++
+	}
+	if n == 0 || !strings.HasPrefix(rest[n:], `">`) {
+		return "", 0, false
+	}
+	return rest[:n], i + len(` id="`) + n + len(`">`), true
+}
+
+// pastedCloseTag finds the first closing tag at or after i that ends a block
+// opened with id: `</pasted_content id="ID">` with the same id, or a plain
+// `</pasted_content>`. It returns where the body ends and where the text after
+// the tag begins. A block opened with no id is ended only by a plain close.
+func pastedCloseTag(s string, i int, id string) (bodyEnd, next int, ok bool) {
+	const closeTag = "</pasted_content"
+	for from := i; ; {
+		j := strings.Index(s[from:], closeTag)
+		if j < 0 {
+			return 0, 0, false
+		}
+		at := from + j
+		rest := s[at+len(closeTag):]
+		if strings.HasPrefix(rest, ">") {
+			return at, at + len(closeTag) + 1, true
+		}
+		if id != "" {
+			if tail := ` id="` + id + `">`; strings.HasPrefix(rest, tail) {
+				return at, at + len(closeTag) + len(tail), true
+			}
+		}
+		from = at + len(closeTag)
+	}
+}
+
+// PastedPlainText is s as SplitPastedContent reads it, joined back into one
+// string: the wrapper tags (and their ids) gone, each block's body in its
+// place. What a one-line preview, a search or a notification says of a prompt.
+func PastedPlainText(s string) string {
+	segs := SplitPastedContent(s)
+	if len(segs) == 1 && !segs[0].Pasted {
+		return segs[0].Text
+	}
+	var b strings.Builder
+	for _, seg := range segs {
+		b.WriteString(seg.Text)
+	}
+	return b.String()
+}
+
+// IsPastedOpenTagLine reports whether line is, white space aside, nothing but
+// an opening tag of the paste wrapper — the first line an older host reports
+// for a long message's index entry (PromptRef.Text), before Prompts read the
+// wrapper off.
+func IsPastedOpenTagLine(line string) bool {
+	line = strings.TrimSpace(line)
+	rest, ok := strings.CutPrefix(line, "<pasted_content")
+	if !ok {
+		return false
+	}
+	_, at, ok := pastedOpenTag(line, len(line)-len(rest))
+	return ok && at == len(line)
+}

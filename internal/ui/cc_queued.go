@@ -3,11 +3,14 @@ package ui
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
+	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // THE MESSAGES CLAUDE CODE HAS QUEUED ITSELF (internal/mirror/ccqueue.go): a
@@ -48,7 +51,7 @@ func CCQueued(list []string) g.Node {
 		items = append(items, Li(
 			g.Attr("data-cc-queued-item", ""),
 			Class("max-w-[85%] self-end rounded-2xl border border-dashed border-line bg-bg/50 px-3 py-1.5 text-fg2"),
-			P(Class("line-clamp-2 text-xs [overflow-wrap:anywhere]"), g.Text(s)),
+			ccQueuedBody(s),
 		))
 	}
 	label := "Queued in Claude Code"
@@ -134,4 +137,51 @@ func (t *MirrorTranscript) QueuedOps(list []string) []MirrorOp {
 	}
 	t.queued, t.queuedDrawn = list, true
 	return []MirrorOp{{Op: "patch", ID: ccQueuedID, HTML: render(CCQueued(list))}}
+}
+
+// ccQueuedBody is one queued message as its row draws it: the two-line
+// preview of what was TYPED, and each attachment as the transcript's chip
+// (attachmentChip) — the message as its bubble will show it once Claude takes
+// it, never the raw attachment line with its signed link, and never the CLI's
+// paste-wrapper tags (cctranscript.PastedPlainText).
+//
+// The host bounds each message (mirror.MaxQueuedText, ending "…"), which can
+// cut an attachment line short so that it no longer parses: a cut line at the
+// end is dropped, leaving the "…".
+func ccQueuedBody(s string) g.Node {
+	text, refs := ccQueuedSplit(s)
+	var chips []g.Node
+	for _, r := range refs {
+		chips = append(chips, attachmentChip(r))
+	}
+	var row g.Node
+	if len(chips) > 0 {
+		row = attachmentsRow(chips)
+	}
+	return g.Group([]g.Node{
+		g.If(text != "", P(Class("line-clamp-2 text-xs [overflow-wrap:anywhere]"), g.Text(text))),
+		row,
+	})
+}
+
+// ccQueuedSplit is s's text with every attachment line taken out, and the
+// attachments, in order.
+func ccQueuedSplit(s string) (string, []uploads.Ref) {
+	s = cctranscript.PastedPlainText(s)
+	refs := uploads.FindRefs(s)
+	var b strings.Builder
+	at := 0
+	for _, r := range refs {
+		b.WriteString(s[at:r.Start])
+		at = r.End
+	}
+	tail := s[at:]
+	// A line the bound cut: "[attached: " with no "]" after it, at the end.
+	if strings.HasSuffix(tail, "…") {
+		if i := strings.LastIndex(tail, "[attached: "); i >= 0 && !strings.Contains(tail[i:], "]") {
+			tail = tail[:i] + "…"
+		}
+	}
+	b.WriteString(tail)
+	return strings.Join(strings.Fields(b.String()), " "), refs
 }
