@@ -59,12 +59,17 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"It is not a claim: a link does not say the session still holds the task (task_get shows claims). [] means no such " +
 				"link; an opencode session's is always [] today, because muster links only Claude Code sessions from claimants. " +
 				fleetFields +
-				"active_within_hours lists only recently active sessions. " +
-				"Use focus_search to find one by topic." + sessionCardToolNote + focusUntrustedTail,
+				"active_within_hours lists only recently active sessions. Sessions come newest-active first. " +
+				"Use focus_search to find one by topic. " + pagedListToolNote + sessionCardToolNote + focusUntrustedTail,
 			Parameters: objSchema(map[string]any{
 				"active_within_hours": intProp("Only sessions active within this many hours (1-720): a mirrored session by its "+
 					"window's last activity, a dispatched agent by the later of its start and its focus's last write. "+
 					"A session whose activity is unknown is left out.", 1, fleetListMaxHours),
+				"limit":  intProp("At most this many sessions on the page (full: default 20; compact: default 50; at most 100).", 1, fleetListMax),
+				"cursor": strProp("The next_cursor of the previous answer, exactly as given, for the next page; leave it out for the first page."),
+				"view": map[string]any{"type": "string", "enum": []string{viewCompact, viewFull},
+					"description": "compact: one line per session (id | name | status and state | last activity | focus | declared tasks). " +
+						"full: the whole row described above. Default: full for 20 sessions or fewer, compact past that."},
 			})},
 		{Type: "function", Name: focusSearchToolName,
 			Description: "Full-text search over your owner's sessions' focus (what each is working on). Returns the best " +
@@ -178,9 +183,13 @@ const fleetListUntrustedNote = focus.UntrustedTasksNote + "; linked_tasks titles
 // history's retention.
 const fleetListMaxHours = 720
 
-// fleetListFilter is fleet_list's arguments: which rows to keep.
+// fleetListFilter is fleet_list's arguments: which rows to keep, and which
+// page of them to show, how (chief_paging.go).
 type fleetListFilter struct {
-	ActiveWithinHours int `json:"active_within_hours"`
+	ActiveWithinHours int    `json:"active_within_hours"`
+	Limit             int    `json:"limit"`
+	Cursor            string `json:"cursor"`
+	View              string `json:"view"`
 }
 
 // keep reports whether a row last active at (zero: unknown) passes f at now.
@@ -190,58 +199,166 @@ func (f fleetListFilter) keep(at, now time.Time) bool {
 	return f.ActiveWithinHours == 0 || (!at.IsZero() && now.Sub(at) <= time.Duration(f.ActiveWithinHours)*time.Hour)
 }
 
+// fleet_list's pages: full rows up to fleetListFullUpTo sessions by default
+// (then compact), fleetListDefault full rows or fleetListCompactDefault
+// compact lines a page unless limit says otherwise (at most fleetListMax),
+// and never more than fleetListMaxBytes (the cut says so, with a cursor).
+const (
+	fleetListFullUpTo       = 20
+	fleetListDefault        = 20
+	fleetListCompactDefault = 50
+	fleetListMax            = 100
+	fleetListMaxBytes       = 32 << 10
+)
+
 func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 	var f fleetListFilter
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &f); err != nil || f.ActiveWithinHours < 0 || f.ActiveWithinHours > fleetListMaxHours {
-		return toolErr("arguments are {active_within_hours?: 1-%d}", fleetListMaxHours)
+		return toolErr("arguments are {active_within_hours?: 1-%d, limit?, cursor?, view?: compact|full}", fleetListMaxHours)
+	}
+	cur, err := decodePageCursor(fleetListToolName, f.Cursor)
+	if err != nil {
+		return toolErr("%s", err.Error())
+	}
+	if _, err := resolveView(f.View, nil, 0, 0); err != nil {
+		return toolErr("%s", err.Error())
 	}
 	fr, err := s.readFleet(ctx, f)
 	if err != nil {
 		return toolErr("could not list agents")
 	}
-	rows := make([]fleetListRow, 0, len(fr.subjects))
-	var mirrorKeys []string
-	mirrorRows := map[string]int{} // session key -> its row's index
-	budget := fleetOwnerReadsPerCall
-	unread := 0
-	for _, sub := range fr.subjects {
-		r := sub.row
-		if fr.stateOn {
-			r.State = sub.state
-		}
-		if ep := sub.episode; ep != nil {
-			r.Episode = &fleetListEpisode{ID: ep.ID, Since: ep.OpenedAt.UTC().Format(time.RFC3339), JevLabel: ep.Jev.Label}
-			if facts, ok := s.ownerFactsOf(ctx, sub, &budget); ok {
-				if !facts.lastOwner.IsZero() {
-					r.LastOwnerMessageAt = facts.lastOwner.UTC().Format(time.RFC3339)
-				}
-				n := facts.sinceOwner
-				r.ChiefTextsSinceOwner = &n
-			} else {
-				unread++
-			}
-		}
-		if sub.prsRead {
-			prs := sub.prs
-			r.PRs = &prs
-		}
-		if sub.kind == chiefnudge.KindMirror {
-			mirrorKeys = append(mirrorKeys, sub.key)
-			mirrorRows[sub.key] = len(rows)
-		}
-		rows = append(rows, r)
+	subs := fr.subjects
+	sortPage(subs, fleetSubject.pageKey)
+	keys := make([]pageKey, len(subs))
+	for i, sub := range subs {
+		keys[i] = sub.pageKey()
 	}
-	out := map[string]any{"untrusted": fleetListUntrustedNote, "sessions": rows}
-	if !s.attachLinkedTasks(ctx, rows, mirrorKeys, mirrorRows) {
-		out["linked_tasks_unavailable"] = "could not read the sessions' linked tasks"
+	view, _ := resolveView(f.View, cur, len(subs), fleetListFullUpTo)
+	limit := fleetListDefault
+	if view == viewCompact {
+		limit = fleetListCompactDefault
+	}
+	if f.Limit > 0 {
+		limit = min(f.Limit, fleetListMax)
+	}
+	start := pageStart(keys, cur)
+	page := subs[start:min(start+limit, len(subs))]
+	now := s.now()
+
+	out := map[string]any{"untrusted": fleetListUntrustedNote, "view": view, "total": len(subs)}
+	if moved := activeSinceFirstPage(keys, start, cur); len(moved) > 0 {
+		out["active_since_first_page"] = moved
 	}
 	if s.ext.FleetDigest && !fr.stateOn {
 		out["state_unavailable"] = fleetStateUnavailable
 	}
-	if unread > 0 {
-		out["owner_facts_unread"] = unread
+	var rows []any
+	if view == viewCompact {
+		// No owner-facts transcript read and no linked-task read: a compact
+		// line carries neither.
+		for _, sub := range page {
+			rows = append(rows, fleetCompactLine(sub, fr.stateOn, now))
+		}
+	} else {
+		full := make([]fleetListRow, 0, len(page))
+		var mirrorKeys []string
+		mirrorRows := map[string]int{} // session key -> its row's index
+		budget := fleetOwnerReadsPerCall
+		unread := 0
+		for _, sub := range page {
+			r := sub.row
+			if fr.stateOn {
+				r.State = sub.state
+			}
+			if ep := sub.episode; ep != nil {
+				r.Episode = &fleetListEpisode{ID: ep.ID, Since: ep.OpenedAt.UTC().Format(time.RFC3339), JevLabel: ep.Jev.Label}
+				if facts, ok := s.ownerFactsOf(ctx, sub, &budget); ok {
+					if !facts.lastOwner.IsZero() {
+						r.LastOwnerMessageAt = facts.lastOwner.UTC().Format(time.RFC3339)
+					}
+					n := facts.sinceOwner
+					r.ChiefTextsSinceOwner = &n
+				} else {
+					unread++
+				}
+			}
+			if sub.prsRead {
+				prs := sub.prs
+				r.PRs = &prs
+			}
+			if sub.kind == chiefnudge.KindMirror {
+				mirrorKeys = append(mirrorKeys, sub.key)
+				mirrorRows[sub.key] = len(full)
+			}
+			full = append(full, r)
+		}
+		if !s.attachLinkedTasks(ctx, full, mirrorKeys, mirrorRows) {
+			out["linked_tasks_unavailable"] = "could not read the sessions' linked tasks"
+		}
+		if unread > 0 {
+			out["owner_facts_unread"] = unread
+		}
+		for _, r := range full {
+			rows = append(rows, r)
+		}
+	}
+	size := len(toolJSON(out)) + len(`,"sessions":[]`)
+	shownRows := []any{}
+	for _, r := range rows {
+		n := len(toolJSON(r)) + 1
+		// 🔴 THE HARD CAP, with room for the marker; at least one row, so a
+		// page is never empty while sessions remain.
+		if len(shownRows) > 0 && size+n > fleetListMaxBytes-overviewMarkerRoom {
+			break
+		}
+		size += n
+		shownRows = append(shownRows, r)
+	}
+	out["sessions"] = shownRows
+	if shown := start + len(shownRows); shown < len(subs) {
+		next := nextPageCursor(fleetListToolName, keys[shown-1], view, cur, now)
+		out["next_cursor"] = next
+		out["truncated"] = pageMarker(len(subs)-shown, start+1, shown, len(subs), next)
 	}
 	return toolJSON(out)
+}
+
+// fleetCompactLine is sub as ONE terse line: id, stable name (and a
+// dispatched agent's code), status and fleet state, last activity, focus,
+// and the tasks it declared. E.g.
+//
+//	mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41
+func fleetCompactLine(sub fleetSubject, stateOn bool, now time.Time) string {
+	r := sub.row
+	name := oneLineText(r.Name)
+	if r.Code != "" && r.Code != r.Name {
+		name += " (code " + r.Code + ")"
+	}
+	status := r.Status
+	if stateOn && sub.state != "" {
+		status += ", " + sub.state
+	}
+	active := "active " + agoText(sub.activeAt, now)
+	if sub.activeAt.IsZero() {
+		active = "activity unknown"
+	}
+	focusPart := ""
+	if t := oneLineText(r.Focus); t != "" {
+		focusPart = "focus: " + cutRunes(t, compactFocusRunes)
+		if r.Age != "" {
+			focusPart += " (" + r.Age + " old)"
+		}
+	} else if r.FocusProblem != "" {
+		focusPart = "no focus: " + r.FocusProblem
+	}
+	tasks := ""
+	switch {
+	case len(r.Keys) > 0:
+		tasks = "tasks: " + strings.Join(r.Keys, ", ")
+	case r.None != "":
+		tasks = "untracked: " + cutRunes(oneLineText(r.None), compactFocusRunes)
+	}
+	return compactLine(r.ID, name, status, active, focusPart, tasks)
 }
 
 // fleetListEpisode is a fleet_list row's open stop.
