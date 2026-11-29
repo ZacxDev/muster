@@ -177,7 +177,13 @@ func webp(n byte) []byte { return append(append([]byte(nil), outWebPBytes...), n
 // contentWorld is an outbound world with the content tables wiped after.
 func newContentWorld(t *testing.T) *outboundWorld {
 	t.Helper()
-	w := newOutboundWorld(t, true)
+	return newContentWorldWith(t, outboundFixture{})
+}
+
+// newContentWorldWith is newContentWorld with fixture fx (pushes, …).
+func newContentWorldWith(t *testing.T, fx outboundFixture) *outboundWorld {
+	t.Helper()
+	w := newOutboundWorldWith(t, true, fx)
 	t.Cleanup(func() {
 		dsn := dbtest.DSN(t)
 		dbtest.OwnerExec(t, dsn, `DELETE FROM plugin_reply_drafts WHERE content_entry_id IS NOT NULL`)

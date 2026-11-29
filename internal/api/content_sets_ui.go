@@ -181,7 +181,7 @@ func (s *Server) readContentCards(ctx context.Context) (pending, review []plugin
 	if !ok {
 		return nil, nil
 	}
-	sets, err := ps.ContentSets(ctx, "", []string{plugins.ContentSetPending, plugins.ContentSetApproved}, 50)
+	sets, err := ps.ContentSets(ctx, "", []string{plugins.ContentSetPending, plugins.ContentSetApproved}, 200)
 	if err != nil {
 		s.logger.Printf("asks: content sets: %v", err)
 		return nil, nil
@@ -346,9 +346,9 @@ func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
 // set with entries in their veto window — the owner's only chance to see
 // media bound after the approval — saying which entries, when each window
 // ends, and where to veto. 🔴 ITS KEY NAMES THE NEWEST BINDING, so a new
-// binding or a re-binding is a new item and pushes again (the attention
-// sweep pushes a key it has not seen), rather than folding silently into a
-// notification already shown.
+// binding or a re-binding is a new key. The attention sweep does NOT push a
+// plugin item: notifyContentReview does, once per key, from the binding and
+// from the set's approval.
 func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []attentionItem {
 	var out []attentionItem
 	for _, cs := range review {
@@ -373,6 +373,29 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 			pushText: title + ": new media on " + n + " scheduled posts (" + strings.Join(parts, "; ") + "). Veto on the Asks page before the window ends."})
 	}
 	return out
+}
+
+// notifyContentReview pushes set id's review item (contentReviewAttentionItems)
+// to its owner's devices, under the attention toggle (attentionNotify), when
+// that item's key has not been pushed before: so once when it first appears
+// (media bound on an approved set, or a set approved with media bound) and
+// again on every new key (a new binding or a re-binding), never twice for one
+// key. Read as ctx's principal; a set it cannot read pushes nothing.
+func (s *Server) notifyContentReview(ctx context.Context, id int64) {
+	ps, ok := s.contentStore()
+	if !ok {
+		return
+	}
+	cs, err := ps.ContentSet(ctx, id)
+	if err != nil || cs.Status != plugins.ContentSetApproved {
+		return
+	}
+	for _, it := range contentReviewAttentionItems([]plugins.ContentSet{cs}, time.Now()) {
+		if _, pushed := s.contentReviewPushed.LoadOrStore(it.Key, true); pushed {
+			continue
+		}
+		s.attentionNotify(cs.OwnerID, it)
+	}
 }
 
 // contentReviewKey is set id's review item key, naming its newest binding.

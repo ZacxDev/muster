@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -395,5 +397,83 @@ func TestThePluginReadsItsOwnEntrysMediaOnly(t *testing.T) {
 	time.Sleep(time.Until(short.ExpiresAt) + 50*time.Millisecond)
 	if res := get(w.tok, short.Entries[0].ID, 1); res.StatusCode != http.StatusConflict {
 		t.Errorf("a medium of an EXPIRED set: %d; want 409", res.StatusCode)
+	}
+}
+
+// TestTheVetoWindowIsPushed (round 2): binding an approved set's entry's
+// media DELIVERS a push to the owner's device — tagged by the review item's
+// key, naming the entry and its window — and a re-binding delivers another
+// under a new tag; the same media bound again (no new binding) delivers
+// nothing more. CONTROL: approving the set before any media pushes no review.
+func TestTheVetoWindowIsPushed(t *testing.T) {
+	w := newContentWorldWith(t, outboundFixture{pushes: true})
+	reviews := func() []push.Payload {
+		w.srv.WaitForPushes()
+		var out []push.Payload
+		for _, p := range w.pusher.to(retryEP) {
+			if strings.HasPrefix(p.Tag, attentionTag("content-review-")) {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
+	w.approveSet(t, cs.ID)
+	if got := reviews(); len(got) != 0 {
+		t.Fatalf("control: %d review pushes before any media; want 0", len(got))
+	}
+	first, second := webp(21), webp(22)
+	w.bindMedia(t, cs.Entries[0].ID, 0, first)
+	got := reviews()
+	if len(got) != 1 || !strings.Contains(got[0].Body, "d-001") || !strings.Contains(got[0].Body, "veto until") {
+		t.Fatalf("after the binding: %d review pushes %+v; want 1 naming d-001 and its window", len(got), got)
+	}
+	w.bindMedia(t, cs.Entries[0].ID, 0, first) // the same media: no new binding
+	if n := len(reviews()); n != 1 {
+		t.Fatalf("the same media bound again: %d review pushes; want still 1", n)
+	}
+	time.Sleep(2 * time.Millisecond)
+	w.bindMedia(t, cs.Entries[0].ID, 0, second)
+	got = reviews()
+	if len(got) != 2 || got[1].Tag == got[0].Tag {
+		t.Fatalf("after a re-binding: %d review pushes %+v; want 2 under different tags", len(got), got)
+	}
+}
+
+// TestAContentSetsTokenDoesOnlyThat (round 2): a personal token of scope
+// content-sets creates a set, binds an entry's media and reads the sets back
+// — and nothing else (403 naming its scope on any other route). CONTROL: the
+// full personal token still does all three (every other content-set test
+// uses it).
+func TestAContentSetsTokenDoesOnlyThat(t *testing.T) {
+	w := newContentWorld(t)
+	tok, _, err := apitokens.NewPG(w.f.pool).Create(asUser(1), "content-job", 0, apitokens.ScopeContentSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = w.f.pool.Exec(authz.System(context.Background()), `DELETE FROM api_tokens WHERE name = 'content-job'`)
+	})
+	body, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "Posts", "veto_hours": 24, "entries": []contentEntryIn{entry("d-001", "Hello.")}})
+	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(body), bearerTok(tok))
+	var cs plugins.ContentSet
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &cs) != nil {
+		t.Fatalf("a content-sets token creating a set: %d %s; want 201", rec.Code, rec.Body.String())
+	}
+	cs, _ = w.ps.ContentSet(w.ctx, cs.ID)
+	data, ct := multipartMedia(webp(31))
+	if code := w.do("POST", "/api/content-entries/"+strconv.FormatInt(cs.Entries[0].ID, 10)+"/media", data, func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Content-Type", ct)
+	}).Code; code != http.StatusOK {
+		t.Fatalf("a content-sets token binding media: %d; want 200", code)
+	}
+	if rec := w.do("GET", "/api/content-sets", "", bearerTok(tok)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":`+strconv.FormatInt(cs.ID, 10)) {
+		t.Fatalf("a content-sets token reading the sets: %d", rec.Code)
+	}
+	for _, path := range []string{"/api/tasks", "/api/whoami", "/api/agents"} {
+		if rec := w.do("GET", path, "", bearerTok(tok)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "content-sets token reaches only") {
+			t.Errorf("a content-sets token on GET %s: %d %s; want 403 naming its scope", path, rec.Code, rec.Body.String())
+		}
 	}
 }

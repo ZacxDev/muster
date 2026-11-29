@@ -183,6 +183,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		"summary":       {"GET /api/attention/summary": true},
 		"agent-create":  {"POST /api/agents": true},
 		"account-usage": {"GET /api/cc-accounts/usage": true},
+		// migration 0195: what a job that builds and binds content sets holds
+		"content-sets": {"POST /api/plugins/{plugin}/content-sets": true, "POST /api/content-entries/{id}/media": true, "GET /api/content-sets": true},
 	}
 	if !reflect.DeepEqual(tokenScopeRoutes, want) {
 		t.Fatalf("tokenScopeRoutes = %v; want %v", tokenScopeRoutes, want)

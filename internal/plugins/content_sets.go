@@ -62,7 +62,9 @@ const (
 
 // Bounds of a content set.
 const (
-	// MaxContentSetDays is the longest a set may live (0195's CHECK).
+	// MaxContentSetDays is the longest a set may live, as absolute time
+	// (MaxContentSetDays*24 hours: 0195's CHECK says 4320 hours, never
+	// calendar days, which a DST change makes an hour short).
 	MaxContentSetDays = 180
 	// DefaultVetoHours and MaxVetoHours bound an entry's veto window.
 	DefaultVetoHours = 72

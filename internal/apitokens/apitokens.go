@@ -71,6 +71,12 @@ const (
 	// (migration 0109): the read-only view of the owner's Claude accounts'
 	// utilization, for a service that should read that and reach nothing else.
 	ScopeAccountUsage = "account-usage"
+	// ScopeContentSets reaches the owner's content-set writes and their read
+	// back — POST /api/plugins/{plugin}/content-sets, POST
+	// /api/content-entries/{id}/media and GET /api/content-sets — and
+	// nothing else (migration 0195): what a job that builds and binds a set
+	// holds. A full token reaches them too.
+	ScopeContentSets = "content-sets"
 )
 
 // MaxNameLen bounds a token's label, in characters.
@@ -94,8 +100,8 @@ var (
 	// ErrNoUser: a management call with no user principal on its context (or
 	// with the System principal, which is nobody's).
 	ErrNoUser = errors.New("apitokens: no user principal on this context")
-	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate or
-	// ScopeAccountUsage.
+	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate,
+	// ScopeAccountUsage or ScopeContentSets.
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
@@ -274,6 +280,8 @@ func CleanScope(scope string) (string, error) {
 		return ScopeAgentCreate, nil
 	case ScopeAccountUsage:
 		return ScopeAccountUsage, nil
+	case ScopeContentSets:
+		return ScopeContentSets, nil
 	}
 	return "", ErrBadScope
 }

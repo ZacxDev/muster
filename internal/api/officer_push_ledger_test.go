@@ -71,6 +71,7 @@ var notOfficerRouted = map[string]string{
 	"push_order.go Server.goNotifyOrdered -> goNotify":                    "a wrapper: its callers are on this ledger",
 	"push_order.go Server.withdrawSettled -> goNotifyOrdered":             "a withdrawal (resolved), and its re-send: never a new notification",
 	"attention.go Server.attentionNotify -> goNotify":                     "a wrapper: its callers are on this ledger",
+	"content_sets_ui.go Server.notifyContentReview -> attentionNotify":    "a content set's veto window: reached from the owner's own media binding (a personal token only, personalOwnerRefusal) and the owner's approval of the set (decideContentSetAs refuses an officer); no officer reaches it",
 	"attention_suggest.go Server.askFiled -> attentionNotify":             "a wrapper: its callers are on this ledger (an officer's own asks come through officerAskFiled)",
 	"attention_suggest.go Server.proposalCardFiled -> attentionNotify":    "a wrapper: its callers are on this ledger",
 	"attention_suggest.go Server.repushAsk -> goNotify":                   "a re-push of a filed ask (its suggestions), under the tag askFiled's push already took; an officer's opens officerDecisionCard (attentionNotification)",

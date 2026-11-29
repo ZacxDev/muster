@@ -134,6 +134,9 @@ func (s *Server) decideContentSetAs(ctx context.Context, id int64, dec plugins.C
 		return cur, &draftRefusal{http.StatusInternalServerError, "The decision could not be recorded.", asksTabDrafts}
 	}
 	s.attentionChanged(cs.OwnerID, contentSetKey(cs.ID))
+	if cs.Status == plugins.ContentSetApproved {
+		s.notifyContentReview(ctx, cs.ID) // media bound before the approval are in their window now
+	}
 	s.logger.Printf("plugins: content set %d %s via %s (%d entries)", cs.ID, cs.Status, dec.Via, len(cs.Entries))
 	return cs, nil
 }
@@ -578,6 +581,7 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request) {
 		cleanup(media) // the same media again: the stored binding is the answer
 	}
 	s.attentionChanged(e.OwnerID, contentSetKey(e.SetID))
+	s.notifyContentReview(r.Context(), e.SetID) // a new binding of an approved set's entry: its veto window opens
 	s.writeJSON(w, http.StatusOK, map[string]any{"id": e.ID, "key": e.Key, "media_sha256": e.MediaSHA256, "media_bound_at": e.MediaBoundAt})
 }
 

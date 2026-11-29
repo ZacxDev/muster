@@ -166,6 +166,13 @@ const AgentCreateTokenRefusal = "an agent-create token reaches only " + apiAgent
 // route other than GET /api/cc-accounts/usage.
 const AccountUsageTokenRefusal = "an account-usage token reaches only GET " + CCAccountUsagePath + "; use a full-access token for anything else"
 
+// ContentSetsTokenRefusal is the 403 body a content-sets token gets on any
+// route other than the content-set writes and their read back.
+const ContentSetsTokenRefusal = "a content-sets token reaches only " + contentSetsAPIRoutesText + "; use a full-access token for anything else"
+
+// contentSetsAPIRoutesText is the content-sets scope's routes, as its words name them.
+const contentSetsAPIRoutesText = "POST " + contentSetsAPIPath + ", POST " + contentEntryMediaAPIPath + " and GET " + contentSetsListAPIPath
+
 // scopedTokenRefusal is the 403 body for a token of scope refused on the route
 // matched by pattern: ONE function, so each scope's sentence names what that
 // scope actually reaches and what to mint instead.
@@ -177,6 +184,8 @@ func scopedTokenRefusal(scope, pattern string) string {
 		return AgentCreateTokenRefusal
 	case scope == apitokens.ScopeAccountUsage:
 		return AccountUsageTokenRefusal
+	case scope == apitokens.ScopeContentSets:
+		return ContentSetsTokenRefusal
 	}
 	return ScopedTokenRefusal
 }
@@ -195,6 +204,11 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// The account-usage scope (migration 0109): the one read a usage reader
 	// needs (cc_usage.go). A full token reaches it too.
 	apitokens.ScopeAccountUsage: {"GET " + CCAccountUsagePath: true},
+	// The content-sets scope (migration 0195, content_sets.go): creating a
+	// set, binding an entry's media, and reading the sets back — what a job
+	// that builds the posts holds instead of a full token. A full token
+	// reaches them too.
+	apitokens.ScopeContentSets: {"POST " + contentSetsAPIPath: true, "POST " + contentEntryMediaAPIPath: true, "GET " + contentSetsListAPIPath: true},
 }
 
 // explicitScopeRoutes are the patterns a FULL token does not reach: each is
@@ -370,6 +384,7 @@ const (
 	scopeLabelSummary      = "Bar summary only"
 	scopeLabelAgentCreate  = "Start agents only"
 	scopeLabelAccountUsage = "Read Claude usage only"
+	scopeLabelContentSets  = "Content sets only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -386,7 +401,8 @@ const (
 var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelSummary + ": GET " + attentionSummaryPath + "\n" +
 	scopeLabelAgentCreate + ": POST /api/agents\n" +
-	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath
+	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath + "\n" +
+	scopeLabelContentSets + ": " + contentSetsAPIRoutesText
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -398,6 +414,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelAgentCreate
 	case apitokens.ScopeAccountUsage:
 		return scopeLabelAccountUsage
+	case apitokens.ScopeContentSets:
+		return scopeLabelContentSets
 	}
 	return scopeLabelSummary
 }
@@ -444,6 +462,8 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelAgentCreate + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5">
 ` + scopeLabelAccountUsage + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5">
+` + scopeLabelContentSets + ` (creates content sets and binds their media, and nothing else)</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",

@@ -232,6 +232,9 @@ type Server struct {
 	// graceful shutdown can wait for them. Add happens on the CALLER's
 	// goroutine; see goNotify.
 	pushInFlight sync.WaitGroup
+	// contentReviewPushed is every content-review attention key already
+	// pushed (content_sets_ui.go notifyContentReview): one push per key.
+	contentReviewPushed sync.Map
 	// pluginInFlight registers every plugin message delivery started by the
 	// message route (plugins.go), so shutdown waits for each to record its
 	// outcome; pluginDeliverer is built by UseExtensions (nil: none wired).

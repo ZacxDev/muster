@@ -50,7 +50,12 @@
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image reads none of it.
--- The drafts filed for an entry stay, as ordinary outbound drafts):
+-- The drafts filed for an entry stay, as ordinary outbound drafts). Delete
+-- the content-sets tokens first (an older image's narrower CHECK refuses
+-- them), then restore 0109's scope CHECK:
+--   DELETE FROM public.api_tokens WHERE scope = 'content-sets';
+--   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
+--   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage'));
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_content_entry_fkey;
 --   DROP TRIGGER IF EXISTS content_entry_fixed ON public.plugin_reply_drafts;
 --   DROP FUNCTION IF EXISTS public.muster_draft_content_entry_fixed();
@@ -90,7 +95,10 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_sets (
     -- officer is checked to be defined when the set is created (Go): not a
     -- foreign key, so an officer's definition can be replaced as ever
     CONSTRAINT plugin_content_sets_officer_shape CHECK (officer ~ '^[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$'),
-    CONSTRAINT plugin_content_sets_expiry CHECK (expires_at > created_at AND expires_at <= created_at + interval '180 days'),
+    -- 180 days as ABSOLUTE time (4320 hours), as Go computes it: an interval
+    -- of '180 days' is calendar days in the SESSION's time zone, an hour short
+    -- across a DST change, and refused every default expiry there
+    CONSTRAINT plugin_content_sets_expiry CHECK (expires_at > created_at AND expires_at <= created_at + interval '4320 hours'),
     CONSTRAINT plugin_content_sets_decided CHECK ((status = 'pending') = (decided_at IS NULL)),
     CONSTRAINT plugin_content_sets_suspended CHECK ((status = 'suspended') = (suspended_at IS NOT NULL))
 );
@@ -245,6 +253,14 @@ $$;
 DROP TRIGGER IF EXISTS content_entry_guard ON public.plugin_content_entries;
 CREATE TRIGGER content_entry_guard BEFORE UPDATE ON public.plugin_content_entries
     FOR EACH ROW EXECUTE FUNCTION public.muster_content_entry_guard();
+
+-- The 'content-sets' personal API token scope (internal/apitokens
+-- ScopeContentSets): it reaches only the content-set writes and their read
+-- back (internal/api tokenScopeRoutes), so a job that builds and binds a set
+-- holds no full token. 0109's CHECK, widened by one value.
+ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
+ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check
+    CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets'));
 
 -- The entry an outbound draft was filed for.
 ALTER TABLE public.plugin_reply_drafts ADD COLUMN IF NOT EXISTS content_entry_id BIGINT;

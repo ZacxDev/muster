@@ -1200,6 +1200,9 @@ U+FE0F/U+FE0E directly after a character with an emoji or text presentation
 after a letter or a space, a joiner that joins no emoji — each is refused, as
 is every other hidden character (tag characters, flag-tag sequences
 included). Note that the screen's NFKC folds `™` to `TM`, so `™️` is refused.
+⚠ A digit, `#` or `*` may carry a selector even with no keycap after it (`1️`):
+the one place a lone selector is taken; it adds no character a reader cannot
+see beside the digit, and the card spells it out.
 
 ##### Venue rules
 
@@ -1723,7 +1726,10 @@ venue's rules (above) when the set is created, so an entry that could never
 be filed is refused then, naming its key.
 
 1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with **your own
-   personal API token** (`mst_…`), or `muster content-set put <plugin> --file
+   personal API token** (`mst_…`): a full one, or one of scope
+   **`content-sets`** ([auth.md](auth.md)), which reaches only this, the media
+   binding below and `GET /api/content-sets` — what a scheduled job should
+   hold. Or `muster content-set put <plugin> --file
    set.json` with `MUSTER_TOKEN` set to it. It is **pending**. Every other
    credential is refused 403: the shared hook token (any process holding it,
    the chief or a host officer included, acts as user 1), an agent's or an

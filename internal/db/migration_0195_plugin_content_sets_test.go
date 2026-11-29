@@ -236,3 +236,37 @@ func TestMigration0195TeamApproverRule(t *testing.T) {
 		t.Fatalf("control: another manager approving it: %v", err)
 	}
 }
+
+// TestMigration0195ExpiryIsAbsoluteAcrossDST (round 2): a set's longest life
+// is 180×24 hours of ABSOLUTE time, as Go computes the default expiry — also
+// in a session whose time zone has DST, across a DST change (spring forward
+// between February and July in America/Winnipeg). One second more is refused.
+func TestMigration0195ExpiryIsAbsoluteAcrossDST(t *testing.T) {
+	c := newContentFixture(t, "ms_0195_dst")
+	tx, err := c.f.pool.Begin(c.one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(c.one) }()
+	if _, err := tx.Exec(c.one, `SET LOCAL TIME ZONE 'America/Winnipeg'`); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(extra string) error {
+		_, err := tx.Exec(c.one, `SAVEPOINT s`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(c.one, `INSERT INTO plugin_content_sets (plugin_id, officer, title, set_sha256, created_at, expires_at)
+			VALUES ($1, 'marketing:example', 'DST', repeat('a', 64), '2000-02-01T12:00:00Z', '2000-02-01T12:00:00Z'::timestamptz + interval '4320 hours'`+extra+`)`, c.plugin)
+		if err != nil {
+			_, _ = tx.Exec(c.one, `ROLLBACK TO SAVEPOINT s`)
+		}
+		return err
+	}
+	if err := insert(""); err != nil {
+		t.Fatalf("a set living exactly 180×24 hours across a DST change in a DST session: %v", err)
+	}
+	if err := insert(" + interval '1 second'"); err == nil {
+		t.Error("a set living 180×24 hours and a second inserts")
+	}
+}
