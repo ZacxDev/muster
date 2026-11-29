@@ -55,6 +55,10 @@ task content. The field set is pinned by a test (`TestPayloadKeysArePinned` in
 - To `https://ping.musterchief.com/v1/ping`. `MUSTER_USAGE_PING_URL`
   (muster-server) or `MUSTER_MIRROR_USAGE_PING_URL` / `-usage-ping-url`
   (muster-mirror) sends it to a collector you host instead.
+- **The request passes through Cloudflare**, which proxies
+  `ping.musterchief.com`. Like any proxy in front of a website, Cloudflare sees
+  the sending machine's IP address and processes it under its own terms.
+  muster's collector, behind it, stores none (see below).
 - muster-server sends only with a database (where its install id lives).
 - A failure is harmless: one request with a 10-second timeout, no retry until
   the next day, nothing waits on it, and at most one log line per process.
@@ -74,6 +78,8 @@ a heartbeat can be read:
   replaces the row.
 - It **never reads, stores or logs the client's IP address**, and logs no
   request at all. Its table has no column for anything about the request.
+  (The Cloudflare proxy in front of it does see the address; the collector
+  does not keep it.)
 - Rows are deleted after **180 days**.
 - Its only read side is aggregate counts (installs and active hosts per day, by
   version and deploy mode, for the last 1-90 days) behind a bearer token, for
