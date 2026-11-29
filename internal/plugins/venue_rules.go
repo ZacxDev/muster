@@ -229,12 +229,94 @@ func CheckVenueRules(venue, targetKind, body string, media int) error {
 
 // ImageSize is the width and height of an image's bytes (a JPEG or a PNG),
 // or ok false when they do not decode as one.
+//
+// 🔴 THE SIZE AS SHOWN, NOT AS STORED: a JPEG whose EXIF orientation is 5 to
+// 8 (a phone photo taken sideways) is stored rotated by a quarter turn and
+// shown upright, so its width and height are swapped — or a portrait photo
+// would be judged landscape, and the other way round (jpegOrientation).
 func ImageSize(b []byte) (width, height int, ok bool) {
-	c, _, err := image.DecodeConfig(bytes.NewReader(b))
+	c, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || c.Width <= 0 || c.Height <= 0 {
 		return 0, 0, false
 	}
+	if format == "jpeg" {
+		if o := jpegOrientation(b); o >= 5 && o <= 8 {
+			return c.Height, c.Width, true
+		}
+	}
 	return c.Width, c.Height, true
+}
+
+// jpegOrientation is a JPEG's EXIF orientation (1-8), or 0 when it carries
+// none or its EXIF cannot be read: the first APP1 "Exif" segment before the
+// image data, its TIFF header and IFD0's tag 0x0112 (a SHORT).
+func jpegOrientation(b []byte) int {
+	if len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+		return 0
+	}
+	for i := 2; i+4 <= len(b); {
+		if b[i] != 0xFF {
+			return 0
+		}
+		m := b[i+1]
+		if m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7) {
+			i += 2
+			continue
+		}
+		if m == 0xDA || m == 0xD9 { // the image data, or its end: no EXIF before it
+			return 0
+		}
+		n := int(b[i+2])<<8 | int(b[i+3])
+		if n < 2 || i+2+n > len(b) {
+			return 0
+		}
+		seg := b[i+4 : i+2+n]
+		if m == 0xE1 && len(seg) >= 6 && string(seg[:6]) == "Exif\x00\x00" {
+			return tiffOrientation(seg[6:])
+		}
+		i += 2 + n
+	}
+	return 0
+}
+
+// tiffOrientation is a TIFF block's IFD0 orientation tag (0 for none).
+func tiffOrientation(t []byte) int {
+	if len(t) < 8 {
+		return 0
+	}
+	var u16 func([]byte) int
+	var u32 func([]byte) int
+	switch string(t[:2]) {
+	case "II":
+		u16 = func(p []byte) int { return int(p[0]) | int(p[1])<<8 }
+		u32 = func(p []byte) int { return int(p[0]) | int(p[1])<<8 | int(p[2])<<16 | int(p[3])<<24 }
+	case "MM":
+		u16 = func(p []byte) int { return int(p[0])<<8 | int(p[1]) }
+		u32 = func(p []byte) int { return int(p[0])<<24 | int(p[1])<<16 | int(p[2])<<8 | int(p[3]) }
+	default:
+		return 0
+	}
+	if u16(t[2:4]) != 42 {
+		return 0
+	}
+	off := u32(t[4:8])
+	if off < 8 || off+2 > len(t) {
+		return 0
+	}
+	count := u16(t[off : off+2])
+	for k := 0; k < count; k++ {
+		e := off + 2 + 12*k
+		if e+12 > len(t) {
+			return 0
+		}
+		if u16(t[e:e+2]) == 0x0112 && u16(t[e+2:e+4]) == 3 {
+			if v := u16(t[e+8 : e+10]); v >= 1 && v <= 8 {
+				return v
+			}
+			return 0
+		}
+	}
+	return 0
 }
 
 // CheckVenueMedia refuses (ErrInvalid) one uploaded medium of an outbound

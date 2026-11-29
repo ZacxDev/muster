@@ -12,8 +12,9 @@ import (
 // refs is refused by plugin_reply_drafts_outbound_shape (the control: the
 // bound was 4). At 0195 a post with 10 inserts and one with 11 is still
 // refused; every other rule of the shape still holds (a like carries no
-// media). The header's ROLLBACK runs as written once no draft carries more
-// than 4, and the file applies again after it.
+// media). The header's ROLLBACK runs as written — the draft with 10 media
+// is settled, not deleted, and kept through it — and the file applies again
+// after it.
 func TestMigration0195OutboundMediaTen(t *testing.T) {
 	ctx := ctx0006(t)
 	pool := freshAt(ctx, t, "ms_0195_media_ten", 194)
@@ -56,13 +57,20 @@ func TestMigration0195OutboundMediaTen(t *testing.T) {
 		t.Error("0195 dropped a rule it should have kept: a like with a medium inserts")
 	}
 
-	// The header's ROLLBACK, as written, once no draft carries more than 4.
-	mustExec(ctx, t, pool, `DELETE FROM plugin_reply_drafts WHERE cardinality(media_refs) > 4`)
+	// The header's ROLLBACK, as written: settle (here, reject) the drafts with
+	// more than 4 media, keep them, re-add 0132's shape NOT VALID.
+	mustExec(ctx, t, pool, `UPDATE plugin_reply_drafts SET status = 'rejected', decided_at = now()
+		WHERE cardinality(media_refs) > 4 AND status IN ('pending', 'approved')`)
 	mustExec(ctx, t, pool, `ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_outbound_shape`)
-	mustExec(ctx, t, pool, outboundShapeOf(t, "0132_officer_contacts.sql"))
+	shape := outboundShapeOf(t, "0132_officer_contacts.sql")
+	mustExec(ctx, t, pool, strings.TrimSuffix(shape, ";")+" NOT VALID;")
 	mustExec(ctx, t, pool, `DELETE FROM schema_migrations WHERE version = 195`)
 	if err := post("post", 5); err == nil {
 		t.Error("after the rollback a post with 5 media inserts")
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM plugin_reply_drafts WHERE cardinality(media_refs) > 4`).Scan(&kept); err != nil || kept == 0 {
+		t.Errorf("the rollback lost the settled drafts with more than 4 media: %d kept (%v)", kept, err)
 	}
 	mustExec(ctx, t, pool, readMigration(t, "0195_outbound_media_ten.sql"))
 	if err := post("post", 10); err != nil {

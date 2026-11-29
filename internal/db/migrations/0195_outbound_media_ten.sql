@@ -13,11 +13,19 @@
 -- Must apply after its predecessor, 0194_officer_charter_summary (the
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
--- ROLLBACK (after rolling the image back, and only once no outbound draft
--- carries more than 4 media: the narrower CHECK refuses to validate over one):
+-- ROLLBACK (before rolling the image back). Do NOT delete drafts. First
+-- SETTLE every live outbound draft with more than 4 media — let its plugin
+-- send it, or reject it on the Asks page — since an older image cannot send
+-- one; list them with
+--   SELECT id, status FROM public.plugin_reply_drafts
+--    WHERE cardinality(media_refs) > 4 AND status IN ('pending', 'approved');
+-- Settled rows stay as the record. Re-add 0132's constraint NOT VALID, so it
+-- binds new drafts only and keeps those rows:
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_outbound_shape;
---   <re-run 0132's ADD CONSTRAINT plugin_reply_drafts_outbound_shape statement as written>
+--   <0132's ADD CONSTRAINT plugin_reply_drafts_outbound_shape statement, with NOT VALID before its ";">
 --   DELETE FROM schema_migrations WHERE version = 195;
+-- ⚠ While such rows remain, an older image's --rls-on (which re-applies 0132
+-- VALIDATED) refuses: run it only after they are gone, or from this image.
 
 SET LOCAL lock_timeout = '3s';
 

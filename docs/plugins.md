@@ -1218,7 +1218,9 @@ outbound body's own cap (16 KiB) is far under facebook's.
 the filing holds each draft to its venue's own bound. The rules on a medium's
 **bytes** (its type, an image's width and height) are checked when
 the plugin uploads it at its check (`POST /plugin/v1/drafts/{id}/media`):
-muster reads the image's dimensions from the bytes, and an upload the venue
+muster reads the image's dimensions from the bytes (as shown: a JPEG whose
+EXIF orientation turns it a quarter, 5 to 8, has its width and height
+swapped), and an upload the venue
 cannot take is refused with `400` naming the rule, so the plugin can refuse
 the draft with that reason. An image's size is bound by muster's own cap on
 one image (5 MiB), which is under instagram's.
@@ -1359,8 +1361,9 @@ check the draft on the fields you will act on:
  "because_ref": "c_123", "media": []}
 ```
 
-`media` is in the order the officer gave, at most 4
-(a post or a reply only); each `ref` is `<angle>/<id>`, which the plugin
+`media` is in the order the officer gave, at most 10 on `instagram` and
+`facebook` and 4 on any other venue ([venue rules](#venue-rules); a post or a
+reply only); each `ref` is `<angle>/<id>`, which the plugin
 resolves on its own machine.
 
 #### `POST /plugin/v1/drafts/{id}/media`: upload one ref's bytes
