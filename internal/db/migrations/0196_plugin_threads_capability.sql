@@ -70,7 +70,7 @@
 --   ALTER TABLE public.plugin_pair_requests ADD CONSTRAINT plugin_pair_requests_capabilities_check
 --     CHECK (capabilities <@ ARRAY['messages', 'draft_checks', 'tasks']::text[]
 --            AND ('messages' = ANY (capabilities) OR 'tasks' = ANY (capabilities)));
---   DELETE FROM schema_migrations WHERE version = 195;
+--   DELETE FROM schema_migrations WHERE version = 196;
 -- (threads needs messages, so removing both never empties a set.)
 
 SET LOCAL lock_timeout = '3s';
