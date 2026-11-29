@@ -160,16 +160,16 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 }
 
 // terminalSession is the chat session an agent's Terminal view shows, by
-// its ?session= param: viewedSession — THE chat page's rule — whenever a
-// session is named or the agent is the chief. named false is a non-chief's
-// bare Terminal: every session of a non-chief runs in its pod's one CLI (only
-// the chief's sessions have runtimes, sessionRuntimesFor), so there is no
-// session to pick, and none is read or created for it.
+// its ?session= param: THE chat page's rule (pickViewedSession), READ-ONLY —
+// a Terminal elects no primary and opens no chat. named false is a
+// non-chief's bare Terminal (every session of a non-chief runs in its pod's
+// one CLI: only the chief's sessions have runtimes, sessionRuntimesFor, so
+// nothing is read for it), or a chat that does not exist yet: the primary CLI.
 func (s *Server) terminalSession(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, bool) {
 	if sessionParam == "" && !s.isChiefAgent(ctx, a) {
 		return agents.ChatSession{}, false
 	}
-	return s.viewedSession(ctx, a, sessionParam), true
+	return s.pickViewedSession(ctx, a, sessionParam, false)
 }
 
 // terminalLane is the CLI in a's pod the Terminal of session sessionParam
@@ -257,7 +257,9 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	if readOnly {
 		mode = terminalModeReadOnly
 	}
-	s.logger.Printf("agents: terminal %s attached (%s, lane %q)", a.Name, mode, lane)
+	// 🔴 "attached (<mode>)" IS A CONTRACT: e2e/tests/view-swap.spec.ts counts
+	// attaches by it. The lane goes AFTER it.
+	s.logger.Printf("agents: terminal %s attached (%s) on lane %q", a.Name, mode, lane)
 	err = bridgeTerminal(ctx, s.logger, c, "", false, readOnly, initial, hasInitial,
 		func(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
 			// The open ends at the first output (telemetry.OpenDone).

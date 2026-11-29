@@ -1843,10 +1843,23 @@ func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionPar
 // take no session at all and attach the pod's original CLI, so from the
 // chief's newest chat it showed another conversation.
 func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam string) agents.ChatSession {
-	var active agents.ChatSession
+	active, _ := s.pickViewedSession(ctx, a, sessionParam, true)
+	return active
+}
+
+// pickViewedSession is viewedSession's rule. With create it is the chat page's
+// pick, whose fallbacks may WRITE (primarySession elects a primary,
+// LatestOrCreateSession opens a chat). Without it, it is the same pick over
+// rows that already exist — what a READ-ONLY view (the Terminal page and its
+// socket, terminal.go) asks — and found is false when nothing exists to pick.
+//
+// 🔴 A TERMINAL NEVER WRITES (TestATeamAgentIsWalkedByEveryRole): a plain GET
+// of the team chief's terminal socket elected its primary through
+// primarySession before the read-only form existed.
+func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionParam string, create bool) (active agents.ChatSession, found bool) {
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
 		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
-			active = sess
+			return sess, true
 		}
 	}
 	// 🔴 THE CHIEF OPENS ON THE CHAT ITS OWNER WAS ON LAST (chiefOpenSession:
@@ -1856,17 +1869,42 @@ func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam
 	// A ?session= that names no chat of this agent (a stale link) is the
 	// primary, as before: it named something, just not something that is here.
 	chief := s.isChiefAgent(ctx, a)
-	if active.ID == 0 && chief {
-		if sessionParam == "" {
-			active, _ = s.chiefOpenSession(ctx, a)
-		} else {
-			active, _ = s.primarySession(ctx, a)
+	if create {
+		if chief {
+			if sessionParam == "" {
+				active, _ = s.chiefOpenSession(ctx, a)
+			} else {
+				active, _ = s.primarySession(ctx, a)
+			}
+		}
+		if active.ID == 0 {
+			active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+		}
+		return active, active.ID != 0
+	}
+	// The same order over existing rows: the last viewed (a bare open), the
+	// primary already elected, else the latest.
+	if chief && sessionParam == "" {
+		if sess, ok := s.chiefLastViewed(ctx, a); ok {
+			return sess, true
 		}
 	}
-	if active.ID == 0 {
-		active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
+	if err != nil {
+		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
+		return agents.ChatSession{}, false
 	}
-	return active
+	if chief {
+		for _, sess := range list {
+			if sess.IsDefault {
+				return sess, true
+			}
+		}
+	}
+	if len(list) > 0 {
+		return list[0], true
+	}
+	return agents.ChatSession{}, false
 }
 
 // handleAgentSessionCreate handles POST /agents/{id}/sessions: open a chat
