@@ -61,7 +61,7 @@ func (s *PGStore) ReplyAsMuster(ctx context.Context, chiefID, ownerID, messageID
 	case len(body) > MaxDraftBytes:
 		return Draft{}, invalid("body is over %d bytes", MaxDraftBytes)
 	}
-	if why := flows.HiddenCharRefusal(body); why != "" {
+	if why := flows.HiddenCharRefusalInPost(body); why != "" { // posted text: as screenDraft
 		return Draft{}, invalid("body: %s", why)
 	}
 	reason, err := cleanSettleReason(reason)

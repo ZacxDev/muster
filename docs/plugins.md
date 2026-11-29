@@ -1191,6 +1191,16 @@ address, no internal host name (`.lan`, `.local`, `.internal`, `.svc`,
 one of the deployment's own names, no hidden character. A reply your chief
 drafts is screened as before, host names refused.
 
+**Emoji sequences.** Posted text (an outbound draft, a reply draft, a content
+set's entry: one screen) takes the three characters that are invisible on
+their own but build the emoji a reader sees, **only inside a valid sequence**:
+U+FE0F/U+FE0E directly after a character with an emoji or text presentation
+(☀️, 🍽️, ⛰️), U+200D between two emoji (👩‍💻), and U+20E3 ending a keycap
+(a digit, `#` or `*`, an optional U+FE0F: 1️⃣). Anywhere else — at the start,
+after a letter or a space, a joiner that joins no emoji — each is refused, as
+is every other hidden character (tag characters, flag-tag sequences
+included). Note that the screen's NFKC folds `™` to `TM`, so `™️` is refused.
+
 ##### Venue rules
 
 For the venues below, `officer_post_draft` also refuses, **when the draft is

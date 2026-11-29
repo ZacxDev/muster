@@ -617,7 +617,10 @@ func screenDraft(body string, denyWords []string, refusal func(string, []string)
 	case len(body) > MaxDraftBytes:
 		return "", invalid("body is over %d bytes", MaxDraftBytes)
 	}
-	if why := flows.HiddenCharRefusal(body); why != "" {
+	// posted text: an emoji sequence's selector, joiner or keycap mark is
+	// taken inside its sequence (flows.HiddenCharRefusalInPost), so a content
+	// set's entry and an ordinary draft are screened alike
+	if why := flows.HiddenCharRefusalInPost(body); why != "" {
 		return "", invalid("body: %s", why)
 	}
 	if why := refusal(body, denyWords); why != "" {
