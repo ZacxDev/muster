@@ -6,12 +6,14 @@ import (
 	"log"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
@@ -21,7 +23,7 @@ import (
 // A PAIRING REQUEST'S NOTIFICATION GOES WHEN THE REQUEST STOPS WAITING
 // (plugin_pairing.go pairSettled, withdrawExpiredPairs; docs/push.md "When a
 // notification is withdrawn"), decided without a database: the store is
-// memPairs, the devices are capturePush, and the re-check one fan-out later is
+// memPairs, the devices are pairPushes, and the re-check one fan-out later is
 // captured (capturedAfter) and never run here — that it sends the withdrawal
 // again is TestAPairingWithdrawalIsSentAgainAfterOneFanOut's.
 
@@ -61,6 +63,12 @@ func (m *memPairs) RedeemPair(context.Context, string, string, time.Time) (plugi
 	panic("not used")
 }
 
+// The Attention sweep's other plugin steps find nothing.
+func (m *memPairs) DraftChecksDue(context.Context) ([]plugins.DueDraftCheck, error) { return nil, nil }
+func (m *memPairs) UnroutedDue(context.Context, time.Time, int) ([]plugins.Message, error) {
+	return nil, nil
+}
+
 func (m *memPairs) DecidePair(_ context.Context, id int64, approve, requireCode bool, code, _ string, now time.Time) (plugins.PairRequest, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -91,52 +99,93 @@ func (m *memPairs) TakeExpiredPairs(_ context.Context, now time.Time) ([]plugins
 	return out, nil
 }
 
-// pairPushes is capturePush with a preference store (nothing muted), which
-// goNotify reads before it sends.
+// pairPushes is the push service in memory: every payload with the user it
+// was sent to, and a preference store (nothing muted), which goNotify reads
+// before it sends. capturePush supplies the rest of push.Notifier.
 type pairPushes struct {
 	*capturePush
 	prefs *memPush
+	mu    sync.Mutex
+	sent  []pairSent
 }
 
-func (p pairPushes) Store() push.Store { return p.prefs }
+type pairSent struct {
+	to int64
+	p  push.Payload
+}
 
-// withdrawals is how many times tag was withdrawn.
-func (c *capturePush) withdrawals(tag string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	n := 0
-	for _, p := range c.got {
-		if p.Type == push.TypeResolved && p.Tag == tag {
-			n++
+func newPairPushes() *pairPushes { return &pairPushes{capturePush: &capturePush{}, prefs: &memPush{}} }
+
+func (p *pairPushes) Store() push.Store { return p.prefs }
+
+func (p *pairPushes) SendTo(_ context.Context, to int64, pl push.Payload) push.Report {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, pairSent{to, pl})
+	return push.Report{}
+}
+
+// withdrawnTo is the users tag was withdrawn on, one entry per withdrawal.
+func (p *pairPushes) withdrawnTo(tag string) []int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []int64
+	for _, s := range p.sent {
+		if s.p.Type == push.TypeResolved && s.p.Tag == tag {
+			out = append(out, s.to)
 		}
 	}
-	return n
+	return out
+}
+
+func (p *pairPushes) total() int { p.mu.Lock(); defer p.mu.Unlock(); return len(p.sent) }
+
+// pairServer is a server on store with pushes captured, its clock at now and
+// its re-checks captured (never run).
+func pairServer(t *testing.T, store *memPairs, ext Extensions, now time.Time) (*Server, *pairPushes) {
+	t.Helper()
+	pushes := newPairPushes()
+	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
+	ext.Users, ext.Push, ext.Plugins = stubUsers{}, pushes, store
+	s.UseExtensions(ext)
+	s.now = func() time.Time { return now }
+	s.clearRetry.after = (&capturedAfter{}).after
+	return s, pushes
+}
+
+// wantPairWithdrawn checks request id was withdrawn exactly on want's users, in
+// order (nil: never withdrawn).
+func wantPairWithdrawn(t *testing.T, pushes *pairPushes, name string, id int64, want []int64) {
+	t.Helper()
+	if got := pushes.withdrawnTo(pairKey(id)); !slices.Equal(got, want) {
+		t.Errorf("the %s request (%s): withdrawn on users %v, want %v", name, pairKey(id), got, want)
+	}
 }
 
 // TestADecidedOrExpiredPairingRequestIsWithdrawnOnce: approved, denied, or
-// expired undecided — each request's push is withdrawn exactly once; a request
-// still pending keeps it through the sweep; a second sweep withdraws nothing.
+// expired undecided — each request's push is withdrawn exactly once, on its
+// owner's devices; a request still pending keeps it through the sweep; a
+// second sweep withdraws nothing.
+//
+// The expired request belongs to a user who is not the signed-in one (the
+// sweep acts for every owner), so a withdrawal sent to anybody but the
+// request's owner shows. The decided ones are the signed-in owner's.
 //
 // It replaces the database test of the same claims, which raced its own sweep
 // (a polling loop against a real sweep and a real re-check timer). Here every
 // step is a direct call, and WaitForPushes has no sender left to race.
 func TestADecidedOrExpiredPairingRequestIsWithdrawnOnce(t *testing.T) {
 	now := time.Unix(1<<31, 0).UTC() // any fixed instant
-	const owner = 1
+	const signedIn, other int64 = 1, 7
 	const approved, denied, expired, pending int64 = 11, 12, 13, 14
 	store := &memPairs{reqs: map[int64]*memPair{
-		approved: {owner: owner, status: plugins.PairPending, code: "code-a", expiresAt: now.Add(time.Minute)},
-		denied:   {owner: owner, status: plugins.PairPending, code: "code-d", expiresAt: now.Add(time.Minute)},
-		expired:  {owner: owner, status: plugins.PairPending, code: "code-e", expiresAt: now.Add(-time.Second)},
-		pending:  {owner: owner, status: plugins.PairPending, code: "code-p", expiresAt: now.Add(time.Minute)},
+		approved: {owner: signedIn, status: plugins.PairPending, code: "code-a", expiresAt: now.Add(time.Minute)},
+		denied:   {owner: signedIn, status: plugins.PairPending, code: "code-d", expiresAt: now.Add(time.Minute)},
+		expired:  {owner: other, status: plugins.PairPending, code: "code-e", expiresAt: now.Add(-time.Second)},
+		pending:  {owner: other, status: plugins.PairPending, code: "code-p", expiresAt: now.Add(time.Minute)},
 	}}
-	cp := &capturePush{}
-	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
-	s.UseExtensions(Extensions{Users: stubUsers{}, Push: pairPushes{cp, &memPush{}}, Plugins: store})
-	s.now = func() time.Time { return now }
-	later := &capturedAfter{}
-	s.clearRetry.after = later.after
-	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: owner, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	s, pushes := pairServer(t, store, Extensions{}, now)
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: signedIn, Role: authz.RoleAdmin, Via: authz.ViaSession})
 
 	decide := func(id int64, approve bool, code string) {
 		t.Helper()
@@ -158,7 +207,7 @@ func TestADecidedOrExpiredPairingRequestIsWithdrawnOnce(t *testing.T) {
 	decide(approved, true, "code-a")
 	decide(denied, false, "")
 	s.WaitForPushes()
-	if a, d := cp.withdrawals(pairKey(approved)), cp.withdrawals(pairKey(denied)); a != 1 || d != 1 {
+	if a, d := len(pushes.withdrawnTo(pairKey(approved))), len(pushes.withdrawnTo(pairKey(denied))); a != 1 || d != 1 {
 		t.Fatalf("CONTROL: after the decisions the approved request was withdrawn %d times and the denied %d; want 1, 1", a, d)
 	}
 
@@ -168,19 +217,47 @@ func TestADecidedOrExpiredPairingRequestIsWithdrawnOnce(t *testing.T) {
 	s.withdrawExpiredPairs(context.Background())
 	s.WaitForPushes()
 
-	for name, c := range map[string]struct {
-		id   int64
-		want int
-	}{"approved": {approved, 1}, "denied": {denied, 1}, "expired": {expired, 1}, "pending": {pending, 0}} {
-		if got := cp.withdrawals(pairKey(c.id)); got != c.want {
-			t.Errorf("the %s request (%s): withdrawn %d times, want %d", name, pairKey(c.id), got, c.want)
-		}
-	}
+	wantPairWithdrawn(t, pushes, "approved", approved, []int64{signedIn})
+	wantPairWithdrawn(t, pushes, "denied", denied, []int64{signedIn})
+	wantPairWithdrawn(t, pushes, "expired", expired, []int64{other})
+	wantPairWithdrawn(t, pushes, "pending", pending, nil)
 	// Nothing else was sent: no withdrawal under a tag that is not a request's.
-	cp.mu.Lock()
-	total := len(cp.got)
-	cp.mu.Unlock()
-	if total != 3 {
-		t.Errorf("%d pushes in all, want the 3 withdrawals", total)
+	if n := pushes.total(); n != 3 {
+		t.Errorf("%d pushes in all, want the 3 withdrawals", n)
+	}
+}
+
+// sweepAttention is an Attention store with nothing due: the sweep's own
+// steps (expireAsks) find nothing. The rest of attention.Store is nil.
+type sweepAttention struct{ attention.Store }
+
+func (sweepAttention) ExpireDue(context.Context) ([]attention.Ask, error) { return nil, nil }
+
+// TestTheAttentionSweepWithdrawsAnExpiredPairingRequest: one pass of
+// RunAttentionSweep withdraws the push of a request that expired undecided, on
+// its owner's devices, and leaves a pending one's.
+//
+// One pass, with no timer: the sweep runs its steps once before it first waits,
+// and its context has already ended, so it returns there instead of waiting
+// for the hour's tick. Every other step finds nothing (no agents, no session
+// wakes, no chief dispatch: each returns at its own guard).
+func TestTheAttentionSweepWithdrawsAnExpiredPairingRequest(t *testing.T) {
+	now := time.Unix(1<<31, 0).UTC()
+	const owner int64 = 7
+	const expired, pending int64 = 21, 22
+	store := &memPairs{reqs: map[int64]*memPair{
+		expired: {owner: owner, status: plugins.PairPending, expiresAt: now.Add(-time.Second)},
+		pending: {owner: owner, status: plugins.PairPending, expiresAt: now.Add(time.Minute)},
+	}}
+	s, pushes := pairServer(t, store, Extensions{Attention: sweepAttention{}}, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.RunAttentionSweep(ctx, time.Hour)
+	s.WaitForPushes()
+
+	wantPairWithdrawn(t, pushes, "expired", expired, []int64{owner})
+	wantPairWithdrawn(t, pushes, "pending", pending, nil)
+	if n := pushes.total(); n != 1 {
+		t.Errorf("%d pushes in all, want the one withdrawal", n)
 	}
 }
