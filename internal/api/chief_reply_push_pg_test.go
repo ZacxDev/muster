@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -397,3 +399,81 @@ func TestATurnTheOwnerDidNotTypeIsNotPushed(t *testing.T) {
 }
 
 func (f *chiefReplyFixture) operatorCtx() context.Context { return asUser(1) }
+
+// TestAnAskAnsweredBeforeTheTurnEndsDoesNotHoldTheReplyBack: the chief asks
+// mid-turn and waits; the owner answers (on their phone, say) and the turn
+// goes on to its reply — the owner is waiting on it, so it is pushed.
+func TestAnAskAnsweredBeforeTheTurnEndsDoesNotHoldTheReplyBack(t *testing.T) {
+	f := newChiefReplyFixture(t)
+	f.gw.set(nil, "Used repo A, as you said.")
+	f.gw.mu.Lock()
+	f.gw.during = func(d agents.ToolDispatch) {
+		out := d(attentionAskTool, `{"question":"Which repo?"}`)
+		var r struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(out), &r); err != nil || r.ID == 0 {
+			t.Errorf("attention_ask answered %q", out)
+			return
+		}
+		if _, err := f.attn.Answer(asUser(1), r.ID, "repo A"); err != nil {
+			t.Errorf("answer: %v", err)
+		}
+	}
+	f.gw.mu.Unlock()
+	f.send(t, f.sess, "set it up")
+	if got := f.replyPushes(); len(got) != 1 {
+		t.Fatalf("a reply after the owner answered the turn's ask: %d pushes; want 1", len(got))
+	}
+}
+
+// TestTheReplyAfterAnAnsweredAskIsPushedWhenAway (round 0, Q1): the owner
+// answers the chief's ask on /attention; the answer is delivered as a turn and
+// the chief replies. Away: one push, tagged and opening the chat the answer
+// went to. With that chat on screen: none (and the control after hiding: one).
+func TestTheReplyAfterAnAnsweredAskIsPushedWhenAway(t *testing.T) {
+	f := newDeliveryFixture(t)
+	if _, err := f.pool.Exec(authz.System(context.Background()),
+		`UPDATE agents SET display_name = '' WHERE owner_id = 1 AND lower(trim(display_name)) = 'chief' AND id <> $1`, f.chief.ID); err != nil {
+		t.Fatal(err)
+	}
+	pushes := func() []push.Payload {
+		var out []push.Payload
+		for _, p := range f.pusher.to(ep("attn-operator")) {
+			if strings.HasPrefix(p.Tag, "chief-reply-") {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	answer := func(q string) {
+		id := f.ask(t, f.chiefTok, q, "yes", "no")
+		f.answerForm(t, id, "yes")
+		if a := f.delivery(t, id); a.Delivery != attention.DeliveryDelivered || a.DeliveredSession != f.def.ID {
+			t.Fatalf("instrument check: delivery %q into %d; want delivered into %d", a.Delivery, a.DeliveredSession, f.def.ID)
+		}
+		f.srv.WaitForPushes()
+	}
+	answer("Ship it?")
+	got := pushes()
+	if len(got) != 1 || got[0].Tag != "chief-reply-"+strconv.FormatInt(f.def.ID, 10) ||
+		got[0].Data["url"] != ui.AgentSessionHref(f.chief.Name, f.def.ID) || got[0].Title != "Your chief replied" {
+		t.Fatalf("after the answered ask's reply, away: %+v; want one push for chat %d", got, f.def.ID)
+	}
+	presence := func(visible string) {
+		rd, hdr := form(url.Values{"visible": {visible}, "client": {"tab"}})
+		if w := f.call(t, http.MethodPost, ui.ChatPresencePath(f.chief.Name, f.def.ID), rd, merge(f.operator(), hdr)); w.Code != http.StatusNoContent {
+			t.Fatalf("presence: %d %s", w.Code, w.Body)
+		}
+	}
+	presence("1")
+	answer("Ship the next one?")
+	if got := pushes(); len(got) != 1 {
+		t.Fatalf("the chat was on screen and the reply pushed: %d pushes in all; want still 1", len(got))
+	}
+	presence("0")
+	answer("And the last?")
+	if got := pushes(); len(got) != 2 {
+		t.Fatalf("control: hidden again, %d pushes in all; want 2", len(got))
+	}
+}

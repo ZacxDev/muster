@@ -2383,7 +2383,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	}
 	// The turn ENDED with a reply: the owner, away from this chat, is told
 	// (chief_reply_push.go) — once per turn, never per streamed part.
-	s.chiefReplied(ctx, a, session, typedBy, about, started, parts)
+	s.chiefReplied(ctx, a, session, ownerTypedTurn(a, typedBy, about), started, parts)
 	return parts, nil
 }
 

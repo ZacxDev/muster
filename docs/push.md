@@ -40,7 +40,7 @@ has its own toggle, and all are on by default:
 | `page_updated` | An agent published a new **version** of one of your pages (`page_update`): `Page updated: <title> (v<N>)`, its body `From agent <name>.` or `From session "<name>".`; a tap opens that version in your view of the page (`/pages/<id>/view?v=<N>`). One tag per page (`page-<id>-updated`), so a newer version replaces the older on the device. At most 6 per 10 minutes from one agent or session ([the sender's cap](#an-agent-notifies-you)); the rest are dropped and logged. Its own toggle, apart from `page_published`, so you can mute an iterating agent's revisions and still hear of a new page. |
 | `agent_notify` | One of your agents sent you a notification with `notify_owner` ([below](#an-agent-notifies-you)). |
 | `app` | One of your [app plugins](plugins.md#post-pluginv1notify-a-knock-notification) needs you: someone is waiting to join your meeting (a `knock`). Labelled **An app needs you**. The text is muster's, never the plugin's: titled with the tab label you gave the plugin, its body `Someone is waiting to join your meeting` or `<count> people are waiting to join your meeting`, never a guest's name. Tagged `app-<plugin id>-<ref>`, so a later count replaces the earlier one; a tap opens the app's tab, `/apps/<plugin id>?ref=<ref>`. Payload v2 `type: "app"`. The plugin withdraws it (`DELETE /plugin/v1/notify/<ref>`, a `resolved`, silent on a paired phone). At most one per meeting every 30 s and 30 an hour from one plugin; the rest are refused `429` and logged. Knocks have their own budget of 10 per 10 minutes and never spend the cap of 30 that every other event shares. |
-| `chief_reply` | Your chief finished replying to a message you typed in one of its chats, and no open muster page was showing that chat ([below](#your-chief-replied)). Titled `Your chief replied`, its body the reply's first line of prose as plain text (fenced code skipped, a web address said as "a link", at most 140 characters), tagged `chief-reply-<chat session id>` so a newer reply in the same chat replaces the older one; a tap opens that chat. |
+| `chief_reply` | Your chief finished replying to a message you typed in one of its chats, or to your answer to its question, and no open muster page was showing that chat ([below](#your-chief-replied)). Titled `Your chief replied`, its body the reply's first line of prose as plain text (secrets redacted, fenced code skipped, a web address said as "a link", at most 140 characters), tagged `chief-reply-<chat session id>` so a newer reply in the same chat replaces the older one; a tap opens that chat. |
 
 **The task's reference and creator.** A `review`, `agent`, `created` or
 `comment` notification about a task ends its body with the task's external
@@ -149,13 +149,16 @@ Give your chief a long task, switch to something else, and muster tells you
 when it has answered — but not while you are watching it answer.
 
 - **When.** Once per chief turn, when the turn **ends** with a reply (never
-  for each streamed piece or tool step), and only for a turn that answers a
-  line **you typed** in a chief chat (the chat page, the chief slide-out or the
-  composer). A turn muster started (a nudge, a routed message, a delivered
-  answer) is not pushed. A turn that failed is not either: its failure is
-  already pushed once as `agent_outcome`. Nor is a turn in which the chief
-  asked you something: that question's own `attention` notification is the one
-  you get.
+  for each streamed piece or tool step), and only for a turn you are waiting
+  on: one that answers a line **you typed** in a chief chat (the chat page,
+  the chief slide-out or the composer), or the turn that delivers **your
+  answer** to a question the chief asked you. A turn muster started on its own
+  (a nudge, a routed message, the fresh-primary handover) is not pushed. A turn
+  that failed is not either: its failure is already pushed once as
+  `agent_outcome`. Nor is a turn that ends with a question to you still open
+  in that chat: that question's own `attention` notification is the one you
+  get. A question you answered before the turn ended (the chief waited for it)
+  does not hold the reply back.
 - **Only when you are away from that chat.** An open chief chat tells muster
   whether it is on screen: while its tab is visible (`document.visibilityState`
   is `visible`) and, in the slide-out, the panel is open, it says so at once

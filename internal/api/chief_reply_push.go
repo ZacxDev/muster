@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -21,17 +22,26 @@ import (
 // because often I'll give it the big, heavy task … and then I'll forget about
 // it"; docs/push.md "Your chief replied").
 //
-// One push when ALL of these hold, decided once, at the END of the turn
-// (runEnteredTurn's success return — never per streamed chunk or tool step):
+// One push when ALL of these hold, decided once, at the END of the turn —
+// never per streamed chunk or tool step. chiefReplied is the ONE rule; its
+// callers are the turns the owner is WAITING on, and each says so:
+//
+//	runEnteredTurn  a line the OWNER typed in a chief chat (typedBy is the
+//	                owner, no view subject) — the socket, the composer, the
+//	                view door
+//	deliverAnswer   the owner's ANSWER to the chief's ask, delivered as a turn
+//	                (attention_delivery.go; operator decision on #1092)
+//
+// A turn muster started on its own (a nudge, a hand-back, a routed message,
+// the fresh-primary handover) is not one of them. And:
 //
 //   - the agent is the owner's CHIEF;
-//   - the turn answers a line its OWNER typed in a chief chat (typedBy is the
-//     owner, no view subject): a reply they are waiting on. A turn muster
-//     started (a nudge, a hand-back, a delivered answer) is not;
 //   - the turn did not end in an error (a failed turn is already pushed by
 //     the outcome tracker, agent_outcome.go: never two);
-//   - the chief filed no ask while the turn ran (askFiled pushes that one
-//     already: never two for one turn);
+//   - no ask the chief filed in THIS chat during the turn is still OPEN when
+//     the turn ends (askFiled pushed that one already: never two for one
+//     turn). An ask answered before the turn ended (attention_wait returned
+//     it) does not hold the reply back: the owner answered and is waiting;
 //   - 🔴 NO OPEN MUSTER PAGE IS SHOWING THAT CHAT. "Showing" is a VISIBLE
 //     client (document.visibilityState === 'visible', and for the chief
 //     slide-out, the panel open) on THAT chat session — what the chat script
@@ -75,9 +85,25 @@ type chiefReplyState struct {
 	mu sync.Mutex
 	// seen is when each visible client last said so.
 	seen map[chatPresenceKey]time.Time
-	// asked is when each agent last filed an ask (askFiled).
-	asked map[int64]time.Time
+	// asked is the asks each chief chat filed during a turn (askFiled), by
+	// agent and session key.
+	asked map[chiefAskKey][]chiefAsk
 }
+
+// chiefAskKey is one chat of one agent.
+type chiefAskKey struct {
+	agent int64
+	key   string
+}
+
+// chiefAsk is one ask filed in a chat's turn.
+type chiefAsk struct {
+	id int64
+	at time.Time
+}
+
+// chiefAskKeep bounds how long a filed ask is remembered.
+const chiefAskKeep = 24 * time.Hour
 
 // setPresence records client's state on agent's chat session: visible
 // refreshes it, hidden forgets it at once.
@@ -112,25 +138,104 @@ func (c *chiefReplyState) viewing(agent, session int64, now time.Time) bool {
 	return false
 }
 
-// noteAsk records that agent filed an ask at now.
-func (c *chiefReplyState) noteAsk(agent int64, now time.Time) {
-	if agent <= 0 {
+// noteAsk records ask id, filed by agent at now, in each chat in keys (the
+// chats agent has a turn running in: askFiled reads them).
+func (c *chiefReplyState) noteAsk(agent, id int64, keys []string, now time.Time) {
+	if agent <= 0 || id <= 0 || len(keys) == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.asked == nil {
-		c.asked = map[int64]time.Time{}
+		c.asked = map[chiefAskKey][]chiefAsk{}
 	}
-	c.asked[agent] = now
+	// Recorded once: the door that knew the ask's chat (noteChiefAskIn) has
+	// already placed it, and askFiled's fallback must not widen it.
+	for _, l := range c.asked {
+		for _, x := range l {
+			if x.id == id {
+				return
+			}
+		}
+	}
+	for _, k := range keys {
+		ck := chiefAskKey{agent, k}
+		c.asked[ck] = append(c.asked[ck], chiefAsk{id, now})
+	}
+	// Bounded: an old record is dropped on every write.
+	for ck, l := range c.asked {
+		kept := l[:0]
+		for _, x := range l {
+			if now.Sub(x.at) < chiefAskKeep {
+				kept = append(kept, x)
+			}
+		}
+		if len(kept) == 0 {
+			delete(c.asked, ck)
+		} else {
+			c.asked[ck] = kept
+		}
+	}
 }
 
-// askedSince reports whether agent filed an ask at or after since.
-func (c *chiefReplyState) askedSince(agent int64, since time.Time) bool {
+// askedSince is the asks agent filed in chat key at or after since.
+func (c *chiefReplyState) askedSince(agent int64, key string, since time.Time) []int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	at, ok := c.asked[agent]
-	return ok && !at.Before(since)
+	var out []int64
+	for _, x := range c.asked[chiefAskKey{agent, key}] {
+		if !x.at.Before(since) {
+			out = append(out, x.id)
+		}
+	}
+	return out
+}
+
+// noteChiefAsk is askFiled's half: ask a, filed by an agent, is recorded
+// against the chat it was filed in. That is known exactly when the door that
+// filed it said so first (noteChiefAskIn: an in-process tool call carries its
+// turn's chat) or the ask stored it (an owner card's AskedSession). Otherwise
+// it is every chat the agent has a turn running in — the one chat in the
+// usual case of one turn; with turns in several chats at once each holds its
+// reply back (a missed push, never a doubled one).
+func (s *Server) noteChiefAsk(a attention.Ask) {
+	if a.Asker.AgentID <= 0 {
+		return
+	}
+	keys := s.turnSessions.open(a.Asker.AgentID)
+	if a.AskedSession != "" {
+		keys = []string{a.AskedSession}
+	}
+	s.chiefReply.noteAsk(a.Asker.AgentID, a.ID, keys, s.now())
+}
+
+// noteChiefAskIn records ask a against the chat ctx's turn runs in, when ctx
+// carries one (an in-process tool call of a turn); a no-op otherwise, leaving
+// askFiled's fallback (noteChiefAsk).
+func (s *Server) noteChiefAskIn(ctx context.Context, a attention.Ask) {
+	k, _ := ctx.Value(turnSessionKey{}).(string)
+	if a.Asker.AgentID <= 0 || k == "" {
+		return
+	}
+	s.chiefReply.noteAsk(a.Asker.AgentID, a.ID, []string{k}, s.now())
+}
+
+// askStillOpen reports whether any of ids is still open (or cannot be read:
+// held back rather than pushed twice).
+func (s *Server) askStillOpen(ctx context.Context, ids []int64) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	if s.ext.Attention == nil {
+		return true
+	}
+	for _, id := range ids {
+		a, err := s.ext.Attention.Get(ctx, id)
+		if err != nil || a.Status == attention.Open {
+			return true
+		}
+	}
+	return false
 }
 
 // chiefReplyTag is the push's tag: one per chat session.
@@ -138,21 +243,27 @@ func chiefReplyTag(session int64) string {
 	return "chief-reply-" + strconv.FormatInt(session, 10)
 }
 
-// chiefReplied is the end of an entered turn that SUCCEEDED (runEnteredTurn):
-// a's reply parts to text typed by typedBy (about: the view's subject, nil
-// from a chat), in session, which started at started. It pushes the owner
-// when the file's rules say so, and is a no-op otherwise.
-func (s *Server) chiefReplied(ctx context.Context, a agents.Agent, session agents.ChatSession, typedBy int64, about *chatSubject,
+// ownerTypedTurn reports whether an entered turn's line is one its owner
+// typed in a chief chat (runEnteredTurn's half of chiefReplied's callers).
+func ownerTypedTurn(a agents.Agent, typedBy int64, about *chatSubject) bool {
+	return typedBy > 0 && typedBy == agentOwnerID(a) && about == nil
+}
+
+// chiefReplied is the end of a turn of a that SUCCEEDED with parts, in
+// session, started at started — a turn its owner is waiting on when waiting
+// (the caller's half, see the file's comment). It pushes the owner when the
+// file's rules say so, and is a no-op otherwise.
+func (s *Server) chiefReplied(ctx context.Context, a agents.Agent, session agents.ChatSession, waiting bool,
 	started time.Time, parts []agents.TurnPart) {
 	owner := agentOwnerID(a)
-	if owner <= 0 || typedBy != owner || about != nil || len(parts) == 0 || !s.notifiable() {
+	if owner <= 0 || !waiting || len(parts) == 0 || !s.notifiable() {
 		return
 	}
 	if !s.isChiefAgent(ctx, a) {
 		return
 	}
-	if s.chiefReply.askedSince(a.ID, started) {
-		s.logger.Printf("chief reply: agent %d session %d: the turn filed an ask, which pushed; no second push", a.ID, session.ID)
+	if s.askStillOpen(ctx, s.chiefReply.askedSince(a.ID, session.SessionKey, started)) {
+		s.logger.Printf("chief reply: agent %d session %d: the turn left an ask open, which pushed; no second push", a.ID, session.ID)
 		return
 	}
 	if s.chiefReply.viewing(a.ID, session.ID, s.now()) {
@@ -171,9 +282,11 @@ func (s *Server) chiefReplied(ctx context.Context, a agents.Agent, session agent
 var chiefReplyURL = regexp.MustCompile(`(?i)\bhttps?://[^\s<>()]+`)
 
 // chiefReplyPreview is the push body: the first line of prose in the reply's
-// text, as a reader of the rendered markdown sees it (textplain.Title), with
-// fenced code left out and a bare web address said as "a link", cut to
-// chiefReplyBodyMax. chiefReplyNoPreview when there is none.
+// text — 🔴 SECRETS REDACTED FIRST (pushLine: redact.Secrets, one line), since
+// a lock screen is the most public place muster writes — as a reader of the
+// rendered markdown sees it (textplain.Title), with fenced code left out and a
+// bare web address said as "a link", cut to chiefReplyBodyMax.
+// chiefReplyNoPreview when there is none.
 func chiefReplyPreview(parts []agents.TurnPart) string {
 	for _, p := range parts {
 		if p.Kind != "text" && p.Kind != "" {
@@ -191,7 +304,7 @@ func chiefReplyPreview(parts []agents.TurnPart) string {
 			}
 			// After the title rule: a markdown link has become its text, and
 			// what is left of an address (a bare one, an autolink) is said.
-			t = strings.TrimSpace(chiefReplyURL.ReplaceAllString(textplain.Title(t), "a link"))
+			t = strings.TrimSpace(chiefReplyURL.ReplaceAllString(textplain.Title(pushLine(t)), "a link"))
 			if t == "" || t == "a link" {
 				continue
 			}

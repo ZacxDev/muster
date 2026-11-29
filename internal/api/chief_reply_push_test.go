@@ -57,3 +57,13 @@ func TestTheChiefReplyPreview(t *testing.T) {
 		}
 	}
 }
+
+// TestTheChiefReplyPreviewRedactsSecrets (round 0 D2): a token in the reply's
+// first line never reaches the lock screen — it reads «redacted».
+func TestTheChiefReplyPreviewRedactsSecrets(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
+	got := chiefReplyPreview([]agents.TurnPart{{Kind: "text", Content: "Set the token to " + tok + " and redeploy."}})
+	if strings.Contains(got, tok) || strings.Contains(got, "ghp_") || got != "Set the token to «redacted» and redeploy." {
+		t.Fatalf("preview = %q; want the token redacted", got)
+	}
+}
