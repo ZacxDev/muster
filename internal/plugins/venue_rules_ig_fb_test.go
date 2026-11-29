@@ -69,18 +69,13 @@ func TestCheckVenueRulesInstagramAndFacebook(t *testing.T) {
 		{"instagram post: no media", VenueInstagram, TargetPost, "a caption", 0,
 			"plugins: invalid: an instagram post carries 1 to 10 images: name its media"},
 		{"instagram post: 10 media", VenueInstagram, TargetPost, "a caption", 10, ""},
-		{"instagram reply: no media", VenueInstagram, TargetReply, "gracias", 0, ""},
-		{"instagram reply: a medium", VenueInstagram, TargetReply, "gracias", 1,
-			"plugins: invalid: an instagram reply carries no media: leave media out"},
-		{"instagram reply at 2201", VenueInstagram, TargetReply, strings.Repeat("a", 2201), 0,
-			"plugins: invalid: an instagram comment is at most 2200 characters (an emoji outside the basic plane counts 2); this one is 2201: shorten it"},
-		{"facebook post at 63206", VenueFacebook, TargetPost, strings.Repeat("a", 63206), 0, ""},
-		{"facebook post at 63207", VenueFacebook, TargetPost, strings.Repeat("a", 63207), 0,
-			"plugins: invalid: a facebook post is at most 63206 characters; this one is 63207: shorten it"},
 		{"facebook post: 10 media, 40 hashtags", VenueFacebook, TargetPost, "a post" + tags(40), 10, ""},
-		{"facebook reply: one medium", VenueFacebook, TargetReply, "gracias", 1, ""},
-		{"facebook reply: two media", VenueFacebook, TargetReply, "gracias", 2,
-			"plugins: invalid: a facebook reply carries at most 1 medium; this one names 2"},
+		// No rule (round 0): a facebook post's text is bound by the outbound
+		// body cap, and instagram and facebook replies have no rule until a
+		// reply path exists.
+		{"facebook post: no text rule", VenueFacebook, TargetPost, strings.Repeat("a", 63207), 0, ""},
+		{"instagram reply: no rule", VenueInstagram, TargetReply, strings.Repeat("a", 2201) + tags(31), 2, ""},
+		{"facebook reply: no rule", VenueFacebook, TargetReply, "gracias", 2, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := venueErr(t, c.venue, c.kind, c.body, c.media); got != c.want {
@@ -91,7 +86,7 @@ func TestCheckVenueRulesInstagramAndFacebook(t *testing.T) {
 }
 
 // TestCheckVenueMedia pins the per-medium rules with literal sizes: on
-// instagram a JPEG only, at most 8,000,000 bytes, between 4:5 and 1.91:1
+// instagram a JPEG only (any size: muster's own image cap bounds it), between 4:5 and 1.91:1
 // (each bound at exactly the ratio and one pixel past it); on facebook a JPEG
 // or a PNG; anywhere else nothing.
 func TestCheckVenueMedia(t *testing.T) {
@@ -113,9 +108,7 @@ func TestCheckVenueMedia(t *testing.T) {
 			"plugins: invalid: instagram takes a JPEG only, not image/png: convert it"},
 		{"instagram a video", VenueInstagram, "video/mp4", 300_000, 0, 0,
 			"plugins: invalid: instagram takes a JPEG only, not video/mp4: convert it"},
-		{"instagram 8,000,000 bytes", VenueInstagram, jpg, 8_000_000, 1080, 1080, ""},
-		{"instagram 8,000,001 bytes", VenueInstagram, jpg, 8_000_001, 1080, 1080,
-			"plugins: invalid: an instagram image is at most 8000000 bytes; this one is 8000001"},
+		{"instagram: no size rule of its own", VenueInstagram, jpg, 8_000_001, 1080, 1080, ""},
 		{"instagram unreadable size", VenueInstagram, jpg, 300_000, 0, 0,
 			"plugins: invalid: the image's width and height could not be read, so instagram's aspect ratio cannot be checked"},
 		{"facebook a JPEG", VenueFacebook, jpg, 300_000, 3000, 500, ""},

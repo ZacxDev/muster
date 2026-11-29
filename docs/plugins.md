@@ -1205,23 +1205,25 @@ The rules live in one place, `internal/plugins/venue_rules.go`.
 | `x` | `post` | A post becomes a **thread** at each line that is exactly `---8<---` (trailing whitespace ignored); without one it is a single post. Each part is at most **280** characters as X counts them (below), none is empty, at most **25** parts. In a thread `media[i]` goes on part i+1, so there are never more media than parts; a single post carries all its media (at most 4). |
 | `x` | `reply` | **One part**: `---8<---` in a reply is not a split, it is posted as text. At most 280 characters as X counts them; up to 4 media. |
 | `reddit` | `reply` | No media. |
-| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** of at most 8,000,000 bytes whose width:height is between **4:5** and **1.91:1**. |
-| `instagram` | `reply` | A comment: at most 2,200 characters and 30 hashtags, no media. |
-| `facebook` | `post` | At most **63,206** characters, up to **10** media, each a **JPEG or a PNG**. |
-| `facebook` | `reply` | At most 1 medium, a JPEG or a PNG. |
+| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1**. |
+| `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG**. |
+
+An instagram or facebook **reply** (a comment) has no rule here yet: muster
+files none for them today. The text of a facebook post needs none: an
+outbound body's own cap (16 KiB) is far under facebook's.
 
 **Media per draft.** A draft carries at most **4** media, except on
 `instagram` and `facebook`, where it carries up to **10**
 (`MaxMediaRefsFor`); `officer_post_draft`'s schema says 10, the widest, and
 the filing holds each draft to its venue's own bound. The rules on a medium's
-**bytes** (its type, its size, an image's width and height) are checked when
+**bytes** (its type, an image's width and height) are checked when
 the plugin uploads it at its check (`POST /plugin/v1/drafts/{id}/media`):
 muster reads the image's dimensions from the bytes, and an upload the venue
 cannot take is refused with `400` naming the rule, so the plugin can refuse
-the draft with that reason. muster's own cap on one image (5 MiB) is lower
-than instagram's 8,000,000 bytes, so today that limit never bites.
+the draft with that reason. An image's size is bound by muster's own cap on
+one image (5 MiB), which is under instagram's.
 
-**How instagram and facebook count.** A caption's length is counted in
+**How instagram counts.** A caption's length is counted in
 UTF-16 code units: a character outside the basic plane (most emoji) counts 2.
 A hashtag is every `#` followed by a letter, a digit or `_`, so `#a#b` counts
 two. Both err **long**, never short.

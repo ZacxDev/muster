@@ -408,11 +408,11 @@ func postDraftToolDef() agents.ToolDef {
 			"body": strProp("The exact text to post or send, at most 16 KiB. Required for a post, a reply and a dm; omit for a follow and a like. " +
 				fmt.Sprintf("On venue %s each post is at most %d characters as X counts them (a link %d, CJK and emoji 2): a reply is one post; a post becomes a thread "+
 					"at each line that is exactly %s (at most %d parts, none empty, media[i] on part i+1). A reddit reply carries no media. "+
-					"On venue %s a post is a caption of at most %d characters with at most %d hashtags and 1-%d JPEG images (4:5 to 1.91:1); "+
-					"a reply carries no media. On venue %s a post is at most %d characters with up to %d JPEG or PNG images. ",
+					"On venue %s a post is a caption of at most %d characters with at most %d hashtags and 1-%d JPEG images (4:5 to 1.91:1). "+
+					"On venue %s a post carries up to %d JPEG or PNG images. ",
 					plugins.VenueX, plugins.XMaxWeight, plugins.XURLWeight, plugins.XThreadSeparator, plugins.XMaxThreadParts,
 					plugins.VenueInstagram, plugins.InstagramMaxCaption, plugins.InstagramMaxHashtags, plugins.MaxMediaRefsWidest,
-					plugins.VenueFacebook, plugins.FacebookMaxPost, plugins.MaxMediaRefsWidest) +
+					plugins.VenueFacebook, plugins.MaxMediaRefsWidest) +
 				"A body that breaks its venue's rules is refused when filed, naming the part."),
 			"because_ref": strProp("For a dm, a follow and a like (optional for a reply): the ref of the person's recorded engagement that motivates it. " +
 				"Send an X id as a JSON string (\"because_ref\": \"2122495152350453825\"): a number above 2^53-1 is refused, since your client may have rounded it."),

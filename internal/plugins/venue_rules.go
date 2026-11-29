@@ -50,19 +50,12 @@ func MaxMediaRefsFor(venue string) int {
 }
 
 const (
-	// InstagramMaxCaption is the longest caption (or comment) instagram
-	// takes, counted by CaptionLength.
+	// InstagramMaxCaption is the longest caption instagram takes, counted by
+	// CaptionLength.
 	InstagramMaxCaption = 2200
 	// InstagramMaxHashtags is the most hashtags one instagram caption may
 	// carry (HashtagCount).
 	InstagramMaxHashtags = 30
-	// InstagramMaxImageBytes is the largest image instagram takes. muster's
-	// own cap on an uploaded image (MaxImageBytes) is lower today, so this
-	// only bites if that cap is ever raised.
-	InstagramMaxImageBytes = 8_000_000
-	// FacebookMaxPost is the longest text a facebook post takes
-	// (CaptionLength).
-	FacebookMaxPost = 63206
 )
 
 // instagramAspectMin and instagramAspectMax bound an instagram image's
@@ -186,21 +179,18 @@ func XParts(body, targetKind string) []string {
 //   - instagram, a post: a caption of at most InstagramMaxCaption
 //     (CaptionLength) with at most InstagramMaxHashtags hashtags, and 1 to
 //     MaxMediaRefsWidest media (instagram has no post without an image).
-//   - instagram, a reply (a comment): at most InstagramMaxCaption, no media.
-//   - facebook, a post: at most FacebookMaxPost (CaptionLength).
-//   - facebook, a reply (a comment): at most 1 medium.
 //
 // The media count's upper bound is validate's (MaxMediaRefsFor); the bytes
-// of each medium are checked when they are uploaded (CheckVenueMedia).
+// of each medium are checked when they are uploaded (CheckVenueMedia). A
+// facebook post's text needs no rule here: facebook takes far more than an
+// outbound body's own cap (MaxDraftBytes). Instagram and facebook replies
+// (comments) have no rule yet: muster files none for them today.
 //
 // Any other venue or target kind: nil (no rule is known).
 func CheckVenueRules(venue, targetKind, body string, media int) error {
 	switch {
-	case venue == VenueInstagram && (targetKind == TargetPost || targetKind == TargetReply):
-		what := "an instagram caption"
-		if targetKind == TargetReply {
-			what = "an instagram comment"
-		}
+	case venue == VenueInstagram && targetKind == TargetPost:
+		const what = "an instagram caption"
 		if n := CaptionLength(body); n > InstagramMaxCaption {
 			return invalid("%s is at most %d characters (an emoji outside the basic plane counts 2); this one is %d: shorten it",
 				what, InstagramMaxCaption, n)
@@ -208,19 +198,8 @@ func CheckVenueRules(venue, targetKind, body string, media int) error {
 		if n := HashtagCount(body); n > InstagramMaxHashtags {
 			return invalid("%s carries at most %d hashtags; this one has %d", what, InstagramMaxHashtags, n)
 		}
-		if targetKind == TargetReply && media > 0 {
-			return invalid("an instagram reply carries no media: leave media out")
-		}
-		if targetKind == TargetPost && media == 0 {
+		if media == 0 {
 			return invalid("an instagram post carries 1 to %d images: name its media", MaxMediaRefsWidest)
-		}
-	case venue == VenueFacebook && targetKind == TargetPost:
-		if n := CaptionLength(body); n > FacebookMaxPost {
-			return invalid("a facebook post is at most %d characters; this one is %d: shorten it", FacebookMaxPost, n)
-		}
-	case venue == VenueFacebook && targetKind == TargetReply:
-		if media > 1 {
-			return invalid("a facebook reply carries at most 1 medium; this one names %d", media)
 		}
 	case venue == VenueReddit && targetKind == TargetReply:
 		if media > 0 {
@@ -262,8 +241,9 @@ func ImageSize(b []byte) (width, height int, ok bool) {
 // draft to venue that the venue cannot take: its type, its size and, for an
 // image, its width and height (0 when they could not be read):
 //
-//   - instagram: a JPEG only, of at most InstagramMaxImageBytes, whose
-//     width:height is between 4:5 and 1.91:1.
+//   - instagram: a JPEG only, whose width:height is between 4:5 and 1.91:1
+//     (its size is bound by muster's own image cap, MaxImageBytes, which is
+//     under instagram's).
 //   - facebook: a JPEG or a PNG only (no WebP, no video).
 //
 // Any other venue: nil (no rule is known; muster's own caps, MediaTypes,
@@ -274,8 +254,6 @@ func CheckVenueMedia(venue, contentType string, size int64, width, height int) e
 		switch {
 		case contentType != "image/jpeg":
 			return invalid("instagram takes a JPEG only, not %s: convert it", contentType)
-		case size > InstagramMaxImageBytes:
-			return invalid("an instagram image is at most %d bytes; this one is %d", InstagramMaxImageBytes, size)
 		case width <= 0 || height <= 0:
 			return invalid("the image's width and height could not be read, so instagram's aspect ratio cannot be checked")
 		// width/height >= 4/5 and <= 191/100, in integers
