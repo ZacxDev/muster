@@ -254,18 +254,9 @@ const laneStartTimeout = 60 * time.Second
 // attach the Terminal view to another conversation.
 func laneID(key string) string { return agents.CCLaneID(key) }
 
-// isLaneID reports whether s has laneID's shape.
-func isLaneID(s string) bool {
-	if len(s) != 12 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+// isLaneID reports whether s has laneID's shape: agents.IsCCLaneID, the one
+// check muster's terminal attach uses too.
+func isLaneID(s string) bool { return agents.IsCCLaneID(s) }
 
 // laneUUIDMarker begins every lane's session id, so a transcript file can be
 // told to be a lane's by its name alone.

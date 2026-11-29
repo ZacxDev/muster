@@ -209,13 +209,10 @@ const terminalSizeScript = `lane=$2; ` + terminalTargetScript + `exec tmux -L "$
 // is not shrunk. Its failure — no session yet, an image without tmux — means
 // "size unknown", and the attach proceeds as it did before.
 //
-// lane is the attach's (TerminalCommand): the size is the window of the
-// session that attach shows. A lane that is not one is passed as the primary's
-// — the query is advisory, and the attach itself refuses it.
+// lane is the attach's — one TerminalCommand accepted (internal/agentprovision
+// builds that command first) — so the size is the window of the session that
+// attach shows.
 func TerminalSizeCommand(format string, lane TerminalLane) []string {
-	if checkLane(lane) != nil {
-		lane = TerminalPrimary
-	}
 	return []string{"sh", "-c", terminalSizeScript, "muster-terminal-size", format, string(lane)}
 }
 

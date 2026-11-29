@@ -124,7 +124,7 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	c := ui.ComposerView{SendPath: ui.AgentSendPath(a.Name),
 		// The session the terminal shows: a message typed here is that
 		// session's turn, as one typed in its chat is.
-		Extra: terminalComposerFields(active.ID),
+		Extra:       terminalComposerFields(active.ID),
 		Placeholder: "Message the agent…", Aria: "Send a message to this agent", DisabledPlaceholder: "Cannot be sent a message",
 		Nonce: newSendNonce(), Dictate: s.dictatePath(), Upload: s.uploadPath(), DraftKey: ui.AgentTerminalDraftKey(draftUser(r.Context()), a.Name),
 		DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == ""}
@@ -196,20 +196,11 @@ func terminalComposerFields(session int64) []ui.ComposerField {
 }
 
 // sessionNoTerminalWords is what the Terminal view of a chat session that
-// runs in no tmux pane says instead of attaching (agents.SessionTerminalLane).
+// runs in no tmux pane says instead of attaching (agents.SessionTerminalLane),
+// naming the chat as the Sessions list does (agents.SessionRuntimeLabel). An
+// interim refusal: a real terminal for such chats is separate, planned work.
 func sessionNoTerminalWords(sess agents.ChatSession) string {
-	return "This chat runs on " + sessionRuntimeLabel(sess.Runtime) + ", which has no terminal to show: its conversation is in the Rendered view."
-}
-
-// sessionRuntimeLabel names a session runtime for a person.
-func sessionRuntimeLabel(rt string) string {
-	switch rt {
-	case agents.SessionRuntimeOpencode:
-		return "opencode"
-	case "gateway":
-		return "the gateway"
-	}
-	return rt
+	return "This " + agents.SessionRuntimeLabel(sess.Runtime) + " chat doesn't have a terminal view yet. Its conversation is in the Rendered view."
 }
 
 // handleAgentTerminalWS bridges a browser socket to the agent's terminal.

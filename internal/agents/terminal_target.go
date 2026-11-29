@@ -36,8 +36,9 @@ func CCLaneID(key string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// isCCLaneID reports whether s has CCLaneID's shape (12 lowercase hex).
-func isCCLaneID(s string) bool {
+// IsCCLaneID reports whether s has CCLaneID's shape (12 lowercase hex): THE
+// check, shared with ccd (a hook's ?lane=, CCD_LANE).
+func IsCCLaneID(s string) bool {
 	if len(s) != 12 {
 		return false
 	}
@@ -58,17 +59,19 @@ type TerminalLane string
 const TerminalPrimary TerminalLane = ""
 
 // ErrNoSessionTerminal is the refusal for a chat session that runs in no
-// tmux pane (an opencode or gateway session).
+// tmux pane (an opencode session).
 var ErrNoSessionTerminal = fmt.Errorf("%w: this session does not run in a terminal", ErrNoTerminal)
 
 // SessionTerminalLane is THE answer to "which terminal shows chat session
-// sess": the primary CLI for a session with no runtime, the lane of its key
-// for a claude-code session, and ErrNoSessionTerminal for a runtime that runs
-// in no tmux pane (opencode, gateway) — never a fallback to the primary,
+// sess": the primary CLI for a session with no runtime (and for the retired
+// "gateway" runtime, which routes as legacy: session_runtime.go), the lane of
+// its key for a claude-code session, and ErrNoSessionTerminal for an opencode
+// session, which runs in no tmux pane — never a fallback to the primary,
 // which would show a different conversation under this session's name.
+// (A real terminal for opencode chats is separate, planned work.)
 func SessionTerminalLane(sess ChatSession) (TerminalLane, error) {
 	switch sess.Runtime {
-	case "":
+	case SessionRuntimeLegacy, sessionRuntimeRetiredGateway:
 		return TerminalPrimary, nil
 	case SessionRuntimeClaudeCode:
 		if sess.SessionKey == "" {
@@ -79,10 +82,14 @@ func SessionTerminalLane(sess ChatSession) (TerminalLane, error) {
 	return "", fmt.Errorf("%w (it runs on %s)", ErrNoSessionTerminal, sess.Runtime)
 }
 
+// sessionRuntimeRetiredGateway is the value the runtime column still admits
+// for the removed gateway runtime (session_runtime.go): routed as legacy.
+const sessionRuntimeRetiredGateway = "gateway"
+
 // checkLane refuses a lane that is neither the primary nor a CCLaneID: it is
 // put into a shell script's argv and a tmux target.
 func checkLane(lane TerminalLane) error {
-	if lane == TerminalPrimary || isCCLaneID(string(lane)) {
+	if lane == TerminalPrimary || IsCCLaneID(string(lane)) {
 		return nil
 	}
 	return fmt.Errorf("agents: terminal lane %q is not a lane id", lane)

@@ -253,7 +253,7 @@ for (const vp of [
       await answer(page, card, asked);
 
       const frame = await openTerminal(page, id);
-      await expect(frame.locator('body')).toContainText('This chat runs on opencode, which has no terminal to show', { timeout: 15_000 });
+      await expect(frame.locator('body')).toContainText("This OpenRouter chat doesn't have a terminal view yet", { timeout: 15_000 });
       // It attached NOTHING — above all not the pod's original CLI.
       await expect(frame.locator('#term[data-unavailable]')).toHaveCount(1);
       await expect(frame.locator('body')).not.toContainText('FAKE-TUI');

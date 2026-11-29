@@ -109,7 +109,7 @@ func (fakeTerminalDriver) Exec(_ context.Context, _ provision.Ref, cmd []string,
 	// window of envE2ETermWindow ("CxR", the CLIENT size that shows it),
 	// answered in tmux's own format with the status line off. Unset, the query
 	// fails as it does on a pod with no session — the pre-termsize behaviour.
-	if len(cmd) > 0 && endsWith(cmd, agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(cmd[len(cmd)-1]))) {
+	if isSizeQuery(cmd) {
 		var c, r int
 		if _, err := fmt.Sscanf(os.Getenv(envE2ETermWindow), "%dx%d", &c, &r); err != nil || c <= 0 || r <= 0 {
 			return fmt.Errorf("e2e fake terminal: no session window (no window configured)")
@@ -118,6 +118,20 @@ func (fakeTerminalDriver) Exec(_ context.Context, _ provision.Ref, cmd []string,
 		return err
 	}
 	return fmt.Errorf("%w: the e2e fake driver only plays a terminal", provision.ErrUnsupported)
+}
+
+// isSizeQuery reports whether cmd is the window-size query for some lane
+// (agents.TerminalSizeCommand): its LAST element is the lane the attach names
+// — the primary ("") or a lane id; anything else is no query of muster's.
+func isSizeQuery(cmd []string) bool {
+	if len(cmd) == 0 {
+		return false
+	}
+	lane := cmd[len(cmd)-1]
+	if lane != "" && !agents.IsCCLaneID(lane) {
+		return false
+	}
+	return endsWith(cmd, agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane)))
 }
 
 // endsWith reports whether cmd ends with tail: muster prefixes every exec with

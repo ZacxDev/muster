@@ -1,6 +1,7 @@
 package api
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"regexp"
@@ -92,7 +93,7 @@ func TestAnOpencodeChiefSessionsTerminalSaysItHasNone(t *testing.T) {
 	if !regexp.MustCompile(`<div id="term"[^>]*\sdata-unavailable[\s=>]`).MatchString(body) {
 		t.Error("the opencode session's Terminal would open a socket (#term carries no data-unavailable)")
 	}
-	if !strings.Contains(body, "This chat runs on opencode, which has no terminal to show") {
+	if !strings.Contains(html.UnescapeString(body), "This OpenRouter chat doesn't have a terminal view yet. Its conversation is in the Rendered view.") {
 		t.Error("the opencode session's Terminal does not say why it has no terminal")
 	}
 }

@@ -32,11 +32,14 @@ func TestSessionTerminalLaneByRuntime(t *testing.T) {
 	if lane, err := SessionTerminalLane(ChatSession{ID: 154, SessionKey: key, Runtime: SessionRuntimeClaudeCode}); err != nil || lane != "d928b032d082" {
 		t.Errorf("claude-code: %q, %v; want d928b032d082", lane, err)
 	}
-	for _, rt := range []string{SessionRuntimeOpencode, "gateway"} {
-		lane, err := SessionTerminalLane(ChatSession{ID: 161, SessionKey: key, Runtime: rt})
-		if !errors.Is(err, ErrNoSessionTerminal) || !errors.Is(err, ErrNoTerminal) || lane != "" {
-			t.Errorf("%s: %q, %v; want ErrNoSessionTerminal and no lane", rt, lane, err)
-		}
+	// The retired gateway runtime routes as legacy (session_runtime.go): the
+	// primary CLI, as its turns do.
+	if lane, err := SessionTerminalLane(ChatSession{ID: 7, SessionKey: key, Runtime: "gateway"}); err != nil || lane != TerminalPrimary {
+		t.Errorf("gateway: %q, %v; want the primary", lane, err)
+	}
+	lane, err := SessionTerminalLane(ChatSession{ID: 161, SessionKey: key, Runtime: SessionRuntimeOpencode})
+	if !errors.Is(err, ErrNoSessionTerminal) || !errors.Is(err, ErrNoTerminal) || lane != "" {
+		t.Errorf("opencode: %q, %v; want ErrNoSessionTerminal and no lane", lane, err)
 	}
 	if _, err := SessionTerminalLane(ChatSession{ID: 5, Runtime: SessionRuntimeClaudeCode}); err == nil {
 		t.Error("a claude-code session with no key was given a lane")
@@ -65,8 +68,5 @@ func TestTheTerminalCommandNamesTheLane(t *testing.T) {
 	}
 	if got := TerminalSizeCommand("F", "d928b032d082"); got[len(got)-1] != "d928b032d082" {
 		t.Errorf("size argv %q does not name the lane", got)
-	}
-	if got := TerminalSizeCommand("F", "bad lane"); got[len(got)-1] != "" {
-		t.Errorf("size argv %q passed a bad lane through", got)
 	}
 }
