@@ -104,15 +104,25 @@ pw1="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T 
 grep -qF -- "$pw1" /tmp/install-1.log || fail "the first run did not print the sign-in password"
 echo "ok   first run: exit 0, doctor passed, muster-mirror.service active and connected, password shown"
 # Neither the server nor the mirror this test started sends a usage ping:
-# each says so in its own log (the mechanism, not an env grep).
-as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster logs muster' 2>&1 | grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' ||
-  fail "the installed server's usage ping is not OFF by DO_NOT_TRACK"
-# The mirror's: its process environment (a user unit's journal may not be
-# readable on the runner), which usageping.Decide reads as OFF.
+# each says so in its own log (the line its own decision prints).
+# 🔴 CAPTURED, THEN GREPPED: under pipefail, `logs | grep -q` fails whenever
+# grep exits on its first match while the log is still being written (SIGPIPE,
+# rc 141), so a server that IS off read as "not off" (CI, the first run).
+slog="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster logs --no-color muster' 2>&1)" ||
+  fail "could not read the installed server's log"
+grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' <<<"$slog" ||
+  fail "the installed server's usage ping is not OFF by DO_NOT_TRACK: $(grep -F 'usage ping' <<<"$slog" || echo 'no usage ping line')"
+# The mirror's: its own startup line, and the process environment that
+# decided it (a user unit gets the user manager's environment).
+mlog="$(as "$U" 'journalctl --user -u muster-mirror.service --no-pager' 2>&1)" || true
+grep -qF 'usage ping OFF (DO_NOT_TRACK is set)' <<<"$mlog" ||
+  fail "the installed muster-mirror's usage ping is not OFF by DO_NOT_TRACK: $(grep -F 'usage ping' <<<"$mlog" || echo 'no usage ping line in its journal')"
 mpid="$(as "$U" 'systemctl --user show -p MainPID --value muster-mirror.service')"
-[ -n "$mpid" ] && [ "$mpid" != 0 ] && sudo cat "/proc/$mpid/environ" | tr '\0' '\n' | grep -qx 'DO_NOT_TRACK=1' ||
+menv=""
+[ -n "$mpid" ] && [ "$mpid" != 0 ] && menv="$(sudo cat "/proc/$mpid/environ" | tr '\0' '\n')"
+grep -qx 'DO_NOT_TRACK=1' <<<"$menv" ||
   fail "the installed muster-mirror (pid ${mpid:-none}) does not run with DO_NOT_TRACK=1"
-echo "ok   usage ping: the installed server logs OFF by DO_NOT_TRACK; muster-mirror runs with DO_NOT_TRACK=1"
+echo "ok   usage ping: the installed server and muster-mirror each log OFF (DO_NOT_TRACK is set)"
 
 # --- the second run: idempotent --------------------------------------------------
 as "$U" 'echo MUSTER_MIRROR_INTERACTIVE=0 >> ~/.config/muster-mirror/env'
