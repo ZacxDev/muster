@@ -47,6 +47,12 @@ type StepUpView struct {
 	// StepUpWhy's (which names typing into a session): a page gating something
 	// else says what. It should name Window too.
 	Why string
+	// SSOPath and SSOLabel, when set, offer "Confirm with <SSOLabel>": a form
+	// posting to SSOPath (the single sign-on confirm, which goes through the
+	// provider and comes back to this page). Set only for a user whose account
+	// is linked to that provider.
+	SSOPath  string
+	SSOLabel string
 }
 
 // StepUpDialog is the dialog and its script (window.musterStepUp) for a page
@@ -246,6 +252,27 @@ func confirmDialog(s *StepUpView) g.Node {
 				Class("press min-h-[44px] rounded-md px-3 py-2 text-base font-semibold "+stepUpSecondary),
 				g.Text("Cancel")),
 		),
+		ssoConfirm(s),
+	)
+}
+
+// ssoConfirm is the dialog's "Confirm with <provider>" (StepUpView.SSOPath):
+// its own form (forms do not nest), which carries this page's address so the
+// provider's round trip lands back here. Nothing when there is no offer.
+func ssoConfirm(s *StepUpView) g.Node {
+	if s.SSOPath == "" {
+		return nil
+	}
+	return Form(
+		ID("term-confirm-sso-form"),
+		Method("post"),
+		Action(s.SSOPath),
+		Class("flex flex-col px-5 pb-6"),
+		Input(Type("hidden"), Name("next"), ID("term-confirm-sso-next"), Value("/")),
+		Button(ID("term-confirm-sso"), Type("submit"),
+			Class("press min-h-[44px] rounded-md px-3 py-2 text-base font-semibold "+stepUpSecondary),
+			g.Text("Confirm with "+s.SSOLabel)),
+		Script(g.Raw(`document.getElementById('term-confirm-sso-next').value = location.pathname + location.search;`)),
 	)
 }
 

@@ -254,6 +254,7 @@ func (s *Server) renderGoTrueLogin(w http.ResponseWriter, code int, next, email,
 <input type="hidden" name="next" value="` + html.EscapeString(safeReturnTo(next)) + `">
 <button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Sign in</button>
 </form>` + passkey + signInProgressJS
+	inner += s.oidcSignInHTML(next)
 	inner += s.appSignInHTML(next)
 	writeAuthDocument(w, code, s.uiBrand(context.Background()), "Sign in", inner)
 }
@@ -501,6 +502,7 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 <a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section>
+`+s.accountOIDCSection(r)+`
 `+s.accountDevicesSection(r)+`
 `+s.accountNotificationsSection(r)+`
 `+s.accountPagesSection(r)+`

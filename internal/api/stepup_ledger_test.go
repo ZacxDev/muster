@@ -75,6 +75,10 @@ var stepUpChannels = map[string]stepUpChannel{
 	// A plugin's chief instructions (0141): the owner approves one exact text.
 	"plugin_chief_instructions.go:handleChiefInstructionsApprove": {how: "form", proof: "TestThePluginsPageChiefInstructionsApproveConfirmsInPlace"},
 	"plugin_autostart.go:handlePluginAutostart":                   {how: "form", proof: "TestThePluginsPageAutostartTurnOnConfirmsInPlace"},
+
+	// Single sign-on's link and unlink (oidc_signin.go): Account's forms.
+	"oidc_signin.go:handleOIDCLink":   {how: "form", proof: "TestTheAccountPageLinkConfirmsInPlace"},
+	"oidc_signin.go:handleOIDCUnlink": {how: "form", proof: "TestTheAccountPageLinkConfirmsInPlace"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

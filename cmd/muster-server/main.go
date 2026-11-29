@@ -962,6 +962,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	if cfg.goTrueConfigured() && a.pool != nil {
 		srv.UseGoTrue(goTrueAuth(cfg, a.pool))
 	}
+	// Single sign-on (validateOIDC: gotrue mode, the database and the
+	// connector key are already required).
+	if cfg.OIDC.on() && a.pool != nil {
+		w, err := oidcWiring(ctx, cfg, a.pool, logger)
+		if err != nil {
+			return nil, err
+		}
+		srv.UseOIDC(w)
+	}
 	if mirrorSvc != nil {
 		// No agent name: a mirrored session is not an agent. The nudge makes the
 		// host OWNER's open sidebars re-fetch — and only that owner's: an SSE
@@ -1609,6 +1618,9 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunAttentionSweep", func(ctx context.Context) { a.srv.RunAttentionSweep(ctx, 0) })
 	// The ask log's retention (MUSTER_ASK_LOG=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunAskLogSweep", func(ctx context.Context) { a.srv.RunAskLogSweep(ctx, api.AskLogSweepInterval) })
+	// Single sign-on's role re-check: each link about daily (returns at once
+	// when single sign-on is off).
+	a.loop(ctx, "a.srv.RunOIDCRecheck", func(ctx context.Context) { a.srv.RunOIDCRecheck(ctx, api.OIDCRecheckInterval) })
 	// Host dispatches whose host was not seen for a day end (and free their slot).
 	a.loop(ctx, "a.srv.RunHostDispatchSweep", func(ctx context.Context) { a.srv.RunHostDispatchSweep(ctx, api.HostDispatchSweepInterval) })
 	// Scheduled host jobs: due crons fired, overdue results called lost
@@ -2113,6 +2125,21 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("android sign-in origins: OFF — %s is unset, so %s answers none and the app opens every other "+
 			"origin outside its WebView", envAndroidSSOOrigins, api.DeviceWebPath)
+	}
+	// Single sign-on, in both directions: on, who may come in and as what.
+	if a.cfg.OIDC.on() {
+		claim := a.cfg.OIDC.RolesClaim
+		if claim == "" {
+			claim = "roles"
+		}
+		l.Printf("single sign-on: ON — %s=%s (%s=%s, label %q from %s), callback %s; a sign-in needs %q in the "+
+			"userinfo claim %q (%s, %s), makes a MEMBER on a first sign-in by an email no account has, and is "+
+			"re-checked about daily (%s set)",
+			envOIDCIssuer, a.cfg.OIDC.Issuer, envOIDCClientID, a.cfg.OIDC.ClientID, a.cfg.oidcLabel(), envOIDCLabel,
+			a.cfg.oidcRedirectURL(), a.cfg.OIDC.RequiredRole, claim, envOIDCRequiredRole, envOIDCRolesClaim, envOIDCClientSecret)
+	} else {
+		l.Printf("single sign-on: OFF — %s is unset (%s, %s, %s, %s, %s), so the sign-in page offers no provider",
+			envOIDCIssuer, envOIDCClientID, envOIDCClientSecret, envOIDCRequiredRole, envOIDCRolesClaim, envOIDCLabel)
 	}
 
 	if ext.Connectors != nil {

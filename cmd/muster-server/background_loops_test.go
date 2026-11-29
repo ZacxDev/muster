@@ -62,6 +62,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunTaskRetention":         noOwner,
 	"a.srv.RunFocusRetention":        usersOwners,
 	"a.srv.RunAskLogSweep":           noOwner,
+	"a.srv.RunOIDCRecheck":           rowOwners, // each due single sign-on link's user (users.IdentitiesDue: persons, enabled)
 }
 
 const (

@@ -361,6 +361,9 @@ var bannerLedger = []string{
 	// The Android shell's sign-in origins: a line in both directions — ON (the
 	// origins served) / OFF (the route answers none).
 	envAndroidSSOOrigins,
+	// Single sign-on: one line in both directions — ON (the issuer, the client,
+	// the role and its claim, the label, the callback) / OFF (every name).
+	envOIDCIssuer, envOIDCClientID, envOIDCClientSecret, envOIDCRequiredRole, envOIDCRolesClaim, envOIDCLabel,
 	envAgentProvisioner,
 	// The chat tier is its own axis with its own two lines — the fully-off arm names
 	// both variables, the CHAT arm names this one in each direction. It is ledgered
@@ -513,6 +516,8 @@ var bannerLedger = []string{
 //
 // ⚠ EACH REASON BELOW WAS READ OFF THE CODE, NOT INFERRED FROM THE GROUPING.
 var bannerExempt = map[string]string{
+	envOIDCClientSecretFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it " +
+		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
@@ -1015,6 +1020,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		// The shell's sign-in origins: the banner branches on ext.SSOOrigins
 		// (below), parsed by the real config.ssoOrigins over this value.
 		AndroidSSOOrigins: "https://auth.example.test",
+		// Single sign-on: the banner branches on cfg.OIDC.on().
+		OIDC: oidcConfig{Issuer: "https://idp.example.test", ClientID: "muster-client", ClientSecret: "client-secret",
+			RequiredRole: "staff", RolesClaim: "groups", Label: "Example ID"},
 	}
 	ssoOrigins, err := on.ssoOrigins()
 	if err != nil || len(ssoOrigins) == 0 {

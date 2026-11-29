@@ -890,8 +890,15 @@ func (s *Server) requireGoTrueSession(w http.ResponseWriter, r *http.Request, ne
 	ctx = context.WithValue(ctx, gotrueSessionKey{}, gotrueCreds{access: sess.access, refresh: sess.refresh, claims: sess.claims})
 	// The step-up gate's input: when this person last SIGNED IN (the token's
 	// `amr`), which a refresh does not move. No `amr`, no time — never fresh.
-	if at, ok := sess.claims.AuthenticatedAt(); ok {
+	// A single sign-on's provider auth_time counts here too, and a session
+	// muster minted for one has no amr sign-in of its own (sessionAuthTime).
+	if at, ok := s.sessionAuthTime(sess.claims); ok {
 		ctx = stepup.WithAuthTime(ctx, at)
+	}
+	if sess.refreshed != nil {
+		// A refresh is the other moment a linked account's role is looked at
+		// (oidc_signin.go): in the background, and only when it is due.
+		s.oidcRecheckSoon(sess.user.ID)
 	}
 	s.admit(w, r.WithContext(ctx), next, s.principalFor(ctx, sess.user.ID, authz.ViaSession))
 }

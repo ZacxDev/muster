@@ -102,6 +102,9 @@ cookie POST /account/devices/pair
 cookie POST /account/devices/{id}/remove
 cookie POST /account/notifications/codename
 cookie POST /account/notifications/tmux
+cookie POST /account/oidc/confirm
+cookie POST /account/oidc/link
+cookie POST /account/oidc/unlink
 cookie POST /account/pages/agent-share
 cookie POST /account/passkeys/options
 cookie POST /account/passkeys/proof/options

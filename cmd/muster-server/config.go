@@ -98,6 +98,17 @@ const (
 
 	envPublicURL = "MUSTER_PUBLIC_URL"
 
+	// Single sign-on through one OpenID Connect provider (internal/oidc,
+	// internal/api oidc_signin.go; validateOIDC). Off unless the issuer is set;
+	// gotrue mode only.
+	envOIDCIssuer           = "MUSTER_OIDC_ISSUER"
+	envOIDCClientID         = "MUSTER_OIDC_CLIENT_ID"
+	envOIDCClientSecret     = "MUSTER_OIDC_CLIENT_SECRET"
+	envOIDCClientSecretFile = "MUSTER_OIDC_CLIENT_SECRET_FILE"
+	envOIDCRequiredRole     = "MUSTER_OIDC_REQUIRED_ROLE"
+	envOIDCRolesClaim       = "MUSTER_OIDC_ROLES_CLAIM"
+	envOIDCLabel            = "MUSTER_OIDC_LABEL"
+
 	// Whose forwarding header names a request's client (internal/clientaddr):
 	// both or neither. Unset, the TCP peer on every listener.
 	envTrustedProxies = "MUSTER_TRUSTED_PROXIES"
@@ -808,6 +819,9 @@ type config struct {
 	// can be bound before the mode is flipped.
 	GoTrueURL    string
 	GoTrueSecret string
+	// OIDC is single sign-on's settings (MUSTER_OIDC_*), as read; validateOIDC
+	// checks them.
+	OIDC oidcConfig
 	// BrowserPort, when non-zero, binds the BROWSER listener: the only one on
 	// which gotrue mode serves a session (api.BrowserListener). The main port
 	// then serves machine tokens only. The reverse holds too: in gotrue mode the
@@ -1735,16 +1749,24 @@ func envFlag(getenv func(string) string, name string) bool {
 // the wiring happens to reach. See config.validate.
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
-		Port:                 defaultPort,
-		Database:             strings.TrimSpace(getenv(envDatabase)),
-		UIPassword:           getenv(envUIPassword),
-		HookToken:            getenv(envHookToken),
-		ServiceToken:         getenv(envServiceToken),
-		SecureCookies:        secureCookies(getenv(envSecureCookies), getenv(envPublicURL)),
-		AuthMode:             strings.ToLower(strings.TrimSpace(getenv(envAuthMode))),
-		GoTrueURL:            strings.TrimRight(strings.TrimSpace(getenv(envGoTrueURL)), "/"),
-		GoTrueSecret:         strings.TrimSpace(getenv(envGoTrueSecret)),
-		PublicURL:            strings.TrimSpace(getenv(envPublicURL)),
+		Port:          defaultPort,
+		Database:      strings.TrimSpace(getenv(envDatabase)),
+		UIPassword:    getenv(envUIPassword),
+		HookToken:     getenv(envHookToken),
+		ServiceToken:  getenv(envServiceToken),
+		SecureCookies: secureCookies(getenv(envSecureCookies), getenv(envPublicURL)),
+		AuthMode:      strings.ToLower(strings.TrimSpace(getenv(envAuthMode))),
+		GoTrueURL:     strings.TrimRight(strings.TrimSpace(getenv(envGoTrueURL)), "/"),
+		GoTrueSecret:  strings.TrimSpace(getenv(envGoTrueSecret)),
+		PublicURL:     strings.TrimSpace(getenv(envPublicURL)),
+		OIDC: oidcConfig{
+			Issuer:       strings.TrimSpace(getenv(envOIDCIssuer)),
+			ClientID:     strings.TrimSpace(getenv(envOIDCClientID)),
+			ClientSecret: strings.TrimSpace(getenv(envOIDCClientSecret)),
+			RequiredRole: strings.TrimSpace(getenv(envOIDCRequiredRole)),
+			RolesClaim:   strings.TrimSpace(getenv(envOIDCRolesClaim)),
+			Label:        strings.TrimSpace(getenv(envOIDCLabel)),
+		},
 		FaroURL:              strings.TrimSpace(getenv(envFaroURL)),
 		FaroKey:              strings.TrimSpace(getenv(envFaroKey)),
 		FaroTracing:          envFlag(getenv, envFaroTracing),
@@ -2895,6 +2917,9 @@ func (c config) validate() error {
 		return err
 	}
 	if err := c.validateAuthMode(); err != nil {
+		return err
+	}
+	if err := c.validateOIDC(); err != nil {
 		return err
 	}
 	if err := notes.ValidatePluginTaskNamespaces(c.PluginTaskNamespaces); err != nil {
