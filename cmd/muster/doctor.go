@@ -902,6 +902,10 @@ func (d *doctorRun) noSystemd() string {
 // The binary is the muster-mirror installed beside this CLI (install.sh puts
 // both in MUSTER_BIN, or the packages' directory), else the one on PATH, else
 // install.sh's default ~/.local/bin.
+//
+// `sh -c '…'` as separate arguments: tmux runs a multi-argument command
+// directly, while a single string goes through the user's default-shell,
+// which may not be POSIX (fish, nu) and would not parse `set -a; . …`.
 func (d *doctorRun) mirrorByHand() string {
 	env := d.mirrorEnv
 	if strings.HasPrefix(env, "~/") {
@@ -919,7 +923,7 @@ func (d *doctorRun) mirrorByHand() string {
 			}
 		}
 	}
-	return `tmux new -d -s muster-mirror 'set -a; . "` + env + `"; set +a; exec "` + bin + `"'`
+	return `tmux new -d -s muster-mirror sh -c 'set -a; . "` + env + `"; set +a; exec "` + bin + `"'`
 }
 
 // launchdRunning reads `launchctl print`'s "state = running" line.

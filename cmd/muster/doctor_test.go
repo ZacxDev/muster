@@ -701,7 +701,7 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 func TestDoctorMirrorServiceWithoutSystemd(t *testing.T) {
 	// runDoctorAgainst points --mirror-env at a temp file ending mirror/env;
 	// the by-hand command's exact spelling is TestDoctorMirrorByHand's.
-	byHand := regexp.MustCompile(`tmux new -d -s muster-mirror 'set -a; \. "/[^"]*/mirror/env"; set \+a; exec "\$HOME/\.local/bin/muster-mirror"'`)
+	byHand := regexp.MustCompile(`tmux new -d -s muster-mirror sh -c 'set -a; \. "/[^"]*/mirror/env"; set \+a; exec "\$HOME/\.local/bin/muster-mirror"'`)
 	for _, c := range []struct {
 		why    string
 		set    func(*fakeSystem)
@@ -774,12 +774,12 @@ func TestDoctorMirrorByHand(t *testing.T) {
 		exe  func() (string, error)
 		want string
 	}{
-		{defaultMirrorEnv, notFound, nil, `tmux new -d -s muster-mirror 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
-		{"/srv/mm/env", onPath, alone, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
+		{defaultMirrorEnv, notFound, nil, `tmux new -d -s muster-mirror sh -c 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
+		{"/srv/mm/env", onPath, alone, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
 		// The one beside the CLI wins over PATH's and the default: a custom
 		// MUSTER_BIN is named as it is.
-		{"/srv/mm/env", onPath, beside, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
-		{"/srv/mm/env", notFound, beside, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+		{"/srv/mm/env", onPath, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+		{"/srv/mm/env", notFound, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
 	} {
 		d := &doctorRun{mirrorEnv: c.env, sys: doctorSystem{lookPath: c.look, executable: c.exe}}
 		if got := d.mirrorByHand(); got != c.want {
