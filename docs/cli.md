@@ -48,6 +48,15 @@ browser at `/account/tokens`; it acts as you ([auth.md](auth.md)). Tokens cannot
 be minted from the CLI. `muster token ls` and `muster token revoke <id>` manage
 them, and `muster whoami` says who a credential acts as.
 
+On the machine it installs the server on, `install.sh` writes
+`~/.muster/muster.env` (mode 600) with the local address and the server's
+**hook token**: the one credential there before anyone has signed in. It acts
+as the machine user, so `whoami`, `doctor` and most verbs work at once, but
+`token …` and the verbs that need a person refuse it. To act as yourself,
+replace its `MUSTER_TOKEN` with a personal token. The installer never changes a
+`muster.env` that names another server; one naming this server keeps its token
+unless the server refuses it.
+
 `agent create` is the one exception: it presents `MUSTER_AGENT_CREATE_TOKEN`, a
 token of scope **Start agents only** (`agent-create`), and never sends
 `MUSTER_TOKEN`. The server refuses every other token on `POST /api/agents`, a
@@ -189,7 +198,7 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `hook-token` | the server enforces a hook token and accepts this one | `GET /api/doctor` |
 | `mirror-hosts` | every host holding a live mirror token is connected | `GET /api/doctor` (the tunnel hub) |
 | `this-host` | the server accepts THIS machine's mirror token and holds a connection from it | `GET /mirror/host`, with the token muster-mirror's settings file names |
-| `mirror-service` | the `muster-mirror` user service is active here | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
+| `mirror-service` | the `muster-mirror` user service is active here. A Linux machine with no systemd (no `systemctl`, or systemd not booted: a container, WSL without systemd) is a SKIP whose fix is the `tmux` command that runs muster-mirror by hand; `this-host` is then the proof it runs. A booted systemd with the unit missing or inactive is a FAIL | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
 | `tmux` | tmux is installed here | `tmux -V` |
 | `sign-in` | the operator password signs in, and the session opens the board | `POST /login`, then `GET /tasks` |
 | `push` | the VAPID keys are set | `GET /api/push/vapid-public-key` (signed in), else `GET /api/doctor` |

@@ -4,9 +4,25 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// TestNoURLErrorSuggestsTheLocalInstallsAddress: the no-URL error suggests
+// exampleAPIURL, a default local install's address (an earlier message said
+// http://127.0.0.1:8080, which no install used). That exampleAPIURL is the
+// port deploy/docker-compose.yml publishes is tests/install_guide_test.py's
+// check: the nix build of this package carries no deploy/.
+func TestNoURLErrorSuggestsTheLocalInstallsAddress(t *testing.T) {
+	_, err := resolveConfig("~/.muster/muster.env", map[string]string{}, func(string) string { return "" }, "", "")
+	if err == nil || !strings.Contains(err.Error(), "--api-url "+exampleAPIURL+",") {
+		t.Errorf("no-URL error = %v, want it to suggest --api-url %s", err, exampleAPIURL)
+	}
+	if !regexp.MustCompile(`^http://localhost:[0-9]+$`).MatchString(exampleAPIURL) {
+		t.Errorf("exampleAPIURL = %q, want http://localhost:<port>", exampleAPIURL)
+	}
+}
 
 func TestParseEnvFile(t *testing.T) {
 	dir := t.TempDir()

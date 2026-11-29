@@ -430,7 +430,7 @@ func TestZeroTouchNoConfigErrorIsByteIdentical(t *testing.T) {
 	}
 	got := f.run(map[string]string{}, "whoami")
 	want := "harness-invoked-name: no API URL: set MUSTER_API_URL in ~/.muster/muster.env, export it, " +
-		"or pass --api-url (e.g. --api-url http://127.0.0.1:8080)\n"
+		"or pass --api-url (e.g. --api-url http://localhost:8105, a default local install)\n"
 	if got.code != exitUsage || got.stderr != want || got.stdout != "" {
 		t.Errorf("got exit %d\nstderr=%q\nstdout=%q\nwant exit 2 stderr=%q", got.code, got.stderr, got.stdout, want)
 	}

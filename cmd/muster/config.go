@@ -175,11 +175,16 @@ func resolveConfig(envFilePath string, fileVals map[string]string, getenv func(s
 
 	if c.apiURL == "" {
 		return config{}, failf(exitUsage,
-			"no API URL: set %s in %s, export it, or pass --api-url (e.g. --api-url http://127.0.0.1:8080)",
-			envAPIURL, envFilePath)
+			"no API URL: set %s in %s, export it, or pass --api-url (e.g. --api-url %s, a default local install)",
+			envAPIURL, envFilePath, exampleAPIURL)
 	}
 	return checkAPIURL(c)
 }
+
+// exampleAPIURL is the address a default local install answers on: the port
+// deploy/docker-compose.yml publishes (MUSTER_HTTP_PORT's default), which
+// tests/install_guide_test.py holds it to.
+const exampleAPIURL = "http://localhost:8105"
 
 // pairOverride is one URL or token override of a tenant file, with the name an
 // operator would recognise it by (a flag or a variable).

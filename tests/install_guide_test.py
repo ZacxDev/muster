@@ -673,6 +673,29 @@ class Guide(unittest.TestCase):
         self.assertIn("show-secret ui-password", out, "the command that shows the password was not printed")
         self.assertIn("mirror token create hubbox", self.calls())
 
+    def test_step2_hub_configures_the_muster_cli(self) -> None:
+        # A blind install's `muster whoami` answered "no API URL": nothing wrote
+        # the CLI's ~/.muster/muster.env. A hub install writes it, mode 600,
+        # with the local address and the hub's hook token (never printed).
+        # cli_env's merge cases are tests/install-cli-env-test.sh's.
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        out = self.step2()
+        env = self.homedir / ".muster/muster.env"
+        self.assertTrue(env.exists(), f"Step 2 wrote no {env}\n{out}")
+        self.assertEqual(env.read_text(), "MUSTER_API_URL=http://localhost:8105\nMUSTER_TOKEN=hook-fixture-0123456789\n")
+        self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(env.parent.stat().st_mode), 0o700)
+        self.assertIn(f"wrote {env} (mode 600)", out)
+        self.assertNotIn("hook-fixture-0123456789", out, "the hook token reached the agent's output")
+        self.assertNotIn("hook-fixture-0123456789", self.calls(), "the hook token reached a command line")
+
+    def test_step2_join_leaves_the_muster_cli_alone(self) -> None:
+        # A joining machine holds no hub credential to write (control for the above).
+        self.joining()
+        out = self.step2()
+        self.assertIn(f"MUSTER_MIRROR_URL={URL}", self.mirror_env(), f"control: the join ran\n{out}")
+        self.assertFalse((self.homedir / ".muster/muster.env").exists(), out)
+
     def test_step2_keeps_the_https_address_on_a_rerun(self) -> None:
         self.sh(f"mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox\nmi_save MUSTER_URL '{URL}'")
         self.step2()
@@ -1287,6 +1310,19 @@ class Prose(unittest.TestCase):
         # Model ids and image versions belong to docs/features.md and the code.
         for fact in ("cohere-transcribe-03-2026", "faster-whisper-small", "whisper-1", "47823", "127.0.0.1:8105"):
             self.assertNotIn(fact, text, f"INSTALL.md spells {fact!r}, a fact the code owns")
+
+    def test_the_clis_example_url_is_the_compose_default(self) -> None:
+        # The CLI's no-URL error suggests exampleAPIURL (cmd/muster/config.go);
+        # it once said http://127.0.0.1:8080, which no install answers on. It
+        # must be the host port deploy/docker-compose.yml publishes by default.
+        # (Here, not in Go: the nix build of cmd/muster carries no deploy/.)
+        src = (ROOT / "cmd/muster/config.go").read_text()
+        m = re.search(r'const exampleAPIURL = "([^"]*)"', src)
+        self.assertIsNotNone(m, "cmd/muster/config.go has no exampleAPIURL")
+        compose = (ROOT / "deploy/docker-compose.yml").read_text()
+        p = re.search(r"\$\{MUSTER_HTTP_PORT:-([0-9]+)\}", compose)
+        self.assertIsNotNone(p, "deploy/docker-compose.yml publishes no ${MUSTER_HTTP_PORT:-<port>}")
+        self.assertEqual(m.group(1), f"http://localhost:{p.group(1)}")
 
     def test_cli_doc_doctor_table_is_the_codes_check_list(self) -> None:
         # docs/cli.md's doctor table lists exactly the checks doctor.go runs,

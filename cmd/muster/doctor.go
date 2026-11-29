@@ -126,6 +126,9 @@ type doctorSystem struct {
 	// getwd is the directory doctor runs in: Claude Code's project-scoped MCP
 	// servers are looked up for it. nil is os.Getwd.
 	getwd func() (string, error)
+	// systemdBooted: this machine booted with systemd (sd_booted(3)). nil is
+	// "yes": a check that cannot ask never turns a FAIL into a SKIP.
+	systemdBooted func() bool
 }
 
 // newDoctorSystem is this machine, for run(). A variable so the package's
@@ -136,7 +139,15 @@ var newDoctorSystem = func() doctorSystem {
 	if u, err := user.Current(); err == nil {
 		name = u.Username
 	}
-	return doctorSystem{goos: runtime.GOOS, uid: os.Getuid(), user: name, lookPath: exec.LookPath, run: realRun}
+	return doctorSystem{goos: runtime.GOOS, uid: os.Getuid(), user: name, lookPath: exec.LookPath, run: realRun,
+		systemdBooted: sdBooted}
+}
+
+// sdBooted is sd_booted(3): systemd creates /run/systemd/system at boot, and
+// only when it is PID 1.
+func sdBooted() bool {
+	fi, err := os.Lstat("/run/systemd/system")
+	return err == nil && fi.IsDir()
 }
 
 func realRun(ctx context.Context, name string, args ...string) (string, error) {
@@ -798,6 +809,12 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	}
 	switch d.sys.goos {
 	case "linux":
+		if why := d.noSystemd(); why != "" {
+			d.add(name, statusSkip, why+": muster-mirror cannot run as a user service on this machine",
+				"start it by hand: `"+d.mirrorByHand()+"`. It is not restarted if it exits, nor started at boot: "+
+					"run that again after a restart. `this-host` (and the hub's `mirror-hosts`) show whether it is connected")
+			return
+		}
 		out, err := d.sys.run(ctx, "systemctl", "--user", "is-active", d.unit)
 		state := strings.TrimSpace(out)
 		if err == nil && state == "active" {
@@ -825,6 +842,39 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	default:
 		d.add(name, statusSkip, "no service manager doctor knows on "+d.sys.goos, "")
 	}
+}
+
+// noSystemd says why this Linux machine has no systemd to run a user service
+// under, or "" when it has one. Only a machine where systemd is GENUINELY
+// absent answers: no `systemctl` on PATH (a minimal container), or systemd
+// installed but not booted (PID 1 is something else: a container, WSL
+// without systemd), which is sd_booted(3)'s own test, /run/systemd/system.
+// A booted systemd whose user manager is unreachable is NOT absent — that is
+// a login-session or linger problem on a machine that can run the service —
+// so it stays a FAIL.
+func (d *doctorRun) noSystemd() string {
+	if _, err := d.sys.lookPath("systemctl"); err != nil {
+		return "there is no systemd here (no systemctl on PATH)"
+	}
+	if d.sys.systemdBooted != nil && !d.sys.systemdBooted() {
+		return "systemd is installed but not running (this machine did not boot with it: a container, or WSL without systemd)"
+	}
+	return ""
+}
+
+// mirrorByHand is the command that runs muster-mirror without a service
+// manager, with the settings file the service would read: in a detached tmux
+// session, so it outlives the shell that started it.
+func (d *doctorRun) mirrorByHand() string {
+	env := d.mirrorEnv
+	if strings.HasPrefix(env, "~/") {
+		env = "$HOME/" + env[2:]
+	}
+	bin := "$HOME/.local/bin/muster-mirror"
+	if p, err := d.sys.lookPath("muster-mirror"); err == nil {
+		bin = p
+	}
+	return `tmux new -d -s muster-mirror 'set -a; . "` + env + `"; set +a; exec "` + bin + `"'`
 }
 
 // launchdRunning reads `launchctl print`'s "state = running" line.

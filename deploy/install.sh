@@ -23,8 +23,12 @@
 #      as a user service (systemd on Linux, launchd on macOS) against
 #      http://localhost:<port>; on Linux it turns on linger for this user
 #      (`loginctl enable-linger`, asking before it uses sudo) so the mirror
-#      survives logout and reboot, and says plainly when it could not;
-#   5. runs `muster doctor`, and exits with its verdict.
+#      survives logout and reboot, and says plainly when it could not; with
+#      no systemd user session it says how to start muster-mirror by hand;
+#   5. points the muster CLI at this hub (~/.muster/muster.env, mode 600, with
+#      the hub's hook token: cli_env, which never touches a file naming
+#      another server), runs `muster doctor`, and exits with its verdict,
+#      after the PATH line to add when the CLI's directory is not on PATH.
 #
 # JOINING ANOTHER MACHINE'S muster (MUSTER_JOIN_URL=https://<hub>): 2's
 # stack checks and 3 above are skipped (no Docker needed); 4 installs the
@@ -328,8 +332,7 @@ elif [ "$OS" = darwin ]; then
   launchctl bootstrap "gui/$(id -u)" "$plist"
   service=launchd
 else
-  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started."
-  say "run it yourself, e.g. in tmux: set -a; . $CFG/env; set +a; $BIN/muster-mirror"
+  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started (how to start it: at the end)"
 fi
 
 # Wait for this machine to connect before the doctor looks. A muster-mirror
@@ -360,15 +363,23 @@ if [ -n "$JOIN" ]; then
   # and this-host asks the hub, with this machine's own token, if it is seen.
   "$BIN/muster" doctor --api-url "$URL" --mirror-env "$CFG/env" ${skip:+--skip "$skip"} >/dev/null || rc=$?
   echo
-  say "this machine's sessions now show in muster at $URL"
+  if [ "$service" = none ]; then
+    say "this machine joins muster at $URL once muster-mirror runs (below)"
+  else
+    say "this machine's sessions now show in muster at $URL"
+  fi
+  finish_notes
   [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
   exit "$rc"
 fi
 pw=$(dc exec -T muster /muster-server show-secret ui-password)
+hook=$(dc exec -T muster /muster-server show-secret hook-token) || hook=""
+# The muster CLI's own settings, so `muster whoami` works from here on.
+cli_env "$URL" "$hook"
 deploy="$tmp/doctor.env"
 (umask 077; {
   echo "MUSTER_PUBLIC_URL=$URL"
-  echo "MUSTER_HOOK_TOKEN=$(dc exec -T muster /muster-server show-secret hook-token)"
+  echo "MUSTER_HOOK_TOKEN=$hook"
   echo "MUSTER_UI_PASSWORD=$pw"
 } > "$deploy")
 "$BIN/muster" doctor --deploy-env "$deploy" --mirror-env "$CFG/env" ${skip:+--skip "$skip"} >/dev/null || rc=$?
@@ -390,6 +401,7 @@ if dc config 2>/dev/null | grep -Eq '^ *MUSTER_AUTH_MODE: *"?gotrue"?$'; then
     say "    add it to $DIR/docker-compose.override.yml (docs/guides/gotrue.md) and run this again. $URL serves machine tokens only"
   fi
   say "sign in with your own account (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT exec muster /muster-server invite --claim-admin\` makes the first)"
+  finish_notes
   [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
   exit "$rc"
 fi
@@ -403,8 +415,104 @@ case "${MUSTER_PRINT_PASSWORD:-yes}" in
     say "show the password again: $show" ;;
 esac
 say "on your phone: add HTTPS with Tailscale, $PHONE_DOC"
+finish_notes
 [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
 exit "$rc"
+}
+
+# finish_notes: what is left for the person, at the end where it is read.
+#   * muster-mirror installed but not started (no systemd user session: a
+#     container, WSL without systemd): the command that starts it by hand,
+#     with the settings its service would read, and what that does not do.
+#     The doctor's this-host and mirror-hosts checks are what show it runs.
+#   * the CLI's directory not on PATH: the full path works now; the exact line
+#     that puts it on PATH. A profile is never edited here: it is the
+#     person's.
+finish_notes() {
+  if [ "$service" = none ]; then
+    say "muster-mirror is not running (no systemd user session here). Start it in tmux:"
+    say "    tmux new -d -s muster-mirror 'set -a; . \"$CFG/env\"; set +a; exec \"$BIN/muster-mirror\"'"
+    say "it is not restarted if it exits, nor started at boot: run that again after a restart. \`$BIN/muster doctor\` (this-host) then shows it connected"
+  fi
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *)
+      say "$BIN is not on your PATH: run the CLI as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):"
+      say "    export PATH=\"$BIN:\$PATH\"" ;;
+  esac
+}
+
+# envval KEY FILE: KEY's value in a KEY=VALUE file, read as the muster CLI
+# reads it (cmd/muster/config.go, parseEnv): an optional `export `, spaces
+# around `=`, one layer of matching quotes, the LAST line winning. Empty when
+# the file or the key is not there.
+envval() {
+  [ -f "$2" ] || return 0
+  ev=$(sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$1[[:space:]]*=[[:space:]]*//p" "$2" | tail -n 1 | sed 's/[[:space:]]*$//')
+  case "$ev" in
+    \"*\") ev=${ev#\"}; ev=${ev%\"} ;;
+    \'*\') ev=${ev#\'}; ev=${ev%\'} ;;
+  esac
+  printf '%s' "$ev"
+}
+
+# cli_env URL TOKEN: the muster CLI's settings file, ~/.muster/muster.env
+# (directory 700 when this creates it, file 600), pointing at this hub:
+# MUSTER_API_URL=URL and MUSTER_TOKEN=TOKEN, the hub's hook token. That token
+# acts as the machine user (docs/cli.md); a person who wants the CLI to act
+# as themselves mints a personal token at /account/tokens and replaces it.
+#
+# 🔴 A FILE SOMEONE ELSE SET UP IS NEVER MIXED WITH THIS HUB. Every line is
+# kept, and of the two keys:
+#   * neither set: both are added;
+#   * the URL is this hub's: a missing token is added, a token the hub
+#     refuses (401 on /api/whoami: a `down -v` made a new hook token) is
+#     replaced, a working one (a personal token, say) is kept;
+#   * anything else (another server's URL, a token with no URL): the file is
+#     left exactly as it was, and this says how to point it here.
+# The token never reaches argv: curl reads it from a 0600 header file.
+cli_env() {
+  ce_dir="$HOME/.muster"; ce="$ce_dir/muster.env"
+  [ -n "$2" ] || { say "could not read this hub's hook token: $ce not written"; return 0; }
+  [ -d "$ce_dir" ] || (umask 077; mkdir -p "$ce_dir") || { say "could not create $ce_dir: $ce not written"; return 0; }
+  ce_url=$(envval MUSTER_API_URL "$ce"); ce_url=${ce_url%/}
+  ce_tok=$(envval MUSTER_TOKEN "$ce"); [ -n "$ce_tok" ] || ce_tok=$(envval MUSTER_HOOK_TOKEN "$ce")
+  ce_add=""; ce_drop=""
+  if [ -z "$ce_url" ] && [ -z "$ce_tok" ]; then
+    ce_add=both
+  elif [ "$ce_url" != "$1" ]; then
+    say "kept $ce as it was: it points the muster CLI at ${ce_url:-no URL}, not at $1."
+    say "    to use this hub instead, set MUSTER_API_URL=$1 there and MUSTER_TOKEN to a token of this hub"
+    return 0
+  elif [ -z "$ce_tok" ]; then
+    ce_add=token
+  else
+    ce_hdr="$ce_dir/.install-auth.$$"
+    (umask 077; printf 'Authorization: Bearer %s\n' "$ce_tok" > "$ce_hdr")
+    ce_code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H @"$ce_hdr" "$1/api/whoami" 2>/dev/null) || ce_code=""
+    rm -f "$ce_hdr"
+    if [ "$ce_code" != 401 ]; then
+      say "kept $ce: the muster CLI already points at $1"
+      return 0
+    fi
+    ce_add=token; ce_drop=1
+  fi
+  (umask 077; {
+    if [ -e "$ce" ]; then
+      if [ -n "$ce_drop" ]; then
+        grep -Ev '^[[:space:]]*(export[[:space:]]+)?(MUSTER_TOKEN|MUSTER_HOOK_TOKEN)[[:space:]]*=' "$ce" || true
+      else
+        awk 1 "$ce" # a last line with no newline gets one
+      fi
+    fi
+    [ "$ce_add" != both ] || printf 'MUSTER_API_URL=%s\n' "$1"
+    printf 'MUSTER_TOKEN=%s\n' "$2"
+  } > "$ce.tmp") && chmod 600 "$ce.tmp" && mv "$ce.tmp" "$ce" || { rm -f "$ce.tmp"; say "could not write $ce"; return 0; }
+  case "$ce_add$ce_drop" in
+    both) say "wrote $ce (mode 600): the muster CLI now talks to $1 with this hub's hook token, acting as the machine user. To act as yourself, put a personal token from $1/account/tokens in its MUSTER_TOKEN" ;;
+    token1) say "replaced the token in $ce: this hub refused it (a reinstall makes a new hook token); every other line kept" ;;
+    *) say "added this hub's hook token to $ce as MUSTER_TOKEN; every other line kept" ;;
+  esac
 }
 
 say() { printf 'muster-install: %s\n' "$*"; }

@@ -478,6 +478,14 @@ other line. On a fresh hub the installer also writes muster's own address,
 and pages write every link on it; Step 3 replaces it with the HTTPS address)
 and says so; an update never writes it.
 
+On a hub the installer also sets up the `muster` CLI: it writes
+`~/.muster/muster.env` (mode 600) with the local address and the hub's hook
+token, so `muster whoami` and `muster doctor` work with no flags. That token
+acts as the machine user; for the CLI to act as the person, they mint a
+personal token at `/account/tokens` and replace `MUSTER_TOKEN` there
+([docs/cli.md](docs/cli.md)). A `muster.env` that points at another server is
+left as it was, and the installer says so.
+
 ```sh
 . "$HOME/.config/muster-install/lib.sh"
 mi_release || { echo "VERSION LOOKUP FAILED (see If this fails)"; exit 1; }
@@ -516,7 +524,7 @@ echo "install.sh exited $rc; muster: ${MUSTER_URL:-unknown}"
 # $MUSTER_BIN existing; many profiles add ~/.local/bin only once it exists.)
 # `env -i`: the login shell builds PATH from the profile alone, not from ours.
 [ "$(env -i HOME="$HOME" USER="$USER" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null)" = "$MUSTER_BIN/muster" ] ||
-  echo "NOTE: a new login shell does not find $MUSTER_BIN/muster: add $MUSTER_BIN to PATH in the shell profile"
+  echo "NOTE: a new login shell does not find $MUSTER_BIN/muster: add $MUSTER_BIN to PATH in the shell profile (the line: export PATH=\"$MUSTER_BIN:\$PATH\")"
 ```
 
 The installer prints one line per doctor check (`PASS`, `FAIL` or `SKIP`, with
@@ -548,10 +556,20 @@ for one) reports `SKIP`, never `FAIL`.
   (macOS) has the rest.
 - A doctor `FAIL`: work through its `fix:` line, then re-run this block (or
   Step 5's check). `muster doctor --help` explains each check.
-- `NOTE: a new login shell does not find …`: add
-  `export PATH="$HOME/.local/bin:$PATH"` to the person's shell profile (ask
-  first), or use the full path. No `NOTE` means a new terminal finds `muster`
+- `NOTE: a new login shell does not find …`: the full path
+  (`~/.local/bin/muster`) works now; do not edit the profile without asking.
+  Ask the person whether to add the line the `NOTE` names to their shell
+  profile, and if there is none, which one to create (`~/.profile` for `sh`
+  and `bash`, `~/.zshrc` for `zsh`); if they are away, leave it and tell them
+  the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
   already; change nothing.
+- `no systemd user session here … muster-mirror is installed but not
+  started` (a container, or WSL without systemd): the installer's last lines
+  give the command that starts it in tmux,
+  `tmux new -d -s muster-mirror 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`.
+  Run it. Nothing restarts it if it exits or the machine restarts: tell the
+  person to run it again then. Step 5's doctor (`this-host`) shows it
+  connected.
 - `… does not work with release … and ~/muster/.env`: a
   `docker-compose.override.yml` there needs `.env` lines that are gone
   (accounts mode turned off by deleting them, the override left behind).
@@ -778,6 +796,12 @@ case "${MUSTER_URL:-}" in https://*) "$MUSTER_BIN/muster" doctor --api-url "$MUS
 echo "doctor: exit $rc"
 ```
 
+This block builds its own private file because it also carries the sign-in
+password, which the CLI's `~/.muster/muster.env` (Step 2) never holds. Any
+time later, a plain `~/.local/bin/muster doctor` on the hub reads that file
+instead; the checks that need the password (sign-in, and dictation's spoken
+sample) then SKIP.
+
 On **every other machine**:
 
 ```sh
@@ -798,7 +822,9 @@ check proves: `muster doctor --help`, and the table in
 
 Work through each `FAIL` with its `fix:` line and the matching step above, then
 run the doctor again. **Done means the hub's doctor exits 0**, every machine's
-doctor shows `this-host`, `mirror-service` and `tmux` passing, the person can
+doctor shows `this-host` and `tmux` passing and `mirror-service` passing (or,
+on a machine with no systemd, such as a container, `SKIP` with muster-mirror
+started by hand as its `fix:` line says, which `this-host` proves), the person can
 open muster and see a session, and, with Tailscale added, the person confirms
 on the phone that they can see a session and that the test notification
 arrived.
@@ -825,7 +851,12 @@ Then tell the person, briefly:
 - **a Claude Code session opens in the Rendered view**, a chat. The Terminal
   view is one tap away in the header, as the fallback. If a window opens in the
   Terminal view only, the line at its top says why;
-- that `muster doctor` re-checks everything;
+- that `muster doctor` re-checks everything. If Step 2 printed the `NOTE`
+  about PATH and the profile was not changed, give them the exact line it
+  named (`export PATH="$HOME/.local/bin:$PATH"` for the default) to add to
+  their shell profile, and say that `~/.local/bin/muster` works meanwhile;
+- if muster-mirror was started by hand (no systemd), the tmux command from
+  Step 2 and that it must be run again after a restart;
 - that the phone and other machines are Step 3, any time (if they were left
   out), and that more is optional (Step 6).
 

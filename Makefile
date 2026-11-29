@@ -452,12 +452,14 @@ release-logic-test:
 # The release's tooling, no network (CI: test, shard 0): notes/CHANGELOG and
 # formula/manifest generators on fixtures, the documented assets against the
 # built ones, every action SHA-pinned, install.sh's platforms and package
-# choice, ghcr-push.sh's attestation outputs.
+# choice, its CLI settings file and closing notes, ghcr-push.sh's attestation
+# outputs.
 release-tooling-test:
 	python3 tests/release_notes_test.py
 	python3 tests/release_manifests_test.py
 	python3 tests/release_platforms_test.py
 	tests/install-platform-test.sh
+	tests/install-cli-env-test.sh
 	tests/ghcr-push-output-test.sh
 	tests/publish-packages-test.sh
 	tests/changelog-bump-test.sh
