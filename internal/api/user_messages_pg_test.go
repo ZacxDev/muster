@@ -374,7 +374,7 @@ type umOut struct {
 		Rows [][]any `json:"rows"`
 		Note string  `json:"note"`
 	} `json:"sessions"`
-	Cursor     string   `json:"cursor"`
+	Cursor     string   `json:"next_cursor"`
 	More       string   `json:"more"`
 	NotVisible []string `json:"not_visible"`
 	Unread     []string `json:"unread"`
@@ -614,7 +614,7 @@ func TestUserMessagesPagesEveryMessageOnceInOrder(t *testing.T) {
 			}
 			args := `{"per_session":` + strconv.Itoa(per) + `}`
 			if since != "" {
-				args = `{"per_session":` + strconv.Itoa(per) + `,"since":"` + since + `"}`
+				args = `{"per_session":` + strconv.Itoa(per) + `,"cursor":"` + since + `"}`
 			}
 			out, _ := f.call(t, f.asOwner, args)
 			for _, s := range out.Sessions {
@@ -661,7 +661,7 @@ func TestUserMessagesPagesEveryMessageOnceInOrder(t *testing.T) {
 	// And a cursor kept from the last page asks for only what is new: none.
 	umMaxBytes = overviewMaxBytes
 	last, _ := f.call(t, f.asOwner, `{"per_session":50}`)
-	again, _ := f.call(t, f.asOwner, `{"since":"`+last.Cursor+`"}`)
+	again, _ := f.call(t, f.asOwner, `{"cursor":"`+last.Cursor+`"}`)
 	n := 0
 	for _, s := range again.Sessions {
 		n += len(s.Rows)
@@ -695,7 +695,15 @@ func TestUserMessagesNeverReadsAnotherOwnersSession(t *testing.T) {
 // TestUserMessagesRefusesBadArguments: since and the bounds are checked.
 func TestUserMessagesRefusesBadArguments(t *testing.T) {
 	f := newUMFixture(t)
-	for _, args := range []string{`{"since":"yesterday"}`, `{"since":"um1.!!"}`, `{"per_session":51}`, `{"since":"2000-01-01T00:00:00Z"}`} {
+	ok, raw := f.call(t, f.asOwner, `{}`)
+	if ok.Cursor == "" || strings.Contains(raw, `"cursor":`) {
+		t.Fatalf("an answer returns next_cursor, and no other cursor key: %s", raw)
+	}
+	// since still takes a time and a duration.
+	f.call(t, f.asOwner, `{"since":"6h"}`)
+	f.call(t, f.asOwner, `{"since":"`+time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	for _, args := range []string{`{"since":"yesterday"}`, `{"cursor":"um2.!!"}`, `{"cursor":"6h"}`, `{"per_session":51}`,
+		`{"since":"2000-01-01T00:00:00Z"}`, `{"since":"` + ok.Cursor + `"}`, `{"since":"6h","cursor":"` + ok.Cursor + `"}`} {
 		raw := f.srv.dispatchAgentTool(f.asOwner, f.chief, userMessagesToolName, args)
 		if !strings.Contains(raw, `"error"`) {
 			t.Errorf("%s: accepted: %s", args, raw)
@@ -748,7 +756,7 @@ func TestUserMessagesSizeAgainstSessionContext(t *testing.T) {
 	for {
 		args := `{"per_session":50}`
 		if since != "" {
-			args = `{"per_session":50,"since":"` + since + `"}`
+			args = `{"per_session":50,"cursor":"` + since + `"}`
 		}
 		out, raw := f.call(t, f.asOwner, args)
 		umBytes += len(raw)

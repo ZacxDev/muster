@@ -1202,14 +1202,17 @@ too old to send a prompt's record start is read from the end of the prompt
 before it instead, and one too old to send the time is read without skipping
 prompts older than `since`.
 
-`since` takes a time, a duration (`6h`) or the `cursor` a previous call
-returned. A page stops at a size cap and holds at most `per_session`
-messages of one session. That session's other messages wait for the next
-page, and the other sessions' messages still come on this one. Either way the
-page sets `more`, and calling again with its cursor returns the rest, with
-nothing missed or repeated. A message that arrives later with an earlier time
-is not picked up by that cursor; a host that comes back online with an old
-session is one example.
+`since` says where to start: a time, or a duration back from now (`6h`).
+Paging works as it does for the session lists: every answer returns a
+`next_cursor`, and passing it back as `cursor` (instead of `since`)
+continues after that page. A page stops at a size cap and holds at most
+`per_session` messages of one session. That session's other messages wait
+for the next page, and the other sessions' messages still come on this one.
+Either way the page sets `more`, and the next page returns the rest, with
+nothing missed or repeated. Keeping the last `next_cursor` and passing it
+later returns only what is new. A message that arrives later with an earlier
+time is not picked up by that cursor; a host that comes back online with an
+old session is one example.
 
 Every answer has a `coverage` line saying what it read and what it did not:
 the number of sessions read, the owner's offline hosts and how many windows
