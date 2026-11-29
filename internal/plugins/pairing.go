@@ -167,7 +167,7 @@ func pairCodeHash(code string) string { return HashToken(NormalizePairCode(code)
 
 // PairableCapabilities is what a pairing request may name — pinned by
 // internal/db TestPluginCapabilityChecksMatchGo to the
-// plugin_pair_requests_capabilities_check list. threads is pairable (0195);
+// plugin_pair_requests_capabilities_check list. threads is pairable (0196);
 // its property trusted_senders never is (CapTrustedSenders): only the owner
 // turns that on, on /plugins.
 var PairableCapabilities = []Capability{CapMessages, CapDraftChecks, CapTasks, CapThreads}

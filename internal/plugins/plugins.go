@@ -194,7 +194,7 @@ const (
 	// Chosen on /plugins only (never paired), fixed at mint.
 	CapApp Capability = "app"
 	// CapThreads is a plugin whose messages carry CONVERSATION THREADS muster
-	// itself acts on (migration 0195, threads.go): a reply on a thread one of
+	// itself acts on (migration 0196, threads.go): a reply on a thread one of
 	// its owner's sessions started is routed straight to that session
 	// (internal/api thread_routes.go), such a session that has ended may be
 	// resumed for it (mail_resume.go), and a repliable message the chief

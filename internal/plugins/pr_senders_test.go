@@ -23,7 +23,7 @@ func TestParsePRMailSenders(t *testing.T) {
 }
 
 // The plugins Allows is asked about, by what they HOLD. Their names are
-// deliberately the ones core keyed on before 0195, crossed over, so a check of
+// deliberately the ones core keyed on before 0196, crossed over, so a check of
 // the name would get every case below wrong: the capability decides.
 var (
 	trustedPlugin  = Plugin{Name: "clankmail", Capabilities: []Capability{CapMessages, CapThreads, CapTrustedSenders}}

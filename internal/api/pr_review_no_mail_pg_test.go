@@ -79,14 +79,14 @@ func (f *prFixture) noMailPreface(t *testing.T, external, body string) (plugins.
 // constant of core's.
 const reviewerChannel = "Answer a gizmo-desk finding you do not fix with the gizmo_why tool.\nRecord intent with gizmo_intent."
 
-// hqWords are words of the reviewer-specific text core carried before 0195;
+// hqWords are words of the reviewer-specific text core carried before 0196;
 // none may appear in core's own paste or refusal.
 var hqWords = []string{"HQ", "pr_review_why", "hq pr-review", "/api/v1/pr-reviews", "reason_kind", "ack scope"}
 
 // 🔴 TestANoMailReviewsPasteNamesNoReviewersChannelOfCoresOwn: with no plugin
 // instructions, the paste of a no_reply review is core's generic text — the
 // pull request, the reviewer taking no mail — and NONE of the
-// reviewer-specific channel core carried before 0195 (red at origin/main,
+// reviewer-specific channel core carried before 0196 (red at origin/main,
 // whose paste named it), nor the review's own ids or findings restated
 // outside the fence (they stay in the fenced body, as data).
 func TestANoMailReviewsPasteNamesNoReviewersChannelOfCoresOwn(t *testing.T) {

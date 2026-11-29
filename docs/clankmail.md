@@ -28,7 +28,7 @@ What stays in muster, and is documented here:
   [resuming an ended session](plugins.md#resuming-an-ended-session). Tick **Threads** when you
   mint its token on `/plugins`, or **Turn on Threads** on its card; a pairing request may ask for
   it (`"capabilities": ["messages", "threads"]`). An existing plugin named `clankmail` was given
-  `threads` by migration `0195`, so it behaves as before.
+  `threads` by migration `0196`, so it behaves as before.
 - 🔴 **Never give it `trusted_senders`.** A ClankMail handle is claimed on a hub anyone can
   register with, so a verified `<owner>/<handle>` there proves nothing about who that owner is to
   your deployment. `trusted_senders` would let whoever claims a name on

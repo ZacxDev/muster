@@ -294,7 +294,7 @@ func TestAReviewMusterDoesNotRouteGoesToTheChiefUnchanged(t *testing.T) {
 
 // 🔴 TestAReviewThroughAPluginWithoutTrustedSendersIsNeverPRMail: PR-review
 // mail is read only through a plugin with trusted_senders. A threads plugin
-// WITHOUT it — named "agent-mail", the name core keyed on before 0195, so a
+// WITHOUT it — named "agent-mail", the name core keyed on before 0196, so a
 // name check would read it (red at the name-keyed Allows) — delivering mail
 // from the listed sender, verified, with a matching body, for a recorded
 // author, is NOT routed as a review and its turn names no author; the same

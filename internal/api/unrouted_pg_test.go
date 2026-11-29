@@ -360,7 +360,7 @@ func TestOnlyAThreadsPluginRaisesAnAsk(t *testing.T) {
 // message nobody dispositioned raises an unrouted ask when its plugin HAS the
 // threads capability, whatever it is named ("example-hub"), and none when it
 // lacks it — even a plugin NAMED "clankmail", one of the names the sweep keyed
-// on before 0195 (red at the name-keyed predicate).
+// on before 0196 (red at the name-keyed predicate).
 func TestTheSweepFollowsTheCapabilityNotTheName(t *testing.T) {
 	g := newGatedFixture(t)
 	submit := func(name, external string, threads bool) plugins.Message {

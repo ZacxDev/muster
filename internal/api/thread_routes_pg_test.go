@@ -320,7 +320,7 @@ func grantThreads(t *testing.T, ps *plugins.PGStore, ctx context.Context, id int
 
 // 🔴 TestThreadRoutingFollowsTheCapabilityNotTheName: a plugin WITHOUT the
 // threads capability carrying a bound thread goes to the chief — even one
-// NAMED "agent-mail", the name core keyed on before 0195, which a name check
+// NAMED "agent-mail", the name core keyed on before 0196, which a name check
 // would route (red at the name-keyed gate). Turning threads on for that same
 // plugin routes the next reply on the thread (the positive control, no other
 // change); turning it off again sends the next one to the chief.

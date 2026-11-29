@@ -69,8 +69,8 @@ A plugin token opens only the routes its **capabilities** allow:
 | `tasks` | [`POST /plugin/v1/tasks`](#post-pluginv1tasks-one-task-per-upstream-record) only: filing a task and commenting on it by key. Nothing else: a `tasks` token is `403` on every other route but `GET /plugin/v1/self`, and on `POST /plugin/v1/tasks` it may not send `route_to_chief` or `reference` (`400`), which need `messages`. For a plugin that files tasks without bringing messages (migration `0167`). It never [auto-starts](#auto-start) an agent: auto-start needs `messages`. A `comment` lands on the open task carrying `key` among **all** your tasks, whichever plugin or person filed it, as with `messages` |
 | `app` | an [app tab](#app-tab): a tab in your sidebar for the plugin's own page, `/apps/{id}`, which frames the entry URL, the [hand-off](#viewer-hand-off) redeem for its codes (`POST /plugin/v1/handoffs/redeem`, which takes `viewer` or `app`), and the [knock notification](#post-pluginv1notify-a-knock-notification) (`POST`/`DELETE /plugin/v1/notify`). Never paired (migration `0168`) |
 | `draft_checks` | the [pre-approval check](#check-a-reply-before-it-can-be-approved): `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and an outbound draft's [media upload](#post-pluginv1draftsidmedia-upload-one-refs-bytes). Only beside `messages`. It also changes what muster does: a pending draft of this plugin's messages cannot be approved until the plugin says it can send it (migration `0112`) |
-| `threads` | no route. It changes what muster does with the plugin's messages, which carry **conversation threads** (agent-to-agent mail): a reply on a thread one of your sessions started is [routed straight to that session](#a-reply-on-a-thread-a-session-started), such a session that has ended may be [resumed](#resuming-an-ended-session) for it, and a repliable message the chief leaves undispositioned becomes an [unrouted ask](#a-message-the-chief-does-not-act-on) after 15 minutes. Only beside `messages`. Pairable (migration `0195`) |
-| `trusted_senders` | no route. A property of `threads` (only beside it): the plugin's **verified** senders are identities the deployment's sender lists may name. `MUSTER_PR_MAIL_SENDERS` ([pull-request review mail](#a-pull-request-review-mail)) and `MUSTER_FLEET_REPORT_SENDERS` ([fleet-report requests](#a-fleet-report-request)) match only a verified sender delivered by a plugin holding it. 🔴 A threads plugin whose handles anyone can claim (an open hub) must **not** have it. Never paired (migration `0195`) |
+| `threads` | no route. It changes what muster does with the plugin's messages, which carry **conversation threads** (agent-to-agent mail): a reply on a thread one of your sessions started is [routed straight to that session](#a-reply-on-a-thread-a-session-started), such a session that has ended may be [resumed](#resuming-an-ended-session) for it, and a repliable message the chief leaves undispositioned becomes an [unrouted ask](#a-message-the-chief-does-not-act-on) after 15 minutes. Only beside `messages`. Pairable (migration `0196`) |
+| `trusted_senders` | no route. A property of `threads` (only beside it): the plugin's **verified** senders are identities the deployment's sender lists may name. `MUSTER_PR_MAIL_SENDERS` ([pull-request review mail](#a-pull-request-review-mail)) and `MUSTER_FLEET_REPORT_SENDERS` ([fleet-report requests](#a-fleet-report-request)) match only a verified sender delivered by a plugin holding it. 🔴 A threads plugin whose handles anyone can claim (an open hub) must **not** have it. Never paired (migration `0196`) |
 
 Every token minted before capabilities existed has `messages` (migration
 `0102`). `GET /plugin/v1/self` takes any live token. The set is fixed when the
@@ -82,8 +82,8 @@ existing plugin (below).
 decide what its messages do: a plugin without `threads` is never routed by
 thread and never raises an unrouted ask, and a plugin without
 `trusted_senders` never matches a sender list, whatever it is named. (Before
-migration `0195` that behaviour was keyed on the names `agent-mail` and
-`clankmail`. `0195` gave each live plugin with `messages` what its name gave
+migration `0196` that behaviour was keyed on the names `agent-mail` and
+`clankmail`. `0196` gave each live plugin with `messages` what its name gave
 it, so nothing changed on upgrade: the one named `agent-mail` got `threads` and
 `trusted_senders`, the one named `clankmail` got `threads`. Revoked plugins and
 plugins without `messages` were left alone. Either can be turned off on the
@@ -1874,9 +1874,9 @@ punctuation. To install it:
 before an upgrade, ready for the first review routed after it.
 
 **An existing install's `agent-mail` plugin gets this text from the upgrade.**
-Before migration `0195`, muster itself pasted one reviewer's answering
+Before migration `0196`, muster itself pasted one reviewer's answering
 channel into every no-mail review. So that such reviews do not go quiet on
-deploy, `0195` gives the live `agent-mail` plugin with `messages`
+deploy, `0196` gives the live `agent-mail` plugin with `messages`
 `chief_extension` (if it lacks it) and that text as its section, **already
 approved, marked approved by the upgrade**. It does this only when the plugin
 has no section yet: a section you stored or approved before is never

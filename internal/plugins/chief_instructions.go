@@ -42,14 +42,14 @@ type ChiefInstructions struct {
 	ApprovedSHA *string    `json:"approved_sha"`
 	ApprovedAt  *time.Time `json:"approved_at"`
 	// ApprovedBy is who approved it when that was not its owner on /plugins:
-	// ApprovedByUpgrade for a section migration 0195 seeded already approved;
+	// ApprovedByUpgrade for a section migration 0196 seeded already approved;
 	// nil otherwise (the owner's approval, or none).
 	ApprovedBy *string `json:"approved_by,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ApprovedByUpgrade is ChiefInstructions.ApprovedBy for a section an upgrade
-// stored already approved (migration 0195), not the owner on /plugins.
+// stored already approved (migration 0196), not the owner on /plugins.
 const ApprovedByUpgrade = "upgrade"
 
 // ApprovedByTheUpgrade reports whether c's approval is an upgrade's, not its

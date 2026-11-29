@@ -10,9 +10,9 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
-// 🔴 THE UPGRADE KEEPS A NO-MAIL REVIEW FROM GOING QUIET (migration 0195's
+// 🔴 THE UPGRADE KEEPS A NO-MAIL REVIEW FROM GOING QUIET (migration 0196's
 // seed, operator decision): an existing install's live "agent-mail" plugin —
-// messages only, as before 0195 — is given threads, trusted_senders,
+// messages only, as before 0196 — is given threads, trusted_senders,
 // chief_extension and the review-answering text core used to paste, approved
 // by the upgrade. Re-applying the migration's body over it here (as the
 // database's login role, which the migrator is) and then routing a no-reply
@@ -26,7 +26,7 @@ func TestTheUpgradeSeedsAgentMailsReviewTextIntoTheNoMailPaste(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join("..", "db", "migrations", "0195_plugin_threads_capability.sql"))
+	body, err := os.ReadFile(filepath.Join("..", "db", "migrations", "0196_plugin_threads_capability.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

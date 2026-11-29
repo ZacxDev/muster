@@ -20,7 +20,7 @@ func TestDraftChecksIsACapabilityOnlyBesideMessages(t *testing.T) {
 	}
 }
 
-// TestThreadsNeedsMessagesAndTrustedSendersNeedsThreads: threads (0195) is a
+// TestThreadsNeedsMessagesAndTrustedSendersNeedsThreads: threads (0196) is a
 // known capability only beside messages, and its property trusted_senders
 // only beside threads; a pairing request may name threads (beside messages)
 // and NEVER trusted_senders — a plugin asking to be believed is the threat.

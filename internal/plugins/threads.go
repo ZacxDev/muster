@@ -11,7 +11,7 @@ import (
 // docs/plugins.md#a-reply-on-a-thread-a-session-started.
 
 // Which plugins' threads muster acts on is a CAPABILITY, never a name
-// (CapThreads, migration 0195): a session's thread binds, a reply on it is
+// (CapThreads, migration 0196): a session's thread binds, a reply on it is
 // routed by thread, and the unrouted sweep judges a message, only for a plugin
 // that holds it. Whether such a plugin's verified senders are identities the
 // deployment's sender lists may name is its property CapTrustedSenders

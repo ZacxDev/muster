@@ -218,7 +218,7 @@ func TestARevokedPluginsChiefInstructionsAreGone(t *testing.T) {
 }
 
 // TestAnUpgradeApprovedSectionSaysSoAndClearsOnNewText: a section marked
-// approved_by 'upgrade' (migration 0195's seed) is drawn on its /plugins card
+// approved_by 'upgrade' (migration 0196's seed) is drawn on its /plugins card
 // as approved BY THE UPGRADE, not by its owner, with how to remove it; the
 // plugin storing other text makes it pending again and clears the marker in
 // the same write (red if PutChiefInstructions left approved_by: the schema

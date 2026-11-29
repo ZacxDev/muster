@@ -245,7 +245,7 @@ func (s *Server) pluginChiefInstructionsHTML(r *http.Request, p plugins.Plugin) 
 	if c.Approved() {
 		state, when = "approved", " on "+c.ApprovedAt.UTC().Format("2006-01-02")
 	}
-	// A section an upgrade seeded already approved (migration 0195) says so,
+	// A section an upgrade seeded already approved (migration 0196) says so,
 	// so its owner sees it was not their approval and can withdraw it (Turn
 	// off Chief instructions deletes it).
 	if c.ApprovedByTheUpgrade() {
