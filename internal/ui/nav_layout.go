@@ -15,7 +15,7 @@ import (
 // document a signed-in person reads carries it: the shell, the detail pages,
 // the mirrored views, the terminal — and the server-authored pages internal/api
 // writes as strings (Attention, Account, API tokens, Credentials, Passkeys,
-// Plugins, Browser flows, the admin pages, a notice shown to someone signed
+// Plugins, the admin pages, a notice shown to someone signed
 // in), which reach it through NavDocument below rather than through a second
 // copy of the sidebar.
 //
@@ -90,8 +90,8 @@ type NavDocumentView struct {
 	// Title is the page's name; the document's <title> is "<Title> · muster".
 	Title string
 	// Entry is the nav entry the page belongs to (a tab key, NavAttention,
-	// NavAccount, NavAdmin), or "" for a page with none (Plugins, Browser
-	// flows, a notice): no link is then highlighted or marked current.
+	// NavAccount, NavAdmin), or "" for a page with none (Plugins, a
+	// notice): no link is then highlighted or marked current.
 	Entry string
 	Feat  Features
 	// Main is the page's content: TRUSTED markup, built by its caller with

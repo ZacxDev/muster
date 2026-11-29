@@ -236,9 +236,6 @@ var apiExempt = map[string]exemption{
 	// schedule preset's words are cronspec.Describe's, no Label read); an
 	// escalation choice names a person (personLabel) or the team, as the
 	// teams pages do.
-	// Browser flows: a catalogue parameter's plain Label (flows.Param), the
-	// form's field name and the Advanced ⓘ's line; compiled in, never author text.
-	"flows.go Server.writeFlowsSetup p.Label":              {2, whyStatic},
 	"officers_pages.go Server.renderOfficerForm c.Label":   {1, whyStatic},
 	"officers_pages.go Server.renderOfficerForm who.Label": {1, whyPerson},
 	// A team dispatch's push names the member whose say-so it was (team

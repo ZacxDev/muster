@@ -375,9 +375,11 @@ const (
 	// HQ (off unless set; needs the pool push).
 	envCCConsumerUsage = "MUSTER_CC_CONSUMER_USAGE"
 
-	// Browser flows: the deployment's own infrastructure names (comma-separated)
-	// that an AGENT's browser-flow text may not carry (internal/flows
-	// AgentTextRefusal). Configuration, not source: this repository is public.
+	// The deployment's own infrastructure names (comma-separated) that
+	// agent-composed text bound for an outside party may not carry
+	// (internal/textscreen; plugin reply and outbound drafts). Its MUSTER_FLOW_
+	// name is from the browser flows it was first written for. Configuration,
+	// not source: this repository is public.
 	envFlowAgentDenyWords = "MUSTER_FLOW_AGENT_DENY_WORDS"
 	// The cairn memo relay (internal/memorelay): the memo listener's base URL
 	// and the ONE read-only credential muster reads live memos with. The token

@@ -18,7 +18,6 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -42,9 +41,6 @@ const (
 	// it reaches the store; principalAPITokens resolves it to user 1.
 	pAPIToken   = "mst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	pAgentToken = "principal-test-agent-own-token-0123456789"
-	// pRunnerToken is shaped like a minted flow runner token
-	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
-	pRunnerToken = "mfr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	// pPluginToken is shaped like a minted plugin token (plugins.TokenShapeOK);
 	// principalPlugins resolves it to user 1.
 	pPluginToken = "mpl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -561,14 +557,6 @@ var routeVias = map[authz.Via][]string{
 		"POST /ui/connector-grants/{id}/rerun",
 		"POST /ui/connector-requests/{id}/approve",
 		"POST /ui/connector-requests/{id}/deny",
-		// Browser flows (0012): the page and its forms.
-		"GET /flows",
-		"POST /flows/jobs",
-		"POST /flows/jobs/{id}/cancel",
-		"POST /flows/runner-tokens",
-		"POST /flows/runner-tokens/{id}/revoke",
-		"POST /flows/requests/{id}/approve",
-		"POST /flows/requests/{id}/deny",
 	},
 	authz.ViaHook: {
 		"DELETE /api/tasks/{id}",
@@ -714,12 +702,6 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/declared/{officer}/pause",
 		"POST /api/officers/declared/{officer}/resume",
 		"GET /api/officers/runtime-options",
-		// Browser flows (0012): a personal token ONLY — the hook and service
-		// tiers are absent above on purpose (requireAPIToken).
-		"GET /api/flows/jobs",
-		"GET /api/flows/jobs/{id}",
-		"POST /api/flows/jobs",
-		"POST /api/flows/jobs/{id}/cancel",
 		// The attention summary (attention_summary.go): a personal token ONLY.
 		"GET /api/attention/summary",
 		// Reading the ask log (ask_log_read.go): a personal token ONLY.
@@ -727,12 +709,6 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/asks/summary",
 		// Claude account usage (cc_usage.go): a full or account-usage token.
 		"GET /api/cc-accounts/usage",
-	},
-	// A browser-flow RUNNER token (0012) opens exactly the runner door.
-	authz.ViaRunner: {
-		"POST /runner/flows/claim",
-		"POST /runner/flows/{id}/heartbeat",
-		"POST /runner/flows/{id}/result",
 	},
 	// A MIRROR HOST token opens exactly the mirrored sessions' MCP door.
 	authz.ViaMirrorHost: {
@@ -835,16 +811,6 @@ func (principalAgents) GetByHooksToken(_ context.Context, tok string) (agents.Ag
 
 type principalConnectors struct{ connectors.Store }
 
-// principalFlows resolves the one test runner token to user 1.
-type principalFlows struct{ flows.Store }
-
-func (principalFlows) AuthenticateRunner(_ context.Context, tok string) (flows.RunnerToken, error) {
-	if tok == pRunnerToken {
-		return flows.RunnerToken{ID: 5, OwnerID: authz.OperatorUserID, Host: "principal-test"}, nil
-	}
-	return flows.RunnerToken{}, flows.ErrBadRunnerToken
-}
-
 // principalPlugins resolves the one test plugin token to user 1.
 type principalPlugins struct{ plugins.Store }
 
@@ -944,7 +910,7 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 	t.Helper()
 	s := New(nil, cfg, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Agents: principalAgents{}, Connectors: principalConnectors{}, APITokens: principalAPITokens{},
-		Flows: principalFlows{}, Plugins: principalPlugins{}, MirrorTokens: principalMirrorTokens{}, Devices: principalDevices{},
+		Plugins: principalPlugins{}, MirrorTokens: principalMirrorTokens{}, Devices: principalDevices{},
 		Pages: principalPages{},
 		// The viewer routes are on, so their doors are probed too.
 		PluginOrigins: []plugins.OriginPattern{{Wildcard: true, Host: "plugin.example.test"}}})
@@ -999,8 +965,6 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 		req.Header.Set("X-Muster-Token", pAgentToken)
 	case authz.ViaToken:
 		req.Header.Set("Authorization", "Bearer "+pAPIToken)
-	case authz.ViaRunner:
-		req.Header.Set("Authorization", "Bearer "+pRunnerToken)
 	case authz.ViaPlugin:
 		req.Header.Set("Authorization", "Bearer "+pPluginToken)
 	case authz.ViaServerPlugin:
@@ -1184,7 +1148,7 @@ func TestAnUnarmedHookTierAdmitsNobody(t *testing.T) {
 // prove nothing — a mislabelled route simply refuses and attaches nothing.)
 func TestPublicRoutesAreServedWithoutAPrincipal(t *testing.T) {
 	s, h, seen := newPrincipalTestServer(t)
-	doors := []authz.Via{authz.ViaSession, authz.ViaHook, authz.ViaService, authz.ViaAgent, authz.ViaToken, authz.ViaRunner, authz.ViaPlugin, authz.ViaMirrorHost, authz.ViaDevice}
+	doors := []authz.Via{authz.ViaSession, authz.ViaHook, authz.ViaService, authz.ViaAgent, authz.ViaToken, authz.ViaPlugin, authz.ViaMirrorHost, authz.ViaDevice}
 	for _, pattern := range publicRoutes {
 		method, path := concretePath(pattern)
 		for _, via := range doors {

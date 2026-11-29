@@ -40,7 +40,6 @@ var apiNavWriters = []string{
 	"renderAsksPage",               // /attention (the Asks page)
 	"renderAskPage",                // /attention/asks/{id} (one ask, an app screen)
 	"renderPluginsPage",            // /plugins
-	"renderFlowsPage",              // /flows
 	"renderRulesPage",              // /rules (the chief's routing rules)
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
@@ -200,7 +199,7 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		Attention:   emptyAttention{},
 		Plugins:     &countingPlugins{},
 		Credentials: &memCreds{},
-		// No API-token or flows store: those two pages then render their
+		// No API-token store: that page then renders its
 		// "this server has no database" state — still the page, which is all
 		// this asks about.
 	})
@@ -226,7 +225,6 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		{ui.CredentialsPath, "sidebar-account", false},
 		{"/account/passkeys", "sidebar-account", false},
 		{"/plugins", "", false},
-		{"/flows", "", false},
 		{"/admin/users", "sidebar-admin", false},
 		{"/admin/invites", "sidebar-admin", false},
 	}
@@ -390,7 +388,6 @@ func TestANoticeHasTheNavOnlyForASignedInReader(t *testing.T) {
 var apiNavSecret = map[string]bool{
 	"renderAccountTokens":          true,  // shows a minted API token once
 	"renderPluginsPage":            true,  // shows a minted plugin token once
-	"renderFlowsPage":              true,  // shows a minted runner token once
 	"renderTeamHosts":              true,  // shows a minted team host token once
 	"renderTeamPlugins":            true,  // shows a minted team viewer plugin token once
 	"writeAdminDocument":           true,  // shows reset and invite links once

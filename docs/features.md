@@ -62,7 +62,6 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Branding](#branding) | the server's own logo and name | the core's database | muster's own | the Account page |
 | [Theme and the plugin UI kit](#theme-and-the-plugin-ui-kit) | the server's colours, and muster's look for plugins' pages | the core's database (to keep a theme) | muster's own | Account → Theme |
 | [Usage page](#usage-page) | what the chief costs, and who handled each plugin message | the core's database | on | nothing |
-| [Browser flows](#browser-flows) | a queue of scripted browser jobs | **a runner you host** | the queue is on | nothing in `.env` |
 | [Telemetry](#telemetry) | front-end monitoring, OpenTelemetry traces | a Faro collector or an OTLP endpoint | off | 1 line each |
 | [Android](#android) | the native app's passkeys and push | the app (early: does little yet) | off | 2–3 lines |
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
@@ -820,20 +819,6 @@ each person's role deciding what they may do; everything else stays private.
 - **Check:** the team's page, `/teams/<id>`, lists its members; the boot log
   names each team a setting lends something to.
 
-### Browser flows
-
-Named, scripted jobs that run in a real browser you host, each approved by its
-owner. [browser-flows.md](browser-flows.md).
-
-- **Needs: a runner you host.** This repository has none, only the protocol.
-  Without one, queued jobs expire.
-- **`.env`:** nothing turns it on: the queue exists whenever there is a
-  database. `MUSTER_FLOW_AGENT_DENY_WORDS` (your host, cluster and project
-  names, comma-separated) keeps them out of agent-written flow text, and
-  silences the boot warning about it.
-- **Check:** open `/flows` (there is no menu link); a runner token is minted
-  there.
-
 ### Telemetry
 
 Front-end monitoring through Grafana Faro, and OpenTelemetry traces of opening a
@@ -968,6 +953,9 @@ build one, [plugins-quickstart.md](plugins-quickstart.md).
   misconfigured. Whether a plugin is bound is read at startup.
 - **`.env`:** `MUSTER_PLUGINS=1`. The features below build on it; their
   grammar is in [configuration.md](configuration.md#muster-server-optional-features).
+  `MUSTER_FLOW_AGENT_DENY_WORDS` (your host, cluster and project names,
+  comma-separated) keeps them out of agent-written reply and outbound drafts,
+  and silences the boot warning about it.
 - **Check:** `plugins: ENABLED (MUSTER_PLUGINS=1) — …`; `/plugins` (no menu
   link) mints plugin tokens. With no agent gateway the line is instead
   `plugins: ENABLED (MUSTER_PLUGINS=1) with NO agent gateway (MUSTER_AGENT_GATEWAY): …`:

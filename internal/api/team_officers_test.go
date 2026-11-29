@@ -30,7 +30,7 @@ var lendDoors = map[authz.Via]bool{
 	// it lend the owner's own spawn). A personal token DIRECTLY never lends.
 	authz.ViaSession: true, authz.ViaAgent: true, authz.ViaKickoff: true, authz.ViaAgentMessage: true,
 	authz.ViaToken: false, authz.ViaDevice: false, authz.ViaHook: false, authz.ViaService: false, authz.ViaConnect: false,
-	authz.ViaRelay: false, authz.ViaRunner: false, authz.ViaPlugin: false, authz.ViaQueue: false, authz.ViaFocus: false,
+	authz.ViaRelay: false, authz.ViaPlugin: false, authz.ViaQueue: false, authz.ViaFocus: false,
 	authz.ViaRoute: false, authz.ViaAttention: false, authz.ViaAsk: false, authz.ViaReap: false, authz.ViaOfficer: false,
 	authz.ViaMirrorHost: false, authz.ViaHostDispatch: false, authz.ViaJobQueue: false, authz.ViaPageLink: false,
 }
@@ -47,8 +47,8 @@ func TestTheSpawnLendDoorsAreExactlyTheListedDoors(t *testing.T) {
 			t.Errorf("spawnLendDoors admits %s, which lendDoors says never lends", v)
 		}
 	}
-	if len(lendDoors) != 23 {
-		t.Fatalf("lendDoors names %d doors; authz has 23 request doors", len(lendDoors))
+	if len(lendDoors) != 22 {
+		t.Fatalf("lendDoors names %d doors; authz has 22 request doors", len(lendDoors))
 	}
 	ms, err := authz.NewMemberships([]authz.Membership{{Team: 12, Role: authz.TeamOperator}})
 	if err != nil {

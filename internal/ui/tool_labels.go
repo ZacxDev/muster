@@ -114,8 +114,6 @@ var musterToolLabels = map[string]string{
 	"connector_request_decide": "Decided on an access request",
 	"postgres_query":           "Looked something up in a database",
 	"internal_http_request":    "Used a connected service",
-	"browser_flow_request":     "Asked to use a website for you",
-	"browser_flow_status":      "Checked on a website request",
 
 	// Officers.
 	"officer_brief":                   "Read its instructions",

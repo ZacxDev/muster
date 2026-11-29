@@ -624,7 +624,7 @@ func pluginDraftChecksToggleHTML(p plugins.Plugin) string {
 		on, label = "0", "Turn off Checks replies"
 	}
 	return `<form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/draft-checks" data-plugin-draft-checks>
-<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + flowsQuietButton + `">` + label + `</button></form>`
+<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + formQuietButton + `">` + label + `</button></form>`
 }
 
 // renderPluginsPage writes /plugins. minted, when set, is a plugin token just
@@ -664,7 +664,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 <p class="text-sm font-semibold text-fg">Copy it now — it will not be shown again. It can only post this plugin's messages.</p>
 <div class="flex flex-wrap items-center gap-2">
 <code id="minted-plugin-token" class="min-h-[44px] min-w-0 flex-1 select-all break-all rounded-md bg-s1 px-3 py-2 font-mono text-sm text-fg ring-1 ring-inset ring-edge">` + esc(minted) + `</code>
-<button type="button" class="` + flowsQuietButton + `" data-copy-plugin-token>Copy</button>
+<button type="button" class="` + formQuietButton + `" data-copy-plugin-token>Copy</button>
 </div>
 </div>
 <script>
@@ -681,12 +681,12 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	}
 	b.WriteString(`<form method="POST" action="` + pluginsPath + `" class="flex flex-col gap-2" data-testid="plugin-create">
 <label for="plugin-name" class="text-sm font-medium text-fg">Name <span class="text-xs text-fg2">lowercase letters, numbers and dashes</span></label>
-<input id="plugin-name" name="name" maxlength="40" placeholder="example-inbox" class="` + flowsInputClass + `">
+<input id="plugin-name" name="name" maxlength="40" placeholder="example-inbox" class="` + formInputClass + `">
 <label for="plugin-label" class="text-sm font-medium text-fg">Label <span class="text-xs text-fg2">what your chief's conversation for it is called</span></label>
-<input id="plugin-label" name="label" maxlength="` + strconv.Itoa(plugins.MaxLabelRunes) + `" placeholder="Example inbox" class="` + flowsInputClass + `">
+<input id="plugin-label" name="label" maxlength="` + strconv.Itoa(plugins.MaxLabelRunes) + `" placeholder="Example inbox" class="` + formInputClass + `">
 <label for="plugin-scope" class="text-sm font-medium text-fg">Notes topic (optional) <span class="text-xs text-fg2">where your chief keeps notes from these messages (empty: the name)</span></label>
-<input id="plugin-scope" name="data_scope" maxlength="64" placeholder="the name" class="` + flowsInputClass + `">
-` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
+<input id="plugin-scope" name="data_scope" maxlength="64" placeholder="the name" class="` + formInputClass + `">
+` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + formButtonClass + `">Create plugin token</button>
 </form>
 <ul class="flex flex-col gap-2" data-testid="plugins">
 `)
@@ -702,7 +702,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 			seen = ui.PlainWhenHTML("last seen ", *p.LastSeenAt, now)
 		}
 		id := strconv.FormatInt(p.ID, 10)
-		b.WriteString(`<li class="` + flowsCardClass + `" data-plugin-id="` + id + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-plugin-id="` + id + `">
 <span class="break-all text-sm font-semibold text-fg">` + esc(p.Label) + ` <span class="font-mono text-xs text-fg2">` + esc(p.Name) + `</span></span>
 <span class="text-xs text-fg2">Notes topic: ` + esc(p.DataScope) + ` · ` + ui.PlainWhenHTML("added ", p.CreatedAt, now) + `</span>
 <div class="flex items-center gap-1"><span class="text-xs text-fg2" data-plugin-capabilities>` + esc(pluginCapabilitiesWords(p)) + `</span>` +
@@ -727,7 +727,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 			b.WriteString(auto)
 			autostartGated = autostartGated || gated
 			b.WriteString(`<form method="POST" action="` + pluginsPath + `/` + id + `/revoke">
-<button type="submit" class="` + flowsQuietButton + `">Revoke</button></form>`)
+<button type="submit" class="` + formQuietButton + `">Revoke</button></form>`)
 		}
 		b.WriteString("</li>\n")
 	}
@@ -860,15 +860,15 @@ func pluginViewerFieldsHTML(origins []plugins.OriginPattern) string {
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="checkbox" name="capability" value="viewer"> Viewer: a Preview button on your session views that opens it as you</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="checkbox" name="capability" value="app" data-testid="plugin-app"> App tab: a tab in your sidebar that opens the plugin's page</label>
 <label for="plugin-origin" class="text-sm font-medium text-fg">Origin <span class="text-xs text-fg2">for Viewer or App tab</span></label>
-<select id="plugin-origin" name="origin" class="` + flowsInputClass + `">`)
+<select id="plugin-origin" name="origin" class="` + formInputClass + `">`)
 	for _, o := range origins {
 		b.WriteString(`<option value="` + html.EscapeString(o.String()) + `">` + html.EscapeString(o.String()) + `</option>`)
 	}
 	b.WriteString(`</select>
 <label for="plugin-entry" class="text-sm font-medium text-fg">Entry URL <span class="text-xs text-fg2">under the origin; where a hand-off is sent</span></label>
-<input id="plugin-entry" name="entry_url" maxlength="2048" inputmode="url" class="` + flowsInputClass + `">
+<input id="plugin-entry" name="entry_url" maxlength="2048" inputmode="url" class="` + formInputClass + `">
 <label for="plugin-app-label" class="text-sm font-medium text-fg">Tab label <span class="text-xs text-fg2">App tab only; letters, digits, spaces and - . &amp; '</span></label>
-<input id="plugin-app-label" name="app_label" maxlength="` + strconv.Itoa(plugins.MaxAppLabelRunes) + `" class="` + flowsInputClass + `">
+<input id="plugin-app-label" name="app_label" maxlength="` + strconv.Itoa(plugins.MaxAppLabelRunes) + `" class="` + formInputClass + `">
 <fieldset class="flex flex-col gap-1" data-testid="plugin-app-icons">
 <legend class="text-sm font-medium text-fg">Tab icon <span class="text-xs text-fg2">App tab only</span></legend>
 <div class="flex flex-wrap gap-1">`)

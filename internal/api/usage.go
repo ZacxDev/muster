@@ -145,7 +145,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("</nav>\n")
 	b.WriteString(problemNode(problem))
 	t := rep.Totals
-	b.WriteString(`<div class="` + flowsCardClass + `" data-testid="usage-totals" data-messages="` + strconv.FormatInt(t.Messages, 10) +
+	b.WriteString(`<div class="` + formCardClass + `" data-testid="usage-totals" data-messages="` + strconv.FormatInt(t.Messages, 10) +
 		`" data-by-rule="` + strconv.FormatInt(t.ByRule, 10) + `" data-by-muster="` + strconv.FormatInt(t.ByMuster, 10) +
 		`" data-by-chief="` + strconv.FormatInt(t.ByChief, 10) + `" data-turns="` + strconv.FormatInt(t.Turns, 10) +
 		`" data-tokens="` + strconv.FormatInt(t.Tokens.Total(), 10) + `">
@@ -176,7 +176,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	section("By day", "usage-days")
 	for i := len(rep.Days) - 1; i >= 0; i-- {
 		d := rep.Days[i]
-		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-day="` + d.Day.Format("2006-01-02") + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-usage-day="` + d.Day.Format("2006-01-02") + `">
 <span class="text-sm font-semibold text-fg">` + d.Day.Format("Mon 2 Jan") + `</span>
 <div class="flex items-center gap-1"><span class="text-xs text-fg2" data-usage-day-messages>` + num(d.Messages) + ` ` + messageWord(d.Messages) + `</span>` +
 			ui.InfoSheetHTML(ui.InfoSheet{ID: "usage-day-" + d.Day.Format("2006-01-02"), Label: "Breakdown of " + d.Day.Format("Mon 2 Jan"), Heading: d.Day.Format("Mon 2 Jan"),
@@ -190,7 +190,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	section("Messages by source", "usage-sources")
 	empty(len(rep.Sources), "No plugin messages in this window.")
 	for _, src := range rep.Sources {
-		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-source="` + esc(src.Plugin) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-usage-source="` + esc(src.Plugin) + `">
 <span class="break-words text-sm font-semibold text-fg">` + esc(src.Plugin) + ` · ` + num(src.Messages) + `</span>
 <span class="text-xs text-fg2">` + num(src.ByRule) + ` by a rule · ` + num(src.ByMuster) + ` by muster · ` + num(src.ByChief) + ` by a chief turn</span>
 </li>
@@ -201,7 +201,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	section("Chief tokens by source", "usage-by-source")
 	empty(len(rep.BySource), "No chief turns in this window.")
 	for _, row := range rep.BySource {
-		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-trigger="` + esc(row.Trigger) + `" data-usage-plugin="` + esc(row.Plugin) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-usage-trigger="` + esc(row.Trigger) + `" data-usage-plugin="` + esc(row.Plugin) + `">
 <span class="break-words text-sm font-semibold text-fg">` + esc(usageTriggerText(row)) + ` · ` + num(row.Turns) + ` turns</span>
 <span class="text-xs text-fg2">` + esc(tokensText(row.Tokens)) + `</span>
 </li>
@@ -212,7 +212,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	section("Costliest senders", "usage-senders")
 	empty(len(rep.TopSenders), "No plugin message reached your chief in this window.")
 	for _, row := range rep.TopSenders {
-		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-sender="` + esc(row.Sender) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-usage-sender="` + esc(row.Sender) + `">
 <span class="break-words text-sm font-semibold text-fg">` + esc(row.Sender) + ` <span class="font-mono text-xs text-fg2">` + esc(row.Plugin) + `</span></span>
 <span class="text-xs text-fg2">` + num(row.Turns) + ` turns · ` + esc(tokensText(row.Tokens)) + `</span>
 </li>
@@ -228,7 +228,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 			est = "estimated tokens avoided: about " + num(ri.Avoided) + " (an estimate, not a measurement: " + num(ri.AvgBefore) +
 				" a turn, averaged over " + num(ri.BeforeTurns) + " turns before it)"
 		}
-		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-rule="` + strconv.FormatInt(ri.RuleID, 10) + `" data-avoided="` + strconv.FormatInt(ri.Avoided, 10) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-usage-rule="` + strconv.FormatInt(ri.RuleID, 10) + `" data-avoided="` + strconv.FormatInt(ri.Avoided, 10) + `">
 <span class="break-words text-sm font-semibold text-fg">Rule #` + strconv.FormatInt(ri.RuleID, 10) + ` <span class="font-mono text-xs text-fg2">` + esc(ri.Plugin) + `</span> · ` + esc(ri.State) + `</span>
 <span class="text-xs text-fg2">` + num(ri.Hits) + hitWord(ri.Hits) + ` in this window (` + num(ri.HitsAll) + ` in all) · ` + esc(est) + `</span>
 </li>
@@ -266,7 +266,7 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 	if cs.sessionUSD > 0 {
 		capText = "a session may spend " + usd(cs.sessionUSD)
 	}
-	b.WriteString(`<div class="` + flowsCardClass + `" data-testid="usage-chief-sessions-today" data-spent="` + strconv.FormatFloat(rep.Today, 'f', 6, 64) +
+	b.WriteString(`<div class="` + formCardClass + `" data-testid="usage-chief-sessions-today" data-spent="` + strconv.FormatFloat(rep.Today, 'f', 6, 64) +
 		`" data-cap="` + strconv.FormatFloat(cs.dailyUSD, 'f', 2, 64) + `">
 <span class="text-sm font-semibold text-fg">Today ` + usd(rep.Today) + ` of ` + usd(cs.dailyUSD) + ` (UTC day; resets at 00:00 UTC)</span>
 <span class="text-xs text-fg2">` + capText + `. Booked from the cost OpenRouter reported for each request.</span>
@@ -275,7 +275,7 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 `)
 	for i := len(rep.Days) - 1; i >= 0; i-- {
 		d := rep.Days[i]
-		b.WriteString(`<li class="` + flowsCardClass + `" data-chief-sessions-day="` + d.Day.Format("2006-01-02") + `" data-usd="` +
+		b.WriteString(`<li class="` + formCardClass + `" data-chief-sessions-day="` + d.Day.Format("2006-01-02") + `" data-usd="` +
 			strconv.FormatFloat(d.CostUSD, 'f', 6, 64) + `">
 <span class="text-sm text-fg">` + d.Day.Format("Mon 2 Jan") + ` · ` + usd(d.CostUSD) + ` · ` + num(d.Requests) + ` requests</span>
 </li>
@@ -289,7 +289,7 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 	}
 	esc := html.EscapeString
 	for _, row := range rep.Sessions {
-		b.WriteString(`<li class="` + flowsCardClass + `" data-chief-session="` + strconv.FormatInt(row.SessionID, 10) + `" data-usd="` +
+		b.WriteString(`<li class="` + formCardClass + `" data-chief-session="` + strconv.FormatInt(row.SessionID, 10) + `" data-usd="` +
 			strconv.FormatFloat(row.CostUSD, 'f', 6, 64) + `" data-turns="` + strconv.FormatInt(row.Turns, 10) + `">
 <span class="break-words text-sm font-semibold text-fg">Session #` + strconv.FormatInt(row.SessionID, 10) + ` <span class="font-mono text-xs text-fg2">` +
 			esc(row.Model) + `</span> · ` + usd(row.CostUSD) + `</span>

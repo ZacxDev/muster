@@ -68,7 +68,6 @@ it off. The full list of features, with every `.env` line, is
 - [chief.md](chief.md) — the chief on each agent kind, and replacing it (runbook)
 - [chief-cookbook.md](chief-cookbook.md) — what to ask the chief: fleet summaries, who is on what, what needs you, routing a request or a task to a session, with real example replies
 - [chief-nudges.md](chief-nudges.md) — the chief's stall nudges: finding stalled sessions (Claude Code and opencode), nudging them with your own words or pointing you at them with a notice, shadow mode first
-- [browser-flows.md](browser-flows.md) — the browser-job queue and its runner protocol
 - [connectors.md](connectors.md) — credentials agents use without seeing them, and deciding an agent's request from your own mirrored session (`connector_request_decide`)
 - [github-app.md](github-app.md) — the GitHub App: muster's GitHub identity, and one-repository tokens for agents
 - [memo-relay.md](memo-relay.md) — cairn memos delivered to dispatched agents

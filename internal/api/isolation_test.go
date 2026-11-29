@@ -35,7 +35,6 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/devices"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/gotrue/gotruetest"
 	"github.com/ZacxDev/muster/internal/hostjobs"
@@ -120,10 +119,6 @@ const (
 	// which also holds the admin's control); the generic walk drives them as
 	// B and A, and keeps them out of the admin leg, whose writes would act on A.
 	classAdminOnly routeClass = "admin-only"
-	// classRunner is a browser-flow RUNNER token's door (/runner/flows/*,
-	// 0012): no session, agent, hook or personal credential opens it, and a
-	// runner token acts as its owner — so B's runner must reach nothing of A's.
-	classRunner routeClass = "runner"
 	// classPlugin is a PLUGIN token's door (/plugin/v1/*, 0015): no other
 	// credential opens it, and a plugin token acts as its owner — so B's plugin
 	// must reach nothing of A's.
@@ -542,27 +537,6 @@ var isolationClasses = map[string]routeClass{
 	"GET /mirror/terminal":                classMirror,
 	"GET /mirror/terminal/ws":             classMirror,
 
-	// Browser flows (0012). The page and its forms are the session tier; the
-	// JSON API is a personal token only; the runner door is a runner token
-	// only. Each names A's job (or A's runner token) by id.
-	"GET /flows":                            classList,
-	"POST /flows/runner-tokens":             classList,
-	"POST /flows/jobs/{id}/cancel":          classParam,
-	"POST /flows/runner-tokens/{id}/revoke": classParam,
-	// Running a task by hand from the page is an admin's (requireAdminRole,
-	// operator decision 2026-11-18); connecting one's own browser is not.
-	"POST /flows/jobs": classAdminOnly,
-	// An agent's request is decided by its owner only (PR 4).
-	"POST /flows/requests/{id}/approve": classParam,
-	"POST /flows/requests/{id}/deny":    classParam,
-	"GET /api/flows/jobs":               classAPIToken,
-	"GET /api/flows/jobs/{id}":          classAPIToken,
-	"POST /api/flows/jobs":              classAPIToken,
-	"POST /api/flows/jobs/{id}/cancel":  classAPIToken,
-	"POST /runner/flows/claim":          classRunner,
-	"POST /runner/flows/{id}/heartbeat": classRunner,
-	"POST /runner/flows/{id}/result":    classRunner,
-
 	// Plugins (0015). The page and its forms are the session tier and the
 	// revoke names A's plugin by id; the message route is a plugin token only
 	// and names no object (a message lands in the token owner's own rows).
@@ -948,9 +922,6 @@ var wantCanaryForA = []string{
 	// personal token must show A's tasks (the hook tier had no such control
 	// before: only the operator held a machine credential).
 	"GET /account/tokens", "GET /api/tokens", "GET /api/tasks",
-	// Browser flows: A's jobs carry the canary in a parameter, so A's page, A's
-	// token list and A's runner's claim (of A's second job) each show it.
-	"GET /flows", "GET /api/flows/jobs", "POST /runner/flows/claim",
 	// Web Push: the account page lists the caller's devices, and A's carries
 	// the canary in its user agent. The Devices list's re-fetch shows A's
 	// canary-named paired phone.
@@ -989,7 +960,7 @@ func TestEveryRouteIsClassifiedForIsolation(t *testing.T) {
 	sort.Strings(unclassified)
 	sort.Strings(stale)
 	if len(unclassified) > 0 {
-		t.Errorf("routes in %s with no isolation class (public|list|param|admin|admin-only|agent-token|connect|mirror|api-token|runner):\n  %s",
+		t.Errorf("routes in %s with no isolation class (public|list|param|admin|admin-only|agent-token|connect|mirror|api-token):\n  %s",
 			goldenPath, strings.Join(unclassified, "\n  "))
 	}
 	if len(stale) > 0 {
@@ -1084,16 +1055,6 @@ type isoWorld struct {
 	pusher      *isoPusher
 	aEndpoint   string
 	aTokComment notes.Comment // see TestNoRouteLetsOneUserReachAnothersData's objTok
-	// Browser flows (0012): each user's runner token (for the SAME host, so
-	// B's claim is a real attempt at A's queue), A's two queued jobs (the
-	// first is the object the {id} routes name; the second is what A's own
-	// runner claims), and A's SECOND runner token (the revoke route's object,
-	// so revoking it never revokes the credential A's runner control uses).
-	runnerTokens map[int64]string
-	flowHost     string
-	aJob, aJob2  flows.Job
-	aRunner2     flows.RunnerToken
-	aFlowReq     flows.FlowRequest // A's agent's pending browser-flow request (PR 4)
 	// Plugins (0015): each user's plugin token, and A's SECOND plugin
 	// (canary-labelled) — the revoke route's object, so revoking it never
 	// revokes a credential.
@@ -1253,31 +1214,6 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	must(err, "a token-control task")
 	w.aTokComment, err = ns.AddComment(ua, notes.Comment{NoteID: w.aTokTask.ID, Author: "a", Body: w.canary + " token comment"})
 	must(err, "a token-control comment")
-
-	// Browser flows: a runner token each (one host, so B's runner addresses
-	// the queue A's jobs are in), A's two queued jobs with the canary in a
-	// parameter, and A's second runner token.
-	fs := flows.NewPG(pool)
-	w.flowHost = "iso" + w.suffix
-	w.runnerTokens = map[int64]string{}
-	for _, u := range []isoUser{w.a, w.b} {
-		tok, _, err := fs.CreateRunnerToken(as2(u), w.flowHost)
-		must(err, u.name+" runner token")
-		w.runnerTokens[u.uid] = tok
-	}
-	_, w.aRunner2, err = fs.CreateRunnerToken(ua, w.flowHost)
-	must(err, "a second runner token")
-	for _, j := range []*flows.Job{&w.aJob, &w.aJob2} {
-		*j, err = fs.Enqueue(ua, flows.Request{Flow: "muse.poll", Host: w.flowHost, Instance: "isoinst",
-			Params: map[string]string{"thread": w.canary + " thread"}}, "session", "iso")
-		must(err, "a flow job")
-	}
-
-	// A's agent asks for a flow (the canary in its reason and params): the
-	// object the approve/deny routes name.
-	w.aFlowReq, err = fs.FileRequest(ua, w.a.agent.ID, w.a.uid, w.a.agent.Name, flows.Request{Flow: "muse.poll",
-		Host: w.flowHost, Instance: "isoinst", Params: map[string]string{"thread": w.canary + " asked"}}, w.canary+" because")
-	must(err, "a flow request")
 
 	// Plugins: a token each, and A's canary-labelled second plugin.
 	ps := plugins.NewPG(pool)
@@ -1472,8 +1408,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	w.objA = isoObjs{hostJob: aHostJob, ccAccount: w.objA.ccAccount, user: w.a.uid, invite: w.opInvite.ID, task: w.a.task.ID, agent: w.a.agent.ID, grant: w.aGrantID, comment: w.aComment.ID,
 		attach: w.aAttachment.ID, chat: w.aChatSession.ID, agentName: w.a.agent.Name, connName: w.aConnName,
 		tag: w.aTag, link: w.aSessionLink, mirrorHost: w.canary + "-host", mirrorSession: "main", token: w.aToken2.ID,
-		pushDevice: w.objA.pushDevice, flowJob: w.aJob.ID, runnerTok: w.aRunner2.ID, flowReq: w.aFlowReq.ID,
-		plugin: w.aPlugin2.ID, draft: w.aDraft.ID, queued: aQueued.ID, route: aRoute.RouteID, upload: aUpload.PublicID, ask: aAsk.ID,
+		pushDevice: w.objA.pushDevice, plugin: w.aPlugin2.ID, draft: w.aDraft.ID, queued: aQueued.ID, route: aRoute.RouteID, upload: aUpload.PublicID, ask: aAsk.ID,
 		pluginMsg: aMsg.ID, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
 		page: aPage.ID, pageLink: aPageLink.ID, pageDel: aPageDel.ID, pageResp: aPageResp.ID, team: w.aTeam,
 		officerType: aOffType, officer: aOffType + ":a", officerItem: aOffItem, spawn: aSpawn.ID, morningDate: isoMorningDate}
@@ -1483,7 +1418,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	w.ghost = isoObjs{hostJob: "ghostjob", team: ghostID, spawn: ghostID, user: ghostID, invite: ghostID, task: ghostID, agent: ghostID, grant: ghostID, comment: ghostID, attach: ghostID, chat: ghostID,
 		agentName: "ghost-agent" + w.suffix, connName: "ghostconn" + w.suffix, tag: "ghosttag", link: "ghost-sess-" + w.suffix,
 		mirrorHost: "ghost-host", mirrorSession: "main", ccAccount: "ghostacct", token: ghostID, pushDevice: ghostID,
-		flowJob: ghostID, runnerTok: ghostID, flowReq: ghostID, plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
+		plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
 		queued: ghostID, route: "rt_000000000000000000000000", upload: "GhostGhostGhostGhost00", ask: ghostID, pluginMsg: ghostID, standing: ghostID,
 		device: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
 		chief: ghostID, chiefChat: ghostID, chiefName: "ghost-agent" + w.suffix,
@@ -1547,7 +1482,6 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		PublicURL:   "http://muster.test",
 		Provisioner: w.prov, Gateway: w.prov, Connectors: cs,
 		Mirror: &isoMirror{owner: w.a.uid, host: w.canary + "-host"},
-		Flows:  flows.NewPG(pool),
 		// Plugins ON, with no gateway: a message B's plugin posts is stored as
 		// B's and stays queued.
 		Plugins:     plugins.NewPG(pool),
@@ -1729,7 +1663,6 @@ type cred struct {
 	agentToken  string // an agent's own token
 	hook        bool   // the shared machine hook token (user 1)
 	apiToken    string // a user's own personal API token (mst_…)
-	runnerToken string // a user's own browser-flow runner token (mfr_…)
 	pluginToken string // a user's own plugin token (mpl_…)
 	deviceToken string // a user's own paired device credential (mdv_…)
 }
@@ -1746,8 +1679,6 @@ func (c cred) String() string {
 		return "hook"
 	case c.apiToken != "":
 		return "api-token"
-	case c.runnerToken != "":
-		return "runner-token"
 	case c.pluginToken != "":
 		return "plugin-token"
 	case c.deviceToken != "":
@@ -1802,8 +1733,6 @@ func (w *isoWorld) do(h http.Handler, method, path, body string, c cred) *httpte
 		r.Header.Set("X-Muster-Token", isoHookToken)
 	case c.apiToken != "":
 		r.Header.Set("Authorization", "Bearer "+c.apiToken)
-	case c.runnerToken != "":
-		r.Header.Set("Authorization", "Bearer "+c.runnerToken)
 	case c.pluginToken != "":
 		r.Header.Set("Authorization", "Bearer "+c.pluginToken)
 	case c.deviceToken != "":
@@ -1834,7 +1763,6 @@ type isoObjs struct {
 	chief, chiefChat               int64
 	chiefName                      string
 	token                          int64  // a personal API token's id
-	flowJob, runnerTok, flowReq    int64  // a browser-flow job's, runner token's and agent request's id
 	plugin                         int64  // a plugin's id (0015)
 	draft                          int64  // a plugin reply draft's id (0015/0016)
 	passkey                        string // a GoTrue passkey id (the gotrue twin's fake)
@@ -1932,9 +1860,6 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		}
 	case strings.Contains(path, "/api/sessions/{id}"):
 		id = o.link
-	case strings.Contains(path, "/runner-tokens/{id}"):
-		// Before "tokens/{id}" below, which would otherwise match it.
-		id = strconv.FormatInt(o.runnerTok, 10)
 	case strings.HasPrefix(path, "/plugins/{id}"):
 		id = strconv.FormatInt(o.plugin, 10)
 	case strings.HasPrefix(path, "/rules/{id}/enable"):
@@ -1952,10 +1877,6 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// ({wid} is replaced below). A's write is leased (then settled by A's
 		// own result walk), so A's answer is a 409 where the ghost's is a 404.
 		id = strconv.FormatInt(o.refTask, 10)
-	case strings.Contains(path, "/flows/requests/{id}"):
-		id = strconv.FormatInt(o.flowReq, 10)
-	case strings.Contains(path, "flows/jobs/{id}") || strings.HasPrefix(path, "/runner/flows/{id}"):
-		id = strconv.FormatInt(o.flowJob, 10)
 	case strings.Contains(path, "tokens/{id}"):
 		id = strconv.FormatInt(o.token, 10)
 	case strings.HasPrefix(path, "/account/passkeys/{id}"):
@@ -2062,13 +1983,9 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		return method, path, `{"external_id":"iso-` + w.suffix + `-` + strconv.FormatInt(actor.uid, 10) +
 			`","sender":"iso","subject":"iso-write","body":"iso-write","wait_seconds":0,"ok":true,"sendable":true}`
 	}
-	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent/") || path == "/mcp" || strings.HasPrefix(path, "/connect/") ||
-		strings.HasPrefix(path, "/runner/") {
-		// The runner door's fields ride along: a claim naming the instance A's
-		// jobs are queued on (a one-second wait), and a result's outcome.
+	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent/") || path == "/mcp" || strings.HasPrefix(path, "/connect/") {
 		return method, path, `{"jsonrpc":"2.0","id":1,"method":"tools/list","title":"iso-write","body":"iso-write",` +
-			`"status":"in_progress","message":"iso-write","answer":"iso-write","reason":"iso-write","blocked":true,"tool":"Bash","command":"ls",` +
-			`"instances":["isoinst"],"waitSeconds":1,"outcome":"done"}`
+			`"status":"in_progress","message":"iso-write","answer":"iso-write","reason":"iso-write","blocked":true,"tool":"Bash","command":"ls"}`
 	}
 	if strings.HasPrefix(path, "/officers/") && !strings.HasPrefix(path, "/officers/spawns/") {
 		// The Officers pages' forms: a body each write accepts for its owner
@@ -2506,7 +2423,7 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 
 	// --- user B, a member, through every one of B's credentials ---
 	bResults := w.walkAs(w.b, w.objA, []cred{{sessionUser: w.b.uid}, {gotrueUser: w.b.uid}, {agentToken: w.b.token},
-		{apiToken: w.apiTokens[w.b.uid]}, {runnerToken: w.runnerTokens[w.b.uid]}, {pluginToken: w.pluginTokens[w.b.uid]},
+		{apiToken: w.apiTokens[w.b.uid]}, {pluginToken: w.pluginTokens[w.b.uid]},
 		{deviceToken: w.deviceTokens[w.b.uid]}}, routes)
 	w.checkOutsider(t, "B", bResults)
 	// The operator's own data (the router's directory list) is not A's, so the
@@ -2649,16 +2566,6 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		}
 	}
 	aResults = append(aResults, w.walkAs(w.a, objTok, []cred{{apiToken: w.apiTokens[w.a.uid]}}, tokRoutes)...)
-	// A's RUNNER control, last: A's runner claims A's second queued job (the
-	// first was cancelled by A's session walk above), and its heartbeat and
-	// result on A's first job answer differently from the ghost's.
-	var runnerRoutes []string
-	for _, r := range routes {
-		if isolationClasses[r] == classRunner {
-			runnerRoutes = append(runnerRoutes, r)
-		}
-	}
-	aResults = append(aResults, w.walkAs(w.a, w.objA, []cred{{runnerToken: w.runnerTokens[w.a.uid]}}, runnerRoutes)...)
 	// A's PLUGIN control: A's plugin token on the plugin door, so the result
 	// route — which names A's draft — answers A differently from the ghost.
 	var pluginRoutes []string

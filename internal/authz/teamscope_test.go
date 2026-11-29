@@ -18,7 +18,6 @@ var carriesTeams = map[Via]bool{
 	ViaAgent:        false, // an agent of the person (their PERSONAL chief included): never the team's rows (decision 10)
 	ViaConnect:      false,
 	ViaRelay:        false,
-	ViaRunner:       false,
 	ViaPlugin:       false,
 	ViaServerPlugin: false, // a server app acting for one person: that person's own rows only
 	ViaMirrorHost:   false, // a host's token: team hosts are phase 2b

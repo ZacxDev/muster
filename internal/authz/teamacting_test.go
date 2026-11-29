@@ -53,8 +53,7 @@ var actsAsTeam = map[Via]bool{
 	ViaHostJob: false,
 	// Never a team.
 	ViaSession: false, ViaDevice: false, ViaToken: false, ViaHook: false, ViaService: false,
-	ViaRunner: false, ViaPageLink: false,
-	ViaFocus: false,
+	ViaPageLink: false, ViaFocus: false,
 }
 
 // panicOf runs f and returns its panic message ("" when it did not panic).

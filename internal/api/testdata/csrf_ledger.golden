@@ -34,8 +34,6 @@ bearer-only POST /api/chief/replace
 bearer-only POST /api/device/actions/attention/asks/{id}/answer
 bearer-only POST /api/device/actions/attention/asks/{id}/cancel
 bearer-only POST /api/device/challenge
-bearer-only POST /api/flows/jobs
-bearer-only POST /api/flows/jobs/{id}/cancel
 bearer-only POST /api/host-jobs/{name}/run
 bearer-only POST /api/jobs
 bearer-only POST /api/officers/declared
@@ -67,9 +65,6 @@ bearer-only POST /plugin/v1/owners/check
 bearer-only POST /plugin/v1/task-writes/claim
 bearer-only POST /plugin/v1/task-writes/{id}/result
 bearer-only POST /plugin/v1/tasks
-bearer-only POST /runner/flows/claim
-bearer-only POST /runner/flows/{id}/heartbeat
-bearer-only POST /runner/flows/{id}/result
 bearer-only POST /s/{token}/feedback
 bearer-only POST /s/{token}/submit
 bearer-only POST /s/{token}/upload
@@ -160,12 +155,6 @@ cookie POST /auth/confirm/passkey/verify
 cookie POST /chief/provision
 cookie POST /connectors
 cookie POST /connectors/{name}/rotate
-cookie POST /flows/jobs
-cookie POST /flows/jobs/{id}/cancel
-cookie POST /flows/requests/{id}/approve
-cookie POST /flows/requests/{id}/deny
-cookie POST /flows/runner-tokens
-cookie POST /flows/runner-tokens/{id}/revoke
 cookie POST /mirror/confirm-send
 cookie POST /mirror/terminal/scroll
 cookie POST /mirror/terminal/send

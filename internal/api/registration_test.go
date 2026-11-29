@@ -27,7 +27,6 @@ import (
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/fleet"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
@@ -127,7 +126,6 @@ func fullyWiredServer(t *testing.T) *Server {
 		// NON-NIL on purpose: registration must not branch on the dial guard.
 		DialGuard: &safedial.Guard{AllowLoopback: true},
 		Mirror:    stubMirror{},
-		Flows:     stubFlows{},
 		// Shareable pages: registration must not branch on the store.
 		Pages: stubPages{},
 		// NON-ZERO, for AgentNamespacePrefix\'s reason.
@@ -212,9 +210,6 @@ func (stubAccountFailover) UseHooks(ccfailover.Policy, ccfailover.Prepare) {}
 
 // stubMirror satisfies Mirror for registration only; any method call panics.
 type stubMirror struct{ Mirror }
-
-// stubFlows satisfies flows.Store for registration only; any method call panics.
-type stubFlows struct{ flows.Store }
 
 // stubPages satisfies pages.Store for registration only; any method call panics.
 type stubPages struct{ pages.Store }

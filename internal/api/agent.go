@@ -17,7 +17,6 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/features"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/notes"
@@ -272,9 +271,8 @@ const agentSystemPrompt = `You are a muster worker agent. You have native tools 
 // whose MCP flag is set. A tool added for one transport is therefore added for
 // the other by setting a flag, never by copying a definition.
 //
-// 🔴 MCP IS AN EXPLICIT, PER-TOOL OPT-IN: THE CONNECTOR TOOLS AND THE TWO
-// BROWSER-FLOW TOOLS HAVE IT (the flow tools only FILE a request the owner
-// must approve; flow_tools.go), AND SO DO task_create_gated (it only files a
+// 🔴 MCP IS AN EXPLICIT, PER-TOOL OPT-IN: THE CONNECTOR TOOLS HAVE IT, AND SO
+// DO task_create_gated (it only files a
 // task gated on the owner's approval; gated_task_tool.go), reply_draft (it
 // only files a draft the owner must approve; reply_draft_tool.go) AND THE TWO
 // FOCUS TOOLS (focus_tools.go: they read the owner's own focus rows and spend
@@ -313,8 +311,8 @@ const agentSystemPrompt = `You are a muster worker agent. You have native tools 
 // chief, enforced the same two ways. The chief's tool list is what its model
 // carries on every turn, so a tool it has no use for is left off it:
 // connector_request / connector_status (the chief's connectors are the owner's
-// standing grants; connectors_list still shows them) and the browser-flow
-// pair. TestTheChiefsToolListIsPinned pins the chief's whole list.
+// standing grants; connectors_list still shows them).
+// TestTheChiefsToolListIsPinned pins the chief's whole list.
 type agentTool struct {
 	def agents.ToolDef
 	// mcp: also served over POST /mcp to claude-code agents. See above before
@@ -386,13 +384,6 @@ func (s *Server) agentTools() []agentTool {
 	if s.ext.Connectors != nil && !s.featureOff(features.Connectors) {
 		for _, d := range connectorToolDefs() {
 			tools = append(tools, agentTool{def: d, mcp: true, notChief: d.Name != "connectors_list"})
-		}
-	}
-	// Browser flows (flow_tools.go): MCP too — any agent may ASK; only its
-	// owner's approval on /flows makes anything run.
-	if s.ext.Flows != nil && !s.featureOff(features.BrowserFlows) {
-		for _, d := range flowToolDefs() {
-			tools = append(tools, agentTool{def: d, mcp: true, notChief: true})
 		}
 	}
 	// The plugin interface (gated_task_tool.go): the chief may FILE a task its
@@ -779,10 +770,6 @@ func (s *Server) AgentInstructions(a agents.Agent) string {
 		b += "\n\nTo use an external platform's API (e.g. GitHub), ask for its connector with connector_request, wait with connector_status, then call it through muster's proxy: " +
 			ProxyRecipe("<connector>", "<host>") + " You never see the credential."
 	}
-	if s.ext.Flows != nil {
-		b += "\n\nTo have your owner's logged-in browser run a named flow (" + strings.Join(flows.Names(), ", ") +
-			"), call browser_flow_request; your owner approves each run in muster, then poll browser_flow_status."
-	}
 	if s.attentionToolsOn() {
 		b += "\n\n" + s.attentionInstructionFor(a)
 	}
@@ -1064,10 +1051,6 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		var in struct{ Name, Reason string }
 		_ = arg(&in)
 		return s.toolConnectorRequest(ctx, a, in.Name, in.Reason)
-	case "browser_flow_request":
-		return s.toolFlowRequest(ctx, a, arguments)
-	case "browser_flow_status":
-		return s.toolFlowStatus(ctx, a, arguments)
 	case gatedTaskToolName:
 		return s.toolTaskCreateGated(ctx, a, arguments)
 	case replyDraftToolName:

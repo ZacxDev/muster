@@ -1075,7 +1075,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	if shown != "" {
 		// 🔴 THE ADDRESS IS IN THE ⓘ AND ON THE COPY BUTTON, NEVER DRAWN in the
 		// top layer: this answer is still the only place the owner sees it.
-		b.WriteString(`<div class="` + flowsCardClass + `" data-link-new>
+		b.WriteString(`<div class="` + formCardClass + `" data-link-new>
 <span class="text-sm font-semibold text-fg">Your new link is ready. Copy it now: it is shown only this once.</span>
 <div class="flex flex-wrap items-center gap-2"><button type="button" class="` + pageQuietButton + `" data-copy-text="` + esc(shown) + `" onclick="window.cgCopy &amp;&amp; window.cgCopy(this)" data-link-copy>Copy link</button>` +
 			ui.InfoSheetHTML(ui.InfoSheet{ID: "page-link-new", Label: "The new link", Heading: "Your new link",
@@ -1462,7 +1462,7 @@ func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now tim
 				ui.PlainWhenHTML("Sent by "+textplain.Title(by)+" ", x.CreatedAt, now) + `</span>`
 		}
 	}
-	b.WriteString(`<li class="` + flowsCardClass + `" data-response-id="` + rid + `" data-response-kind="` + string(x.Kind) + `"` + pageResponseByAttr(x) + `>
+	b.WriteString(`<li class="` + formCardClass + `" data-response-id="` + rid + `" data-response-kind="` + string(x.Kind) + `"` + pageResponseByAttr(x) + `>
 <div class="flex items-start gap-2"><div class="flex min-w-0 flex-1 flex-col gap-1">
 <span class="break-words text-sm font-semibold text-fg" data-response-heading>` + esc(a.Heading) + `</span>
 <span class="text-xs text-fg2">` + when + `</span>

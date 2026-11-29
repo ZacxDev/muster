@@ -24,8 +24,8 @@ import (
 //     for or look up by name, so it must be persons only. Outside this
 //     package it must use PersonIDs; inside, `kind = 'person'`.
 //   - readEnabledPerson: readPerson whose SQL must also drop a DISABLED owner
-//     — a credential honoured on every use with no sign-in behind it (mirror,
-//     flow runner, plugin tokens), a per-owner loop that must skip a disabled
+//     — a credential honoured on every use with no sign-in behind it (mirror
+//     and plugin tokens), a per-owner loop that must skip a disabled
 //     account (focus, chiefnudge), or a lookup by name that must not resolve
 //     to one (plugin pairing) — through EnabledPersonIDs (#681: a disabled
 //     person's mirror tokens kept connecting because Authenticate filtered
@@ -49,7 +49,6 @@ var usersReads = map[string]string{
 	"internal/devices PGStore.Redeem":                      readByID,
 	"internal/devices PGStore.Authenticate":                readPerson,
 	"internal/signinreq PGStore.Redeem":                    readPerson, // the approver of an app sign-in: a person (PersonIDs), checked live
-	"internal/flows PGStore.AuthenticateRunner":            readEnabledPerson,
 	"internal/focus PGStore.Owners":                        readEnabledPerson,
 	"internal/morning PG.Owners":                           readEnabledPerson,       // the morning report's owners: a disabled account gets no report
 	"internal/mirror PGStore.Authenticate":                 readEnabledPersonOrTeam, // a team host's token (2b.2) or an enabled person's; Team says which

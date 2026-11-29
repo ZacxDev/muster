@@ -165,13 +165,8 @@ var (
 		// agentByToken, it is how the request's user is LEARNED (api_tokens is
 		// under FORCE RLS); only the row's user_id is handed on.
 		"internal/api.(*Server).apiTokenUser",
-		// Browser flows (0012): a RUNNER token's lookup by hash. Like
-		// apiTokenUser, it is how the request's owner is LEARNED
-		// (flow_runner_tokens is under FORCE RLS); only the row's owner and
-		// host are handed on.
-		"internal/api.(*Server).runnerTokenFor",
 		// Plugins (0015): a PLUGIN token's lookup by hash, the same shape as
-		// runnerTokenFor (plugins is under FORCE RLS); only the row's owner and
+		// apiTokenUser (plugins is under FORCE RLS); only the row's owner and
 		// the plugin's own record are handed on.
 		"internal/api.(*Server).pluginFor",
 		// The mirrored sessions' MCP door (POST /mirror/mcp): a MIRROR token's
@@ -588,7 +583,6 @@ var (
 		"internal/api.(*Server).requirePluginToken",     // plugin tokens (0015): /plugin/v1/*
 		"internal/api.(*Server).admitServerPlugin",      // a server app acting for a person (0172): the act-for routes
 		"internal/api.(*Server).requireDeviceToken",     // paired device credentials (0039): /api/device/*
-		"internal/api.(*Server).requireRunnerToken",     // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",        // a page's share link (0116): /s/{token}/*
 		"internal/api.(*Server).requireSession",
 	}
@@ -597,7 +591,7 @@ var (
 	// new door until someone has decided it is not.
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
-		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
+		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaServerPlugin", "ViaService",
 		"ViaSession", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
 	}
 )

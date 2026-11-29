@@ -2,8 +2,8 @@
 // to read: its normal form (NFKC), the refusal of characters an approver cannot
 // see, the one-to-one visible escape an approval card renders, and the deny
 // patterns (deny.go) and public-link allowlist (public_links.go) on top. It
-// holds no state and touches no storage; browser flows, plugin reply and
-// outbound drafts, officer pages and the fleet report all screen through it.
+// holds no state and touches no storage; plugin reply and outbound drafts,
+// officer pages and the fleet report all screen through it.
 package textscreen
 
 import (

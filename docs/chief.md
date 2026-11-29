@@ -435,9 +435,8 @@ The chief is offered these tools, and no other agent is:
 | `chief_officers_list`, `chief_officer_read`, `chief_officer_message`, `chief_officer_control`, `chief_officer_schedule`, `chief_officer_confirm_card` ([your officers](#your-officers)): its owner's own officers only; a person's chief only, not a team's or the Compose chief | officers (a database) |
 
 The other way round, the chief is the one agent **not** offered
-`connector_request`, `connector_status`, `browser_flow_request` or
-`browser_flow_status`: its connectors are the standing grants you give it
-(`connectors_list` shows them), and it does not ask for browser flows.
+`connector_request` or `connector_status`: its connectors are the standing
+grants you give it (`connectors_list` shows them).
 
 On the docker compose install the chief is offered far less: only the tools
 it can run there, the ones pre-allowed in its container ([its

@@ -177,7 +177,7 @@ func TestTheAskPageAnswerIsDisabledWhileBlank(t *testing.T) {
 	body = askPageBody(t, s, free, askPagePath(free.ID))
 	for _, want := range []string{
 		`<button type="submit" id="ask-send" class="press min-h-[44px] rounded-lg bg-accent px-4 text-sm font-semibold text-on-accent transition hover:bg-accent/90 shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled="true" data-asks-send>Answer</button>`,
-		`<button type="submit" class="` + flowsQuietButton + ` w-full" data-ask-dismiss>Dismiss without answering</button>`,
+		`<button type="submit" class="` + formQuietButton + ` w-full" data-ask-dismiss>Dismiss without answering</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the free-text page lacks %s:\n%s", want, body)

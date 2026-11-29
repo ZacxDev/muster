@@ -201,7 +201,8 @@ func featureCatalog() []features.Feature {
 			PlainName:   "Plugins",
 			OneLine:     "Other apps send messages to your chief, which drafts replies for you to approve.",
 			Description: "External bots post messages to your chief; it drafts replies you approve.",
-			Enable:      []features.Var{is(envPlugins, "1")}},
+			Enable:      []features.Var{is(envPlugins, "1")},
+			Settings:    []string{envFlowAgentDenyWords}},
 		{ID: features.PluginViewers, Name: "Plugin viewers",
 			PlainName:   "Plugin views",
 			OneLine:     "Opens a plugin's own view from a button on your sessions.",
@@ -252,12 +253,6 @@ func featureCatalog() []features.Feature {
 			Description: "Agents' permission prompts as cards you approve; transcript links and notifications from a separate permission router.",
 			Enable:      []features.Var{v(envApprovalGateURL, "gate endpoint"), v(envApprovalGateToken, "gate credential")},
 			Settings:    []string{envRouterURL, envRouterToken, envRouterActor, envRouterActorHeader, envRouterTokenHeader}},
-		{ID: features.BrowserFlows, Name: "Browser flows",
-			PlainName:   "Browser tasks",
-			OneLine:     "Agents can ask to run a job in a browser, and it runs once you approve it.",
-			Description: "Scripted browser jobs an agent asks for and you approve.",
-			Note:        "on with the database; jobs run only on a runner you host — mint its token on /flows",
-			Settings:    []string{envFlowAgentDenyWords}},
 		{ID: features.AgentAskTool, Name: "Muster tools in sessions",
 			PlainName:   "Questions from sessions",
 			OneLine:     "Lets your sessions ask you questions and work with your tasks here.",
@@ -670,8 +665,6 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	} else {
 		st[features.ApprovalRouter] = off(envApprovalGateURL + "/" + envApprovalGateToken + " are unset, so agents' permission prompts fall back to their terminal; " + routerNote)
 	}
-	st[features.BrowserFlows] = pick(ext.Flows != nil, false,
-		"jobs run only on a runner you host; with none, a job expires unclaimed", "", noDB)
 	st[features.AgentAskTool] = pick(ext.Mirror != nil, false,
 		"set up on each machine, which this server cannot see: `muster doctor` on that machine checks it",
 		"", "mirrored sessions are off ("+envMirror+")")

@@ -187,11 +187,11 @@ func retryableSectionHTML(msgs []plugins.Message, noChief bool) string {
 	for _, m := range msgs {
 		id := strconv.FormatInt(m.ID, 10)
 		when := m.CreatedAt.UTC().Format("2006-01-02 15:04") + " UTC"
-		b.WriteString(`<li class="` + flowsCardClass + `" data-retry-message-id="` + id + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-retry-message-id="` + id + `">
 <span class="break-all text-sm text-fg">` + esc(m.Sender) + ` <span class="text-fg2">` + esc(m.Subject) + `</span></span>
 <span class="text-xs text-fg2">message ` + id + ` · ` + when + ` · ` + strconv.Itoa(m.Attempts) + ` attempt(s)</span>
 <form method="POST" action="` + pluginsPath + `/messages/` + id + `/retry">
-<button type="submit" class="` + flowsButtonClass + ` disabled:cursor-not-allowed disabled:opacity-50" data-retry-button` + disabled + `>Retry</button></form>
+<button type="submit" class="` + formButtonClass + ` disabled:cursor-not-allowed disabled:opacity-50" data-retry-button` + disabled + `>Retry</button></form>
 </li>
 `)
 	}

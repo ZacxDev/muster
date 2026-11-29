@@ -42,7 +42,7 @@ import (
 // helper (noStore, formDocument, writeDocumentHeaders), with what it serves.
 var noStoreWriters = map[string]string{
 	"writeAuthDocument":   "the bare pages: sign-in, claim, invite, reset, notices",
-	"writeNavDocument":    "every signed-in server-written page: account, tokens, credentials, passkeys, plugins, flows, admin, Asks",
+	"writeNavDocument":    "every signed-in server-written page: account, tokens, credentials, passkeys, plugins, admin, Asks",
 	"handleAppPage":       "an app tab's page: its frame mints a one-time hand-off at load, so a cached copy is never reused",
 	"formDocument":        "the helper the no-script confirm pages share",
 	"mirrorStepUpPage":    "the Rendered view's no-script step-up confirm, carrying the message",
@@ -181,7 +181,7 @@ func TestTheSecretPagesAreNoStoreAndOnlyTheViewsAreRestorable(t *testing.T) {
 	sub := f.member("admin@example.com", authz.OperatorUserID, authz.RoleAdmin)
 	at, rt, _ := f.fake.Mint(sub)
 	signedIn := []string{"/attention", "/account", "/account/tokens", ui.CredentialsPath, "/account/passkeys",
-		"/plugins", "/flows", "/admin/users", "/admin/invites"}
+		"/plugins", "/admin/users", "/admin/invites"}
 	for _, path := range signedIn {
 		w := do(f.edge, "GET", path, nil, withCookies(at, rt), asNavigation)
 		if w.Code != http.StatusOK {

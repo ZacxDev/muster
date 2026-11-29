@@ -49,7 +49,6 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /attention': { where: 'shared', url: '/attention', ready: '[data-testid="attention-items"] li' },
   // An open ask's own page (ASK: one made for the measurement, removed after).
   'GET /attention/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
-  'GET /flows': { where: 'shared', url: '/flows', ready: 'main form button[type="submit"], main form button:not([type])' },
   'GET /share': { where: 'shared', url: '/share?title=Layout%20probe&text=hello', ready: '#task-modal textarea[name="body"]' },
   'GET /account': { where: 'shared', url: '/account', ready: '#notifications' },
   'GET /account/credentials': { where: 'shared', url: '/account/credentials', ready: 'main :is(form, section)' },
@@ -215,7 +214,7 @@ function goldenGets(): string[] {
   return golden
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.startsWith('GET /') && !l.startsWith('GET /api/') && !l.startsWith('GET /ui/') && !l.startsWith('GET /runner/') && !l.startsWith('GET /plugin/'));
+    .filter((l) => l.startsWith('GET /') && !l.startsWith('GET /api/') && !l.startsWith('GET /ui/') && !l.startsWith('GET /plugin/'));
 }
 
 test('every GET route is measured here, or named as not a page', () => {

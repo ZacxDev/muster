@@ -145,7 +145,7 @@ func TestADeviceCredentialIsRefusedOutsideTheDeviceTier(t *testing.T) {
 func TestTheDeviceTierRefusesEveryOtherCredential(t *testing.T) {
 	s, h, seen := newPrincipalTestServer(t)
 	others := []authz.Via{authz.ViaSession, authz.ViaHook, authz.ViaService, authz.ViaToken, authz.ViaPlugin,
-		authz.ViaMirrorHost, authz.ViaRunner, authz.ViaAgent}
+		authz.ViaMirrorHost, authz.ViaAgent}
 	for pattern := range deviceRoutes() {
 		method, path := concretePath(pattern)
 		for _, via := range others {

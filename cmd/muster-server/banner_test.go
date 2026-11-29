@@ -493,7 +493,7 @@ var bannerLedger = []string{
 	// provider's usage endpoint with every pooled account's token, every
 	// interval — so the log must say whether it does.
 	envCCUsagePoll,
-	// 🔴 THE AGENT-FLOW DENY WORDS ARE LEDGERED: unset, the agent door screens
+	// 🔴 THE AGENT-TEXT DENY WORDS ARE LEDGERED: unset, the screen checks
 	// agent-composed text with the generic patterns only, and that fail-open
 	// state must be a loud line, not a silence (the operator's audit of #76).
 	envFlowAgentDenyWords,

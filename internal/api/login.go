@@ -455,7 +455,7 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 }
 
 // writeNavDocument writes a SIGNED-IN server-authored page — Attention,
-// Account, API tokens, Credentials, Passkeys, Plugins, Browser flows, the
+// Account, API tokens, Credentials, Passkeys, Plugins, the
 // admin pages — inside the app's navigation: ui.NavDocument, the same sidebar
 // every other signed-in document draws. entry is the nav entry the page
 // belongs to (ui.NavAttention, ui.NavAccount, ui.NavAdmin, or "" for none).

@@ -10,7 +10,6 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/connectors"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -97,7 +96,6 @@ func everyExtensionOn(t *testing.T) *Server {
 		Agents:     stubAgentsStore{},
 		Notes:      struct{ notes.Store }{},
 		Connectors: struct{ connectors.Store }{},
-		Flows:      struct{ flows.Store }{},
 		// The plugin store with its routing-rule half (routing_rules.go's
 		// ruleStore, found by assertion), so routing_rule_propose is offered.
 		Plugins:       rulesPluginStore{},

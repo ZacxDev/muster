@@ -67,7 +67,6 @@ const (
 	MailResume           = "mail-resume"
 	MemoRelay            = "memo-relay"
 	ApprovalRouter       = "approval-router"
-	BrowserFlows         = "browser-flows"
 	AgentAskTool         = "agent-ask-tool"
 	ServiceToken         = "service-token"
 	Android              = "android"

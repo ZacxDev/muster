@@ -183,7 +183,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// With options to tap, they are the primary action: Answer is quiet and
 	// Dismiss is a text link (a step-up card draws neither options nor box).
 	optioned := a.StepUp == nil && !notice && len(it.Options) > 0
-	dismissClass := flowsQuietButton + ` w-full`
+	dismissClass := formQuietButton + ` w-full`
 	if optioned {
 		dismissClass = askDismissLinkClass
 	}

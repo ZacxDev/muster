@@ -74,9 +74,13 @@ func checkDisabledCall(t *testing.T, rpc func(body string) *mcpReply, set featur
 
 // TestTheAgentDoorExplainsAToolWhoseFeatureIsOff: POST /mcp, plugins off — the
 // chief's task_create_gated.
+//
+// Connectors are ON here so the door still lists tools: a door that lists
+// none has no muster_help (newMCPCatalog), and the call below needs it. The
+// browser-flow tools used to be that listed tool, until they left muster.
 func TestTheAgentDoorExplainsAToolWhoseFeatureIsOff(t *testing.T) {
 	f := newConnFixture(t)
-	set := testFeatureSet(t, nil)
+	set := testFeatureSet(t, map[string]features.Status{features.Connectors: {State: features.On}})
 	f.srv.UseFeatures(set)
 	tok := "features-agent-token-0123456789"
 	f.seedAgent(t, "features-agent", tok)
@@ -132,13 +136,15 @@ func disabledOn(t *testing.T, rpc func(string) *mcpReply) map[string]bool {
 	return out
 }
 
-// TestMusterHelpListsOnlyItsOwnDoorsFeatures: the mirror door's muster_help
-// lists the features ITS tools need (session routing here) and never one only
-// the agent door's tools need (browser flows); the agent door lists browser
-// flows (#441 round 1, R10).
+// TestMusterHelpListsOnlyItsOwnDoorsFeatures: each door's muster_help lists
+// the features ITS tools need and never one only the OTHER door's tools need
+// (#441 round 1, R10). Dispatch gates a mirror-door tool alone
+// (chief_restart), so the mirror door lists it and the agent door does not;
+// session routing gates tools on both doors, so both list it (the agent
+// door's positive control: its list is read and is not simply empty).
 func TestMusterHelpListsOnlyItsOwnDoorsFeatures(t *testing.T) {
-	off := map[string]features.Status{features.BrowserFlows: {State: features.Off, Reason: "there is no database"}}
-	set := testFeatureSetWith(t, off, features.Feature{ID: features.BrowserFlows, Name: "Browser flows", Description: "Jobs.", Note: "host a runner"})
+	off := map[string]features.Status{features.Dispatch: {State: features.Off, Reason: "there is no agent provisioner"}}
+	set := testFeatureSetWith(t, off, features.Feature{ID: features.Dispatch, Name: "Dispatch", Description: "Agents.", Note: "set a provisioner"})
 	f, ws, _, _ := newMirrorMCPFixture(t)
 	f.srv.UseFeatures(set)
 	mirror := disabledOn(t, func(body string) *mcpReply {
@@ -148,14 +154,14 @@ func TestMusterHelpListsOnlyItsOwnDoorsFeatures(t *testing.T) {
 		}
 		return r
 	})
-	if !mirror[features.SessionRouting] || mirror[features.BrowserFlows] {
-		t.Fatalf("mirror door disabled_features = %v, want session-routing and not browser-flows", mirror)
+	if !mirror[features.SessionRouting] || !mirror[features.Dispatch] {
+		t.Fatalf("mirror door disabled_features = %v, want session-routing and dispatch", mirror)
 	}
 	g := newGatedFixture(t)
 	g.srv.UseFeatures(set)
 	agent := disabledOn(t, func(body string) *mcpReply { r, _ := g.mcp(t, g.chiefTok, body, nil); return r })
-	if !agent[features.BrowserFlows] {
-		t.Fatalf("agent door disabled_features = %v, want browser-flows", agent)
+	if !agent[features.SessionRouting] || agent[features.Dispatch] {
+		t.Fatalf("agent door disabled_features = %v, want session-routing and not dispatch", agent)
 	}
 }
 

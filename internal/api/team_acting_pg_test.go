@@ -459,7 +459,7 @@ func TestEveryPerOwnerPrincipalSiteIsTeamSafe(t *testing.T) {
 	// A door OUTSIDE authz's teamActingVias still refuses the team, through
 	// the very builder every site uses.
 	// (ViaPlugin is team-acting since 2b.3b: a team viewer plugin's door.)
-	for _, via := range []authz.Via{authz.ViaSession, authz.ViaDevice, authz.ViaToken, authz.ViaFocus, authz.ViaRunner} {
+	for _, via := range []authz.Via{authz.ViaSession, authz.ViaDevice, authz.ViaToken, authz.ViaFocus} {
 		msg := panicOf(func() { authz.WithPrincipal(context.Background(), f.srv.principalFor(context.Background(), team, via)) })
 		if !strings.Contains(msg, "a team never signs in, and that door does not act as a team") {
 			t.Errorf("a team principal through %s: panic %q; want the door refusal", via, msg)

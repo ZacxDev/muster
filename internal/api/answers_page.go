@@ -87,7 +87,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	for _, win := range answersWindows {
 		sum := askattempt.Summarise(rows, now.Add(-win.d))
 		b.WriteString(`<h2 class="text-sm font-semibold text-fg">` + win.label + `</h2>
-<div class="` + flowsCardClass + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
+<div class="` + formCardClass + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
 <span class="text-sm font-semibold text-fg">` + answersRateText(sum.Overall) + `</span>
 `)
 		for _, g := range []struct {
@@ -117,7 +117,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, f := range sum.Failures {
 		info := askattempt.Reasons[f.Reason]
-		b.WriteString(`<li class="` + flowsCardClass + `" data-answers-reason="` + esc(f.Reason) + `" data-count="` + strconv.Itoa(f.Count) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-answers-reason="` + esc(f.Reason) + `" data-count="` + strconv.Itoa(f.Count) + `">
 <span class="text-sm font-semibold text-fg"><span class="font-mono">` + esc(f.Reason) + `</span> · ` + strconv.Itoa(f.Count) + ` · ` + esc(info.Outcome) + `</span>
 <span class="text-xs text-fg2">` + esc(info.Text) + ` ` + esc(answersRecoveryText(info.Recovery)) + `</span>
 <ol class="flex flex-col gap-1">`)

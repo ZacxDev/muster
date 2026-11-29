@@ -204,15 +204,13 @@ func TestAMemberCannotReachAnyAdminRoute(t *testing.T) {
 	// 9 admin pages + 4 team pages + the instance branding's 3 writes (whose
 	// admin controls are TestBrandingWritesAreAnAdminsOnly and, for the
 	// app-icon removal, TestAnAppIconBecomesEveryIconAndRollsTheETag: this
-	// world has no branding store) + browser flows' hand-run form (whose
-	// admin controls are TestFlowLifecycleOverHTTP and
-	// TestAMemberGetsAskYourAdminOnFlows) + /admin/apps' 4 (server-installed
+	// world has no branding store) + /admin/apps' 4 (server-installed
 	// apps, whose admin controls are
 	// TestAdminAppsIsAnAdminsAndInstallAndRotateNeedAFreshSignIn) + the
 	// server theme's save (theme.go, whose admin controls are
 	// TestOnlyAnAdminSavesATheme: this world has no branding store).
-	if len(routes) != 22 {
-		t.Fatalf("the admin-only class has %d routes, want 22: %v", len(routes), routes)
+	if len(routes) != 21 {
+		t.Fatalf("the admin-only class has %d routes, want 21: %v", len(routes), routes)
 	}
 	cs, ts := strconv.FormatInt(cID, 10), strconv.FormatInt(team.ID, 10)
 	concrete := func(route string) (string, string, string) {

@@ -480,7 +480,7 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 	}
 	for _, x := range list {
 		id := strconv.FormatInt(x.ID, 10)
-		b.WriteString(`<li class="` + flowsCardClass + `" data-rule-id="` + id + `" data-rule-state="` + esc(x.State) + `">
+		b.WriteString(`<li class="` + formCardClass + `" data-rule-id="` + id + `" data-rule-state="` + esc(x.State) + `">
 <span class="break-all text-sm font-semibold text-fg">Rule #` + id + ` <span class="font-mono text-xs text-fg2">` + esc(x.PluginName) + `</span></span>
 <span class="break-all text-sm text-fg" data-rule-match>When ` + esc(plugins.RuleSummary(x.Match)) + `</span>
 <span class="break-all text-sm text-fg" data-rule-action>` + esc(ruleActionText(x)) + `</span>
@@ -490,14 +490,14 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 `)
 		switch x.State {
 		case plugins.RuleActive:
-			b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/disable"><button type="submit" class="` + flowsQuietButton + `" data-rule-disable>Disable</button></form>
+			b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/disable"><button type="submit" class="` + formQuietButton + `" data-rule-disable>Disable</button></form>
 `)
 		case plugins.RuleDisabled:
-			b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/enable"><button type="submit" class="` + flowsQuietButton + `" data-rule-enable>Enable</button></form>
+			b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/enable"><button type="submit" class="` + formQuietButton + `" data-rule-enable>Enable</button></form>
 `)
 		}
 		// Every rule can be deleted — a proposed one's card is withdrawn with it.
-		b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/delete"><button type="submit" class="` + flowsQuietButton + `" data-rule-delete>Delete</button></form>
+		b.WriteString(`<form method="POST" action="` + routingRulesPath + `/` + id + `/delete"><button type="submit" class="` + formQuietButton + `" data-rule-delete>Delete</button></form>
 `)
 		b.WriteString("</li>\n")
 	}
