@@ -2,14 +2,19 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -170,10 +175,78 @@ func TestAnInvalidProjectIsRefused(t *testing.T) {
 	if d := w.draft(id); d.Project == nil || *d.Project != edge {
 		t.Fatalf("the stored boundary project: %v", d.Project)
 	}
-	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE plugin_reply_drafts SET project = 'Not-Valid' WHERE id = $1`, id); err == nil ||
-		!strings.Contains(err.Error(), "plugin_reply_drafts_project_shape") {
+	// The CHECK is reached through an INSERT (a copy of the stored row naming
+	// an invalid project): an UPDATE never reaches it, the project being
+	// write-once (TestAProjectCannotBeChangedOnceFiled).
+	if err := w.copyDraftRow(id, `'project', 'Not-Valid'`); err == nil || !strings.Contains(err.Error(), "plugin_reply_drafts_project_shape") {
 		t.Fatalf("the database took an invalid project: %v", err)
 	}
+}
+
+// copyDraftRow inserts a copy of draft id's row with the jsonb pairs set
+// (`'key', value, …`) over it and the id negated (so the copy needs no
+// sequence value): the database's own checks on an insert, reached whatever
+// the application does. The insert's error, nil if it was taken (the caller
+// then sees the row).
+func (w *outboundWorld) copyDraftRow(id int64, set string) error {
+	w.t.Helper()
+	_, err := w.f.pool.Exec(authz.System(w.ctx), `INSERT INTO plugin_reply_drafts OVERRIDING SYSTEM VALUE
+		SELECT (jsonb_populate_record(NULL::plugin_reply_drafts, to_jsonb(d) || jsonb_build_object('id', -d.id, `+set+`))).*
+		FROM plugin_reply_drafts d WHERE d.id = $1`, id)
+	if err == nil {
+		dbtest.OwnerExec(w.t, dbtest.DSN(w.t), `DELETE FROM plugin_reply_drafts WHERE id = `+strconv.FormatInt(-id, 10))
+	}
+	return err
+}
+
+// TestAProjectCannotBeChangedOnceFiled: the project is WRITE-ONCE (0195's
+// header): an UPDATE that changes it — to another project, to none, or from
+// none to one — is refused by the database, whoever runs it, and still is
+// after a row-level security cycle (db.RLSOff then db.RLSOn re-applies 0132,
+// whose own body of the immutability trigger names no project: RLSOn must
+// re-apply 0195 after it). CONTROL: an UPDATE naming the same project is
+// taken, so the refusals are the change, not the statement.
+func TestAProjectCannotBeChangedOnceFiled(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	with, out := w.postDraft(postWithProject("A post for a project.", `"`+draftProject+`"`))
+	if with == 0 {
+		t.Fatalf("officer_post_draft with a project: %s", out)
+	}
+	without, out := w.postDraft(postWithProject("A post for none.", ""))
+	if without == 0 {
+		t.Fatalf("officer_post_draft without one: %s", out)
+	}
+	sys := authz.System(w.ctx)
+	refused := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			why string
+			id  int64
+			set string
+		}{{"another project", with, `'other-project'`}, {"no project", with, `NULL`}, {"a project where there was none", without, `'other-project'`}} {
+			_, err := w.f.pool.Exec(sys, `UPDATE plugin_reply_drafts SET project = `+c.set+` WHERE id = $1`, c.id)
+			if err == nil || !strings.Contains(err.Error(), "project are immutable") {
+				t.Errorf("%s: an UPDATE to %s: %v; want the immutability refusal", when, c.why, err)
+			}
+		}
+		if d := w.draft(with); d.Project == nil || *d.Project != draftProject {
+			t.Fatalf("%s: the stored project after the refused updates: %v; want %q", when, d.Project, draftProject)
+		}
+		if d := w.draft(without); d.Project != nil {
+			t.Fatalf("%s: the draft filed without a project now has %q", when, *d.Project)
+		}
+		if _, err := w.f.pool.Exec(sys, `UPDATE plugin_reply_drafts SET project = $2 WHERE id = $1`, with, draftProject); err != nil {
+			t.Fatalf("%s: control: an UPDATE naming the same project: %v", when, err)
+		}
+	}
+	refused("as migrated")
+	if err := db.RLSOff(context.Background(), w.f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RLSOn(context.Background(), w.f.pool); err != nil {
+		t.Fatal(err)
+	}
+	refused("after an RLS cycle")
 }
 
 // TestPluginDraftsListShowsAnOutboundDraftsProject: plugin_drafts_list shows
@@ -243,5 +316,128 @@ func TestARetrySuccessorCarriesItsRootsProject(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &c) != nil || c.DraftID != succ[0].ID || c.Project != draftProject {
 		t.Fatalf("the successor's claim: %d %s; want draft %d with project %q", rec.Code, rec.Body.String(), succ[0].ID, draftProject)
+	}
+}
+
+// TestTheDatabaseRefusesARetryUnderAnotherProject: 0175's successor check,
+// restated by 0195, compares the project with the root's — so no insert can
+// file a retry of approved bytes under another project's account, whatever
+// the application does. CONTROL: the same copy naming the root's project
+// passes the check and is stopped only by the one-successor-per-attempt index,
+// so the refusal is the project.
+func TestTheDatabaseRefusesARetryUnderAnotherProject(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	const body = "A post whose retry is moved."
+	root, out := w.postDraft(postWithProject(body, `"`+draftProject+`"`))
+	if root == 0 {
+		t.Fatalf("officer_post_draft: %s", out)
+	}
+	w.claimRaw(root, body)
+	if code, res := w.postResult(root, transientFail); code != http.StatusOK || res["status"] != "failed" {
+		t.Fatalf("result: %d %v", code, res)
+	}
+	succ := w.successors(root)
+	if len(succ) != 1 {
+		t.Fatalf("%d successors, want 1", len(succ))
+	}
+	for _, other := range []string{`'other-project'`, `NULL`} {
+		err := w.copyDraftRow(succ[0].ID, `'project', `+other)
+		if err == nil || !strings.Contains(err.Error(), "a retry is its root's approved bytes") {
+			t.Errorf("a successor of %d naming project %s: %v; want the retry check's refusal", root, other, err)
+		}
+	}
+	err := w.copyDraftRow(succ[0].ID, `'project', '`+draftProject+`'`)
+	if err == nil || strings.Contains(err.Error(), "a retry is its root's approved bytes") || !strings.Contains(err.Error(), "plugin_reply_drafts_retry_") {
+		t.Fatalf("control: the same copy under the root's project: %v; want only the one-per-attempt index's refusal", err)
+	}
+}
+
+// fileForItemWithProject is fileForItem, the draft naming project p.
+func (w *outboundWorld) fileForItemWithProject(subject, body, p string) (int64, int64) {
+	w.t.Helper()
+	item, _, err := w.store.Enqueue(w.ctx, 1, builtin.NewItem{Officer: builtinOfficerID, Kind: "plugin.reply", SubjectKey: subject}, time.Now())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolClaim, `{"item_id":"`+strconv.FormatInt(item, 10)+`"}`); isToolErr(out) {
+		w.t.Fatalf("claim: %s", out)
+	}
+	args := strings.TrimSuffix(postWithProject(body, `"`+p+`"`), "}") + `,"item_id":"` + strconv.FormatInt(item, 10) + `"}`
+	id, out := w.postDraft(args)
+	if id == 0 {
+		w.t.Fatalf("file: %s", out)
+	}
+	if rec := w.check(w.tok, id, true, ""); rec.Code != http.StatusOK {
+		w.t.Fatalf("check: %d %s", rec.Code, rec.Body.String())
+	}
+	return item, id
+}
+
+// TestTheOfficerIsToldTheProjectOfItsDraft: what the officer reads back about
+// a draft names its project — officer_my_state's pending draft, the
+// draft.refused item an owner's rejection queues, and the summary of the item
+// a sent draft completes — and a draft filed without one has no project key
+// (CONTROL: the same reads of it are there, so the absence is the key's).
+func TestTheOfficerIsToldTheProjectOfItsDraft(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	pending, out := w.postDraft(postWithProject("A pending post for a project.", `"`+draftProject+`"`))
+	if pending == 0 {
+		t.Fatalf("officer_post_draft: %s", out)
+	}
+	plain, out := w.postDraft(postWithProject("A pending post for none.", ""))
+	if plain == 0 {
+		t.Fatalf("officer_post_draft: %s", out)
+	}
+	var st struct {
+		Drafts []map[string]any `json:"drafts"`
+	}
+	if out := w.call(officers.ToolMyState, `{"section":"drafts"}`); isToolErr(out) || json.Unmarshal([]byte(out), &st) != nil {
+		t.Fatalf("officer_my_state: %s", out)
+	}
+	byID := map[int64]map[string]any{}
+	for _, d := range st.Drafts {
+		if id, ok := d["draft_id"].(float64); ok {
+			byID[int64(id)] = d
+		}
+	}
+	if d := byID[pending]; d == nil || d["project"] != draftProject {
+		t.Errorf("officer_my_state's draft %d: %v; want project %q", pending, d, draftProject)
+	}
+	if d := byID[plain]; d == nil {
+		t.Errorf("control: officer_my_state does not list draft %d: %v", plain, st.Drafts)
+	} else if p, has := d["project"]; has {
+		t.Errorf("officer_my_state's draft without a project has project %v", p)
+	}
+
+	_, rejected := w.fileForItemWithProject("x:project-rejected", "A post for a project, rejected.", draftProject)
+	if rec := w.rejectForm(rejected, "not this week"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("reject: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, p, ok := w.refusedItemOf(rejected); !ok || p["project"] != draftProject {
+		t.Errorf("the draft.refused item of draft %d: %v (found %v); want project %q", rejected, p, ok, draftProject)
+	}
+	_, plainRejected := w.fileForItem("x:plain-rejected", "A post for none, rejected.")
+	if rec := w.rejectForm(plainRejected, "not this week"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("reject: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, p, ok := w.refusedItemOf(plainRejected); !ok {
+		t.Errorf("control: no draft.refused item for draft %d", plainRejected)
+	} else if v, has := p["project"]; has {
+		t.Errorf("the draft.refused item of a draft without a project has project %v", v)
+	}
+
+	const sentBody = "A post for a project, sent."
+	item, sent := w.fileForItemWithProject("x:project-sent", sentBody, draftProject)
+	if rec := w.approve(sent, bindingForm(sentBody)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := w.claim(); rec.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+	}
+	if code, res := w.postResult(sent, `{"ok":true,"external_ref":"post-proj-1"}`); code != http.StatusOK || res["status"] != "sent" {
+		t.Fatalf("result: %d %v", code, res)
+	}
+	if _, _, summary, _ := w.itemRow(item); summary != "posted post-proj-1 (draft "+strconv.FormatInt(sent, 10)+", project "+draftProject+")" {
+		t.Errorf("the sent draft's item summary: %q; want it to name project %q", summary, draftProject)
 	}
 }

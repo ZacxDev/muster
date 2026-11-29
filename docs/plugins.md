@@ -1225,6 +1225,25 @@ and `project` in `plugin_drafts_list`. A draft filed **without** one has **no
 the field existed sees exactly what it always did. A retry attempt carries its
 original's project.
 
+**The owner sees it.** Every card the owner approves a draft on — the Drafts
+tab, the confirm card on their phone and on the Open feed, an officer chat's
+confirm card — says `Project: <name>` under the post, and the phone's prompt
+carries the same line. A draft without one says nothing about a project.
+
+🔴 **It is write-once.** The project decides the account the post goes out
+from, and the owner approved the draft reading it, so the database refuses any
+change to it once the draft is filed (migration `0195`'s immutability trigger),
+and refuses a retry attempt naming any project but its original's.
+
+🔴 **Any automatic approval must bind the project.** Whatever approves an
+outbound draft without the owner looking at it — a rule that matches a draft
+against content the owner approved before — must compare the draft's project
+with the project that content was approved for, and must store the project
+with each approved entry: an entry approved for one project must never approve
+a draft for another, because the same text posted from another project's
+account is a different post. A draft that names no project matches only an
+entry that names none.
+
 🔴 **A plugin that takes outbound drafts must have `draft_checks`.** The media
 reach muster only through the check, so `officer_post_draft` refuses a plugin
 without it. An outbound draft's check **never lapses**: it awaits the plugin's

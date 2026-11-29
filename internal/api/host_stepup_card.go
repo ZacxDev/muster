@@ -425,7 +425,7 @@ func (s *Server) stepUpDraftCard(ctx context.Context, args string, card *attenti
 		return
 	}
 	post := draftPostCard(dc)
-	card.Venue, card.Platform, card.Target, card.Handle = post.Venue, post.Platform, post.Target, post.Handle
+	card.Venue, card.Platform, card.Target, card.Handle, card.Project = post.Venue, post.Platform, post.Target, post.Handle, post.Project
 	card.Why = s.stepUpDraftWhy(ctx, d, card.Why)
 	card.Title = stepUpWithDraftID(stepUpDraftTitle(d, post.Venue), in.ID)
 	if !approve {
@@ -441,10 +441,11 @@ func (s *Server) stepUpDraftCard(ctx context.Context, args string, card *attenti
 
 // draftPostCard is draft dc as the post its step-up card previews: its
 // venue (an outbound draft's, named; a reply draft's plugin label), platform,
-// target and handle, its text — a bodiless follow or like in words — and its
-// uploaded media. 🔴 THE ONE WAY A DRAFT BECOMES A PREVIEW: the step-up card
-// (stepUpDraftCard) and the Drafts tab's card (draftCardHTMLIn) both draw
-// stepUpPostHTML over it, so the two faces of one draft cannot disagree.
+// target and handle, its project (the account its plugin posts it from), its
+// text — a bodiless follow or like in words — and its uploaded media.
+// 🔴 THE ONE WAY A DRAFT BECOMES A PREVIEW: the step-up card (stepUpDraftCard)
+// and the Drafts tab's card (draftCardHTMLIn) both draw stepUpPostHTML over
+// it, so the two faces of one draft cannot disagree.
 func draftPostCard(dc plugins.DraftCard) *attention.StepUpCard {
 	d := dc.Draft
 	card := &attention.StepUpCard{DraftID: d.ID, Venue: dc.PluginLabel, Preview: d.Body}
@@ -452,6 +453,9 @@ func draftPostCard(dc plugins.DraftCard) *attention.StepUpCard {
 		t := d.Target()
 		card.Venue = venueName(d.VenueText())
 		card.Platform, card.Target, card.Handle = d.VenueText(), t.Kind, t.Handle
+		if d.Project != nil {
+			card.Project = *d.Project
+		}
 		if card.Target == "" {
 			// No target kind stored: a new post (outboundAttentionText's
 			// reading too).
@@ -701,11 +705,21 @@ func stepUpWithVenue(c *attention.StepUpCard) *attention.StepUpCard {
 }
 
 // stepUpNotesHTML is the lines a preview of card c carries under it, OUTSIDE
-// the post's mock: that it is an excerpt (c.Excerpt), and that its text or
-// its target's handle has look-alike letters (stepUpLookalikeNote) or hidden
-// characters (stepUpHiddenNote); cls is the face's class.
+// the post's mock: the project it is posted for (c.Project, "Project: …"),
+// that it is an excerpt (c.Excerpt), and that its text or its target's
+// handle has look-alike letters (stepUpLookalikeNote) or hidden characters
+// (stepUpHiddenNote); cls is the face's class.
+//
+// 🔴 THE PROJECT IS ON EVERY FACE THE OWNER CONFIRMS: it decides which
+// account the plugin posts from, so it is drawn here — under every draft
+// preview (stepUpPostHTML: the Drafts tab, the step-up card, its feed card,
+// a chat's confirm card) — never only in the Details fold.
 func stepUpNotesHTML(c *attention.StepUpCard, cls string) string {
 	var b strings.Builder
+	if c.Project != "" {
+		b.WriteString(`<p class="` + cls + `" data-stepup-project>` + html.EscapeString(attention.StepUpProjectPrefix+c.Project) + `</p>
+`)
+	}
 	if c.Excerpt != "" {
 		b.WriteString(`<p role="alert" class="` + cls + `" data-stepup-excerpt>` + html.EscapeString(c.Excerpt) + `</p>
 `)

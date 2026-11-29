@@ -407,7 +407,7 @@ In the chat the officer reads and acts on **its own state** with four tools
 
 | tool | what it does |
 |---|---|
-| `officer_my_state` `{section?}` | its open questions to you, its pending drafts (exact text and media) and outreach batch, the refusals waiting on you, today's spend against its budget, its schedules |
+| `officer_my_state` `{section?}` | its open questions to you, its pending drafts (exact text and media, and the project when the draft names one) and outreach batch, the refusals waiting on you, today's spend against its budget, its schedules |
 | `officer_confirm_card` `{draft_id}` or `{batch_id}` | asks muster to show you a **confirm card** for one of its pending drafts or its open batch |
 | `officer_refusal_refile` `{item_id, when?, at?}` | asks you, with a confirm card, to **Re-file** a refusal (by default at the time its plugin said it can go) |
 | `officer_refusal_drop` `{item_id}` | asks you, with a confirm card, to **Drop** a refusal |

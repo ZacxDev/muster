@@ -54,6 +54,9 @@ const (
 	MaxStepUpParts        = 1000
 	MaxStepUpMedia        = 4
 	MaxStepUpMediumRunes  = 150
+	// MaxStepUpProjectRunes bounds a draft's project on the card (its shape
+	// is at most 64: plugins.ValidProject).
+	MaxStepUpProjectRunes = 64
 	// MaxStepUpContextRunes bounds a reply's context text on the card
 	// (StepUpContext.Text, cut beyond it); MaxStepUpContextLineRunes the
 	// excerpt of it the card's question (Text) carries.
@@ -94,6 +97,12 @@ type StepUpCard struct {
 	// Handle is the person a dm or a follow reaches, as the draft names it;
 	// "" for every other card.
 	Handle string `json:"handle,omitempty"`
+	// Project is the project an outbound draft belongs to, as its officer
+	// named it (plugins.Draft.Project): its plugin posts it from that
+	// project's account, so the owner reads it on the card they confirm
+	// ("Project: …"). "" for a draft filed without one and for every other
+	// card.
+	Project string `json:"project,omitempty"`
 	// Parts is how many posts an X thread's WHOLE body becomes (counted
 	// before Preview was cut to an excerpt of it), 0 for anything that is
 	// not a thread. A preview drawn as a thread takes its part count from
@@ -149,6 +158,10 @@ type StepUpContext struct {
 	// Cut: Text is only the start of the text (set by the card's Clean).
 	Cut bool `json:"cut,omitempty"`
 }
+
+// StepUpProjectPrefix begins the line naming a draft's project, on the
+// card's question (Text) and on every face of its preview.
+const StepUpProjectPrefix = "Project: "
 
 // StepUpContextMissing is the line a reply's card (and its question) carries
 // for a reply filed without the post it answers.
@@ -224,6 +237,9 @@ func (c *StepUpCard) Text() string {
 	head := c.Title + "\n" + c.Why
 	if c.About != "" {
 		head += "\n" + c.About
+	}
+	if c.Project != "" {
+		head += "\n" + StepUpProjectPrefix + c.Project
 	}
 	parts := []string{head}
 	if l := c.Context.Line(); l != "" {
@@ -328,6 +344,7 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 	out.Platform = stepUpLine(c.Platform, MaxStepUpVenueRunes)
 	out.Target = stepUpLine(c.Target, 16)
 	out.Handle = stepUpLine(c.Handle, MaxStepUpAskerRunes)
+	out.Project = stepUpLine(c.Project, MaxStepUpProjectRunes)
 	if out.Preview, err = stepUpBlock("preview", c.Preview, MaxStepUpPreviewRunes); err != nil {
 		return nil, err
 	}
@@ -380,7 +397,7 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 	if out.Changed {
 		// A changed draft's card shows nothing of it.
 		out.Preview, out.Venue, out.Media = "", "", nil
-		out.Platform, out.Target, out.Handle = "", "", ""
+		out.Platform, out.Target, out.Handle, out.Project = "", "", "", ""
 		out.Parts, out.Excerpt = 0, ""
 		out.Context = nil
 	}
