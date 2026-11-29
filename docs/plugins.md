@@ -1229,6 +1229,12 @@ original's project.
 tab, the confirm card on their phone and on the Open feed, an officer chat's
 confirm card — says `Project: <name>` under the post, and the phone's prompt
 carries the same line. A draft without one says nothing about a project.
+An [outreach batch](#the-outreach-batch) is one officer's day and can mix
+projects, so each of its entries says its own `Project: <name>` (the Drafts
+tab's batch card and an officer chat's batch confirm card), the phone's confirm
+card and its prompt list near the top the projects of the entries the decision
+sends (`Projects: a, b`, with `no project` last when some name none), and
+`plugin_outbound_batch_get` gives each entry its `project` (no key without one).
 
 🔴 **It is write-once.** The project decides the account the post goes out
 from, and the owner approved the draft reading it, so the database refuses any

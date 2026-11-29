@@ -38,10 +38,90 @@
 --
 -- ROLLBACK. An older image never reads the column (its draft columns are
 -- named, never `*`), so roll the image back first. Then FIRST restore the two
--- functions as their own migrations define them — re-run 0132's and 0175's
--- `CREATE OR REPLACE FUNCTION` statements (both files' statements are
--- idempotent) — because the bodies below name the column, and with it dropped
--- every UPDATE of a draft would fail. Then, to remove it:
+-- functions as their own migrations define them — because the bodies below
+-- name the column, and with it dropped every UPDATE of a draft would fail.
+-- These are 0132's and 0175's statements, copied verbatim:
+--   CREATE OR REPLACE FUNCTION public.plugin_reply_drafts_outbound_immutable() RETURNS trigger
+--   LANGUAGE plpgsql AS $$
+--   BEGIN
+--       IF NEW.plugin_id IS DISTINCT FROM OLD.plugin_id
+--          OR NEW.venue IS DISTINCT FROM OLD.venue
+--          OR NEW.target_kind IS DISTINCT FROM OLD.target_kind
+--          OR NEW.target_ref IS DISTINCT FROM OLD.target_ref
+--          OR NEW.media_refs IS DISTINCT FROM OLD.media_refs
+--          OR NEW.officer IS DISTINCT FROM OLD.officer
+--          OR NEW.officer_item_id IS DISTINCT FROM OLD.officer_item_id
+--          OR NEW.because_ref IS DISTINCT FROM OLD.because_ref
+--          OR NEW.contact_id IS DISTINCT FROM OLD.contact_id
+--          OR NEW.outreach_reason IS DISTINCT FROM OLD.outreach_reason THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: an outbound draft''s target and media refs are immutable (id %)', OLD.id
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       -- uploaded media: only while pending and unapproved, and only by adding
+--       -- entries (an uploaded medium is never replaced or removed)
+--       IF NEW.media IS DISTINCT FROM OLD.media
+--          AND NOT (OLD.status = 'pending' AND OLD.approved_at IS NULL AND NEW.approved_at IS NULL
+--                   AND NEW.media @> OLD.media AND jsonb_array_length(NEW.media) > jsonb_array_length(OLD.media)) THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: an outbound draft''s uploaded media may only be added to while it is pending (id %)', OLD.id
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       -- the binding: set by the approval (with approved_at), cleared by a withdrawal
+--       IF (NEW.approved_body_sha256 IS DISTINCT FROM OLD.approved_body_sha256
+--           OR NEW.approved_media_sha256 IS DISTINCT FROM OLD.approved_media_sha256)
+--          AND NOT ((OLD.approved_at IS NULL AND NEW.approved_at IS NOT NULL)
+--                   OR (OLD.approved_at IS NOT NULL AND NEW.approved_at IS NULL
+--                       AND NEW.approved_body_sha256 IS NULL AND NEW.approved_media_sha256 IS NULL)) THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: an approval''s body and media hashes change only with the approval (id %)', OLD.id
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       RETURN NEW;
+--   END
+--   $$;
+--
+--   CREATE OR REPLACE FUNCTION public.plugin_reply_drafts_retry_successor() RETURNS trigger
+--       LANGUAGE plpgsql
+--       SET search_path = pg_catalog
+--   AS $$
+--   DECLARE
+--       root public.plugin_reply_drafts%ROWTYPE;
+--   BEGIN
+--       SELECT * INTO root FROM public.plugin_reply_drafts WHERE id = NEW.retry_of;
+--       IF NOT FOUND OR root.retry_of IS NOT NULL OR root.message_id IS NOT NULL THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: a retry names its chain''s root outbound draft (retry_of %)', NEW.retry_of
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       IF NEW.status IS DISTINCT FROM 'approved' OR NEW.claimed_at IS NOT NULL OR NEW.finished_at IS NOT NULL
+--          OR NEW.owner_id IS DISTINCT FROM root.owner_id
+--          OR NEW.plugin_id IS DISTINCT FROM root.plugin_id
+--          OR NEW.body IS DISTINCT FROM root.body
+--          OR NEW.venue IS DISTINCT FROM root.venue
+--          OR NEW.target_kind IS DISTINCT FROM root.target_kind
+--          OR NEW.target_ref IS DISTINCT FROM root.target_ref
+--          OR NEW.media_refs IS DISTINCT FROM root.media_refs
+--          OR NEW.media IS DISTINCT FROM root.media
+--          OR NEW.officer IS DISTINCT FROM root.officer
+--          OR NEW.officer_item_id IS DISTINCT FROM root.officer_item_id
+--          OR NEW.contact_id IS DISTINCT FROM root.contact_id
+--          OR root.approved_body_sha256 IS NULL
+--          OR NEW.approved_body_sha256 IS DISTINCT FROM root.approved_body_sha256
+--          OR NEW.approved_media_sha256 IS DISTINCT FROM root.approved_media_sha256
+--          OR NEW.expires_at > root.expires_at THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: a retry is its root''s approved bytes, approved and unclaimed (retry_of %)', NEW.retry_of
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       IF NOT EXISTS (SELECT 1 FROM public.plugin_reply_drafts p
+--                       WHERE (p.id = NEW.retry_of OR p.retry_of = NEW.retry_of) AND p.attempt = NEW.attempt - 1
+--                         AND p.status = 'failed' AND p.nothing_sent) THEN
+--           RAISE EXCEPTION 'plugin_reply_drafts: attempt % of draft % follows only a failed attempt that sent nothing', NEW.attempt, NEW.retry_of
+--               USING ERRCODE = 'check_violation';
+--       END IF;
+--       NEW.decided_by_user := root.decided_by_user;
+--       NEW.requested_by_user := root.requested_by_user;
+--       RETURN NEW;
+--   END
+--   $$;
+--
+-- Then, to remove it:
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_project_shape;
 --   ALTER TABLE public.plugin_reply_drafts DROP COLUMN IF EXISTS project;
 --   DELETE FROM public.schema_migrations WHERE version = 195;

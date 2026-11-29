@@ -57,6 +57,10 @@ const (
 	// MaxStepUpProjectRunes bounds a draft's project on the card (its shape
 	// is at most 64: plugins.ValidProject).
 	MaxStepUpProjectRunes = 64
+	// MaxStepUpProjectsRunes bounds an outreach batch card's projects line
+	// (Projects). A card carries it only without a draft, so it never sits
+	// beside a draft's Project, context line or media line.
+	MaxStepUpProjectsRunes = 200
 	// MaxStepUpContextRunes bounds a reply's context text on the card
 	// (StepUpContext.Text, cut beyond it); MaxStepUpContextLineRunes the
 	// excerpt of it the card's question (Text) carries.
@@ -103,6 +107,14 @@ type StepUpCard struct {
 	// ("Project: …"). "" for a draft filed without one and for every other
 	// card.
 	Project string `json:"project,omitempty"`
+	// Projects is an outreach batch card's projects (plugin_outbound_batch_decide):
+	// the distinct projects of the entries the call sends, "a, b", in the
+	// batch's order — a batch is one officer's day and may mix projects, and
+	// each entry's plugin acts from its own project's account. The owner
+	// reads it near the top of the card they confirm ("Projects: …"). "" for
+	// a batch none of whose sent entries names one, and for every other card
+	// (never with a DraftID).
+	Projects string `json:"projects,omitempty"`
 	// Parts is how many posts an X thread's WHOLE body becomes (counted
 	// before Preview was cut to an excerpt of it), 0 for anything that is
 	// not a thread. A preview drawn as a thread takes its part count from
@@ -162,6 +174,10 @@ type StepUpContext struct {
 // StepUpProjectPrefix begins the line naming a draft's project, on the
 // card's question (Text) and on every face of its preview.
 const StepUpProjectPrefix = "Project: "
+
+// StepUpProjectsPrefix begins an outreach batch card's projects line
+// (StepUpCard.Projects), on its question (Text) and on its page and feed card.
+const StepUpProjectsPrefix = "Projects: "
 
 // StepUpContextMissing is the line a reply's card (and its question) carries
 // for a reply filed without the post it answers.
@@ -240,6 +256,10 @@ func (c *StepUpCard) Text() string {
 	}
 	if c.Project != "" {
 		head += "\n" + StepUpProjectPrefix + c.Project
+	}
+	if c.Projects != "" {
+		// In the head: the phone's prompt cuts a long question, never this.
+		head += "\n" + StepUpProjectsPrefix + c.Projects
 	}
 	parts := []string{head}
 	if l := c.Context.Line(); l != "" {
@@ -345,6 +365,7 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 	out.Target = stepUpLine(c.Target, 16)
 	out.Handle = stepUpLine(c.Handle, MaxStepUpAskerRunes)
 	out.Project = stepUpLine(c.Project, MaxStepUpProjectRunes)
+	out.Projects = stepUpLine(c.Projects, MaxStepUpProjectsRunes)
 	if out.Preview, err = stepUpBlock("preview", c.Preview, MaxStepUpPreviewRunes); err != nil {
 		return nil, err
 	}
@@ -363,6 +384,9 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 		return nil, fmt.Errorf("%w: a step-up card's draft id is not an id", ErrInvalid)
 	}
 	out.DraftID, out.Changed = c.DraftID, c.Changed
+	if out.Projects != "" && out.DraftID > 0 {
+		return nil, fmt.Errorf("%w: a step-up card's projects line is an outreach batch's, never a draft's", ErrInvalid)
+	}
 	// The raising session: both or neither, each in the mirror wire's shape.
 	if c.RaisedByHost != "" || c.RaisedBySession != "" {
 		if mirror.ValidHost(c.RaisedByHost) != nil || !mirror.ValidClaudeSession(c.RaisedBySession) {

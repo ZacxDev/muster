@@ -209,6 +209,9 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 			route = s.stepUpRouteWhere(ctx, host, args)
 		}
 		card.Title, card.Preview, card.About = stepUpToolSummary(name, args, what, held, route)
+		if name == pluginOutboundBatchDecideTool {
+			card.Projects = s.stepUpBatchProjects(ctx, args)
+		}
 	}
 	stepUpCutPreview(card)
 	return card
@@ -605,6 +608,10 @@ func stepUpCardHTML(c *attention.StepUpCard) string {
 		b.WriteString(`<p class="break-words text-sm text-fg" data-stepup-about>` + esc(c.About) + `</p>
 `)
 	}
+	if c.Projects != "" {
+		b.WriteString(`<p class="break-words text-sm text-fg" data-stepup-projects>` + esc(attention.StepUpProjectsPrefix+c.Projects) + `</p>
+`)
+	}
 	// Who asked, once: not again when the why or the where line says it.
 	if asked := stepUpAskedByPrefix + c.Asker; c.Asker != "" && c.About != asked && c.Why != asked {
 		b.WriteString(`<p class="break-words text-xs text-fg2" data-stepup-asker>` + esc(stepUpAskedByPrefix+c.Asker) + `</p>
@@ -964,6 +971,10 @@ func stepUpFeedHTML(c *attention.StepUpCard) string {
 `)
 	if c.About != "" {
 		b.WriteString(`<p class="` + ui.StepUpFeedLineClass + `" data-stepup-about>` + esc(c.About) + `</p>
+`)
+	}
+	if c.Projects != "" {
+		b.WriteString(`<p class="` + ui.StepUpFeedLineClass + `" data-stepup-projects>` + esc(attention.StepUpProjectsPrefix+c.Projects) + `</p>
 `)
 	}
 	switch {
