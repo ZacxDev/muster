@@ -280,7 +280,7 @@ func attachThenClose(t *testing.T, r *podRig, a *agentprovision.Adapter, readOnl
 	out := &syncBuffer{}
 	done := make(chan error, 1)
 	ag := agents.Agent{ID: 1, Name: "leak-probe", Kind: agents.KindClaudeCode}
-	go func() { done <- a.AttachTerminal(ctx, ag, readOnly, stdinR, out, nil) }()
+	go func() { done <- a.AttachTerminal(ctx, ag, agents.TerminalPrimary, readOnly, stdinR, out, nil) }()
 
 	r.waitClients(t, before+1, 10*time.Second, fmt.Sprintf("attaching (read-only=%v)", readOnly))
 	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), r.ready); time.Sleep(50 * time.Millisecond) {

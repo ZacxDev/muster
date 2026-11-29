@@ -601,6 +601,9 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 		s.logger.Printf("attention: ask by %s: %v", c.asker.Label, err)
 		return toolErr("the question could not be filed")
 	}
+	// The chat whose turn filed it, before askFiled's fallback widens it
+	// (chief_reply_push.go).
+	s.noteChiefAskIn(ctx, a)
 	// Filed for its owner; a team owner's push reaches the team's operators
 	// and managers through goNotify's one fan-out (team_notify.go).
 	s.askFiled(a)

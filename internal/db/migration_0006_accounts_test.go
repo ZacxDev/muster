@@ -149,7 +149,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //     built-in officer backend's store).
 //   - officer_contacts, officer_contact_events (0132, a builtin officer's
 //     people and their engagement).
-//   - plugin_content_sets, plugin_content_entries (0196, an owner's approved
+//   - plugin_content_sets, plugin_content_entries (0197, an owner's approved
 //     content sets and their scheduled posts).
 var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispatches", "agent_focus_history", "attention_asks", "cc_account_failovers", "cc_account_marks", "cc_account_usage", "chief_nudges", "chief_preferences", "connector_standing_grants", "device_challenges", "device_pairing_codes", "devices", "flow_jobs", "flow_requests", "flow_runner_tokens",
 	"jobs", "mail_resumes", "mirror_tokens", "notify_preferences", "officer_judgement_sessions", "officer_llm_usage", "officer_pr_loops", "officer_public_branches", "officer_host_spawns", "plugin_pair_requests", "agent_secrets", "pins", "plugin_chief_instructions", "plugin_handoffs", "plugin_messages", "plugin_reply_drafts", "plugin_threads", "plugins", "push_preferences",
@@ -316,7 +316,7 @@ var wantForeignKeys = []string{
 	"officer_contacts|officer_contacts_def_fkey|FOREIGN KEY (owner_id, officer) REFERENCES officer_defs(owner_id, officer)",
 	"officer_contact_events|officer_contact_events_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_contact_events|officer_contact_events_contact_fkey|FOREIGN KEY (contact_id, owner_id) REFERENCES officer_contacts(id, owner_id) ON DELETE CASCADE",
-	// 0196: a content set names its plugin, an entry its set, and a draft
+	// 0197: a content set names its plugin, an entry its set, and a draft
 	// its entry, by the composite key, so none can name another owner's.
 	"plugin_content_sets|plugin_content_sets_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"plugin_content_sets|plugin_content_sets_plugin_fkey|FOREIGN KEY (plugin_id, owner_id) REFERENCES plugins(id, owner_id) ON DELETE CASCADE",

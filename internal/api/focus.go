@@ -338,11 +338,14 @@ func (s *Server) mirrorEvents(ctx context.Context, e mirror.SessionView, sid str
 // that the host's prompt index arrived (the backfill was sent in full — the
 // read did not end on the quiet timer or the deadline); Lines, the place of
 // every prompt the index lists (the whole transcript's, up to the backfill's
-// end); More, how many earlier ones it left out.
+// end); More, how many earlier ones it left out; Prompts, the index itself
+// (each prompt's place, first line, record start and time — what the chief's
+// user_messages reads older history by, user_messages.go).
 type mirrorIndex struct {
-	Got   bool
-	Lines []int64
-	More  int
+	Got     bool
+	Lines   []int64
+	More    int
+	Prompts []cctranscript.PromptRef
 }
 
 // mirrorRead is mirrorEvents with the read's prompt index.
@@ -371,6 +374,7 @@ func (s *Server) mirrorRead(ctx context.Context, e mirror.SessionView, sid strin
 			index := m.PromptIndex
 			if index {
 				idx.Got, idx.More, idx.Lines = true, m.PromptsMore, nil
+				idx.Prompts = append([]cctranscript.PromptRef(nil), m.Prompts...)
 				for _, p := range m.Prompts {
 					idx.Lines = append(idx.Lines, p.Line)
 				}

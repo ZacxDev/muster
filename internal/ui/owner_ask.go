@@ -103,11 +103,8 @@ func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
 	return in, nil
 }
 
-// musterToolIs reports whether a stored call's name is muster tool base, as a
-// gateway chief names it (bare) or a claude-code chief does (over MCP).
-func musterToolIs(name, base string) bool {
-	return name == base || name == "mcp__muster__"+base
-}
+// musterToolIs is MusterToolIs (tool_labels.go), this package's spelling.
+func musterToolIs(name, base string) bool { return MusterToolIs(name, base) }
 
 // The states an owner-ask card is drawn in (data-owner-ask-state).
 const (

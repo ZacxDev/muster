@@ -45,6 +45,11 @@ const (
 	// /plugin/v1/notify, internal/api/plugin_notify.go): v1's one kind is a
 	// knock, someone waiting to join a meeting.
 	EventApp = "app"
+	// EventChiefReply: the owner's chief finished replying to a message they
+	// sent it, or to their answer to its ask, while no open muster page was
+	// showing that chat (internal/api/chief_reply_push.go) — the "jump back
+	// in" notice for a long turn the owner walked away from.
+	EventChiefReply = "chief_reply"
 )
 
 // Event is one toggle.
@@ -71,6 +76,7 @@ var Events = []Event{
 	{EventPageUpdated, "An agent published a new version of one of your pages"},
 	{EventAgentNotify, "An agent sent you a notification"},
 	{EventApp, "An app needs you"},
+	{EventChiefReply, "Your chief replied while you were away from its chat"},
 }
 
 // KnownEvent reports whether name is in Events.

@@ -1,4 +1,4 @@
-package flows
+package textscreen
 
 import (
 	"strings"

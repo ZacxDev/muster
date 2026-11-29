@@ -204,7 +204,7 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// The account-usage scope (migration 0109): the one read a usage reader
 	// needs (cc_usage.go). A full token reaches it too.
 	apitokens.ScopeAccountUsage: {"GET " + CCAccountUsagePath: true},
-	// The content-sets scope (migration 0196, content_sets.go): creating a
+	// The content-sets scope (migration 0197, content_sets.go): creating a
 	// set, binding an entry's media, and reading the sets back — what a job
 	// that builds the posts holds instead of a full token. A full token
 	// reaches them too.

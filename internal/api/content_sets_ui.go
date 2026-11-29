@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
@@ -482,7 +482,7 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 			b.WriteString(`<li class="text-sm text-fg2" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `" data-content-state="` + esc(st) + `">` +
 				esc(e.PostOnText()) + ` · ` + esc(e.Venue) + ` · ` + esc(e.Key) + ` — ` + esc(contentStateWords(st)))
 			if st == plugins.ContentStatePosted && e.ExternalRef != nil {
-				b.WriteString(` (` + esc(flows.VisibleEscape(*e.ExternalRef)) + `)`)
+				b.WriteString(` (` + esc(textscreen.VisibleEscape(*e.ExternalRef)) + `)`)
 			}
 			if st == plugins.ContentStateInVeto {
 				b.WriteString(` until ` + esc(plugins.VetoEndsAt(cs, e).UTC().Format("2006-01-02 15:04 UTC")))

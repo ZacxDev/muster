@@ -19,8 +19,8 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/fence"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/itemorigin"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // REPLY DRAFTS (plugin_reply_drafts, migration 0016): the chief drafts a
@@ -196,7 +196,7 @@ type Draft struct {
 	// stored, never read back. internal/api acts on it.
 	Retry RetryDecision `json:"-"`
 	// ContentEntryID is the content entry an outbound post was filed for
-	// (migration 0196, content_sets.go); nil for every other draft.
+	// (migration 0197, content_sets.go); nil for every other draft.
 	ContentEntryID *int64 `json:"contentEntryId,omitempty"`
 	// ContentApproved and ContentRefusal are what CheckDraft DECIDED for a
 	// draft filed for a content entry, in the transaction that recorded its
@@ -626,17 +626,17 @@ func DraftBodySHA256(body string) string {
 func DraftObject(id int64) string { return "plugin_draft:" + strconv.FormatInt(id, 10) }
 
 // ScreenDraft is the screen an agent's reply text passes before it is stored:
-// the form it is stored, shown and sent in (NFKC — flows.NormalizeAgentText), or
+// the form it is stored, shown and sent in (NFKC — textscreen.NormalizeAgentText), or
 // an ErrInvalid naming why it is refused.
 //
 // 🔴 THE CONTROL IS THE OWNER'S APPROVAL OF THE EXACT VISIBLE TEXT, as for a
-// browser-flow request (internal/flows/screen.go). So: no character the approval
-// card cannot show (flows.HiddenCharRefusal), and the deny patterns
-// (flows.AgentTextRefusal) — a heuristic against an agent talked into sending an
+// browser-flow request (internal/textscreen/screen.go). So: no character the approval
+// card cannot show (textscreen.HiddenCharRefusal), and the deny patterns
+// (textscreen.AgentTextRefusal) — a heuristic against an agent talked into sending an
 // address, a credential or the deployment's own names to an outside party. It is
 // never the gate; the approval is.
 func ScreenDraft(body string, denyWords []string) (string, error) {
-	return screenDraft(body, denyWords, flows.AgentTextRefusal)
+	return screenDraft(body, denyWords, textscreen.AgentTextRefusal)
 }
 
 // screenDraft is ScreenDraft with the deny screen refusal (ScreenOutbound's
@@ -645,7 +645,7 @@ func screenDraft(body string, denyWords []string, refusal func(string, []string)
 	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
 		return "", invalid("body must be UTF-8 text without NUL")
 	}
-	body = flows.NormalizeAgentText(body)
+	body = textscreen.NormalizeAgentText(body)
 	switch {
 	case strings.TrimSpace(body) == "":
 		return "", invalid("body is required")
@@ -653,9 +653,9 @@ func screenDraft(body string, denyWords []string, refusal func(string, []string)
 		return "", invalid("body is over %d bytes", MaxDraftBytes)
 	}
 	// posted text: an emoji sequence's selector, joiner or keycap mark is
-	// taken inside its sequence (flows.HiddenCharRefusalInPost), so a content
-	// set's entry and an ordinary draft are screened alike
-	if why := flows.HiddenCharRefusalInPost(body); why != "" {
+	// taken inside its sequence (textscreen.HiddenCharRefusalInPost), so a
+	// content set's entry and an ordinary draft are screened alike
+	if why := textscreen.HiddenCharRefusalInPost(body); why != "" {
 		return "", invalid("body: %s", why)
 	}
 	if why := refusal(body, denyWords); why != "" {

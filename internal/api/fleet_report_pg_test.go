@@ -85,7 +85,7 @@ func newFleetReportFixture(t *testing.T) *frFixture {
 	// 🔴 NO PERMISSION ROUTER (a standalone deployment): the directories come
 	// from the sessions' transcripts, stored with their focus.
 	f.srv.UseRouter(nil)
-	senders, err := plugins.ParseAgentMailSenders(frSender)
+	senders, err := plugins.ParseSenderList(frSender)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func requestBody(member, id string) string {
 		`","zone":"Europe/Berlin"}}`
 }
 
-// ask stores one agent-mail message and hands it on, waited for.
+// ask stores one message through the trusted-senders plugin and hands it on, waited for.
 func (f *frFixture) ask(t *testing.T, external, sender string, verified bool, body string) plugins.Message {
 	t.Helper()
 	m, created, err := f.plugins.Submit(f.asOwner, f.agentMail.ID, plugins.MessageIn{ExternalID: external, Sender: sender,
@@ -357,14 +357,17 @@ func TestAnythingButAVerifiedListedRequestIsHandedOnAsBefore(t *testing.T) {
 	}
 }
 
-// TestAFleetRequestThroughClankMailIsHandedOnAsBefore is an INVARIANT GUARD:
-// fleet-report requests are agent mail only. A clankmail message from the
-// listed sender, verified, with a well-formed request, gets no draft and goes
-// to the chief; the same request through agent mail is answered (the positive
+// 🔴 TestAFleetRequestThroughAPluginWithoutTrustedSendersIsHandedOnAsBefore:
+// fleet-report requests are read only through a plugin with trusted_senders.
+// A threads plugin WITHOUT it — named "agent-mail", so a name check would read
+// it (red at the name-keyed Allows) — delivering the listed sender's verified,
+// well-formed request gets no draft and goes to the chief; the same request
+// through the fixture's trusted-senders plugin is answered (the positive
 // control).
-func TestAFleetRequestThroughClankMailIsHandedOnAsBefore(t *testing.T) {
+func TestAFleetRequestThroughAPluginWithoutTrustedSendersIsHandedOnAsBefore(t *testing.T) {
 	f := newFleetReportFixture(t)
-	_, clank := f.newPlugin(t, "clankmail")
+	_, clank := f.newPlugin(t, "agent-mail")
+	grantThreads(t, f.plugins, f.asOwner, clank.ID, plugins.CapThreads)
 	m, created, err := f.plugins.Submit(f.asOwner, clank.ID, plugins.MessageIn{ExternalID: "fr-clank-1", Sender: frSender,
 		Subject: "fleet-report-request", Body: requestBody("example-member", "req-clank"), SenderVerified: true})
 	if err != nil || !created {
@@ -373,13 +376,13 @@ func TestAFleetRequestThroughClankMailIsHandedOnAsBefore(t *testing.T) {
 	before := f.turns.count()
 	f.dispatch(t, m)
 	if ds := f.drafts(t, m); len(ds) != 0 {
-		t.Fatalf("clankmail: drafts %+v; want none", ds)
+		t.Fatalf("without trusted_senders: drafts %+v; want none", ds)
 	}
 	if f.turns.count() != before+1 {
-		t.Fatalf("clankmail: the chief took %d turn(s); want 1 (the ordinary delivery)", f.turns.count()-before)
+		t.Fatalf("without trusted_senders: the chief took %d turn(s); want 1 (the ordinary delivery)", f.turns.count()-before)
 	}
 	if ds := f.drafts(t, f.ask(t, "fr-clank-control", frSender, true, requestBody("example-member", "req-clank-c"))); len(ds) != 1 {
-		t.Fatalf("control (agent mail): %d drafts; want 1", len(ds))
+		t.Fatalf("control (the trusted-senders plugin): %d drafts; want 1", len(ds))
 	}
 }
 

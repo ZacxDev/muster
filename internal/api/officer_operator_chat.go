@@ -17,11 +17,11 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -462,7 +462,7 @@ func (s *Server) chatMessageEntries(ctx context.Context, o officers.Officer, cha
 		}
 		out = append(out, chatEntry{at: m.At, html: `<li class="flex max-w-[90%] flex-col gap-1 rounded-xl px-3 py-2 ` + cls + `" data-chat-message="` + mark + `">` +
 			`<span class="text-xs font-semibold text-fg2">` + esc(who) + `</span>` +
-			`<p class="whitespace-pre-wrap break-words text-sm text-fg">` + esc(flows.VisibleEscape(m.Text)) + `</p></li>`})
+			`<p class="whitespace-pre-wrap break-words text-sm text-fg">` + esc(textscreen.VisibleEscape(m.Text)) + `</p></li>`})
 	}
 	return out
 }
@@ -595,7 +595,7 @@ func (s *Server) chatCardHTML(ctx context.Context, sc officerScope, c builtin.Ch
 		b.WriteString(`<ul class="flex flex-col gap-1" data-chat-card-entries>`)
 		for _, e := range s.readOutreachBatch(ctx, bt) {
 			d := e.card.Draft
-			b.WriteString(`<li class="text-sm text-fg">` + esc(capFirst(d.Target().Kind)) + ` ` + esc(flows.VisibleEscape(entryPerson(e.card))) + ` · ` + esc(venueWords(d.VenueText())) + `</li>`)
+			b.WriteString(`<li class="text-sm text-fg">` + esc(capFirst(d.Target().Kind)) + ` ` + esc(textscreen.VisibleEscape(entryPerson(e.card))) + ` · ` + esc(venueWords(d.VenueText())) + `</li>`)
 		}
 		b.WriteString(`</ul>`)
 		if bt.SHA256 != c.BatchSHA256 {
@@ -626,7 +626,7 @@ func (s *Server) chatCardHTML(ctx context.Context, sc officerScope, c builtin.Ch
 			break
 		}
 		if rf.Detail != "" {
-			b.WriteString(`<p class="break-words text-sm text-fg2">` + esc(capFirst(refusalBy(rf.By))) + ` said: ` + esc(flows.VisibleEscape(rf.Detail)) + `</p>`)
+			b.WriteString(`<p class="break-words text-sm text-fg2">` + esc(capFirst(refusalBy(rf.By))) + ` said: ` + esc(textscreen.VisibleEscape(rf.Detail)) + `</p>`)
 		}
 		live = true
 	}

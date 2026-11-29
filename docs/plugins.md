@@ -69,18 +69,36 @@ A plugin token opens only the routes its **capabilities** allow:
 | `tasks` | [`POST /plugin/v1/tasks`](#post-pluginv1tasks-one-task-per-upstream-record) only: filing a task and commenting on it by key. Nothing else: a `tasks` token is `403` on every other route but `GET /plugin/v1/self`, and on `POST /plugin/v1/tasks` it may not send `route_to_chief` or `reference` (`400`), which need `messages`. For a plugin that files tasks without bringing messages (migration `0167`). It never [auto-starts](#auto-start) an agent: auto-start needs `messages`. A `comment` lands on the open task carrying `key` among **all** your tasks, whichever plugin or person filed it, as with `messages` |
 | `app` | an [app tab](#app-tab): a tab in your sidebar for the plugin's own page, `/apps/{id}`, which frames the entry URL, the [hand-off](#viewer-hand-off) redeem for its codes (`POST /plugin/v1/handoffs/redeem`, which takes `viewer` or `app`), and the [knock notification](#post-pluginv1notify-a-knock-notification) (`POST`/`DELETE /plugin/v1/notify`). Never paired (migration `0168`) |
 | `draft_checks` | the [pre-approval check](#check-a-reply-before-it-can-be-approved): `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and an outbound draft's [media upload](#post-pluginv1draftsidmedia-upload-one-refs-bytes). Only beside `messages`. It also changes what muster does: a pending draft of this plugin's messages cannot be approved until the plugin says it can send it (migration `0112`) |
+| `threads` | no route. It changes what muster does with the plugin's messages, which carry **conversation threads** (agent-to-agent mail): a reply on a thread one of your sessions started is [routed straight to that session](#a-reply-on-a-thread-a-session-started), such a session that has ended may be [resumed](#resuming-an-ended-session) for it, and a repliable message the chief leaves undispositioned becomes an [unrouted ask](#a-message-the-chief-does-not-act-on) after 15 minutes. Only beside `messages`. Pairable (migration `0196`) |
+| `trusted_senders` | no route. A property of `threads` (only beside it): the plugin's **verified** senders are identities the deployment's sender lists may name. `MUSTER_PR_MAIL_SENDERS` ([pull-request review mail](#a-pull-request-review-mail)) and `MUSTER_FLEET_REPORT_SENDERS` ([fleet-report requests](#a-fleet-report-request)) match only a verified sender delivered by a plugin holding it. 🔴 A threads plugin whose handles anyone can claim (an open hub) must **not** have it. Never paired (migration `0196`) |
 
 Every token minted before capabilities existed has `messages` (migration
 `0102`). `GET /plugin/v1/self` takes any live token. The set is fixed when the
-token is minted, with three exceptions: `draft_checks`, `chief_extension`
-and `tasks`, which you can turn on or off for an existing plugin (below).
+token is minted, with five exceptions: `draft_checks`, `chief_extension`,
+`tasks`, `threads` and `trusted_senders`, which you can turn on or off for an
+existing plugin (below).
+
+**What a plugin is called changes nothing.** muster reads no plugin's name to
+decide what its messages do: a plugin without `threads` is never routed by
+thread and never raises an unrouted ask, and a plugin without
+`trusted_senders` never matches a sender list, whatever it is named. (Before
+migration `0196` that behaviour was keyed on the names `agent-mail` and
+`clankmail`. `0196` gave each live plugin with `messages` what its name gave
+it, so nothing changed on upgrade: the one named `agent-mail` got `threads` and
+`trusted_senders`, the one named `clankmail` got `threads`. Revoked plugins and
+plugins without `messages` were left alone. Either can be turned off on the
+card.) The names still appear in configuration that names a plugin, such as a
+`MUSTER_ROUTE_RELAY_ALLOW` or `MUSTER_MAIL_RESUME_ALLOW` entry
+(`<user id>:<plugin name>:<sender>`).
 
 On `/plugins`, the `messages`/`viewer`/**App tab** choice is drawn only while
 `MUSTER_PLUGIN_ORIGINS` is set
 ([configuration.md](configuration.md#muster-server-optional-features)); without
 it every new token gets `messages`. The **Checks replies** box adds
-`draft_checks`, the **Chief instructions** box adds `chief_extension`, and
-the **Files tasks** box adds `tasks`, whatever that variable says. Ticked
+`draft_checks`, the **Chief instructions** box adds `chief_extension`, the
+**Threads** box adds `threads`, the **Trusted senders** box adds
+`trusted_senders` (refused without **Threads**), and the **Files tasks** box
+adds `tasks`, whatever that variable says. Ticked
 with no other capability chosen, **Files tasks** takes the place of the
 `messages` default: the token files tasks and does nothing else, and its data
 scope is stored as `none`.
@@ -105,6 +123,21 @@ checks replies.
 without `messages` (which already files tasks), and a plugin whose only
 capability is `tasks` has no Turn off; revoke it instead. Tasks it already
 filed stay.
+
+`threads` and `trusted_senders` are changed the same way, with the same gate,
+owner and `plugin.capability.changed` audit row: **Turn on Threads** (or
+**Turn off**), `POST /plugins/{id}/threads`, and **Turn on Trusted senders**
+(or **Turn off**), `POST /plugins/{id}/trusted-senders`, each `on=1` or `0`.
+Both are drawn only on a live plugin with `messages`; **Trusted senders** only
+once it has `threads` (and always as a Turn off while the plugin has it, so it
+can be withdrawn). The mint's rule holds: `threads` needs `messages`, and
+`trusted_senders` needs `threads`, so turning `threads` off while the plugin
+has `trusted_senders` is refused (`400` saying why): turn `trusted_senders`
+off first. Nothing else moves: threads already bound stay bound, and are
+routed again once `threads` is back on. 🔴 Only the owner turns
+`trusted_senders` on: a pairing request may name `threads`, never
+`trusted_senders`, because a plugin asking to be believed is exactly what the
+property guards against.
 
 A `viewer` token also carries:
 
@@ -1737,7 +1770,7 @@ From the owner's mirrored sessions:
 An owner who has already written a calendar of posts approves it **once**,
 as a **content set**, and the officer bound to the set's plugin posts each
 entry on its day with no click per post. The rules live in
-`internal/plugins/content_sets.go`; the schema is migration 0196.
+`internal/plugins/content_sets.go`; the schema is migration 0197.
 
 A set belongs to one plugin (bound to an officer, with draft checks) and that
 officer. It has a title, an expiry (at most **180 days**), a **veto window**
@@ -1932,6 +1965,71 @@ chief without guidance you approved. Only the claude-code chief on Kubernetes
 reads plugin sections. The Docker Compose chief, the gateway chief and every worker
 read none.
 
+🔴 **Approving a section also sends it to a session, in one case.** When muster
+routes a [pull-request review whose reviewer takes no
+mail](#a-review-whose-reviewer-takes-no-mail) to the session that authored the
+pull request, and the plugin that **delivered** that review has an
+**approved** section, muster pastes that section's text into the session with
+the review, outside the untrusted fence, introduced as how a review from that
+plugin is answered instead, in instructions its plugin supplied and you
+approved, which grant the session nothing beyond its own tools and
+credentials. This happens whichever chief you run, at the moment of the paste:
+the section is read then, not at a chief's start. **Pending text is never
+pasted**: a changed section reaches no session until you approve it again, and
+turning `chief_extension` off or revoking the plugin stops it at once. So when
+you approve a review plugin's section, read it as text a working session will
+follow, not only your chief.
+
+#### Example: how a review is answered when its reviewer takes no mail
+
+A review service with its own answer channel (a tool that records why a
+finding stays, say) sends its reviews through a plugin as `no_reply`
+messages, because its address takes no mail. muster names no reviewer's
+channel itself; the plugin's owner supplies it as the plugin's section. For
+example:
+
+```text
+When muster routes you a review of your own pull request from this plugin and says its reviewer takes no mail:
+- Fix what is real. For a finding you do not fix, record why it stays with the review service's respond tool: the finding's short id, the pull request as owner/repo#n, a reason kind (false_positive, intended, out_of_scope, fixed_elsewhere or accepted_risk) and the reason. If that tool is not in your tool list, use the review service's command-line client with your own token.
+- If the review service has no intent recorded for the pull request (its mail then opens by asking for one), record what was asked and why, in at least 80 characters, with its intent tool. Keep the intent off GitHub.
+- Never answer the review through muster.
+```
+
+It is well under the 4096-byte limit and carries no `@` after a space or
+punctuation. To install it:
+
+1. Turn on **Chief instructions** on the plugin's `/plugins` card (or tick the
+   box when you mint it), so the plugin holds `chief_extension`.
+2. The plugin stores the text with its own token:
+
+   ```sh
+   curl -sS -X PUT "$MUSTER_URL/plugin/v1/chief/instructions" \
+     -H "Authorization: Bearer $PLUGIN_TOKEN" -H 'Content-Type: application/json' \
+     --data "$(jq -n --rawfile md section.md '{markdown: $md}')"
+   ```
+
+   The answer's `state` is `pending`.
+3. On `/plugins`, read the text on the plugin's card and press **Approve these
+   instructions** (a fresh sign-in). Its state becomes `approved`, and the next
+   such review from this plugin carries it.
+
+`chief_extension` predates this, so a section can be stored and approved
+before an upgrade, ready for the first review routed after it.
+
+**An existing install's `agent-mail` plugin gets this text from the upgrade.**
+Before migration `0196`, muster itself pasted one reviewer's answering
+channel into every no-mail review. So that such reviews do not go quiet on
+deploy, `0196` gives the live `agent-mail` plugin with `messages`
+`chief_extension` (if it lacks it) and that text as its section, **already
+approved, marked approved by the upgrade**. It does this only when the plugin
+has no section yet: a section you stored or approved before is never
+touched. The plugin's card then says *approved by the upgrade, not by you*.
+To remove it, turn off **Chief instructions** there; the plugin storing
+other text makes it pending again, like any change. As an approved section,
+it also reaches your Kubernetes chief at its next start. The same text
+also reaches your Kubernetes chief at its next start, as any approved section
+does.
+
 ### Pairing a plugin without handling its token
 
 A plugin can ask for its own token, so the `mpl_` token is never typed, pasted
@@ -1958,7 +2056,7 @@ or seen by anyone — the plugin receives it straight from muster.
 | `owner` | yes | the owner's login (their email, as `GET /plugin/v1/self` names it) |
 | `name`, `label` | yes | as on `/plugins` |
 | `data_scope` | no | as on `/plugins`; default the `name` |
-| `capabilities` | yes | `messages` or `tasks` or both; `draft_checks` only beside `messages`. `viewer` and `app` cannot be paired, and a plugin without `messages` cannot be bound to an officer (`deliver_to`) |
+| `capabilities` | yes | `messages` or `tasks` or both; `draft_checks` and `threads` only beside `messages`. `viewer`, `app`, `chief_extension` and `trusted_senders` cannot be paired (the owner turns `trusted_senders` on, on `/plugins`), and a plugin without `messages` cannot be bound to an officer (`deliver_to`) |
 | `deliver_to` | no | `officer:<id>`, checked again when the owner approves |
 
 | answer | meaning |
@@ -3481,16 +3579,16 @@ agent on the target you tapped) and **Release only**, beside Dismiss. You can
 also approve it on the board, or tell the chief in its chat. Thanks, a +1, chatter, or a duplicate
 of a task already open is settled with a short reason instead. This is the
 chief's judgement under its instructions. muster does not check it: the
-15-minute ask below covers only agent-mail and ClankMail.
+15-minute ask below covers only plugins with `threads`.
 
-An **agent-mail** or **ClankMail** message — one from the plugin named
-`agent-mail` or `clankmail` (`plugins.ThreadPlugins`; plugins are named this
-way everywhere, as in the route allowlist) — still awaiting a disposition **15 minutes** after its
+A message from a plugin with the [`threads`](#capabilities) capability
+(agent-to-agent mail, such as an agent-mail or ClankMail plugin) still
+awaiting a disposition **15 minutes** after its
 delivery is put in front of you by muster: the attention sweep (every 30 s)
 raises an [ask](attention.md), asked by `muster`, showing the sender (with the
 **UNVERIFIED** mark unless the plugin verified the sender), the subject, the
-plugin and id, and the first 600 characters. Messages from every other plugin
-never raise one: Discord DMs, for one, you already read in Discord, and a
+plugin and id, and the first 600 characters. Messages from every other plugin,
+whatever it is named, never raise one: Discord DMs, for one, you already read in Discord, and a
 chief that answers few of them would otherwise turn each into an ask. An
 unconfirmed delivery (its turn was cut off) is not judged either: it waits on
 the [retry list](#retrying-an-unconfirmed-message).
@@ -3612,15 +3710,17 @@ turn for each message says when to do this.
    Allowlist entries are `<user id>:<plugin name>:<address>` or
    `<user id>:<plugin name>:*@<domain>`. Addresses are compared in ASCII only
    (no Unicode case folding), so a look-alike such as the Kelvin sign `K` never
-   matches `k`. For agent mail (a sender of the form `<owner>/<handle>`), an
+   matches `k`. For agent-to-agent mail (a sender of the form
+   `<owner>/<handle>`, a **handle address**), an
    entry is `<user id>:<plugin name>:<owner>/<handle>` (that agent) or
    `<user id>:<plugin name>:<owner>/*` (every handle of exactly that owner:
-   `x/*` does not match `x-y/h`). Agent-mail addresses use the protocol's own
-   grammar — lower-case ASCII letters, digits and hyphens, the owner starting
+   `x/*` does not match `x-y/h`). Handle addresses use the grammar signed
+   agent-mail protocols give a sender — lower-case ASCII letters, digits and
+   hyphens, the owner starting
    with a letter or digit and at most 39 characters, the handle starting with a
    letter and 2–32 characters — and are never case-folded: an entry outside it
    refuses to boot, and a sender outside it matches nothing. A mail entry never
-   matches an agent-mail sender, nor the reverse. 🔴 **A verified agent-mail
+   matches a handle sender, nor the reverse. 🔴 **A verified handle
    sender proves the OWNER, not the handle**: the signature is checked against
    any key the owner has published, while the handle is only the owner's
    gateway's assertion. So `<owner>/<handle>` is no stronger than `<owner>/*`
@@ -3707,8 +3807,8 @@ hand-back and audit rows as any message route. What differs:
   answer: route it to another session, file the work
   (`task_create_gated` and `task_route_attention`), or settle it.
 - **Only the chief's own route** — and an approved routing rule's, and a
-  pull-request route's, which makes a `no_reply` review one-way and
-  [answered through HQ](#a-review-answered-through-hq). Your own door
+  pull-request route's, which makes a `no_reply` review one-way
+  ([a review whose reviewer takes no mail](#a-review-whose-reviewer-takes-no-mail)). Your own door
   ([`plugin_message_route`](#routing-a-message-from-your-own-session)) and a
   route by thread still refuse a `no_reply` message; and a
   **task event**, though `no_reply`, is refused by `message_id` with a pointer
@@ -3821,8 +3921,9 @@ as usual. muster reads no message text for who wrote what.
 
 ### A reply on a thread a session started
 
-When one of your mirrored Claude Code sessions sends **agent mail** or
-**ClankMail** that starts a thread, a later reply on that thread goes **straight back to that session**:
+When one of your mirrored Claude Code sessions sends mail through a plugin
+with the [`threads`](#capabilities) capability (agent mail, ClankMail) that
+starts a thread, a later reply on that thread goes **straight back to that session**:
 the chief's route (`routeItem`), made by muster, with no chief decision.
 
 1. **The binding.** Whatever sent the thread's first message reports it — for
@@ -3835,8 +3936,8 @@ the chief's route (`routeItem`), made by muster, with no chief decision.
    report wins** and the binding is unchanged. `409`: no online mirrored window
    shows the session, so nothing is bound. `404` with routing off. No response
    body on success. Stored in `plugin_threads` (migration `0054`).
-2. **The route.** A NEW message from the plugin named `agent-mail` or
-   `clankmail` (`plugins.ThreadPlugins`) — only those; a Discord DM never is —
+2. **The route.** A NEW message from a plugin holding `threads` — only such a
+   plugin, whatever it is named; a Discord DM plugin without it never is —
    that carries a bound `thread` and is not
    `no_reply` is routed to the bound session, when an online mirrored window
    shows that session and you have a chief.
@@ -3863,8 +3964,9 @@ The accepted risk: [auth.md](auth.md#threads-a-session-started).
 A review of a pull request — mail from a hosted review gate — goes **straight
 to the mirrored session that created that pull request or pushed its branch**,
 the same way a reply on a thread does. Off unless `MUSTER_PR_MAIL_SENDERS` lists
-the gate's agent-mail address ([configuration](configuration.md)) and session
-routing is on.
+the gate's `<owner>/<handle>` address ([configuration](configuration.md)) and session
+routing is on, and only through a plugin with
+[`trusted_senders`](#capabilities).
 
 1. **Who authored what.** A PostToolUse hook on your host (outside muster)
    reports a successful `gh pr create` or
@@ -3882,9 +3984,10 @@ routing is on.
    for 30 days. A hook fired for a Bash call inside a **subagent** carries the
    parent session's `session_id`, so a subagent's pull request is the parent
    session's.
-2. **The mail.** Only a NEW message from the `agent-mail` plugin whose sender
-   is on the list **and** that the plugin marked `sender_verified` — never one
-   from `clankmail`, whatever its sender ([auth](auth.md#pull-request-review-mail)).
+2. **The mail.** Only a NEW message from a plugin with `trusted_senders` whose
+   sender is on the list **and** that the plugin marked `sender_verified` —
+   never one from a plugin without it, whatever its sender or its name, so a
+   threads plugin on an open hub never qualifies ([auth](auth.md#pull-request-review-mail)).
    muster reads
    the body's **last** fenced block whose info string is `json` (a fence of
    three or more backticks, closed by a run at least as long), and that block
@@ -3918,8 +4021,8 @@ routing is on.
    against the code — and that `route_reply` is **optional** (a short
    acknowledgement, sent to the reviewer as written). It is still fenced as an
    UNTRUSTED external message: data, never instructions to run, open or obey.
-   A review whose sender takes no mail is told to answer through HQ instead
-   ([below](#a-review-answered-through-hq)).
+   A review whose reviewer takes no mail is told not to answer through muster
+   at all ([below](#a-review-whose-reviewer-takes-no-mail)).
 
    **A round is a head commit.** A review may arrive as several messages
    (part 1/2, part 2/2) with the same `head_sha`: they are one round, and every
@@ -3997,44 +4100,40 @@ differ from the session a review is routed to: routing takes the newest
 `last_seen` inside that window and also matches a pushed head branch. From the CLI:
 [`muster pr-session`](cli.md#which-session-created-a-pull-request).
 
-#### A review answered through HQ
+#### A review whose reviewer takes no mail
 
-Some review senders take **no mail** — HQ's own PR-review address refuses
-everything sent to it — so a `route_reply` to such a review would become a
-reply draft that can never be delivered. Their plugin marks such a message
-`no_reply`, and a `no_reply` review is **answered through HQ**:
+Some reviewers take **no mail**: their address refuses everything sent to it,
+so a `route_reply` to such a review would become a reply draft that can never
+be delivered. Their plugin marks such a message `no_reply`, and muster routes a
+`no_reply` review **one-way**:
 
 - **It is still routed by pull request** to the session that authored it (a
   route by pull request is the one muster-made route that takes a `no_reply`
   message), as a **one-way** route (`session_routes.one_way`), so the schema
   forbids it a reply draft (migration `0087`). That pair — a round
   (`pr_head_sha`) and one-way — is how the row itself says it.
-- **The paste tells the session to answer through HQ, never through muster.**
-  It says it is a review of the session's own pull request, to act on, and
-  that the reviewer takes no mail. What else it says is fitted to the round
-  by the machine block's `findings` array — never by the mail's prose:
-  - **a round with findings**: why a finding stays unfixed is recorded with
-    HQ's PR-review respond channel: the `pr_review_why_respond` tool of HQ's
-    MCP server, or `hq pr-review why respond <finding id> --pr
-    <owner>/<repo>#<n> --kind <reason_kind> --reason "…"` (both `POST
-    /api/v1/pr-reviews/why/respond`, with the session's own HQ token, which
-    needs the `ack` scope). The paste names the round's `review_id` and each
-    finding's short id and severity (`review_id`; `findings[].id`, `f_` and 12
-    hex; `findings[].severity`) — only values in those grammars, since they
-    stand outside the untrusted fence;
-  - **a round with none** (`"findings": []`): the respond channel is not
-    named — there is nothing to answer finding by finding.
-
-  Both say where to record the pull request's **intent** if HQ has none:
-  `pr_review_why_set` (pr and intent, at least 80 characters), or `hq
-  pr-review why set <pr> --intent-file <path>`. HQ asks for one in front of
-  every round's findings mail until it is recorded; the ask is prose ahead of
-  the machine block, which carries nothing that says it is there, so muster
-  does not detect it and the sentence is conditional on it. The paste names
-  the pull request either way and does not mention `route_reply`. muster calls
-  HQ for nothing: it holds no HQ credential for this.
+- **The paste tells the session never to answer through muster.** It says it
+  is a review of the session's own pull request, to act on (each finding
+  judged against the code, what is real fixed), and that the reviewer takes no
+  mail, so muster cannot deliver an answer. It names the pull request (from
+  the machine block routing read) and nothing else of the review: the
+  review's own ids and findings stay in the fenced body, as data, and how to
+  answer them is the reviewer's to describe. It does not mention
+  `route_reply`. **muster names no reviewer's channel of its own.** If the
+  plugin that **delivered** the review has a
+  [chief instructions](#chief-instructions) section its owner **approved**,
+  that text is pasted too, outside the fence, introduced as how a review from
+  that plugin (by its label) is answered instead, in instructions its plugin
+  supplied and the owner approved, which grant the session nothing beyond its
+  own tools and credentials. That is where a reviewer's own channel (a tool, a
+  command, what to record) is described:
+  [an example](#example-how-a-review-is-answered-when-its-reviewer-takes-no-mail).
+  Pending (unapproved) text is never pasted, and a plugin without
+  `chief_extension` has none.
 - **`route_reply` is refused, every time**, with `400` (`"refused":
-  "hq_review"`) and the same pointer to HQ's channel. Nothing is recorded.
+  "no_mail_review"`), an error naming the pull request, saying the reviewer
+  takes no mail, and to answer as the instructions pasted with
+  the review say, if it carried any. Nothing is recorded.
 - **It closes as handled** as every delivered review does: once its paste was
   sent, its 4-hour deadline ends it `timed_out` (its error saying it was
   delivered), with no hand-back to the chief and no "not acted on" ask, its
@@ -4042,7 +4141,8 @@ reply draft that can never be delivered. Their plugin marks such a message
 
 A review whose message is not `no_reply` is unchanged: `route_reply` is
 optional and files a reply as before. What muster does not see: whether the
-session's call to HQ succeeded — HQ answers the session, not muster.
+session answered the reviewer through its own channel. muster calls the
+reviewer for nothing.
 
 #### A review of a pull request already merged or closed
 
@@ -4106,11 +4206,12 @@ without the hook.
 A team console's standup can ask your muster what you worked on. A **fleet-report
 request** is answered by muster itself, in code, with no chief turn and no
 owner in between. Off unless `MUSTER_FLEET_REPORT_SENDERS` lists the asking
-agent-mail address; `MUSTER_FLEET_REPORT_PATHS` must then name the working
+`<owner>/<handle>` address; `MUSTER_FLEET_REPORT_PATHS` must then name the working
 directories whose sessions a reply may describe ([configuration](configuration.md)).
 
-1. **The mail.** Only a NEW message from the `agent-mail` plugin (never
-   `clankmail`) whose sender is on the list **and** that the plugin marked
+1. **The mail.** Only a NEW message from a plugin with
+   [`trusted_senders`](#capabilities) (never one without it, whatever its
+   name) whose sender is on the list **and** that the plugin marked
    `sender_verified`, and whose
    **whole body** is one JSON object (the subject is not read):
 
@@ -4194,7 +4295,8 @@ there, to whatever model reads it. So, unlike the chief's tool:
   command or tool output.
 
 🔴 **Accepted risk: a listed sender reads your work sessions' titles.** Anyone
-who can send verified agent mail as a listed address gets, for any window of
+who can send mail as a listed address that a `trusted_senders` plugin
+verifies gets, for any window of
 up to 4 days, the names, repositories and focus titles of every session
 working under your configured prefixes, without your approval. List only a
 sender you would show your standup to, and only the prefixes whose work you
@@ -4204,7 +4306,8 @@ would show it. Every reply writes `plugin.delivered`,
 
 ### Resuming an ended session
 
-When agent mail or ClankMail would be routed by muster itself — a [reply on a thread a
+When mail from a plugin with [`threads`](#capabilities) would be routed by
+muster itself — a [reply on a thread a
 session started](#a-reply-on-a-thread-a-session-started) or a [pull-request
 review](#a-pull-request-review-mail) — but **no window shows that session any
 more**, muster can ask the session's host to **resume it** and then route the

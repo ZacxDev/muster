@@ -333,7 +333,9 @@ var agentHrefCallLedger = map[string]int{
 	"AgentSessionHref ← internal/api/agents.go:Server.answerSessionOpened":                1,
 	"AgentSessionHref ← internal/api/agents.go:Server.handleAgentDetail":                  2,
 	"AgentSessionHref ← internal/api/session_runtime.go:Server.handleAgentSessionDefault": 1,
+	"AgentSessionHref ← internal/api/terminal.go:Server.handleAgentTerminalPage":          1,
 	"AgentSessionHref ← internal/api/chief_chats.go:Server.answerSideChatOpened":          1,
+	"AgentSessionHref ← internal/api/chief_reply_push.go:Server.chiefReplied":             1,
 	// Home on the chief: the chat the owner viewed last (chiefLastViewed).
 	"AgentSessionHref ← internal/api/nav_agents.go:Server.homeResolve": 1,
 	// The views: the session drawer, the chief page's chip strip (its chips name

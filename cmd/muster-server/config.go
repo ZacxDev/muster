@@ -230,16 +230,17 @@ const (
 	// or owner/*>,…", each matched only on mail that plugin marked sender_verified. Unset: every
 	// routed answer becomes a pending draft the owner approves.
 	envRouteRelayAllow = "MUSTER_ROUTE_RELAY_ALLOW"
-	// PULL-REQUEST → SESSION ROUTING (internal/api/pr_routes.go): the agent-mail
-	// senders ("<owner>/<handle>,…") whose VERIFIED mail is read as a review of
+	// PULL-REQUEST → SESSION ROUTING (internal/api/pr_routes.go): the
+	// senders ("<owner>/<handle>,…") whose mail, VERIFIED by a plugin with the
+	// trusted_senders capability, is read as a review of
 	// a pull request and routed to the mirrored session that authored it (as
 	// its host's hook reported to POST /api/pr-sessions). Needs session routing
 	// on. Unset (the default): off — the route answers 404 and every message is
 	// handed on as before.
 	envPRMailSenders = "MUSTER_PR_MAIL_SENDERS"
-	// A FLEET-REPORT REQUEST (internal/api/fleet_report.go): the agent-mail
-	// senders ("<owner>/<handle>,…", MUSTER_PR_MAIL_SENDERS's grammar) whose
-	// VERIFIED mail, when its body is a fleet_report_request, muster answers
+	// A FLEET-REPORT REQUEST (internal/api/fleet_report.go): the senders
+	// ("<owner>/<handle>,…", MUSTER_PR_MAIL_SENDERS's grammar and its
+	// trusted_senders rule) whose VERIFIED mail, when its body is a fleet_report_request, muster answers
 	// itself with a report of the owner's sessions over the requested window,
 	// filed as an already-approved reply. Needs the plugin interface and
 	// MUSTER_FLEET_REPORT_PATHS. Unset (the default): off — such mail goes to
@@ -934,7 +935,7 @@ type config struct {
 	// FleetReportSenders and FleetReportPaths are MUSTER_FLEET_REPORT_SENDERS
 	// and MUSTER_FLEET_REPORT_PATHS, parsed (loadConfig refuses either that
 	// does not parse, and senders without paths); empty senders is off.
-	FleetReportSenders plugins.AgentMailSenders
+	FleetReportSenders plugins.SenderList
 	FleetReportPaths   plugins.FleetReportPaths
 	// MailResumeAllow is MUSTER_MAIL_RESUME_ALLOW, parsed (loadConfig refuses
 	// one that does not parse); empty is the mail resume off. MailResumeOff is
@@ -986,8 +987,8 @@ type config struct {
 	ChiefNudgeAskThreshold float64
 	// MorningReport runs the morning report (MUSTER_MORNING_REPORT=1; off by
 	// default) on the schedule MorningReportAt: 08:00 (morning.ReportHour) in
-	// MUSTER_MORNING_REPORT_TZ (an IANA zone, default America/Chicago — the
-	// operator's decision).
+	// MUSTER_MORNING_REPORT_TZ (an IANA zone; unset, the server's local zone,
+	// which Go reads as UTC when the host names none).
 	MorningReport   bool
 	MorningReportAt morning.Schedule
 
@@ -2115,12 +2116,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.PRMailSendersRaw = strings.TrimSpace(getenv(envPRMailSenders))
 	prSenders, err := plugins.ParsePRMailSenders(c.PRMailSendersRaw)
 	if err != nil {
-		return config{}, fmt.Errorf("invalid %s: %v (want agent-mail <owner>/<handle>, comma-separated)", envPRMailSenders, err)
+		return config{}, fmt.Errorf("invalid %s: %v (want <owner>/<handle>, comma-separated)", envPRMailSenders, err)
 	}
 	c.PRMailSenders = prSenders
-	frSenders, err := plugins.ParseAgentMailSenders(strings.TrimSpace(getenv(envFleetReportSenders)))
+	frSenders, err := plugins.ParseSenderList(strings.TrimSpace(getenv(envFleetReportSenders)))
 	if err != nil {
-		return config{}, fmt.Errorf("invalid %s: %v (want agent-mail <owner>/<handle>, comma-separated)", envFleetReportSenders, err)
+		return config{}, fmt.Errorf("invalid %s: %v (want <owner>/<handle>, comma-separated)", envFleetReportSenders, err)
 	}
 	frPaths, err := plugins.ParseFleetReportPaths(strings.TrimSpace(getenv(envFleetReportPaths)))
 	if err != nil {
@@ -2136,7 +2137,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.RouteRelayAllowRaw != "" {
 		l, err := plugins.ParseRelayAllowlist(c.RouteRelayAllowRaw)
 		if err != nil {
-			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, agent-mail owner/handle or owner/*>, comma-separated)", envRouteRelayAllow, err)
+			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, owner/handle or owner/*>, comma-separated)", envRouteRelayAllow, err)
 		}
 		c.RouteRelayAllow = l
 	}
@@ -2145,7 +2146,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.MailResumeAllowRaw != "" {
 		l, err := plugins.ParseRelayAllowlist(c.MailResumeAllowRaw)
 		if err != nil {
-			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, agent-mail owner/handle or owner/*>, comma-separated)", envMailResumeAllow, err)
+			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, owner/handle or owner/*>, comma-separated)", envMailResumeAllow, err)
 		}
 		c.MailResumeAllow = l
 	}
@@ -3679,22 +3680,19 @@ func hookTokenRefusal(token string) string {
 	return ""
 }
 
-// defaultMorningReportTZ is the morning report's default zone (operator
-// decision).
-const defaultMorningReportTZ = "America/Chicago"
-
 // parseMorningReportTZ is the morning report's schedule from
-// MUSTER_MORNING_REPORT_TZ (an IANA zone, "" for the default). Read whether or
-// not the report is on, so a bad value is refused at boot before anyone turns
-// it on.
+// MUSTER_MORNING_REPORT_TZ (an IANA zone). Unset, it is the server's local zone
+// (time.Local: the TZ variable, else /etc/localtime, else UTC — a container with
+// neither runs it at 08:00 UTC). Read whether or not the report is on, so a bad
+// value is refused at boot before anyone turns it on.
 func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		tz = defaultMorningReportTZ
+		return morning.In(time.Local), nil
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as America/Chicago", envMorningReportTZ, tz)
+		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as Europe/Berlin", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
 }

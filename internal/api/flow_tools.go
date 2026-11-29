@@ -24,7 +24,7 @@ import (
 //
 // Operator decision 2026-10-12: agents may request ANY catalogued flow, read or
 // write, each run approved by the owner. Agent-composed free text bound for a
-// third party is additionally screened (flows.AgentTextRefusal — a heuristic,
+// third party is additionally screened (textscreen.AgentTextRefusal — a heuristic,
 // stated as one).
 
 // flowRequestMaxWait caps browser_flow_status's wait, like connector_status.

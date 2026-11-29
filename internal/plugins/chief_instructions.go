@@ -41,7 +41,21 @@ type ChiefInstructions struct {
 	SHA         string     `json:"sha"`
 	ApprovedSHA *string    `json:"approved_sha"`
 	ApprovedAt  *time.Time `json:"approved_at"`
+	// ApprovedBy is who approved it when that was not its owner on /plugins:
+	// ApprovedByUpgrade for a section migration 0196 seeded already approved;
+	// nil otherwise (the owner's approval, or none).
+	ApprovedBy *string `json:"approved_by,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// ApprovedByUpgrade is ChiefInstructions.ApprovedBy for a section an upgrade
+// stored already approved (migration 0196), not the owner on /plugins.
+const ApprovedByUpgrade = "upgrade"
+
+// ApprovedByTheUpgrade reports whether c's approval is an upgrade's, not its
+// owner's.
+func (c ChiefInstructions) ApprovedByTheUpgrade() bool {
+	return c.Approved() && c.ApprovedBy != nil && *c.ApprovedBy == ApprovedByUpgrade
 }
 
 // Approved reports whether the owner approved THIS text.
@@ -124,11 +138,11 @@ func importAtAllowedAfter(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '_' || r == '-' || r == '+'
 }
 
-const chiefInstructionsCols = `plugin_id, text, sha, approved_sha, approved_at, updated_at`
+const chiefInstructionsCols = `plugin_id, text, sha, approved_sha, approved_at, approved_by, updated_at`
 
 func scanChiefInstructions(row pgx.Row) (ChiefInstructions, error) {
 	var c ChiefInstructions
-	err := row.Scan(&c.PluginID, &c.Text, &c.SHA, &c.ApprovedSHA, &c.ApprovedAt, &c.UpdatedAt)
+	err := row.Scan(&c.PluginID, &c.Text, &c.SHA, &c.ApprovedSHA, &c.ApprovedAt, &c.ApprovedBy, &c.UpdatedAt)
 	return c, err
 }
 
@@ -169,7 +183,7 @@ func (s *PGStore) PutChiefInstructions(ctx context.Context, pluginID int64, text
 		if c, err = scanChiefInstructions(tx.QueryRow(ctx, `
 			INSERT INTO plugin_chief_instructions (plugin_id, text, sha) VALUES ($1, $2, $3)
 			ON CONFLICT (plugin_id) DO UPDATE SET text = EXCLUDED.text, sha = EXCLUDED.sha,
-				approved_sha = NULL, approved_at = NULL, updated_at = now()
+				approved_sha = NULL, approved_at = NULL, approved_by = NULL, updated_at = now()
 			RETURNING `+chiefInstructionsCols, pluginID, text, sha)); err != nil {
 			return err
 		}
@@ -228,7 +242,7 @@ func (s *PGStore) ApproveChiefInstructions(ctx context.Context, pluginID int64, 
 			c = cur
 			return nil
 		}
-		if c, err = scanChiefInstructions(tx.QueryRow(ctx, `UPDATE plugin_chief_instructions SET approved_sha = sha, approved_at = now()
+		if c, err = scanChiefInstructions(tx.QueryRow(ctx, `UPDATE plugin_chief_instructions SET approved_sha = sha, approved_at = now(), approved_by = NULL
 			WHERE plugin_id = $1 AND sha = $2 RETURNING `+chiefInstructionsCols, pluginID, sha)); err != nil {
 			return err
 		}

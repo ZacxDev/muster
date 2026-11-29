@@ -15,7 +15,7 @@ const fixtureTag TerminalTag = "MUSTER_TERMINAL_ID=0123456789abcdef0123456789abc
 // name; a claude-code agent gets the attach command.
 func TestTerminalCommandIsOnlyForClaudeCode(t *testing.T) {
 	for _, kind := range []string{"", KindGateway} {
-		if _, err := TerminalCommand(kind, true, fixtureTag); !errors.Is(err, ErrNoTerminal) {
+		if _, err := TerminalCommand(kind, true, fixtureTag, TerminalPrimary); !errors.Is(err, ErrNoTerminal) {
 			t.Errorf("kind %q: want ErrNoTerminal, got %v", kind, err)
 		}
 		if err := CheckTerminal(kind); !errors.Is(err, ErrNoTerminal) {
@@ -25,7 +25,7 @@ func TestTerminalCommandIsOnlyForClaudeCode(t *testing.T) {
 	if err := CheckTerminal(KindClaudeCode); err != nil {
 		t.Errorf("CheckTerminal(claude-code): %v", err)
 	}
-	cmd, err := TerminalCommand(KindClaudeCode, true, fixtureTag)
+	cmd, err := TerminalCommand(KindClaudeCode, true, fixtureTag, TerminalPrimary)
 	if err != nil {
 		t.Fatalf("claude-code: %v", err)
 	}
@@ -39,11 +39,11 @@ func TestTerminalCommandIsOnlyForClaudeCode(t *testing.T) {
 // the "interactive" toggle silently read-only, and its absence in the
 // read-only case would make the default writable).
 func TestTerminalReadOnlyIsTheArgumentAndOnlyTheArgument(t *testing.T) {
-	ro, _ := TerminalCommand(KindClaudeCode, true, fixtureTag)
+	ro, _ := TerminalCommand(KindClaudeCode, true, fixtureTag, TerminalPrimary)
 	if ro[len(ro)-1] != TerminalReadOnlyFlag {
 		t.Errorf("read-only command %q does not end in %q", ro, TerminalReadOnlyFlag)
 	}
-	rw, _ := TerminalCommand(KindClaudeCode, false, fixtureTag)
+	rw, _ := TerminalCommand(KindClaudeCode, false, fixtureTag, TerminalPrimary)
 	if slices.Contains(rw, TerminalReadOnlyFlag) {
 		t.Errorf("interactive command %q carries %q", rw, TerminalReadOnlyFlag)
 	}
@@ -57,7 +57,7 @@ func TestTerminalReadOnlyIsTheArgumentAndOnlyTheArgument(t *testing.T) {
 // entry of /proc/<pid>/cmdline. Pinned exactly, for both modes.
 func TestTheTerminalTagIsTheScriptsFirstArgument(t *testing.T) {
 	for _, readOnly := range []bool{true, false} {
-		cmd, err := TerminalCommand(KindClaudeCode, readOnly, fixtureTag)
+		cmd, err := TerminalCommand(KindClaudeCode, readOnly, fixtureTag, TerminalPrimary)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,11 +81,11 @@ func TestTerminalCommandRefusesAMalformedTag(t *testing.T) {
 		"OTHER_VARIABLE_ID=0123456789abcdef0123456789abcdef",    // wrong variable
 		"MUSTER_TERMINAL_ID=0123456789abcdef0123456789abcdef\n", // trailing newline
 	} {
-		if _, err := TerminalCommand(KindClaudeCode, false, bad); err == nil {
+		if _, err := TerminalCommand(KindClaudeCode, false, bad, TerminalPrimary); err == nil {
 			t.Errorf("tag %q was accepted", bad)
 		}
 	}
-	if _, err := TerminalCommand(KindClaudeCode, false, fixtureTag); err != nil {
+	if _, err := TerminalCommand(KindClaudeCode, false, fixtureTag, TerminalPrimary); err != nil {
 		t.Errorf("control: the well-formed tag was refused: %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestNewTerminalTagIsWellFormedAndFresh(t *testing.T) {
 		t.Fatalf("two minted tags are equal: %q", a)
 	}
 	for _, tag := range []TerminalTag{a, b} {
-		if _, err := TerminalCommand(KindClaudeCode, false, tag); err != nil {
+		if _, err := TerminalCommand(KindClaudeCode, false, tag, TerminalPrimary); err != nil {
 			t.Errorf("minted tag %q is refused: %v", tag, err)
 		}
 	}

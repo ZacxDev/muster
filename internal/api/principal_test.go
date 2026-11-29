@@ -178,6 +178,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
 		"POST /plugins/{id}/tasks",
+		"POST /plugins/{id}/threads",
+		"POST /plugins/{id}/trusted-senders",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",
@@ -493,6 +495,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/agents/{id}/status",
 		"GET /ui/agents/{name}/chat-log",
 		"GET /ui/agents/{name}/chat-context",
+		// An open chief chat says whether it is on screen (chief_reply_push.go).
+		"POST /ui/agents/{name}/chat-presence",
 		"GET /ui/dispatch-card",
 		"GET /ui/agents/{name}/task",
 		// The agent page's Open button, its Pages tab and its Asks tab.

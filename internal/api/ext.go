@@ -1186,7 +1186,10 @@ type Provisioner interface {
 	// KickoffUndeliverableReason below gives: an optional interface an adapter
 	// forgets yields ok=false with no trace, and the terminal route would then
 	// refuse every agent while every capability reported it could exec.
-	AttachTerminal(ctx context.Context, a agents.Agent, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error
+	//
+	// lane is the CLI in the agent's pod: agents.SessionTerminalLane of the
+	// chat session the Terminal view shows (TerminalPrimary for a worker).
+	AttachTerminal(ctx context.Context, a agents.Agent, lane agents.TerminalLane, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error
 	// KickoffUndeliverableReason answers why this process cannot deliver an
 	// agent's FIRST TURN, and "" when it can. It must not create, write or
 	// provision anything: it is the question Dispatch answers by refusing, asked

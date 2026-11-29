@@ -224,6 +224,8 @@ cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
 cookie POST /plugins/{id}/revoke
 cookie POST /plugins/{id}/tasks
+cookie POST /plugins/{id}/threads
+cookie POST /plugins/{id}/trusted-senders
 cookie POST /rules/{id}/delete
 cookie POST /rules/{id}/disable
 cookie POST /rules/{id}/enable
@@ -270,6 +272,7 @@ cookie POST /teams/{id}/plugins
 cookie POST /teams/{id}/plugins/{plugin}/revoke
 cookie POST /telemetry/faro
 cookie POST /transcribe
+cookie POST /ui/agents/{name}/chat-presence
 cookie POST /ui/chief/fleet/actions/{id}/{verb}
 cookie POST /ui/chief/fleet/bulk
 cookie POST /ui/chief/fleet/chat
