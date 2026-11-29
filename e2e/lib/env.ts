@@ -624,6 +624,10 @@ export const pagesSearchPort = port + 625;
 // and +631: clear of the blocks above.
 export const pagesReviewPort = port + 630;
 export const pagesReviewConnectPort = port + 631;
+// tests/session-place-name.spec.ts: the Rendered view header's ⓘ is headed by
+// the session's stable name — its own mirror server (+645: clear of the
+// blocks above and of in-flight branches' ports).
+export const sessionPlaceNamePort = port + 645;
 // tests/officer-page-redesign.spec.ts: an officer page's Instructions, spend
 // bar and answer box — its own password-mode server with a budgeted builtin
 // officer in MUSTER_OFFICERS, and the connect listener a pod officer needs.

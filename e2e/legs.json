@@ -139,7 +139,8 @@
     "tests/uploads.spec.ts": 13.5,
     "tests/view-swap.spec.ts": 39.4,
     "tests/waiting-composer.spec.ts": 7.8,
-    "tests/pages-review.spec.ts": 30.0
+    "tests/pages-review.spec.ts": 30.0,
+    "tests/session-place-name.spec.ts": 20.0
   },
   "legs": {
     "1": [
@@ -172,6 +173,7 @@
       "tests/send-queue.spec.ts",
       "tests/session-names.spec.ts",
       "tests/session-open.spec.ts",
+      "tests/session-place-name.spec.ts",
       "tests/shortcuts.spec.ts",
       "tests/sidenav.spec.ts",
       "tests/switcher-dock.spec.ts",

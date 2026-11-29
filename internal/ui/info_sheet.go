@@ -128,8 +128,17 @@ func (s InfoSheet) Node() g.Node {
 	return g.Group{s.trigger(), s.sheet()}
 }
 
-// trigger is the ⓘ button.
-func (s InfoSheet) trigger() g.Node {
+// namedOOB is what names the session in s — the trigger (its accessible name
+// and tooltip) and the sheet's heading — as out-of-band swaps, for an
+// in-place rename (MirrorViewRenamed). The heading alone, not the sheet: an
+// open sheet stays open, its Copy row untouched.
+func (s InfoSheet) namedOOB() g.Node {
+	oob := hx("hx-swap-oob", "outerHTML")
+	return g.Group{s.trigger(oob), s.heading(oob)}
+}
+
+// trigger is the ⓘ button; extra is an out-of-band swap's attribute.
+func (s InfoSheet) trigger(extra ...g.Node) g.Node {
 	icon := infoIcon
 	if s.Inline {
 		icon = strings.Replace(infoIcon, `class="h-5 w-5"`, `class="h-4 w-4"`, 1)
@@ -143,11 +152,18 @@ func (s InfoSheet) trigger() g.Node {
 		g.Attr("aria-label", s.Label),
 		g.Attr("title", s.Label),
 		g.Attr("data-info-open", s.ID),
+		g.Group(extra),
 		g.If(!s.Inline, Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-fg2 transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus")),
 		g.If(s.Inline, Class("press relative z-20 -my-0.5 inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-full text-fg2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus "+
 			"before:absolute before:-inset-x-1 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-['']")),
 		g.Raw(icon),
 	)
+}
+
+// heading is the sheet's title line (it names the dialog: aria-labelledby);
+// extra is an out-of-band swap's attribute.
+func (s InfoSheet) heading(extra ...g.Node) g.Node {
+	return P(ID(s.ID+"-title"), g.Group(extra), Class("flex-1 text-sm font-semibold text-fg"), g.Text(s.Heading))
 }
 
 // sheet is the popover the trigger opens.
@@ -197,7 +213,7 @@ func (s InfoSheet) sheet() g.Node {
 			// Not a heading element: the sheet sits inside cards and lists
 			// whose outline is theirs; the dialog is named by it
 			// (aria-labelledby) all the same.
-			P(ID(heading), Class("flex-1 text-sm font-semibold text-fg"), g.Text(s.Heading)),
+			s.heading(),
 			Button(
 				Type("button"),
 				g.Attr("popovertarget", s.ID),
@@ -233,6 +249,14 @@ func InfoSheetHTML(s InfoSheet) string {
 // ("tmux fern:1 @ atlas"), copied whole.
 // Callers draw it only when they hold an address.
 //
+// 🔴 THE SHEET IS HEADED BY THE SESSION'S NAME (sessionPlaceHeading), not by
+// "Where it runs" (an operator report: tapping the icon showed only the
+// session's tmux name, not the readable stable name shown elsewhere). The
+// sheet's only other words were the lead and the tmux address, so the ⓘ — the
+// header's one icon that opens something about the session — showed the
+// session as "tmux fern:1 @ atlas" and nothing else. The name now heads it; the
+// address stays under it, the technical detail the ⓘ exists to hold.
+//
 // Never withheld: a session's own address is its owner's to see.
 func SessionPlaceSheet(id, name, host, where string) InfoSheet {
 	lead := "This session runs in a tmux window"
@@ -244,5 +268,33 @@ func SessionPlaceSheet(id, name, host, where string) InfoSheet {
 	if name != "" {
 		label = "Where " + name + " runs"
 	}
-	return InfoSheet{ID: id, Label: label, Heading: "Where it runs", Lead: lead, Code: where}
+	return InfoSheet{ID: id, Label: label, Heading: sessionPlaceHeading(name), Lead: lead, Code: where}
 }
+
+// mirrorPlaceSheet is the Rendered view header's ⓘ (mirrorPlaceInfo) as v
+// names it — false when v has no address (a team host's session), which
+// draws none. The page and a rename's in-place answer (MirrorViewRenamed)
+// both build it here.
+func mirrorPlaceSheet(v MirrorViewView) (InfoSheet, bool) {
+	if v.PlaceAddress == "" {
+		return InfoSheet{}, false
+	}
+	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), v.Host, v.PlaceAddress)
+	s.Inline = true
+	return s, true
+}
+
+// sessionPlaceHeading is a session's place sheet's title: the session's name
+// as its surface already shows it (plained by the caller), else — a surface
+// that has none — "Where it runs". ONE rule for every place sheet
+// (SessionPlaceSheet, the chief chat's session cards: sessionCardHTML).
+func sessionPlaceHeading(name string) string {
+	if name == "" {
+		return sessionPlaceHeadingUnnamed
+	}
+	return name
+}
+
+// sessionPlaceHeadingUnnamed is a place sheet's title when its surface has no
+// name for the session.
+const sessionPlaceHeadingUnnamed = "Where it runs"
