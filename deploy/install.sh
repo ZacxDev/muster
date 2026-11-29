@@ -465,8 +465,14 @@ finish_notes() {
   # reads ~/.zprofile, never ~/.zshrc; a login bash the first of
   # ~/.bash_profile, ~/.bash_login, ~/.profile — so the line added is one the
   # probe would then see.
-  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null | tail -n 1)" != "$BIN/muster" ]; then
-    case "${SHELL##*/}" in
+  # 🔴 BEST-EFFORT, NEVER FATAL: this runs under `set -eu`, and SHELL is often
+  # unset (cron, a systemd unit, `env -i`, many containers). The login shell
+  # is $SHELL, else this user's passwd entry, else /bin/sh.
+  login_sh="${SHELL:-}"
+  [ -n "$login_sh" ] || login_sh=$(getent passwd "$(id -un 2>/dev/null)" 2>/dev/null | cut -d: -f7) || login_sh=""
+  [ -n "$login_sh" ] && [ -x "$login_sh" ] || login_sh=/bin/sh
+  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "$login_sh" -lc 'command -v muster' 2>/dev/null | tail -n 1)" != "$BIN/muster" ]; then
+    case "${login_sh##*/}" in
       zsh) prof="~/.zprofile" ;;
       bash) prof="~/.profile"
             for f in .bash_profile .bash_login; do [ -e "$HOME/$f" ] && { prof="~/$f"; break; }; done ;;

@@ -109,9 +109,15 @@ LINE='export PATH="$HOME/.local/bin:$PATH"'
 # The caller's PATH: the tools install.sh uses (this machine's), never $H's bin.
 SYSPATH="$PATH"
 # notes <PATH> <service> [sd_booted] [shell]
+# Under `set -eu`, as install.sh's main() runs it; SHELL only when a shell is
+# named (empty: unset, as under cron, a systemd unit or `env -i`). The exit
+# status goes to $tmp/rc. `unset SHELL` inside: bash as /bin/sh (NixOS) SETS
+# SHELL from passwd when it starts without one; dash (Debian, Ubuntu: CI) does
+# not, and that unset SHELL is what install.sh then meets.
 notes() {
-  env -i HOME="$H" PATH="$1" ${4:+SHELL="$tmp/shells/$4"} BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
-    /bin/sh -c ". '$tmp/lib.sh'; finish_notes" > "$tmp/out" 2>&1
+  env -i HOME="$H" PATH="$1" ${4:+SHELL="$tmp/shells/$4"} WANT_SHELL="${4:-}" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
+    /bin/sh -c "[ -n \"\$WANT_SHELL\" ] || unset SHELL; unset WANT_SHELL; set -eu; . '$tmp/lib.sh'; finish_notes" > "$tmp/out" 2>&1
+  echo $? > "$tmp/rc"
 }
 cli() { fresh; mkdir -p "$H/.local/bin"; printf '#!/bin/sh\n' > "$H/.local/bin/muster"; chmod +x "$H/.local/bin/muster"; }
 said() { # <profile shown as ~/…>: the NOTE, naming that file, and the exact line
@@ -133,6 +139,19 @@ cli; echo "$LINE" > "$H/.zshrc"; notes "$SYSPATH" systemd "" zsh
 check "PATH, zsh with the line in ~/.zshrc only: a login zsh does not read it, so the NOTE names ~/.zprofile" 'said "~/.zprofile"'
 cli; echo "$LINE" > "$H/.zprofile"; notes "$SYSPATH" systemd "" zsh
 check "CONTROL, zsh with the line in ~/.zprofile: found, no note" '[ ! -s "$tmp/out" ]'
+# SHELL unset (cron, a systemd unit, `env -i`, many containers): never fatal.
+# With no passwd entry to ask (a fake getent that knows nobody), /bin/sh.
+mkdir -p "$tmp/nobody" "$tmp/passwd"
+printf '#!/bin/sh\nexit 2\n' > "$tmp/nobody/getent"; chmod +x "$tmp/nobody/getent"
+cli; notes "$tmp/nobody:$H/.local/bin:$SYSPATH" systemd
+check "SHELL unset, no passwd entry: finish_notes exits 0 under set -eu" '[ "$(cat "$tmp/rc")" = 0 ]'
+check "SHELL unset, no passwd entry: /bin/sh's login is probed, the NOTE names ~/.profile" 'said "~/.profile"'
+# ...and this user's passwd shell when there is one: a zsh, so ~/.zprofile.
+printf '#!/bin/sh\necho "tester:x:1000:1000::/home/tester:%s"\n' "$tmp/shells/zsh" > "$tmp/passwd/getent"; chmod +x "$tmp/passwd/getent"
+cli; notes "$tmp/passwd:$H/.local/bin:$SYSPATH" systemd
+check "SHELL unset, passwd says zsh: exits 0, and the NOTE names ~/.zprofile" '[ "$(cat "$tmp/rc")" = 0 ] && said "~/.zprofile"'
+cli; echo "$LINE" > "$H/.zprofile"; notes "$tmp/passwd:$SYSPATH" systemd
+check "CONTROL, SHELL unset, passwd says zsh, ~/.zprofile has the line: found, no note" '[ "$(cat "$tmp/rc")" = 0 ] && [ ! -s "$tmp/out" ]'
 cli; echo "$LINE" > "$H/.profile"
 notes "$H/.local/bin:$SYSPATH" none
 check "no systemd: it points at the doctor's mirror-service fix line, and this-host as the proof" \
