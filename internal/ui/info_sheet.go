@@ -233,6 +233,14 @@ func InfoSheetHTML(s InfoSheet) string {
 // ("tmux fern:1 @ atlas"), copied whole.
 // Callers draw it only when they hold an address.
 //
+// 🔴 THE SHEET IS HEADED BY THE SESSION'S NAME (sessionPlaceHeading), not by
+// "Where it runs" (operator report: "when I click on the icon button, it's
+// showing the raw TMUX title … It needs to show the pretty stable name"). The
+// sheet's only other words were the lead and the tmux address, so the ⓘ — the
+// header's one icon that opens something about the session — showed the
+// session as "tmux fern:1 @ atlas" and nothing else. The name now heads it; the
+// address stays under it, the technical detail the ⓘ exists to hold.
+//
 // Never withheld: a session's own address is its owner's to see.
 func SessionPlaceSheet(id, name, host, where string) InfoSheet {
 	lead := "This session runs in a tmux window"
@@ -244,5 +252,20 @@ func SessionPlaceSheet(id, name, host, where string) InfoSheet {
 	if name != "" {
 		label = "Where " + name + " runs"
 	}
-	return InfoSheet{ID: id, Label: label, Heading: "Where it runs", Lead: lead, Code: where}
+	return InfoSheet{ID: id, Label: label, Heading: sessionPlaceHeading(name), Lead: lead, Code: where}
 }
+
+// sessionPlaceHeading is a session's place sheet's title: the session's name
+// as its surface already shows it (plained by the caller), else — a surface
+// that has none — "Where it runs". ONE rule for every place sheet
+// (SessionPlaceSheet, the chief chat's session cards: sessionCardHTML).
+func sessionPlaceHeading(name string) string {
+	if name == "" {
+		return sessionPlaceHeadingUnnamed
+	}
+	return name
+}
+
+// sessionPlaceHeadingUnnamed is a place sheet's title when its surface has no
+// name for the session.
+const sessionPlaceHeadingUnnamed = "Where it runs"

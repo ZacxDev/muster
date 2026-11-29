@@ -576,7 +576,8 @@ test.describe('phone 390×844 touch: plain session names', () => {
     const sheet = page.locator('#' + (await info.getAttribute('popovertarget')));
     await expect(sheet).toBeVisible();
     await expect(sheet).toHaveAttribute('role', 'dialog');
-    await expect(sheet).toHaveAccessibleName('Where it runs');
+    // Headed by the session's name, not "Where it runs" (sessionPlaceHeading).
+    await expect(sheet).toHaveAccessibleName(names.phone);
     await expect(sheet.locator('[data-info-code]')).toHaveText(target);
     const sb = (await sheet.boundingBox())!;
     expect(sb.x >= -0.5 && sb.x + sb.width <= 390.5, 'the sheet fits the phone').toBe(true);
