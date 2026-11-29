@@ -201,7 +201,7 @@ type Draft struct {
 	// stored, never read back. internal/api acts on it.
 	Retry RetryDecision `json:"-"`
 	// ContentEntryID is the content entry an outbound post was filed for
-	// (migration 0198, content_sets.go); nil for every other draft.
+	// (migration 0199, content_sets.go); nil for every other draft.
 	ContentEntryID *int64 `json:"contentEntryId,omitempty"`
 	// ContentApproved and ContentRefusal are what CheckDraft DECIDED for a
 	// draft filed for a content entry, in the transaction that recorded its
