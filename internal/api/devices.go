@@ -712,10 +712,6 @@ const appBridgeJS = `(function () {
         window.musterStepUp.ask('', function () { document.getElementById('pair-this-phone').click(); });
         return;
       }
-      if (res.status === 401 && data.error === '` + PasskeyReauthRequired + `') {
-        status.textContent = 'Pairing needs you to sign in again. Sign out, sign in, then tap Pair this phone.';
-        return;
-      }
       if (!res.ok || !data.code) { status.textContent = data.error || ('Pairing failed (' + res.status + ').'); return; }
       bridge.postMessage(JSON.stringify({ type: 'pair', code: data.code, expires_at: data.expires_at, stepup_allowed: data.stepup_allowed === true }));
       // A code minted without the enrolment proof pairs a phone that cannot

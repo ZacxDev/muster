@@ -138,13 +138,14 @@ func (a *AMR) UnmarshalJSON(b []byte) error {
 }
 
 // AuthenticatedAt is the most recent CREDENTIAL PROOF the token records — the
-// latest `amr` timestamp of a method that is not a link or a one-time code
-// (NotACredentialProof) — and false when it records none.
+// latest `amr` timestamp of a method in credentialMethods — and false when it
+// records none.
 //
-// A CREDENTIAL METHOD COUNTS WHATEVER IT IS: the gate asks "did this person
-// prove who they are recently", and a passkey (webauthn) sign-in answers that as
-// well as a password does. A method muster has never heard of still counts,
-// because GoTrue signed it.
+// 🔴 AN ALLOWLIST, SO AN UNKNOWN METHOD FAILS CLOSED. Only the two ways a
+// person proves who they are to muster count: their password and their
+// passkey. Anything else GoTrue may record — a link or one-time code, a
+// refresh, an anonymous sign-in, a method a future GoTrue adds — is no sign-in
+// for the step-up gate, and the person confirms with a credential instead.
 //
 // 🔴 A SESSION MUSTER MINTED ON SOMEONE'S BEHALF IS NOT A PROOF. "Sign in with
 // the muster app" signs a browser in WITHOUT a credential: muster mints a
@@ -152,13 +153,13 @@ func (a *AMR) UnmarshalJSON(b []byte) error {
 // server-side (internal/api issueGoTrueSessionFor), and the session GoTrue
 // issues records amr "otp". Counting that as a fresh sign-in would turn one
 // phished "Approve" tap into an immediate step-up — a shell on every
-// interactive mirrored host, a new access key. So such a session has no
-// sign-in time at all, and the step-up gate treats it as stale until the
-// person confirms with their own password or passkey.
+// interactive mirrored host, a new access key. Such a session has no sign-in
+// time at all, and the step-up gate treats it as stale until the person
+// confirms with their own password or passkey.
 func (c Claims) AuthenticatedAt() (time.Time, bool) {
 	var latest int64
 	for _, e := range c.AMR {
-		if NotACredentialProof(e.Method) {
+		if !IsCredentialProof(e.Method) {
 			continue
 		}
 		if e.Timestamp > latest {
@@ -171,27 +172,22 @@ func (c Claims) AuthenticatedAt() (time.Time, bool) {
 	return time.Unix(latest, 0), true
 }
 
-// nonCredentialMethods are GoTrue's `amr` methods that record a link or code
-// sent somewhere (or no authentication at all), never the person presenting a
-// credential: what muster's own app sign-in mints ("otp", measured on the fake
-// and in docs/design/qr-sign-in.md), and the rest of GoTrue's link and code
-// family, so a GoTrue that names the same exchange differently is not a way
-// back in.
-var nonCredentialMethods = map[string]bool{
-	"otp":           true,
-	"magiclink":     true,
-	"recovery":      true,
-	"invite":        true,
-	"email/signup":  true,
-	"email_change":  true,
-	"anonymous":     true,
-	"token_refresh": true,
+// credentialMethods are the `amr` methods that record the person presenting a
+// credential, and the only ones muster signs anyone in with: a password grant
+// ("password") and a passkey sign-in ("passkey"). The strings are GoTrue's own
+// (internal/models/amr.go at v2.197.0: PasswordGrant → "password",
+// PasskeyLogin → "passkey"). An MFA step ("totp", "mfa/webauthn") is not here:
+// muster offers no MFA, and a method it never issues is not trusted to mean
+// what it says.
+var credentialMethods = map[string]bool{
+	"password": true,
+	"passkey":  true,
 }
 
-// NotACredentialProof reports whether an `amr` method records something other
-// than the person presenting a credential (AuthenticatedAt skips it).
-func NotACredentialProof(method string) bool {
-	return nonCredentialMethods[strings.ToLower(strings.TrimSpace(method))]
+// IsCredentialProof reports whether an `amr` method records the person
+// presenting a credential (AuthenticatedAt counts only these).
+func IsCredentialProof(method string) bool {
+	return credentialMethods[method]
 }
 
 // Verifier checks access tokens against one secret, issuer and audience.
