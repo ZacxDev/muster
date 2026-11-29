@@ -1208,6 +1208,23 @@ it. The draft it files belongs to the plugin bound to that officer, carries no
 message, and is checked, approved, claimed and settled through the routes
 below.
 
+##### The draft's project
+
+An officer may name the **project** a draft belongs to, with
+`officer_post_draft`'s optional `project` (1 to 64 lower-case letters, digits
+and `-`, starting with a letter or digit; anything else is refused when
+filed). A plugin that posts for several projects uses it to pick the account,
+the media root or the rules for that project. muster checks only its shape:
+what a project is, is the plugin's, and the plugin should refuse a draft whose
+project it does not know.
+
+It is `"project": "<name>"` in the draft's [check listing](#get-pluginv1draftschecks-for-an-outbound-draft)
+entry and in its [claim](#post-pluginv1draftsclaim-for-an-outbound-draft),
+and `project` in `plugin_drafts_list`. A draft filed **without** one has **no
+`project` key** anywhere (never `null`, never `""`), so a plugin written before
+the field existed sees exactly what it always did. A retry attempt carries its
+original's project.
+
 🔴 **A plugin that takes outbound drafts must have `draft_checks`.** The media
 reach muster only through the check, so `officer_post_draft` refuses a plugin
 without it. An outbound draft's check **never lapses**: it awaits the plugin's
@@ -1384,7 +1401,8 @@ kinds: `dm` and `follow` (`handle` is the person, `ref` is `""`) and `like`
 (`ref` is what to like). An outreach entry also carries its `because_ref` (the
 engagement that motivates it), exactly as [its claim](#outreach-drafts-dm-follow-like)
 will; an entry that cites none has no `because_ref` key. The venue, target and
-`because_ref` of an outbound entry are always the ones its claim hands out, so
+`because_ref` of an outbound entry are always the ones its claim hands out, and
+so is its [`project`](#the-drafts-project) (no key when it names none), so
 check the draft on the fields you will act on:
 
 ```json
@@ -1468,10 +1486,12 @@ ref has no bytes. The 12-hour sign-in rule and the push are as for every draft.
 {"draft_id": 18, "kind": "outbound", "message_external_id": "",
  "body": "…", "body_sha256": "…", "approved_at": "2000-01-02T03:04:05Z",
  "venue": "example.forum", "target": {"kind": "reply", "ref": "t1_abc"},
+ "project": "example-launch",
  "media": [{"ref": "launch/hero-1", "sha256": "…", "content_type": "image/webp", "size": 81234}]}
 ```
 
-A reply draft's claim is unchanged, plus `"kind": "reply"`. Before handing an
+`project` is there only when the officer named one ([The draft's
+project](#the-drafts-project)). A reply draft's claim is unchanged, plus `"kind": "reply"`. Before handing an
 outbound draft out, muster re-checks that its body and media still hash to
 what you approved — the body's own hash, and the media hashes recorded at
 upload (the bytes in the object store are not re-read: the plugin's own

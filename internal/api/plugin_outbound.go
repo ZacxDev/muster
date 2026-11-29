@@ -422,6 +422,8 @@ func postDraftToolDef() agents.ToolDef {
 				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
 					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
+			"project": strProp("Optional: the project this draft belongs to, as your plugin names it — 1-64 lower-case letters, digits and '-', " +
+				"starting with a letter or digit (\"example-launch\"). The plugin is told it with the draft; anything else is refused. Omit it for none."),
 			"context": replyContextSchema(map[string]any{
 				"author": strProp(fmt.Sprintf("Who wrote it, as the venue names them (\"@ada\", \"u/ada\"), at most %d characters.", plugins.MaxReplyContextAuthorRunes)),
 				"text": strProp(fmt.Sprintf("Its WHOLE text, exactly as you read it, at most %d bytes. It is shown to your owner as the outside party's words, "+
@@ -488,9 +490,11 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Reason     string          `json:"reason"`
 		// A reply's context (plugins reply_context.go): what it answers.
 		Context json.RawMessage `json:"context"`
+		// The project the draft belongs to (plugins NewOutbound.Project).
+		Project string `json:"project"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?}: %v", err)
+		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, project?}: %v", err)
 	}
 	becauseRef, err := plugins.DecodeRef("because_ref", in.BecauseRef)
 	if err != nil {
@@ -501,7 +505,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		return toolErr("%s", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
-		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext}
+		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
+		Project: in.Project}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).

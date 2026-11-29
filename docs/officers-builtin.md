@@ -604,7 +604,7 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    `engagement` records a person and becomes their item of the day
    ([People and outreach](#people-and-outreach)).
 4. The officer files `officer_post_draft{plugin, venue, target, body, media?,
-   item_id?}`. The plugin checks the draft and uploads each medium's bytes;
+   item_id?, project?}`. The plugin checks the draft and uploads each medium's bytes;
    the owner sees the exact text, images and videos on the Drafts tab,
    and approval binds the body and every medium's SHA-256. The plugin claims
    it, re-hashes its files, posts, reads the post back and reports the result.
