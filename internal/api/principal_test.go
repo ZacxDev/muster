@@ -178,6 +178,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
 		"POST /plugins/{id}/tasks",
+		"POST /plugins/{id}/turns",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",
@@ -786,6 +787,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugin/v1/messages/{id}/owner-answered",
 		"POST /plugin/v1/notify",
 		"DELETE /plugin/v1/notify/{ref}",
+		"GET /plugin/v1/agents",
+		"POST /plugin/v1/agents/{id}/turns",
 	},
 	// A SERVER app's token acting for one person (Muster-Act-For, core PR
 	// 1h): the act-for routes alone. Its other served routes act as NOBODY
@@ -852,7 +855,7 @@ func (principalPlugins) Authenticate(_ context.Context, tok string) (plugins.Plu
 	if tok == pPluginToken {
 		return plugins.Plugin{ID: 9, Name: "principal-test",
 			// Every capability, so the probe reaches every plugin route's handler.
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp}}.OwnedBy(authz.OperatorUserID), nil
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp, plugins.CapTurns}}.OwnedBy(authz.OperatorUserID), nil
 	}
 	if tok == pServerPluginToken {
 		origin, entry := "https://*.plugin.example.test", "https://app.plugin.example.test/enter"

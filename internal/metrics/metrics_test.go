@@ -140,6 +140,7 @@ func gather(t *testing.T) map[string][]string {
 	TaskSessionLinks.WithLabelValues("read")
 	TaskSessionLinksSkipped.WithLabelValues("error")
 	FlowJobs.WithLabelValues("muse.poll", "enqueued")
+	PluginTurns.WithLabelValues("delivered")
 	MemoRelayAgentChecks.WithLabelValues("eligible")
 	MemoRelayUpstream.WithLabelValues("ok")
 	MemoRelayDeliveries.WithLabelValues("delivered")

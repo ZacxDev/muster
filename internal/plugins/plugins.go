@@ -193,6 +193,13 @@ const (
 	// ValidViewerLink rule), plus the owner's tab label and icon (app.go).
 	// Chosen on /plugins only (never paired), fixed at mint.
 	CapApp Capability = "app"
+	// CapTurns is a plugin that DELIVERS A TURN into one of its owner's agents
+	// (migration 0195, turns.go, docs/plugins.md "Delivering a turn to an
+	// agent"): it opens GET /plugin/v1/agents and POST
+	// /plugin/v1/agents/{id}/turns. Only the owner, signed in and behind a
+	// fresh sign-in, turns it on (turnsWriter); never paired, never a team's
+	// or a server app's.
+	CapTurns Capability = "turns"
 )
 
 // The scopes a plugin row has (migration 0172, plugins_scope_check).

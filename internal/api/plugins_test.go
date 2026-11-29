@@ -38,10 +38,12 @@ const (
 	pgnTasksTok = "mpl_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
 	// pgnAppTok is a live token with app alone (0168).
 	pgnAppTok = "mpl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	pgnSvc    = "plugins-test-service-token-0123456789abcd"
-	pgnRunner = "mfr_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
-	pgnAgent  = "plugins-test-agent-own-token-0123456789"
-	pgnMsg    = `{"external_id":"ext-1","sender":"a@example.invalid","subject":"s","body":"hello"}`
+	// pgnTurnsTok is a live token with turns alone (0195).
+	pgnTurnsTok = "mpl_UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU"
+	pgnSvc      = "plugins-test-service-token-0123456789abcd"
+	pgnRunner   = "mfr_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+	pgnAgent    = "plugins-test-agent-own-token-0123456789"
+	pgnMsg      = `{"external_id":"ext-1","sender":"a@example.invalid","subject":"s","body":"hello"}`
 )
 
 func (c *countingPlugins) note(ctx context.Context, m string) {
@@ -84,6 +86,9 @@ func (c *countingPlugins) Authenticate(ctx context.Context, tok string) (plugins
 	case pgnAppTok:
 		return plugins.Plugin{ID: 9, Name: "example-app", Label: "Example app",
 			Capabilities: []plugins.Capability{plugins.CapApp}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
+	case pgnTurnsTok:
+		return plugins.Plugin{ID: 10, Name: "example-relay", Label: "Example relay",
+			Capabilities: []plugins.Capability{plugins.CapTurns}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
 	}
 	return plugins.Plugin{}, plugins.ErrBadToken
 }
@@ -280,6 +285,10 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	// path is the pattern itself ({ref} is one segment).
 	{"/plugin/v1/notify", `{"kind":"knock","ref":"m-5","count":1}`, "", http.StatusForbidden, ""},
 	{"/plugin/v1/notify/{ref}", "", "", http.StatusForbidden, http.MethodDelete},
+	// A turn into an agent and its listing (plugin_turns.go) need turns: this
+	// fixture's messages token is refused at the capability check.
+	{"/plugin/v1/agents", "", "", http.StatusForbidden, http.MethodGet},
+	{"/plugin/v1/agents/5/turns", `{"text":"x","keys":["k"]}`, "", http.StatusForbidden, ""},
 }
 
 // pluginDoorRoute is one pluginDoorRoutes entry; method "" is POST.

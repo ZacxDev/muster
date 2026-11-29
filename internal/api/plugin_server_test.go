@@ -251,6 +251,7 @@ var thePluginOwnerReadSites = []string{
 	"internal/api Server.autostartStart#1",       // refused: no owner, no auto-start
 	"internal/api Server.handlePluginSelf#1",     // the personal answer; a server app's is serverPluginSelf
 	"internal/api Server.liveAppPlugins#1",       // a personal tab (a server app's is its own arm)
+	"internal/api Server.pluginTurnRefusal#1",    // no owner: no agent is its target (and 0172 refuses it `turns`)
 	"internal/api Server.requirePluginToken#1",   // the personal door; a server app took the server arm first
 	"internal/api messagesOwner#1",               // 0 for a server app, on paths it is never served
 	"internal/plugins Deliverer.Deliver#1",       // a message's plugin: messages-only

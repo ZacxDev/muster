@@ -101,6 +101,8 @@ var serverPluginRoutes = map[string]serverRoute{
 	"POST /plugin/v1/messages/{id}/owner-answered": {},
 	"POST /plugin/v1/task-writes/claim":            {},
 	"POST /plugin/v1/task-writes/{id}/result":      {},
+	"GET /plugin/v1/agents":                        {},
+	"POST /plugin/v1/agents/{id}/turns":            {},
 }
 
 // serveServerPlugin is requirePluginToken's SERVER ARM, for a live server

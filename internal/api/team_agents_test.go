@@ -343,6 +343,7 @@ func TestEveryAgentRouteHasATeamRule(t *testing.T) {
 //     principal IS that team.
 var agentsListCallers = map[string]string{
 	"Server.chiefAgent":             "own: resolveChief(ownedBy(list, requestOwner(ctx)))",
+	"Server.handlePluginAgents":     "own: pluginTurnRefusal keeps only OwnerID == the plugin's owner",
 	"Server.chiefOnFor":             "own: chiefOn reads ownedBy(list, owner)",
 	"Server.accountChiefSection":    "own: chiefToggleAvailable / primaryChief over ownedBy(list, owner)",
 	"Server.handleAccountChief":     "own: primaryChief(ownedBy(list, owner))",
@@ -474,6 +475,8 @@ var agentReadCallers = map[string]string{
 	"GetByName Server.officerOriginHref":     "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
 	"AgentsByNoteIDs Server.dismissTask":     "visible: a member's dismiss leaves a team's linked agent running (memberOnTeamAgent)",
 	"AgentsByNoteIDs Server.taskCardView":    "visible: the task card names its agent (read)",
+	"Get Server.handlePluginTurn":            "own: pluginTurnRefusal answers a non-owner's agent 404 (and ReserveTurn's insert names owner_id)",
+	"Get Server.deliverPluginTurn":           "own: re-read under the claim; pluginTurnRefusal settles a non-owner's agent unsent",
 	"AgentsByNoteIDs Server.taskCardViews":   "visible: the task cards name their agents (read)",
 	"AgentsByNoteIDs Server.outcomeTaskDone": "machine: acts only when actor (refOriginFrom: an agent's own door) IS the task's agent",
 	"AgentsByNoteIDs Server.apiAgentsByNote": "machine: GET /api/tasks, hook and API tokens",

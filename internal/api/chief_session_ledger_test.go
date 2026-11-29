@@ -109,6 +109,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/mirrorhost/agentspawn_opencode.go (*openCodeSpawn).createSession → CreateSession": "NOT-A-DELIVERY (an opencode session)",
 		"cmd/ccd/opencode.go (*lanes).runOCTurn → CreateSession":                                    "NOT-A-DELIVERY (an opencode lane's own session, in its server)",
 		"internal/memorelay/relay.go (*Relay).deliver → sessionFor":                                 "PRIMARY (a memo: SetSession is api.Server.DeliveryRoute)",
+		"internal/api/plugin_turns.go (*Server).deliverPluginTurn → DeliveryRoute":                  "PRIMARY (a plugin's turn: DeliveryRoute → deliverySession)",
 		"internal/memorelay/relay.go (*Relay).sessionFor → LatestOrCreateSession":                   "ONE-PLACE (no SetSession: a relay built without a server)",
 		"internal/api/session_runtime.go (*Server).DeliveryRoute → deliverySession":                 "ONE-PLACE (the memo relay's hook)",
 		"cmd/muster-server/main.go buildApp → SetSession":                                           "ONE-PLACE (wires the memo relay to DeliveryRoute)",

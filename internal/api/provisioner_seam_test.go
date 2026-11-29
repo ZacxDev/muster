@@ -175,12 +175,16 @@ var provisionerDeps = []provisionerDep{
 			// A side chat continued in a new session (chief_continue.go
 			// continueSession): two chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/{sid}/continue",
+			// A plugin's turn into one of its owner's agents (plugin_turns.go
+			// sendPluginTurn): Chat, behind the plugin door.
+			"POST /plugin/v1/agents/{id}/turns",
 		},
 		callers: []string{
 			"(*Server).chatTurn",         // Chat for a team's gateway agent (teamGatewayToolless); reached from every chat door, as runTurnWithTools is
 			"(*Server).gatewayTurn",      // Chat (or runTurnWithTools); reached only from handleAPIAgentSendMessage (POST /api/agents/{name}/messages)
 			"(*Server).runJobTurn",       // Chat; reached from runJob, started only by handleJobCreate (POST /api/jobs)
 			"(*Server).runTurnWithTools", // ChatWithTools + Chat; reached from chatTurn (runUserTurn: handleAgentWS, handleAgentSend) and gatewayTurn
+			"(*Server).sendPluginTurn",   // Chat; reached only from deliverPluginTurn, started by handlePluginTurn (POST /plugin/v1/agents/{id}/turns)
 		},
 	},
 }
@@ -265,6 +269,9 @@ func provisionerServer(t *testing.T, prov Provisioner, gw Gateway) (*Server, htt
 		SessionLiveness: stubLiveness{},
 		Provisioner:     prov,
 		Gateway:         gw,
+		// The plugin door's routes (a plugin's turn) need a plugin store to be
+		// served at all; admit presents its turns token.
+		Plugins: &countingPlugins{},
 	})
 	return s, s.Handler()
 }
@@ -370,6 +377,10 @@ func admit(s *Server, r *http.Request) {
 	// provisioner door is reached.
 	if r.Header.Get("Sec-Fetch-Site") == "" {
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	if strings.HasPrefix(r.URL.Path, pluginAPIPrefix+"/") {
+		r.Header.Set("Authorization", "Bearer "+pgnTurnsTok)
+		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/jobs") && s.auth.ServiceToken != "" {
 		r.Header.Set("Authorization", "Bearer "+testServiceToken)

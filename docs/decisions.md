@@ -293,6 +293,13 @@ reports what happened to each one.
   is reported sent after all, every other reply to that message that no plugin
   has collected yet is superseded. A push design would have to answer the same
   question ("did the call that timed out arrive?") with nothing but a retry.
+- **A plugin that must tell an agent something still pulls.** The `turns`
+  capability ([plugins.md](plugins.md#delivering-a-turn-to-an-agent)) lets a
+  plugin POST a turn for one of its owner's agents; muster delivers it the way
+  it delivers every turn nobody typed. muster still holds no address for the
+  plugin, and the plugin never sees the reply. That is what let features
+  specific to one deployment, such as the cairn memo relay, leave muster's
+  core for a program of their own.
 
 ## Why the task table is called `notes`
 

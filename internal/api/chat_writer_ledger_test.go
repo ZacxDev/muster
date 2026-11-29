@@ -98,6 +98,8 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "user", TypedBy -)`:      chatAgentSent,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		`internal/memorelay/relay.go (*Relay).deliver → AddChatMessage(role "user", TypedBy -)`:                    chatAgentSent,
+		`internal/api/plugin_turns.go (*Server).deliverPluginTurn → AddChatMessage(role "user", TypedBy -)`:        chatAgentSent,
+		`internal/api/plugin_turns.go (*Server).deliverPluginTurn → AddChatMessage(role "assistant", TypedBy -)`:   chatReply,
 		`internal/memorelay/relay.go (*Relay).deliver → AddChatMessage(role "assistant", TypedBy -)`:               chatReply,
 		// The e2e seeders: fixture rows from JSON, never built into the server.
 		`e2e/mkchat/main.go appendMessages → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,

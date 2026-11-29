@@ -382,6 +382,15 @@ BEGIN
         ALTER TABLE public.officer_connector_blocks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.officer_connector_blocks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0195 (plugin_turns, plugin_turn_keys), when this schema has them; same reason as 0011.
+    IF to_regclass('public.plugin_turns') IS NOT NULL THEN
+        ALTER TABLE public.plugin_turns NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_turns DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_turns ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.plugin_turn_keys NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_turn_keys DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_turn_keys ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0177 (session_wakes), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_wakes') IS NOT NULL THEN
         ALTER TABLE public.session_wakes NO FORCE ROW LEVEL SECURITY;

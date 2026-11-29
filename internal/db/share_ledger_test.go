@@ -165,6 +165,9 @@ var personalOwned = []string{
 	// 0177: the lines owed to a mirrored session for its owner's decisions;
 	// a team's sessions get none in this phase.
 	"session_wakes",
+	// 0195: the turns a plugin delivered to its owner's OWN agents, and their
+	// keys; a team's agent is never a target, so not in 0127's list.
+	"plugin_turns", "plugin_turn_keys",
 }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its

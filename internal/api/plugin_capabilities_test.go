@@ -39,6 +39,10 @@ var pluginRouteCapabilities = map[string]string{
 	"POST /plugin/v1/drafts/{id}/check": "draft_checks",
 	"POST /plugin/v1/drafts/{id}/media": "draft_checks",
 	"PUT /plugin/v1/chief/instructions": "chief_extension",
+	// A turn into one of the owner's agents, and the listing it is aimed by
+	// (plugin_turns.go, migration 0195): turns alone.
+	"GET /plugin/v1/agents":             "turns",
+	"POST /plugin/v1/agents/{id}/turns": "turns",
 	// Pairing (plugin_pairing.go): NO plugin token at all — the request
 	// carries none, the poll carries its poll secret.
 	"POST /plugin/v1/pair":             "none",
@@ -170,6 +174,16 @@ func TestEveryPluginRouteNamesOneCapability(t *testing.T) {
 		case "server app":
 			if !messagesRefused || !viewerRefused || !appRefused {
 				t.Errorf("%s: messages-only %d, viewer-only %d, app-only %d; want each 403, the route is a server app's", route, messagesCode, viewerCode, appCode)
+			}
+		case "turns":
+			if !messagesRefused || !viewerRefused {
+				t.Errorf("%s: messages-only %d, viewer-only %d; want both 403, the route needs turns", route, messagesCode, viewerCode)
+			}
+			if refused, code := capabilityRefused(h, method, path, pgnChecksTok); !refused {
+				t.Errorf("%s with a draft_checks token: %d; want 403, the route needs turns", route, code)
+			}
+			if refused, code := capabilityRefused(h, method, path, pgnTurnsTok); refused {
+				t.Errorf("CONTROL %s with a turns token: refused (%d); want it past the capability check", route, code)
 			}
 		case "chief_extension":
 			if !messagesRefused || !viewerRefused {

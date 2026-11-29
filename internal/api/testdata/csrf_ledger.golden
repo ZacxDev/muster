@@ -54,6 +54,7 @@ bearer-only POST /mcp
 bearer-only POST /mirror/ask-attachments
 bearer-only POST /mirror/mcp
 bearer-only POST /mirror/pages/{id}/assets
+bearer-only POST /plugin/v1/agents/{id}/turns
 bearer-only POST /plugin/v1/drafts/claim
 bearer-only POST /plugin/v1/drafts/{id}/check
 bearer-only POST /plugin/v1/drafts/{id}/media
@@ -219,6 +220,7 @@ cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
 cookie POST /plugins/{id}/revoke
 cookie POST /plugins/{id}/tasks
+cookie POST /plugins/{id}/turns
 cookie POST /rules/{id}/delete
 cookie POST /rules/{id}/disable
 cookie POST /rules/{id}/enable

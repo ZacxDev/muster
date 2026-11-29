@@ -363,6 +363,13 @@ func (s *PGStore) createPluginTx(ctx context.Context, tx pgx.Tx, in NewPlugin) (
 	if err != nil {
 		return "", Plugin{}, err
 	}
+	// `turns` at mint: its owner's signed-in browser only (turnsWriter), as on
+	// the card. A pairing names PairableCapabilities, which never holds it.
+	if slices.Contains(caps, CapTurns) {
+		if err := turnsWriter(ctx); err != nil {
+			return "", Plugin{}, err
+		}
+	}
 	app := slices.Contains(caps, CapApp)
 	viewer := slices.Contains(caps, CapViewer) || app
 	if viewer != (in.Origin != "" && in.EntryURL != "") || (in.Origin == "") != (in.EntryURL == "") {

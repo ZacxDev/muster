@@ -361,6 +361,19 @@ var (
 		Help: "Browser-flow job transitions, by catalogue flow name and outcome ONLY — never a job id, host or parameter.",
 	}, []string{"flow", "outcome"})
 
+	// PluginTurns counts turns plugins asked to deliver into their owners'
+	// agents (internal/api plugin_turns.go, the `turns` capability), by what
+	// each came to: delivered, unconfirmed, or the reason it reached nothing
+	// (agentgateway's Unsent reasons, session_claimed, claim_failed,
+	// no_session, moved, unresolved).
+	//
+	// 🔴 CARDINALITY RULE: `result` is that closed vocabulary. A plugin, an
+	// agent, a key or any text a plugin sent must NEVER become a label.
+	PluginTurns = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "muster_plugin_turns_total",
+		Help: "Plugin turns delivered into agents, by result ONLY — never a plugin, agent or key.",
+	}, []string{"result"})
+
 	// The memo relay (internal/memorelay): what each agent's check, each listener
 	// call and each delivery came to.
 	//

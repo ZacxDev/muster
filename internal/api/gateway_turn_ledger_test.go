@@ -87,6 +87,7 @@ var gatewayTurnLedger = map[string]gatewayTurnSite{
 	"internal/api.officerChatLanes.Turn → api.Gateway.Chat":                          {1, turnToollessCC}, // a chat lane is an officer instance's ccd lane (officer_chat.go)
 	"internal/memorelay.(*Relay).send → memorelay.Gateway.Send":                      {1, turnToollessCC}, // Relay.classify counts any other kind ResultKindUnsupported
 	"internal/api.(*Server).askChiefForNudge → api.Gateway.Chat":                     {1, turnToollessNudge},
+	"internal/api.(*Server).sendPluginTurn → api.Gateway.Chat":                       {1, turnToollessCC}, // pluginTurnRefusal admits only claude-code agents
 	"cmd/ccd/livecheck.main → *agentgateway.Gateway.Chat":                            {1, turnLivecheck},
 
 	// The gateway itself.

@@ -179,6 +179,9 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// An app plugin's knock notification and its withdrawal (plugin_notify.go):
 	// app only, muster's own text.
 	s.registerPluginNotifyRoutes(mux)
+	// A turn into one of the owner's agents (plugin_turns.go): turns only,
+	// and the owner's switch on the card.
+	s.registerPluginTurnRoutes(mux)
 	// Plugin task REFERENCES (plugin_task_refs.go): the reconcile listing, and
 	// the writes people and agents queued on this plugin's references.
 	mux.HandleFunc("GET "+pluginTasksPath, s.requirePluginToken(s.handlePluginTaskList, plugins.CapMessages))
@@ -339,6 +342,8 @@ var teamPluginRoutes = map[string]bool{
 	"POST /plugin/v1/notify":                       false,
 	"DELETE /plugin/v1/notify/{ref}":               false,
 	"POST /plugin/v1/owners/check":                 false,
+	"GET /plugin/v1/agents":                        false,
+	"POST /plugin/v1/agents/{id}/turns":            false,
 }
 
 // TeamPluginRouteRefusal answers a team plugin token anywhere but the
@@ -530,10 +535,18 @@ func (s *Server) handlePluginCreate(w http.ResponseWriter, r *http.Request) {
 		s.renderPluginsPage(w, r, http.StatusBadRequest, "", problem)
 		return
 	}
+	// 🔴 `turns` at mint — the box, or a raw capability=turns — is gated as
+	// the card's Turn on is: a fresh sign-in (the store adds the owner's own
+	// browser, plugins.ErrTurnsDoor).
+	if slices.Contains(in.Capabilities, plugins.CapTurns) && s.turnsStepUpRefused(w, r) {
+		return
+	}
 	tok, _, err := s.ext.Plugins.CreatePlugin(r.Context(), in)
 	switch {
 	case errors.Is(err, plugins.ErrInvalid):
 		s.renderPluginsPage(w, r, http.StatusBadRequest, "", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
+	case errors.Is(err, plugins.ErrTurnsDoor):
+		s.renderPluginsPage(w, r, http.StatusForbidden, "", "Only you, signed in, can let a plugin deliver turns.")
 	case errors.Is(err, plugins.ErrOfficerUnavailable):
 		s.renderPluginsPage(w, r, http.StatusBadRequest, "", "That officer is not defined in the built-in store for you (muster officer def put), or the built-in store is off.")
 	case err != nil:
@@ -686,14 +699,14 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 <input id="plugin-label" name="label" maxlength="` + strconv.Itoa(plugins.MaxLabelRunes) + `" placeholder="Example inbox" class="` + flowsInputClass + `">
 <label for="plugin-scope" class="text-sm font-medium text-fg">Notes topic (optional) <span class="text-xs text-fg2">where your chief keeps notes from these messages (empty: the name)</span></label>
 <input id="plugin-scope" name="data_scope" maxlength="64" placeholder="the name" class="` + flowsInputClass + `">
-` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
+` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + s.pluginTurnsFieldHTML() + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
 </form>
 <ul class="flex flex-col gap-2" data-testid="plugins">
 `)
 	if len(list) == 0 {
 		b.WriteString(`<li class="text-sm text-fg2">No plugins yet.</li>`)
 	}
-	chiefGated, autostartGated := false, false
+	chiefGated, autostartGated, turnsGated := false, false, false
 	now := time.Now()
 	for _, p := range list {
 		// Days in words (ui.PlainWhenHTML), never a UTC timestamp (F065).
@@ -716,6 +729,9 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 		} else {
 			b.WriteString(pluginDraftChecksToggleHTML(p))
 			b.WriteString(s.pluginTasksToggleHTML(p))
+			turns, gated := s.pluginTurnsToggleHTML(r, p)
+			b.WriteString(turns)
+			turnsGated = turnsGated || gated
 			if s.chiefInstructions() != nil {
 				b.WriteString(pluginChiefExtensionToggleHTML(p))
 				sec, gated := s.pluginChiefInstructionsHTML(r, p)
@@ -748,6 +764,9 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	}
 	if autostartGated {
 		whys = append(whys, AutostartStepUpWhy())
+	}
+	if turnsGated {
+		whys = append(whys, TurnsStepUpWhy())
 	}
 	if len(whys) > 0 {
 		b.WriteString(s.stepUpFormsHTML(r, strings.Join(whys, " ")))
@@ -808,11 +827,17 @@ func (s *Server) pluginCreateInput(r *http.Request) (plugins.NewPlugin, string) 
 	// Files tasks (pluginTasksField): ticked with no capability chosen, it
 	// takes the place of the messages default — a token that files tasks only.
 	tasks := r.PostFormValue("tasks") == "1"
-	if len(in.Capabilities) == 0 && !tasks {
+	// Delivers turns (pluginTurnsField) likewise: alone, a token that
+	// delivers turns only. Minting with it is step-up gated (handlePluginCreate).
+	turns := r.PostFormValue("turns") == "1"
+	if len(in.Capabilities) == 0 && !tasks && !turns {
 		in.Capabilities = []plugins.Capability{plugins.CapMessages}
 	}
 	if tasks && !slices.Contains(in.Capabilities, plugins.CapTasks) {
 		in.Capabilities = append(in.Capabilities, plugins.CapTasks)
+	}
+	if turns && !slices.Contains(in.Capabilities, plugins.CapTurns) {
+		in.Capabilities = append(in.Capabilities, plugins.CapTurns)
 	}
 	// draft_checks is its own checkbox, drawn whatever MUSTER_PLUGIN_ORIGINS
 	// says (pluginDraftChecksFieldHTML): a messages plugin that checks each
@@ -907,6 +932,7 @@ var pluginCapabilityWords = map[plugins.Capability]string{
 	plugins.CapChiefExtension: "add to your chief's instructions",
 	plugins.CapTasks:          "file tasks",
 	plugins.CapApp:            "have a tab in your sidebar",
+	plugins.CapTurns:          "deliver turns to your agents",
 }
 
 // pluginCapabilitiesWords is p's capabilities as its card says them: "Can

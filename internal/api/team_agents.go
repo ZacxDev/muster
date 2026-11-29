@@ -117,6 +117,9 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{id}/sessions/{sid}/default":   teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/archive":   teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/unarchive": teamAgentRefused,
+	// A plugin's turn (plugin_turns.go): only into its owner's OWN agent —
+	// never a team's, whichever member's plugin asks (pluginTurnRefusal).
+	"POST /plugin/v1/agents/{id}/turns": teamAgentRefused,
 }
 
 // TeamAgentViewerRefusal is what a team viewer is answered on a chat route.

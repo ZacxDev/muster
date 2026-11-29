@@ -585,6 +585,7 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	"POST /plugins/{id}/turns": classParam,
 	// A plugin's chief instructions (0141): the toggle and the approval name
 	// A's plugin by id; B's session must get the ghost's 404 (row-level
 	// security and the store's owner filter).
@@ -695,6 +696,10 @@ var isolationClasses = map[string]routeClass{
 	// The plugin's keyed task (plugin_tasks.go): it names a key, never an id;
 	// B's plugin finds only B's tasks by it (row-level security).
 	"POST /plugin/v1/tasks": classPlugin,
+	// A turn into one of the owner's agents and its listing (plugin_turns.go):
+	// the plugin's owner's agents only (pluginTurnRefusal, ReserveTurn).
+	"GET /plugin/v1/agents":             classPlugin,
+	"POST /plugin/v1/agents/{id}/turns": classPlugin,
 	// Plugin task references (plugin_task_refs.go): the listing names a
 	// namespace and the claim names nothing — both see only the token owner's
 	// rows (row-level security) and the claim only this plugin's writes; the
@@ -2407,7 +2412,13 @@ var sideEffectControlled = map[string]string{
 	// plugin cannot upload to A's draft, B's session cannot read A's medium,
 	// B's token cannot rebind A's plugin, each answering what a ghost gets —
 	// is TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go).
-	"POST /plugin/v1/drafts/{id}/media":  "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
+	"POST /plugin/v1/drafts/{id}/media": "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
+	// A plugin's turn needs `turns`, which this world's plugin tokens do not
+	// carry (a fresh sign-in turns it on), so A's own answer is the ghost's
+	// 403. Its owner isolation — another person's and a team's agent answer
+	// what a ghost's does, and no row or send is made — is
+	// TestAPluginTurnReachesNoAgentButItsOwnersOwn (plugin_turns_pg_test.go).
+	"POST /plugin/v1/agents/{id}/turns":  "controlled in TestAPluginTurnReachesNoAgentButItsOwnersOwn (plugin_turns_pg_test.go)",
 	"GET /plugins/drafts/{id}/media/{n}": "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"PUT /api/plugins/{id}/deliver-to":   "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	// An app tab needs MUSTER_PLUGIN_ORIGINS and an app plugin, which this
