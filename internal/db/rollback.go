@@ -438,13 +438,13 @@ func rlsOnSQL(m migration, widened bool) (string, error) {
 	return strings.Replace(m.sql, outboundShapeMediaBound0132, outboundShapeMediaBound0195, 1), nil
 }
 
-// contentSetsMigrationVersion is 0197: plugin_content_sets and
+// contentSetsMigrationVersion is 0198: plugin_content_sets and
 // plugin_content_entries (approved content sets, internal/plugins
 // content_sets.go), owned and under row-level security in plugin_messages'
 // share class; same treatment again, re-applied when plugin_content_sets
 // exists (the one migration creates both). Its body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const contentSetsMigrationVersion = 197
+const contentSetsMigrationVersion = 198
 
 // officerChatCardsMigrationVersion is 0160: officer_chat_cards (the confirm
 // cards an officer asks for in a person's chat with it, internal/officers/

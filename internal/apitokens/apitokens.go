@@ -74,7 +74,7 @@ const (
 	// ScopeContentSets reaches the owner's content-set writes and their read
 	// back — POST /api/plugins/{plugin}/content-sets, POST
 	// /api/content-entries/{id}/media and GET /api/content-sets — and
-	// nothing else (migration 0197): what a job that builds and binds a set
+	// nothing else (migration 0198): what a job that builds and binds a set
 	// holds. A full token reaches them too.
 	ScopeContentSets = "content-sets"
 )

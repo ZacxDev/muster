@@ -388,7 +388,7 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
-    -- 0197 (plugin_content_sets, plugin_content_entries), when this schema
+    -- 0198 (plugin_content_sets, plugin_content_entries), when this schema
     -- has them; same reason as 0011.
     IF to_regclass('public.plugin_content_sets') IS NOT NULL THEN
         ALTER TABLE public.plugin_content_sets NO FORCE ROW LEVEL SECURITY;
