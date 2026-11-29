@@ -20,6 +20,34 @@ func TestDraftChecksIsACapabilityOnlyBesideMessages(t *testing.T) {
 	}
 }
 
+// TestThreadsNeedsMessagesAndTrustedSendersNeedsThreads: threads (0196) is a
+// known capability only beside messages, and its property trusted_senders
+// only beside threads; a pairing request may name threads (beside messages)
+// and NEVER trusted_senders — a plugin asking to be believed is the threat.
+func TestThreadsNeedsMessagesAndTrustedSendersNeedsThreads(t *testing.T) {
+	got, err := validCapabilities([]Capability{CapTrustedSenders, CapThreads, CapMessages})
+	if err != nil || len(got) != 3 || got[0] != CapMessages || got[1] != CapThreads || got[2] != CapTrustedSenders {
+		t.Fatalf("messages + threads + trusted_senders = %v, %v; want [messages threads trusted_senders]", got, err)
+	}
+	for _, caps := range [][]Capability{{CapThreads}, {CapTasks, CapThreads}, {CapMessages, CapTrustedSenders}, {CapTrustedSenders}} {
+		if _, err := validCapabilities(caps); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%v: %v; want ErrInvalid", caps, err)
+		}
+	}
+	pair := func(caps ...Capability) error {
+		in := PairIn{Name: "example-hub", Label: "Example", Owner: "owner@example.invalid", Capabilities: caps}
+		return in.validate()
+	}
+	if err := pair(CapMessages, CapThreads); err != nil {
+		t.Fatalf("control: pairing messages + threads: %v", err)
+	}
+	for _, caps := range [][]Capability{{CapMessages, CapThreads, CapTrustedSenders}, {CapTasks, CapThreads}} {
+		if err := pair(caps...); !errors.Is(err, ErrInvalid) {
+			t.Errorf("pairing %v: %v; want ErrInvalid", caps, err)
+		}
+	}
+}
+
 // TestValidViewerLinkRefusesEveryEntryURLTrick: the origin must be one of the
 // configured patterns, and the entry URL an https URL whose host is under it —
 // so a look-alike host with the zone in its query or path, user info naming

@@ -178,6 +178,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
 		"POST /plugins/{id}/tasks",
+		"POST /plugins/{id}/threads",
+		"POST /plugins/{id}/trusted-senders",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",

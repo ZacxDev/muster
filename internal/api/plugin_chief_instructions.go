@@ -245,7 +245,13 @@ func (s *Server) pluginChiefInstructionsHTML(r *http.Request, p plugins.Plugin) 
 	if c.Approved() {
 		state, when = "approved", " on "+c.ApprovedAt.UTC().Format("2006-01-02")
 	}
-	out := `<div class="flex flex-col gap-1" data-chief-instructions="` + map[bool]string{true: "approved", false: "pending"}[c.Approved()] + `" data-chief-instructions-sha="` + esc(c.SHA) + `">
+	// A section an upgrade seeded already approved (migration 0196) says so,
+	// so its owner sees it was not their approval and can withdraw it (Turn
+	// off Chief instructions deletes it).
+	if c.ApprovedByTheUpgrade() {
+		state = "approved by the upgrade, not by you (turn off Chief instructions to remove it)"
+	}
+	out := `<div class="flex flex-col gap-1" data-chief-instructions="` + map[bool]string{true: "approved", false: "pending"}[c.Approved()] + `" data-chief-instructions-by="` + map[bool]string{true: "upgrade", false: "owner"}[c.ApprovedByTheUpgrade()] + `" data-chief-instructions-sha="` + esc(c.SHA) + `">
 <span class="text-xs text-fg2">Chief instructions: ` + state + when + ` · sha256 <span class="font-mono">` + esc(c.SHA[:12]) + `</span> · your chief reads approved text from its next start</span>
 <pre class="whitespace-pre-wrap break-words text-xs text-fg2" data-chief-instructions-text>` + esc(c.Text) + `</pre>
 `

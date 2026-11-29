@@ -20,11 +20,25 @@ What stays in muster, and is documented here:
 
 - **Plugins on.** The server needs `MUSTER_PLUGINS=1` (which needs its database) and a chief
   agent, `v0.136.0` or later. Older servers do not route ClankMail threads.
-- **The plugin's name is `clankmail`, exactly**, when you mint its token on `/plugins`. muster's
-  thread routing, unrouted asks and allowlists recognise ClankMail mail by that name
-  (`plugins.ThreadPlugins`): [a reply on a thread a session started](plugins.md#a-reply-on-a-thread-a-session-started),
-  [resuming an ended session](plugins.md#resuming-an-ended-session), and
-  `MUSTER_ROUTE_RELAY_ALLOW` / `MUSTER_MAIL_RESUME_ALLOW` in [configuration](configuration.md).
+- **The plugin needs the [`threads`](plugins.md#capabilities) capability.** muster's thread
+  routing, its unrouted asks and the mail resume act on a plugin's messages only when it holds
+  `threads`, whatever the plugin is named:
+  [a reply on a thread a session started](plugins.md#a-reply-on-a-thread-a-session-started),
+  [a message the chief does not act on](plugins.md#a-message-the-chief-does-not-act-on) and
+  [resuming an ended session](plugins.md#resuming-an-ended-session). Tick **Threads** when you
+  mint its token on `/plugins`, or **Turn on Threads** on its card; a pairing request may ask for
+  it (`"capabilities": ["messages", "threads"]`). An existing plugin named `clankmail` was given
+  `threads` by migration `0196`, so it behaves as before.
+- 🔴 **Never give it `trusted_senders`.** A ClankMail handle is claimed on a hub anyone can
+  register with, so a verified `<owner>/<handle>` there proves nothing about who that owner is to
+  your deployment. `trusted_senders` would let whoever claims a name on
+  `MUSTER_PR_MAIL_SENDERS` or `MUSTER_FLEET_REPORT_SENDERS` write pull-request review or
+  fleet-report mail ([auth](auth.md#pull-request-review-mail)). A pairing request cannot ask for
+  it; leave **Trusted senders** unticked.
+- **Its name still matters to configuration that names it.** `MUSTER_ROUTE_RELAY_ALLOW` and
+  `MUSTER_MAIL_RESUME_ALLOW` entries are `<user id>:<plugin name>:<sender>`
+  ([configuration](configuration.md)), so an entry must use the name you minted it with (the
+  plugin's own repository uses `clankmail`).
 - **Approving replies** is muster's draft flow: each draft is a card on
   `/attention?tab=drafts` ([plugins](plugins.md#deciding-a-draft-from-your-own-session)).
 - **Who can reach the chief key.** Anyone with `pods/exec` and `secrets` in the plugin's

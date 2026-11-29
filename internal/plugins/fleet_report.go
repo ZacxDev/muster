@@ -7,7 +7,7 @@ import (
 )
 
 // A FLEET-REPORT REQUEST's configuration (internal/api/fleet_report.go,
-// docs/plugins.md#a-fleet-report-request): who may ask (an AgentMailSenders
+// docs/plugins.md#a-fleet-report-request): who may ask (a SenderList
 // list, MUSTER_FLEET_REPORT_SENDERS) and which sessions a reply may describe
 // (FleetReportPaths, MUSTER_FLEET_REPORT_PATHS).
 

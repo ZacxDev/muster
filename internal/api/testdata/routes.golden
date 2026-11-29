@@ -438,6 +438,8 @@ POST /plugins/{id}/deliver-to
 POST /plugins/{id}/draft-checks
 POST /plugins/{id}/revoke
 POST /plugins/{id}/tasks
+POST /plugins/{id}/threads
+POST /plugins/{id}/trusted-senders
 POST /rules/{id}/delete
 POST /rules/{id}/disable
 POST /rules/{id}/enable
