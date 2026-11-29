@@ -185,6 +185,11 @@ type Draft struct {
 	// (migration 0182, reply_context.go): an outside party's words, UNTRUSTED.
 	// nil for every other draft, and for a reply filed without one.
 	ReplyContext *ReplyContext `json:"replyContext,omitempty"`
+	// Project is the project an OUTBOUND draft belongs to, as its officer
+	// named it (migration 0198, NewOutbound.Project): handed to the plugin
+	// with the draft (OutboundFields). nil for none, and on every reply draft;
+	// a retry successor carries its root's.
+	Project *string `json:"project,omitempty"`
 	// Origin is where an officer's instance filed it from (migration 0185:
 	// the instance, its session, the moment); zero for a draft no officer
 	// instance filed, and for every draft filed before 0185. Read-only: the
@@ -325,6 +330,10 @@ type OutboundFields struct {
 	// the plugin may check it is still there before it acts. "" (and no key
 	// on the wire) for a draft that cites none.
 	BecauseRef string `json:"because_ref,omitempty"`
+	// Project is the project the draft belongs to, as its officer named it
+	// (Draft.Project). "" (and no key on the wire) for a draft filed without
+	// one, so a plugin that predates it sees exactly what it always did.
+	Project string `json:"project,omitempty"`
 }
 
 // outboundFieldsOf is outbound draft d's OutboundFields.
@@ -332,6 +341,9 @@ func outboundFieldsOf(d Draft) OutboundFields {
 	f := OutboundFields{Venue: d.VenueText(), Target: d.Target()}
 	if d.BecauseRef != nil {
 		f.BecauseRef = *d.BecauseRef
+	}
+	if d.Project != nil {
+		f.Project = *d.Project
 	}
 	return f
 }
@@ -341,6 +353,9 @@ func (f OutboundFields) put(out map[string]any) {
 	out["venue"], out["target"] = f.Venue, f.Target
 	if f.BecauseRef != "" {
 		out["because_ref"] = f.BecauseRef
+	}
+	if f.Project != "" {
+		out["project"] = f.Project
 	}
 }
 
@@ -352,7 +367,8 @@ const (
 
 // MarshalJSON is the claim's wire form: a reply draft's four fields plus its
 // kind; an outbound draft's also its body hash, its media and its
-// OutboundFields (venue, target, because_ref when it cites one).
+// OutboundFields (venue, target, because_ref when it cites one, project when
+// it names one).
 func (c Claim) MarshalJSON() ([]byte, error) {
 	out := map[string]any{"draft_id": c.DraftID, "message_external_id": c.MessageExternalID, "body": c.Body,
 		"approved_at": c.ApprovedAt, "kind": c.Kind}
@@ -645,7 +661,7 @@ const draftCols = `id, owner_id, message_id, agent_id, agent_name, body, status,
 	plugin_id, venue, target_kind, target_ref, media_refs, media, officer, officer_item_id, approved_body_sha256, approved_media_sha256,
 	decision_reason, requested_by_user, because_ref, contact_id, outreach_reason,
 	retry_of, attempt, not_before, retry_last_detail, nothing_sent, auto_from, reply_context,
-	origin_agent_id, origin_session_id, origin_message_id`
+	origin_agent_id, origin_session_id, origin_message_id, project`
 
 func draftDest(d *Draft, st *string) []any {
 	return []any{&d.ID, &d.OwnerID, (*zeroIfNull)(&d.MessageID), &d.AgentID, &d.AgentName, &d.Body, st, &d.CreatedAt, &d.ExpiresAt,
@@ -654,7 +670,7 @@ func draftDest(d *Draft, st *string) []any {
 		&d.PluginID, &d.Venue, &d.TargetKind, &d.TargetRef, &d.MediaRefs, &d.Media, &d.Officer, &d.OfficerItemID,
 		&d.ApprovedBodySHA256, &d.ApprovedMediaSHA256, &d.DecisionReason, &d.RequestedByUser, &d.BecauseRef, &d.ContactID, &d.OutreachReason,
 		&d.RetryOf, &d.Attempt, &d.NotBefore, &d.RetryLastDetail, &d.NothingSent, &d.AutoFrom, &d.ReplyContext,
-		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID)}
+		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.Project}
 }
 
 // zeroIfNull scans a nullable bigint as 0 for NULL: an outbound draft's
