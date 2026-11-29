@@ -47,8 +47,8 @@ func TestTheSpawnLendDoorsAreExactlyTheListedDoors(t *testing.T) {
 			t.Errorf("spawnLendDoors admits %s, which lendDoors says never lends", v)
 		}
 	}
-	if len(lendDoors) != 23 {
-		t.Fatalf("lendDoors names %d doors; authz has 23 request doors", len(lendDoors))
+	if len(lendDoors) != 22 {
+		t.Fatalf("lendDoors names %d doors; authz has 22 request doors", len(lendDoors))
 	}
 	ms, err := authz.NewMemberships([]authz.Membership{{Team: 12, Role: authz.TeamOperator}})
 	if err != nil {

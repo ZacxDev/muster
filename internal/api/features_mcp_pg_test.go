@@ -74,9 +74,13 @@ func checkDisabledCall(t *testing.T, rpc func(body string) *mcpReply, set featur
 
 // TestTheAgentDoorExplainsAToolWhoseFeatureIsOff: POST /mcp, plugins off — the
 // chief's task_create_gated.
+//
+// Connectors are ON here so the door still lists tools: a door that lists
+// none has no muster_help (newMCPCatalog), and the call below needs it. The
+// browser-flow tools used to be that listed tool, until they left muster.
 func TestTheAgentDoorExplainsAToolWhoseFeatureIsOff(t *testing.T) {
 	f := newConnFixture(t)
-	set := testFeatureSet(t, nil)
+	set := testFeatureSet(t, map[string]features.Status{features.Connectors: {State: features.On}})
 	f.srv.UseFeatures(set)
 	tok := "features-agent-token-0123456789"
 	f.seedAgent(t, "features-agent", tok)
