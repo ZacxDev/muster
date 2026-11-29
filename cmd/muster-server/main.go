@@ -2419,6 +2419,13 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	l.Printf("%s; %s", addrPolicy.Describe(), direct)
 
+	// Browser flows are deprecated in core: they serve one runner, which lives
+	// outside this repository. Said whenever the queue is on (a database), so
+	// a deployment hears it before a release takes them out.
+	if ext.Flows != nil {
+		l.Printf("WARNING — DEPRECATED: browser flows (the /flows queue, its runner door and `muster flow`) are " +
+			"to leave muster core in a later release; their database tables will stay")
+	}
 	// The agent door to browser flows. The deployment's own names are
 	// configuration, and their ABSENCE is a state an operator must be told
 	// about: the screen then runs on its generic patterns alone. Non-fatal —

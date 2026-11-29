@@ -4,6 +4,11 @@ A **browser flow** is a named, scripted job that runs in a real browser that you
 host, such as reading or posting on a site you are signed into. muster keeps the
 queue. A **runner** that you operate claims jobs and reports their results.
 
+> **Deprecated.** Browser flows are to leave muster core in a later release.
+> Their database tables (`flow_jobs`, `flow_runner_tokens`, `flow_requests`)
+> will stay. While the queue is on, the boot log carries a `WARNING —
+> DEPRECATED: browser flows …` line.
+
 - The catalogue of flows is compiled into muster (`internal/flows`).
 - The store is on whenever there is a database.
 - **This repository contains no runner.** The protocol is below, and the e2e

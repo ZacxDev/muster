@@ -825,6 +825,9 @@ each person's role deciding what they may do; everything else stays private.
 Named, scripted jobs that run in a real browser you host, each approved by its
 owner. [browser-flows.md](browser-flows.md).
 
+- **Deprecated:** browser flows are to leave muster core in a later release
+  (their database tables will stay). The boot log says so while the queue is on.
+
 - **Needs: a runner you host.** This repository has none, only the protocol.
   Without one, queued jobs expire.
 - **`.env`:** nothing turns it on: the queue exists whenever there is a

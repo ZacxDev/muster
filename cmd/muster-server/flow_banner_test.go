@@ -3,6 +3,9 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/flows"
 )
 
 // TestAnUnsetAgentDenyWordListIsALoudLine: the agent door's deployment word
@@ -21,3 +24,21 @@ func TestAnUnsetAgentDenyWordListIsALoudLine(t *testing.T) {
 		t.Errorf("the set line = %q; want the count of names and no warning", on)
 	}
 }
+
+// TestBrowserFlowsSayTheyAreDeprecated: with the flow queue on (ext.Flows set,
+// which is every install with a database) the boot log carries exactly one
+// DEPRECATED warning for browser flows; with it off there is none.
+func TestBrowserFlowsSayTheyAreDeprecated(t *testing.T) {
+	const marker = "WARNING — DEPRECATED: browser flows"
+	on := renderBannerWithPool(t, config{}, api.Extensions{Flows: bannerStubFlows{}}, nil)
+	if n := strings.Count(on, marker); n != 1 {
+		t.Errorf("flows on: %d deprecation lines; want 1:\n%s", n, on)
+	}
+	if off := renderBannerWithPool(t, config{}, api.Extensions{}, nil); strings.Contains(off, marker) {
+		t.Errorf("flows off: the deprecation line is printed:\n%s", off)
+	}
+}
+
+// bannerStubFlows is present-but-inert: the banner only asks whether the flow
+// store is wired.
+type bannerStubFlows struct{ flows.Store }
