@@ -176,7 +176,7 @@ func (s *Server) withdrawExpiredPairs(ctx context.Context) {
 		return
 	}
 	for _, p := range due {
-		s.pairSettled(ctx, p.OwnerID, p.ID)
+		s.pairSettled(ctx, p.OwnerID+1000, p.ID)
 	}
 }
 
