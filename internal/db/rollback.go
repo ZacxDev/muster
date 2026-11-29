@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -403,6 +404,40 @@ const fleetActionsMigrationVersion = 158
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const sessionWakesMigrationVersion = 177
 
+// outboundMediaTenMigrationVersion is 0195: plugin_reply_drafts_outbound_shape
+// with its media bound widened to 10.
+//
+// 🔴 RLSOn RE-APPLIES 0132 (officer contacts), whose body re-creates that
+// constraint with the OLD bound of 4. Re-applying 0195 after it is not enough:
+// once any outbound draft carries more than 4 media, 0132's ADD CONSTRAINT
+// fails validation and the whole --rls-on stops there. 0132 cannot be skipped
+// the way 0121 is (it also re-enables row-level security on the contact
+// tables), so on a schema that recorded 0195 RLSOn re-applies 0132 with its
+// bound widened (rlsOnSQL), and then 0195 itself. Its body is idempotent.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const outboundMediaTenMigrationVersion = 195
+
+// outboundShapeMediaBound0132 and outboundShapeMediaBound0195 are the one line
+// of plugin_reply_drafts_outbound_shape that 0195 changed.
+const (
+	outboundShapeMediaBound0132 = "AND cardinality(media_refs) <= 4\n"
+	outboundShapeMediaBound0195 = "AND cardinality(media_refs) <= 10\n"
+)
+
+// rlsOnSQL is migration m's body as RLSOn re-applies it: as written, except
+// 0132's on a schema that recorded 0195, whose media bound is widened to
+// 0195's (outboundMediaTenMigrationVersion). The replacement must happen
+// exactly once, or RLSOn refuses rather than guess.
+func rlsOnSQL(m migration, widened bool) (string, error) {
+	if m.version != officerContactsMigrationVersion || !widened {
+		return m.sql, nil
+	}
+	if n := strings.Count(m.sql, outboundShapeMediaBound0132); n != 1 {
+		return "", fmt.Errorf("rls on: %s carries its outbound media bound %d times, not once: cannot widen it to 0195's", m.name, n)
+	}
+	return strings.Replace(m.sql, outboundShapeMediaBound0132, outboundShapeMediaBound0195, 1), nil
+}
+
 // contentSetsMigrationVersion is 0196: plugin_content_sets and
 // plugin_content_entries (approved content sets, internal/plugins
 // content_sets.go), owned and under row-level security in plugin_messages'
@@ -480,7 +515,7 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	ctx = asMigrator(ctx)
-	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasContentSets bool
+	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasOutboundMediaTen, hasContentSets bool
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.mirror_tokens') IS NOT NULL,
 		to_regclass('public.user_credentials') IS NOT NULL,
 		to_regclass('public.flow_jobs') IS NOT NULL,
@@ -553,8 +588,9 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		to_regclass('public.officer_auto_restarts') IS NOT NULL,
 		to_regclass('public.plugin_server_users') IS NOT NULL,
 		to_regclass('public.session_wakes') IS NOT NULL,
-		to_regclass('public.plugin_content_sets') IS NOT NULL`).Scan(&hasMirrorTokens, &hasUserCredentials,
-		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasContentSets); err != nil {
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1),
+		to_regclass('public.plugin_content_sets') IS NOT NULL`, outboundMediaTenMigrationVersion).Scan(&hasMirrorTokens, &hasUserCredentials,
+		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasOutboundMediaTen, &hasContentSets); err != nil {
 		return fmt.Errorf("rls on: %w", err)
 	}
 	applied := false
@@ -628,14 +664,19 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 			!(m.version == officerAutoRestartsMigrationVersion && hasOfficerAutoRestarts) &&
 			!(m.version == pluginServerScopeMigrationVersion && hasPluginServerUsers) &&
 			!(m.version == sessionWakesMigrationVersion && hasSessionWakes) &&
+			!(m.version == outboundMediaTenMigrationVersion && hasOutboundMediaTen) &&
 			!(m.version == contentSetsMigrationVersion && hasContentSets) {
 			continue
+		}
+		body, err := rlsOnSQL(m, hasOutboundMediaTen)
+		if err != nil {
+			return err
 		}
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return fmt.Errorf("rls on: begin: %w", err)
 		}
-		if _, err := tx.Exec(ctx, m.sql); err != nil {
+		if _, err := tx.Exec(ctx, body); err != nil {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("rls on: apply %s: %w", m.name, err)
 		}

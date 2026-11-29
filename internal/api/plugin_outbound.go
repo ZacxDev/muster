@@ -265,8 +265,9 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the object store did not take the medium"})
 		return
 	}
+	width, height, _ := plugins.ImageSize(body) // 0, 0 for a video or a WebP: only a venue that needs them refuses
 	m, fresh, err := s.ext.Plugins.UploadDraftMedia(r.Context(), p.ID, id, plugins.DraftMedia{Ref: ref, SHA256: want,
-		ContentType: ctype, Size: int64(len(body)), Key: key})
+		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height})
 	if err != nil || !fresh {
 		// not recorded (refused, or these bytes were already stored): the new
 		// object is nobody's
@@ -406,15 +407,20 @@ func postDraftToolDef() agents.ToolDef {
 			}, "kind"),
 			"body": strProp("The exact text to post or send, at most 16 KiB. Required for a post, a reply and a dm; omit for a follow and a like. " +
 				fmt.Sprintf("On venue %s each post is at most %d characters as X counts them (a link %d, CJK and emoji 2): a reply is one post; a post becomes a thread "+
-					"at each line that is exactly %s (at most %d parts, none empty, media[i] on part i+1). A reddit reply carries no media. ",
-					plugins.VenueX, plugins.XMaxWeight, plugins.XURLWeight, plugins.XThreadSeparator, plugins.XMaxThreadParts) +
+					"at each line that is exactly %s (at most %d parts, none empty, media[i] on part i+1). A reddit reply carries no media. "+
+					"On venue %s a post is a caption of at most %d characters with at most %d hashtags and 1-%d JPEG images (4:5 to 1.91:1). "+
+					"On venue %s a post carries up to %d JPEG or PNG images. ",
+					plugins.VenueX, plugins.XMaxWeight, plugins.XURLWeight, plugins.XThreadSeparator, plugins.XMaxThreadParts,
+					plugins.VenueInstagram, plugins.InstagramMaxCaption, plugins.InstagramMaxHashtags, plugins.MaxMediaRefsWidest,
+					plugins.VenueFacebook, plugins.MaxMediaRefsWidest) +
 				"A body that breaks its venue's rules is refused when filed, naming the part."),
 			"because_ref": strProp("For a dm, a follow and a like (optional for a reply): the ref of the person's recorded engagement that motivates it. " +
 				"Send an X id as a JSON string (\"because_ref\": \"2122495152350453825\"): a number above 2^53-1 is refused, since your client may have rounded it."),
 			"contact": strProp("For a like or a reply whose target is not one of the person's recorded engagements: the person's handle."),
 			"reason":  strProp("Your one-line reason (at most 200 characters): required for a follow and a like, shown on your owner's outreach batch."),
-			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefs,
-				"description": "Optional, at most 4: media refs as <angle>/<id>, which the plugin resolves on its machine."},
+			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefsWidest,
+				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
+					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
 			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
 				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
