@@ -304,7 +304,10 @@ const TeamAskViewerNote = "This is your team's question and you are a viewer of 
 // (mirrorTeamGate aimed it there): the pages then leave out every extra that
 // is the viewer's own — their recents, tags, pins, names, drafts, chief,
 // proposals, suggestions and queue — and draw the composer disabled.
-func onTeamHost(r *http.Request) bool {
-	t := mirror.TargetOwner(r.Context())
-	return t > 0 && t != requestOwner(r.Context())
+func onTeamHost(r *http.Request) bool { return onTeamHostCtx(r.Context()) }
+
+// onTeamHostCtx is onTeamHost for a caller holding only the request's context.
+func onTeamHostCtx(ctx context.Context) bool {
+	t := mirror.TargetOwner(ctx)
+	return t > 0 && t != requestOwner(ctx)
 }

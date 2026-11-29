@@ -537,11 +537,10 @@ func mirrorViewTitleRow(v MirrorViewView) g.Node {
 // the header past its 57px (e2e title-room measured both), and the title
 // button's z-10 hit area spans both rows, so the trigger is raised over it.
 func mirrorPlaceInfo(v MirrorViewView) g.Node {
-	if v.PlaceAddress == "" {
+	s, ok := mirrorPlaceSheet(v)
+	if !ok {
 		return nil
 	}
-	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), v.Host, v.PlaceAddress)
-	s.Inline = true
 	return s.Node()
 }
 
@@ -790,7 +789,13 @@ type MirrorIndexItem struct {
 func NewMirrorIndex(refs []cctranscript.PromptRef, more int) *MirrorIndex {
 	idx := &MirrorIndex{Items: make([]MirrorIndexItem, 0, len(refs)), More: max(more, 0)}
 	for _, r := range refs {
-		idx.Items = append(idx.Items, MirrorIndexItem{ID: MirrorPromptID(r.Line), Text: r.Text})
+		text := r.Text
+		// An older host names a long message by its paste wrapper's opening
+		// tag; never show the tag (or its id).
+		if cctranscript.IsPastedOpenTagLine(text) {
+			text = PastedTextName
+		}
+		idx.Items = append(idx.Items, MirrorIndexItem{ID: MirrorPromptID(r.Line), Text: text})
 	}
 	return idx
 }
@@ -1085,7 +1090,14 @@ const promptMatchRunes = 2000
 // attachment. 🔴 An attachment's line carries its SIGNED link, which the row
 // deliberately never puts on the page (promptBody draws a chip with the
 // /uploads/ route); and only the typed part is compared anyway.
+//
+// 🔴 READ WITH THE PASTE WRAPPER TAKEN OFF (cctranscript.PastedPlainText): a
+// long message muster sends is recorded by the CLI inside
+// `<pasted_content id="…">`, and compared with its tags the row never began
+// with what was typed — so the pending bubble of every long message stayed
+// beside its own row until pendingSentSettleMS, a duplicate.
 func promptHead(text string) string {
+	text = cctranscript.PastedPlainText(text)
 	if refs := uploads.FindRefs(text); len(refs) > 0 {
 		text = text[:refs[0].Start]
 	}

@@ -624,6 +624,10 @@ export const pagesSearchPort = port + 625;
 // and +631: clear of the blocks above.
 export const pagesReviewPort = port + 630;
 export const pagesReviewConnectPort = port + 631;
+// tests/session-place-name.spec.ts: the Rendered view header's ⓘ is headed by
+// the session's stable name — its own mirror server (+645: clear of the
+// blocks above and of in-flight branches' ports).
+export const sessionPlaceNamePort = port + 645;
 // tests/officer-page-redesign.spec.ts: an officer page's Instructions, spend
 // bar and answer box — its own password-mode server with a budgeted builtin
 // officer in MUSTER_OFFICERS, and the connect listener a pod officer needs.
@@ -642,6 +646,11 @@ export const pagesThemeWidthConnectPort = port + 499;
 export const officerFullViewPort = port + 504;
 export const officerFullViewConnectPort = port + 505;
 export const officerFullViewSummaryPort = port + 506;
+// tests/chat-queued-preview.spec.ts: an attachment's chip on a message still
+// pending, and a paste block drawn folded — its own uploads-configured server
+// (+507) and fake S3 (+508): clear of the blocks above.
+export const chatPreviewPort = port + 507;
+export const chatPreviewS3Port = port + 508;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
