@@ -489,6 +489,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/agents/{id}/status",
 		"GET /ui/agents/{name}/chat-log",
 		"GET /ui/agents/{name}/chat-context",
+		// An open chief chat says whether it is on screen (chief_reply_push.go).
+		"POST /ui/agents/{name}/chat-presence",
 		"GET /ui/dispatch-card",
 		"GET /ui/agents/{name}/task",
 		// The agent page's Open button, its Pages tab and its Asks tab.

@@ -88,6 +88,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"GET /ui/agents/{id}/header":               teamAgentRead,
 	"GET /ui/agents/{id}/status":               teamAgentRead,
 	"GET /ui/agents/{name}/chat-context":       teamAgentRead,
+	"POST /ui/agents/{name}/chat-presence":     teamAgentRead, // records the agent's OWNER only: a member's report changes nothing
 	"GET /ui/agents/{name}/chat-log":           teamAgentRead,
 	"GET /ui/agents/{name}/task":               teamAgentRead,
 	"GET /ui/agents/{name}/open-button":        teamAgentRead, // the VIEWER's own pages of the agent (owner-only rows)

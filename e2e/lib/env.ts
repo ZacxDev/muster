@@ -642,6 +642,11 @@ export const pagesThemeWidthConnectPort = port + 499;
 export const officerFullViewPort = port + 504;
 export const officerFullViewConnectPort = port + 505;
 export const officerFullViewSummaryPort = port + 506;
+// "Your chief replied" (tests/chief-reply-push.spec.ts): its own e2eterm
+// server, with Web Push on (+510), and the fake chief runtime its turns go to
+// (+511). +507 to +509 are left to a spec in flight beside it.
+export const chiefReplyPort = port + 510;
+export const chiefReplyFakePort = port + 511;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
