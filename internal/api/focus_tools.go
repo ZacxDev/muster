@@ -68,7 +68,8 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"limit":  intProp("At most this many sessions on the page (full: default 20; compact: default 50; at most 100).", 1, fleetListMax),
 				"cursor": strProp("The next_cursor of the previous answer, exactly as given, for the next page; leave it out for the first page."),
 				"view": map[string]any{"type": "string", "enum": []string{viewCompact, viewFull},
-					"description": "compact: one line per session (id | name | status and state | last activity | focus | declared tasks). " +
+					"description": "compact: one line per session (id | name | status and state | last activity | focus | declared tasks | for a stopped session, " +
+						"your owner's newest message in it and how many chief texts came after: \"owner msg 3h ago, 0 chief texts since\"). " +
 						"full: the whole row described above. Default: full for 20 sessions or fewer, compact past that."},
 			})},
 		{Type: "function", Name: focusSearchToolName,
@@ -252,51 +253,57 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 	if s.ext.FleetDigest && !fr.stateOn {
 		out["state_unavailable"] = fleetStateUnavailable
 	}
+	// 🔴 THE OWNER FACTS ARE READ IN BOTH VIEWS: whether the owner's own
+	// message to a stopped session is the last word in it is what a fleet
+	// check is for, so a compact line carries it too (fleetCompactLine).
+	full := make([]fleetListRow, 0, len(page))
+	factsRead := make([]bool, 0, len(page))
+	var mirrorKeys []string
+	mirrorRows := map[string]int{} // session key -> its row's index
+	budget := fleetOwnerReadsPerCall
+	unread := 0
+	for _, sub := range page {
+		r := sub.row
+		if fr.stateOn {
+			r.State = sub.state
+		}
+		read := false
+		if ep := sub.episode; ep != nil {
+			r.Episode = &fleetListEpisode{ID: ep.ID, Since: ep.OpenedAt.UTC().Format(time.RFC3339), JevLabel: ep.Jev.Label}
+			if facts, ok := s.ownerFactsOf(ctx, sub, &budget); ok {
+				read = true
+				if !facts.lastOwner.IsZero() {
+					r.LastOwnerMessageAt = facts.lastOwner.UTC().Format(time.RFC3339)
+				}
+				n := facts.sinceOwner
+				r.ChiefTextsSinceOwner = &n
+			} else {
+				unread++
+			}
+		}
+		if sub.prsRead {
+			prs := sub.prs
+			r.PRs = &prs
+		}
+		if sub.kind == chiefnudge.KindMirror {
+			mirrorKeys = append(mirrorKeys, sub.key)
+			mirrorRows[sub.key] = len(full)
+		}
+		full = append(full, r)
+		factsRead = append(factsRead, read)
+	}
+	if unread > 0 {
+		out["owner_facts_unread"] = unread
+	}
 	var rows []any
 	if view == viewCompact {
-		// No owner-facts transcript read and no linked-task read: a compact
-		// line carries neither.
-		for _, sub := range page {
-			rows = append(rows, fleetCompactLine(sub, fr.stateOn, now))
+		// No linked-task read: a compact line does not carry them.
+		for i, sub := range page {
+			rows = append(rows, fleetCompactLine(sub, full[i], factsRead[i], now))
 		}
 	} else {
-		full := make([]fleetListRow, 0, len(page))
-		var mirrorKeys []string
-		mirrorRows := map[string]int{} // session key -> its row's index
-		budget := fleetOwnerReadsPerCall
-		unread := 0
-		for _, sub := range page {
-			r := sub.row
-			if fr.stateOn {
-				r.State = sub.state
-			}
-			if ep := sub.episode; ep != nil {
-				r.Episode = &fleetListEpisode{ID: ep.ID, Since: ep.OpenedAt.UTC().Format(time.RFC3339), JevLabel: ep.Jev.Label}
-				if facts, ok := s.ownerFactsOf(ctx, sub, &budget); ok {
-					if !facts.lastOwner.IsZero() {
-						r.LastOwnerMessageAt = facts.lastOwner.UTC().Format(time.RFC3339)
-					}
-					n := facts.sinceOwner
-					r.ChiefTextsSinceOwner = &n
-				} else {
-					unread++
-				}
-			}
-			if sub.prsRead {
-				prs := sub.prs
-				r.PRs = &prs
-			}
-			if sub.kind == chiefnudge.KindMirror {
-				mirrorKeys = append(mirrorKeys, sub.key)
-				mirrorRows[sub.key] = len(full)
-			}
-			full = append(full, r)
-		}
 		if !s.attachLinkedTasks(ctx, full, mirrorKeys, mirrorRows) {
 			out["linked_tasks_unavailable"] = "could not read the sessions' linked tasks"
-		}
-		if unread > 0 {
-			out["owner_facts_unread"] = unread
 		}
 		for _, r := range full {
 			rows = append(rows, r)
@@ -323,20 +330,22 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 	return toolJSON(out)
 }
 
-// fleetCompactLine is sub as ONE terse line: id, stable name (and a
-// dispatched agent's code), status and fleet state, last activity, focus,
-// and the tasks it declared. E.g.
+// fleetCompactLine is sub as ONE terse line, from r (its row as the full view
+// has it, owner facts included; factsRead: they were read): id, stable name
+// (and a dispatched agent's code), status and fleet state, last activity,
+// focus, the tasks it declared, and — for a STOPPED session — the owner's
+// newest own message in it and how many of muster's and the chief's texts
+// came after it. E.g.
 //
-//	mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41
-func fleetCompactLine(sub fleetSubject, stateOn bool, now time.Time) string {
-	r := sub.row
+//	mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41 | owner msg 3h ago, 0 chief texts since
+func fleetCompactLine(sub fleetSubject, r fleetListRow, factsRead bool, now time.Time) string {
 	name := oneLineText(r.Name)
 	if r.Code != "" && r.Code != r.Name {
 		name += " (code " + r.Code + ")"
 	}
 	status := r.Status
-	if stateOn && sub.state != "" {
-		status += ", " + sub.state
+	if r.State != "" {
+		status += ", " + r.State
 	}
 	active := "active " + agoText(sub.activeAt, now)
 	if sub.activeAt.IsZero() {
@@ -358,7 +367,29 @@ func fleetCompactLine(sub fleetSubject, stateOn bool, now time.Time) string {
 	case r.None != "":
 		tasks = "untracked: " + cutRunes(oneLineText(r.None), compactFocusRunes)
 	}
-	return compactLine(r.ID, name, status, active, focusPart, tasks)
+	return compactLine(r.ID, name, status, active, focusPart, tasks, ownerWords(sub, r, factsRead, now))
+}
+
+// ownerWords is a compact line's owner part: "" for a session that is not
+// stopped (no facts are read for it).
+func ownerWords(sub fleetSubject, r fleetListRow, factsRead bool, now time.Time) string {
+	switch {
+	case sub.episode == nil:
+		return ""
+	case !factsRead:
+		return "owner msg not read this call (read budget spent)"
+	}
+	since := "0 chief texts since"
+	if n := r.ChiefTextsSinceOwner; n != nil && *n == 1 {
+		since = "1 chief text since"
+	} else if n != nil {
+		since = strconv.Itoa(*n) + " chief texts since"
+	}
+	at, err := time.Parse(time.RFC3339, r.LastOwnerMessageAt)
+	if err != nil {
+		return "no owner msg read in it"
+	}
+	return "owner msg " + agoText(at, now) + ", " + since
 }
 
 // fleetListEpisode is a fleet_list row's open stop.

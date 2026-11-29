@@ -606,7 +606,9 @@ lists it: every later page names those in `active_since_first_page`.
 
 `view` is `compact` — one line per session, `id | name | status | last
 activity | focus | …` (`sessions_overview` ends with what it has waiting on
-you, `fleet_list` with its declared tasks), and no transcript read — or `full`,
+you; `fleet_list` with its declared tasks and, for a stopped session, your
+newest message in it and how many chief texts came after it: `owner msg 3h ago,
+0 chief texts since`), and no transcript read but those — or `full`,
 the rows above. Left out, it is `full` for 20 sessions or fewer and `compact`
 past that. A page is 20 full rows or 50 compact lines unless `limit` says
 otherwise (`sessions_overview` full: at most 40; compact, and `fleet_list`: at

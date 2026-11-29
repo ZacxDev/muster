@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/cronspec"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -129,11 +130,17 @@ func budgetWords(b map[string]any) string {
 }
 
 // scheduleWords is an own-state schedule as one line: its name, its cron in
-// plain words, whether it is on, and when it next fires.
+// the ONE plain-words rule the officer page uses (cronspec.Describe) — with
+// the cron itself when that is a custom timetable — whether it is on, and when
+// it next fires.
 func scheduleWords(sc map[string]any) string {
 	name, _ := sc["name"].(string)
 	cron, _ := sc["cron"].(string)
-	line := name + ": " + cronWords(cron)
+	words := cronspec.Describe(cron)
+	if words == cronspec.CustomWords {
+		words += " (cron \"" + strings.Join(strings.Fields(cron), " ") + "\")"
+	}
+	line := name + ": " + words
 	if on, _ := sc["enabled"].(bool); !on {
 		return line + " (off)"
 	}
@@ -141,86 +148,6 @@ func scheduleWords(sc map[string]any) string {
 		line += ", next " + next.UTC().Format("2006-01-02 15:04") + " UTC"
 	}
 	return line
-}
-
-// cronWords is a five-field cron (UTC) in plain words for the shapes officer
-// schedules use — every N minutes, hourly, every N hours, daily, on given
-// weekdays — and the cron itself, labelled, for any other.
-func cronWords(cron string) string {
-	f := strings.Fields(cron)
-	other := "cron \"" + strings.Join(f, " ") + "\" (UTC)"
-	if len(f) != 5 || f[2] != "*" || f[3] != "*" {
-		return other
-	}
-	min, hour, dow := f[0], f[1], f[4]
-	num := func(s string, hi int) (int, bool) {
-		n, err := strconv.Atoi(s)
-		return n, err == nil && n >= 0 && n <= hi
-	}
-	if dow == "*" {
-		if n, ok := strings.CutPrefix(min, "*/"); ok && hour == "*" {
-			if k, ok := num(n, 59); ok && k > 0 {
-				return "every " + strconv.Itoa(k) + " minutes"
-			}
-		}
-		if m, ok := num(min, 59); ok {
-			if hour == "*" {
-				return fmt.Sprintf("hourly at :%02d", m)
-			}
-			if n, ok := strings.CutPrefix(hour, "*/"); ok {
-				if k, ok := num(n, 23); ok && k > 0 {
-					return fmt.Sprintf("every %d hours at :%02d", k, m)
-				}
-			}
-		}
-	}
-	m, okm := num(min, 59)
-	h, okh := num(hour, 23)
-	if !okm || !okh {
-		return other
-	}
-	at := fmt.Sprintf("%02d:%02d UTC", h, m)
-	if dow == "*" {
-		return "daily at " + at
-	}
-	if days, ok := weekdayWords(dow); ok {
-		return days + " at " + at
-	}
-	return other
-}
-
-// weekdayWords is a cron day-of-week field — a list of days 0-7 and ranges —
-// in words ("Mondays", "Monday to Friday", "Mondays and Thursdays").
-func weekdayWords(dow string) (string, bool) {
-	names := []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
-	day := func(s string) (int, bool) {
-		n, err := strconv.Atoi(s)
-		return n, err == nil && n >= 0 && n <= 7
-	}
-	var parts []string
-	for _, p := range strings.Split(dow, ",") {
-		if a, b, ok := strings.Cut(p, "-"); ok {
-			x, ok1 := day(a)
-			y, ok2 := day(b)
-			if !ok1 || !ok2 || x >= y {
-				return "", false
-			}
-			parts = append(parts, names[x]+" to "+names[y])
-			continue
-		}
-		x, ok := day(p)
-		if !ok {
-			return "", false
-		}
-		parts = append(parts, names[x]+"s")
-	}
-	switch len(parts) {
-	case 0:
-		return "", false
-	case 1:
-		return parts[0], true
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1], true
 }
 
 // chiefOfficerCharter is section charter: t's full charter, fenced, cut at

@@ -244,6 +244,52 @@ func TestASessionActiveWhilePagingIsNamedNotLost(t *testing.T) {
 	}
 }
 
+// 🔴 TestAContinuedPageKeepsTheFirstPagesView: the default view depends on the
+// list's size (full up to 20, compact past it), but a cursor carries the view
+// its first page resolved — so a list that crosses 20 between pages does not
+// switch views mid-paging, either way, on either tool.
+func TestAContinuedPageKeepsTheFirstPagesView(t *testing.T) {
+	g := newGatedFixture(t)
+	ids := pagedFleet(t, g, 20) // + the worker: 21 live, compact by default
+	call := func(tool, args string) pagedAnswer {
+		return decodePaged(t, g.srv.AgentToolDispatch(g.asOwner, g.chief)(tool, args))
+	}
+	first := call("sessions_overview", `{"limit":5}`)
+	if first.View != "compact" || first.Total != 21 || first.NextCursor == "" {
+		t.Fatalf("fixture: first page view %q of %d", first.View, first.Total)
+	}
+	// Down to 20: a fresh call would be full now.
+	id, _ := strconv.ParseInt(strings.TrimPrefix(ids[0], "agent:"), 10, 64)
+	if err := g.srv.ext.Agents.UpdateStatus(g.asOwner, id, agents.StatusStopped, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := call("sessions_overview", `{"limit":5}`); fresh.View != "full" || fresh.Total != 20 {
+		t.Fatalf("control: a fresh call at 20 is %q of %d; want full", fresh.View, fresh.Total)
+	}
+	if next := call("sessions_overview", `{"limit":5,"cursor":"`+first.NextCursor+`"}`); next.View != "compact" || len(next.lines) != 5 {
+		t.Errorf("the continued page is %q with %d lines; want the first page's compact", next.View, len(next.lines))
+	}
+	// The other way, on fleet_list (which lists stopped agents too, so the
+	// stop above does not shrink it): a fresh fixture at exactly 20 rows,
+	// then one more.
+	g2 := newGatedFixture(t)
+	pagedFleet(t, g2, 18) // + the worker and the chief: 20 rows, full by default
+	call2 := func(args string) pagedAnswer {
+		return decodePaged(t, g2.srv.AgentToolDispatch(g2.asOwner, g2.chief)("fleet_list", args))
+	}
+	f1 := call2(`{"limit":5}`)
+	if f1.View != "full" || f1.Total != 20 || f1.NextCursor == "" {
+		t.Fatalf("fixture: fleet_list first page %q of %d", f1.View, f1.Total)
+	}
+	pagedFleet(t, g2, 1) // 21 rows: a fresh call would be compact
+	if fresh := call2(`{"limit":5}`); fresh.View != "compact" || fresh.Total != 21 {
+		t.Fatalf("control: a fresh fleet_list at 21 is %q of %d; want compact", fresh.View, fresh.Total)
+	}
+	if next := call2(`{"limit":5,"cursor":"` + f1.NextCursor + `"}`); next.View != "full" || len(next.lines) != 0 || len(next.ids) != 5 {
+		t.Errorf("the continued fleet_list page is %q (%d lines, %d rows); want the first page's full rows", next.View, len(next.lines), len(next.ids))
+	}
+}
+
 // TestAPagedToolRefusesACursorItDidNotWrite: a made-up cursor, and another
 // tool's, are refused with the same words; a bad view is refused.
 func TestAPagedToolRefusesACursorItDidNotWrite(t *testing.T) {

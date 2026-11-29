@@ -521,6 +521,31 @@ func TestFleetListCarriesTheFleetFields(t *testing.T) {
 	if strings.Contains(text, "state_unavailable") {
 		t.Errorf("state is on: no state_unavailable note:\n%s", text)
 	}
+	// 🔴 THE COMPACT VIEW CARRIES THE OWNER FACTS TOO (the seam: its lines are
+	// built from the same read): the stall's line ends with the owner's
+	// message and the two texts after it; the working window's has none.
+	var compact struct {
+		Sessions []string `json:"sessions"`
+	}
+	ctext := f.srv.toolFleetList(f.asOwner, `{"view":"compact"}`)
+	if err := json.Unmarshal([]byte(ctext), &compact); err != nil {
+		t.Fatalf("%v:\n%s", err, ctext)
+	}
+	lineOf := func(id string) string {
+		for _, l := range compact.Sessions {
+			if strings.HasPrefix(l, id+" | ") {
+				return l
+			}
+		}
+		t.Fatalf("no compact line for %s:\n%s", id, ctext)
+		return ""
+	}
+	if l := lineOf("mirror:" + stalled); !strings.Contains(l, " | idle, stalled | ") || !strings.Contains(l, " | owner msg ") || !strings.HasSuffix(l, "d ago, 2 chief texts since") {
+		t.Errorf("the stall's compact line %q; want its state and the owner facts", l)
+	}
+	if l := lineOf("mirror:" + working); strings.Contains(l, "owner msg") {
+		t.Errorf("a working window's compact line carries owner facts: %q", l)
+	}
 	// Session state off: no state, said so.
 	f.srv.ext.Episodes = nil
 	off := f.srv.toolFleetList(f.asOwner, `{}`)

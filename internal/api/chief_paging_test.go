@@ -5,33 +5,27 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/sessionstate"
 )
 
 // The paging helpers and the compact lines (chief_paging.go,
 // chief_officer_digest.go), with literal expectations.
 
-func TestCronWords(t *testing.T) {
-	for cron, want := range map[string]string{
-		"0 9 * * 1":      "Mondays at 09:00 UTC",
-		"30 17 * * 1-5":  "Monday to Friday at 17:30 UTC",
-		"0 8 * * 1,4":    "Mondays and Thursdays at 08:00 UTC",
-		"0 8 * * 0,3,6":  "Sundays, Wednesdays and Saturdays at 08:00 UTC",
-		"15 6 * * *":     "daily at 06:15 UTC",
-		"*/20 * * * *":   "every 20 minutes",
-		"5 * * * *":      "hourly at :05",
-		"0 */6 * * *":    "every 6 hours at :00",
-		"0  9 *  * 1":    "Mondays at 09:00 UTC",
-		"0 9 1 * *":      `cron "0 9 1 * *" (UTC)`,
-		"0 9 * * MON":    `cron "0 9 * * MON" (UTC)`,
-		"0 25 * * *":     `cron "0 25 * * *" (UTC)`,
-		"0 9 * * 5-1":    `cron "0 9 * * 5-1" (UTC)`,
-		"not a cron":     `cron "not a cron" (UTC)`,
-		"0,30 9 * * *":   `cron "0,30 9 * * *" (UTC)`,
-		"*/0 * * * *":    `cron "*/0 * * * *" (UTC)`,
-		"0 9-17 * * 1-5": `cron "0 9-17 * * 1-5" (UTC)`,
+// TestTheDigestSchedulesUseTheOneDescriber: a schedule's words are
+// cronspec.Describe's (the officer page's), the cron itself added only for a
+// custom timetable, then off or its next fire.
+func TestTheDigestSchedulesUseTheOneDescriber(t *testing.T) {
+	next := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		sc   map[string]any
+		want string
+	}{
+		{map[string]any{"name": "pass", "cron": "0 9 * * 1", "enabled": true, "next_fire_at": &next}, "pass: Mondays at 09:00 UTC, next 2026-12-01 09:00 UTC"},
+		{map[string]any{"name": "pass", "cron": "0 9 * * 1-5", "enabled": false, "next_fire_at": &next}, "pass: Weekdays at 09:00 UTC (off)"},
+		{map[string]any{"name": "digest", "cron": "0  9 1-7 * 1", "enabled": true}, `digest: On a custom timetable (UTC) (cron "0 9 1-7 * 1")`},
 	} {
-		if got := cronWords(cron); got != want {
-			t.Errorf("cronWords(%q) = %q; want %q", cron, got, want)
+		if got := scheduleWords(tc.sc); got != tc.want {
+			t.Errorf("scheduleWords(%v) = %q; want %q", tc.sc, got, tc.want)
 		}
 	}
 }
@@ -112,16 +106,37 @@ func TestTheCompactLinesArePinned(t *testing.T) {
 	if got, want := overviewCompactLine(quiet, focusIndex{}, nil, now), "mirror:9f2c | Docs pass | idle | activity unknown"; got != want {
 		t.Errorf("overview line %q; want %q", got, want)
 	}
-	sub2 := fleetSubject{activeAt: now.Add(-2 * time.Hour), state: "needs_you",
-		row: fleetListRow{ID: "mirror:9f2c", Name: "Billing export", Status: "idle", Focus: "Refactoring the billing export"}}
-	sub2.row.Keys = []string{"hq:41", "hq:7"}
-	if got, want := fleetCompactLine(sub2, true, now), "mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41, hq:7"; got != want {
+	sub2 := fleetSubject{activeAt: now.Add(-2 * time.Hour), state: "needs_you", episode: &sessionstate.Episode{ID: 3}}
+	r2 := fleetListRow{ID: "mirror:9f2c", Name: "Billing export", Status: "idle", State: "needs_you", Focus: "Refactoring the billing export",
+		LastOwnerMessageAt: now.Add(-3 * time.Hour).Format(time.RFC3339), ChiefTextsSinceOwner: intPtr(0)}
+	r2.Keys = []string{"hq:41", "hq:7"}
+	if got, want := fleetCompactLine(sub2, r2, true, now),
+		"mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41, hq:7 | owner msg 3h ago, 0 chief texts since"; got != want {
 		t.Errorf("fleet line\n %q\nwant\n %q", got, want)
 	}
-	agent := fleetSubject{activeAt: now.Add(-20 * time.Second), state: "working",
-		row: fleetListRow{ID: "agent:5", Name: "Release notes", Code: "relnotes-x1", Status: "running", FocusProblem: "rate-limited"}}
-	agent.row.None = "a one-off check"
-	if got, want := fleetCompactLine(agent, false, now), "agent:5 | Release notes (code relnotes-x1) | running | active now | no focus: rate-limited | untracked: a one-off check"; got != want {
+	r2.ChiefTextsSinceOwner = intPtr(1)
+	if got, want := ownerWords(sub2, r2, true, now), "owner msg 3h ago, 1 chief text since"; got != want {
+		t.Errorf("owner words %q; want %q", got, want)
+	}
+	r2.ChiefTextsSinceOwner = intPtr(4)
+	if got, want := ownerWords(sub2, r2, true, now), "owner msg 3h ago, 4 chief texts since"; got != want {
+		t.Errorf("owner words %q; want %q", got, want)
+	}
+	if got, want := ownerWords(sub2, r2, false, now), "owner msg not read this call (read budget spent)"; got != want {
+		t.Errorf("owner words, unread: %q; want %q", got, want)
+	}
+	r2.LastOwnerMessageAt = ""
+	if got, want := ownerWords(sub2, r2, true, now), "no owner msg read in it"; got != want {
+		t.Errorf("owner words, none: %q; want %q", got, want)
+	}
+	// A working session (no open stop) carries no owner part; state off
+	// leaves the state out.
+	agent := fleetSubject{activeAt: now.Add(-20 * time.Second)}
+	ra := fleetListRow{ID: "agent:5", Name: "Release notes", Code: "relnotes-x1", Status: "running", FocusProblem: "rate-limited"}
+	ra.None = "a one-off check"
+	if got, want := fleetCompactLine(agent, ra, false, now), "agent:5 | Release notes (code relnotes-x1) | running | active now | no focus: rate-limited | untracked: a one-off check"; got != want {
 		t.Errorf("fleet line\n %q\nwant\n %q", got, want)
 	}
 }
+
+func intPtr(n int) *int { return &n }
