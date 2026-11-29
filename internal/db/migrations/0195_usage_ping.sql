@@ -15,7 +15,12 @@
 -- 🔴 NOT OWNED, like instance_branding (0105): the row is the server's, so it
 -- has no owner_id and one policy, scope_all. internal/usageping reads and
 -- writes it as authz.System, from a background loop; a user's principal reads
--- and writes nothing here. Idempotent.
+-- and writes nothing here.
+--
+-- rollback/rls_off.sql does not touch it and db.RLSOn does not re-apply it,
+-- as for instance_branding: they turn the OWNED tables' security off and on,
+-- and an image older than this migration never reads this table either way
+-- (TestRLSOffAndOnRoundTrip passes with it in place). Idempotent.
 --
 -- Must apply after its predecessor, 0194 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
