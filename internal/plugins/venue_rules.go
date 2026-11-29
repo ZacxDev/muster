@@ -1,8 +1,13 @@
 package plugins
 
 import (
+	"bytes"
+	"image"
+	_ "image/jpeg" // image.DecodeConfig of a JPEG (CheckVenueMedia's dimensions)
+	_ "image/png"  // and of a PNG
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 // THE VENUE RULES OF AN OUTBOUND DRAFT (docs/plugins.md "Venue rules"): the
@@ -21,9 +26,62 @@ import (
 
 // Venue names with rules (as a plugin names them on its messages and drafts).
 const (
-	VenueX      = "x"
-	VenueReddit = "reddit"
+	VenueX         = "x"
+	VenueReddit    = "reddit"
+	VenueInstagram = "instagram"
+	VenueFacebook  = "facebook"
 )
+
+// MaxMediaRefsWidest is the most media any venue takes on one draft (an
+// instagram or a facebook post: MaxMediaRefsFor). It is the officer tool's
+// maxItems and the schema's bound (migration 0195); the venue's own bound,
+// MaxMediaRefsFor, is what a filing is held to.
+const MaxMediaRefsWidest = 10
+
+// MaxMediaRefsFor is the most media an outbound draft to venue may carry:
+// MaxMediaRefsWidest on instagram and facebook (a carousel, or a post's
+// attached photos), MaxMediaRefs everywhere else.
+func MaxMediaRefsFor(venue string) int {
+	switch venue {
+	case VenueInstagram, VenueFacebook:
+		return MaxMediaRefsWidest
+	}
+	return MaxMediaRefs
+}
+
+const (
+	// InstagramMaxCaption is the longest caption instagram takes, counted by
+	// CaptionLength.
+	InstagramMaxCaption = 2200
+	// InstagramMaxHashtags is the most hashtags one instagram caption may
+	// carry (HashtagCount).
+	InstagramMaxHashtags = 30
+)
+
+// instagramAspectMin and instagramAspectMax bound an instagram image's
+// width:height, as integer fractions: 4:5 (portrait) to 1.91:1 (landscape).
+var (
+	instagramAspectMin = [2]int{4, 5}
+	instagramAspectMax = [2]int{191, 100}
+)
+
+// CaptionLength is text's length in UTF-16 code units, the unit instagram
+// and facebook count a caption in: a code point outside the Basic
+// Multilingual Plane (most emoji) counts 2. It errs LONG against a count of
+// characters, never short.
+func CaptionLength(text string) int {
+	return len(utf16.Encode([]rune(text)))
+}
+
+// hashtagRE is one hashtag as HashtagCount counts it: '#' followed by a
+// letter, a digit or '_'.
+var hashtagRE = regexp.MustCompile(`#[\p{L}\p{N}_]`)
+
+// HashtagCount is the number of hashtags in text: every '#' followed by a
+// letter, a digit or '_'. It errs LONG: "#a#b" counts 2.
+func HashtagCount(text string) int {
+	return len(hashtagRE.FindAllStringIndex(text, -1))
+}
 
 const (
 	// XMaxWeight is the most a post on X may weigh (XWeightedLength).
@@ -118,10 +176,31 @@ func XParts(body, targetKind string) []string {
 //     no more media than parts. A single post or a reply carries up to
 //     MaxMediaRefs media (validate's bound).
 //   - reddit, a reply: no media.
+//   - instagram, a post: a caption of at most InstagramMaxCaption
+//     (CaptionLength) with at most InstagramMaxHashtags hashtags, and 1 to
+//     MaxMediaRefsWidest media (instagram has no post without an image).
+//
+// The media count's upper bound is validate's (MaxMediaRefsFor); the bytes
+// of each medium are checked when they are uploaded (CheckVenueMedia). A
+// facebook post's text needs no rule here: facebook takes far more than an
+// outbound body's own cap (MaxDraftBytes). Instagram and facebook replies
+// (comments) have no rule yet: muster files none for them today.
 //
 // Any other venue or target kind: nil (no rule is known).
 func CheckVenueRules(venue, targetKind, body string, media int) error {
 	switch {
+	case venue == VenueInstagram && targetKind == TargetPost:
+		const what = "an instagram caption"
+		if n := CaptionLength(body); n > InstagramMaxCaption {
+			return invalid("%s is at most %d characters (an emoji outside the basic plane counts 2); this one is %d: shorten it",
+				what, InstagramMaxCaption, n)
+		}
+		if n := HashtagCount(body); n > InstagramMaxHashtags {
+			return invalid("%s carries at most %d hashtags; this one has %d", what, InstagramMaxHashtags, n)
+		}
+		if media == 0 {
+			return invalid("an instagram post carries 1 to %d images: name its media", MaxMediaRefsWidest)
+		}
 	case venue == VenueReddit && targetKind == TargetReply:
 		if media > 0 {
 			return invalid("a reddit reply carries no media: leave media out")
@@ -143,6 +222,131 @@ func CheckVenueRules(venue, targetKind, body string, media int) error {
 		}
 		if len(parts) > 1 && media > len(parts) {
 			return invalid("an x thread puts media[i] on part i+1: %d media for %d parts", media, len(parts))
+		}
+	}
+	return nil
+}
+
+// ImageSize is the width and height of an image's bytes (a JPEG or a PNG),
+// or ok false when they do not decode as one.
+//
+// 🔴 THE SIZE AS SHOWN, NOT AS STORED: a JPEG whose EXIF orientation is 5 to
+// 8 (a phone photo taken sideways) is stored rotated by a quarter turn and
+// shown upright, so its width and height are swapped — or a portrait photo
+// would be judged landscape, and the other way round (jpegOrientation).
+func ImageSize(b []byte) (width, height int, ok bool) {
+	c, format, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil || c.Width <= 0 || c.Height <= 0 {
+		return 0, 0, false
+	}
+	if format == "jpeg" {
+		if o := jpegOrientation(b); o >= 5 && o <= 8 {
+			return c.Height, c.Width, true
+		}
+	}
+	return c.Width, c.Height, true
+}
+
+// jpegOrientation is a JPEG's EXIF orientation (1-8), or 0 when it carries
+// none or its EXIF cannot be read: the first APP1 "Exif" segment before the
+// image data, its TIFF header and IFD0's tag 0x0112 (a SHORT).
+func jpegOrientation(b []byte) int {
+	if len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+		return 0
+	}
+	for i := 2; i+4 <= len(b); {
+		if b[i] != 0xFF {
+			return 0
+		}
+		m := b[i+1]
+		if m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7) {
+			i += 2
+			continue
+		}
+		if m == 0xDA || m == 0xD9 { // the image data, or its end: no EXIF before it
+			return 0
+		}
+		n := int(b[i+2])<<8 | int(b[i+3])
+		if n < 2 || i+2+n > len(b) {
+			return 0
+		}
+		seg := b[i+4 : i+2+n]
+		if m == 0xE1 && len(seg) >= 6 && string(seg[:6]) == "Exif\x00\x00" {
+			return tiffOrientation(seg[6:])
+		}
+		i += 2 + n
+	}
+	return 0
+}
+
+// tiffOrientation is a TIFF block's IFD0 orientation tag (0 for none).
+func tiffOrientation(t []byte) int {
+	if len(t) < 8 {
+		return 0
+	}
+	var u16 func([]byte) int
+	var u32 func([]byte) int
+	switch string(t[:2]) {
+	case "II":
+		u16 = func(p []byte) int { return int(p[0]) | int(p[1])<<8 }
+		u32 = func(p []byte) int { return int(p[0]) | int(p[1])<<8 | int(p[2])<<16 | int(p[3])<<24 }
+	case "MM":
+		u16 = func(p []byte) int { return int(p[0])<<8 | int(p[1]) }
+		u32 = func(p []byte) int { return int(p[0])<<24 | int(p[1])<<16 | int(p[2])<<8 | int(p[3]) }
+	default:
+		return 0
+	}
+	if u16(t[2:4]) != 42 {
+		return 0
+	}
+	off := u32(t[4:8])
+	if off < 8 || off+2 > len(t) {
+		return 0
+	}
+	count := u16(t[off : off+2])
+	for k := 0; k < count; k++ {
+		e := off + 2 + 12*k
+		if e+12 > len(t) {
+			return 0
+		}
+		if u16(t[e:e+2]) == 0x0112 && u16(t[e+2:e+4]) == 3 {
+			if v := u16(t[e+8 : e+10]); v >= 1 && v <= 8 {
+				return v
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
+// CheckVenueMedia refuses (ErrInvalid) one uploaded medium of an outbound
+// draft to venue that the venue cannot take: its type, its size and, for an
+// image, its width and height (0 when they could not be read):
+//
+//   - instagram: a JPEG only, whose width:height is between 4:5 and 1.91:1
+//     (its size is bound by muster's own image cap, MaxImageBytes, which is
+//     under instagram's).
+//   - facebook: a JPEG or a PNG only (no WebP, no video).
+//
+// Any other venue: nil (no rule is known; muster's own caps, MediaTypes,
+// still apply).
+func CheckVenueMedia(venue, contentType string, size int64, width, height int) error {
+	switch venue {
+	case VenueInstagram:
+		switch {
+		case contentType != "image/jpeg":
+			return invalid("instagram takes a JPEG only, not %s: convert it", contentType)
+		case width <= 0 || height <= 0:
+			return invalid("the image's width and height could not be read, so instagram's aspect ratio cannot be checked")
+		// width/height >= 4/5 and <= 191/100, in integers
+		case width*instagramAspectMin[1] < height*instagramAspectMin[0]:
+			return invalid("an instagram image is at most as tall as 4:5 (width:height); this one is %dx%d: crop it", width, height)
+		case width*instagramAspectMax[1] > height*instagramAspectMax[0]:
+			return invalid("an instagram image is at most as wide as 1.91:1 (width:height); this one is %dx%d: crop it", width, height)
+		}
+	case VenueFacebook:
+		if contentType != "image/jpeg" && contentType != "image/png" {
+			return invalid("facebook takes a JPEG or a PNG here, not %s", contentType)
 		}
 	}
 	return nil
