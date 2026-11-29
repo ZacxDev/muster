@@ -106,6 +106,10 @@ func TestAManagedTypeRefusesEveryWriter(t *testing.T) {
 			_, err := pool.Exec(ctxOp(), `UPDATE officer_types SET charter = 'raw', charter_version = charter_version + 1 WHERE owner_id = 1 AND key = 'triage'`)
 			return builtin.Classify(err)
 		}},
+		{"a raw UPDATE of charter_version alone", func() error {
+			_, err := pool.Exec(ctxOp(), `UPDATE officer_types SET charter_version = charter_version + 1 WHERE owner_id = 1 AND key = 'triage'`)
+			return builtin.Classify(err)
+		}},
 		{"a raw UPDATE of the key", func() error {
 			_, err := pool.Exec(ctxOp(), `UPDATE officer_types SET key = 'triage-moved' WHERE owner_id = 1 AND key = 'triage'`)
 			return builtin.Classify(err)

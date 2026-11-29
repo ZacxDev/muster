@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -140,6 +143,10 @@ type DeclaredWrite struct {
 	// Edit, which read them a moment ago, never undoes a Pause or a mode
 	// switch made since (round 0's 🟢: the writes do not undo each other).
 	KeepEnabled, KeepMode bool
+	// KeepName (UpdateDeclared only): leave the type's stored name as it is
+	// — a request that named none changes nothing, rather than renaming the
+	// type to TypeName's fallback.
+	KeepName bool
 }
 
 func (w DeclaredWrite) defaults() (mode string, esc []int64) {
@@ -186,6 +193,63 @@ func putTypeTx(ctx context.Context, tx pgx.Tx, owner int64, key string, w Declar
 			charter_version = officer_types.charter_version + CASE WHEN $4 = '' OR officer_types.charter = EXCLUDED.charter THEN 0 ELSE 1 END`,
 		owner, key, w.TypeName, w.Charter, nullJSON(policy))
 	return err
+}
+
+// storedType is a type's columns UpdateDeclared compares a write with.
+type storedType struct {
+	name, charter string
+	policy        json.RawMessage
+	managed       bool
+}
+
+// changedBy reports whether putTypeTx's write of w would change t's name,
+// charter or policy: a charter "" or a policy nil keeps it (putTypeTx's
+// rule); a charter is compared with its line breaks as LF (a browser sends
+// CRLF), a policy as normalised JSON (policyEqual).
+func (t storedType) changedBy(w DeclaredWrite) bool {
+	if w.TypeName != t.name {
+		return true
+	}
+	if w.Charter != "" && strings.ReplaceAll(w.Charter, "\r\n", "\n") != t.charter {
+		return true
+	}
+	return len(w.Policy) > 0 && !policyEqual(w.Policy, t.policy)
+}
+
+// policyEqual reports whether two policies are the same object: compared as
+// JSON values (key order and spacing do not count), with "capabilities" —
+// a set — compared without its order or repeats. An unparseable side is
+// never equal.
+func policyEqual(a, b json.RawMessage) bool {
+	na, okA := normalPolicy(a)
+	nb, okB := normalPolicy(b)
+	return okA && okB && reflect.DeepEqual(na, nb)
+}
+
+func normalPolicy(raw json.RawMessage) (map[string]any, bool) {
+	m := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+			return nil, false
+		}
+	}
+	if caps, ok := m["capabilities"].([]any); ok {
+		set := map[string]bool{}
+		out := []string{}
+		for _, c := range caps {
+			s, ok := c.(string)
+			if !ok {
+				return m, true // not a list of names: compared as it is
+			}
+			if !set[s] {
+				set[s] = true
+				out = append(out, s)
+			}
+		}
+		sort.Strings(out)
+		m["capabilities"] = out
+	}
+	return m, true
 }
 
 func nullJSON(raw json.RawMessage) any {
@@ -303,8 +367,23 @@ func (s *Store) UpdateDeclared(ctx context.Context, owner int64, officer string,
 	if shared || cur.TypeKey != cur.Fields.InstanceSlug {
 		return DeclaredRow{}, fmt.Errorf("%w: %s's type %s", ErrTypeShared, officer, cur.TypeKey)
 	}
-	if err := putTypeTx(ctx, tx, owner, cur.TypeKey, w); err != nil {
+	// 🔴 A TYPE MANAGED IN GIT (managed.go) IS WRITTEN ONLY WHEN THE REQUEST
+	// CHANGES IT: an edit of the def alone (switch, mode, escalation,
+	// runtime) leaves the type unwritten, so the lock (0195) refuses only a
+	// real change of its charter, name or policy — never a form that
+	// re-sends what is stored, its capabilities in another order.
+	var t storedType
+	if err := tx.QueryRow(ctx, `SELECT name, charter, policy, managed_source IS NOT NULL FROM officer_types
+		WHERE owner_id = $1 AND key = $2 FOR UPDATE`, owner, cur.TypeKey).Scan(&t.name, &t.charter, &t.policy, &t.managed); err != nil {
 		return DeclaredRow{}, classify(err)
+	}
+	if w.KeepName {
+		w.TypeName = t.name
+	}
+	if !t.managed || t.changedBy(w) {
+		if err := putTypeTx(ctx, tx, owner, cur.TypeKey, w); err != nil {
+			return DeclaredRow{}, classify(err)
+		}
 	}
 	mode, esc := w.defaults()
 	f := w.Fields

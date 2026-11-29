@@ -358,3 +358,87 @@ func TestASignedInOwnerCannotUnmanage(t *testing.T) {
 	}
 	t.Logf("probed %d routes as the owner's session", len(probes))
 }
+
+// managedDeclared is the rig with the declared officer declID (created in
+// Shadow) whose own type the reconciler has put with the stored policy
+// {"capabilities":["contacts","outbound_drafts"]} and marked managed. It
+// answers that type's key.
+func (m *tmRig) managedDeclared(t *testing.T) string {
+	t.Helper()
+	rec := m.hook(t, http.MethodPost, "/api/officers/declared", declPodBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create the declared officer: %d %s", rec.Code, rec.Body.String())
+	}
+	own := decodeView(t, rec).InstanceSlug
+	code, out := m.put(t, m.reconcile, own, map[string]any{"name": "Scout", "charter": "Scan the queue; never post.",
+		"policy": json.RawMessage(`{"capabilities":["contacts","outbound_drafts"]}`), "managed_source": tmSource})
+	if code != http.StatusOK || out["managed"] != true {
+		t.Fatalf("control: the reconciler marks %s managed: %d %v", own, code, out)
+	}
+	return own
+}
+
+// managedEdit is the edit page's form re-sending the managed type's stored
+// name, charter and capabilities — which the form writes in ITS order,
+// outbound_drafts first — with mode set to live.
+func managedEdit() url.Values {
+	return url.Values{"name": {"Scout"}, "charter": {"Scan the queue; never post."}, "runtime": {"pod"}, "mode": {"live"},
+		"cap": {"contacts", "outbound_drafts"}}
+}
+
+// TestADefEditOfAManagedTypeIsNotRefused (round 1's 🟡, the audit's repro):
+// the edit page's save of a def change (mode) on an officer whose type is
+// managed, its capabilities re-sent in another order, saves (303), the mode
+// change lands, and the type is not written.
+func TestADefEditOfAManagedTypeIsNotRefused(t *testing.T) {
+	m := newTMRig(t)
+	own := m.managedDeclared(t)
+	before := m.typeOf(t, own)
+	rec := m.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", managedEdit())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the edit page's save of a def change: %d; want 303\n%.600s", rec.Code, rec.Body.String())
+	}
+	row, err := m.store.GetDeclared(authz.System(context.Background()), 1, declID)
+	if err != nil || row.Mode != "live" {
+		t.Fatalf("after the edit: mode %q (%v); want live", row.Mode, err)
+	}
+	after := m.typeOf(t, own)
+	if after["charter_version"] != before["charter_version"] || after["updated_at"] != before["updated_at"] || after["name"] != "Scout" {
+		t.Fatalf("the def edit wrote the managed type: before %v after %v", before, after)
+	}
+}
+
+// TestADeclaredPutWithNoNameKeepsAManagedType (round 1's 🟡): PUT
+// /api/officers/declared/{id} naming no name — which a create fills with the
+// id — is 200 on an officer whose type is managed, and leaves the type's name
+// and row as they were.
+func TestADeclaredPutWithNoNameKeepsAManagedType(t *testing.T) {
+	m := newTMRig(t)
+	own := m.managedDeclared(t)
+	before := m.typeOf(t, own)
+	code, out := m.bearer(t, m.full, http.MethodPut, "/api/officers/declared/"+declID, `{"runtime":"pod","mode":"live","paused":false}`)
+	if code != http.StatusOK || out["mode"] != "live" {
+		t.Fatalf("PUT declared with no name: %d %v; want 200, mode live", code, out)
+	}
+	if got := m.typeOf(t, own); got["name"] != "Scout" || got["updated_at"] != before["updated_at"] {
+		t.Fatalf("PUT declared with no name renamed or wrote the type: %v", got)
+	}
+}
+
+// TestAManagedTypesCharterChangeThroughTheEditIsStillRefused is the
+// positive control of the two above (an invariant guard: 7d14209a refused
+// it too): a REAL charter change through the same edit page is the lock's
+// 423, and nothing is written.
+func TestAManagedTypesCharterChangeThroughTheEditIsStillRefused(t *testing.T) {
+	m := newTMRig(t)
+	own := m.managedDeclared(t)
+	edit := managedEdit()
+	edit.Set("charter", "A hand edit.")
+	rec := m.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", edit)
+	if want := "fficer type " + own + " is managed in git at " + tmSource + "; change it there."; rec.Code != http.StatusLocked || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("a charter change through the edit page: %d; want 423 drawing %q", rec.Code, want)
+	}
+	if got := m.typeOf(t, own); got["charter"] != "Scan the queue; never post." {
+		t.Fatalf("the refused charter change wrote: %v", got)
+	}
+}

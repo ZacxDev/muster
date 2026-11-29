@@ -13,7 +13,7 @@ import (
 // TestMigration0195OfficerTypeManaged: at 0194 officer_types has no
 // managed_source and an 'officer-reconcile' token is refused (the controls).
 // At 0195 an existing type is untouched and not managed; the lock refuses a
-// mark, a managed type's charter, name, policy or key change and its delete
+// mark, a managed type's charter, charter_version, name, policy or key change and its delete
 // — even to the login role — with MU403 / MU423 (DETAIL the source, HINT the
 // key), and passes all of them inside a transaction that set
 // muster.officer_type_unlock; identical content and the summary's columns are
@@ -73,6 +73,7 @@ func TestMigration0195OfficerTypeManaged(t *testing.T) {
 		`UPDATE officer_types SET name = 'Renamed' WHERE key = 'scout'`,
 		`UPDATE officer_types SET policy = '{"x":1}' WHERE key = 'scout'`,
 		`UPDATE officer_types SET key = 'scout-two' WHERE key = 'scout'`,
+		`UPDATE officer_types SET charter_version = charter_version + 1 WHERE key = 'scout'`,
 		`INSERT INTO officer_types (owner_id, key, charter) VALUES (1, 'scout', 'An upsert.') ON CONFLICT (owner_id, key) DO UPDATE SET charter = EXCLUDED.charter`,
 		`DELETE FROM officer_types WHERE key = 'scout'`,
 	} {
@@ -101,7 +102,9 @@ func TestMigration0195OfficerTypeManaged(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT managed_source FROM officer_types WHERE key = 'scout'`).Scan(&src); err != nil || src == nil || *src != "repo:scout.md" {
 		t.Fatalf("re-applying 0195 moved the mark: %v %v", src, err)
 	}
-	mustExec(ctx, t, pool, `DELETE FROM api_tokens WHERE scope = 'officer-reconcile'`)
+	// The rollback with officer-reconcile rows present, one of them REVOKED
+	// (a CHECK reads every row): the header's recipe must remove them itself.
+	mustExec(ctx, t, pool, `INSERT INTO api_tokens (user_id, name, token_hash, scope, revoked_at) VALUES (1, 'r-revoked', sha256('d'::bytea), 'officer-reconcile', now())`)
 	mustExec(ctx, t, pool, `DELETE FROM api_tokens WHERE name = 'f'`)
 	for _, q := range asksRollbackSQL(t, "0195_officer_type_managed.sql") {
 		if _, err := pool.Exec(ctx, q); err != nil {
@@ -110,6 +113,12 @@ func TestMigration0195OfficerTypeManaged(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `SELECT managed_source FROM officer_types`); err == nil {
 		t.Fatal("after the rollback managed_source still exists")
+	}
+	if n := countRows(ctx, t, pool, "api_tokens WHERE scope = 'officer-reconcile'"); n != 0 {
+		t.Fatalf("after the rollback %d officer-reconcile rows remain", n)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope) VALUES (1, 'r2', sha256('e'::bytea), 'officer-reconcile')`); err == nil {
+		t.Fatal("after the rollback the scope check still allows officer-reconcile")
 	}
 	mustExec(ctx, t, pool, `DELETE FROM officer_types WHERE key = 'scout'`)
 	if _, err := pool.Exec(ctx, readMigration(t, "0195_officer_type_managed.sql")); err != nil {

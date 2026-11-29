@@ -14,8 +14,8 @@
 --       🔴 THE LOCK IS THE DATABASE'S, NOT EACH WRITER'S. Every statement that
 --       writes officer_types — PutType, SetCharter, the declared-officer
 --       writes, a team's type form, a writer added later — is refused while
---       the row is managed and the statement would change its charter, name,
---       policy, key or owner, or delete it (SQLSTATE MU423, DETAIL the
+--       the row is managed and the statement would change its charter,
+--       charter_version, name, policy, key or owner, or delete it (SQLSTATE MU423, DETAIL the
 --       managed_source, HINT the key). Marking, re-pointing or unmarking a
 --       type (the three managed_* columns) is refused the same way
 --       (SQLSTATE MU403). A statement passes only inside a transaction that
@@ -41,14 +41,18 @@
 --
 -- ROLLBACK (after rolling the image back: an older image never reads the
 -- columns, but the lock still refuses its writes to a managed type, so unmark
--- every type first; and revoke the live 'officer-reconcile' tokens, as an older
--- image treats an unknown scope as reaching nothing — api_tokens is under
--- FORCED row-level security, so run that with muster.scope = 'all'):
+-- every type first). 🔴 The narrower scope check is refused while ANY
+-- 'officer-reconcile' row exists — a REVOKED one too, since a CHECK reads
+-- every row — so the recipe DELETES every such row (live and revoked) before
+-- re-adding it: their audit_log rows remain, the tokens themselves are gone.
+-- api_tokens is under FORCED row-level security, so run it as the login role
+-- or with muster.scope = 'all':
 --   DROP TRIGGER IF EXISTS officer_types_managed_lock ON public.officer_types;
 --   DROP FUNCTION IF EXISTS public.officer_types_managed_lock();
 --   ALTER TABLE public.officer_types DROP CONSTRAINT IF EXISTS officer_types_managed_whole;
 --   ALTER TABLE public.officer_types DROP COLUMN IF EXISTS managed_source, DROP COLUMN IF EXISTS managed_at, DROP COLUMN IF EXISTS managed_by;
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
+--   DELETE FROM public.api_tokens WHERE scope = 'officer-reconcile';
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage'));
 --   DELETE FROM schema_migrations WHERE version = 195;
 
@@ -93,7 +97,8 @@ BEGIN
             USING ERRCODE = 'MU403', HINT = OLD.key;
     END IF;
     IF OLD.managed_source IS NOT NULL
-       AND (NEW.charter, NEW.name, NEW.policy, NEW.key, NEW.owner_id) IS DISTINCT FROM (OLD.charter, OLD.name, OLD.policy, OLD.key, OLD.owner_id) THEN
+       AND (NEW.charter, NEW.charter_version, NEW.name, NEW.policy, NEW.key, NEW.owner_id)
+           IS DISTINCT FROM (OLD.charter, OLD.charter_version, OLD.name, OLD.policy, OLD.key, OLD.owner_id) THEN
         RAISE EXCEPTION 'officer type % is managed in git at %; change it there', OLD.key, OLD.managed_source
             USING ERRCODE = 'MU423', DETAIL = OLD.managed_source, HINT = OLD.key;
     END IF;

@@ -1406,7 +1406,11 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 		return declaredInvalid{err}
 	}
 	before, _ := s.officerRT.declaredView(owner, id)
-	if _, err := s.officerStore.UpdateDeclared(ctx, owner, id, s.declaredWriteOf(in, d)); err != nil {
+	w := s.declaredWriteOf(in, d)
+	// A replace that names no name keeps the type's (never renames it to the
+	// id, which a create falls back to).
+	w.KeepName = strings.TrimSpace(in.Name) == ""
+	if _, err := s.officerStore.UpdateDeclared(ctx, owner, id, w); err != nil {
 		return err
 	}
 	s.logger.Printf("officers: user %d replaced officer %s of owner %d in the database", authz.MustFrom(ctx).UserID, id, owner)
