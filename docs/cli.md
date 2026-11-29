@@ -62,9 +62,9 @@ On the machine it installs the server on, `install.sh` writes
 **hook token**: the one credential there before anyone has signed in. It acts
 as the machine user, so `whoami`, `doctor` and most verbs work at once, but
 `token …` and the verbs that need a person refuse it. To act as yourself,
-replace its `MUSTER_TOKEN` with a personal token. The installer never changes a
-`muster.env` that names another server; one naming this server keeps its token
-unless the server refuses it.
+replace its `MUSTER_TOKEN` with a personal token. The installer writes the file
+only when there is none: an existing `muster.env` is never changed, and the
+installer prints the two lines it would need for this server instead.
 
 `agent create` is the one exception: it presents `MUSTER_AGENT_CREATE_TOKEN`, a
 token of scope **Start agents only** (`agent-create`), and never sends

@@ -26,9 +26,10 @@
 #      survives logout and reboot, and says plainly when it could not; with
 #      no systemd, the doctor's mirror-service fix line is how to start
 #      muster-mirror by hand;
-#   5. points the muster CLI at this hub (~/.muster/muster.env, mode 600, with
-#      the hub's hook token: cli_env, which never touches a file naming
-#      another server), runs `muster doctor`, and exits with its verdict,
+#   5. points the muster CLI at this hub when it has no settings yet
+#      (~/.muster/muster.env, mode 600, with the hub's hook token: cli_env;
+#      an existing file is never changed), runs `muster doctor`, and exits
+#      with its verdict,
 #      after the PATH line to add when the CLI's directory is not on PATH.
 #
 # JOINING ANOTHER MACHINE'S muster (MUSTER_JOIN_URL=https://<hub>): 2's
@@ -456,77 +457,31 @@ finish_notes() {
   esac
 }
 
-# envval KEY FILE: KEY's value in a KEY=VALUE file, read as the muster CLI
-# reads it (cmd/muster/config.go, parseEnv): an optional `export `, spaces
-# around `=`, one layer of matching quotes, the LAST line winning. Empty when
-# the file or the key is not there.
-envval() {
-  [ -f "$2" ] || return 0
-  ev=$(sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$1[[:space:]]*=[[:space:]]*//p" "$2" | tail -n 1 | sed 's/[[:space:]]*$//')
-  case "$ev" in
-    \"*\") ev=${ev#\"}; ev=${ev%\"} ;;
-    \'*\') ev=${ev#\'}; ev=${ev%\'} ;;
-  esac
-  printf '%s' "$ev"
-}
-
-# cli_env URL TOKEN: the muster CLI's settings file, ~/.muster/muster.env
-# (directory 700 when this creates it, file 600), pointing at this hub:
-# MUSTER_API_URL=URL and MUSTER_TOKEN=TOKEN, the hub's hook token. That token
-# acts as the machine user (docs/cli.md); a person who wants the CLI to act
-# as themselves mints a personal token at /account/tokens and replaces it.
+# cli_env URL TOKEN SHOW: the muster CLI's settings file, ~/.muster/muster.env,
+# pointing at this hub: MUSTER_API_URL=URL and MUSTER_TOKEN=TOKEN, the hub's
+# hook token. That token acts as the machine user (docs/cli.md); a person who
+# wants the CLI to act as themselves puts a personal token from /account/tokens
+# there instead. SHOW is the command that prints the hook token.
 #
-# 🔴 A FILE SOMEONE ELSE SET UP IS NEVER MIXED WITH THIS HUB. Every line is
-# kept, and of the two keys:
-#   * neither set: both are added;
-#   * the URL is this hub's: a missing token is added, a token the hub
-#     refuses (401 on /api/whoami: a `down -v` made a new hook token) is
-#     replaced, a working one (a personal token, say) is kept;
-#   * anything else (another server's URL, a token with no URL): the file is
-#     left exactly as it was, and this says how to point it here.
-# The token never reaches argv: curl reads it from a 0600 header file.
+# Written ONLY when the file is absent (directory 700 when this creates it,
+# file 600). An existing file is never changed, whoever wrote it — this
+# script on an earlier run included: it prints the two lines to set, the
+# token as the command that shows it, never its value. The CLI sends that
+# file's token only to that file's own URL (cmd/muster/config.go,
+# bindFileTokens), so a file left pointing elsewhere cannot leak it here.
 cli_env() {
   ce_dir="$HOME/.muster"; ce="$ce_dir/muster.env"
+  if [ -e "$ce" ] || [ -L "$ce" ]; then
+    say "kept $ce as it is. For the muster CLI to use this hub, it needs these two lines:"
+    say "    MUSTER_API_URL=$1"
+    say "    MUSTER_TOKEN=<this hub's hook token: $3>"
+    return 0
+  fi
   [ -n "$2" ] || { say "could not read this hub's hook token: $ce not written"; return 0; }
   [ -d "$ce_dir" ] || (umask 077; mkdir -p "$ce_dir") || { say "could not create $ce_dir: $ce not written"; return 0; }
-  ce_url=$(envval MUSTER_API_URL "$ce"); ce_url=${ce_url%/}
-  ce_tok=$(envval MUSTER_TOKEN "$ce"); [ -n "$ce_tok" ] || ce_tok=$(envval MUSTER_HOOK_TOKEN "$ce")
-  ce_add=""; ce_drop=""
-  if [ -z "$ce_url" ] && [ -z "$ce_tok" ]; then
-    ce_add=both
-  elif [ "$ce_url" != "$1" ]; then
-    say "kept $ce as it was: it points the muster CLI at ${ce_url:-no URL}, not at $1."
-    say "    to use this hub instead, set MUSTER_API_URL=$1 there and MUSTER_TOKEN to a token of this hub"
-    return 0
-  elif [ -z "$ce_tok" ]; then
-    ce_add=token
-  else
-    ce_hdr="$ce_dir/.install-auth.$$"
-    (umask 077; printf 'Authorization: Bearer %s\n' "$ce_tok" > "$ce_hdr")
-    ce_code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H @"$ce_hdr" "$1/api/whoami" 2>/dev/null) || ce_code=""
-    rm -f "$ce_hdr"
-    if [ "$ce_code" != 401 ]; then
-      say "kept $ce: the muster CLI already points at $1"
-      return 0
-    fi
-    ce_add=token; ce_drop=1
-  fi
-  (umask 077; {
-    if [ -e "$ce" ]; then
-      if [ -n "$ce_drop" ]; then
-        grep -Ev '^[[:space:]]*(export[[:space:]]+)?(MUSTER_TOKEN|MUSTER_HOOK_TOKEN)[[:space:]]*=' "$ce" || true
-      else
-        awk 1 "$ce" # a last line with no newline gets one
-      fi
-    fi
-    [ "$ce_add" != both ] || printf 'MUSTER_API_URL=%s\n' "$1"
-    printf 'MUSTER_TOKEN=%s\n' "$2"
-  } > "$ce.tmp") && chmod 600 "$ce.tmp" && mv "$ce.tmp" "$ce" || { rm -f "$ce.tmp"; say "could not write $ce"; return 0; }
-  case "$ce_add$ce_drop" in
-    both) say "wrote $ce (mode 600): the muster CLI now talks to $1 with this hub's hook token, acting as the machine user. To act as yourself, put a personal token from $1/account/tokens in its MUSTER_TOKEN" ;;
-    token1) say "replaced the token in $ce: this hub refused it (a reinstall makes a new hook token); every other line kept" ;;
-    *) say "added this hub's hook token to $ce as MUSTER_TOKEN; every other line kept" ;;
-  esac
+  (umask 077; printf 'MUSTER_API_URL=%s\nMUSTER_TOKEN=%s\n' "$1" "$2" > "$ce.tmp") && chmod 600 "$ce.tmp" && mv "$ce.tmp" "$ce" ||
+    { rm -f "$ce.tmp"; say "could not write $ce"; return 0; }
+  say "wrote $ce (mode 600): the muster CLI now talks to $1 with this hub's hook token, acting as the machine user. To act as yourself, put a personal token from $1/account/tokens in its MUSTER_TOKEN"
 }
 
 say() { printf 'muster-install: %s\n' "$*"; }

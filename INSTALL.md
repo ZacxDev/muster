@@ -483,8 +483,9 @@ On a hub the installer also sets up the `muster` CLI: it writes
 token, so `muster whoami` and `muster doctor` work with no flags. That token
 acts as the machine user; for the CLI to act as the person, they mint a
 personal token at `/account/tokens` and replace `MUSTER_TOKEN` there
-([docs/cli.md](docs/cli.md)). A `muster.env` that points at another server is
-left as it was, and the installer says so.
+([docs/cli.md](docs/cli.md)). It writes the file only when there is none: an
+existing one is never changed, and the installer prints the two lines to set
+in it.
 
 ```sh
 . "$HOME/.config/muster-install/lib.sh"
