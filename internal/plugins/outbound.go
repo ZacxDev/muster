@@ -69,7 +69,8 @@ var TargetKinds = []string{TargetPost, TargetReply, TargetDM, TargetFollow, Targ
 
 // Bounds of an outbound draft.
 const (
-	// MaxMediaRefs bounds an outbound draft's media.
+	// MaxMediaRefs bounds an outbound draft's media on a venue with no wider
+	// bound of its own (MaxMediaRefsFor, venue_rules.go).
 	MaxMediaRefs = 4
 	// MaxTargetRefBytes bounds a reply target's upstream reference.
 	MaxTargetRefBytes = 200
@@ -534,6 +535,10 @@ type DraftMedia struct {
 	Size        int64     `json:"size"`
 	Key         string    `json:"key"`
 	UploadedAt  time.Time `json:"uploaded_at"`
+	// Width and Height are an image's, as the upload read them (0 when they
+	// could not be read): what CheckVenueMedia checks. Not stored.
+	Width  int `json:"-"`
+	Height int `json:"-"`
 }
 
 // IsOutbound reports whether d is an outbound draft (no message).
@@ -649,8 +654,8 @@ func (in NewOutbound) validate() error {
 		return invalid("only a dm or a follow target names a handle")
 	case !slices.Contains(TargetKinds, in.Target.Kind):
 		return invalid("target.kind is one of %s", strings.Join(TargetKinds, ", "))
-	case len(in.Media) > MaxMediaRefs:
-		return invalid("at most %d media", MaxMediaRefs)
+	case len(in.Media) > MaxMediaRefsFor(in.Venue):
+		return invalid("at most %d media on venue %s", MaxMediaRefsFor(in.Venue), in.Venue)
 	case len(in.Media) > 0 && in.Target.Kind != TargetPost && in.Target.Kind != TargetReply:
 		return invalid("only a post or a reply carries media")
 	case IsBatchKind(in.Target.Kind) && in.Body != "":
@@ -885,6 +890,11 @@ func (s *PGStore) UploadDraftMedia(ctx context.Context, pluginID, draftID int64,
 			}
 			out = have
 			return nil
+		}
+		// The venue's own rules on these bytes (venue_rules.go): the type,
+		// the size and an image's shape.
+		if err := CheckVenueMedia(d.VenueText(), m.ContentType, m.Size, m.Width, m.Height); err != nil {
+			return err
 		}
 		if !d.AwaitingCheck() {
 			return ErrDraftState

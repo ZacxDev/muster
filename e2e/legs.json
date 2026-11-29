@@ -140,7 +140,8 @@
     "tests/view-swap.spec.ts": 39.4,
     "tests/waiting-composer.spec.ts": 7.8,
     "tests/pages-review.spec.ts": 30.0,
-    "tests/session-place-name.spec.ts": 20.0
+    "tests/session-place-name.spec.ts": 20.0,
+    "tests/chat-queued-preview.spec.ts": 15.0
   },
   "legs": {
     "1": [
@@ -233,6 +234,7 @@
       "tests/attention.spec.ts",
       "tests/brand-mark.spec.ts",
       "tests/branding.spec.ts",
+      "tests/chat-queued-preview.spec.ts",
       "tests/chief-in-view.spec.ts",
       "tests/chief-sessions-tab.spec.ts",
       "tests/chief-toggle.spec.ts",
@@ -250,8 +252,8 @@
       "tests/landing.spec.ts",
       "tests/mirror-duplicate-labels.spec.ts",
       "tests/mirror-windows.spec.ts",
-      "tests/officer-needs-you.spec.ts",
       "tests/officer-full-view.spec.ts",
+      "tests/officer-needs-you.spec.ts",
       "tests/officer-page-redesign.spec.ts",
       "tests/officers.spec.ts",
       "tests/onboarding.spec.ts",

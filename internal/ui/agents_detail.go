@@ -71,7 +71,7 @@ type ChatLine struct {
 	Relay *ChatRelay
 	// Terminal: this line is part of a turn the operator typed into an
 	// opencode chat's Terminal (the TUI) rather than into this chat — the
-	// stored row's terminal_turn (migration 0195). Its user line is drawn
+	// stored row's terminal_turn (migration 0196). Its user line is drawn
 	// with a "Typed in the Terminal" label (terminalLabel).
 	Terminal bool
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -308,7 +309,9 @@ func (s *Server) fleetLastMessage(ctx context.Context, sub fleetSubject) (role, 
 		if len(tail) == 0 {
 			return "", "", "No message yet."
 		}
-		return tail[0].Role, cutBytes(tail[0].Text, fleetDrillMessageBytes), ""
+		// A long message is recorded inside the CLI's paste wrapper: shown
+		// without its tags.
+		return tail[0].Role, cutBytes(cctranscript.PastedPlainText(tail[0].Text), fleetDrillMessageBytes), ""
 	}
 	if s.ext.Agents == nil {
 		return "", "", "No message yet."

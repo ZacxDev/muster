@@ -373,3 +373,25 @@ func TestTheOwnersViewNeedsASession(t *testing.T) {
 		t.Errorf("no session: %d with %d bytes; want a refusal and none of the file", resp.StatusCode, len(body))
 	}
 }
+
+// TestAnUploadIsAnsweredWithTheTranscriptsChip: the reply's "chip" is the
+// transcript's own markup for its line (ui.AttachmentChipHTML) — what the
+// composer's pending bubble draws, so the queued message shows the attachment
+// as the sent one will — and carries no part of the signed link.
+func TestAnUploadIsAnsweredWithTheTranscriptsChip(t *testing.T) {
+	w := uploadServer(t, true, 1<<20)
+	rep := mustUpload(t, w, "shot.png", pngBytes)
+	if rep.Chip == "" || rep.Chip != ui.AttachmentChipHTML(rep.Line) {
+		t.Fatalf("chip = %q; want the transcript's chip for %q", rep.Chip, rep.Line)
+	}
+	for _, want := range []string{`data-attachment-chip=""`, `data-upload-id="` + rep.ID + `"`, `<img src="/uploads/` + rep.ID + `/file"`, "shot.png"} {
+		if !strings.Contains(rep.Chip, want) {
+			t.Errorf("chip lacks %q: %s", want, rep.Chip)
+		}
+	}
+	for _, banned := range []string{"sig=", "exp=", "/f/", "curl"} {
+		if strings.Contains(rep.Chip, banned) {
+			t.Errorf("chip carries %q: %s", banned, rep.Chip)
+		}
+	}
+}

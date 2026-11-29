@@ -1,4 +1,4 @@
--- muster 0195 — A TURN TYPED IN AN OPENCODE CHAT'S TERMINAL
+-- muster 0196 — A TURN TYPED IN AN OPENCODE CHAT'S TERMINAL
 -- (internal/agents opencode_terminal.go; cmd/ccd opencode_tui.go).
 --
 --   chat_messages.terminal_turn   opencode's id of the user message of a turn
@@ -16,16 +16,16 @@
 -- then skips that turn's answer rows. A partial index: every other row is
 -- NULL and indexes nothing.
 --
--- Must apply after 0194 (the contiguity test refuses a gap). Not re-applied by
+-- Must apply after 0195 (the contiguity test refuses a gap). Not re-applied by
 -- db.RLSOn (it changes no policy, grant or default); the column inherits the
 -- table's row-level security. Idempotent.
 --
--- ROLLBACK. An image from before 0195 never writes or reads the column (its
+-- ROLLBACK. An image from before 0196 never writes or reads the column (its
 -- inserts name their columns) and runs against this schema unchanged; the rows
 -- a newer image stored stay, drawn as plain rows. To remove it:
 --   DROP INDEX IF EXISTS chat_messages_terminal_turn_key;
 --   ALTER TABLE chat_messages DROP COLUMN IF EXISTS terminal_turn;
---   DELETE FROM schema_migrations WHERE version = 195;
+--   DELETE FROM schema_migrations WHERE version = 196;
 
 SET LOCAL lock_timeout = '3s';
 

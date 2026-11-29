@@ -71,7 +71,7 @@ func (g *ocTermGateway) setTurns(t agents.OpencodeTerminalTurns) {
 
 // ocTermAgents is the live session set with a chat log: AddChatMessage
 // stores, refusing a terminal turn's second user row as the store's unique
-// index does (0195), and LatestTerminalTurn reads it.
+// index does (0196), and LatestTerminalTurn reads it.
 type ocTermAgents struct {
 	chiefTermAgents
 	mu   *sync.Mutex

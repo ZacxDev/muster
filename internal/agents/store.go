@@ -315,7 +315,7 @@ type ChatMessage struct {
 	AboutKey string `json:"-"`
 
 	// TerminalTurn is the opencode id of the TURN TYPED IN THE TERMINAL this
-	// row belongs to (migration 0195, chat_messages.terminal_turn): the user
+	// row belongs to (migration 0196, chat_messages.terminal_turn): the user
 	// row of a turn the operator typed into an opencode chat's TUI, and the
 	// rows of its answer — ingested from ccd (agents.OpencodeTerminalTurn) so
 	// the chat log keeps up with the Terminal. "" for every other row. 🔴 ONE
