@@ -111,6 +111,38 @@ for (const vp of [
 
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
+
+      // A RENAME IN PLACE (the ⋯ menu's Rename…, no reload) renames the ⓘ too
+      // — its sheet's heading and its trigger's name — and every question
+      // card's "Cancel question" dialog on the page. No question is open in
+      // this rig, so a stand-in carrying the dialog's name mark is placed;
+      // renameScript sets every such mark from the answer's event.
+      await page.evaluate(() => {
+        const s = document.createElement('span');
+        s.id = 'e2e-cancel-name';
+        s.setAttribute('data-ask-cancel-name', '');
+        s.textContent = 'stale';
+        document.body.appendChild(s);
+        (window as unknown as { __placeMarker: string }).__placeMarker = 'same-page';
+      });
+      const renamed = `Ledger review ${vp.key}`;
+      await page.locator('#switcher-more-btn').first().click();
+      await page.locator('#switcher-rename').click();
+      const dialog = page.locator('#session-rename');
+      await expect(dialog).toBeVisible();
+      await dialog.locator('input[name="name"]').fill(renamed);
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('header [data-session-name="manual"]')).toHaveText(renamed);
+      expect(await page.evaluate(() => (window as unknown as { __placeMarker?: string }).__placeMarker), 'renamed in place, not by a reload').toBe('same-page');
+      await expect(page.locator('#e2e-cancel-name'), 'the Cancel dialogs read the new name').toHaveText(renamed);
+      await expect(info).toHaveAccessibleName(`Where ${renamed} runs`);
+      if (vp.key === 'phone') await info.tap();
+      else await info.click();
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('#mv-place-title'), 'the ⓘ is headed by the new name without a reload').toHaveText(renamed);
+      await expect(sheet).toHaveAccessibleName(renamed);
+      await expect(sheet.locator('[data-info-code]')).toHaveText(`tmux ${tmuxSession}:${w} @ ${host}`);
     });
   });
 }

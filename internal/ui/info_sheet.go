@@ -128,8 +128,17 @@ func (s InfoSheet) Node() g.Node {
 	return g.Group{s.trigger(), s.sheet()}
 }
 
-// trigger is the ⓘ button.
-func (s InfoSheet) trigger() g.Node {
+// namedOOB is what names the session in s — the trigger (its accessible name
+// and tooltip) and the sheet's heading — as out-of-band swaps, for an
+// in-place rename (MirrorViewRenamed). The heading alone, not the sheet: an
+// open sheet stays open, its Copy row untouched.
+func (s InfoSheet) namedOOB() g.Node {
+	oob := hx("hx-swap-oob", "outerHTML")
+	return g.Group{s.trigger(oob), s.heading(oob)}
+}
+
+// trigger is the ⓘ button; extra is an out-of-band swap's attribute.
+func (s InfoSheet) trigger(extra ...g.Node) g.Node {
 	icon := infoIcon
 	if s.Inline {
 		icon = strings.Replace(infoIcon, `class="h-5 w-5"`, `class="h-4 w-4"`, 1)
@@ -143,11 +152,18 @@ func (s InfoSheet) trigger() g.Node {
 		g.Attr("aria-label", s.Label),
 		g.Attr("title", s.Label),
 		g.Attr("data-info-open", s.ID),
+		g.Group(extra),
 		g.If(!s.Inline, Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-fg2 transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus")),
 		g.If(s.Inline, Class("press relative z-20 -my-0.5 inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-full text-fg2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus "+
 			"before:absolute before:-inset-x-1 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-['']")),
 		g.Raw(icon),
 	)
+}
+
+// heading is the sheet's title line (it names the dialog: aria-labelledby);
+// extra is an out-of-band swap's attribute.
+func (s InfoSheet) heading(extra ...g.Node) g.Node {
+	return P(ID(s.ID+"-title"), g.Group(extra), Class("flex-1 text-sm font-semibold text-fg"), g.Text(s.Heading))
 }
 
 // sheet is the popover the trigger opens.
@@ -197,7 +213,7 @@ func (s InfoSheet) sheet() g.Node {
 			// Not a heading element: the sheet sits inside cards and lists
 			// whose outline is theirs; the dialog is named by it
 			// (aria-labelledby) all the same.
-			P(ID(heading), Class("flex-1 text-sm font-semibold text-fg"), g.Text(s.Heading)),
+			s.heading(),
 			Button(
 				Type("button"),
 				g.Attr("popovertarget", s.ID),
@@ -253,6 +269,19 @@ func SessionPlaceSheet(id, name, host, where string) InfoSheet {
 		label = "Where " + name + " runs"
 	}
 	return InfoSheet{ID: id, Label: label, Heading: sessionPlaceHeading(name), Lead: lead, Code: where}
+}
+
+// mirrorPlaceSheet is the Rendered view header's ⓘ (mirrorPlaceInfo) as v
+// names it — false when v has no address (a team host's session), which
+// draws none. The page and a rename's in-place answer (MirrorViewRenamed)
+// both build it here.
+func mirrorPlaceSheet(v MirrorViewView) (InfoSheet, bool) {
+	if v.PlaceAddress == "" {
+		return InfoSheet{}, false
+	}
+	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), v.Host, v.PlaceAddress)
+	s.Inline = true
+	return s, true
 }
 
 // sessionPlaceHeading is a session's place sheet's title: the session's name

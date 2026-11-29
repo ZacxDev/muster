@@ -240,8 +240,15 @@ func askKey(r *http.Request, h mirror.HostView, e mirror.SessionView, tool strin
 // WindowName (what "Cancel question"'s dialog calls the window) is the
 // window's stable name (mirrorWindowName), never its codename alone.
 func (s *Server) questionCard(ctx context.Context, h mirror.HostView, e mirror.SessionView, x askq.Entry) ui.MirrorAskLiveView {
+	return questionCardNamed(h, e, x, s.mirrorWindowName(ctx, e))
+}
+
+// questionCardNamed is questionCard with the window's name already resolved
+// (mirrorWindowName) — for a caller drawing several cards of one window, which
+// reads the name once (handleMirrorAsks).
+func questionCardNamed(h mirror.HostView, e mirror.SessionView, x askq.Entry, name string) ui.MirrorAskLiveView {
 	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: x.Key.ToolUseID, Questions: x.Questions, Answers: x.Answers, Note: x.Note,
-		WindowName: s.mirrorWindowName(ctx, e), CanCancel: h.Interactive && h.Online && h.AskCancel}
+		WindowName: name, CanCancel: h.Interactive && h.Online && h.AskCancel}
 	switch {
 	case x.State == askq.Pending:
 		v.State = ui.AskStatePending
@@ -315,8 +322,13 @@ func (s *Server) handleMirrorAsks(w http.ResponseWriter, r *http.Request) {
 		vs = append(vs, s.openCodeLiveCard(r, h, e, p))
 	}
 	if e.ClaudeSession != "" {
-		for _, x := range s.asks.ForSession(windowOwner(r.Context()), askSourceMirror, h.Host, e.ClaudeSession, mirrorAskShownFor) {
-			c := s.questionCard(r.Context(), h, e, x)
+		// The window's name, read once per poll, not once per card.
+		var name string
+		for i, x := range s.asks.ForSession(windowOwner(r.Context()), askSourceMirror, h.Host, e.ClaudeSession, mirrorAskShownFor) {
+			if i == 0 {
+				name = s.mirrorWindowName(r.Context(), e)
+			}
+			c := questionCardNamed(h, e, x, name)
 			if watchOnly {
 				c.Unanswerable, c.CanCancel, c.Retry, c.Message = MirrorTeamAskNote, false, false, false
 			}

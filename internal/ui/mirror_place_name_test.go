@@ -90,3 +90,41 @@ func TestAPlaceSheetWithNoNameIsHeadedWhereItRuns(t *testing.T) {
 		t.Errorf("heading %q; want %q", got, "Where it runs")
 	}
 }
+
+// TestARenameInPlaceRenamesTheHeadersInfoSheet: a rename answered in place on
+// the Rendered view (MirrorViewRenamed) swaps the ⓘ's trigger (its name) and
+// its sheet's heading out of band with the NEW name, and carries the new name
+// for the page's question cards' Cancel dialogs (Renamed.Name, set by
+// renameScript). Without it the sheet named the session by its OLD name
+// until a reload. Red at 786447690.
+func TestARenameInPlaceRenamesTheHeadersInfoSheet(t *testing.T) {
+	const renamed = "Vendor invoice triage"
+	v := MirrorViewView{Host: "hostkappa", Session: "zqsess", Window: "@4", Label: "quartzfern:4", PlaceAddress: "tmux zqsess:4 @ hostkappa",
+		SessionName: sessionname.Name{Text: renamed, Source: sessionname.SourceManual, Technical: "tmux zqsess:4 @ hostkappa", Place: "on hostkappa"}}
+	rn := MirrorViewRenamed(v)
+	body := renderString(t, rn.Body)
+	for _, want := range []string{
+		`<p id="` + MirrorPlaceSheetID + `-title" hx-swap-oob="outerHTML" class="flex-1 text-sm font-semibold text-fg">` + renamed + `</p>`,
+		`id="` + MirrorPlaceSheetID + `-open"`,
+		`aria-label="Where ` + renamed + ` runs"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the rename's answer lacks %s in:\n%s", want, body)
+		}
+	}
+	if !regexp.MustCompile(`<button[^>]*id="` + MirrorPlaceSheetID + `-open"[^>]*hx-swap-oob="outerHTML"`).MatchString(body) {
+		t.Errorf("the ⓘ trigger is not swapped out of band:\n%s", body)
+	}
+	if rn.Name != renamed {
+		t.Errorf("Renamed.Name = %q; want %q (the Cancel dialogs' new name)", rn.Name, renamed)
+	}
+	// renameScript sets every Cancel dialog's name from the event's name.
+	if js := renderString(t, renameScript()); !strings.Contains(js, `document.querySelectorAll('[`+askCancelNameAttr+`]')`) || !strings.Contains(js, "s.textContent = d.name") {
+		t.Errorf("renameScript does not set the Cancel dialogs' name:\n%s", js)
+	}
+	// A view with no address (a team host's session) swaps no ⓘ.
+	v.PlaceAddress = ""
+	if body := renderString(t, MirrorViewRenamed(v).Body); strings.Contains(body, MirrorPlaceSheetID) {
+		t.Errorf("a view with no ⓘ is sent one:\n%s", body)
+	}
+}
