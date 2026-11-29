@@ -95,6 +95,10 @@ const (
 	envGoTrueURL    = "MUSTER_GOTRUE_URL"
 	envGoTrueSecret = "MUSTER_GOTRUE_JWT_SECRET"
 	envBrowserPort  = "MUSTER_BROWSER_PORT"
+	// envBrowserPortMirrors=1 lets the browser listener serve mirror hosts too
+	// (api.AuthConfig.BrowserPortMirrors); unset, it refuses them like every
+	// other machine door.
+	envBrowserPortMirrors = "MUSTER_BROWSER_PORT_MIRRORS"
 
 	envPublicURL = "MUSTER_PUBLIC_URL"
 
@@ -814,6 +818,10 @@ type config struct {
 	// browser listener refuses the SHARED hook/service tokens (403) and admits
 	// only personal mst_ tokens on the /api/ tier (refuseSharedTokenOnBrowserListener).
 	BrowserPort int
+	// BrowserPortMirrors is MUSTER_BROWSER_PORT_MIRRORS=1: the browser listener
+	// also serves mirror hosts. Off, it serves only browsers, personal and
+	// device tokens and share links (internal/api/browser_listener.go).
+	BrowserPortMirrors bool
 
 	PublicURL string
 
@@ -2301,6 +2309,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("invalid %s %q: must be an integer 1-65535", envBrowserPort, v)
 		}
 		c.BrowserPort = p
+	}
+	switch v := strings.TrimSpace(getenv(envBrowserPortMirrors)); v {
+	case "", "0":
+	case "1":
+		c.BrowserPortMirrors = true
+	default:
+		return config{}, fmt.Errorf("invalid %s %q: want 1 (the browser listener also serves mirror hosts) or unset", envBrowserPortMirrors, v)
 	}
 	if c.AuthMode == "" {
 		c.AuthMode = string(api.AuthModePassword)

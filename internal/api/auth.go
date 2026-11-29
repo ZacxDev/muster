@@ -86,6 +86,12 @@ type AuthConfig struct {
 	// so `muster doctor` names the port a browser can open instead of the
 	// machine-token one it was given.
 	BrowserPort int
+	// BrowserPortMirrors is MUSTER_BROWSER_PORT_MIRRORS=1: the browser listener
+	// also serves mirror hosts (their token and the mirror hub's two routes),
+	// for a deployment whose muster-mirror hosts dial the public URL. Off, the
+	// browser listener refuses them like every other machine door
+	// (browser_listener.go).
+	BrowserPortMirrors bool
 }
 
 // goTrueMode reports whether the human tier is GoTrue's.
@@ -479,8 +485,8 @@ func (s *Server) requireHookToken(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // SharedTokenOffMachineListenerRefusal is the error a hook- or service-tier route
-// answers on the BROWSER listener in gotrue mode, whatever credential (other than
-// a personal mst_ token) was presented.
+// answers on the BROWSER listener, whatever credential (other than a personal
+// mst_ token) was presented.
 const SharedTokenOffMachineListenerRefusal = "shared machine tokens are not accepted on this port; " +
 	"use a personal API token (mst_) or the machine port"
 
@@ -490,29 +496,35 @@ const SharedTokenOffMachineListenerRefusal = "shared machine tokens are not acce
 const SharedTokenRefusalLogPrefix = "shared-token-refusal: "
 
 // refuseSharedTokenOnBrowserListener answers 403 and reports true when a hook- or
-// service-tier request arrives on the BROWSER listener of a gotrue-mode server.
+// service-tier request arrives on the BROWSER listener.
 //
 // 🔴 WHY: the shared secrets (MUSTER_HOOK_TOKEN, MUSTER_SERVICE_TOKEN) act as user
 // 1, the admin, and are held by every hook script on every host. The browser
 // listener is the port the public edge routes to, so a leaked copy would work from
 // anywhere. Machine clients belong on the machine listener (MUSTER_PORT); people
 // off-LAN use a personal token, which every caller decides BEFORE this (the mst_
-// branch), so it is unaffected — as are agent/connect/relay/mirror credentials,
-// which never reach these wrappers.
+// branch), so it is unaffected. Every OTHER machine door (an agent's own token,
+// runners, plugins, mirror hosts) is refused on the browser listener by admit
+// (browser_listener.go); this refusal stays for the shared secrets because of the
+// paragraph below.
 //
 // 🔴 IT REFUSES BEFORE THE PRESENTED VALUE IS COMPARED, AND THAT IS DELIBERATE.
 // Comparing first would answer a right secret 403 and a wrong one 401 — an oracle
 // for the admin secret on a public port. Right, wrong and absent all get this one
 // answer (TestTheBrowserListenerRefusalIsNotAnOracle).
 //
-// ⚠ GOTRUE MODE ONLY. A password-mode server is the single-operator setup, and its
-// browser tier is not the public multi-user one this closes.
+// ⚠ IN EITHER AUTH MODE. It used to apply in gotrue mode only, on the reading
+// that a password-mode server is the single-operator setup; but a browser
+// listener exists only where a deployment configured one for browsers, and the
+// browser listener's allowlist (browser_listener.go) holds in both modes, so a
+// password-mode browser listener refusing the secrets AFTER their compare would
+// be the oracle above.
 //
 // It logs (path and client address, never the credential) only when SOME credential
 // was presented, so a straggling client is findable without every anonymous probe
 // of /api/ on the public port writing a line.
 func (s *Server) refuseSharedTokenOnBrowserListener(w http.ResponseWriter, r *http.Request) bool {
-	if !viaBrowserListener(r) || !s.auth.goTrueMode() {
+	if !viaBrowserListener(r) {
 		return false
 	}
 	if hookTokenFromRequest(r) != "" {

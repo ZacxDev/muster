@@ -1,0 +1,221 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/ZacxDev/muster/internal/authz"
+)
+
+// --- what the browser listener serves ----------------------------------------
+//
+// 🔴 THE BROWSER LISTENER (MUSTER_BROWSER_PORT) IS THE PORT A PUBLIC DEPLOYMENT
+// EXPOSES, SO IT SERVES AN ALLOWLIST AND NOTHING ELSE. It used to run the main
+// listener's handler with only a mark on the request, so every machine door —
+// an agent's own token on /mcp, /agent/* and /connect/*, the officer LLM proxy,
+// the flow runners, the plugins, the mirror hosts — answered from the internet,
+// and a token leaked out of a worker running untrusted code was usable from
+// anywhere. Machine clients belong on the main port (MUSTER_PORT), which a
+// deployment keeps on its own network.
+//
+// The rule is ONE predicate in two halves, because a request reaches a handler
+// in exactly one of two ways:
+//
+//   - THROUGH A DOOR. Every wrapper that authenticates a credential hands the
+//     request on through admit (principal.go), so the door is known there:
+//     browserListenerDoors is the allowlist of doors the browser listener
+//     admits. A door that is not on it — any machine door, and any door added
+//     later — is refused on every route, whatever route it guards.
+//   - WITHOUT A DOOR. A route that attaches no principal (the sign-in pages,
+//     static files, a signed attachment link, the mirror hub's own
+//     authentication) never reaches admit, so the route itself is the unit:
+//     browserListenerDoorlessRoutes names EVERY such route with its grant, and
+//     browserListenerGate applies it, in front of the mux, before the handler runs.
+//
+// (admitServerPlugin's one path that hands a request on with no principal runs
+// the door half too.)
+//
+// TestTheBrowserListenerServesOnlyItsAllowlist walks every registered route
+// with every credential kind on both listeners; TestTheDoorlessLedgerIsEveryRouteWithoutADoor
+// pins the doorless table to the routes that attach no principal, both ways, so a
+// new doorless route cannot be added without a decision here.
+//
+// ⚠ THE DOOR HALF FAILS CLOSED AT RUN TIME; THE DOORLESS HALF FAILS CLOSED IN
+// CI. Go cannot say whether a handler will reach admit before it runs, so a
+// doorless route missing from the table would be served here (as a route with a
+// door, which admit never sees). The ledger test is what refuses that change.
+//
+// ⚠ WHAT THIS DOES NOT DO: it does not make the main port safe to expose. The
+// main port still serves every door. Keep it off the public edge.
+
+// browserGrant is whether the browser listener serves a door or a route.
+type browserGrant int
+
+const (
+	// browserRefused: never on the browser listener. The zero value, so a
+	// door missing from browserListenerDoors is refused.
+	browserRefused browserGrant = iota
+	// browserServed: always.
+	browserServed
+	// browserMirrorsOnly: only when the server sets MUSTER_BROWSER_PORT_MIRRORS=1
+	// (AuthConfig.BrowserPortMirrors), for a deployment whose muster-mirror hosts
+	// dial the public URL.
+	browserMirrorsOnly
+)
+
+// browserListenerDoors is EVERY door the browser listener admits. A door absent
+// from it is refused there (browserRefused is the zero value).
+//
+//   - a browser session: what the listener is for;
+//   - a personal token (mst_): minted only in a signed-in browser, it acts as
+//     its user, and an off-network `muster` CLI reaches muster through the
+//     public edge (docs/cli.md);
+//   - a paired phone's device credential (mdv_): the Android app reaches muster
+//     through the public edge, and the credential opens /api/device/* only
+//     (docs/design/android.md);
+//   - a page's share link: a viewer opens it in a browser;
+//   - a mirror host's token, only with MUSTER_BROWSER_PORT_MIRRORS=1.
+//
+// Refused: the shared hook and service secrets (already refused before their
+// compare, refuseSharedTokenOnBrowserListener), an agent's own token (agent
+// self-service, /mcp, connectors, the LLM proxy, the approval relay), flow
+// runners, plugins and server apps.
+var browserListenerDoors = map[authz.Via]browserGrant{
+	authz.ViaSession:    browserServed,
+	authz.ViaToken:      browserServed,
+	authz.ViaDevice:     browserServed,
+	authz.ViaPageLink:   browserServed,
+	authz.ViaMirrorHost: browserMirrorsOnly,
+}
+
+// browserListenerDoorlessRoutes is EVERY route that attaches no principal,
+// with whether the browser listener serves it. A route that is not here is
+// one a door guards, and admit decides it.
+var browserListenerDoorlessRoutes = map[string]browserGrant{
+	// Sign-in, invites, the admin claim, the password reset, passkeys, sign-in
+	// with the app: how a browser stops being anonymous.
+	"GET /login":                 browserServed,
+	"POST /login":                browserServed,
+	"POST /logout":               browserServed,
+	"GET /auth/claim":            browserServed,
+	"POST /auth/claim":           browserServed,
+	"GET /invite":                browserServed,
+	"POST /invite":               browserServed,
+	"GET /auth/reset":            browserServed,
+	"POST /auth/reset":           browserServed,
+	"POST /auth/passkey/options": browserServed,
+	"POST /auth/passkey/verify":  browserServed,
+	"POST /auth/clear-caches":    browserServed,
+	"POST /login/app":            browserServed,
+	"GET /login/app/status":      browserServed,
+	"POST /login/app/redeem":     browserServed,
+	"GET /auth/qr":               browserServed,
+	"POST /auth/qr":              browserServed,
+	// The shell's files, the PWA, the brand and the plugin UI kit.
+	"GET /static/":                          browserServed,
+	"GET /sw.js":                            browserServed,
+	"GET /manifest.webmanifest":             browserServed,
+	"GET /favicon.ico":                      browserServed,
+	"GET /apple-touch-icon.png":             browserServed,
+	"GET /apple-touch-icon-precomposed.png": browserServed,
+	"GET /api/instance":                     browserServed,
+	"GET /brand/logo.png":                   browserServed,
+	"GET /brand/icon-192.png":               browserServed,
+	"GET /brand/icon-512.png":               browserServed,
+	"GET /ui-kit/v1/kit.css":                browserServed,
+	"GET /ui-kit/v1/theme.css":              browserServed,
+	"GET /ui-kit/v1/icons.svg":              browserServed,
+	"GET /ui-kit/v1/kit.js":                 browserServed,
+	// The Android app: its asset links, its sign-in origins and redeeming a
+	// pairing code (the code is the authority).
+	"GET /.well-known/assetlinks.json": browserServed,
+	"GET /api/device/web":              browserServed,
+	"POST /api/device/pair":            browserServed,
+	// A file attachment's signed link: a browser or the app opens it.
+	"GET /f/{id}": browserServed,
+	// Liveness and the version (the CLI's version-skew check): no data.
+	"GET /health": browserServed,
+
+	// The mirror hub authenticates its own host token (internal/mirror).
+	"GET /mirror/connect": browserMirrorsOnly,
+	"POST /mirror/ask":    browserMirrorsOnly,
+
+	// Machine-only: a deployment's probe, a plugin pairing itself, and the
+	// officer LLM proxy's catch-all (it serves nothing but a 404).
+	"GET /readyz":                      browserRefused,
+	"POST /plugin/v1/pair":             browserRefused,
+	"GET /plugin/v1/pair/{request_id}": browserRefused,
+	"/llm/":                            browserRefused,
+}
+
+// BrowserListenerRefusal is what the browser listener answers a machine door
+// or a machine-only route: 403, before any handler runs.
+const BrowserListenerRefusal = "this is muster's browser port: it serves browser sign-in, browser sessions, " +
+	"personal (mst_) and device tokens and share links; machine credentials and machine routes are served " +
+	"on the main port"
+
+// BrowserListenerMirrorRefusal is what it answers a mirror host while the server
+// does not serve mirror hosts there.
+const BrowserListenerMirrorRefusal = "mirror hosts are not served on muster's browser port unless the server " +
+	"sets MUSTER_BROWSER_PORT_MIRRORS=1; point muster-mirror at the main port"
+
+// BrowserListenerRefusalLogPrefix prefixes the log line every browser-listener
+// refusal writes: the line to grep for when a client is still pointed at the
+// wrong port.
+const BrowserListenerRefusalLogPrefix = "browser-listener-refusal: "
+
+// browserServes reports whether the browser listener serves something granted g.
+func (s *Server) browserServes(g browserGrant) bool {
+	switch g {
+	case browserServed:
+		return true
+	case browserMirrorsOnly:
+		return s.auth.BrowserPortMirrors
+	}
+	return false
+}
+
+// refuseOnBrowserListener writes the refusal for something granted g.
+func (s *Server) refuseOnBrowserListener(w http.ResponseWriter, r *http.Request, g browserGrant, what string) {
+	s.logger.Printf(BrowserListenerRefusalLogPrefix+"refusing %s %s from %s: %s is not served on the browser listener",
+		r.Method, accessLogPath(r.URL), clientIP(r), what)
+	msg := BrowserListenerRefusal
+	if g == browserMirrorsOnly {
+		msg = BrowserListenerMirrorRefusal
+	}
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
+}
+
+// refuseDoorOnBrowserListener answers 403 and reports true when a request on
+// the browser listener was admitted through a door the listener does not serve.
+// admit calls it for every door, and admitServerPlugin for the one path that
+// hands a request on with no principal.
+func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Request, via authz.Via) bool {
+	if !viaBrowserListener(r) {
+		return false
+	}
+	g := browserListenerDoors[via]
+	if s.browserServes(g) {
+		return false
+	}
+	s.refuseOnBrowserListener(w, r, g, "the "+string(via)+" door")
+	return true
+}
+
+// browserListenerGate puts the doorless half of the rule in front of mux: on
+// the browser listener, a request whose route has no door is served only when
+// browserListenerDoorlessRoutes grants it. It asks mux itself which pattern the
+// request matches, so the decision is about the exact route mux would run. A
+// route with a door passes through, and admit decides it.
+func (s *Server) browserListenerGate(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if viaBrowserListener(r) {
+			if _, pattern := mux.Handler(r); pattern != "" {
+				if g, doorless := browserListenerDoorlessRoutes[pattern]; doorless && !s.browserServes(g) {
+					s.refuseOnBrowserListener(w, r, g, "the route "+pattern)
+					return
+				}
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

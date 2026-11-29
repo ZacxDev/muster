@@ -300,6 +300,9 @@ var bannerLedger = []string{
 	envGoTrueURL,
 	envGoTrueSecret,
 	envBrowserPort,
+	// Whether the browser listener also serves mirror hosts: on the browser
+	// listener allowlist line, SERVED or REFUSED.
+	envBrowserPortMirrors,
 	envSecureCookies,
 	// The cookie names: `cookie names: __Host- PREFIXED` (an https public URL
 	// with the secure-cookie setting on) or `UNPREFIXED`.
@@ -876,6 +879,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		GoTrueURL:           "http://auth.example.invalid:9999",
 		GoTrueSecret:        strings.Repeat("j", 40),
 		BrowserPort:         18192,
+		BrowserPortMirrors:  true,
 		ClientAddr:          mustClientAddr(t, "192.0.2.0/24", "X-Forwarded-For"),
 		DirectClients:       true,
 		RouterURL:           "https://router.example.invalid",

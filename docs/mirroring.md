@@ -108,6 +108,13 @@ install -D -m600 /dev/stdin ~/.config/muster-mirror/token  # paste the token
 muster-mirror -url https://muster.example.com -token-file ~/.config/muster-mirror/token
 ```
 
+`-url` is muster's **main port**, or a public URL that reaches it. With per-user
+accounts the public URL is the browser listener, which refuses mirror hosts
+unless the server sets `MUSTER_BROWSER_PORT_MIRRORS=1`
+([architecture.md](architecture.md#the-browser-listener)): set that when a host
+has no other way to reach muster (a laptop off your network), or point the host
+at the main port.
+
 `<host>` is a lowercase DNS label. `muster-server mirror token create` requires
 it. `muster-mirror -host` defaults to the short hostname. A token minted for one
 host cannot register another.

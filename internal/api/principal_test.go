@@ -964,9 +964,9 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 		*seen = append(*seen, p)
 		panic(errProbeAbort)
 	}
-	mux := http.NewServeMux()
-	s.registerAll(mux)
-	return s, mux, seen
+	// routedMux, not a bare registerAll: the browser listener's doorless rule
+	// sits in front of the mux in production (Handler), so it does here too.
+	return s, s.routedMux(), seen
 }
 
 // serve runs one request and reports whether it was stopped by the probe.

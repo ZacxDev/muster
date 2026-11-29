@@ -40,8 +40,8 @@ flowchart LR
 
 | listener | variable | serves |
 |---|---|---|
-| main | `MUSTER_PORT` (8105) | Everything. In gotrue mode, machine tokens only. |
-| browser | `MUSTER_BROWSER_PORT` | Browser sessions in gotrue mode. The shared secrets are refused here. |
+| main | `MUSTER_PORT` (8105) | Everything. In gotrue mode, machine tokens only. Keep it off the public edge. |
+| browser | `MUSTER_BROWSER_PORT` | The port a public deployment exposes. An allowlist: browser sessions (the only listener that serves them in gotrue mode), personal `mst_` and device `mdv_` tokens, share links, and the routes that take no credential that a browser or the Android app needs. Every other credential and every machine route is refused with 403 ([below](#the-browser-listener)). |
 | connect | `MUSTER_CONNECT_PORT` | Only the routes agents need: connectors, approvals, MCP and `/health`. |
 | metrics | `MUSTER_METRICS_PORT` | `GET /metrics` (Prometheus) and nothing else. Unset: `/metrics` is served nowhere. |
 | public pages | `MUSTER_PAGES_PUBLIC_LISTEN` | Only share links: a link's page, its files and a viewer's responses ([pages.md](pages.md#sharing-with-people-outside-your-network)). Only an allowlist of request headers reaches muster through it, never a cookie or a credential, and it has its own read, write and idle timeouts. Unset: there is none. |
@@ -49,7 +49,7 @@ flowchart LR
 The server does not start without `MUSTER_HOOK_TOKEN`
 ([configuration.md](configuration.md#muster-server-sign-in-and-machine-credentials)).
 
-The main and browser listeners serve these. The connect listener serves only
+The main listener serves both; the browser and connect listeners serve only
 `/health`.
 
 - `GET /health`: liveness, with no database check. It reports the version and
@@ -61,6 +61,31 @@ The main and browser listeners serve these. The connect listener serves only
 `/metrics` is on none of them: it is unauthenticated and names spend, budgets
 and volumes, so it has its own listener, which a public route to muster does
 not reach.
+
+### The browser listener
+
+The browser listener is the port a public deployment routes the internet to,
+so it serves an allowlist and refuses everything else with 403, in either auth
+mode (`internal/api/browser_listener.go`):
+
+| served there | refused there (use the main port) |
+|---|---|
+| browser sessions | the shared hook and service tokens |
+| personal `mst_` tokens (an off-network `muster` CLI) | an agent's own token: `/mcp`, `/agent/*`, `/connect/*`, `/llm/v1/messages`, the approval relay |
+| device `mdv_` tokens (the Android app, `/api/device/*`) | flow runner `mfr_` tokens (`/runner/*`) |
+| share links (`/s/{token}`) | plugin and server-app tokens (`/plugin/v1/*`) |
+| sign-in, invites, the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/*`), unless `MUSTER_BROWSER_PORT_MIRRORS=1` |
+| | `/readyz`, plugin pairing (`/plugin/v1/pair`) |
+
+The rule is decided in two places that are one table each: the doors (the kind
+of credential that admitted a request, checked where every credential is
+admitted) and the routes that take no credential. A door or a doorless route
+that is not on the allowlist is refused, so a machine route added later is
+closed on the browser listener without anyone remembering to close it.
+
+`MUSTER_BROWSER_PORT_MIRRORS=1` is for a deployment whose `muster-mirror`
+hosts dial the public URL (a laptop off your network, say). Without it, point
+the mirror at the main port.
 
 ## Packages, roughly
 
@@ -92,8 +117,9 @@ not reach.
 - **Agent → server:**
   - Each agent has its own token.
   - The connect listener serves only the agent-facing routes, so an agent's
-    network policy can be limited to it. The main and browser listeners serve
-    those routes too, behind the same per-agent token.
+    network policy can be limited to it. The main listener serves those routes
+    too, behind the same per-agent token. The browser listener refuses them, and
+    refuses the token on every route.
   - An agent never sees a connector's secret.
 - **Server → database:** every query runs as `muster_app`, under row-level
   security scoped to the request's user ([schema.md](schema.md)).

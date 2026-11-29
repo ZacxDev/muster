@@ -282,9 +282,13 @@ The ingress exposes every route of the listener it targets. `/metrics` is not
 one of them: it is served only on its own listener, which the chart opens with
 `metrics.enabled: true` as the Service port `metrics` (`service.metricsPort`,
 8108) for an in-cluster scraper, and which neither the ingress nor the
-HTTPRoute routes ([architecture.md](architecture.md#listeners)). In gotrue mode the shared hook and service
-tokens are refused on the browser listener; a machine client that uses them
+HTTPRoute routes ([architecture.md](architecture.md#listeners)). In gotrue mode the ingress targets the
+browser listener, which refuses every machine credential (the shared hook and
+service tokens, agent, runner, plugin and mirror tokens) and every machine route
+([architecture.md](architecture.md#the-browser-listener)); a machine client
 must reach the main port (`service.port`), for example inside the cluster.
+Mirror hosts that can only reach the public URL need
+`MUSTER_BROWSER_PORT_MIRRORS=1` (`server.extraEnv`).
 
 ## Postgres
 
