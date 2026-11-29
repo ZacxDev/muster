@@ -716,7 +716,17 @@ func TestTheAsksListMovesAWaitingWindowIntoTheSectionLive(t *testing.T) {
 	e := f.oneEpisode(t)
 	for _, path := range []string{"/attention", "/attention/items"} {
 		body := f.page(t, path)
-		if strings.Contains(body, `data-kind="session"`) {
+		// The LIST's items: on the page, inside the feed — the page's global
+		// switcher bar (internal/ui switcher_global.go) carries the window's
+		// waiting mark too, as an inert <template> of its pill, which is not
+		// an item of the list.
+		items := body
+		if path == "/attention" {
+			if items = askList(body); items == "" {
+				t.Fatalf("%s: no feed:\n%s", path, body)
+			}
+		}
+		if strings.Contains(items, `data-kind="session"`) {
 			t.Fatalf("%s: the window is a list item too:\n%s", path, body)
 		}
 		if !strings.Contains(body, `id="episode-`+strconv.FormatInt(e.ID, 10)+`"`) {

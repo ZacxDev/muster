@@ -49,12 +49,17 @@ import (
 //   - the host tabs became a word: the palette finds an entry by its host's
 //     name (switcherItems' Words).
 //
-// 🔴 THE ROWS ARE A LAZY PARTIAL (GET NavAgentsPath), NOT THE FIRST PAINT. The
-// sidebar is on every document — a mirrored view, a terminal, the account page
-// — and building the list there would put its reads in front of each of
-// those documents' first byte. The partial is built like the session
-// switcher (internal/api's agentsListCardsLive with no live instance read):
-// names, recency and attention, never a pod's status.
+// 🔴 THE ROWS ARE A LAZY PARTIAL (GET NavAgentsPath) — EXCEPT WHERE THE PAGE
+// ALREADY BUILT THEM. A page that draws the GLOBAL switcher bar
+// (switcher_global.go: every sidebar page that is no session's) builds the
+// entries server-side for the bar anyway (internal/api navFeatures), and
+// draws the list's first rows from that SAME build (Features.NavFirst): its
+// slot carries them from the first byte, and the partial is asked for only on
+// the list's later refreshes. Every other document — a session page, a page
+// that built nothing — gets the partial, so building the list there puts no
+// reads in front of its first byte. Either way it is built like the session
+// switcher (internal/api's agentsListEntries, no live instance read): names,
+// recency and attention, never a pod's status.
 //
 // 🔴 ITS ROOM IS THE SIDEBAR'S, NOT THE CONTENT'S, so its arrival moves nothing
 // on the page: the list slot is the flex-1 middle of a fixed full-height panel
@@ -65,9 +70,10 @@ import (
 // WHEN IT LOADS (navAgentsTrigger) — ONLY WHILE IT CAN BE SEEN:
 //
 //   - a page with the rail: on load, but only where the rail is on screen (a
-//     desktop: navShownJS's musterNavShown); on a phone, where it is a closed
-//     drawer, on the drawer's first and every open (appScript's setOpen fires
-//     NavOpenEvent) instead. Then it follows the agents' refresh events
+//     desktop: navShownJS's musterNavShown) and only when its rows were not
+//     drawn with the page (Features.NavFirst: then no load at all); on a
+//     phone, where it is a closed drawer, on the drawer's first and every open
+//     (appScript's setOpen fires NavOpenEvent) instead. Then it follows the agents' refresh events
 //     (agents:changed, agent.changed, chat.reply, the attention queue,
 //     muster:resync — the events the retired Agents list refreshed on; the
 //     SSE ones heard only on a document that already holds a stream; the nav
@@ -77,14 +83,14 @@ import (
 //     Rendered view and the terminal, whose open path is measured): only on
 //     each open, so opening one of those pages costs no extra read.
 //
-// ⚠ WHAT IT DOES COST, SAID OUT LOUD: on a session page with the rail (an
+// ⚠ WHAT IT DOES COST, SAID OUT LOUD: on a SESSION page with the rail (an
 // agent's page on a desktop) the document already built the session
 // switcher's entries server-side, and this partial builds the same entries
 // again — one more request with the same reads (agents, their last messages,
 // pins, focus, latest sessions, mirrored windows, attention), no live instance
-// read. Drawing the list into the first paint from the switcher's build would
-// save it, at the cost of every nav document's first byte waiting on that
-// build — the trade this partial exists to avoid.
+// read. A non-session page no longer pays it twice: it draws the list from its
+// global bar's build (Features.NavFirst), and its first byte already waited on
+// that build for the bar. Every later refresh of either is the partial's.
 
 // NavAgentsPath is the sidebar list's partial.
 const NavAgentsPath = "/ui/nav/agents"
@@ -122,11 +128,20 @@ const navAgentsRailTrigger = "load[" + navShownJS + "], " +
 // navAgentsOverlayTrigger is the list's load on an overlay page: each open.
 const navAgentsOverlayTrigger = NavOpenEvent + " from:document"
 
+// navAgentsRailRefreshTrigger is navAgentsRailTrigger without its load: the
+// rail's list whose first rows came with the page (Features.NavFirst) keeps
+// every later refresh and asks for nothing on load.
+var navAgentsRailRefreshTrigger = strings.TrimPrefix(navAgentsRailTrigger, "load["+navShownJS+"], ")
+
 // navAgentsTrigger is the list's hx-trigger for a sidebar drawn as an overlay
-// (overlay) or with the desktop rail.
-func navAgentsTrigger(overlay bool) string {
+// (overlay) or with the desktop rail; drawn: its first rows came with the
+// page. (An overlay's list loads on no load either way, only on each open.)
+func navAgentsTrigger(overlay, drawn bool) string {
 	if overlay {
 		return navAgentsOverlayTrigger
+	}
+	if drawn {
+		return navAgentsRailRefreshTrigger
 	}
 	return navAgentsRailTrigger
 }
@@ -135,6 +150,13 @@ func navAgentsTrigger(overlay bool) string {
 // element the partial fills. It scrolls inside itself, so thirty agents never
 // push More off the panel.
 func navAgentsSlot(overlay bool, feat Features) g.Node {
+	first := feat.NavFirst
+	// The list's first rows: the page's own build (Features.NavFirst), or the
+	// pending line the partial replaces.
+	var body g.Node = P(g.Attr("data-nav-agents-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…"))
+	if first != nil {
+		body = NavAgentsWithOfficers(first.List, first.Mirrors, first.Officers, first.CurrentURL, first.Now)
+	}
 	return Div(
 		ID("sidebar-agents"),
 		// A sideways swipe here is still the sidebar's (its edge-swipe close);
@@ -144,12 +166,13 @@ func navAgentsSlot(overlay bool, feat Features) g.Node {
 		Div(
 			ID(NavAgentsListID),
 			hx("hx-get", NavAgentsPath),
-			hx("hx-trigger", navAgentsTrigger(overlay)),
+			hx("hx-trigger", navAgentsTrigger(overlay, first != nil && first.Complete)),
+			g.If(first != nil, g.Attr("data-nav-agents-first", "")),
 			hx("hx-swap", "innerHTML"),
 			// Its own target: the shell's body boost and the list's inherited
 			// attributes must not send a row's load anywhere else.
 			hx("hx-target", "this"),
-			P(g.Attr("data-nav-agents-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…")),
+			body,
 		),
 	)
 }

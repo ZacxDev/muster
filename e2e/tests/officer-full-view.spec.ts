@@ -153,6 +153,12 @@ for (const vp of vps) {
       await expect(entries).toHaveCount(20);
       const more = tl.locator('[data-feed-more-link]');
       expect((await more.boundingBox())!.height, 'Show more is a 44px target').toBeGreaterThanOrEqual(44);
+      // Scrolled into view, it stands clear of the global switcher bar
+      // (internal/ui/switcher_global.go) at the window's foot.
+      await more.scrollIntoViewIfNeeded();
+      const bar = (await page.locator('#global-switcher #session-switcher').boundingBox())!;
+      const mb = (await more.boundingBox())!;
+      expect(mb.y + mb.height, 'Show more is above the global bar').toBeLessThanOrEqual(bar.y + 0.5);
       const url = page.url();
       await more.click();
       // One instructions entry (its type's put) + every item + the schedule's.

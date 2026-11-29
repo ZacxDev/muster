@@ -572,6 +572,39 @@ html[data-keyboard] [data-switcher-room] > #session-switcher {
     display: none;
   }
 }
+/*
+ * The GLOBAL bar (internal/ui/switcher_global.go) is not inside its room: it
+ * is fixed to the window's foot from #sidebar-root, and the page's content box
+ * carries the room (data-switcher-room="fixed"). The keyboard rule above
+ * already gives that room back; these hide the bar itself, and on a very short
+ * screen do both — fixed, it moves nothing but the room.
+ */
+html[data-keyboard] #global-switcher {
+  display: none;
+}
+/*
+ * And what is scrolled INTO view — a focused control, a find-in-page hit, a
+ * fragment — lands above the bar, not under it: the document's scroll padding
+ * is the bar's room (keyboard focus never hidden behind it). Measured by
+ * e2e/tests/draft-card.spec.ts, whose Details toggle was scrolled to the
+ * window's very foot and so under the bar.
+ */
+html:has(#global-switcher) {
+  --global-bar-h: calc(2.8125rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: var(--global-bar-h);
+}
+/* The error toasts (actionToasts, bottom-4) stand on the bar, not under it. */
+html:has(#global-switcher) #action-toasts {
+  bottom: calc(1rem + var(--global-bar-h));
+}
+@media (max-height: 30rem) {
+  html [data-switcher-room="fixed"] {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  html #global-switcher {
+    display: none;
+  }
+}
 
 /*
  * The session switcher's view menu, its ⋯ menu and the search palette

@@ -149,7 +149,9 @@ func navAppBody(v NavDocumentView) g.Node {
 		sidebarIn(v.Entry, v.Entry, false, v.Feat, false),
 		Div(
 			g.Attr("data-app-screen", ""),
-			Class("flex h-dvh flex-col lg:pl-72"),
+			// The global switcher bar's room (switcher_global.go): the column's
+			// own padding, so the scrolling content ends above the bar.
+			roomed("flex h-dvh flex-col lg:pl-72", v.Feat),
 			Header(
 				Class("shrink-0 border-b border-line bg-bg pt-[env(safe-area-inset-top)]"),
 				Div(
@@ -173,6 +175,8 @@ func navAppBody(v NavDocumentView) g.Node {
 					g.Raw(v.Main)),
 			),
 		),
+		// The global session switcher bar (switcher_global.go).
+		globalSwitcherBar(v.Feat, false),
 		appScript(v.Feat),
 		pwaChrome(),
 	)
@@ -225,7 +229,8 @@ func navColumnBody(v NavDocumentView) g.Node {
 		Class("min-h-dvh bg-bg text-fg antialiased selection:bg-accent/30"),
 		sidebarIn(v.Entry, v.Entry, false, v.Feat, false),
 		Div(
-			Class("lg:pl-72"),
+			// The global switcher bar's room (switcher_global.go).
+			roomed("lg:pl-72", v.Feat),
 			// The shell's own header (hamburger + wordmark), without the push
 			// affordances: their script is the shell's, not this page's.
 			header(false, v.Feat.Brand),
@@ -235,6 +240,8 @@ func navColumnBody(v NavDocumentView) g.Node {
 				g.Raw(v.Main),
 			),
 		),
+		// The global session switcher bar (switcher_global.go).
+		globalSwitcherBar(v.Feat, false),
 		// Sidebar open/close (and the router, which off the shell only
 		// navigates).
 		appScript(v.Feat),

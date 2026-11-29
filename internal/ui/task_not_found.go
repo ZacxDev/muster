@@ -49,7 +49,8 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 				hx("hx-boost", "true"),
 				sidebar("tasks", "tasks", false, feat),
 				Div(
-					Class("lg:pl-72"),
+					// The global switcher bar's room (switcher_global.go).
+					roomed("lg:pl-72", feat),
 					Header(
 						Class(StickyHeaderClass),
 						Div(
@@ -91,6 +92,8 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 						),
 					),
 				),
+				// The global session switcher bar (switcher_global.go).
+				globalSwitcherBar(feat, false),
 				// Sidebar open/close.
 				appScript(feat),
 				// The worker, update toast and app badge — on every document, not
