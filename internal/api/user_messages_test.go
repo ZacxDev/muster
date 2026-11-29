@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/focus"
 )
@@ -36,5 +39,34 @@ func TestASizeCutPageKeepsACarriedSessionHeld(t *testing.T) {
 	// of A up to W, so A resumes at W.
 	if next := umNextCursor(read, cur, a2, 1, map[string]umPos{}, map[int]umPos{0: a2}, false); next.Held[a.String()] != (umPos{}) {
 		t.Fatalf("with no cut A is still held: %+v", next.Held)
+	}
+}
+
+// TestARowsTextIsThePasteReadOff: a message the owner typed around a paste
+// the CLI wrapped is drawn as the owner's words and the paste's body, with
+// the wrapper's tags gone (cctranscript.PastedPlainText, the one reader) —
+// measured on a paste INSIDE typed text, the shape a whole-message unwrap
+// cannot read.
+func TestARowsTextIsThePasteReadOff(t *testing.T) {
+	text := "use this list please\n\n<pasted_content id=\"9a2f\">\nfirst item\nsecond item\n</pasted_content id=\"9a2f\">\nand tell me when done"
+	u := umSession{ls: liveSession{sub: focus.MirrorSubject("5a0b1c2d-p")},
+		rows: []umRow{{ref: "line:1", at: time.UnixMilli(5000), text: text, newest: true}}}
+	raw := umAnswer([]umSession{u}, umCursor{W: umPos{AtMs: 1, inclusive: true}}, 10, nil, "covered")
+	var out struct {
+		Sessions []struct {
+			Rows [][]any `json:"rows"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out.Sessions) != 1 || len(out.Sessions[0].Rows) != 1 {
+		t.Fatalf("answer: %s", raw)
+	}
+	got := out.Sessions[0].Rows[0][2].(string)
+	if strings.Contains(got, "pasted_content") {
+		t.Fatalf("the wrapper is still in the row: %q", got)
+	}
+	for _, want := range []string{"use this list please", "first item second item", "and tell me when done"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("row text %q lacks %q", got, want)
+		}
 	}
 }

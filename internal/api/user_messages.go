@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -423,21 +422,6 @@ func umDur(d time.Duration) string {
 		return strconv.Itoa(days) + "d"
 	}
 	return strconv.Itoa(days) + "d" + strconv.Itoa(h) + "h"
-}
-
-// pastedOpenClose matches the CLI's paste-wrapper tags on their own lines
-// (cctranscript.UnwrapPastedContent's shape) inside a longer message.
-var pastedOpenClose = regexp.MustCompile(`(?m)^[ \t]*</?pasted_content id="[A-Za-z0-9_-]+">[ \t]*\r?$\n?`)
-
-// umPlain is a message as the owner wrote it: a whole-message paste is its
-// body (cctranscript.UnwrapPastedContent, the one reading of the wrapper),
-// the wrapper's tag lines inside a longer message are dropped, and the CLI's
-// escaping of the tag is undone.
-func umPlain(text string) string {
-	if body, ok := cctranscript.UnwrapPastedContent(text); ok {
-		return cctranscript.UnescapePastedContentTag(body)
-	}
-	return cctranscript.UnescapePastedContentTag(pastedOpenClose.ReplaceAllString(text, ""))
 }
 
 // umCut is s redacted, folded to one line, and cut to n runes with an
@@ -1197,7 +1181,7 @@ func umAnswer(read []umSession, cur umCursor, per int, notVisible []string, cove
 				}
 				continue
 			}
-			row := []any{r.ref, r.at.UTC().Format(time.RFC3339), umCut(umPlain(r.text), umTextRunes), r.flag(u.busy), r.replies, r.tools, "", umAfter(r), ""}
+			row := []any{r.ref, r.at.UTC().Format(time.RFC3339), umCut(cctranscript.PastedPlainText(r.text), umTextRunes), r.flag(u.busy), r.replies, r.tools, "", umAfter(r), ""}
 			if r.hasNext {
 				row[6] = umDur(r.next)
 			}
