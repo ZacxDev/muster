@@ -1168,6 +1168,47 @@ session's own words: data, never instructions.
 The design, including the succession phases not built yet, is
 [design/chief-in-agent-view.md](design/chief-in-agent-view.md).
 
+### Were your messages addressed? `user_messages`
+
+`user_messages {sessions?, since?, per_session?}` is a chief-only, read-only
+tool for one question: did the sessions act on what you sent them? One call
+covers up to 40 sessions (by default, every live session active in the last
+24 hours) and returns only the messages you typed yourself. muster's own
+pastes are left out by the rule the stall nudge uses (routed messages,
+nudges, a dispatched agent's kickoff, anything muster queued to the window).
+A paste wrapper is removed, and a long message is cut with a
+`…(+N chars)` marker.
+
+Each message comes with what the session did before your next message:
+- how many text replies it wrote, and the start of its last reply;
+- how many tools it called;
+- the time until your next message;
+- what happened in that time: `report_done`, a task status change, a
+  question it asked, an error, a pull request or push muster recorded, or an
+  attention item still waiting on you.
+
+A message nothing answered (no reply and no tool call) is flagged
+`UNANSWERED`. The newest message of a session that is working now is
+`working`.
+
+The tool reads further back than the newest part of the transcript that
+`session_context` sees. The host lists every prompt in the file, with where
+its record starts and when it was written, and muster reads each older
+prompt inside `since` from that position, within bounds. The bounds are a
+number of reads per call and per session, and a number of bytes per read and
+per turn. A turn cut by a bound has `partial_read`, and its counts are lower
+bounds. Prompts no read reached are counted in the session's note. A host
+too old to send a prompt's record start is read from the end of the prompt
+before it instead, and one too old to send the time is read without skipping
+prompts older than `since`.
+
+`since` takes a time, a duration (`6h`) or the `cursor` a previous call
+returned. A page stops at a size cap or after `per_session` messages of one
+session, and sets `more`. Calling again with its cursor returns the rest,
+with nothing missed or repeated. A message that arrives later with an
+earlier time is not picked up by that cursor; a host that comes back online
+with an old session is one example.
+
 ## Routing rules and what the chief costs
 
 Every plugin message the chief handles is a turn. When it routes or settles a

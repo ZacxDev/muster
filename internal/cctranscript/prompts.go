@@ -17,6 +17,21 @@ type PromptRef struct {
 	Line int64 `json:"line"`
 	// Text is the prompt's first non-blank line, capped at MaxPromptRefText.
 	Text string `json:"text"`
+	// Start is the byte offset where the prompt's record BEGINS (the end of
+	// the line before it): a read resumed there (mirror's watch offset) opens
+	// on this prompt, its whole text included — which Line cannot give, as it
+	// is already past the record. 0 for the file's first line and from a host
+	// that predates the field (Line > 0 tells the two apart: a reader with no
+	// Start falls back to the previous prompt's Line).
+	//
+	// 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS, like the index
+	// itself: an older muster ignores it, an older host never sends it.
+	Start int64 `json:"start,omitempty"`
+	// At is the prompt's own timestamp (its record's, Unix ms: Event.PromptAt),
+	// 0 when the record has none and from a host that predates the field. It
+	// lets a reader skip prompts older than what it asks for without reading
+	// them (internal/api user_messages.go).
+	At int64 `json:"at,omitempty"`
 }
 
 // MaxPromptRefText bounds a PromptRef's Text, in bytes.
@@ -43,12 +58,16 @@ const maxPromptLine = 16 << 20
 func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
 	br := bufio.NewReaderSize(io.NewSectionReader(r, 0, size), 64<<10)
 	var (
-		out  []PromptRef
-		pos  int64
-		line []byte
-		long bool
+		out   []PromptRef
+		pos   int64
+		start int64 // where the line being read began
+		line  []byte
+		long  bool
 	)
 	for {
+		if len(line) == 0 && !long {
+			start = pos
+		}
 		chunk, err := br.ReadSlice('\n')
 		pos += int64(len(chunk))
 		if !long {
@@ -71,7 +90,7 @@ func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
 			if rec, ok := DecodeLine(line[:len(line)-1]); ok {
 				for _, ev := range Events(rec) {
 					if ev.Kind == KindPrompt {
-						out = append(out, PromptRef{Line: pos, Text: Cap(firstLine(ev.Text), MaxPromptRefText)})
+						out = append(out, PromptRef{Line: pos, Text: Cap(firstLine(ev.Text), MaxPromptRefText), Start: start, At: ev.PromptAt})
 					}
 				}
 			}
