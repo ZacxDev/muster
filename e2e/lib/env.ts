@@ -646,9 +646,14 @@ export const pagesThemeWidthConnectPort = port + 499;
 export const officerFullViewPort = port + 504;
 export const officerFullViewConnectPort = port + 505;
 export const officerFullViewSummaryPort = port + 506;
+// tests/chat-queued-preview.spec.ts: an attachment's chip on a message still
+// pending, and a paste block drawn folded — its own uploads-configured server
+// (+507) and fake S3 (+508): clear of the blocks above.
+export const chatPreviewPort = port + 507;
+export const chatPreviewS3Port = port + 508;
 // "Your chief replied" (tests/chief-reply-push.spec.ts): its own e2eterm
 // server, with Web Push on (+510), and the fake chief runtime its turns go to
-// (+511). +507 to +509 are left to a spec in flight beside it.
+// (+511).
 export const chiefReplyPort = port + 510;
 export const chiefReplyFakePort = port + 511;
 export const versionA = 'e2e-a';

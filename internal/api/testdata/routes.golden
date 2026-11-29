@@ -109,6 +109,7 @@ GET /api/officers/runtime-options
 GET /api/officers/types
 GET /api/officers/types/{key}
 GET /api/openrouter/models
+GET /api/pages/{id}/responses
 GET /api/pr-sessions
 GET /api/projects
 GET /api/push/vapid-public-key

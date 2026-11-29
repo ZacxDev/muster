@@ -401,8 +401,23 @@ const sendQueuePreviewClass = "line-clamp-2 text-xs text-fg [overflow-wrap:anywh
 // list's poll does not redraw the rows while it is open (sendQueueScript's
 // menuOpen counts every popover in the list).
 func sendQueuePreview(it SendQueueItem) g.Node {
+	// 🔴 DRAWN AS THE TRANSCRIPT WILL DRAW IT: the text typed, each attachment
+	// as its chip (refsRow: the transcript's attachmentChip) and the paste
+	// wrapper's tags off (messageSnippet) — never the raw `[attached: …]` line
+	// with its signed link and curl command. The chips sit beside the preview,
+	// never inside its button (a chip holds a link and a button of its own).
+	// The text is the server's preview (cut short, sendQueuePreview); the
+	// chips are read from the whole message, whose lines the cut cannot break.
+	text, refs := messageSnippet(it.Preview)
+	if it.Body != "" {
+		_, refs = messageSnippet(it.Body)
+	}
+	label := text
+	if label == "" && len(refs) > 0 {
+		label = refs[0].Name
+	}
 	if it.Body == "" {
-		return P(Class(sendQueuePreviewClass), g.Text(it.Preview))
+		return g.Group([]g.Node{g.If(text != "", P(Class(sendQueuePreviewClass), g.Text(text))), refsRow(refs)})
 	}
 	full := SendQueueFullID(it.ID)
 	return g.Group([]g.Node{
@@ -411,11 +426,12 @@ func sendQueuePreview(it SendQueueItem) g.Node {
 			g.Attr("popovertarget", full),
 			g.Attr("aria-haspopup", "dialog"),
 			g.Attr("aria-controls", full),
-			g.Attr("aria-label", SendQueueFullLabel+": "+it.Preview),
+			g.Attr("aria-label", SendQueueFullLabel+": "+label),
 			g.Attr("data-queue-full-open", ""),
 			Class("block min-h-[44px] w-full cursor-pointer rounded-lg text-left hover:bg-s2 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-			Span(Class(sendQueuePreviewClass), g.Text(it.Preview)),
+			Span(Class(sendQueuePreviewClass), g.Text(label)),
 		),
+		refsRow(refs),
 		Div(
 			ID(full),
 			g.Attr("popover", ""),
@@ -423,7 +439,12 @@ func sendQueuePreview(it SendQueueItem) g.Node {
 			g.Attr("aria-label", "The whole message"),
 			g.Attr("data-queue-full", ""),
 			Class("m-auto max-h-[70dvh] w-[min(90vw,32rem)] overflow-y-auto rounded-xl border-0 bg-s1 p-3 text-fg shadow-lg ring-1 ring-line"),
-			P(g.Attr("data-queue-full-text", ""), Class("whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"), g.Text(it.Body)),
+			// The whole message as its bubble will show it (promptBody: chips,
+			// a paste folded) …
+			Div(g.Attr("data-queue-full-render", ""), Class("text-sm [overflow-wrap:anywhere]"), promptBody(it.Body)),
+			// … and as it is, unseen: what Copy message copies
+			// (sendQueueScript reads data-queue-full-text).
+			P(g.Attr("data-queue-full-text", ""), g.Attr("hidden", ""), g.Text(it.Body)),
 			Div(Class("mt-2 flex justify-end"),
 				Button(Type("button"), g.Attr("popovertarget", full), g.Attr("popovertargetaction", "hide"),
 					Class("press min-h-[44px] rounded-lg px-3 text-sm font-semibold text-fg2 ring-1 ring-inset ring-line transition hover:bg-s2"),

@@ -28,10 +28,10 @@ place that owns its subject, so it cannot go stale behind the code.
   (including why a green `go test ./...` without a database means nothing);
   [docs/development.md](docs/development.md) runs muster from source.
 - **CI is where a change is validated.** `.github/workflows/ci.yml` runs every
-  job on each pull request. Everything it runs can also run locally
-  (CONTRIBUTING.md lists it); while iterating, prefer the tests your change
-  touches (a package, a single test, a single script), and treat CI's run on
-  the pull request as the full check: read its result there.
+  job on each pull request, and that run is the full check: read its result
+  there. Locally, run only the tests your change touches (a single test, a
+  single script), once.
+- **Tests must not hammer the disk or the CPU** of the machine they run on: [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-do-not-load-the-machine).
 - **This repository is public.** Run `make leakscan` before you push: no
   credentials, private hostnames or addresses, personal names or dates in code,
   commits or pull request text ([CONTRIBUTING.md](CONTRIBUTING.md#the-leak-gate)).
