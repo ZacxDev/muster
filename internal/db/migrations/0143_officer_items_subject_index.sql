@@ -27,7 +27,7 @@
 --
 -- ROLLBACK (no image rollback needed; any image runs with or without it):
 --   DROP INDEX IF EXISTS public.officer_items_subject_ever;
---   DELETE FROM schema_migrations WHERE version = 142;
+--   DELETE FROM schema_migrations WHERE version = 143;
 
 SET LOCAL lock_timeout = '3s';
 
