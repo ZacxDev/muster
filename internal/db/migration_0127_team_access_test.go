@@ -32,7 +32,7 @@ var ownedAfter0127 = []string{
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
 	"session_wakes",                                 // 0177
-	"plugin_content_sets", "plugin_content_entries", // 0195
+	"plugin_content_sets", "plugin_content_entries", // 0196
 }
 
 // sharedAfter0127 is every share-class table a migration AFTER 0127 shares
@@ -43,7 +43,7 @@ var sharedAfter0127 = []string{
 	"officer_public_branches",                       // 0138
 	"officer_connector_blocks",                      // 0148
 	"officer_pr_queue",                              // 0169
-	"plugin_content_sets", "plugin_content_entries", // 0195
+	"plugin_content_sets", "plugin_content_entries", // 0196
 }
 
 func TestMigration0127TeamAccess(t *testing.T) {

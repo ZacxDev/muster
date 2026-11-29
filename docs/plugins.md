@@ -1712,7 +1712,7 @@ From the owner's mirrored sessions:
 An owner who has already written a calendar of posts approves it **once**,
 as a **content set**, and the officer bound to the set's plugin posts each
 entry on its day with no click per post. The rules live in
-`internal/plugins/content_sets.go`; the schema is migration 0195.
+`internal/plugins/content_sets.go`; the schema is migration 0196.
 
 A set belongs to one plugin (bound to an officer, with draft checks) and that
 officer. It has a title, an expiry (at most **180 days**), a **veto window**

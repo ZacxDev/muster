@@ -993,7 +993,7 @@ func TestATokensScopeIsStoredAndReadBack(t *testing.T) {
 	if got, err := w.s.Authenticate(sysCtx(), au); err != nil || got.Scope != ScopeAccountUsage {
 		t.Fatalf("Authenticate an account-usage token: %+v %v", got, err)
 	}
-	// Migration 0195: the content-sets scope is stored and read back.
+	// Migration 0196: the content-sets scope is stored and read back.
 	cs, csRec, err := w.s.Create(as(w.a, authz.RoleMember), "content", 0, ScopeContentSets)
 	if err != nil || csRec.Scope != ScopeContentSets {
 		t.Fatalf("a content-sets mint: %+v %v", csRec, err)

@@ -8,7 +8,7 @@ import (
 	"github.com/ZacxDev/muster/internal/users"
 )
 
-// Migration 0195 — approved content sets: the triggers that are the second
+// Migration 0196 — approved content sets: the triggers that are the second
 // guard behind internal/plugins content_sets.go.
 
 // contentFixture is user 1's plugin, a pending content set of it and one
@@ -25,7 +25,7 @@ func newContentFixture(t *testing.T, name string) *contentFixture {
 	f := newRLSFixture(t, name)
 	c := &contentFixture{f: f, one: asUser(f.base, 1)}
 	c.plugin = scanID(c.one, t, f.pool, `INSERT INTO plugins (name, label, token_hash, data_scope, capabilities, deliver_to)
-		VALUES ('example-relay', 'Relay', 'h-0195', 'example', '{messages,draft_checks}', 'officer:marketing:example') RETURNING id`)
+		VALUES ('example-relay', 'Relay', 'h-0196', 'example', '{messages,draft_checks}', 'officer:marketing:example') RETURNING id`)
 	c.set = scanID(c.one, t, f.pool, `INSERT INTO plugin_content_sets (plugin_id, officer, title, set_sha256, expires_at)
 		VALUES ($1, 'marketing:example', 'Posts', repeat('a', 64), now() + interval '30 days') RETURNING id`, c.plugin)
 	c.entry = scanID(c.one, t, f.pool, `INSERT INTO plugin_content_entries (set_id, key, venue, target_kind, body, body_sha256, post_on, tz)
@@ -44,11 +44,11 @@ func (c *contentFixture) exec(ctx context.Context, q string, args ...any) error 
 	return err
 }
 
-// TestMigration0195ContentSetRows: the shapes the CHECKs hold (a body's hash
+// TestMigration0196ContentSetRows: the shapes the CHECKs hold (a body's hash
 // must be its own, a set lives at most 180 days, a draft names an entry only
 // as an outbound post), and who requested a set is the database's word.
-func TestMigration0195ContentSetRows(t *testing.T) {
-	c := newContentFixture(t, "ms_0195_rows")
+func TestMigration0196ContentSetRows(t *testing.T) {
+	c := newContentFixture(t, "ms_0196_rows")
 	var requested *int64
 	if err := c.f.pool.QueryRow(c.one, `SELECT requested_by_user FROM plugin_content_sets WHERE id = $1`, c.set).Scan(&requested); err != nil ||
 		requested == nil || *requested != 1 {
@@ -77,10 +77,10 @@ func TestMigration0195ContentSetRows(t *testing.T) {
 	}
 }
 
-// TestMigration0195ContentSetGuard: a set's terms are fixed, its status moves
+// TestMigration0196ContentSetGuard: a set's terms are fixed, its status moves
 // only forward, and its binding changes only with its approval.
-func TestMigration0195ContentSetGuard(t *testing.T) {
-	c := newContentFixture(t, "ms_0195_set_guard")
+func TestMigration0196ContentSetGuard(t *testing.T) {
+	c := newContentFixture(t, "ms_0196_set_guard")
 	for name, q := range map[string]string{
 		"its title":            `UPDATE plugin_content_sets SET title = 'Other' WHERE id = $1`,
 		"its veto window":      `UPDATE plugin_content_sets SET veto_hours = 0 WHERE id = $1`,
@@ -120,12 +120,12 @@ func TestMigration0195ContentSetGuard(t *testing.T) {
 	}
 }
 
-// TestMigration0195ContentEntryGuard: an entry's post never changes; its
+// TestMigration0196ContentEntryGuard: an entry's post never changes; its
 // media change only while it can still go out; a veto and a consumption are
 // set once; a consumption needs an approved set and bound media; and who
 // bound the media is the database's word.
-func TestMigration0195ContentEntryGuard(t *testing.T) {
-	c := newContentFixture(t, "ms_0195_entry_guard")
+func TestMigration0196ContentEntryGuard(t *testing.T) {
+	c := newContentFixture(t, "ms_0196_entry_guard")
 	for name, q := range map[string]string{
 		"its body (and hash)": `UPDATE plugin_content_entries SET body = 'Adiós', body_sha256 = encode(sha256(convert_to('Adiós', 'UTF8')), 'hex') WHERE id = $1`,
 		"its day":             `UPDATE plugin_content_entries SET post_on = '2000-01-14' WHERE id = $1`,
@@ -205,12 +205,12 @@ func TestMigration0195ContentEntryGuard(t *testing.T) {
 	}
 }
 
-// TestMigration0195TeamApproverRule: on a TEAM's set, the team itself never
+// TestMigration0196TeamApproverRule: on a TEAM's set, the team itself never
 // approves it, and the manager who requested it does not either (42501, the
 // draft-approver hint); another manager does. CONTROL: a person approves
-// their own set (TestMigration0195ContentSetGuard).
-func TestMigration0195TeamApproverRule(t *testing.T) {
-	l := newLendFixture(t, "ms_0195_team_rule")
+// their own set (TestMigration0196ContentSetGuard).
+func TestMigration0196TeamApproverRule(t *testing.T) {
+	l := newLendFixture(t, "ms_0196_team_rule")
 	f := l.f
 	mgr2 := scanID(f.mig, t, f.pool, `INSERT INTO users (role, display_name) VALUES ('member', 'p') RETURNING id`)
 	if err := l.store.SetTeamMember(f.base, users.Actor{UserID: 1, Via: authz.ViaSession}, l.team, mgr2, authz.TeamManager); err != nil {
@@ -218,7 +218,7 @@ func TestMigration0195TeamApproverRule(t *testing.T) {
 	}
 	asTeam := teamActing(f, l.team, authz.ViaOfficer)
 	plugin := scanID(authz.System(f.base), t, f.pool, `INSERT INTO plugins (owner_id, name, label, token_hash, data_scope, capabilities)
-		VALUES ($1, 'team-relay', 'Relay', 'h-0195-team', 'example', '{messages,draft_checks}') RETURNING id`, l.team)
+		VALUES ($1, 'team-relay', 'Relay', 'h-0196-team', 'example', '{messages,draft_checks}') RETURNING id`, l.team)
 	// the first manager requests it (a manager writes a team's rows)
 	set := scanID(l.as(t, l.mgr), t, f.pool, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256, expires_at)
 		VALUES ($1, $2, 'marketing:example', 'Team posts', repeat('a', 64), now() + interval '30 days') RETURNING id`, l.team, plugin)
@@ -237,12 +237,12 @@ func TestMigration0195TeamApproverRule(t *testing.T) {
 	}
 }
 
-// TestMigration0195ExpiryIsAbsoluteAcrossDST (round 2): a set's longest life
+// TestMigration0196ExpiryIsAbsoluteAcrossDST (round 2): a set's longest life
 // is 180×24 hours of ABSOLUTE time, as Go computes the default expiry — also
 // in a session whose time zone has DST, across a DST change (spring forward
 // between February and July in America/Winnipeg). One second more is refused.
-func TestMigration0195ExpiryIsAbsoluteAcrossDST(t *testing.T) {
-	c := newContentFixture(t, "ms_0195_dst")
+func TestMigration0196ExpiryIsAbsoluteAcrossDST(t *testing.T) {
+	c := newContentFixture(t, "ms_0196_dst")
 	tx, err := c.f.pool.Begin(c.one)
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// APPROVED CONTENT SETS (migration 0195, docs/plugins.md "Approved content
+// APPROVED CONTENT SETS (migration 0196, docs/plugins.md "Approved content
 // sets"): an owner approves a set of scheduled posts ONCE, and the officer
 // bound to the set's plugin then posts each one on its day with no click per
 // post.
@@ -52,7 +52,7 @@ import (
 // officer (internal/api refuses that first) and, on a team, never by whoever
 // requested it (the content_set_guard trigger, and internal/api first).
 
-// Content set statuses (0195's CHECK).
+// Content set statuses (0196's CHECK).
 const (
 	ContentSetPending   = "pending"
 	ContentSetApproved  = "approved"
@@ -63,7 +63,7 @@ const (
 // Bounds of a content set.
 const (
 	// MaxContentSetDays is the longest a set may live, as absolute time
-	// (MaxContentSetDays*24 hours: 0195's CHECK says 4320 hours, never
+	// (MaxContentSetDays*24 hours: 0196's CHECK says 4320 hours, never
 	// calendar days, which a DST change makes an hour short).
 	MaxContentSetDays = 180
 	// DefaultVetoHours and MaxVetoHours bound an entry's veto window.

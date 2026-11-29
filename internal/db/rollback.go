@@ -403,13 +403,13 @@ const fleetActionsMigrationVersion = 158
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const sessionWakesMigrationVersion = 177
 
-// contentSetsMigrationVersion is 0195: plugin_content_sets and
+// contentSetsMigrationVersion is 0196: plugin_content_sets and
 // plugin_content_entries (approved content sets, internal/plugins
 // content_sets.go), owned and under row-level security in plugin_messages'
 // share class; same treatment again, re-applied when plugin_content_sets
 // exists (the one migration creates both). Its body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const contentSetsMigrationVersion = 195
+const contentSetsMigrationVersion = 196
 
 // officerChatCardsMigrationVersion is 0160: officer_chat_cards (the confirm
 // cards an officer asks for in a person's chat with it, internal/officers/

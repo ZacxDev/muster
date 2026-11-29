@@ -1,4 +1,4 @@
--- muster 0195 — APPROVED CONTENT SETS: AN OWNER APPROVES A SET OF SCHEDULED
+-- muster 0196 — APPROVED CONTENT SETS: AN OWNER APPROVES A SET OF SCHEDULED
 -- POSTS ONCE (internal/plugins content_sets.go; docs/plugins.md "Approved
 -- content sets").
 --
@@ -46,7 +46,7 @@
 -- writes their own rows; a team's rows are read by its operators and managers
 -- and written by its managers.
 --
--- Must apply after its predecessor, 0194_officer_charter_summary (the
+-- Must apply after its predecessor, 0195_outbound_media_ten (the
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image reads none of it.
@@ -71,7 +71,7 @@
 --   DROP TABLE IF EXISTS public.plugin_content_sets;
 --   DROP FUNCTION IF EXISTS public.muster_content_set_guard();
 --   DROP FUNCTION IF EXISTS public.muster_content_entry_guard();
---   DELETE FROM schema_migrations WHERE version = 195;
+--   DELETE FROM schema_migrations WHERE version = 196;
 
 SET LOCAL lock_timeout = '3s';
 
