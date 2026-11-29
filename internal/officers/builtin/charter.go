@@ -50,6 +50,10 @@ type Charter struct {
 	// SummaryFailed says the last attempt at THIS version failed (its
 	// error is recorded; Summary, if any, is an earlier version's).
 	SummaryFailed bool
+	// ManagedSource is where the type is managed in git (managed.go), ""
+	// when it is not: SetCharter then refuses, and the page says where to
+	// change it instead of drawing the editor.
+	ManagedSource string
 }
 
 // SummaryCurrent reports whether c's summary was written from its current
@@ -64,10 +68,11 @@ func (s *Store) CharterOf(ctx context.Context, owner int64, officer string) (Cha
 	err := s.pool.QueryRow(ctx, `SELECT t.key, t.charter, t.charter_version, d.charter_briefed,
 			(SELECT count(*) FROM officer_defs d2 WHERE d2.owner_id = d.owner_id AND d2.type_key = d.type_key),
 			t.charter_summary, t.charter_summary_version,
-			t.charter_summary_error IS NOT NULL AND t.charter_summary_attempt_version = t.charter_version
+			t.charter_summary_error IS NOT NULL AND t.charter_summary_attempt_version = t.charter_version,
+			coalesce(t.managed_source, '')
 		FROM officer_defs d JOIN officer_types t ON t.owner_id = d.owner_id AND t.key = d.type_key
 		WHERE d.owner_id = $1 AND d.officer = $2`, owner, officer).Scan(&c.TypeKey, &c.Text, &c.Version, &c.Briefed, &c.SharedBy,
-		&c.Summary, &c.SummaryVersion, &c.SummaryFailed)
+		&c.Summary, &c.SummaryVersion, &c.SummaryFailed, &c.ManagedSource)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Charter{}, ErrNotFound
 	}
@@ -100,7 +105,8 @@ func CheckCharter(text string) error {
 // otherwise — PutType's own rule, in the same statement as the write.
 // Answers the version now stored and whether the text changed; ErrNotFound
 // for an officer owner does not declare here, ErrInvalid for a charter
-// CheckCharter refuses.
+// CheckCharter refuses, ManagedError for a type managed in git (0195's lock)
+// whose text it would change.
 func (s *Store) SetCharter(ctx context.Context, owner int64, officer, text string) (version int, changed bool, err error) {
 	if err := CheckCharter(text); err != nil {
 		return 0, false, err

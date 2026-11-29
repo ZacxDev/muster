@@ -75,7 +75,10 @@ import (
 //
 // 57 → 58: `job forget` (job.go), DELETE /api/host-jobs/{name} — forget a
 // job of a host that is gone (its row, runs and schedule).
-const wantVerbCount = 58
+//
+// 58 → 59: `officer type unmanage` (officer.go), DELETE
+// /api/officers/types/{key}/managed — stop managing a type in git (0195).
+const wantVerbCount = 59
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -143,6 +146,8 @@ var wiring = []struct {
 	{"officer type get", []string{"officer", "type", "get", "marketing"}, "GET /api/officers/types/marketing"},
 	{"officer type put", []string{"officer", "type", "put", "marketing", "--charter-file", "-"}, "PUT /api/officers/types/marketing"},
 	{"officer type delete", []string{"officer", "type", "delete", "marketing"}, "DELETE /api/officers/types/marketing"},
+	// A type managed in git (0195): unmark it (an officer-reconcile token).
+	{"officer type unmanage", []string{"officer", "type", "unmanage", "marketing"}, "DELETE /api/officers/types/marketing/managed"},
 	{"officer def ls", []string{"officer", "def", "ls"}, "GET /api/officers/defs"},
 	{"officer def put", []string{"officer", "def", "put", "marketing:example"}, "PUT /api/officers/defs/marketing:example"},
 	{"officer def delete", []string{"officer", "def", "delete", "marketing:example"}, "DELETE /api/officers/defs/marketing:example"},
@@ -340,6 +345,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/officers/types/marketing", http.StatusOK, `{"key":"marketing"}`)
 			h.json("PUT /api/officers/types/marketing", http.StatusOK, `{"key":"marketing","charter_version":1}`)
 			h.json("DELETE /api/officers/types/marketing", http.StatusOK, `{"deleted":"marketing"}`)
+			h.json("DELETE /api/officers/types/marketing/managed", http.StatusOK, `{"key":"marketing","managed":false}`)
 			h.json("GET /api/officers/defs", http.StatusOK, `{"defs":[]}`)
 			h.json("PUT /api/officers/defs/marketing:example", http.StatusOK, `{"officer":"marketing:example"}`)
 			h.json("DELETE /api/officers/defs/marketing:example", http.StatusOK, `{"deleted":"marketing:example"}`)

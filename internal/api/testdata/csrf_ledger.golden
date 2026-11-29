@@ -13,6 +13,7 @@ bearer-only DELETE /api/officers/defs/{officer}
 bearer-only DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}
 bearer-only DELETE /api/officers/defs/{officer}/schedules/{name}
 bearer-only DELETE /api/officers/types/{key}
+bearer-only DELETE /api/officers/types/{key}/managed
 bearer-only DELETE /api/tasks/{id}
 bearer-only DELETE /api/tasks/{id}/comments/{cid}
 bearer-only DELETE /api/tokens/{id}

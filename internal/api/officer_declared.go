@@ -1218,12 +1218,24 @@ func declaredStoreRefusal(err error) (code int, msg string, ok bool) {
 		return http.StatusConflict, "every instance name for that id is taken; choose another id", true
 	case errors.Is(err, builtin.ErrTypeShared):
 		return http.StatusConflict, "another of your officers runs on this officer's type, so its charter is not changed here: " + err.Error(), true
+	case errors.Is(err, builtin.ErrManaged):
+		// Its type is managed in git (builtin managed.go): the edit is made
+		// there, at the source the error names.
+		return http.StatusLocked, err.Error(), true
+	case errors.Is(err, builtin.ErrManageRefused):
+		return http.StatusForbidden, ManageNeedsReconcilerRefusal, true
 	}
 	return 0, "", false
 }
 
 // declaredStoreErr answers a store error of the declared-officer API.
 func (s *Server) declaredStoreErr(w http.ResponseWriter, err error) {
+	// A type managed in git: the admin API's whole 423 body (its key and
+	// managed_source beside the sentence), as PUT …/types answers it.
+	if errors.Is(err, builtin.ErrManaged) {
+		s.adminStoreErr(w, "officer", err)
+		return
+	}
 	if code, msg, ok := declaredStoreRefusal(err); ok {
 		s.writeJSON(w, code, map[string]any{"error": msg})
 		return
@@ -1394,7 +1406,11 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 		return declaredInvalid{err}
 	}
 	before, _ := s.officerRT.declaredView(owner, id)
-	if _, err := s.officerStore.UpdateDeclared(ctx, owner, id, s.declaredWriteOf(in, d)); err != nil {
+	w := s.declaredWriteOf(in, d)
+	// A replace that names no name keeps the type's (never renames it to the
+	// id, which a create falls back to).
+	w.KeepName = strings.TrimSpace(in.Name) == ""
+	if _, err := s.officerStore.UpdateDeclared(ctx, owner, id, w); err != nil {
 		return err
 	}
 	s.logger.Printf("officers: user %d replaced officer %s of owner %d in the database", authz.MustFrom(ctx).UserID, id, owner)

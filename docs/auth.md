@@ -1418,13 +1418,20 @@ Two endpoints help with personal tokens:
   your Claude accounts' utilization and who used them, and **nothing else**
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
+- **Officer types from git only** (`officer-reconcile`): the officer type
+  routes (`GET /api/officers/types`, `GET`/`PUT /api/officers/types/{key}`,
+  `DELETE /api/officers/types/{key}/managed`) and **nothing else**. It is the
+  only token that writes a type [managed in git](officers-builtin.md#a-type-managed-in-git),
+  marks one managed or unmarks it; a full-access token reads those types and is
+  refused their change. Give it to the reconciler that puts charters from a
+  repository.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"officer-reconcile"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and

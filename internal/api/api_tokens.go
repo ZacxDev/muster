@@ -166,6 +166,10 @@ const AgentCreateTokenRefusal = "an agent-create token reaches only " + apiAgent
 // route other than GET /api/cc-accounts/usage.
 const AccountUsageTokenRefusal = "an account-usage token reaches only GET " + CCAccountUsagePath + "; use a full-access token for anything else"
 
+// OfficerReconcileTokenRefusal is the 403 body an officer-reconcile token gets
+// on any route other than the officer type routes.
+const OfficerReconcileTokenRefusal = "an officer-reconcile token reaches only " + officerReconcileRoutesText + "; use a full-access token for anything else"
+
 // scopedTokenRefusal is the 403 body for a token of scope refused on the route
 // matched by pattern: ONE function, so each scope's sentence names what that
 // scope actually reaches and what to mint instead.
@@ -177,6 +181,8 @@ func scopedTokenRefusal(scope, pattern string) string {
 		return AgentCreateTokenRefusal
 	case scope == apitokens.ScopeAccountUsage:
 		return AccountUsageTokenRefusal
+	case scope == apitokens.ScopeOfficerReconcile:
+		return OfficerReconcileTokenRefusal
 	}
 	return ScopedTokenRefusal
 }
@@ -195,6 +201,10 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// The account-usage scope (migration 0109): the one read a usage reader
 	// needs (cc_usage.go). A full token reaches it too.
 	apitokens.ScopeAccountUsage: {"GET " + CCAccountUsagePath: true},
+	// The officer-reconcile scope (migration 0195): a git reconciler's token,
+	// the officer type routes and nothing else (officer_admin.go). A full
+	// token reaches them too, but only this one writes a managed type.
+	apitokens.ScopeOfficerReconcile: officerReconcileRoutes,
 }
 
 // explicitScopeRoutes are the patterns a FULL token does not reach: each is
@@ -370,6 +380,7 @@ const (
 	scopeLabelSummary      = "Bar summary only"
 	scopeLabelAgentCreate  = "Start agents only"
 	scopeLabelAccountUsage = "Read Claude usage only"
+	scopeLabelReconcile    = "Officer types from git only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -386,7 +397,8 @@ const (
 var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelSummary + ": GET " + attentionSummaryPath + "\n" +
 	scopeLabelAgentCreate + ": POST /api/agents\n" +
-	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath
+	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath + "\n" +
+	scopeLabelReconcile + ": " + officerReconcileRoutesText
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -398,6 +410,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelAgentCreate
 	case apitokens.ScopeAccountUsage:
 		return scopeLabelAccountUsage
+	case apitokens.ScopeOfficerReconcile:
+		return scopeLabelReconcile
 	}
 	return scopeLabelSummary
 }
@@ -444,6 +458,8 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelAgentCreate + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5">
 ` + scopeLabelAccountUsage + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeOfficerReconcile + `" class="h-5 w-5">
+` + scopeLabelReconcile + `</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",

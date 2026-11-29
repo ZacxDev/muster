@@ -98,6 +98,7 @@ officer type delete
 officer type get
 officer type ls
 officer type put
+officer type unmanage
 officer usage
 plugins deliver-to
 plugins retry
@@ -139,7 +140,9 @@ whoami"
 # 52 -> 54: `asks log` and `asks summary` (reading the ask log, docs/asks.md).
 # 54 -> 57: `job list|runs|run` (scheduled host jobs, docs/host-jobs.md).
 # 57 -> 58: `job forget` (forget a job of a host that is gone).
-WANT_COUNT=58
+# 58 -> 59: `officer type unmanage` (stop managing an officer type in git,
+#   migration 0195; an officer-reconcile token only).
+WANT_COUNT=59
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

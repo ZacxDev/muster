@@ -40,6 +40,7 @@ DELETE /api/officers/defs/{officer}
 DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}
 DELETE /api/officers/defs/{officer}/schedules/{name}
 DELETE /api/officers/types/{key}
+DELETE /api/officers/types/{key}/managed
 DELETE /api/tasks/{id}
 DELETE /api/tasks/{id}/comments/{cid}
 DELETE /api/tokens/{id}

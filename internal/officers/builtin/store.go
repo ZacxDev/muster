@@ -41,19 +41,26 @@ type Type struct {
 }
 
 // PutType creates or replaces type t for owner. A changed charter bumps
-// charter_version; an unchanged one keeps it.
+// charter_version; an unchanged one keeps it. A managed type (managed.go)
+// refuses a change: ManagedError, through classify.
 func (s *Store) PutType(ctx context.Context, owner int64, t Type) error {
 	policy := t.Policy
 	if len(policy) == 0 {
 		policy = json.RawMessage(`{}`)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO officer_types (owner_id, key, name, charter, policy) VALUES ($1, $2, $3, $4, $5)
+	if _, err := s.pool.Exec(ctx, putTypeSQL, owner, t.Key, t.Name, t.Charter, policy); err != nil {
+		return classify(err)
+	}
+	return nil
+}
+
+// putTypeSQL is PutType's write ($1 owner, $2 key, $3 name, $4 charter, $5
+// policy), which ReconcileType makes too. Refused on a managed type (0195)
+// unless the transaction is unlockTx's.
+const putTypeSQL = `INSERT INTO officer_types (owner_id, key, name, charter, policy) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (owner_id, key) DO UPDATE SET name = EXCLUDED.name, policy = EXCLUDED.policy, updated_at = now(),
 			charter = EXCLUDED.charter,
-			charter_version = officer_types.charter_version + CASE WHEN officer_types.charter = EXCLUDED.charter THEN 0 ELSE 1 END`,
-		owner, t.Key, t.Name, t.Charter, policy)
-	return err
-}
+			charter_version = officer_types.charter_version + CASE WHEN officer_types.charter = EXCLUDED.charter THEN 0 ELSE 1 END`
 
 // Def is an officer the built-in backend serves.
 type Def struct {

@@ -198,6 +198,9 @@ func (s *Server) teamOfficerDone(w http.ResponseWriter, r *http.Request, team in
 	switch {
 	case errors.Is(err, builtin.ErrInvalid):
 		code, msg = http.StatusBadRequest, err.Error()
+	case errors.Is(err, builtin.ErrManaged):
+		// The type is managed in git: the error names where to change it.
+		code, msg = http.StatusLocked, strings.ToUpper(err.Error()[:1])+err.Error()[1:]+"."
 	case errors.Is(err, builtin.ErrNotFound):
 		// The team exists (teamOfficerWrite found it); the form named a type
 		// it does not have: a bad form, not a missing page.

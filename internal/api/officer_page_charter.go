@@ -127,7 +127,18 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	} else {
 		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="1">Every copy of this officer works from these instructions.</p>`)
 	}
-	if !editable {
+	if c.ManagedSource != "" {
+		// 🔴 MANAGED IN GIT (builtin managed.go): the store refuses a Save, so
+		// the section is READ-ONLY — no editor and no way out on this page.
+		// It says where they are changed, and the one way to stop managing
+		// them: the reconciler's own key (operator decision: no owner-page
+		// hatch, so muster never holds an edit git does not).
+		b.WriteString(`<p class="text-sm text-fg" data-charter-managed="` + esc(c.ManagedSource) + `">` +
+			esc("These instructions are managed in git at "+c.ManagedSource+". To change them, edit them there.") + `</p>` +
+			`<p class="text-xs text-fg2" data-charter-managed-how>` +
+			esc("To stop managing them in git, run `muster officer type unmanage "+c.TypeKey+"` with an officer-reconcile key.") + `</p>`)
+	}
+	if !editable || c.ManagedSource != "" {
 		// 🔴 COLLAPSED FOR A READER TOO: a charter is up to 32768 characters,
 		// and the head's summary says what it does.
 		b.WriteString(`<details class="flex flex-col gap-3" data-charter-body><summary class="` + ui.OfficerDisclosureClass + `">Read them</summary>` +
@@ -275,6 +286,8 @@ func (s *Server) handleOfficerCharter(w http.ResponseWriter, r *http.Request) {
 	version, changed, err := s.officerStore.SetCharter(ctx, sc.Owner, id, text)
 	if err != nil {
 		switch {
+		case errors.Is(err, builtin.ErrManaged):
+			refused(http.StatusLocked, strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
 		case errors.Is(err, builtin.ErrInvalid):
 			refused(http.StatusBadRequest, strings.TrimPrefix(err.Error(), builtin.ErrInvalid.Error()+": "))
 		case errors.Is(err, builtin.ErrNotFound):
