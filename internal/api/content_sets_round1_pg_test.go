@@ -7,6 +7,8 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -541,5 +543,86 @@ func TestTheApprovalPushesTheReviewOnce(t *testing.T) {
 	}
 	if got := reviewPushes(w); len(got) != 1 || !strings.Contains(got[0].Body, "d-001") {
 		t.Fatalf("after the approval: %d review pushes %+v; want exactly 1 naming d-001", len(got), got)
+	}
+}
+
+// TestTappingTheReviewPushOpensTheReview (round 4, Y1): the veto window's push
+// opens the review card on the Asks page — its url answers 200 for the owner
+// with the set's review card on it, and its fragment is that card's id. Red
+// before: the push opened attentionOpenURL(<review key>), which the tap route
+// refuses (it resolves only asks and sessions): a 404.
+func TestTappingTheReviewPushOpensTheReview(t *testing.T) {
+	w := newContentWorldWith(t, outboundFixture{pushes: true})
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
+	w.approveSet(t, cs.ID)
+	w.bindMedia(t, cs.Entries[0].ID, 0, webp(51))
+	got := reviewPushes(w)
+	if len(got) != 1 {
+		t.Fatalf("after the binding: %d review pushes; want 1", len(got))
+	}
+	card := "content-review-" + strconv.FormatInt(cs.ID, 10)
+	path := got[0].Data["url"]
+	var rec *httptest.ResponseRecorder
+	for hop := 0; ; hop++ {
+		rec = w.do("GET", path, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
+		if rec.Code != http.StatusSeeOther && rec.Code != http.StatusFound || hop == 3 {
+			break
+		}
+		path = rec.Header().Get("Location")
+	}
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="`+card+`"`) {
+		t.Fatalf("tapping the review push (%q, last %q): %d; want 200 with the set's review card", got[0].Data["url"], path, rec.Code)
+	}
+	if u, err := url.Parse(path); err != nil || u.Fragment != card {
+		t.Fatalf("the review push opens %q; want the fragment %q (the card)", path, card)
+	}
+}
+
+// TestHeldBackBindingsArePushedWhenTheWindowRolls (round 4, Y2): six
+// media-later entries of an approved set, all bound in one window, push
+// contentReviewBurst times at once and arm ONE trailing push; when the window
+// rolls it names all six — so the owner's lock screen never says fewer posts
+// than are waiting. Red before: nothing was armed, and the last push named
+// d-001..d-003 only.
+func TestHeldBackBindingsArePushedWhenTheWindowRolls(t *testing.T) {
+	w := newContentWorldWith(t, outboundFixture{pushes: true})
+	var trailing []func()
+	var delays []time.Duration
+	w.srv.contentReviewAfter = func(d time.Duration, f func()) { delays, trailing = append(delays, d), append(trailing, f) }
+	keys := []string{"d-001", "d-002", "d-003", "d-004", "d-005", "d-006"}
+	var ins []contentEntryIn
+	for _, k := range keys {
+		ins = append(ins, entry(k, "Post "+k+"."))
+	}
+	cs := w.createSet(t, 24, 6, ins...)
+	w.approveSet(t, cs.ID)
+	for i, e := range cs.Entries {
+		w.bindMedia(t, e.ID, 0, webp(byte(60+i)))
+	}
+	got := reviewPushes(w)
+	if len(got) != contentReviewBurst {
+		t.Fatalf("six bindings in one window: %d review pushes; want %d at once", len(got), contentReviewBurst)
+	}
+	if strings.Contains(got[len(got)-1].Body, "d-004") {
+		t.Fatalf("control: the burst's last push already names d-004 (%q): the hold-back did not hold", got[len(got)-1].Body)
+	}
+	if len(trailing) != 1 || delays[0] <= 0 || delays[0] > pushOwnerWindow {
+		t.Fatalf("three held-back bindings armed %d trailing pushes (delays %v); want exactly 1 within %s", len(trailing), delays, pushOwnerWindow)
+	}
+	start := time.Now()
+	w.srv.now = func() time.Time { return start.Add(pushOwnerWindow + time.Second) }
+	trailing[0]()
+	got = reviewPushes(w)
+	if len(got) != contentReviewBurst+1 {
+		t.Fatalf("after the window rolled: %d review pushes; want %d", len(got), contentReviewBurst+1)
+	}
+	last := got[len(got)-1]
+	if !strings.Contains(last.Body, "6 scheduled posts") || last.Tag != contentReviewTag(cs.ID) {
+		t.Fatalf("the trailing push %q (tag %q); want it to count 6 posts under the set's one tag", last.Body, last.Tag)
+	}
+	for _, k := range keys {
+		if !strings.Contains(last.Body, k) {
+			t.Errorf("the trailing push does not name %s: %q", k, last.Body)
+		}
 	}
 }

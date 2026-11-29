@@ -383,9 +383,13 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 
 // contentReviewBurst is how many review pushes one SET may send per
 // pushOwnerWindow (s.contentReviewLimit, keyed by set): past it a binding
-// still moves the item on the Asks page, but pushes nothing until the window
-// rolls — so a flood of re-bindings cannot spend the owner's shared cap
-// (pushOwnerBurst), which every other notification shares.
+// still moves the item on the Asks page and pushes nothing at once — so a
+// flood of re-bindings cannot spend the owner's shared cap (pushOwnerBurst),
+// which every other notification shares. 🔴 A HELD-BACK BINDING IS NEVER
+// DROPPED: the first one held back arms ONE trailing push for when the window
+// rolls (contentReviewTrailing), which reads the set then and names every
+// entry in its window — so the last push on the owner's lock screen never
+// names fewer entries than are waiting.
 const contentReviewBurst = 3
 
 // contentReviewTag is set id's ONE notification tag: each review push of a
@@ -404,6 +408,11 @@ func contentReviewTag(id int64) string {
 // contentReviewBurst per set per window. Read as ctx's principal; a set it
 // cannot read pushes nothing. s.contentReviewPushed holds one key per set
 // (the last pushed), so it is bounded by the number of sets.
+//
+// Its tap opens the item on the Asks page (it.Link), as a fleet proposal's
+// and an officer decision's push open their own pages: the tap route
+// (attentionOpenURL) resolves only asks and sessions, and a review is
+// neither.
 func (s *Server) notifyContentReview(ctx context.Context, id int64) {
 	ps, ok := s.contentStore()
 	if !ok {
@@ -417,15 +426,40 @@ func (s *Server) notifyContentReview(ctx context.Context, id int64) {
 		if last, ok := s.contentReviewPushed.Load(cs.ID); ok && last == it.Key {
 			continue
 		}
-		if ok, _ := s.contentReviewLimit.allow(cs.ID, s.now()); !ok {
-			s.logger.Printf("plugins: content set %d: review push held back (more than %d in %s); the Asks page shows it", cs.ID, contentReviewBurst, pushOwnerWindow)
+		now := s.now()
+		if ok, _ := s.contentReviewLimit.allow(cs.ID, now); !ok {
+			s.logger.Printf("plugins: content set %d: review push held back (more than %d in %s); the Asks page shows it, and one push follows when the window rolls", cs.ID, contentReviewBurst, pushOwnerWindow)
+			s.armContentReviewTrailing(ctx, cs.ID, s.contentReviewLimit.rollsAt(cs.ID, now).Sub(now))
 			continue
 		}
 		s.contentReviewPushed.Store(cs.ID, it.Key)
 		n := attentionNotification(it, false)
 		n.Tag = contentReviewTag(cs.ID)
+		n.Data = map[string]string{"url": it.Link}
 		s.goNotify(cs.OwnerID, push.EventAttention, n, nil)
 	}
+}
+
+// armContentReviewTrailing arms set id's ONE trailing review push, after d
+// (when its window rolls): a binding held back by contentReviewBurst is
+// pushed then, together with every other one held back meanwhile, because
+// notifyContentReview reads the set when it fires. Armed once per set until
+// it fires (s.contentReviewTrailing), so a flood arms one timer, not one per
+// binding. It runs as ctx's principal (its values, not its cancellation: the
+// request that bound the media has long ended).
+func (s *Server) armContentReviewTrailing(ctx context.Context, id int64, d time.Duration) {
+	if _, armed := s.contentReviewTrailing.LoadOrStore(id, struct{}{}); armed {
+		return
+	}
+	after := s.contentReviewAfter
+	if after == nil {
+		after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
+	octx := context.WithoutCancel(ctx)
+	after(d, func() {
+		s.contentReviewTrailing.Delete(id)
+		s.notifyContentReview(octx, id)
+	})
 }
 
 // contentReviewKey is set id's review item key over entries es (those in

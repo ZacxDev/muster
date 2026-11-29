@@ -1815,7 +1815,9 @@ be filed is refused then, naming its key.
    approved set has entries in their veto window, it is an **Attention item**
    (and a push, under the attention toggle) naming those entries, when each
    window ends, and where to veto; a new binding or a re-binding is a new item
-   and pushes again. An entry
+   and pushes again (at most 3 pushes per set in 10 minutes; past that, one
+   more push when the 10 minutes end names every entry then in its window).
+   Tapping the push opens the review on the Asks page. An entry
    whose set named its hashes takes exactly those bytes.
 4. **Post it**: `officer_content_due` lists the officer's entries whose day
    has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
