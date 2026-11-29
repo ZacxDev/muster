@@ -55,8 +55,9 @@ saying whether that feature is on, off or degraded, and why.
 | variable | default | required | what it does |
 |---|---|---|---|
 | `DATABASE_URL` | none | yes | The Postgres DSN. Migrations run at boot. `muster-migrate` and the `muster-server mirror token …` subcommands read it too. The connection pool holds at most **8** connections and closes one idle for **5 minutes**, unless the DSN says otherwise: `pool_max_conns=N` and `pool_max_conn_idle_time=<duration>` (URL query parameters, or keywords in the `key=value` form) always win, e.g. `postgres://…/muster?sslmode=disable&pool_max_conns=4`. Without muster's default the pool would follow the node's CPU count (pgx's `max(4, NumCPU)`), and every connection is a Postgres backend with its own memory: size Postgres for `pool_max_conns` × the muster pods that can run at once (two during a rollout). |
-| `DATABASE_URL_FILE` | none | no | A file whose contents are `DATABASE_URL`, read only when `DATABASE_URL` is empty. The Compose stack's `muster-init` writes it from `POSTGRES_PASSWORD` (see [Secrets from files](#secrets-from-files)). |
-| `POSTGRES_PASSWORD` | generated | no | The Compose stack's database password. Read only by `muster-server compose-init` (the stack's `muster-init` one-shot), and only when the stack has no database password yet: set in `.env` then, it is used; unset, one is generated. Either way it is kept on the stack's `secrets` volume (Postgres's password file) and goes into `DATABASE_URL_FILE`. Postgres reads it only when it creates the database, so once kept it is **never** overwritten: a different value in `.env` is refused, naming the way out ([docs/quickstart-local.md](quickstart-local.md#the-database-password)). |
+| `DATABASE_URL_FILE` | none | no | A file whose contents are `DATABASE_URL`, read when `DATABASE_URL` is empty. With `DATABASE_URL` set as well, it is the **fallback**: when Postgres refuses `DATABASE_URL`'s login (SQLSTATE class 28: a wrong or missing password, no `pg_hba.conf` rule), the server tries once more over `DATABASE_URL`'s own connection with this file's user and password. The boot log and `muster doctor`'s `database` check say which was used. The Compose stack sets both: its `DATABASE_URL` is Postgres's socket with no password, and this file is the one an install made by an older stack still has ([docs/quickstart-local.md](quickstart-local.md#the-database-password)). |
+| `MUSTER_STATE_DIR` | none (nothing is generated) | no | The directory the server [generates its own secrets](#secrets-from-files) into at boot: the sign-in password, the hook token and the Web Push keys, each only when neither its variable nor its `_FILE` holds one, and each once. Set, a secret whose `_FILE` is unset is read from `<dir>/ui_password`, `hook_token`, `vapid_public_key` and `vapid_private_key`. Unset, nothing is generated. The Compose stack sets it to its `secrets` volume, `/run/muster-secrets`. |
+| `POSTGRES_PASSWORD` | none | no | Only in an `.env` written before muster generated its secrets (the database no longer has a password). With it set the server generates **no** Web Push keys, so that install keeps its own push setting. The old stack's `muster-init` (`muster-server compose-init`, kept for older Compose files) also reads it, as it always did. |
 | `MUSTER_PORT` | `8105` | no | The main listener. |
 | `MUSTER_METRICS_PORT` | none (`/metrics` is not served) | no | The only listener that serves `GET /metrics` (Prometheus), and it serves nothing else. `/metrics` is on no other port, so a public route to muster does not reach it. It must differ from every other listener's port. The Compose stack passes it through without publishing it to the host; the Helm chart opens it with `metrics.enabled`. |
 | `MUSTER_PUBLIC_URL` | none | for invites and passkeys | The external base URL. It is used to build links (invites, the admin claim), and its host is accepted as muster's own origin. An `https` URL also turns on the `Secure` session cookie (unless `MUSTER_SECURE_COOKIES=0`) and HSTS, and [`__Host-` cookie names](auth.md#cookie-names) (always in gotrue mode; in password mode while the secure-cookie setting is on). |
@@ -85,13 +86,23 @@ variable wins whenever it is set. A `_FILE` naming a file that does not exist
 reads as unset; one that exists and cannot be read stops the server from
 starting. One trailing newline is dropped.
 
-The Compose stack uses them: its `muster-init` one-shot (`muster-server
-compose-init`) generates every secret `.env` does not set, once, onto the
-`secrets` volume, prints the sign-in password the run it makes it, and then
-runs the server's own boot checks, so a refused setting fails
-`docker compose up --wait` in seconds. Read a secret back with
+The Compose stack uses them, with `MUSTER_STATE_DIR` set to its `secrets`
+volume. On every boot the server first checks its whole configuration against
+the files as this boot would leave them (a refused setting writes nothing and
+stops the server, so `docker compose up --wait` fails naming it), then
+generates whatever `.env` does not set and the volume does not hold yet: the
+sign-in password, the hook token and the Web Push keys (no push keys when
+`.env` sets `POSTGRES_PASSWORD`). A boot that must write takes a lock on the
+directory first, so two at once make one set; a boot with nothing to write
+never opens it. A directory the server cannot write, with a value missing,
+stops it, naming the variable. The sign-in password is never printed: read a
+secret back with
 `docker compose exec muster /muster-server show-secret ui-password` (or
 `hook-token`).
+
+An older `docker-compose.yml` runs a one-shot `muster-init`
+(`muster-server compose-init`), which still works with a newer image, exactly
+as before: it writes the same files, and the server reads them.
 
 ## muster-server: sign-in and machine credentials
 
@@ -249,7 +260,7 @@ Pick the header your proxy **writes**, never one it only passes on:
 | `MUSTER_UPLOAD_LINK_TTL` | `24h` | no | How long a link handed to an agent works (a Go duration, `1m`–`168h`). |
 | `MUSTER_VAPID_PUBLIC_KEY` | none | no | [Web push](push.md). The keypair is all-or-none, and the subject goes with it. Generate a keypair with `muster-server vapid generate`. |
 | `MUSTER_VAPID_PRIVATE_KEY` | none | no | The private half of that keypair. It must match the public key. |
-| `MUSTER_VAPID_PUBLIC_KEY_FILE` | none | no | A file holding the public key, read only when `MUSTER_VAPID_PUBLIC_KEY` is empty. The Compose stack generates the pair once when `.env` sets neither key and no `POSTGRES_PASSWORD` (an `.env` written before generated secrets keeps its own push setting). |
+| `MUSTER_VAPID_PUBLIC_KEY_FILE` | none | no | A file holding the public key, read only when `MUSTER_VAPID_PUBLIC_KEY` is empty. With `MUSTER_STATE_DIR` the server generates the pair once when the environment sets neither key and no `POSTGRES_PASSWORD` (an `.env` written before generated secrets keeps its own push setting). |
 | `MUSTER_VAPID_PRIVATE_KEY_FILE` | none | no | The same for the private key. |
 | `MUSTER_VAPID_SUBJECT` | `MUSTER_PUBLIC_URL` when it is https, else `mailto:muster@localhost` | no | A `mailto:` or `https:` contact address that is sent to push services. Unset with the keypair set, it defaults as shown; it is never taken from an `http://` URL, which push services refuse. |
 | `MUSTER_ANDROID_ALLOW_PIN_KEYS` | off | no | `1` lets a phone with no strong biometric pair the [Android app](design/android.md#the-step-up-key) with a biometric-or-PIN step-up key. Off, such a phone pairs read-only. A biometric-or-PIN key survives a new fingerprint being enrolled, so anyone who knows the PIN can use it. |

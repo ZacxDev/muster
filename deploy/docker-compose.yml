@@ -4,16 +4,16 @@
 #   docker compose exec muster /muster-server show-secret ui-password
 #   open http://localhost:8105 and sign in with that password
 #
-# NO .env IS NEEDED. Every secret the stack needs is generated on the first
-# start by the muster-init one-shot and kept on the `secrets` volume: the
-# sign-in password (printed once, in `docker compose logs muster-init`, and
-# shown again by the command above), the hook token, the Web Push keys and
-# Postgres's password. A .env (from .env.example; a release attaches it as
-# env.example, no leading dot) is only for what you want to set yourself:
-# a value it sets is used instead of the generated one — except Postgres's
-# password, which is used only on the stack's first start (the database keeps
-# it; a different one later is refused) — and an .env written before secrets
-# were generated keeps working exactly as it did.
+# NO .env IS NEEDED. muster generates every secret it needs on its first start
+# and keeps it on the `secrets` volume: the sign-in password (never printed:
+# the command above shows it), the hook token and the Web Push keys. The
+# database has NO password: muster reaches Postgres over its Unix socket, on a
+# volume only these two containers mount, and Postgres listens on no network
+# (docs/quickstart-local.md#the-database-password). A .env (from .env.example;
+# a release attaches it as env.example, no leading dot) is only for what you
+# want to set yourself: a value it sets is used instead of the generated one,
+# and an .env written before secrets were generated keeps working exactly as
+# it did.
 #
 # THE VERSION. The images are tagged MUSTER_VERSION, which defaults to the
 # value written in this file: a release's copy of it is stamped with that
@@ -27,14 +27,17 @@
 # MUSTER_VERSION in .env to pin another.
 #
 # Services:
-#   muster-init   the one-shot above: secrets, then the server's own boot
-#                 checks. A setting muster would refuse makes it exit 1, so
-#                 `up --wait` fails in seconds naming muster-init; the reason
-#                 is the last line of `docker compose logs muster-init`
 #   postgres      muster's database (a named volume holds the data)
-#   muster        the server; it migrates the schema itself on every boot
+#   muster        the server. On every boot it checks its configuration, then
+#                 generates whatever secret is missing (first boot only), then
+#                 migrates the schema. A setting it refuses makes it exit, so
+#                 `up --wait` fails, naming muster; the reason is the last line
+#                 of `docker compose logs muster`
 #
 # That is the whole core: it needs no other variable and no other service.
+# (Older copies of this file ran a third, a one-shot `muster-init`; an install
+# that has its exited container left over loses it with
+# `docker compose up -d --wait --remove-orphans`.)
 #
 # OPTIONAL FEATURES are turned on from .env, never by editing this file: every
 # optional setting muster reads is forwarded below, empty unless .env sets it.
@@ -82,9 +85,9 @@
 # or listed there with the reason it is not.
 
 # 🔴 THE OLDEST MUSTER THIS FILE RUNS. It uses what that release added (the
-# muster-init one-shot `compose-init`, DATABASE_URL_FILE); an older image cannot
-# start it — measured on #707 round 2: 0.231.0 under this file stops with
-# "DATABASE_URL is not set". scripts/check-compose-default.sh fails CI when the
+# server generating its own secrets at boot, MUSTER_STATE_DIR); an older image
+# under this file has no sign-in password and no hook token, and refuses to
+# boot. scripts/check-compose-default.sh fails CI when the
 # version written below (the MUSTER_VERSION default) is lower, except in the
 # one documented bootstrap state: this number is the NEXT release, not yet cut,
 # and the default is the newest release (see that script) — allowed for 3 days
@@ -92,7 +95,7 @@
 # this number fails at once in every other case; the 3-day grace period after a
 # release covers only "the default is the previous release". Raise it whenever
 # this file starts using something a release added.
-x-muster-min-version: "0.234.0"
+x-muster-min-version: "0.306.0"
 
 name: ${COMPOSE_PROJECT_NAME:-muster}
 
@@ -100,24 +103,28 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    depends_on:
-      muster-init:
-        condition: service_completed_successfully
+    # 🔴 NO NETWORK LISTENER BUT ITS OWN LOOPBACK. muster connects over the
+    # Unix socket (the pgsocket volume); 127.0.0.1 inside this container is
+    # only for the healthcheck below. Nothing on any Compose network can reach
+    # the database, so the `trust` rule below is reachable from inside this
+    # container only.
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     environment:
       POSTGRES_USER: muster
       POSTGRES_DB: muster
-      # Written once by muster-init (.env's POSTGRES_PASSWORD on the stack's
-      # first start, else generated) and never overwritten: Postgres reads it
-      # only when it creates the database.
-      POSTGRES_PASSWORD_FILE: /run/muster-secrets/postgres_password
+      # The database has no password (docs/quickstart-local.md#the-database-password).
+      # Read only when Postgres creates the database, so an existing one keeps
+      # its own pg_hba.conf: the image's `local all all trust` (initdb's
+      # default) is what lets muster in over the socket either way.
+      POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - secrets:/run/muster-secrets:ro
+      - pgsocket:/var/run/postgresql
     healthcheck:
-      # 🔴 `-h 127.0.0.1`: TCP, which is how muster connects. Without it
-      # pg_isready asks the unix socket, which answers "ready" during initdb's
-      # temporary socket-only server on a fresh volume — measured: healthy while
-      # TCP still refused, and muster's first connect failed.
+      # 🔴 `-h 127.0.0.1`, not the socket: the socket answers "ready" during
+      # initdb's temporary socket-only server on a fresh volume (measured:
+      # healthy while the real server was not up yet, and muster's first
+      # connect failed). TCP is up only once the real server is.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U muster -d muster"]
       interval: 5s
       timeout: 5s
@@ -130,8 +137,6 @@ services:
     image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.305.0}
     restart: unless-stopped
     depends_on:
-      muster-init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       # With the s3 profile on, muster starts once the store is healthy (its
@@ -143,11 +148,21 @@ services:
         required: false
     ports:
       - "${MUSTER_BIND:-127.0.0.1}:${MUSTER_HTTP_PORT:-8105}:8105"
-    # 🔴 ANCHORED: muster-init (below) runs the server's boot checks on THIS
-    # environment, so what it checks is what muster gets.
-    environment: &muster-env
-      # muster-init writes it from Postgres's password.
+    environment:
+      # Postgres's Unix socket, no password (the pgsocket volume).
+      DATABASE_URL: postgres:///muster?host=/run/postgresql&user=muster&sslmode=disable
+      # An install made by an older copy of this file (its muster-init wrote
+      # this, with the database's password): used ONLY when Postgres refuses
+      # the login above (a pg_hba.conf without the local trust rule). The
+      # boot log and `muster doctor` say which one was used. A new install has
+      # no such file.
       DATABASE_URL_FILE: /run/muster-secrets/database_url
+      # Where muster generates and keeps its secrets: the secrets volume.
+      MUSTER_STATE_DIR: /run/muster-secrets
+      # Only an .env from before generated secrets sets it (the database
+      # itself no longer has a password): with it set, muster generates no
+      # Web Push keys, so that install keeps its own push setting.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       MUSTER_PORT: "8105"
       # Shared-password sign-in for the web UI: .env's, else the generated one.
       MUSTER_UI_PASSWORD: ${MUSTER_UI_PASSWORD:-}
@@ -177,7 +192,7 @@ services:
       # line, commented out, grouped the same way.
 
       # Web Push (docs/features.md#push): ON out of the box, with a keypair
-      # muster-init generates (unless .env sets POSTGRES_PASSWORD, as every
+      # muster generates (unless .env sets POSTGRES_PASSWORD, as every
       # .env from before generated secrets does: that install keeps its own
       # setting). Your own keypair in .env replaces it:
       #   docker compose run --rm --no-deps muster vapid generate >> .env
@@ -376,8 +391,12 @@ services:
     # muster's driver writes it, so the chief can mount it at /etc/claude-code
     # by itself (a volume `subpath` would refuse this whole file on Compose
     # before 2.25, whether or not the chief is used).
+    # secrets: read-write, muster generates into it (a fresh volume is born
+    # writable by it: the image's /run/muster-secrets is owned by its user).
+    # pgsocket: Postgres's socket.
     volumes:
-      - secrets:/run/muster-secrets:ro
+      - secrets:/run/muster-secrets
+      - pgsocket:/run/postgresql
       - chief-spec:/run/muster-spec
       - chief-instructions:/run/muster-spec/chief/files/etc/claude-code
     group_add: ["1000", "1001"]
@@ -389,43 +408,6 @@ services:
       timeout: 6s
       retries: 6
       start_period: 20s
-
-  # The one-shot that makes a .env unnecessary (muster-server compose-init,
-  # cmd/muster-server/secretfiles.go). Each start: every secret .env does not
-  # set is generated once into the secrets volume and kept; Postgres's password
-  # is kept there too (POSTGRES_PASSWORD only when there is none yet; a
-  # different one later is refused) with muster's DATABASE_URL built from it;
-  # and muster's configuration — muster's own environment, the anchor above —
-  # goes through the server's boot validation BEFORE anything is written, so a
-  # refusal exits 1 at once, changing nothing, instead of a restart loop. Root only to write the volume
-  # with the owners below (uid 65532 is muster's in its image, 70 Postgres's in
-  # postgres:16-alpine); no network.
-  muster-init:
-    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.305.0}
-    user: "0:0"
-    command:
-      - compose-init
-      - -dir
-      - /run/muster-secrets
-      - -database-url
-      - postgres://muster:{password}@postgres:5432/muster?sslmode=disable
-      - -owner
-      - "65532:65532"
-      - -postgres-owner
-      - "70:70"
-      # Read-only: an existing database (an install from before muster-init)
-      # never gets a generated password, only the POSTGRES_PASSWORD it was
-      # created with (docs/quickstart-local.md#the-database-password).
-      - -postgres-data
-      - /var/lib/postgresql/data
-    environment:
-      <<: *muster-env
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-    volumes:
-      - secrets:/run/muster-secrets
-      - pgdata:/var/lib/postgresql/data:ro
-    network_mode: none
-    restart: "no"
 
   # --- dictation, GPU (profile stt-cohere) ----------------------------------
   stt-cohere:
@@ -655,10 +637,13 @@ networks:
   chief: {}
 
 volumes:
-  # muster-init's generated secrets. 🔴 `down -v` deletes it with the database;
-  # new ones are generated on the next start.
+  # muster's generated secrets (and, on an install made by an older copy of
+  # this file, muster-init's). 🔴 `down -v` deletes it with the database; new
+  # ones are generated on the next start.
   secrets:
   pgdata:
+  # Postgres's Unix socket, shared by postgres and muster only.
+  pgsocket:
   hf-cache:
   whisper-cache:
   s3-data:

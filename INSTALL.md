@@ -143,10 +143,10 @@ mi_dc() {
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -p "${MUSTER_PROJECT:-muster}" "$@"
   fi
 }
-# mi_logs ARGS: the stack's logs (`mi_logs --tail=80 muster-init muster`)
-# WITHOUT the line muster-init prints the generated sign-in password on (it
-# carries this marker): read logs only this way, so the password never lands
-# in the agent's output.
+# mi_logs ARGS: the stack's logs (`mi_logs --tail=80 muster`) WITHOUT any
+# line carrying this marker (an older release's muster-init printed the
+# generated sign-in password on one; muster itself never prints it): read logs
+# only this way, so a password never lands in the agent's output.
 MI_SECRET_MARK='[muster-secret]'
 mi_logs() { mi_dc logs --no-color "$@" 2>&1 | grep -vF "$MI_SECRET_MARK"; }
 # mi_local_url / mi_local_port: the hub's own http://localhost:<port> address,
@@ -539,8 +539,8 @@ for one) reports `SKIP`, never `FAIL`.
   muster-mirror settings it did not make: its last line says which. Do not
   work around it; see Step 0's notes and ask the person.
 - `the stack did not come up`: the lines above it are the reason (a setting
-  muster refuses names its variable). `mi_logs --tail=80 muster-init muster`
-  shows more.
+  muster refuses names its variable). `mi_logs --tail=80 muster` shows
+  more.
 - `muster-mirror is not running: it exits as it starts`: the line under it is
   muster-mirror's own reason (a refused token, an unreachable URL, a setting it
   rejects). Fix that and re-run this block. `journalctl --user -u
@@ -631,8 +631,8 @@ describes, for that proxy.
 - "access denied" on Linux: the operator was not set. Run
   `sudo tailscale set --operator="$USER"` once (approved in Step 1), then
   re-run.
-- `up --wait` fails: `mi_logs --tail=80 muster-init muster`; muster names
-  the setting it refuses.
+- `up --wait` fails: `mi_logs --tail=80 muster`; muster names the setting it
+  refuses.
 
 ### The phone
 

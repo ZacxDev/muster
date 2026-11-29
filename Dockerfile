@@ -130,6 +130,22 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpat
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w" -o /muster-preview ./cmd/muster-preview
 
+# The server's state directory (MUSTER_STATE_DIR in the Compose stack: its
+# generated secrets, cmd/muster-server/bootsecrets.go). Made here because the
+# runtime image has no shell; copied below owned by nonroot.
+# 🔴 THE OWNER IS THE POINT. Docker initialises an EMPTY named volume from the
+# image's directory at its mount path, ownership and mode included, so a fresh
+# `secrets` volume is born writable by the server (uid 65532). 0755, not 0700:
+# an older docker-compose.yml on a fresh volume has Postgres (uid 70) read its
+# password file from this same directory.
+RUN mkdir -p /out/state && chmod 0755 /out/state
+# Where the Compose stack mounts Postgres's socket volume (DATABASE_URL's
+# host=/run/postgresql). Postgres's own image makes that volume (its directory
+# is mode 3777) when Postgres's container is created first, as Compose does;
+# this one, sticky and world-writable as well, makes the same volume usable by
+# Postgres (uid 70) if this image's container ever populates it first.
+RUN mkdir -p /out/pgsocket && chmod 1777 /out/pgsocket
+
 # --- Stage 3: minimal runtime ------------------------------------------------
 # distroless/static includes CA certificates, which the GitHub calls need.
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -141,6 +157,8 @@ COPY --from=build /muster-preview /muster-preview
 # that sentence true. Read at request time by GET /agent/muster; never executed
 # in this image.
 COPY --from=build /muster /agent-cli/muster
+COPY --from=build --chown=65532:65532 /out/state /run/muster-secrets
+COPY --from=build /out/pgsocket /run/postgresql
 # MUSTER_PORT's default. See cmd/muster-server/config.go.
 EXPOSE 8105
 USER nonroot:nonroot
