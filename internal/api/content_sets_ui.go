@@ -34,12 +34,9 @@ import (
 //     its state, and Suspend on an approved set.
 // ---------------------------------------------------------------------------
 
-// contentCardShown bounds the entries a card draws in full (the rest are
-// counted); the binding still covers every entry of the set.
-const contentCardShown = 200
-
-// contentExcerptRunes is how much of an entry's body a row shows.
-const contentExcerptRunes = 280
+// contentCardShown is how many entries a set's card draws open; the rest are
+// drawn too, whole, in one collapsible list on the card (none is left out).
+const contentCardShown = 10
 
 // handleContentSetDecide is POST /plugins/content-sets/{id}/decide
 // {decision, set_sha256, reason?}: the card's decision. 🔴 THE STEP-UP IS
@@ -250,16 +247,13 @@ func contentThumbsHTML(e plugins.ContentEntry) string {
 	return b.String()
 }
 
-// contentEntryRowHTML is one entry's row: day, venue, body excerpt, media.
+// contentEntryRowHTML is one entry's row: day, venue, its WHOLE body, media.
 // The body is the OWNER's own text, screened when the set was created (no
 // character the card cannot show: plugins.ScreenOutbound), so it is drawn as
 // written, accents included.
 func contentEntryRowHTML(e plugins.ContentEntry, extra string) string {
 	esc := html.EscapeString
 	body := e.Body
-	if r := []rune(body); len(r) > contentExcerptRunes {
-		body = string(r[:contentExcerptRunes]) + "…"
-	}
 	return `<li class="` + ui.AsksQuoteClass + `" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `">
 <span class="text-sm text-fg"><span class="font-semibold">` + esc(e.PostOnText()) + `</span> · ` + esc(e.Venue) + ` · ` + esc(e.Key) + `</span>
 <pre class="whitespace-pre-wrap break-words text-xs text-fg2" data-content-body>` + esc(body) + `</pre>
@@ -267,10 +261,12 @@ func contentEntryRowHTML(e plugins.ContentEntry, extra string) string {
 `
 }
 
-// contentSetCardHTML draws pending set cs: every entry, Approve all and
-// Reject. 🔴 WHAT IS APPROVED IS WHAT IS SEEN: the form carries the binding
-// of exactly the set drawn (plugins.ContentSetSHA256); the store refuses it
-// if the set changed since.
+// contentSetCardHTML draws pending set cs: EVERY entry with its WHOLE body
+// (the first contentCardShown open, the rest in one collapsible list on the
+// same card, none cut or left out), Approve all and Reject. 🔴 WHAT IS
+// APPROVED IS WHAT IS SEEN: every entry the approval covers is on the card,
+// and the form carries the binding of exactly the set drawn
+// (plugins.ContentSetSHA256); the store refuses it if the set changed since.
 func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(cs.ID, 10)
@@ -286,12 +282,19 @@ func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 `)
 	for i, e := range cs.Entries {
 		if i == contentCardShown {
-			b.WriteString(`<li class="text-xs text-fg2">and ` + strconv.Itoa(len(cs.Entries)-contentCardShown) + ` more entries (all in the approval)</li>`)
-			break
+			b.WriteString(`</ul>
+<details data-content-more><summary class="cursor-pointer text-xs text-fg2">Show the other ` + strconv.Itoa(len(cs.Entries)-contentCardShown) +
+				` entries (all in the approval)</summary>
+<ul class="flex flex-col gap-2">
+`)
 		}
 		b.WriteString(contentEntryRowHTML(e, ""))
 	}
-	b.WriteString(`</ul>
+	b.WriteString(`</ul>`)
+	if len(cs.Entries) > contentCardShown {
+		b.WriteString(`</details>`)
+	}
+	b.WriteString(`
 <div class="` + ui.AsksActionsClass + `">
 <form method="POST" action="` + contentSetsDecidePath + `/` + id + `/decide" data-step-up-form>
 <input type="hidden" name="decision" value="approve"><input type="hidden" name="set_sha256" value="` + sha + `">` + p.backField() + `
@@ -337,6 +340,44 @@ func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
 			pushText: "Content set " + textplain.Title(cs.Title) + ": " + strconv.Itoa(len(cs.Entries)) + " posts to approve"})
 	}
 	return out
+}
+
+// contentReviewAttentionItems is the attention queue's one item per approved
+// set with entries in their veto window — the owner's only chance to see
+// media bound after the approval — saying which entries, when each window
+// ends, and where to veto. 🔴 ITS KEY NAMES THE NEWEST BINDING, so a new
+// binding or a re-binding is a new item and pushes again (the attention
+// sweep pushes a key it has not seen), rather than folding silently into a
+// notification already shown.
+func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []attentionItem {
+	var out []attentionItem
+	for _, cs := range review {
+		es := inVeto(cs, now)
+		if len(es) == 0 {
+			continue
+		}
+		var newest time.Time
+		var parts []string
+		for _, e := range es {
+			if e.MediaBoundAt.After(newest) {
+				newest = *e.MediaBoundAt
+			}
+			parts = append(parts, e.Key+" ("+e.PostOnText()+", veto until "+plugins.VetoEndsAt(cs, e).UTC().Format("2006-01-02 15:04 UTC")+")")
+		}
+		n := strconv.Itoa(len(es))
+		title := textplain.Title(cs.Title)
+		out = append(out, attentionItem{Key: contentReviewKey(cs.ID, newest), Kind: attentionKindPlugin, Source: cs.Officer,
+			Text:   "Content to review: " + title,
+			Detail: n + " scheduled posts with new media: " + strings.Join(parts, "; ") + ". Each goes out on its day unless you veto it.",
+			Since:  newest, Link: attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#content-review-" + strconv.FormatInt(cs.ID, 10),
+			pushText: title + ": new media on " + n + " scheduled posts (" + strings.Join(parts, "; ") + "). Veto on the Asks page before the window ends."})
+	}
+	return out
+}
+
+// contentReviewKey is set id's review item key, naming its newest binding.
+func contentReviewKey(id int64, newest time.Time) string {
+	return "content-review-" + strconv.FormatInt(id, 10) + "-" + strconv.FormatInt(newest.UnixMicro(), 10)
 }
 
 // --- the officer's page ------------------------------------------------------------
@@ -408,6 +449,14 @@ func contentStateWords(st string) string {
 		return "due"
 	case plugins.ContentStateApproved:
 		return "approved, not sent yet"
+	case plugins.ContentStateFailed:
+		return "approved, then failed: not sent"
+	case plugins.ContentStateWithdrawn:
+		return "approved, then withdrawn or rejected: not sent"
+	case plugins.ContentStateExpired:
+		return "approved, then expired unsent"
+	case plugins.ContentStateUnconfirmed:
+		return "collected with no result: it may have been posted"
 	case plugins.ContentStatePosted:
 		return "posted"
 	case plugins.ContentStateVetoed:

@@ -67,6 +67,9 @@ const (
 	// DefaultVetoHours and MaxVetoHours bound an entry's veto window.
 	DefaultVetoHours = 72
 	MaxVetoHours     = 720
+	// MinVetoHoursMediaLater is the shortest veto window a set with any
+	// entry whose media are bound later may have.
+	MinVetoHoursMediaLater = 24
 	// DefaultMaxPerDayPerVenue and MaxPerDayPerVenueCap bound the daily cap.
 	DefaultMaxPerDayPerVenue = 1
 	MaxPerDayPerVenueCap     = 10
@@ -149,6 +152,9 @@ type ContentEntry struct {
 	ConsumedDraftID *int64         `json:"consumed_draft_id,omitempty"`
 	ConsumedAt      *time.Time     `json:"consumed_at,omitempty"`
 	ExternalRef     *string        `json:"external_ref,omitempty"`
+	// ConsumedDraftStatus is the status of the latest attempt of the draft
+	// that consumed it (contentEntriesOf); "" when not consumed or not read.
+	ConsumedDraftStatus DraftStatus `json:"consumed_draft_status,omitempty"`
 }
 
 // PostOnText is e's day, YYYY-MM-DD.
@@ -344,12 +350,16 @@ func scanContentSet(row pgx.Row) (ContentSet, error) {
 const contentEntryCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media_sha256, media_pinned, media,
 	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref`
 
-func scanContentEntry(row pgx.Row) (ContentEntry, error) {
+func scanContentEntry(row pgx.Row) (ContentEntry, error) { return scanContentEntryWith(row) }
+
+// scanContentEntryWith is scanContentEntry with extra columns after
+// contentEntryCols.
+func scanContentEntryWith(row pgx.Row, extra ...any) (ContentEntry, error) {
 	var e ContentEntry
 	var media []byte
-	err := row.Scan(&e.ID, &e.OwnerID, &e.SetID, &e.Key, &e.Venue, &e.TargetKind, &e.Body, &e.BodySHA256, &e.PostOn, &e.TZ,
+	err := row.Scan(append([]any{&e.ID, &e.OwnerID, &e.SetID, &e.Key, &e.Venue, &e.TargetKind, &e.Body, &e.BodySHA256, &e.PostOn, &e.TZ,
 		&e.MediaSHA256, &e.MediaPinned, &media, &e.MediaBoundAt, &e.MediaBoundBy, &e.VetoedAt, &e.VetoReason,
-		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef)
+		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef}, extra...)...)
 	if err == nil && len(media) > 0 {
 		err = json.Unmarshal(media, &e.Media)
 	}
@@ -363,12 +373,25 @@ type rowQuery interface {
 }
 
 // contentEntriesOf is set id's entries in key order.
+//
+// Each consumed entry carries ConsumedDraftStatus: the status of the LATEST
+// attempt of its draft's retry chain (the draft it consumed, or the newest
+// retry of it), read in the same query.
 func contentEntriesOf(ctx context.Context, q rowQuery, id int64) ([]ContentEntry, error) {
-	rows, err := q.Query(ctx, `SELECT `+contentEntryCols+` FROM plugin_content_entries WHERE set_id = $1 ORDER BY key`, id)
+	rows, err := q.Query(ctx, `SELECT `+contentEntryCols+`,
+		coalesce((SELECT d.status FROM plugin_reply_drafts d
+		           WHERE d.id = plugin_content_entries.consumed_draft_id OR d.retry_of = plugin_content_entries.consumed_draft_id
+		           ORDER BY d.id DESC LIMIT 1), '')
+		FROM plugin_content_entries WHERE set_id = $1 ORDER BY key`, id)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ContentEntry, error) { return scanContentEntry(r) })
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ContentEntry, error) {
+		var st string
+		e, err := scanContentEntryWith(r, &st)
+		e.ConsumedDraftStatus = DraftStatus(st)
+		return e, err
+	})
 }
 
 // CreateContentSet stores a new PENDING content set of the principal's plugin
@@ -395,6 +418,14 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 	}
 	if veto < 0 || veto > MaxVetoHours {
 		return ContentSet{}, invalid("veto_hours is 0-%d", MaxVetoHours)
+	}
+	for _, ne := range in.Entries {
+		if ne.Media == nil && veto < MinVetoHoursMediaLater {
+			// media bound later are seen by the owner only in the veto
+			// window: it must leave them time to look (round 1)
+			return ContentSet{}, invalid("entry %s has media later, so veto_hours is at least %d (the owner sees media bound later only in that window)",
+				ne.Key, MinVetoHoursMediaLater)
+		}
 	}
 	if perDay < 1 || perDay > MaxPerDayPerVenueCap {
 		return ContentSet{}, invalid("max_per_day_per_venue is 1-%d", MaxPerDayPerVenueCap)
@@ -765,15 +796,32 @@ const (
 	ContentStatePosted       = "posted"            // sent (external_ref)
 	ContentStateVetoed       = "vetoed"
 	ContentStateMissed       = "missed" // never approved, and its set no longer can
-	ContentStatePending      = "set_pending"
+	// its draft was approved, then did not go out (the latest attempt of
+	// its retry chain): failed, withdrawn or rejected by the owner, expired
+	// unsent, or claimed with no result (it MAY have been posted)
+	ContentStateFailed      = "failed"
+	ContentStateWithdrawn   = "withdrawn"
+	ContentStateExpired     = "expired"
+	ContentStateUnconfirmed = "unconfirmed"
+	ContentStatePending     = "set_pending"
 )
 
 // EntryState is entry e of set cs's state at now.
 func EntryState(cs ContentSet, e ContentEntry, now time.Time) string {
 	switch {
-	case e.ExternalRef != nil:
+	case e.ExternalRef != nil, e.ConsumedDraftStatus == DraftSent:
 		return ContentStatePosted
 	case e.ConsumedDraftID != nil:
+		switch e.ConsumedDraftStatus {
+		case DraftFailed:
+			return ContentStateFailed
+		case DraftRejected, DraftSuperseded:
+			return ContentStateWithdrawn
+		case DraftExpired:
+			return ContentStateExpired
+		case DraftUnconfirmed:
+			return ContentStateUnconfirmed
+		}
 		return ContentStateApproved
 	case e.VetoedAt != nil:
 		return ContentStateVetoed

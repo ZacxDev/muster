@@ -138,6 +138,29 @@ func (s *Server) decideContentSetAs(ctx context.Context, id int64, dec plugins.C
 	return cs, nil
 }
 
+// ContentNeedsPersonalToken is the refusal of a content-set write made with
+// any credential but the owner's own personal API token.
+const ContentNeedsPersonalToken = "creating a content set and binding its media take your own personal API token (mst_…): " +
+	"the shared hook token, an agent's or an officer's token, and the chief cannot"
+
+// personalOwnerRefusal is why ctx may NOT create a content set or bind an
+// entry's media ("" when it may): only a person's own personal API token
+// (authz.ViaToken) does. 🔴 The shared hook token acts as user 1 for any
+// process holding it (the chief, a host officer, an agent on that machine),
+// so it would bind — or REPLACE — an entry's images as the owner, and the
+// trigger and audit would record the owner. A personal token carries no team
+// scope (authz.Principal.TeamScope), so it reaches its owner's own sets only:
+// no team member creates or binds a team's set through it.
+func personalOwnerRefusal(ctx context.Context) string {
+	if msg := officerDeciderRefusal(ctx); msg != "" {
+		return msg
+	}
+	if p, ok := authz.From(ctx); ok && p.Via == authz.ViaToken && !p.Team {
+		return ""
+	}
+	return ContentNeedsPersonalToken
+}
+
 // contentSetKey is a content set's attention item key.
 func contentSetKey(id int64) string { return "content-set-" + strconv.FormatInt(id, 10) }
 
@@ -358,8 +381,8 @@ func (s *Server) handleContentSetCreate(w http.ResponseWriter, r *http.Request) 
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "plugins are not configured on this server"})
 		return
 	}
-	// 🔴 AN OFFICER OR AN AGENT NEVER PROPOSES ITS OWN STANDING APPROVAL.
-	if msg := officerDeciderRefusal(r.Context()); msg != "" {
+	// 🔴 ONLY THE OWNER'S OWN PERSONAL TOKEN PROPOSES A STANDING APPROVAL.
+	if msg := personalOwnerRefusal(r.Context()); msg != "" {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
 		return
 	}
@@ -438,7 +461,7 @@ func (s *Server) handleContentSetsList(w http.ResponseWriter, r *http.Request) {
 // owner binds an entry's media (multipart, one "media" part per file, in
 // order).
 func (s *Server) handleContentEntryMediaOwner(w http.ResponseWriter, r *http.Request) {
-	if msg := officerDeciderRefusal(r.Context()); msg != "" {
+	if msg := personalOwnerRefusal(r.Context()); msg != "" {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
 		return
 	}

@@ -128,7 +128,7 @@ func askTabItems(items []attentionItem) []attentionItem {
 // feed's own card.
 func draftsTabItem(it attentionItem) bool {
 	return it.Kind == attentionKindPlugin && (strings.HasPrefix(it.Key, "draft-") || strings.HasPrefix(it.Key, "outreach-") ||
-		strings.HasPrefix(it.Key, "content-set-"))
+		strings.HasPrefix(it.Key, "content-set-") || strings.HasPrefix(it.Key, "content-review-"))
 }
 
 // askGroups is the Open feed's ORDER (askFeedHTML): each group's key, its

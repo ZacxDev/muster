@@ -803,9 +803,11 @@ func (s *Server) pendingDraftItems(ctx context.Context) ([]attentionItem, error)
 	// counted from the whole batch, not from this cut.
 	out = append(out, batchAttentionItems(s.withBatches(ctx, nil), now)...)
 	// One item per pending content set (content_sets_ui.go).
-	if contentPending, _ := s.readContentCards(ctx); len(contentPending) > 0 {
-		out = append(out, contentAttentionItems(contentPending)...)
-	}
+	contentPending, contentReview := s.readContentCards(ctx)
+	out = append(out, contentAttentionItems(contentPending)...)
+	// One item per approved set with media in their veto window: the owner's
+	// chance to veto (content_sets_ui.go).
+	out = append(out, contentReviewAttentionItems(contentReview, now)...)
 	for _, c := range cards {
 		if c.Draft.Status != plugins.DraftPending || !c.Draft.ExpiresAt.After(now) || c.Draft.AwaitingCheck() {
 			// An unchecked draft is not the owner's to decide yet.

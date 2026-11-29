@@ -53,7 +53,7 @@ func (w *outboundWorld) createSet(t *testing.T, vetoHours, perDay int, entries .
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "This month's posts", "veto_hours": vetoHours,
 		"max_per_day_per_venue": perDay, "entries": entries})
-	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(body), bearerTok(connTestHookToken))
+	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(body), bearerTok(w.ownerToken(t)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create the set: %d %s", rec.Code, rec.Body.String())
 	}
@@ -117,7 +117,7 @@ func (w *outboundWorld) bindMedia(t *testing.T, entryID int64, ago time.Duration
 	}
 	_ = mw.Close()
 	rec := w.do("POST", "/api/content-entries/"+strconv.FormatInt(entryID, 10)+"/media", buf.String(), func(r *http.Request) {
-		r.Header.Set("Authorization", "Bearer "+connTestHookToken)
+		r.Header.Set("Authorization", "Bearer "+w.ownerToken(t))
 		r.Header.Set("Content-Type", mw.FormDataContentType())
 	})
 	if rec.Code != http.StatusOK {
@@ -161,6 +161,16 @@ func (w *outboundWorld) uploadAndCheck(t *testing.T, id int64, media ...[]byte) 
 	return got.Status
 }
 
+// ownerToken is user 1's own personal API token, minted once per world: the
+// one credential that creates a set and binds its media.
+func (w *outboundWorld) ownerToken(t *testing.T) string {
+	t.Helper()
+	if w.personal == "" {
+		w.personal = mintPersonalToken(t, w.f, 1)
+	}
+	return w.personal
+}
+
 // webp is a distinct sniffable WebP for n.
 func webp(n byte) []byte { return append(append([]byte(nil), outWebPBytes...), n) }
 
@@ -197,7 +207,7 @@ func (w *outboundWorld) auditCount(t *testing.T, action, object, detailLike stri
 func TestAContentEntryIsApprovedWithNoClick(t *testing.T) {
 	w := newContentWorld(t)
 	const body = "Five minutes a day: today, the breath count."
-	cs := w.createSet(t, 1, 1, entry("d-001", body))
+	cs := w.createSet(t, 24, 1, entry("d-001", body))
 	if cs.Status != plugins.ContentSetPending || len(cs.Entries) != 1 {
 		t.Fatalf("the created set: %+v", cs)
 	}
@@ -208,7 +218,7 @@ func TestAContentEntryIsApprovedWithNoClick(t *testing.T) {
 	img := webp(1)
 
 	// The control: the set is still pending, so the draft waits for the owner.
-	w.bindMedia(t, e.ID, 2*time.Hour, img)
+	w.bindMedia(t, e.ID, 25*time.Hour, img)
 	early, out := w.fileEntry(e, body, 1)
 	if early == 0 {
 		t.Fatalf("file the entry while its set is pending: %s", out)
@@ -274,14 +284,14 @@ func TestContentAutoApprovalIsRefusedUnlessEveryRuleHolds(t *testing.T) {
 	const body = "A post the owner approved."
 	img := webp(2)
 	// ready approves a fresh set of one entry e (edited by mod) with its media
-	// bound 2 hours ago under a 1-hour veto window.
+	// bound 25 hours ago under a 24-hour veto window.
 	ready := func(key string, mod func(*contentEntryIn)) (plugins.ContentSet, plugins.ContentEntry) {
 		in := entry(key, body)
 		if mod != nil {
 			mod(&in)
 		}
-		cs := w.createSet(t, 1, 5, in)
-		w.bindMedia(t, cs.Entries[0].ID, 2*time.Hour, img)
+		cs := w.createSet(t, 24, 5, in)
+		w.bindMedia(t, cs.Entries[0].ID, 25*time.Hour, img)
 		cs = w.approveSet(t, cs.ID)
 		return cs, cs.Entries[0]
 	}
@@ -333,16 +343,16 @@ func TestContentAutoApprovalIsRefusedUnlessEveryRuleHolds(t *testing.T) {
 
 	// an expired set: created to expire in 2 seconds, approved, then waited out
 	exp := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
-	raw, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "Short", "veto_hours": 0, "expires_at": exp,
+	raw, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "Short", "veto_hours": 24, "expires_at": exp,
 		"entries": []contentEntryIn{entry("expired", body)}})
-	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(raw), bearerTok(connTestHookToken))
+	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(raw), bearerTok(w.ownerToken(t)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create the short set: %d %s", rec.Code, rec.Body.String())
 	}
 	var short plugins.ContentSet
 	_ = json.Unmarshal(rec.Body.Bytes(), &short)
 	short, _ = w.ps.ContentSet(w.ctx, short.ID)
-	w.bindMedia(t, short.Entries[0].ID, time.Hour, img)
+	w.bindMedia(t, short.Entries[0].ID, 25*time.Hour, img)
 	w.approveSet(t, short.ID)
 	time.Sleep(time.Until(short.ExpiresAt) + 50*time.Millisecond)
 	id, _ = w.fileEntry(short.Entries[0], body, 1)
@@ -361,7 +371,7 @@ func TestContentAutoApprovalIsRefusedUnlessEveryRuleHolds(t *testing.T) {
 // filing (nothing filed); a reply cannot name one.
 func TestAContentEntryIsFiledOnlyByItsOfficerAndPlugin(t *testing.T) {
 	w := newContentWorld(t)
-	cs := w.createSet(t, 0, 1, entry("d-001", "Hello."))
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
 	e := cs.Entries[0]
 	// an entry of a set whose officer is not the filer's
 	dsn := dbtest.DSN(t)
@@ -399,9 +409,9 @@ func TestTwoDraftsForOneEntryAreApprovedOnce(t *testing.T) {
 	w := newContentWorld(t)
 	const body = "One post, filed twice."
 	img := webp(4)
-	cs := w.createSet(t, 0, 5, entry("d-001", body))
+	cs := w.createSet(t, 24, 5, entry("d-001", body))
 	e := cs.Entries[0]
-	w.bindMedia(t, e.ID, time.Minute, img)
+	w.bindMedia(t, e.ID, 25*time.Hour, img)
 	w.approveSet(t, cs.ID)
 	var ids []int64
 	for range 2 {
@@ -462,9 +472,9 @@ func TestTheDailyCapHolds(t *testing.T) {
 	img := webp(5)
 	other := entry("c-other-venue", "Third.")
 	other.Venue = "example.other"
-	cs := w.createSet(t, 0, 1, entry("a-first", "First."), entry("b-second", "Second."), other)
+	cs := w.createSet(t, 24, 1, entry("a-first", "First."), entry("b-second", "Second."), other)
 	for _, e := range cs.Entries {
-		w.bindMedia(t, e.ID, time.Minute, img)
+		w.bindMedia(t, e.ID, 25*time.Hour, img)
 	}
 	cs = w.approveSet(t, cs.ID)
 	want := map[string]string{"a-first": "approved", "b-second": "pending", "c-other-venue": "approved"}
@@ -485,7 +495,7 @@ func TestTheDailyCapHolds(t *testing.T) {
 // binding now goes through. Through the MCP relay too.
 func TestAChangedSetIsNotApproved(t *testing.T) {
 	w := newContentWorld(t)
-	cs := w.createSet(t, 0, 1, entry("d-001", "Hello."))
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
 	shown := plugins.ContentSetSHA256(cs)
 	w.bindMedia(t, cs.Entries[0].ID, 0, webp(6))
 	_, err := w.ps.DecideContentSet(w.ctx, cs.ID, plugins.ContentSetDecision{Approve: true, SetSHA256: shown,
@@ -506,7 +516,7 @@ func TestAChangedSetIsNotApproved(t *testing.T) {
 // create one.
 func TestAnOfficerCannotDecideOrCreateAContentSet(t *testing.T) {
 	w := newContentWorld(t)
-	cs := w.createSet(t, 0, 1, entry("d-001", "Hello."))
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
 	asOfficer := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaOfficer})
 	if _, refused := w.srv.decideContentSetAs(asOfficer, cs.ID, plugins.ContentSetDecision{Approve: true, SetSHA256: plugins.ContentSetSHA256(cs),
 		Via: plugins.DraftDecisionSource{Via: plugins.DraftViaBrowser}}); refused == nil || refused.code != http.StatusForbidden {
@@ -556,7 +566,7 @@ func TestContentDeciderRefusal(t *testing.T) {
 // CONTROLS: user 1's token lists the set and binds its entry.
 func TestTheContentRoutesAreOwnerScoped(t *testing.T) {
 	w := newContentWorld(t)
-	cs := w.createSet(t, 0, 1, entry("d-001", "Hello."))
+	cs := w.createSet(t, 24, 1, entry("d-001", "Hello."))
 	e := cs.Entries[0]
 	two := mintPersonalToken(t, w.f, w.other)
 	body, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "Theirs", "entries": []contentEntryIn{entry("x-1", "Hi.")}})
@@ -601,7 +611,7 @@ func TestTheContentRoutesAreOwnerScoped(t *testing.T) {
 	if got, _, _ := w.ps.ContentEntry(w.ctx, e.ID); got.MediaBoundAt != nil {
 		t.Fatal("an outsider's binding reached the entry")
 	}
-	if code := bind("/api/content-entries/"+id+"/media", connTestHookToken); code != http.StatusOK {
+	if code := bind("/api/content-entries/"+id+"/media", w.ownerToken(t)); code != http.StatusOK {
 		t.Errorf("control: the owner binding its entry: %d; want 200", code)
 	}
 	if got, _, _ := w.ps.ContentEntry(w.ctx, e.ID); got.MediaBoundAt == nil || got.MediaBoundBy == nil || *got.MediaBoundBy != 1 {

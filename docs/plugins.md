@@ -1712,9 +1712,14 @@ digits, `.`, `_` and `-`, starting with a letter or digit (so no `/`). A body is
 venue's rules (above) when the set is created, so an entry that could never
 be filed is refused then, naming its key.
 
-1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with a personal
-   API token, or `muster content-set put <plugin> --file set.json`. It is
-   **pending**. An officer's or an agent's own door is refused. **The answer
+1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with **your own
+   personal API token** (`mst_…`), or `muster content-set put <plugin> --file
+   set.json` with `MUSTER_TOKEN` set to it. It is **pending**. Every other
+   credential is refused 403: the shared hook token (any process holding it,
+   the chief or a host officer included, acts as user 1), an agent's or an
+   officer's token. A personal token carries no team scope, so it creates and
+   binds its owner's own sets only. A set with any entry whose media are bound
+   later takes `veto_hours` of at least **24**. **The answer
    carries the set's `set_sha256` and each entry's `body_sha256`**, of the
    body as stored (screened and normalised): a client reads them back and
    checks the echoed entries rather than computing a hash of its own.
@@ -1727,12 +1732,16 @@ be filed is refused then, naming its key.
    manager does (refused in internal/api first, and by the `content_set_guard`
    trigger).
 3. **Bind media**: `POST /api/content-entries/{id}/media`, or
-   `muster content-set media <entry> <file>...`: the **owner's alone** (no
-   plugin binds an entry's media), multipart, one `media` part per file in
-   order. muster sniffs and hashes the bytes and keeps
+   `muster content-set media <entry> <file>...`: the **owner's alone**, with
+   their own personal token as above (no plugin, hook token or agent binds
+   an entry's media), multipart, one `media` part per file in order. muster sniffs and hashes the bytes and keeps
    them under `uploads/plugin-content/` for the owner's thumbnails
    ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
-   entry's veto window again** and is audited with who bound it. An entry
+   entry's veto window again** and is audited with who bound it. While an
+   approved set has entries in their veto window, it is an **Attention item**
+   (and a push, under the attention toggle) naming those entries, when each
+   window ends, and where to veto; a new binding or a re-binding is a new item
+   and pushes again. An entry
    whose set named its hashes takes exactly those bytes.
 4. **Post it**: `officer_content_due` lists the officer's entries whose day
    has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
@@ -1750,7 +1759,8 @@ be filed is refused then, naming its key.
      is not vetoed;
    - the uploaded bytes hash, in order, to the entry's media;
    - the entry is not consumed;
-   - the set's daily cap on the venue is not reached.
+   - the set's daily cap on the venue is not reached (a day is counted in the
+     entry's own zone).
 
    The set's row is locked, the entry consumed (`consumed_draft_id`, UNIQUE,
    set once) and the draft approved in the same transaction, so two drafts of
@@ -1759,6 +1769,10 @@ be filed is refused then, naming its key.
    draft is an ordinary pending draft**: nothing is approved and the owner
    decides it as usual. A naming that is not an entry of a set of this plugin
    and officer is refused at the filing.
+
+An entry's state on the officer's page follows its draft: approved and not
+sent yet, posted, or — the latest attempt of its retry chain having ended
+unsent — failed, withdrawn, expired, or unconfirmed (it may have been posted).
 
 The approved draft is claimed, re-checked and sent like any other, and a
 failed send retries through the existing [retry chain](#retries-approve-once)
@@ -1770,6 +1784,8 @@ fails, it is not offered again (make a new set).
 entry (`plugin_content_entry_veto`, or Veto on the Asks page's review card):
 it is never posted. **Suspend** the set (`plugin_content_set_suspend`, or
 Suspend on the officer's page): it approves nothing more; suspending is final.
+It does not withdraw a draft already approved for an entry, nor stop its
+retries: reject or withdraw that draft on the Asks page.
 A set has no "closed" status: its expiry ends it.
 Pausing the officer stops it filing at all.
 

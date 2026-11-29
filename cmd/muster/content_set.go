@@ -24,8 +24,9 @@ import (
 // it on the Asks page (or relays the approval from a mirrored session).
 // `media` binds an entry's media, in order, through POST
 // /api/content-entries/{id}/media; each binding starts the entry's veto
-// window. Both present the ordinary credential: a personal API token (or the
-// shared hook token), acting as the owner.
+// window. Both present the ordinary credential, which must be the owner's OWN
+// personal API token (mst_…): the server refuses the shared hook token here,
+// since any process holding it acts as user 1.
 
 const (
 	contentSetsRoute     = "/api/plugins/{plugin}/content-sets"
@@ -55,7 +56,9 @@ func newContentSetPutCmd(a *app) *cobra.Command {
                 "media_sha256": ["…"]}]}
 
 Leave media_sha256 out of an entry for media bound later (content-set media).
-The set is PENDING: nothing is posted until you approve it on the Asks page.`,
+The set is PENDING: nothing is posted until you approve it on the Asks page.
+MUSTER_TOKEN must be your own personal API token (mst_…); the shared hook
+token is refused.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
@@ -88,7 +91,9 @@ func newContentSetMediaCmd(a *app) *cobra.Command {
 		Long: `Bind the media of one content entry, in the order given (a carousel's order).
 Each file is a PNG, JPEG or WebP image (up to 5 MiB) or an MP4 (up to 16 MiB).
 Binding again replaces the media and starts the entry's veto window again; an
-entry that is vetoed or whose post was already approved keeps its media.`,
+entry that is vetoed or whose post was already approved keeps its media.
+MUSTER_TOKEN must be your own personal API token (mst_…); the shared hook
+token is refused.`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
