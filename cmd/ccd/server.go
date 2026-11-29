@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
@@ -230,6 +231,10 @@ func (s *server) gatewayHandler() http.Handler {
 	// An opencode session's turn (opencode.go): a path of its own, so a ccd
 	// without it answers 404 rather than running the turn in a Claude CLI.
 	mux.HandleFunc("POST "+opencodeResponsesPath, s.handleOpencodeResponses)
+	// An opencode session's Terminal: its TUI, started on demand, and the
+	// turns typed in it (opencode_tui.go).
+	mux.HandleFunc("POST "+agents.OpencodeTerminalPath, s.handleOpencodeTerminal)
+	mux.HandleFunc("GET "+agents.OpencodeTerminalTurnsPath, s.handleOpencodeTurns)
 	// The primary's transcript, incrementally (transcript_route.go).
 	mux.HandleFunc("GET /v1/transcript", s.handleTranscript)
 	// This pod's Claude usage per session and UTC hour (usage_route.go).

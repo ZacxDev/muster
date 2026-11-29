@@ -179,7 +179,10 @@ type pluginDraftView struct {
 	Media       []pluginDraftMediaView  `json:"media,omitempty"`
 	MediaSHA256 *[]string               `json:"media_sha256,omitempty"`
 	Officer     string                  `json:"officer,omitempty"`
-	ReplyTo     *pluginDraftReplyToView `json:"reply_to,omitempty"`
+	// Project is the project an outbound draft belongs to, as its officer
+	// named it (plugins.Draft.Project); absent for none.
+	Project string                  `json:"project,omitempty"`
+	ReplyTo *pluginDraftReplyToView `json:"reply_to,omitempty"`
 	// ReplyContext is, for an outbound REPLY, what it answers as its officer
 	// filed it (draft_reply_context.go), FENCED; provided false when it filed
 	// none. Absent on every other draft.
@@ -303,6 +306,9 @@ func (s *Server) toolPluginDraftsList(ctx context.Context, c toolCaller) string 
 			v.MessageID, v.Sender, v.Subject, v.Message = 0, "", "", ""
 			if d.Officer != nil {
 				v.Officer = *d.Officer
+			}
+			if d.Project != nil {
+				v.Project = *d.Project
 			}
 			for _, ref := range d.MediaRefs {
 				mv := pluginDraftMediaView{Ref: ref}

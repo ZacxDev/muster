@@ -28,6 +28,14 @@ func typerName(name string) string {
 	return name
 }
 
+// terminalLabel is the small line at the top of a user bubble that was typed
+// into an opencode chat's Terminal (the TUI) rather than into the chat
+// (ChatLine.Terminal): the chat keeps up with the Terminal, and says which
+// turns came from there.
+func terminalLabel() g.Node {
+	return Div(g.Attr("data-typed-in-terminal", ""), Class("mb-1 text-xs font-medium text-fg2"), g.Text("Typed in the Terminal"))
+}
+
 // typerLabel is the small name line at the top of a team chat's typed bubble;
 // nil for "" (every personal chat, and every line nobody typed). The name is
 // TEXT (gomponents escapes it): a display name is the member's own words.
