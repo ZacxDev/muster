@@ -118,6 +118,14 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# 🔴 CI NEVER SENDS A USAGE PING (docs/usage-ping.md). Every muster-server and
+# muster-mirror a job starts (the e2e servers, the Compose smoke, the chart
+# test) inherits this and sends nothing; a Go test binary cannot send to the
+# real collector anyway (usageping.Pinger.SendOnce). Pinned by
+# internal/usageping's TestCIAndE2ENeverSendARealPing.
+env:
+  DO_NOT_TRACK: "1"
+
 jobs:
   # Local: python3 .github/scripts/tag_gate.py decide --repo ZacxDev/muster \
   #          --workflow ci.yml --sha <sha> --ref-type tag     (needs `gh` auth)

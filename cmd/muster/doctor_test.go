@@ -354,6 +354,8 @@ func (r doctorResult) check(name string) doctorCheck {
 // injected transport, as runCapturingTimeout does.
 type doctorOpts struct {
 	plain bool
+	// mirrorEnvExtra is appended to this machine's muster-mirror settings file.
+	mirrorEnvExtra string
 	// host replaces the server URL's 127.0.0.1 (the client still dials the
 	// test server): a non-loopback name such as a LAN host.
 	host       string
@@ -470,6 +472,7 @@ func runDoctorAgainst(t *testing.T, m *fakeMuster, fs *fakeSystem, o doctorOpts)
 		if o.mcpSecretFile != "" {
 			envBody += "MUSTER_MIRROR_MCP_SECRET_FILE=" + strings.Replace(o.mcpSecretFile, "@/", dir+"/", 1) + "\n"
 		}
+		envBody += o.mirrorEnvExtra
 		if err := os.WriteFile(mirrorEnv, []byte(envBody), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -581,7 +584,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "15 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "16 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -946,7 +949,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "15 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "16 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1038,6 +1041,47 @@ func TestDoctorChecksThisHostsSessionToolsLocally(t *testing.T) {
 			}
 			if strings.Contains(r.stderr+r.stdout, "a-synthetic-mcp-secret") {
 				t.Fatal("the MCP secret's content reached the output")
+			}
+		})
+	}
+}
+
+// TestDoctorReportsTheUsagePing: the usage-ping check says ON or OFF for the
+// server (its registry entry, with the reason when off) and for this
+// machine's muster-mirror (its settings file, by the rule muster-mirror
+// runs), and is a PASS either way.
+func TestDoctorReportsTheUsagePing(t *testing.T) {
+	withPing := func(state, reason string) *fakeMuster {
+		m := healthyMuster()
+		m.report["features"] = append(m.report["features"].([]any), map[string]any{"id": "usage-ping", "name": "Usage ping", "state": state, "reason": reason})
+		return m
+	}
+	for _, c := range []struct {
+		name   string
+		m      *fakeMuster
+		o      doctorOpts
+		detail []string
+	}{
+		{"both on", withPing("on", "once a day"), doctorOpts{}, []string{"server ON;", "this machine's muster-mirror ON (set MUSTER_MIRROR_USAGE_PING=off in "}},
+		{"server off, mirror off by its switch", withPing("off", "MUSTER_USAGE_PING=off"), doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=off\n"},
+			[]string{"server OFF (MUSTER_USAGE_PING=off)", "this machine's muster-mirror OFF (MUSTER_MIRROR_USAGE_PING=off in "}},
+		{"mirror off by DO_NOT_TRACK", withPing("on", ""), doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\n"}, []string{"muster-mirror OFF (DO_NOT_TRACK is set in "}},
+		{"mirror on explicitly beside DO_NOT_TRACK", withPing("on", ""), doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, []string{"muster-mirror ON"}},
+		{"an older server", healthyMuster(), doctorOpts{}, []string{"server: not reported"}},
+		{"not a mirrored machine", withPing("on", ""), doctorOpts{noMirror: true}, []string{"server ON"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := runDoctorAgainst(t, c.m, healthySystem(), c.o).check("usage-ping")
+			if got.Status != statusPass {
+				t.Fatalf("usage-ping = %+v, want PASS", got)
+			}
+			for _, d := range c.detail {
+				if !strings.Contains(got.Detail, d) {
+					t.Fatalf("usage-ping detail %q lacks %q", got.Detail, d)
+				}
+			}
+			if c.o.noMirror && strings.Contains(got.Detail, "muster-mirror") {
+				t.Fatalf("no mirror here, but the detail names one: %q", got.Detail)
 			}
 		})
 	}

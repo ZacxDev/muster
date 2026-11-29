@@ -29,6 +29,7 @@ import (
 	"github.com/ZacxDev/muster/internal/loopback"
 	"github.com/ZacxDev/muster/internal/mirrorpath"
 	"github.com/ZacxDev/muster/internal/tmuxver"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 // `muster doctor`: is this muster set up end to end, from where I sit?
@@ -108,7 +109,7 @@ type doctorCheck struct {
 var doctorChecks = []string{
 	"server", "manifest", "hook-token", "mirror-hosts", "this-host",
 	"mirror-service", "tmux", "sign-in", "push", "dictation", "features", "officers",
-	"mcp-endpoint", "mcp-registration", "ask-hook",
+	"mcp-endpoint", "mcp-registration", "ask-hook", "usage-ping",
 }
 
 // doctorSystem is everything doctor reads from THIS machine, injected so each
@@ -298,6 +299,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 	d.checkMCPEndpoint()
 	d.checkMCPRegistration()
 	d.checkAskHook()
+	d.checkUsagePing()
 
 	failed := d.print()
 	d.printFeatures()
@@ -1597,6 +1599,48 @@ func (d *doctorRun) reportFeature(id string) (serverFeature, bool) {
 		}
 	}
 	return serverFeature{}, false
+}
+
+// envMirrorUsagePing is muster-mirror's usage ping switch
+// (docs/usage-ping.md).
+const envMirrorUsagePing = "MUSTER_MIRROR_USAGE_PING"
+
+// checkUsagePing says whether the anonymous usage ping is on, for the server
+// (its registry's usage-ping entry) and for this machine's muster-mirror (by
+// usageping.Decide over its settings file, the rule muster-mirror runs).
+// Informational: on and off are both a PASS.
+func (d *doctorRun) checkUsagePing() {
+	const name = "usage-ping"
+	if d.skipped(name) {
+		return
+	}
+	var parts []string
+	switch f, ok := d.reportFeature("usage-ping"); {
+	case ok:
+		s := "server " + strings.ToUpper(f.State)
+		if f.State != "on" && f.Reason != "" {
+			s += " (" + f.Reason + ")"
+		}
+		parts = append(parts, s)
+	case d.report != nil:
+		parts = append(parts, "server: not reported (it predates the usage ping)")
+	}
+	if env, vals := d.mirrorEnvValues(); vals != nil {
+		dec, err := usageping.Decide(envMirrorUsagePing, vals[envMirrorUsagePing], vals[usageping.DoNotTrackEnv])
+		switch {
+		case err != nil:
+			parts = append(parts, "this machine's muster-mirror OFF ("+err.Error()+", which is not on or off)")
+		case dec.On:
+			parts = append(parts, "this machine's muster-mirror ON (set "+envMirrorUsagePing+"=off in "+env+" to turn it off)")
+		default:
+			parts = append(parts, "this machine's muster-mirror OFF ("+dec.Why+" in "+env+")")
+		}
+	}
+	if len(parts) == 0 {
+		d.add(name, statusSkip, "neither the server's report nor this machine's muster-mirror settings could be read", "")
+		return
+	}
+	d.add(name, statusPass, strings.Join(parts, "; ")+" — what is sent: docs/usage-ping.md", "")
 }
 
 // printFeatures lists the server's features below the checks: each one's

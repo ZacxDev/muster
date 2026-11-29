@@ -131,6 +131,7 @@ var tablesThisSchemaMustHave = []string{
 	"task_sessions",
 	"team_members",
 	"uploads",
+	"usage_ping",
 	"user_credentials",
 	"users",
 }
@@ -220,6 +221,9 @@ var tablesWithNoIdentityColumn = []string{
 	// team_members is keyed by (team_id, user_id): one role per person per
 	// team (0126), for the agent_retired_names reason.
 	"team_members",
+	// usage_ping is keyed by `singleton`: the server's one install id
+	// (0195), for the instance_branding reason.
+	"usage_ping",
 }
 
 func migrated(t *testing.T) (context.Context, *pgxpool.Pool) {
