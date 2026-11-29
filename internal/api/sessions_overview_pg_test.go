@@ -353,7 +353,7 @@ func TestTheOverviewIsByteCappedWithAMarker(t *testing.T) {
 			agents.ChatMessage{Role: "user", Content: long})
 		ids = append(ids, "agent:"+strconv.FormatInt(a.ID, 10))
 	}
-	text := g.srv.AgentToolDispatch(g.asOwner, g.chief)("sessions_overview", `{"limit":40}`)
+	text := g.srv.AgentToolDispatch(g.asOwner, g.chief)("sessions_overview", `{"limit":40,"view":"full"}`)
 	if len(text) > overviewMaxBytes {
 		t.Fatalf("overview is %d bytes; cap %d", len(text), overviewMaxBytes)
 	}
@@ -371,6 +371,39 @@ func TestTheOverviewIsByteCappedWithAMarker(t *testing.T) {
 	}
 	if _, ok := by[ids[0]]; ok {
 		t.Fatalf("the oldest-active session was kept over newer ones")
+	}
+	// 🔴 THE CUT IS NOT A DEAD END: its cursor reaches every session left out,
+	// each once, every page under the cap.
+	seen := map[string]int{}
+	for id := range by {
+		seen[id]++
+	}
+	var page struct {
+		NextCursor string `json:"next_cursor"`
+	}
+	_ = json.Unmarshal([]byte(text), &page)
+	for pages := 1; page.NextCursor != ""; pages++ {
+		if pages > overviewMaxSessions {
+			t.Fatal("the cursor never ran out")
+		}
+		text = g.srv.AgentToolDispatch(g.asOwner, g.chief)("sessions_overview", `{"limit":40,"view":"full","cursor":"`+page.NextCursor+`"}`)
+		if len(text) > overviewMaxBytes {
+			t.Fatalf("page %d is %d bytes; cap %d", pages+1, len(text), overviewMaxBytes)
+		}
+		_, more := decodeOverview(t, text)
+		for id := range more {
+			seen[id]++
+		}
+		page.NextCursor = ""
+		_ = json.Unmarshal([]byte(text), &page)
+	}
+	if len(seen) != overviewMaxSessions+1 {
+		t.Fatalf("the pages reached %d sessions; want %d", len(seen), overviewMaxSessions+1)
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Errorf("%s listed %d times across the pages", id, n)
+		}
 	}
 }
 
