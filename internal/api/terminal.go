@@ -73,9 +73,33 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 		http.Error(w, fmt.Sprintf("agent %q is a %s agent, which has no terminal", a.Name, agents.KindLabel(a.Kind)), http.StatusNotFound)
 		return
 	}
+	// 🔴 THE SESSION IS THE CHAT PAGE'S (viewedSession): the Terminal shows the
+	// CLI of the chat session the Rendered view showed, and its switch goes back
+	// to that same session — never the pod's first CLI, never "the latest".
+	// A deployment that can attach no terminal at all (no provisioner, the
+	// Compose chief) has no session's CLI to pick: it says why, below.
+	sessionParam := r.URL.Query().Get("session")
+	var active agents.ChatSession
+	named := false
+	if s.ext.Provisioner != nil && s.ext.ComposeChief == nil {
+		active, named = s.terminalSession(r.Context(), a, sessionParam)
+	}
+	if named && sessionParam == "" && active.ID != 0 {
+		// A bare open names the session in the URL, as the chat page does, so the
+		// page, its socket and its composer agree on it.
+		// Any other parameter (a send's notice) is kept.
+		q := r.URL.Query()
+		q.Set("session", strconv.FormatInt(active.ID, 10))
+		http.Redirect(w, r, ui.AgentTerminalPath(a.Name)+"?"+q.Encode(), http.StatusSeeOther)
+		return
+	}
 	v := ui.AgentTerminalView{Name: a.Name, DisplayName: a.DisplayName, SessionName: s.agentName(r.Context(), a),
-		// The Rendered | Terminal switch: the agent's chat is its rendered view.
-		RenderedHref: s.agentPageHref(r.Context(), a)}
+		Session: active.ID,
+		// The Rendered | Terminal switch: the session's chat is its rendered view.
+		RenderedHref: ui.AgentSessionHref(a.Name, active.ID)}
+	if !named {
+		v.RenderedHref = s.agentPageHref(r.Context(), a)
+	}
 	// 🔴 A TEAM agent's terminal is an operator's or a manager's WITH A FRESH
 	// SIGN-IN (teamAgentTerminal): the whole attach is gated, so the page
 	// carries the confirm dialog and asks before it attaches on a stale one.
@@ -88,6 +112,8 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 		v.Unavailable = "this build has no agent provisioner wired, so it cannot attach a terminal"
 	} else if s.ext.ComposeChief != nil {
 		v.Unavailable = ComposeChiefNoTerminal
+	} else if _, err := agents.SessionTerminalLane(active); named && err != nil {
+		v.Unavailable = sessionNoTerminalWords(active)
 	}
 	// 🔴 THE TERMINAL HAS A MESSAGE BOX TOO — the SAME composer as a mirrored
 	// session's views (ui.ComposerView), posting to the agent's send route, which
@@ -96,7 +122,9 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	// running, or a build with no gateway to deliver through. The route refuses
 	// such a send regardless.
 	c := ui.ComposerView{SendPath: ui.AgentSendPath(a.Name),
-		Extra:       []ui.ComposerField{{Name: "from", Value: ui.AgentSendFromTerminal}},
+		// The session the terminal shows: a message typed here is that
+		// session's turn, as one typed in its chat is.
+		Extra:       terminalComposerFields(active.ID),
 		Placeholder: "Message the agent…", Aria: "Send a message to this agent", DisabledPlaceholder: "Cannot be sent a message",
 		Nonce: newSendNonce(), Dictate: s.dictatePath(), Upload: s.uploadPath(), DraftKey: ui.AgentTerminalDraftKey(draftUser(r.Context()), a.Name),
 		DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == ""}
@@ -116,7 +144,7 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	s.recordAgentVisit(r.Context(), a)
 	// The session switcher at the page's foot (ui/switcher.go), as the chat
 	// page draws it — its pin posting back to THIS view.
-	v.Switcher = s.switcher(r.Context(), ui.SwitcherCurrent{AgentID: a.ID, Back: ui.AgentTerminalPath(a.Name)})
+	v.Switcher = s.switcher(r.Context(), ui.SwitcherCurrent{AgentID: a.ID, Back: ui.AgentTerminalHref(a.Name, active.ID)})
 	// The viewer's tags on the agent, in the header (ui/session_tags.go).
 	v.Tags = s.sessionTagsFor(r.Context(), sessiontags.Target{AgentID: a.ID})
 	v.TagTarget = ui.SessionTagTarget{AgentID: a.ID}
@@ -129,6 +157,50 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	if err := ui.AgentTerminalPage(v).Render(w); err != nil {
 		s.logger.Printf("agents: render terminal page: %v", err)
 	}
+}
+
+// terminalSession is the chat session an agent's Terminal view shows, by
+// its ?session= param: THE chat page's rule (pickViewedSession), READ-ONLY —
+// a Terminal elects no primary and opens no chat. named false is a
+// non-chief's bare Terminal (every session of a non-chief runs in its pod's
+// one CLI: only the chief's sessions have runtimes, sessionRuntimesFor, so
+// nothing is read for it), or a chat that does not exist yet: the primary CLI.
+func (s *Server) terminalSession(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, bool) {
+	if sessionParam == "" && !s.isChiefAgent(ctx, a) {
+		return agents.ChatSession{}, false
+	}
+	return s.pickViewedSession(ctx, a, sessionParam, false)
+}
+
+// terminalLane is the CLI in a's pod the Terminal of session sessionParam
+// attaches to: agents.SessionTerminalLane of terminalSession's session, the
+// primary for a non-chief's bare Terminal. An error is a session that runs in
+// no terminal (an opencode chat): refused, never the primary instead.
+func (s *Server) terminalLane(ctx context.Context, a agents.Agent, sessionParam string) (agents.TerminalLane, error) {
+	sess, named := s.terminalSession(ctx, a, sessionParam)
+	if !named {
+		return agents.TerminalPrimary, nil
+	}
+	return agents.SessionTerminalLane(sess)
+}
+
+// terminalComposerFields are the Terminal composer's extra fields: where the
+// send returns to, and the session it is a turn of (0: none named, the send
+// door's own pick).
+func terminalComposerFields(session int64) []ui.ComposerField {
+	f := []ui.ComposerField{{Name: "from", Value: ui.AgentSendFromTerminal}}
+	if session > 0 {
+		f = append(f, ui.ComposerField{Name: "session", Value: strconv.FormatInt(session, 10)})
+	}
+	return f
+}
+
+// sessionNoTerminalWords is what the Terminal view of a chat session that
+// runs in no tmux pane says instead of attaching (agents.SessionTerminalLane),
+// naming the chat as the Sessions list does (agents.SessionRuntimeLabel). An
+// interim refusal: a real terminal for such chats is separate, planned work.
+func sessionNoTerminalWords(sess agents.ChatSession) string {
+	return "This " + agents.SessionRuntimeLabel(sess.Runtime) + " chat doesn't have a terminal view yet. Its conversation is in the Rendered view."
 }
 
 // handleAgentTerminalWS bridges a browser socket to the agent's terminal.
@@ -144,6 +216,14 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	// The CLI of the chat session the page shows (viewedSession, the chat
+	// page's own rule): refused here, with a status, for a session that runs in
+	// no terminal — never attached to the pod's first CLI instead.
+	lane, err := s.terminalLane(r.Context(), a, q.Get("session"))
+	if err != nil {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
+		return
+	}
 	readOnly := q.Get("mode") != terminalModeInteractive
 	initial, hasInitial := terminalSize(q.Get("cols"), q.Get("rows"))
 
@@ -177,11 +257,13 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	if readOnly {
 		mode = terminalModeReadOnly
 	}
-	s.logger.Printf("agents: terminal %s attached (%s)", a.Name, mode)
+	// 🔴 "attached (<mode>)" IS A CONTRACT: e2e/tests/view-swap.spec.ts counts
+	// attaches by it. The lane goes AFTER it.
+	s.logger.Printf("agents: terminal %s attached (%s) on lane %q", a.Name, mode, lane)
 	err = bridgeTerminal(ctx, s.logger, c, "", false, readOnly, initial, hasInitial,
 		func(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
 			// The open ends at the first output (telemetry.OpenDone).
-			return s.ext.Provisioner.AttachTerminal(ctx, a, readOnly, stdin,
+			return s.ext.Provisioner.AttachTerminal(ctx, a, lane, readOnly, stdin,
 				&firstWriter{w: stdout, first: func() { telemetry.OpenDone(r, telemetry.ReasonOK) }}, resize)
 		})
 	s.logger.Printf("agents: terminal %s detached: %v", a.Name, errOrNone(err))

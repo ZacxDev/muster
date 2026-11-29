@@ -89,7 +89,7 @@ func (d *termDriver) Exec(ctx context.Context, _ provision.Ref, cmd []string, st
 	if !ok {
 		d.bare++
 	}
-	if strings.Join(cmd, "\x00") == strings.Join(agents.TerminalSizeCommand(termsize.TmuxWindowFormat), "\x00") {
+	if strings.Join(cmd, "\x00") == strings.Join(agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary), "\x00") {
 		d.sizeQueries++
 		if d.window == "" {
 			return errors.New("can't find session: cc")
@@ -199,7 +199,7 @@ func TestAttachTerminalReleasesOnEveryExitThatMayHaveStartedAProcess(t *testing.
 			} else {
 				defer cancel()
 			}
-			err := a.AttachTerminal(ctx, claudeCodeAgent(), true, strings.NewReader(""), io.Discard, nil)
+			err := a.AttachTerminal(ctx, claudeCodeAgent(), agents.TerminalPrimary, true, strings.NewReader(""), io.Discard, nil)
 			if !errors.Is(err, c.want) || (c.want == nil && err != nil) {
 				t.Fatalf("AttachTerminal returned %v, want %v", err, c.want)
 			}
@@ -219,7 +219,7 @@ func TestAttachTerminalSkipsTheReleaseOnlyForARefusalBeforeAnyStream(t *testing.
 		fmt.Errorf("%w: bad command", provision.ErrInvalidSpec),
 	} {
 		a, d, _ := newTermAdapter(t, func(context.Context) error { return refusal })
-		err := a.AttachTerminal(context.Background(), claudeCodeAgent(), false, strings.NewReader(""), io.Discard, nil)
+		err := a.AttachTerminal(context.Background(), claudeCodeAgent(), agents.TerminalPrimary, false, strings.NewReader(""), io.Discard, nil)
 		if !errors.Is(err, refusal) {
 			t.Fatalf("AttachTerminal returned %v, want %v", err, refusal)
 		}
@@ -236,7 +236,7 @@ func TestAttachTerminalRefusesAKindWithoutATerminalBeforeAnyExec(t *testing.T) {
 		t.Fatal("the terminal exec was sent for a gateway agent")
 		return nil
 	})
-	err := a.AttachTerminal(context.Background(), agents.Agent{ID: 8, Name: "plain-otter", Kind: agents.KindGateway},
+	err := a.AttachTerminal(context.Background(), agents.Agent{ID: 8, Name: "plain-otter", Kind: agents.KindGateway}, agents.TerminalPrimary,
 		true, strings.NewReader(""), io.Discard, nil)
 	if !errors.Is(err, agents.ErrNoTerminal) {
 		t.Fatalf("want ErrNoTerminal, got %v", err)
@@ -252,7 +252,7 @@ func TestAttachTerminalRefusesAKindWithoutATerminalBeforeAnyExec(t *testing.T) {
 func TestAFailedReleaseIsLoggedAndDoesNotReplaceTheAttachResult(t *testing.T) {
 	a, d, logs := newTermAdapter(t, func(context.Context) error { return nil })
 	d.releaseFails = errors.New("pods \"keen-wren\" not found")
-	if err := a.AttachTerminal(context.Background(), claudeCodeAgent(), false, strings.NewReader(""), io.Discard, nil); err != nil {
+	if err := a.AttachTerminal(context.Background(), claudeCodeAgent(), agents.TerminalPrimary, false, strings.NewReader(""), io.Discard, nil); err != nil {
 		t.Fatalf("a failed release replaced the attach's result: %v", err)
 	}
 	if got := logs.String(); !strings.Contains(got, "release FAILED") || !strings.Contains(got, "not found") {
@@ -264,7 +264,7 @@ func TestAFailedReleaseIsLoggedAndDoesNotReplaceTheAttachResult(t *testing.T) {
 // log, so "detached" in muster's log is followed by what happened in the pod.
 func TestASuccessfulReleaseLogsWhatItEnded(t *testing.T) {
 	a, _, logs := newTermAdapter(t, func(context.Context) error { return nil })
-	if err := a.AttachTerminal(context.Background(), claudeCodeAgent(), false, strings.NewReader(""), io.Discard, nil); err != nil {
+	if err := a.AttachTerminal(context.Background(), claudeCodeAgent(), agents.TerminalPrimary, false, strings.NewReader(""), io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := logs.String(); !strings.Contains(got, "agents: terminal keen-wren: released 1") {
@@ -321,7 +321,7 @@ func TestAnAgentTerminalNeverShrinksTheSessionsWindow(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			done <- a.AttachTerminal(ctx, claudeCodeAgent(), readOnly, strings.NewReader(""), &out, resize)
+			done <- a.AttachTerminal(ctx, claudeCodeAgent(), agents.TerminalPrimary, readOnly, strings.NewReader(""), &out, resize)
 		}()
 
 		next := func(what string) provision.TermSize {
@@ -375,7 +375,9 @@ func TestAnAgentTerminalNeverShrinksTheSessionsWindow(t *testing.T) {
 	resize <- provision.TermSize{Cols: 47, Rows: 29}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.AttachTerminal(ctx, claudeCodeAgent(), true, strings.NewReader(""), &out, resize) }()
+	go func() {
+		done <- a.AttachTerminal(ctx, claudeCodeAgent(), agents.TerminalPrimary, true, strings.NewReader(""), &out, resize)
+	}()
 	if got := <-sizes; got != (provision.TermSize{Cols: 47, Rows: 29}) {
 		t.Fatalf("control: with no window size the exec got %v, want the browser's 47x29", got)
 	}

@@ -267,6 +267,7 @@ cookie POST /teams/{id}/plugins
 cookie POST /teams/{id}/plugins/{plugin}/revoke
 cookie POST /telemetry/faro
 cookie POST /transcribe
+cookie POST /ui/agents/{name}/chat-presence
 cookie POST /ui/chief/fleet/actions/{id}/{verb}
 cookie POST /ui/chief/fleet/bulk
 cookie POST /ui/chief/fleet/chat

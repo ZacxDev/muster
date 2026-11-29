@@ -485,6 +485,11 @@ type Server struct {
 	// activity-write throttling and the turns open in this process.
 	agentOutcomes outcomeTracker
 
+	// chiefReply is the "your chief replied" push's in-process state
+	// (chief_reply_push.go): which chief chats an open page is showing, and
+	// when each chief last filed an ask.
+	chiefReply chiefReplyState
+
 	// hostOutcomes serializes the host-dispatch outcome reconciler and drops a
 	// snapshot older than one it applied (host_dispatch_outcome.go).
 	hostOutcomes hostOutcomeSeq

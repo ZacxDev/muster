@@ -67,10 +67,10 @@ const AgentSendEmpty = "nothing to send: type a message first"
 // agentSendBack is where a send returns the browser to: the agent's Terminal
 // when it came from there, else its chat page (on the session it was sent in).
 func agentSendBack(name, from, session string) string {
-	if from == ui.AgentSendFromTerminal {
-		return ui.AgentTerminalPath(name)
-	}
 	id, _ := strconv.ParseInt(session, 10, 64) // unparsable → 0 → the bare page
+	if from == ui.AgentSendFromTerminal {
+		return ui.AgentTerminalHref(name, id)
+	}
 	return ui.AgentSessionHref(name, id)
 }
 

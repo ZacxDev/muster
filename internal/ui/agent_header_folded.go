@@ -152,7 +152,9 @@ func foldedMenuItems(v AgentDetailView) g.Node {
 		// frame it opens (viewFrameScript).
 		A(
 			ID("view-terminal"),
-			Href(AgentTerminalPath(v.Name)),
+			// The Terminal of THIS chat session (AgentTerminalHref): the CLI its
+			// turns run in, not the pod's first one.
+			Href(AgentTerminalHref(v.Name, v.ActiveSessionID)),
 			hx("hx-boost", "false"),
 			g.Attr("data-view-swap", ViewTerminal),
 			g.Attr("data-view-toggle", ""),

@@ -50,6 +50,8 @@ func (s *Server) registerChiefChatRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/archive", s.requireOperatorWrite(s.handleChiefChatArchive))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/unarchive", s.requireOperatorWrite(s.handleChiefChatUnarchive))
 	mux.HandleFunc("GET /ui/agents/{name}/chat-context", s.requireSession(s.handleChiefChatContext))
+	// An open chief chat says whether it is showing (chief_reply_push.go).
+	mux.HandleFunc("POST /ui/agents/{name}/chat-presence", s.requireSession(s.requireSameOrigin(s.handleChatPresence)))
 }
 
 // chiefChatStore is the store's 0115 half, when it has one.

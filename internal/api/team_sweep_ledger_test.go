@@ -33,6 +33,7 @@ var teamSweepClasses = map[string]string{
 	"morning_report.go Server.morningReportFor":              "never withdrawn: information only, replaced by its tag; a person's own report (morning_reports is personal)",
 	"agent_outcome.go Server.pushOutcome":                    "never withdrawn: an outcome is replaced by the next under its tag",
 	"chief_owner_release.go Server.applyGateRelease":         "never withdrawn: information only",
+	"chief_reply_push.go Server.chiefReplied":                "never withdrawn: information only",
 	"team_dispatch.go Server.pushTeamDispatch":               "never withdrawn: information only, replaced by its tag (a team start; its card is an ask)",
 	"connectors.go Server.onConnectorRequested":              "never: connector requests are personal (connectors are never shared)",
 	"pages.go Server.pageResponded":                          "never: pages are personal",

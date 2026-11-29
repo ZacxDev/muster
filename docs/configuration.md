@@ -704,6 +704,7 @@ except the last two, which the Compose smoke test sets and which say so.
 | `MUSTER_E2E_KIND` | the default kind | no | (`e2e/mkchat`) The agent's kind, e.g. `claude-code`. |
 | `MUSTER_E2E_REPO` | none | no | (`e2e/mkchat`) The agent's repository, `owner/name`. |
 | `MUSTER_E2E_CC_ACCOUNT` | none | no | (`e2e/mkchat`) The Claude account a `claude-code` agent names. Only a name: nothing is provisioned. |
+| `MUSTER_E2E_HOOKS_TOKEN` | none | no | (`e2e/mkchat`) Gives the agent a hooks token, from which its turns' gateway credential is derived: a spec whose fake runtime answers the agent's turns needs one, or every turn fails before it is sent. |
 | `MUSTER_E2E_HOLD_READY_DIR` | none | no | (`e2eterm`) Holds fake instances not-ready until a file named after each instance appears in this directory. |
 | `MUSTER_E2E_TERM_WINDOW` | none | no | (`e2eterm`) The `CxR` window size the fake agent pod reports. |
 | `MUSTER_E2E_GITHUB_API` | none | no | (`e2eterm`) Points every GitHub API call at this base URL (a fake GitHub), so the task forms' repo picker can be driven with fixture repos. |

@@ -446,7 +446,7 @@ func (stubProvisioner) StreamLogs(context.Context, agents.Agent, func(string)) e
 
 // AttachTerminal REFUSES, as the interface requires of anything that attaches
 // nothing; the terminal route's own tests use a fixture that streams.
-func (stubProvisioner) AttachTerminal(context.Context, agents.Agent, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
+func (stubProvisioner) AttachTerminal(context.Context, agents.Agent, agents.TerminalLane, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
 	return provision.ErrUnsupported
 }
 

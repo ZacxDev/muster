@@ -317,15 +317,33 @@ var fenceOpen = regexp.MustCompile(`<<<[a-z][a-z0-9-]* untrusted nonce=[0-9a-f]{
 // authorise a nudge must not get past here; a message wrongly left out only
 // costs a nudge that becomes an ask.
 func OwnerMessages(msgs []Msg, injected, prefixes []string, since time.Time, skipFirst bool) []Msg {
+	idx := OwnerIndices(msgs, injected, prefixes, since, skipFirst)
+	if len(idx) > MaxOwnerMessages {
+		idx = idx[len(idx)-MaxOwnerMessages:]
+	}
+	out := make([]Msg, 0, len(idx))
+	for _, i := range idx {
+		out = append(out, msgs[i])
+	}
+	return out
+}
+
+// OwnerIndices is OwnerMessages' rule with NO count cap, as the positions in
+// msgs of the owner's own messages, ascending. 🔴 THE ONE RULE: OwnerMessages
+// (the nudge's authority set, capped at MaxOwnerMessages) and the chief's
+// user_messages read (internal/api user_messages.go, which needs each
+// message's place to tell what came after it) both decide through here, so a
+// paste can never be the owner's in one and muster's in the other.
+func OwnerIndices(msgs []Msg, injected, prefixes []string, since time.Time, skipFirst bool) []int {
 	inj := make(map[string]bool, len(injected))
 	for _, t := range injected {
 		if t = strings.TrimSpace(t); t != "" {
 			inj[t] = true
 		}
 	}
-	var out []Msg
+	var out []int
 	first := true
-	for _, m := range msgs {
+	for i, m := range msgs {
 		if m.Role != "user" {
 			continue
 		}
@@ -341,10 +359,7 @@ func OwnerMessages(msgs []Msg, injected, prefixes []string, since time.Time, ski
 		if m.At.IsZero() || (!since.IsZero() && m.At.Before(since)) {
 			continue
 		}
-		out = append(out, m)
-	}
-	if len(out) > MaxOwnerMessages {
-		out = out[len(out)-MaxOwnerMessages:]
+		out = append(out, i)
 	}
 	return out
 }
