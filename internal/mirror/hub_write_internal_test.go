@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -17,79 +18,158 @@ import (
 	"github.com/coder/websocket"
 )
 
-// TestACallerLeavingMidWriteDoesNotHangUpTheHost: every request on a host
-// shares its one socket, so the context of ONE request ending while its write
-// is in progress must end that request only — not close the socket under every
-// other terminal, watch and paste on the host (writeFrame).
+// TestACallerLeavingMidWriteLeavesTheSocketOpenAndFree: every request on a
+// host shares its one socket, so the context of ONE request ending while its
+// write is in progress must end that request only — not close the socket under
+// every other terminal, watch and paste on the host, and not leave it locked
+// (writeFrame).
 //
-// The write is held in progress deterministically: the "host" does not read,
-// so a message larger than the loopback socket buffers cannot finish. The
-// caller's context ends while it is stuck; then the host reads. The whole
-// message must arrive and the connection must still carry the next one.
-// Before writeFrame detached the caller's cancel, coder/websocket closed the
-// connection at the cancel and the host read a truncated stream (the
-// TestAPerSessionHostIsListedAndAddressedExactlyAsBefore flake, whose window
-// was the instant after the flush instead of a blocked write).
-func TestACallerLeavingMidWriteDoesNotHangUpTheHost(t *testing.T) {
-	serverConn := make(chan *websocket.Conn, 1)
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		serverConn <- ws
-		<-release
-	}))
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { close(release) })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	host, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { host.CloseNow() })
-	const size = 64 << 20 // far beyond any loopback socket buffer
-	host.SetReadLimit(size + 1)
-	hub := <-serverConn
-
-	payload := bytes.Repeat([]byte("x"), size)
+// 🔴 "IN PROGRESS" IS A SIGNAL, AND THERE IS NO NETWORK: the socket is a
+// heldSocket, which holds the write it was armed for until the test releases
+// it, and plays coder/websocket's two rules that make the hazard — one writer
+// at a time (a lock taken on the write's context), and a write whose context
+// ends while it holds the socket closes the socket. The caller leaves only
+// once the write has reported that it holds the socket. The one timer is a
+// failure backstop (backstop), never what orders a step.
+//
+// Real coder/websocket over a real socket is
+// TestATerminalClosedMidKeystrokeDoesNotHangUpTheHost's, below.
+func TestACallerLeavingMidWriteLeavesTheSocketOpenAndFree(t *testing.T) {
+	ws := newHeldSocket()
+	ws.holdNext()
 	caller, leave := context.WithCancel(context.Background())
+	defer leave()
 	wrote := make(chan error, 1)
-	go func() { wrote <- writeFrame(caller, hub, websocket.MessageBinary, payload) }()
+	go func() { wrote <- writeFrame(caller, ws, websocket.MessageBinary, []byte("first")) }()
 
-	// The write is stuck on a host that is not reading.
+	select {
+	case <-ws.entered:
+	case err := <-wrote:
+		t.Fatalf("instrument: the write finished (%v) before it held the socket", err)
+	case <-backstop(t):
+		t.Fatal("instrument: the write never reached the socket")
+	}
+	leave() // the caller leaves mid-write
+	ws.release()
+
 	select {
 	case err := <-wrote:
-		t.Fatalf("instrument: a %d-byte write to a host that is not reading finished (%v); it must be stuck to test anything", size, err)
-	case <-time.After(200 * time.Millisecond):
+		if err != nil {
+			t.Fatalf("the write = %v, want it finished: its caller leaving must not end it", err)
+		}
+	case <-backstop(t):
+		t.Fatal("the write never returned once the socket let it through")
 	}
-	leave()
-	time.Sleep(100 * time.Millisecond) // the library's cancel hook has run by now, when there is one
+	if ws.wasClosed() {
+		t.Fatal("the socket was closed when one caller left mid-write")
+	}
+	if !ws.free() {
+		t.Fatal("the socket is still locked after the cancelled write returned")
+	}
 
-	_, got, err := host.Read(ctx)
-	if err != nil {
-		t.Fatalf("the host lost its connection when one caller left mid-write: %v", err)
+	// The next request still gets through.
+	next := make(chan error, 1)
+	go func() { next <- writeJSON(context.Background(), ws, Msg{Type: TypePaste, ID: 7}) }()
+	select {
+	case err := <-next:
+		if err != nil {
+			t.Fatalf("the next write on the socket: %v", err)
+		}
+	case <-backstop(t):
+		t.Fatal("the next message never got through: the socket is still held by the caller that left")
 	}
-	if len(got) != size {
-		t.Fatalf("the host read %d bytes, want %d", len(got), size)
-	}
-	if err := <-wrote; err != nil {
-		t.Fatalf("the write = %v, want it finished", err)
-	}
-	// And the socket still carries the next request.
-	if err := writeJSON(context.Background(), hub, Msg{Type: TypePaste, ID: 7}); err != nil {
-		t.Fatalf("the next write on the socket: %v", err)
-	}
-	if _, next, err := host.Read(ctx); err != nil || !bytes.Contains(next, []byte(`"paste"`)) {
-		t.Fatalf("the next message = %q, %v", next, err)
+	got := ws.messages()
+	if len(got) != 2 || string(got[0]) != "first" || !bytes.Contains(got[1], []byte(`"paste"`)) {
+		t.Fatalf("the socket carried %q, want the held write then the paste", got)
 	}
 
 	// A caller that has already left sends nothing at all.
-	if err := writeJSON(caller, hub, Msg{Type: TypePaste, ID: 8}); err == nil {
+	if err := writeJSON(caller, ws, Msg{Type: TypePaste, ID: 8}); err == nil {
 		t.Fatal("a caller whose context had ended still wrote")
+	}
+	if n := len(ws.messages()); n != 2 {
+		t.Fatalf("the socket carried %d messages after a caller that had left wrote, want 2", n)
+	}
+}
+
+// backstop is a failure deadline only: a step that never happens fails the
+// test instead of hanging it. Nothing waits on it to order a step.
+func backstop(t *testing.T) <-chan time.Time {
+	t.Helper()
+	tm := time.NewTimer(10 * time.Second)
+	t.Cleanup(func() { tm.Stop() })
+	return tm.C
+}
+
+// heldSocket is a host's socket as writeFrame sees it, in memory. Like
+// coder/websocket it lets one write in at a time (lock, taken on the write's
+// context) and closes when the context of a write that holds it ends. Armed
+// (holdNext), the next write closes entered once it holds the socket and then
+// waits for release.
+type heldSocket struct {
+	lock     chan struct{}
+	mu       sync.Mutex
+	armed    bool
+	closed   bool
+	got      [][]byte
+	entered  chan struct{}
+	released chan struct{}
+	once     sync.Once
+}
+
+func newHeldSocket() *heldSocket {
+	return &heldSocket{lock: make(chan struct{}, 1), entered: make(chan struct{}), released: make(chan struct{})}
+}
+
+func (s *heldSocket) holdNext() { s.mu.Lock(); s.armed = true; s.mu.Unlock() }
+func (s *heldSocket) release()  { s.once.Do(func() { close(s.released) }) }
+
+func (s *heldSocket) Write(ctx context.Context, _ websocket.MessageType, p []byte) error {
+	select {
+	case s.lock <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("failed to acquire lock: %w", ctx.Err())
+	}
+	defer func() { <-s.lock }()
+	s.mu.Lock()
+	held, closed := s.armed, s.closed
+	s.armed = false
+	s.mu.Unlock()
+	if closed {
+		return net.ErrClosed
+	}
+	if held {
+		close(s.entered)
+		<-s.released
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		// coder/websocket's setupWriteTimeout: the write's context ending
+		// while the write holds the socket closes the connection.
+		s.closed = true
+		return fmt.Errorf("failed to write frame: %w", err)
+	}
+	s.got = append(s.got, append([]byte(nil), p...))
+	return nil
+}
+
+func (s *heldSocket) wasClosed() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }
+
+func (s *heldSocket) messages() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]byte(nil), s.got...)
+}
+
+// free reports whether no write holds the socket now.
+func (s *heldSocket) free() bool {
+	select {
+	case s.lock <- struct{}{}:
+		<-s.lock
+		return true
+	default:
+		return false
 	}
 }
 
