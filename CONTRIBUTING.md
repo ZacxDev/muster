@@ -143,11 +143,12 @@ without loading the machine ([Tests that do not load the
 machine](#tests-that-do-not-load-the-machine)):
 
 ```sh
-go test -race ./internal/<package>/                 # one package (export the test DB first)
-go test -race -run '^TestName$' ./internal/<package>/   # one test
-python3 tests/<name>_test.py                        # one repository check
-make leakscan                                       # before every push
+nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # the tests you changed
+python3 tests/<name>_test.py                                                         # one repository check
+make leakscan                                                                        # before every push
 ```
+
+A whole package, its Postgres-backed tests included, is CI's run, not yours.
 
 With `MUSTER_TEST_REQUIRE_DB=1` exported, a package whose store tests cannot
 reach the database fails instead of skipping (see above).
@@ -292,8 +293,8 @@ disk or the CPU there.
 - **Locally, run only the tests you changed, once, at low priority**:
   `nice -n19 ionice -c3 go test -count=1 -run '^TestName$' ./internal/<package>/`.
   CI runs the rest.
-- **No stress or repeat runs locally**: no `-count` above 1 with `-race`, no
-  `-cpu` lists, no loops. A flaky test is diagnosed from CI's logs and the
+- **No stress or repeat runs locally**: no `-count` above 1, no `-cpu` lists,
+  no loops. A flaky test is diagnosed from CI's logs and the
   code, and fixed by removing its timing dependency, never by re-running it
   until it passes or fails.
 - **No database when a fake will do.** A new test uses a unit test with a fake
