@@ -15,7 +15,8 @@ func TestTheInfoSheetIsAKeyboardReachableNamedDialogWithCopy(t *testing.T) {
 	for _, want := range []string{
 		`<button type="button" id="place-ask-7-open" popovertarget="place-ask-7" aria-haspopup="dialog" aria-controls="place-ask-7" aria-label="Where Billing migration runs" title="Where Billing migration runs" data-info-open="place-ask-7"`,
 		`<div id="place-ask-7" popover="auto" role="dialog" aria-labelledby="place-ask-7-title" data-info-sheet=""`,
-		`<p id="place-ask-7-title" class="flex-1 text-sm font-semibold text-fg">Where it runs</p>`,
+		// Headed by the session's name (sessionPlaceHeading), not "Where it runs".
+		`<p id="place-ask-7-title" class="flex-1 text-sm font-semibold text-fg">Billing migration</p>`,
 		`<p class="text-sm text-fg2">This session runs in a tmux window on atlas. To open it in a terminal on that computer, use this address:</p>`,
 		`data-info-code="">tmux fern:1 @ atlas</code>`,
 		// Copy copies the sheet's <code> (cgCopy reads it): the code is never

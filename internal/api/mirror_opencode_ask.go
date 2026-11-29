@@ -165,7 +165,9 @@ func formQuestions(f mirror.OpenCodeForm) []askq.Question {
 func (s *Server) openCodeCard(ctx context.Context, h mirror.HostView, e mirror.SessionView, p *mirror.Pending) (ui.MirrorAskLiveView, mirror.OpenCodeForm) {
 	// ByIndex: every option is answered by its place in the form, never by a
 	// label (two options can read alike; the host maps an index to a value).
-	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: p.PromptID, State: ui.AskStatePending, WindowName: e.DisplayTitle(), Agent: openCodeAgentName,
+	// No WindowName: it is drawn only in "Cancel question"'s dialog, which an
+	// opencode card never offers (CanCancel is a Claude picker's, questionCard).
+	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: p.PromptID, State: ui.AskStatePending, Agent: openCodeAgentName,
 		ByIndex: true}
 	var form mirror.OpenCodeForm
 	if p.Kind == mirror.PendingPermission {
@@ -370,7 +372,7 @@ func (s *Server) openCodeAnsweredCard(r *http.Request, h mirror.HostView, e mirr
 		return ui.MirrorAskLiveView{}, false
 	}
 	return ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: promptID, State: ui.AskStateAnswered, Questions: x.questions, Answers: x.answers,
-		WindowName: e.DisplayTitle(), Agent: openCodeAgentName, ByIndex: true}, true
+		Agent: openCodeAgentName, ByIndex: true}, true
 }
 
 // openCodeLiveCard is the live region's card for the ask p of e's window: the

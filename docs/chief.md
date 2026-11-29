@@ -1661,7 +1661,7 @@ Monday", "run the release-notes officer now", "move its pass to 10:00" or
 | tool | arguments | what it does |
 |---|---|---|
 | `chief_officers_list` | — | your own officers, with each one's id, status, where it runs and `can_change` |
-| `chief_officer_read` | `officer`, `section?` (`status`, `items`, `outcomes`, `chat`, `asks`, `drafts`, `outreach`, `refusals`, `budget`, `schedules`) | the officer as its page shows it: status, open queue items, its questions to you, its pending drafts (exact text and media) and outreach batch, refusals waiting on you, today's spend against its budget, its schedules, its recent outcomes (What it did) and **your** chat with it |
+| `chief_officer_read` | `officer`, `section?` (`status`, `items`, `outcomes`, `chat`, `asks`, `drafts`, `outreach`, `refusals`, `budget`, `schedules`, `charter`, `all`) | with no `section`, a short **digest**: status, what it does (its charter's summary), how many asks, drafts, outreach batches and refusals wait on you, its open item count, today's spend, its schedules in plain words ("pass: Mondays at 09:00 UTC, next …") and its last five outcomes, one line each. A `section` is that part as its page shows it (open items at most 30, the rest counted in `items_more`; chat messages cut at 2,000 characters); `charter` is its full instructions; `all` is every part at once |
 | `chief_officer_message` | `officer`, `message`, `wait_seconds?` (default 60, at most 120) | sends it a message as a turn of **your own** chat with it, and returns its reply (a slower one is read later with `chief_officer_read` `section: chat`) |
 | `chief_officer_control` | `officer`, `action`: `pause`, `resume` or `run_now` | the page's Pause, Resume and Run now — but the chief's Run now is **held by the daily budget**: refused while today's budget is spent (you can still run it, or raise its cap, on its page), and filed as the officer's ordinary work |
 | `chief_officer_schedule` | `officer`, `action`: `list`, `put` or `delete`, `name?` (default `pass`), `cron?` (five fields, UTC), `enabled?` | lists, adds or changes a schedule, or deletes a **pass** schedule (the kind the page adds; any other is changed on the page) |
@@ -1789,8 +1789,7 @@ a session is open, so a refresh never closes what you opened.
 jev_label}` for an open stop, `prs` `[{repo, number, state, head_sha12}]` for a
 mirrored session, and for a stopped session
 `last_owner_message_at` and `chief_texts_since_owner` (how many of muster's
-texts it has had since your last message to it). Its sizes and its fence are
-unchanged.
+texts it has had since your last message to it). Its fence is unchanged.
 
 Nothing in the digest acts on a session.
 

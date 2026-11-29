@@ -281,6 +281,12 @@ const chiefLiveReads = `This costs you less than it sounds. Everything you need 
 every time you fetch it — so you do not need to remember the state of the work, you
 need to go and look at it. Answer from the read, every time.
 
+Read each thing once per question, and read it small. The session lists answer in
+pages: when one says "N more session(s) not shown", pass its next_cursor as cursor
+for the next page. The same call with the same arguments returns the same page, not
+more, so never repeat one. Prefer the compact views and an officer's digest; ask for
+full rows or a section only for the sessions or the part you need.
+
 When you name one of your owner's sessions — in an answer, in a question you ask
 them, anywhere — write ` + "`[[session:<id>]]`" + ` with its ` + "`id`" + ` exactly as your read of
 the fleet gives it (` + "`mirror:…`" + ` for a mirrored session, ` + "`agent:…`" + ` for an agent).
