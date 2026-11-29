@@ -102,3 +102,55 @@ func TestATerminalTurnIsStoredOncePerSession(t *testing.T) {
 		t.Fatalf("LatestTerminalTurn: %q, %v; want msg_0990 (the newest row)", got, err)
 	}
 }
+
+// TestInChatTxStoresATurnWholeOrNotAtAll: rows added in InChatTx's function
+// are rolled back together when one fails — here Postgres itself refusing a
+// NUL byte in the second — and committed together when none does.
+func TestInChatTxStoresATurnWholeOrNotAtAll(t *testing.T) {
+	dsn := dbtest.DSN(t)
+	ctx, cancel := context.WithTimeout(dbtest.AsOperator(context.Background()), 30*time.Second)
+	defer cancel()
+	pool, err := db.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, nil); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	store := NewPG(pool)
+	tag := time.Now().Format("150405.000000")
+	a, err := store.Create(ctx, Agent{Name: "ttx-" + tag, Namespace: "devpod-ttx-" + tag, Status: StatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupAgent(ctx, pool, a.ID)
+	sess, err := store.CreateSession(ctx, a.ID, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(answer string) error {
+		return store.InChatTx(ctx, func(ctx context.Context) error {
+			if _, err := store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user", Content: "typed", TerminalTurn: "msg_1"}); err != nil {
+				return err
+			}
+			_, err := store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant", Content: answer, TerminalTurn: "msg_1"})
+			return err
+		})
+	}
+	if err := turn("bad\x00answer"); err == nil {
+		t.Fatal("Postgres took a NUL byte: the failure this test needs did not happen")
+	}
+	if msgs, err := store.ListChatMessages(ctx, sess.ID); err != nil || len(msgs) != 0 {
+		t.Fatalf("after a failed turn: %d rows, %v; want none (rolled back)", len(msgs), err)
+	}
+	if got, err := store.LatestTerminalTurn(ctx, sess.ID); err != nil || got != "" {
+		t.Fatalf("after a failed turn the cursor is %q, %v; want none", got, err)
+	}
+	if err := turn("good answer"); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, err := store.ListChatMessages(ctx, sess.ID); err != nil || len(msgs) != 2 {
+		t.Fatalf("after a whole turn: %d rows, %v; want 2", len(msgs), err)
+	}
+}

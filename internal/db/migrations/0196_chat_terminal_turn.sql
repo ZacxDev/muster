@@ -16,6 +16,14 @@
 -- then skips that turn's answer rows. A partial index: every other row is
 -- NULL and indexes nothing.
 --
+-- A PLAIN CREATE INDEX, NOT CONCURRENTLY: it holds chat_messages' writes for
+-- the build, and the build is short — a live deployment's chat_messages,
+-- measured read-only before this shipped, held 10,855 rows (21 MB in all), and
+-- the index is partial over a column every existing row has NULL. A table
+-- many times that size would want CREATE INDEX CONCURRENTLY, which cannot run
+-- in the migrator's per-migration transaction — so every index migration here
+-- is plain (0181 says the same).
+--
 -- Must apply after 0195 (the contiguity test refuses a gap). Not re-applied by
 -- db.RLSOn (it changes no policy, grant or default); the column inherits the
 -- table's row-level security. Idempotent.

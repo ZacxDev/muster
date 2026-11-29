@@ -32,8 +32,9 @@ var _ opencodeTerminalGateway = (*agentgateway.Gateway)(nil)
 // terminalTurnsPoll is how often an open Terminal's typed turns are read;
 // terminalTurnsTail how long after the Terminal closes they still are, while
 // ccd says a turn is running or one is not done (a turn typed just before the
-// close is still answered).
-var (
+// close is still answered). A Server's own terminalFollowers.poll and .tail
+// override them (tests), so a follower outliving its test reads its server's.
+const (
 	terminalTurnsPoll = 3 * time.Second
 	terminalTurnsTail = 10 * time.Minute
 )
@@ -116,43 +117,119 @@ func (s *Server) syncTerminalTurns(ctx context.Context, g opencodeTerminalGatewa
 // answer's (text and tool calls), all carrying the turn's id. A turn the chat
 // already holds (the user row's ErrTerminalTurnStored) writes nothing more.
 //
+// 🔴 ONE TRANSACTION (agents.ChatTxStore) when the store has them: the user
+// row is the cursor the next read asks after (LatestTerminalTurn), so a user
+// row stored without its answer — a failure half-way — would never be read
+// again and the answer lost. Rolled back, the whole turn is read and stored
+// again next time.
+//
 // 🔴 NO ROW IS TYPED_BY ANYONE: a turn typed in the TUI never passed muster's
 // signed-in chat doors (TestEveryChatWriterIsClassified), so it is never
 // quoted as the owner's covering words.
 func (s *Server) storeTerminalTurn(ctx context.Context, a agents.Agent, sess agents.ChatSession, t agents.OpencodeTerminalTurn) (bool, error) {
-	_, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user",
-		Content: t.Text, TerminalTurn: t.ID})
+	write := func(ctx context.Context) error {
+		if _, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user",
+			Content: t.Text, TerminalTurn: t.ID}); err != nil {
+			return err
+		}
+		for _, p := range t.Parts {
+			kind, content := "text", p.Text
+			if p.Kind == "tool_call" {
+				kind, content = "tool_call", p.Input
+			}
+			if _, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant",
+				Content: content, Kind: kind, ToolID: p.ToolID, ToolName: p.ToolName, TerminalTurn: t.ID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var err error
+	if tx, ok := s.ext.Agents.(agents.ChatTxStore); ok {
+		err = tx.InChatTx(ctx, write)
+	} else {
+		err = write(ctx)
+	}
 	if errors.Is(err, agents.ErrTerminalTurnStored) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	for _, p := range t.Parts {
-		kind, content := "text", p.Text
-		if p.Kind == "tool_call" {
-			kind, content = "tool_call", p.Input
-		}
-		if _, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant",
-			Content: content, Kind: kind, ToolID: p.ToolID, ToolName: p.ToolName, TerminalTurn: t.ID}); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
+	return err == nil, err
 }
 
-// followTerminalTurns syncs opencode chat sess's terminal turns every
-// terminalTurnsPoll until attached is closed (the Terminal's socket ended),
-// then once more, and then on for up to terminalTurnsTail while ccd still
-// reports a turn running or unfinished. Its context is detached from the
-// socket's, so the tail outlives it; ctx ends it early (a shutdown).
-func (s *Server) followTerminalTurns(ctx context.Context, a agents.Agent, sess agents.ChatSession, attached <-chan struct{}) {
+// terminalFollowers is the ONE follower of each opencode chat's terminal
+// turns, by session id: a Terminal reconnecting, or a second one open on the
+// same chat, joins it rather than starting another poller.
+type terminalFollowers struct {
+	mu sync.Mutex
+	m  map[int64]*terminalFollower
+	// poll and tail, when set, replace terminalTurnsPoll and
+	// terminalTurnsTail (tests). Set before the server serves.
+	poll, tail time.Duration
+}
+
+// terminalFollower counts the Terminals open on its chat. Guarded by
+// terminalFollowers.mu.
+type terminalFollower struct{ open int }
+
+// followTerminalTurns follows opencode chat sess's terminal turns while the
+// caller's Terminal is open: it joins the chat's follower, or starts one, and
+// answers the call that leaves it (when the Terminal closes).
+func (s *Server) followTerminalTurns(a agents.Agent, sess agents.ChatSession) (leave func()) {
+	f := &s.terminalFollowers
+	f.mu.Lock()
+	if f.m == nil {
+		f.m = map[int64]*terminalFollower{}
+	}
+	fl, ok := f.m[sess.ID]
+	if !ok {
+		fl = &terminalFollower{}
+		f.m[sess.ID] = fl
+	}
+	fl.open++
+	f.mu.Unlock()
+	if !ok {
+		safeGo(s.logger, "terminal turns follower", func() { s.runTerminalFollower(a, sess, fl) })
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			fl.open--
+			f.mu.Unlock()
+		})
+	}
+}
+
+// runTerminalFollower syncs opencode chat sess's terminal turns every
+// terminalTurnsPoll while any Terminal is open on it; once the last closes,
+// on for up to terminalTurnsTail while ccd still reports a turn running or
+// unfinished (one typed just before the close is still answered), then it
+// ends — unless a Terminal opened again meanwhile, which it goes on serving.
+//
+// ⚠ IT OUTLIVES ITS SOCKETS ON PURPOSE AND NOTHING ENDS IT EARLY: no request
+// context is its (they end with the socket), and a shutdown does not wait for
+// it — it is bounded by the tail alone, and a sync cut off by an exit is read
+// again by the chat's next Terminal (the cursor is the store's).
+func (s *Server) runTerminalFollower(a agents.Agent, sess agents.ChatSession, fl *terminalFollower) {
 	g, ok := s.ocTerminalGateway()
+	f := &s.terminalFollowers
+	open := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return fl.open
+	}
+	defer func() {
+		f.mu.Lock()
+		if f.m[sess.ID] == fl {
+			delete(f.m, sess.ID)
+		}
+		f.mu.Unlock()
+	}()
 	if !ok {
 		return
 	}
 	pull := func() bool {
-		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		busy, err := s.syncTerminalTurns(sctx, g, a, sess)
 		if err != nil {
@@ -160,24 +237,38 @@ func (s *Server) followTerminalTurns(ctx context.Context, a agents.Agent, sess a
 		}
 		return busy
 	}
-	tick := time.NewTicker(terminalTurnsPoll)
-	defer tick.Stop()
-	for open := true; open; {
-		select {
-		case <-ctx.Done():
-			return
-		case <-attached:
-			open = false
-		case <-tick.C:
-			pull()
-		}
+	poll, tail := terminalTurnsPoll, terminalTurnsTail
+	if f.poll > 0 {
+		poll = f.poll
 	}
-	deadline := time.Now().Add(terminalTurnsTail)
-	for pull() && time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
+	if f.tail > 0 {
+		tail = f.tail
+	}
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	var deadline time.Time // zero while a Terminal is open
+	for {
+		<-tick.C
+		busy := pull()
+		if open() > 0 {
+			deadline = time.Time{}
+			continue
 		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(tail)
+		}
+		if busy && time.Now().Before(deadline) {
+			continue
+		}
+		// Done — unless a Terminal opened between the read and now.
+		f.mu.Lock()
+		if fl.open > 0 {
+			f.mu.Unlock()
+			deadline = time.Time{}
+			continue
+		}
+		delete(f.m, sess.ID)
+		f.mu.Unlock()
+		return
 	}
 }

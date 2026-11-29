@@ -201,3 +201,47 @@ func TestTmuxAClaudeLaneThatIsNotRunningSaysSo(t *testing.T) {
 		agents.TerminalLane(agents.OCLaneTmuxPrefix+string(lane)), "")
 	oc.waitOuter(t, "can't find session")
 }
+
+// TestTmuxAWebTerminalCannotLeaveItsSession — 🔴 a web terminal's client,
+// read-only or read-write, stays on the session it attached: tmux's default
+// bindings (C-b ( / ) / L to switch, C-b s and choose-tree, C-b w) move a
+// client — a read-only one included — to ANOTHER session of ccd's server, the
+// primary's CLI here. And a read-write client's C-b : (a tmux command prompt:
+// run-shell, kill-server) is no prompt: the keys reach the pane as text, and
+// the server lives. Red at 5fdd2e2d5: C-b ( put the client on `cc`.
+func TestTmuxAWebTerminalCannotLeaveItsSession(t *testing.T) {
+	lane := agents.OpencodeTerminalLane("agent:chief:webchat:1795560103695715423")
+	for _, readOnly := range []bool{true, false} {
+		dir := t.TempDir()
+		sock := filepath.Join(filepath.Dir(innerSocketIn(t, dir)), "ccd-named")
+		r := startAttachRigOn(t, sock, string(lane), readOnly, []string{"TMUX_TMPDIR=" + dir, "CCD_TMUX_SOCKET=ccd-named"}, lane, defaultTmuxTarget)
+		r.waitOuter(t, r.innerReady)
+		for _, keys := range [][]string{{"C-b", "("}, {"C-b", ")"}, {"C-b", "L"}, {"C-b", "s", "Enter"}, {"C-b", "w", "Enter"}} {
+			for _, k := range keys {
+				r.run(t, r.outer, "send-keys", "-t", "outer", k)
+				time.Sleep(150 * time.Millisecond)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if got := strings.TrimSpace(r.run(t, r.inner, "list-clients", "-F", "#{client_session}")); got != string(lane) {
+				t.Fatalf("readOnly=%v: after %v the web client is on %q, want %q", readOnly, keys, got, lane)
+			}
+		}
+		if readOnly {
+			continue
+		}
+		r.run(t, r.outer, "send-keys", "-t", "outer", "C-b", ":")
+		time.Sleep(200 * time.Millisecond)
+		r.run(t, r.outer, "send-keys", "-t", "outer", "kill-server", "Enter")
+		time.Sleep(500 * time.Millisecond)
+		if got := r.capture(t, r.inner, "="+string(lane)+":"); !strings.Contains(got, "kill-server") {
+			t.Fatalf("C-b : kill-server did not reach the pane as text; it shows:\n%s", got)
+		}
+		// The server is alive (r.run fails the test if it is not).
+		r.run(t, r.inner, "has-session", "-t", "="+defaultTmuxTarget)
+		// Another session keeps its own key table: the lock is the web
+		// terminal's session's only.
+		if got := r.run(t, r.inner, "show-options", "-t", "="+defaultTmuxTarget+":", "key-table"); strings.Contains(got, agents.TerminalKeyTable) {
+			t.Fatalf("the primary's session took the web terminal's key table: %q", got)
+		}
+	}
+}

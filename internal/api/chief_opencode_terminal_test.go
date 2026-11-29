@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -302,11 +304,9 @@ func (p plainAgents) AddChatMessage(ctx context.Context, m agents.ChatMessage) (
 // the turns are read and stored; after it closes, a turn still running is
 // followed to its end. Red at the #1101 head: nothing was read.
 func TestAnOpenTerminalFollowsTheTurnsTypedInIt(t *testing.T) {
-	oldPoll, oldTail := terminalTurnsPoll, terminalTurnsTail
-	terminalTurnsPoll, terminalTurnsTail = 20*time.Millisecond, 5*time.Second
-	t.Cleanup(func() { terminalTurnsPoll, terminalTurnsTail = oldPoll, oldTail })
 	ft, g, st := newFakeTerminal(), &ocTermGateway{}, newOCTermAgents()
 	s, ts := ocTerminalServer(t, ft, g, st)
+	s.terminalFollowers.poll, s.terminalFollowers.tail = 20*time.Millisecond, 5*time.Second
 	c, _, err := dialTerm(t, s, ts, "/agents/chief/terminal/ws?session=161")
 	if err != nil {
 		t.Fatal(err)
@@ -362,5 +362,114 @@ func TestATurnTypedInTheTerminalIsDrawnAsSuch(t *testing.T) {
 	out := string(body)
 	if strings.Count(out, "data-typed-in-terminal") != 1 || !strings.Contains(out, "Typed in the Terminal") {
 		t.Fatalf("the log draws the Terminal's label %d times, want once (the user line):\n%s", strings.Count(out, "data-typed-in-terminal"), out)
+	}
+}
+
+// txAgents is ocTermAgents with InChatTx: rows a failed fn wrote are dropped,
+// as a rolled-back transaction's; failOnce fails the first row whose content
+// is it.
+type txAgents struct {
+	ocTermAgents
+	failOnce *string
+}
+
+func (a txAgents) AddChatMessage(ctx context.Context, m agents.ChatMessage) (agents.ChatMessage, error) {
+	a.mu.Lock()
+	if *a.failOnce != "" && m.Content == *a.failOnce {
+		*a.failOnce = ""
+		a.mu.Unlock()
+		return m, errors.New("the database refused the row")
+	}
+	a.mu.Unlock()
+	return a.ocTermAgents.AddChatMessage(ctx, m)
+}
+
+func (a txAgents) InChatTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	a.mu.Lock()
+	n := len(*a.rows)
+	a.mu.Unlock()
+	if err := fn(ctx); err != nil {
+		a.mu.Lock()
+		*a.rows = (*a.rows)[:n]
+		a.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// TestATerminalTurnThatFailsHalfWayIsStoredWholeNextTime — 🔴 a turn whose
+// answer row fails after its user row was written is stored NOT AT ALL
+// (one transaction), so the next read asks for it again and stores it whole.
+// Red at 5fdd2e2d5: the user row stayed, became the cursor, and the answer
+// was never read again.
+func TestATerminalTurnThatFailsHalfWayIsStoredWholeNextTime(t *testing.T) {
+	g, base := &ocTermGateway{}, newOCTermAgents()
+	fail := "the answer"
+	st := txAgents{ocTermAgents: base, failOnce: &fail}
+	s, _ := ocTerminalServer(t, newFakeTerminal(), g, base)
+	s.ext.Agents = st
+	a := agents.Agent{ID: liveChiefID, Name: "chief", Kind: agents.KindClaudeCode}
+	sess := liveChiefSessions[liveOpencodeNewer]
+	g.setTurns(agents.OpencodeTerminalTurns{Turns: []agents.OpencodeTerminalTurn{{ID: "msg_1", Text: "typed", Done: true,
+		Parts: []agents.OpencodeTerminalPart{{Kind: "text", Text: "the answer"}}}}})
+	if _, err := s.syncTerminalTurns(context.Background(), g, a, sess); err == nil {
+		t.Fatal("the failed store was not reported")
+	}
+	if rows := base.snapshot(); len(rows) != 0 {
+		t.Fatalf("a half-stored turn left rows %+v", rows)
+	}
+	if _, err := s.syncTerminalTurns(context.Background(), g, a, sess); err != nil {
+		t.Fatal(err)
+	}
+	rows := base.snapshot()
+	if len(rows) != 2 || rows[0].Content != "typed" || rows[1].Content != "the answer" {
+		t.Fatalf("the retry stored %+v, want the whole turn", rows)
+	}
+}
+
+// TestTerminalsOnOneChatShareOneFollower: two Terminals open on one chat (or
+// one reconnecting) run ONE follower, and it lives until the last closes
+// (and its tail ends). Red at 5fdd2e2d5: each socket started its own poller.
+func TestTerminalsOnOneChatShareOneFollower(t *testing.T) {
+	ft, g, st := newFakeTerminal(), &ocTermGateway{}, newOCTermAgents()
+	s, ts := ocTerminalServer(t, ft, g, st)
+	s.terminalFollowers.poll, s.terminalFollowers.tail = 20*time.Millisecond, 50*time.Millisecond
+	followers := func() int {
+		s.terminalFollowers.mu.Lock()
+		defer s.terminalFollowers.mu.Unlock()
+		return len(s.terminalFollowers.m)
+	}
+	var conns []*websocket.Conn
+	for i := 0; i < 3; i++ {
+		c, _, err := dialTerm(t, s, ts, "/agents/chief/terminal/ws?session=161")
+		if err != nil {
+			t.Fatal(err)
+		}
+		readUntil(t, c, "ready")
+		conns = append(conns, c)
+	}
+	if n := followers(); n != 1 {
+		t.Fatalf("%d followers for three Terminals on one chat, want 1", n)
+	}
+	reads := func() int { g.mu.Lock(); defer g.mu.Unlock(); return len(g.afters) }
+	r0 := reads()
+	time.Sleep(200 * time.Millisecond)
+	// One poller at 20ms over 200ms is about ten reads; three would be ~30.
+	if got := reads() - r0; got > 15 {
+		t.Fatalf("%d reads in 200ms: more than one poller", got)
+	}
+	conns[0].CloseNow()
+	conns[1].CloseNow()
+	time.Sleep(150 * time.Millisecond)
+	if n := followers(); n != 1 {
+		t.Fatalf("with one Terminal still open: %d followers, want 1", n)
+	}
+	conns[2].CloseNow()
+	deadline := time.Now().Add(3 * time.Second)
+	for followers() != 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := followers(); n != 0 {
+		t.Fatalf("after the last Terminal closed and its tail: %d followers, want 0", n)
 	}
 }

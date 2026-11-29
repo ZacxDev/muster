@@ -334,6 +334,9 @@ type Server struct {
 	// terminalTurns serialises storing an opencode chat's terminal turns
 	// (terminal_turns.go).
 	terminalTurns terminalTurnLocks
+	// terminalFollowers is each opencode chat's one terminal-turns follower
+	// (terminal_turns.go).
+	terminalFollowers terminalFollowers
 	// sends remembers delivered composer messages by nonce, so a send posted
 	// twice is delivered once (composer.go).
 	sends sendNonces

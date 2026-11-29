@@ -76,7 +76,7 @@ const ocTUIStartCheck = 750 * time.Millisecond
 // ocTUITerminal is the tmux session an opencode lane's TUI runs in
 // (tmuxTerminal with target `oc-<laneID>`).
 type ocTUITerminal interface {
-	StartDetached(ctx context.Context, dir string, argv []string) (paneRef, error)
+	StartDetached(ctx context.Context, dir string, env, argv []string) (paneRef, error)
 	PanePID(ctx context.Context, ref paneRef) (int, error)
 	Alive(ctx context.Context, ref paneRef) error
 	KillPane(ctx context.Context, ref paneRef) error
@@ -111,15 +111,27 @@ func ocTUIEnvAllowed(name string) bool {
 	return strings.HasPrefix(name, "LC_")
 }
 
-// ocTUIArgv is the TUI's command: `env -i` so it gets ONLY the environment
-// named here, then opencode as a client of ln's server.
+// ocTUIPasswordVar is the variable the TUI reads its server's password from
+// (measured on 2.3.2: the TUI with --server authenticates with it, and exits
+// "rejected the password" on a wrong one).
+const ocTUIPasswordVar = "OPENCODE_SERVER_PASSWORD"
+
+// ocTUIScript is the pane's program: `env -i` (ONLY the environment named in
+// its arguments, then the command), with the password passed on from the
+// pane's own environment by NAME — so its value is in no argv and not in the
+// pane's start command, which tmux keeps and prints on request.
+const ocTUIScript = `exec env -i ` + ocTUIPasswordVar + `="$` + ocTUIPasswordVar + `" "$@"`
+
+// ocTUIArgv is the TUI's command (ocTUIScript: the allow-listed environment,
+// then opencode as a client of ln's server) and the environment its tmux
+// session is started with, which carries the password alone (tmux -e).
 //
-// ⚠ The password is in this argv, so tmux keeps it as the pane's start
-// command, and in the TUI's /proc environ: the same boundary as the server's
-// own (/proc/<server>/environ) — ccd's user in ccd's container.
-func ocTUIArgv(bin, laneDir, workspace, base, password, sessionID string, environ []string) []string {
+// ⚠ The password is then in the tmux session's environment (show-environment)
+// and the TUI's /proc environ: the same boundary as the server's own
+// (/proc/<server>/environ) — ccd's user in ccd's container.
+func ocTUIArgv(bin, laneDir, workspace, base, password, sessionID string, environ []string) (env, argv []string) {
 	dir := ocTUIDir(laneDir)
-	argv := []string{"env", "-i"}
+	argv = []string{"sh", "-c", ocTUIScript, "ccd-oc-tui"}
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
 		if ocTUIEnvAllowed(name) {
@@ -137,9 +149,8 @@ func ocTUIArgv(bin, laneDir, workspace, base, password, sessionID string, enviro
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 		"OPENCODE_DISABLE_MODELS_FETCH=1",
 		"OPENCODE_DISABLE_PROJECT_CONFIG=1",
-		"OPENCODE_SERVER_PASSWORD="+password,
 		bin, "--server", base, "--session", sessionID, workspace)
-	return argv
+	return []string{ocTUIPasswordVar + "=" + password}, argv
 }
 
 // ocTUITarget is lane id's TUI tmux session: agents.OpencodeTerminalLane's
@@ -234,8 +245,8 @@ func (l *lanes) ensureTUI(ctx context.Context, ln *ocLane) (started bool, f *fai
 	if err := markOCTUISince(laneDir, l.now()); err != nil {
 		return false, &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode Terminal: " + err.Error()}
 	}
-	argv := ocTUIArgv(l.ocCfg.bin, laneDir, l.workspace, ln.base, ln.password, ocSessionID(ln.key), os.Environ())
-	ref, err := term.StartDetached(ctx, l.workspace, argv)
+	env, argv := ocTUIArgv(l.ocCfg.bin, laneDir, l.workspace, ln.base, ln.password, ocSessionID(ln.key), os.Environ())
+	ref, err := term.StartDetached(ctx, l.workspace, env, argv)
 	if err != nil {
 		return false, &failure{Status: http.StatusBadGateway, Type: failTerminal, Message: "opencode Terminal: " + err.Error()}
 	}

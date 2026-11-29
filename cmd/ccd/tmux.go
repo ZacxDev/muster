@@ -398,18 +398,23 @@ func (t tmuxTerminal) KillSession(ctx context.Context) error {
 	return t.run(ctx, nil, "kill-session", "-t", "="+t.target)
 }
 
-// StartDetached creates the session named by target running argv in dir, and
-// answers its one pane. Unlike Start it sets NO remain-on-exit and passes none
-// of t.env (the CLIs' hook credential): it is for an opencode lane's TUI
+// StartDetached creates the session named by target running argv in dir, with
+// env in its environment (tmux -e), and answers its one pane. Unlike Start it
+// sets NO remain-on-exit and passes none of t.env (the CLIs' hook credential):
+// it is for an opencode lane's TUI
 // (opencode_tui.go), which is not a CLI ccd drives, and whose session should
 // END when the TUI exits rather than keep a dead pane on screen. argv is
 // exec'd directly (two or more elements: tmux runs no shell around it).
-func (t tmuxTerminal) StartDetached(ctx context.Context, dir string, argv []string) (paneRef, error) {
+func (t tmuxTerminal) StartDetached(ctx context.Context, dir string, env, argv []string) (paneRef, error) {
 	if len(argv) < 2 {
 		return paneRef{}, fmt.Errorf("tmux: a detached session's argv needs two or more elements (one would run through sh -c): %q", argv)
 	}
-	args := append([]string{"new-session", "-d", "-P", "-F", serverFormat + " #{pane_id}", "-s", t.target,
-		"-x", "200", "-y", "50", "-c", dir}, argv...)
+	args := []string{"new-session", "-d", "-P", "-F", serverFormat + " #{pane_id}", "-s", t.target,
+		"-x", "200", "-y", "50", "-c", dir}
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	args = append(args, argv...)
 	out, err := t.output(ctx, args...)
 	if err != nil {
 		return paneRef{}, err

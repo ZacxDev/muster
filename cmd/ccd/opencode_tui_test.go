@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +34,7 @@ type fakeTUITerm struct {
 	nextPID int
 }
 
-func (f *fakeTUITerm) StartDetached(_ context.Context, _ string, argv []string) (paneRef, error) {
+func (f *fakeTUITerm) StartDetached(_ context.Context, _ string, _, argv []string) (paneRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts = append(f.starts, argv)
@@ -571,25 +574,43 @@ func TestCcdsOwnMessageIDsAreOpencodesShapeAndMarked(t *testing.T) {
 // only — not the agent's muster token, not a provider key, not the Claude
 // credential — plus the lane's server password and its own dirs.
 func TestTheTUIGetsNoneOfCcdsSecrets(t *testing.T) {
-	environ := []string{"PATH=/usr/bin", "LANG=C.UTF-8", "MUSTER_HOOK_TOKEN=agent-token", "ANTHROPIC_API_KEY=sk-ant-x",
+	path := "PATH=" + os.Getenv("PATH")
+	environ := []string{path, "LANG=C.UTF-8", "MUSTER_HOOK_TOKEN=agent-token", "ANTHROPIC_API_KEY=sk-ant-x",
 		"OPENROUTER_API_KEY=sk-or-x", "CLAUDE_CODE_OAUTH_TOKEN=oauth-x", "CCD_HOOK_SECRET=hook-x", "HOME=/home/agent"}
-	argv := ocTUIArgv("/usr/local/bin/opencode", "/data/opencode/abc", "/data/workspace", "http://127.0.0.1:4096", "pw", "ses_ccd1", environ)
-	joined := strings.Join(argv, "\n")
+	// A stand-in TUI: prints its environment and its arguments.
+	bin := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nenv | sort\necho ARGS: \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const password = "the-lanes-password-4417"
+	env, argv := ocTUIArgv(bin, "/data/opencode/abc", "/data/workspace", "http://127.0.0.1:4096", password, "ses_ccd1", environ)
+	// 🔴 The password is in no argv (tmux keeps the start command), only in
+	// the session's environment.
+	if strings.Contains(strings.Join(argv, "\n"), password) {
+		t.Fatalf("the TUI's argv carries its password: %q", argv)
+	}
+	if !slices.Equal(env, []string{ocTUIPasswordVar + "=" + password}) {
+		t.Fatalf("the session's environment is %q, want the password alone", env)
+	}
+	// Run it as tmux would: argv exec'd, with the session's environment over
+	// ccd's own (secrets included).
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(append([]string(nil), environ...), env...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
 	for _, bad := range []string{"agent-token", "sk-ant-x", "sk-or-x", "oauth-x", "hook-x", "HOME=/home/agent"} {
-		if strings.Contains(joined, bad) {
-			t.Errorf("the TUI's argv carries %q", bad)
+		if strings.Contains(got, bad) {
+			t.Errorf("the TUI's environment carries %q", bad)
 		}
 	}
-	for _, want := range []string{"PATH=/usr/bin", "LANG=C.UTF-8", "OPENCODE_SERVER_PASSWORD=pw", "HOME=/data/opencode/abc/tui"} {
-		if !slices.Contains(argv, want) {
-			t.Errorf("the TUI's argv lacks %q", want)
+	for _, want := range []string{path + "\n", "LANG=C.UTF-8\n", ocTUIPasswordVar + "=" + password + "\n", "HOME=/data/opencode/abc/tui\n",
+		"ARGS: --server http://127.0.0.1:4096 --session ses_ccd1 /data/workspace"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the TUI's run lacks %q:\n%s", want, got)
 		}
-	}
-	if argv[0] != "env" || argv[1] != "-i" {
-		t.Fatalf("argv %q does not clear the environment first", argv)
-	}
-	if tail := argv[len(argv)-6:]; !slices.Equal(tail, []string{"/usr/local/bin/opencode", "--server", "http://127.0.0.1:4096", "--session", "ses_ccd1", "/data/workspace"}) {
-		t.Fatalf("the command is %q", tail)
 	}
 }
 
@@ -606,4 +627,56 @@ func TestTheTerminalTurnsRouteDoesNotStartALane(t *testing.T) {
 	if out.Lane || len(out.Turns) != 0 || len(fl.procs) != 0 {
 		t.Fatalf("the turns route on a stopped lane: %+v, %d servers started", out, len(fl.procs))
 	}
+}
+
+// TestALaneWhoseServerRunsASessionIsNotEvicted — 🔴 an idle opencode lane
+// (no turn of ccd's, no reservation) whose SERVER runs a session — a turn
+// typed in its Terminal, or one in a session the TUI opened — is not stopped
+// for another lane at the cap, by either kind's acquire; a server that cannot
+// say counts as running. Red at 5fdd2e2d5: ccd's own counters alone chose,
+// and the operator's turn was killed mid-run. The control: idle by its
+// server's account, it is the one stopped.
+func TestALaneWhoseServerRunsASessionIsNotEvicted(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(f *fakeOC)
+	}{
+		{"a turn typed in its Terminal", func(f *fakeOC) { f.running[ocSessionID("agent:chief:webchat:a")] = true }},
+		{"a session the TUI opened", func(f *fakeOC) { f.running["ses_openedInTheTUI"] = true }},
+		{"a server that cannot say", func(f *fakeOC) { f.activeErr = true }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, _, fl := ocTestServer(t, 1)
+			rec := httptest.NewRecorder()
+			srv.handleOpencodeResponses(rec, ocTurnReq(srv, "agent:chief:webchat:a", ocTestModel, "hi"))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("a: %d %s", rec.Code, rec.Body)
+			}
+			fl.f.mu.Lock()
+			c.setup(fl.f)
+			fl.f.mu.Unlock()
+			if _, f := srv.lanes.acquireOC("agent:chief:webchat:b", ocTestModel); f == nil || f.Type != failCapacity {
+				t.Fatalf("an opencode lane at the cap: %+v, want capacity (a's server is running)", f)
+			}
+			if _, f := srv.lanes.acquire(context.Background(), "agent:chief:webchat:claude", ""); f == nil || f.Type != failCapacity {
+				t.Fatalf("a Claude lane at the cap: %+v, want capacity", f)
+			}
+			if fl.procs[0].stopped() {
+				t.Fatal("a lane whose server runs a session was stopped")
+			}
+		})
+	}
+	t.Run("control: idle by its server's account", func(t *testing.T) {
+		srv, _, fl := ocTestServer(t, 1)
+		for _, k := range []string{"agent:chief:webchat:a", "agent:chief:webchat:b"} {
+			rec := httptest.NewRecorder()
+			srv.handleOpencodeResponses(rec, ocTurnReq(srv, k, ocTestModel, "hi"))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", k, rec.Code, rec.Body)
+			}
+		}
+		if !fl.procs[0].stopped() {
+			t.Fatal("control: the idle lane was not stopped for the new one")
+		}
+	})
 }

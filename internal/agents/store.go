@@ -335,6 +335,15 @@ type ChatMessage struct {
 	NoSessionTouch bool `json:"-"`
 }
 
+// ChatTxStore runs several AddChatMessage calls as one transaction: fn's
+// calls, with the context it is given, are stored together or not at all.
+// PGStore implements it; the opencode Terminal's ingestion stores a turn's
+// rows through it (internal/api storeTerminalTurn), so a failure half-way
+// leaves no user row to move the cursor past a turn missing its answer.
+type ChatTxStore interface {
+	InChatTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
 // TerminalTurnStore is the read the opencode Terminal's ingestion asks first
 // (internal/api terminal_turns.go): the newest terminal turn session already
 // holds (ChatMessage.TerminalTurn), "" for none. PGStore implements it; a

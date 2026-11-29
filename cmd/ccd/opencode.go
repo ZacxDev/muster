@@ -309,7 +309,9 @@ func randomSecret() string {
 // (releaseOC once the turn is over).
 func (l *lanes) acquireOC(key, model string) (*ocLane, *failure) {
 	id := laneID(key)
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	if ln, ok := l.oc[id]; ok {
 		if ln.model != model {
 			l.mu.Unlock()
@@ -367,11 +369,21 @@ func (l *lanes) acquireOC(key, model string) (*ocLane, *failure) {
 	return ln, nil
 }
 
-// pickOCEvictLocked is the least recently used opencode lane no turn holds
-// and none is running in. Caller holds l.mu.
+// pickOCEvictLocked is the least recently used opencode lane no turn holds,
+// ccd drives no turn in, and whose SERVER runs no session — by l.ocBusy, the
+// servers' own account read just before the lock (ocServersBusy). 🔴 A lane
+// whose server runs a session — a turn typed in its Terminal, or one in a
+// session the TUI opened — is never stopped for another: that would kill the
+// operator's turn mid-run. A lane the snapshot did not ask about (started
+// since, or not yet answering) counts as running: fail closed. Caller holds
+// l.mu.
 func (l *lanes) pickOCEvictLocked() *ocLane {
 	var evict *ocLane
 	for _, ln := range l.oc {
+		running, asked := l.ocBusy[ln.id]
+		if running || !asked {
+			continue
+		}
 		if ln.reserved == 0 && !ln.busy() && (evict == nil || ln.lastUsed.Before(evict.lastUsed)) {
 			evict = ln
 		}
@@ -396,9 +408,52 @@ func (l *lanes) pickAnyEvictLocked() (cl *lane, stuck bool, oc *ocLane) {
 	return cl, stuck, nil
 }
 
+// ocServersBusy asks every opencode lane's server whether it runs any
+// session now, OFF l.mu (it is HTTP), all at once with a short bound: lane id
+// -> running. A server that cannot say, or a lane with no client yet, reads
+// running (fail closed, as opencodeCLIs does). The caller stores the answer
+// in l.ocBusy under the lock it then takes, for pickOCEvictLocked.
+func (l *lanes) ocServersBusy() map[string]bool {
+	l.mu.Lock()
+	list := make([]*ocLane, 0, len(l.oc))
+	for _, ln := range l.oc {
+		list = append(list, ln)
+	}
+	l.mu.Unlock()
+	out := make(map[string]bool, len(list))
+	if len(list) == 0 {
+		return out
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, ln := range list {
+		wg.Add(1)
+		go func(ln *ocLane) {
+			defer wg.Done()
+			running := true
+			if ln.client != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), ocBusyAskTimeout)
+				r, err := ln.client.Running(ctx)
+				cancel()
+				running = err != nil || len(r) > 0
+			}
+			mu.Lock()
+			out[ln.id] = running
+			mu.Unlock()
+		}(ln)
+	}
+	wg.Wait()
+	return out
+}
+
+// ocBusyAskTimeout bounds ocServersBusy's question to one server (loopback).
+const ocBusyAskTimeout = 1500 * time.Millisecond
+
 // releaseOC ends one reservation acquireOC took.
 func (l *lanes) releaseOC(ln *ocLane) {
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	defer l.mu.Unlock()
 	if ln.reserved > 0 {
 		ln.reserved--

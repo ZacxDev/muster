@@ -1185,7 +1185,8 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	// ON CONFLICT on 0196's index (named by its columns and predicate, so any
 	// OTHER conflict is still an error): a terminal turn's user row already in
 	// the session is refused, not stored.
-	stored, err := scanChatMessage(s.pool.QueryRow(ctx, `
+	q := s.chatQuerier(ctx)
+	stored, err := scanChatMessage(q.QueryRow(ctx, `
 		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn)
 		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (session_id, terminal_turn) WHERE terminal_turn IS NOT NULL AND role = 'user' DO NOTHING
@@ -1207,7 +1208,7 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 		if m.Role == "user" {
 			title = deriveSessionTitle(m.Content)
 		}
-		_, _ = s.pool.Exec(ctx, `
+		_, _ = q.Exec(ctx, `
 			UPDATE chat_sessions
 			SET updated_at = now(),
 			    title = CASE WHEN title = '' AND $2 <> '' THEN $2 ELSE title END
@@ -1264,6 +1265,36 @@ func pluginMessageArg(m ChatMessage) any {
 		return nil
 	}
 	return m.PluginMessageID
+}
+
+// chatTxKey carries InChatTx's transaction to the AddChatMessage calls its
+// function makes.
+type chatTxKey struct{}
+
+// chatQuerier is the transaction InChatTx put in ctx, else the pool.
+func (s *PGStore) chatQuerier(ctx context.Context) interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+} {
+	if tx, ok := ctx.Value(chatTxKey{}).(pgx.Tx); ok {
+		return tx
+	}
+	return s.pool
+}
+
+// InChatTx implements ChatTxStore: every AddChatMessage fn makes with the
+// context it is given runs in ONE transaction, committed when fn returns nil
+// and rolled back otherwise — so a run of rows is stored whole or not at all.
+func (s *PGStore) InChatTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(context.WithValue(ctx, chatTxKey{}, tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // terminalTurnArg is m's terminal_turn (migration 0196): NULL for every row

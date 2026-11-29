@@ -1347,7 +1347,12 @@ chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
   ends at once as interrupted, and the next one runs normally.
 - The TUI counts as the session's own process for `owner_asked`, and the
   session counts as working while any session on its server runs (the TUI can
-  open another).
+  open another). Such a session is never stopped to make room at the cap.
+- A Terminal cannot leave the chat it opened: muster's attach gives that tmux
+  session a key table that binds nothing and no prefix key, so tmux's own keys
+  (switching sessions, its command prompt) reach the program as text. This
+  holds for every client of that session, one attached by hand in the pod
+  included.
 
 **When the budget is spent.** Before each turn muster checks the caps. When
 they leave no room, nothing is sent: the chat shows a card with what your

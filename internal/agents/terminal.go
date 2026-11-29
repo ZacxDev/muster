@@ -55,7 +55,7 @@ const terminalAttachScript = `tag=$1; lane=$2; shift 2; ` +
 	terminalTargetScript +
 	`t="${TMPDIR:-/tmp}/` + terminalTombstoneDir + `/${tag#` + terminalTagVar + `=}"; ` +
 	`if [ -e "$t" ]; then rm -f "$t"; echo "muster: this terminal was closed before it attached" >&2; exit 0; fi; ` +
-	terminalLaneUpScript +
+	terminalLaneUpScript + terminalLockScript +
 	`exec env "$tag" TERM=xterm-256color tmux -u -L "${CCD_TMUX_SOCKET:-default}" ` +
 	`attach-session "$@" -t "=$tgt"`
 
@@ -71,6 +71,30 @@ const terminalAttachScript = `tag=$1; lane=$2; shift 2; ` +
 const terminalLaneUpScript = `case "$lane" in ""|` + OCLaneTmuxPrefix + `*) ;; *) ` +
 	`if ! tmux -L "${CCD_TMUX_SOCKET:-default}" has-session -t "=$tgt" 2>/dev/null; then ` +
 	`echo "` + TerminalLaneNotRunning + `"; exit 0; fi;; esac; `
+
+// terminalLockScript KEEPS A WEB TERMINAL'S CLIENT IN ITS SESSION: before the
+// attach, the target session's key table is TerminalKeyTable — which binds
+// nothing — and its prefix keys are None. 🔴 Without it a client, READ-ONLY
+// INCLUDED (tmux lets a read-only client run switch-client), pressed C-b ( or
+// C-b ) and was on ANOTHER session of ccd's server — the primary's CLI, any
+// cc-* or oc-* lane — and a read-write one had C-b : (any tmux command, so
+// run-shell). With no binding, every key is the pane's: measured on tmux 3.7c,
+// C-b ( / C-b s / C-b : and a root-table binding all left the client where it
+// was, and C-b : reached the pane as text.
+//
+// ⚠ A SESSION OPTION, NOT A CLIENT'S: every client of the session gets it, an
+// operator attached by hand (kubectl exec) included — detach one with
+// `tmux detach-client`. Other sessions keep their own. Chosen over a server
+// per lane (ccd runs all lanes on one tmux server: muster's attach, size
+// query and release all name it) and over a client key table (tmux has none
+// that lasts past one key). A failure (no such session) is left to the
+// attach, which says so.
+const terminalLockScript = `tmux -L "${CCD_TMUX_SOCKET:-default}" set-option -t "=$tgt:" key-table ` + TerminalKeyTable +
+	` ';' set-option -t "=$tgt:" prefix None ';' set-option -t "=$tgt:" prefix2 None 2>/dev/null; `
+
+// TerminalKeyTable is the key table a web terminal's session reads its keys
+// through (terminalLockScript): one nothing is bound in.
+const TerminalKeyTable = "muster-terminal"
 
 // TerminalLaneNotRunning is what the Terminal of a claude-code chat whose CLI
 // is not running shows (terminalLaneUpScript).
