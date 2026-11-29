@@ -1745,8 +1745,6 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.deliverDueWakes(ctx)
 		s.putDueQuestions(ctx)
 		s.expireDraftNotes(ctx)
-		// A plugin pairing request that expired undecided (plugin_pairing.go).
-		s.withdrawExpiredPairs(ctx)
 		s.lapseDraftChecks(ctx)
 		s.recheckOfflineHosts()
 		s.sweepUnroutedMessages(ctx)
