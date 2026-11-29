@@ -15,7 +15,9 @@ import (
 type PromptRef struct {
 	// Line is the prompt's Event.Line: the byte offset just past its record.
 	Line int64 `json:"line"`
-	// Text is the prompt's first non-blank line, capped at MaxPromptRefText.
+	// Text is the prompt's first non-blank line, capped at MaxPromptRefText —
+	// read with the CLI's paste wrapper taken off (PastedPlainText), so a long
+	// message is named by its own first line, never `<pasted_content id="…">`.
 	Text string `json:"text"`
 	// Start is the byte offset where the prompt's record BEGINS (the end of
 	// the line before it): a read resumed there (mirror's watch offset) opens
@@ -90,7 +92,7 @@ func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
 			if rec, ok := DecodeLine(line[:len(line)-1]); ok {
 				for _, ev := range Events(rec) {
 					if ev.Kind == KindPrompt {
-						out = append(out, PromptRef{Line: pos, Text: Cap(firstLine(ev.Text), MaxPromptRefText), Start: start, At: ev.PromptAt})
+						out = append(out, PromptRef{Line: pos, Text: Cap(firstLine(PastedPlainText(ev.Text)), MaxPromptRefText), Start: start, At: ev.PromptAt})
 					}
 				}
 			}

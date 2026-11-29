@@ -5,6 +5,10 @@ what each suite is, and what a green result does and does not mean.
 
 ## The Go suite
 
+CI's `test` job runs the whole suite like this. It is CI's run, not the local
+loop: locally, run only the tests you changed, once, at low priority
+([CONTRIBUTING.md](../CONTRIBUTING.md#tests-that-do-not-load-the-machine)).
+
 ```sh
 make test-db                     # throwaway Postgres on 127.0.0.1:55432, template migrated
 export MUSTER_TEST_DATABASE_URL='postgres://muster:muster@127.0.0.1:55432/muster_test?sslmode=disable'
@@ -17,7 +21,8 @@ make test-db-down
 no Postgres passes without having run any of the store logic.** Every
 database-backed test calls `t.Skipf`, `go test` exits 0, and the output looks
 exactly like a run that tested everything. That variable turns a missing database
-into a hard failure that names itself. CI sets it; set it locally too.
+into a hard failure that names itself. CI sets it, so a CI run cannot skip a
+store test; set it too whenever you run a store test yourself.
 
 `MUSTER_TEST_PG_PORT=55433 make test-db` gives a second checkout its own database.
 
@@ -32,7 +37,7 @@ with the command's own code. TCP only (no Unix socket), so a long `$TMPDIR` is
 fine. It cannot run as root, because `initdb` refuses to.
 
 ```sh
-nix develop -c scripts/with-test-pg.sh go test -race ./...
+nix develop -c scripts/with-test-pg.sh nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # one store test you changed
 nix develop -c python3 tests/with_test_pg_test.py    # the helper's own tests
 ```
 
@@ -67,12 +72,12 @@ for a failure that actually happened.
 | target | what it checks |
 |---|---|
 | `go vet ./...` | static checks |
-| `make test` | the Go suite, with the database required |
+| `make test` | CI's full Go suite, with the database required (not the local loop) |
 | `make leakscan` | The public-repo leak gate. Its self-test runs first, so it can be seen to refuse. |
 | `make css-check` | The committed `web/static/app.css` is exactly what the views produce, and each Tailwind content glob still matches something. |
 | `make verb-ledger` | The **built** CLI exposes exactly its specified verbs. |
-| `make check` | All of the above. |
-| `make e2e` | The Playwright suite (see below). |
+| `make check` | All of the above: CI's full run, not the local loop. |
+| `make e2e` | The Playwright suite (see below): CI's `e2e` job. |
 
 One documentation gate runs inside `go test ./internal/modulegate/`:
 

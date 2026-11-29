@@ -653,6 +653,9 @@ var routeVias = map[authz.Via][]string{
 	// hook-tier wrapper takes one first) plus the token API, acting as its
 	// owner — user 1 here, because principalAPITokens says so.
 	authz.ViaToken: {
+		// A page's responses for the owner's script (page_responses_api.go):
+		// this door only; the hook token is refused 403, a session 401.
+		"GET /api/pages/{id}/responses",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
