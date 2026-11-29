@@ -186,7 +186,9 @@ for (const vp of [
       // It opens in a frame over the chat (view_swap.go), the address
       // following it. (Its link is the ⋯ menu's Terminal item.)
       await toTerminal(page);
-      await page.waitForURL(origin + '/agents/' + agent.name + '/terminal');
+      // The Terminal of the session the chat showed (?session=, operator
+      // report), whatever its id.
+      await page.waitForURL((u) => u.pathname === '/agents/' + agent.name + '/terminal' && /^\d+$/.test(u.searchParams.get('session') ?? ''));
       const term = page.frameLocator('iframe[data-muster-view]');
       await expect(term.locator('#term .xterm-rows')).toContainText('FAKE-TUI mode=rw');
       await expect(term.locator('#view-terminal')).toHaveAttribute('aria-current', 'page');

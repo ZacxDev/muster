@@ -43,6 +43,11 @@
 // MUSTER_E2E_KIND=claude-code with MUSTER_E2E_CC_ACCOUNT=<name> makes the agent
 // that kind (its account is only a name: nothing is provisioned).
 //
+// MUSTER_E2E_HOOKS_TOKEN=<token> gives the agent a hooks token (its muster
+// identity), from which the gateway credential of its turns is derived: a spec
+// whose fake runtime answers the agent's turns needs one, or every turn fails
+// before it is sent. Unset, none, as before.
+//
 // 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_e2e" (e2edb.Check).
 //
 // 🔴 THE AGENT, ITS SESSION AND EVERY MESSAGE ARE ONE TRANSACTION. A message
@@ -369,7 +374,8 @@ func createThreads(ctx context.Context, pool *pgxpool.Pool, name, display string
 			src = agents.NameManual
 		}
 		a, err := as.Create(ctx, agents.Agent{Name: name, DisplayName: display, DisplayNameSource: src, Namespace: "agents", Status: "running", KickedOff: true,
-			Kind: os.Getenv("MUSTER_E2E_KIND"), CCAccount: os.Getenv("MUSTER_E2E_CC_ACCOUNT"), Repo: os.Getenv("MUSTER_E2E_REPO"), NoteID: noteID})
+			Kind: os.Getenv("MUSTER_E2E_KIND"), CCAccount: os.Getenv("MUSTER_E2E_CC_ACCOUNT"), Repo: os.Getenv("MUSTER_E2E_REPO"), NoteID: noteID,
+			HooksToken: os.Getenv("MUSTER_E2E_HOOKS_TOKEN")})
 		if err != nil {
 			return fmt.Errorf("create agent: %w", err)
 		}

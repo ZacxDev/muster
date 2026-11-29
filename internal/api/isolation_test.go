@@ -3161,7 +3161,7 @@ func (p *isoProvisioner) StreamLogs(_ context.Context, a agents.Agent, emit func
 	emit("log of " + a.Name)
 	return nil
 }
-func (p *isoProvisioner) AttachTerminal(context.Context, agents.Agent, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
+func (p *isoProvisioner) AttachTerminal(context.Context, agents.Agent, agents.TerminalLane, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
 	return nil
 }
 func (p *isoProvisioner) KickoffUndeliverableReason() string { return "" }

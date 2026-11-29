@@ -229,7 +229,7 @@ func TestAnAgentsRenderedViewIsItsDefaultAndBothViewsHaveTheSwitch(t *testing.T)
 		t.Error("the chat page still draws the Rendered segment")
 	}
 	menu := chat[strings.Index(chat, `id="`+AgentMenuID+`"`):]
-	if !strings.Contains(menu, `<a id="view-terminal" href="/agents/keen-wren/terminal" hx-boost="false"`) {
+	if !strings.Contains(menu, `<a id="view-terminal" href="/agents/keen-wren/terminal?session=1" hx-boost="false"`) {
 		t.Error("the chat page's ⋯ menu does not lead to the terminal with a real load (hx-boost=false)")
 	}
 	if strings.Contains(chat, `id="open-terminal"`) {

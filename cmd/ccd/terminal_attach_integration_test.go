@@ -64,6 +64,13 @@ func (r *attachRig) run(t *testing.T, server []string, args ...string) string {
 // command with env in its pane.
 func startAttachRig(t *testing.T, innerSock, session string, readOnly bool, env []string) *attachRig {
 	t.Helper()
+	return startAttachRigOn(t, innerSock, session, readOnly, env, agents.TerminalPrimary, "")
+}
+
+// startAttachRigOn is startAttachRig attaching lane, with a SECOND inner
+// session named also (when not "") whose pane prints alsoReady.
+func startAttachRigOn(t *testing.T, innerSock, session string, readOnly bool, env []string, lane agents.TerminalLane, also string) *attachRig {
+	t.Helper()
 	tmuxBin, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal("tmux is REQUIRED by the tmuxit suite and is not on PATH; install it (this suite never skips)")
@@ -77,6 +84,10 @@ func startAttachRig(t *testing.T, innerSock, session string, readOnly bool, env 
 	}
 	r.run(t, r.inner, "new-session", "-d", "-s", session, "-x", "200", "-y", "50",
 		"sh", "-c", "echo "+r.innerReady+"; exec cat")
+	if also != "" {
+		r.run(t, r.inner, "new-session", "-d", "-s", also, "-x", "200", "-y", "50",
+			"sh", "-c", "echo "+r.innerReady+"-ALSO; exec cat")
+	}
 	t.Cleanup(func() {
 		k := exec.Command(tmuxBin, "-S", innerSock, "kill-server")
 		k.Env = scrubbedEnv()
@@ -87,7 +98,7 @@ func startAttachRig(t *testing.T, innerSock, session string, readOnly bool, env 
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, readOnly, tag)
+	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, readOnly, tag, lane)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,4 +206,32 @@ func TestTmuxTerminalAttachMatchesTheSessionExactly(t *testing.T) {
 	if got := r.capture(t, r.outer, "outer"); strings.Contains(got, r.innerReady) {
 		t.Fatalf("attached to a session whose name only starts with %q:\n%s", defaultTmuxTarget, got)
 	}
+}
+
+// TestTmuxTerminalAttachReachesTheSessionsLane: with ccd's primary `cc` AND a
+// lane's `cc-<lane>` on one server (a chief with a side chat), an attach naming
+// the lane shows the LANE's pane — the chat's own CLI — and not the primary's.
+// The primary's attach on the same server is the control: `=cc` is exact, so
+// `cc-<lane>`, which starts with it, is not taken for it.
+func TestTmuxTerminalAttachReachesTheSessionsLane(t *testing.T) {
+	lane := agents.TerminalLane(agents.CCLaneID("agent:chief:webchat:1795039087608949659"))
+	t.Run("lane", func(t *testing.T) {
+		dir := t.TempDir()
+		// The rig's own marker is the LANE's session; "cc" is the other one.
+		r := startAttachRigOn(t, innerSocketIn(t, dir), agents.CCLaneTmuxPrefix+string(lane), true,
+			[]string{"TMUX_TMPDIR=" + dir}, lane, defaultTmuxTarget)
+		r.waitOuter(t, r.innerReady)
+		if got := r.capture(t, r.outer, "outer"); strings.Contains(got, r.innerReady+"-ALSO") {
+			t.Fatalf("the lane's attach shows the primary's pane:\n%s", got)
+		}
+	})
+	t.Run("primary", func(t *testing.T) {
+		dir := t.TempDir()
+		r := startAttachRigOn(t, innerSocketIn(t, dir), defaultTmuxTarget, true,
+			[]string{"TMUX_TMPDIR=" + dir}, agents.TerminalPrimary, agents.CCLaneTmuxPrefix+string(lane))
+		r.waitOuter(t, r.innerReady)
+		if got := r.capture(t, r.outer, "outer"); strings.Contains(got, r.innerReady+"-ALSO") {
+			t.Fatalf("the primary's attach shows the lane's pane:\n%s", got)
+		}
+	})
 }

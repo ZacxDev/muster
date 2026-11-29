@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
 )
 
 // LANES: ONE CLAUDE CODE CLI PER EXPLICIT MUSTER SESSION.
@@ -247,23 +249,14 @@ const laneStartTimeout = 60 * time.Second
 
 // laneID is the lane's short name: tmux session `cc-<it>`, CCD_LANE, ?lane=.
 // Hex, so it is safe in all three places whatever the session key holds.
-func laneID(key string) string {
-	sum := sha256.Sum256([]byte("ccd-lane:" + key))
-	return hex.EncodeToString(sum[:6])
-}
+// 🔴 agents.CCLaneID IS THE RULE: muster's terminal attach names a session's
+// lane by it (agents.SessionTerminalLane), so a second spelling here could
+// attach the Terminal view to another conversation.
+func laneID(key string) string { return agents.CCLaneID(key) }
 
-// isLaneID reports whether s has laneID's shape.
-func isLaneID(s string) bool {
-	if len(s) != 12 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+// isLaneID reports whether s has laneID's shape: agents.IsCCLaneID, the one
+// check muster's terminal attach uses too.
+func isLaneID(s string) bool { return agents.IsCCLaneID(s) }
 
 // laneUUIDMarker begins every lane's session id, so a transcript file can be
 // told to be a lane's by its name alone.
@@ -912,7 +905,7 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 	if workdir != "" {
 		dir = workdir
 	}
-	term := l.newTerm("cc-" + id)
+	term := l.newTerm(agents.CCLaneTmuxPrefix + id)
 	ln := &lane{id: id, key: key, model: model, workdir: workdir, term: term,
 		done: make(chan struct{}), lastUsed: l.now()}
 	sup := newSupervisor(laneStartWatch{laneTerminal: term, ln: ln}, l.bin, l.configDir, dir)

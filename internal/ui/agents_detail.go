@@ -2759,10 +2759,10 @@ func agentChatScript(name string) g.Node {
     if (window.htmx) window.htmx.trigger(logEl, ` + strconv.Quote(ChatLogRefetchEvent) + `);
   }
 
-  // cardTool: which of the chief's carded tools a call is ('' for none), as a
-  // gateway chief names it or a claude-code chief does over MCP.
+  // cardTool: which of the chief's carded tools a call is ('' for none), in
+  // any runtime's spelling (ui.MusterToolIs: bare, mcp__muster__, muster_).
   function cardTool(nm) {
-    nm = String(nm || '').replace(/^mcp__muster__/, '');
+    nm = String(nm || '').replace(/^(?:mcp__muster__|muster_)/, '');
     return (nm === 'agent_dispatch' || nm === 'ask_owner') ? nm : '';
   }
   // dispatchCard swaps a streamed agent_dispatch row for its card: the agent it
@@ -2790,7 +2790,7 @@ func agentChatScript(name string) g.Node {
   // — after the row's group when it is in one, so a folded group cannot hide
   // it. A result it cannot read draws nothing more.
   function pageCard(row, name, ok, output) {
-    var m = /^(?:mcp__muster__)?(page_create|page_update|page_share_request)$/.exec(String(name || ''));
+    var m = /^(?:mcp__muster__|muster_)?(page_create|page_update|page_share_request)$/.exec(String(name || ''));
     if (!ok || !m) return;
     var r; try { r = JSON.parse(output || ''); } catch (e) { return; }
     if (!r || typeof r !== 'object' || r.error || !(r.page_id > 0)) return;
