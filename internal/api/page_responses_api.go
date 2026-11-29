@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,11 +19,12 @@ import (
 // no agent and no live session can read what its viewers send; the job's own
 // script, holding its owner's personal token, can.
 //
-// 🔴 THE OWNER'S OWN CREDENTIAL ONLY: a personal API token (mst_…) or a
-// signed-in session. The shared hook token acts as user 1 and is held by every
-// hook script on every host, so it is REFUSED here (403), and so is every
-// other bearer credential (agent, officer, mirror host, plugin): none of them
-// is a person reading their own page. A page that is not the caller's own —
+// 🔴 THE OWNER'S OWN PERSONAL API TOKEN (mst_…) ONLY. The shared hook token
+// acts as user 1 and is held by every hook script on every host, so it is
+// REFUSED here (403), and so is every other bearer (agent, officer, mirror
+// host); a plugin- or device-shaped one gets its usual 401. A session cookie
+// opens nothing here (401): the route is a script's, and the browser reads a
+// page's responses on its own screen. A page that is not the caller's own —
 // another person's, or a team's — answers 404, so its existence does not
 // show.
 // ---------------------------------------------------------------------------
@@ -30,20 +32,21 @@ import (
 // pageResponsesAPIPath is the route.
 const pageResponsesAPIPath = "/api/pages/{id}/responses"
 
-// PageResponsesNeedPersonalToken is the 403 body for any credential but the
-// page owner's own personal token or session.
+// PageResponsesNeedPersonalToken is the body for any credential but the page
+// owner's own personal token: 403 for another bearer, 401 for none (a session
+// cookie included).
 const PageResponsesNeedPersonalToken = "reading a page's responses over the API takes its owner's own personal API token (mst_…, minted at " +
-	accountTokensPath + ") or a signed-in session; the shared hook token and agent, officer, mirror and plugin credentials are refused"
+	accountTokensPath + "); the shared hook token, a session and agent, officer, mirror and plugin credentials are refused"
 
 // pageResponsesNotFound is the one 404 body: no such page, or not yours.
 const pageResponsesNotFound = "no such page"
 
-// requirePageOwnerCredential admits a personal API token or a browser session
-// and nothing else: a plugin- or device-shaped bearer gets its usual 401
-// shape refusal, and any other bearer that is not a personal token is refused
-// 403 before any lookup, whatever its value (so the refusal says nothing about
-// whether it was a right one).
-func (s *Server) requirePageOwnerCredential(next http.HandlerFunc) http.HandlerFunc {
+// requirePersonalTokenOnly admits a personal API token and nothing else: a
+// plugin- or device-shaped bearer gets its usual 401 shape refusal, any other
+// bearer is refused 403 before any lookup, whatever its value (so the refusal
+// says nothing about whether it was a right one), and no bearer at all — a
+// session cookie or none — is 401.
+func (s *Server) requirePersonalTokenOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if tok, ok := s.personalTokenFor(r); ok {
 			s.admitAPIToken(w, r, next, tok)
@@ -60,7 +63,7 @@ func (s *Server) requirePageOwnerCredential(next http.HandlerFunc) http.HandlerF
 			s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PageResponsesNeedPersonalToken})
 			return
 		}
-		s.requireSession(next)(w, r)
+		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": PageResponsesNeedPersonalToken})
 	}
 }
 
@@ -71,7 +74,7 @@ func (s *Server) requirePageOwnerCredential(next http.HandlerFunc) http.HandlerF
 func (s *Server) handlePageResponsesAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, ok := authz.From(ctx)
-	if !ok || p.Team || p.UserID <= 0 || (p.Via != authz.ViaToken && p.Via != authz.ViaSession) {
+	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PageResponsesNeedPersonalToken})
 		return
 	}
@@ -103,11 +106,8 @@ func (s *Server) handlePageResponsesAPI(w http.ResponseWriter, r *http.Request) 
 		}
 		limit = n
 	}
-	pg, err := s.ext.Pages.Page(ctx, id)
-	if err != nil || pg.OwnerID != p.UserID {
-		if err != nil && !errors.Is(err, pages.ErrNotFound) {
-			s.logger.Printf("pages: responses api: page %d: %v", id, err)
-		}
+	pg, ok := s.ownPage(ctx, p, id)
+	if !ok {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": pageResponsesNotFound})
 		return
 	}
@@ -127,4 +127,19 @@ func (s *Server) handlePageResponsesAPI(w http.ResponseWriter, r *http.Request) 
 		out["more"] = true
 	}
 	s.writeJSON(w, http.StatusOK, out)
+}
+
+// ownPage is page id when p itself owns it. Row-level security already hides
+// another person's page; the owner check is what refuses a TEAM's page to a
+// member whose door carries the team scope (a session's would), so neither
+// is told the page exists.
+func (s *Server) ownPage(ctx context.Context, p authz.Principal, id int64) (pages.Page, bool) {
+	pg, err := s.ext.Pages.Page(ctx, id)
+	if err != nil {
+		if !errors.Is(err, pages.ErrNotFound) {
+			s.logger.Printf("pages: responses api: page %d: %v", id, err)
+		}
+		return pages.Page{}, false
+	}
+	return pg, pg.OwnerID == p.UserID
 }

@@ -75,11 +75,7 @@ import (
 //
 // 57 → 58: `job forget` (job.go), DELETE /api/host-jobs/{name} — forget a
 // job of a host that is gone (its row, runs and schedule).
-//
-// 58 → 59: `page responses` (page.go), GET /api/pages/{id}/responses — a
-// page's responses after a cursor, for a script holding its owner's personal
-// token (docs/pages.md).
-const wantVerbCount = 59
+const wantVerbCount = 58
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -181,7 +177,6 @@ var wiring = []struct {
 	{"job runs", []string{"job", "runs", "smoke", "--host", "alpha"}, "GET /api/host-jobs/smoke/runs"},
 	{"job run", []string{"job", "run", "smoke"}, "POST /api/host-jobs/smoke/run"},
 	{"job forget", []string{"job", "forget", "alpha", "smoke"}, "DELETE /api/host-jobs/smoke"},
-	{"page responses", []string{"page", "responses", "12", "--after", "340"}, "GET /api/pages/12/responses"},
 }
 
 // tenantWiring is the `tenant …` half of the ledger. These verbs manage files
@@ -367,7 +362,6 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)
 			h.json("GET /api/host-jobs/smoke/runs", http.StatusOK, `{"host":"alpha","job":"smoke","runs":[]}`)
 			h.json("POST /api/host-jobs/smoke/run", http.StatusOK, `{"host":"alpha","job":"smoke","run":{"id":4,"status":"running"}}`)
-			h.json("GET /api/pages/12/responses", http.StatusOK, `{"page_id":12,"count":0,"next_after_id":340,"responses":[]}`)
 			h.json("DELETE /api/host-jobs/smoke", http.StatusOK, `{"forgot":"smoke","host":"alpha"}`)
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[`+
 				`{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)

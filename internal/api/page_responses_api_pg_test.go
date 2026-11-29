@@ -128,25 +128,31 @@ func mustResponse(t *testing.T, f *pageFixture, page, rid int64) pages.Response 
 	return got[0]
 }
 
-// TestTheOwnersSessionReadsItsPagesResponses: the signed-in session is the
-// other credential admitted.
-func TestTheOwnersSessionReadsItsPagesResponses(t *testing.T) {
+// TestTheOwnersSessionOpensNothingHere: the route is a script's, so the
+// owner's own signed-in session is refused 401 (the same answer as no
+// credential at all), while the owner's personal token reads the page.
+func TestTheOwnersSessionOpensNothingHere(t *testing.T) {
 	f := newPageFixture(t)
-	id, rid := responsesPage(t, f)
-	w, a := readResponses(t, f, responsesPath(id, ""), map[string]string{"Cookie": sessionCookieFor(f.srv)})
-	if w.Code != http.StatusOK || a.Count != 3 || a.Next != rid[2] {
-		t.Fatalf("the owner's session: %d %+v", w.Code, a)
+	id, _ := responsesPage(t, f)
+	for name, hdr := range map[string]map[string]string{
+		"the owner's session":  {"Cookie": sessionCookieFor(f.srv)},
+		"the owner's browser":  f.ownerHdr(),
+		"no credential at all": nil,
+	} {
+		w, a := readResponses(t, f, responsesPath(id, ""), hdr)
+		if w.Code != http.StatusUnauthorized || a.Error != PageResponsesNeedPersonalToken || a.Count != 0 {
+			t.Errorf("%s: %d %+v, want 401 %q", name, w.Code, a, PageResponsesNeedPersonalToken)
+		}
 	}
-	// No credential at all: the session tier's 401.
-	if w := f.get(t, responsesPath(id, ""), nil); w.Code != http.StatusUnauthorized {
-		t.Fatalf("no credential: %d %s", w.Code, w.Body.String())
+	if w, a := readResponses(t, f, responsesPath(id, ""), pageBearer(mintPersonalToken(t, f.connFixture, f.owner))); w.Code != http.StatusOK || a.Count != 3 {
+		t.Fatalf("the control, the owner's personal token: %d %+v", w.Code, a)
 	}
 }
 
-// TestAnotherPersonsTokenAndSessionGetNotFound: another member's own
-// personal token, and their session, answer the same 404 as a page that does
-// not exist, so the page's existence does not show.
-func TestAnotherPersonsTokenAndSessionGetNotFound(t *testing.T) {
+// TestAnotherPersonsTokenGetsNotFound: another member's own personal token
+// answers the same 404 as a page that does not exist, so the page's
+// existence does not show; their session opens nothing here (401).
+func TestAnotherPersonsTokenGetsNotFound(t *testing.T) {
 	f := newPageFixture(t)
 	id, _ := responsesPage(t, f)
 	other := pageBearer(mintPersonalToken(t, f.connFixture, f.other))
@@ -159,7 +165,7 @@ func TestAnotherPersonsTokenAndSessionGetNotFound(t *testing.T) {
 		t.Fatalf("not yours (%d %q) differs from no such page (%d %q)", w.Code, a.Error, missing.Code, b.Error)
 	}
 	f.session = f.other
-	if w, a := readResponses(t, f, responsesPath(id, ""), map[string]string{"Cookie": sessionCookieFor(f.srv)}); w.Code != http.StatusNotFound || a.Count != 0 {
+	if w, a := readResponses(t, f, responsesPath(id, ""), map[string]string{"Cookie": sessionCookieFor(f.srv)}); w.Code != http.StatusUnauthorized || a.Count != 0 {
 		t.Fatalf("another person's session: %d %+v", w.Code, a)
 	}
 }
@@ -205,5 +211,41 @@ func TestTheHookTokenIsRefusedEvenOnUserOnesPage(t *testing.T) {
 	w, a := readResponses(t, f, responsesPath(id, ""), pageBearer(mintPersonalToken(t, f.connFixture, authz.OperatorUserID)))
 	if w.Code != http.StatusOK || a.Count != 1 {
 		t.Fatalf("the control, user 1's own personal token: %d %+v", w.Code, a)
+	}
+}
+
+// TestATeamsPageIsNotFoundToItsMembers: a page team A's agent made belongs
+// to the team. Every member's own personal token — the creator's, a viewer's,
+// a member of both teams' — and an outsider's answer the 404 of no such page,
+// and a member's session is refused (401). The owner check holds past the
+// door too: under a member's SESSION principal, which carries the team scope,
+// row-level security DOES show the team's page (the control), and ownPage
+// still refuses it — so a session door, were one added, would be a 404 too.
+func TestATeamsPageIsNotFoundToItsMembers(t *testing.T) {
+	f := newTeamPageFixture(t)
+	withPersonalTokens(f.pageFixture)
+	id := f.teamPage(t, "Team responses")
+	missing := responsesPath(id+1_000_000, "")
+	for name, uid := range map[string]int64{"the creator": f.creator, "a viewer": f.viewer, "a member of both": f.both, "an outsider": f.outsider} {
+		tok := pageBearer(mintPersonalToken(t, f.connFixture, uid))
+		w, a := readResponses(t, f.pageFixture, responsesPath(id, ""), tok)
+		g, b := readResponses(t, f.pageFixture, missing, tok)
+		if w.Code != http.StatusNotFound || a.Error != pageResponsesNotFound || a.Count != 0 || g.Code != w.Code || b.Error != a.Error {
+			t.Errorf("%s's token on the team's page: %d %+v (no such page: %d %q), want the 404 of no such page", name, w.Code, a, g.Code, b.Error)
+		}
+	}
+	f.session = f.creator
+	if w, a := readResponses(t, f.pageFixture, responsesPath(id, ""), f.ownerHdr()); w.Code != http.StatusUnauthorized || a.Count != 0 {
+		t.Errorf("the creator's session: %d %+v, want 401", w.Code, a)
+	}
+	for name, uid := range map[string]int64{"the creator": f.creator, "a viewer": f.viewer} {
+		p := f.srv.principalFor(context.Background(), uid, authz.ViaSession)
+		ctx := authz.WithPrincipal(context.Background(), p)
+		if pg, err := f.pages.Page(ctx, id); err != nil || pg.OwnerID != f.teamA {
+			t.Fatalf("CONTROL: %s's session does not see the team's page (%+v %v): the owner check below is untested", name, pg, err)
+		}
+		if _, ok := f.srv.ownPage(ctx, p, id); ok {
+			t.Errorf("%s's session principal: ownPage admits the team's page", name)
+		}
 	}
 }
