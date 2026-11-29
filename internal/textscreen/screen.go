@@ -66,7 +66,7 @@ func HiddenCharRefusal(v string) string {
 // two-character escapes \n and \t, and every other code point — every
 // non-ASCII letter included, since a look-alike letter reads as the ASCII one
 // — is \u{HEX}. The mapping is one-to-one, so the card can be decoded back to
-// the exact bytes (UnescapeVisible); the approval test does exactly that.
+// the exact bytes; screen_test.go's unescapeVisible does exactly that.
 func VisibleEscape(v string) string {
 	var b strings.Builder
 	for _, r := range v {
@@ -84,46 +84,4 @@ func VisibleEscape(v string) string {
 		}
 	}
 	return b.String()
-}
-
-// UnescapeVisible inverts VisibleEscape. ok is false on anything VisibleEscape
-// cannot have produced.
-func UnescapeVisible(s string) (string, bool) {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c != '\\' {
-			if c < 0x20 || c > 0x7e {
-				return "", false
-			}
-			b.WriteByte(c)
-			continue
-		}
-		i++
-		if i >= len(s) {
-			return "", false
-		}
-		switch s[i] {
-		case '\\':
-			b.WriteByte('\\')
-		case 'n':
-			b.WriteByte('\n')
-		case 't':
-			b.WriteByte('\t')
-		case 'u':
-			end := strings.IndexByte(s[i:], '}')
-			if end < 3 || s[i+1] != '{' {
-				return "", false
-			}
-			var r rune
-			if _, err := fmt.Sscanf(s[i+2:i+end], "%x", &r); err != nil {
-				return "", false
-			}
-			b.WriteRune(r)
-			i += end
-		default:
-			return "", false
-		}
-	}
-	return b.String(), true
 }
