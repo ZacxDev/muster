@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -34,7 +35,17 @@ type umWindow struct {
 	file       []byte
 	busy       bool
 	activityAt int64
+	offline    bool
+	// opencode: an opencode window, served as its host serves one
+	// (opencode_stream.go): its own events numbered line by line (Line is a
+	// counter, not a byte offset), the newest ocBackfill of them as the
+	// backfill, an index of its prompts with no Start and no At, and every
+	// watch — a resume included — answered with that backfill (Reset).
+	opencode bool
+	ocEvents []cctranscript.Event
 }
+
+const ocBackfill = 4
 
 // umHub is the fake hub: each principal sees only its own windows (Hosts and
 // WatchWindow both check the owner, as the real hub's lookup does).
@@ -69,6 +80,7 @@ func (h *umHub) Hosts(ctx context.Context) []mirror.HostView {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	by := map[string][]mirror.Window{}
+	offline := map[string]bool{}
 	var order []string
 	for _, w := range h.windows {
 		if w.owner != uid {
@@ -77,11 +89,16 @@ func (h *umHub) Hosts(ctx context.Context) []mirror.HostView {
 		if _, seen := by[w.host]; !seen {
 			order = append(order, w.host)
 		}
-		by[w.host] = append(by[w.host], mirror.Window{Session: "work", ID: w.id, Index: w.index, Claude: true, ClaudeSession: w.sid, Activity: w.activityAt})
+		mw := mirror.Window{Session: "work", ID: w.id, Index: w.index, Claude: true, ClaudeSession: w.sid, Activity: w.activityAt}
+		if w.opencode {
+			mw = mirror.Window{Session: "work", ID: w.id, Index: w.index, Command: "opencode", Runtime: mirror.RuntimeOpenCode, AgentSession: w.sid, Activity: w.activityAt}
+		}
+		by[w.host] = append(by[w.host], mw)
+		offline[w.host] = w.offline
 	}
 	var out []mirror.HostView
 	for _, host := range order {
-		out = append(out, overviewHost(host, true, by[host]...))
+		out = append(out, overviewHost(host, !offline[host], by[host]...))
 	}
 	return out
 }
@@ -134,7 +151,19 @@ func (h *umHub) WatchWindow(ctx context.Context, host, _, window, gen string, of
 		}
 		return nil
 	}
-	if gen != "" && gen == w.sid && offset >= 0 && offset <= size {
+	if w.opencode {
+		bf := w.ocEvents[max(0, len(w.ocEvents)-ocBackfill):]
+		var refs []cctranscript.PromptRef
+		for _, ev := range w.ocEvents {
+			if ev.Kind == cctranscript.KindPrompt {
+				refs = append(refs, cctranscript.PromptRef{Line: ev.Line, Text: ev.Text})
+			}
+		}
+		n := int64(len(w.ocEvents))
+		if err := send([]mirror.Msg{{Reset: true, Offset: n, Events: bf}, {Offset: n, PromptIndex: true, Prompts: refs}}); err != nil {
+			return err
+		}
+	} else if gen != "" && gen == w.sid && offset >= 0 && offset <= size {
 		h.mu.Lock()
 		h.resumes++
 		h.mu.Unlock()
@@ -613,10 +642,21 @@ func TestUserMessagesPagesEveryMessageOnceInOrder(t *testing.T) {
 			t.Fatalf("%s: pages held\n %v\nwant once each\n %v", name, got, full)
 		}
 	}
+	// 🔴 One session's limit skips only ITS rows: the first page at
+	// per_session 2 still holds B's and the agent's, all newer than A's
+	// third message (D2), and A's held-back rows come on a later page.
+	first, _ := f.call(t, f.asOwner, `{"per_session":2}`)
+	if len(first.refsOf("mirror:"+f.sidA)) != 2 || len(first.refsOf("mirror:"+f.sidB)) != 2 || len(first.refsOf(agentID)) != 1 || first.More == "" {
+		t.Fatalf("first page at per_session 2: A %v, B %v, agent %v, more %q — A's limit must not end the page",
+			first.refsOf("mirror:"+f.sidA), first.refsOf("mirror:"+f.sidB), first.refsOf(agentID), first.More)
+	}
 	walk("per_session", 2)
 	defer func(v int) { umMaxBytes = v }(umMaxBytes)
 	umMaxBytes = 1600
 	walk("size cap", 50) // per_session cannot cut here: only the cap pages
+	// Both at once: a page the cap ends while it still carries a session's
+	// held-back rows (from before the page's own W) must keep them held.
+	walk("per_session and size cap", 2)
 
 	// And a cursor kept from the last page asks for only what is new: none.
 	umMaxBytes = overviewMaxBytes
@@ -733,7 +773,89 @@ func TestUserMessagesSizeAgainstSessionContext(t *testing.T) {
 		scBytes += len(raw)
 	}
 	t.Logf("13 sessions / 24 h: user_messages %d bytes in %d page(s) (%d messages); 13 × session_context{messages:20} %d bytes", umBytes, pages, rows, scBytes)
-	if umBytes >= scBytes {
-		t.Fatalf("user_messages (%d B) is not smaller than session_context (%d B)", umBytes, scBytes)
+	if umBytes*4 > scBytes {
+		t.Fatalf("user_messages (%d B) is over a quarter of session_context's (%d B) for the same sessions", umBytes, scBytes)
+	}
+}
+
+// 🔴 TestUserMessagesSaysWhatItCoveredAndWhatItLeftOut: the answer names what
+// it read and, with muster's counts, what it did not — an offline host and
+// its windows, a session with activity in the window that is not live now —
+// so no row is never read as nothing sent. Control: with neither, both counts
+// say none.
+func TestUserMessagesSaysWhatItCoveredAndWhatItLeftOut(t *testing.T) {
+	f := newUMFixture(t)
+	var cov struct {
+		Coverage string `json:"coverage"`
+	}
+	read := func() string {
+		t.Helper()
+		_, raw := f.call(t, f.asOwner, `{}`)
+		if err := json.Unmarshal([]byte(raw), &cov); err != nil {
+			t.Fatal(err)
+		}
+		return cov.Coverage
+	}
+	ctl := read()
+	if !strings.Contains(ctl, "covered: 3 live session(s)") || !strings.Contains(ctl, "offline hosts: none") ||
+		!strings.Contains(ctl, " 0 other session(s) with activity since ") {
+		t.Fatalf("control coverage: %s", ctl)
+	}
+	now := time.Now()
+	f.hub.mu.Lock()
+	f.hub.windows = append(f.hub.windows,
+		&umWindow{owner: f.owner, host: "box-2", id: "@1", index: 1, sid: "5a0b1c2d-um-off1", offline: true, activityAt: now.Unix()},
+		&umWindow{owner: f.owner, host: "box-2", id: "@2", index: 2, sid: "5a0b1c2d-um-off2", offline: true, activityAt: now.Unix()})
+	f.hub.mu.Unlock()
+	f.setFocus(t, focus.MirrorSubject("5a0b1c2d-um-ended"), "Fixing the release script", "")
+	got := read()
+	for _, want := range []string{"covered: 3 live session(s)", "1 offline host(s): box-2 (2 window(s))", " 1 other session(s) with activity since "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("coverage %q: want %q", got, want)
+		}
+	}
+}
+
+// TestUserMessagesReadsAnOpenCodeSessionFromItsBackfillOnly: an opencode
+// window's index names lines of its own backfill (no byte offset, no Start),
+// so its older prompts are COUNTED in the note and never read through a
+// resumed watch — one watch, the backfill's — and the messages its backfill
+// holds come back as usual.
+func TestUserMessagesReadsAnOpenCodeSessionFromItsBackfillOnly(t *testing.T) {
+	f := newUMFixture(t)
+	now := time.Now()
+	sid := "ses_0umopencode1a2b"
+	var evs []cctranscript.Event
+	add := func(ev cctranscript.Event) {
+		ev.Line = int64(len(evs) + 1)
+		if ev.Kind != cctranscript.KindPrompt {
+			ev.Line = 0
+		}
+		evs = append(evs, ev)
+	}
+	for i, ago := range []time.Duration{6 * time.Hour, 4 * time.Hour, 2 * time.Hour, time.Hour} {
+		add(cctranscript.Event{Kind: cctranscript.KindPrompt, Text: "opencode ask " + strconv.Itoa(i), PromptAt: now.Add(-ago).UnixMilli()})
+		add(cctranscript.Event{Kind: cctranscript.KindText, Text: "done " + strconv.Itoa(i)})
+	}
+	f.hub.mu.Lock()
+	f.hub.windows = []*umWindow{{owner: f.owner, host: "box-1", id: "@9", index: 9, sid: sid, opencode: true, ocEvents: evs, activityAt: now.Unix()}}
+	f.hub.watches, f.hub.resumes = 0, 0
+	f.hub.mu.Unlock()
+	id := "mirror:opencode:" + sid
+	out, raw := f.call(t, f.asOwner, `{"sessions":["`+id+`"]}`)
+	if got := out.refsOf(id); !slices.Equal(got, []string{"line:5", "line:7"}) {
+		t.Fatalf("opencode rows %v, want the backfill's two prompts: %s", got, raw)
+	}
+	if f.hub.watches != 1 {
+		t.Fatalf("%d watches: an opencode session's older prompts must not be read through a resume", f.hub.watches)
+	}
+	note := ""
+	for _, s := range out.Sessions {
+		if s.ID == id {
+			note = s.Note
+		}
+	}
+	if !strings.Contains(note, "2 older prompt(s) not read: an opencode session is read from its recent backfill only") {
+		t.Fatalf("note %q: the unread older prompts must be counted", note)
 	}
 }

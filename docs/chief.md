@@ -1203,11 +1203,25 @@ before it instead, and one too old to send the time is read without skipping
 prompts older than `since`.
 
 `since` takes a time, a duration (`6h`) or the `cursor` a previous call
-returned. A page stops at a size cap or after `per_session` messages of one
-session, and sets `more`. Calling again with its cursor returns the rest,
-with nothing missed or repeated. A message that arrives later with an
-earlier time is not picked up by that cursor; a host that comes back online
-with an old session is one example.
+returned. A page stops at a size cap and holds at most `per_session`
+messages of one session. That session's other messages wait for the next
+page, and the other sessions' messages still come on this one. Either way the
+page sets `more`, and calling again with its cursor returns the rest, with
+nothing missed or repeated. A message that arrives later with an earlier time
+is not picked up by that cursor; a host that comes back online with an old
+session is one example.
+
+Every answer has a `coverage` line saying what it read and what it did not:
+the number of sessions read, the owner's offline hosts and how many windows
+each has, the number of other sessions with activity in the window that were
+not read (ended, closed, on an offline host, replaced in their window, or idle
+for more than 24 hours; counted from session focus history, at most 4 days
+back), and live sessions past the 40-session limit.
+
+An opencode session is read from its recent history only. Its host numbers
+the lines of what it sends rather than giving positions in a file, so there
+is nowhere to resume an older read. Its older prompts are counted in the
+session's note.
 
 ## Routing rules and what the chief costs
 
