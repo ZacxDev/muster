@@ -98,19 +98,17 @@ func bearerReach(h http.Handler, method, path, tok string) (code int, body strin
 // summaryTokenRefused is a spread of routes a personal token reaches that a
 // bar-summary token must NOT: reads on the hook-tier door (an agent's
 // messages, the task list, a task), the token API's own reads (the list,
-// whoami), the flow API, and writes of every method.
+// whoami), and writes of every method.
 var summaryTokenRefused = []struct{ method, path string }{
 	{http.MethodGet, "/api/agents/chief/messages"},
 	{http.MethodGet, "/api/agents"},
 	{http.MethodGet, "/api/tasks"},
 	{http.MethodGet, "/api/tasks/1"},
-	{http.MethodGet, "/api/flows/jobs"},
 	{http.MethodGet, "/api/whoami"},
 	{http.MethodGet, apiTokensPath},
 	{http.MethodDelete, apiTokensPath + "/1"},
 	{http.MethodPost, "/api/tasks"},
 	{http.MethodPatch, "/api/tasks/1/status"},
-	{http.MethodPost, "/api/flows/jobs"},
 	{http.MethodPost, "/api/agents/chief/messages"},
 }
 

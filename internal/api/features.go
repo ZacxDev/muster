@@ -246,7 +246,6 @@ func toolFeatures(door mcpDoor) map[string]string {
 	switch door {
 	case agentDoor:
 		add(features.Connectors, connectorToolDefs()...)
-		add(features.BrowserFlows, flowToolDefs()...)
 		add(features.Plugins, gatedTaskToolDef(), replyDraftToolDef(), pluginMessageSettleToolDef(), routingRuleProposeToolDef())
 		add(features.SessionRouting, routeToolDef(), routeManyToolDef())
 		add(features.TaskRouting, taskRoutingToolDefs(true)...)

@@ -24,7 +24,7 @@ import { pageWords, setupJargon } from '../lib/plainwords';
 //     (the default install's doctor passes) — every setup detail in a row's
 //     ⓘ sheet (the e2e user is an admin, so none is withheld);
 //   - the nav's More carries a muted, labelled Connectors entry (linking to its
-//     row's sheet), and no /plugins or /flows link.
+//     row's sheet), and no /plugins link.
 //
 // At a phone's size and a desktop's.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -132,7 +132,7 @@ for (const size of [
       const off = page.locator('#sidebar-connectors-off');
       await expect(off).toBeVisible();
       await expect(off).toHaveAttribute('href', '/account/features#connectors-setup');
-      await expect(page.locator('#sidebar a[href="/flows"], #sidebar a[href="/plugins"]')).toHaveCount(0);
+      await expect(page.locator('#sidebar a[href="/plugins"]')).toHaveCount(0);
       await expect(page.locator('#sidebar-features')).toHaveAttribute('aria-current', 'page');
     });
   });

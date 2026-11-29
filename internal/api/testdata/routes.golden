@@ -91,8 +91,6 @@ GET /api/device/config
 GET /api/device/web
 GET /api/directories
 GET /api/doctor
-GET /api/flows/jobs
-GET /api/flows/jobs/{id}
 GET /api/host-jobs
 GET /api/host-jobs/{name}/runs
 GET /api/instance
@@ -140,7 +138,6 @@ GET /connectors
 GET /events
 GET /f/{id}
 GET /favicon.ico
-GET /flows
 GET /health
 GET /invite
 GET /login
@@ -317,8 +314,6 @@ POST /api/device/actions/attention/asks/{id}/answer
 POST /api/device/actions/attention/asks/{id}/cancel
 POST /api/device/challenge
 POST /api/device/pair
-POST /api/flows/jobs
-POST /api/flows/jobs/{id}/cancel
 POST /api/host-jobs/{name}/run
 POST /api/jobs
 POST /api/officers/declared
@@ -353,12 +348,6 @@ POST /auth/reset
 POST /chief/provision
 POST /connectors
 POST /connectors/{name}/rotate
-POST /flows/jobs
-POST /flows/jobs/{id}/cancel
-POST /flows/requests/{id}/approve
-POST /flows/requests/{id}/deny
-POST /flows/runner-tokens
-POST /flows/runner-tokens/{id}/revoke
 POST /invite
 POST /llm/v1/messages
 POST /login
@@ -440,9 +429,6 @@ POST /plugins/{id}/tasks
 POST /rules/{id}/delete
 POST /rules/{id}/disable
 POST /rules/{id}/enable
-POST /runner/flows/claim
-POST /runner/flows/{id}/heartbeat
-POST /runner/flows/{id}/result
 POST /s/{token}/feedback
 POST /s/{token}/submit
 POST /s/{token}/upload

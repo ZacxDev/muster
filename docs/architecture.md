@@ -22,7 +22,7 @@ flowchart LR
   server -.-> gotrue
   server -.->|"provision, chat, exec"| agent
   agent -.->|"API, connect listener"| server
-  cli["muster CLI · scripts · runners"] -->|"JSON API, mst_ / mfr_ tokens"| server
+  cli["muster CLI · scripts"] -->|"JSON API, mst_ tokens"| server
   server -.-> ext["STT · Web Push · cairn · permission router"]
 ```
 
@@ -67,7 +67,7 @@ not reach.
 | layer | packages |
 |---|---|
 | HTTP and UI | `internal/api` (routes, auth tiers, SSE), `internal/ui` (htmx views, rendered with `gomponents`), `internal/sse` |
-| domain stores | `internal/notes` (tasks), `internal/agents`, `internal/connectors`, `internal/credentials`, `internal/flows`, `internal/push`, `internal/users`, `internal/apitokens`, `internal/github` |
+| domain stores | `internal/notes` (tasks), `internal/agents`, `internal/connectors`, `internal/credentials`, `internal/push`, `internal/users`, `internal/apitokens`, `internal/github` |
 | identity | `internal/auth`, `internal/authz` (principals and roles), `internal/gotrue`, `internal/stepup` |
 | mirroring | `internal/mirror` (server hub, tunnel), `internal/mirrorhost` (the host side), `internal/cctranscript`, `internal/termsize` |
 | agents | `internal/provision` (+`/k8s`, `/provisiontest`), `internal/agentprovision`, `internal/agentspec`, `internal/agentgateway`, `internal/agentkickoff`, `internal/agentstatus`, `internal/ccpool` |

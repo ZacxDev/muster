@@ -38,7 +38,7 @@ var featureIDs = []string{
 	"suggested-replies", "focus", "accounts", "connectors", "github-app", "dispatch", "agent-gateway",
 	"claude-code-agents", "chief", "chief-session-runtimes", "chief-nudges", "session-state", "fleet-digest", "fleet-orchestration", "morning-report", "ask-log", "pages", "plugins",
 	"plugin-viewers", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
-	"memo-relay", "approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
+	"memo-relay", "approval-router", "agent-ask-tool", "service-token", "android",
 	"telemetry", "officers",
 }
 
@@ -397,7 +397,7 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 	}
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
 		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, chief-nudges, session-state, fleet-digest, fleet-orchestration, morning-report, ask-log, pages, plugins, plugin-viewers, plugin-tasks, " +
-		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, memo-relay, approval-router, browser-flows, " +
+		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, memo-relay, approval-router, " +
 		"agent-ask-tool, service-token, android, telemetry, officers; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("registry lines:\n%s\nwant exactly\n%s", strings.Join(lines, "\n"), want)
@@ -519,7 +519,6 @@ func TestTheEvaluatorReadsWhatWasWired(t *testing.T) {
 		{features.SessionRouting, features.Misconfigured},
 		{features.Dictation, features.Off},
 		{features.Connectors, features.Off},
-		{features.BrowserFlows, features.Off},
 	} {
 		if f, _ := unwired.Get(c.id); f.State != c.want {
 			t.Errorf("unwired %s = %s (%s), want %s", c.id, f.State, f.Reason, c.want)

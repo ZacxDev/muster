@@ -71,10 +71,6 @@ asks summary
 chief ask
 chief replace
 doctor
-flow cancel
-flow enqueue
-flow ls
-flow status
 job forget
 job list
 job run
@@ -139,7 +135,9 @@ whoami"
 # 52 -> 54: `asks log` and `asks summary` (reading the ask log, docs/asks.md).
 # 54 -> 57: `job list|runs|run` (scheduled host jobs, docs/host-jobs.md).
 # 57 -> 58: `job forget` (forget a job of a host that is gone).
-WANT_COUNT=58
+# 58 -> 54: `flow enqueue|ls|status|cancel` removed with browser flows (the
+#   queue moved to a plugin outside this repository).
+WANT_COUNT=54
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

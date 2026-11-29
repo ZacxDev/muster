@@ -79,7 +79,7 @@ func (s *Server) pluginTasksToggleHTML(p plugins.Plugin) string {
 		on, label = "0", "Turn off Files tasks"
 	}
 	return `<form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/tasks" data-plugin-tasks>
-<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + flowsQuietButton + `">` + label + `</button></form>`
+<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + formQuietButton + `">` + label + `</button></form>`
 }
 
 // pluginTasksField is the create form's tasks choice (plugins.CapTasks),

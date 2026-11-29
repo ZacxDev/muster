@@ -305,7 +305,7 @@ services:
       MUSTER_APPROVAL_GATE_TOKEN: ${MUSTER_APPROVAL_GATE_TOKEN:-}
       MUSTER_LEGACY_PROVENANCE_HEADER_PREFIX: ${MUSTER_LEGACY_PROVENANCE_HEADER_PREFIX:-}
 
-      # Browser flows (docs/features.md#browser-flows).
+      # The plugin drafts' screen (docs/features.md#plugins).
       MUSTER_FLOW_AGENT_DENY_WORDS: ${MUSTER_FLOW_AGENT_DENY_WORDS:-}
 
       # The Android app (docs/features.md#android).

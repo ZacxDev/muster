@@ -220,7 +220,7 @@ func pluginChiefExtensionToggleHTML(p plugins.Plugin) string {
 		on, label = "0", "Turn off Chief instructions"
 	}
 	return `<form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/chief-extension" data-plugin-chief-extension>
-<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + flowsQuietButton + `">` + label + `</button></form>`
+<input type="hidden" name="on" value="` + on + `"><button type="submit" class="` + formQuietButton + `">` + label + `</button></form>`
 }
 
 // pluginChiefInstructionsHTML is a live plugin's stored section on its
@@ -253,7 +253,7 @@ func (s *Server) pluginChiefInstructionsHTML(r *http.Request, p plugins.Plugin) 
 	if !c.Approved() {
 		gated = true
 		out += `<form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/approve-chief-instructions" data-step-up-form>` +
-			`<input type="hidden" name="sha" value="` + esc(c.SHA) + `"><button type="submit" class="` + flowsButtonClass + `" data-chief-instructions-approve>Approve these instructions</button></form>
+			`<input type="hidden" name="sha" value="` + esc(c.SHA) + `"><button type="submit" class="` + formButtonClass + `" data-chief-instructions-approve>Approve these instructions</button></form>
 `
 	}
 	return out + "</div>\n", gated

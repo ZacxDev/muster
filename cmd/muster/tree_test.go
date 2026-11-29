@@ -75,7 +75,11 @@ import (
 //
 // 57 → 58: `job forget` (job.go), DELETE /api/host-jobs/{name} — forget a
 // job of a host that is gone (its row, runs and schedule).
-const wantVerbCount = 58
+//
+// 58 → 54: `flow enqueue|ls|status|cancel` removed with browser flows: the
+// queue they read and wrote left muster core for a plugin outside this
+// repository, and /api/flows/jobs is gone.
+const wantVerbCount = 54
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -124,12 +128,6 @@ var wiring = []struct {
 	{"token ls", []string{"token", "ls"}, "GET /api/tokens"},
 	{"token revoke", []string{"token", "revoke", "9"}, "DELETE /api/tokens/9"},
 	{"whoami", []string{"whoami"}, "GET /api/whoami"},
-	// Browser flows (muster 0012): a personal token's queue and read verbs.
-	{"flow enqueue", []string{"flow", "enqueue", "muse.poll", "--param", "thread=Side chat"}, "POST /api/flows/jobs"},
-	{"flow ls", []string{"flow", "ls"}, "GET /api/flows/jobs"},
-	{"flow status", []string{"flow", "status", "9"}, "GET /api/flows/jobs/9"},
-	// The 22nd verb (muse dispatch): cancel a queued / dismiss a needs_operator job.
-	{"flow cancel", []string{"flow", "cancel", "9"}, "POST /api/flows/jobs/9/cancel"},
 	// Session routing: a mirrored session's reply_to_chief (route.go).
 	{"route reply", []string{"route", "reply", "rt_0123456789abcdef01234567", "--body", "x"}, "POST /api/routes/rt_0123456789abcdef01234567/reply"},
 	// Retrying an unconfirmed plugin message (plugin_retry.go).
@@ -328,10 +326,6 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/tokens", http.StatusOK, `[]`)
 			h.json("DELETE /api/tokens/9", http.StatusOK, `{"id":9,"revoked":true}`)
 			h.json("GET /api/whoami", http.StatusOK, `{"userId":7,"role":"member","via":"api-token"}`)
-			h.json("POST /api/flows/jobs", http.StatusCreated, `{"id":9,"flow":"muse.poll","status":"queued"}`)
-			h.json("GET /api/flows/jobs", http.StatusOK, `[]`)
-			h.json("GET /api/flows/jobs/9", http.StatusOK, `{"id":9,"status":"done"}`)
-			h.json("POST /api/flows/jobs/9/cancel", http.StatusOK, `{"id":9,"status":"cancelled"}`)
 			h.json("POST /api/routes/rt_0123456789abcdef01234567/reply", http.StatusOK, `{"route_id":"rt_0123456789abcdef01234567","state":"relayed","nested":{"a":1}}`)
 			h.json("POST /api/plugins/messages/6/retry", http.StatusAccepted, `{"id":6,"status":"queued","retrying":true}`)
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"plugin_name":"example-relay","deliver_to":"officer:example:main"}`)

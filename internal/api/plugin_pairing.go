@@ -340,15 +340,15 @@ func (s *Server) pairSectionHTML(r *http.Request) string {
 		if !slices.Contains(p.Capabilities, plugins.CapMessages) {
 			deliver = PairFilesTasksOnly
 		}
-		b.WriteString(`<li id="` + pairKey(p.ID) + `" class="` + flowsCardClass + `" data-pair-id="` + id + `">
+		b.WriteString(`<li id="` + pairKey(p.ID) + `" class="` + formCardClass + `" data-pair-id="` + id + `">
 <span class="break-all text-sm font-semibold text-fg">` + esc(p.Label) + ` <span class="font-mono text-xs text-fg2">` + esc(p.Name) + `</span></span>
 <span class="text-xs text-fg2">can: ` + esc(strings.Join(caps, ", ")) + ` · ` + esc(deliver) + ` · expires ` +
 			p.ExpiresAt.UTC().Format("15:04") + ` UTC</span>
 <form method="POST" action="` + pluginsPath + `/pair/` + id + `/approve" data-step-up-form class="flex flex-wrap items-center gap-2">` +
-			`<label class="text-xs text-fg2">Code the plugin printed <input name="code" maxlength="20" autocomplete="off" placeholder="ABCD-EFGH" class="` + flowsInputClass + `" data-pair-code></label>` +
-			`<button type="submit" class="` + flowsButtonClass + `" data-pair-approve>Approve</button></form>
+			`<label class="text-xs text-fg2">Code the plugin printed <input name="code" maxlength="20" autocomplete="off" placeholder="ABCD-EFGH" class="` + formInputClass + `" data-pair-code></label>` +
+			`<button type="submit" class="` + formButtonClass + `" data-pair-approve>Approve</button></form>
 <div class="` + ui.AsksActionsClass + `">` +
-			`<form method="POST" action="` + pluginsPath + `/pair/` + id + `/deny"><button type="submit" class="` + flowsQuietButton + `" data-pair-deny>Deny</button></form></div>
+			`<form method="POST" action="` + pluginsPath + `/pair/` + id + `/deny"><button type="submit" class="` + formQuietButton + `" data-pair-deny>Deny</button></form></div>
 </li>
 `)
 	}

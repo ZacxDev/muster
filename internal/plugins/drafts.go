@@ -584,8 +584,8 @@ func DraftObject(id int64) string { return "plugin_draft:" + strconv.FormatInt(i
 // the form it is stored, shown and sent in (NFKC — textscreen.NormalizeAgentText), or
 // an ErrInvalid naming why it is refused.
 //
-// 🔴 THE CONTROL IS THE OWNER'S APPROVAL OF THE EXACT VISIBLE TEXT, as for a
-// browser-flow request (internal/textscreen/screen.go). So: no character the approval
+// 🔴 THE CONTROL IS THE OWNER'S APPROVAL OF THE EXACT VISIBLE TEXT
+// (internal/textscreen/screen.go). So: no character the approval
 // card cannot show (textscreen.HiddenCharRefusal), and the deny patterns
 // (textscreen.AgentTextRefusal) — a heuristic against an agent talked into sending an
 // address, a credential or the deployment's own names to an outside party. It is
@@ -633,8 +633,8 @@ func (r DraftResult) Validate() error {
 }
 
 // WithAgentDenyWords sets the deployment's own infrastructure names a reply
-// draft may not carry (MUSTER_FLOW_AGENT_DENY_WORDS, the browser-flow screen's
-// list): configuration, because this repository is public.
+// draft may not carry (MUSTER_FLOW_AGENT_DENY_WORDS, the agent-text
+// screen's list): configuration, because this repository is public.
 func (s *PGStore) WithAgentDenyWords(words []string) *PGStore {
 	s.denyWords = append([]string(nil), words...)
 	return s

@@ -347,20 +347,6 @@ var (
 		Help: "Task-thread links NOT recorded, by reason ONLY (thread_full|error) — never the session id.",
 	}, []string{"reason"})
 
-	// FlowJobs counts browser-flow job transitions (internal/flows), by flow and
-	// outcome.
-	//
-	// 🔴 CARDINALITY RULE: `flow` is a name from the COMPILED-IN catalogue
-	// (flows.Catalogue — two entries today, and an enqueue naming anything else
-	// is refused before it is counted), and `outcome` is the closed vocabulary
-	// enqueued|claimed|requeued|done|failed|needs_operator|expired|cancelled,
-	// plus an agent request's requested|approved|denied (migration 0014).
-	// A job id, host, instance or any parameter must NEVER become a label.
-	FlowJobs = promauto.NewCounterVec(prometheus.CounterOpts{
-		Name: "muster_flow_jobs_total",
-		Help: "Browser-flow job transitions, by catalogue flow name and outcome ONLY — never a job id, host or parameter.",
-	}, []string{"flow", "outcome"})
-
 	// The memo relay (internal/memorelay): what each agent's check, each listener
 	// call and each delivery came to.
 	//

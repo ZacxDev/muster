@@ -20,7 +20,6 @@ import (
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
-	"github.com/ZacxDev/muster/internal/flows"
 )
 
 // The connector store's DOORS: who may reach the agent surface, who may reach
@@ -90,7 +89,7 @@ func newConnFixtureWith(t *testing.T, extra func(ext *Extensions, pool *pgxpool.
 	}
 	s := New(nil, AuthConfig{HookToken: connTestHookToken, ServiceToken: connTestServiceToken, UIPassword: connTestPassword},
 		log.New(io.Discard, "", 0))
-	ext := Extensions{Agents: agents.NewPG(pool), Connectors: store, Flows: flows.NewPG(pool)}
+	ext := Extensions{Agents: agents.NewPG(pool), Connectors: store}
 	if extra != nil {
 		extra(&ext, pool)
 	}

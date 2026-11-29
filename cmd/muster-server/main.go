@@ -79,7 +79,6 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/devices"
 	"github.com/ZacxDev/muster/internal/fleet"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/gotrue"
@@ -410,10 +409,6 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		ext.SignInRequests = signinreq.NewPG(pool)
 		ext.AllowPINKeys = cfg.AndroidAllowPINKeys
 		ext.NotifyLinkHosts = cfg.notifyLinkHosts()
-		// Browser flows (migration 0012): the owner-scoped job queue and the
-		// per-host runner tokens. Always on with a database: with no runner
-		// token minted, nothing ever claims a job and each one expires.
-		ext.Flows = flows.NewPG(pool).WithAgentDenyWords(cfg.FlowAgentDenyWords)
 		// The per-user pins the session switcher sets (migration 0017).
 		ext.Pins = pins.NewPG(pool)
 		// The per-user session tags (internal/sessiontags): ⋯ → Tags…, the headers, the search.
@@ -827,9 +822,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	// tokens and messages are rows). A message is handed to the owner's chief
 	// through the agent gateway; with none, messages are stored and stay queued.
 	if cfg.pluginsEnabled() {
-		// A reply draft is screened with the browser-flow agent screen's list of
-		// the deployment's own names (MUSTER_FLOW_AGENT_DENY_WORDS): the same
-		// "agent text bound for an outside party" (internal/plugins/drafts.go).
+		// A reply draft is screened with the agent-text screen's list of the
+		// deployment's own names (MUSTER_FLOW_AGENT_DENY_WORDS, internal/textscreen):
+		// agent text bound for an outside party (internal/plugins/drafts.go).
 		pluginStore := plugins.NewPG(a.pool).WithAgentDenyWords(cfg.FlowAgentDenyWords)
 		ext.Plugins = pluginStore
 		// A claude-code chief's CLAUDE.md renders its owner's APPROVED plugin
@@ -2419,19 +2414,22 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	l.Printf("%s; %s", addrPolicy.Describe(), direct)
 
-	// The agent door to browser flows. The deployment's own names are
-	// configuration, and their ABSENCE is a state an operator must be told
+	// The agent-text screen (internal/textscreen): the deployment's own names
+	// are configuration, and their ABSENCE is a state an operator must be told
 	// about: the screen then runs on its generic patterns alone. Non-fatal —
-	// the owner's approval of the visible text is the control either way.
+	// the owner's approval of the visible text is the control either way. The
+	// variable keeps its MUSTER_FLOW_ name from the browser flows it was first
+	// written for; plugin reply and outbound drafts read it now.
 	if n := len(a.cfg.FlowAgentDenyWords); n > 0 {
-		l.Printf("browser-flow agent screen: %d deployment name(s) from %s are refused in agent-composed "+
-			"flow text, on top of the generic patterns (a heuristic; the owner's approval on /flows is the gate)",
+		l.Printf("agent-text screen: %d deployment name(s) from %s are refused in agent-composed "+
+			"text bound for an outside party (plugin drafts), on top of the generic patterns (a heuristic; "+
+			"your approval of each draft is the gate)",
 			n, envFlowAgentDenyWords)
 	} else {
-		l.Printf("WARNING — browser-flow agent screen: %s is UNSET, so agent-composed flow text is screened by "+
-			"the GENERIC patterns only (addresses, host names, token shapes) and NOT for this deployment's own "+
-			"cluster/host/project names. Set it to a comma-separated list. The owner's approval on /flows is "+
-			"still required for every run", envFlowAgentDenyWords)
+		l.Printf("WARNING — agent-text screen: %s is UNSET, so agent-composed text bound for an outside party "+
+			"(plugin drafts) is screened by the GENERIC patterns only (addresses, host names, token shapes) and "+
+			"NOT for this deployment's own cluster/host/project names. Set it to a comma-separated list. Your "+
+			"approval of each draft is still required", envFlowAgentDenyWords)
 	}
 	a.logMemoRelayBanner(ext)
 	a.logSTTBanner(ext)

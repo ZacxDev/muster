@@ -148,7 +148,7 @@ func newPluginsDoorServer(t *testing.T, store plugins.Store) (*Server, http.Hand
 	tf := newFakeAPITokens()
 	s := New(nil, AuthConfig{HookToken: tokTestHook, ServiceToken: pgnSvc, UIPassword: "plugins-test-operator-password"},
 		log.New(io.Discard, "", 0))
-	ext := Extensions{APITokens: tf, Users: stubUsers{}, Agents: pluginsTestAgents{}, Flows: principalFlows{},
+	ext := Extensions{APITokens: tf, Users: stubUsers{}, Agents: pluginsTestAgents{},
 		// The viewer routes are on (plugin_handoffs.go), so the door tests reach them.
 		PluginOrigins: []plugins.OriginPattern{{Wildcard: true, Host: "plugin.example.test"}}}
 	if store != nil {

@@ -49,7 +49,7 @@ sha256. The token acts as you, and only on `/plugin/v1/*`:
 
 - Every other route refuses an `mpl_` token, even beside a valid session.
 - The plugin routes refuse every other credential: the shared hook and service
-  secrets, personal `mst_` tokens, runner tokens, agent tokens and browser
+  secrets, personal `mst_` tokens, agent tokens and browser
   sessions.
 
 Each plugin has a **name** (a slug), a **label** (what your chief's conversation
@@ -1268,9 +1268,8 @@ out of the text, then screens what is left:
   name, an IP address, a credential- or token-shaped string or an
   infrastructure word is refused as before.
 
-The allowlist only widens the outbound screen. A reply your chief drafts,
-and a browser flow's text, have none — they refuse the repository's name
-too.
+The allowlist only widens the outbound screen. A reply your chief drafts
+has none — it refuses the repository's name too.
 
 ##### What a reply answers
 
@@ -3012,8 +3011,8 @@ written by a session the chief [routed the message to](#routing-a-message-to-a-s
 - `message_id` must be a plugin message delivered, or being delivered, to this
   chief (so the chief can draft on the turn that delivers it), and not marked
   `no_reply`.
-- The body is at most 16 KiB. It is folded to NFKC and screened like an agent's
-  browser-flow text: a character the card could not show, an IP address, a host
+- The body is at most 16 KiB. It is folded to NFKC and screened by the agent-text
+  screen: a character the card could not show, an IP address, a host
   name, a credential-shaped string, an infrastructure word, or one of the
   deployment's own names (`MUSTER_FLOW_AGENT_DENY_WORDS`) is refused. The screen
   is a heuristic; your approval is the control.

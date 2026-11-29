@@ -936,7 +936,7 @@ func (s *Server) pluginDeliverToFieldHTML(r *http.Request) string {
 		return ""
 	}
 	return `<label for="plugin-deliver-to" class="text-sm font-medium text-fg">Send to <span class="text-xs text-fg2">who gets its messages</span></label>
-<select id="plugin-deliver-to" name="deliver_to" class="` + flowsInputClass + `" data-testid="plugin-deliver-to">` + s.deliverToOptionsHTML(r, "") + `</select>
+<select id="plugin-deliver-to" name="deliver_to" class="` + formInputClass + `" data-testid="plugin-deliver-to">` + s.deliverToOptionsHTML(r, "") + `</select>
 `
 }
 
@@ -997,6 +997,6 @@ func (s *Server) pluginDeliverToFormHTML(r *http.Request, p plugins.Plugin) stri
 	// as unbound (the blind probe's "Deliver to looks empty").
 	return `<span class="text-xs text-fg2" data-plugin-delivers-to>Delivers to <span class="text-fg">` + html.EscapeString(shown) + `</span></span>
 <form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/deliver-to" class="flex flex-wrap items-center gap-2" data-plugin-deliver-to>
-<label class="text-xs text-fg2">Send to <select name="deliver_to" class="` + flowsInputClass + `">` + s.deliverToOptionsHTML(r, cur) + `</select></label>
-<button type="submit" class="` + flowsQuietButton + `">Save</button></form>`
+<label class="text-xs text-fg2">Send to <select name="deliver_to" class="` + formInputClass + `">` + s.deliverToOptionsHTML(r, cur) + `</select></label>
+<button type="submit" class="` + formQuietButton + `">Save</button></form>`
 }

@@ -49,7 +49,6 @@ var doorAdmitsATeam = map[authz.Via]bool{
 	authz.ViaHook:         false, // the shared machine token
 	authz.ViaService:      false, // the service token
 	authz.ViaToken:        false, // a person's API token
-	authz.ViaRunner:       false, // a host's flow runner
 	authz.ViaMirrorHost:   true,  // a mirror host: a TEAM HOST's token (2b.2) acts as the team, through teamHostTools
 	authz.ViaPageLink:     false, // a page share link
 	authz.ViaDevice:       false, // a paired phone

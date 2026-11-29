@@ -494,7 +494,7 @@ func TestTheShareLedgerHoldsForEveryRole(t *testing.T) {
 	var machineDoors []context.Context
 	for _, via := range []authz.Via{authz.ViaToken, authz.ViaAgent, authz.ViaMirrorHost, authz.ViaConnect, authz.ViaRelay, authz.ViaKickoff,
 		authz.ViaAgentMessage, authz.ViaReap, authz.ViaAttention, authz.ViaAsk, authz.ViaJobQueue, authz.ViaFocus, authz.ViaRoute,
-		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink,
+		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaPlugin, authz.ViaPageLink,
 		authz.ViaHook, authz.ViaService} {
 		machineDoors = append(machineDoors, member(t, f, people["manager"], via))
 	}

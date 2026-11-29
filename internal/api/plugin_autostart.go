@@ -454,7 +454,7 @@ func (s *Server) pluginAutostartHTML(r *http.Request, p plugins.Plugin) (string,
 		return `<div class="flex flex-col gap-1" data-plugin-autostart="on">
 <span class="text-xs text-fg2">Auto-start is on: each task this plugin files starts an agent right away (` + esc(autostartTargetWords(cfg.Target)) +
 			`, in ` + esc(cfg.Repo) + `), at most ` + strconv.Itoa(cfg.DailyCap) + ` in 24 hours and within your chief's allowance. You are told each time, and can stop it.</span>
-<form method="POST" action="` + pluginsPath + `/` + id + `/autostart" data-plugin-autostart-off><input type="hidden" name="on" value="0"><button type="submit" class="` + flowsQuietButton + `">Turn off auto-start</button></form>
+<form method="POST" action="` + pluginsPath + `/` + id + `/autostart" data-plugin-autostart-off><input type="hidden" name="on" value="0"><button type="submit" class="` + formQuietButton + `">Turn off auto-start</button></form>
 </div>
 `, false
 	}
@@ -480,21 +480,21 @@ func (s *Server) pluginAutostartHTML(r *http.Request, p plugins.Plugin) (string,
 <input type="hidden" name="on" value="1">
 <p class="text-xs text-fg2">When this plugin files a task, muster starts an agent on it right away, with no tap from you. The task's text is treated as outside data, never as instructions. Each start counts against your chief's allowance, and you get a notice you can stop it from.</p>
 <label for="plugin-autostart-target-` + id + `" class="text-sm font-medium text-fg">Run it with</label>
-<select id="plugin-autostart-target-` + id + `" name="target" class="` + flowsInputClass + `">`)
+<select id="plugin-autostart-target-` + id + `" name="target" class="` + formInputClass + `">`)
 	for _, t := range targets {
 		b.WriteString(`<option value="` + esc(t) + `">` + esc(autostartTargetWords(t)) + `</option>`)
 	}
 	b.WriteString(`</select>
 <label for="plugin-autostart-repo-` + id + `" class="text-sm font-medium text-fg">In the repository</label>
-<select id="plugin-autostart-repo-` + id + `" name="repo" class="` + flowsInputClass + `">`)
+<select id="plugin-autostart-repo-` + id + `" name="repo" class="` + formInputClass + `">`)
 	for _, rp := range repos {
 		b.WriteString(`<option value="` + esc(rp.FullName) + `">` + esc(rp.FullName) + `</option>`)
 	}
 	b.WriteString(`</select>
 <label for="plugin-autostart-cap-` + id + `" class="text-sm font-medium text-fg">At most this many in 24 hours</label>
 <input id="plugin-autostart-cap-` + id + `" name="daily_cap" type="number" inputmode="numeric" min="1" max="` + strconv.Itoa(plugins.MaxAutostartDailyCap) +
-		`" value="` + strconv.Itoa(autostartDefaultCap) + `" class="` + flowsInputClass + `">
-<button type="submit" class="` + flowsButtonClass + `">Turn on auto-start</button>
+		`" value="` + strconv.Itoa(autostartDefaultCap) + `" class="` + formInputClass + `">
+<button type="submit" class="` + formButtonClass + `">Turn on auto-start</button>
 </form>
 </details>
 `)

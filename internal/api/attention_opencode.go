@@ -167,7 +167,7 @@ func openCodeAskHTML(it attentionItem) string {
 <input type="hidden" name="prompt" value="` + esc(ask.promptID) + `">
 <div class="flex flex-wrap gap-2">`)
 	for _, c := range ask.choices {
-		label, class := c, flowsQuietButton
+		label, class := c, formQuietButton
 		if ask.kind == mirror.PendingPermission {
 			l, ok := openCodeChoiceLabel[c]
 			if !ok {
@@ -175,7 +175,7 @@ func openCodeAskHTML(it attentionItem) string {
 			}
 			label = l
 			if c == "reject" {
-				class = flowsButtonClass
+				class = formButtonClass
 			}
 		}
 		b.WriteString(`<button type="submit" name="choice" value="` + esc(c) + `" class="` + class + `" data-opencode-choice="` + esc(c) + `">` + esc(label) + `</button>`)

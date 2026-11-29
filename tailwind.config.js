@@ -103,7 +103,7 @@ module.exports = {
     // (measured by `make css` with and without it); a class only it writes
     // needs a css-check control.
     './internal/api/api_tokens.go',
-    './internal/api/flows.go',
+    './internal/api/form_classes.go',
     // The ask page a notification opens (/attention/asks/{id}): its own
     // classes (the full-width option buttons, the answer box), with a
     // css-check control of its own, `gap-x-4`, written only there.

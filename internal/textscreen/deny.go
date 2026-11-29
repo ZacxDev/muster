@@ -6,7 +6,7 @@ import (
 )
 
 // agentTextDeny is the defence-in-depth screen on text an AGENT composes for a
-// third party (a browser flow's text, a plugin's reply draft): an IP address, a host name with a
+// third party (a plugin's reply or outbound draft): an IP address, a host name with a
 // dot, a token-shaped string, or one of this deployment's infrastructure
 // words. 🔴 IT IS A HEURISTIC, NOT A PROOF AND NOT THE GATE — a prompt-injected
 // agent can paraphrase anything past a regex, and a look-alike letter from

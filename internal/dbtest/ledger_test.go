@@ -160,16 +160,15 @@ var pgBackedPackages = []string{
 	// the app role" and "one owner's actions and marks are invisible to
 	// another" are a trigger's and row-level security's claims.
 	"internal/fleet",
-	// Added by the mirrored-sessions plugin. "Only the token's hash is stored",
-	// "another user's principal cannot find, list or revoke a token" and "a
-	// revoked token stops authenticating" are claims about SQL and row-level
-	// security that only a real database can falsify.
-	"internal/flows",
 	// Added by the cairn memo relay. "Each agent is sent each memo once" rests
 	// on a delivery record that survives a restart and that no other user can
 	// read — the first is a claim about SQL, the second about audit_log's
 	// row-level security, and a fake ledger can falsify neither.
 	"internal/memorelay",
+	// Added by the mirrored-sessions plugin. "Only the token's hash is stored",
+	// "another user's principal cannot find, list or revoke a token" and "a
+	// revoked token stops authenticating" are claims about SQL and row-level
+	// security that only a real database can falsify.
 	"internal/mirror",
 	// Added by the morning report (migration 0161). "One report per owner per
 	// day", "the push is claimed once and never for a quiet day" and "one

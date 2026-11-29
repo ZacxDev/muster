@@ -202,7 +202,7 @@ const PersonIDs = `SELECT id FROM public.users WHERE kind = 'person'`
 
 // EnabledPersonIDs is PersonIDs narrowed to people who are NOT DISABLED: THE
 // predicate for a credential that is honoured on every use without a sign-in
-// (a mirror host's token, a flow runner's token) and for a per-owner loop that
+// (a mirror host's token, a plugin's token) and for a per-owner loop that
 // should not act for a disabled account. It is PersonIDs plus one clause, so
 // the person rule stays in one place.
 //
@@ -224,7 +224,7 @@ const EnabledPersonIDs = PersonIDs + ` AND disabled_at IS NULL`
 // left is the rotate mark's case (mirror_tokens.rotate_at), not this filter's.
 //
 // 🔴 NEVER WIDEN EnabledPersonIDs ITSELF. Its other readers (the focus
-// refresher, the flow runner token, plugin tokens and pairing) must not
+// refresher, plugin tokens and pairing) must not
 // yield a team.
 const EnabledPersonOrTeamIDs = EnabledPersonIDs + ` UNION ALL SELECT id FROM public.users WHERE kind = 'team'`
 
@@ -480,12 +480,15 @@ func revokeMirrorTokensTx(ctx context.Context, tx pgx.Tx, id int64) error {
 	return err
 }
 
-// revokeRunnerTokensTx revokes every live flow runner token (internal/flows)
-// user id owns inside tx, so a re-enable brings none of them back (the rule
-// above SetDisabled). flows.AuthenticateRunner refuses a disabled owner's
-// token on its own (users.EnabledPersonIDs); this is what keeps the token dead
-// AFTER the enable. Raw SQL for the revokeAPITokensTx reason: internal/flows
-// imports this package.
+// revokeRunnerTokensTx revokes every live browser-flow runner token user id
+// owns inside tx, so a re-enable brings none of them back (the rule above
+// SetDisabled).
+//
+// ⚠ NO ROUTE ACCEPTS A RUNNER TOKEN ANY MORE: browser flows left muster core
+// (their queue moved to a plugin outside this repository), but the table
+// (migration 0012) stays, and so does this revoke. A server rolled back to a
+// release that still serves /runner/flows/* then finds a disabled or reset
+// user's tokens dead, exactly as it would have revoked them itself.
 func revokeRunnerTokensTx(ctx context.Context, tx pgx.Tx, id int64) error {
 	_, err := tx.Exec(ctx, `UPDATE flow_runner_tokens SET revoked_at = now() WHERE owner_id = $1 AND revoked_at IS NULL`, id)
 	return err

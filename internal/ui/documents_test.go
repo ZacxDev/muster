@@ -204,7 +204,7 @@ var standaloneDocuments = []documentRenderer{
 		// Every server-authored signed-in page internal/api writes (Attention,
 		// Account, Plugins, …) is this document around its own markup. The full
 		// render is the Attention page's shape: its entry marked, a list in the
-		// content; the empty one belongs to no entry (Plugins, Browser flows).
+		// content; the empty one belongs to no entry (Plugins).
 		fn: "NavDocument", label: "a server-authored signed-in page (/attention, /account, /plugins, …)",
 		render: func(w io.Writer) error {
 			return RenderNavDocument(w, NavDocumentView{Title: "Attention", Entry: NavAttention, Feat: featuresAllOn,

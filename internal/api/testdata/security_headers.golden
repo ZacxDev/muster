@@ -49,8 +49,6 @@ GET /api/device/config	csp1	pp2
 GET /api/device/web	csp1	pp2
 GET /api/directories	csp1	pp2
 GET /api/doctor	csp1	pp2
-GET /api/flows/jobs	csp1	pp2
-GET /api/flows/jobs/{id}	csp1	pp2
 GET /api/host-jobs	csp1	pp2
 GET /api/host-jobs/{name}/runs	csp1	pp2
 GET /api/instance	csp1	pp2
@@ -98,7 +96,6 @@ GET /connectors	csp1	pp2
 GET /events	csp1	pp2
 GET /f/{id}	csp1	pp2
 GET /favicon.ico	csp1	pp2
-GET /flows	csp1	pp2
 GET /health	csp1	pp2
 GET /invite	csp1	pp2
 GET /login	csp1	pp2

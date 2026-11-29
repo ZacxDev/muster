@@ -1020,8 +1020,6 @@ func (s *Server) registerAll(mux Mux) {
 	// Suggested replies (suggest.go): the composer's set, its counts and the
 	// per-user toggle.
 	s.registerSuggestRoutes(mux)
-	// Browser flows (internal/flows): /flows, /api/flows/jobs, /runner/flows/*.
-	s.registerFlowRoutes(mux)
 	// Plugins (internal/plugins): /plugins and /plugin/v1/*, 404 while off.
 	s.registerPluginRoutes(mux)
 	// Routing rules (routing_rules.go): /rules, 404 with plugins off; and the

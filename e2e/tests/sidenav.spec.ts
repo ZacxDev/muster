@@ -9,7 +9,7 @@ import { openMore } from '../lib/nav';
 // THE SIDE NAV ON EVERY SIGNED-IN PAGE (internal/ui/nav_layout.go), opened by
 // its own toggle in a real browser, at a phone's size and a desktop's:
 //
-//   - the server-authored pages (/attention, /account, /plugins, /flows) carry
+//   - the server-authored pages (/attention, /account, /plugins) carry
 //     it, mark the entry they belong to, and keep that mark after the page's
 //     script has run (no fallback onto Tasks);
 //   - the mirrored Rendered view and the terminal carry it as an OVERLAY at
@@ -130,7 +130,6 @@ const authored: { path: string; entry: string | null; content: string }[] = [
   { path: '/attention', entry: '#sidebar-attention', content: '[data-testid="attention-page"]' },
   { path: '/account', entry: '#sidebar-account', content: 'main h1:has-text("Account")' },
   { path: '/plugins', entry: null, content: 'main h1' },
-  { path: '/flows', entry: null, content: '[data-testid="flows-page"]' },
 ];
 
 // box is an element's place on the page, for "nothing moved".

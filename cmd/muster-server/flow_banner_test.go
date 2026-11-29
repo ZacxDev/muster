@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TestAnUnsetAgentDenyWordListIsALoudLine: the agent door's deployment word
-// list fails OPEN when unset (only the generic patterns screen agent text), so
+// TestAnUnsetAgentDenyWordListIsALoudLine: the agent-text screen's deployment
+// word list fails OPEN when unset (only the generic patterns screen agent text), so
 // the unset state is a WARNING naming the variable and what is not screened —
 // and the set state says how many names are in force.
 func TestAnUnsetAgentDenyWordListIsALoudLine(t *testing.T) {

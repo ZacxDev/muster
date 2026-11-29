@@ -22,7 +22,6 @@ import (
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
 	"github.com/ZacxDev/muster/internal/fleet"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
@@ -298,11 +297,6 @@ type Extensions struct {
 	// /mirror/connect and the mirror terminal routes answer 404 and the sidebar
 	// lists no mirrored entry. See mirror.go.
 	Mirror Mirror
-
-	// Flows is the browser-flow queue and its runner tokens (internal/flows,
-	// migration 0012). nil (no database): every flow route answers 503 and
-	// /flows says so.
-	Flows flows.Store
 
 	// Plugins is the plugin interface's store (internal/plugins, migration
 	// 0015). nil means plugins are OFF (MUSTER_PLUGINS unset), which is the
