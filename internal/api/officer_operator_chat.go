@@ -582,7 +582,7 @@ func (s *Server) chatCardHTML(ctx context.Context, sc officerScope, c builtin.Ch
 		}
 	case builtin.CardBatch:
 		b.WriteString(`<span class="text-xs font-semibold text-fg2">It asks you to approve today's follows and likes</span>`)
-		ps, ok := s.ext.Plugins.(*plugins.PGStore)
+		ps, ok := s.ext.Plugins.(outreachBatchReader)
 		if !ok {
 			state = "It is no longer waiting on you."
 			break
@@ -595,7 +595,8 @@ func (s *Server) chatCardHTML(ctx context.Context, sc officerScope, c builtin.Ch
 		b.WriteString(`<ul class="flex flex-col gap-1" data-chat-card-entries>`)
 		for _, e := range s.readOutreachBatch(ctx, bt) {
 			d := e.card.Draft
-			b.WriteString(`<li class="text-sm text-fg">` + esc(capFirst(d.Target().Kind)) + ` ` + esc(textscreen.VisibleEscape(entryPerson(e.card))) + ` · ` + esc(venueWords(d.VenueText())) + `</li>`)
+			b.WriteString(`<li class="flex flex-col text-sm text-fg"><span>` + esc(capFirst(d.Target().Kind)) + ` ` + esc(textscreen.VisibleEscape(entryPerson(e.card))) + ` · ` + esc(venueWords(d.VenueText())) + `</span>` +
+				outreachProjectHTML(d, "text-xs text-fg2") + `</li>`)
 		}
 		b.WriteString(`</ul>`)
 		if bt.SHA256 != c.BatchSHA256 {

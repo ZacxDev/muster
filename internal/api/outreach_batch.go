@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -80,16 +82,19 @@ func pluginOutboundBatchToolDefs() []agents.ToolDef {
 
 // batchEntryView is one entry as the tools return it.
 type batchEntryView struct {
-	DraftID    int64     `json:"draft_id"`
-	Plugin     string    `json:"plugin"`
-	Venue      string    `json:"venue"`
-	Action     string    `json:"action"`
-	Person     string    `json:"person"`
-	TargetRef  string    `json:"target_ref,omitempty"`
-	BecauseRef string    `json:"because_ref"`
-	Engagement string    `json:"engagement"`
-	Reason     string    `json:"reason"`
-	CreatedAt  time.Time `json:"created_at"`
+	DraftID    int64  `json:"draft_id"`
+	Plugin     string `json:"plugin"`
+	Venue      string `json:"venue"`
+	Action     string `json:"action"`
+	Person     string `json:"person"`
+	TargetRef  string `json:"target_ref,omitempty"`
+	BecauseRef string `json:"because_ref"`
+	Engagement string `json:"engagement"`
+	Reason     string `json:"reason"`
+	// Project is the entry's project (plugins.Draft.Project): its plugin acts
+	// from that project's account. No key for an entry filed without one.
+	Project   string    `json:"project,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// Blocked: the person may no longer be contacted (ticking it refuses
 	// the decision).
 	Blocked string `json:"blocked,omitempty"`
@@ -105,6 +110,104 @@ type batchView struct {
 type outreachEntry struct {
 	card    plugins.DraftCard
 	blocked string
+}
+
+// outreachBatchReader is the store's read of one outreach batch
+// (plugins.PGStore.OutreachBatch): the faces that draw a batch read it here.
+type outreachBatchReader interface {
+	OutreachBatch(ctx context.Context, id string) (plugins.OutreachBatch, error)
+}
+
+// batchNoProject names, on a batch's projects line, the sent entries filed
+// without a project.
+const batchNoProject = "no project"
+
+// batchProjectsUnread is a batch step-up card's projects line when the batch
+// could not be read: said, never left blank, since a blank line is what a
+// batch of no project draws.
+const batchProjectsUnread = "could not be read — check the Drafts tab"
+
+// batchProjects is the projects line of a batch's entries ds (those whose id
+// is in send): each distinct project once, in the batch's order, "a, b";
+// "no project" last when some, not all, of them name none. "" when none
+// does.
+//
+// It fits the card's bound (attention.MaxStepUpProjectsRunes) itself, so the
+// card never cuts it: whole names only, as many as fit, then " …and N more"
+// for the N left out — and "no project" is KEPT whenever it applies (the
+// owner must see that some entry acts from no project's account).
+func batchProjects(ds []plugins.Draft, send []int64) string {
+	var ps []string
+	none := false
+	for _, d := range ds {
+		if !slices.Contains(send, d.ID) {
+			continue
+		}
+		switch {
+		case d.Project == nil || *d.Project == "":
+			none = true
+		case !slices.Contains(ps, *d.Project):
+			ps = append(ps, *d.Project)
+		}
+	}
+	if len(ps) == 0 {
+		return ""
+	}
+	line := func(k int) string {
+		shown := slices.Clone(ps[:k])
+		if none {
+			shown = append(shown, batchNoProject)
+		}
+		out := strings.Join(shown, ", ")
+		if k < len(ps) {
+			out += " …and " + strconv.Itoa(len(ps)-k) + " more"
+		}
+		return out
+	}
+	// The most names that fit, from the whole list down (a project is at
+	// most 64 runes, so one name with the rest always fits).
+	for k := len(ps); k > 0; k-- {
+		if l := line(k); utf8.RuneCountInString(l) <= attention.MaxStepUpProjectsRunes {
+			return l
+		}
+	}
+	return line(0)
+}
+
+// stepUpBatchProjects is a plugin_outbound_batch_decide step-up card's
+// projects line (attention.StepUpCard.Projects): the projects of the entries
+// the call sends, read from the batch it names. When the batch cannot be
+// read it SAYS so (batchProjectsUnread) rather than answer "", which is what
+// a batch of no project draws (the decision itself then refuses, or reads it
+// again). "" too for arguments that do not parse (the decision refuses them)
+// and a store with no batch read.
+func (s *Server) stepUpBatchProjects(ctx context.Context, args string) string {
+	var in struct {
+		BatchID    string  `json:"batch_id"`
+		ApproveIDs []int64 `json:"approve_ids"`
+	}
+	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil {
+		return ""
+	}
+	r, ok := s.ext.Plugins.(outreachBatchReader)
+	if !ok {
+		return ""
+	}
+	b, err := r.OutreachBatch(ctx, in.BatchID)
+	if err != nil {
+		return batchProjectsUnread
+	}
+	return batchProjects(b.Entries, in.ApproveIDs)
+}
+
+// outreachProjectHTML is an entry's "Project: <name>" line, "" for a draft
+// filed without one.
+func outreachProjectHTML(d plugins.Draft, cls string) string {
+	if d.Project == nil || *d.Project == "" {
+		return ""
+	}
+	return `<span class="` + cls + `" data-outreach-project>` + html.EscapeString(attention.StepUpProjectPrefix+*d.Project) + `</span>
+`
 }
 
 // readOutreachBatch is batch b's entries with their cards.
@@ -153,6 +256,9 @@ func viewOf(b plugins.OutreachBatch, es []outreachEntry) batchView {
 		}
 		if d.OutreachReason != nil {
 			ev.Reason = *d.OutreachReason
+		}
+		if d.Project != nil {
+			ev.Project = *d.Project
 		}
 		if e.card.ReplyTo != nil {
 			ev.Engagement = e.card.ReplyTo.Body
@@ -528,6 +634,7 @@ func outreachBatchCardHTMLIn(g batchGroup, p cardPlace) string {
 <span class="break-all"><span class="font-semibold">` + esc(action) + ` ` + esc(textscreen.VisibleEscape(entryPerson(c))) + `</span> · ` + esc(d.VenueText()) + `</span></label>
 <span class="break-words text-xs text-fg2" data-outreach-reason>Why: ` + esc(textscreen.VisibleEscape(reason)) + `</span>
 `)
+		b.WriteString(outreachProjectHTML(d, "break-words text-xs font-semibold text-fg"))
 		b.WriteString(outreachPersonHTML(c.Person))
 		if m := c.ReplyTo; m != nil {
 			b.WriteString(`<span class="break-all text-xs text-fg2">Their engagement · untrusted · message ` + strconv.FormatInt(m.ID, 10) + `</span>
