@@ -56,14 +56,24 @@ fresh_user() {
   # manager over $XDG_RUNTIME_DIR/systemd/private, and the runner has no
   # D-Bus user session (on the runner /run/user/<uid>/bus did not appear in 30s).
   # sudo: the runtime dir is the user's own, mode 0700.
-  for _ in $(seq 60); do sudo test -S "/run/user/$uid/systemd/private" && return 0; sleep 1; done
+  # DO_NOT_TRACK=1 in the user MANAGER's environment, which every unit it
+  # starts inherits (EnvironmentFile only adds to it): the muster-mirror
+  # service this test installs sends no usage ping (docs/usage-ping.md). The
+  # runner's own env never reaches a user unit. Checked below on its log.
+  for _ in $(seq 60); do
+    sudo test -S "/run/user/$uid/systemd/private" && { as "$u" 'systemctl --user set-environment DO_NOT_TRACK=1'; return; }
+    sleep 1
+  done
   echo "install-sh: $u's user manager did not start: $(sudo ls -la "/run/user/$uid" 2>&1); $(systemctl status "user@$uid.service" --no-pager 2>&1 | head -5)" >&2; return 1
 }
 # as <user> <command>: a login-like shell of that user with its user manager.
 as() {
   local u="$1"; shift
   local uid; uid="$(id -u "$u")"
-  sudo -u "$u" -H env XDG_RUNTIME_DIR="/run/user/$uid" \
+  # `sudo … env` resets the environment, so the workflow's DO_NOT_TRACK is
+  # passed on by hand: the compose stack install.sh starts forwards it to
+  # muster (deploy/docker-compose.yml), which then sends no usage ping.
+  sudo -u "$u" -H env XDG_RUNTIME_DIR="/run/user/$uid" DO_NOT_TRACK=1 \
     MUSTER_RELEASE_BASE="$REL" MUSTER_IMAGE="$IMAGE" PATH="/usr/local/bin:/usr/bin:/bin" \
     bash -c "cd ~ && $*"
 }
@@ -93,6 +103,16 @@ grep -q 'PASS  sign-in' /tmp/install-1.log || fail "the doctor did not PASS sign
 pw1="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret ui-password')"
 grep -qF -- "$pw1" /tmp/install-1.log || fail "the first run did not print the sign-in password"
 echo "ok   first run: exit 0, doctor passed, muster-mirror.service active and connected, password shown"
+# Neither the server nor the mirror this test started sends a usage ping:
+# each says so in its own log (the mechanism, not an env grep).
+as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster logs muster' 2>&1 | grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' ||
+  fail "the installed server's usage ping is not OFF by DO_NOT_TRACK"
+# The mirror's: its process environment (a user unit's journal may not be
+# readable on the runner), which usageping.Decide reads as OFF.
+mpid="$(as "$U" 'systemctl --user show -p MainPID --value muster-mirror.service')"
+[ -n "$mpid" ] && [ "$mpid" != 0 ] && sudo cat "/proc/$mpid/environ" | tr '\0' '\n' | grep -qx 'DO_NOT_TRACK=1' ||
+  fail "the installed muster-mirror (pid ${mpid:-none}) does not run with DO_NOT_TRACK=1"
+echo "ok   usage ping: the installed server logs OFF by DO_NOT_TRACK; muster-mirror runs with DO_NOT_TRACK=1"
 
 # --- the second run: idempotent --------------------------------------------------
 as "$U" 'echo MUSTER_MIRROR_INTERACTIVE=0 >> ~/.config/muster-mirror/env'

@@ -59,9 +59,11 @@ PROJECT="muster-default-image-$$-$RANDOM"
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 tmp="$(mktemp -d)"
 # `env -i`: nothing of this shell reaches compose but the port (never the image
-# or the version); --env-file /dev/null: no deploy/.env, even a developer's.
+# or the version) and DO_NOT_TRACK=1 (env -i drops the workflow's; a test
+# stack sends no usage ping, docs/usage-ping.md); --env-file /dev/null: no
+# deploy/.env, even a developer's.
 d() {
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} MUSTER_HTTP_PORT="$PORT" \
+  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} MUSTER_HTTP_PORT="$PORT" DO_NOT_TRACK=1 \
     docker compose -f "$FILE" --env-file /dev/null -p "$PROJECT" "$@"
 }
 trap 'd down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT

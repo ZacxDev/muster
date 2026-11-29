@@ -118,11 +118,14 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# 🔴 CI NEVER SENDS A USAGE PING (docs/usage-ping.md). Every muster-server and
-# muster-mirror a job starts (the e2e servers, the Compose smoke, the chart
-# test) inherits this and sends nothing; a Go test binary cannot send to the
-# real collector anyway (usageping.Pinger.SendOnce). Pinned by
-# internal/usageping's TestCIAndE2ENeverSendARealPing.
+# 🔴 CI NEVER SENDS A USAGE PING (docs/usage-ping.md). This reaches only the
+# processes that INHERIT a job's environment. The paths that do not are
+# switched off in their own scripts: the kind test's pods (the chart's
+# usagePing.enabled=false), install-sh.sh's `sudo -u … env` and systemd user
+# unit (DO_NOT_TRACK passed by hand and set in the user manager), and every
+# `env -i … docker compose` stack (DO_NOT_TRACK=1 on the line). A Go test
+# binary never sends to the real collector anyway (usageping.Pinger). Pinned,
+# each by its mechanism, by internal/usageping's TestCIAndE2ENeverSendARealPing.
 env:
   DO_NOT_TRACK: "1"
 

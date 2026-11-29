@@ -115,8 +115,11 @@ signin_cookie() {
 }
 rbac_refusals() { kubectl -n "$NS" logs "deploy/$FULL" --tail=-1 | grep -Ei 'forbidden|403 Forbidden' || true; }
 
+# usagePing.enabled=false: a pod does not inherit the runner's DO_NOT_TRACK,
+# so the test's servers are switched off through the chart's own value
+# (MUSTER_USAGE_PING=off) and send no usage ping (docs/usage-ping.md).
 common=(--namespace "$NS" --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never
-        --set postgres.storage.size=1Gi --wait)
+        --set postgres.storage.size=1Gi --set usagePing.enabled=false --wait)
 
 # =============================================================================
 # THE SERVICES LEG
@@ -149,6 +152,9 @@ services_leg() {
   done
   [ -n "$up" ] || fail "[services] the browser listener never served GET /login ($(cat "$WORK/bpf.log"))"
   local boot; boot="$(kubectl -n "$NS" logs "deploy/$FULL" --tail=-1)"
+  grep -qF 'usage ping: OFF (MUSTER_USAGE_PING=off)' <<<"$boot" ||
+    fail "[services] usagePing.enabled=false did not turn the server's usage ping off: $(grep 'usage ping' <<<"$boot")"
+  echo "ok   [services] usage ping: OFF (MUSTER_USAGE_PING=off), from usagePing.enabled=false"
 
   # --- 1. GoTrue: claim, then a sign-in through it ---------------------------
   local link token email=admin@example.com pw
