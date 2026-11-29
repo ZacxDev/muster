@@ -458,10 +458,15 @@ unset GIT_CONFIG_GLOBAL
 # text and tokens, the token and session key on the model call, the generated
 # instructions in the system prompt, muster's tools as muster_<tool>, a tool
 # call over MCP naming its session, /v1/clis busy then idle, and a budget
-# refusal ending the turn. No credential, no real model, nothing off loopback.
+# refusal ending the turn. Then the lane's Terminal (cmd/ccd/opencode_tui.go)
+# on the same binary, in a private tmux server: the TUI started on demand and
+# showing the session live, typed turns handed to muster, a ccd turn's reply
+# kept to its own turn with a second writer, a busy refusal, Esc ending a ccd
+# turn as interrupted, busy across sessions, the reaper, and the TUI killed
+# with its lane. No credential, no real model, nothing off loopback.
 opencode --version | grep -qF "$OPENCODE_VERSION" || fail "opencode is not the pinned $OPENCODE_VERSION: $(opencode --version 2>&1)"
 command -v rg >/dev/null || fail "ripgrep (opencode's file search) is not on PATH"
-if ! out="$(timeout 300 ccd opencode-check 2>&1)"; then
+if ! out="$(timeout 480 ccd opencode-check 2>&1)"; then
   fail "ccd opencode-check: $out"
 fi
 printf '%s\n' "$out" | sed 's/^/cc-smoke: opencode: /'

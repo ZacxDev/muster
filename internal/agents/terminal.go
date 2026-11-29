@@ -37,9 +37,11 @@ var ErrNoTerminal = errors.New("agents: this agent's kind has no terminal to att
 //   - `-L ${CCD_TMUX_SOCKET:-default}`: "default" IS tmux's default socket
 //     name, so the unset case names the server ccd started.
 //   - `$2` is the attach's [TerminalLane]: "" for ccd's primary CLI, whose
-//     session is `${CCD_TMUX_TARGET:-cc}`, else a lane id, whose session is
+//     session is `${CCD_TMUX_TARGET:-cc}`, a lane id, whose session is
 //     `cc-<id>` ([CCLaneTmuxPrefix] — ccd names lanes with that literal,
-//     whatever its primary's target). [TerminalCommand] refuses any other value.
+//     whatever its primary's target), or an opencode lane's `oc-<id>`
+//     ([OCLaneTmuxPrefix]), which is its session's name as it stands.
+//     [TerminalCommand] refuses any other value.
 //   - `-t =…`: `=` is an EXACT session match. A bare name is a prefix match, so
 //     `cc` would also attach a session named `cc2` if one existed and `cc` did
 //     not — and `cc-<lane>` is exactly such a name.
@@ -59,7 +61,12 @@ const terminalAttachScript = `tag=$1; lane=$2; shift 2; ` +
 // terminalTargetScript sets $tgt, the tmux session of the lane in $lane (see
 // terminalAttachScript): the ONE spelling of it, shared by the attach and the
 // size query so the two always name the same session.
-const terminalTargetScript = `if [ -n "$lane" ]; then tgt="` + CCLaneTmuxPrefix + `$lane"; else tgt="${CCD_TMUX_TARGET:-cc}"; fi; `
+//
+// An opencode lane ([OpencodeTerminalLane]) arrives already spelled as its
+// session's name, `oc-<id>`, and is used as it stands; checkLane admits no
+// other lane that starts with the prefix.
+const terminalTargetScript = `case "$lane" in "") tgt="${CCD_TMUX_TARGET:-cc}";; ` +
+	OCLaneTmuxPrefix + `*) tgt="$lane";; *) tgt="` + CCLaneTmuxPrefix + `$lane";; esac; `
 
 // terminalReleaseScript ends the attach whose tag arrives on stdin, and prints
 // how many processes it ended ("released N").
@@ -176,8 +183,9 @@ func CheckTerminal(kind string) error {
 // (TerminalSizeCommand) and never gives the client a size that would shrink it
 // (internal/termsize) — a phone renders the wider TUI in a scrolling view.
 //
-// lane is the CLI to attach to ([SessionTerminalLane]: TerminalPrimary, or a
-// claude-code session's lane); anything else is refused.
+// lane is the CLI to attach to ([SessionTerminalLane]: TerminalPrimary, a
+// claude-code session's lane, or an opencode session's TUI); anything else is
+// refused.
 func TerminalCommand(kind string, readOnly bool, tag TerminalTag, lane TerminalLane) ([]string, error) {
 	if err := CheckTerminal(kind); err != nil {
 		return nil, err

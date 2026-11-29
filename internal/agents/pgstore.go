@@ -1182,11 +1182,17 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	if m.Kind == "" {
 		m.Kind = "text"
 	}
+	// ON CONFLICT DO NOTHING: the one unique index a row can conflict on is a
+	// terminal turn's user row (0195); its second copy is refused, not stored.
 	stored, err := scanChatMessage(s.pool.QueryRow(ctx, `
-		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about)
-		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn)
+		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT DO NOTHING
 		RETURNING `+chatMessageCols,
-		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m)))
+		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m)))
+	if errors.Is(err, pgx.ErrNoRows) && m.TerminalTurn != "" {
+		return m, ErrTerminalTurnStored
+	}
 	if err != nil {
 		return m, err
 	}
@@ -1225,7 +1231,7 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 // statement (an InitPlan), so a page of messages pays one key lookup. With no
 // 0096 row (never, after migrating) it is false: the text fallback is off.
 const chatMessageCols = `id, agent_id, coalesce(session_id, 0), role, content, kind, tool_id, tool_name, tool_ok, created_at, coalesce(typed_by, 0), coalesce(plugin_message_id, 0), ` +
-	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, '')`
+	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, ''), coalesce(terminal_turn, '')`
 
 // relayLinkMigrationVersion is the migration that added
 // chat_messages.plugin_message_id (0096_chat_plugin_message.sql). 🔴 RENUMBER IT
@@ -1236,7 +1242,7 @@ const relayLinkMigrationVersion = "96"
 // scanChatMessage scans one row of chatMessageCols.
 func scanChatMessage(row pgx.Row) (ChatMessage, error) {
 	var m ChatMessage
-	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey)
+	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey, &m.TerminalTurn)
 	return m, err
 }
 
@@ -1257,6 +1263,28 @@ func pluginMessageArg(m ChatMessage) any {
 		return nil
 	}
 	return m.PluginMessageID
+}
+
+// terminalTurnArg is m's terminal_turn (migration 0195): NULL for every row
+// that is not part of a turn typed in an opencode chat's Terminal.
+func terminalTurnArg(m ChatMessage) any {
+	if m.TerminalTurn == "" {
+		return nil
+	}
+	return m.TerminalTurn
+}
+
+// ErrTerminalTurnStored is AddChatMessage's refusal of a terminal turn's user
+// row that session already holds (0195's unique index): the turn was
+// ingested before, and nothing was written.
+var ErrTerminalTurnStored = errors.New("agents: that terminal turn is already in the chat")
+
+// LatestTerminalTurn implements TerminalTurnStore.
+func (s *PGStore) LatestTerminalTurn(ctx context.Context, sessionID int64) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(max(terminal_turn), '') FROM chat_messages
+		WHERE session_id = $1 AND role = 'user' AND terminal_turn IS NOT NULL`, sessionID).Scan(&id)
+	return id, err
 }
 
 // typedByArg is m's typed_by: NULL unless m is a USER row with a typer. 🔴 An

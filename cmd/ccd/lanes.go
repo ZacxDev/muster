@@ -570,6 +570,11 @@ type lanes struct {
 	// ocOff then says why.
 	ocCfg *ocConfig
 	ocOff string
+	// ocTUITerm builds the tmux session an opencode lane's Terminal TUI runs
+	// in (opencode_tui.go), by its name; nil: ccd starts none. ocTUIGrace is
+	// how long one is kept with no client attached (ocTUIGrace when 0).
+	ocTUITerm  func(target string) ocTUITerminal
+	ocTUIGrace time.Duration
 
 	mu  sync.Mutex
 	set map[string]*lane // by laneID

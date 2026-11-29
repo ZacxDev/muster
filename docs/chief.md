@@ -1317,6 +1317,33 @@ any other `opencode` process as unaccounted. So a gate is released, or a
 opencode ones included, is idle. A turn you type in an opencode session can
 pass it too, under the same rule.
 
+**Its Terminal.** The chat's ⋯ menu opens its Terminal: the real opencode
+TUI, attached to the chat's own `opencode serve`, and you can type into it.
+muster asks `ccd` to start it (`POST /v1/opencode/terminal`; a chief image that
+predates it answers `404` and the Terminal says so), which also starts the
+chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
+150–185 MB, only while someone needs it:
+
+- it is stopped with its server (at the cap, a pod restart, a crash), because
+  a new server has a new port and password the TUI cannot follow, and after
+  `CCD_OC_TUI_GRACE` (5 minutes) with no Terminal attached. The next open
+  starts it again.
+- A turn you type there is stored in the chat (read from `ccd`'s
+  `GET /v1/opencode/turns` while the Terminal is open and for up to ten minutes
+  after, while it is still answering), its line marked **Typed in the
+  Terminal**. It is never quoted as your covering words, because it did not
+  come through muster's chat.
+- Typed while muster's own turn runs, your message joins that run (opencode
+  has no per-client lock). muster's reply then holds only what came before
+  your message, and the rest is the Terminal turn's. A turn sent from the chat
+  while a Terminal turn is running is refused with "send this again when it
+  has finished".
+- **Esc** in the TUI interrupts the running turn, muster's included. That turn
+  ends at once as interrupted, and the next one runs normally.
+- The TUI counts as the session's own process for `owner_asked`, and the
+  session counts as working while any session on its server runs (the TUI can
+  open another).
+
 **When the budget is spent.** Before each turn muster checks the caps. When
 they leave no room, nothing is sent: the chat shows a card with what your
 chief's OpenRouter sessions spent today, the daily cap, when it resets

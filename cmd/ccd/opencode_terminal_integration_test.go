@@ -1,0 +1,179 @@
+//go:build tmuxit
+
+package main
+
+// An opencode lane's Terminal (opencode_tui.go) against REAL tmux: ccd starts
+// the TUI in `oc-<lane>` on its server, and muster's own attach command
+// (internal/agents.TerminalCommand with agents.OpencodeTerminalLane) reaches
+// it from an outer server's pane, as the pod exec does — read-only and
+// interactive. The TUI here is a stand-in script (it prints its argv and
+// environment, then echoes what is typed): the real binary's behaviour behind
+// the same tmux session is `ccd opencode-check`'s (opencode_tui_check.go).
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+)
+
+// outerAttach starts an outer tmux server whose pane runs muster's attach
+// command for lane, with env, and answers a rig addressing it.
+func outerAttach(t *testing.T, env []string, lane agents.TerminalLane, readOnly bool) *attachRig {
+	t.Helper()
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal("tmux is REQUIRED by the tmuxit suite and is not on PATH; install it (this suite never skips)")
+	}
+	outerSock := filepath.Join(t.TempDir(), "outer.sock")
+	r := &attachRig{tmux: tmuxBin, outer: []string{"-S", outerSock, "-f", "/dev/null"}}
+	tag, err := agents.NewTerminalTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, readOnly, tag, lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := append(append([]string{"env", "-u", "TMUX"}, env...), cmd...)
+	quoted := make([]string, len(pane))
+	for i, a := range pane {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	r.run(t, r.outer, "new-session", "-d", "-s", "outer", "-x", "120", "-y", "30", strings.Join(quoted, " ")+"; sleep 30")
+	t.Cleanup(func() {
+		k := exec.Command(tmuxBin, "-S", outerSock, "kill-server")
+		k.Env = scrubbedEnv()
+		_ = k.Run()
+	})
+	return r
+}
+
+// fakeTUIBin writes the stand-in TUI: it prints a marker with its argv, how
+// many MUSTER_ variables it can see, then echoes its input.
+func fakeTUIBin(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "opencode")
+	script := "#!/bin/sh\necho \"FAKE-OC-TUI $*\"\necho \"MUSTER-VARS=$(env | grep -c '^MUSTER_')\"\nexec cat\n"
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestTmuxTerminalAttachReachesAnOpencodeLanesTUI: with a claude lane's
+// `cc-<id>` AND an opencode lane's `oc-<id>` on one server, the opencode
+// attach shows the TUI's pane (never the CLI's), and an interactive attach
+// delivers keys to it — the operator types into the real TUI. The read-only
+// attach is the control: its keys never arrive.
+func TestTmuxTerminalAttachReachesAnOpencodeLanesTUI(t *testing.T) {
+	key := "agent:chief:webchat:1795560103695715423"
+	lane := agents.OpencodeTerminalLane(key)
+	for _, readOnly := range []bool{false, true} {
+		dir := t.TempDir()
+		sock := filepath.Join(filepath.Dir(innerSocketIn(t, dir)), "ccd-named")
+		r := startAttachRigOn(t, sock, string(lane), readOnly,
+			[]string{"TMUX_TMPDIR=" + dir, "CCD_TMUX_SOCKET=ccd-named"}, lane, agents.CCLaneTmuxPrefix+agents.CCLaneID(key))
+		r.waitOuter(t, r.innerReady)
+		if got := r.capture(t, r.outer, "outer"); strings.Contains(got, r.innerReady+"-ALSO") {
+			t.Fatalf("the opencode attach shows the claude lane's pane:\n%s", got)
+		}
+		r.run(t, r.outer, "send-keys", "-t", "outer", "typed-into-the-tui", "Enter")
+		var got string
+		arrived := false
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && !arrived; time.Sleep(50 * time.Millisecond) {
+			got = r.capture(t, r.inner, "="+string(lane)+":")
+			arrived = strings.Contains(got, "typed-into-the-tui")
+		}
+		if arrived == readOnly {
+			t.Fatalf("readOnly=%v: keys arrived=%v; the TUI's pane shows:\n%s", readOnly, arrived, got)
+		}
+	}
+}
+
+// TestTmuxAnOpencodeTerminalIsWatchedReapedAndStoppedWithItsLane: ccd starts
+// the TUI in real tmux with the lane's server and session and none of ccd's
+// MUSTER_ variables; muster's attach shows it; the reaper keeps it while the
+// attach is there and stops it once nobody has watched it for the grace; the
+// next open starts it again; stopping the lane kills it.
+func TestTmuxAnOpencodeTerminalIsWatchedReapedAndStoppedWithItsLane(t *testing.T) {
+	dir := t.TempDir()
+	_ = innerSocketIn(t, dir)
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	t.Setenv("MUSTER_HOOK_TOKEN", "agent-token-the-tui-must-not-see")
+	srv, _, _ := ocTestServer(t, 3)
+	srv.lanes.ocCfg.bin = fakeTUIBin(t)
+	srv.lanes.ocTUIGrace = 400 * time.Millisecond
+	srv.lanes.ocTUITerm = func(target string) ocTUITerminal {
+		return tmuxTerminal{bin: "tmux", socket: "ccd-named", conf: "/dev/null", target: target}
+	}
+	t.Cleanup(func() {
+		k := exec.Command("tmux", "-L", "ccd-named", "kill-server")
+		k.Env = scrubbedEnv("TMUX_TMPDIR=" + dir)
+		_ = k.Run()
+	})
+	inner := tmuxTerminal{bin: "tmux", socket: "ccd-named", conf: "/dev/null", target: ocTUITarget(laneID(ocTestKey))}
+	hasSession := func() bool { return inner.run(context.Background(), nil, "has-session", "-t", "="+inner.target) == nil }
+	open := func() {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.handleOpencodeTerminal(rec, ocTerminalReq(srv, ocTestKey, ocTestModel))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the Terminal route: %d %s", rec.Code, rec.Body)
+		}
+	}
+	open()
+	srv.lanes.mu.Lock()
+	ln := srv.lanes.oc[laneID(ocTestKey)]
+	srv.lanes.mu.Unlock()
+	screen, err := inner.output(context.Background(), "capture-pane", "-p", "-t", "="+inner.target+":")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "FAKE-OC-TUI --server " + ln.base + " --session " + ocSessionID(ocTestKey) + " " + srv.lanes.workspace; !strings.Contains(screen, want) {
+		t.Fatalf("the TUI's pane does not run %q:\n%s", want, screen)
+	}
+	if !strings.Contains(screen, "MUSTER-VARS=0") {
+		t.Fatalf("the TUI can see ccd's MUSTER_ variables:\n%s", screen)
+	}
+
+	// Watched: muster's attach, as the pod exec runs it.
+	r := outerAttach(t, []string{"TMUX_TMPDIR=" + dir, "CCD_TMUX_SOCKET=ccd-named"}, agents.OpencodeTerminalLane(ocTestKey), true)
+	// The client is smaller than the window and follows its cursor: the TUI's
+	// last line is what it shows.
+	r.waitOuter(t, "MUSTER-VARS=0")
+	for i := 0; i < 4; i++ {
+		srv.lanes.reapOCTUIs(context.Background())
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !hasSession() {
+		t.Fatal("a watched TUI was reaped")
+	}
+	// Nobody watching: reaped after the grace.
+	r.run(t, r.outer, "kill-server")
+	deadline := time.Now().Add(5 * time.Second)
+	for hasSession() && time.Now().Before(deadline) {
+		srv.lanes.reapOCTUIs(context.Background())
+		time.Sleep(100 * time.Millisecond)
+	}
+	if hasSession() {
+		t.Fatal("an unwatched TUI outlived its grace")
+	}
+	open()
+	if !hasSession() {
+		t.Fatal("the open after a reap started no TUI")
+	}
+	srv.lanes.stopAllOC()
+	srv.lanes.runs.Wait()
+	if hasSession() {
+		t.Fatal("the lane stopped and its TUI's tmux session is still there")
+	}
+}

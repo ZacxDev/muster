@@ -314,6 +314,17 @@ type ChatMessage struct {
 	// reader needs it.
 	AboutKey string `json:"-"`
 
+	// TerminalTurn is the opencode id of the TURN TYPED IN THE TERMINAL this
+	// row belongs to (migration 0195, chat_messages.terminal_turn): the user
+	// row of a turn the operator typed into an opencode chat's TUI, and the
+	// rows of its answer — ingested from ccd (agents.OpencodeTerminalTurn) so
+	// the chat log keeps up with the Terminal. "" for every other row. 🔴 ONE
+	// WRITER SETS IT: internal/api storeTerminalTurn. A user row's id is
+	// unique per session (the store refuses a second one,
+	// ErrTerminalTurnStored), which is what makes the ingestion idempotent. Not
+	// serialised.
+	TerminalTurn string `json:"-"`
+
 	// NoSessionTouch, on a write, leaves the row's session as it was: no
 	// updated_at bump and no title from it (AddChatMessage does both
 	// otherwise). Not stored. Its one writer is a route turn's row, stored
@@ -322,6 +333,15 @@ type ChatMessage struct {
 	// name it, and a delete could not undo either. A turn that ran bumps the
 	// session through its reply's rows.
 	NoSessionTouch bool `json:"-"`
+}
+
+// TerminalTurnStore is the read the opencode Terminal's ingestion asks first
+// (internal/api terminal_turns.go): the newest terminal turn session already
+// holds (ChatMessage.TerminalTurn), "" for none. PGStore implements it; a
+// store that does not leaves every turn to the store's own refusal of a
+// second copy.
+type TerminalTurnStore interface {
+	LatestTerminalTurn(ctx context.Context, sessionID int64) (string, error)
 }
 
 // ChatSession is one independent conversation with an agent's gateway. Each

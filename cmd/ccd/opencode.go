@@ -218,6 +218,15 @@ type ocConfig struct {
 	readyTimeout, turnTimeout time.Duration
 	poll                      time.Duration
 	mcpWait                   time.Duration
+	// busyWait is ocBusyWait unless set (tests).
+	busyWait time.Duration
+}
+
+func (c *ocConfig) busyWaitOr() time.Duration {
+	if c.busyWait > 0 {
+		return c.busyWait
+	}
+	return ocBusyWait
 }
 
 // newOCConfig is the opencode lanes' configuration from the environment, or
@@ -263,13 +272,24 @@ type ocLane struct {
 	// started (guarded by mu).
 	mu       sync.Mutex
 	mcpReady bool
+	// ownKey signs the message ids of ccd's own prompts (ocOwnMessageID), so
+	// a turn typed in the lane's Terminal is told from ccd's; read from the
+	// lane's data directory when its server starts.
+	ownKey []byte
+	// tui is the lane's Terminal TUI (opencode_tui.go), nil while none runs;
+	// tuiClosed: the lane has ended and starts no other. Guarded by tuiMu.
+	tuiMu     sync.Mutex
+	tui       *ocTUI
+	tuiClosed bool
 }
 
 // busy reports whether ccd is driving a turn in the lane now.
 func (ln *ocLane) busy() bool { return len(ln.turn) > 0 }
 
-// stop ends the lane's server.
+// stop ends the lane's server and its Terminal TUI: the TUI cannot follow a
+// server to its next start (a new port and password), so it goes with it.
 func (ln *ocLane) stop() {
+	ln.stopTUI(true)
 	if ln.proc != nil {
 		ln.proc.Stop()
 	}
@@ -427,6 +447,11 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 	}
 	ln.port, ln.password = port, randomSecret()
 	ln.base = "http://127.0.0.1:" + strconv.Itoa(port)
+	// Before the client is set: a reader that sees the client (the turns
+	// route, /v1/clis) sees the key.
+	if ln.ownKey, err = loadOCOwnKey(dir); err != nil {
+		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its signing key: " + err.Error()}
+	}
 	cl, err := opencodehost.NewClient(ln.base, func() string { return ln.password })
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: " + err.Error()}
@@ -454,6 +479,8 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 			logf.Close()
 		}
 		close(ln.done)
+		// The TUI cannot reach the server's next start: it goes with this one.
+		ln.stopTUI(true)
 		l.mu.Lock()
 		owned := l.oc[ln.id] == ln
 		if owned {
@@ -782,18 +809,24 @@ type ocTurnResult struct {
 func (l *lanes) runOCTurn(ctx context.Context, ln *ocLane, prompt string, accepted func()) (ocTurnResult, *failure) {
 	c := l.ocCfg
 	sid := ocSessionID(ln.key)
-	if _, err := ln.client.GetSession(ctx, sid); errors.Is(err, opencodehost.ErrSessionNotFound) {
-		if _, err := ln.client.CreateSession(ctx, sid, l.workspace, &opencodehost.ModelRef{ProviderID: opencodeProvider, ID: ocCatalogID(ln.model)}); err != nil {
-			return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode could not create the session: " + err.Error()}
-		}
-	} else if err != nil {
-		return ocTurnResult{}, &failure{Status: http.StatusServiceUnavailable, Type: failNotReady, Message: "opencode did not answer: " + err.Error()}
+	if f := l.ensureOCSession(ctx, ln); f != nil {
+		return ocTurnResult{}, f
 	}
 	if f := ln.waitMCP(ctx, l.workspace, c.mcpWait); f != nil {
 		return ocTurnResult{}, f
 	}
+	// 🔴 NOT INTO A RUN SOMEONE ELSE STARTED (opencode_tui.go). ccd's turn slot
+	// is ccd's alone; the session's other writer is its Terminal. A prompt
+	// posted while the server runs the session waits inside that run, so the
+	// turn is refused instead — after ocBusyWait, which a turn of ccd's own
+	// that has just ended rides out.
+	if f := ln.waitNotRunning(ctx, sid, c.busyWaitOr()); f != nil {
+		return ocTurnResult{}, f
+	}
 	postAt := time.Now()
-	msgID := opencodehost.NewMessageID(postAt)
+	// ccd's own id (ocOwnMessageID): how a turn typed in the Terminal is told
+	// from this one, now (ocTurnOutcome) and later (ocTerminalTurns).
+	msgID := ocOwnMessageID(ln.ownKey, postAt)
 	if _, err := ln.client.Prompt(ctx, sid, msgID, prompt); err != nil {
 		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode refused the prompt: " + err.Error()}
 	}
@@ -935,6 +968,17 @@ func ocTurnOutcome(msgs []opencodehost.Message, msgID string, promptAt float64) 
 	var lastErr string
 	for _, m := range msgs[start+1:] {
 		switch m.Type {
+		case "user":
+			// 🔴 A USER MESSAGE ccd DID NOT SEND ENDS ccd's TURN HERE: one typed
+			// in the Terminal while this turn ran (opencode_tui.go). opencode
+			// queued it into the same run, inserted at a step boundary — so
+			// everything before it is this turn's and complete — and what
+			// follows answers it (or both), which is not muster's reply.
+			res.usage = usage
+			if !hasText(res.items) {
+				res.items = append(res.items, podagent.ReplyItem{Text: ocCutShortNote})
+			}
+			return res, nil, true
 		case "assistant":
 			for _, c := range m.Content {
 				switch c.Type {
@@ -979,13 +1023,55 @@ func ocTurnOutcome(msgs []opencodehost.Message, msgID string, promptAt float64) 
 				}
 				return res, nil, true
 			case "interrupted":
-				return res, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the opencode turn was interrupted" + withErr(lastErr)}, true
+				// Not ccd's own interrupt (runOCTurn answers that one 504 before it
+				// reads an outcome): the Terminal's Esc, or another client's.
+				return res, &failure{Status: http.StatusBadGateway, Type: failTurn,
+					Message: "the opencode turn was interrupted outside muster (Esc in its Terminal)" + withErr(lastErr)}, true
 			default:
 				return res, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the opencode turn failed" + withErr(lastErr)}, true
 			}
 		}
 	}
 	return ocTurnResult{}, nil, false
+}
+
+// ocCutShortNote is the reply text of a ccd turn cut short by a message typed
+// in the Terminal before it had answered in words (ocTurnOutcome): its tool
+// calls are kept, and the chat shows the Terminal's turn after it.
+const ocCutShortNote = "(A message typed in the Terminal arrived while this turn ran; the answer continued there, after it.)"
+
+// hasText reports whether items hold any text.
+func hasText(items []podagent.ReplyItem) bool {
+	for _, it := range items {
+		if strings.TrimSpace(it.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// waitNotRunning waits until the server does not report session sid running,
+// up to d, and refuses the turn as busy when it still does.
+func (ln *ocLane) waitNotRunning(ctx context.Context, sid string, d time.Duration) *failure {
+	deadline := time.Now().Add(d)
+	for {
+		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		running, err := ln.client.Running(qctx)
+		cancel()
+		if err != nil || !running[sid] {
+			// A server that cannot say is not refused here: the prompt finds out.
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return &failure{Status: http.StatusConflict, Type: failBusy,
+				Message: "this chat is running a turn typed in its Terminal; send this again when it has finished"}
+		}
+		select {
+		case <-ctx.Done():
+			return &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout, Message: "caller went away while the chat's Terminal turn ran"}
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func withErr(e string) string {

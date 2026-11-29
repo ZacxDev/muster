@@ -2,6 +2,8 @@ package agents
 
 import (
 	"errors"
+	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -37,12 +39,22 @@ func TestSessionTerminalLaneByRuntime(t *testing.T) {
 	if lane, err := SessionTerminalLane(ChatSession{ID: 7, SessionKey: key, Runtime: "gateway"}); err != nil || lane != TerminalPrimary {
 		t.Errorf("gateway: %q, %v; want the primary", lane, err)
 	}
+	// An opencode session: its lane's TUI, tmux `oc-<lane>` — the literal
+	// ccd starts it as (cmd/ccd ocTUITarget), never the primary.
 	lane, err := SessionTerminalLane(ChatSession{ID: 161, SessionKey: key, Runtime: SessionRuntimeOpencode})
-	if !errors.Is(err, ErrNoSessionTerminal) || !errors.Is(err, ErrNoTerminal) || lane != "" {
-		t.Errorf("opencode: %q, %v; want ErrNoSessionTerminal and no lane", lane, err)
+	if err != nil || lane != "oc-d928b032d082" {
+		t.Errorf("opencode: %q, %v; want oc-d928b032d082", lane, err)
 	}
-	if _, err := SessionTerminalLane(ChatSession{ID: 5, Runtime: SessionRuntimeClaudeCode}); err == nil {
-		t.Error("a claude-code session with no key was given a lane")
+	if id, ok := lane.Opencode(); !ok || id != "d928b032d082" {
+		t.Errorf("the opencode lane %q reads as %q, %v", lane, id, ok)
+	}
+	for _, sess := range []ChatSession{{ID: 5, Runtime: SessionRuntimeClaudeCode}, {ID: 6, Runtime: SessionRuntimeOpencode}} {
+		if _, err := SessionTerminalLane(sess); err == nil {
+			t.Errorf("a %s session with no key was given a lane", sess.Runtime)
+		}
+	}
+	if _, err := SessionTerminalLane(ChatSession{ID: 8, SessionKey: key, Runtime: "something-new"}); !errors.Is(err, ErrNoTerminal) {
+		t.Errorf("an unknown runtime: %v, want ErrNoTerminal", err)
 	}
 }
 
@@ -61,12 +73,38 @@ func TestTheTerminalCommandNamesTheLane(t *testing.T) {
 	if cmd, _ := TerminalCommand(KindClaudeCode, false, fixtureTag, TerminalPrimary); len(cmd) != 6 || cmd[5] != "" {
 		t.Fatalf("primary rw argv %q", cmd)
 	}
-	for _, bad := range []TerminalLane{"cc", "D928B032D082", "d928b032d08", "d928b032d0822", "x; rm -rf /", "$(id)"} {
+	if cmd, err := TerminalCommand(KindClaudeCode, false, fixtureTag, "oc-d928b032d082"); err != nil || cmd[5] != "oc-d928b032d082" {
+		t.Fatalf("an opencode lane's argv %q, %v", cmd, err)
+	}
+	for _, bad := range []TerminalLane{"cc", "D928B032D082", "d928b032d08", "d928b032d0822", "x; rm -rf /", "$(id)",
+		"oc-", "oc", "oc-D928B032D082", "oc-d928b032d08", "oc-d928b032d082; id", "oc-$(id)", "cc-d928b032d082", "oc-oc-d928b032d082"} {
 		if _, err := TerminalCommand(KindClaudeCode, true, fixtureTag, bad); err == nil {
 			t.Errorf("lane %q was accepted", bad)
 		}
 	}
 	if got := TerminalSizeCommand("F", "d928b032d082"); got[len(got)-1] != "d928b032d082" {
 		t.Errorf("size argv %q does not name the lane", got)
+	}
+}
+
+// TestTheTargetScriptNamesEachLanesSession runs the ONE spelling of a lane's
+// tmux session (terminalTargetScript, shared by the attach and the size query)
+// in a real sh: the primary's target, a claude lane's `cc-<id>`, and an
+// opencode lane's `oc-<id>` as it stands — never `cc-oc-<id>`.
+func TestTheTargetScriptNamesEachLanesSession(t *testing.T) {
+	for lane, want := range map[TerminalLane]string{
+		TerminalPrimary:   "cc",
+		"d928b032d082":    "cc-d928b032d082",
+		"oc-d928b032d082": "oc-d928b032d082",
+	} {
+		cmd := exec.Command("sh", "-c", `lane=$1; `+terminalTargetScript+`printf %s "$tgt"`, "t", string(lane))
+		cmd.Env = append(os.Environ(), "CCD_TMUX_TARGET=")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(out) != want {
+			t.Errorf("lane %q targets %q, want %q", lane, out, want)
+		}
 	}
 }

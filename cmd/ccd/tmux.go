@@ -397,3 +397,51 @@ func (t tmuxTerminal) KillSession(ctx context.Context) error {
 	}
 	return t.run(ctx, nil, "kill-session", "-t", "="+t.target)
 }
+
+// StartDetached creates the session named by target running argv in dir, and
+// answers its one pane. Unlike Start it sets NO remain-on-exit and passes none
+// of t.env (the CLIs' hook credential): it is for an opencode lane's TUI
+// (opencode_tui.go), which is not a CLI ccd drives, and whose session should
+// END when the TUI exits rather than keep a dead pane on screen. argv is
+// exec'd directly (two or more elements: tmux runs no shell around it).
+func (t tmuxTerminal) StartDetached(ctx context.Context, dir string, argv []string) (paneRef, error) {
+	if len(argv) < 2 {
+		return paneRef{}, fmt.Errorf("tmux: a detached session's argv needs two or more elements (one would run through sh -c): %q", argv)
+	}
+	args := append([]string{"new-session", "-d", "-P", "-F", serverFormat + " #{pane_id}", "-s", t.target,
+		"-x", "200", "-y", "50", "-c", dir}, argv...)
+	out, err := t.output(ctx, args...)
+	if err != nil {
+		return paneRef{}, err
+	}
+	f := strings.Fields(out)
+	if len(f) != 3 || !strings.HasPrefix(f[2], "%") {
+		return paneRef{}, fmt.Errorf("tmux new-session printed %q, not %q", out, serverFormat+" #{pane_id}")
+	}
+	return paneRef{Server: f[0] + " " + f[1], Pane: f[2]}, nil
+}
+
+// KillPane ends ref's pane — and with it its session, when it is the only one
+// — after checking the pane is still ref's: a pane id on a recreated server,
+// or one a later start reused, is NOT killed (state's errTerminalLost). A pane
+// already gone is not an error.
+func (t tmuxTerminal) KillPane(ctx context.Context, ref paneRef) error {
+	if _, err := t.state(ctx, ref); err != nil {
+		if errors.Is(err, errTerminalLost) {
+			return nil
+		}
+		return err
+	}
+	return t.run(ctx, nil, "kill-pane", "-t", ref.Pane)
+}
+
+// ClientCount is how many tmux clients are attached to the session named by
+// target now (a browser's Terminal is one; muster's size query is not a
+// client). A session that does not exist is an error.
+func (t tmuxTerminal) ClientCount(ctx context.Context) (int, error) {
+	out, err := t.output(ctx, "list-clients", "-t", "="+t.target, "-F", "#{client_pid}")
+	if err != nil {
+		return 0, err
+	}
+	return len(strings.Fields(out)), nil
+}

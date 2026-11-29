@@ -69,6 +69,11 @@ type ChatLine struct {
 	// stored plugin-message link (migration 0096), or — a row from before
 	// 0096 — whose text is muster's own relay preface (plugins.ParseRelayTurn).
 	Relay *ChatRelay
+	// Terminal: this line is part of a turn the operator typed into an
+	// opencode chat's Terminal (the TUI) rather than into this chat — the
+	// stored row's terminal_turn (migration 0195). Its user line is drawn
+	// with a "Typed in the Terminal" label (terminalLabel).
+	Terminal bool
 }
 
 // ChatRelay is what a relay row names: the plugin it came through and the
@@ -1671,7 +1676,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 			if m.Role == "user" {
 				typer = m.Typer
 			}
-			items = append(items, logItem{node: chatBubbleUnfolded(m.Role, content, m.ID, v.Mentions, i == newest, typer)})
+			items = append(items, logItem{node: chatBubbleUnfolded(m.Role, content, m.ID, v.Mentions, i == newest, typer, m.Role == "user" && m.Terminal)})
 		}
 	}
 	if !marked && len(v.Messages) > 0 {
@@ -2130,13 +2135,14 @@ func momentGoneNote() g.Node {
 }
 
 func chatBubble(role, content string, id int64, mx *MentionIndex) g.Node {
-	return chatBubbleUnfolded(role, content, id, mx, false, "")
+	return chatBubbleUnfolded(role, content, id, mx, false, "", false)
 }
 
 // chatBubbleUnfolded is chatBubble, drawn never folded when whole is set (the
 // chief's newest reply: data-clamp-never, bubble_clamp.go), with typer's label
-// on top ("" for none: ChatLine.Typer).
-func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole bool, typer string) g.Node {
+// on top ("" for none: ChatLine.Typer), and the Terminal's label when terminal
+// (ChatLine.Terminal: a turn typed in an opencode chat's TUI).
+func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole bool, typer string, terminal bool) g.Node {
 	return chatBubbleOf(role,
 		g.If(whole, g.Attr("data-clamp-never", "")),
 		// data-msg-id: the stable key the bubble clamp remembers an opened
@@ -2147,6 +2153,7 @@ func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole 
 		// specs count bubbles by it, as they do the mirrored view's.
 		g.Attr("data-md-rendered", ""),
 		typerLabel(typer),
+		g.If(terminal, terminalLabel()),
 		chatMessageBody(role, content, mx, false),
 	)
 }

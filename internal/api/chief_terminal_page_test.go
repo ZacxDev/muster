@@ -1,10 +1,8 @@
 package api
 
 import (
-	"html"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -78,22 +76,4 @@ func TestTheChiefsBareTerminalOpensTheChatPagesSession(t *testing.T) {
 	}
 }
 
-// TestAnOpencodeChiefSessionsTerminalSaysItHasNone: the operator's own
-// session (161, opencode) runs in no tmux pane. Its Terminal says so instead
-// of showing another session's CLI under its name. Red at origin/main
-// 0e397198 (the page offered to attach, and attached the pod's first CLI).
-func TestAnOpencodeChiefSessionsTerminalSaysItHasNone(t *testing.T) {
-	s, ts := chiefTerminalServer(t, newFakeTerminal())
-	resp, body := chiefTermGet(t, s, ts.URL, "/agents/chief/terminal?session=161")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	// On the #term element itself: the page's script names the attribute too,
-	// so a bare substring would match on any Terminal page.
-	if !regexp.MustCompile(`<div id="term"[^>]*\sdata-unavailable[\s=>]`).MatchString(body) {
-		t.Error("the opencode session's Terminal would open a socket (#term carries no data-unavailable)")
-	}
-	if !strings.Contains(html.UnescapeString(body), "This OpenRouter chat doesn't have a terminal view yet. Its conversation is in the Rendered view.") {
-		t.Error("the opencode session's Terminal does not say why it has no terminal")
-	}
-}
+// (An opencode session's Terminal page: chief_opencode_terminal_test.go.)
