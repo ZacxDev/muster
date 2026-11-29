@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,42 +303,58 @@ func TestTheReconcilerWritesAndTheVersionMovesOnlyOnChange(t *testing.T) {
 	}
 }
 
-// TestTheOwnerUnlocksFromThePage: the officer's page draws no editor for a
-// managed type — the source, and a stop-managing button — and the owner's
-// click unmarks it (audited, via owner-page), after which Save lands. The
-// route is the browser's only: a token gets no further than the session door.
-func TestTheOwnerUnlocksFromThePage(t *testing.T) {
+// TestASignedInOwnerCannotUnmanage (operator decision: no owner-page hatch):
+// the officer's page shows a managed type's instructions READ-ONLY — the
+// source, how to change them (in git) and how to stop managing them (an
+// officer-reconcile key) — with no form or button in the section; and the
+// owner's own signed-in, same-origin session reaches no way out: every
+// registered write route that names an officer's charter, a type or
+// "manage", and the removed hatch's path, leaves the type managed.
+func TestASignedInOwnerCannotUnmanage(t *testing.T) {
 	m := newTMRig(t)
 	m.manage(t, "scout", "Scout", tmCharter)
 	sec := charterSection(t, m.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String())
-	for _, want := range []string{`data-charter-managed="` + tmSource + `"`, "These instructions are managed in git at " + tmSource + ": change them there.",
-		`action="/officers/` + rdA + `/charter/unmanage"`, "Stop managing them from git"} {
-		if !strings.Contains(sec, want) {
+	if !strings.Contains(sec, `data-charter-managed="`+tmSource+`"`) {
+		t.Errorf("the managed section is not marked managed at %s:\n%s", tmSource, sec)
+	}
+	for _, want := range []string{
+		"These instructions are managed in git at " + tmSource + ". To change them, edit them there.",
+		"To stop managing them in git, run `muster officer type unmanage scout` with an officer-reconcile key.",
+		tmCharter} {
+		if !strings.Contains(sec, html.EscapeString(want)) {
 			t.Errorf("the managed section lacks %q:\n%s", want, sec)
 		}
 	}
-	if strings.Contains(sec, "data-charter-form") {
-		t.Errorf("the managed section draws the editor:\n%s", sec)
+	// (The section's ⓘ is a <button> that opens a details sheet: not an
+	// edit control, so the check is for a form, a submit and an editor.)
+	for _, gone := range []string{"<form", `type="submit"`, "<textarea", "data-charter-form", "/charter/unmanage"} {
+		if strings.Contains(sec, gone) {
+			t.Errorf("the managed section draws an edit control (%s):\n%s", gone, sec)
+		}
 	}
-	if code, out := m.bearer(t, m.full, http.MethodPost, "/officers/"+rdA+"/charter/unmanage", ""); code != http.StatusUnauthorized {
-		t.Fatalf("a token on the page's unmark: %d %v; want 401 (the session door)", code, out)
+
+	// Every write route that could be a way out, as the registered mux has
+	// them, plus the removed hatch by its old path.
+	var probes []string
+	for _, route := range recordRoutes(t) {
+		method, path, _ := strings.Cut(route, " ")
+		if method == http.MethodGet || method == http.MethodHead {
+			continue
+		}
+		if strings.Contains(path, "/charter") || strings.Contains(path, "/officers/types") || strings.Contains(path, "manage") && !strings.Contains(path, "managers") {
+			probes = append(probes, method+" "+strings.NewReplacer("{officer}", rdA, "{key}", "scout", "{id}", strconv.FormatInt(declTeam, 10)).Replace(path))
+		}
 	}
-	if got := m.typeOf(t, "scout"); got["managed"] != true {
-		t.Fatalf("a token unmarked through the page route: %v", got)
+	probes = append(probes, http.MethodPost+" /officers/"+rdA+"/charter/unmanage")
+	if !slices.Contains(probes, http.MethodDelete+" /api/officers/types/scout/managed") || !slices.Contains(probes, http.MethodPost+" /officers/"+rdA+"/charter") {
+		t.Fatalf("the probe set misses the unmark or the Save route: %v", probes)
 	}
-	rec := m.page(t, 1, http.MethodPost, "/officers/"+rdA+"/charter/unmanage", url.Values{})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/officers/"+rdA+"?notice=charter-unmanaged" {
-		t.Fatalf("the owner's unmark: %d %q", rec.Code, rec.Header().Get("Location"))
+	for _, p := range probes {
+		method, path, _ := strings.Cut(p, " ")
+		rec := m.page(t, 1, method, path, url.Values{"confirm": {rdA}})
+		if got := m.typeOf(t, "scout"); got["managed"] != true || got["managed_source"] != tmSource || got["charter"] != tmCharter {
+			t.Fatalf("the owner's session unmanaged or changed the type by %s (%d): %v", p, rec.Code, got)
+		}
 	}
-	if got := m.typeOf(t, "scout"); got["managed"] != false {
-		t.Fatalf("after the owner's unmark: %v", got)
-	}
-	var via string
-	if err := m.f.pool.QueryRow(dbtest.AsOperator(context.Background()),
-		`SELECT detail->>'via' FROM audit_log WHERE object = 'officer_type:scout' AND action = 'officer.type.unmanage' ORDER BY id DESC LIMIT 1`).Scan(&via); err != nil || via != "owner-page" {
-		t.Fatalf("the unmark's audit row: via %q, %v", via, err)
-	}
-	if code, loc := postCharter(t, m.declRig, rdA, "Edited here now.", false); code != http.StatusSeeOther || loc != "/officers/"+rdA+"?notice=charter-saved" {
-		t.Fatalf("Save after the unmark: %d %q", code, loc)
-	}
+	t.Logf("probed %d routes as the owner's session", len(probes))
 }

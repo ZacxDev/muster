@@ -37,9 +37,11 @@ import (
 //     personal token of scope officer-reconcile), which may also mark the
 //     type managed, or re-point its source;
 //   - UnmanageType: unmarking, which internal/api admits only for that same
-//     token or for the owner's own click on a signed-in page.
+//     token. There is no other way out of the lock — not the owner's page,
+//     not a full token (operator decision: muster never holds an edit git
+//     does not).
 //
-// managed_test.go's ledger pins both sets.
+// managed_ledger_test.go's ledger pins both sets.
 //
 // Marking and unmarking are audited in the same transaction as the change
 // (audit_log officer.type.manage / officer.type.unmanage), so neither is
@@ -60,7 +62,7 @@ const (
 var ErrManaged = errors.New("builtin: the officer type is managed in git")
 
 // ErrManageRefused is a write that would mark, re-point or unmark a type's
-// managed state without the reconciler's (or the owner's) unlock.
+// managed state without the reconciler's unlock.
 var ErrManageRefused = errors.New("builtin: only the officer type's reconciler marks or unmarks it managed")
 
 // ManagedError is a write refused because the type is managed in git at
@@ -123,7 +125,7 @@ const unlockSetting = "muster.officer_type_unlock"
 // unlockTx opens a transaction in which 0195's lock lets a managed type be
 // written and its managed state changed. 🔴 THE ONLY PLACE THE LOCK IS
 // OPENED: ReconcileType and UnmanageType are its only callers (the ledger in
-// managed_test.go), and each is reached only behind internal/api's check of
+// managed_ledger_test.go), and each is reached only behind internal/api's check of
 // who is asking. set_config(…, true) holds for this transaction only.
 func (s *Store) unlockTx(ctx context.Context) (pgx.Tx, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -157,7 +159,7 @@ func auditManaged(ctx context.Context, tx pgx.Tx, owner int64, action, key strin
 // managed state as it is. Answers the stored type.
 //
 // 🔴 internal/api calls it only for a personal token of scope
-// officer-reconcile (the ledger in managed_test.go).
+// officer-reconcile (the ledger in managed_ledger_test.go).
 func (s *Store) ReconcileType(ctx context.Context, owner int64, t Type, source string) (TypeInfo, error) {
 	if source != "" {
 		var err error
@@ -206,16 +208,15 @@ func (s *Store) ReconcileType(ctx context.Context, owner int64, t Type, source s
 }
 
 // UnmanageType unmarks owner's type key: it is an ordinary type again, which
-// any writer may change. Audited (AuditTypeUnmanage, with via — who asked:
-// the reconciler or the owner's page) when it was managed; a type that is not
-// is answered as it is, with nothing recorded. ErrNotFound for a type owner
-// does not have.
+// any writer may change. Audited (AuditTypeUnmanage, with the source it was
+// managed at) when it was managed; a type that is not is answered as it is,
+// with nothing recorded. ErrNotFound for a type owner does not have.
 //
 // 🔴 internal/api calls it only for a personal token of scope
-// officer-reconcile and for the owner's own click on a signed-in page (the
-// ledger in managed_test.go): unmarking is how "unlock, edit, relock" would
-// bypass the lock, so it is never an ordinary token's.
-func (s *Store) UnmanageType(ctx context.Context, owner int64, key, via string) (TypeInfo, error) {
+// officer-reconcile (the ledger in managed_ledger_test.go): unmarking is how
+// "unlock, edit, relock" would bypass the lock, so it is never an ordinary
+// token's, and no page offers it.
+func (s *Store) UnmanageType(ctx context.Context, owner int64, key string) (TypeInfo, error) {
 	tx, err := s.unlockTx(ctx)
 	if err != nil {
 		return TypeInfo{}, err
@@ -231,7 +232,7 @@ func (s *Store) UnmanageType(ctx context.Context, owner int64, key, via string) 
 	case err != nil:
 		return TypeInfo{}, classify(err)
 	default:
-		if err := auditManaged(ctx, tx, owner, AuditTypeUnmanage, key, map[string]any{"source": prev, "via": via}); err != nil {
+		if err := auditManaged(ctx, tx, owner, AuditTypeUnmanage, key, map[string]any{"source": prev}); err != nil {
 			return TypeInfo{}, err
 		}
 	}

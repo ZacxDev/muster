@@ -129,22 +129,20 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	}
 	if c.ManagedSource != "" {
 		// 🔴 MANAGED IN GIT (builtin managed.go): the store refuses a Save, so
-		// no editor is drawn — the page says where they are changed instead,
-		// and offers its owner the one way out, a stop-managing click.
+		// the section is READ-ONLY — no editor and no way out on this page.
+		// It says where they are changed, and the one way to stop managing
+		// them: the reconciler's own key (operator decision: no owner-page
+		// hatch, so muster never holds an edit git does not).
 		b.WriteString(`<p class="text-sm text-fg" data-charter-managed="` + esc(c.ManagedSource) + `">` +
-			esc("These instructions are managed in git at "+c.ManagedSource+": change them there.") + `</p>`)
+			esc("These instructions are managed in git at "+c.ManagedSource+". To change them, edit them there.") + `</p>` +
+			`<p class="text-xs text-fg2" data-charter-managed-how>` +
+			esc("To stop managing them in git, run `muster officer type unmanage "+c.TypeKey+"` with an officer-reconcile key.") + `</p>`)
 	}
 	if !editable || c.ManagedSource != "" {
 		// 🔴 COLLAPSED FOR A READER TOO: a charter is up to 32768 characters,
 		// and the head's summary says what it does.
 		b.WriteString(`<details class="flex flex-col gap-3" data-charter-body><summary class="` + ui.OfficerDisclosureClass + `">Read them</summary>` +
-			`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details>`)
-		if editable {
-			b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/charter/unmanage") + `" class="flex flex-col gap-2" data-charter-unmanage-form>` + sc.ownerField() +
-				`<div class="` + ui.OfficerButtonRowClass + `"><button type="submit" class="` + adminQuiet + ` ` + ui.OfficerRowButtonClass + `" data-charter-unmanage>Stop managing them from git</button></div>` +
-				`<p class="text-xs text-fg2">Then they can be changed here. The next reconcile from git marks them managed again and puts back what git holds.</p></form>`)
-		}
-		b.WriteString(`</section>`)
+			`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
 		return b.String()
 	}
 	open := ""
@@ -255,7 +253,6 @@ func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v decl
 var charterNotices = map[string]string{
 	"charter-saved":     "Saved. It switches to these instructions the next time it picks up or finishes work.",
 	"charter-unchanged": "Nothing changed: those are already its instructions.",
-	"charter-unmanaged": "Its instructions are no longer managed in git: they can be changed here.",
 	"refreshed":         "Saved. It is restarting in a new conversation that starts from these instructions.",
 	"refreshed-idle":    "Saved. It is not running now: its next start is a new conversation that starts from these instructions.",
 	// Every copy restarted; only work one was holding could not be handed
@@ -333,31 +330,6 @@ func (s *Server) handleOfficerCharter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.officerActionDone(w, r, sc, id, notice, nil)
-}
-
-// handleOfficerCharterUnmanage is POST /officers/{officer}/charter/unmanage:
-// the officer's type is no longer managed in git, so its instructions can be
-// changed on this page again. 🔴 THE OWNER'S OWN ACT: a signed-in,
-// same-origin page request (requireOperatorWrite) by a person who may change
-// the officer (controlTarget) — no token reaches this route, so an agent
-// holding its owner's full token cannot unlock what it may not edit. Audited
-// in the store (builtin.AuditTypeUnmanage, via "owner-page").
-func (s *Server) handleOfficerCharterUnmanage(w http.ResponseWriter, r *http.Request) {
-	sc, id, _, _, ok := s.controlTarget(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	c, err := s.officerStore.CharterOf(ctx, sc.Owner, id)
-	if err == nil {
-		_, err = s.officerStore.UnmanageType(ctx, sc.Owner, c.TypeKey, "owner-page")
-	}
-	if err == nil {
-		// The audit row is the store's, in the unmark's own transaction (a
-		// team's names the team, so its managers read it).
-		s.logger.Printf("officers: user %d stopped managing officer %s's type %s from git (owner %d)", authz.MustFrom(ctx).UserID, id, c.TypeKey, sc.Owner)
-	}
-	s.officerActionDone(w, r, sc, id, "charter-unmanaged", err)
 }
 
 // refreshOutcome is THE rule for what a Save and refresh tells the person:

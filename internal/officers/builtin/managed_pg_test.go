@@ -224,13 +224,13 @@ func TestTheReconcilerWritesAManagedType(t *testing.T) {
 	if p, err := w.store.PutTypeReturning(ctx, 1, builtin.Type{Key: "plain", Name: "Plain", Charter: "two"}); err != nil || p.CharterVersion != 2 || p.Managed {
 		t.Fatalf("an unmanaged type's change: %+v, %v", p, err)
 	}
-	if got, err := w.store.UnmanageType(ctx, 1, "triage", "test"); err != nil || got.Managed || got.ManagedSource != "" || got.ManagedAt != nil {
+	if got, err := w.store.UnmanageType(ctx, 1, "triage"); err != nil || got.Managed || got.ManagedSource != "" || got.ManagedAt != nil {
 		t.Fatalf("UnmanageType: %+v, %v", got, err)
 	}
 	if got, err := w.store.PutTypeReturning(ctx, 1, builtin.Type{Key: "triage", Name: "Triage", Charter: "Edited by hand."}); err != nil || got.Charter != "Edited by hand." {
 		t.Fatalf("an ordinary put after the unmark: %+v, %v", got, err)
 	}
-	if _, err := w.store.UnmanageType(ctx, 1, "no-such-type", "test"); !errors.Is(err, builtin.ErrNotFound) {
+	if _, err := w.store.UnmanageType(ctx, 1, "no-such-type"); !errors.Is(err, builtin.ErrNotFound) {
 		t.Fatalf("UnmanageType of a missing type: %v; want ErrNotFound", err)
 	}
 	if _, err := w.store.ReconcileType(ctx, 1, builtin.Type{Key: "triage", Charter: "x"}, "  "); !errors.Is(err, builtin.ErrInvalid) {
@@ -267,8 +267,8 @@ func managedAudit(t *testing.T, w *pgWorld) []auditRow {
 // TestMarkingAndUnmarkingAreAudited: the mark is one officer.type.manage row
 // naming the source and the acting user; a put at the same source records
 // nothing; re-pointing records the new and previous source; the unmark is one
-// officer.type.unmanage row naming who asked; an unmark of an unmanaged type
-// records nothing.
+// officer.type.unmanage row naming the source it was managed at; an unmark of
+// an unmanaged type records nothing.
 func TestMarkingAndUnmarkingAreAudited(t *testing.T) {
 	w := managedWorld(t)
 	ctx := ctxOp()
@@ -278,10 +278,10 @@ func TestMarkingAndUnmarkingAreAudited(t *testing.T) {
 	if _, err := w.store.ReconcileType(ctx, 1, builtin.Type{Key: "triage", Name: "Triage", Charter: mgCharter}, mgSource2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.store.UnmanageType(ctx, 1, "triage", "owner-page"); err != nil {
+	if _, err := w.store.UnmanageType(ctx, 1, "triage"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.store.UnmanageType(ctx, 1, "triage", "owner-page"); err != nil {
+	if _, err := w.store.UnmanageType(ctx, 1, "triage"); err != nil {
 		t.Fatal(err)
 	}
 	got := managedAudit(t, w)
@@ -291,7 +291,7 @@ func TestMarkingAndUnmarkingAreAudited(t *testing.T) {
 	}{
 		{builtin.AuditTypeManage, map[string]any{"key": "triage", "owner": float64(1), "source": mgSource}},
 		{builtin.AuditTypeManage, map[string]any{"key": "triage", "owner": float64(1), "source": mgSource2, "previous_source": mgSource}},
-		{builtin.AuditTypeUnmanage, map[string]any{"key": "triage", "owner": float64(1), "source": mgSource2, "via": "owner-page"}},
+		{builtin.AuditTypeUnmanage, map[string]any{"key": "triage", "owner": float64(1), "source": mgSource2}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("audit rows: %+v; want %d", got, len(want))

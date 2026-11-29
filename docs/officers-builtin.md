@@ -1122,18 +1122,19 @@ While a type is managed:
   and keeps the type.
 - Marking (`managed_source`) and unmarking (`type unmanage`, `DELETE
   /api/officers/types/{key}/managed`) need the `officer-reconcile` key: a
-  full key or the hook token is refused **403**. The type's owner can also
-  stop managing it, signed in, with **Stop managing them from git** on the
-  officer's page; no key reaches that button. Each mark, re-point and unmark
-  is one `audit_log` row (`officer.type.manage` / `officer.type.unmanage`,
-  object `officer_type:<key>`, with the source and who asked).
+  full key or the hook token is refused **403**. There is no other way out of
+  the lock: the officer's page shows the instructions read-only, names the
+  source and says to unmanage with an `officer-reconcile` key. Lost the key?
+  Mint a new one and run `muster officer type unmanage`. Each mark, re-point
+  and unmark is one `audit_log` row (`officer.type.manage` /
+  `officer.type.unmanage`, object `officer_type:<key>`, with the source; the
+  row's `via` is `api-token`).
 - An officer's def stays the owner's: its switch, mode, escalation and
   pause/resume are not locked, and the reconciler's key cannot reach them.
 
 🔴 The lock is the database's (migration 0195's `officer_types_managed_lock`),
 not each route's: a statement that would change a managed type is refused
-whatever wrote it, unless muster opened the lock for the reconciler's key or
-the owner's own click.
+whatever wrote it, unless muster opened the lock for the reconciler's key.
 
 #### Charter changes reach running instances
 

@@ -52,8 +52,8 @@ import (
 // only with a personal token of scope officer-reconcile (isOfficerReconciler):
 // any other caller's change to its charter, name or policy is refused 423,
 // naming where it is managed. Only that token marks a type managed (PUT's
-// managed_source) or unmarks it (DELETE …/managed); its owner can also unmark
-// it from the officer's page, signed in (officer_page_charter.go).
+// managed_source) or unmarks it (DELETE …/managed): no other credential, and
+// no page, has a way out of the lock (operator decision).
 //
 // 404 while the store is off (EnableOfficerStore: MUSTER_OFFICERS unset or no
 // database).
@@ -118,7 +118,7 @@ func isOfficerReconciler(r *http.Request) bool {
 // ManageNeedsReconcilerRefusal is the 403 body of a mark or unmark asked for
 // with any credential but an officer-reconcile token.
 const ManageNeedsReconcilerRefusal = "marking or unmarking an officer type as managed in git needs a token of scope officer-reconcile " +
-	"(mint one at " + accountTokensPath + "); its owner can also unmark it from the officer's page"
+	"(mint one at " + accountTokensPath + ")"
 
 // requireOfficerStore answers 404 while the store is off.
 func (s *Server) requireOfficerStore(next http.HandlerFunc) http.HandlerFunc {
@@ -263,7 +263,7 @@ func (s *Server) handleOfficerTypeUnmanage(w http.ResponseWriter, r *http.Reques
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": ManageNeedsReconcilerRefusal})
 		return
 	}
-	t, err := s.officerStore.UnmanageType(r.Context(), adminOwner(r), r.PathValue("key"), "reconciler")
+	t, err := s.officerStore.UnmanageType(r.Context(), adminOwner(r), r.PathValue("key"))
 	if err != nil {
 		s.adminStoreErr(w, "type", err)
 		return

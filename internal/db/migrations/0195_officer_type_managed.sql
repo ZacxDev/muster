@@ -21,10 +21,9 @@
 --       (SQLSTATE MU403). A statement passes only inside a transaction that
 --       has set muster.officer_type_unlock to 'on' (set_config(…, true): that
 --       transaction only), which internal/officers/builtin does in ONE
---       function, called only for the reconciler's token and for the owner's
---       own unlock from a signed-in page. A write that changes none of those
---       columns (the charter summary's columns, updated_at) is not refused,
---       and neither is a put of identical content.
+--       function, called only for the reconciler's token. A write that
+--       changes none of those columns (the charter summary's columns,
+--       updated_at) is not refused, and neither is a put of identical content.
 --
 --   api_tokens_scope_check widened to allow 'officer-reconcile': a personal
 --       token that reaches the officer type routes and nothing else
@@ -90,7 +89,7 @@ BEGIN
         RETURN NEW;
     END IF;
     IF (NEW.managed_source, NEW.managed_at, NEW.managed_by) IS DISTINCT FROM (OLD.managed_source, OLD.managed_at, OLD.managed_by) THEN
-        RAISE EXCEPTION 'officer type %: only its reconciler or its owner marks or unmarks a type managed', OLD.key
+        RAISE EXCEPTION 'officer type %: only its reconciler marks or unmarks a type managed', OLD.key
             USING ERRCODE = 'MU403', HINT = OLD.key;
     END IF;
     IF OLD.managed_source IS NOT NULL

@@ -233,8 +233,8 @@ bytes, for a drift check that reads no charter.`,
 		Use:   "unmanage <key>",
 		Short: "DELETE " + officerTypeManaged + " — stop managing a type in git (an officer-reconcile token only)",
 		Long: `Unmark a type managed in git: any writer may change it again. Only a token of
-scope officer-reconcile does this (its owner can also do it, signed in, from
-the officer's page). Recorded in the audit log.`,
+scope officer-reconcile does this: no other key, and no page, can. Recorded in
+the audit log.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.officerCall(cmd, http.MethodDelete, officerTypeManaged, map[string]string{"key": args[0]}, nil, nil)
