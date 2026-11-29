@@ -60,14 +60,10 @@ var wantBrowserOpen = map[string]bool{
 	"GET /health": true,
 }
 
-// wantMirrorRoutes are the doorless routes served on the browser listener only
-// with MUSTER_BROWSER_PORT_MIRRORS=1.
-var wantMirrorRoutes = map[string]bool{"GET /mirror/connect": true, "POST /mirror/ask": true}
-
 // isBrowserRefusal reports whether rec is one of the browser listener's 403s.
 func isBrowserRefusal(rec *httptest.ResponseRecorder) bool {
 	e := errorOf(rec)
-	return rec.Code == http.StatusForbidden && (e == BrowserListenerRefusal || e == BrowserListenerMirrorRefusal)
+	return rec.Code == http.StatusForbidden && e == BrowserListenerRefusal
 }
 
 // doorsOf is, for every route, the doors routeVias says admit it.
@@ -89,7 +85,6 @@ type browserWalk struct {
 	browser http.Handler
 	seen    *[]authz.Principal
 	nobody  *int
-	mirrors bool
 
 	admitted, refused, openServed, openRefused int
 }
@@ -99,7 +94,7 @@ func newBrowserWalk(t *testing.T, cfg AuthConfig) *browserWalk {
 	s, h, seen := newPrincipalTestServerWith(t, cfg)
 	nobody := new(int)
 	s.serverNobodyProbe = func(*http.Request) { *nobody++; panic(errProbeAbort) }
-	return &browserWalk{t: t, s: s, main: h, browser: BrowserListener(h), seen: seen, nobody: nobody, mirrors: cfg.BrowserPortMirrors}
+	return &browserWalk{t: t, s: s, main: h, browser: BrowserListener(h), seen: seen, nobody: nobody}
 }
 
 func (bw *browserWalk) do(h http.Handler, method, path string, via authz.Via, cred bool) (*httptest.ResponseRecorder, bool) {
@@ -114,7 +109,7 @@ func (bw *browserWalk) do(h http.Handler, method, path string, via authz.Via, cr
 
 // doorWanted is whether the browser listener should admit via.
 func (bw *browserWalk) doorWanted(via authz.Via) bool {
-	return wantBrowserDoors[via] || (via == authz.ViaMirrorHost && bw.mirrors)
+	return wantBrowserDoors[via]
 }
 
 // refusalFor is the 403 body the browser listener should answer via's door.
@@ -122,8 +117,6 @@ func (bw *browserWalk) refusalFor(via authz.Via) string {
 	switch via {
 	case authz.ViaHook, authz.ViaService:
 		return SharedTokenOffMachineListenerRefusal
-	case authz.ViaMirrorHost:
-		return BrowserListenerMirrorRefusal
 	}
 	return BrowserListenerRefusal
 }
@@ -193,7 +186,7 @@ func (bw *browserWalk) walkServerNobodyRoute(t *testing.T, pattern string) {
 // every credential kind.
 func (bw *browserWalk) walkDoorlessRoute(t *testing.T, pattern string) {
 	method, path := concretePath(pattern)
-	served := wantBrowserOpen[pattern] || (wantMirrorRoutes[pattern] && bw.mirrors)
+	served := wantBrowserOpen[pattern]
 	kinds := append([]authz.Via{""}, machineCredentials...)
 	for _, via := range kinds {
 		if rec, _ := bw.do(bw.main, method, path, via, via != ""); isBrowserRefusal(rec) {
@@ -205,9 +198,6 @@ func (bw *browserWalk) walkDoorlessRoute(t *testing.T, pattern string) {
 			t.Errorf("browser port, %s (credential %q): refused %q; it is a browser route", pattern, via, rec.Body.String())
 		case !served:
 			want := BrowserListenerRefusal
-			if wantMirrorRoutes[pattern] {
-				want = BrowserListenerMirrorRefusal
-			}
 			if rec.Code != http.StatusForbidden || errorOf(rec) != want {
 				t.Errorf("browser port, %s (credential %q): status %d %q; want 403 %q", pattern, via, rec.Code, rec.Body.String(), want)
 			}
@@ -275,14 +265,6 @@ func TestTheBrowserListenerServesOnlyItsAllowlistInGoTrueMode(t *testing.T) {
 	bw.run(t, false)
 }
 
-// TestTheBrowserListenerServesMirrorHostsOnlyWhenAsked: with
-// MUSTER_BROWSER_PORT_MIRRORS=1 the mirror host door and the mirror hub's two
-// routes are served on the browser listener as well, and nothing else changes.
-func TestTheBrowserListenerServesMirrorHostsOnlyWhenAsked(t *testing.T) {
-	bw := newBrowserWalk(t, AuthConfig{Mode: AuthModeGoTrue, HookToken: pHookToken, ServiceToken: pServiceToken, BrowserPortMirrors: true})
-	bw.run(t, false)
-}
-
 // TestTheDoorlessLedgerIsEveryRouteWithoutADoor pins browserListenerDoorlessRoutes
 // to publicRoutes — the routes this package's principal tests prove attach no
 // principal — both ways. A doorless route missing from the ledger would be
@@ -335,6 +317,7 @@ func TestTheServedHandlerAppliesTheBrowserListenerRule(t *testing.T) {
 		{http.MethodGet, "/readyz", "", true},
 		{http.MethodPost, "/mcp", pAgentToken, true},
 		{http.MethodGet, "/agent/task", pAgentToken, true},
+		{http.MethodGet, "/mirror/connect", "", true},
 		{http.MethodGet, "/health", "", false},
 		{http.MethodGet, "/manifest.webmanifest", "", false},
 	} {

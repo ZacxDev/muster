@@ -2850,14 +2850,13 @@ func missingRouterCredential(c config) string {
 // the banner report a posture the server is not in.
 func (c config) authConfig() api.AuthConfig {
 	return api.AuthConfig{
-		HookToken:          c.HookToken,
-		ServiceToken:       c.ServiceToken,
-		UIPassword:         c.UIPassword,
-		SecureCookies:      c.SecureCookies,
-		Mode:               api.AuthMode(c.AuthMode),
-		PublicURL:          c.PublicURL,
-		BrowserPort:        c.BrowserPort,
-		BrowserPortMirrors: c.BrowserPortMirrors,
+		HookToken:     c.HookToken,
+		ServiceToken:  c.ServiceToken,
+		UIPassword:    c.UIPassword,
+		SecureCookies: c.SecureCookies,
+		Mode:          api.AuthMode(c.AuthMode),
+		PublicURL:     c.PublicURL,
+		BrowserPort:   c.BrowserPort,
 	}
 }
 

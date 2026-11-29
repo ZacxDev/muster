@@ -291,17 +291,9 @@ func (a *app) logAuthBanner() {
 			"decided the same way on every port (%s)", envBrowserPort, c.BrowserPort, envTrustedProxies)
 		l.Printf("browser listener allowlist: browser sessions, personal (mst_) and device tokens, share " +
 			"links and the sign-in pages only; every other machine credential and machine route is refused " +
-			"there (403)")
+			"there (403); mirror hosts, runners, plugins and agents use the main port")
 	} else {
 		l.Printf("browser listener: NONE — %s is unset; every listener is the main one (gotrue mode "+
 			"refuses to boot this way)", envBrowserPort)
-	}
-	// Both directions, whether or not there is a browser listener to apply to.
-	if c.BrowserPortMirrors {
-		l.Printf("browser listener mirror hosts: SERVED — %s=1, so a mirror host's token and the mirror hub "+
-			"are served on the browser listener as well as the main port", envBrowserPortMirrors)
-	} else {
-		l.Printf("browser listener mirror hosts: REFUSED — %s is unset, so a mirror host must dial the main "+
-			"port; the browser listener answers it 403", envBrowserPortMirrors)
 	}
 }

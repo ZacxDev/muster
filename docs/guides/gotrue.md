@@ -21,9 +21,9 @@ security. [Teams](../features.md#teams) build on it. [auth.md](../auth.md).
 - **A second listener for browsers.** In this mode only `MUSTER_BROWSER_PORT`
   serves browser sessions; the main port serves machine tokens only. The
   browser listener refuses machine credentials and machine routes, so hosts
-  (`muster-mirror`), runners and hooks keep the main port, or set
-  `MUSTER_BROWSER_PORT_MIRRORS=1` for mirror hosts that can only reach the
-  public address ([architecture.md](../architecture.md#the-browser-listener)).
+  (`muster-mirror`), runners and hooks keep the main port, over a private
+  network when they are not on the hub's
+  ([architecture.md](../architecture.md#the-browser-listener)).
   Pick a port nothing else on the hub uses (the chief's connect port included).
 - `MUSTER_PUBLIC_URL` for invite links and passkeys, set to the **browser
   listener's** address: `http://localhost` on that port on this machine only,

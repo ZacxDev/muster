@@ -86,12 +86,6 @@ type AuthConfig struct {
 	// so `muster doctor` names the port a browser can open instead of the
 	// machine-token one it was given.
 	BrowserPort int
-	// BrowserPortMirrors is MUSTER_BROWSER_PORT_MIRRORS=1: the browser listener
-	// also serves mirror hosts (their token and the mirror hub's two routes),
-	// for a deployment whose muster-mirror hosts dial the public URL. Off, the
-	// browser listener refuses them like every other machine door
-	// (browser_listener.go).
-	BrowserPortMirrors bool
 }
 
 // goTrueMode reports whether the human tier is GoTrue's.

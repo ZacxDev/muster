@@ -56,10 +56,6 @@ const (
 	browserRefused browserGrant = iota
 	// browserServed: always.
 	browserServed
-	// browserMirrorsOnly: only when the server sets MUSTER_BROWSER_PORT_MIRRORS=1
-	// (AuthConfig.BrowserPortMirrors), for a deployment whose muster-mirror hosts
-	// dial the public URL.
-	browserMirrorsOnly
 )
 
 // browserListenerDoors is EVERY door the browser listener admits. A door absent
@@ -72,19 +68,18 @@ const (
 //   - a paired phone's device credential (mdv_): the Android app reaches muster
 //     through the public edge, and the credential opens /api/device/* only
 //     (docs/design/android.md);
-//   - a page's share link: a viewer opens it in a browser;
-//   - a mirror host's token, only with MUSTER_BROWSER_PORT_MIRRORS=1.
+//   - a page's share link: a viewer opens it in a browser.
 //
 // Refused: the shared hook and service secrets (already refused before their
 // compare, refuseSharedTokenOnBrowserListener), an agent's own token (agent
 // self-service, /mcp, connectors, the LLM proxy, the approval relay), flow
-// runners, plugins and server apps.
+// runners, plugins, server apps and mirror hosts. A muster-mirror host dials
+// the main port, over a private network when it is not on muster's own.
 var browserListenerDoors = map[authz.Via]browserGrant{
-	authz.ViaSession:    browserServed,
-	authz.ViaToken:      browserServed,
-	authz.ViaDevice:     browserServed,
-	authz.ViaPageLink:   browserServed,
-	authz.ViaMirrorHost: browserMirrorsOnly,
+	authz.ViaSession:  browserServed,
+	authz.ViaToken:    browserServed,
+	authz.ViaDevice:   browserServed,
+	authz.ViaPageLink: browserServed,
 }
 
 // browserListenerDoorlessRoutes is EVERY route that attaches no principal,
@@ -135,12 +130,11 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	// Liveness and the version (the CLI's version-skew check): no data.
 	"GET /health": browserServed,
 
-	// The mirror hub authenticates its own host token (internal/mirror).
-	"GET /mirror/connect": browserMirrorsOnly,
-	"POST /mirror/ask":    browserMirrorsOnly,
-
-	// Machine-only: a deployment's probe, a plugin pairing itself, and the
+	// Machine-only: the mirror hub (it authenticates its own host token,
+	// internal/mirror), a deployment's probe, a plugin pairing itself, and the
 	// officer LLM proxy's catch-all (it serves nothing but a 404).
+	"GET /mirror/connect":              browserRefused,
+	"POST /mirror/ask":                 browserRefused,
 	"GET /readyz":                      browserRefused,
 	"POST /plugin/v1/pair":             browserRefused,
 	"GET /plugin/v1/pair/{request_id}": browserRefused,
@@ -153,11 +147,6 @@ const BrowserListenerRefusal = "this is muster's browser port: it serves browser
 	"personal (mst_) and device tokens and share links; machine credentials and machine routes are served " +
 	"on the main port"
 
-// BrowserListenerMirrorRefusal is what it answers a mirror host while the server
-// does not serve mirror hosts there.
-const BrowserListenerMirrorRefusal = "mirror hosts are not served on muster's browser port unless the server " +
-	"sets MUSTER_BROWSER_PORT_MIRRORS=1; point muster-mirror at the main port"
-
 // BrowserListenerRefusalLogPrefix prefixes the log line every browser-listener
 // refusal writes: the line to grep for when a client is still pointed at the
 // wrong port.
@@ -165,24 +154,14 @@ const BrowserListenerRefusalLogPrefix = "browser-listener-refusal: "
 
 // browserServes reports whether the browser listener serves something granted g.
 func (s *Server) browserServes(g browserGrant) bool {
-	switch g {
-	case browserServed:
-		return true
-	case browserMirrorsOnly:
-		return s.auth.BrowserPortMirrors
-	}
-	return false
+	return g == browserServed
 }
 
-// refuseOnBrowserListener writes the refusal for something granted g.
-func (s *Server) refuseOnBrowserListener(w http.ResponseWriter, r *http.Request, g browserGrant, what string) {
+// refuseOnBrowserListener writes the browser listener's one refusal.
+func (s *Server) refuseOnBrowserListener(w http.ResponseWriter, r *http.Request, what string) {
 	s.logger.Printf(BrowserListenerRefusalLogPrefix+"refusing %s %s from %s: %s is not served on the browser listener",
 		r.Method, accessLogPath(r.URL), clientIP(r), what)
-	msg := BrowserListenerRefusal
-	if g == browserMirrorsOnly {
-		msg = BrowserListenerMirrorRefusal
-	}
-	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": BrowserListenerRefusal})
 }
 
 // refuseDoorOnBrowserListener answers 403 and reports true when a request on
@@ -197,7 +176,7 @@ func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Requ
 	if s.browserServes(g) {
 		return false
 	}
-	s.refuseOnBrowserListener(w, r, g, "the "+string(via)+" door")
+	s.refuseOnBrowserListener(w, r, "the "+string(via)+" door")
 	return true
 }
 
@@ -211,7 +190,7 @@ func (s *Server) browserListenerGate(mux *http.ServeMux) http.Handler {
 		if viaBrowserListener(r) {
 			if _, pattern := mux.Handler(r); pattern != "" {
 				if g, doorless := browserListenerDoorlessRoutes[pattern]; doorless && !s.browserServes(g) {
-					s.refuseOnBrowserListener(w, r, g, "the route "+pattern)
+					s.refuseOnBrowserListener(w, r, "the route "+pattern)
 					return
 				}
 			}

@@ -105,15 +105,20 @@ muster-server mirror token create <host>      # also: mirror token ls, mirror to
 # on the host
 nix profile install github:ZacxDev/muster#muster-mirror   # or: go install ./cmd/muster-mirror
 install -D -m600 /dev/stdin ~/.config/muster-mirror/token  # paste the token
-muster-mirror -url https://muster.example.com -token-file ~/.config/muster-mirror/token
+muster-mirror -url https://muster-machine.example.com -token-file ~/.config/muster-mirror/token
 ```
 
-`-url` is muster's **main port**, or a public URL that reaches it. With per-user
-accounts the public URL is the browser listener, which refuses mirror hosts
-unless the server sets `MUSTER_BROWSER_PORT_MIRRORS=1`
-([architecture.md](architecture.md#the-browser-listener)): set that when a host
-has no other way to reach muster (a laptop off your network), or point the host
-at the main port.
+🔴 `-url` is muster's **main (machine) port** (`MUSTER_PORT`), never the public
+browser address. The browser listener refuses mirror host tokens and the mirror
+hub outright ([architecture.md](architecture.md#the-browser-listener)), so a
+mirror pointed at it is answered 403. A host that is not on muster's network
+(a laptop away from home, say) reaches the main port over a private network:
+a VPN or mesh such as WireGuard, Tailscale or Nebula. muster-mirror refuses a
+plain `http://` URL on another machine (it would send the token in cleartext;
+`-allow-http` is for tests), so put TLS in front of the main port on that
+network, as the example's `muster-machine.example.com` stands for. Do not
+publish the main port to the internet to make a mirror connect: it serves
+every machine door.
 
 `<host>` is a lowercase DNS label. `muster-server mirror token create` requires
 it. `muster-mirror -host` defaults to the short hostname. A token minted for one

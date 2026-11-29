@@ -287,8 +287,8 @@ browser listener, which refuses every machine credential (the shared hook and
 service tokens, agent, runner, plugin and mirror tokens) and every machine route
 ([architecture.md](architecture.md#the-browser-listener)); a machine client
 must reach the main port (`service.port`), for example inside the cluster.
-Mirror hosts that can only reach the public URL need
-`MUSTER_BROWSER_PORT_MIRRORS=1` (`server.extraEnv`).
+A `muster-mirror` host outside the cluster reaches it over a private network
+(a VPN or mesh), not through the ingress.
 
 ## Postgres
 

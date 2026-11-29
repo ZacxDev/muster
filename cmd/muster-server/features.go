@@ -50,7 +50,7 @@ func featureCatalog() []features.Feature {
 			Core:        true,
 			Description: "Every tmux window on every machine running muster-mirror, as a card; Claude Code as chat.",
 			Enable:      []features.Var{is(envMirror, "1")},
-			Settings:    []string{envStepUpWindow, envSendQueueIdle, envBrowserPortMirrors}},
+			Settings:    []string{envStepUpWindow, envSendQueueIdle}},
 		{ID: features.PasswordSignIn, Name: "Password sign-in",
 			PlainName:   "Shared password",
 			OneLine:     "Everyone signs in with one shared password.",

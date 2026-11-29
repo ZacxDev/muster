@@ -74,7 +74,7 @@ mode (`internal/api/browser_listener.go`):
 | personal `mst_` tokens (an off-network `muster` CLI) | an agent's own token: `/mcp`, `/agent/*`, `/connect/*`, `/llm/v1/messages`, the approval relay |
 | device `mdv_` tokens (the Android app, `/api/device/*`) | flow runner `mfr_` tokens (`/runner/*`) |
 | share links (`/s/{token}`) | plugin and server-app tokens (`/plugin/v1/*`) |
-| sign-in, invites, the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/*`), unless `MUSTER_BROWSER_PORT_MIRRORS=1` |
+| sign-in, invites, the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/*`) |
 | | `/readyz`, plugin pairing (`/plugin/v1/pair`) |
 
 The rule is decided in two places that are one table each: the doors (the kind
@@ -83,9 +83,10 @@ admitted) and the routes that take no credential. A door or a doorless route
 that is not on the allowlist is refused, so a machine route added later is
 closed on the browser listener without anyone remembering to close it.
 
-`MUSTER_BROWSER_PORT_MIRRORS=1` is for a deployment whose `muster-mirror`
-hosts dial the public URL (a laptop off your network, say). Without it, point
-the mirror at the main port.
+There is no setting that opens a machine door on the browser listener. A
+`muster-mirror` host off muster's network reaches the main port over a private
+network (a VPN or mesh), never through the public edge
+([mirroring.md](mirroring.md)).
 
 ## Packages, roughly
 
