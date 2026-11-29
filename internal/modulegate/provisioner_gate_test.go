@@ -85,6 +85,7 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/task_complete_stop.go (*Server).stopChiefAgentOnComplete Provisioner==nil": 1, // stop the chief's own dispatched agent (no ChiefDispatch here)
 	"internal/api/plugin_autostart.go (*Server).autostartStopForAnswer Provisioner==nil":     1, // LIFECYCLE: the owner's Stop of an EXISTING auto-started agent, never a dispatch
 	"internal/api/terminal.go (*Server).handleAgentTerminalPage Provisioner==nil":            1, // the Terminal view (the Compose chief's says why it has none)
+	"internal/api/terminal.go (*Server).handleAgentTerminalPage Provisioner!=nil":            1, // the chat session it shows is resolved only where a terminal can attach (with the ComposeChief clause): reads, never a dispatch
 }
 
 // provisionerGateSites finds every `<x>.Provisioner == nil` / `!= nil` and

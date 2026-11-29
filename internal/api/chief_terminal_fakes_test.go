@@ -67,6 +67,19 @@ func (chiefTermAgents) GetSession(_ context.Context, id int64) (agents.ChatSessi
 	return agents.ChatSession{}, pgx.ErrNoRows
 }
 
+// ListSessions is the chief's chats latest first, as the live list was: the
+// operator's opencode chat (161) newest, the primary (154) behind it.
+func (chiefTermAgents) ListSessions(_ context.Context, agentID int64) ([]agents.ChatSession, error) {
+	if agentID != liveChiefID {
+		return nil, nil
+	}
+	var out []agents.ChatSession
+	for _, id := range []int64{liveOpencodeNewer, livePrimary, liveOpencodeOld, liveSideClaude, liveLegacySession} {
+		out = append(out, liveChiefSessions[id])
+	}
+	return out, nil
+}
+
 func (chiefTermAgents) LatestOrCreateSession(_ context.Context, agentID int64, _ string) (agents.ChatSession, error) {
 	if agentID == liveChiefID {
 		return liveChiefSessions[liveOpencodeNewer], nil // the chief's latest touched
