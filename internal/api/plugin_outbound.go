@@ -451,7 +451,7 @@ func (s *Server) officerOutboundGranted(ctx context.Context, o officers.Officer)
 }
 
 // officerPublicLinks are the links officer o's outbound drafts may carry even
-// when they spell one of the deployment's own names (flows.StripPublicLinks):
+// when they spell one of the deployment's own names (textscreen.StripPublicLinks):
 // `github.com/<owner>/<repo>` for each of its standing-read repositories —
 // the repositories the deployment itself declares public
 // (officers.Officer.StandingReadRepos, THE rule for that).

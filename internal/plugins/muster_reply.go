@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/ZacxDev/muster/internal/flows"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // A REPLY MUSTER WRITES ITSELF: a request muster answers in code, with no
@@ -52,7 +52,7 @@ func (s *PGStore) ReplyAsMuster(ctx context.Context, chiefID, ownerID, messageID
 	// (U+FF02 → '"') and so change its structure. The caller normalises each
 	// field before it encodes them; a body that is still not in normal form is
 	// refused rather than rewritten.
-	if flows.NormalizeAgentText(body) != body {
+	if textscreen.NormalizeAgentText(body) != body {
 		return Draft{}, invalid("body is not in normal form (NFKC)")
 	}
 	switch {
@@ -61,7 +61,7 @@ func (s *PGStore) ReplyAsMuster(ctx context.Context, chiefID, ownerID, messageID
 	case len(body) > MaxDraftBytes:
 		return Draft{}, invalid("body is over %d bytes", MaxDraftBytes)
 	}
-	if why := flows.HiddenCharRefusal(body); why != "" {
+	if why := textscreen.HiddenCharRefusal(body); why != "" {
 		return Draft{}, invalid("body: %s", why)
 	}
 	reason, err := cleanSettleReason(reason)
