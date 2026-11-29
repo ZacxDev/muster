@@ -11,7 +11,8 @@ it off.
 |---|---|
 | muster-server | `MUSTER_USAGE_PING=off` in `.env` (or the server's environment), then restart |
 | muster-mirror | `MUSTER_MIRROR_USAGE_PING=off` in its settings file, or `-usage-ping=false` |
-| either | `DO_NOT_TRACK=1` in its environment |
+| muster-server, Helm chart | `--set usagePing.enabled=false` (sets `MUSTER_USAGE_PING=off`; [kubernetes.md](kubernetes.md#values-per-feature)) |
+| either | `DO_NOT_TRACK=1` in its environment (on Kubernetes, through `server.extraEnv`) |
 
 `DO_NOT_TRACK` always wins: with it set, nothing is sent even if the binary's
 own setting says `on`. muster-server's boot log says which, on its `usage ping:` line
