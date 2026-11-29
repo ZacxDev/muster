@@ -22,6 +22,9 @@ import { writeFileAtomic } from '../lib/atomic';
 //      chip and thumbnail — never the raw `[attached: …]` line, its signed link
 //      or its curl command — and once the transcript row lands there is
 //      exactly ONE bubble of it, still with the chip.
+//      A long message the CLI records inside its paste wrapper (the fake's
+//      .wrap-pastes) settles on its row the same way — not 30 s later
+//      (pendingSentSettleMS) beside it, the duplicate before PR #1085.
 //   2. The same message queued with the Queue button (muster's send queue):
 //      its row and its whole-text popover show the chip, never the raw line.
 //   3. A prompt Claude Code recorded inside its paste wrapper
@@ -190,6 +193,41 @@ for (const vp of VIEWPORTS) {
       // …and it stays one: no late duplicate.
       await page.waitForTimeout(1_000);
       await expect(ofIt).toHaveCount(1);
+    });
+
+    test(`a long message the CLI records wrapped settles on its row: one bubble, still one past the settle time (${vp.name})`, async ({ page }) => {
+      // The fake records this window's pastes inside the CLI's paste wrapper.
+      fs.writeFileSync(tr + '.wrap-pastes', '');
+      try {
+        // The page's clock, so the pending bubble's 30 s settle timer
+        // (pendingSentSettleMS) can be passed without waiting it out.
+        await page.clock.install();
+        await openView(page);
+        const head = `a long held message ${vp.name} ${stamp}`;
+        const typed = head + '\n' + Array.from({ length: 40 }, (_, i) => `long line ${i + 1} of a message`).join('\n');
+        await revealBox(page);
+        await page.locator('#mv-input').fill(typed);
+        const hold = await holdSends(page);
+        await page.locator('#mv-send').click();
+        await expect.poll(hold.held, 'the send is parked').toBe(1);
+        await expect(page.locator('#mv-log [data-pending-send]')).toHaveCount(1);
+        hold.release();
+
+        const rowOf = page.locator('#mv-log [data-bubble="user"]').filter({ hasText: head });
+        await expect(rowOf, `the wrapped row lands (muster-mirror log:\n${mirrorLog})`).toHaveCount(1, { timeout: 15_000 });
+        // The row was recorded wrapped: the bubble matched it anyway, at once —
+        // not 30 s later.
+        await expect(page.locator('#mv-log [data-pending-send]'), 'the pending bubble settles on its wrapped row').toHaveCount(0, { timeout: 5_000 });
+        const ofIt = page.locator('#mv-log [data-bubble="user"], #mv-log [data-pending-send]').filter({ hasText: head });
+        await expect(ofIt).toHaveCount(1);
+        expect(await rowOf.innerText()).not.toContain('pasted_content');
+        await expect(rowOf.locator('[data-pasted-content]'), 'a whole-message wrap is drawn inline').toHaveCount(0);
+        // Well past the settle point: still exactly one.
+        await page.clock.fastForward(35_000);
+        await expect(ofIt).toHaveCount(1);
+      } finally {
+        fs.rmSync(tr + '.wrap-pastes', { force: true });
+      }
     });
 
     test(`a message queued with the Queue button shows the attachment's chip, in its row and its whole text (${vp.name})`, async ({ page }) => {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // Claude Code's paste wrapper (`<pasted_content id="…">…</pasted_content
@@ -216,5 +217,25 @@ func TestTheSendQueueDrawsTheChipAndTheFold(t *testing.T) {
 	short := renderString(t, SendQueueList(SendQueueListView{Items: []SendQueueItem{{ID: 6, State: "failed", Preview: "see " + line}}}))
 	if strings.Contains(short, "[attached:") || !strings.Contains(short, "data-attachment-chip") || !strings.Contains(short, ">see</p>") {
 		t.Errorf("a preview-only row: %s", short)
+	}
+}
+
+// TestAWrappedQueuedMessageCutByTheHostStartsWithItsText: the host bounds a
+// queued message to mirror.MaxQueuedText runes, and the CLI wraps a paste
+// from ~960 characters — so a wrapped queued message always arrives without
+// its close. Its row begins with the message itself, not the opening tag or
+// its id (the pending bubble's match reads this text too).
+func TestAWrappedQueuedMessageCutByTheHostStartsWithItsText(t *testing.T) {
+	msg := "\n\n" + wrapped("fb3a", "the real start of it\n"+strings.Repeat("more words here ", 80)) + "\n"
+	cut := mirror.NormalizeQueued([]string{msg})
+	if len(cut) != 1 || !strings.HasSuffix(cut[0], "…") || !strings.HasPrefix(cut[0], `<pasted_content id="fb3a">`) {
+		t.Fatalf("the host's cut is not the fixture's premise: %q", cut)
+	}
+	html := renderString(t, CCQueued(cut))
+	if !strings.Contains(html, `<p class="line-clamp-2 text-xs [overflow-wrap:anywhere]">the real start of it more words here`) {
+		t.Errorf("the row does not begin with the message: %s", html)
+	}
+	if strings.Contains(html, "pasted_content") || strings.Contains(html, "fb3a") {
+		t.Errorf("the row shows the wrapper: %s", html)
 	}
 }

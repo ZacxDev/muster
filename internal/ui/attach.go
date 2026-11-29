@@ -301,9 +301,17 @@ func pastedBlock(body string) g.Node {
 // space folded. A preview that was cut short (ending "…": the host's bound on
 // a queued message, the send queue's preview) can end inside an attachment
 // line, which then no longer parses: "[attached: " with no "]" after it, at
-// the end, is dropped, leaving the "…".
+// the end, is dropped, leaving the "…"; and so is a paste wrapper's opening
+// tag at the start whose close the cut removed.
 func messageSnippet(s string) (string, []uploads.Ref) {
 	s = cctranscript.PastedPlainText(s)
+	// Cut before its block's close (a queued message's bound falls inside
+	// every wrapped one): the opening tag left unread is not shown, so the
+	// preview — and the pending bubble's match against it — begins with the
+	// message itself.
+	if strings.HasSuffix(s, "…") {
+		s, _ = cctranscript.CutLeadingPastedOpenTag(s)
+	}
 	refs := uploads.FindRefs(s)
 	var b strings.Builder
 	at := 0

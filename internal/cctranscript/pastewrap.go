@@ -143,19 +143,23 @@ type PastedSegment struct {
 // Segments are in order, adjacent plain runs never split, and empty plain
 // runs are omitted (an empty Pasted body is kept: it was a block). nil for
 // "".
+//
+// 🔴 LINEAR IN len(s): it runs on every render of a message (and on every poll
+// of the send queue), over text anyone can paste. Every closing tag is read
+// ONCE, up front, into per-id position lists; finding a block's close is then
+// a cursor that only moves forward (opening tags are met in order), so an
+// adversarial run of unclosed opens or of mismatched pairs costs one pass, not
+// one scan to the end per open (measured before: 1 MB of unclosed opens took
+// 10.4 s).
 func SplitPastedContent(s string) []PastedSegment {
 	var out []PastedSegment
 	plain := func(t string) {
 		if t == "" {
 			return
 		}
-		t = UnescapePastedContentTag(t)
-		if n := len(out); n > 0 && !out[n-1].Pasted {
-			out[n-1].Text += t
-			return
-		}
-		out = append(out, PastedSegment{Text: t})
+		out = append(out, PastedSegment{Text: UnescapePastedContentTag(t)})
 	}
+	closes := readPastedCloses(s)
 	const openTag = "<pasted_content"
 	at := 0 // the start of what is not yet a segment
 	for from := 0; ; {
@@ -169,20 +173,35 @@ func SplitPastedContent(s string) []PastedSegment {
 			from = start + len(openTag)
 			continue
 		}
-		bodyEnd, next, ok := pastedCloseTag(s, bodyAt, id)
+		bodyEnd, next, ok := closes.first(bodyAt, id)
 		if !ok {
 			from = start + len(openTag)
 			continue
 		}
 		plain(s[at:start])
 		body := s[bodyAt:bodyEnd]
-		body = strings.TrimPrefix(body, "\n")
-		body = strings.TrimSuffix(body, "\n")
+		body = trimEdgeNewline(body)
 		out = append(out, PastedSegment{Text: UnescapePastedContentTag(body), Pasted: true})
 		at, from = next, next
 	}
 	plain(s[at:])
 	return out
+}
+
+// trimEdgeNewline removes ONE newline — LF or CRLF — at each end of a block's
+// body: the ones the CLI writes after the opening tag and before the closing.
+func trimEdgeNewline(body string) string {
+	if !strings.HasPrefix(body, "\r\n") {
+		body = strings.TrimPrefix(body, "\n")
+	} else {
+		body = body[2:]
+	}
+	if !strings.HasSuffix(body, "\r\n") {
+		body = strings.TrimSuffix(body, "\n")
+	} else {
+		body = body[:len(body)-2]
+	}
+	return body
 }
 
 // pastedOpenTag reads the rest of an opening tag whose `<pasted_content` ends
@@ -206,29 +225,84 @@ func pastedOpenTag(s string, i int) (id string, bodyAt int, ok bool) {
 	return rest[:n], i + len(` id="`) + n + len(`">`), true
 }
 
-// pastedCloseTag finds the first closing tag at or after i that ends a block
-// opened with id: `</pasted_content id="ID">` with the same id, or a plain
-// `</pasted_content>`. It returns where the body ends and where the text after
-// the tag begins. A block opened with no id is ended only by a plain close.
-func pastedCloseTag(s string, i int, id string) (bodyEnd, next int, ok bool) {
+// pastedCloses is every well-formed closing tag of a prompt, by kind: the
+// plain `</pasted_content>` ones and, per id, the `</pasted_content
+// id="ID">` ones — each a list of [start, end) in order, with a cursor.
+type pastedCloses struct {
+	plain closeList
+	byID  map[string]*closeList
+}
+
+type closeList struct {
+	at  [][2]int
+	cur int
+}
+
+// next is the first close in l starting at or after pos. Calls must not ask
+// for an earlier pos than before (the cursor only moves forward).
+func (l *closeList) next(pos int) ([2]int, bool) {
+	for l.cur < len(l.at) && l.at[l.cur][0] < pos {
+		l.cur++
+	}
+	if l.cur == len(l.at) {
+		return [2]int{}, false
+	}
+	return l.at[l.cur], true
+}
+
+// readPastedCloses reads every closing tag of s, once.
+func readPastedCloses(s string) *pastedCloses {
 	const closeTag = "</pasted_content"
-	for from := i; ; {
+	c := &pastedCloses{byID: map[string]*closeList{}}
+	for from := 0; ; {
 		j := strings.Index(s[from:], closeTag)
 		if j < 0 {
-			return 0, 0, false
+			return c
 		}
 		at := from + j
-		rest := s[at+len(closeTag):]
-		if strings.HasPrefix(rest, ">") {
-			return at, at + len(closeTag) + 1, true
+		i := at + len(closeTag)
+		from = i
+		if strings.HasPrefix(s[i:], ">") {
+			c.plain.at = append(c.plain.at, [2]int{at, i + 1})
+			continue
 		}
-		if id != "" {
-			if tail := ` id="` + id + `">`; strings.HasPrefix(rest, tail) {
-				return at, at + len(closeTag) + len(tail), true
+		rest, ok := strings.CutPrefix(s[i:], ` id="`)
+		if !ok {
+			continue
+		}
+		n := 0
+		for n < len(rest) && isTagNameByte(rest[n]) {
+			n++
+		}
+		if n == 0 || !strings.HasPrefix(rest[n:], `">`) {
+			continue
+		}
+		id := rest[:n]
+		l := c.byID[id]
+		if l == nil {
+			l = &closeList{}
+			c.byID[id] = l
+		}
+		end := i + len(` id="`) + n + len(`">`)
+		l.at = append(l.at, [2]int{at, end})
+		from = end
+	}
+}
+
+// first finds the first closing tag at or after pos that ends a block opened
+// with id: `</pasted_content id="ID">` with the same id, or a plain
+// `</pasted_content>`. It returns where the body ends and where the text after
+// the tag begins. A block opened with no id is ended only by a plain close.
+func (c *pastedCloses) first(pos int, id string) (bodyEnd, next int, ok bool) {
+	best, found := c.plain.next(pos)
+	if id != "" {
+		if l := c.byID[id]; l != nil {
+			if m, ok := l.next(pos); ok && (!found || m[0] < best[0]) {
+				best, found = m, true
 			}
 		}
-		from = at + len(closeTag)
 	}
+	return best[0], best[1], found
 }
 
 // PastedPlainText is s as SplitPastedContent reads it, joined back into one
@@ -258,4 +332,23 @@ func IsPastedOpenTagLine(line string) bool {
 	}
 	_, at, ok := pastedOpenTag(line, len(line)-len(rest))
 	return ok && at == len(line)
+}
+
+// CutLeadingPastedOpenTag is s without an opening tag of the paste wrapper at
+// its start (white space before and after it too), and whether there was one.
+// For a message CUT SHORT before its block's close (a queued message the host
+// bounds to mirror.MaxQueuedText, which the CLI wraps from ~960 characters):
+// SplitPastedContent cannot read that block, so its opening tag would lead the
+// preview.
+func CutLeadingPastedOpenTag(s string) (string, bool) {
+	t := strings.TrimLeft(s, " \t\r\n")
+	rest, ok := strings.CutPrefix(t, "<pasted_content")
+	if !ok {
+		return s, false
+	}
+	_, at, ok := pastedOpenTag(t, len(t)-len(rest))
+	if !ok {
+		return s, false
+	}
+	return strings.TrimLeft(t[at:], " \t\r\n"), true
 }

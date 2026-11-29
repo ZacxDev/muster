@@ -2,7 +2,9 @@ package cctranscript
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestSplitPastedContent pins the view's reading of the CLI's paste wrapper
@@ -56,6 +58,9 @@ func TestSplitPastedContent(t *testing.T) {
 		{"the CLI's escaping is undone after the split, never a delimiter",
 			"<pasted_content id=\"a\">\nsee <\\/pasted_content id=\"a\"> here\n</pasted_content id=\"a\"> and <\\pasted_content>",
 			[]PastedSegment{P("see </pasted_content id=\"a\"> here"), T(" and <pasted_content>")}},
+		{"CRLF at the body's edges is the CLI's, trimmed once",
+			"<pasted_content id=\"r\">\r\nbody\r\nmore\r\n</pasted_content id=\"r\">",
+			[]PastedSegment{P("body\r\nmore")}},
 		{"empty block is kept",
 			"<pasted_content id=\"e\">\n</pasted_content id=\"e\">",
 			[]PastedSegment{P("")}},
@@ -76,6 +81,40 @@ func TestPastedPlainText(t *testing.T) {
 	} {
 		if got := PastedPlainText(in); got != want {
 			t.Errorf("PastedPlainText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestSplitPastedContentIsLinear: adversarial input — a megabyte of opening
+// tags no close ends, and of pairs whose ids never match — is read in one
+// pass. Quadratic, the first took 10.4 s (measured at 1b25bd6d4); the bound
+// is generous for a slow, -race CI runner, and far below that.
+func TestSplitPastedContentIsLinear(t *testing.T) {
+	for name, in := range map[string]string{
+		"unclosed opens":      strings.Repeat(`<pasted_content id="a">x`, 1<<20/24),
+		"mismatched pairs":    strings.Repeat(`<pasted_content id="a">x</pasted_content id="b">`, 1<<20/48),
+		"bare opens, id ends": strings.Repeat(`<pasted_content>x</pasted_content id="z">`, 1<<20/42),
+	} {
+		start := time.Now()
+		segs := SplitPastedContent(in)
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: %d bytes took %v", name, len(in), d)
+		}
+		if len(segs) != 1 || segs[0].Pasted {
+			t.Errorf("%s: %d segments; want the one plain run", name, len(segs))
+		}
+	}
+}
+
+func TestCutLeadingPastedOpenTag(t *testing.T) {
+	for in, want := range map[string]string{
+		` <pasted_content id="fb3a"> the message…`: "the message…",
+		"<pasted_content>\nbody":                   "body",
+		"no tag <pasted_content id=\"a\">":         "no tag <pasted_content id=\"a\">",
+		`<pasted_content id=""> x`:                 `<pasted_content id=""> x`,
+	} {
+		if got, _ := CutLeadingPastedOpenTag(in); got != want {
+			t.Errorf("CutLeadingPastedOpenTag(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
