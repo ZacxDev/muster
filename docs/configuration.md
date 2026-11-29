@@ -478,7 +478,8 @@ Each setting is also a flag (`-url`, `-token-file`, …). See
 
 See [cli.md](cli.md). The CLI looks for each setting in three places, from
 lowest to highest priority: `~/.muster/muster.env`, then the environment, then
-flags.
+flags. A token from the env file is sent only to that file's own
+`MUSTER_API_URL` ([cli.md](cli.md#configuration)).
 
 | variable | default | required | what it does |
 |---|---|---|---|
