@@ -864,10 +864,12 @@ func (s *Server) setGoTrueKnownDevice(w http.ResponseWriter, uid int64) {
 		Secure:   true,
 		MaxAge:   int(knownDeviceTTL / time.Second),
 	})
+	s.setSigninDeviceCookie(w, u)
 }
 
 // clearGoTrueKnownDevice drops this browser's device cookie: a gotrue sign-out
-// ends what it vouched for. (Password mode keeps its cookie across a sign-out:
+// ends what it vouched for. The throttle-only muster_signin_device stays
+// (signinDeviceCookieName). (Password mode keeps its cookie across a sign-out:
 // there it is the sign-in throttle's exemption, known_device.go.)
 func (s *Server) clearGoTrueKnownDevice(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{

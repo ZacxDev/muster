@@ -62,18 +62,90 @@ Supabase auth server.
   GoTrue keys its own per-address limits on the client address muster sends it
   (`X-Muster-Client-IP`), and behind an undeclared proxy every user would share
   one ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
-- **Throttling** is per account: 3 free failures, then a backoff that doubles up
-  to 5 minutes. Failures are also counted per client address (10 in 10
-  minutes). That count never refuses a correct password or passkey: past it,
-  a wrong attempt is answered 429, and an attempt at an email that is not a
-  muster account is refused without asking GoTrue. The admin claim's failures
-  count the same way (429 past it). Passkey sign-in challenges are never
-  refused per address (the sign-in page fetches one on every load, and a
-  shared address must not lose passkey sign-in). GoTrue's own per-address
-  limit bounds how many one client can mint. muster remembers the challenges
-  it issued in one table of at most 8192, oldest dropped, and a passkey
-  verify naming a challenge it does not hold is refused without asking
-  GoTrue.
+- **Throttling** is per account and client address, with a ceiling per
+  account, and never needs configuring. See
+  [Sign-in throttling](#sign-in-throttling).
+
+### Sign-in throttling
+
+gotrue mode is built to be safe on the open internet with no settings: a
+stranger who knows your email cannot keep you out, and guessing is bounded.
+
+| what is counted | key | the limit | what happens past it |
+|---|---|---|---|
+| failed password sign-ins | the account **and** the client address (an IPv6 address counts as its /64) | 3 free, then a wait that doubles from 2 s to 5 minutes | that address waits before trying that account again; the right password **from another address** still signs in |
+| failed password sign-ins | the account | 50 in any hour (a sliding count), from all addresses together | every attempt at that account waits until the count falls back under 50, except from a browser that signed in to it before or an address that signed in to it in the last 30 days |
+| failed sign-ins of any kind | the client address | 10 in 10 minutes | a wrong attempt is answered 429, and an email that is not a muster account is refused without asking GoTrue. A correct password or passkey is still admitted |
+| step-up confirms (password or passkey) | the signed-in user | 3 free, then a wait that doubles to 5 minutes | that user's confirms wait. Sign-in failures never count here |
+| passkey sign-in prompts | the client address, by GoTrue | GoTrue's `GOTRUE_RATE_LIMIT_PASSKEY` (30 per 5 minutes, burst 30) | GoTrue answers 429; the password form still works |
+| passkey re-proof prompts (step-up, card decisions, the enrolment proof) | the signed-in user, by GoTrue | the same GoTrue limit, in a bucket of the user's own | GoTrue answers 429 |
+
+- **One attacker cannot lock you out.** Failures from one address only make
+  that address wait. On its own it reaches 22 failures in its first
+  hour and 12 an hour after, well under the account's ceiling.
+- **A many-address attack is bounded per account.** At 50 failures in the
+  last hour the account refuses every attempt, without asking GoTrue, until
+  the count falls back under 50, except from a browser that signed in to that
+  account before or an address that signed in to it in the last 30 days. The
+  count slides, so failures just before and just after the turn of an hour
+  count together.
+- **An email that is not an account is counted the same way** (per address,
+  and a ceiling per email), so the answers do not tell an attacker which
+  emails have accounts.
+- **Your own browser still gets in.** Every sign-in gives the browser a
+  throttle-only device cookie, `muster_signin_device`, signed for your
+  account. A browser carrying it is counted on its own and is not held to the
+  ceiling, and the cookie stays when you sign out (it admits nothing; it only
+  lets that browser past the ceiling). A wrong password from it still counts,
+  and a password reset or disabling the account stops every older one from
+  counting. (`muster_device`, which [the muster app](#sign-in-with-the-muster-app)
+  sign-in reads, is still cleared on sign-out; a browser holding only an older
+  `muster_device` passes the ceiling too until it signs in again.)
+- **Addresses you signed in from get in.** An address (IPv6: its /64) that
+  signed in to the account with a password in the last 30 days passes the
+  ceiling, so a new browser at home or at the office still signs in. muster
+  remembers the last 8 such addresses per account.
+- **A step-up is never blocked by strangers.** Confirming it's you while
+  signed in has its own count, keyed on you. Anonymous failures at your email
+  change nothing there, and your failed confirms do not throttle sign-in.
+- **Passkey sign-in** has no account to key on before GoTrue answers, so
+  its prompts are limited per address by GoTrue alone. muster does not limit
+  them itself: the sign-in page asks for one on every load (autofill needs one
+  at once), so a muster limit per address would be spent by page views, and
+  everyone behind an office or carrier NAT would lose passkey sign-in
+  together. muster remembers the prompts it issued in one table of at most
+  8192, oldest dropped, and a verify naming one it does not hold is refused
+  without asking GoTrue.
+- **A passkey re-proof is never blocked by strangers.** The prompts for a
+  step-up confirm, a card decision and the enrolment proof are made for a
+  signed-in person, and muster has GoTrue count them under that person, not
+  under the address. Anonymous prompts from your address cannot use them up.
+  A session (yours, or one stolen from you) still gets only your one
+  allowance, wherever it connects from.
+- **What is left.** Three attacking addresses (IPv6: /64s) at full speed
+  reach the ceiling in a first hour, and five keep it there for as long as
+  they run. While they do, signing in from a **new browser at a new address**
+  (neither has signed in to the account before, the address not in the last
+  30 days) is refused until the attack stops. Every other way in still works. A shared address (an office, a carrier NAT) shares its
+  per-address counts: a flood of passkey prompts from it can use up GoTrue's
+  limit for passkey sign-in there (the password still works, and so does every
+  signed-in passkey re-proof), and a flood of failures makes wrong passwords
+  from it answer 429, but never refuses a correct password.
+- **GoTrue's limits count a /64 too.** The rate-limit key muster sends GoTrue
+  (`X-Muster-Client-IP`) is an IPv6 client's /64, not its full address, so
+  GoTrue's per-address limits cannot be walked inside one /64. Audit rows and
+  logs keep the full address.
+- **GoTrue's own limits must be keyed on the client.** Set
+  `GOTRUE_RATE_LIMIT_HEADER: X-Muster-Client-IP` on your GoTrue (the Compose
+  recipe below and the Helm chart's bundled GoTrue do). Without it GoTrue
+  applies none of its per-address limits. Set `GOTRUE_PASSWORD_MIN_LENGTH:
+  "12"` too, muster's own floor (GoTrue's default is 6).
+- **All of it depends on muster telling clients apart.** Behind a proxy that
+  is not declared (`MUSTER_TRUSTED_PROXIES`), every client has the proxy's
+  address and the per-address counts become one bucket. Declare the proxy
+  ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
+  `MUSTER_DIRECT_CLIENTS=1` with an `https` `MUSTER_PUBLIC_URL` is warned at
+  boot for exactly this reason.
 
 ### What happens when you sign in (both modes)
 

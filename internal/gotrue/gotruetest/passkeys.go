@@ -41,6 +41,48 @@ type challenge struct {
 	expires      time.Time
 }
 
+// LimitPasskeyOptions turns on GoTrue v2.197.0's passkey limiter, keyed as
+// the real one is: POST /passkeys/authentication/options only (not verify, not
+// registration), a token bucket per value of the rate-limit header
+// (gotrue.ClientIPHeader: GOTRUE_RATE_LIMIT_HEADER), burst 30, refilled at
+// perFiveMinutes per 5 minutes (GOTRUE_RATE_LIMIT_PASSKEY; apilimiter
+// newLimiterPer5mOver1h) on the fake's clock, answering 429
+// over_request_rate_limit. Off by default.
+func (f *Fake) LimitPasskeyOptions(perFiveMinutes float64) {
+	f.mu.Lock()
+	f.passkeyRate = perFiveMinutes
+	f.passkeyBuckets = map[string]*passkeyBucket{}
+	f.mu.Unlock()
+}
+
+type passkeyBucket struct {
+	tokens float64
+	at     time.Time
+}
+
+// passkeyLimitedLocked spends one token of key's bucket; true when it had none.
+func (f *Fake) passkeyLimitedLocked(key string) bool {
+	if f.passkeyBuckets == nil {
+		return false
+	}
+	now := f.nowLocked()
+	b := f.passkeyBuckets[key]
+	if b == nil {
+		b = &passkeyBucket{tokens: 30, at: now}
+		f.passkeyBuckets[key] = b
+	}
+	b.tokens += now.Sub(b.at).Seconds() * f.passkeyRate / 300
+	if b.tokens > 30 {
+		b.tokens = 30
+	}
+	b.at = now
+	if b.tokens < 1 {
+		return true
+	}
+	b.tokens--
+	return false
+}
+
 // EnablePasskeys turns GOTRUE_PASSKEY_ENABLED on (off by default, as in GoTrue).
 func (f *Fake) EnablePasskeys() {
 	f.mu.Lock()
@@ -221,6 +263,10 @@ func (f *Fake) passkeyRoute(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	switch {
 	case r.Method == http.MethodPost && p == "/passkeys/authentication/options":
+		if f.passkeyLimitedLocked(r.Header.Get(gotrue.ClientIPHeader)) {
+			writeErr(w, 429, "over_request_rate_limit", "Request rate limit reached")
+			return
+		}
 		id, ch := f.newChallengeLocked(false, "")
 		writeJSON(w, 200, map[string]any{"challenge_id": id, "expires_at": f.nowLocked().Add(5 * time.Minute).Unix(),
 			"options": map[string]any{"challenge": ch, "timeout": 300000, "rpId": "localhost", "userVerification": "preferred"}})

@@ -434,6 +434,104 @@ func TestDoctorFollowsTheTenant(t *testing.T) {
 	}
 }
 
+// noTokenTo: h was asked (POSITIVE CONTROL: the doctor did reach it), and
+// none of its requests carried a credential.
+func noTokenTo(t *testing.T, h *harness) {
+	t.Helper()
+	if len(h.requests()) == 0 {
+		t.Errorf("positive control: the server was never asked")
+	}
+	for _, r := range h.requests() {
+		if r.auth != "" {
+			t.Errorf("🔴 %s %s carried %q", r.method, r.uri, r.auth)
+		}
+	}
+}
+
+// fileTokenNotSentNote is the one line doctor prints when it runs without the
+// env file's token (doctor.go, noFileToken).
+const fileTokenNotSentNote = "doctor: the token in ~/.muster/muster.env is not sent to "
+
+// TestDoctorRunsWithoutAFileTokenForAnotherServer: `doctor --api-url <hub>`,
+// as a joining machine runs it (install.sh's join, INSTALL.md's other
+// machines, the chart's notes), with a muster.env whose token is ANOTHER
+// server's. Every other verb refuses that (exit 2); the doctor instead runs
+// WITHOUT the token: the hub is asked with no credential, the server-side
+// checks SKIP, it exits 0, and one line says the token was not sent. The
+// control: --api-url the file's own server sends the file's token.
+func TestDoctorRunsWithoutAFileTokenForAnotherServer(t *testing.T) {
+	doc := `{"auth_mode":"password","hook_token_armed":true,"push":true,"dictation":true,"mirror":{"enabled":false,"hosts":[]}}`
+	skip := []string{"--skip", "server,manifest,sign-in,push,dictation"}
+	f := newLeakFixture(t)
+	f.alien.json("GET /api/doctor", http.StatusOK, doc)
+	got := f.run(map[string]string{}, append([]string{"doctor", "--api-url", f.alien.srv.URL}, skip...)...)
+	if got.code != exitOK || !strings.Contains(got.stderr, fileTokenNotSentNote+f.alien.srv.URL) {
+		t.Fatalf("exit %d stderr=%q, want 0 and the not-sent line", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stderr, "SKIP  hook-token") {
+		t.Errorf("hook-token did not SKIP:\n%s", got.stderr)
+	}
+	noTokenTo(t, f.alien)
+	if n := len(f.dflt.requests()); n != 0 {
+		t.Errorf("the file's own server received %d request(s), want none", n)
+	}
+	if strings.Contains(got.stderr+got.stdout, defaultTok) {
+		t.Errorf("output echoes the token")
+	}
+	// Control: the same doctor at the file's own URL presents its token.
+	g := newLeakFixture(t)
+	g.dflt.json("GET /api/doctor", http.StatusOK, doc)
+	got = g.run(map[string]string{}, append([]string{"doctor", "--api-url", g.dflt.srv.URL}, skip...)...)
+	if strings.Contains(got.stderr, fileTokenNotSentNote) {
+		t.Errorf("control: the not-sent line at the file's own URL:\n%s", got.stderr)
+	}
+	var hit bool
+	for _, r := range g.dflt.requests() {
+		hit = hit || (r.uri == "/api/doctor" && r.auth == "Bearer "+defaultTok)
+	}
+	if !hit {
+		t.Errorf("control: the file's server got %v, want /api/doctor with its token", g.dflt.requests())
+	}
+}
+
+// TestDoctorDeployEnvURLWithoutItsTokenOnTheZeroTouchPath: with one env file
+// only, a --deploy-env URL with no MUSTER_HOOK_TOKEN, when the env file's
+// token is another server's, runs WITHOUT that token (a file token goes only
+// to the file's own URL; the doctor does not refuse) and says so; when the
+// deploy URL IS the file's server, the file's token is used (the control).
+func TestDoctorDeployEnvURLWithoutItsTokenOnTheZeroTouchPath(t *testing.T) {
+	doc := `{"auth_mode":"password","hook_token_armed":true,"push":true,"dictation":true,"mirror":{"enabled":false,"hosts":[]}}`
+	skip := []string{"--skip", "server,manifest,sign-in,push,dictation"}
+	f := newLeakFixture(t)
+	deploy := filepath.Join(t.TempDir(), "deploy.env")
+	if err := os.WriteFile(deploy, []byte("MUSTER_PUBLIC_URL="+f.alien.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := f.run(map[string]string{}, append([]string{"doctor", "--deploy-env", deploy}, skip...)...)
+	noTokenTo(t, f.alien)
+	if n := len(f.dflt.requests()); n != 0 {
+		t.Errorf("the file's own server received %d request(s), want none", n)
+	}
+	if got.code != exitOK || !strings.Contains(got.stderr, fileTokenNotSentNote+f.alien.srv.URL) {
+		t.Errorf("exit %d stderr=%q, want 0 and the not-sent line", got.code, got.stderr)
+	}
+
+	g := newLeakFixture(t)
+	g.dflt.json("GET /api/doctor", http.StatusOK, doc)
+	deploy2 := filepath.Join(t.TempDir(), "deploy.env")
+	if err := os.WriteFile(deploy2, []byte("MUSTER_PUBLIC_URL="+g.dflt.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.run(map[string]string{}, append([]string{"doctor", "--deploy-env", deploy2}, skip...)...)
+	var hit bool
+	for _, r := range g.dflt.requests() {
+		hit = hit || (r.uri == "/api/doctor" && r.auth == "Bearer "+defaultTok)
+	}
+	if !hit || len(g.alien.requests()) != 0 {
+		t.Errorf("control: default got %v, alien %d request(s)", g.dflt.requests(), len(g.alien.requests()))
+	}
+}
+
 // TestDoctorDeployEnvURLWithoutItsTokenIsRefusedOffTheZeroTouchPath: a
 // --deploy-env file that sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN would
 // pair that URL with the selected tenant's token. Off the zero-touch path that

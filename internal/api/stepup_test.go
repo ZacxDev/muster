@@ -337,10 +337,12 @@ func TestTheConfirmIsSameOriginAndNeedsASession(t *testing.T) {
 	}
 }
 
-// TestTheConfirmIsThrottledLikeSignIn: it shares the sign-in limiter, keyed on
-// the session's ACCOUNT. After accountFreeFailures wrong passwords the next
-// attempt — even the right password — is 429 WITHOUT asking GoTrue, and /login
-// for the same account is throttled by the same record.
+// TestTheConfirmIsThrottledLikeSignIn: it has the sign-in backoff, keyed on
+// the session's USER whatever the address. After accountFreeFailures wrong
+// passwords the next attempt — even the right password, from another address —
+// is 429 WITHOUT asking GoTrue. It is its own count: /login for the same
+// account is not throttled by it (a held session's failures must not lock the
+// owner out of signing in, nor the other way round).
 func TestTheConfirmIsThrottledLikeSignIn(t *testing.T) {
 	r := newStepUpRig(t)
 	at, rt, _ := r.fake.Mint(r.owner)
@@ -359,8 +361,8 @@ func TestTheConfirmIsThrottledLikeSignIn(t *testing.T) {
 		t.Fatal("a throttled confirm still asked GoTrue")
 	}
 	lw := do(r.edge, http.MethodPost, "/login", url.Values{"email": {"owner@example.com"}, "password": {stepUpOwnerPW}}, fromIP("198.51.100.98"))
-	if lw.Code != http.StatusTooManyRequests {
-		t.Fatalf("/login for the same account after confirm failures: %d, want 429 (one limiter)", lw.Code)
+	if lw.Code != http.StatusSeeOther {
+		t.Fatalf("/login for the same account after confirm failures: %d, want 303 (the confirm has its own count)", lw.Code)
 	}
 	// Control: once the backoff has passed, the right password confirms.
 	r.fake.Advance(accountBackoffMax)

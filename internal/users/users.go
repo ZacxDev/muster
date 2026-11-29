@@ -612,8 +612,8 @@ func LockCredentialsTx(ctx context.Context, tx pgx.Tx, id int64) error {
 }
 
 // IDByEmail returns the id of the user whose email is email (case-folded), and
-// whether there is one. The sign-in limiter keys a KNOWN account's backoff on
-// this id (internal/api/signin_limiter.go).
+// whether there is one. The sign-in limiter keys a KNOWN account's ceiling and
+// its (account, address) backoff on this id (internal/api/signin_limiter.go).
 func (s *PGStore) IDByEmail(ctx context.Context, email string) (int64, bool, error) {
 	var id int64
 	err := s.pool.QueryRow(sys(ctx), `SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person'`, strings.TrimSpace(email)).Scan(&id)
