@@ -77,13 +77,14 @@ a heartbeat can be read:
 - Rows are deleted after **180 days**.
 - Its only read side is aggregate counts (installs and active hosts per day, by
   version and deploy mode, for the last 1-90 days) behind a bearer token, for
-  the maintainers. No install id is ever served.
+  the maintainers: as JSON (`GET /v1/stats`) or as a plain HTML table
+  (`GET /v1/stats/page`). No install id is ever served.
 
 ### Running your own
 
 `muster-ping-collector` needs a Postgres database (`DATABASE_URL`) and listens
 on `MUSTER_PING_LISTEN` (default `:8080`); `MUSTER_PING_STATS_TOKEN` turns on
-`GET /v1/stats` ([configuration.md](configuration.md#muster-ping-collector-the-usage-pings-collector)).
+`GET /v1/stats` and `GET /v1/stats/page` ([configuration.md](configuration.md#muster-ping-collector-the-usage-pings-collector)).
 It ships in muster's own image as `/muster-ping-collector` (like the preview
 gateway): run that image with it as the command, for example
 

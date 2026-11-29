@@ -14,11 +14,9 @@ package pingcollector
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -85,11 +83,13 @@ func (s *Server) now() time.Time {
 	return time.Now()
 }
 
-// Handler serves POST /v1/ping, GET /v1/stats and GET /healthz.
+// Handler serves POST /v1/ping, GET /v1/stats (JSON), GET /v1/stats/page
+// (the same numbers as an HTML table) and GET /healthz.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/ping", s.ping)
 	mux.HandleFunc("GET /v1/stats", s.stats)
+	mux.HandleFunc("GET /v1/stats/page", s.statsPage)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
 }
@@ -141,36 +141,4 @@ func (s *Server) maybePrune(ctx context.Context, now time.Time) {
 	if due {
 		_ = s.Store.Prune(ctx, day(now.Add(-Retention)))
 	}
-}
-
-func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
-	if s.StatsToken == "" {
-		http.NotFound(w, r)
-		return
-	}
-	got := []byte(r.Header.Get("Authorization"))
-	want := []byte("Bearer " + s.StatsToken)
-	if subtle.ConstantTimeCompare(got, want) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	days := 30
-	if v := r.URL.Query().Get("days"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > MaxStatsDays {
-			http.Error(w, "days must be 1-"+strconv.Itoa(MaxStatsDays), http.StatusBadRequest)
-			return
-		}
-		days = n
-	}
-	to := day(s.now())
-	from := to.AddDate(0, 0, -(days - 1))
-	st, err := s.Store.Stats(r.Context(), from, to)
-	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(st)
 }

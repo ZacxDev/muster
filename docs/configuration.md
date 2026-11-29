@@ -693,7 +693,7 @@ muster itself never runs it.
 |---|---|---|---|
 | `DATABASE_URL` | none | yes | Postgres for its one table, `usage_pings`, created at start. Its own database: it shares nothing with muster's. |
 | `MUSTER_PING_LISTEN` | `:8080` | no | The listen address. |
-| `MUSTER_PING_STATS_TOKEN` | none (stats off) | no | The bearer token `GET /v1/stats` requires, at least 32 characters. Unset, `/v1/stats` answers 404. |
+| `MUSTER_PING_STATS_TOKEN` | none (stats off) | no | The bearer token `GET /v1/stats` (JSON) and `GET /v1/stats/page` (the same numbers as an HTML table) require, at least 32 characters. Unset, both answer 404. |
 
 ## Test and e2e harness
 

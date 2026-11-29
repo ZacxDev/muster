@@ -9,6 +9,8 @@
 //	                 installs and active hosts per day, by version and deploy
 //	                 mode. Needs `Authorization: Bearer $MUSTER_PING_STATS_TOKEN`;
 //	                 with no token set it is off (404).
+//	GET  /v1/stats/page  the same numbers as one HTML table, behind the same
+//	                 token (no script, nothing loaded from elsewhere).
 //	GET  /healthz    ok.
 //
 // It keeps one row per install id, kind and UTC day — the payload's fields
@@ -19,7 +21,7 @@
 //
 //	DATABASE_URL              Postgres for the one table it creates (required)
 //	MUSTER_PING_LISTEN        listen address (default :8080)
-//	MUSTER_PING_STATS_TOKEN   bearer token for /v1/stats ("" = /v1/stats off)
+//	MUSTER_PING_STATS_TOKEN   bearer token for /v1/stats and /v1/stats/page ("" = both off)
 package main
 
 import (
