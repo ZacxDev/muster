@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/cctranscript"
 )
 
@@ -169,8 +170,8 @@ var musterToolLabels = map[string]string{
 // The prefixes a runtime puts on one of muster's MCP tools: Claude Code's
 // mcp__<server>__ and opencode's <server>_, for the server named "muster".
 const (
-	claudeCodeMusterPrefix = "mcp__muster__"
-	openCodeMusterPrefix   = "muster_"
+	claudeCodeMusterPrefix = agents.ClaudeCodeMusterPrefix
+	openCodeMusterPrefix   = agents.OpenCodeMusterPrefix
 )
 
 // MusterToolIs reports whether a stored chief call named name is muster's
@@ -186,7 +187,7 @@ const (
 // its question was drawn as a plain "Asked you a question" row with no
 // buttons — no way to answer it in the chat.
 func MusterToolIs(name, base string) bool {
-	return name == base || name == claudeCodeMusterPrefix+base || name == openCodeMusterPrefix+base
+	return agents.MusterToolIs(name, base)
 }
 
 // MusterToolBase is name's tool in muster's own namespace — mcp__muster__…

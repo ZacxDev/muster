@@ -25,8 +25,9 @@ package chiefusage
 
 import (
 	"context"
-	"strings"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
 )
 
 // Trigger kinds: what started a chief turn (chief_turn_usage.trigger).
@@ -116,13 +117,10 @@ var toolOutcomes = map[string]string{
 // a rule for it was a route).
 var outcomeRank = map[string]int{OutcomeRouted: 0, OutcomeTask: 1, OutcomeAsk: 2, OutcomeSettled: 3, OutcomeRuleProposed: 4, OutcomeOther: 5}
 
-// mcpPrefix is how a Claude Code chief names muster's tools (its MCP server
-// is called muster).
-const mcpPrefix = "mcp__muster__"
-
-// OutcomeOf is the outcome of a turn that called tools (by name, in either
-// spelling: bare, or mcp__muster__-prefixed) and failed or not, and whether
-// one of its calls proposed a rule.
+// OutcomeOf is the outcome of a turn that called tools (by name, in any
+// runtime's spelling: bare, Claude Code's mcp__muster__…, opencode's muster_…
+// — agents.MusterToolTrim, the one rule) and failed or not, and whether one of
+// its calls proposed a rule.
 func OutcomeOf(tools []string, failed bool) (string, bool) {
 	if failed {
 		return OutcomeFailed, hasRuleProposal(tools)
@@ -130,7 +128,7 @@ func OutcomeOf(tools []string, failed bool) (string, bool) {
 	out := OutcomeOther
 	proposed := false
 	for _, t := range tools {
-		o, ok := toolOutcomes[strings.TrimPrefix(t, mcpPrefix)]
+		o, ok := toolOutcomes[agents.MusterToolTrim(t)]
 		if !ok {
 			continue
 		}
@@ -146,7 +144,7 @@ func OutcomeOf(tools []string, failed bool) (string, bool) {
 
 func hasRuleProposal(tools []string) bool {
 	for _, t := range tools {
-		if strings.TrimPrefix(t, mcpPrefix) == RuleProposeTool {
+		if agents.MusterToolIs(t, RuleProposeTool) {
 			return true
 		}
 	}

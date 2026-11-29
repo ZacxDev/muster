@@ -132,7 +132,8 @@ func isSizeQuery(cmd []string) bool {
 	if _, oc := agents.TerminalLane(lane).Opencode(); lane != "" && !agents.IsCCLaneID(lane) && !oc {
 		return false
 	}
-	return endsWith(cmd, agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane)))
+	size, err := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane))
+	return err == nil && endsWith(cmd, size)
 }
 
 // endsWith reports whether cmd ends with tail: muster prefixes every exec with

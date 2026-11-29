@@ -177,3 +177,27 @@ func TestTmuxAnOpencodeTerminalIsWatchedReapedAndStoppedWithItsLane(t *testing.T
 		t.Fatal("the lane stopped and its TUI's tmux session is still there")
 	}
 }
+
+// TestTmuxAClaudeLaneThatIsNotRunningSaysSo: a claude-code chat whose
+// `cc-<lane>` is not there (no turn since a restart, evicted at the cap) shows
+// a plain line from muster's attach, not tmux's "can't find session" — on a
+// server where the primary `cc` IS running, so the attach did reach ccd's
+// tmux. The opencode lane's attach (which muster starts first) and the
+// primary's keep tmux's own answer.
+func TestTmuxAClaudeLaneThatIsNotRunningSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(filepath.Dir(innerSocketIn(t, dir)), "ccd-named")
+	lane := agents.TerminalLane(agents.CCLaneID("agent:chief:webchat:1794631028366043016"))
+	r := startAttachRigOn(t, sock, defaultTmuxTarget, false, []string{"TMUX_TMPDIR=" + dir, "CCD_TMUX_SOCKET=ccd-named"}, lane, "")
+	r.waitOuter(t, "terminal isn't running yet")
+	got := r.capture(t, r.outer, "outer")
+	if strings.Contains(got, "can't find session") || strings.Contains(got, r.innerReady) {
+		t.Fatalf("a missing claude lane's attach shows:\n%s", got)
+	}
+	// Control: the opencode lane of the same id, also missing, is tmux's answer.
+	dir2 := t.TempDir()
+	sock2 := filepath.Join(filepath.Dir(innerSocketIn(t, dir2)), "ccd-named")
+	oc := startAttachRigOn(t, sock2, defaultTmuxTarget, false, []string{"TMUX_TMPDIR=" + dir2, "CCD_TMUX_SOCKET=ccd-named"},
+		agents.TerminalLane(agents.OCLaneTmuxPrefix+string(lane)), "")
+	oc.waitOuter(t, "can't find session")
+}

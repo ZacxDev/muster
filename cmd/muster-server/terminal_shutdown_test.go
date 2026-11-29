@@ -55,7 +55,7 @@ func (d *heldTerminalDriver) Exec(ctx context.Context, _ provision.Ref, cmd []st
 	// pod has no session to size ("unknown" — the attach proceeds as asked).
 	// (Matched as the command's TAIL: muster prefixes every exec with the
 	// turn-credential scrub, agentprovision's agentExecCommand.)
-	if size := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary); len(cmd) >= len(size) && slices.Equal(cmd[len(cmd)-len(size):], size) {
+	if size, _ := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary); len(cmd) >= len(size) && slices.Equal(cmd[len(cmd)-len(size):], size) {
 		return errors.New("can't find session: cc")
 	}
 	select {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -179,7 +180,18 @@ func (s *Server) terminalSession(ctx context.Context, a agents.Agent, sessionPar
 // opencode chat's is its TUI), the primary for a non-chief's bare Terminal —
 // with that session (zero for the bare Terminal). An error is a session that
 // runs in no terminal: refused, never the primary instead.
+//
+// 🔴 A NAMED CHAT THAT CANNOT BE READ IS REFUSED, not replaced: a ?session=
+// whose read fails for any reason but "no such row" (a store error) would
+// otherwise fall back to the chat page's pick — another chat's CLI under this
+// chat's name. A missing row, or another agent's (pickViewedSession's check),
+// is a stale link and falls back as the chat page does.
 func (s *Server) terminalLane(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, agents.TerminalLane, error) {
+	if id, perr := strconv.ParseInt(sessionParam, 10, 64); perr == nil && id > 0 {
+		if _, err := s.ext.Agents.GetSession(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return agents.ChatSession{}, "", fmt.Errorf("the chat this Terminal names (session %d) could not be read: %w", id, err)
+		}
+	}
 	sess, named := s.terminalSession(ctx, a, sessionParam)
 	if !named {
 		return agents.ChatSession{}, agents.TerminalPrimary, nil

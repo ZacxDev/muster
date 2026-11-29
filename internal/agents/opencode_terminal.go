@@ -1,5 +1,7 @@
 package agents
 
+import "strings"
+
 // AN OPENCODE CHAT'S TERMINAL: THE WIRE BETWEEN MUSTER AND CCD.
 //
 // An opencode chief chat runs in an `opencode serve` of its own in the chief's
@@ -32,6 +34,32 @@ const (
 	// OpencodeTerminalVersion is the version both answers carry.
 	OpencodeTerminalVersion = 1
 )
+
+// MUSTER'S TOOLS, AS EACH RUNTIME SPELLS THEM: Claude Code names an MCP
+// server's tool mcp__<server>__<tool>, opencode <server>_<tool> (cmd/ccd
+// opencode.go), and a gateway chief's in-process call is bare. ONE rule for
+// every reader below internal/ui (internal/ui MusterToolIs delegates here).
+const (
+	ClaudeCodeMusterPrefix = "mcp__muster__"
+	OpenCodeMusterPrefix   = "muster_"
+)
+
+// MusterToolIs reports whether name is muster's tool base in any runtime's
+// spelling (bare, Claude Code's or opencode's).
+func MusterToolIs(name, base string) bool {
+	return name == base || name == ClaudeCodeMusterPrefix+base || name == OpenCodeMusterPrefix+base
+}
+
+// MusterToolTrim is name without its runtime's muster prefix (unchanged when
+// it has none).
+func MusterToolTrim(name string) string {
+	for _, p := range []string{ClaudeCodeMusterPrefix, OpenCodeMusterPrefix} {
+		if base, ok := strings.CutPrefix(name, p); ok {
+			return base
+		}
+	}
+	return name
+}
 
 // OpencodeTerminal is ccd's answer on OpencodeTerminalPath.
 type OpencodeTerminal struct {

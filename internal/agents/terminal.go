@@ -55,8 +55,26 @@ const terminalAttachScript = `tag=$1; lane=$2; shift 2; ` +
 	terminalTargetScript +
 	`t="${TMPDIR:-/tmp}/` + terminalTombstoneDir + `/${tag#` + terminalTagVar + `=}"; ` +
 	`if [ -e "$t" ]; then rm -f "$t"; echo "muster: this terminal was closed before it attached" >&2; exit 0; fi; ` +
+	terminalLaneUpScript +
 	`exec env "$tag" TERM=xterm-256color tmux -u -L "${CCD_TMUX_SOCKET:-default}" ` +
 	`attach-session "$@" -t "=$tgt"`
+
+// terminalLaneUpScript ends the attach with a plain line when $lane is a
+// claude-code lane whose tmux session is not there: ccd starts a lane's CLI
+// on the session's first turn, and stops it at its cap or with the pod, so a
+// chat with no turn since has no `cc-<id>` — and tmux's own "can't find
+// session" with exit 1 read as a broken terminal. NOT started from here: a
+// lane's CLI is fixed for its life by the flags its turns carry (the pinned
+// primary, an officer lane's MCP session and secret, a job's worktree), which a
+// Terminal open does not know. The primary and an opencode lane (which muster
+// asks ccd to start first) keep tmux's answer. has-session starts no server.
+const terminalLaneUpScript = `case "$lane" in ""|` + OCLaneTmuxPrefix + `*) ;; *) ` +
+	`if ! tmux -L "${CCD_TMUX_SOCKET:-default}" has-session -t "=$tgt" 2>/dev/null; then ` +
+	`echo "` + TerminalLaneNotRunning + `"; exit 0; fi;; esac; `
+
+// TerminalLaneNotRunning is what the Terminal of a claude-code chat whose CLI
+// is not running shows (terminalLaneUpScript).
+const TerminalLaneNotRunning = "This chat's terminal isn't running yet — send it a message to start it."
 
 // terminalTargetScript sets $tgt, the tmux session of the lane in $lane (see
 // terminalAttachScript): the ONE spelling of it, shared by the attach and the
@@ -220,8 +238,14 @@ const terminalSizeScript = `lane=$2; ` + terminalTargetScript + `exec tmux -L "$
 // lane is the attach's — one TerminalCommand accepted (internal/agentprovision
 // builds that command first) — so the size is the window of the session that
 // attach shows.
-func TerminalSizeCommand(format string, lane TerminalLane) []string {
-	return []string{"sh", "-c", terminalSizeScript, "muster-terminal-size", format, string(lane)}
+//
+// A lane checkLane refuses is an error, as TerminalCommand's: it is put into a
+// shell script's argv and a tmux target.
+func TerminalSizeCommand(format string, lane TerminalLane) ([]string, error) {
+	if err := checkLane(lane); err != nil {
+		return nil, err
+	}
+	return []string{"sh", "-c", terminalSizeScript, "muster-terminal-size", format, string(lane)}, nil
 }
 
 // TerminalReleaseCommand is the command that ends the attach tagged

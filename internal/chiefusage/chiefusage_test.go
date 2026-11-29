@@ -6,8 +6,8 @@ import (
 )
 
 // TestOutcomeOfReadsTheToolsInEitherSpelling: the turn's outcome is the
-// highest-ranked of its tools' outcomes, in the bare and the mcp__muster__
-// spelling alike; a proposed rule is flagged whatever else the turn did; a
+// highest-ranked of its tools' outcomes, in the bare, the mcp__muster__ and
+// opencode's muster_ spelling alike; a proposed rule is flagged whatever else the turn did; a
 // failed turn is failed.
 func TestOutcomeOfReadsTheToolsInEitherSpelling(t *testing.T) {
 	for _, c := range []struct {
@@ -28,6 +28,11 @@ func TestOutcomeOfReadsTheToolsInEitherSpelling(t *testing.T) {
 		{[]string{"mcp__muster__routing_rule_propose"}, true, OutcomeFailed, true},
 		// A tool of another MCP server is no muster tool.
 		{[]string{"mcp__hq__route_to_session"}, false, OutcomeOther, false},
+		// opencode's spelling (an OpenRouter chat: muster_<tool>) counts the same.
+		{[]string{"muster_plugin_message_settle"}, false, OutcomeSettled, false},
+		{[]string{"muster_focus_search", "muster_route_to_session", "muster_routing_rule_propose"}, false, OutcomeRouted, true},
+		{[]string{"muster_routing_rule_propose"}, true, OutcomeFailed, true},
+		{[]string{"hq_route_to_session"}, false, OutcomeOther, false},
 	} {
 		got, proposed := OutcomeOf(c.tools, c.failed)
 		if got != c.want || proposed != c.proposed {

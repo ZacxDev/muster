@@ -82,8 +82,17 @@ func TestTheTerminalCommandNamesTheLane(t *testing.T) {
 			t.Errorf("lane %q was accepted", bad)
 		}
 	}
-	if got := TerminalSizeCommand("F", "d928b032d082"); got[len(got)-1] != "d928b032d082" {
-		t.Errorf("size argv %q does not name the lane", got)
+	if got, err := TerminalSizeCommand("F", "d928b032d082"); err != nil || got[len(got)-1] != "d928b032d082" {
+		t.Errorf("size argv %q, %v does not name the lane", got, err)
+	}
+	if got, err := TerminalSizeCommand("F", "oc-d928b032d082"); err != nil || got[len(got)-1] != "oc-d928b032d082" {
+		t.Errorf("an opencode lane's size argv %q, %v", got, err)
+	}
+	// The size query refuses what the attach refuses.
+	for _, bad := range []TerminalLane{"x; rm -rf /", "$(id)", "oc-$(id)", "cc", "D928B032D082"} {
+		if _, err := TerminalSizeCommand("F", bad); err == nil {
+			t.Errorf("the size query took lane %q", bad)
+		}
 	}
 }
 
