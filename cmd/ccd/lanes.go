@@ -570,6 +570,17 @@ type lanes struct {
 	// ocOff then says why.
 	ocCfg *ocConfig
 	ocOff string
+	// ocTUITerm builds the tmux session an opencode lane's Terminal TUI runs
+	// in (opencode_tui.go), by its name; nil: ccd starts none. ocTUIGrace is
+	// how long one is kept with no client attached: the constant ocTUIGrace
+	// when 0 (tests shorten it).
+	ocTUITerm  func(target string) ocTUITerminal
+	ocTUIGrace time.Duration
+	// ocBusy is the opencode servers' own account of whether each runs a
+	// session, by lane id (ocServersBusy), read off the lock just before every
+	// lock that may evict or trim: pickOCEvictLocked takes no lane it marks,
+	// or does not name. Guarded by mu.
+	ocBusy map[string]bool
 
 	mu  sync.Mutex
 	set map[string]*lane // by laneID
@@ -623,7 +634,9 @@ func (l *lanes) acquire(ctx context.Context, key, model string) (*lane, *failure
 func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode laneMode) (*lane, *failure) {
 	ephemeral := mode.ephemeral
 	id := laneID(key)
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	if ln, ok := l.set[id]; ok {
 		if ln.model != model {
 			l.mu.Unlock()
@@ -873,8 +886,10 @@ func (l *lanes) stuckAfterOr() time.Duration {
 // on its own was already dropped and killed by lane.run, and a replacement for
 // the key is a different lane with turns of its own.
 func (l *lanes) release(ln *lane) {
+	busy := l.ocServersBusy()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.ocBusy = busy
 	if ln.reserved > 0 {
 		ln.reserved--
 	}

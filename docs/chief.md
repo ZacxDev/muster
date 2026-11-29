@@ -1375,6 +1375,43 @@ any other `opencode` process as unaccounted. So a gate is released, or a
 opencode ones included, is idle. A turn you type in an opencode session can
 pass it too, under the same rule.
 
+**Its Terminal.** The chat's ⋯ menu opens its Terminal: the real opencode
+TUI, attached to the chat's own `opencode serve`, and you can type into it.
+muster asks `ccd` to start it (`POST /v1/opencode/terminal`; a chief image that
+predates it answers `404` and the Terminal says so), which also starts the
+chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
+150–185 MB, only while someone needs it:
+
+- it is stopped with its server (at the cap, a pod restart, a crash), because
+  a new server has a new port and password the TUI cannot follow, and after
+  5 minutes with no Terminal attached. The next open starts it again.
+- A turn you type there is stored in the chat (read from `ccd`'s
+  `GET /v1/opencode/turns` while the Terminal is open and for up to ten minutes
+  after, while it is still answering), its line marked **Typed in the
+  Terminal**. It is never quoted as your covering words, because it did not
+  come through muster's chat.
+- Typed while muster's own turn runs, your message joins that run (opencode
+  has no per-client lock). muster's reply then holds only what came before
+  your message, and the rest is the Terminal turn's. A turn sent from the chat
+  while a Terminal turn is running waits for it, then runs and answers on its
+  own. Only if the Terminal turn outlasts three quarters of the turn budget is
+  it refused, with nothing sent ("try again when it has finished").
+- A turn typed there that muster has not read yet when the session's server
+  stops (the cap evicting it, a pod restart) reaches the chat the next time
+  its Terminal is opened (opencode keeps the conversation on disk). It is
+  missed for good if more than 200 messages follow it before that read. While
+  a Terminal is open the reads are every 3 seconds.
+- **Esc** in the TUI interrupts the running turn, muster's included. That turn
+  ends at once as interrupted, and the next one runs normally.
+- The TUI counts as the session's own process for `owner_asked`, and the
+  session counts as working while any session on its server runs (the TUI can
+  open another). Such a session is never stopped to make room at the cap.
+- A Terminal cannot leave the chat it opened: muster's attach gives that tmux
+  session a key table that binds nothing and no prefix key, so tmux's own keys
+  (switching sessions, its command prompt) reach the program as text. This
+  holds for every client of that session, one attached by hand in the pod
+  included.
+
 **When the budget is spent.** Before each turn muster checks the caps. When
 they leave no room, nothing is sent: the chat shows a card with what your
 chief's OpenRouter sessions spent today, the daily cap, when it resets

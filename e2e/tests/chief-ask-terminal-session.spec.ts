@@ -25,9 +25,11 @@ import { openSessions, sessionsTab } from '../lib/chief-sessions';
 // asks the real question's shape; the owner answers it in the Rendered view
 // (the answer must reach THAT chat's runtime, by its own session header); then
 // the Terminal is opened from the ⋯ menu and must be the same chat — an
-// opencode chat says it has no terminal (and attaches nothing), a claude-code
-// chat attaches ITS lane (the e2e fake terminal prints the lane the attach
-// command named), never the pod's original CLI ("lane=primary").
+// opencode chat attaches ITS lane's TUI (`oc-<lane>`, which muster first asks
+// ccd to start), a claude-code chat ITS lane (the e2e fake terminal prints the
+// lane the attach command named), never the pod's original CLI
+// ("lane=primary"). And a turn typed into an opencode chat's TUI reaches its
+// Rendered view, marked as typed in the Terminal.
 //
 // ⚠ WHAT IS PLAYED: ccd. A fake runtime answers the chief's turns on the two
 // paths muster routes them to (/v1/responses for a claude-code lane, carrying
@@ -47,6 +49,13 @@ let runtime: http.Server | undefined;
 // What the runtime was asked: the path, the session header, the body.
 type Req = { path: string; session: string; body: string };
 const requests: Req[] = [];
+// The opencode Terminal's two ccd routes: each open (session and model
+// headers), each read of the turns typed in a TUI (session), and the turns
+// the played TUI holds, by session key.
+const terminalOpens: { session: string; model: string }[] = [];
+const turnReads: string[] = [];
+type TypedTurn = { id: string; text: string; done: boolean; parts: { kind: string; text: string }[] };
+const typedTurns = new Map<string, TypedTurn[]>();
 
 // The real question's shape (attention ask 1212's call, private details
 // replaced): four options, each with a description.
@@ -90,6 +99,20 @@ test.beforeAll(async () => {
       if (req.method === 'GET' && url === '/models') {
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify({ data: [{ id: OC_MODEL, name: 'DeepSeek V4.1 Flash', context_length: 128000, pricing: { prompt: '0.00000015', completion: '0.0000006' } }] }));
+      }
+      if (req.method === 'POST' && url === '/v1/opencode/terminal') {
+        const session = String(req.headers['x-muster-oc-session'] ?? '');
+        terminalOpens.push({ session, model: String(req.headers['x-muster-oc-model'] ?? '') });
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ version: 1, tmux: 'oc-' + lane(session), started: true }));
+      }
+      if (req.method === 'GET' && url.startsWith('/v1/opencode/turns')) {
+        const session = String(req.headers['x-muster-oc-session'] ?? '');
+        turnReads.push(session);
+        const after = new URL(url, 'http://x').searchParams.get('after') ?? '';
+        const turns = (typedTurns.get(session) ?? []).filter((t) => t.id > after);
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ version: 1, lane: true, running: false, turns }));
       }
       const oc = url.endsWith('/v1/opencode/responses');
       if (req.method !== 'POST' || !(oc || url.endsWith('/v1/responses'))) {
@@ -241,7 +264,7 @@ for (const vp of [
       return page.frameLocator('iframe[data-muster-view]');
     }
 
-    test('an opencode chat\'s question is answered in the Rendered view, and its Terminal is that chat\'s', async ({ page }) => {
+    test('an opencode chat\'s question is answered in the Rendered view, its Terminal is that chat\'s TUI, and what is typed there reaches the chat', async ({ page }) => {
       test.setTimeout(120_000);
       await signIn(page, origin);
       const { primary } = await chips(page);
@@ -252,13 +275,38 @@ for (const vp of [
       expect(asked.session).not.toBe('');
       await answer(page, card, asked);
 
+      // The played TUI holds a turn the operator typed into it.
+      const typed = `TYPED-IN-THE-TUI-${vp.name}-${stamp}`;
+      const answered = `ANSWERED-IN-THE-TUI-${vp.name}-${stamp}`;
+      typedTurns.set(asked.session, [{ id: 'msg_e2e_' + vp.name, text: typed, done: true, parts: [{ kind: 'text', text: answered }] }]);
+
+      const opens = terminalOpens.length;
+      const sock = page.waitForEvent('websocket', (w) => new URL(w.url()).pathname === `/agents/${chief}/terminal/ws`);
       const frame = await openTerminal(page, id);
-      await expect(frame.locator('body')).toContainText("This OpenRouter chat doesn't have a terminal view yet", { timeout: 15_000 });
-      // It attached NOTHING — above all not the pod's original CLI.
-      await expect(frame.locator('#term[data-unavailable]')).toHaveCount(1);
-      await expect(frame.locator('body')).not.toContainText('FAKE-TUI');
-      // And its way back is the same chat.
+      expect(new URL((await sock).url()).searchParams.get('session'), 'the terminal socket names the chat').toBe(id);
+      const rows = frame.locator('#term .xterm-rows');
+      await expect(rows).toContainText('FAKE-TUI', { timeout: 15_000 });
+      // THE CHAT'S OWN TUI (ccd's oc-<lane>), started for it first — never the
+      // pod's original CLI, never a claude lane.
+      await expect(rows).toContainText('lane=oc-' + lane(asked.session));
+      await expect(rows).not.toContainText('lane=primary');
+      const open = terminalOpens.slice(opens).find((o) => o.session === asked.session);
+      expect(open, 'muster asked ccd to start THIS chat\'s TUI before attaching').toBeTruthy();
+      expect(open!.model).toContain(OC_MODEL);
+      await expect(frame.locator('#term[data-unavailable]')).toHaveCount(0);
       await expect(frame.locator('#view-rendered')).toHaveAttribute('href', `/agents/${chief}?session=${id}`);
+
+      // While it is open, the turns typed in it are read...
+      await expect.poll(() => turnReads.filter((s) => s === asked.session).length, { timeout: 20_000 }).toBeGreaterThan(0);
+      // ...and the Rendered view shows them, the user line marked as typed in
+      // the Terminal.
+      await page.goto(`${origin}/agents/${chief}?session=${id}`);
+      const log = page.locator('#chat-log');
+      await expect(log).toContainText(typed, { timeout: 20_000 });
+      await expect(log).toContainText(answered);
+      const marked = log.locator('[data-typed-in-terminal]');
+      await expect(marked).toHaveCount(1);
+      await expect(marked).toContainText('Typed in the Terminal');
     });
 
     test('a claude-code chat\'s question is answered in the Rendered view, and its Terminal attaches that chat\'s CLI', async ({ page }) => {

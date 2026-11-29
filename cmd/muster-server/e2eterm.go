@@ -122,16 +122,18 @@ func (fakeTerminalDriver) Exec(_ context.Context, _ provision.Ref, cmd []string,
 
 // isSizeQuery reports whether cmd is the window-size query for some lane
 // (agents.TerminalSizeCommand): its LAST element is the lane the attach names
-// — the primary ("") or a lane id; anything else is no query of muster's.
+// — the primary (""), a lane id, or an opencode lane's `oc-<id>`; anything
+// else is no query of muster's.
 func isSizeQuery(cmd []string) bool {
 	if len(cmd) == 0 {
 		return false
 	}
 	lane := cmd[len(cmd)-1]
-	if lane != "" && !agents.IsCCLaneID(lane) {
+	if _, oc := agents.TerminalLane(lane).Opencode(); lane != "" && !agents.IsCCLaneID(lane) && !oc {
 		return false
 	}
-	return endsWith(cmd, agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane)))
+	size, err := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane))
+	return err == nil && endsWith(cmd, size)
 }
 
 // endsWith reports whether cmd ends with tail: muster prefixes every exec with

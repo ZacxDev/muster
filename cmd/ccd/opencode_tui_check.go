@@ -1,0 +1,427 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/opencodehost"
+)
+
+// `ccd opencode-check`'s TERMINAL HALF: an opencode lane's TUI (opencode_tui.go)
+// on the REAL binary, in a private tmux server, against the same fake muster.
+// It runs where the check runs — the image smoke (cc-smoke step 13), whose
+// image carries the pinned opencode and tmux — so every claim below is
+// measured on the pinned binary in CI, not on a fake:
+//
+//   - the Terminal route starts the TUI in tmux `oc-<lane>`, once (a second
+//     call finds it running), and it shows the session's turns: an earlier
+//     turn's text, then a turn ccd posts through the API, live;
+//   - GET /v1/clis lists no unaccounted opencode process while it runs (the
+//     TUI is the lane's own);
+//   - a turn typed in the TUI is listed on the turns route, done, with its
+//     answer;
+//   - 🔴 TWO WRITERS: a ccd turn with a turn typed in the TUI while it runs
+//     answers with its own reply only, and the typed turn is listed with ITS
+//     answer;
+//   - a ccd turn sent while a TUI-typed turn runs waits for it, unposted,
+//     and answers with its own reply;
+//   - Esc in the TUI during a ccd turn ends that turn as interrupted, at once,
+//     and the next ccd turn runs;
+//   - 🔴 the lane counts BUSY while ANOTHER session on its server runs (the
+//     TUI can open one);
+//   - the reaper stops a TUI nobody watches, and the next open starts it again;
+//   - stopping the lane kills its TUI.
+
+// ocCheckTUISocket is set by newOCCheckEnv: the check's own tmux server (-L).
+func (e *ocCheckEnv) tmux(args ...string) (string, error) {
+	out, err := exec.Command("tmux", append([]string{"-L", e.tuiSocket, "-f", "/dev/null"}, args...)...).CombinedOutput()
+	return string(out), err
+}
+
+// tuiSession is the TUI's tmux session as an exact target; tuiPane its active
+// pane ("=<session>:" — a bare "=<session>" names no pane).
+func (e *ocCheckEnv) tuiSession() string { return "=" + ocTUITarget(laneID(e.key)) }
+func (e *ocCheckEnv) tuiTarget() string  { return e.tuiSession() + ":" }
+
+// screen is what the TUI shows now.
+func (e *ocCheckEnv) screen() string {
+	out, _ := e.tmux("capture-pane", "-p", "-t", e.tuiTarget())
+	return out
+}
+
+// waitScreen waits until the TUI shows want.
+func (e *ocCheckEnv) waitScreen(want string, d time.Duration) error {
+	deadline := time.Now().Add(d)
+	for {
+		if strings.Contains(e.screen(), want) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the TUI never showed %q within %s; it shows:\n%s", want, d, e.screen())
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// typeLine types text into the TUI and submits it.
+func (e *ocCheckEnv) typeLine(text string) error {
+	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "-l", text); err != nil {
+		return fmt.Errorf("send-keys: %v: %s", err, out)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Enter"); err != nil {
+		return fmt.Errorf("send-keys Enter: %v: %s", err, out)
+	}
+	return nil
+}
+
+// terminal is POST agents.OpencodeTerminalPath for the check's session.
+func (e *ocCheckEnv) terminal(ctx context.Context) (int, agents.OpencodeTerminal, string) {
+	req := httptest.NewRequest(http.MethodPost, agents.OpencodeTerminalPath, nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer check-bearer")
+	req.Header.Set(headerOCSession, e.key)
+	req.Header.Set(headerOCModel, e.model)
+	rec := httptest.NewRecorder()
+	e.srv.handleOpencodeTerminal(rec, req)
+	var out agents.OpencodeTerminal
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out, rec.Body.String()
+}
+
+// terminalTurns is GET agents.OpencodeTerminalTurnsPath for the check's session.
+func (e *ocCheckEnv) terminalTurns(ctx context.Context) (agents.OpencodeTerminalTurns, error) {
+	req := httptest.NewRequest(http.MethodGet, agents.OpencodeTerminalTurnsPath, nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer check-bearer")
+	req.Header.Set(headerOCSession, e.key)
+	rec := httptest.NewRecorder()
+	e.srv.handleOpencodeTurns(rec, req)
+	var out agents.OpencodeTerminalTurns
+	if rec.Code != http.StatusOK {
+		return out, fmt.Errorf("the turns route: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	return out, json.Unmarshal(rec.Body.Bytes(), &out)
+}
+
+// waitTerminalTurn waits until the turns route lists a DONE turn whose text is
+// text, and answers it.
+func (e *ocCheckEnv) waitTerminalTurn(ctx context.Context, text string, d time.Duration) (agents.OpencodeTerminalTurn, error) {
+	deadline := time.Now().Add(d)
+	var last agents.OpencodeTerminalTurns
+	for {
+		got, err := e.terminalTurns(ctx)
+		if err != nil {
+			return agents.OpencodeTerminalTurn{}, err
+		}
+		last = got
+		for _, t := range got.Turns {
+			if t.Text == text && t.Done {
+				return t, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			b, _ := json.Marshal(last)
+			return agents.OpencodeTerminalTurn{}, fmt.Errorf("no done terminal turn %q within %s; the route lists %s", text, d, b)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// laneStatus is the lane's /v1/clis entry status, and whether any opencode
+// entry is unaccounted.
+func (e *ocCheckEnv) laneStatus(ctx context.Context) (status string, unaccounted []int) {
+	for _, c := range e.srv.opencodeCLIs(ctx, procRoot) {
+		if c.Lane == e.key {
+			status = c.Status
+		}
+		if c.Unaccounted {
+			unaccounted = append(unaccounted, c.PID)
+		}
+	}
+	return status, unaccounted
+}
+
+// partsText is a terminal turn's answer text.
+func partsText(t agents.OpencodeTerminalTurn) string {
+	var b strings.Builder
+	for _, p := range t.Parts {
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// runOpencodeTUICheck is the Terminal half of the check, on e's lane.
+func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, ...any)) error {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		return errors.New("tmux is not on PATH: the opencode Terminal runs in it")
+	}
+	ln := e.lane()
+	if ln == nil {
+		return errors.New("the check's lane is not running")
+	}
+
+	// 5. The Terminal starts once, and shows the session.
+	code, term, body := e.terminal(ctx)
+	if code != http.StatusOK || term.Tmux != ocTUITarget(laneID(e.key)) || !term.Started {
+		return fmt.Errorf("the Terminal route: HTTP %d %s", code, trimOut(body))
+	}
+	if code, term, body = e.terminal(ctx); code != http.StatusOK || term.Started {
+		return fmt.Errorf("a second Terminal call: HTTP %d %s (want the running TUI, not a new one)", code, trimOut(body))
+	}
+	tuiPID := ln.tuiPID()
+	if tuiPID <= 0 {
+		return errors.New("the lane records no TUI pid")
+	}
+	if err := e.waitScreen("Reply with exactly one word", 30*time.Second); err != nil {
+		return fmt.Errorf("the TUI does not show the session's earlier turn: %w", err)
+	}
+	if code, out := e.turn(ctx, "ECHO sent-through-the-api"); code != http.StatusOK || !strings.Contains(out, "fake-reply-to[ECHO sent-through-the-api]") {
+		return fmt.Errorf("a ccd turn with the TUI open: HTTP %d %s", code, trimOut(out))
+	}
+	if err := e.waitScreen("ECHO sent-through-the-api", 15*time.Second); err != nil {
+		return fmt.Errorf("a turn ccd posted is not on the TUI: %w", err)
+	}
+	logf("ok: the Terminal starts the TUI once in tmux %s, and it shows the session's turns live", term.Tmux)
+
+	// 6. The TUI is the lane's own process.
+	// The TUI's own pid, not "none at all": a developer's host runs opencode
+	// processes of its own, which are rightly unaccounted.
+	if st, un := e.laneStatus(ctx); st != agents.CLIStatusIdle || slices.Contains(un, tuiPID) {
+		return fmt.Errorf("with the TUI (pid %d) open: the lane reads %q, unaccounted opencode processes %v", tuiPID, st, un)
+	}
+	logf("ok: /v1/clis lists the TUI (pid %d) as the lane's own, the lane idle", tuiPID)
+
+	// 7. A turn typed in the TUI is handed to muster.
+	if err := e.typeLine("ECHO typed-in-the-terminal"); err != nil {
+		return err
+	}
+	t, err := e.waitTerminalTurn(ctx, "ECHO typed-in-the-terminal", 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(partsText(t), "fake-reply-to[ECHO typed-in-the-terminal]") {
+		return fmt.Errorf("the typed turn's answer is %q", partsText(t))
+	}
+	if got, _ := e.terminalTurns(ctx); func() bool {
+		for _, x := range got.Turns {
+			if strings.Contains(x.Text, "sent-through-the-api") || strings.Contains(x.Text, "Reply with exactly") {
+				return true
+			}
+		}
+		return false
+	}() {
+		return errors.New("the turns route lists a turn ccd sent as typed in the Terminal")
+	}
+	logf("ok: a turn typed in the TUI is listed on the turns route with its answer; ccd's own are not")
+
+	// 8. Two writers: ccd's reply stops at the message it did not send.
+	done := make(chan string, 1)
+	go func() {
+		c, o := e.turn(ctx, "SLOW ECHO ccd-with-a-second-writer")
+		done <- fmt.Sprintf("%d %s", c, o)
+	}()
+	if err := e.waitRunning(ctx, true, 20*time.Second); err != nil {
+		return err
+	}
+	if err := e.typeLine("ECHO typed-during-a-ccd-turn"); err != nil {
+		return err
+	}
+	// The typed message is queued in the run before the model call is let go.
+	time.Sleep(1500 * time.Millisecond)
+	e.fake.release()
+	var ccdReply string
+	select {
+	case ccdReply = <-done:
+	case <-time.After(60 * time.Second):
+		return errors.New("the ccd turn with a second writer never ended")
+	}
+	if !strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "fake-reply-to[SLOW ECHO ccd-with-a-second-writer]") {
+		return fmt.Errorf("the ccd turn with a second writer: %s", trimOut(ccdReply))
+	}
+	if strings.Contains(ccdReply, "typed-during-a-ccd-turn") {
+		return fmt.Errorf("🔴 the ccd turn's reply carries the answer to the turn typed in the Terminal: %s", trimOut(ccdReply))
+	}
+	t, err = e.waitTerminalTurn(ctx, "ECHO typed-during-a-ccd-turn", 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(partsText(t), "fake-reply-to[ECHO typed-during-a-ccd-turn]") {
+		return fmt.Errorf("the turn typed during a ccd turn is listed with answer %q", partsText(t))
+	}
+	logf("ok: two writers — ccd's reply is its own turn's only, the typed turn is listed with its own answer")
+
+	// 9. A ccd turn sent while a typed turn runs waits for it, unposted, then
+	// answers with its own reply.
+	if err := e.waitRunning(ctx, false, 20*time.Second); err != nil {
+		return err
+	}
+	if err := e.typeLine("SLOW ECHO typed-and-slow"); err != nil {
+		return err
+	}
+	if err := e.waitRunning(ctx, true, 20*time.Second); err != nil {
+		return err
+	}
+	go func() {
+		c, o := e.turn(ctx, "ECHO sent-while-the-terminal-runs")
+		done <- fmt.Sprintf("%d %s", c, o)
+	}()
+	time.Sleep(2 * time.Second)
+	select {
+	case r := <-done:
+		return fmt.Errorf("a ccd turn sent while a typed turn ran answered before that turn ended: %s", trimOut(r))
+	default:
+	}
+	if strings.Contains(e.screen(), "sent-while-the-terminal-runs") {
+		return fmt.Errorf("🔴 the ccd turn was posted into the Terminal's run:\n%s", e.screen())
+	}
+	e.fake.release()
+	select {
+	case ccdReply = <-done:
+	case <-time.After(60 * time.Second):
+		return errors.New("the ccd turn that waited for a typed turn never ended")
+	}
+	if !strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "fake-reply-to[ECHO sent-while-the-terminal-runs]") ||
+		strings.Contains(ccdReply, "typed-and-slow") {
+		return fmt.Errorf("the ccd turn that waited for a typed turn: %s (want its own reply only)", trimOut(ccdReply))
+	}
+	t, err = e.waitTerminalTurn(ctx, "SLOW ECHO typed-and-slow", 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(partsText(t), "fake-reply-to[SLOW ECHO typed-and-slow]") || strings.Contains(partsText(t), "sent-while") {
+		return fmt.Errorf("the slow typed turn is listed with answer %q", partsText(t))
+	}
+	// tui-since is in opencode's own unit: the typed message's created time
+	// (ms, the server's) lies between the lane's first TUI and now.
+	since, _ := ocTUISince(filepath.Join(e.srv.lanes.ocCfg.dataDir, ln.id))
+	msgs, err := ln.client.Messages(ctx, ocSessionID(e.key), opencodeMessageWindow)
+	if err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		if m.ID == t.ID && (m.Time.Created < since || m.Time.Created > float64(time.Now().UnixMilli())) {
+			return fmt.Errorf("a typed message created at %v is outside [tui-since %v, now]: the units differ", m.Time.Created, since)
+		}
+	}
+	logf("ok: a ccd turn sent while a typed turn runs waits for it, unposted, and answers with its own reply")
+
+	// 10. Esc in the TUI interrupts a ccd turn cleanly.
+	if err := e.waitRunning(ctx, false, 20*time.Second); err != nil {
+		return err
+	}
+	go func() {
+		c, o := e.turn(ctx, "SLOW ECHO to-be-interrupted")
+		done <- fmt.Sprintf("%d %s", c, o)
+	}()
+	if err := e.waitRunning(ctx, true, 20*time.Second); err != nil {
+		return err
+	}
+	if err := e.waitScreen("esc", 10*time.Second); err != nil {
+		return fmt.Errorf("the TUI offers no interrupt while the ccd turn runs: %w", err)
+	}
+	start := time.Now()
+	for i := 0; i < 2; i++ { // opencode asks for Esc twice
+		_, _ = e.tmux("send-keys", "-t", e.tuiTarget(), "Escape")
+		time.Sleep(300 * time.Millisecond)
+	}
+	select {
+	case ccdReply = <-done:
+	case <-time.After(20 * time.Second):
+		e.fake.release()
+		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s)", trimOut(<-done))
+	}
+	if strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "interrupted outside muster") {
+		return fmt.Errorf("a ccd turn interrupted in the TUI answered %s", trimOut(ccdReply))
+	}
+	e.fake.release()
+	if code, out := e.turn(ctx, "ECHO after-the-interrupt"); code != http.StatusOK || !strings.Contains(out, "fake-reply-to[ECHO after-the-interrupt]") {
+		return fmt.Errorf("the turn after an interrupt: HTTP %d %s", code, trimOut(out))
+	}
+	logf("ok: Esc in the TUI ends a ccd turn as interrupted in %s, and the next turn runs", time.Since(start).Round(time.Millisecond))
+
+	// 11. Busy while ANOTHER session on the lane's server runs.
+	other := opencodehost.NewSessionID(time.Now())
+	if _, err := ln.client.CreateSession(ctx, other, e.srv.lanes.workspace, &opencodehost.ModelRef{ProviderID: opencodeProvider, ID: ocCatalogID(e.model)}); err != nil {
+		return fmt.Errorf("a second session: %v", err)
+	}
+	if _, err := ln.client.Prompt(ctx, other, opencodehost.NewMessageID(time.Now()), "SLOW ECHO in-another-session"); err != nil {
+		return fmt.Errorf("a second session's prompt: %v", err)
+	}
+	var st string
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if st, _ = e.laneStatus(ctx); st == cliStatusBusy {
+			break
+		}
+	}
+	e.fake.release()
+	if st != cliStatusBusy {
+		return fmt.Errorf("🔴 with another session on its server running, the lane reads %q", st)
+	}
+	logf("ok: the lane reads busy while another session on its server runs")
+
+	// 12. The reaper stops a TUI nobody watches; the next open starts one.
+	e.srv.lanes.ocTUIGrace = 500 * time.Millisecond
+	e.srv.lanes.reapOCTUIs(ctx)
+	time.Sleep(700 * time.Millisecond)
+	e.srv.lanes.reapOCTUIs(ctx)
+	if _, err := e.tmux("has-session", "-t", e.tuiSession()); err == nil {
+		return errors.New("the reaper left an unwatched TUI running past its grace")
+	}
+	if ln.tuiPID() != 0 {
+		return errors.New("the reaper stopped the TUI but the lane still records it")
+	}
+	if code, term, body = e.terminal(ctx); code != http.StatusOK || !term.Started {
+		return fmt.Errorf("the Terminal after a reap: HTTP %d %s (want a new TUI)", code, trimOut(body))
+	}
+	logf("ok: an unwatched TUI is reaped after its grace, and the next open starts a new one")
+
+	// 13. Stopping the lane kills its TUI.
+	e.srv.lanes.stopAllOC()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if _, err := e.tmux("has-session", "-t", e.tuiSession()); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return errors.New("🔴 the lane stopped and its TUI is still running")
+		}
+	}
+	logf("ok: stopping the lane kills its TUI")
+	return nil
+}
+
+// lane is the check's running opencode lane.
+func (e *ocCheckEnv) lane() *ocLane {
+	e.srv.lanes.mu.Lock()
+	defer e.srv.lanes.mu.Unlock()
+	return e.srv.lanes.oc[laneID(e.key)]
+}
+
+// waitRunning waits until the server reports the check's session running (or
+// not, want false).
+func (e *ocCheckEnv) waitRunning(ctx context.Context, want bool, d time.Duration) error {
+	ln := e.lane()
+	if ln == nil {
+		return errors.New("the check's lane is not running")
+	}
+	sid := ocSessionID(e.key)
+	deadline := time.Now().Add(d)
+	for {
+		running, err := ln.client.Running(ctx)
+		if err == nil && running[sid] == want {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the session never read running=%v within %s (%v, %v)", want, d, running, err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}

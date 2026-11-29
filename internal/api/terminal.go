@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -114,6 +115,8 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 		v.Unavailable = ComposeChiefNoTerminal
 	} else if _, err := agents.SessionTerminalLane(active); named && err != nil {
 		v.Unavailable = sessionNoTerminalWords(active)
+	} else if _, oc := s.ocTerminalGateway(); named && active.Runtime == agents.SessionRuntimeOpencode && !oc {
+		v.Unavailable = "this build cannot reach the chief's runtime, so it cannot open an OpenRouter chat's terminal"
 	}
 	// 🔴 THE TERMINAL HAS A MESSAGE BOX TOO — the SAME composer as a mirrored
 	// session's views (ui.ComposerView), posting to the agent's send route, which
@@ -173,15 +176,28 @@ func (s *Server) terminalSession(ctx context.Context, a agents.Agent, sessionPar
 }
 
 // terminalLane is the CLI in a's pod the Terminal of session sessionParam
-// attaches to: agents.SessionTerminalLane of terminalSession's session, the
-// primary for a non-chief's bare Terminal. An error is a session that runs in
-// no terminal (an opencode chat): refused, never the primary instead.
-func (s *Server) terminalLane(ctx context.Context, a agents.Agent, sessionParam string) (agents.TerminalLane, error) {
+// attaches to — agents.SessionTerminalLane of terminalSession's session (an
+// opencode chat's is its TUI), the primary for a non-chief's bare Terminal —
+// with that session (zero for the bare Terminal). An error is a session that
+// runs in no terminal: refused, never the primary instead.
+//
+// 🔴 A NAMED CHAT THAT CANNOT BE READ IS REFUSED, not replaced: a ?session=
+// whose read fails for any reason but "no such row" (a store error) would
+// otherwise fall back to the chat page's pick — another chat's CLI under this
+// chat's name. A missing row, or another agent's (pickViewedSession's check),
+// is a stale link and falls back as the chat page does.
+func (s *Server) terminalLane(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, agents.TerminalLane, error) {
+	if id, perr := strconv.ParseInt(sessionParam, 10, 64); perr == nil && id > 0 {
+		if _, err := s.ext.Agents.GetSession(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return agents.ChatSession{}, "", fmt.Errorf("the chat this Terminal names (session %d) could not be read: %w", id, err)
+		}
+	}
 	sess, named := s.terminalSession(ctx, a, sessionParam)
 	if !named {
-		return agents.TerminalPrimary, nil
+		return agents.ChatSession{}, agents.TerminalPrimary, nil
 	}
-	return agents.SessionTerminalLane(sess)
+	lane, err := agents.SessionTerminalLane(sess)
+	return sess, lane, err
 }
 
 // terminalComposerFields are the Terminal composer's extra fields: where the
@@ -196,11 +212,12 @@ func terminalComposerFields(session int64) []ui.ComposerField {
 }
 
 // sessionNoTerminalWords is what the Terminal view of a chat session that
-// runs in no tmux pane says instead of attaching (agents.SessionTerminalLane),
-// naming the chat as the Sessions list does (agents.SessionRuntimeLabel). An
-// interim refusal: a real terminal for such chats is separate, planned work.
+// runs in no terminal says instead of attaching (agents.SessionTerminalLane:
+// a runtime this build does not know), naming the chat as the Sessions list
+// does (agents.SessionRuntimeLabel). Every runtime muster starts has one: an
+// opencode chat's is its TUI (terminal_turns.go).
 func sessionNoTerminalWords(sess agents.ChatSession) string {
-	return "This " + agents.SessionRuntimeLabel(sess.Runtime) + " chat doesn't have a terminal view yet. Its conversation is in the Rendered view."
+	return "This " + agents.SessionRuntimeLabel(sess.Runtime) + " chat doesn't have a terminal view. Its conversation is in the Rendered view."
 }
 
 // handleAgentTerminalWS bridges a browser socket to the agent's terminal.
@@ -219,10 +236,22 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// The CLI of the chat session the page shows (viewedSession, the chat
 	// page's own rule): refused here, with a status, for a session that runs in
 	// no terminal — never attached to the pod's first CLI instead.
-	lane, err := s.terminalLane(r.Context(), a, q.Get("session"))
+	sess, lane, err := s.terminalLane(r.Context(), a, q.Get("session"))
 	if err != nil {
 		s.writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 		return
+	}
+	// 🔴 AN OPENCODE CHAT'S TERMINAL IS STARTED FIRST (terminal_turns.go): its
+	// TUI runs only on demand, so ccd starts it — and the chat's server, if it
+	// is not running — before the attach names its tmux session. Refused here,
+	// with a status, when ccd cannot (an image that predates it answers 404).
+	_, opencode := lane.Opencode()
+	if opencode {
+		if code, err := s.openOpencodeTerminal(r.Context(), a, sess); err != nil {
+			s.logger.Printf("agents: terminal %s: opening opencode session %d's TUI: %v", a.Name, sess.ID, err)
+			s.writeJSON(w, code, map[string]any{"error": err.Error()})
+			return
+		}
 	}
 	readOnly := q.Get("mode") != terminalModeInteractive
 	initial, hasInitial := terminalSize(q.Get("cols"), q.Get("rows"))
@@ -260,6 +289,11 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// 🔴 "attached (<mode>)" IS A CONTRACT: e2e/tests/view-swap.spec.ts counts
 	// attaches by it. The lane goes AFTER it.
 	s.logger.Printf("agents: terminal %s attached (%s) on lane %q", a.Name, mode, lane)
+	if opencode {
+		// What is typed into the TUI reaches the chat log, while it is open
+		// and for a while after (followTerminalTurns).
+		defer s.followTerminalTurns(r.Context(), a, sess)()
+	}
 	err = bridgeTerminal(ctx, s.logger, c, "", false, readOnly, initial, hasInitial,
 		func(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
 			// The open ends at the first output (telemetry.OpenDone).

@@ -89,7 +89,7 @@ func (d *termDriver) Exec(ctx context.Context, _ provision.Ref, cmd []string, st
 	if !ok {
 		d.bare++
 	}
-	if strings.Join(cmd, "\x00") == strings.Join(agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary), "\x00") {
+	if size, _ := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary); strings.Join(cmd, "\x00") == strings.Join(size, "\x00") {
 		d.sizeQueries++
 		if d.window == "" {
 			return errors.New("can't find session: cc")
