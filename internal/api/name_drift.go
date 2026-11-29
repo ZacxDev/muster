@@ -178,7 +178,7 @@ func (s *Server) handleDriftDismiss(w http.ResponseWriter, r *http.Request) {
 	if p := renamePageOf(r); p == renameOnAgentPage || (p == renameOnUnknown && sub.Kind != focus.KindMirror) {
 		focusOn = ui.AgentTitleID
 	}
-	w.Header().Set("HX-Trigger-After-Settle", renameEvent("", focusOn))
+	w.Header().Set("HX-Trigger-After-Settle", renameEvent("", focusOn, ""))
 	if err := ui.RenderDriftKept(w); err != nil {
 		s.logger.Printf("names: render the kept offer: %v", err)
 	}
@@ -221,13 +221,18 @@ func renamePageOf(r *http.Request) renamePage {
 }
 
 // renameEvent is the HX-Trigger-After-Settle value an in-place answer carries:
-// ui.RenameEvent with the page's new title ("" leaves it) and the element to
-// focus. 🔴 ASCII ONLY: a header is read by the browser as bytes, one
+// ui.RenameEvent with the page's new title ("" leaves it), the element to
+// focus and the session's new name for its question cards' Cancel dialogs
+// (ui.Renamed.Name; "" omits it). 🔴 ASCII ONLY: a header is read by the browser as bytes, one
 // character each, so a UTF-8 name would arrive as mojibake — every non-ASCII
 // rune is a \u escape (JSON's own), and the title reaches document.title
 // exactly as the page draws it.
-func renameEvent(title, focus string) string {
-	b, _ := json.Marshal(map[string]map[string]string{ui.RenameEvent: {"title": title, "focus": focus}})
+func renameEvent(title, focus, name string) string {
+	ev := map[string]string{"title": title, "focus": focus}
+	if name != "" {
+		ev["name"] = name
+	}
+	b, _ := json.Marshal(map[string]map[string]string{ui.RenameEvent: ev})
 	var out strings.Builder
 	for _, r := range string(b) {
 		switch {
@@ -250,7 +255,7 @@ func (s *Server) answerRenamed(w http.ResponseWriter, rn ui.Renamed) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("HX-Trigger", "agents:changed")
-	w.Header().Set("HX-Trigger-After-Settle", renameEvent(rn.Title, rn.Focus))
+	w.Header().Set("HX-Trigger-After-Settle", renameEvent(rn.Title, rn.Focus, rn.Name))
 	if err := rn.Body.Render(w); err != nil {
 		s.logger.Printf("names: render a rename's answer: %v", err)
 	}
@@ -291,5 +296,8 @@ func (s *Server) answerMirrorRenamed(w http.ResponseWriter, r *http.Request, h m
 		return
 	}
 	s.answerRenamed(w, ui.MirrorViewRenamed(ui.MirrorViewView{Host: h.Host, Session: e.Session, Window: e.Window, Title: mirrorTitle(e),
-		Label: e.Label, Qualifier: e.Qualifier, SessionName: n, HostIcon: icon, Switcher: s.switcher(ctx, ui.SwitcherCurrent{Mirror: ref})}))
+		Label: e.Label, Qualifier: e.Qualifier, SessionName: n, HostIcon: icon, Switcher: s.switcher(ctx, ui.SwitcherCurrent{Mirror: ref}),
+		// The header's ⓘ is renamed too (ui.MirrorViewRenamed): its address,
+		// as the page's own handler sets it.
+		PlaceAddress: placeAddressUnlessTeam(onTeamHost(r), e)}))
 }
