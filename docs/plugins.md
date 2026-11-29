@@ -3935,19 +3935,10 @@ be delivered. Their plugin marks such a message `no_reply`, and muster routes a
 - **The paste tells the session never to answer through muster.** It says it
   is a review of the session's own pull request, to act on (each finding
   judged against the code, what is real fixed), and that the reviewer takes no
-  mail, so muster cannot deliver an answer. Then, in muster's own words and
-  only from the machine block, never the mail's prose:
-  - a round with findings: `Review <review_id>. Its machine block lists the
-    findings f_… (high), f_… (low).` — the round's `review_id` and each
-    finding's short id and severity (`findings[].id`, `f_` and 12 hex;
-    `findings[].severity`), only values in those grammars, since they stand
-    outside the untrusted fence;
-  - a round with none (`"findings": []`): `Its machine block lists no
-    findings.`;
-  - a `findings` key that is missing or of another shape, or a block muster
-    cannot read: nothing.
-
-  The paste names the pull request either way and does not mention
+  mail, so muster cannot deliver an answer. It names the pull request (from
+  the machine block routing read) and nothing else of the review: the
+  review's own ids and findings stay in the fenced body, as data, and how to
+  answer them is the reviewer's to describe. It does not mention
   `route_reply`. **muster names no reviewer's channel of its own.** If the
   plugin that **delivered** the review has a
   [chief instructions](#chief-instructions) section its owner **approved**,
@@ -3960,8 +3951,8 @@ be delivered. Their plugin marks such a message `no_reply`, and muster routes a
   Pending (unapproved) text is never pasted, and a plugin without
   `chief_extension` has none.
 - **`route_reply` is refused, every time**, with `400` (`"refused":
-  "no_mail_review"`), an error saying the reviewer takes no mail, the same
-  facts from the machine block, and to answer as the instructions pasted with
+  "no_mail_review"`), an error naming the pull request, saying the reviewer
+  takes no mail, and to answer as the instructions pasted with
   the review say, if it carried any. Nothing is recorded.
 - **It closes as handled** as every delivered review does: once its paste was
   sent, its 4-hour deadline ends it `timed_out` (its error saying it was

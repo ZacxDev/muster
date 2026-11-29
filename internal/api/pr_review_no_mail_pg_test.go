@@ -13,8 +13,8 @@ import (
 // A REVIEW WHOSE REVIEWER TAKES NO MAIL (plugins.Route.ReviewTakesNoMail),
 // through the real server against a real Postgres: a review whose message its
 // plugin marked no_reply is still routed to the session that authored its pull
-// request, one-way; the paste names the round's review id and findings in
-// muster's words and never route_reply; route_reply is refused EVERY time; and
+// request, one-way; the paste names the pull request and never restates the
+// review's own ids or findings outside the fence, nor route_reply; route_reply is refused EVERY time; and
 // the route closes as handled by its deadline. HOW such a review is answered
 // instead — a reviewer's own channel — is NOT core's: it is the delivering
 // plugin's approved instruction section, pasted only once its owner approved
@@ -85,9 +85,10 @@ var hqWords = []string{"HQ", "pr_review_why", "hq pr-review", "/api/v1/pr-review
 
 // 🔴 TestANoMailReviewsPasteNamesNoReviewersChannelOfCoresOwn: with no plugin
 // instructions, the paste of a no_reply review is core's generic text — the
-// pull request, the round's review id and well-formed findings, the reviewer
-// taking no mail — and NONE of the reviewer-specific channel core carried
-// before 0195 (red at origin/main, whose paste named it).
+// pull request, the reviewer taking no mail — and NONE of the
+// reviewer-specific channel core carried before 0195 (red at origin/main,
+// whose paste named it), nor the review's own ids or findings restated
+// outside the fence (they stay in the fenced body, as data).
 func TestANoMailReviewsPasteNamesNoReviewersChannelOfCoresOwn(t *testing.T) {
 	f := newPRFixture(t)
 	f.authored(t, f.asOwner, routeSID, prCreated())
@@ -104,13 +105,13 @@ func TestANoMailReviewsPasteNamesNoReviewersChannelOfCoresOwn(t *testing.T) {
 	for _, want := range []string{
 		"REVIEW OF YOUR OWN PULL REQUEST " + pr,
 		"THE REVIEWER TAKES NO MAIL",
-		"Review " + nmReviewID + ". Its machine block lists the findings " + nmFindingOne + " (high), " + nmFindingTwo + " (low).",
 	} {
 		if !strings.Contains(preface, want) {
 			t.Errorf("the preface lacks %q:\n%s", want, preface)
 		}
 	}
-	for _, never := range append([]string{"route_reply", "muster route reply", "F_NOT-AN-ID", "instructions its plugin supplied"}, hqWords...) {
+	for _, never := range append([]string{"route_reply", "muster route reply", "F_NOT-AN-ID", "instructions its plugin supplied",
+		nmReviewID, nmFindingOne, nmFindingTwo, "machine block", "findings"}, hqWords...) {
 		if strings.Contains(preface, never) {
 			t.Errorf("the preface says %q:\n%s", never, preface)
 		}
@@ -185,23 +186,6 @@ func TestANoMailReviewsPasteCarriesThePluginsApprovedInstructions(t *testing.T) 
 	})
 }
 
-// noMailRefusal routes no_reply review body, sends the paste, and returns
-// route_reply's refusal of an answer.
-func noMailRefusal(t *testing.T, f *prFixture, external, body string) string {
-	t.Helper()
-	m := f.reviewNoReplyBody(t, external, body)
-	r := f.oneRoute(t, m)
-	if out := f.dispatchRow(t, *r.SendQueueID); !out.Sent {
-		t.Fatalf("fixture: delivery %+v; want sent", out)
-	}
-	code, out := f.reply(t, f.token, r.RouteID, "Thanks.")
-	msg, _ := out["error"].(string)
-	if code != 400 || out["refused"] != RefusedNoMailReview {
-		t.Fatalf("route_reply: %d %v; want 400 refused %s", code, out, RefusedNoMailReview)
-	}
-	return msg
-}
-
 func TestRouteReplyOnANoMailReviewIsAlwaysRefused(t *testing.T) {
 	f := newPRFixture(t)
 	f.authored(t, f.asOwner, routeSID, prCreated())
@@ -218,13 +202,13 @@ func TestRouteReplyOnANoMailReviewIsAlwaysRefused(t *testing.T) {
 		if code != 400 || out["refused"] != "no_mail_review" {
 			t.Fatalf("route_reply %q: %d %v; want 400 refused no_mail_review", body, code, out)
 		}
-		for _, want := range []string{"takes no mail", "Review " + nmReviewID + ".", nmFindingOne + " (high)",
+		for _, want := range []string{"takes no mail", prRepo + "#" + strconv.Itoa(prNumber),
 			"Answer it as the instructions pasted with the review say", "the route closes as handled on its own"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("the refusal of %q lacks %q: %s", body, want, msg)
 			}
 		}
-		for _, never := range hqWords {
+		for _, never := range append([]string{nmReviewID, nmFindingOne, "machine block"}, hqWords...) {
 			if strings.Contains(msg, never) {
 				t.Errorf("the refusal says %q: %s", never, msg)
 			}
@@ -242,40 +226,6 @@ func TestRouteReplyOnANoMailReviewIsAlwaysRefused(t *testing.T) {
 	text, isErr := f.routeReplyCall(t, tok, routeSID, map[string]any{"route_id": r.RouteID, "body": "Thanks, fixed it."})
 	if !isErr || !strings.Contains(text, "takes no mail") || strings.Contains(strings.ToLower(text), "handled via") {
 		t.Fatalf("route_reply tool: error %v %q; want the refusal", isErr, text)
-	}
-}
-
-// The findings line follows the machine block's findings array, never the
-// mail's prose: an EMPTY array is "no findings"; a key missing or of another
-// shape names nothing (never read as none).
-func TestANoMailReviewsFindingsLineFollowsTheMachineBlock(t *testing.T) {
-	for i, c := range []struct {
-		name, extra, want string
-		none              bool
-	}{
-		{"empty array", `,"review_id":"` + nmReviewID + `","findings":[]`, "Review " + nmReviewID + ". Its machine block lists no findings.", true},
-		{"missing key", `,"review_id":"` + nmReviewID + `"`, "Review " + nmReviewID + ".", false},
-		{"object-shaped", `,"review_id":"` + nmReviewID + `","findings":{"id":"` + nmFindingOne + `"}`, "Review " + nmReviewID + ".", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newPRFixture(t)
-			f.authored(t, f.asOwner, routeSID, prCreated())
-			_, _, preface := f.noMailPreface(t, "nm-findings-"+strconv.Itoa(i), reviewBody(fullFields()+c.extra))
-			if !strings.Contains(preface, c.want) {
-				t.Errorf("the preface lacks %q:\n%s", c.want, preface)
-			}
-			if got := strings.Contains(preface, "lists no findings"); got != c.none {
-				t.Errorf("says it lists no findings = %v; want %v:\n%s", got, c.none, preface)
-			}
-			if strings.Contains(preface, "lists the findings") {
-				t.Errorf("names findings it cannot know:\n%s", preface)
-			}
-		})
-	}
-	f := newPRFixture(t)
-	f.authored(t, f.asOwner, routeSID, prCreated())
-	if msg := noMailRefusal(t, f, "nm-findings-refusal", reviewBody(fullFields()+`,"review_id":"`+nmReviewID+`","findings":[]`)); !strings.Contains(msg, "lists no findings") {
-		t.Errorf("the refusal of a round with none: %s", msg)
 	}
 }
 
