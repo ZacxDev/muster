@@ -986,8 +986,8 @@ type config struct {
 	ChiefNudgeAskThreshold float64
 	// MorningReport runs the morning report (MUSTER_MORNING_REPORT=1; off by
 	// default) on the schedule MorningReportAt: 08:00 (morning.ReportHour) in
-	// MUSTER_MORNING_REPORT_TZ (an IANA zone, default America/Chicago — the
-	// operator's decision).
+	// MUSTER_MORNING_REPORT_TZ (an IANA zone; unset, the server's local zone,
+	// which Go reads as UTC when the host names none).
 	MorningReport   bool
 	MorningReportAt morning.Schedule
 
@@ -3679,22 +3679,19 @@ func hookTokenRefusal(token string) string {
 	return ""
 }
 
-// defaultMorningReportTZ is the morning report's default zone (operator
-// decision).
-const defaultMorningReportTZ = "America/Chicago"
-
 // parseMorningReportTZ is the morning report's schedule from
-// MUSTER_MORNING_REPORT_TZ (an IANA zone, "" for the default). Read whether or
-// not the report is on, so a bad value is refused at boot before anyone turns
-// it on.
+// MUSTER_MORNING_REPORT_TZ (an IANA zone). Unset, it is the server's local zone
+// (time.Local: the TZ variable, else /etc/localtime, else UTC — a container with
+// neither runs it at 08:00 UTC). Read whether or not the report is on, so a bad
+// value is refused at boot before anyone turns it on.
 func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		tz = defaultMorningReportTZ
+		return morning.In(time.Local), nil
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as America/Chicago", envMorningReportTZ, tz)
+		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as Europe/Berlin", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
 }

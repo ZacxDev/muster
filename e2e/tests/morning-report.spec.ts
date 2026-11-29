@@ -34,7 +34,14 @@ const fix = (...args: string[]) =>
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  server = await startServer(versionA, morningReportPort, { MUSTER_MORNING_REPORT: '1', MUSTER_FOCUS_INTERVAL: '0' });
+  // The fixture's day is built in America/Chicago (e2e/morningfix), so the
+  // server reads the report in that zone too: unset, it would be the runner's
+  // local zone (UTC on CI) and the window line would read other hours.
+  server = await startServer(versionA, morningReportPort, {
+    MUSTER_MORNING_REPORT: '1',
+    MUSTER_MORNING_REPORT_TZ: 'America/Chicago',
+    MUSTER_FOCUS_INTERVAL: '0',
+  });
   date = fix('seed', '1');
   expect(date, 'morningfix printed the report date').toBe('2026-03-08');
 });
