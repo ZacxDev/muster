@@ -129,6 +129,9 @@ type doctorSystem struct {
 	// systemdBooted: this machine booted with systemd (sd_booted(3)). nil is
 	// "yes": a check that cannot ask never turns a FAIL into a SKIP.
 	systemdBooted func() bool
+	// executable is this CLI's own path (os.Executable): muster-mirror is
+	// installed beside it. nil: not asked.
+	executable func() (string, error)
 }
 
 // newDoctorSystem is this machine, for run(). A variable so the package's
@@ -140,7 +143,7 @@ var newDoctorSystem = func() doctorSystem {
 		name = u.Username
 	}
 	return doctorSystem{goos: runtime.GOOS, uid: os.Getuid(), user: name, lookPath: exec.LookPath, run: realRun,
-		systemdBooted: sdBooted}
+		systemdBooted: sdBooted, executable: os.Executable}
 }
 
 // sdBooted is sd_booted(3): systemd creates /run/systemd/system at boot, and
@@ -876,7 +879,12 @@ func (d *doctorRun) noSystemd() string {
 
 // mirrorByHand is the command that runs muster-mirror without a service
 // manager, with the settings file the service would read: in a detached tmux
-// session, so it outlives the shell that started it.
+// session, so it outlives the shell that started it. It is the ONE spelling
+// of that command: install.sh and INSTALL.md point at this fix line.
+//
+// The binary is the muster-mirror installed beside this CLI (install.sh puts
+// both in MUSTER_BIN, or the packages' directory), else the one on PATH, else
+// install.sh's default ~/.local/bin.
 func (d *doctorRun) mirrorByHand() string {
 	env := d.mirrorEnv
 	if strings.HasPrefix(env, "~/") {
@@ -885,6 +893,14 @@ func (d *doctorRun) mirrorByHand() string {
 	bin := "$HOME/.local/bin/muster-mirror"
 	if p, err := d.sys.lookPath("muster-mirror"); err == nil {
 		bin = p
+	}
+	if d.sys.executable != nil {
+		if exe, err := d.sys.executable(); err == nil {
+			sib := filepath.Join(filepath.Dir(exe), "muster-mirror")
+			if fi, err := os.Stat(sib); err == nil && fi.Mode().IsRegular() {
+				bin = sib
+			}
+		}
 	}
 	return `tmux new -d -s muster-mirror 'set -a; . "` + env + `"; set +a; exec "` + bin + `"'`
 }

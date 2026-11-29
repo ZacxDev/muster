@@ -761,15 +761,27 @@ func TestDoctorMirrorByHand(t *testing.T) {
 		return "", errors.New("not found")
 	}
 	notFound := func(string) (string, error) { return "", errors.New("not found") }
+	// A custom MUSTER_BIN: this CLI and muster-mirror side by side in it.
+	custom := t.TempDir()
+	if err := os.WriteFile(filepath.Join(custom, "muster-mirror"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beside := func() (string, error) { return filepath.Join(custom, "muster"), nil }
+	alone := func() (string, error) { return filepath.Join(t.TempDir(), "muster"), nil }
 	for _, c := range []struct {
 		env  string
 		look func(string) (string, error)
+		exe  func() (string, error)
 		want string
 	}{
-		{defaultMirrorEnv, notFound, `tmux new -d -s muster-mirror 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
-		{"/srv/mm/env", onPath, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
+		{defaultMirrorEnv, notFound, nil, `tmux new -d -s muster-mirror 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
+		{"/srv/mm/env", onPath, alone, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
+		// The one beside the CLI wins over PATH's and the default: a custom
+		// MUSTER_BIN is named as it is.
+		{"/srv/mm/env", onPath, beside, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+		{"/srv/mm/env", notFound, beside, `tmux new -d -s muster-mirror 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
 	} {
-		d := &doctorRun{mirrorEnv: c.env, sys: doctorSystem{lookPath: c.look}}
+		d := &doctorRun{mirrorEnv: c.env, sys: doctorSystem{lookPath: c.look, executable: c.exe}}
 		if got := d.mirrorByHand(); got != c.want {
 			t.Errorf("mirrorByHand() = %s\nwant %s", got, c.want)
 		}

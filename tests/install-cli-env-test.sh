@@ -114,8 +114,8 @@ check "no hook token: nothing written" '[ ! -e "$ENV" ]'
 check "no hook token: it says so" 'grep -q "could not read this hub.s hook token" "$tmp/out"'
 
 # --- finish_notes ---------------------------------------------------------------------
-notes() { # <PATH> <service>
-  env -i HOME="$H" PATH="$1" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" \
+notes() { # <PATH> <service> [sd_booted]
+  env -i HOME="$H" PATH="$1" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
     /bin/sh -c ". '$tmp/lib.sh'; finish_notes" > "$tmp/out" 2>&1
 }
 notes /usr/bin:/bin systemd
@@ -125,7 +125,10 @@ check "PATH: it does not mention muster-mirror when a service runs it" '! grep -
 notes "/usr/bin:$H/.local/bin:/bin" systemd
 check "CONTROL, PATH: on PATH, no note at all" '[ ! -s "$tmp/out" ]'
 notes "/usr/bin:$H/.local/bin:/bin" none
-check "no service: the exact tmux command, with the settings file and the binary" \
-  "grep -qxF \"muster-install:     tmux new -d -s muster-mirror 'set -a; . \\\"$H/.config/muster-mirror/env\\\"; set +a; exec \\\"$H/.local/bin/muster-mirror\\\"'\" \"\$tmp/out\""
-check "no service: its restart caveat, and doctor as the proof" 'grep -q "not restarted if it exits, nor started at boot" "$tmp/out" && grep -q "doctor\` (this-host)" "$tmp/out"'
+check "no systemd: it points at the doctor's mirror-service fix line, and this-host as the proof" \
+  'grep -q "the doctor.s \`mirror-service\` fix line above" "$tmp/out" && grep -q "doctor\` (this-host)" "$tmp/out"'
+check "no systemd: it never spells the by-hand command (the doctor's fix line is its one source)" '! grep -q "tmux new" "$tmp/out"'
+notes "/usr/bin:$H/.local/bin:/bin" none 1
+check "systemd booted, no user session: it says how to get one, not the by-hand command" \
+  'grep -q "no systemd user session" "$tmp/out" && grep -q "enable-linger" "$tmp/out" && ! grep -q "fix line" "$tmp/out"'
 exit "$fail"

@@ -24,7 +24,8 @@
 #      http://localhost:<port>; on Linux it turns on linger for this user
 #      (`loginctl enable-linger`, asking before it uses sudo) so the mirror
 #      survives logout and reboot, and says plainly when it could not; with
-#      no systemd user session it says how to start muster-mirror by hand;
+#      no systemd, the doctor's mirror-service fix line is how to start
+#      muster-mirror by hand;
 #   5. points the muster CLI at this hub (~/.muster/muster.env, mode 600, with
 #      the hub's hook token: cli_env, which never touches a file naming
 #      another server), runs `muster doctor`, and exits with its verdict,
@@ -332,7 +333,7 @@ elif [ "$OS" = darwin ]; then
   launchctl bootstrap "gui/$(id -u)" "$plist"
   service=launchd
 else
-  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started (how to start it: at the end)"
+  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started"
 fi
 
 # Wait for this machine to connect before the doctor looks. A muster-mirror
@@ -356,7 +357,17 @@ fi
 # Dictation and the other optional features are not skipped here: the doctor
 # reports a feature the server has off as SKIP, never as a failure.
 skip=""
-[ "$service" = none ] && skip="mirror-service,this-host,mirror-hosts"
+# No service: this machine is not connected yet, so this-host and
+# mirror-hosts are skipped. mirror-service is NOT, where systemd is absent:
+# its SKIP's fix line is the one place the by-hand command for muster-mirror
+# is printed (doctor.go, mirrorByHand). Where systemd runs but this user has
+# no user session, the doctor would FAIL it; finish_notes says what to do.
+sd_booted=""
+[ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ] && sd_booted=1
+if [ "$service" = none ]; then
+  skip="this-host,mirror-hosts"
+  [ -z "$sd_booted" ] && [ "$OS" = linux ] || skip="mirror-service,$skip"
+fi
 rc=0
 if [ -n "$JOIN" ]; then
   # No server credential on a joining machine: the server-side checks SKIP,
@@ -364,7 +375,7 @@ if [ -n "$JOIN" ]; then
   "$BIN/muster" doctor --api-url "$URL" --mirror-env "$CFG/env" ${skip:+--skip "$skip"} >/dev/null || rc=$?
   echo
   if [ "$service" = none ]; then
-    say "this machine joins muster at $URL once muster-mirror runs (below)"
+    say "this machine joins muster at $URL once muster-mirror runs"
   else
     say "this machine's sessions now show in muster at $URL"
   fi
@@ -375,7 +386,7 @@ fi
 pw=$(dc exec -T muster /muster-server show-secret ui-password)
 hook=$(dc exec -T muster /muster-server show-secret hook-token) || hook=""
 # The muster CLI's own settings, so `muster whoami` works from here on.
-cli_env "$URL" "$hook"
+cli_env "$URL" "$hook" "docker compose -f $DIR/docker-compose.yml -p $PROJECT exec -T muster /muster-server show-secret hook-token"
 deploy="$tmp/doctor.env"
 (umask 077; {
   echo "MUSTER_PUBLIC_URL=$URL"
@@ -421,18 +432,21 @@ exit "$rc"
 }
 
 # finish_notes: what is left for the person, at the end where it is read.
-#   * muster-mirror installed but not started (no systemd user session: a
-#     container, WSL without systemd): the command that starts it by hand,
-#     with the settings its service would read, and what that does not do.
-#     The doctor's this-host and mirror-hosts checks are what show it runs.
+#   * muster-mirror installed but not started. With no systemd (a container,
+#     WSL without systemd) the doctor's mirror-service SKIP printed the
+#     command that starts it by hand — the ONE place that command is spelled
+#     (doctor.go, mirrorByHand) — so this points at it rather than repeating
+#     it. With systemd running but no user session for this user, it says
+#     how to get one. The doctor's this-host check is what shows it runs.
 #   * the CLI's directory not on PATH: the full path works now; the exact line
 #     that puts it on PATH. A profile is never edited here: it is the
 #     person's.
 finish_notes() {
-  if [ "$service" = none ]; then
-    say "muster-mirror is not running (no systemd user session here). Start it in tmux:"
-    say "    tmux new -d -s muster-mirror 'set -a; . \"$CFG/env\"; set +a; exec \"$BIN/muster-mirror\"'"
-    say "it is not restarted if it exits, nor started at boot: run that again after a restart. \`$BIN/muster doctor\` (this-host) then shows it connected"
+  if [ "$service" = none ] && [ -n "$sd_booted" ]; then
+    say "muster-mirror is not running: systemd runs here, but $(id -un) has no systemd user session (\`systemctl --user\` cannot reach one)."
+    say "    log in to a normal session (or \`loginctl enable-linger $(id -un)\`), then run this again"
+  elif [ "$service" = none ]; then
+    say "muster-mirror is not running: start it with the command on the doctor's \`mirror-service\` fix line above, then \`$BIN/muster doctor\` (this-host) shows it connected"
   fi
   case ":$PATH:" in
     *":$BIN:"*) ;;

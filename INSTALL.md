@@ -564,12 +564,12 @@ for one) reports `SKIP`, never `FAIL`.
   the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
   already; change nothing.
 - `no systemd user session here … muster-mirror is installed but not
-  started` (a container, or WSL without systemd): the installer's last lines
-  give the command that starts it in tmux,
-  `tmux new -d -s muster-mirror 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`.
-  Run it. Nothing restarts it if it exits or the machine restarts: tell the
+  started` (a container, or WSL without systemd): run the command on the
+  doctor's `mirror-service` fix line, printed above (it starts muster-mirror
+  in tmux). Nothing restarts it if it exits or the machine restarts: tell the
   person to run it again then. Step 5's doctor (`this-host`) shows it
-  connected.
+  connected. If the installer says instead that systemd runs but there is no
+  user session, do what that line says and re-run this block.
 - `… does not work with release … and ~/muster/.env`: a
   `docker-compose.override.yml` there needs `.env` lines that are gone
   (accounts mode turned off by deleting them, the override left behind).
@@ -861,8 +861,9 @@ Then tell the person, briefly:
   about PATH and the profile was not changed, give them the exact line it
   named (`export PATH="$HOME/.local/bin:$PATH"` for the default) to add to
   their shell profile, and say that `~/.local/bin/muster` works meanwhile;
-- if muster-mirror was started by hand (no systemd), the tmux command from
-  Step 2 and that it must be run again after a restart;
+- if muster-mirror was started by hand (no systemd), the command from the
+  doctor's `mirror-service` fix line, and that it must be run again after a
+  restart;
 - that the phone and other machines are Step 3, any time (if they were left
   out), and that more is optional (Step 6).
 

@@ -689,6 +689,22 @@ class Guide(unittest.TestCase):
         self.assertNotIn("hook-fixture-0123456789", out, "the hook token reached the agent's output")
         self.assertNotIn("hook-fixture-0123456789", self.calls(), "the hook token reached a command line")
 
+    def test_step2_without_systemd_the_doctor_prints_the_by_hand_command_once(self) -> None:
+        # No systemctl at all (the blind test's container): muster-mirror is
+        # not started. The installer's doctor runs mirror-service (its SKIP's
+        # fix line is the ONE spelling of the by-hand command, doctor.go's
+        # mirrorByHand) and skips only the connection checks; the installer
+        # points at that line and never spells the command itself.
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        out = self.step2(PATH=self.without("systemctl"))
+        doctor = [l for l in self.calls().splitlines() if l.startswith("muster doctor")]
+        self.assertEqual(len(doctor), 1, f"want the installer's one doctor run\n{self.calls()}\n{out}")
+        self.assertIn("--skip this-host,mirror-hosts", doctor[0])
+        self.assertNotIn("mirror-service", doctor[0], "the installer skipped the check whose fix line is the command")
+        self.assertIn("installed but not started", out, f"control: the no-systemd path ran\n{out}")
+        self.assertIn("doctor's `mirror-service` fix line above", out, out)
+        self.assertNotIn("tmux new -d", out, "the installer spelled the by-hand command itself")
+
     def test_step2_join_leaves_the_muster_cli_alone(self) -> None:
         # A joining machine holds no hub credential to write (control for the above).
         self.joining()
