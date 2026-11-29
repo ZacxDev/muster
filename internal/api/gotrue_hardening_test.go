@@ -141,9 +141,11 @@ func TestARefreshForAnotherSubjectIsRefused(t *testing.T) {
 }
 
 // TestSignInBackoffIsPerAccountWithNoGlobalLockout: failures on one account
-// make THAT account wait, doubling; another account (even from the same
-// address) is unaffected; one address spraying accounts hits the per-address
-// limit; and no amount of failure elsewhere locks out a fresh account+address.
+// from one address make THAT (account, address) wait, doubling, without asking
+// GoTrue; the same account from another address is unaffected, and so is
+// another account from the same address; one address spraying accounts hits
+// the per-address limit; and no amount of failure elsewhere locks out a fresh
+// account+address.
 func TestSignInBackoffIsPerAccountWithNoGlobalLockout(t *testing.T) {
 	f := newGoTrueFixture(t)
 	f.member("victim@example.com", 7, authz.RoleMember)
@@ -152,46 +154,51 @@ func TestSignInBackoffIsPerAccountWithNoGlobalLockout(t *testing.T) {
 		return do(f.edge, "POST", "/login", url.Values{"email": {email}, "password": {pw}}, fromIP(ip)).Code
 	}
 	const good = "correct horse battery"
-	// Free failures, from different addresses (an address rotator).
+	const attacker = "203.0.113.50"
+	// Free failures, from one address (the email normalised).
 	for i := 0; i < accountFreeFailures; i++ {
-		if c := login("Victim@Example.com ", "wrong password!!", "198.51.100."+string(rune('1'+i))); c != http.StatusUnauthorized {
+		if c := login("Victim@Example.com ", "wrong password!!", attacker); c != http.StatusUnauthorized {
 			t.Fatalf("free failure %d: %d", i+1, c)
 		}
 	}
 	// The next failure starts the backoff (base delay).
-	if c := login("victim@example.com", "wrong password!!", "203.0.113.50"); c != http.StatusUnauthorized {
+	if c := login("victim@example.com", "wrong password!!", attacker); c != http.StatusUnauthorized {
 		t.Fatalf("first counted failure: %d", c)
 	}
 	before := f.fake.CountCalls("POST", "/token")
-	if c := login("victim@example.com", good, "203.0.113.51"); c != http.StatusTooManyRequests {
-		t.Fatalf("inside the backoff, even the right password from a NEW address: %d, want 429", c)
+	if c := login("victim@example.com", good, attacker); c != http.StatusTooManyRequests {
+		t.Fatalf("inside the backoff, even the right password from that address: %d, want 429", c)
 	}
 	if f.fake.CountCalls("POST", "/token") != before {
 		t.Fatal("a throttled attempt reached GoTrue")
 	}
 	// Another account, same address: unaffected.
-	if c := login("other@example.com", good, "203.0.113.51"); c != http.StatusSeeOther {
+	if c := login("other@example.com", good, attacker); c != http.StatusSeeOther {
 		t.Fatalf("another account: %d, want 303", c)
 	}
 	// Doubling: after the base wait one more failure, then the next wait is 2x.
 	f.fake.Advance(accountBackoffBase + time.Millisecond)
-	if c := login("victim@example.com", "wrong password!!", "203.0.113.52"); c != http.StatusUnauthorized {
+	if c := login("victim@example.com", "wrong password!!", attacker); c != http.StatusUnauthorized {
 		t.Fatalf("after the base wait: %d", c)
 	}
 	f.fake.Advance(accountBackoffBase + time.Millisecond)
-	if c := login("victim@example.com", good, "203.0.113.53"); c != http.StatusTooManyRequests {
+	if c := login("victim@example.com", good, attacker); c != http.StatusTooManyRequests {
 		t.Fatalf("the second wait must be longer than the first: %d, want 429", c)
 	}
+	// The same account from another address is not held back by that backoff.
+	if c := login("victim@example.com", good, "203.0.113.51"); c != http.StatusSeeOther {
+		t.Fatalf("the account from another address during the first address's backoff: %d, want 303", c)
+	}
 	f.fake.Advance(accountBackoffBase + time.Millisecond)
-	if c := login("victim@example.com", good, "203.0.113.53"); c != http.StatusSeeOther {
+	if c := login("victim@example.com", good, attacker); c != http.StatusSeeOther {
 		t.Fatalf("after 2x base: %d, want 303", c)
 	}
 	// Success cleared it: a single failure now is free again, so the right
 	// password straight after it is not held back.
-	if c := login("victim@example.com", "wrong password!!", "203.0.113.53"); c != http.StatusUnauthorized {
+	if c := login("victim@example.com", "wrong password!!", attacker); c != http.StatusUnauthorized {
 		t.Fatalf("after success, a failure: %d", c)
 	}
-	if c := login("victim@example.com", good, "203.0.113.53"); c != http.StatusSeeOther {
+	if c := login("victim@example.com", good, attacker); c != http.StatusSeeOther {
 		t.Fatalf("after success the count must restart: %d, want 303", c)
 	}
 	// One address spraying many accounts hits the per-address limit — for its
@@ -366,13 +373,16 @@ func TestParallelSignInsAtOneAccountAreBounded(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	if n := f.fake.CountCalls("POST", "/token"); n > accountFreeFailures+1 || n == 0 {
-		t.Fatalf("200 parallel sign-ins at one account reached GoTrue %d times, want 1..%d", n, accountFreeFailures+1)
+	// Each address is a pair of its own, so the per-account ceiling is what
+	// bounds them: every reservation counts toward it before the next is
+	// decided.
+	if n := f.fake.CountCalls("POST", "/token"); n > accountCeilingFailures || n == 0 {
+		t.Fatalf("200 parallel sign-ins at one account from 200 addresses reached GoTrue %d times, want 1..%d", n, accountCeilingFailures)
 	}
 
-	// One in flight per account: a burst of 10 at a FRESH account (inside its
-	// free failures, so the backoff is not what stops them) reaches GoTrue once
-	// while that one call is held open.
+	// One in flight per (account, address): a burst of 10 at a FRESH account
+	// from ONE address (inside its free failures, so the backoff is not what
+	// stops them) reaches GoTrue once while that one call is held open.
 	b := newGoTrueFixture(t)
 	b.member("burst@example.com", 9, authz.RoleMember)
 	b.fake.SetTokenDelay(300 * time.Millisecond)
@@ -384,13 +394,13 @@ func TestParallelSignInsAtOneAccountAreBounded(t *testing.T) {
 			defer wg3.Done()
 			<-start3
 			do(b.edge, "POST", "/login", url.Values{"email": {"burst@example.com"}, "password": {"wrong password!!"}},
-				fromIP("203.0.113."+strconv.Itoa(i+1)))
+				fromIP("203.0.113.1"))
 		}(i)
 	}
 	close(start3)
 	wg3.Wait()
 	if n := b.fake.CountCalls("POST", "/token"); n != 1 {
-		t.Fatalf("a burst of 10 at one fresh account reached GoTrue %d times, want 1 (one in flight per account)", n)
+		t.Fatalf("a burst of 10 at one fresh account from one address reached GoTrue %d times, want 1 (one in flight per pair)", n)
 	}
 
 	// The per-address window is reserved the same way: 200 parallel attempts
@@ -504,55 +514,54 @@ func TestAJunkRefreshFloodIsBoundedAndSparesTheVictim(t *testing.T) {
 	}
 }
 
-// TestAKnownAccountSurvivesAnyFlood: a muster user's backoff lives in the
-// known table, which no flood of other emails can evict — whether the backoff
-// is current or has expired (its failure count still doubles the next wait).
-// The unknown table stays bounded and never refuses for capacity.
+// TestAKnownAccountSurvivesAnyFlood: a muster user's ceiling lives in the
+// known table, which no flood can evict — not of unknown emails, and not of
+// (account, address) pairs past the pair table's cap. The evictable tables stay
+// bounded and never refuse for capacity, and the ceiling passes a device
+// cookie and lifts when its window ends.
 func TestAKnownAccountSurvivesAnyFlood(t *testing.T) {
-	l := signinLimiter{unknownCap: 256}
+	l := signinLimiter{unknownCap: 256, pairCap: 256}
 	now := time.Unix(946684800, 0)
 	victim := signinAccount{known: true, uid: 7}
 	ipN := 0
 	fail := func(a signinAccount, at time.Time) bool {
 		ipN++
-		tk, ok := l.reserve(a, "ip"+strconv.Itoa(ipN), at)
+		tk, ok := l.reserve(a, "198.51."+strconv.Itoa(ipN/250)+"."+strconv.Itoa(ipN%250+1), at)
 		if ok {
 			l.settle(tk, outcomeFailed)
 		}
 		return ok
 	}
-	for i := 0; i <= accountFreeFailures; i++ {
+	for i := 0; i < accountCeilingFailures; i++ {
 		if !fail(victim, now) {
-			t.Fatalf("victim failure %d refused early", i+1)
+			t.Fatalf("victim failure %d (each from a fresh address) refused before the ceiling", i+1)
 		}
 	}
-	flood := func(at time.Time) {
-		for i := 0; i < 3*256; i++ {
-			a := signinAccount{email: "made-up-" + strconv.Itoa(ipN) + "@example.com"}
-			for j := 0; j <= accountFreeFailures; j++ {
-				if !fail(a, at) && j < accountFreeFailures {
-					t.Fatalf("an unknown email was refused for capacity at attempt %d", j+1)
-				}
+	for i := 0; i < 3*256; i++ {
+		a := signinAccount{email: "made-up-" + strconv.Itoa(i) + "@example.com"}
+		for j := 0; j <= accountFreeFailures; j++ {
+			if !fail(a, now) && j < accountFreeFailures {
+				t.Fatalf("an unknown email was refused for capacity at attempt %d", j+1)
 			}
 		}
+		if !fail(signinAccount{known: true, uid: 1000 + int64(i)}, now) {
+			t.Fatalf("a fresh (account, address) pair was refused for capacity at %d", i)
+		}
 	}
-	flood(now)
 	if fail(victim, now) {
-		t.Fatal("a flood of unknown emails evicted the known victim's CURRENT backoff")
+		t.Fatal("a flood of unknown emails and pairs reset the known victim's CEILING")
 	}
-	// Past the backoff: the record is still there, so one more failure makes
-	// the next wait twice the first — the count was not reset by the flood.
-	later := now.Add(accountBackoffBase + time.Millisecond)
-	flood(later)
-	if !fail(victim, later) {
-		t.Fatal("control: the victim's expired backoff still refuses")
+	tk, ok := l.reserve(signinAccount{known: true, uid: 7, device: signinDeviceKey("a-device")}, "203.0.113.1", now)
+	if !ok {
+		t.Fatal("the ceiling refused an attempt carrying a device cookie")
 	}
-	if fail(victim, later.Add(accountBackoffBase+time.Millisecond)) {
-		t.Fatal("after an expired backoff and a flood, the victim's next wait did not double — the flood reset its count")
+	l.settle(tk, outcomeFailed)
+	if !fail(victim, now.Add(accountCeilingWindow)) {
+		t.Fatal("the ceiling still refused once its window had passed")
 	}
-	k, u, _ := l.sizes()
-	if k != 1 || u > 256 {
-		t.Fatalf("tables: %d known (want 1), %d unknown (cap 256)", k, u)
+	_, u, _ := l.sizes()
+	if p := l.pairCount(); u > 256 || p > 256 {
+		t.Fatalf("tables: %d unknown, %d pairs (caps 256)", u, p)
 	}
 }
 
@@ -566,9 +575,11 @@ func TestTheOperatorSignsInThroughABackoffFlood(t *testing.T) {
 	f.s.gt.signin.unknownCap = 256
 	ip := 0
 	next := func() string { ip++; return "198.51." + strconv.Itoa(ip/250) + "." + strconv.Itoa(ip%250+1) }
-	// A known member is put into backoff first; no flood may reset it.
+	// A known member is put into backoff at one address first; no flood may
+	// reset it.
+	const victimAt = "203.0.113.77"
 	for j := 0; j <= accountFreeFailures; j++ {
-		do(f.edge, "POST", "/login", url.Values{"email": {"victim@example.com"}, "password": {"wrong password!!"}}, fromIP(next()))
+		do(f.edge, "POST", "/login", url.Values{"email": {"victim@example.com"}, "password": {"wrong password!!"}}, fromIP(victimAt))
 	}
 	for i := 0; i < 256+64; i++ {
 		email := "flood" + strconv.Itoa(i) + "@example.com"
@@ -585,14 +596,14 @@ func TestTheOperatorSignsInThroughABackoffFlood(t *testing.T) {
 	if w := do(f.edge, "POST", "/login", url.Values{"email": {"op@example.com"}, "password": {"correct horse battery"}}, fromIP(next())); w.Code != http.StatusSeeOther {
 		t.Fatalf("the operator's correct sign-in after the flood: %d, want 303", w.Code)
 	}
-	if w := do(f.edge, "POST", "/login", url.Values{"email": {"victim@example.com"}, "password": {"correct horse battery"}}, fromIP(next())); w.Code != http.StatusTooManyRequests {
+	if w := do(f.edge, "POST", "/login", url.Values{"email": {"victim@example.com"}, "password": {"correct horse battery"}}, fromIP(victimAt)); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("a known member's backoff after a flood past the unknown cap: %d, want 429 (the flood reset it)", w.Code)
 	}
 }
 
 // TestTheSignInLimiterRefundsAndStaysBounded: success and unjudged attempts
 // give the address its slot back, failures keep it; one in flight per
-// account; the address table is bounded.
+// (account, address); the address table is bounded.
 func TestTheSignInLimiterRefundsAndStaysBounded(t *testing.T) {
 	now := time.Unix(946684800, 0)
 	var m signinLimiter
@@ -613,12 +624,12 @@ func TestTheSignInLimiterRefundsAndStaysBounded(t *testing.T) {
 	var a signinLimiter
 	x := signinAccount{known: true, uid: 9}
 	tk, _ := a.reserve(x, "198.51.100.1", now)
-	if _, ok := a.reserve(x, "198.51.100.2", now); ok {
-		t.Fatal("two attempts at one account were in flight at once")
+	if _, ok := a.reserve(x, "198.51.100.1", now); ok {
+		t.Fatal("two attempts at one account from one address were in flight at once")
 	}
 	a.settle(tk, outcomeUnjudged)
-	if _, ok := a.reserve(x, "198.51.100.2", now); !ok {
-		t.Fatal("after the in-flight attempt settled, the account was still refused")
+	if _, ok := a.reserve(x, "198.51.100.1", now); !ok {
+		t.Fatal("after the in-flight attempt settled, the pair was still refused")
 	}
 	var b signinLimiter
 	for i := 0; i < signinIPCap+500; i++ {

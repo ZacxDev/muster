@@ -150,6 +150,11 @@ spec:
               value: "true"
             - name: GOTRUE_EXTERNAL_PHONE_ENABLED
               value: "false"
+            # GoTrue's per-address rate limits are keyed on the client address
+            # muster sends; without this header GoTrue applies NONE of them
+            # (password sign-in, refresh, passkey challenges). docs/auth.md#sign-in-throttling
+            - name: GOTRUE_RATE_LIMIT_HEADER
+              value: X-Muster-Client-IP
             - name: GOTRUE_PASSKEY_ENABLED
               value: "true"
             - name: GOTRUE_WEBAUTHN_RP_ID

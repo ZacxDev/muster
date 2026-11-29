@@ -783,6 +783,8 @@ test.describe('public pages in gotrue mode', () => {
   test.beforeAll(async () => {
     gserver = await startServer(versionA, gport, {
       MUSTER_AUTH_MODE: 'gotrue',
+      // This rig's GoTrue allows 1000 passkey prompts per address (e2e/gotrue/compose.yml); so does muster.
+      MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: '1000',
       MUSTER_DIRECT_CLIENTS: '1', // the browser reaches muster directly
       MUSTER_GOTRUE_URL: 'http://127.0.0.1:9',
       MUSTER_GOTRUE_JWT_SECRET: gotrueSecret,
@@ -838,6 +840,8 @@ test.describe('signed-in pages in gotrue mode', () => {
     execFileSync('go', ['run', './e2e/seed', '--accounts-only'], { cwd: repoRoot, stdio: 'inherit', env: { ...process.env, DATABASE_URL: dsn } });
     sserver = await startServer(versionA, clsSignedMainPort, {
       MUSTER_AUTH_MODE: 'gotrue',
+      // This rig's GoTrue allows 1000 passkey prompts per address (e2e/gotrue/compose.yml); so does muster.
+      MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: '1000',
       MUSTER_DIRECT_CLIENTS: '1', // the browser reaches muster directly
       MUSTER_GOTRUE_URL: signedGotrue,
       MUSTER_GOTRUE_JWT_SECRET: gotrueSecret,

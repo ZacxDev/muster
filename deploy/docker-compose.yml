@@ -171,6 +171,9 @@ services:
       # Or, with no proxy in front: 1. In accounts (gotrue) mode one of the two
       # is required.
       MUSTER_DIRECT_CLIENTS: ${MUSTER_DIRECT_CLIENTS:-}
+      # Passkey sign-in prompts per client address (default 20 per 5 minutes,
+      # under GoTrue's 30). docs/auth.md#sign-in-throttling
+      MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: ${MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT:-}
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every

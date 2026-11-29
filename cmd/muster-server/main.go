@@ -2869,6 +2869,8 @@ func goTrueAuth(cfg config, pool *pgxpool.Pool) api.GoTrueAuth {
 		Verifier: gotrue.Verifier{Secret: secret, Issuer: gotrueIssuer, Audience: gotrueAudience, Skew: goTrueSkew()},
 		Users:    store,
 		Accounts: store,
+
+		PasskeySignInOptionsBurst: cfg.PasskeySignInOptionsLimit,
 	}
 }
 
