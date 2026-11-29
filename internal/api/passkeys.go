@@ -172,48 +172,61 @@ func (s *Server) writeGoTrueRefusal(w http.ResponseWriter, what string, err erro
 // passkeyChallengeCap / passkeyChallengeWindow bound the sign-in challenges
 // muster remembers having issued (Server.passkeyChallenges).
 //
-// 🔴 THE PER-ADDRESS LIMIT ON OPTIONS IS A BUCKET SIZED BELOW GoTrue's, AND WHY.
-// The sign-in page fetches a challenge on every load: autofill (conditional
-// mediation) needs one at once, and the button must reach WebAuthn with no
-// network between the tap and the prompt or iOS drops the gesture
-// (passkeySignInJS). So any per-address limit on options is spent by page
-// views, and at a shared address (an office, a carrier NAT) by everyone there.
-// GoTrue already has one — 30 per 5 minutes per X-Muster-Client-IP value by
-// default (GOTRUE_RATE_LIMIT_PASSKEY) — and it is the SAME bucket the
-// signed-in re-proofs draw on (the step-up passkey confirm, the enrolment
-// proof: PasskeySignInOptions from the same address). Left to GoTrue, an
-// anonymous client could empty it and every signed-in passkey re-proof at that
-// address would be refused. So:
-//   - anonymous sign-in options are limited by muster first, per client
-//     address (signinAddrKey), to passkeySignInOptionsBurst at once refilled
-//     at that many per passkeySignInOptionsPeriod, and a refusal never asks
-//     GoTrue (TestPasskeySignInOptionsAreThrottledPerAddressBeforeGoTrue). A
-//     token bucket below GoTrue's leaves GoTrue's at least 10 for the
-//     signed-in re-proofs at any moment, which muster does not count here;
+// 🔴 NO PER-ADDRESS REFUSAL OF OPTIONS, AND WHY. The sign-in page fetches a
+// challenge on every load: autofill (conditional mediation) needs one at once,
+// and the button must reach WebAuthn with no network between the tap and the
+// prompt or iOS drops the gesture (passkeySignInJS). A per-address cap on
+// options was therefore spent by page views, so an office or carrier NAT —
+// or anyone sharing its address — could block every passkey sign-in there.
+// Instead:
+//   - options are never refused by muster. What one client can make GoTrue
+//     mint is bounded by GoTrue's own per-address limit, which is per real
+//     client because gotrue mode requires a declared client topology
+//     (cmd/muster-server validateClientTopology);
 //   - muster records each challenge it issued in ONE global table, capped at
-//     passkeyChallengeCap, the oldest evicted — memory is bounded;
+//     passkeyChallengeCap, the oldest evicted — memory is bounded and no
+//     address can be refused;
 //   - a verify must name a challenge in that table, used once: one muster
 //     never issued, already used, or evicted is refused WITHOUT asking GoTrue
-//     (PasskeyChallengeGone), so verifies are bounded by the options limit and
-//     a flood of junk verifies costs no GoTrue call.
+//     (PasskeyChallengeGone), so a flood of junk verifies costs no GoTrue call.
 //
-// The costs, stated: past 20 page views in a burst from one address, passkey
-// sign-in there waits (15 s per further challenge; the page says so and the
-// password form still works); and a flood minting more than
-// passkeyChallengeCap challenges within one person's ceremony evicts theirs,
-// so their verify asks them to try again — which needs the flood spread over
-// hundreds of addresses.
+// The cost, stated: a flood minting more than passkeyChallengeCap challenges
+// within one person's ceremony evicts theirs, and their verify asks them to
+// try again (a fresh challenge). That needs the flood spread over many
+// addresses, past GoTrue's per-address limit.
 const (
 	passkeyChallengeCap    = 8192
 	passkeyChallengeWindow = 15 * time.Minute
-
-	passkeySignInOptionsBurst  = 20
-	passkeySignInOptionsPeriod = 5 * time.Minute
 )
 
-// PasskeySignInThrottled answers a sign-in options request over the
-// per-address limit.
-const PasskeySignInThrottled = "Too many passkey prompts from this network. Wait a minute, or sign in with your password."
+// reproofRateKey is the rate-limit key a SIGNED-IN passkey re-proof sends
+// GoTrue in place of the client address: the step-up confirm
+// (handleStepUpPasskeyOptions), a card decision
+// (handleStepUpCardPasskeyOptions) and the enrolment proof
+// (handlePasskeyProofOptions). It never parses as an address.
+//
+// 🔴 WHY THE USER, NOT THE ADDRESS. GoTrue v2.197.0 limits exactly one passkey
+// route, POST /passkeys/authentication/options (its PasskeyAuthentication
+// limiter: GOTRUE_RATE_LIMIT_PASSKEY per 5 minutes, burst 30), keyed on the
+// first value of GOTRUE_RATE_LIMIT_HEADER — X-Muster-Client-IP, which this
+// client sets on every call. The anonymous sign-in page and the signed-in
+// re-proofs all mint challenges there. Keyed on the address, anonymous
+// prompts from an address (one attacker, or everyone behind a shared NAT)
+// emptied that address's bucket and every signed-in passkey re-proof there
+// was refused (TestAnonymousPromptsCannotExhaustASignedInReProof). Keyed on
+// the user, a re-proof draws on its own bucket, which nobody anonymous can
+// reach.
+//
+// ⚠ STILL BOUNDED. A held (or stolen) session gets that user's bucket — 30 at
+// once and GOTRUE_RATE_LIMIT_PASSKEY per 5 minutes — and no more, whatever
+// address it comes from: one per user, not one per address it can rotate
+// through. A re-proof's VERIFY is not limited by GoTrue at all (no limiter on
+// /passkeys/authentication/verify); muster's step-up count bounds it
+// (signinLimiter.reserveStepUp), as it does a password confirm. The anonymous
+// sign-in options stay on the client address (handlePasskeySignInOptions),
+// which GoTrue limits only when GOTRUE_RATE_LIMIT_HEADER is set
+// (docs/auth.md#sign-in-throttling).
+func reproofRateKey(uid int64) string { return "muster-user-" + strconv.FormatInt(uid, 10) }
 
 // PasskeyChallengeGone answers a verify naming a challenge muster does not
 // hold (never issued, used, or evicted).
@@ -221,15 +234,6 @@ const PasskeyChallengeGone = "That passkey prompt has expired. Try again."
 
 func (s *Server) handlePasskeySignInOptions(w http.ResponseWriter, r *http.Request) {
 	if s.passkeySignInRefusal(w, r) {
-		return
-	}
-	burst := passkeySignInOptionsBurst
-	if s.gt.PasskeySignInOptionsBurst > 0 {
-		burst = s.gt.PasskeySignInOptionsBurst
-	}
-	if !s.passkeyOptions.take(signinAddrKey(clientIP(r)), s.gt.now(), burst, passkeySignInOptionsPeriod) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(passkeySignInOptionsPeriod/time.Second)/burst+1))
-		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": PasskeySignInThrottled})
 		return
 	}
 	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), clientIP(r))

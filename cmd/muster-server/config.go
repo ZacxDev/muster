@@ -107,9 +107,6 @@ const (
 	// muster, with no proxy in front. In gotrue mode one of the two is required
 	// (validateClientTopology).
 	envDirectClients = "MUSTER_DIRECT_CLIENTS"
-	// envPasskeySignInOptionsLimit is the anonymous passkey sign-in challenges
-	// one client address gets at once (api.GoTrueAuth.PasskeySignInOptionsBurst).
-	envPasskeySignInOptionsLimit = "MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT"
 
 	// The GitHub App (internal/githubapp): muster's GitHub identity (for
 	// admins), and the only one. The ID and the key are a pair, and the account allowlist is REQUIRED with
@@ -927,9 +924,6 @@ type config struct {
 	ClientAddr *clientaddr.Policy
 	// DirectClients is MUSTER_DIRECT_CLIENTS=1: no proxy in front of muster.
 	DirectClients bool
-	// PasskeySignInOptionsLimit is MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT (0:
-	// the default, 20).
-	PasskeySignInOptionsLimit int
 	// SessionRouting is MUSTER_SESSION_ROUTING=1; RouteRelayAllow is
 	// MUSTER_ROUTE_RELAY_ALLOW, parsed (validate refuses one that does not parse).
 	SessionRouting     bool
@@ -1997,28 +1991,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want 1 (clients connect straight to muster) or unset", envDirectClients, v)
 	}
-	if c.DirectClients && c.ClientAddr.Header() == "" && httpsPublicHost(c.PublicURL) {
-		// 🔴 A DECLARATION THAT CAN BE WRONG IN A WAY NOTHING ELSE SHOWS. muster
-		// serves no TLS, so an https public address means something in front of
-		// it terminates TLS. If that is a proxy (a TLS-terminating TCP proxy,
-		// `tailscale serve`, a load balancer that does not keep the source
-		// address), every client has its address and every per-address limit is
-		// one bucket any client can empty for everyone — while the declaration
-		// says there is no proxy. Warned, not refused: a terminator that keeps
-		// the client's address is legitimate. The boot line says so and a
-		// runtime warning names the one address if the first requests all come
-		// from it (clientaddr.WatchSharedPeer).
-		c.ClientAddr = c.ClientAddr.WatchSharedPeer(fmt.Sprintf("%s=1 is set but %s is https, and muster serves no TLS "+
-			"itself, so something in front of it terminates TLS", envDirectClients, envPublicURL))
-	}
-	if v := strings.TrimSpace(getenv(envPasskeySignInOptionsLimit)); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 100000 {
-			return config{}, fmt.Errorf("invalid %s %q: want an integer 1-100000, the passkey sign-in prompts one client "+
-				"address gets at once, refilled at that many per 5 minutes (unset means 20)", envPasskeySignInOptionsLimit, v)
-		}
-		c.PasskeySignInOptionsLimit = n
-	}
 
 	w, err := stepup.ParseWindow(getenv(envStepUpWindow))
 	if err != nil {
@@ -2458,6 +2430,29 @@ func (c config) validateAuthMode() error {
 			"main port serves machine tokens only. Route the public edge to it", envAuthMode, envBrowserPort)
 	}
 	return c.validateClientTopology()
+}
+
+// directClientsWarning is the boot warning for MUSTER_DIRECT_CLIENTS=1 with
+// an https MUSTER_PUBLIC_URL on a network host, or "" for any other shape.
+//
+// 🔴 A DECLARATION THAT CAN BE WRONG IN A WAY NOTHING ELSE SHOWS. muster serves
+// no TLS, so an https public address means something in front of it terminates
+// TLS. If that is a proxy (a TLS-terminating TCP proxy, `tailscale serve`, a
+// load balancer that does not keep the source address), every client has its
+// address and every per-address limit, muster's and GoTrue's, is one bucket
+// any client can empty for everyone, while the declaration says there is no
+// proxy. Warned, not refused: a terminator that keeps the client's address is
+// legitimate. Decided from the configuration alone, so it is the same on
+// every boot.
+func (c config) directClientsWarning() string {
+	if !c.DirectClients || c.ClientAddr.Header() != "" || !httpsPublicHost(c.PublicURL) {
+		return ""
+	}
+	return fmt.Sprintf("WARNING — client address: %s=1 is set but %s is https, and muster serves no TLS itself, so "+
+		"something in front of it terminates TLS. If that is a proxy, every client has its address, so every "+
+		"per-address limit (sign-in failures, GoTrue's own limits) is ONE bucket any client can empty for everyone. "+
+		"Declare the proxy in %s and %s and unset %s; if your TLS terminator keeps the client's address, this does "+
+		"not apply", envDirectClients, envPublicURL, envTrustedProxies, envClientIPHeader, envDirectClients)
 }
 
 // httpsPublicHost reports whether raw is an https URL whose host is not this

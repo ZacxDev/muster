@@ -664,7 +664,8 @@ func (s *Server) handlePasskeyProofOptions(w http.ResponseWriter, r *http.Reques
 		s.writeJSON(w, http.StatusOK, map[string]any{"available": false})
 		return
 	}
-	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), ip)
+	// Keyed on the USER, not the address (reproofRateKey).
+	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), reproofRateKey(authz.MustFrom(r.Context()).UserID))
 	if err != nil {
 		s.writeGoTrueRefusal(w, "enrolment proof options", err, PasskeysOffRefusal)
 		return

@@ -176,9 +176,6 @@ type Server struct {
 	// seen used, one global table capped at passkeyChallengeCap, the oldest
 	// evicted (passkeys.go). Its cap is set in New.
 	passkeyChallenges boundedWindow
-	// passkeyOptions is the anonymous passkey sign-in challenges per client
-	// address (passkeys.go, passkeySignInOptionsBurst).
-	passkeyOptions boundedBucket
 	// llmRefusedLog rate-limits the log of refused /llm/ paths (officer_llm.go).
 	llmRefusedLog everyMinute
 

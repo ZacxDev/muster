@@ -88,11 +88,6 @@ type Policy struct {
 	now  func() time.Time
 	// untrusted and missing rate-limit the two warnings.
 	untrusted, missing *every
-
-	// sharedPeer, when set, is why a single peer would be suspicious
-	// (WatchSharedPeer); peers watches for it once WithLog gives a log.
-	sharedPeer string
-	peers      *peerWatch
 }
 
 // New parses c. Both settings or neither: a header with no trusted range would
@@ -176,78 +171,7 @@ func (p *Policy) WithLog(logf func(format string, args ...any)) *Policy {
 	c.logf = logf
 	c.now = time.Now
 	c.untrusted, c.missing = &every{}, &every{}
-	if c.sharedPeer != "" && c.header == "" {
-		c.peers = &peerWatch{}
-	}
 	return &c
-}
-
-// WatchSharedPeer returns a copy of p that, under the strict default, warns
-// when every request it has resolved came from ONE non-public address
-// (private, loopback, link-local or carrier-grade NAT): the shape of a proxy in
-// front of muster that is not declared, where every per-address limit is one
-// bucket shared by every client and any client can empty it. why is the
-// deployment's reason to suspect it (muster-server: MUSTER_DIRECT_CLIENTS=1
-// with an https MUSTER_PUBLIC_URL, which muster does not serve TLS for); it
-// leads the boot line (Describe) and the runtime warning. A policy with trusted
-// proxies ignores it.
-func (p *Policy) WatchSharedPeer(why string) *Policy {
-	var c Policy
-	if p != nil {
-		c = *p
-	}
-	c.sharedPeer = why
-	return &c
-}
-
-// sharedPeerAfter is how many requests from one non-public peer, and no
-// other, make the runtime warning.
-const sharedPeerAfter = 50
-
-// peerWatch is WatchSharedPeer's state: the first peer, how many requests came
-// from it, and whether it is settled (a second peer seen, or warned once).
-type peerWatch struct {
-	mu   sync.Mutex
-	done bool
-	peer netip.Addr
-	n    int
-}
-
-// note records one request's peer and reports true exactly once: when the
-// sharedPeerAfter-th request came from the same non-public peer as all before.
-func (w *peerWatch) note(a netip.Addr) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	switch {
-	case w.done:
-		return false
-	case !w.peer.IsValid():
-		w.peer = a
-	case w.peer != a:
-		w.done = true
-		return false
-	}
-	w.n++
-	if w.n < sharedPeerAfter {
-		return false
-	}
-	w.done = true
-	return nonPublic(a)
-}
-
-// cgnat is RFC 6598's shared address space (carrier NAT; Tailscale's too).
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-func nonPublic(a netip.Addr) bool {
-	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
-}
-
-// sharedPeerWarning is the runtime warning's text for peer.
-func (p *Policy) sharedPeerWarning(peer netip.Addr) string {
-	return fmt.Sprintf("WARNING — client address: the last %d requests all came from %s, a non-public address, and "+
-		"no other; %s. If a proxy sits in front of muster, every client has its address, so every per-address "+
-		"limit (sign-in failures, passkey prompts, GoTrue's own limits) is ONE bucket any client can empty for "+
-		"everyone. Declare the proxy in %s and %s instead", sharedPeerAfter, peer, p.sharedPeer, p.trustedVar, p.headerVar)
 }
 
 // Header is the header a trusted peer is believed in; "" when none is.
@@ -277,15 +201,9 @@ func (p *Policy) Describe() string {
 		if p != nil && p.trustedVar != "" {
 			unset = p.trustedVar + " and " + p.headerVar + " are unset"
 		}
-		line := fmt.Sprintf("client address: STRICT — the TCP peer on every listener; %s, %s and %s are ignored "+
+		return fmt.Sprintf("client address: STRICT — the TCP peer on every listener; %s, %s and %s are ignored "+
 			"(%s). Behind a reverse proxy every client then shares the proxy's address",
 			HeaderCFConnectingIP, HeaderXForwardedFor, HeaderXRealIP, unset)
-		if p != nil && p.sharedPeer != "" {
-			line += fmt.Sprintf(". WARNING — %s: if that is a proxy, every per-address limit is one bucket any "+
-				"client can empty for everyone, so declare it in %s and %s (a warning is logged if the first %d "+
-				"requests all come from one non-public address)", p.sharedPeer, p.trustedVar, p.headerVar, sharedPeerAfter)
-		}
-		return line
 	}
 	how := "its value"
 	if p.header == HeaderXForwardedFor {
@@ -306,9 +224,6 @@ func (p *Policy) Resolve(r *http.Request) string {
 		return Unknown
 	}
 	if p == nil || p.header == "" || !p.trusts(peer) {
-		if p != nil && p.peers != nil && p.logf != nil && p.peers.note(peer) {
-			p.logf("%s", p.sharedPeerWarning(peer))
-		}
 		if p != nil && p.logf != nil {
 			if names := forwardingIn(r.Header); len(names) > 0 {
 				p.untrusted.do(p.now(), func(suppressed int) {

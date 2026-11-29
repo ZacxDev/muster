@@ -78,8 +78,6 @@ test.beforeAll(async () => {
   server = await startServer(versionTerm, passkeysMainPort, {
     ...gotrueSkewEnv,
     MUSTER_AUTH_MODE: 'gotrue',
-    // This rig's GoTrue allows 1000 passkey prompts per address (e2e/gotrue/compose.yml); so does muster.
-    MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: '1000',
     MUSTER_DIRECT_CLIENTS: '1', // the browser reaches muster directly
     MUSTER_GOTRUE_URL: gotrueURL,
     MUSTER_GOTRUE_JWT_SECRET: gotrueSecret,

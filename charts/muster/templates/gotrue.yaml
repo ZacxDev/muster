@@ -150,6 +150,10 @@ spec:
               value: "true"
             - name: GOTRUE_EXTERNAL_PHONE_ENABLED
               value: "false"
+            # muster's own floor (gotrue.MinPasswordLength): GoTrue's default is 6,
+            # so without it a password set through GoTrue itself could be shorter.
+            - name: GOTRUE_PASSWORD_MIN_LENGTH
+              value: "12"
             # GoTrue's per-address rate limits are keyed on the client address
             # muster sends; without this header GoTrue applies NONE of them
             # (password sign-in, refresh, passkey challenges). docs/auth.md#sign-in-throttling

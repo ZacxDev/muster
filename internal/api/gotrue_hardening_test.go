@@ -556,8 +556,8 @@ func TestAKnownAccountSurvivesAnyFlood(t *testing.T) {
 		t.Fatal("the ceiling refused an attempt carrying a device cookie")
 	}
 	l.settle(tk, outcomeFailed)
-	if !fail(victim, now.Add(accountCeilingWindow)) {
-		t.Fatal("the ceiling still refused once its window had passed")
+	if !fail(victim, now.Add(2*accountCeilingWindow)) {
+		t.Fatal("the ceiling still refused once its failures had slid out of the window")
 	}
 	_, u, _ := l.sizes()
 	if p := l.pairCount(); u > 256 || p > 256 {

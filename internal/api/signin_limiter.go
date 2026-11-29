@@ -21,8 +21,9 @@ import (
 //     is its own pair whatever its address.
 //   - ACCOUNT — the ceiling. Failures spread one per address escape every
 //     pair's backoff, so each known account also counts its failures per
-//     accountCeilingWindow, and at accountCeilingFailures refuses every
-//     attempt WITHOUT a device cookie until the window passes
+//     accountCeilingWindow (a sliding count: ceilingRecord), and at
+//     accountCeilingFailures refuses every attempt WITHOUT a device cookie
+//     until the count falls back under it
 //     (TestAPerAccountCeilingTripsUnderADistributedAttack). One address cannot
 //     reach it: its own backoff holds it to 22 failures in its first
 //     hour and 12 an hour after (MEASURED by a simulation of the limiter at retry-as-soon-as-allowed).
@@ -148,10 +149,36 @@ type accountRecord struct {
 	inFlight bool
 }
 
-// ceilingRecord is one known account's failure count in its current window.
+// ceilingRecord is one known account's failures in its current window (n,
+// from start) and the window before it (prev).
+//
+// 🔴 A SLIDING COUNT, NOT A FIXED WINDOW. A fixed window of N admits 2N across
+// its boundary (N just before, N just after). The count the ceiling compares
+// is prev weighted by how much of the previous window still lies inside the
+// last accountCeilingWindow, plus n (TestTheCeilingIsNotResetAtAWindowBoundary).
 type ceilingRecord struct {
-	start time.Time
-	n     int
+	start   time.Time
+	n, prev int
+}
+
+// roll moves r's windows forward to the one holding now.
+func (r *ceilingRecord) roll(now time.Time) {
+	k := now.Sub(r.start) / accountCeilingWindow
+	switch {
+	case k <= 0:
+		return
+	case k == 1:
+		r.prev, r.n = r.n, 0
+	default:
+		r.prev, r.n = 0, 0
+	}
+	r.start = r.start.Add(k * accountCeilingWindow)
+}
+
+// count is the failures in the accountCeilingWindow ending at now (after roll).
+func (r *ceilingRecord) count(now time.Time) float64 {
+	left := 1 - float64(now.Sub(r.start))/float64(accountCeilingWindow)
+	return float64(r.prev)*left + float64(r.n)
 }
 
 type ipRecord struct {
@@ -322,7 +349,7 @@ func (l *signinLimiter) reserve(acct signinAccount, ip string, now time.Time) (s
 			return signinTicket{}, false
 		}
 		cr := l.ceilingRecordLocked(acct.uid, now)
-		if acct.device == "" && cr.n >= accountCeilingFailures {
+		if acct.device == "" && cr.count(now) >= accountCeilingFailures {
 			return signinTicket{}, false
 		}
 		t.kind, t.pair = ticketKnown, pk
@@ -386,8 +413,13 @@ func (l *signinLimiter) settle(t signinTicket, outcome signinOutcome) {
 		if e, ok := l.pairs[t.pair]; ok {
 			e.Value.(*accountRecord).end(t, outcome)
 		}
-		if cr := l.known[t.acct.uid]; outcome != outcomeFailed && cr != nil && cr.start.Equal(t.ceilingStart) && cr.n > 0 {
-			cr.n--
+		if cr := l.known[t.acct.uid]; outcome != outcomeFailed && cr != nil {
+			switch {
+			case cr.start.Equal(t.ceilingStart) && cr.n > 0:
+				cr.n--
+			case cr.start.Equal(t.ceilingStart.Add(accountCeilingWindow)) && cr.prev > 0:
+				cr.prev--
+			}
 		}
 	case ticketUnknown:
 		if e, ok := l.unknown[t.acct.email]; ok {
@@ -396,17 +428,15 @@ func (l *signinLimiter) settle(t signinTicket, outcome signinOutcome) {
 	}
 }
 
-// ceilingRecordLocked returns uid's ceiling, restarting its window once it
-// passed. Never evicted (see signinLimiter).
+// ceilingRecordLocked returns uid's ceiling, rolled forward to now. Never
+// evicted (see signinLimiter).
 func (l *signinLimiter) ceilingRecordLocked(uid int64, now time.Time) *ceilingRecord {
 	cr := l.known[uid]
 	if cr == nil {
 		cr = &ceilingRecord{start: now}
 		l.known[uid] = cr
 	}
-	if now.Sub(cr.start) >= accountCeilingWindow {
-		cr.start, cr.n = now, 0
-	}
+	cr.roll(now)
 	return cr
 }
 

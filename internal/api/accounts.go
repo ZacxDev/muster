@@ -98,10 +98,6 @@ type GoTrueAuth struct {
 	// Accounts serves link invites and the admin pages (accounts PR 5; see
 	// admin.go). Nil: /admin/* answers 503 and /invite is not served.
 	Accounts AccountStore
-	// PasskeySignInOptionsBurst is MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: the
-	// anonymous passkey sign-in challenges one client address gets at once,
-	// refilled at that many per 5 minutes. 0: passkeySignInOptionsBurst.
-	PasskeySignInOptionsBurst int
 }
 
 // UserStore is what the session tier needs from internal/users.

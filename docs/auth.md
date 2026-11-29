@@ -74,17 +74,20 @@ stranger who knows your email cannot keep you out, and guessing is bounded.
 | what is counted | key | the limit | what happens past it |
 |---|---|---|---|
 | failed password sign-ins | the account **and** the client address (an IPv6 address counts as its /64) | 3 free, then a wait that doubles from 2 s to 5 minutes | that address waits before trying that account again; the right password **from another address** still signs in |
-| failed password sign-ins | the account | 50 an hour, from all addresses together | every attempt at that account without a device cookie waits for the hour to end |
+| failed password sign-ins | the account | 50 in any hour (a sliding count), from all addresses together | every attempt at that account without a device cookie waits until the count falls back under 50 (at most about an hour) |
 | failed sign-ins of any kind | the client address | 10 in 10 minutes | a wrong attempt is answered 429, and an email that is not a muster account is refused without asking GoTrue. A correct password or passkey is still admitted |
 | step-up confirms (password or passkey) | the signed-in user | 3 free, then a wait that doubles to 5 minutes | that user's confirms wait. Sign-in failures never count here |
-| passkey sign-in prompts | the client address | 20 at once, refilled at 20 per 5 minutes (`MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT`) | 429 without asking GoTrue; the password form still works |
+| passkey sign-in prompts | the client address, by GoTrue | GoTrue's `GOTRUE_RATE_LIMIT_PASSKEY` (30 per 5 minutes, burst 30) | GoTrue answers 429; the password form still works |
+| passkey re-proof prompts (step-up, card decisions, the enrolment proof) | the signed-in user, by GoTrue | the same GoTrue limit, in a bucket of the user's own | GoTrue answers 429 |
 
 - **One attacker cannot lock you out.** Failures from one address only make
   that address wait. On its own it reaches 22 failures in its first
   hour and 12 an hour after, well under the account's ceiling.
-- **A many-address attack is bounded per account.** At 50 failures in an hour
-  the account refuses every attempt for the rest of the hour, without asking
-  GoTrue, except from a browser that signed in to that account before.
+- **A many-address attack is bounded per account.** At 50 failures in the
+  last hour the account refuses every attempt, without asking GoTrue, until
+  the count falls back under 50, except from a browser that signed in to that
+  account before. The count slides, so failures just before and just after
+  the turn of an hour count together.
 - **Your own browser still gets in.** Every sign-in gives the browser a
   device cookie (`muster_device`, see [Sign in with the muster app](#sign-in-with-the-muster-app))
   bound to your account and your current sessions. A browser carrying it is
@@ -96,26 +99,33 @@ stranger who knows your email cannot keep you out, and guessing is bounded.
 - **A step-up is never blocked by strangers.** Confirming it's you while
   signed in has its own count, keyed on you. Anonymous failures at your email
   change nothing there, and your failed confirms do not throttle sign-in.
-- **Passkey sign-in** has no account to key on before GoTrue answers, so it
-  is counted per address. The sign-in page asks for a prompt on every load
-  (autofill needs one at once). muster limits those prompts per address
-  **below** GoTrue's own passkey limit (`GOTRUE_RATE_LIMIT_PASSKEY`, 30 per 5
-  minutes by default), so an anonymous client cannot use up GoTrue's and
-  refuse the step-up passkey confirms of people signed in from the same
-  address. muster remembers the prompts it issued in one table of at most
+- **Passkey sign-in** has no account to key on before GoTrue answers, so
+  its prompts are limited per address by GoTrue alone. muster does not limit
+  them itself: the sign-in page asks for one on every load (autofill needs one
+  at once), so a muster limit per address would be spent by page views, and
+  everyone behind an office or carrier NAT would lose passkey sign-in
+  together. muster remembers the prompts it issued in one table of at most
   8192, oldest dropped, and a verify naming one it does not hold is refused
   without asking GoTrue.
+- **A passkey re-proof is never blocked by strangers.** The prompts for a
+  step-up confirm, a card decision and the enrolment proof are made for a
+  signed-in person, and muster has GoTrue count them under that person, not
+  under the address. Anonymous prompts from your address cannot use them up.
+  A session (yours, or one stolen from you) still gets only your one
+  allowance, wherever it connects from.
 - **What is left.** An attacker spread over enough addresses to reach the
   ceiling (three at full speed in a first hour, five to keep it there) can
   make you wait, at most an hour, when you sign in from a browser without a
-  device cookie. A shared address (an office, a carrier NAT) shares its per-address
-  counts: a flood from it slows passkey prompts there, and makes wrong
-  passwords from it answer 429, but never refuses a correct password.
+  device cookie. A shared address (an office, a carrier NAT) shares its
+  per-address counts: a flood of passkey prompts from it can use up GoTrue's
+  limit for passkey sign-in there (the password still works, and so does every
+  signed-in passkey re-proof), and a flood of failures makes wrong passwords
+  from it answer 429, but never refuses a correct password.
 - **GoTrue's own limits must be keyed on the client.** Set
   `GOTRUE_RATE_LIMIT_HEADER: X-Muster-Client-IP` on your GoTrue (the Compose
   recipe below and the Helm chart's bundled GoTrue do). Without it GoTrue
-  applies none of its per-address limits. Keep `GOTRUE_RATE_LIMIT_PASSKEY` at
-  or above its default of 30 per 5 minutes, above muster's 20.
+  applies none of its per-address limits. Set `GOTRUE_PASSWORD_MIN_LENGTH:
+  "12"` too, muster's own floor (GoTrue's default is 6).
 - **All of it depends on muster telling clients apart.** Behind a proxy that
   is not declared (`MUSTER_TRUSTED_PROXIES`), every client has the proxy's
   address and the per-address counts become one bucket. Declare the proxy

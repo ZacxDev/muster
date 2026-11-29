@@ -108,8 +108,6 @@ test.beforeAll(async () => {
   execFileSync('go', ['build', '-tags', 'e2emirror', '-o', mirrorBin, './cmd/muster-mirror'], { cwd: repoRoot, stdio: 'inherit' });
   server = await startServer(versionA, stepupMainPort, {
     MUSTER_AUTH_MODE: 'gotrue',
-    // This rig's GoTrue allows 1000 passkey prompts per address (e2e/gotrue/compose.yml); so does muster.
-    MUSTER_PASSKEY_SIGNIN_OPTIONS_LIMIT: '1000',
     MUSTER_GOTRUE_URL: gotrueURL,
     MUSTER_GOTRUE_JWT_SECRET: gotrueSecret,
     MUSTER_BROWSER_PORT: String(stepupBrowserPort),

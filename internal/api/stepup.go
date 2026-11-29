@@ -268,8 +268,8 @@ func (s *Server) stepUpPasskeyRefusal(w http.ResponseWriter, r *http.Request) (g
 // 🔴 NO PASSKEY, NO CHALLENGE. An account without one answers
 // {"available":false} after a single list call and mints nothing — the dialog
 // then offers the password only. A challenge costs GoTrue's passkey rate
-// budget (bucketed on the client address), and a confirm must not spend it for
-// someone who could not use it.
+// budget (bucketed on the user: reproofRateKey), and a confirm must not spend
+// it for someone who could not use it.
 func (s *Server) handleStepUpPasskeyOptions(w http.ResponseWriter, r *http.Request) {
 	creds, refused := s.stepUpPasskeyRefusal(w, r)
 	if refused {
@@ -292,7 +292,8 @@ func (s *Server) handleStepUpPasskeyOptions(w http.ResponseWriter, r *http.Reque
 		s.writeJSON(w, http.StatusOK, map[string]any{"available": false})
 		return
 	}
-	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), ip)
+	// Keyed on the USER, not the address (reproofRateKey).
+	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), reproofRateKey(authz.MustFrom(r.Context()).UserID))
 	if err != nil {
 		s.writeGoTrueRefusal(w, "confirm options", err, PasskeysOffRefusal)
 		return

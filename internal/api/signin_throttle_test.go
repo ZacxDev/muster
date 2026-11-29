@@ -3,11 +3,17 @@ package api
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/gotrue/gotruetest"
 )
 
 // The sign-in throttle's lockout resistance (signin_limiter.go): a stranger who
@@ -15,8 +21,8 @@ import (
 //
 // The numbers are LITERALS on purpose, not the constants: these tests pin the
 // contract (3 free failures per account and address, a ceiling of 50 failures
-// an hour per account, 20 anonymous passkey challenges per address per 5
-// minutes), so a change to a constant has to change a test too.
+// in any hour per account), so a change to a constant has to change a test
+// too.
 
 const (
 	ownerEmail = "owner@example.com"
@@ -135,9 +141,41 @@ func TestAPerAccountCeilingTripsUnderADistributedAttack(t *testing.T) {
 	if c := f.login(ownerEmail, ownerPW, "203.0.113.10", withRawCookie(device)).code; c != http.StatusSeeOther {
 		t.Fatalf("at the ceiling, the owner's known device with the right password: %d, want 303", c)
 	}
-	f.fake.Advance(time.Hour + time.Second)
+	// The count slides: the failures leave it as their hour passes.
+	f.fake.Advance(2*time.Hour + time.Second)
 	if c := f.login(ownerEmail, ownerPW, "203.0.113.30").code; c != http.StatusSeeOther {
-		t.Fatalf("an hour after the ceiling tripped, a fresh address: %d, want 303", c)
+		t.Fatalf("two hours after the ceiling tripped, a fresh address: %d, want 303", c)
+	}
+}
+
+// TestTheCeilingIsNotResetAtAWindowBoundary: 49 distributed failures, then,
+// one second past the hour they started, more from fresh addresses. A fixed
+// one-hour window would forget all 49 and admit 50 more (about 100 in two
+// seconds); the sliding count still holds about 49 of them, so the third
+// failure after the boundary is refused, and so is the owner at a fresh
+// address.
+func TestTheCeilingIsNotResetAtAWindowBoundary(t *testing.T) {
+	f := newGoTrueFixture(t)
+	f.member(ownerEmail, 1, authz.RoleAdmin)
+	fail := func(i int) int {
+		return f.login(ownerEmail, "wrong password!!", "198.51."+strconv.Itoa(100+i/250)+"."+strconv.Itoa(i%250+1)).code
+	}
+	for i := 0; i < 49; i++ {
+		if c := fail(i); c != http.StatusUnauthorized {
+			t.Fatalf("failure %d: %d", i+1, c)
+		}
+	}
+	f.fake.Advance(time.Hour + time.Second)
+	for i := 49; i < 51; i++ {
+		if c := fail(i); c != http.StatusUnauthorized {
+			t.Fatalf("failure %d, just past the boundary: %d, want 401 (49.99 < 50)", i+1, c)
+		}
+	}
+	if c := fail(51); c != http.StatusTooManyRequests {
+		t.Fatalf("the third failure just past the hour boundary: %d, want 429 (the count slides, it is not reset)", c)
+	}
+	if c := f.login(ownerEmail, ownerPW, "203.0.113.30").code; c != http.StatusTooManyRequests {
+		t.Fatalf("the owner at a fresh address just past the boundary: %d, want 429", c)
 	}
 }
 
@@ -165,40 +203,89 @@ func TestStepUpIsNotThrottledByAnonymousSignInFailures(t *testing.T) {
 	}
 }
 
-// TestPasskeySignInOptionsAreThrottledPerAddressBeforeGoTrue: an anonymous
-// address gets 20 sign-in challenges in a burst, then one per 15 seconds; the
-// 21st is refused WITHOUT asking GoTrue, so one address cannot spend GoTrue's
-// own per-address passkey limit (30 per 5 minutes by default). Another address
-// is unaffected.
-func TestPasskeySignInOptionsAreThrottledPerAddressBeforeGoTrue(t *testing.T) {
-	f := newGoTrueFixture(t)
-	f.fake.EnablePasskeys()
-	const path = "/passkeys/authentication/options"
-	opts := func(ip string) int {
-		return postJSON(f.edge, passkeySignInOptionsPath, map[string]any{}, fromIP(ip)).Code
+// TestAnonymousPromptsCannotExhaustASignedInReProof: with GoTrue's passkey
+// limiter on (the fake keys it as v2.197.0 does: the options route, per
+// rate-limit header value, burst 30), anonymous sign-in prompts from address A
+// use up A's bucket — the anonymous sign-in stays on the address — but the
+// signed-in owner at A can still re-prove with a passkey (the step-up confirm
+// and the enrolment proof), because a re-proof is keyed on the user
+// (reproofRateKey). That allowance is still bounded: 30 at once per user,
+// whatever address a session comes from.
+func TestAnonymousPromptsCannotExhaustASignedInReProof(t *testing.T) {
+	r := newPasskeyStepUpRig(t)
+	r.fake.LimitPasskeyOptions(30)
+	at, rt, _ := r.fake.Mint(r.owner)
+	const shared = "198.51.100.7"
+	anon := func(ip string) int {
+		return postJSON(r.edge, passkeySignInOptionsPath, map[string]any{}, fromIP(ip)).Code
 	}
-	for i := 0; i < 20; i++ {
-		if c := opts("198.51.100.7"); c != http.StatusOK {
-			t.Fatalf("challenge %d from one address: %d, want 200", i+1, c)
+	for i := 0; i < 30; i++ {
+		if c := anon(shared); c != http.StatusOK {
+			t.Fatalf("anonymous prompt %d from one address: %d, want 200", i+1, c)
 		}
 	}
-	if n := f.fake.CountCalls(http.MethodPost, path); n != 20 {
-		t.Fatalf("control: 20 challenges made %d GoTrue calls, want 20", n)
+	if c := anon(shared); c != http.StatusTooManyRequests {
+		t.Fatalf("control: the 31st anonymous prompt from one address: %d, want 429 (GoTrue's per-address limit)", c)
 	}
-	if c := opts("198.51.100.7"); c != http.StatusTooManyRequests {
-		t.Fatalf("the 21st challenge from one address: %d, want 429", c)
+	reproof := func(path, ip string) int {
+		return postJSON(r.edge, path, map[string]any{}, withCookies(at, rt), fromIP(ip)).Code
 	}
-	if n := f.fake.CountCalls(http.MethodPost, path); n != 20 {
-		t.Fatalf("a refused challenge reached GoTrue: %d calls, want 20", n)
+	if c := reproof(pkConfirmOptions, shared); c != http.StatusOK {
+		t.Fatalf("the signed-in owner's step-up passkey prompt from the address anonymous prompts emptied: %d, want 200", c)
 	}
-	if c := opts("203.0.113.5"); c != http.StatusOK {
-		t.Fatalf("another address: %d, want 200", c)
+	if w := r.passkeyConfirm(t, at, rt, "owner-cred", gotruetest.FlagUPUV, fromIP(shared)); w.Code != http.StatusOK {
+		t.Fatalf("the signed-in owner's step-up passkey confirm from that address: %d %s, want 200", w.Code, w.Body)
 	}
-	f.fake.Advance(15*time.Second + time.Millisecond)
-	if c := opts("198.51.100.7"); c != http.StatusOK {
-		t.Fatalf("15 s later, one more from the throttled address: %d, want 200", c)
+	if c := reproof(accountPasskeysPath+"/proof/options", shared); c != http.StatusOK {
+		t.Fatalf("the signed-in owner's enrolment proof prompt from that address: %d, want 200", c)
 	}
-	if c := opts("198.51.100.7"); c != http.StatusTooManyRequests {
-		t.Fatalf("and the one after it: %d, want 429", c)
+	// Bounded per user: three used, 27 more from rotating addresses, then 429.
+	for i := 0; i < 27; i++ {
+		if c := reproof(pkConfirmOptions, "203.0.113."+strconv.Itoa(i+1)); c != http.StatusOK {
+			t.Fatalf("re-proof prompt %d: %d, want 200", i+4, c)
+		}
+	}
+	if c := reproof(pkConfirmOptions, "203.0.113.200"); c != http.StatusTooManyRequests {
+		t.Fatalf("the 31st re-proof prompt for one user, from a fresh address: %d, want 429 (one bucket per user)", c)
+	}
+}
+
+// TestEveryPasskeyOptionsCallIsKeyedOnPurpose is the ledger of every call muster
+// makes to GoTrue's one rate-limited passkey route, by file and the key it
+// sends: the anonymous sign-in on the client address, the server's own RP-id
+// read on its own key, and every signed-in re-proof on the user. It fails when
+// a call appears, disappears or changes its key — a new re-proof keyed on the
+// address would be refusable by anonymous traffic again. (The card decision's
+// re-proof is covered by this ledger only: its behaviour needs a database.)
+func TestEveryPasskeyOptionsCallIsKeyedOnPurpose(t *testing.T) {
+	want := map[string][]string{
+		"passkeys.go":           {"clientIP(r)"},
+		"passkey_signal.go":     {`"muster-server"`},
+		"stepup.go":             {"reproofRateKey(authz.MustFrom(r.Context()).UserID)"},
+		"stepup_web_confirm.go": {"reproofRateKey(authz.MustFrom(r.Context()).UserID)"},
+		"passkey_enrol.go":      {"reproofRateKey(authz.MustFrom(r.Context()).UserID)"},
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) < 50 {
+		t.Fatalf("instrument: %d Go files found here (%v)", len(files), err)
+	}
+	call := regexp.MustCompile(`\.PasskeySignInOptions\([^,]+,\s*(.+)\)\s*$`)
+	got := map[string][]string{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if m := call.FindStringSubmatch(line); m != nil {
+				got[f] = append(got[f], strings.TrimSpace(m[1]))
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("GoTrue passkey options calls by file and key:\n got %v\nwant %v", got, want)
 	}
 }
