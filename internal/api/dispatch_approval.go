@@ -486,12 +486,15 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
 		// 🔴 A SIGNED-IN BROWSER APPROVES AN AGENT START ONLY ON A FRESH
 		// SIGN-IN (operator decision "Gate dispatch only"; stepup_gate.go). The
-		// Asks list draws such a card's answer form data-step-up-form
-		// (approvalCardStepUpWhy), so a stale one is asked to confirm first —
-		// for any answer, as a team's dispatch card is (teamCardRefusal). A
-		// card that cannot be read is refused (fail closed).
+		// reader's OWN chief's approval card: a team's dispatch card never gets
+		// here (teamCardRefusal answered it above, on its own operator-and-fresh
+		// rule). Any answer is refused, "Don't start" included — this sees the
+		// ask, not the answer — and the Asks list and the ask page draw the
+		// card's form data-step-up-form (cardStepUpWhy), so a stale sign-in is
+		// asked to confirm first. A card that cannot be read is refused (fail
+		// closed), as errStepUpRefused, whose own notice says "Confirm it's you".
 		if card, err := s.approvalCardAsk(ctx, id); err != nil || card {
-			return errReleaseRefused(DispatchCardStepUp)
+			return errStepUpRefused(DispatchCardStepUp)
 		}
 	}
 	return nil

@@ -80,11 +80,12 @@ test('a fresh submit is left alone (the control)', () => {
 function htmxWorld({ fresh }) {
   const listeners = [];
   const why = { firstChild: { nodeValue: 'The page gate. ' } };
-  let asked = null, issued = 0, submitted = 0, requestSubmitted = 0, staled = 0;
+  let asked = null, issued = 0, submitted = 0, requestSubmitted = 0, staled = 0, clicked = 0;
   const form = {
     attrs: { 'hx-post': '/ui/connector-requests/5/approve' },
-    matches: (sel) => sel === 'form[data-step-up-form]' || sel.split(',').includes('[hx-post]'),
-    closest: (sel) => (sel === 'form[data-step-up-form]' ? form : null),
+    tagName: 'FORM',
+    matches: (sel) => sel === 'form[data-step-up-form]' || sel === '[data-step-up-form]' || sel.split(',').includes('[hx-post]'),
+    closest: (sel) => (sel === '[data-step-up-form]' ? form : null),
     getAttribute(n) { return this.attrs[n] ?? null; },
     submit: () => { submitted++; },
     requestSubmit: () => { requestSubmitted++; },
@@ -144,4 +145,39 @@ test("the server's step-up refusal of an htmx form asks, then sends it again", (
   assert.equal(w.asked(), true, 'the 403 + X-Muster-Step-Up did not ask');
   w.confirm();
   assert.equal(w.requestSubmitted(), 1, 'the form was not sent again after the confirm');
+});
+
+test("a lone htmx button marked data-step-up-form is asked on htmx:confirm and pressed again after a refusal", () => {
+  const listeners = [];
+  let asked = null, issued = 0, clicked = 0;
+  const button = {
+    tagName: 'BUTTON',
+    attrs: { 'hx-post': '/agents/7/start' },
+    matches: (sel) => sel === '[data-step-up-form]',
+    closest: (sel) => (sel === '[data-step-up-form]' ? button : null),
+    getAttribute(n) { return this.attrs[n] ?? null; },
+    click: () => { clicked++; },
+  };
+  let fresh = false;
+  const sandbox = {
+    window: { musterStepUp: { fresh: () => fresh, stale: () => {}, ask: (w, done) => { asked = done; } } },
+    document: {
+      addEventListener: (type, fn) => listeners.push({ type, fn }),
+      getElementById: () => null,
+      createElement: () => ({}),
+    },
+  };
+  vm.runInNewContext(m[1], sandbox);
+  const fire = (type, ev) => { for (const l of listeners) if (l.type === type) l.fn(ev); };
+  let prevented = false;
+  fire('htmx:confirm', { target: button, detail: { issueRequest: (skip) => { if (skip === true) issued++; } }, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true, 'a stale Start was not held');
+  asked();
+  assert.equal(issued, 1, 'the confirm did not send Start');
+  fresh = true;
+  asked = null;
+  fire('htmx:responseError', { detail: { xhr: { status: 403, getResponseHeader: () => 'required' }, elt: button } });
+  assert.ok(asked, 'the 403 + X-Muster-Step-Up on Start did not ask');
+  asked();
+  assert.equal(clicked, 1, 'Start was not pressed again after the confirm');
 });

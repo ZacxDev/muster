@@ -494,7 +494,15 @@ func revokeRunnerTokensTx(ctx context.Context, tx pgx.Tx, id int64) error {
 // deleteDevicesTx deletes every paired phone (internal/devices) user id holds
 // inside tx: a disable, a password reset and a Sign out everywhere each end
 // every phone's credential. The phones' push subscriptions go with them (ON
-// DELETE CASCADE). An unspent pairing code is left to expire (a minute): the
+// DELETE CASCADE).
+//
+// 🔴 AND EVERY BROWSER PUSH SUBSCRIPTION OF THE USER, in the same statement
+// order (devices first, then push rows, as the cascade and the push store's
+// writers take them). A browser subscription is bound to no session: one a
+// stolen session registered (an attacker's endpoint) kept receiving the
+// user's notifications — task titles, ask questions — after Sign out
+// everywhere, a password reset or a disable. The person's own browsers ask
+// to be turned on again (Account → Notifications). An unspent pairing code is left to expire (a minute): the
 // session that minted it signed in at or before the cut, so the redeem's own
 // rule refuses it. Raw SQL for the revokeAPITokensTx reason: internal/devices
 // imports this package. It returns how many phones went.
@@ -506,7 +514,13 @@ func revokeRunnerTokensTx(ctx context.Context, tx pgx.Tx, id int64) error {
 // an account that had a step-up phone unmarked.
 func deleteDevicesTx(ctx context.Context, tx pgx.Tx, id int64) (int, error) {
 	tag, err := tx.Exec(ctx, `DELETE FROM devices WHERE owner_id = $1`, id)
-	return int(tag.RowsAffected()), err
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM push_subscriptions WHERE owner_id = $1 AND kind = 'browser'`, id); err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // accountWritersLockClass is the first key of the ONE advisory lock that

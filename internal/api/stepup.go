@@ -54,11 +54,13 @@ import (
 // victim's cookies attached; it would learn nothing from the opaque answer, but
 // it would burn the victim's sign-in budget.
 //
-// THE GATE DOES NOT KNOW HOW THE PERSON CONFIRMED: it reads GoTrue's `amr`
-// timestamp whatever its method (gotrue.Claims.AuthenticatedAt). A passkey
-// sign-in at /login and a passkey confirm here both mint a GoTrue session with
-// a fresh `amr`, so after either the Interactive switch attaches with no
-// prompt.
+// THE GATE READS GoTrue's `amr` TIMESTAMP OF A CREDENTIAL PROOF ONLY — an
+// ALLOWLIST: "password" or "passkey" (gotrue.Claims.AuthenticatedAt). Any
+// other method (a link or one-time code, as "Sign in with the muster app"
+// mints, or one muster does not know) is no sign-in time, and fails closed. A
+// passkey sign-in at /login and a passkey confirm here both mint a GoTrue
+// session with a fresh `passkey` entry, so after either the Interactive
+// switch attaches with no prompt.
 // ---------------------------------------------------------------------------
 
 // stepUpConfirmPath is the confirm route. Spelled literally in

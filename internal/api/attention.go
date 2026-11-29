@@ -1075,10 +1075,7 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
 				items[i].proposal = s.proposalKickoffBody(ctx, a)
 				if items[i].watchOnly == "" {
-					items[i].stepUpWhy = s.teamCardStepUpWhy(ctx, a)
-					if items[i].stepUpWhy == "" {
-						items[i].stepUpWhy = s.approvalCardStepUpWhy(ctx, a)
-					}
+					items[i].stepUpWhy = s.cardStepUpWhy(ctx, a)
 				}
 			} else {
 				// The card's ask could not be read now: it may be a
@@ -2612,6 +2609,8 @@ func attentionErrCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotice):
 		return http.StatusConflict
+	case isStepUpRefusal(err): // before ErrInvalid, which it wraps
+		return http.StatusForbidden
 	case errors.Is(err, attention.ErrInvalid):
 		return http.StatusBadRequest
 	}

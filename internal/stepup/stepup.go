@@ -46,11 +46,17 @@ import (
 const (
 	// DefaultWindow is the window when nothing configures one.
 	//
-	// 🔴 SECURE BY DEFAULT: 30 MINUTES, NOT THE 12 HOURS IT USED TO BE. Inside
-	// the window a session can type into an interactive mirrored host (a shell),
-	// mint an access key, pair a phone and approve a connector, so the window is
-	// how long a stolen session cookie is worth all of that. A deployment that
-	// wants fewer prompts lengthens it on purpose (MUSTER_STEPUP_WINDOW, up to
+	// 🔴 SECURE BY DEFAULT: 30 MINUTES, NOT THE 12 HOURS IT USED TO BE. The
+	// window runs from the session's own password or passkey sign-in (never
+	// from a refresh, nor from the moment a cookie is copied). Until it ends,
+	// that session can type into an interactive mirrored host or agent terminal
+	// (a shell), mint an access key, pair a phone, approve a connector request
+	// and start an agent; after it, each of those asks for the credential
+	// again, and an interactive socket opened inside it loses its keys when it
+	// ends (internal/api withStepUpLapse). ⚠ A credential minted inside the
+	// window (an access key, a paired phone) outlives it: the window bounds
+	// when one can be minted, not how long it lasts. A deployment that wants
+	// fewer prompts lengthens it on purpose (MUSTER_STEPUP_WINDOW, up to
 	// MaxWindow); one that set nothing gets the short one.
 	DefaultWindow = 30 * time.Minute
 	// MinWindow and MaxWindow bound a configured window (ParseWindow). Below a

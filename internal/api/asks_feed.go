@@ -439,6 +439,11 @@ func asksCardRequest(r *http.Request) bool {
 func asksCardFailed(w http.ResponseWriter, err error, cur attention.Ask) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if isStepUpRefusal(err) {
+		// The card's form asks "Confirm it's you" and answers again
+		// (StepUpFormScript's htmx path).
+		w.Header().Set("X-Muster-Step-Up", "required")
+	}
 	w.WriteHeader(attentionErrCode(err))
 	_, _ = w.Write([]byte(ui.AsksCardErrorHTML(attentionErrText(err, cur))))
 }

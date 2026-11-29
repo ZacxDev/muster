@@ -78,10 +78,14 @@ func (s *Server) registerAdminRoutes(mux Mux) {
 	mux.HandleFunc("POST /admin/users/{id}/disable", s.requireAdmin(s.handleAdminUserDisable))
 	mux.HandleFunc("POST /admin/users/{id}/enable", s.requireAdmin(s.handleAdminUserEnable))
 	mux.HandleFunc("POST /admin/users/{id}/role", s.requireAdmin(s.handleAdminUserRole))
-	mux.HandleFunc("POST /admin/users/{id}/reset-link", s.requireAdmin(s.handleAdminUserResetLink))
+	// 🔴 A FRESH SIGN-IN (stepup_gate.go) for both links that let someone in:
+	// a reset link and an invite outlive the session that made them. It is the
+	// acting admin's credential proof even when neither account has a factor
+	// (adminProof asks for more only when one has).
+	mux.HandleFunc(adminResetLinkGate.route, s.requireAdmin(s.requireFreshSignIn(s.handleAdminUserResetLink, adminResetLinkGate)))
 	mux.HandleFunc("POST /admin/users/{id}/passkeys/delete", s.requireAdmin(s.handleAdminUserPasskeysDelete))
 	mux.HandleFunc("GET /admin/invites", s.requireAdmin(s.handleAdminInvites))
-	mux.HandleFunc("POST /admin/invites", s.requireAdmin(s.handleAdminInviteCreate))
+	mux.HandleFunc(adminInviteGate.route, s.requireAdmin(s.requireFreshSignIn(s.handleAdminInviteCreate, adminInviteGate)))
 	mux.HandleFunc("POST /admin/invites/{id}/revoke", s.requireAdmin(s.handleAdminInviteRevoke))
 	s.registerAdminTeamRoutes(mux)
 	s.registerAdminAppRoutes(mux)
@@ -194,7 +198,7 @@ func (s *Server) writeAdminDocument(w http.ResponseWriter, r *http.Request, code
 <a href="/" class="inline-flex min-h-[44px] items-center px-2 text-sm text-accent underline">← muster</a>
 `+tab("/admin/users", "Users")+tab("/admin/invites", "Invites")+tab("/admin/teams", "Teams")+appsTab+tab("/account", "Account")+`
 </nav>
-<div class="flex flex-col gap-4">`+inner+`</div>`)
+<div class="flex flex-col gap-4">`+inner+`</div>`+s.stepUpFormsHTML(r, AdminStepUpWhy()))
 }
 
 // shownOnce renders a link that will never be shown again.
@@ -265,7 +269,7 @@ func (s *Server) renderAdminUsers(w http.ResponseWriter, r *http.Request, code i
 		b.WriteString(`<form method="POST" action="/admin/users/` + id + `/role"><input type="hidden" name="role" value="` + string(other) + `">
 <button type="submit" class="` + adminQuiet + `">Make ` + string(other) + `</button></form>`)
 		if u.GotrueSub != "" && u.Email != "" {
-			b.WriteString(`<form method="POST" action="/admin/users/` + id + `/reset-link"><button type="submit" class="` + adminQuiet + `">Reset link</button></form>`)
+			b.WriteString(`<form method="POST" action="/admin/users/` + id + `/reset-link" data-step-up-form><button type="submit" class="` + adminQuiet + `">Reset link</button></form>`)
 		}
 		if u.GotrueSub != "" && passkeys {
 			b.WriteString(`<form method="POST" action="/admin/users/` + id + `/passkeys/delete"><button type="submit" class="` + adminQuiet + `">Remove passkeys</button></form>`)
@@ -478,7 +482,7 @@ func (s *Server) renderAdminInvites(w http.ResponseWriter, r *http.Request, code
 	var b strings.Builder
 	b.WriteString(once)
 	b.WriteString(problemNode(problem))
-	b.WriteString(`<form method="POST" action="/admin/invites" class="` + adminCard + `">
+	b.WriteString(`<form method="POST" action="/admin/invites" class="` + adminCard + `" data-step-up-form>
 <h1 class="text-base font-semibold text-fg">New invite link</h1>
 <label for="invite-email" class="text-sm font-medium text-fg">Email (optional — binds the link to it)</label>
 <input id="invite-email" name="email" type="email" autocomplete="off" class="` + adminInput + `">

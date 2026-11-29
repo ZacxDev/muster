@@ -324,6 +324,8 @@ func (s *Server) attentionFormFailed(w http.ResponseWriter, r *http.Request, err
 	if page, ok := attentionReturnPage(r); ok {
 		code := noticeAskFailed
 		switch {
+		case isStepUpRefusal(err): // before ErrInvalid, which it wraps
+			code = noticeAskStepUp
 		case isReleaseRefusal(err): // before ErrInvalid, which it wraps
 			code = noticeAskReleaseRefused
 		case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):
@@ -360,7 +362,13 @@ const (
 	// noticeAskTooLong: an answer over attention.MaxAnswerRunes (a long
 	// dictation can run past it).
 	noticeAskTooLong = "ask-too-long"
+	// noticeAskStepUp: an answer that needs a fresh sign-in, given on a stale
+	// one (stepUpRefusal).
+	noticeAskStepUp = "ask-step-up"
 )
+
+// AskStepUpNotice is noticeAskStepUp's sentence.
+const AskStepUpNotice = "Not recorded: answering this needs a recent sign-in. Confirm it's you, then answer again."
 
 func init() {
 	composerNotices[noticeAskClosed] = struct {
@@ -387,6 +395,10 @@ func init() {
 		text string
 		ok   bool
 	}{"This request was lost when muster restarted; the session must ask again.", false}
+	composerNotices[noticeAskStepUp] = struct {
+		text string
+		ok   bool
+	}{AskStepUpNotice, false}
 	composerNotices[noticeAskReleaseRefused] = struct {
 		text string
 		ok   bool

@@ -23,6 +23,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/stepup"
@@ -39,6 +40,8 @@ type pairCodes struct {
 	devices.Store
 	mu sync.Mutex
 	n  int
+	// runners counts the runner tokens freshGateServer's flows store mints.
+	runners int
 }
 
 func (p *pairCodes) CreatePairingCode(context.Context, time.Time) (string, time.Time, error) {
@@ -56,16 +59,32 @@ func (p *pairCodes) count() int {
 	return p.n
 }
 
-// freshGateServer is a password-mode server with a token store and a devices
-// store that count what reaches them; connectors are off (a request that gets
-// past the gate meets ConnectorsUnconfigured, which is how the test sees it
-// did).
+// runnerTokens is a flows store that mints runner tokens and counts them.
+type runnerTokens struct {
+	flows.Store
+	n *int
+}
+
+func (f runnerTokens) CreateRunnerToken(context.Context, string) (string, flows.RunnerToken, error) {
+	*f.n++
+	return "mfr_runner-token-for-the-test", flows.RunnerToken{ID: 1}, nil
+}
+func (runnerTokens) List(context.Context, int) ([]flows.Job, error)                 { return nil, nil }
+func (runnerTokens) ListRequests(context.Context, int) ([]flows.FlowRequest, error) { return nil, nil }
+func (runnerTokens) ListRunnerTokens(context.Context) ([]flows.RunnerToken, error)  { return nil, nil }
+
+// freshGateServer is a password-mode server with a token store, a devices
+// store and a flows store that count what reaches them; connectors and the
+// provisioner are off (a request that gets past the gate meets
+// ConnectorsUnconfigured or the provisioner's 503, which is how the test sees
+// it did).
 func freshGateServer(t *testing.T) (*Server, http.Handler, *[]int64, *pairCodes) {
 	t.Helper()
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	var minted []int64
 	pc := &pairCodes{}
-	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Devices: pc, Users: stubUsers{}})
+	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Devices: pc, Users: stubUsers{},
+		Flows: runnerTokens{n: &pc.runners}})
 	return s, s.Handler(), &minted, pc
 }
 
@@ -95,6 +114,10 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 	want := []string{
 		"POST /account/devices/pair",
 		"POST /account/tokens",
+		"POST /admin/invites",
+		"POST /admin/users/{id}/reset-link",
+		"POST /agents/{id}/start",
+		"POST /flows/runner-tokens",
 		"POST /ui/connector-requests/{id}/approve",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -115,6 +138,17 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 // own sentence, and nothing reaches the store; the fresh one gets through. Each
 // route is its own subtest, so a route that lost its wrapper is named.
 func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
+	// The admin pages need GoTrue's account store, so their two gates are
+	// TestTheAdminLinksNeedAFreshSignIn's (Postgres); every other route in
+	// freshGates is driven here, and a gate driven by neither fails below.
+	covered := map[string]bool{adminInviteGate.route: true, adminResetLinkGate.route: true}
+	defer func() {
+		for _, g := range freshGates {
+			if !covered[g.route] {
+				t.Errorf("%s is in freshGates and no test drives it with a stale session", g.route)
+			}
+		}
+	}()
 	for _, c := range []struct {
 		gate freshGate
 		path string
@@ -132,7 +166,14 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		{connectorApproveGate, "/ui/connector-requests/7/approve", url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), ConnectorsUnconfigured)
 		}},
+		{runnerTokenGate, flowsPath + "/runner-tokens", url.Values{"host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, pc *pairCodes) bool {
+			return pc.runners == 1 && w.Code == http.StatusOK && strings.Contains(w.Body.String(), "mfr_runner-token-for-the-test")
+		}},
+		{agentStartGate, "/agents/7/start", url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), "no agent provisioner wired")
+		}},
 	} {
+		covered[c.gate.route] = true
 		t.Run(c.gate.route, func(t *testing.T) {
 			for _, who := range []string{"stale", "delegated"} {
 				s, h, minted, pc := freshGateServer(t)
@@ -147,8 +188,8 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 				if !says(w.Body.String(), c.gate.refusal) {
 					t.Errorf("%s session: the refusal does not say %q: %s", who, c.gate.refusal, w.Body)
 				}
-				if c.reached(w, minted, pc) || len(*minted) != 0 || pc.count() != 0 {
-					t.Errorf("%s session: the request reached the handler (%d keys, %d codes)", who, len(*minted), pc.count())
+				if c.reached(w, minted, pc) || len(*minted) != 0 || pc.count() != 0 || pc.runners != 0 {
+					t.Errorf("%s session: the request reached the handler (%d keys, %d codes, %d runner tokens)", who, len(*minted), pc.count(), pc.runners)
 				}
 			}
 			s, h, minted, pc := freshGateServer(t)
@@ -530,4 +571,147 @@ func TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn(t *testing.T) {
 	if got := s.approvalCardStepUpWhy(ctx, attention.Ask{ID: 42, Owner: 7, OwnerCard: true}); got != "" {
 		t.Errorf("a card that is not an approval card is drawn gated: %q", got)
 	}
+}
+
+// pageAsks is cardAsks for the operator (user 1, password mode): ask 41 is an
+// OPEN approval card of theirs, with the card's question. Answer and the rest
+// of the store are not reached by a refused answer.
+type pageAsks struct{ attention.Store }
+
+func (pageAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
+	return attention.Ask{ID: id, Owner: 1, OwnerCard: true, Status: attention.Open, Question: "Start a worker on the build?",
+		Options: []string{"Start", declineLabel}, CreatedAt: time.Now()}, nil
+}
+
+// TestTheAskPageConfirmsAnApprovalCardInPlace: the single-ask page — where the
+// fleet digest's link and the phone land — draws a chief's approval card's
+// answer form data-step-up-form with the card's own sentence, and the dialog;
+// and a stale answer refused there comes back with the STEP-UP notice, never
+// "Not released: the task changed".
+func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{Attention: pageAsks{}, ChiefDispatch: approvalHolds{}, Users: stubUsers{}})
+	h := s.Handler()
+	stale := passwordCookie(s, time.Now().Add(-stepup.Window()-time.Minute))
+	page := do(h, http.MethodGet, askPagePath(41), nil, stale, asNavigation)
+	body := page.Body.String()
+	for _, want := range []string{`data-step-up-form data-step-up-why="` + html.EscapeString(DispatchCardStepUpWhy()) + `"`, `id="term-confirm"`, "window.musterStepUpForms"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the ask page (%d) lacks %q", page.Code, want)
+		}
+	}
+	// The refusal's own notice, through the one mapping every return page uses.
+	r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	_ = r.ParseForm()
+	w := httptest.NewRecorder()
+	s.attentionFormFailed(w, r, errStepUpRefused(DispatchCardStepUp), attention.Ask{})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "notice="+noticeAskStepUp) {
+		t.Fatalf("a step-up refusal on the ask page: %d → %q, want the %s notice", w.Code, loc, noticeAskStepUp)
+	}
+	shown := do(h, http.MethodGet, askPagePath(41)+"?notice="+noticeAskStepUp, nil, stale, asNavigation).Body.String()
+	if !says(shown, AskStepUpNotice) || says(shown, "Not released: the task changed") {
+		t.Error("the ask page does not say the step-up notice")
+	}
+	// The Asks card's htmx post: 403 with the header the form's script retries on.
+	hw := httptest.NewRecorder()
+	asksCardFailed(hw, errStepUpRefused(DispatchCardStepUp), attention.Ask{})
+	if hw.Code != http.StatusForbidden || hw.Header().Get("X-Muster-Step-Up") == "" {
+		t.Errorf("an Asks card's step-up refusal: %d (X-Muster-Step-Up %q), want 403 with the header", hw.Code, hw.Header().Get("X-Muster-Step-Up"))
+	}
+	// Control: a release refusal keeps its own notice.
+	w = httptest.NewRecorder()
+	s.attentionFormFailed(w, r, errReleaseRefused("x"), attention.Ask{})
+	if !strings.Contains(w.Header().Get("Location"), "notice="+noticeAskReleaseRefused) {
+		t.Errorf("a release refusal lost its notice: %q", w.Header().Get("Location"))
+	}
+}
+
+// TestLiveKeysEndWithTheStepUpWindow: an INTERACTIVE terminal socket — a
+// mirrored host's, on the fake GoTrue's clock, and an agent's, on a password
+// cookie — is ended with a step_up frame the moment its sign-in stops being
+// fresh (withStepUpLapse), instead of keeping the shell for as long as the
+// browser holds it. Control: a READ-ONLY attach of the same sessions outlives
+// the window.
+func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
+	const margin = 2 * time.Second
+	expectLapse := func(t *testing.T, what string, c *websocket.Conn) {
+		t.Helper()
+		m, _ := readUntil(t, c, "step_up")
+		if m["message"] != TerminalStepUpLapsed {
+			t.Errorf("%s: the step_up frame says %q", what, m["message"])
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Errorf("%s: after step_up the socket ended with %v, want a policy-violation close", what, err)
+		}
+	}
+	stillOpen := func(t *testing.T, what string, c *websocket.Conn) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), margin+time.Second)
+		defer cancel()
+		for {
+			typ, data, err := c.Read(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					t.Errorf("%s: the read-only attach ended past the window: %v", what, err)
+				}
+				return
+			}
+			if typ == websocket.MessageText && strings.Contains(string(data), `"step_up"`) {
+				t.Errorf("%s: a read-only attach was ended with step_up", what)
+				return
+			}
+		}
+	}
+
+	t.Run("mirror terminal", func(t *testing.T) {
+		r := newStepUpRig(t)
+		at, rt, _ := r.fake.Mint(r.owner)
+		r.fake.Advance(stepup.Window() - margin)
+		rw, _, err := r.dial(t, at, rt, "rw")
+		if err != nil {
+			t.Fatalf("a sign-in still fresh for %v: the rw attach was refused: %v", margin, err)
+		}
+		defer rw.CloseNow()
+		if m, _ := readUntil(t, rw, "ready"); m["mode"] != "rw" {
+			t.Fatalf("attached %q, want rw", m["mode"])
+		}
+		ro, _, err := r.dial(t, at, rt, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.CloseNow()
+		readUntil(t, ro, "ready")
+		expectLapse(t, "mirror terminal", rw)
+		stillOpen(t, "mirror terminal", ro)
+	})
+
+	t.Run("agent terminal", func(t *testing.T) {
+		s, ts := terminalServer(t, newFakeTerminal())
+		cookie := sessionCookieName + "=" + auth.SignSession(s.auth.uiSessionSecret(), time.Now().Add(-stepup.Window()+margin), sessionTTL)
+		dial := func(q string) *websocket.Conn {
+			h := http.Header{}
+			h.Set("Cookie", cookie)
+			h.Set("Origin", ts.URL)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/agents/keen-wren/terminal/ws"+q, &websocket.DialOptions{HTTPHeader: h})
+			if err != nil {
+				t.Fatalf("dial %q: %v", q, err)
+			}
+			return c
+		}
+		rw := dial("?mode=rw")
+		defer rw.CloseNow()
+		if m, _ := readUntil(t, rw, "ready"); m["mode"] != "rw" {
+			t.Fatalf("attached %q, want rw", m["mode"])
+		}
+		ro := dial("")
+		defer ro.CloseNow()
+		readUntil(t, ro, "ready")
+		expectLapse(t, "agent terminal", rw)
+		stillOpen(t, "agent terminal", ro)
+	})
 }

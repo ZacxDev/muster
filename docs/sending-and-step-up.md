@@ -599,10 +599,20 @@ otherwise turn into something that outlives it, or into a shell:
 - **approving a connector request** (its card's Approve, and the approval a
   connector created from a request carries: without a fresh sign-in the
   connector is saved and the request stays pending);
-- **starting a new agent**: the chief starts a worker on a message you typed
-  only when you typed it with a fresh sign-in. Otherwise it puts an approval
-  card in front of you, and approving that card in the browser needs a fresh
-  sign-in.
+- **starting an agent**: an agent page's Start, and the chief starting a
+  worker on a message you typed, which it does only when you typed it with a
+  fresh sign-in. Otherwise it puts an approval card in front of you, and
+  approving that card in the browser (on the Asks page or the card's own page)
+  needs a fresh sign-in;
+- **connecting a browser for browser tasks** (`POST /flows/runner-tokens`), and,
+  for an admin, **making an invite or a reset link**: each is a way in that
+  outlives the session that made it.
+
+An interactive terminal (a mirrored host's or an agent's) that was opened
+inside the window **loses its live keys when the window ends**: muster closes
+it, the page attaches again to watch, and the next key you press asks "Confirm
+it's you". Sign out everywhere, a password reset and a disable end every open
+terminal at once.
 
 Messages to an existing agent's chat are not step-up gated (an operator
 decision). Watching read-only never is.

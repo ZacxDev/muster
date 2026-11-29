@@ -300,6 +300,12 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// HERE, not in bridgeTerminal: its stop forgets the stalled note, which
 	// this handler reads to classify the end.
 	defer socketHeartbeat(ctx, s.logger, c)()
+	// 🔴 LIVE KEYS END WITH THE STEP-UP WINDOW (withStepUpLapse): an
+	// interactive attach is ended the moment its sign-in stops being fresh, and
+	// the page attaches again to watch. (Sign out everywhere and a disable end
+	// it already: track.)
+	ctx, endLapse := s.withStepUpLapse(ctx, !readOnly)
+	defer endLapse()
 
 	mode := terminalModeInteractive
 	if readOnly {
@@ -551,6 +557,8 @@ func bridgeTerminal(parent context.Context, logger *log.Logger, c *websocket.Con
 	// shutting down, which the page is told in a closed word it reports.
 	if errors.Is(context.Cause(parent), telemetry.ErrShuttingDown) {
 		shutdownFrame(c)
+	} else if errors.Is(context.Cause(parent), errStepUpLapsed) {
+		stepUpLapsedFrame(c)
 	} else if ctx.Err() == nil {
 		if err != nil {
 			// reason is the closed word the page reports a disconnect by
@@ -614,6 +622,17 @@ func shutdownFrame(c *websocket.Conn) {
 	defer cancel()
 	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "error", "message": "muster is restarting; reconnecting", "reason": telemetry.ReasonShutdown})
 	_ = c.Close(websocket.StatusGoingAway, "muster is shutting down")
+}
+
+// stepUpLapsedFrame tells an interactive socket's page that its sign-in is no
+// longer fresh — a {"type":"step_up"} frame — and closes it; the page attaches
+// again read-only and asks "Confirm it's you" at the next key
+// (withStepUpLapse). Like shutdownFrame, on a short context of its own.
+func stepUpLapsedFrame(c *websocket.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "step_up", "message": TerminalStepUpLapsed})
+	_ = c.Close(websocket.StatusPolicyViolation, "step-up expired")
 }
 
 // terminalPingInterval keeps an idle terminal's socket alive through proxies

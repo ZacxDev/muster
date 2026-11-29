@@ -74,6 +74,8 @@ func StepUpDialog(s *StepUpView) g.Node {
 //   - A form's data-step-up-why, when set, is the dialog's sentence about the
 //     gate for that form, in place of the page's (StepUpView.Why): one page
 //     can hold forms behind different gates (the Asks list).
+//   - A lone htmx control marked data-step-up-form (a button with hx-post,
+//     the agent menu's Start) is asked the same way, on htmx:confirm.
 //   - 🔴 AN htmx FORM (hx-post …) IS ASKED ON htmx:confirm, NEVER ON submit.
 //     htmx sends it from its own submit listener on the form, before this
 //     document's one runs, and a native f.submit() of it would navigate the
@@ -101,7 +103,7 @@ const StepUpFormScript = `<script>
   function isHx(f) { return f.matches('[hx-post],[hx-put],[hx-patch],[hx-delete],[hx-get],[data-hx-post]'); }
   document.addEventListener('htmx:confirm', function (ev) {
     var f = ev.target;
-    if (!f || !f.matches || !f.matches('form[data-step-up-form]')) return;
+    if (!f || !f.matches || !f.matches('[data-step-up-form]')) return;
     var su = window.musterStepUp;
     if (!su || su.fresh()) return;
     ev.preventDefault();
@@ -111,12 +113,14 @@ const StepUpFormScript = `<script>
   document.addEventListener('htmx:responseError', function (ev) {
     var d = ev.detail, x = d && d.xhr, el = d && d.elt;
     if (!x || x.status !== 403 || !x.getResponseHeader('X-Muster-Step-Up')) return;
-    var f = el && el.closest ? el.closest('form[data-step-up-form]') : null;
+    var f = el && el.closest ? el.closest('[data-step-up-form]') : null;
     var su = window.musterStepUp;
     if (!f || !su) return;
     su.stale();
     setWhy(f);
-    su.ask('', function () { if (f.requestSubmit) f.requestSubmit(); });
+    // A form is sent again; a lone htmx control (the agent menu's Start) is
+    // pressed again.
+    su.ask('', function () { if (f.tagName === 'FORM' && f.requestSubmit) f.requestSubmit(); else if (f.click) f.click(); });
   });
   document.addEventListener('submit', function (ev) {
     var f = ev.target;

@@ -158,7 +158,12 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	mux.HandleFunc("POST /api/agents", s.requireArmedHookToken(s.requireLifecycleProvisioner(s.requireDispatchServed(s.handleAPIAgentCreate))))
 	mux.HandleFunc("GET /ui/agents/repos", s.requireSession(s.handleAgentRepoOptions))
 	mux.HandleFunc("GET /api/openrouter/models", s.requireSession(s.handleOpenRouterModels))
-	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStart)))
+	// 🔴 STARTING AN AGENT NEEDS A FRESH SIGN-IN (operator decision "Gate
+	// dispatch only"; stepup_gate.go). Stop does not.
+	// The pattern is spelled literally (it must equal agentStartGate.route,
+	// which requireFreshSignIn checks against freshGates): provisioner_seam_test
+	// derives the provisioner's routes from literal patterns only.
+	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireFreshSignIn(s.requireLifecycleProvisioner(s.handleAgentStart), agentStartGate)))
 	mux.HandleFunc("POST /agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStop)))
 	// Credential rotation (team_admin.go): the owner's own agent, or a team
 	// agent by a manager of its team, as the team. Same-origin, like every
@@ -1689,9 +1694,13 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	// The page's step-up gated form confirms in place: Rotate credentials
 	// (team_admin.go). (A team chief's end and dispatch cards are answered on
 	// the Asks page, which draws their dialog: the page has no asks block.)
-	if view.Card.CanRotateCredentials {
+	// And Start (agentStartGate): the ⋯ menu's Start asks before it posts.
+	if view.Card.ID != 0 {
 		view.StepUp = s.stepUpView(r)
-		view.StepUp.Why = ui.AgentRotateWhy(view.StepUp.Window)
+		view.StepUp.Why = AgentStartStepUpWhy()
+		if view.Card.CanRotateCredentials {
+			view.StepUp.Why = AgentStartOrRotateStepUpWhy()
+		}
 	}
 	// The header's Open button and its panel: the agent's pages
 	// (plugin_chip.go); nil with pages off.

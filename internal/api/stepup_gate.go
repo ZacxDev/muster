@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -101,11 +102,54 @@ var (
 	connectorApproveGate = freshGate{route: "POST " + connectorApprovePath, refusal: ConnectorApproveStepUp, why: ConnectorApproveStepUpWhy}
 )
 
+// More gates: credentials that outlive the session, and starting an agent.
+var (
+	runnerTokenGate = freshGate{route: "POST " + flowsPath + "/runner-tokens", refusal: RunnerTokenStepUp, why: RunnerTokenStepUpWhy,
+		page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+			s.renderFlowsPage(w, r, http.StatusForbidden, flowsView{problem: msg})
+		}}
+	adminInviteGate = freshGate{route: "POST /admin/invites", refusal: AdminStepUp, why: AdminStepUpWhy,
+		page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+			s.renderAdminInvites(w, r, http.StatusForbidden, msg, "")
+		}}
+	adminResetLinkGate = freshGate{route: "POST /admin/users/{id}/reset-link", refusal: AdminStepUp, why: AdminStepUpWhy,
+		page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+			s.renderAdminUsers(w, r, http.StatusForbidden, msg, "")
+		}}
+	agentStartGate = freshGate{route: "POST /agents/{id}/start", refusal: AgentStartStepUp, why: AgentStartStepUpWhy}
+)
+
+// The refusals and dialog sentences of those gates.
+const (
+	RunnerTokenStepUp = "Connecting a browser needs a recent sign-in. Confirm it's you, then connect it again."
+	AdminStepUp       = "Making an invite or a reset link needs a recent sign-in. Confirm it's you, then try again."
+	AgentStartStepUp  = "Starting an agent needs a recent sign-in. Confirm it's you, then start it again."
+)
+
+func RunnerTokenStepUpWhy() string {
+	return "Connecting a browser needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+func AdminStepUpWhy() string {
+	return "Making an invite or a reset link needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+func AgentStartStepUpWhy() string {
+	return "Starting an agent needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+// AgentStartOrRotateStepUpWhy is the agent page's sentence where its ⋯ menu
+// holds both gated actions.
+func AgentStartOrRotateStepUpWhy() string {
+	return "Starting an agent or rotating its credentials needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
 // connectorApprovePath is the connector request card's Approve.
 const connectorApprovePath = "/ui/connector-requests/{id}/approve"
 
 // freshGates is EVERY route requireFreshSignIn guards (the ledger).
-var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate}
+var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate,
+	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate}
 
 // requireFreshSignIn runs next only when the request's sign-in is fresh
 // (stepup.Fresh, on the gate's clock stepUpNow). It goes INSIDE requireSession
@@ -222,4 +266,37 @@ func (s *Server) approvalCardStepUpWhy(ctx context.Context, a attention.Ask) str
 		return DispatchCardStepUpWhy()
 	}
 	return ""
+}
+
+// cardStepUpWhy is THE rule for whether owner card a's answer needs a fresh
+// sign-in from its reader, as the confirm dialog's sentence ("" for none): a
+// team's dispatch or end card (teamCardStepUpWhy), or the reader's own chief's
+// approval card (approvalCardStepUpWhy). The Asks list and the ask page both
+// draw the answer form from it.
+func (s *Server) cardStepUpWhy(ctx context.Context, a attention.Ask) string {
+	if why := s.teamCardStepUpWhy(ctx, a); why != "" {
+		return why
+	}
+	return s.approvalCardStepUpWhy(ctx, a)
+}
+
+// errStepUpLapsed is the cause an interactive socket's context ends with when
+// its sign-in stops being fresh (withStepUpLapse).
+var errStepUpLapsed = errors.New("the sign-in is no longer fresh enough to type")
+
+// TerminalStepUpLapsed is what a terminal page is told when its live keys end
+// with the window.
+const TerminalStepUpLapsed = "Your sign-in is older than the step-up window, so typing is off. Confirm it's you to type again."
+
+// withStepUpLapse ends an INTERACTIVE socket's context (cause errStepUpLapsed)
+// at the instant its request's sign-in stops being fresh (stepup.FreshUntil,
+// measured on the gate's own clock, stepUpNow). The upgrade checked the
+// sign-in once; without this an interactive terminal opened a minute inside
+// the window kept its shell for as long as the browser held the socket.
+// A read-only socket is left alone: watching needs no step-up.
+func (s *Server) withStepUpLapse(ctx context.Context, interactive bool) (context.Context, context.CancelFunc) {
+	if !interactive {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeoutCause(ctx, stepup.FreshUntil(ctx).Sub(s.stepUpNow()), errStepUpLapsed)
 }

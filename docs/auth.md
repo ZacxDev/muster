@@ -1302,6 +1302,11 @@ limit and its line on Account → Devices.
   Sign out everywhere does not revoke. If muster cannot record the sign-out, or
   cannot tell who you are, the page says it did not finish rather than
   pretending it did.
+- 🔴 **Sign out everywhere, a password reset and a disable also delete every
+  browser push subscription of the account.** A browser subscription is tied
+  to no session, so one a stolen session registered would otherwise keep
+  receiving your notifications (task titles, questions) afterwards. Your own
+  browsers ask you to turn notifications on again.
 
 As a second wall, every request also checks the account from the database,
 with nothing cached: a phone whose pairing sign-in is at or before the account's
