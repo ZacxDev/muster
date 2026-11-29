@@ -964,10 +964,10 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		PRMailSendersRaw: "review-gate/pr-check",
 		PRMailSenders:    plugins.PRMailSenders{"review-gate/pr-check": true},
 		// Fleet-report requests: the banner branches on ext.FleetReport (below).
-		FleetReportSenders: plugins.AgentMailSenders{"standup-desk/report-ask": true},
+		FleetReportSenders: plugins.SenderList{"standup-desk/report-ask": true},
 		FleetReportPaths:   plugins.FleetReportPaths{"/srv/example-work"},
 		// The mail resume: the banner branches on ext.MailResume (below).
-		MailResumeAllowRaw: "1:agent-mail:review-gate/pr-check",
+		MailResumeAllowRaw: "1:relay-mail:review-gate/pr-check",
 		MailResumeAllow:    bannerResumeAllowlist(t),
 		// Task routing: the banner branches on ext.TaskRouting (below).
 		TaskRouting:            true,
@@ -1045,7 +1045,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		Routes:          bannerStubRoutes{},
 		Routing:         &api.Routing{Allow: bannerAllowlist(t)},
 		PRMail:          &api.PRMail{Senders: plugins.PRMailSenders{"review-gate/pr-check": true}},
-		FleetReport:     &api.FleetReport{Senders: plugins.AgentMailSenders{"standup-desk/report-ask": true}, Paths: plugins.FleetReportPaths{"/srv/example-work"}},
+		FleetReport:     &api.FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true}, Paths: plugins.FleetReportPaths{"/srv/example-work"}},
 		MailResume:      &api.MailResume{Allow: bannerResumeAllowlist(t)},
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
@@ -1064,7 +1064,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 
 func bannerResumeAllowlist(t *testing.T) plugins.RelayAllowlist {
 	t.Helper()
-	l, err := plugins.ParseRelayAllowlist("1:agent-mail:review-gate/pr-check")
+	l, err := plugins.ParseRelayAllowlist("1:relay-mail:review-gate/pr-check")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1074,7 +1074,7 @@ func bannerResumeAllowlist(t *testing.T) plugins.RelayAllowlist {
 // The mail resume's kill switch has its own banner line: with the allowlist
 // set and MUSTER_MAIL_RESUME_OFF=1 the log must say it is OFF, never ON.
 func TestTheBannerSaysTheMailResumeKillSwitchHoldsItOff(t *testing.T) {
-	cfg := config{MailResumeAllowRaw: "1:agent-mail:review-gate/pr-check", MailResumeAllow: bannerResumeAllowlist(t), MailResumeOff: true}
+	cfg := config{MailResumeAllowRaw: "1:relay-mail:review-gate/pr-check", MailResumeAllow: bannerResumeAllowlist(t), MailResumeOff: true}
 	out := renderBannerWithPool(t, cfg, api.Extensions{MailResume: &api.MailResume{Allow: bannerResumeAllowlist(t), Off: true}}, nil)
 	if !strings.Contains(out, "mail resume: OFF by its kill switch ("+envMailResumeOff+"=1)") || strings.Contains(out, "mail resume: ON") {
 		t.Fatalf("the kill switch's line is missing or the banner says ON:\n%s", out)

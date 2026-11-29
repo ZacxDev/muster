@@ -35,10 +35,10 @@ import (
 // what it is about. Its answer is owed to the chief, exactly as a request
 // route's is (FinishAnswerToChiefRoute), and never becomes a reply draft —
 // RelayRoute still refuses a no_reply message, and 0087 forbids a draft on the
-// row — so the sender is never contacted. A pull-request review answered
-// through HQ — a no_reply one, routed by pull request — is one-way too
-// (Route.AnswersViaHQ): route_reply refuses it, and it closes as handled by its
-// deadline (TimeOutRoute).
+// row — so the sender is never contacted. A pull-request review whose
+// reviewer takes no mail — a no_reply one, routed by pull request — is one-way
+// too (Route.ReviewTakesNoMail): route_reply refuses it, and it closes as
+// handled by its deadline (TimeOutRoute).
 //
 // A route carries the OWNER'S OWN REQUEST instead (request_text, migration
 // 0084): the chief's relay of a message the owner typed in its chat, checked by
@@ -207,8 +207,8 @@ type Route struct {
 	PRHeadSHA string
 	// OneWay marks a route carrying a no_reply plugin message (migration
 	// 0087): a heads-up whose answer goes to the chief only — or, on a review
-	// route, a review answered through HQ (AnswersViaHQ), which route_reply
-	// never answers (internal/api's answerHQReviewRoute).
+	// route, a review whose reviewer takes no mail (ReviewTakesNoMail), which
+	// route_reply never answers (internal/api's answerNoMailReviewRoute).
 	OneWay bool
 	// HeadsUp marks a ONE-WAY route of a message that CAN be answered (0186):
 	// the chief handed it to the session already on it as a heads-up
@@ -243,13 +243,13 @@ type Route struct {
 // structured mark, the round it carries (PRHeadSHA).
 func (r Route) IsPRReview() bool { return r.PRHeadSHA != "" }
 
-// AnswersViaHQ reports whether r is a pull-request review whose findings the
-// session answers through HQ's PR-review respond channel, never by mail: a
-// review route (IsPRReview) that is ONE-WAY, which CreateRouteFrom makes for
-// a RouteViaPR origin exactly when the message is no_reply (no other origin
-// records a round). The ONE predicate: the paste (internal/api's
-// hqReviewPreface) and route_reply's refusal both branch on it.
-func (r Route) AnswersViaHQ() bool { return r.IsPRReview() && r.OneWay }
+// ReviewTakesNoMail reports whether r is a pull-request review whose reviewer
+// takes no mail, so the session never answers it by mail: a review route
+// (IsPRReview) that is ONE-WAY, which CreateRouteFrom makes for a RouteViaPR
+// origin exactly when the message is no_reply (no other origin records a
+// round). The ONE predicate: the paste (internal/api's noMailReviewPreface)
+// and route_reply's refusal both branch on it.
+func (r Route) ReviewTakesNoMail() bool { return r.IsPRReview() && r.OneWay }
 
 // RouteTarget names the session a route goes to: a kind ("agent", "mirror"),
 // its key (the agent id, the Claude session id) and what it is called.
@@ -479,7 +479,7 @@ func (s *PGStore) CreateRoute(ctx context.Context, chiefID, ownerID, messageID i
 // 🔴 A no_reply MESSAGE IS ROUTED ONE-WAY BY THE CHIEF ONLY (origin zero) — and
 // by an approved routing rule (RouteViaRule), which does what the chief's
 // route_to_session would — and by a route by pull request (RouteViaPR): a
-// no_reply review is answered through HQ (Route.AnswersViaHQ), never by mail.
+// no_reply review is never answered by mail (Route.ReviewTakesNoMail).
 // Every other origin — the owner's door, a route by thread — still refuses it
 // (ErrNoReply), as does a TASK EVENT (IsTaskEvent: its task is routed with
 // task_id instead). The route is marked one_way in its row, so 0087's check

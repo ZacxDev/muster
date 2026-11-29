@@ -169,7 +169,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},
 		AskAttempts:   &askattempt.Mem{},
-		FleetReport: &FleetReport{Senders: plugins.AgentMailSenders{"standup-desk/report-ask": true},
+		FleetReport: &FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true},
 			Paths: plugins.FleetReportPaths{"/srv/example-work"}, Replies: stubMusterReplier{}},
 		// NON-ZERO on purpose: an empty allowlist is the feature off.
 		MailResume:      &MailResume{Allow: plugins.RelayAllowlist{1: nil}},

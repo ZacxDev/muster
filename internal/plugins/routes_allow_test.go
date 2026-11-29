@@ -89,12 +89,12 @@ func TestAKelvinSignNeverMatchesAnAllowlistedK(t *testing.T) {
 	}
 }
 
-// 🔴 Agent-mail senders ("<owner>/<handle>", the agent-mail plugin's verified
+// 🔴 Handle senders ("<owner>/<handle>", a threads plugin's verified
 // "from") are allowlisted exactly or per owner ("<owner>/*"), in the protocol's
 // own lower-case ASCII grammar with NO folding, and never across kinds: a mail
-// entry does not match an agent-mail sender, nor the reverse.
-func TestTheRelayAllowlistMatchesAgentMailAddresses(t *testing.T) {
-	l, err := ParseRelayAllowlist("1:agent-mail:ada-lab/agent-infra, 1:agent-mail:x/*, 1:mail:*@corp.example.invalid, 2:agent-mail:hq/tasks")
+// entry does not match a handle sender, nor the reverse.
+func TestTheRelayAllowlistMatchesHandleAddresses(t *testing.T) {
+	l, err := ParseRelayAllowlist("1:relay-mail:ada-lab/agent-infra, 1:relay-mail:x/*, 1:mail:*@corp.example.invalid, 2:relay-mail:desk/tasks")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,78 +105,78 @@ func TestTheRelayAllowlistMatchesAgentMailAddresses(t *testing.T) {
 		sender string
 		want   bool
 	}{
-		{"exact", 1, "agent-mail", "ada-lab/agent-infra", true},
-		{"exact, padded", 1, "agent-mail", "  ada-lab/agent-infra ", true},
-		{"exact: another handle of that owner", 1, "agent-mail", "ada-lab/other", false},
-		{"exact: a prefix of the handle", 1, "agent-mail", "ada-lab/agent", false},
-		{"exact: a longer handle", 1, "agent-mail", "ada-lab/agent-infra-2", false},
-		{"owner wildcard", 1, "agent-mail", "x/anyone", true},
-		{"owner wildcard, another handle", 1, "agent-mail", "x/z9", true},
-		{"x/* is not x-y/h", 1, "agent-mail", "x-y/h1", false},
-		{"x/* is not xy/h", 1, "agent-mail", "xy/h1", false},
-		{"x/* is not a nested path", 1, "agent-mail", "x/h1/h2", false},
-		{"upper-case handle: not folded", 1, "agent-mail", "ada-lab/Agent-infra", false},
-		{"upper-case owner: not folded", 1, "agent-mail", "Ada-lab/agent-infra", false},
-		{"upper-case owner under a wildcard", 1, "agent-mail", "X/anyone", false},
-		{"a Kelvin-sign look-alike", 1, "agent-mail", "x/Kate", false},
-		{"a Cyrillic look-alike owner", 1, "agent-mail", "х/anyone", false},
-		{"a bracketed agent address", 1, "agent-mail", "Ada <ada-lab/agent-infra>", false},
-		{"another owner's entry", 2, "agent-mail", "ada-lab/agent-infra", false},
-		{"owner 2's exact entry", 2, "agent-mail", "hq/tasks", true},
+		{"exact", 1, "relay-mail", "ada-lab/agent-infra", true},
+		{"exact, padded", 1, "relay-mail", "  ada-lab/agent-infra ", true},
+		{"exact: another handle of that owner", 1, "relay-mail", "ada-lab/other", false},
+		{"exact: a prefix of the handle", 1, "relay-mail", "ada-lab/agent", false},
+		{"exact: a longer handle", 1, "relay-mail", "ada-lab/agent-infra-2", false},
+		{"owner wildcard", 1, "relay-mail", "x/anyone", true},
+		{"owner wildcard, another handle", 1, "relay-mail", "x/z9", true},
+		{"x/* is not x-y/h", 1, "relay-mail", "x-y/h1", false},
+		{"x/* is not xy/h", 1, "relay-mail", "xy/h1", false},
+		{"x/* is not a nested path", 1, "relay-mail", "x/h1/h2", false},
+		{"upper-case handle: not folded", 1, "relay-mail", "ada-lab/Agent-infra", false},
+		{"upper-case owner: not folded", 1, "relay-mail", "Ada-lab/agent-infra", false},
+		{"upper-case owner under a wildcard", 1, "relay-mail", "X/anyone", false},
+		{"a Kelvin-sign look-alike", 1, "relay-mail", "x/Kate", false},
+		{"a Cyrillic look-alike owner", 1, "relay-mail", "х/anyone", false},
+		{"a bracketed agent address", 1, "relay-mail", "Ada <ada-lab/agent-infra>", false},
+		{"another owner's entry", 2, "relay-mail", "ada-lab/agent-infra", false},
+		{"owner 2's exact entry", 2, "relay-mail", "desk/tasks", true},
 		{"another plugin", 1, "mail", "ada-lab/agent-infra", false},
 		{"a mail entry never matches an agent sender", 1, "mail", "corp.example.invalid/x1", false},
-		{"an agent wildcard never matches mail", 1, "agent-mail", "x@corp.example.invalid", false},
-		{"an agent wildcard never matches mail with a slash", 1, "agent-mail", "x/anyone@corp.example.invalid", false},
+		{"an agent wildcard never matches mail", 1, "relay-mail", "x@corp.example.invalid", false},
+		{"an agent wildcard never matches mail with a slash", 1, "relay-mail", "x/anyone@corp.example.invalid", false},
 		{"the mail wildcard still matches mail", 1, "mail", "carol@corp.example.invalid", true},
 	} {
 		if got := l.Allows(c.owner, c.plugin, c.sender, true); got != c.want {
 			t.Errorf("%s: owner %d, %s, %q: %v, want %v", c.name, c.owner, c.plugin, c.sender, got, c.want)
 		}
 	}
-	for _, sender := range []string{"ada-lab/agent-infra", "x/anyone", "hq/tasks"} {
+	for _, sender := range []string{"ada-lab/agent-infra", "x/anyone", "desk/tasks"} {
 		for _, owner := range []int64{1, 2} {
-			if l.Allows(owner, "agent-mail", sender, false) {
-				t.Errorf("an UNVERIFIED agent-mail sender %q is allowed for owner %d", sender, owner)
+			if l.Allows(owner, "relay-mail", sender, false) {
+				t.Errorf("an UNVERIFIED handle sender %q is allowed for owner %d", sender, owner)
 			}
 		}
 	}
-	// The cross-kind rule from the entry's side: an agent-mail owner wildcard
+	// The cross-kind rule from the entry's side: a handle owner wildcard
 	// spelled like a mail domain matches no mail sender.
-	l2, err := ParseRelayAllowlist("1:agent-mail:corp/*")
+	l2, err := ParseRelayAllowlist("1:relay-mail:corp/*")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !l2.Allows(1, "agent-mail", "corp/b1", true) {
+	if !l2.Allows(1, "relay-mail", "corp/b1", true) {
 		t.Fatal("the control: corp/* does not match corp/b1")
 	}
 	for _, s := range []string{"a/b@corp", "corp@x.invalid", "corp/b1@x.invalid"} {
-		if l2.Allows(1, "agent-mail", s, true) {
-			t.Errorf("the agent-mail wildcard corp/* matches the mail address %q", s)
+		if l2.Allows(1, "relay-mail", s, true) {
+			t.Errorf("the handle wildcard corp/* matches the mail address %q", s)
 		}
 	}
 }
 
-func TestTheRelayAllowlistRefusesMalformedAgentMailEntries(t *testing.T) {
-	for _, good := range []string{"1:agent-mail:example-owner/*", "1:agent-mail:hq/tasks", "1:agent-mail:0x/ab"} {
+func TestTheRelayAllowlistRefusesMalformedHandleEntries(t *testing.T) {
+	for _, good := range []string{"1:relay-mail:example-owner/*", "1:relay-mail:desk/tasks", "1:relay-mail:0x/ab"} {
 		if _, err := ParseRelayAllowlist(good); err != nil {
 			t.Errorf("%q: %v", good, err)
 		}
 	}
 	for _, bad := range []string{
-		"1:agent-mail:Example-owner/*", // upper case is refused, not folded
-		"1:agent-mail:example-owner/Agent",
-		"1:agent-mail:*/*", "1:agent-mail:*/tasks", // no any-owner wildcard
-		"1:agent-mail:hq/ta*", "1:agent-mail:hq/*s",
-		"1:agent-mail:/tasks", "1:agent-mail:hq/", "1:agent-mail:hq",
-		"1:agent-mail:-hq/tasks",     // the owner starts with a letter or digit
-		"1:agent-mail:hq/1tasks",     // the handle starts with a letter
-		"1:agent-mail:hq/t",          // the handle is at least two characters
-		"1:agent-mail:hq/tasks/more", // exactly one slash
-		"1:agent-mail:h_q/tasks", "1:agent-mail:hq/ta_sks", "1:agent-mail:h.q/tasks",
-		"1:agent-mail:хq/tasks", // a Cyrillic look-alike
-		"1:agent-mail:hq/Kasks", // the Kelvin sign
-		"1:agent-mail:" + strings.Repeat("a", 40) + "/tasks",
-		"1:agent-mail:hq/" + strings.Repeat("a", 33),
+		"1:relay-mail:Example-owner/*", // upper case is refused, not folded
+		"1:relay-mail:example-owner/Agent",
+		"1:relay-mail:*/*", "1:relay-mail:*/tasks", // no any-owner wildcard
+		"1:relay-mail:desk/ta*", "1:relay-mail:desk/*s",
+		"1:relay-mail:/tasks", "1:relay-mail:desk/", "1:relay-mail:desk",
+		"1:relay-mail:-desk/tasks",     // the owner starts with a letter or digit
+		"1:relay-mail:desk/1tasks",     // the handle starts with a letter
+		"1:relay-mail:desk/t",          // the handle is at least two characters
+		"1:relay-mail:desk/tasks/more", // exactly one slash
+		"1:relay-mail:d_sk/tasks", "1:relay-mail:desk/ta_sks", "1:relay-mail:d.sk/tasks",
+		"1:relay-mail:хdesk/tasks", // a Cyrillic look-alike
+		"1:relay-mail:desk/Kasks", // the Kelvin sign
+		"1:relay-mail:" + strings.Repeat("a", 40) + "/tasks",
+		"1:relay-mail:desk/" + strings.Repeat("a", 33),
 	} {
 		if _, err := ParseRelayAllowlist(bad); err == nil {
 			t.Errorf("%q parsed", bad)

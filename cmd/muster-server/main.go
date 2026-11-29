@@ -2180,7 +2180,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.PRMail != nil:
-		l.Printf("pull-request routing: ON (%s) — %d agent-mail sender(s) whose VERIFIED review mail goes to the mirrored "+
+		l.Printf("pull-request routing: ON (%s) — %d sender(s) whose review mail, VERIFIED by a trusted-senders plugin, goes to the mirrored "+
 			"session that created or pushed its pull request, as its host's hook reported it (POST /api/pr-sessions)",
 			envPRMailSenders, len(ext.PRMail.Senders))
 		if ext.ClosedPRs != nil {
@@ -2197,7 +2197,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.FleetReport != nil:
-		l.Printf("fleet-report requests: ON (%s) — %d agent-mail sender(s) whose VERIFIED fleet_report_request muster answers "+
+		l.Printf("fleet-report requests: ON (%s) — %d sender(s) whose fleet_report_request, VERIFIED by a trusted-senders plugin, muster answers "+
 			"itself, with an already-approved reply listing the owner's sessions in the requested window (focus titles, "+
 			"repos, pull requests; no host labels, window titles unqualified, never transcripts), only those working under %d "+
 			"prefix(es) (%s)",

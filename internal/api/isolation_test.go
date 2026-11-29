@@ -586,6 +586,10 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	// Threads and Trusted senders (0196) name A's plugin by id: B's session
+	// must get the ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/threads":         classParam,
+	"POST /plugins/{id}/trusted-senders": classParam,
 	// A plugin's chief instructions (0141): the toggle and the approval name
 	// A's plugin by id; B's session must get the ghost's 404 (row-level
 	// security and the store's owner filter).

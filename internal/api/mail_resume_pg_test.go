@@ -134,7 +134,7 @@ func (f *resumeFixture) allowResume(t *testing.T, senders ...string) {
 	t.Helper()
 	var entries []string
 	for _, s := range senders {
-		entries = append(entries, strconv.FormatInt(f.owner, 10)+":"+plugins.AgentMailPlugin+":"+s)
+		entries = append(entries, strconv.FormatInt(f.owner, 10)+":"+f.agentMail.Name+":"+s)
 	}
 	l, err := plugins.ParseRelayAllowlist(strings.Join(entries, ","))
 	if err != nil {
@@ -143,7 +143,7 @@ func (f *resumeFixture) allowResume(t *testing.T, senders ...string) {
 	f.srv.ext.MailResume = &MailResume{Allow: l}
 }
 
-// reply stores one agent-mail reply on the bound thread and hands it on.
+// reply stores one threads-plugin reply on the bound thread and hands it on.
 func (f *resumeFixture) reply(t *testing.T, external, sender string, verified bool) plugins.Message {
 	t.Helper()
 	m, created, err := f.plugins.Submit(f.asOwner, f.agentMail.ID, plugins.MessageIn{ExternalID: external, Sender: sender,
@@ -227,7 +227,7 @@ func TestTheMailResumeIsOffUnlessEveryGateAllowsIt(t *testing.T) {
 		"a listed sender, unverified":  {func(*testing.T, *resumeFixture) {}, resumeSender, false},
 		"no host offers resumes":       {func(_ *testing.T, f *resumeFixture) { f.rm.setR(func(m *resumeMirror) { m.offer = false }) }, resumeSender, true},
 		"another owner's allowlist": {func(t *testing.T, f *resumeFixture) {
-			l, err := plugins.ParseRelayAllowlist(strconv.FormatInt(f.owner+1000, 10) + ":" + plugins.AgentMailPlugin + ":" + resumeSender)
+			l, err := plugins.ParseRelayAllowlist(strconv.FormatInt(f.owner+1000, 10) + ":" + f.agentMail.Name + ":" + resumeSender)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,21 +248,23 @@ func TestTheMailResumeIsOffUnlessEveryGateAllowsIt(t *testing.T) {
 	}
 }
 
-// TestAClankMailReplyResumesOnlyWhenItsOwnPluginIsListed: the mail resume
-// follows the thread route to clankmail, and MUSTER_MAIL_RESUME_ALLOW still
-// gates it per plugin — the same sender listed for agent-mail only resumes
-// nothing for a clankmail reply (to the chief); listed for clankmail, it does.
-func TestAClankMailReplyResumesOnlyWhenItsOwnPluginIsListed(t *testing.T) {
+// TestASecondThreadsPluginsReplyResumesOnlyWhenItsOwnPluginIsListed: the
+// mail resume follows the thread route to any threads plugin, and
+// MUSTER_MAIL_RESUME_ALLOW still gates it per plugin — the same sender listed
+// for the fixture's plugin only resumes nothing for the second plugin's reply
+// (to the chief); listed for the second plugin, it does.
+func TestASecondThreadsPluginsReplyResumesOnlyWhenItsOwnPluginIsListed(t *testing.T) {
 	for _, tc := range []struct {
 		name, listed string
 		resumed      bool
 	}{
-		{"listed for agent-mail only", "agent-mail", false},
-		{"listed for clankmail", "clankmail", true},
+		{"listed for the first plugin only", "relay-mail", false},
+		{"listed for the second plugin", "example-hub", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResumeFixture(t)
-			_, clank := f.newPlugin(t, "clankmail")
+			_, clank := f.newPlugin(t, "example-hub")
+			clank = grantThreads(t, f.plugins, f.asOwner, clank.ID, plugins.CapThreads)
 			l, err := plugins.ParseRelayAllowlist(strconv.FormatInt(f.owner, 10) + ":" + tc.listed + ":" + resumeSender)
 			if err != nil {
 				t.Fatal(err)
@@ -469,7 +471,7 @@ func TestAReviewForAnEndedAuthorResumesItOnlyOnItsRecordedHost(t *testing.T) {
 	})
 }
 
-// submitReply stores one agent-mail reply on the bound thread WITHOUT handing
+// submitReply stores one threads-plugin reply on the bound thread WITHOUT handing
 // it on (the caller dispatches it once its hooks know the message).
 func (f *resumeFixture) submitReply(t *testing.T, external string) plugins.Message {
 	t.Helper()
@@ -481,7 +483,7 @@ func (f *resumeFixture) submitReply(t *testing.T, external string) plugins.Messa
 	return m
 }
 
-// claimDrafts is the agent-mail plugin's draft claim — its long poll, which
+// claimDrafts is the threads plugin's draft claim — its long poll, which
 // starts a retry of the owner's QUEUED messages (retryQueuedPluginMessages) —
 // waited for until that retry has finished.
 func (f *resumeFixture) claimDrafts(t *testing.T) {
@@ -506,7 +508,7 @@ func (f *resumeFixture) claimDrafts(t *testing.T) {
 
 // TestAResumedSessionTakesTheRouteThoughAPluginClaimRetriesTheQueue is the
 // sequence the live test ran: the resume is claimed, the window comes up, and
-// BEFORE muster routes into it the agent-mail plugin's long poll claims drafts —
+// BEFORE muster routes into it the threads plugin's long poll claims drafts —
 // which retries the owner's queued messages, and the message being resumed for
 // is one of them (it stays queued while the resume owns it). The resume must
 // still route it into the resumed session: the retry leaves alone a message a
