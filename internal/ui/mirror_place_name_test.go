@@ -23,8 +23,8 @@ func placeSheetHeading(t *testing.T, page string) string {
 // view header's ⓘ (the one icon in the header that opens something about the
 // session) shows the session's STABLE name — the one its header, <title> and
 // sidebar row draw — at the top of its sheet, and the tmux address only under
-// it. Operator report: "when I click on the icon button, it's showing the raw
-// TMUX title, which is not useful. It needs to show the pretty stable name".
+// it. An operator report: tapping the icon showed only the session's tmux
+// name, where it should show the readable stable name used elsewhere.
 //
 // The fixture's name, codename, tmux session, window and host are pairwise
 // distinct, and distinct from "Where it runs" (the heading the sheet had), so a

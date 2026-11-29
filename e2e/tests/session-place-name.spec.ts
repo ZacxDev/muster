@@ -7,9 +7,9 @@ import { dsn, repoRoot, sessionPlaceNamePort } from '../lib/env';
 import { cc, MirrorRig } from '../lib/mirrorhost';
 import { writeFileAtomic } from '../lib/atomic';
 
-// THE HEADER'S ⓘ SHOWS THE SESSION'S STABLE NAME (operator report: "In agent
-// chats, when I click on the icon button, it's showing the raw TMUX title,
-// which is not useful. It needs to show the pretty stable name").
+// THE HEADER'S ⓘ SHOWS THE SESSION'S STABLE NAME (an operator report: in an
+// agent's chat, tapping the icon showed only the session's tmux name rather
+// than the readable stable name every other surface shows).
 //
 // The ⓘ beside the Rendered view's status line is the header's one icon that
 // opens something about the session. Its sheet was headed "Where it runs" and

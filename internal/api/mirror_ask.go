@@ -236,10 +236,12 @@ func askKey(r *http.Request, h mirror.HostView, e mirror.SessionView, tool strin
 	return askq.Key{Owner: windowOwner(r.Context()), Source: askSourceMirror, Scope: h.Host, Session: e.ClaudeSession, ToolUseID: tool}
 }
 
-// questionCard is entry x as a card of e's window, h being its host.
-func questionCard(h mirror.HostView, e mirror.SessionView, x askq.Entry) ui.MirrorAskLiveView {
+// questionCard is entry x as a card of e's window, h being its host. Its
+// WindowName (what "Cancel question"'s dialog calls the window) is the
+// window's stable name (mirrorWindowName), never its codename alone.
+func (s *Server) questionCard(ctx context.Context, h mirror.HostView, e mirror.SessionView, x askq.Entry) ui.MirrorAskLiveView {
 	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: x.Key.ToolUseID, Questions: x.Questions, Answers: x.Answers, Note: x.Note,
-		WindowName: e.DisplayTitle(), CanCancel: h.Interactive && h.Online && h.AskCancel}
+		WindowName: s.mirrorWindowName(ctx, e), CanCancel: h.Interactive && h.Online && h.AskCancel}
 	switch {
 	case x.State == askq.Pending:
 		v.State = ui.AskStatePending
@@ -314,7 +316,7 @@ func (s *Server) handleMirrorAsks(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.ClaudeSession != "" {
 		for _, x := range s.asks.ForSession(windowOwner(r.Context()), askSourceMirror, h.Host, e.ClaudeSession, mirrorAskShownFor) {
-			c := questionCard(h, e, x)
+			c := s.questionCard(r.Context(), h, e, x)
 			if watchOnly {
 				c.Unanswerable, c.CanCancel, c.Retry, c.Message = MirrorTeamAskNote, false, false, false
 			}
@@ -473,7 +475,7 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 	att.shape(entry.Questions, nil)
 	if !entry.State.Open() {
 		att.end("closed")
-		s.writeAskLive(w, http.StatusConflict, questionCard(h, e, entry))
+		s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, entry))
 		return
 	}
 	choices, answers, err := askq.FromForm(entry.Questions, r.PostForm)
@@ -487,7 +489,7 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case res.err != nil:
 		att.failed(res.err)
-		s.writeAskLive(w, res.status, questionCard(h, e, res.entry))
+		s.writeAskLive(w, res.status, s.questionCard(r.Context(), h, e, res.entry))
 		return
 	case !res.card && res.status == http.StatusNotFound:
 		att.end(res.kind)
@@ -499,7 +501,7 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	att.end(res.kind)
-	s.writeAskLive(w, res.status, questionCard(h, e, res.entry))
+	s.writeAskLive(w, res.status, s.questionCard(r.Context(), h, e, res.entry))
 }
 
 // askTyped is one typing of an answer into a held picker (typeAskChoices):
@@ -652,11 +654,11 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, askq.ErrClosed):
 		att.end("closed")
-		s.writeAskLive(w, http.StatusConflict, questionCard(h, e, entry))
+		s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, entry))
 		return
 	case errors.Is(err, askq.ErrBusy):
 		att.end("in-progress")
-		s.writeAskLive(w, http.StatusConflict, questionCard(h, e, entry))
+		s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, entry))
 		return
 	case err != nil:
 		att.end("invalid")
@@ -680,7 +682,7 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	att.end("dismissed")
 	s.logger.Printf("mirror: dismissed a question in %s/%s%s with Escape (%s)", h.Host, e.Session, e.Window, entry.ID)
-	v := questionCard(h, e, entry)
+	v := s.questionCard(r.Context(), h, e, entry)
 	// The host's note says the picker is still showing (the Escape did not
 	// take): the question is still the person's to answer or dismiss.
 	v.Sent, v.SentShowing = note, note != ""

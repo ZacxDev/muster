@@ -234,8 +234,8 @@ func InfoSheetHTML(s InfoSheet) string {
 // Callers draw it only when they hold an address.
 //
 // 🔴 THE SHEET IS HEADED BY THE SESSION'S NAME (sessionPlaceHeading), not by
-// "Where it runs" (operator report: "when I click on the icon button, it's
-// showing the raw TMUX title … It needs to show the pretty stable name"). The
+// "Where it runs" (an operator report: tapping the icon showed only the
+// session's tmux name, not the readable stable name shown elsewhere). The
 // sheet's only other words were the lead and the tmux address, so the ⓘ — the
 // header's one icon that opens something about the session — showed the
 // session as "tmux fern:1 @ atlas" and nothing else. The name now heads it; the
