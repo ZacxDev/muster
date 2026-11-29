@@ -851,3 +851,22 @@ func TestASessionRefreshRechecksADueLink(t *testing.T) {
 		t.Fatal("the role was gone and the user is not disabled")
 	}
 }
+
+// TestALinkCompletesOnlyOnTheSessionThatStartedIt: a link started by user 7's
+// session and completed in a browser holding another session links nothing.
+func TestALinkCompletesOnlyOnTheSessionThatStartedIt(t *testing.T) {
+	o := newOIDCFixture(t)
+	sub7 := o.member("p7@example.test", 7, authz.RoleMember)
+	sub8 := o.member("p8@example.test", 8, authz.RoleMember)
+	o.addIDPUser("1017", "p@example.test", oidcRole)
+	at7, rt7 := o.sessionOf(sub7)
+	at8, rt8 := o.sessionOf(sub8)
+	w := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at7, rt7))
+	cb := o.callback(t, w, "1017", withCookies(at8, rt8))
+	if cb.Code != http.StatusForbidden || !strings.Contains(cb.Body.String(), OIDCSessionMoved) {
+		t.Fatalf("a link completed on another session: %d %s", cb.Code, cb.Body.String())
+	}
+	if o.ids.count() != 0 {
+		t.Fatal("a link was made")
+	}
+}

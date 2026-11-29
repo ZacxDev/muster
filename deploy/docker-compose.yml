@@ -235,6 +235,13 @@ services:
       MUSTER_AUTH_MODE: ${MUSTER_AUTH_MODE:-}
       MUSTER_GOTRUE_URL: ${MUSTER_GOTRUE_URL:-}
       MUSTER_GOTRUE_JWT_SECRET: ${MUSTER_GOTRUE_JWT_SECRET:-}
+      # Single sign-on (docs/auth.md#single-sign-on), gotrue mode only.
+      MUSTER_OIDC_ISSUER: ${MUSTER_OIDC_ISSUER:-}
+      MUSTER_OIDC_CLIENT_ID: ${MUSTER_OIDC_CLIENT_ID:-}
+      MUSTER_OIDC_CLIENT_SECRET: ${MUSTER_OIDC_CLIENT_SECRET:-}
+      MUSTER_OIDC_REQUIRED_ROLE: ${MUSTER_OIDC_REQUIRED_ROLE:-}
+      MUSTER_OIDC_ROLES_CLAIM: ${MUSTER_OIDC_ROLES_CLAIM:-}
+      MUSTER_OIDC_LABEL: ${MUSTER_OIDC_LABEL:-}
       MUSTER_BROWSER_PORT: ${MUSTER_BROWSER_PORT:-}
 
       # The connector store, and members' own credentials (docs/features.md#connectors).

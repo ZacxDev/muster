@@ -175,6 +175,41 @@ class GoTrueOfYourOwn(unittest.TestCase):
         self.assertEqual(env["MUSTER_GOTRUE_URL"]["value"], "http://t-muster-gotrue:9999")
 
 
+class SingleSignOn(unittest.TestCase):
+    """oidc: refused unless the server could boot it (gotrue mode, the
+    connector key, an https publicUrl, the issuer, client, role and the
+    client secret's Secret); rendered, the secret comes from that Secret."""
+
+    base = ["auth.mode=gotrue", "publicUrl=https://muster.example.com", "gotrue.enabled=true",
+            "clientAddress.directClients=true", "connectors.enabled=true", "oidc.enabled=true",
+            "oidc.issuer=https://idp.example.com", "oidc.clientId=muster", "oidc.requiredRole=staff",
+            "oidc.existingSecret=muster-oidc"]
+
+    def without(self, prefix):
+        return [s for s in self.base if not s.startswith(prefix)]
+
+    def test_it_renders_and_reads_the_secret(self):
+        env = server_env(render(self, sets=self.base + ["oidc.label=Example ID"]))
+        self.assertEqual(env["MUSTER_OIDC_ISSUER"]["value"], "https://idp.example.com")
+        self.assertEqual(env["MUSTER_OIDC_REQUIRED_ROLE"]["value"], "staff")
+        self.assertEqual(env["MUSTER_OIDC_LABEL"]["value"], "Example ID")
+        self.assertNotIn("MUSTER_OIDC_ROLES_CLAIM", env)
+        ref = env["MUSTER_OIDC_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"]
+        self.assertEqual((ref["name"], ref["key"]), ("muster-oidc", "MUSTER_OIDC_CLIENT_SECRET"))
+
+    def test_off_renders_nothing(self):
+        env = server_env(render(self, sets=self.without("oidc.enabled")))
+        self.assertFalse([k for k in env if k.startswith("MUSTER_OIDC_")])
+
+    def test_each_precondition_is_refused(self):
+        refused(self, "auth.mode=gotrue", sets=[s for s in self.base if not s.startswith(("auth.mode", "gotrue.", "clientAddress"))])
+        refused(self, "connectors.enabled", sets=self.without("connectors.enabled"))
+        refused(self, "oidc.issuer", sets=self.without("oidc.issuer"))
+        refused(self, "oidc.clientId", sets=self.without("oidc.clientId"))
+        refused(self, "oidc.requiredRole", sets=self.without("oidc.requiredRole"))
+        refused(self, "oidc.existingSecret", sets=self.without("oidc.existingSecret"))
+
+
 class SecretsGenerateFalse(unittest.TestCase):
     """secrets.generate=false: no Secret is made, nothing reads one, and a
     feature that is on without its existingSecret is refused by name."""

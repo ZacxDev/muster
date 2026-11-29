@@ -566,7 +566,7 @@ function mpkFresh(p) { return p && (Date.now() - p.at) < mpkMaxAge; }
 //     options_trigger (why the challenge it used was fetched: open, stale or
 //     retry), options_status (that fetch's HTTP status, or network), get (how
 //     navigator.credentials.get ended: ok, the DOMException's name, or
-//     not-called) and verify (/verify's status, '' when not sent).
+//     not-called) and verify (/verify's status, ” when not sent).
 //
 // No credential, challenge or account value is in either.
 func stepUpScript() g.Node {

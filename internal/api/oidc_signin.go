@@ -904,7 +904,7 @@ func (s *Server) oidcRecheckSoon(uid int64) {
 	if _, busy := s.oidc.soon.LoadOrStore(uid, struct{}{}); busy {
 		return
 	}
-	go func() {
+	safeGo(s.logger, "oidc: a session refresh's role re-check", func() {
 		defer s.oidc.soon.Delete(uid)
 		if s.oidc.recheckDone != nil {
 			defer s.oidc.recheckDone()
@@ -916,7 +916,7 @@ func (s *Server) oidcRecheckSoon(uid int64) {
 			return
 		}
 		s.oidcRecheck(ctx, idn)
-	}()
+	})
 }
 
 // oidcRecheck re-checks one link and returns what it found ("" when another

@@ -301,6 +301,7 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 		"MUSTER_ROUTER_TOKEN":             "fixture-router-token-ff00",
 		"MUSTER_APPROVAL_GATE_TOKEN":      "fixture-gate-token-1357",
 		"MUSTER_SERVICE_TOKEN":            "fixture-service-token-2468ace0",
+		"MUSTER_OIDC_CLIENT_SECRET":       "fixture-oidc-client-secret-3579",
 	}
 	for name := range fills {
 		if _, ok := env[name]; !ok {
