@@ -174,7 +174,15 @@ type terminalFollower struct{ open int }
 // followTerminalTurns follows opencode chat sess's terminal turns while the
 // caller's Terminal is open: it joins the chat's follower, or starts one, and
 // answers the call that leaves it (when the Terminal closes).
-func (s *Server) followTerminalTurns(a agents.Agent, sess agents.ChatSession) (leave func()) {
+//
+// 🔴 ctx IS THE OPENING REQUEST'S, CANCELLATION REMOVED: its principal is what
+// the follower's every read and write runs as — the agent's gateway target
+// and the chat rows are read and written under row-level security, and a bare
+// context.Background() reads nothing (the store answers as nobody). A
+// follower started by one Terminal serves the others on the same chat, all of
+// which passed the same Terminal gate for that chat.
+func (s *Server) followTerminalTurns(ctx context.Context, a agents.Agent, sess agents.ChatSession) (leave func()) {
+	ctx = context.WithoutCancel(ctx)
 	f := &s.terminalFollowers
 	f.mu.Lock()
 	if f.m == nil {
@@ -188,7 +196,7 @@ func (s *Server) followTerminalTurns(a agents.Agent, sess agents.ChatSession) (l
 	fl.open++
 	f.mu.Unlock()
 	if !ok {
-		safeGo(s.logger, "terminal turns follower", func() { s.runTerminalFollower(a, sess, fl) })
+		safeGo(s.logger, "terminal turns follower", func() { s.runTerminalFollower(ctx, a, sess, fl) })
 	}
 	var once sync.Once
 	return func() {
@@ -206,11 +214,12 @@ func (s *Server) followTerminalTurns(a agents.Agent, sess agents.ChatSession) (l
 // unfinished (one typed just before the close is still answered), then it
 // ends — unless a Terminal opened again meanwhile, which it goes on serving.
 //
-// ⚠ IT OUTLIVES ITS SOCKETS ON PURPOSE AND NOTHING ENDS IT EARLY: no request
-// context is its (they end with the socket), and a shutdown does not wait for
-// it — it is bounded by the tail alone, and a sync cut off by an exit is read
+// ⚠ IT OUTLIVES ITS SOCKETS ON PURPOSE AND NOTHING ENDS IT EARLY: its context
+// is the opening request's without its cancellation (the principal, not the
+// socket's lifetime), and a shutdown does not wait for it — it is bounded by
+// the tail alone, and a sync cut off by an exit is read
 // again by the chat's next Terminal (the cursor is the store's).
-func (s *Server) runTerminalFollower(a agents.Agent, sess agents.ChatSession, fl *terminalFollower) {
+func (s *Server) runTerminalFollower(ctx context.Context, a agents.Agent, sess agents.ChatSession, fl *terminalFollower) {
 	g, ok := s.ocTerminalGateway()
 	f := &s.terminalFollowers
 	open := func() int {
@@ -229,7 +238,7 @@ func (s *Server) runTerminalFollower(a agents.Agent, sess agents.ChatSession, fl
 		return
 	}
 	pull := func() bool {
-		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		busy, err := s.syncTerminalTurns(sctx, g, a, sess)
 		if err != nil {

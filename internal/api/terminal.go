@@ -292,7 +292,7 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	if opencode {
 		// What is typed into the TUI reaches the chat log, while it is open
 		// and for a while after (followTerminalTurns).
-		defer s.followTerminalTurns(a, sess)()
+		defer s.followTerminalTurns(r.Context(), a, sess)()
 	}
 	err = bridgeTerminal(ctx, s.logger, c, "", false, readOnly, initial, hasInitial,
 		func(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {

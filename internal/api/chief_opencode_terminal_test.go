@@ -19,6 +19,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -37,6 +38,9 @@ type ocTermGateway struct {
 	openErr error
 	turns   agents.OpencodeTerminalTurns
 	afters  []string
+	// anonymous counts the turns reads made with no principal in ctx: the
+	// real gateway's reads (its target, the store) run as that principal.
+	anonymous int
 }
 
 func (g *ocTermGateway) OpencodeTerminal(_ context.Context, a agents.Agent, key, model string) (agents.OpencodeTerminal, error) {
@@ -49,9 +53,12 @@ func (g *ocTermGateway) OpencodeTerminal(_ context.Context, a agents.Agent, key,
 	return agents.OpencodeTerminal{Version: 1, Tmux: string(agents.OpencodeTerminalLane(key)), Started: true}, nil
 }
 
-func (g *ocTermGateway) OpencodeTerminalTurns(_ context.Context, _ agents.Agent, _, after string) (agents.OpencodeTerminalTurns, error) {
+func (g *ocTermGateway) OpencodeTerminalTurns(ctx context.Context, _ agents.Agent, _, after string) (agents.OpencodeTerminalTurns, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if _, ok := authz.From(ctx); !ok {
+		g.anonymous++
+	}
 	g.afters = append(g.afters, after)
 	out := agents.OpencodeTerminalTurns{Version: 1, Lane: true, Running: g.turns.Running}
 	turns := g.turns.Turns
@@ -326,6 +333,15 @@ func TestAnOpenTerminalFollowsTheTurnsTypedInIt(t *testing.T) {
 	rows := waitForRows(t, st, 4)
 	if rows[2].Content != "typed then closed" || rows[3].Content != "answered after the close" {
 		t.Fatalf("rows %+v", rows)
+	}
+	// 🔴 Every read ran as the Terminal's principal — attached and in the
+	// tail: under row-level security a read as nobody finds nothing (the e2e
+	// spec's live server read no turn at 540d16b85).
+	g.mu.Lock()
+	anon, reads := g.anonymous, len(g.afters)
+	g.mu.Unlock()
+	if reads == 0 || anon != 0 {
+		t.Fatalf("%d of %d turns reads ran with no principal", anon, reads)
 	}
 }
 
