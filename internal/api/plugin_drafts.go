@@ -32,7 +32,7 @@ import (
 //   - The OWNER decides on the Asks page's Reply drafts tab (/attention,
 //     asks_drafts.go — they used to be on /plugins): each pending draft is a card showing the
 //     message it answers (untrusted, escaped) and the EXACT text that will be
-//     sent (flows.VisibleEscape, with its length). Approve needs a FRESH
+//     sent (textscreen.VisibleEscape, with its length). Approve needs a FRESH
 //     sign-in (stepup.Fresh, as typing into a mirrored session
 //     does): an approval sends text to an outside party in the owner's name.
 //     Reject needs none — refusing to send is never the risky direction.

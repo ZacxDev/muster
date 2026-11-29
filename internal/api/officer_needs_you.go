@@ -14,10 +14,10 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -318,7 +318,7 @@ func refusalCardHTML(sc officerScope, officer string, rf builtin.Refusal, writab
 	var b strings.Builder
 	b.WriteString(`<article class="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="refusal-` + item + `" data-refusal="` + item + `">
 <p class="text-sm font-semibold text-fg">` + esc(refusalWhat(rf.TargetKind)+where+" was not sent") + `</p>
-<p class="break-words text-sm text-fg2" data-refusal-why>` + esc(capFirst(refusalBy(rf.By))) + ` refused it, saying «` + esc(flows.VisibleEscape(plugins.RefusalText(rf.Detail))) + `».</p>
+<p class="break-words text-sm text-fg2" data-refusal-why>` + esc(capFirst(refusalBy(rf.By))) + ` refused it, saying «` + esc(textscreen.VisibleEscape(plugins.RefusalText(rf.Detail))) + `».</p>
 `)
 	switch {
 	case rf.Status == officers.StatusOpen && rf.NotBefore != nil && rf.NotBefore.After(now):
@@ -881,7 +881,7 @@ func sentWords(d plugins.Draft) string {
 	case plugins.TargetDM:
 		return "Sent a message on " + where
 	case plugins.TargetFollow:
-		return "Followed " + flows.VisibleEscape(d.Target().Handle) + " on " + where
+		return "Followed " + textscreen.VisibleEscape(d.Target().Handle) + " on " + where
 	case plugins.TargetLike:
 		return "Liked a post on " + where
 	}

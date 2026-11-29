@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -507,7 +508,7 @@ const flowDecidedShown = 20
 // on. So: (1) EVERY parameter the request carries is drawn, taken from the
 // catalogue's definition of the flow and then any the catalogue does not name
 // (never a hardcoded list a new parameter could slip past); (2) each value is
-// drawn through flows.VisibleEscape — printable ASCII as itself, everything
+// drawn through textscreen.VisibleEscape — printable ASCII as itself, everything
 // else spelled out as an escape — with its length in characters, so an
 // invisible or look-alike character cannot ride along unseen; (3) the agent's
 // REASON, which is never sent anywhere, sits in its own labelled box below the
@@ -517,7 +518,7 @@ func flowRequestCardHTML(q flows.FlowRequest) string {
 	id := strconv.FormatInt(q.ID, 10)
 	var b strings.Builder
 	b.WriteString(`<li class="` + flowsCardClass + `" data-flow-request-id="` + id + `">
-<span class="break-all text-sm font-semibold text-fg">` + esc(flows.VisibleEscape(q.AgentName)) + ` asks: ` + esc(q.Flow) + ` on ` + esc(q.Host) + `/` + esc(q.Instance) + `</span>
+<span class="break-all text-sm font-semibold text-fg">` + esc(textscreen.VisibleEscape(q.AgentName)) + ` asks: ` + esc(q.Flow) + ` on ` + esc(q.Host) + `/` + esc(q.Instance) + `</span>
 <span class="text-xs font-semibold text-fg">Approving runs this flow with exactly these parameters:</span>
 `)
 	names := flowParamOrder(q.Flow, q.Params)
@@ -529,8 +530,8 @@ func flowRequestCardHTML(q flows.FlowRequest) string {
 		v := q.Params[k]
 		n := strconv.Itoa(utf8.RuneCountInString(v))
 		b.WriteString(`<div class="flex flex-col gap-1 rounded-md bg-s1 px-3 py-2 ring-1 ring-inset ring-edge" data-flow-param="` + esc(k) + `" data-runes="` + n + `">
-<span class="text-xs font-semibold text-fg">` + esc(flows.VisibleEscape(k)) + ` · ` + n + ` characters</span>
-<code class="whitespace-pre-wrap break-all font-mono text-xs text-fg" data-flow-param-value>` + esc(flows.VisibleEscape(v)) + `</code>
+<span class="text-xs font-semibold text-fg">` + esc(textscreen.VisibleEscape(k)) + ` · ` + n + ` characters</span>
+<code class="whitespace-pre-wrap break-all font-mono text-xs text-fg" data-flow-param-value>` + esc(textscreen.VisibleEscape(v)) + `</code>
 </div>
 `)
 	}
@@ -541,7 +542,7 @@ func flowRequestCardHTML(q flows.FlowRequest) string {
 		}
 		b.WriteString(`<div class="flex flex-col gap-1 rounded-md bg-bg px-3 py-2 ring-1 ring-inset ring-edge" data-flow-reason>
 <span class="text-xs font-semibold text-fg2">The agent's stated reason (not sent anywhere)</span>
-<span class="break-all text-xs text-fg2" data-flow-reason-value>` + esc(flows.VisibleEscape(reason)) + `</span>
+<span class="break-all text-xs text-fg2" data-flow-reason-value>` + esc(textscreen.VisibleEscape(reason)) + `</span>
 </div>
 `)
 	}
@@ -773,7 +774,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 			continue
 		}
 		decided++
-		line := esc(flows.VisibleEscape(q.AgentName)) + ` · ` + esc(q.Flow) + ` · ` + esc(string(q.Status))
+		line := esc(textscreen.VisibleEscape(q.AgentName)) + ` · ` + esc(q.Flow) + ` · ` + esc(string(q.Status))
 		if q.DecidedAt != nil {
 			line += ` ` + q.DecidedAt.UTC().Format("2006-01-02 15:04") + ` UTC`
 		}
