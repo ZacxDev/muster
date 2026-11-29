@@ -59,7 +59,8 @@ task content. The field set is pinned by a test (`TestPayloadKeysArePinned` in
 - **The request passes through Cloudflare**, which proxies
   `ping.musterchief.com`. Like any proxy in front of a website, Cloudflare sees
   the sending machine's IP address and processes it under its own terms.
-  muster's collector, behind it, stores none (see below).
+  muster's collector, behind it, never reads or stores the address (see
+  below).
 - muster-server sends only with a database (where its install id lives).
 - A failure is harmless: one request with a 10-second timeout, no retry until
   the next day, nothing waits on it, and at most one log line per process.
@@ -77,10 +78,12 @@ a heartbeat can be read:
 - It keeps **one row per install id, kind and UTC day**: the payload's fields
   and when that day's row was last written. A second heartbeat the same day
   replaces the row.
-- It **never reads, stores or logs the client's IP address**, and logs no
-  request at all. Its table has no column for anything about the request.
-  (The Cloudflare proxy in front of it does see the address; the collector
-  does not keep it.)
+- The collector program **never reads, stores or logs the client's IP
+  address**, and logs no request at all. Its table has no column for anything
+  about the request. That is a claim about this program only: whatever sits in
+  front of it (Cloudflare, an ingress, a reverse proxy) sees the address, and
+  keeping it out of THOSE logs is the collector operator's job (see "Running
+  your own").
 - Rows are deleted after **180 days**.
 - Its only read side is aggregate counts (installs and active hosts per day, by
   version and deploy mode, for the last 1-90 days) behind a bearer token, for
@@ -101,5 +104,11 @@ docker run -d -p 8080:8080 -e DATABASE_URL=postgres://… \
 ```
 
 Point your servers and mirrors at it with `MUSTER_USAGE_PING_URL` and
-`MUSTER_MIRROR_USAGE_PING_URL`. Whatever proxy you put in front of it sees the
-client's address; configure it not to log one if that matters to you.
+`MUSTER_MIRROR_USAGE_PING_URL`.
+
+**Keep client addresses out of your front end's logs.** The collector itself
+never reads the address, but the TLS terminator, ingress controller or reverse
+proxy you put in front of it does, and most log every request's client IP by
+default. Turn its access log off for this host, or configure it not to record
+the client address; otherwise the "no IP is kept" promise above holds for the
+collector and not for your deployment.
