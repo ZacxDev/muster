@@ -1846,7 +1846,19 @@ punctuation. To install it:
    such review from this plugin carries it.
 
 `chief_extension` predates this, so a section can be stored and approved
-before an upgrade, ready for the first review routed after it. The same text
+before an upgrade, ready for the first review routed after it.
+
+**An existing install's `agent-mail` plugin gets this text from the upgrade.**
+Before migration `0195`, muster itself pasted one reviewer's answering
+channel into every no-mail review. So that such reviews do not go quiet on
+deploy, `0195` gives the live `agent-mail` plugin with `messages`
+`chief_extension` (if it lacks it) and that text as its section, **already
+approved, marked approved by the upgrade**. It does this only when the plugin
+has no section yet: a section you stored or approved before is never
+touched. The plugin's card then says *approved by the upgrade, not by you*.
+To remove it, turn off **Chief instructions** there; the plugin storing
+other text makes it pending again, like any change. As an approved section,
+it also reaches your Kubernetes chief at its next start. The same text
 also reaches your Kubernetes chief at its next start, as any approved section
 does.
 
