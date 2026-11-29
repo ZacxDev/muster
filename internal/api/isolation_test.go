@@ -400,6 +400,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/{id}/sessions/{sid}/archive":   classParam,
 	"POST /agents/{id}/sessions/{sid}/unarchive": classParam,
 	"GET /ui/agents/{name}/chat-context":         classParam,
+	"POST /ui/agents/{name}/chat-presence":       classParam,
 	"POST /agents/{id}/start":                    classParam,
 	"POST /agents/{id}/stop":                     classParam,
 	"POST /connectors/{name}/rotate":             classParam,
@@ -1917,7 +1918,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		strings.HasSuffix(path, "/sessions/{sid}/continue") ||
 		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
-	case path == "/ui/agents/{name}/chat-context":
+	case path == "/ui/agents/{name}/chat-context" || path == "/ui/agents/{name}/chat-presence":
 		name = o.chiefName
 		path += "?" + url.Values{"session": {strconv.FormatInt(o.chiefChat, 10)}}.Encode()
 	case strings.Contains(path, "/agents/{id}") || strings.HasPrefix(path, "/ui/agents/{id}"):

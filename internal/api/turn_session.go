@@ -58,6 +58,13 @@ func (r *turnSessionRegistry) begin(agent int64, key string) func() {
 	}
 }
 
+// open is every chat session key agent has a turn running in now (a copy).
+func (r *turnSessionRegistry) open(agent int64) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.runs[agent]...)
+}
+
 func (r *turnSessionRegistry) current(agent int64) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

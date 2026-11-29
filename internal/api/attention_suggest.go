@@ -48,6 +48,9 @@ func askSuggestSubject(id int64) string { return "ask:" + strconv.FormatInt(id, 
 // once, without suggestions), the views, and — in the background — its
 // suggested replies.
 func (s *Server) askFiled(a attention.Ask) {
+	// Its push is the turn's: the chief's reply push stands down while it is
+	// open (chiefReplied).
+	s.noteChiefAsk(a)
 	s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 	s.startAskSuggestions(a)
@@ -57,6 +60,7 @@ func (s *Server) askFiled(a attention.Ask) {
 // chips and no signed actions (attentionItem.noActions), the queue's redraw,
 // and NO suggested replies.
 func (s *Server) proposalCardFiled(a attention.Ask) {
+	s.noteChiefAsk(a)
 	it := s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a)
 	it.noActions = true
 	s.attentionNotify(a.Owner, it)

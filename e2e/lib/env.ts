@@ -660,6 +660,11 @@ export const officerFullViewSummaryPort = port + 506;
 // (+507) and fake S3 (+508): clear of the blocks above.
 export const chatPreviewPort = port + 507;
 export const chatPreviewS3Port = port + 508;
+// "Your chief replied" (tests/chief-reply-push.spec.ts): its own e2eterm
+// server, with Web Push on (+510), and the fake chief runtime its turns go to
+// (+511).
+export const chiefReplyPort = port + 510;
+export const chiefReplyFakePort = port + 511;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
