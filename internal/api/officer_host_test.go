@@ -89,6 +89,14 @@ func (m *hostOfficerMirror) Hosts(ctx context.Context) []mirror.HostView {
 
 // LiveTokenHosts is the owner's hosts by token name: every host the fake
 // lists, connected or not.
+// HostRanks and VisibleHosts: every nav page's global switcher bar lists the
+// viewer's mirrored windows (navFeatures → agentsListEntries), which reads
+// them — no ranks, and the owner's own hosts (no team's).
+func (m *hostOfficerMirror) HostRanks(context.Context) map[string]int { return nil }
+func (m *hostOfficerMirror) VisibleHosts(ctx context.Context) []mirror.HostView {
+	return m.Hosts(ctx)
+}
+
 func (m *hostOfficerMirror) LiveTokenHosts(ctx context.Context) ([]string, error) {
 	if p, ok := authz.From(ctx); !ok || p.UserID != m.owner {
 		return nil, nil

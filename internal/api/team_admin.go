@@ -211,7 +211,10 @@ func (s *Server) handleAgentRotateCredentials(w http.ResponseWriter, r *http.Req
 	doc := isDocumentNavigation(r)
 	answer := func(code int, msg string) {
 		if doc {
-			s.writeNavDocument(w, r, code, "Rotate credentials", "", false,
+			// actor: the person's own request, not the team-acting one the
+			// prologue swapped in — the page's navigation (the global switcher
+			// bar, the sidebar's rows) is the PERSON's, never the team's.
+			s.writeNavDocument(w, actor, code, "Rotate credentials", "", false,
 				`<section class="`+adminCard+`" id="rotate-outcome" data-code="`+strconv.Itoa(code)+`"><h1 class="text-base font-semibold text-fg">Rotate credentials</h1>`+
 					`<p class="text-sm text-fg2">`+html.EscapeString(msg)+`</p>`+
 					`<p class="text-sm"><a class="text-accent underline" href="/agents/`+url.PathEscape(a.Name)+`">Back to the agent</a></p></section>`)

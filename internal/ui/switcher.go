@@ -98,11 +98,18 @@ import (
 // 🔴 IT SCROLLS SIDEWAYS INSIDE ITSELF (each row is overflow-x-auto, min-w-0),
 // so thirty long names never widen the page.
 //
-// ONLY SESSION PAGES DRAW IT (the four above). The retired Agents list page
-// also drew it, docked to the bottom of the viewport with no page session, and
-// refreshed its rows
+// EVERY SIGNED-IN SIDEBAR PAGE DRAWS IT, ONCE (operator ask: "I want that to
+// show on every page … it should be like a global thing"). A session page (the
+// four above) draws it below its message input, with its page session; every
+// other sidebar page — the shell's tabs, Asks, Officers, Pages, Account,
+// Features, Admin, a task's page, an app tab — draws the same bar with no page
+// session, pinned to the bottom of the window, its content padded clear of it
+// (switcher_global.go: at the end of each such document, from
+// Features.Switcher). The
+// retired Agents list page drew it docked like that too, and refreshed its rows
 // out of band on every list render; out of band they now arrive only with the
-// pin toggle's answer (switcherRefresh, RenderSwitcherPin).
+// pin toggle's answer (switcherRefresh, RenderSwitcherPin) — otherwise each
+// page load draws them afresh.
 
 // SwitcherID is the bar's element id.
 const SwitcherID = "session-switcher"
@@ -1042,10 +1049,10 @@ func switcherLabel(it SwitcherItem) g.Node {
 // palette. Storage that throws (a private window, blocked site data) leaves
 // Recent, and the menu still works for the page.
 //
-// INLINE on a session's page (the agent page, the Rendered view, a Terminal
-// view) — the only pages that draw the bar now — as it was measured there. (The app shell, whose
-// retired Agents panel docked the bar, carried it as a static file instead.)
-// One text, switcherJS.
+// INLINE after the bar, wherever it is drawn: below a session page's input
+// (the agent page, the Rendered view, a Terminal view), as it was measured
+// there, and in the global bar on every other sidebar page
+// (switcher_global.go). One text, switcherJS.
 func switcherScript() g.Node { return Script(g.Raw(switcherJS + switcherFadeJS)) }
 
 // The row's edge fades (switcherFadeJS), as the attributes web/css/input.css
@@ -1072,6 +1079,14 @@ const (
 // once the web font has loaded, and on pageshow. It runs in the bar's own
 // script, so the first paint already has the right edges. A mask moves no
 // layout.
+//
+// 🔴 THE WINDOW'S resize AND pageshow ARE BOUND ONCE PER WINDOW, and act on
+// whichever bar the document holds NOW (window.__musterSwitcherFadeAll, which
+// each bar's script replaces): the global bar is on every sidebar page, and a
+// boosted navigation swaps the body — and the bar with its script — without a
+// new window, so a listener bound per bar would pile up, one per page visited,
+// each holding a detached bar. The row's own listeners (scroll, the
+// MutationObserver) are on the row, and go with it.
 const switcherFadeJS = `
 (function () {
   var bar = document.getElementById('` + SwitcherID + `');
@@ -1089,6 +1104,11 @@ const switcherFadeJS = `
   }
   var rows = bar.querySelectorAll('[data-switcher-list]');
   function all() { for (var i = 0; i < rows.length; i++) fade(rows[i]); }
+  // The window's listeners call the CURRENT bar's (see above).
+  window.__musterSwitcherFadeAll = function () {
+    var b = document.getElementById('` + SwitcherID + `');
+    if (b === bar) all();
+  };
   for (var i = 0; i < rows.length; i++) {
     (function (row) { row.addEventListener('scroll', function () { fade(row); }, { passive: true }); })(rows[i]);
   }
@@ -1099,8 +1119,12 @@ const switcherFadeJS = `
     });
     for (var j = 0; j < rows.length; j++) mo.observe(rows[j], { childList: true, attributes: true, attributeFilter: ['hidden'] });
   }
-  window.addEventListener('resize', all);
-  window.addEventListener('pageshow', all);
+  if (!window.__musterSwitcherFadeBound) {
+    window.__musterSwitcherFadeBound = true;
+    var each = function () { if (window.__musterSwitcherFadeAll) window.__musterSwitcherFadeAll(); };
+    window.addEventListener('resize', each);
+    window.addEventListener('pageshow', each);
+  }
   try { if (document.fonts) document.fonts.ready.then(all); } catch (e) {}
   all();
 })();

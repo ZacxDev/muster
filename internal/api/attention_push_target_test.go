@@ -29,6 +29,11 @@ type pushTargetAgents struct {
 	err  error
 }
 
+// List is what a nav page's global switcher bar reads (navFeatures): none,
+// so the bar's build reaches no other method of the embedded nil Store (its
+// tests are about Get).
+func (pushTargetAgents) List(context.Context) ([]agents.Agent, error) { return nil, nil }
+
 func (p pushTargetAgents) Get(_ context.Context, id int64) (agents.Agent, error) {
 	if p.err != nil {
 		return agents.Agent{}, p.err

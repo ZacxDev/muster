@@ -1,5 +1,7 @@
 package ui
 
+import "time"
+
 // Features says which OPTIONAL subsystems the process rendering a document
 // actually built. It is what lets a document show a surface only when there is
 // something behind it.
@@ -78,6 +80,39 @@ type Features struct {
 	// (internal/api plugin_app.go, liveAppPlugins): one sidebar entry each,
 	// after the built-in section links (app_page.go). nil draws none.
 	Apps []AppTab
+	// Switcher is the GLOBAL session switcher bar's content (switcher_global.go):
+	// the bar pinned to the window's foot on every sidebar page that is not a
+	// session page. internal/api's navFeatures sets it; shellFeatures — what a
+	// session page (an agent's chat page, a mirrored window's Rendered view, a
+	// Terminal view) takes — leaves it nil: those documents draw their own bar
+	// above the composer and never this one, so building it there would be a
+	// wasted read. nil draws no global bar and reserves no room.
+	Switcher *Switcher
+	// NavFirst is the sidebar's agent list drawn INTO THE FIRST PAINT, from
+	// the same build the global bar's rows came from (internal/api's
+	// navFeatures): the list slot then carries its rows from the first byte
+	// and asks NavAgentsPath for them on no load — only on its later refresh
+	// events (navAgentsSlot). nil — every session page, any page that built
+	// nothing — is the lazy partial, as before.
+	NavFirst *NavFirstPaint
+}
+
+// NavFirstPaint is the sidebar list's entries as its partial would have been
+// handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
+// preview marks already gated), the Officers group, the clock, and the page's
+// own URL (the partial's HX-Current-URL: navCurrent marks the row of the page
+// it names — none, on a page that is no session's).
+//
+// Complete: every read behind the list answered. When one did not (an
+// Officers count drawn without its figure), the slot keeps its load as well,
+// so the partial fills the gap at once.
+type NavFirstPaint struct {
+	List       []AgentCardView
+	Mirrors    []MirrorCardView
+	Officers   []NavOfficer
+	Now        time.Time
+	CurrentURL string
+	Complete   bool
 }
 
 // visibleTabs is the subset of musterTabs a document with these features may

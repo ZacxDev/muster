@@ -222,8 +222,10 @@ test.describe('desktop', () => {
     const nav = navRequests(page);
     await page.goto('/tasks');
     await expect(rows(page).first()).toBeVisible();
-    // CONTROL for the phone's "nothing fetched": here the rail is on screen.
-    expect(nav.length, 'the rail fetched its list on load').toBeGreaterThan(0);
+    // The board draws the global switcher bar, and its rail's rows come WITH
+    // the page, from the bar's own build (internal/ui switcher_global.go,
+    // Features.NavFirst): no request for them on load.
+    expect(nav.length, 'the rail drew its list with the page, fetching nothing on load').toBe(0);
     expect(await page.evaluate(() => (window as any).musterNavShown())).toBe(true);
     for (const ev of ['muster:resync', 'agents:changed', 'sse:agent.changed', 'sse:chat.reply']) {
       const before = nav.length;
@@ -432,8 +434,9 @@ test.describe('the Officers group', () => {
     await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
     await expectGroup(page);
     await shot(page, 'desktop-officers-group');
-    // A page with no switcher: the palette reads the sidebar's rows, the
-    // Officers rows among them, and opens what the officer's row opens.
+    // A page with the GLOBAL bar (no session's): the palette reads the
+    // sidebar's rows, the Officers rows among them, and opens what the
+    // officer's row opens.
     await page.locator('#sidebar-search').click();
     await expect(page.locator('#switcher-search')).toBeVisible();
     await page.locator('#switcher-search-input').pressSequentially('e2e-sleeper');

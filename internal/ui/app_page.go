@@ -136,7 +136,9 @@ func AppPage(v AppPageView) g.Node {
 			Body(
 				// One dynamic-viewport-high column: the header, then the frame
 				// in the rest. Nothing scrolls but the plugin's own page.
-				Class("flex h-dvh flex-col overflow-hidden bg-bg text-fg antialiased"),
+				// The global switcher bar's room (switcher_global.go): the
+				// column's own padding, so the frame ends above the bar.
+				roomed("flex h-dvh flex-col overflow-hidden bg-bg text-fg antialiased", v.Nav.Feat),
 				// An overlay at every width, so the frame has the whole width.
 				overlayNav(v.Nav, NavAppEntry(v.ID)),
 				Header(
@@ -195,6 +197,9 @@ func AppPage(v AppPageView) g.Node {
 						Button(Type("button"), g.Attr("data-app-copy", ""), Class(btn+" text-accent ring-1 ring-inset ring-line"), g.Text("Copy link")),
 					)),
 				),
+				// The global session switcher bar (switcher_global.go): the
+				// sidebar is an overlay here, so it spans the window.
+				globalSwitcherBar(v.Nav.Feat, true),
 				appScript(v.Nav.Feat),
 				pwaChrome(),
 				staticScript(appPageScriptSrc),

@@ -314,7 +314,8 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					// Content column: offset right of the persistent sidebar on
 					// desktop (lg+); full width on mobile (slide-out sidebar).
 					Div(
-						Class("lg:pl-72"),
+						// The global switcher bar's room (switcher_global.go).
+						roomed("lg:pl-72", feat),
 						header(feat.Push, feat.Brand),
 						pushStatusMessage(),
 						Main(
@@ -399,12 +400,16 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 				// `position: fixed` is always viewport-relative (no ancestor
 				// containing-block surprises) and they're not touched by panel
 				// swaps. Only the active tab's FAB is shown; the router toggles them.
-				shellFAB("fab-tasks", "tasks", "New task", "/ui/tasks/new", "task-modal", "bottom-[calc(1.5rem+env(safe-area-inset-bottom))]", activeTab == "tasks"),
+				shellFAB("fab-tasks", "tasks", "New task", "/ui/tasks/new", "task-modal", fabBottom(feat), activeTab == "tasks"),
 				noteModalShell(),
 				// The error toasts' host (actionToasts) is the sidebar's (sidebarIn).
 				// Persistent notification FAB (bottom-LEFT) — the launcher for recent
 				// agent replies. On every tab; only the count badge hides at zero. Its panel lazy-loads /ui/notifications.
-				notifFAB(),
+				notifFAB(feat.Switcher != nil),
+				// The global session switcher bar (switcher_global.go), pinned to
+				// the window's foot: body level, after the content, for the FABs'
+				// reasons and so it comes after the content in focus order.
+				globalSwitcherBar(feat, false),
 				// The chief slide-out. Body level for the same reason as badgePopover
 				// and the FABs — and for one stronger one: it holds a LIVE WebSocket
 				// and whatever the operator has half-typed, so a panel inside <main>
@@ -529,7 +534,14 @@ func panelClass(active, destructiveSwap bool) string {
 // Open/close is owned by appScript (boost-safe, idempotent) mirroring the sidebar
 // setOpen pattern: a backdrop + Esc close it; rows are boosted SPA links so
 // tapping one body-swaps to the chat (panel close is moot once we navigate).
-func notifFAB() g.Node {
+//
+// lifted: the global switcher bar is drawn (switcher_global.go), so the FAB and
+// its panel stand on it rather than behind it.
+func notifFAB(lifted bool) g.Node {
+	fab, panel := fabBottomClass, notifPanelBottom
+	if lifted {
+		fab, panel = fabBottomLiftedClass, notifPanelLifted
+	}
 	return g.Group{
 		// Backdrop: closes the panel on outside tap. Hidden until open.
 		Div(
@@ -544,7 +556,7 @@ func notifFAB() g.Node {
 			ID("notif-panel"),
 			g.Attr("role", "dialog"),
 			g.Attr("aria-label", "Agent replies"),
-			Class("hidden fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition duration-200 ease-out"),
+			Class("hidden fixed "+panel+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition duration-200 ease-out"),
 			Div(
 				Class("flex items-center gap-2 border-b border-line px-4 py-2.5"),
 				Span(Class("text-sm font-semibold text-fg"), g.Text("Agent replies")),
@@ -565,7 +577,7 @@ func notifFAB() g.Node {
 			Type("button"),
 			g.Attr("aria-label", "Agent replies"),
 			g.Attr("title", "Agent replies"),
-			Class("press fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-[calc(1.5rem+env(safe-area-inset-left))] z-30 inline-flex h-14 w-14 items-center justify-center rounded-full bg-s2 text-2xl text-fg shadow-xl shadow-black/40 ring-1 ring-inset ring-edge transition hover:bg-s3 active:scale-95"),
+			Class("press fixed "+fab+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 inline-flex h-14 w-14 items-center justify-center rounded-full bg-s2 text-2xl text-fg shadow-xl shadow-black/40 ring-1 ring-inset ring-edge transition hover:bg-s3 active:scale-95"),
 			g.Text("💬"),
 			// Unread badge overlay. Hidden at zero; the backend's hx-swap-oob span
 			// (id=notif-badge) replaces it in place with the live count.

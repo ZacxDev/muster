@@ -145,14 +145,18 @@ for (const vp of viewports) {
       await expect(frame).toHaveAttribute('src', new RegExp(`^${APP_ENTRY.replace(/[.]/g, '\\.')}\\?muster_code=[^&]+&muster_plugin=${appId}$`));
       await expect(frame).toHaveAttribute('sandbox', APP_SANDBOX);
       await newEntry(before, vp.name);
-      // Full width, from the header's bottom to the viewport's.
+      // Full width, from the header's bottom to the global switcher bar's top
+      // (internal/ui/switcher_global.go), which spans the window at its foot:
+      // the page is padded by its room, so the frame ends where it begins.
       const vw = vp.use.viewport.width;
       const vh = vp.use.viewport.height;
       const fb = (await frame.boundingBox())!;
       const hb = (await page.locator('[data-app-header]').boundingBox())!;
+      const bb = (await page.locator('#global-switcher #session-switcher').boundingBox())!;
       expect([Math.round(fb.x), Math.round(fb.width)], 'the frame is the whole width').toEqual([0, vw]);
       expect(Math.round(fb.y), 'the frame starts at the header').toBe(Math.round(hb.y + hb.height));
-      expect(Math.round(fb.y + fb.height), 'the frame runs to the bottom').toBe(vh);
+      expect([Math.round(bb.x), Math.round(bb.width), Math.round(bb.y + bb.height)], 'the bar spans the window at its foot').toEqual([0, vw, vh]);
+      expect(Math.round(fb.y + fb.height), 'the frame runs to the bar').toBe(Math.round(bb.y));
       // The sidebar is an overlay at every width: shut, it takes no width.
       const sidebar = await page.locator('#sidebar').boundingBox();
       expect(sidebar === null || sidebar.x + sidebar.width <= 0, `the sidebar is off the page (${JSON.stringify(sidebar)})`).toBe(true);
