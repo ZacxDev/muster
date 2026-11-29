@@ -1768,6 +1768,10 @@ be filed is refused then, naming its key.
    never reaches it, and an entry of a set that is not approved or has
    expired, a vetoed entry or one whose media are not bound is 409 saying
    why. The bytes come with their `Content-Type` and `X-Content-SHA256`.
+   The plugin knows a draft is an entry's from its check listing
+   (`GET /plugin/v1/drafts/checks`) and its claim: both carry
+   `"content_entry": {"id", "key"}` (for a retry, its chain root's entry),
+   and no such key for any other draft.
 5. **At the plugin's sendable check** — the first moment the bytes exist —
    muster approves the draft with no click **only if every rule holds**:
    - the set is approved (not pending, rejected or suspended) and not

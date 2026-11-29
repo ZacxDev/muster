@@ -272,7 +272,8 @@ func TestAnEntryWhoseDraftDidNotGoShowsIt(t *testing.T) {
 // TestThePluginReadsItsOwnEntrysMediaOnly (the posting plugin's media): the
 // set's own plugin reads each bound medium of a due entry from the path
 // officer_content_due lists, byte for byte, and uploads them to the draft,
-// which is then approved at its check. Refused: another plugin (404), the
+// which is then approved at its check; its check listing and its claim both
+// name the draft's content_entry (id and key). Refused: another plugin (404), the
 // hook token (never a plugin door), a medium past the entry's (404), an
 // entry of a pending, suspended or expired set, a vetoed entry and an
 // unbound one (409). The route never binds anything.
@@ -359,6 +360,10 @@ func TestThePluginReadsItsOwnEntrysMediaOnly(t *testing.T) {
 	if id == 0 {
 		t.Fatal(out)
 	}
+	wantRef := `"content_entry":{"id":` + strconv.FormatInt(byKey["d-001"].ID, 10) + `,"key":"d-001"}`
+	if rec := w.do("GET", "/plugin/v1/drafts/checks", "", bearerTok(w.tok)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantRef) {
+		t.Fatalf("the check listing: %d %s; want it to name %s", rec.Code, rec.Body.String(), wantRef)
+	}
 	for i, ref := range refs {
 		if rec := w.upload(w.tok, id, ref, "image/webp", fetched[i], sumHex(fetched[i])); rec.Code != http.StatusCreated {
 			t.Fatalf("upload %s: %d %s", ref, rec.Code, rec.Body.String())
@@ -366,6 +371,9 @@ func TestThePluginReadsItsOwnEntrysMediaOnly(t *testing.T) {
 	}
 	if rec := w.check(w.tok, id, true, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"approved"`) {
 		t.Fatalf("the check of the draft with the fetched media: %d %s; want approved", rec.Code, rec.Body.String())
+	}
+	if rec := w.claim(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantRef) {
+		t.Fatalf("the claim: %d %s; want it to name %s", rec.Code, rec.Body.String(), wantRef)
 	}
 	if _, err := w.ps.SuspendContentSet(w.ctx, cs.ID); err != nil {
 		t.Fatal(err)
