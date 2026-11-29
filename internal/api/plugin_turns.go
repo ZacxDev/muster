@@ -162,7 +162,9 @@ func (s *Server) handlePluginAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []pluginAgent{}
 	var ids []int64
-	for _, a := range list {
+	// A host officer's row is its window, never a target (pluginTurnRefusal
+	// says host_row too; the agents package's hostRowConsumers ledger).
+	for _, a := range agents.ProvisionedOnly(list) {
 		if s.pluginTurnRefusal(p, a) != "" {
 			continue
 		}
