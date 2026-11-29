@@ -616,6 +616,15 @@ export const sessionWakeMirrorMCPPort = port + 495;
 export const chiefOpenRouterPort = port + 620;
 export const chiefOpenRouterConnectPort = port + 621;
 export const chiefOpenRouterCatalogPort = port + 622;
+// tests/chief-ask-terminal-session.spec.ts: the chief's newer chat asks a
+// question (opencode's muster_ask_owner) that is answered in the Rendered view,
+// and its Terminal shows that same chat — its own server (the e2eterm binary,
+// the spend door on), its connect listener, and its fake runtime (the agent
+// endpoint and the OpenRouter catalogue). +540–+542: clear of the blocks above
+// and of the in-flight +507–+512.
+export const chiefAskTermPort = port + 540;
+export const chiefAskTermConnectPort = port + 541;
+export const chiefAskTermFakePort = port + 542;
 // tests/pages-search.spec.ts: the Pages list's search and filters — its own
 // server (pages on). +625: clear of the blocks above.
 export const pagesSearchPort = port + 625;
@@ -624,6 +633,10 @@ export const pagesSearchPort = port + 625;
 // and +631: clear of the blocks above.
 export const pagesReviewPort = port + 630;
 export const pagesReviewConnectPort = port + 631;
+// tests/session-place-name.spec.ts: the Rendered view header's ⓘ is headed by
+// the session's stable name — its own mirror server (+645: clear of the
+// blocks above and of in-flight branches' ports).
+export const sessionPlaceNamePort = port + 645;
 // tests/officer-page-redesign.spec.ts: an officer page's Instructions, spend
 // bar and answer box — its own password-mode server with a budgeted builtin
 // officer in MUSTER_OFFICERS, and the connect listener a pod officer needs.
@@ -642,6 +655,16 @@ export const pagesThemeWidthConnectPort = port + 499;
 export const officerFullViewPort = port + 504;
 export const officerFullViewConnectPort = port + 505;
 export const officerFullViewSummaryPort = port + 506;
+// tests/chat-queued-preview.spec.ts: an attachment's chip on a message still
+// pending, and a paste block drawn folded — its own uploads-configured server
+// (+507) and fake S3 (+508): clear of the blocks above.
+export const chatPreviewPort = port + 507;
+export const chatPreviewS3Port = port + 508;
+// "Your chief replied" (tests/chief-reply-push.spec.ts): its own e2eterm
+// server, with Web Push on (+510), and the fake chief runtime its turns go to
+// (+511).
+export const chiefReplyPort = port + 510;
+export const chiefReplyFakePort = port + 511;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

@@ -1090,22 +1090,32 @@ func nudgeMirrorMessages(evs []cctranscript.Event, now time.Time) []chiefnudge.M
 	for _, ev := range evs {
 		switch ev.Kind {
 		case cctranscript.KindPrompt:
-			id := ""
-			if ev.Line > 0 {
-				id = "line:" + strconv.FormatInt(ev.Line, 10)
-			}
-			var at time.Time
-			if ev.PromptAt > 0 {
-				if t := time.UnixMilli(ev.PromptAt); !t.After(now.Add(nudgeFutureSkew)) {
-					at = t
-				}
-			}
-			out = append(out, chiefnudge.Msg{Role: "user", Text: ev.Text, ID: id, At: at})
+			out = append(out, mirrorPromptMsg(ev, now))
 		case cctranscript.KindText:
 			out = append(out, chiefnudge.Msg{Role: "assistant", Text: ev.Text})
 		}
 	}
 	return out
+}
+
+// mirrorPromptMsg is prompt event ev as a transcript message: named by its
+// place ("line:<offset>", "" when the host names none) and timed by its own
+// record, a time more than nudgeFutureSkew ahead of now not believed. 🔴 ONE
+// NAMING: the nudge sweep (nudgeMirrorMessages) and the chief's user_messages
+// read (user_messages.go) name and time a mirrored prompt through here, so a
+// ref one of them shows is the other's too.
+func mirrorPromptMsg(ev cctranscript.Event, now time.Time) chiefnudge.Msg {
+	id := ""
+	if ev.Line > 0 {
+		id = "line:" + strconv.FormatInt(ev.Line, 10)
+	}
+	var at time.Time
+	if ev.PromptAt > 0 {
+		if t := time.UnixMilli(ev.PromptAt); !t.After(now.Add(nudgeFutureSkew)) {
+			at = t
+		}
+	}
+	return chiefnudge.Msg{Role: "user", Text: ev.Text, ID: id, At: at}
 }
 
 // nudgeMirrorComplete reports whether a mirrored read can vouch for the

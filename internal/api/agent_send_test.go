@@ -229,7 +229,9 @@ func TestAMessagePostedToAnAgentRunsTheTurnTheSocketRuns(t *testing.T) {
 
 	// The browser's own submission: a redirect back to where it came from.
 	for from, back := range map[string]string{
-		ui.AgentSendFromTerminal: "/agents/keen-wren/terminal?notice=sent",
+		// The Terminal of the session the message was sent in (41): the page,
+		// its socket and its composer all name it.
+		ui.AgentSendFromTerminal: "/agents/keen-wren/terminal?session=41&notice=sent",
 		"":                       "/agents/keen-wren?session=41&notice=sent",
 	} {
 		resp := postAgent(t, s, ts, "keen-wren", url.Values{"text": {"again from " + from}, "session": {"41"}, "from": {from}}, true)
@@ -416,8 +418,10 @@ func TestAnAgentsTerminalPageHasTheSwitchAndTheComposer(t *testing.T) {
 		t.Error("the chat page still draws the Rendered | Terminal switch")
 	}
 	menu := chat[strings.Index(chat, `id="`+ui.AgentMenuID+`"`):]
-	if !strings.Contains(chat, `id="`+ui.AgentMenuID+`"`) || !strings.Contains(menu, `<a id="view-terminal" href="/agents/keen-wren/terminal"`) {
-		t.Error("the chat page has no Terminal link in its ⋯ menu")
+	if !strings.Contains(chat, `id="`+ui.AgentMenuID+`"`) || !strings.Contains(menu, `<a id="view-terminal" href="/agents/keen-wren/terminal?session=41"`) {
+		// The Terminal of the session the page shows (41), never the bare page
+		// (an operator report: the bare Terminal showed another session).
+		t.Error("the chat page has no Terminal link to ITS session (41) in its ⋯ menu")
 	}
 	if form := tagOf(chat, "chat-form"); !strings.Contains(form, `method="post" action="/agents/keen-wren/send?session=41"`) {
 		t.Errorf("the chat form cannot be sent without its socket: %s", form)

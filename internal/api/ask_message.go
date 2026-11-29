@@ -141,11 +141,11 @@ func (s *Server) handleMirrorAskMessage(w http.ResponseWriter, r *http.Request) 
 		return
 	case errors.Is(err, askq.ErrBusy):
 		att.end("in-progress")
-		s.writeAskLive(w, http.StatusConflict, questionCard(h, e, entry))
+		s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, entry))
 		return
 	case err != nil:
 		att.end("not-offered")
-		s.writeAskLive(w, http.StatusConflict, questionCard(h, e, entry))
+		s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, entry))
 		return
 	}
 	// end is the claim's release: note "" leaves the card offering what it
@@ -173,13 +173,13 @@ func (s *Server) handleMirrorAskMessage(w http.ResponseWriter, r *http.Request) 
 		c, can := s.ext.Mirror.(mirrorAskCanceller)
 		if !can || !h.AskCancel {
 			att.end("dismiss-failed")
-			s.writeAskLive(w, http.StatusConflict, questionCard(h, e, end(askMessageNoDismissNote)))
+			s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, end(askMessageNoDismissNote)))
 			return
 		}
 		if _, err := c.CancelAsk(context.WithoutCancel(r.Context()), h.Host, e.Session, e.Window); err != nil && !errors.Is(err, mirror.ErrAskNoPicker) {
 			att.end("dismiss-failed")
 			s.logger.Printf("mirror: dismissing a question in %s/%s%s before sending its answer as a message: %v", h.Host, e.Session, e.Window, err)
-			s.writeAskLive(w, http.StatusConflict, questionCard(h, e, end(askMessageDismissFailedNote(err))))
+			s.writeAskLive(w, http.StatusConflict, s.questionCard(r.Context(), h, e, end(askMessageDismissFailedNote(err))))
 			return
 		}
 	}
@@ -196,7 +196,7 @@ func (s *Server) handleMirrorAskMessage(w http.ResponseWriter, r *http.Request) 
 	s.logger.Printf("mirror: a question's answer in %s/%s%s was queued as a message (%s)", h.Host, e.Session, e.Window, entry.ID)
 	// The card offers no recovery any more — its answer went — and says so on
 	// every poll until the CLI's record of the call resolves it.
-	s.writeAskLive(w, http.StatusOK, questionCard(h, e, end(askSentAsMessageNote)))
+	s.writeAskLive(w, http.StatusOK, s.questionCard(r.Context(), h, e, end(askSentAsMessageNote)))
 }
 
 // askMessageNoDismissNote and askMessageDismissFailedNote are what a card

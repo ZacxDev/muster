@@ -524,7 +524,8 @@ func askCancelControl(v MirrorAskLiveView) g.Node {
 				hidden("host", v.Ref.Host), hidden("session", v.Ref.Session),
 				g.If(v.Ref.Window != "", hidden("window", v.Ref.Window)),
 				hidden("tool", v.ToolID),
-				P(ID(base+"-title"), Class("break-words font-medium"), g.Text("Send Esc to "+name+"? The question is dismissed.")),
+				P(ID(base+"-title"), Class("break-words font-medium"), g.Text("Send Esc to "),
+					Span(g.Attr(askCancelNameAttr, ""), g.Text(name)), g.Text("? The question is dismissed.")),
 				Div(Class("flex flex-wrap justify-end gap-2"),
 					Button(Type("button"), g.Attr("data-ask-cancel-keep", ""),
 						Class("press inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm text-fg2 ring-1 ring-inset ring-edge hover:bg-s2"+focusRing),
@@ -533,6 +534,11 @@ func askCancelControl(v MirrorAskLiveView) g.Node {
 						Class("press inline-flex min-h-[44px] items-center rounded-lg bg-danger px-3 text-sm font-semibold text-on-danger hover:bg-danger/90"+focusRing),
 						g.Text("Send Esc"))))))
 }
+
+// askCancelNameAttr marks the window's name in a "Cancel question" dialog
+// (askCancelControl), which a rename's in-place answer sets (Renamed.Name,
+// renameScript).
+const askCancelNameAttr = "data-ask-cancel-name"
 
 // askScript polls the window's live region and sends a form's answers.
 //

@@ -109,6 +109,7 @@ GET /api/officers/runtime-options
 GET /api/officers/types
 GET /api/officers/types/{key}
 GET /api/openrouter/models
+GET /api/pages/{id}/responses
 GET /api/pr-sessions
 GET /api/projects
 GET /api/push/vapid-public-key
@@ -437,6 +438,8 @@ POST /plugins/{id}/deliver-to
 POST /plugins/{id}/draft-checks
 POST /plugins/{id}/revoke
 POST /plugins/{id}/tasks
+POST /plugins/{id}/threads
+POST /plugins/{id}/trusted-senders
 POST /rules/{id}/delete
 POST /rules/{id}/disable
 POST /rules/{id}/enable
@@ -489,6 +492,7 @@ POST /teams/{id}/plugins
 POST /teams/{id}/plugins/{plugin}/revoke
 POST /telemetry/faro
 POST /transcribe
+POST /ui/agents/{name}/chat-presence
 POST /ui/chief/fleet/actions/{id}/{verb}
 POST /ui/chief/fleet/bulk
 POST /ui/chief/fleet/chat

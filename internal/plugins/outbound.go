@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/fence"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/itemorigin"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // A PLUGIN BOUND TO AN OFFICER (migration 0121, docs/plugins.md "A plugin
@@ -69,7 +69,8 @@ var TargetKinds = []string{TargetPost, TargetReply, TargetDM, TargetFollow, Targ
 
 // Bounds of an outbound draft.
 const (
-	// MaxMediaRefs bounds an outbound draft's media.
+	// MaxMediaRefs bounds an outbound draft's media on a venue with no wider
+	// bound of its own (MaxMediaRefsFor, venue_rules.go).
 	MaxMediaRefs = 4
 	// MaxTargetRefBytes bounds a reply target's upstream reference.
 	MaxTargetRefBytes = 200
@@ -99,6 +100,9 @@ var (
 	venueRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	mediaRefRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,127}$`)
 	sha256RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// projectRE is an outbound draft's project (0198's
+	// plugin_reply_drafts_project_shape spells the same pattern).
+	projectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // Errors of the officer binding and outbound drafts.
@@ -143,6 +147,10 @@ func OfficerOf(deliverTo string) string {
 
 // ValidVenue reports whether v is a venue (0121's plugin_messages_venue_shape).
 func ValidVenue(v string) bool { return venueRE.MatchString(v) }
+
+// ValidProject reports whether p is an outbound draft's project: 1-64
+// lower-case letters, digits and '-', starting with a letter or digit.
+func ValidProject(p string) bool { return projectRE.MatchString(p) }
 
 // ValidMediaRef reports whether r is a media ref, <angle>/<id>.
 func ValidMediaRef(r string) bool { return mediaRefRE.MatchString(r) }
@@ -534,6 +542,10 @@ type DraftMedia struct {
 	Size        int64     `json:"size"`
 	Key         string    `json:"key"`
 	UploadedAt  time.Time `json:"uploaded_at"`
+	// Width and Height are an image's, as the upload read them (0 when they
+	// could not be read): what CheckVenueMedia checks. Not stored.
+	Width  int `json:"-"`
+	Height int `json:"-"`
 }
 
 // IsOutbound reports whether d is an outbound draft (no message).
@@ -616,7 +628,7 @@ type NewOutbound struct {
 	// ItemID is the officer item the draft is for, when it names one.
 	ItemID *int64
 	// PublicLinks are the filing officer's public links (host/path entries,
-	// flows.StripPublicLinks): internal/api sets them from the officer's
+	// textscreen.StripPublicLinks): internal/api sets them from the officer's
 	// standing-read repositories, never from the agent's arguments.
 	PublicLinks []string
 	// BecauseRef is an outreach's motivating engagement (required for a dm,
@@ -627,6 +639,11 @@ type NewOutbound struct {
 	// Context is what a reply answers, as the officer read it upstream
 	// (reply_context.go): only a reply carries one, and it is optional.
 	Context *ReplyContext
+	// Project is the project the draft belongs to, as the officer names it
+	// (migration 0198): "" for none. muster checks only its shape
+	// (ValidProject) and hands it to the plugin with the draft; what a
+	// project is, is the plugin's.
+	Project string
 }
 
 // validate checks every field but the body (ScreenOutbound's).
@@ -649,8 +666,8 @@ func (in NewOutbound) validate() error {
 		return invalid("only a dm or a follow target names a handle")
 	case !slices.Contains(TargetKinds, in.Target.Kind):
 		return invalid("target.kind is one of %s", strings.Join(TargetKinds, ", "))
-	case len(in.Media) > MaxMediaRefs:
-		return invalid("at most %d media", MaxMediaRefs)
+	case len(in.Media) > MaxMediaRefsFor(in.Venue):
+		return invalid("at most %d media on venue %s", MaxMediaRefsFor(in.Venue), in.Venue)
 	case len(in.Media) > 0 && in.Target.Kind != TargetPost && in.Target.Kind != TargetReply:
 		return invalid("only a post or a reply carries media")
 	case IsBatchKind(in.Target.Kind) && in.Body != "":
@@ -669,13 +686,15 @@ func (in NewOutbound) validate() error {
 		return invalid("reason is at most %d characters", MaxReasonRunes)
 	case in.Context != nil && in.Target.Kind != TargetReply:
 		return invalid("only a reply carries context: the post or message it answers")
+	case in.Project != "" && !ValidProject(in.Project):
+		return invalid("project is 1-64 lower-case letters, digits and '-', starting with a letter or digit; leave it out for none")
 	}
 	if in.Context != nil {
 		if err := in.Context.validate(); err != nil {
 			return err
 		}
 	}
-	if why := flows.HiddenCharRefusal(in.Reason); in.Reason != "" && why != "" {
+	if why := textscreen.HiddenCharRefusal(in.Reason); in.Reason != "" && why != "" {
 		return invalid("reason: %s", why)
 	}
 	seen := map[string]bool{}
@@ -692,15 +711,15 @@ func (in NewOutbound) validate() error {
 }
 
 // ScreenOutbound is ScreenDraft for an OUTBOUND draft: the same screen, except
-// that public host names and URLs are allowed (flows.OutboundTextRefusal) so
+// that public host names and URLs are allowed (textscreen.OutboundTextRefusal) so
 // a post can link to the project, and a link on publicLinks (the officer's
-// standing-read repositories: flows.StripPublicLinks) may spell one of the
+// standing-read repositories: textscreen.StripPublicLinks) may spell one of the
 // deployment's own names. Internal
 // host names, IP addresses, secrets, infrastructure words and the deployment's
 // own names anywhere else are refused as ever.
 func ScreenOutbound(body string, denyWords, publicLinks []string) (string, error) {
 	return screenDraft(body, denyWords, func(text string, words []string) string {
-		return flows.OutboundTextRefusal(text, words, publicLinks)
+		return textscreen.OutboundTextRefusal(text, words, publicLinks)
 	})
 }
 
@@ -826,20 +845,20 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at, check_state, check_due_at,
 			                                 plugin_id, venue, target_kind, target_ref, media_refs, officer, officer_item_id,
 			                                 because_ref, contact_id, outreach_reason, reply_context,
-			                                 origin_agent_id, origin_session_id, origin_message_id)
+			                                 origin_agent_id, origin_session_id, origin_message_id, project)
 			VALUES ($1, NULL, $2, $3, $4, now() + make_interval(secs => $5), 'awaiting', now() + make_interval(secs => $5),
 			        $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), $14, nullif($15, ''), $16::jsonb,
-			        $17, $18, $19) RETURNING `+draftCols,
+			        $17, $18, $19, nullif($20, '')) RETURNING `+draftCols,
 			ownerID, agentID, cutRunes(agentName, 100), body, DraftTTL.Seconds(),
 			p.ID, in.Venue, in.Target.Kind, ref, media, in.Officer, in.ItemID, in.BecauseRef, reached.Contact, strings.TrimSpace(in.Reason),
-			replyContext, origin[0], origin[1], origin[2]))
+			replyContext, origin[0], origin[1], origin[2], in.Project))
 		if err != nil {
 			return err
 		}
 		return audit(ctx, tx, "plugin.draft.filed", DraftObject(d.ID), map[string]any{
 			"outbound": true, "plugin_id": p.ID, "officer": in.Officer, "agent_id": agentID, "venue": in.Venue,
 			"target_kind": in.Target.Kind, "media_refs": media, "item_id": in.ItemID, "because_ref": in.BecauseRef, "contact_id": reached.Contact,
-			"reply_context": in.Context != nil,
+			"reply_context": in.Context != nil, "project": in.Project,
 		})
 	})
 	if err != nil {
@@ -885,6 +904,11 @@ func (s *PGStore) UploadDraftMedia(ctx context.Context, pluginID, draftID int64,
 			}
 			out = have
 			return nil
+		}
+		// The venue's own rules on these bytes (venue_rules.go): the type,
+		// the size and an image's shape.
+		if err := CheckVenueMedia(d.VenueText(), m.ContentType, m.Size, m.Width, m.Height); err != nil {
+			return err
 		}
 		if !d.AwaitingCheck() {
 			return ErrDraftState

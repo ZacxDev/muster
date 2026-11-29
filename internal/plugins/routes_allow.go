@@ -30,31 +30,32 @@ type RelayAllowlist map[int64][]relayEntry
 type relayEntry struct {
 	plugin string // the plugin's name (a slug)
 	// address is a lower-case ASCII mail address or "*@<domain>" (both always
-	// contain "@"), or an agent-mail address "<owner>/<handle>" or "<owner>/*"
+	// contain "@"), or a handle address "<owner>/<handle>" or "<owner>/*"
 	// (never containing "@"). The two kinds are disjoint by construction, so
-	// a mail entry never matches an agent-mail sender, nor the reverse.
-	// A verified agent-mail sender proves only the OWNER (the signature is
+	// a mail entry never matches a handle sender, nor the reverse.
+	// A verified handle sender proves only the OWNER (the signature is
 	// checked against any of the owner's published keys); the handle is the
 	// owner's gateway's assertion, so "<owner>/<handle>" trusts no less than
 	// "<owner>/*" against a compromised key of that owner.
 	address string
 }
 
-// Agent-mail addresses ("<owner>/<handle>", e.g. "hq/tasks") are the agent-mail
-// protocol's own grammar, exactly as its plugin validates the signed "from":
-// lower-case ASCII letters, digits and hyphens, the owner starting with a
-// letter or digit, the handle with a letter. Nothing is case-folded: an address
-// outside this shape (an upper-case letter, a look-alike, a space) is not an
-// agent-mail address at all, so it never matches.
+// Handle addresses ("<owner>/<handle>", e.g. "example-org/tasks") are the
+// grammar signed agent-to-agent mail protocols use for a sender, exactly as
+// such a plugin validates the signed "from": lower-case ASCII letters, digits
+// and hyphens, the owner starting with a letter or digit, the handle with a
+// letter. Nothing is case-folded: an address outside this shape (an upper-case
+// letter, a look-alike, a space) is not a handle address at all, so it never
+// matches.
 var (
-	agentMailOwner  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
-	agentMailHandle = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+	handleOwner = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
+	handleName  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 )
 
-// isAgentMailAddress reports whether s is exactly "<owner>/<handle>".
-func isAgentMailAddress(s string) bool {
+// isHandleAddress reports whether s is exactly "<owner>/<handle>".
+func isHandleAddress(s string) bool {
 	owner, handle, ok := strings.Cut(s, "/")
-	return ok && agentMailOwner.MatchString(owner) && agentMailHandle.MatchString(handle)
+	return ok && handleOwner.MatchString(owner) && handleName.MatchString(handle)
 }
 
 // asciiAddress is the shape of an address the allowlist compares: printable
@@ -81,7 +82,7 @@ func asciiLower(s string) string {
 
 // ParseRelayAllowlist reads "<user id>:<plugin>:<sender>,…", where a sender is
 // an ASCII address, "*@<domain>" (every address at exactly that domain), an
-// agent-mail address "<owner>/<handle>", or "<owner>/*" (every handle of
+// handle address "<owner>/<handle>", or "<owner>/*" (every handle of
 // exactly that owner). Whitespace around entries is ignored; "" is an empty
 // list.
 func ParseRelayAllowlist(raw string) (RelayAllowlist, error) {
@@ -105,11 +106,11 @@ func ParseRelayAllowlist(raw string) (RelayAllowlist, error) {
 			return nil, fmt.Errorf("%q: %q is not a plugin name", entry, plugin)
 		}
 		if !strings.Contains(pat, "@") {
-			// An agent-mail entry: never lower-cased, so "Ada/x" is refused
+			// A handle entry: never lower-cased, so "Ada/x" is refused
 			// rather than silently read as "ada/x".
 			mailOwner, handle, ok := strings.Cut(pat, "/")
-			if !ok || !agentMailOwner.MatchString(mailOwner) || (handle != "*" && !agentMailHandle.MatchString(handle)) {
-				return nil, fmt.Errorf("%q: the sender is an ASCII address, *@<domain>, <owner>/<handle> or <owner>/* (agent mail: lower-case letters, digits and hyphens)", entry)
+			if !ok || !handleOwner.MatchString(mailOwner) || (handle != "*" && !handleName.MatchString(handle)) {
+				return nil, fmt.Errorf("%q: the sender is an ASCII address, *@<domain>, <owner>/<handle> or <owner>/* (handles: lower-case letters, digits and hyphens)", entry)
 			}
 			out[owner] = append(out[owner], relayEntry{plugin: plugin, address: pat})
 			continue
@@ -129,11 +130,11 @@ func ParseRelayAllowlist(raw string) (RelayAllowlist, error) {
 
 // senderAddress is the ASCII address in a plugin message's sender ("Ada
 // <ada@x>", "ada@x"), ASCII-lower-cased, or the sender itself when it is
-// exactly an agent-mail address ("owner/handle", never folded); "" when there
+// exactly a handle address ("owner/handle", never folded); "" when there
 // is none or it is not ASCII.
 func senderAddress(sender string) string {
 	addr := strings.TrimSpace(sender)
-	if isAgentMailAddress(addr) {
+	if isHandleAddress(addr) {
 		return addr
 	}
 	if a, err := mail.ParseAddress(sender); err == nil {
@@ -157,10 +158,10 @@ func (l RelayAllowlist) Allows(owner int64, pluginName, sender string, verified 
 		return false
 	}
 	// The wildcard this sender would match: "*@<domain>" for mail,
-	// "<owner>/*" for agent mail. An agent-mail address has no "@", and a mail
+	// "<owner>/*" for a handle. A handle address has no "@", and a mail
 	// address is never cut at "/", so neither kind's wildcard is the other's.
 	var wildcard string
-	if isAgentMailAddress(addr) {
+	if isHandleAddress(addr) {
 		mailOwner, _, _ := strings.Cut(addr, "/")
 		wildcard = mailOwner + "/*"
 	} else {

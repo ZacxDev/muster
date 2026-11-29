@@ -39,7 +39,7 @@ func startRawAttach(t *testing.T, d *containerdExec, readOnly bool, size provisi
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, readOnly, tag)
+	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, readOnly, tag, agents.TerminalPrimary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestTmuxTerminalReleaseBeforeAttachStopsTheAttach(t *testing.T) {
 	if _, err := os.Stat(tombstone(r, tag)); err != nil {
 		t.Fatalf("a release that ended nothing left no mark for a late attach: %v", err)
 	}
-	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, false, tag)
+	cmd, err := agents.TerminalCommand(agents.KindClaudeCode, false, tag, agents.TerminalPrimary)
 	if err != nil {
 		t.Fatal(err)
 	}

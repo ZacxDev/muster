@@ -18,7 +18,7 @@ import (
 // ---------------------------------------------------------------------------
 // RESUMING AN ENDED SESSION FOR ITS MAIL: docs/plugins.md#resuming-an-ended-session.
 //
-//	agent mail muster would route itself — a reply on a thread a session
+//	thread mail muster would route itself — a reply on a thread a session
 //	   started (threadRoute), or a review of a pull request it authored
 //	   (prRoute) — whose session NO window shows (routeByThread and routeByPR
 //	   both declined it)

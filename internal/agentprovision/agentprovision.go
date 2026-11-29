@@ -1086,7 +1086,11 @@ func (a *Adapter) StreamLogs(ctx context.Context, ag agents.Agent, emit func(str
 // Only a refusal BEFORE any stream (terminalMayHaveStarted) skips it. A muster
 // that dies without running this (a crash, SIGKILL) leaves its clients
 // attached until the pod restarts; see agents.TerminalCommand on sizing.
-func (a *Adapter) AttachTerminal(ctx context.Context, ag agents.Agent, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
+//
+// lane is the CLI in the pod to attach to (agents.SessionTerminalLane: the
+// primary, or a claude-code session's lane), passed to both the size query and
+// the attach so they name one tmux session.
+func (a *Adapter) AttachTerminal(ctx context.Context, ag agents.Agent, lane agents.TerminalLane, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error {
 	if err := agents.CheckTerminal(ag.Kind); err != nil {
 		return err
 	}
@@ -1094,7 +1098,7 @@ func (a *Adapter) AttachTerminal(ctx context.Context, ag agents.Agent, readOnly 
 	if err != nil {
 		return err
 	}
-	cmd, err := agents.TerminalCommand(ag.Kind, readOnly, tag)
+	cmd, err := agents.TerminalCommand(ag.Kind, readOnly, tag, lane)
 	if err != nil {
 		return err
 	}
@@ -1103,7 +1107,7 @@ func (a *Adapter) AttachTerminal(ctx context.Context, ag agents.Agent, readOnly 
 	// big it is, and size the client so it is not narrowed — a phone gets the
 	// TUI at its real width, scrolled, and the operator's later desktop attach
 	// is not met by a phone-narrow TUI. Unknown size = the old behaviour.
-	out, sized := noShrink(ctx, a.windowSize(ctx, ref), stdout, resize)
+	out, sized := noShrink(ctx, a.windowSize(ctx, ref, lane), stdout, resize)
 	err = provision.ExecTTY(ctx, a.driver, ref, cmd, stdin, out, sized)
 	if terminalMayHaveStarted(err) {
 		a.releaseTerminal(ctx, ref, tag)

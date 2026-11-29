@@ -60,9 +60,16 @@ const (
 	// teamPageNoFeedback: no member (the Feedback pill from the owner view:
 	// a team's pages wake no session, page_feedback.go).
 	teamPageNoFeedback
+	// teamPageNotAMemberDoor: no member reaches a team's page through it,
+	// because its door is not a member's: the gate decides nothing, and the
+	// route's own door and handler do (a personal token reading its owner's
+	// own page only, a team's being a 404; a mirror host sending its own
+	// session's file).
+	teamPageNotAMemberDoor
 )
 
-// teamPageRoutes is EVERY route whose pattern names a page ("pages/{id}"),
+// teamPageRoutes is EVERY route whose pattern names a page ("/pages/{id}"
+// under any prefix),
 // with its rule. TestEveryPageRouteHasATeamRule fails when routes.golden gains
 // or loses one that is not here, so a new page route is a decision, not a
 // default.
@@ -85,6 +92,12 @@ var teamPageRoutes = map[string]teamPageRule{
 	"POST /pages/{id}/share/rotate":               teamPageRevoke,
 	"POST /pages/{id}/share/revoke":               teamPageRevoke,
 	"POST /pages/{id}/versions/{v}/upload":        teamPageNoFile,
+	// A script's read of its owner's responses (page_responses_api.go): a
+	// personal token, which carries no team scope, and ownPage's owner
+	// check, so a member gets the 404 of no such page.
+	"GET /api/pages/{id}/responses": teamPageNotAMemberDoor,
+	// A mirror host's file for its session's page (page_assets.go).
+	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
 }
 
 // The refusals a member reads.

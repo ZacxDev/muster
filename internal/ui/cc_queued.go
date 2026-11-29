@@ -48,7 +48,7 @@ func CCQueued(list []string) g.Node {
 		items = append(items, Li(
 			g.Attr("data-cc-queued-item", ""),
 			Class("max-w-[85%] self-end rounded-2xl border border-dashed border-line bg-bg/50 px-3 py-1.5 text-fg2"),
-			P(Class("line-clamp-2 text-xs [overflow-wrap:anywhere]"), g.Text(s)),
+			ccQueuedBody(s),
 		))
 	}
 	label := "Queued in Claude Code"
@@ -134,4 +134,21 @@ func (t *MirrorTranscript) QueuedOps(list []string) []MirrorOp {
 	}
 	t.queued, t.queuedDrawn = list, true
 	return []MirrorOp{{Op: "patch", ID: ccQueuedID, HTML: render(CCQueued(list))}}
+}
+
+// ccQueuedBody is one queued message as its row draws it: the two-line
+// preview of what was TYPED, and each attachment as the transcript's chip
+// (attachmentChip) — the message as its bubble will show it once Claude takes
+// it, never the raw attachment line with its signed link, and never the CLI's
+// paste-wrapper tags (cctranscript.PastedPlainText).
+//
+// The host bounds each message (mirror.MaxQueuedText, ending "…"), which can
+// cut an attachment line short so that it no longer parses: a cut line at the
+// end is dropped, leaving the "…".
+func ccQueuedBody(s string) g.Node {
+	text, refs := messageSnippet(s)
+	return g.Group([]g.Node{
+		g.If(text != "", P(Class("line-clamp-2 text-xs [overflow-wrap:anywhere]"), g.Text(text))),
+		refsRow(refs),
+	})
 }

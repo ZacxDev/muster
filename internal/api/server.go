@@ -331,6 +331,12 @@ type Server struct {
 	// terminals is every live agent terminal, so a shutdown can end them and
 	// wait for their releases. See EndTerminals.
 	terminals terminalSet
+	// terminalTurns serialises storing an opencode chat's terminal turns
+	// (terminal_turns.go).
+	terminalTurns terminalTurnLocks
+	// terminalFollowers is each opencode chat's one terminal-turns follower
+	// (terminal_turns.go).
+	terminalFollowers terminalFollowers
 	// sends remembers delivered composer messages by nonce, so a send posted
 	// twice is delivered once (composer.go).
 	sends sendNonces
@@ -484,6 +490,11 @@ type Server struct {
 	// agentOutcomes is the outcome tracker's in-process state (agent_outcome.go):
 	// activity-write throttling and the turns open in this process.
 	agentOutcomes outcomeTracker
+
+	// chiefReply is the "your chief replied" push's in-process state
+	// (chief_reply_push.go): which chief chats an open page is showing, and
+	// when each chief last filed an ask.
+	chiefReply chiefReplyState
 
 	// hostOutcomes serializes the host-dispatch outcome reconciler and drops a
 	// snapshot older than one it applied (host_dispatch_outcome.go).

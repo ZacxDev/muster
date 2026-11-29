@@ -712,7 +712,7 @@ const (
 // errNoticeInFlight: the notice is reserved and not completed — being
 // delivered now, or stranded until plugins.NoticeRouteReclaimAfter. The
 // handler answers 503 with a Retry-After of the window: the plugin replays an
-// answered failure (agentmail-plugin: 503 is never permanent, never abandoned).
+// answered failure (a plugin treats a 503 as never permanent, never abandoned).
 var errNoticeInFlight = errors.New("the notice is being routed or awaits reclaim; send it again later")
 
 // errRouteRateLimited marks a hand-off refused by the plugin's task-event caps.

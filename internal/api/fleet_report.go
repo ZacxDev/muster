@@ -15,10 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // ---------------------------------------------------------------------------
@@ -28,8 +28,9 @@ import (
 // (encodeFleetReport), joined by buildFleetReport:
 //
 //	the chief's fleet_report tool {since, until?}        ──▶ the report (32 KiB)
-//	a NEW agent-mail message from a sender on
-//	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED, whose whole
+//	a NEW message from a sender on
+//	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED by a plugin
+//	   with trusted_senders, whose whole
 //	   body is a fleet_report_request (answerFleetReport) ──▶ muster files the
 //	   report as the message's reply draft, ALREADY APPROVED, and hands the
 //	   message to the chief without a turn (16 KiB: a reply draft's cap)
@@ -58,7 +59,7 @@ import (
 //     the prefixes is left out and not mentioned at all.
 //   - Titles, names and repos go UNSCREENED by the agent-text screen, except
 //     that credential- and token-shaped runs are cut out
-//     (flows.StripSecretShaped) and counted.
+//     (textscreen.StripSecretShaped) and counted.
 //   - NO HOST LABELS: every session's host is "", its name is the window's
 //     UNQUALIFIED title (never DisplayTitle, which adds " · <host>" when two
 //     hosts' titles clash), coverage.hosts is empty, and an offline host is a
@@ -80,7 +81,7 @@ const (
 	// fleetReportMaxIDBytes bounds a request_id.
 	fleetReportMaxIDBytes = 64
 	// fleetWithheld replaces a free-text field holding a character nobody
-	// could see (flows.HiddenCharRefusal).
+	// could see (textscreen.HiddenCharRefusal).
 	fleetWithheld = "(withheld by muster: it holds an invisible character)"
 	// fleetMaxPRs bounds a session's prs in a reply: the asking side drops a
 	// session that lists more.
@@ -108,7 +109,7 @@ func fleetReportToolDef() agents.ToolDef {
 // files muster's own reply. nil — the senders unset — is OFF: every such mail
 // is handed on exactly as before. The fleet_report TOOL needs none of it.
 type FleetReport struct {
-	Senders plugins.AgentMailSenders
+	Senders plugins.SenderList
 	Paths   plugins.FleetReportPaths
 	Replies plugins.MusterReplier
 }
@@ -412,7 +413,7 @@ func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, unt
 
 // encodeFleetReport encodes c for a door within maxBytes: mail nil is the
 // chief's tool (everything, hosts included: it never leaves muster); mail
-// non-nil is the agent-mail reply, narrowed as the file comment says. This is
+// non-nil is the mailed reply, narrowed as the file comment says. This is
 // the ONLY place a door's narrowing lives.
 func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, now time.Time, mail *fleetMail,
 	maxBytes int) (string, error) {
@@ -455,17 +456,17 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	withheld, secrets, titlesLeft, prsLeft, unknownCwd := 0, 0, 0, 0, 0
 	field := func(v string) string {
-		v = flows.NormalizeAgentText(strings.TrimSpace(v))
+		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
 		if v == "" {
 			return v
 		}
-		if flows.HiddenCharRefusal(v) != "" {
+		if textscreen.HiddenCharRefusal(v) != "" {
 			withheld++
 			return fleetWithheld
 		}
 		if mail != nil {
 			var n int
-			v, n = flows.StripSecretShaped(v)
+			v, n = textscreen.StripSecretShaped(v)
 			secrets += n
 		}
 		return v
@@ -682,7 +683,7 @@ func parseFleetReportRequest(body string) (parsedFleetRequest, bool) {
 	var p parsedFleetRequest
 	var id string
 	if json.Unmarshal(in.RequestID, &id) == nil && id != "" && len(id) <= fleetReportMaxIDBytes && utf8.ValidString(id) &&
-		flows.HiddenCharRefusal(id) == "" && !strings.ContainsAny(id, "\n\t") {
+		textscreen.HiddenCharRefusal(id) == "" && !strings.ContainsAny(id, "\n\t") {
 		p.requestID = id
 	}
 	var v int
@@ -719,13 +720,13 @@ func fleetErrorBody(requestID, why string) string {
 }
 
 // answerFleetReport answers a NEW message m of plugin p that is a fleet-report
-// request from a listed, VERIFIED agent-mail sender: muster builds the reply
+// request from a listed sender a trusted-senders plugin VERIFIED: muster builds the reply
 // and files it as m's reply draft, already approved, handing m to the chief
 // without a turn. It reports whether m is taken care of; false leaves m to
 // the existing handling, unchanged — the door off, a sender not listed or not
 // verified, a body that is not a request, a no_reply message, no chief.
 func (s *Server) answerFleetReport(ctx context.Context, p plugins.Plugin, m plugins.Message) bool {
-	if !s.fleetReportOn() || !s.ext.FleetReport.Senders.Allows(p.Name, m.Sender, m.SenderVerified) {
+	if !s.fleetReportOn() || !s.ext.FleetReport.Senders.Allows(p, m.Sender, m.SenderVerified) {
 		return false
 	}
 	req, ok := parseFleetReportRequest(m.Body)

@@ -352,6 +352,10 @@ func RenderDriftKept(w io.Writer) error { return driftAnswered("Kept the name.")
 type Renamed struct {
 	Body         g.Node
 	Title, Focus string
+	// Name is the session's new name as the page's question cards' "Cancel
+	// question" dialogs say it (askCancelNameAttr), which renameScript sets
+	// in each; "" for a page with no question cards.
+	Name string
 }
 
 // renamedStatus is what the live region says after a rename.
@@ -398,13 +402,24 @@ func AgentPageRenamed(v AgentDetailView) Renamed {
 // mirrorViewDocTitle; focus on the heading (MirrorHeadingID — the button
 // itself is disabled while the title fits, and a disabled button takes no
 // focus).
+//
+// It also renames the header's ⓘ (its trigger's name and its sheet's heading,
+// mirrorPlaceSheet), and — through the event's Name — the name in every
+// question card's "Cancel question" dialog on the page (renameScript): both
+// name the session, and a pending card is never redrawn while it stays
+// pending.
 func MirrorViewRenamed(v MirrorViewView) Renamed {
+	var place g.Node
+	if s, ok := mirrorPlaceSheet(v); ok {
+		place = s.namedOOB()
+	}
 	return Renamed{Body: g.Group{
 		driftAnswered(renamedStatus(mirrorViewName(v))),
 		mirrorViewTitleButton(v, hx("hx-swap-oob", "outerHTML")),
 		fullTitlePopover(mirrorTitlePopoverID, mirrorViewHeading(v), hx("hx-swap-oob", "outerHTML")),
+		place,
 		switcherRenamed(v.Switcher),
-	}, Title: mirrorViewDocTitle(v), Focus: MirrorHeadingID}
+	}, Title: mirrorViewDocTitle(v), Focus: MirrorHeadingID, Name: mirrorViewName(v)}
 }
 
 // TerminalRenamed is a rename answered on a Terminal page (an agent's or a
@@ -450,6 +465,11 @@ func renameScript() g.Node {
       if (p.popover === 'auto') { try { p.hidePopover(); } catch (x) {} }
     });
     if (typeof d.title === 'string' && d.title) document.title = d.title;
+    // The window's name in every question card's Cancel dialog (a pending
+    // card is never redrawn while it stays pending). textContent: never markup.
+    if (typeof d.name === 'string' && d.name) {
+      document.querySelectorAll('[` + askCancelNameAttr + `]').forEach(function (s) { s.textContent = d.name; });
+    }
     var f = d.focus ? document.getElementById(d.focus) : null;
     if (f) { try { f.focus({ preventScroll: true }); } catch (x) { f.focus(); } }
     try { if (window.musterViews && window.musterViews.titled) window.musterViews.titled(); } catch (x) {}

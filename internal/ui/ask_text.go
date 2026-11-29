@@ -107,7 +107,7 @@ func askEscape(s string) string {
 // A bidi control (U+202E turns the rest of a line around), a zero-width or
 // other invisible character, a control character: drawn as itself it is
 // either invisible or reorders what is around it, so what the owner reads is
-// not what is sent. Drawn spelled out (`\u{202e}`, flows.VisibleEscape) it
+// not what is sent. Drawn spelled out (`\u{202e}`, textscreen.VisibleEscape) it
 // was safe but unreadable — every em dash and emoji spelled out too. So each
 // one is drawn IN PLACE as a small flag naming its code point
 // (<mark data-stepup-hidden>U+202E</mark>, StepUpHiddenClass), and the

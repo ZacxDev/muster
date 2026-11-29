@@ -109,7 +109,7 @@ func (fakeTerminalDriver) Exec(_ context.Context, _ provision.Ref, cmd []string,
 	// window of envE2ETermWindow ("CxR", the CLIENT size that shows it),
 	// answered in tmux's own format with the status line off. Unset, the query
 	// fails as it does on a pod with no session — the pre-termsize behaviour.
-	if endsWith(cmd, agents.TerminalSizeCommand(termsize.TmuxWindowFormat)) {
+	if isSizeQuery(cmd) {
 		var c, r int
 		if _, err := fmt.Sscanf(os.Getenv(envE2ETermWindow), "%dx%d", &c, &r); err != nil || c <= 0 || r <= 0 {
 			return fmt.Errorf("e2e fake terminal: no session window (no window configured)")
@@ -118,6 +118,22 @@ func (fakeTerminalDriver) Exec(_ context.Context, _ provision.Ref, cmd []string,
 		return err
 	}
 	return fmt.Errorf("%w: the e2e fake driver only plays a terminal", provision.ErrUnsupported)
+}
+
+// isSizeQuery reports whether cmd is the window-size query for some lane
+// (agents.TerminalSizeCommand): its LAST element is the lane the attach names
+// — the primary (""), a lane id, or an opencode lane's `oc-<id>`; anything
+// else is no query of muster's.
+func isSizeQuery(cmd []string) bool {
+	if len(cmd) == 0 {
+		return false
+	}
+	lane := cmd[len(cmd)-1]
+	if _, oc := agents.TerminalLane(lane).Opencode(); lane != "" && !agents.IsCCLaneID(lane) && !oc {
+		return false
+	}
+	size, err := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalLane(lane))
+	return err == nil && endsWith(cmd, size)
 }
 
 // endsWith reports whether cmd ends with tail: muster prefixes every exec with
@@ -131,7 +147,11 @@ func (fakeTerminalDriver) ExecTTY(ctx context.Context, ref provision.Ref, cmd []
 	if cmd[len(cmd)-1] == agents.TerminalReadOnlyFlag {
 		mode = "ro"
 	}
-	if _, err := fmt.Fprintf(stdout, "\x1b[2J\x1b[HFAKE-TUI mode=%s\r\nagent=%s\r\n", mode, ref.Name); err != nil {
+	// The lane the attach named (agents.TerminalCommand: the argv element
+	// after the tag), "primary" for ccd's first CLI: a browser test asserts the
+	// Terminal shows the CLI of the session the Rendered view showed.
+	lane := terminalLaneOf(cmd)
+	if _, err := fmt.Fprintf(stdout, "\x1b[2J\x1b[HFAKE-TUI mode=%s\r\nagent=%s\r\nlane=%s\r\n", mode, ref.Name, lane); err != nil {
 		return err
 	}
 	in := make(chan []byte)
@@ -176,4 +196,18 @@ func (fakeTerminalDriver) ExecTTY(ctx context.Context, ref provision.Ref, cmd []
 			}
 		}
 	}
+}
+
+// terminalLaneOf is the lane an attach command names: the element after
+// "muster-terminal" and the tag (agents.TerminalCommand), "primary" for "".
+func terminalLaneOf(cmd []string) string {
+	for i, a := range cmd {
+		if a == "muster-terminal" && i+2 < len(cmd) {
+			if cmd[i+2] == "" {
+				return "primary"
+			}
+			return cmd[i+2]
+		}
+	}
+	return "unknown"
 }

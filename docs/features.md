@@ -559,7 +559,8 @@ while its pull request's CI ran (the GitHub App's checks read)
 ### Morning report
 
 "While you were away": once a day, at 08:00 in one zone the server sets
-(America/Chicago by default), you get **one** notification — only on a day
+(the server's local zone by default, which is UTC in a container that names
+none), you get **one** notification — only on a day
 something happened overnight — that opens a page with four parts:
 
 1. **Waiting on you**: every question still open for you — the chief's, your
@@ -610,10 +611,14 @@ or a question's text.
   whole UTC day before 08:00 (the day it falls in is still running, and the
   next report shows it); each day is counted once.
 - **Turn it on:** `MUSTER_MORNING_REPORT=1` in `.env`; the zone of its 08:00
-  is `MUSTER_MORNING_REPORT_TZ` (an IANA zone).
+  is `MUSTER_MORNING_REPORT_TZ` (an IANA zone, such as `Europe/Berlin`).
+  Unset, it is the server's local zone: the process's `TZ` variable, else
+  `/etc/localtime`, else UTC. With Docker Compose set
+  `MUSTER_MORNING_REPORT_TZ` itself: a `TZ` in `.env` does not reach muster.
 - **Turning it off:** unset it. No report is written and `/morning` answers 404.
 - **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one push a day at
-  08:00 America/Chicago …`; off, the line reads `morning report: OFF —
+  08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ) …`, or with the zone unset
+  `08:00 in the server's local zone, now UTC, UTC+00:00 …`; off, the line reads `morning report: OFF —
   MUSTER_MORNING_REPORT is unset`.
 
 ### Ask log
@@ -1038,22 +1043,26 @@ can stop it from.
 
 Review mail about a pull request goes to the mirrored session that opened it
 ([plugins.md](plugins.md#a-pull-request-review-mail)).
-`MUSTER_PR_MAIL_SENDERS=<owner>/<handle>,…`, with session routing on, an
-agent-mail plugin, and a host hook reporting who authored what.
+`MUSTER_PR_MAIL_SENDERS=<owner>/<handle>,…`, with session routing on, the
+reviewer's plugin holding [`threads` and
+`trusted_senders`](plugins.md#capabilities), and a host hook reporting who
+authored what.
 **Check:** `pull-request routing: ON (…)`.
 
 ### Fleet reports
 
 muster answers a "what did my sessions do" request itself
 ([plugins.md](plugins.md#a-fleet-report-request)).
-`MUSTER_FLEET_REPORT_SENDERS` with `MUSTER_FLEET_REPORT_PATHS`, plugins on, an
-agent-mail plugin, and [focus](#focus). **Check:** `fleet-report requests: ON (…)`.
+`MUSTER_FLEET_REPORT_SENDERS` with `MUSTER_FLEET_REPORT_PATHS`, plugins on, the
+asking service's plugin holding [`threads` and
+`trusted_senders`](plugins.md#capabilities), and [focus](#focus). **Check:** `fleet-report requests: ON (…)`.
 
 ### Mail resume
 
 Mail for a session that has ended resumes it in a new tmux window
 ([plugins.md](plugins.md#resuming-an-ended-session)).
-`MUSTER_MAIL_RESUME_ALLOW`, with session routing on and a host running
+`MUSTER_MAIL_RESUME_ALLOW`, with session routing on, the mail's plugin holding
+[`threads`](plugins.md#capabilities), and a host running
 `muster-mirror -resume-spawn`; `MUSTER_MAIL_RESUME_OFF=1` is the kill switch.
 **Check:** `mail resume: ON (…)`.
 

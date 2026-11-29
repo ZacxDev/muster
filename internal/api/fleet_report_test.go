@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
-	"github.com/ZacxDev/muster/internal/flows"
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // The fleet-report request's parser and the reply's encoding (fleet_report.go),
@@ -77,7 +77,7 @@ func TestTheReplyEncodingSurvivesFolding(t *testing.T) {
 			t.Fatalf("the encoding carries %U: %s", r, out)
 		}
 	}
-	if flows.NormalizeAgentText(out) != out {
+	if textscreen.NormalizeAgentText(out) != out {
 		t.Fatalf("the encoding is not its own normal form: %s", out)
 	}
 	var back fleetFocus
@@ -88,7 +88,7 @@ func TestTheReplyEncodingSurvivesFolding(t *testing.T) {
 	// above is not passing on an input that never needed the escaping.
 	plain, _ := json.Marshal(fleetFocus{Title: title})
 	var folded fleetFocus
-	if err := json.Unmarshal([]byte(flows.NormalizeAgentText(string(plain))), &folded); err == nil && folded.Title == title {
+	if err := json.Unmarshal([]byte(textscreen.NormalizeAgentText(string(plain))), &folded); err == nil && folded.Title == title {
 		t.Fatal("control: folding the plain encoding kept the title, so this fixture proves nothing")
 	}
 }

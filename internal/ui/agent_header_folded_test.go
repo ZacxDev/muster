@@ -100,8 +100,12 @@ func foldedPageCase(t *testing.T, chief bool) {
 	if !ccInside(term, menu) {
 		t.Error("Terminal is not in the ⋯ menu")
 	}
-	if href, _ := ccAttr(term, "href"); href != AgentTerminalPath("chief-cc") {
-		t.Errorf("Terminal's href %q", href)
+	// 🔴 THE TERMINAL OF THE SESSION THE PAGE SHOWS (ActiveSessionID 3), never
+	// the bare page: a bare Terminal attached the pod's first CLI, another
+	// conversation (an operator report). A literal, not
+	// AgentTerminalHref: the contract, not the implementation.
+	if href, _ := ccAttr(term, "href"); href != "/agents/chief-cc/terminal?session=3" {
+		t.Errorf("Terminal's href %q, want the active session's /agents/chief-cc/terminal?session=3", href)
 	}
 	if v, _ := ccAttr(term, "data-view-swap"); v != ViewTerminal {
 		t.Errorf("Terminal is not a view-swap link: %q", v)

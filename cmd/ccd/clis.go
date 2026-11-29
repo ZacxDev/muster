@@ -204,11 +204,17 @@ func (s *server) opencodeBin() string {
 // opencodeCLIs is the opencode part of GET /v1/clis (root is /proc):
 //
 //   - every opencode lane, by its session key (Lane, Known), with status
-//     busy while ccd drives a turn in it OR its server says the session is
+//     busy while ccd drives a turn in it OR its server says ANY session is
 //     running (opencode's own account, GET /api/session/active), idle only
-//     when both say idle — and Unaccounted when its server cannot be asked;
-//   - every live opencode PROCESS that is not exactly a lane's server — one
-//     a tool call started, a lane's server ccd no longer holds — Unaccounted.
+//     when both say idle — and Unaccounted when its server cannot be asked.
+//     🔴 ANY SESSION, not only the lane's own (ocSessionID): the lane's
+//     Terminal TUI can open another session on the same server, and a run
+//     there is this lane working;
+//   - every live opencode PROCESS that is not exactly a lane's server or a
+//     lane's Terminal TUI (opencode_tui.go: the pane's own process, measured
+//     to start none of its own) — one a tool call started, a lane's server
+//     ccd no longer holds — Unaccounted. Exactly: an opencode a server's
+//     tool started is NOT the lane's, whatever its parent.
 //
 // 🔴 BOTH HALVES FAIL CLOSED: what cannot be shown idle counts as working.
 func (s *server) opencodeCLIs(ctx context.Context, root string) []cliEntry {
@@ -227,6 +233,10 @@ func (s *server) opencodeCLIs(ctx context.Context, root string) []cliEntry {
 				e.PID = ln.proc.PID()
 				own[e.PID] = true
 			}
+			// The lane's Terminal is the lane's own process, not a stray one.
+			if pid := ln.tuiPID(); pid > 0 {
+				own[pid] = true
+			}
 			if ln.busy() {
 				e.Status = cliStatusBusy
 			}
@@ -239,7 +249,7 @@ func (s *server) opencodeCLIs(ctx context.Context, root string) []cliEntry {
 				switch {
 				case err != nil:
 					e.Status, e.Unaccounted = cliStatusUnaccounted, true
-				case running[e.SessionID]:
+				case len(running) > 0:
 					e.Status = cliStatusBusy
 				}
 			}

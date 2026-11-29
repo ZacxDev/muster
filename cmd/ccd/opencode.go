@@ -263,13 +263,20 @@ type ocLane struct {
 	// started (guarded by mu).
 	mu       sync.Mutex
 	mcpReady bool
+	// tui is the lane's Terminal TUI (opencode_tui.go), nil while none runs;
+	// tuiClosed: the lane has ended and starts no other. Guarded by tuiMu.
+	tuiMu     sync.Mutex
+	tui       *ocTUI
+	tuiClosed bool
 }
 
 // busy reports whether ccd is driving a turn in the lane now.
 func (ln *ocLane) busy() bool { return len(ln.turn) > 0 }
 
-// stop ends the lane's server.
+// stop ends the lane's server and its Terminal TUI: the TUI cannot follow a
+// server to its next start (a new port and password), so it goes with it.
 func (ln *ocLane) stop() {
+	ln.stopTUI(true)
 	if ln.proc != nil {
 		ln.proc.Stop()
 	}
@@ -302,7 +309,9 @@ func randomSecret() string {
 // (releaseOC once the turn is over).
 func (l *lanes) acquireOC(key, model string) (*ocLane, *failure) {
 	id := laneID(key)
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	if ln, ok := l.oc[id]; ok {
 		if ln.model != model {
 			l.mu.Unlock()
@@ -360,11 +369,21 @@ func (l *lanes) acquireOC(key, model string) (*ocLane, *failure) {
 	return ln, nil
 }
 
-// pickOCEvictLocked is the least recently used opencode lane no turn holds
-// and none is running in. Caller holds l.mu.
+// pickOCEvictLocked is the least recently used opencode lane no turn holds,
+// ccd drives no turn in, and whose SERVER runs no session — by l.ocBusy, the
+// servers' own account read just before the lock (ocServersBusy). 🔴 A lane
+// whose server runs a session — a turn typed in its Terminal, or one in a
+// session the TUI opened — is never stopped for another: that would kill the
+// operator's turn mid-run. A lane the snapshot did not ask about (started
+// since, or not yet answering) counts as running: fail closed. Caller holds
+// l.mu.
 func (l *lanes) pickOCEvictLocked() *ocLane {
 	var evict *ocLane
 	for _, ln := range l.oc {
+		running, asked := l.ocBusy[ln.id]
+		if running || !asked {
+			continue
+		}
 		if ln.reserved == 0 && !ln.busy() && (evict == nil || ln.lastUsed.Before(evict.lastUsed)) {
 			evict = ln
 		}
@@ -389,9 +408,52 @@ func (l *lanes) pickAnyEvictLocked() (cl *lane, stuck bool, oc *ocLane) {
 	return cl, stuck, nil
 }
 
+// ocServersBusy asks every opencode lane's server whether it runs any
+// session now, OFF l.mu (it is HTTP), all at once with a short bound: lane id
+// -> running. A server that cannot say, or a lane with no client yet, reads
+// running (fail closed, as opencodeCLIs does). The caller stores the answer
+// in l.ocBusy under the lock it then takes, for pickOCEvictLocked.
+func (l *lanes) ocServersBusy() map[string]bool {
+	l.mu.Lock()
+	list := make([]*ocLane, 0, len(l.oc))
+	for _, ln := range l.oc {
+		list = append(list, ln)
+	}
+	l.mu.Unlock()
+	out := make(map[string]bool, len(list))
+	if len(list) == 0 {
+		return out
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, ln := range list {
+		wg.Add(1)
+		go func(ln *ocLane) {
+			defer wg.Done()
+			running := true
+			if ln.client != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), ocBusyAskTimeout)
+				r, err := ln.client.Running(ctx)
+				cancel()
+				running = err != nil || len(r) > 0
+			}
+			mu.Lock()
+			out[ln.id] = running
+			mu.Unlock()
+		}(ln)
+	}
+	wg.Wait()
+	return out
+}
+
+// ocBusyAskTimeout bounds ocServersBusy's question to one server (loopback).
+const ocBusyAskTimeout = 1500 * time.Millisecond
+
 // releaseOC ends one reservation acquireOC took.
 func (l *lanes) releaseOC(ln *ocLane) {
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	defer l.mu.Unlock()
 	if ln.reserved > 0 {
 		ln.reserved--
@@ -454,6 +516,8 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 			logf.Close()
 		}
 		close(ln.done)
+		// The TUI cannot reach the server's next start: it goes with this one.
+		ln.stopTUI(true)
 		l.mu.Lock()
 		owned := l.oc[ln.id] == ln
 		if owned {
@@ -782,25 +846,37 @@ type ocTurnResult struct {
 func (l *lanes) runOCTurn(ctx context.Context, ln *ocLane, prompt string, accepted func()) (ocTurnResult, *failure) {
 	c := l.ocCfg
 	sid := ocSessionID(ln.key)
-	if _, err := ln.client.GetSession(ctx, sid); errors.Is(err, opencodehost.ErrSessionNotFound) {
-		if _, err := ln.client.CreateSession(ctx, sid, l.workspace, &opencodehost.ModelRef{ProviderID: opencodeProvider, ID: ocCatalogID(ln.model)}); err != nil {
-			return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode could not create the session: " + err.Error()}
-		}
-	} else if err != nil {
-		return ocTurnResult{}, &failure{Status: http.StatusServiceUnavailable, Type: failNotReady, Message: "opencode did not answer: " + err.Error()}
+	// ONE deadline for the whole turn, from its arrival: the wait for a
+	// Terminal turn below spends it too, so the turn still ends inside
+	// muster's own budget (agents.ClaudeCodeTurnTimeout outlasts ccd's).
+	deadline := time.Now().Add(c.turnTimeout)
+	if f := l.ensureOCSession(ctx, ln); f != nil {
+		return ocTurnResult{}, f
 	}
 	if f := ln.waitMCP(ctx, l.workspace, c.mcpWait); f != nil {
 		return ocTurnResult{}, f
 	}
+	// 🔴 NOT INTO A RUN SOMEONE ELSE STARTED (opencode_tui.go). While the
+	// server runs the session — a turn typed in its Terminal — the prompt
+	// WAITS here, unposted, and is sent when that turn ends: its answer is
+	// then this turn's alone. Posted at once, it would wait INSIDE that run,
+	// where this turn's deadline would interrupt the Terminal's turn too. The
+	// wait is bounded: once less than ocTurnReserve of the turn's budget is
+	// left, nothing is sent and the turn is answered busy.
+	if f := ln.waitNotRunning(ctx, sid, deadline.Add(-ocTurnReserve(c.turnTimeout))); f != nil {
+		return ocTurnResult{}, f
+	}
 	postAt := time.Now()
-	msgID := opencodehost.NewMessageID(postAt)
+	// ccd's own id (ocOwnMessageID): how a turn typed in the Terminal is told
+	// from this one, now (ocTurnOutcome) and later (ocTerminalTurns).
+	msgID := ocOwnMessageID(postAt)
 	if _, err := ln.client.Prompt(ctx, sid, msgID, prompt); err != nil {
 		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode refused the prompt: " + err.Error()}
 	}
 	if accepted != nil {
 		accepted()
 	}
-	tctx, cancel := context.WithTimeout(ctx, c.turnTimeout)
+	tctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	tick := time.NewTicker(c.poll)
 	defer tick.Stop()
@@ -935,6 +1011,17 @@ func ocTurnOutcome(msgs []opencodehost.Message, msgID string, promptAt float64) 
 	var lastErr string
 	for _, m := range msgs[start+1:] {
 		switch m.Type {
+		case "user":
+			// 🔴 A USER MESSAGE ccd DID NOT SEND ENDS ccd's TURN HERE: one typed
+			// in the Terminal while this turn ran (opencode_tui.go). opencode
+			// queued it into the same run, inserted at a step boundary — so
+			// everything before it is this turn's and complete — and what
+			// follows answers it (or both), which is not muster's reply.
+			res.usage = usage
+			if !hasText(res.items) {
+				res.items = append(res.items, podagent.ReplyItem{Text: ocCutShortNote})
+			}
+			return res, nil, true
 		case "assistant":
 			for _, c := range m.Content {
 				switch c.Type {
@@ -979,13 +1066,59 @@ func ocTurnOutcome(msgs []opencodehost.Message, msgID string, promptAt float64) 
 				}
 				return res, nil, true
 			case "interrupted":
-				return res, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the opencode turn was interrupted" + withErr(lastErr)}, true
+				// Not ccd's own interrupt (runOCTurn answers that one 504 before it
+				// reads an outcome): the Terminal's Esc, or another client's.
+				return res, &failure{Status: http.StatusBadGateway, Type: failTurn,
+					Message: "the opencode turn was interrupted outside muster (Esc in its Terminal)" + withErr(lastErr)}, true
 			default:
 				return res, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the opencode turn failed" + withErr(lastErr)}, true
 			}
 		}
 	}
 	return ocTurnResult{}, nil, false
+}
+
+// ocCutShortNote is the reply text of a ccd turn cut short by a message typed
+// in the Terminal before it had answered in words (ocTurnOutcome): its tool
+// calls are kept, and the chat shows the Terminal's turn after it.
+const ocCutShortNote = "(A message typed in the Terminal arrived while this turn ran; the answer continued there, after it.)"
+
+// hasText reports whether items hold any text.
+func hasText(items []podagent.ReplyItem) bool {
+	for _, it := range items {
+		if strings.TrimSpace(it.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ocTurnReserve is the part of a turn's budget a wait for a Terminal turn
+// leaves for the turn itself: a quarter.
+func ocTurnReserve(budget time.Duration) time.Duration { return budget / 4 }
+
+// waitNotRunning waits until the server does not report session sid running,
+// until deadline, and refuses the turn as busy (nothing sent) when it still
+// does then.
+func (ln *ocLane) waitNotRunning(ctx context.Context, sid string, deadline time.Time) *failure {
+	for {
+		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		running, err := ln.client.Running(qctx)
+		cancel()
+		if err != nil || !running[sid] {
+			// A server that cannot say is not refused here: the prompt finds out.
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return &failure{Status: http.StatusConflict, Type: failBusy,
+				Message: "this chat's Terminal is still running a turn typed there, past this turn's time; nothing was sent — try again when it has finished"}
+		}
+		select {
+		case <-ctx.Done():
+			return &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout, Message: "caller went away while the chat's Terminal turn ran"}
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func withErr(e string) string {

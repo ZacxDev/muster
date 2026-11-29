@@ -169,7 +169,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},
 		AskAttempts:   &askattempt.Mem{},
-		FleetReport: &FleetReport{Senders: plugins.AgentMailSenders{"standup-desk/report-ask": true},
+		FleetReport: &FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true},
 			Paths: plugins.FleetReportPaths{"/srv/example-work"}, Replies: stubMusterReplier{}},
 		// NON-ZERO on purpose: an empty allowlist is the feature off.
 		MailResume:      &MailResume{Allow: plugins.RelayAllowlist{1: nil}},
@@ -446,7 +446,7 @@ func (stubProvisioner) StreamLogs(context.Context, agents.Agent, func(string)) e
 
 // AttachTerminal REFUSES, as the interface requires of anything that attaches
 // nothing; the terminal route's own tests use a fixture that streams.
-func (stubProvisioner) AttachTerminal(context.Context, agents.Agent, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
+func (stubProvisioner) AttachTerminal(context.Context, agents.Agent, agents.TerminalLane, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
 	return provision.ErrUnsupported
 }
 

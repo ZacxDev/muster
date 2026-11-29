@@ -627,7 +627,7 @@ repaired, and the drops are counted in `narrative_dropped`:
    table but cannot contradict it, and cannot call a session stuck when the
    code says it is not.
 5. `text` is one line, 1–280 characters after `NormalizeAgentText`, with no
-   hidden characters (`flows.HiddenCharRefusal`). It may not contain another
+   hidden characters (`textscreen.HiddenCharRefusal`). It may not contain another
    session's **id** (an `agent:`/`mirror:` token other than its own). This is a
    check on muster's id grammar, not on words: the text cannot claim to speak
    for another session.

@@ -2180,7 +2180,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.PRMail != nil:
-		l.Printf("pull-request routing: ON (%s) — %d agent-mail sender(s) whose VERIFIED review mail goes to the mirrored "+
+		l.Printf("pull-request routing: ON (%s) — %d sender(s) whose review mail, VERIFIED by a trusted-senders plugin, goes to the mirrored "+
 			"session that created or pushed its pull request, as its host's hook reported it (POST /api/pr-sessions)",
 			envPRMailSenders, len(ext.PRMail.Senders))
 		if ext.ClosedPRs != nil {
@@ -2197,7 +2197,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.FleetReport != nil:
-		l.Printf("fleet-report requests: ON (%s) — %d agent-mail sender(s) whose VERIFIED fleet_report_request muster answers "+
+		l.Printf("fleet-report requests: ON (%s) — %d sender(s) whose fleet_report_request, VERIFIED by a trusted-senders plugin, muster answers "+
 			"itself, with an already-approved reply listing the owner's sessions in the requested window (focus titles, "+
 			"repos, pull requests; no host labels, window titles unqualified, never transcripts), only those working under %d "+
 			"prefix(es) (%s)",
@@ -2361,8 +2361,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	switch {
 	case ext.MorningReport != nil:
 		sc := ext.MorningReport.Schedule
-		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s (%s), only on a day something happened; "+
-			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, sc.Loc, envMorningReportTZ, morningPlanUsageLine(ext))
+		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s, only on a day something happened; "+
+			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPlanUsageLine(ext))
 	case a.cfg.MorningReport:
 		l.Printf("morning report: INERT — %s=1 but there is no database", envMorningReport)
 	default:
@@ -2969,6 +2969,16 @@ func declaresKube(list []officers.Officer) bool {
 // model (cfg.FocusModel).
 func focusSummarizer(cfg config, plane *credentials.Plane) *focus.ScaleDown {
 	return &focus.ScaleDown{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential, Model: cfg.FocusModel}
+}
+
+// morningZoneLine is the banner's words for the morning report's zone: the
+// IANA name MUSTER_MORNING_REPORT_TZ set, or — unset — the server's local zone
+// with its current UTC offset, since time.Local's own name may be just "Local".
+func morningZoneLine(loc *time.Location) string {
+	if loc == time.Local {
+		return fmt.Sprintf("in the server's local zone, now %s (%s unset)", time.Now().Format("MST, UTC-07:00"), envMorningReportTZ)
+	}
+	return fmt.Sprintf("%s (%s)", loc, envMorningReportTZ)
 }
 
 // morningPlanUsageLine says, on the morning report's boot line, whether its

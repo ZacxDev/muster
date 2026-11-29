@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -405,7 +405,7 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	var b strings.Builder
 	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `">` + entryHead(sentWords(d), at, fresh))
 	if body := strings.TrimSpace(d.Body); body != "" {
-		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(truncateRunes(flows.VisibleEscape(body), 280)) + `</p>`)
+		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(truncateRunes(textscreen.VisibleEscape(body), 280)) + `</p>`)
 	}
 	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
 		link = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="text-sm text-fg underline underline-offset-2" data-timeline-post-link>See the post</a>` + link

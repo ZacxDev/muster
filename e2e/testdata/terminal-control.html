@@ -365,8 +365,11 @@
     showOverflow(false);
     lastSent = term.cols + 'x' + term.rows;
     var wsPath = host.getAttribute('data-ws');
+    // An agent's socket names the chat session the page shows (data-session):
+    // the server attaches THAT session's CLI, never the pod's first one.
+    var sess = host.getAttribute('data-session');
     var base = wsPath ? wsPath + (wsPath.indexOf('?') < 0 ? '?' : '&')
-      : '/agents/' + encodeURIComponent(agent) + '/terminal/ws?';
+      : '/agents/' + encodeURIComponent(agent) + '/terminal/ws?' + (sess ? 'session=' + encodeURIComponent(sess) + '&' : '');
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host +
       base + 'mode=' + mode + '&cols=' + term.cols + '&rows=' + term.rows;
     // The open, measured (faro.go's musterOpen; absent while telemetry is
