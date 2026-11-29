@@ -1046,42 +1046,37 @@ func TestDoctorChecksThisHostsSessionToolsLocally(t *testing.T) {
 	}
 }
 
-// TestDoctorReportsTheUsagePing: the usage-ping check says ON or OFF for the
-// server (its registry entry, with the reason when off) and for this
-// machine's muster-mirror (its settings file, by the rule muster-mirror
-// runs), and is a PASS either way.
+// TestDoctorReportsTheUsagePing: the usage-ping check says ON or OFF for this
+// machine's muster-mirror (its settings file, by the rule muster-mirror runs),
+// and is a PASS either way; it says nothing of the server, whose state is the
+// features list's usage-ping line. No mirror settings here: a SKIP.
 func TestDoctorReportsTheUsagePing(t *testing.T) {
-	withPing := func(state, reason string) *fakeMuster {
-		m := healthyMuster()
-		m.report["features"] = append(m.report["features"].([]any), map[string]any{"id": "usage-ping", "name": "Usage ping", "state": state, "reason": reason})
-		return m
-	}
+	m := healthyMuster()
+	m.report["features"] = append(m.report["features"].([]any), map[string]any{"id": "usage-ping", "name": "Usage ping", "state": "off", "reason": "MUSTER_USAGE_PING=off"})
 	for _, c := range []struct {
 		name   string
-		m      *fakeMuster
 		o      doctorOpts
-		detail []string
+		status doctorStatus
+		detail string
 	}{
-		{"both on", withPing("on", "once a day"), doctorOpts{}, []string{"server ON;", "this machine's muster-mirror ON (set MUSTER_MIRROR_USAGE_PING=off in "}},
-		{"server off, mirror off by its switch", withPing("off", "MUSTER_USAGE_PING=off"), doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=off\n"},
-			[]string{"server OFF (MUSTER_USAGE_PING=off)", "this machine's muster-mirror OFF (MUSTER_MIRROR_USAGE_PING=off in "}},
-		{"mirror off by DO_NOT_TRACK", withPing("on", ""), doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\n"}, []string{"muster-mirror OFF (DO_NOT_TRACK is set in "}},
-		{"mirror on explicitly beside DO_NOT_TRACK", withPing("on", ""), doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, []string{"muster-mirror ON"}},
-		{"an older server", healthyMuster(), doctorOpts{}, []string{"server: not reported"}},
-		{"not a mirrored machine", withPing("on", ""), doctorOpts{noMirror: true}, []string{"server ON"}},
+		{"on", doctorOpts{}, statusPass, "this machine's muster-mirror ON (set MUSTER_MIRROR_USAGE_PING=off in "},
+		{"off by its switch", doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=off\n"}, statusPass, "this machine's muster-mirror OFF (MUSTER_MIRROR_USAGE_PING=off in "},
+		{"off by DO_NOT_TRACK", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\n"}, statusPass, "muster-mirror OFF (DO_NOT_TRACK is set in "},
+		{"explicit on beside DO_NOT_TRACK", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror ON"},
+		{"not a mirrored machine", doctorOpts{noMirror: true}, statusSkip, "no muster-mirror settings file"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := runDoctorAgainst(t, c.m, healthySystem(), c.o).check("usage-ping")
-			if got.Status != statusPass {
-				t.Fatalf("usage-ping = %+v, want PASS", got)
+			r := runDoctorAgainst(t, m, healthySystem(), c.o)
+			got := r.check("usage-ping")
+			if got.Status != c.status || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("usage-ping = %+v, want %s with %q", got, c.status, c.detail)
 			}
-			for _, d := range c.detail {
-				if !strings.Contains(got.Detail, d) {
-					t.Fatalf("usage-ping detail %q lacks %q", got.Detail, d)
-				}
+			if strings.Contains(got.Detail, "server") && c.status == statusPass {
+				t.Fatalf("the check reports the server, which the features list already does: %q", got.Detail)
 			}
-			if c.o.noMirror && strings.Contains(got.Detail, "muster-mirror") {
-				t.Fatalf("no mirror here, but the detail names one: %q", got.Detail)
+			// The server's state is still reported once, on its features line.
+			if !strings.Contains(r.stderr, "usage-ping — MUSTER_USAGE_PING=off") {
+				t.Fatalf("the features list does not carry the server's usage ping:\n%s", r.stderr)
 			}
 		})
 	}

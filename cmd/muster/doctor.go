@@ -1605,42 +1605,31 @@ func (d *doctorRun) reportFeature(id string) (serverFeature, bool) {
 // (docs/usage-ping.md).
 const envMirrorUsagePing = "MUSTER_MIRROR_USAGE_PING"
 
-// checkUsagePing says whether the anonymous usage ping is on, for the server
-// (its registry's usage-ping entry) and for this machine's muster-mirror (by
-// usageping.Decide over its settings file, the rule muster-mirror runs).
-// Informational: on and off are both a PASS.
+// checkUsagePing says whether this machine's muster-mirror sends the
+// anonymous usage ping, by usageping.Decide over its settings file (the rule
+// muster-mirror runs). The server's own state is its registry's usage-ping
+// line, which printFeatures lists. Informational: on and off are both a PASS.
 func (d *doctorRun) checkUsagePing() {
 	const name = "usage-ping"
 	if d.skipped(name) {
 		return
 	}
-	var parts []string
-	switch f, ok := d.reportFeature("usage-ping"); {
-	case ok:
-		s := "server " + strings.ToUpper(f.State)
-		if f.State != "on" && f.Reason != "" {
-			s += " (" + f.Reason + ")"
-		}
-		parts = append(parts, s)
-	case d.report != nil:
-		parts = append(parts, "server: not reported (it predates the usage ping)")
-	}
-	if env, vals := d.mirrorEnvValues(); vals != nil {
-		dec, err := usageping.Decide(envMirrorUsagePing, vals[envMirrorUsagePing], vals[usageping.DoNotTrackEnv])
-		switch {
-		case err != nil:
-			parts = append(parts, "this machine's muster-mirror OFF ("+err.Error()+", which is not on or off)")
-		case dec.On:
-			parts = append(parts, "this machine's muster-mirror ON (set "+envMirrorUsagePing+"=off in "+env+" to turn it off)")
-		default:
-			parts = append(parts, "this machine's muster-mirror OFF ("+dec.Why+" in "+env+")")
-		}
-	}
-	if len(parts) == 0 {
-		d.add(name, statusSkip, "neither the server's report nor this machine's muster-mirror settings could be read", "")
+	env, vals := d.mirrorEnvValues()
+	if vals == nil {
+		d.add(name, statusSkip, "this machine has no muster-mirror settings file; the server's usage ping is in the features list below", "")
 		return
 	}
-	d.add(name, statusPass, strings.Join(parts, "; ")+" — what is sent: docs/usage-ping.md", "")
+	var s string
+	dec, err := usageping.Decide(envMirrorUsagePing, vals[envMirrorUsagePing], vals[usageping.DoNotTrackEnv])
+	switch {
+	case err != nil:
+		s = "this machine's muster-mirror OFF (" + err.Error() + ", which is not on or off)"
+	case dec.On:
+		s = "this machine's muster-mirror ON (set " + envMirrorUsagePing + "=off in " + env + " to turn it off)"
+	default:
+		s = "this machine's muster-mirror OFF (" + dec.Why + " in " + env + ")"
+	}
+	d.add(name, statusPass, s+" — what is sent: docs/usage-ping.md", "")
 }
 
 // printFeatures lists the server's features below the checks: each one's
