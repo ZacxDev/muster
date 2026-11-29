@@ -184,6 +184,7 @@ GET /plugin/v1/pair/{request_id}
 GET /plugin/v1/self
 GET /plugin/v1/tasks
 GET /plugins
+GET /plugins/content-entries/{id}/media/{n}
 GET /plugins/drafts/{id}/media/{n}
 GET /readyz
 GET /rules
@@ -427,6 +428,9 @@ POST /plugin/v1/task-writes/claim
 POST /plugin/v1/task-writes/{id}/result
 POST /plugin/v1/tasks
 POST /plugins
+POST /plugins/content-entries/{id}/veto
+POST /plugins/content-sets/{id}/decide
+POST /plugins/content-sets/{id}/suspend
 POST /plugins/drafts/{id}/approve
 POST /plugins/drafts/{id}/reject
 POST /plugins/drafts/{id}/retry

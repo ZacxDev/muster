@@ -137,6 +137,11 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// owner approved.
 	mux.HandleFunc("POST "+pluginsPath+"/drafts/{id}/retry", s.requirePluginsOn(s.requireOperatorWrite(s.handleDraftRetry)))
 	mux.HandleFunc("POST "+outreachBatchPath+"/{id}/decide", s.requirePluginsOn(s.requireOperatorWrite(s.handleOutreachBatchDecide)))
+	// approved content sets (content_sets_ui.go): the owner's decision and stop switches, and the entries' media
+	mux.HandleFunc("POST "+contentSetsDecidePath+"/{id}/decide", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentSetDecide)))
+	mux.HandleFunc("POST "+contentSetsDecidePath+"/{id}/suspend", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentSetSuspend)))
+	mux.HandleFunc("POST "+contentEntriesPath+"/{id}/veto", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentEntryVeto)))
+	mux.HandleFunc("GET "+contentEntriesPath+"/{id}/media/{n}", s.requirePluginsOn(s.requireSession(s.handleContentMediaServe)))
 
 	// Retrying a message the chief never confirmed (plugin_retry.go).
 	s.registerPluginRetryRoutes(mux)

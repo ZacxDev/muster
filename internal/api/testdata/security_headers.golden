@@ -142,6 +142,7 @@ GET /plugin/v1/pair/{request_id}	csp1	pp2
 GET /plugin/v1/self	csp1	pp2
 GET /plugin/v1/tasks	csp1	pp2
 GET /plugins	csp1	pp2
+GET /plugins/content-entries/{id}/media/{n}	csp1	pp2
 GET /plugins/drafts/{id}/media/{n}	csp1	pp2
 GET /readyz	csp1	pp2
 GET /rules	csp1	pp2

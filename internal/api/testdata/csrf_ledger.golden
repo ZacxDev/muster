@@ -208,6 +208,9 @@ cookie POST /pages/{id}/versions/{v}/submit
 cookie POST /pages/{id}/versions/{v}/upload
 cookie POST /plugin-handoffs
 cookie POST /plugins
+cookie POST /plugins/content-entries/{id}/veto
+cookie POST /plugins/content-sets/{id}/decide
+cookie POST /plugins/content-sets/{id}/suspend
 cookie POST /plugins/drafts/{id}/approve
 cookie POST /plugins/drafts/{id}/reject
 cookie POST /plugins/drafts/{id}/retry
