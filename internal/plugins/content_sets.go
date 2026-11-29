@@ -260,7 +260,9 @@ func VetoEndsAt(cs ContentSet, e ContentEntry) *time.Time {
 //  2. the set is approved (not pending, rejected or suspended) and
 //     not expired;
 //  3. the draft's officer, plugin, venue, kind and body hash are the
-//     entry's;
+//     entry's, and the draft names no project (an entry names none, and
+//     docs/plugins.md binds every automatic approval to the project: a
+//     draft naming one is the owner's to approve);
 //  4. today, in the entry's zone, is on or after its post_on;
 //  5. its media are bound, the veto window since the binding has passed,
 //     and it is not vetoed;
@@ -281,6 +283,8 @@ func ContentAutoApprovalRefusal(cs ContentSet, e ContentEntry, d Draft, now time
 		return "the draft's officer is not the set's"
 	case d.PluginID == nil || *d.PluginID != cs.PluginID:
 		return "the draft's plugin is not the set's"
+	case d.Project != nil && *d.Project != "":
+		return "the draft names project " + *d.Project + "; a content entry names none"
 	case d.VenueText() != e.Venue:
 		return "the draft's venue " + d.VenueText() + " is not the entry's " + e.Venue
 	case d.Target().Kind != e.TargetKind:

@@ -114,6 +114,9 @@ func TestContentAutoApprovalRefusal(t *testing.T) {
 			d.Officer = str("marketing:other")
 		}, "officer is not the set's"},
 		{"the wrong plugin", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.PluginID = id(8) }, "plugin is not the set's"},
+		{"a draft naming a project", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) {
+			d.Project = str("example-launch-7")
+		}, "the draft names project example-launch-7; a content entry names none"},
 		{"the wrong venue", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.Venue = str("instagram") }, "venue instagram is not the entry's facebook"},
 		{"a reply", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.TargetKind = str(TargetReply) }, "is a reply"},
 		{"a body mismatch", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.Body = "Adiós!" }, "not the entry's approved text"},
@@ -155,6 +158,15 @@ func TestContentAutoApprovalRefusal(t *testing.T) {
 	cs.MaxPerDayPerVenue = 2
 	if why := ContentAutoApprovalRefusal(cs, e, d, now, 1); why != "" {
 		t.Errorf("a cap of 2 with 1 approved today: %s; want approved", why)
+	}
+	// The project's converse: a draft naming no project (nil, or "") still
+	// matches an entry, which names none.
+	for name, p := range map[string]*string{"nil": nil, "empty": str("")} {
+		cs, e, d, now = readyCase()
+		d.Project = p
+		if why := ContentAutoApprovalRefusal(cs, e, d, now, 0); why != "" {
+			t.Errorf("a draft whose project is %s: %s; want approved", name, why)
+		}
 	}
 }
 

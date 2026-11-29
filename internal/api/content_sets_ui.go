@@ -385,11 +385,13 @@ func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []a
 // pushOwnerWindow (s.contentReviewLimit, keyed by set): past it a binding
 // still moves the item on the Asks page and pushes nothing at once — so a
 // flood of re-bindings cannot spend the owner's shared cap (pushOwnerBurst),
-// which every other notification shares. 🔴 A HELD-BACK BINDING IS NEVER
-// DROPPED: the first one held back arms ONE trailing push for when the window
-// rolls (contentReviewTrailing), which reads the set then and names every
-// entry in its window — so the last push on the owner's lock screen never
-// names fewer entries than are waiting.
+// which every other notification shares. A held-back binding is not dropped
+// while this process runs: the first one held back arms ONE trailing push for
+// when the window rolls (contentReviewTrailing), which reads the set then and
+// names every entry in its window — so the last push on the owner's lock
+// screen names every entry waiting. 🔴 That trailing push is a timer in
+// PROCESS MEMORY: a restart before it fires loses it (the item stays on the
+// Asks page, but no push names the held-back binding).
 const contentReviewBurst = 3
 
 // contentReviewTag is set id's ONE notification tag: each review push of a

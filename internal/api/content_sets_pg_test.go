@@ -132,12 +132,21 @@ func (w *outboundWorld) bindMedia(t *testing.T, entryID int64, ago time.Duration
 // fileEntry is the officer's officer_post_draft for entry e with body and n
 // media refs, the draft id (0 and the tool's answer when refused).
 func (w *outboundWorld) fileEntry(e plugins.ContentEntry, body string, n int) (int64, string) {
+	return w.fileEntryProject(e, body, n, nil)
+}
+
+// fileEntryProject is fileEntry naming project p (no `project` key when nil).
+func (w *outboundWorld) fileEntryProject(e plugins.ContentEntry, body string, n int, p *string) (int64, string) {
 	refs := []string{}
 	for i := range n {
 		refs = append(refs, "img/"+strconv.Itoa(i+1))
 	}
-	b, _ := json.Marshal(map[string]any{"plugin": outboundPluginName, "venue": e.Venue, "target": map[string]string{"kind": "post"},
-		"body": body, "media": refs, "content_entry": e.ID})
+	post := map[string]any{"plugin": outboundPluginName, "venue": e.Venue, "target": map[string]string{"kind": "post"},
+		"body": body, "media": refs, "content_entry": e.ID}
+	if p != nil {
+		post["project"] = *p
+	}
+	b, _ := json.Marshal(post)
 	return w.postDraft(string(b))
 }
 
@@ -364,11 +373,30 @@ func TestContentAutoApprovalIsRefusedUnlessEveryRuleHolds(t *testing.T) {
 	id, _ = w.fileEntry(short.Entries[0], body, 1)
 	pending("an expired set", id, short.Entries[0], w.uploadAndCheck(t, id, img))
 
+	// a draft naming a project: an entry names none, so it is the owner's
+	_, e = ready("names-project", nil)
+	proj := draftProject
+	id, out := w.fileEntryProject(e, body, 1, &proj)
+	if id == 0 {
+		t.Fatalf("file the entry naming a project: %s", out)
+	}
+	pending("a draft naming a project", id, e, w.uploadAndCheck(t, id, img))
+
 	// the control: every rule holds
 	_, e = ready("control", nil)
 	id, _ = w.fileEntry(e, body, 1)
 	if st := w.uploadAndCheck(t, id, img); st != "approved" {
 		t.Fatalf("control: a draft meeting every rule was %s; want approved", st)
+	}
+	// and a draft naming the empty project names none: still approved
+	_, e = ready("empty-project", nil)
+	empty := ""
+	id, out = w.fileEntryProject(e, body, 1, &empty)
+	if id == 0 {
+		t.Fatalf("file the entry naming the empty project: %s", out)
+	}
+	if st := w.uploadAndCheck(t, id, img); st != "approved" {
+		t.Fatalf("a draft naming the empty project was %s; want approved", st)
 	}
 }
 

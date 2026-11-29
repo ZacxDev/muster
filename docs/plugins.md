@@ -1891,6 +1891,8 @@ be filed is refused then, naming its key.
    - the set is approved (not pending, rejected or suspended) and not
      expired;
    - the draft's officer, plugin, venue, kind and body hash are the entry's;
+   - the draft names no project: an entry names none, so a draft naming one
+     is the owner's to approve (see the project rule above);
    - today, in the entry's zone, is on or after `post_on`;
    - its media are bound, the veto window since the binding has passed, and it
      is not vetoed;
