@@ -203,9 +203,30 @@ sign-in. Here is how that rule settled:
   in with the muster app" never counts as fresh.
 - **What counts as the sign-in time.** It is the sign-in's own `amr` timestamp,
   which a token refresh does not move. Otherwise a refresh would renew freshness
-  forever.
+  forever. Only a password or a passkey counts (an allowlist): a link, a
+  one-time code, or a method muster does not know is no sign-in, so a new
+  GoTrue method fails closed.
 - **Who is fresh.** Freshness belongs to the **browser session**, not to the
   user. Confirming on your laptop must not make a stolen phone fresh.
+
+## Pairing a phone and starting a worker need a recent sign-in
+
+Both used to take any valid session. Both now need the step-up sign-in, because
+a stolen session cookie should not be worth a lasting credential or a new
+agent.
+
+- **Pairing a phone** (operator decision, 2026-11-29, "Require step-up").
+  🔴 This supersedes the earlier operator decision that pairing has **no
+  recent-sign-in window**: that let a stolen session cookie pair a phone whose
+  device credential outlives the session. **Pair this phone** now asks "Confirm
+  it's you" when the sign-in is stale.
+- **Starting a worker** (operator decision, 2026-11-29, "Gate dispatch only":
+  "Starting workers (from the chief or a dispatch card) needs fresh step-up;
+  plain chat messages to an existing agent don't"). A turn you type with a
+  stale sign-in still reaches the chief, but it does not count as you asking it
+  to start an agent: the chief files an approval card instead, and approving
+  that card in the browser needs a fresh sign-in. A plain message to an
+  existing agent needs none.
 
 ## Sign out everywhere signs out paired phones too
 

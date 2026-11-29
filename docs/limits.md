@@ -169,12 +169,19 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   sends no scroll requests.
 - **Per host:** 512 windows, 8 terminals, 8 rendered views. **Per server:** 64
   hosts.
-- **Messages to a dispatched agent are not step-up gated**, and neither is
-  starting or stopping one. Typing into a dispatched agent's **terminal** is
+- **Messages to an existing agent are not step-up gated** (by operator
+  decision), and neither are an existing agent's Start and Stop buttons.
+  **Starting a new agent is**: a turn you type with a stale sign-in still
+  reaches the chief, but the chief cannot start a worker on its word (it files
+  an approval card), and approving that card in the browser needs a fresh
+  sign-in. Typing into a dispatched agent's **terminal** is gated too
   ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)), as
-  typing into a mirrored session is. So a stolen session cookie that is past
-  the step-up window can still send an agent's chat a message, and the chief
-  may start a worker on your behalf when such a message asks for one.
+  typing into a mirrored session is. So a stolen session cookie past the
+  step-up window can still send an existing agent's chat a message, which that
+  agent acts on.
+  - The record of whether a typed turn was fresh is kept in memory: across a
+    server restart, a turn already in flight is treated as stale (an approval
+    card).
 
 ## The leak gate
 

@@ -325,6 +325,9 @@ type Server struct {
 	// pairingPermits is which pairing codes may pair a step-up key
 	// (pairing_gate.go).
 	pairingPermits pairingPermits
+	// freshTurns: which owner turns were typed on a fresh sign-in
+	// (stepup_gate.go, dispatchTurnFor).
+	freshTurns freshOwnerTurns
 	// features is the evaluated feature registry (features.go; UseFeatures).
 	features features.Set
 

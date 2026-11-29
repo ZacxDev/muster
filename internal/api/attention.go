@@ -1076,6 +1076,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = s.proposalKickoffBody(ctx, a)
 				if items[i].watchOnly == "" {
 					items[i].stepUpWhy = s.teamCardStepUpWhy(ctx, a)
+					if items[i].stepUpWhy == "" {
+						items[i].stepUpWhy = s.approvalCardStepUpWhy(ctx, a)
+					}
 				}
 			} else {
 				// The card's ask could not be read now: it may be a

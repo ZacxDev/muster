@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"html"
 	"io"
 	"log"
@@ -16,9 +17,13 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/auth"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/stepup"
 )
@@ -408,5 +413,121 @@ func TestTheConnectorAndPairConfirmsAreOnTheirPages(t *testing.T) {
 	w = do(h, http.MethodPost, "/connectors", create, passwordCookie(s, time.Now()))
 	if says(w.Body.String(), ConnectorApproveAfterCreateStepUp) {
 		t.Errorf("control: a fresh create-from-request was refused its approval as stale")
+	}
+}
+
+// TestAStaleOwnersTypedTurnStartsNoAgent: the owner's turn typed on a STALE
+// sign-in (a minute past the window, or with no sign-in time at all) is still
+// the owner's turn for everything else (ownerTurnFor: a route, an end card),
+// but it does not start an agent on its own word (dispatchTurnFor refuses it
+// chiefReleaseStaleSignIn, and the chief falls back to the approval card); the
+// same turn typed on a FRESH sign-in does. And the refusal reaches the chief in
+// the words of each use.
+func TestAStaleOwnersTypedTurnStartsNoAgent(t *testing.T) {
+	chief := agents.Agent{ID: 31, Name: "chief", OwnerID: 7}
+	msgs := map[int64]agents.ChatMessage{501: {ID: 501, AgentID: 31, Role: "user", Content: "start a worker on it"}}
+	for _, c := range []struct {
+		name string
+		ctx  func() context.Context
+		want string
+	}{
+		{"stale", func() context.Context {
+			return stepup.WithAuthTime(context.Background(), time.Now().Add(-stepup.Window()-time.Minute))
+		}, chiefReleaseStaleSignIn},
+		{"no sign-in time (an app sign-in)", context.Background, chiefReleaseStaleSignIn},
+		{"fresh (control)", func() context.Context { return stepup.WithAuthTime(context.Background(), time.Now()) }, ""},
+	} {
+		s := everyExtensionOn(t)
+		st := &turnsStore{turn: agents.OwnerTurn{By: 7, MessageID: 501, Lane: "lane-owner"}, msgs: msgs}
+		s.ext.Agents = st
+		s.ext.Gateway = lanesGateway{act: clis("lane-owner")}
+		tctx, clear := s.markOwnerTurn(c.ctx(), chief, msgs[501], 7)
+		agents.MarkTurnAccepted(tctx, agents.TurnAcceptance{Lane: "lane-owner"})
+		if got := st.entries(); len(got) != 1 || got[0] != "set 501 lane-owner" {
+			t.Fatalf("%s: the owner's turn was not marked: %v (a plain message stays ungated)", c.name, got)
+		}
+		if _, why := s.ownerTurnFor(context.Background(), chief); why != "" {
+			t.Errorf("%s: ownerTurnFor refused %q; a stale owner's turn is still theirs for a route or an end card", c.name, why)
+		}
+		msg, why := s.dispatchTurnFor(context.Background(), chief)
+		if why != c.want {
+			t.Errorf("%s: dispatchTurnFor = %q, want %q", c.name, why, c.want)
+		}
+		if c.want == "" && msg.ID != 501 {
+			t.Errorf("%s: resolved message %d, want 501", c.name, msg.ID)
+		}
+		clear()
+	}
+	if got := ownerAskedRefusal(chiefReleaseStaleSignIn, ownerAskedNoTask); got != ownerAskedNoTaskStaleSignIn ||
+		!strings.Contains(got, "request_key") {
+		t.Errorf("no-task words: %q", got)
+	}
+	if got := ownerTurnWords(chiefReleaseStaleSignIn, sayNoTask, true); strings.Contains(got, "your owner") || !strings.Contains(got, "no recent sign-in") {
+		t.Errorf("a team chief's words: %q", got)
+	}
+}
+
+// approvalHolds is a dispatch store holding, for ask 41, a chief's APPROVAL
+// card's hold, and for ask 42 a held card that is not an approval.
+type approvalHolds struct {
+	plugins.DispatchStore
+	hostDispatchStore
+}
+
+func (approvalHolds) CardHoldByAsk(_ context.Context, id int64) (plugins.DispatchHold, error) {
+	switch id {
+	case 41:
+		return plugins.DispatchHold{ID: "h41", Detail: json.RawMessage(`{"approval":true}`)}, nil
+	case 42:
+		return plugins.DispatchHold{ID: "h42", Detail: json.RawMessage(`{}`)}, nil
+	}
+	return plugins.DispatchHold{}, plugins.ErrHoldNotFound
+}
+
+// cardAsks answers Get for asks 41–43: owner cards of user 7 with the approval
+// card's "Don't start" option (43 has no hold).
+type cardAsks struct{ attention.Store }
+
+func (cardAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
+	return attention.Ask{ID: id, Owner: 7, OwnerCard: true, Options: []string{"Start", declineLabel}}, nil
+}
+
+// TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn: a chief's approval
+// card answered from a signed-in browser is refused DispatchCardStepUp on a
+// stale sign-in (the card stays open), and taken on a fresh one; a card that
+// is not an approval card is never held back; and the Asks list draws the
+// approval card's form data-step-up-form with the card's own sentence.
+func TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn(t *testing.T) {
+	s := everyExtensionOn(t)
+	s.ext.ChiefDispatch = approvalHolds{}
+	s.ext.Attention = cardAsks{}
+	as := func(at *time.Time) context.Context {
+		ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaSession})
+		if at != nil {
+			ctx = stepup.WithAuthTime(ctx, *at)
+		}
+		return ctx
+	}
+	stale, fresh := time.Now().Add(-stepup.Window()-time.Minute), time.Now()
+	for name, ctx := range map[string]context.Context{"stale": as(&stale), "no sign-in time": as(nil)} {
+		err := s.approvalSurfaceRefusal(ctx, 41)
+		if err == nil || !strings.Contains(err.Error(), DispatchCardStepUp) {
+			t.Errorf("%s session, an approval card: %v, want %q", name, err, DispatchCardStepUp)
+		}
+		for _, other := range []int64{42, 43} {
+			if err := s.approvalSurfaceRefusal(ctx, other); err != nil {
+				t.Errorf("%s session, ask %d (not an approval card): refused %v", name, other, err)
+			}
+		}
+	}
+	if err := s.approvalSurfaceRefusal(as(&fresh), 41); err != nil {
+		t.Errorf("control: a fresh session's approval: %v", err)
+	}
+	ctx := as(&stale)
+	if got := s.approvalCardStepUpWhy(ctx, attention.Ask{ID: 41, Owner: 7, OwnerCard: true}); got != DispatchCardStepUpWhy() {
+		t.Errorf("the Asks list's sentence for an approval card: %q", got)
+	}
+	if got := s.approvalCardStepUpWhy(ctx, attention.Ask{ID: 42, Owner: 7, OwnerCard: true}); got != "" {
+		t.Errorf("a card that is not an approval card is drawn gated: %q", got)
 	}
 }

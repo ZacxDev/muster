@@ -598,10 +598,14 @@ otherwise turn into something that outlives it, or into a shell:
   outlives the session too;
 - **approving a connector request** (its card's Approve, and the approval a
   connector created from a request carries: without a fresh sign-in the
-  connector is saved and the request stays pending).
+  connector is saved and the request stays pending);
+- **starting a new agent**: the chief starts a worker on a message you typed
+  only when you typed it with a fresh sign-in. Otherwise it puts an approval
+  card in front of you, and approving that card in the browser needs a fresh
+  sign-in.
 
-Messages to a dispatched agent's chat are not step-up gated. Watching
-read-only never is.
+Messages to an existing agent's chat are not step-up gated (an operator
+decision). Watching read-only never is.
 
 - **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `30m`
   (it was `12h`: inside the window a stolen session can do all of the above, so

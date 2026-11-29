@@ -88,6 +88,13 @@ var stepUpChannels = map[string]stepUpChannel{
 	// An agent's live keys (terminal.go): the page attaches read-only on a
 	// stale sign-in and the first key asks.
 	"terminal.go:handleAgentTerminalWS": {how: "terminal", proof: "TestTypingIntoAnAgentTerminalNeedsAFreshSignIn"},
+	// Starting an agent (operator decision "Gate dispatch only"): a chief's
+	// approval card answered in the browser — the Asks list draws its form
+	// data-step-up-form (approvalCardStepUpWhy, as a team's card) — and the
+	// record of whether an owner's typed turn was fresh, which refuses nobody
+	// (dispatchTurnFor reads it; the chief then files the card).
+	"dispatch_approval.go:approvalSurfaceRefusal": {how: "form", proof: "TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn"},
+	"chief_owner_release.go:markOwnerTurn":        {how: "none"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every
