@@ -169,10 +169,10 @@ func TestARouteRefusesWhatTheChiefMayNotRoute(t *testing.T) {
 		t.Fatalf("after the refused route via %s the message is %s; want still queued", thread, m.Status)
 	}
 	// CHANGED with reviews answered through HQ: a route by pull request takes
-	// a no_reply message — one-way, with its round, so Route.AnswersViaHQ.
+	// a no_reply message — one-way, with its round, so Route.ReviewTakesNoMail.
 	pr := RouteOrigin{Via: RouteViaPR, Session: "s", PR: "o/r#1", HeadSHA: "0123456789abcdef0123456789abcdef01234567"}
 	r, err := w.s.CreateRouteFrom(session(2), w.chief.ID, 2, queued.ID, target, time.Hour, pr)
-	if err != nil || !r.OneWay || r.PRHeadSHA != pr.HeadSHA || !r.AnswersViaHQ() {
+	if err != nil || !r.OneWay || r.PRHeadSHA != pr.HeadSHA || !r.ReviewTakesNoMail() {
 		t.Fatalf("a no_reply message routed via %s: %+v %v; want a one-way review route", pr, r, err)
 	}
 	w.route(t, w.m)

@@ -28,8 +28,9 @@ import (
 // (encodeFleetReport), joined by buildFleetReport:
 //
 //	the chief's fleet_report tool {since, until?}        ──▶ the report (32 KiB)
-//	a NEW agent-mail message from a sender on
-//	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED, whose whole
+//	a NEW message from a sender on
+//	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED by a plugin
+//	   with trusted_senders, whose whole
 //	   body is a fleet_report_request (answerFleetReport) ──▶ muster files the
 //	   report as the message's reply draft, ALREADY APPROVED, and hands the
 //	   message to the chief without a turn (16 KiB: a reply draft's cap)
@@ -108,7 +109,7 @@ func fleetReportToolDef() agents.ToolDef {
 // files muster's own reply. nil — the senders unset — is OFF: every such mail
 // is handed on exactly as before. The fleet_report TOOL needs none of it.
 type FleetReport struct {
-	Senders plugins.AgentMailSenders
+	Senders plugins.SenderList
 	Paths   plugins.FleetReportPaths
 	Replies plugins.MusterReplier
 }
@@ -412,7 +413,7 @@ func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, unt
 
 // encodeFleetReport encodes c for a door within maxBytes: mail nil is the
 // chief's tool (everything, hosts included: it never leaves muster); mail
-// non-nil is the agent-mail reply, narrowed as the file comment says. This is
+// non-nil is the mailed reply, narrowed as the file comment says. This is
 // the ONLY place a door's narrowing lives.
 func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, now time.Time, mail *fleetMail,
 	maxBytes int) (string, error) {
@@ -719,13 +720,13 @@ func fleetErrorBody(requestID, why string) string {
 }
 
 // answerFleetReport answers a NEW message m of plugin p that is a fleet-report
-// request from a listed, VERIFIED agent-mail sender: muster builds the reply
+// request from a listed sender a trusted-senders plugin VERIFIED: muster builds the reply
 // and files it as m's reply draft, already approved, handing m to the chief
 // without a turn. It reports whether m is taken care of; false leaves m to
 // the existing handling, unchanged — the door off, a sender not listed or not
 // verified, a body that is not a request, a no_reply message, no chief.
 func (s *Server) answerFleetReport(ctx context.Context, p plugins.Plugin, m plugins.Message) bool {
-	if !s.fleetReportOn() || !s.ext.FleetReport.Senders.Allows(p.Name, m.Sender, m.SenderVerified) {
+	if !s.fleetReportOn() || !s.ext.FleetReport.Senders.Allows(p, m.Sender, m.SenderVerified) {
 		return false
 	}
 	req, ok := parseFleetReportRequest(m.Body)

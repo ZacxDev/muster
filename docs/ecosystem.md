@@ -36,8 +36,9 @@ on the Officers page, which a plugin's README can carry as a starting point.
   ([`sender_verified`](plugins.md#sender_verified)): a sender you allowlisted
   for a plugin in `MUSTER_ROUTE_RELAY_ALLOW` gets the answer one of your
   sessions wrote straight away ([Routing a message to a session](plugins.md#routing-a-message-to-a-session)),
-  and an agent-mail address in `MUSTER_FLEET_REPORT_SENDERS` (one list for
-  the whole server, not per plugin or account) gets the report
+  and an `<owner>/<handle>` address in `MUSTER_FLEET_REPORT_SENDERS` (one list for
+  the whole server, not per plugin or account), delivered by a plugin you gave
+  [`trusted_senders`](plugins.md#capabilities), gets the report
   on your sessions it asked for, which muster writes itself
   ([A fleet-report request](plugins.md#a-fleet-report-request)).
   The plugin collects an approved reply (`POST /plugin/v1/drafts/claim`),
@@ -48,7 +49,9 @@ on the Officers page, which a plugin's README can carry as a starting point.
 - **More it can do:** one task per upstream record
   ([plugin tasks](plugins.md#post-pluginv1tasks-one-task-per-upstream-record)),
   a section of guidance for your chief that you approve
-  ([chief instructions](plugins.md#chief-instructions)), and a page of its own
+  ([chief instructions](plugins.md#chief-instructions)), conversation threads
+  muster routes back to the session that started them
+  ([`threads`](plugins.md#capabilities)), and a page of its own
   beside a session ([viewer plugins](plugins.md#viewer-hand-off)).
 - **Pairing.** A plugin can ask for its own token, so nobody copies one by
   hand ([pairing](plugins.md#pairing-a-plugin-without-handling-its-token)).

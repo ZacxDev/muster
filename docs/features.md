@@ -1038,22 +1038,26 @@ can stop it from.
 
 Review mail about a pull request goes to the mirrored session that opened it
 ([plugins.md](plugins.md#a-pull-request-review-mail)).
-`MUSTER_PR_MAIL_SENDERS=<owner>/<handle>,…`, with session routing on, an
-agent-mail plugin, and a host hook reporting who authored what.
+`MUSTER_PR_MAIL_SENDERS=<owner>/<handle>,…`, with session routing on, the
+reviewer's plugin holding [`threads` and
+`trusted_senders`](plugins.md#capabilities), and a host hook reporting who
+authored what.
 **Check:** `pull-request routing: ON (…)`.
 
 ### Fleet reports
 
 muster answers a "what did my sessions do" request itself
 ([plugins.md](plugins.md#a-fleet-report-request)).
-`MUSTER_FLEET_REPORT_SENDERS` with `MUSTER_FLEET_REPORT_PATHS`, plugins on, an
-agent-mail plugin, and [focus](#focus). **Check:** `fleet-report requests: ON (…)`.
+`MUSTER_FLEET_REPORT_SENDERS` with `MUSTER_FLEET_REPORT_PATHS`, plugins on, the
+asking service's plugin holding [`threads` and
+`trusted_senders`](plugins.md#capabilities), and [focus](#focus). **Check:** `fleet-report requests: ON (…)`.
 
 ### Mail resume
 
 Mail for a session that has ended resumes it in a new tmux window
 ([plugins.md](plugins.md#resuming-an-ended-session)).
-`MUSTER_MAIL_RESUME_ALLOW`, with session routing on and a host running
+`MUSTER_MAIL_RESUME_ALLOW`, with session routing on, the mail's plugin holding
+[`threads`](plugins.md#capabilities), and a host running
 `muster-mirror -resume-spawn`; `MUSTER_MAIL_RESUME_OFF=1` is the kill switch.
 **Check:** `mail resume: ON (…)`.
 

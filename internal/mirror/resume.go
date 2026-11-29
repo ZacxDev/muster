@@ -10,7 +10,7 @@ import (
 
 // RESUMING AN ENDED CLAUDE CODE SESSION ON ITS HOST (spawn-resume): the server
 // half. internal/api's mail resume (mail_resume.go) asks a host to start a new
-// tmux window running `claude --resume <session id>` so that agent mail for a
+// tmux window running `claude --resume <session id>` so that thread mail for a
 // session whose window has closed can still reach it, through the ordinary
 // send queue, once the window is listed.
 //

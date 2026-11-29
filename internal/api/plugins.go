@@ -116,6 +116,9 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/draft-checks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDraftChecksToggle)))
 	// Files tasks on or off (plugin_tasks_capability.go): draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/tasks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTasksToggle)))
+	// Threads and Trusted senders on or off (plugin_threads_capability.go):
+	// draft-checks' gate.
+	s.registerPluginThreadsRoutes(mux)
 	// Binding a plugin to a builtin officer (plugin_outbound.go): the card's
 	// form (revoke's gate), and the admin REST door behind the hook tier.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/deliver-to", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDeliverToForm)))
@@ -686,7 +689,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 <input id="plugin-label" name="label" maxlength="` + strconv.Itoa(plugins.MaxLabelRunes) + `" placeholder="Example inbox" class="` + flowsInputClass + `">
 <label for="plugin-scope" class="text-sm font-medium text-fg">Notes topic (optional) <span class="text-xs text-fg2">where your chief keeps notes from these messages (empty: the name)</span></label>
 <input id="plugin-scope" name="data_scope" maxlength="64" placeholder="the name" class="` + flowsInputClass + `">
-` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
+` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + pluginThreadsField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
 </form>
 <ul class="flex flex-col gap-2" data-testid="plugins">
 `)
@@ -716,6 +719,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 		} else {
 			b.WriteString(pluginDraftChecksToggleHTML(p))
 			b.WriteString(s.pluginTasksToggleHTML(p))
+			b.WriteString(s.pluginThreadsToggleHTML(p))
 			if s.chiefInstructions() != nil {
 				b.WriteString(pluginChiefExtensionToggleHTML(p))
 				sec, gated := s.pluginChiefInstructionsHTML(r, p)
@@ -792,8 +796,9 @@ func queuedText(n int) string {
 // from it and an entry URL under that origin (plugins.ValidViewerLink); `app`
 // also takes the tab label and icon (the store validates them, and reads them
 // only for an `app` token). The set is fixed at mint, but for draft_checks
-// (handlePluginDraftChecksToggle), chief_extension and tasks
-// (handlePluginTasksToggle).
+// (handlePluginDraftChecksToggle), chief_extension, tasks
+// (handlePluginTasksToggle), threads and trusted_senders
+// (handlePluginThreadsToggle).
 func (s *Server) pluginCreateInput(r *http.Request) (plugins.NewPlugin, string) {
 	in := plugins.NewPlugin{Name: strings.TrimSpace(r.PostFormValue("name")), Label: r.PostFormValue("label"),
 		DataScope: strings.TrimSpace(r.PostFormValue("data_scope")), DeliverTo: strings.TrimSpace(r.PostFormValue("deliver_to"))}
@@ -824,6 +829,12 @@ func (s *Server) pluginCreateInput(r *http.Request) (plugins.NewPlugin, string) 
 	// may propose one section of instructions for the owner's chief.
 	if r.PostFormValue("chief_extension") == "1" && !slices.Contains(in.Capabilities, plugins.CapChiefExtension) {
 		in.Capabilities = append(in.Capabilities, plugins.CapChiefExtension)
+	}
+	// threads and its property trusted_senders likewise (pluginThreadsField).
+	for field, c := range map[string]plugins.Capability{"threads": plugins.CapThreads, "trusted_senders": plugins.CapTrustedSenders} {
+		if r.PostFormValue(field) == "1" && !slices.Contains(in.Capabilities, c) {
+			in.Capabilities = append(in.Capabilities, c)
+		}
 	}
 	app := slices.Contains(in.Capabilities, plugins.CapApp)
 	if !slices.Contains(in.Capabilities, plugins.CapViewer) && !app {
@@ -907,6 +918,8 @@ var pluginCapabilityWords = map[plugins.Capability]string{
 	plugins.CapChiefExtension: "add to your chief's instructions",
 	plugins.CapTasks:          "file tasks",
 	plugins.CapApp:            "have a tab in your sidebar",
+	plugins.CapThreads:        "route replies on threads",
+	plugins.CapTrustedSenders: "vouch for its senders",
 }
 
 // pluginCapabilitiesWords is p's capabilities as its card says them: "Can

@@ -73,7 +73,7 @@ func (s *Server) pluginMessageRouteToolsOn() bool { return messageRoutingOn(s.ex
 func pluginMessageRouteToolDefs() []agents.ToolDef {
 	return []agents.ToolDef{
 		{Type: "function", Name: pluginMessagesListTool,
-			Description: "List your owner's most recent inbound plugin messages (agent mail, Discord, …) that can be routed to a session — " +
+			Description: "List your owner's most recent inbound plugin messages (mail, chat, …) that can be routed to a session — " +
 				"NEWEST first by arrival, at most 30 (past 30 the OLDER ones are left out; truncated says so). Only messages already " +
 				"delivered to your owner's chief, that may be replied to, and that are not task events: the message id, the plugin, the " +
 				"sender (marked UNVERIFIED when the plugin could not prove who it is), the subject, the first 280 characters of the body, " +

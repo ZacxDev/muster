@@ -128,8 +128,8 @@ func ParseMail(body string) (Ref, bool) {
 }
 
 // Review is what a review mail's machine block says beyond Ref: the round's
-// id and its findings' short ids — what HQ's PR-review respond channel takes
-// (`finding` as the short id WITH `pr`) to answer one.
+// id and its findings' short ids, which a reviewer's own answering channel
+// takes to answer one (the paste names them; internal/api noMailReviewFacts).
 type Review struct {
 	Ref
 	// ReviewID is the block's review_id, "" when it is absent or not in
@@ -151,7 +151,7 @@ type Review struct {
 }
 
 // Finding is one finding's id and severity, both validated: muster prints
-// them OUTSIDE the untrusted fence (internal/api's hqReviewPreface), so only
+// them OUTSIDE the untrusted fence (internal/api's noMailReviewPreface), so only
 // text in these grammars is kept.
 type Finding struct {
 	// ID is the finding's short id, "f_" and 12 lower-case hex.

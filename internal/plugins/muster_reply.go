@@ -19,7 +19,7 @@ import (
 // text, so the control is the owner reading it (ScreenDraft says so) — or, for
 // a relay, a verified sender the owner allowlisted. Here the text is not an
 // agent's: muster builds it from its own rows, deterministically, for a sender
-// the DEPLOYMENT listed (an AgentMailSenders list) and the plugin verified. So
+// the DEPLOYMENT listed (a SenderList) and a trusted-senders plugin verified. So
 // the draft is filed already approved, as an allowlisted relay's is. What the
 // caller may put in is the caller's rule (fleet_report.go: only sessions under
 // the configured working-directory prefixes, secret-shaped runs removed); this

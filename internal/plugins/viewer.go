@@ -10,7 +10,7 @@ import (
 // what validCapabilities admits, and — pinned by internal/db
 // TestPluginCapabilityChecksMatchGo — exactly the plugins_capabilities_known
 // CHECK's list.
-var KnownCapabilities = []Capability{CapMessages, CapViewer, CapDraftChecks, CapChiefExtension, CapTasks, CapApp}
+var KnownCapabilities = []Capability{CapMessages, CapViewer, CapDraftChecks, CapChiefExtension, CapTasks, CapApp, CapThreads, CapTrustedSenders}
 
 // validCapabilities is caps, de-duplicated and in a fixed order, or ErrInvalid
 // when it is empty or names a capability muster does not know (0102's CHECKs,
@@ -25,7 +25,7 @@ func validCapabilities(caps []Capability) ([]Capability, error) {
 	}
 	for _, c := range caps {
 		if !slices.Contains(known, c) {
-			return nil, invalid("%q is not a plugin capability (messages, viewer, draft_checks, chief_extension, tasks, app)", string(c))
+			return nil, invalid("%q is not a plugin capability (messages, viewer, draft_checks, chief_extension, tasks, app, threads, trusted_senders)", string(c))
 		}
 	}
 	if len(out) == 0 {
@@ -34,6 +34,14 @@ func validCapabilities(caps []Capability) ([]Capability, error) {
 	if slices.Contains(out, CapDraftChecks) && !slices.Contains(out, CapMessages) {
 		// It checks reply drafts, which only a messages plugin has.
 		return nil, invalid("draft_checks needs messages: only a plugin that brings messages has reply drafts to check")
+	}
+	if slices.Contains(out, CapThreads) && !slices.Contains(out, CapMessages) {
+		// Its threads are its messages'.
+		return nil, invalid("threads needs messages: only a plugin that brings messages has threads")
+	}
+	if slices.Contains(out, CapTrustedSenders) && !slices.Contains(out, CapThreads) {
+		// A property of threads (CapTrustedSenders).
+		return nil, invalid("trusted_senders needs threads: it says whose thread messages this deployment may believe")
 	}
 	return out, nil
 }
