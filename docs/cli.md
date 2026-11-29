@@ -43,6 +43,15 @@ The CLI looks for each setting in three places, from lowest to highest priority:
 | API URL (**no default**; it must be an absolute http(s) URL) | `MUSTER_API_URL` | `--api-url` |
 | credential | `MUSTER_TOKEN` (older name: `MUSTER_HOOK_TOKEN`; `MUSTER_TOKEN` wins within one source) | `--token` |
 
+**A token from the env file goes only to that file's own server.** When the
+URL comes from `--api-url` or `MUSTER_API_URL` and its origin (scheme, host,
+port) is not the env file's `MUSTER_API_URL`'s, a token the file supplied is
+not sent: the CLI exits 2 before any request and says so. That includes a file
+holding a token and no URL, which names no server for it. For another server,
+give its token with it (`MUSTER_TOKEN`, or `--token`), or add a tenant for it
+([below](#several-servers-tenants)). The file's `MUSTER_AGENT_CREATE_TOKEN` is
+bound the same way (only `agent create`, which sends it, refuses).
+
 The usual credential is a **personal API token** (`mst_…`). Mint it in the
 browser at `/account/tokens`; it acts as you ([auth.md](auth.md)). Tokens cannot
 be minted from the CLI. `muster token ls` and `muster token revoke <id>` manage
@@ -63,10 +72,10 @@ token of scope **Start agents only** (`agent-create`), and never sends
 full-access one included, so the ordinary credential cannot create agents.
 Where it is read from:
 
-- **One tenant:** from the env file, then the environment, like the token. An
-  exported `MUSTER_API_URL` alone still pairs with the file's tokens here (the
-  one-tenant path mixes sources field by field), so the file's agent-create
-  token follows it, exactly as the file's `MUSTER_TOKEN` does.
+- **One tenant:** from the env file, then the environment, like the token.
+  The file's one goes only to the file's own server, exactly as the file's
+  `MUSTER_TOKEN` does: beside a `MUSTER_API_URL` or `--api-url` for another
+  origin, `agent create` refuses (exit 2, nothing sent).
 - **More than one tenant:** the pair rule below covers it too. It comes from
   the selected tenant's file, or from the environment only beside an
   environment `MUSTER_API_URL` + `MUSTER_TOKEN` pair. An exported one with
@@ -120,7 +129,8 @@ muster tenant remove work
 
 **The pair rule.** A host with no tenant file (no entry at all under
 `~/.muster/tenants/`), no `current` file, and nothing setting `MUSTER_TENANT` or
-`--tenant` resolves exactly as before, field by field ([configuration](#configuration)).
+`--tenant` resolves field by field ([configuration](#configuration)), with the
+env file's token bound to the env file's URL.
 Everywhere else the selected file supplies the URL and the token **as a pair**.
 A URL override (`MUSTER_API_URL`, `--api-url`) and a token override
 (`MUSTER_TOKEN`, `MUSTER_HOOK_TOKEN`, `--token`) are accepted only together, and
@@ -130,7 +140,8 @@ an exported variable, exits 2 and sends nothing. This is what stops one server's
 token reaching another server. `tenant use --clear` alone does not lift it while
 tenant files remain. `doctor --deploy-env` follows it too: a deploy file that
 sets `MUSTER_PUBLIC_URL` without `MUSTER_HOOK_TOKEN` is refused rather than
-paired with the selected tenant's token.
+paired with the selected tenant's token (with one env file, only when that
+file's token is another server's).
 
 `tenant add` writes the file atomically (a temporary file, then a link that
 never replaces an existing tenant), refuses a symlinked `~/.muster/tenants/`,

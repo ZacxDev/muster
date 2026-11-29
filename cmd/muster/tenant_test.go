@@ -434,6 +434,44 @@ func TestDoctorFollowsTheTenant(t *testing.T) {
 	}
 }
 
+// TestDoctorDeployEnvURLWithoutItsTokenOnTheZeroTouchPath: with one env file
+// only, a --deploy-env URL with no MUSTER_HOOK_TOKEN is refused before any
+// request when the env file's token is another server's — a file token goes
+// only to the file's own URL — and is used when the deploy URL IS the file's
+// server (the control: that server is asked, with the file's token).
+func TestDoctorDeployEnvURLWithoutItsTokenOnTheZeroTouchPath(t *testing.T) {
+	doc := `{"auth_mode":"password","hook_token_armed":true,"push":true,"dictation":true,"mirror":{"enabled":false,"hosts":[]}}`
+	skip := []string{"--skip", "server,manifest,sign-in,push,dictation"}
+	f := newLeakFixture(t)
+	deploy := filepath.Join(t.TempDir(), "deploy.env")
+	if err := os.WriteFile(deploy, []byte("MUSTER_PUBLIC_URL="+f.alien.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := f.run(map[string]string{}, append([]string{"doctor", "--deploy-env", deploy}, skip...)...)
+	if n := f.total(); n != 0 {
+		t.Errorf("🔴 %d request(s) sent (alien %v, default %v)", n, f.alien.requests(), f.dflt.requests())
+	}
+	if got.code != exitUsage || !strings.Contains(got.stderr, "sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN") ||
+		!strings.Contains(got.stderr, fileTokenRefusal) {
+		t.Errorf("exit %d stderr=%q, want 2 and the deploy-env refusal", got.code, got.stderr)
+	}
+
+	g := newLeakFixture(t)
+	g.dflt.json("GET /api/doctor", http.StatusOK, doc)
+	deploy2 := filepath.Join(t.TempDir(), "deploy.env")
+	if err := os.WriteFile(deploy2, []byte("MUSTER_PUBLIC_URL="+g.dflt.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.run(map[string]string{}, append([]string{"doctor", "--deploy-env", deploy2}, skip...)...)
+	var hit bool
+	for _, r := range g.dflt.requests() {
+		hit = hit || (r.uri == "/api/doctor" && r.auth == "Bearer "+defaultTok)
+	}
+	if !hit || len(g.alien.requests()) != 0 {
+		t.Errorf("control: default got %v, alien %d request(s)", g.dflt.requests(), len(g.alien.requests()))
+	}
+}
+
 // TestDoctorDeployEnvURLWithoutItsTokenIsRefusedOffTheZeroTouchPath: a
 // --deploy-env file that sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN would
 // pair that URL with the selected tenant's token. Off the zero-touch path that

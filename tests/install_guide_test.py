@@ -1279,7 +1279,9 @@ class Guide(unittest.TestCase):
         bindir = self.homedir / ".local/bin"
         bindir.mkdir(parents=True)
         fake = bindir / "muster"
+        # The fake logs each deploy file's URL and token lines (never the password).
         fake.write_text('#!/bin/sh\necho "muster $*" >> "$FAKE_LOG"\n'
+                        '[ "$2" = --deploy-env ] && grep -E "^MUSTER_(PUBLIC_URL|HOOK_TOKEN)=" "$3" | sed "s/^/deploy-env: /" >> "$FAKE_LOG"\n'
                         'echo "PASS  server" >&2\necho "1 passed, 0 failed" >&2\n'
                         'echo \'{"ok": true, "checks": []}\'\n')
         fake.chmod(0o755)
@@ -1292,7 +1294,15 @@ class Guide(unittest.TestCase):
             self.assertNotIn('"checks"', out, f"the JSON copy reached the agent:\n{out}")
         muster_calls = [l for l in self.calls().splitlines() if l.startswith("muster ")]
         self.assertTrue(any("--deploy-env" in l for l in muster_calls), "positive control: the hub's doctor ran")
-        self.assertTrue(any(f"--api-url {URL}" in l for l in muster_calls), "the HTTPS address was not checked")
+        self.assertTrue(any(f"--api-url {URL}" in l for l in muster_calls), "the other machines' doctor did not check the hub")
+        # The hub checks its HTTPS address too, with the hook token paired to
+        # it in a deploy file (the CLI sends muster.env's token only to that
+        # file's own URL), never on argv.
+        deploys = [l for l in self.calls().splitlines() if l.startswith("deploy-env: ")]
+        self.assertIn(f"deploy-env: MUSTER_PUBLIC_URL={URL}", deploys, "the hub's HTTPS address was not checked")
+        self.assertEqual(deploys.count("deploy-env: MUSTER_HOOK_TOKEN=hook-fixture-0123456789"), 2, deploys)
+        for l in muster_calls:
+            self.assertNotIn("hook-fixture-0123456789", l, "the hook token reached a command line")
         for l in self.calls().splitlines():
             self.assertNotIn("pw-fixture-0123456789", l, "the password reached a command line")
         self.assertFalse((self.homedir / ".config/muster-install/doctor.env").exists(), "the deploy file was left behind")

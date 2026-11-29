@@ -403,14 +403,16 @@ func TestTenantUseClearReturnsToTheZeroTouchPath(t *testing.T) {
 	if ents, _ := os.ReadDir(f.path(".muster/tenants")); len(ents) != 0 {
 		t.Fatalf("tenants/ still has %d entr(ies)", len(ents))
 	}
-	// Zero-touch again: today's field-by-field resolution, kept for
-	// compatibility — the env URL with the file's token.
+	// Zero-touch again: field-by-field resolution, except that the file's
+	// token goes only to the file's URL — a lone env URL elsewhere is refused.
+	before = f.total()
 	got = f.run(map[string]string{"MUSTER_API_URL": f.alien.srv.URL}, "whoami")
-	if got.code != exitOK {
-		t.Fatalf("zero-touch again: exit %d, stderr=%q", got.code, got.stderr)
+	if got.code != exitUsage || f.total() != before || !strings.Contains(got.stderr, fileTokenRefusal) {
+		t.Errorf("zero-touch again, a lone MUSTER_API_URL elsewhere: exit %d, %d new request(s), stderr=%q",
+			got.code, f.total()-before, got.stderr)
 	}
-	if a := authsTo(f.alien); len(a) != 1 || a[0] != "Bearer "+defaultTok {
-		t.Errorf("zero-touch again: the env URL received %v, want today's mix (the file's token)", a)
+	if got := f.run(none, "whoami"); got.code != exitOK {
+		t.Fatalf("zero-touch again: exit %d, stderr=%q", got.code, got.stderr)
 	}
 }
 
@@ -483,19 +485,72 @@ func TestZeroTouchRouteAbsentErrorIsByteIdentical(t *testing.T) {
 	}
 }
 
-// TestZeroTouchStillMixesFieldByField pins the compatibility the design keeps
-// ON the zero-touch path: a lone environment override still mixes with the
-// file, exactly as before tenants. (A tenant-aware resolver applied here would
-// break agent pods and every single-server host.)
-func TestZeroTouchStillMixesFieldByField(t *testing.T) {
-	t.Run("env URL + file token", func(t *testing.T) {
+// TestZeroTouchBindsTheFileTokenToTheFileURL: ON the zero-touch path sources
+// still mix field by field (an environment token beats the file's; an env
+// URL+token pair is used whole), but a token the FILE supplied is sent only to
+// the file's own URL. A URL from a flag or the environment for another server
+// is refused before ANY request — the other server sees nothing, with or
+// without the token — and so is one beside a file that names no URL. (The
+// whole-pair rule of more than one tenant would break agent pods, which
+// export a URL+token pair; this rule leaves them alone.)
+func TestZeroTouchBindsTheFileTokenToTheFileURL(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		args []string
+	}{
+		{"env URL elsewhere + file token", map[string]string{"MUSTER_API_URL": ""}, nil},
+		{"--api-url elsewhere + file token", nil, []string{"--api-url", ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newLeakFixture(t)
+			env := map[string]string{}
+			for k := range c.env {
+				env[k] = f.alien.srv.URL
+			}
+			args := append([]string{}, c.args...)
+			for i := range args {
+				if args[i] == "" {
+					args[i] = f.alien.srv.URL
+				}
+			}
+			got := f.run(env, append(args, "whoami")...)
+			if got.code != exitUsage || !strings.Contains(got.stderr, fileTokenRefusal) {
+				t.Fatalf("exit %d stderr=%q, want exit 2 with %q", got.code, got.stderr, fileTokenRefusal)
+			}
+			if n := f.total(); n != 0 {
+				t.Errorf("%d request(s) were sent; want none (alien saw %v)", n, authsTo(f.alien))
+			}
+		})
+	}
+	t.Run("--api-url = the file's own URL", func(t *testing.T) {
 		f := newLeakFixture(t)
-		got := f.run(map[string]string{"MUSTER_API_URL": f.alien.srv.URL}, "whoami")
+		got := f.run(nil, "--api-url", f.dflt.srv.URL+"/", "whoami")
 		if got.code != exitOK || got.stderr != "" {
 			t.Fatalf("exit %d stderr=%q", got.code, got.stderr)
 		}
-		if a := authsTo(f.alien); len(a) != 1 || a[0] != "Bearer "+defaultTok {
-			t.Errorf("the env URL received %v, want the file's token", a)
+		if a := authsTo(f.dflt); len(a) != 1 || a[0] != "Bearer "+defaultTok {
+			t.Errorf("the file's server received %v, want the file's token", a)
+		}
+	})
+	t.Run("--api-url elsewhere + --token", func(t *testing.T) {
+		f := newLeakFixture(t)
+		got := f.run(nil, "--api-url", f.alien.srv.URL, "--token", foreignTok, "whoami")
+		if got.code != exitOK || got.stderr != "" {
+			t.Fatalf("exit %d stderr=%q", got.code, got.stderr)
+		}
+		if a := authsTo(f.alien); len(a) != 1 || a[0] != "Bearer "+foreignTok {
+			t.Errorf("the flag URL received %v, want the flag token", a)
+		}
+	})
+	t.Run("env URL elsewhere + env token", func(t *testing.T) {
+		f := newLeakFixture(t)
+		got := f.run(map[string]string{"MUSTER_API_URL": f.alien.srv.URL, "MUSTER_TOKEN": foreignTok}, "whoami")
+		if got.code != exitOK || got.stderr != "" {
+			t.Fatalf("exit %d stderr=%q", got.code, got.stderr)
+		}
+		if a := authsTo(f.alien); len(a) != 1 || a[0] != "Bearer "+foreignTok {
+			t.Errorf("the env URL received %v, want the env token", a)
 		}
 	})
 	t.Run("env MUSTER_HOOK_TOKEN beats the file's MUSTER_TOKEN", func(t *testing.T) {
@@ -508,18 +563,18 @@ func TestZeroTouchStillMixesFieldByField(t *testing.T) {
 			t.Errorf("default received %v, want the env token", a)
 		}
 	})
-	t.Run("an explicit --env-file is today's too", func(t *testing.T) {
+	t.Run("an explicit --env-file with a token and no URL pairs with no outside URL", func(t *testing.T) {
 		f := newLeakFixture(t)
 		other := filepath.Join(t.TempDir(), "other.env")
 		if err := os.WriteFile(other, []byte("MUSTER_TOKEN="+workTok+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		got := f.run(map[string]string{"MUSTER_API_URL": f.alien.srv.URL}, "--env-file", other, "whoami")
-		if got.code != exitOK || got.stderr != "" {
-			t.Fatalf("exit %d stderr=%q", got.code, got.stderr)
+		if got.code != exitUsage || !strings.Contains(got.stderr, "names no URL") || !strings.Contains(got.stderr, fileTokenRefusal) {
+			t.Fatalf("exit %d stderr=%q, want exit 2: the file names no URL", got.code, got.stderr)
 		}
-		if a := authsTo(f.alien); len(a) != 1 || a[0] != "Bearer "+workTok {
-			t.Errorf("the env URL received %v, want the --env-file's token", a)
+		if n := f.total(); n != 0 {
+			t.Errorf("%d request(s) were sent; want none", n)
 		}
 	})
 }

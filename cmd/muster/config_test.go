@@ -1,26 +1,71 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
 
-// TestNoURLErrorSuggestsTheLocalInstallsAddress: the no-URL error suggests
-// exampleAPIURL, a default local install's address (an earlier message said
-// http://127.0.0.1:8080, which no install used). That exampleAPIURL is the
-// port deploy/docker-compose.yml publishes is tests/install_guide_test.py's
-// check: the nix build of this package carries no deploy/.
-func TestNoURLErrorSuggestsTheLocalInstallsAddress(t *testing.T) {
-	_, err := resolveConfig("~/.muster/muster.env", map[string]string{}, func(string) string { return "" }, "", "")
-	if err == nil || !strings.Contains(err.Error(), "--api-url "+exampleAPIURL+",") {
-		t.Errorf("no-URL error = %v, want it to suggest --api-url %s", err, exampleAPIURL)
-	}
-	if !regexp.MustCompile(`^http://localhost:[0-9]+$`).MatchString(exampleAPIURL) {
-		t.Errorf("exampleAPIURL = %q, want http://localhost:<port>", exampleAPIURL)
+// TestAFileTokenGoesOnlyToTheFilesURL: on the one-tenant path a token the
+// env FILE supplies is sent only to the file's own URL's origin. A URL from a
+// flag or the environment for another origin — or beside a file that names
+// no URL — is refused (exit 2, the fixed phrase); a token given with it is the
+// caller's own pairing and is used. The file's agent-create token is dropped
+// the same way, its refusal recorded for `agent create`. The request-level
+// proof (nothing reaches the other server) is TestZeroTouchBindsTheFileTokenToTheFileURL.
+func TestAFileTokenGoesOnlyToTheFilesURL(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	file := map[string]string{envAPIURL: "http://hub.example.test:8105", envToken: "file-token", envAgentCreateToken: "file-create"}
+	noURL := map[string]string{envToken: "file-token"}
+	for _, c := range []struct {
+		name            string
+		file, env       map[string]string
+		flagURL, flagTk string
+		refused         bool
+		wantURL, wantTk string
+		wantCreate      string
+		createRefused   bool
+	}{
+		{name: "flag URL elsewhere + file token", file: file, flagURL: "https://other.example.test", refused: true},
+		{name: "env URL elsewhere + file token", file: file, env: map[string]string{envAPIURL: "https://other.example.test"}, refused: true},
+		{name: "another port is another origin", file: file, flagURL: "http://hub.example.test:9999", refused: true},
+		{name: "file token, file names no URL, flag URL", file: noURL, flagURL: "https://other.example.test", refused: true},
+		{name: "file alias token, env URL elsewhere", file: map[string]string{envAPIURL: "http://hub.example.test:8105", envTokenAlias: "hook"},
+			env: map[string]string{envAPIURL: "https://other.example.test"}, refused: true},
+		{name: "flag URL = the file's (path, trailing slash)", file: file, flagURL: "http://HUB.example.test:8105/x/",
+			wantURL: "http://HUB.example.test:8105/x", wantTk: "file-token", wantCreate: "file-create"},
+		{name: "flag URL + flag token", file: file, flagURL: "https://other.example.test", flagTk: "theirs",
+			wantURL: "https://other.example.test", wantTk: "theirs", createRefused: true},
+		{name: "env URL + env token", file: file, env: map[string]string{envAPIURL: "https://other.example.test", envToken: "theirs"},
+			wantURL: "https://other.example.test", wantTk: "theirs", createRefused: true},
+		{name: "env URL + env token + env agent-create token", file: file,
+			env:     map[string]string{envAPIURL: "https://other.example.test", envToken: "theirs", envAgentCreateToken: "env-create"},
+			wantURL: "https://other.example.test", wantTk: "theirs", wantCreate: "env-create"},
+		{name: "the file alone", file: file, wantURL: "http://hub.example.test:8105", wantTk: "file-token", wantCreate: "file-create"},
+		{name: "no file token at all", file: map[string]string{}, flagURL: "https://other.example.test", wantURL: "https://other.example.test"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := resolveConfig("~/.muster/muster.env", c.file, env(c.env), c.flagURL, c.flagTk)
+			if c.refused {
+				var ce *cliError
+				if err == nil || !strings.Contains(err.Error(), fileTokenRefusal) || !errors.As(err, &ce) || ce.code != exitUsage {
+					t.Fatalf("got %+v, %v; want exit %d with %q", got, err, exitUsage, fileTokenRefusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.apiURL != c.wantURL || got.token != c.wantTk || got.createTok != c.wantCreate {
+				t.Errorf("got url=%q token=%q create=%q; want %q %q %q", got.apiURL, got.token, got.createTok, c.wantURL, c.wantTk, c.wantCreate)
+			}
+			if c.createRefused != strings.Contains(got.createTokRefusal, fileTokenRefusal) {
+				t.Errorf("createTokRefusal = %q, want refused=%v", got.createTokRefusal, c.createRefused)
+			}
+		})
 	}
 }
 
@@ -129,11 +174,21 @@ func TestTheTokenAliasIsReadAndLosesToTheNewName(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e := map[string]string{"MUSTER_API_URL": "http://x:1"}
+			e, file := map[string]string{}, map[string]string{}
 			for k, v := range c.env {
 				e[k] = v
 			}
-			got, err := resolveConfig("f", c.file, env(e), "", "")
+			for k, v := range c.file {
+				file[k] = v
+			}
+			// The URL comes from where the token does: a file token is sent only
+			// to the file's own URL (TestAFileTokenGoesOnlyToTheFilesURL).
+			if c.file != nil {
+				file["MUSTER_API_URL"] = "http://x:1"
+			} else {
+				e["MUSTER_API_URL"] = "http://x:1"
+			}
+			got, err := resolveConfig("f", file, env(e), "", "")
 			if err != nil || got.token != c.want {
 				t.Fatalf("token = %q (%v); want %q", got.token, err, c.want)
 			}

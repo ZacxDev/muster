@@ -785,14 +785,20 @@ second run checks the HTTPS address the phone uses and draws its QR code:
 ```sh
 . "$HOME/.config/muster-install/lib.sh"
 local_url=$(mi_local_url); d="$MI_DIR/doctor.env"
+hook=$(mi_dc exec -T muster /muster-server show-secret hook-token)
 (umask 077; {
   echo "MUSTER_PUBLIC_URL=$local_url"
-  echo "MUSTER_HOOK_TOKEN=$(mi_dc exec -T muster /muster-server show-secret hook-token)"
+  echo "MUSTER_HOOK_TOKEN=$hook"
   echo "MUSTER_UI_PASSWORD=$(mi_dc exec -T muster /muster-server show-secret ui-password)"
 } > "$d")
 "$MUSTER_BIN/muster" doctor --deploy-env "$d" >/dev/null; rc=$?
+# The HTTPS address, with the hook token paired to it (never the password):
+# the CLI sends ~/.muster/muster.env's token only to that file's own URL.
+case "${MUSTER_URL:-}" in https://*)
+  (umask 077; printf 'MUSTER_PUBLIC_URL=%s\nMUSTER_HOOK_TOKEN=%s\n' "$MUSTER_URL" "$hook" > "$d")
+  "$MUSTER_BIN/muster" doctor --deploy-env "$d" >/dev/null || rc=$? ;;
+esac
 rm -f "$d"
-case "${MUSTER_URL:-}" in https://*) "$MUSTER_BIN/muster" doctor --api-url "$MUSTER_URL" >/dev/null || rc=$? ;; esac
 echo "doctor: exit $rc"
 ```
 

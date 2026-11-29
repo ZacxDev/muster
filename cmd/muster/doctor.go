@@ -380,14 +380,26 @@ func (d *doctorRun) resolve(deployEnv string) error {
 			// 🔴 OFF THE ZERO-TOUCH PATH THE DEPLOY URL NEEDS THE DEPLOY TOKEN.
 			// Without one, the URL lands in the file values and pairs with the
 			// selected tenant's own token, sending it to a server that tenant
-			// file never named (round-1 audit, Y1). The zero-touch path keeps
-			// today's behaviour.
-			if !sel.zeroTouch && deploy["MUSTER_HOOK_TOKEN"] == "" {
-				return failf(exitUsage,
-					"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: with more than one tenant "+
-						"configured its URL would be paired with %s's token, and no request was sent. "+
-						"Add MUSTER_HOOK_TOKEN to it, or drop --deploy-env.",
-					deployEnv, sel.where())
+			// file never named (round-1 audit, Y1).
+			//
+			// On the zero-touch path the same holds whenever the env file has a
+			// token for ANOTHER server (or names no URL): a file token goes only
+			// to the file's own URL (bindFileTokens). With no file token, or one
+			// for this very URL, nothing is mixed.
+			if deploy["MUSTER_HOOK_TOKEN"] == "" {
+				why := ""
+				switch {
+				case !sel.zeroTouch:
+					why = "with more than one tenant configured its URL would be paired with " + sel.where() + "'s token"
+				case fileTokenElsewhere(vals, u):
+					why = "its URL would be paired with the token in " + sel.where() + ", which is not that server's (" + fileTokenRefusal + ")"
+				}
+				if why != "" {
+					return failf(exitUsage,
+						"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: %s, and no request was sent. "+
+							"Add MUSTER_HOOK_TOKEN to it, or drop --deploy-env.",
+						deployEnv, why)
+				}
 			}
 			merged[envAPIURL] = u
 			if t := deploy["MUSTER_HOOK_TOKEN"]; t != "" {
