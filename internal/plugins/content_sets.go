@@ -30,7 +30,7 @@ import (
 //     SHA-256 (ContentSetSHA256): a set that changed since it was shown is
 //     refused.
 //   - Media named "later" are bound to an entry when they exist
-//     (BindContentMedia), by the owner or by the set's plugin. Each binding
+//     (BindContentMedia), by the owner (never by a plugin). Each binding
 //     starts the entry's VETO WINDOW (veto_hours): the owner sees the images
 //     and may veto the entry (VetoContentEntry) before it can go out.
 //   - On an entry's day the officer files an ordinary outbound draft naming
@@ -58,7 +58,6 @@ const (
 	ContentSetApproved  = "approved"
 	ContentSetRejected  = "rejected"
 	ContentSetSuspended = "suspended"
-	ContentSetClosed    = "closed"
 )
 
 // Bounds of a content set.
@@ -145,7 +144,6 @@ type ContentEntry struct {
 	Media           []ContentMedia `json:"-"`
 	MediaBoundAt    *time.Time     `json:"media_bound_at,omitempty"`
 	MediaBoundBy    *int64         `json:"-"`
-	MediaBoundVia   *string        `json:"media_bound_via,omitempty"`
 	VetoedAt        *time.Time     `json:"vetoed_at,omitempty"`
 	VetoReason      *string        `json:"veto_reason,omitempty"`
 	ConsumedDraftID *int64         `json:"consumed_draft_id,omitempty"`
@@ -251,7 +249,7 @@ func VetoEndsAt(cs ContentSet, e ContentEntry) *time.Time {
 // checked:
 //
 //  1. its plugin checked it sendable, and it is still pending;
-//  2. the set is approved (not pending, rejected, suspended or closed) and
+//  2. the set is approved (not pending, rejected or suspended) and
 //     not expired;
 //  3. the draft's officer, plugin, venue, kind and body hash are the
 //     entry's;
@@ -344,13 +342,13 @@ func scanContentSet(row pgx.Row) (ContentSet, error) {
 }
 
 const contentEntryCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media_sha256, media_pinned, media,
-	media_bound_at, media_bound_by, media_bound_via, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref`
+	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref`
 
 func scanContentEntry(row pgx.Row) (ContentEntry, error) {
 	var e ContentEntry
 	var media []byte
 	err := row.Scan(&e.ID, &e.OwnerID, &e.SetID, &e.Key, &e.Venue, &e.TargetKind, &e.Body, &e.BodySHA256, &e.PostOn, &e.TZ,
-		&e.MediaSHA256, &e.MediaPinned, &media, &e.MediaBoundAt, &e.MediaBoundBy, &e.MediaBoundVia, &e.VetoedAt, &e.VetoReason,
+		&e.MediaSHA256, &e.MediaPinned, &media, &e.MediaBoundAt, &e.MediaBoundBy, &e.VetoedAt, &e.VetoReason,
 		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef)
 	if err == nil && len(media) > 0 {
 		err = json.Unmarshal(media, &e.Media)
@@ -690,23 +688,13 @@ func (s *PGStore) VetoContentEntry(ctx context.Context, id int64, reason string)
 	return e, err
 }
 
-// Who bound an entry's media (0195's media_bound_via).
-const (
-	ContentBoundByOwner  = "owner"
-	ContentBoundByPlugin = "plugin"
-)
-
-// BindContentMedia binds media (already in the object store, each under
-// ContentMediaKeyPrefix) to entry id, in order, by via (ContentBoundByOwner,
-// or ContentBoundByPlugin for plugin pluginID, which must be the set's). The
-// entry must be neither vetoed nor consumed, its set pending or approved; an
+// BindContentMedia is the OWNER's binding of media (already in the object
+// store, each under ContentMediaKeyPrefix) to entry id, in order (nothing
+// else binds an entry's media: a plugin never does). The entry must be neither vetoed nor consumed, its set pending or approved; an
 // entry whose set named its hashes (pinned) takes exactly those bytes. A
 // binding replaces the previous one (old is what it replaced: the caller
 // deletes those objects) and starts the entry's veto window again.
-func (s *PGStore) BindContentMedia(ctx context.Context, id int64, via string, pluginID int64, media []ContentMedia) (e ContentEntry, old []ContentMedia, err error) {
-	if via != ContentBoundByOwner && via != ContentBoundByPlugin {
-		return ContentEntry{}, nil, invalid("unknown binder %q", via)
-	}
+func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []ContentMedia) (e ContentEntry, old []ContentMedia, err error) {
 	if len(media) == 0 || len(media) > MaxContentMedia {
 		return ContentEntry{}, nil, invalid("an entry's media are 1-%d files", MaxContentMedia)
 	}
@@ -738,9 +726,6 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, via string, pl
 		if err != nil {
 			return err
 		}
-		if via == ContentBoundByPlugin && cs.PluginID != pluginID {
-			return ErrNotFound
-		}
 		e = cur
 		switch {
 		case cur.VetoedAt != nil || cur.ConsumedDraftID != nil:
@@ -758,13 +743,13 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, via string, pl
 			return err
 		}
 		if e, err = scanContentEntry(tx.QueryRow(ctx, `UPDATE plugin_content_entries
-			SET media_sha256 = $2, media = $3::jsonb, media_bound_at = now(), media_bound_via = $4
-			WHERE id = $1 RETURNING `+contentEntryCols, id, hashes, string(blob), via)); err != nil {
+			SET media_sha256 = $2, media = $3::jsonb, media_bound_at = now()
+			WHERE id = $1 RETURNING `+contentEntryCols, id, hashes, string(blob))); err != nil {
 			return err
 		}
 		old = cur.Media
 		return audit(ctx, tx, "plugin.content_entry.media_bound", ContentEntryObject(id), map[string]any{
-			"set_id": cs.ID, "key": cur.Key, "via": via, "media_sha256": hashes, "rebound": cur.MediaBoundAt != nil})
+			"set_id": cs.ID, "key": cur.Key, "media_sha256": hashes, "rebound": cur.MediaBoundAt != nil})
 	})
 	return e, old, err
 }
@@ -871,28 +856,6 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 		}
 	}
 	return out, nil
-}
-
-// ContentFilingNote is why a draft filed for entry entryID will NOT be
-// approved with no click as things stand (the rules that can be read before
-// its check; "" when none fails yet): officer_post_draft tells the officer.
-func (s *PGStore) ContentFilingNote(ctx context.Context, d Draft, now time.Time) string {
-	if d.ContentEntryID == nil {
-		return ""
-	}
-	e, cs, err := s.ContentEntry(ctx, *d.ContentEntryID)
-	if err != nil {
-		return "its content entry could not be read"
-	}
-	probe := d
-	probe.Status, probe.CheckState = DraftPending, CheckSendable
-	// media are uploaded at the check: judge them then, not now
-	probe.Media = nil
-	why := ContentAutoApprovalRefusal(cs, e, probe, now, 0)
-	if why == "the draft's media are not the entry's bound media" {
-		return ""
-	}
-	return why
 }
 
 // contentEntryForFiling is the entry an outbound draft names, read in the

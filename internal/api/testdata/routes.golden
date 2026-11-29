@@ -412,7 +412,6 @@ POST /pages/{id}/versions/{v}/feedback
 POST /pages/{id}/versions/{v}/submit
 POST /pages/{id}/versions/{v}/upload
 POST /plugin-handoffs
-POST /plugin/v1/content/{id}/media
 POST /plugin/v1/drafts/claim
 POST /plugin/v1/drafts/{id}/check
 POST /plugin/v1/drafts/{id}/media

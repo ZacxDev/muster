@@ -5,7 +5,8 @@
 --   plugin_content_sets   one owner-approved set of scheduled posts for one
 --       plugin and one of the owner's officers. status: pending (created,
 --       awaiting the owner), approved, rejected, suspended (the owner's stop
---       switch: nothing more is auto-approved), closed. set_sha256 is the
+--       switch: nothing more is auto-approved; final). Expiry ends
+--       an approved set: it needs no status of its own. set_sha256 is the
 --       binding the owner's decision named (plugins.ContentSetSHA256 over the
 --       entries and the set's terms). expires_at is at most 180 days after
 --       creation; veto_hours is how long after an entry's media are bound
@@ -31,7 +32,7 @@
 -- first):
 --   - a set's terms (plugin, officer, title, expiry, veto window, cap) never
 --     change; its status moves only pending -> approved | rejected,
---     approved -> suspended | closed, suspended -> closed; set_sha256 changes
+--     approved -> suspended; set_sha256 changes
 --     only with the move to approved.
 --   - nobody approves a set they caused unless it is their own (0130's
 --     draft_approver rule, for sets): a team never approves its own set, and
@@ -72,7 +73,7 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_sets (
     title                 TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
     set_sha256            TEXT        NOT NULL CHECK (set_sha256 ~ '^[0-9a-f]{64}$'),
     status                TEXT        NOT NULL DEFAULT 'pending'
-                          CHECK (status IN ('pending', 'approved', 'rejected', 'suspended', 'closed')),
+                          CHECK (status IN ('pending', 'approved', 'rejected', 'suspended')),
     requested_by_user     BIGINT,
     decided_by_user       BIGINT,
     decided_at            TIMESTAMPTZ,
@@ -91,7 +92,7 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_sets (
     CONSTRAINT plugin_content_sets_officer_shape CHECK (officer ~ '^[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$'),
     CONSTRAINT plugin_content_sets_expiry CHECK (expires_at > created_at AND expires_at <= created_at + interval '180 days'),
     CONSTRAINT plugin_content_sets_decided CHECK ((status = 'pending') = (decided_at IS NULL)),
-    CONSTRAINT plugin_content_sets_suspended CHECK ((status = 'suspended') = (suspended_at IS NOT NULL) OR status = 'closed')
+    CONSTRAINT plugin_content_sets_suspended CHECK ((status = 'suspended') = (suspended_at IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_content_sets_officer ON public.plugin_content_sets (owner_id, officer, status);
 
@@ -115,7 +116,6 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_entries (
     media             JSONB       NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(media) = 'array'),
     media_bound_at    TIMESTAMPTZ,
     media_bound_by    BIGINT,
-    media_bound_via   TEXT        CHECK (media_bound_via IN ('owner', 'plugin')),
     vetoed_at         TIMESTAMPTZ,
     veto_reason       TEXT        CHECK (char_length(veto_reason) <= 500),
     consumed_draft_id BIGINT      UNIQUE,
@@ -130,8 +130,7 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_entries (
     -- bytes are bound exactly when media_bound_at is set, and then one object per hash
     CONSTRAINT plugin_content_entries_media_bound CHECK (
         (media_bound_at IS NULL) = (jsonb_array_length(media) = 0)
-        AND (media_bound_at IS NULL OR (media_sha256 IS NOT NULL AND jsonb_array_length(media) = cardinality(media_sha256)
-                                        AND media_bound_via IS NOT NULL))),
+        AND (media_bound_at IS NULL OR (media_sha256 IS NOT NULL AND jsonb_array_length(media) = cardinality(media_sha256)))),
     CONSTRAINT plugin_content_entries_pinned CHECK (NOT media_pinned OR media_sha256 IS NOT NULL),
     CONSTRAINT plugin_content_entries_consumed CHECK ((consumed_draft_id IS NULL) = (consumed_at IS NULL)),
     CONSTRAINT plugin_content_entries_vetoed CHECK (veto_reason IS NULL OR vetoed_at IS NOT NULL),
@@ -166,8 +165,7 @@ BEGIN
     END IF;
     IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
            (OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected'))
-        OR (OLD.status = 'approved' AND NEW.status IN ('suspended', 'closed'))
-        OR (OLD.status = 'suspended' AND NEW.status = 'closed')) THEN
+        OR (OLD.status = 'approved' AND NEW.status = 'suspended')) THEN
         RAISE EXCEPTION 'plugin_content_sets: set % cannot move from % to %', OLD.id, OLD.status, NEW.status
             USING ERRCODE = 'check_violation';
     END IF;
@@ -222,8 +220,7 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
     IF NEW.media_sha256 IS DISTINCT FROM OLD.media_sha256 OR NEW.media IS DISTINCT FROM OLD.media
-       OR NEW.media_bound_at IS DISTINCT FROM OLD.media_bound_at OR NEW.media_bound_via IS DISTINCT FROM OLD.media_bound_via
-       OR NEW.media_bound_by IS DISTINCT FROM OLD.media_bound_by THEN
+       OR NEW.media_bound_at IS DISTINCT FROM OLD.media_bound_at OR NEW.media_bound_by IS DISTINCT FROM OLD.media_bound_by THEN
         SELECT status INTO set_status FROM public.plugin_content_sets WHERE id = OLD.set_id;
         IF OLD.vetoed_at IS NOT NULL OR OLD.consumed_draft_id IS NOT NULL OR set_status IS NULL
            OR set_status NOT IN ('pending', 'approved') THEN

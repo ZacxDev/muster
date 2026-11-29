@@ -36,9 +36,9 @@ import (
 //     sign-in rule, as for every approval), or plugin_content_set_decide
 //     relaying their decision from one of their mirrored sessions (a
 //     confirmation card on a host officer's machine, host_stepup.go).
-//   - POST /api/content-entries/{id}/media (the owner) or
-//     POST /plugin/v1/content/{id}/media (the set's plugin) binds an entry's
-//     media; each binding starts its veto window.
+//   - POST /api/content-entries/{id}/media binds an entry's media: the
+//     owner's alone (a plugin never binds them); each binding starts its
+//     veto window.
 //   - plugin_content_entry_veto and plugin_content_set_suspend are the
 //     owner's stop switches (also on the Asks page and the officer's page).
 //   - officer_content_due lists an officer's due entries; officer_post_draft
@@ -55,7 +55,6 @@ const (
 	contentSetsAPIPath           = "/api/plugins/{plugin}/content-sets"
 	contentSetsListAPIPath       = "/api/content-sets"
 	contentEntryMediaAPIPath     = "/api/content-entries/{id}/media"
-	pluginContentMediaPath       = pluginAPIPrefix + "/content/{id}/media"
 	maxContentSetRequestBytes    = 8 << 20
 	contentSetsDecidePath        = pluginsPath + "/content-sets"
 	contentEntriesPath           = pluginsPath + "/content-entries"
@@ -154,7 +153,7 @@ func pluginContentToolDefs() []agents.ToolDef {
 				"cap, its set_sha256 (the binding plugin_content_set_decide must repeat) and its entries (key, venue, the exact body, post_on and tz, " +
 				"media hashes or \"later\", the veto window's end, and the entry's state). Read-only.",
 			Parameters: objSchema(map[string]any{"set_id": intProp("Optional: one set's id.", 1, 1<<53),
-				"status": map[string]any{"type": "string", "enum": []string{"pending", "approved", "rejected", "suspended", "closed"},
+				"status": map[string]any{"type": "string", "enum": []string{"pending", "approved", "rejected", "suspended"},
 					"description": "Optional: only sets in this status."}})},
 		{Type: "function", Name: pluginContentSetDecideTool,
 			Description: "Approve or reject one of your owner's PENDING content sets ON YOUR OWNER'S BEHALF — use it only to relay a decision your " +
@@ -443,20 +442,14 @@ func (s *Server) handleContentEntryMediaOwner(w http.ResponseWriter, r *http.Req
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
 		return
 	}
-	s.bindContentMedia(w, r, plugins.ContentBoundByOwner, 0)
-}
-
-// handleContentEntryMediaPlugin is POST /plugin/v1/content/{id}/media: the
-// set's plugin binds an entry's media (as the owner's form above).
-func (s *Server) handleContentEntryMediaPlugin(w http.ResponseWriter, r *http.Request) {
-	s.bindContentMedia(w, r, plugins.ContentBoundByPlugin, pluginFromContext(r.Context()).ID)
+	s.bindContentMedia(w, r)
 }
 
 // bindContentMedia reads the multipart media, sniffs and hashes each, writes
 // them to the object store under plugins.ContentMediaKeyPrefix, and binds
 // them; refused or repeated, the new objects are removed, and a binding's
 // replaced objects are removed after it.
-func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request, via string, pluginID int64) {
+func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	ps, ok := s.contentStore()
 	switch {
@@ -535,7 +528,7 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request, via st
 		}
 		media = append(media, plugins.ContentMedia{SHA256: hex.EncodeToString(sum[:]), ContentType: ctype, Size: int64(len(body)), Key: key})
 	}
-	e, old, err := ps.BindContentMedia(r.Context(), id, via, pluginID, media)
+	e, old, err := ps.BindContentMedia(r.Context(), id, media)
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrNotFound):
@@ -562,8 +555,7 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request, via st
 		cleanup(media) // the same media again: the stored binding is the answer
 	}
 	s.attentionChanged(e.OwnerID, contentSetKey(e.SetID))
-	s.writeJSON(w, http.StatusOK, map[string]any{"id": e.ID, "key": e.Key, "media_sha256": e.MediaSHA256, "media_bound_at": e.MediaBoundAt,
-		"media_bound_via": e.MediaBoundVia})
+	s.writeJSON(w, http.StatusOK, map[string]any{"id": e.ID, "key": e.Key, "media_sha256": e.MediaSHA256, "media_bound_at": e.MediaBoundAt})
 }
 
 // sameKeys reports whether a and b name the same objects.

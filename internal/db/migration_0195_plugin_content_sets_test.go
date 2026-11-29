@@ -61,8 +61,8 @@ func TestMigration0195ContentSetRows(t *testing.T) {
 			VALUES ($1, 'd-003', 'instagram', 'reply', 'Hola', encode(sha256(convert_to('Hola', 'UTF8')), 'hex'), '2000-01-15', 'UTC')`,
 		"a key used twice": `INSERT INTO plugin_content_entries (set_id, key, venue, target_kind, body, body_sha256, post_on, tz)
 			VALUES ($1, 'd-001', 'facebook', 'post', 'Hola', encode(sha256(convert_to('Hola', 'UTF8')), 'hex'), '2000-01-15', 'UTC')`,
-		"media bound with no hashes": `INSERT INTO plugin_content_entries (set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media, media_bound_at, media_bound_via)
-			VALUES ($1, 'd-004', 'instagram', 'post', 'Hola', encode(sha256(convert_to('Hola', 'UTF8')), 'hex'), '2000-01-15', 'UTC', '[{}]', now(), 'owner')`,
+		"media bound with no hashes": `INSERT INTO plugin_content_entries (set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media, media_bound_at)
+			VALUES ($1, 'd-004', 'instagram', 'post', 'Hola', encode(sha256(convert_to('Hola', 'UTF8')), 'hex'), '2000-01-15', 'UTC', '[{}]', now())`,
 	} {
 		if err := c.exec(c.one, q, c.set); err == nil {
 			t.Errorf("accepted %s", name)
@@ -104,7 +104,9 @@ func TestMigration0195ContentSetGuard(t *testing.T) {
 	for name, q := range map[string]string{
 		"approved back to pending": `UPDATE plugin_content_sets SET status = 'pending', decided_at = NULL WHERE id = $1`,
 		"approved to rejected":     `UPDATE plugin_content_sets SET status = 'rejected' WHERE id = $1`,
-		"its binding, approved":    `UPDATE plugin_content_sets SET set_sha256 = repeat('c', 64) WHERE id = $1`,
+		// round 0, D2: no status "closed" (expiry ends a set)
+		"approved to closed":    `UPDATE plugin_content_sets SET status = 'closed' WHERE id = $1`,
+		"its binding, approved": `UPDATE plugin_content_sets SET set_sha256 = repeat('c', 64) WHERE id = $1`,
 	} {
 		if err := c.exec(c.one, q, c.set); err == nil {
 			t.Errorf("moved %s", name)
@@ -137,7 +139,7 @@ func TestMigration0195ContentEntryGuard(t *testing.T) {
 	}
 	bind := func(ctx context.Context, sha string) error {
 		return c.exec(ctx, `UPDATE plugin_content_entries SET media_sha256 = ARRAY[$2], media = jsonb_build_array(jsonb_build_object('sha256', $2::text)),
-			media_bound_at = now(), media_bound_via = 'owner' WHERE id = $1`, c.entry, sha)
+			media_bound_at = now() WHERE id = $1`, c.entry, sha)
 	}
 	consume := func() error {
 		return c.exec(c.one, `UPDATE plugin_content_entries SET consumed_draft_id = $2, consumed_at = now() WHERE id = $1`, c.entry, c.draft)
@@ -194,8 +196,8 @@ func TestMigration0195ContentEntryGuard(t *testing.T) {
 	for name, q := range map[string]string{
 		"un-vetoed":         `UPDATE plugin_content_entries SET vetoed_at = NULL, veto_reason = NULL WHERE id = $1`,
 		"its reason edited": `UPDATE plugin_content_entries SET veto_reason = 'fine' WHERE id = $1`,
-		"media after a veto": `UPDATE plugin_content_entries SET media_sha256 = ARRAY['ab'], media = '[{"sha256":"ab"}]', media_bound_at = now(),
-			media_bound_via = 'owner' WHERE id = $1`,
+		"media after a veto": `UPDATE plugin_content_entries SET media_sha256 = ARRAY['ab'], media = '[{"sha256":"ab"}]', media_bound_at = now()
+			WHERE id = $1`,
 	} {
 		if err := c.exec(c.one, q, other); err == nil {
 			t.Errorf("a vetoed entry was %s", name)

@@ -69,7 +69,7 @@ func (w *contentWorld) bind(t *testing.T, i int, data []byte) plugins.ContentEnt
 	if err := w.objects.Put(w.ctx, key, bytes.NewReader(data), int64(len(data)), "image/png"); err != nil {
 		t.Fatal(err)
 	}
-	e, _, err := w.ps.BindContentMedia(w.ctx, w.set.Entries[i].ID, plugins.ContentBoundByOwner, 0,
+	e, _, err := w.ps.BindContentMedia(w.ctx, w.set.Entries[i].ID,
 		[]plugins.ContentMedia{{SHA256: sumHex(data), ContentType: "image/png", Size: int64(len(data)), Key: key}})
 	if err != nil {
 		t.Fatalf("bind: %v", err)
@@ -247,9 +247,9 @@ func TestTheContentMediaServeIsTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := w.f.pool.QueryRow(sys, `INSERT INTO plugin_content_entries (owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz,
-		media_sha256, media, media_bound_at, media_bound_via)
+		media_sha256, media, media_bound_at)
 		VALUES ($1, $2, 'd-1', 'example.social', 'post', 'x', encode(sha256('x'), 'hex'), '2000-01-01', 'UTC', ARRAY[$3],
-		        jsonb_build_array(jsonb_build_object('sha256', $3::text, 'content_type', 'image/png', 'size', 1, 'key', $4::text)), now(), 'owner')
+		        jsonb_build_array(jsonb_build_object('sha256', $3::text, 'content_type', 'image/png', 'size', 1, 'key', $4::text)), now())
 		RETURNING id`, w.other, set, sumHex(outPNGBytes), e.Media[0].Key).Scan(&other); err != nil {
 		t.Fatal(err)
 	}

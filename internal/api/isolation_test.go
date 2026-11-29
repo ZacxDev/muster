@@ -695,7 +695,6 @@ var isolationClasses = map[string]routeClass{
 	"POST /plugin/v1/drafts/{id}/media": classPlugin,
 	// approved content sets (content_sets.go, content_sets_ui.go); the
 	// owner's API routes are classed with the other hook-tier routes above
-	"POST /plugin/v1/content/{id}/media":          classPlugin,
 	"POST /plugins/content-sets/{id}/decide":      classParam,
 	"POST /plugins/content-sets/{id}/suspend":     classParam,
 	"POST /plugins/content-entries/{id}/veto":     classParam,
@@ -2422,11 +2421,10 @@ var sideEffectControlled = map[string]string{
 	"GET /plugins/drafts/{id}/media/{n}": "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"PUT /api/plugins/{id}/deliver-to":   "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	// Approved content sets: B's token cannot create on A's plugin, list A's
-	// sets or bind A's entry; B's plugin cannot bind A's entry.
+	// sets or bind A's entry.
 	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
-	"POST /plugin/v1/content/{id}/media":      "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	// An entry's bound medium: this world binds none, so A's own answer is
 	// the ghost's 404. That another owner's entry's medium is a 404 and the
 	// owner's is served byte for byte is TestTheContentMediaServeIsTheOwners

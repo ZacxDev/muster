@@ -65,6 +65,28 @@ func (w *outboundWorld) createSet(t *testing.T, vetoHours, perDay int, entries .
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The create answer carries the binding and each entry's body hash, so a
+	// client reads them back rather than computing its own (round 0, Q2).
+	var echo struct {
+		SetSHA256 string `json:"set_sha256"`
+		Entries   []struct {
+			Key        string `json:"key"`
+			BodySHA256 string `json:"body_sha256"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &echo); err != nil {
+		t.Fatal(err)
+	}
+	if echo.SetSHA256 == "" || echo.SetSHA256 != plugins.ContentSetSHA256(got) || len(echo.Entries) != len(entries) {
+		t.Fatalf("the create answer's set_sha256 %q / %d entries; want %q / %d", echo.SetSHA256, len(echo.Entries), plugins.ContentSetSHA256(got), len(entries))
+	}
+	for _, e := range echo.Entries {
+		for _, in := range entries {
+			if in.Key == e.Key && e.BodySHA256 != sumHex([]byte(in.Body)) {
+				t.Fatalf("entry %s's echoed body_sha256 %q; want %q", e.Key, e.BodySHA256, sumHex([]byte(in.Body)))
+			}
+		}
+	}
 	return got
 }
 
@@ -191,9 +213,6 @@ func TestAContentEntryIsApprovedWithNoClick(t *testing.T) {
 	if early == 0 {
 		t.Fatalf("file the entry while its set is pending: %s", out)
 	}
-	if !strings.Contains(out, "NOT approved with no click") || !strings.Contains(out, "is pending, not approved") {
-		t.Errorf("the filing's answer does not say the set is pending: %s", out)
-	}
 	if st := w.uploadAndCheck(t, early, img); st != "pending" {
 		t.Fatalf("a draft of a PENDING set's entry, checked: %s; want pending", st)
 	}
@@ -214,9 +233,6 @@ func TestAContentEntryIsApprovedWithNoClick(t *testing.T) {
 	id, out := w.fileEntry(e, body, 1)
 	if id == 0 {
 		t.Fatalf("file the entry: %s", out)
-	}
-	if strings.Contains(out, "NOT approved") {
-		t.Errorf("the filing's answer says it will not be approved: %s", out)
 	}
 	if st := w.uploadAndCheck(t, id, img); st != "approved" {
 		t.Fatalf("the entry's draft, checked: %s; want approved", st)
@@ -534,9 +550,10 @@ func TestContentDeciderRefusal(t *testing.T) {
 
 // TestTheContentRoutesAreOwnerScoped: user 2's personal token cannot create
 // a set on user 1's plugin (no such plugin of theirs), does not see user 1's
-// sets, and cannot bind media to user 1's entry; user 2's plugin cannot bind
-// it either — each the answer a ghost gets. CONTROLS: user 1's token lists
-// the set, and user 1's plugin binds its entry.
+// sets, and cannot bind media to user 1's entry — each the answer a ghost
+// gets. And NO plugin binds an entry's media (round 0, D1): there is no
+// plugin route for it, so even the set's own plugin's token is answered 404.
+// CONTROLS: user 1's token lists the set and binds its entry.
 func TestTheContentRoutesAreOwnerScoped(t *testing.T) {
 	w := newContentWorld(t)
 	cs := w.createSet(t, 0, 1, entry("d-001", "Hello."))
@@ -578,16 +595,16 @@ func TestTheContentRoutesAreOwnerScoped(t *testing.T) {
 	if code := bind("/api/content-entries/"+id+"/media", two); code != http.StatusNotFound {
 		t.Errorf("user 2's token binding user 1's entry: %d; want 404", code)
 	}
-	if code := bind("/plugin/v1/content/"+id+"/media", w.outTok); code != http.StatusNotFound {
-		t.Errorf("user 2's plugin binding user 1's entry: %d; want 404", code)
+	if code := bind("/plugin/v1/content/"+id+"/media", w.tok); code != http.StatusNotFound {
+		t.Errorf("the set's own plugin binding its entry: %d; want 404 (media binding is the owner's alone)", code)
 	}
 	if got, _, _ := w.ps.ContentEntry(w.ctx, e.ID); got.MediaBoundAt != nil {
 		t.Fatal("an outsider's binding reached the entry")
 	}
-	if code := bind("/plugin/v1/content/"+id+"/media", w.tok); code != http.StatusOK {
-		t.Errorf("control: the set's own plugin binding its entry: %d; want 200", code)
+	if code := bind("/api/content-entries/"+id+"/media", connTestHookToken); code != http.StatusOK {
+		t.Errorf("control: the owner binding its entry: %d; want 200", code)
 	}
-	if got, _, _ := w.ps.ContentEntry(w.ctx, e.ID); got.MediaBoundVia == nil || *got.MediaBoundVia != plugins.ContentBoundByPlugin {
-		t.Errorf("the plugin's binding is recorded as %v; want plugin", got.MediaBoundVia)
+	if got, _, _ := w.ps.ContentEntry(w.ctx, e.ID); got.MediaBoundAt == nil || got.MediaBoundBy == nil || *got.MediaBoundBy != 1 {
+		t.Errorf("the owner's binding: bound_at %v by %v; want bound by user 1", got.MediaBoundAt, got.MediaBoundBy)
 	}
 }

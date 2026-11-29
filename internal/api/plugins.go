@@ -179,8 +179,6 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/check", s.requirePluginToken(s.handlePluginDraftCheck, plugins.CapDraftChecks))
 	// An outbound draft's media, uploaded at its check (plugin_outbound.go).
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/media", s.requirePluginToken(s.handlePluginDraftMedia, plugins.CapDraftChecks))
-	// approved content sets (content_sets.go): the set's plugin binds an entry's media
-	mux.HandleFunc("POST "+pluginContentMediaPath, s.requirePluginToken(s.handleContentEntryMediaPlugin, plugins.CapDraftChecks))
 	// Deterministic upstream notices → one task per external key (plugin_tasks.go).
 	// messages OR tasks: the one route a tasks token opens (but /self).
 	mux.HandleFunc("POST "+pluginTasksPath, s.requirePluginToken(s.handlePluginTask, pluginCapFilesTasks))
@@ -340,7 +338,6 @@ var teamPluginRoutes = map[string]bool{
 	"POST /plugin/v1/drafts/claim":                 false,
 	"POST /plugin/v1/drafts/{id}/check":            false,
 	"POST /plugin/v1/drafts/{id}/media":            false,
-	"POST /plugin/v1/content/{id}/media":           false,
 	"POST /plugin/v1/drafts/{id}/renew":            false,
 	"POST /plugin/v1/drafts/{id}/result":           false,
 	"POST /plugin/v1/messages":                     false,

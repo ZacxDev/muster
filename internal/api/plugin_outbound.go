@@ -538,14 +538,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	}
 	if d.ContentEntryID != nil {
 		out["content_entry"] = *d.ContentEntryID
-		if ps, ok := s.contentStore(); ok {
-			if why := ps.ContentFilingNote(s.officerPrincipal(ctx, o.Owner), d, time.Now()); why != "" {
-				out["content_set"] = "NOT approved with no click as things stand (" + why + "): it waits for your owner like any draft."
-			} else {
-				out["content_set"] = "filed for an approved content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
-					"if it is exactly the entry; otherwise it waits for your owner."
-			}
-		}
+		out["content_set"] = "filed for a content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
+			"if every rule of its approved set holds; otherwise it waits for your owner like any draft."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))

@@ -271,8 +271,6 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	{"/plugin/v1/drafts/checks", "", "", http.StatusForbidden, http.MethodGet},
 	{"/plugin/v1/drafts/5/check", `{"sendable":true}`, "", http.StatusForbidden, ""},
 	{"/plugin/v1/drafts/5/media?ref=a/b", "x", "", http.StatusForbidden, ""},
-	// A content entry's media (content_sets.go) need draft_checks too.
-	{"/plugin/v1/content/5/media", "x", "", http.StatusForbidden, ""},
 	// A plugin's chief instructions (plugin_chief_instructions.go) need
 	// chief_extension: this fixture's messages token is refused at the
 	// capability check.

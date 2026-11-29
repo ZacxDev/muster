@@ -38,7 +38,6 @@ var pluginRouteCapabilities = map[string]string{
 	"GET /plugin/v1/drafts/checks":       "draft_checks",
 	"POST /plugin/v1/drafts/{id}/check":  "draft_checks",
 	"POST /plugin/v1/drafts/{id}/media":  "draft_checks",
-	"POST /plugin/v1/content/{id}/media": "draft_checks",
 	"PUT /plugin/v1/chief/instructions":  "chief_extension",
 	// Pairing (plugin_pairing.go): NO plugin token at all — the request
 	// carries none, the poll carries its poll secret.

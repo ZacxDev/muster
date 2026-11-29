@@ -1707,13 +1707,17 @@ officer. It has a title, an expiry (at most **180 days**), a **veto window**
 default **1**). Each entry has a `key` (unique in the set), a `venue`, a
 `target_kind` (`post` only), the exact `body`, the day it may go out
 (`post_on`, `YYYY-MM-DD`, in its IANA time zone `tz`), and its media: their
-SHA-256s, or nothing for **media later**. A body is screened and held to its
+SHA-256s, or nothing for **media later**. A key is 1-64 lower-case letters,
+digits, `.`, `_` and `-`, starting with a letter or digit (so no `/`). A body is screened and held to its
 venue's rules (above) when the set is created, so an entry that could never
 be filed is refused then, naming its key.
 
 1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with a personal
    API token, or `muster content-set put <plugin> --file set.json`. It is
-   **pending**. An officer's or an agent's own door is refused.
+   **pending**. An officer's or an agent's own door is refused. **The answer
+   carries the set's `set_sha256` and each entry's `body_sha256`**, of the
+   body as stored (screened and normalised): a client reads them back and
+   checks the echoed entries rather than computing a hash of its own.
 2. **Decide it**: the content-set card on the Asks page (Approve all or
    Reject, under the 12-hour sign-in rule), or `plugin_content_set_decide`
    relaying the owner's decision from one of their mirrored sessions. The
@@ -1722,10 +1726,10 @@ be filed is refused then, naming its key.
    approves its own set and whoever requested it does not approve it: another
    manager does (refused in internal/api first, and by the `content_set_guard`
    trigger).
-3. **Bind media**: `POST /api/content-entries/{id}/media` (the owner, or
-   `muster content-set media <entry> <file>...`) or
-   `POST /plugin/v1/content/{id}/media` (the set's plugin), multipart, one
-   `media` part per file in order. muster sniffs and hashes the bytes and keeps
+3. **Bind media**: `POST /api/content-entries/{id}/media`, or
+   `muster content-set media <entry> <file>...`: the **owner's alone** (no
+   plugin binds an entry's media), multipart, one `media` part per file in
+   order. muster sniffs and hashes the bytes and keeps
    them under `uploads/plugin-content/` for the owner's thumbnails
    ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
    entry's veto window again** and is audited with who bound it. An entry
@@ -1738,7 +1742,7 @@ be filed is refused then, naming its key.
    outbound draft.
 5. **At the plugin's sendable check** — the first moment the bytes exist —
    muster approves the draft with no click **only if every rule holds**:
-   - the set is approved (not pending, rejected, suspended or closed) and not
+   - the set is approved (not pending, rejected or suspended) and not
      expired;
    - the draft's officer, plugin, venue, kind and body hash are the entry's;
    - today, in the entry's zone, is on or after `post_on`;
@@ -1766,6 +1770,7 @@ fails, it is not offered again (make a new set).
 entry (`plugin_content_entry_veto`, or Veto on the Asks page's review card):
 it is never posted. **Suspend** the set (`plugin_content_set_suspend`, or
 Suspend on the officer's page): it approves nothing more; suspending is final.
+A set has no "closed" status: its expiry ends it.
 Pausing the officer stops it filing at all.
 
 **The binding.** `set_sha256` is the SHA-256 of these lines joined by `\n`:

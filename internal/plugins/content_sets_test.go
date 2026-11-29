@@ -108,7 +108,6 @@ func TestContentAutoApprovalRefusal(t *testing.T) {
 		{"already decided", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.Status = DraftRejected }, "check passed"},
 		{"the set is pending", func(cs *ContentSet, _ *ContentEntry, _ *Draft, _ *time.Time, _ *int) { cs.Status = ContentSetPending }, "is pending, not approved"},
 		{"the set is suspended", func(cs *ContentSet, _ *ContentEntry, _ *Draft, _ *time.Time, _ *int) { cs.Status = ContentSetSuspended }, "is suspended, not approved"},
-		{"the set is closed", func(cs *ContentSet, _ *ContentEntry, _ *Draft, _ *time.Time, _ *int) { cs.Status = ContentSetClosed }, "is closed"},
 		{"the set expired", func(cs *ContentSet, _ *ContentEntry, _ *Draft, now *time.Time, _ *int) { cs.ExpiresAt = *now }, "expired"},
 		{"another entry", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) { d.ContentEntryID = id(99) }, "not filed for this entry"},
 		{"the wrong officer", func(_ *ContentSet, _ *ContentEntry, d *Draft, _ *time.Time, _ *int) {
