@@ -13,12 +13,12 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -517,7 +517,7 @@ func outreachBatchCardHTMLIn(g batchGroup, p cardPlace) string {
 		id := strconv.FormatInt(d.ID, 10)
 		action := "Follow"
 		if t.Kind == plugins.TargetLike {
-			action = "Like " + flows.VisibleEscape(t.Ref) + " of"
+			action = "Like " + textscreen.VisibleEscape(t.Ref) + " of"
 		}
 		reason := ""
 		if d.OutreachReason != nil {
@@ -525,8 +525,8 @@ func outreachBatchCardHTMLIn(g batchGroup, p cardPlace) string {
 		}
 		b.WriteString(`<li class="` + ui.AsksQuoteClass + `" data-outreach-entry="` + id + `" data-outreach-action="` + esc(t.Kind) + `">
 <label class="flex items-center gap-2 text-sm text-fg"><input type="checkbox" name="approve" value="` + id + `" data-outreach-tick>
-<span class="break-all"><span class="font-semibold">` + esc(action) + ` ` + esc(flows.VisibleEscape(entryPerson(c))) + `</span> · ` + esc(d.VenueText()) + `</span></label>
-<span class="break-words text-xs text-fg2" data-outreach-reason>Why: ` + esc(flows.VisibleEscape(reason)) + `</span>
+<span class="break-all"><span class="font-semibold">` + esc(action) + ` ` + esc(textscreen.VisibleEscape(entryPerson(c))) + `</span> · ` + esc(d.VenueText()) + `</span></label>
+<span class="break-words text-xs text-fg2" data-outreach-reason>Why: ` + esc(textscreen.VisibleEscape(reason)) + `</span>
 `)
 		b.WriteString(outreachPersonHTML(c.Person))
 		if m := c.ReplyTo; m != nil {
@@ -579,7 +579,7 @@ func outreachPersonHTML(p *plugins.OutreachPerson) string {
 <span class="flex flex-wrap items-center gap-1.5 text-xs text-fg2"><span class="font-semibold">Their profile</span><span class="` + ui.AsksPillClass + `" data-outreach-untrusted>untrusted</span></span>
 `)
 	if p.Display != "" {
-		b.WriteString(`<span class="break-words text-sm text-fg" data-outreach-person-name>` + esc(flows.VisibleEscape(p.Display)) + `</span>
+		b.WriteString(`<span class="break-words text-sm text-fg" data-outreach-person-name>` + esc(textscreen.VisibleEscape(p.Display)) + `</span>
 `)
 	}
 	if p.Bio != "" {
@@ -587,7 +587,7 @@ func outreachPersonHTML(p *plugins.OutreachPerson) string {
 `)
 	}
 	if p.ProfileURL != "" {
-		b.WriteString(`<span class="break-all text-xs text-fg2" data-outreach-person-url>` + esc(flows.VisibleEscape(p.ProfileURL)) + `</span>
+		b.WriteString(`<span class="break-all text-xs text-fg2" data-outreach-person-url>` + esc(textscreen.VisibleEscape(p.ProfileURL)) + `</span>
 `)
 	}
 	b.WriteString("</div>\n")
