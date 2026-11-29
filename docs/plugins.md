@@ -1233,7 +1233,10 @@ An [outreach batch](#the-outreach-batch) is one officer's day and can mix
 projects, so each of its entries says its own `Project: <name>` (the Drafts
 tab's batch card and an officer chat's batch confirm card), the phone's confirm
 card and its prompt list near the top the projects of the entries the decision
-sends (`Projects: a, b`, with `no project` last when some name none), and
+sends (`Projects: a, b`, with `no project` last when some name none; a
+line too long for the card shows whole names only and ends `…and N more`,
+keeping `no project`; a batch that cannot be read says `Projects: could not be
+read — check the Drafts tab`), and
 `plugin_outbound_batch_get` gives each entry its `project` (no key without one).
 
 🔴 **It is write-once.** The project decides the account the post goes out

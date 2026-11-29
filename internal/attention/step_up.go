@@ -111,8 +111,10 @@ type StepUpCard struct {
 	// the distinct projects of the entries the call sends, "a, b", in the
 	// batch's order — a batch is one officer's day and may mix projects, and
 	// each entry's plugin acts from its own project's account. The owner
-	// reads it near the top of the card they confirm ("Projects: …"). "" for
-	// a batch none of whose sent entries names one, and for every other card
+	// reads it near the top of the card they confirm ("Projects: …"). Its
+	// writer fits it to MaxStepUpProjectsRunes in whole names (the api's
+	// batchProjects), so the cut below never drops "no project". "" for a
+	// batch none of whose sent entries names one, and for every other card
 	// (never with a DraftID).
 	Projects string `json:"projects,omitempty"`
 	// Parts is how many posts an X thread's WHOLE body becomes (counted
