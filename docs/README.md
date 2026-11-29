@@ -114,6 +114,7 @@ it off. The full list of features, with every `.env` line, is
 - [design/switcher-dock.md](design/switcher-dock.md) — proposed: a swipe-up dock that lists the session switcher's views vertically on a phone
 - [design/opencode-first-class.md](design/opencode-first-class.md) — proposed: opencode as a first-class runtime, starting with an API send from the Rendered view
 - [design/officers-first-class.md](design/officers-first-class.md) — slices 0–7 built: the officer-backend contract (`officers.Backend`, capabilities), HQ as one implementation, and a built-in backend in muster's own Postgres
+- [design/officer-backend-boundary.md](design/officer-backend-boundary.md) — proposed: moving the HQ officer backend out of core — an adapter process speaking `officer-backend/v1`, backend tools for HQ's extra verbs, and an external ship gateway, with a phased migration for a live install
 - [design/multi-tenant.md](design/multi-tenant.md) — proposed: one CLI, mirror host or Android app talking to several muster servers
 - [design/web-server-switcher.md](design/web-server-switcher.md) — implemented: the web app's server switcher (a per-origin list, switching by navigation), and what it can and cannot match of the Android app's
 - [design/managed-network.md](design/managed-network.md) — proposed: a managed muster network as an alternative to Tailscale — a blind SNI relay, the server's own certificate, one name per server, Link device by a code the phone shows and the owner's screen's nonce, one free device and a paid tier
