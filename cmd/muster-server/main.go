@@ -153,21 +153,27 @@ const (
 )
 
 func main() {
-	// `muster-server compose-init` (secretfiles.go): the Compose stack's
-	// one-shot. It writes the secret files the rest of this function reads.
+	// `muster-server compose-init` (secretfiles.go): the one-shot of the
+	// Compose files from before the server generated its own secrets. Kept, as
+	// it was, so an older docker-compose.yml runs a newer image.
 	if len(os.Args) > 1 && os.Args[1] == "compose-init" {
 		os.Exit(runComposeInit(os.Args[2:], osGetenv, os.Stdout, os.Stderr))
 	}
 	// Every _FILE twin resolved (secretfiles.go), for every command below: the
 	// mirror-token admin and the account commands need DATABASE_URL as much as
-	// the server does.
-	getenv, err := withSecretFiles(osGetenv)
+	// the server does. With MUSTER_STATE_DIR, a generated secret's _FILE
+	// defaults to its file there (bootsecrets.go), for every command alike.
+	envWithPaths := osGetenv
+	if dir := strings.TrimSpace(osGetenv(envStateDir)); dir != "" {
+		envWithPaths = bootSecretPaths(osGetenv, dir)
+	}
+	getenv, err := withSecretFiles(envWithPaths)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "show-secret" {
-		os.Exit(runShowSecret(os.Args[2:], osGetenv, os.Stdout, os.Stderr))
+		os.Exit(runShowSecret(os.Args[2:], envWithPaths, os.Stdout, os.Stderr))
 	}
 	// `muster-server healthcheck` (selfcmds.go): no database, no configuration.
 	// Before the account-command catch-all below, which would otherwise read it
@@ -193,11 +199,27 @@ func main() {
 		os.Exit(runAccountCommand(context.Background(), os.Args[1:], getenv, os.Stdout, os.Stderr))
 	}
 
+	// The server's own secrets (bootsecrets.go): with MUSTER_STATE_DIR, each
+	// missing one is generated once, after the whole configuration is checked
+	// against the result and before anything reads it. A refusal writes nothing.
+	getenv, generated, err := ensureBootSecrets(osGetenv)
+	if err != nil {
+		logger.Fatalf("config: %v", err)
+	}
+	if line := generated.logLine(); line != "" {
+		logger.Print(line)
+	}
+
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		logger.Fatalf("config: %v", err)
 	}
 	if err := cfg.validate(); err != nil {
+		logger.Fatalf("config: %v", err)
+	}
+	// DATABASE_URL_FILE beside DATABASE_URL: the login to fall back on
+	// (dbconnect.go, connectDatabase).
+	if cfg.DatabaseFallback, err = databaseFallback(osGetenv, os.ReadFile); err != nil {
 		logger.Fatalf("config: %v", err)
 	}
 
@@ -376,11 +398,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	}
 
 	if cfg.Database != "" {
-		pool, err := connectDB(ctx, cfg.Database, logger)
+		pool, source, err := connectDatabase(ctx, cfg, logger)
 		if err != nil {
 			return nil, fmt.Errorf("db connect: %w", err)
 		}
 		a.pool = pool
+		ext.DatabaseSource = source
 		if err := db.Migrate(ctx, pool, logger); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("db migrate: %w", err)

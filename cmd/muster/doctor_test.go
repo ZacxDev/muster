@@ -171,7 +171,7 @@ func healthyMuster() *fakeMuster {
 		pushKey:      "BPUBLICKEY",
 		report: map[string]any{
 			"auth_mode": "password", "hook_token_armed": true,
-			"push": true, "dictation": true, "public_url": "",
+			"push": true, "dictation": true, "public_url": "", "database": "DATABASE_URL",
 			"mirror": map[string]any{"enabled": true, "hosts": []any{
 				map[string]any{"host": "alpha", "token": true, "online": true, "interactive": true},
 				map[string]any{"host": "beta", "token": true, "online": true, "interactive": false},
@@ -581,7 +581,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "15 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "16 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -946,7 +946,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "15 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "16 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1416,5 +1416,33 @@ func TestDoctorMacFixesCarryTheJoinURL(t *testing.T) {
 				t.Fatalf("mcp-endpoint fix = %q, want %q", got.Fix, c.want)
 			}
 		})
+	}
+}
+
+// TestDoctorReportsWhichDatabaseLoginTheServerUsed: the server's report names
+// the login it reached Postgres with. DATABASE_URL is a PASS saying so; the
+// fallback (Postgres refused the socket login, muster-init's kept password
+// worked) is a PASS that says it was the fallback; a server that predates the
+// field is a SKIP, never a FAIL.
+func TestDoctorReportsWhichDatabaseLoginTheServerUsed(t *testing.T) {
+	for _, c := range []struct {
+		source any
+		want   doctorStatus
+		says   string
+	}{
+		{"DATABASE_URL", statusPass, "connected with DATABASE_URL"},
+		{"DATABASE_URL_FILE (fallback)", statusPass, "the fallback"},
+		{nil, statusSkip, "predates"},
+	} {
+		m := healthyMuster()
+		if c.source == nil {
+			delete(m.report, "database")
+		} else {
+			m.report["database"] = c.source
+		}
+		got := runDoctorAgainst(t, m, healthySystem(), doctorOpts{}).check("database")
+		if got.Status != c.want || !strings.Contains(got.Detail, c.says) {
+			t.Errorf("database %v: %+v, want %s saying %q", c.source, got, c.want, c.says)
+		}
 	}
 }
