@@ -68,6 +68,7 @@ GET /api/officers/runtime-options	csp1	pp2
 GET /api/officers/types	csp1	pp2
 GET /api/officers/types/{key}	csp1	pp2
 GET /api/openrouter/models	csp1	pp2
+GET /api/pages/{id}/responses	csp1	pp2
 GET /api/pr-sessions	csp1	pp2
 GET /api/projects	csp1	pp2
 GET /api/push/vapid-public-key	csp1	pp2

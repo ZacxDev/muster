@@ -181,7 +181,11 @@ type uploadReply struct {
 	Preview     string `json:"preview"`
 	Revoke      string `json:"revoke"`
 	Line        string `json:"line"`
-	Expires     string `json:"expires"`
+	// Chip is the transcript's chip for Line, as HTML (ui.AttachmentChipHTML):
+	// what the composer's pending bubble draws while the message is on its way,
+	// so it shows the attachment exactly as the row that replaces it will.
+	Chip    string `json:"chip"`
+	Expires string `json:"expires"`
 }
 
 // handleUpload is POST /uploads: one multipart `file` part, streamed to the
@@ -282,7 +286,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			ID: st.PublicID, Name: st.Name, Filename: st.Filename, ContentType: st.ContentType, Size: st.Size,
 			SizeLabel: uploads.HumanSize(st.Size), Image: uploads.InlineImage(st.ContentType),
 			Preview: ui.UploadFilePath(st.PublicID), Revoke: ui.UploadRevokePath(st.PublicID),
-			Line: st.Line, Expires: st.ExpiresAt.UTC().Format(time.RFC3339),
+			Line: st.Line, Chip: ui.AttachmentChipHTML(st.Line), Expires: st.ExpiresAt.UTC().Format(time.RFC3339),
 		})
 		return
 	}
