@@ -445,6 +445,22 @@ func crossHost(req *http.Request, loc string) bool {
 	return u.Host != req.URL.Host
 }
 
+// browserListenerRefusedField is the JSON key muster's browser listener sets
+// to true on its refusal. The server owns the spelling as
+// api.BrowserListenerRefusedField; TestTheBrowserListenerMarkerMatchesTheServer
+// pins the two together.
+const browserListenerRefusedField = "browser_listener_refused"
+
+// browserListenerRefusal reports whether body is that refusal.
+func browserListenerRefusal(body []byte) bool {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	v, _ := m[browserListenerRefusedField].(bool)
+	return v
+}
+
 // hookUnarmedField is the JSON key a fail-closed server surface sets on its 503.
 // The server owns the spelling as api.HookUnarmedField; this binary does not
 // import internal/api, so the two are pinned together by a test rather than by

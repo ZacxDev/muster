@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 )
@@ -336,5 +339,64 @@ func TestTheServedHandlerAppliesTheBrowserListenerRule(t *testing.T) {
 					l.name, c.method, c.path, got, rec.Code, rec.Body.String(), want)
 			}
 		}
+	}
+}
+
+// TestABrowserListenerRefusalCarriesItsMarker: the refusal's body sets
+// BrowserListenerRefusedField to true, the field muster-mirror and `muster
+// doctor` branch on.
+func TestABrowserListenerRefusalCarriesItsMarker(t *testing.T) {
+	s := New(nil, AuthConfig{Mode: AuthModeGoTrue, HookToken: pHookToken}, log.New(io.Discard, "", 0))
+	rec, _ := serveRec(t, BrowserListener(s.Handler()), httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusForbidden ||
+		body[BrowserListenerRefusedField] != true || body["error"] != BrowserListenerRefusal {
+		t.Fatalf("status %d body %q; want 403 with %q true and the refusal sentence", rec.Code, rec.Body.String(), BrowserListenerRefusedField)
+	}
+}
+
+// TestTheBrowserListenerRefusalLogIsOnceAMinutePerRoute: 100 refused requests
+// on each of two credential-free routes write one line per route; a minute
+// later the next refusal writes one more, naming how many were skipped.
+func TestTheBrowserListenerRefusalLogIsOnceAMinutePerRoute(t *testing.T) {
+	logs := &bytes.Buffer{}
+	s := New(nil, AuthConfig{Mode: AuthModeGoTrue, HookToken: pHookToken}, log.New(logs, "", 0))
+	clock := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return clock }
+	h := BrowserListener(s.Handler())
+	routes := []string{"/readyz", "/llm/anything"}
+	hit := func(path string) {
+		rec, _ := serveRec(t, h, httptest.NewRequest(http.MethodGet, path, nil))
+		if !isBrowserRefusal(rec) {
+			t.Fatalf("%s: status %d %q; want the browser refusal", path, rec.Code, rec.Body.String())
+		}
+	}
+	lines := func(route string) int {
+		n := 0
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.HasPrefix(l, BrowserListenerRefusalLogPrefix) && strings.Contains(l, "the route "+route) {
+				n++
+			}
+		}
+		return n
+	}
+	for i := 0; i < 100; i++ {
+		for _, p := range routes {
+			hit(p)
+		}
+		clock = clock.Add(100 * time.Millisecond) // 10s in all: inside one minute
+	}
+	for _, route := range []string{"GET /readyz", "/llm/"} {
+		if n := lines(route); n != 1 {
+			t.Fatalf("100 refusals of %s in 10s wrote %d log lines; want 1\n%s", route, n, logs.String())
+		}
+	}
+	clock = clock.Add(time.Minute)
+	hit("/readyz")
+	if n := lines("GET /readyz"); n != 2 || !strings.Contains(logs.String(), "(99 more like it in the last minute not logged)") {
+		t.Fatalf("a refusal a minute later: %d lines; want 2, the second naming 99 skipped\n%s", n, logs.String())
+	}
+	if n := lines("/llm/"); n != 1 {
+		t.Fatalf("another route's refusal moved /llm/'s count to %d", n)
 	}
 }

@@ -152,6 +152,8 @@ type fakeMuster struct {
 	// heldUnknown: /mirror/host answers held_unknown for any request not
 	// presenting heldCode (#688 round 1, Y1).
 	heldUnknown bool
+	// browserPort: /mirror/host answers muster's browser-listener refusal.
+	browserPort bool
 }
 
 // fakeMirrorToken is the mirror token runDoctorAgainst writes for the machine.
@@ -234,6 +236,8 @@ func (f *fakeMuster) handler() http.Handler {
 			want = fakeMirrorToken
 		}
 		switch {
+		case f.browserPort:
+			writeJSON(w, http.StatusForbidden, `{"browser_listener_refused":true,"error":"this is muster's browser port"}`)
 		case f.noHostRoute:
 			http.NotFound(w, r)
 		case r.Header.Get("Authorization") != "Bearer "+want:
@@ -632,6 +636,7 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 		{check: "this-host", why: "not connected", breakM: func(m *fakeMuster) { m.hostOnline = false }, detail: "holds no connection"},
 		{check: "this-host", why: "empty token file", opts: doctorOpts{tokenFile: "EMPTY"}, detail: "missing or empty"},
 		{check: "this-host", why: "route absent", breakM: func(m *fakeMuster) { m.noHostRoute = true }, detail: "has no /mirror/host"},
+		{check: "this-host", why: "the browser port", breakM: func(m *fakeMuster) { m.browserPort = true }, detail: "is muster's public browser port"},
 		{check: "mirror-service", why: "unit inactive", breakS: func(s *fakeSystem) { s.unitState, s.unitErr = "inactive", true }, detail: "is inactive"},
 		{check: "mirror-service", why: "unit failed", breakS: func(s *fakeSystem) { s.unitState, s.unitErr = "failed", true }, detail: "is failed"},
 		{check: "mirror-service", why: "launchd not loaded", breakS: func(s *fakeSystem) { s.goos = "darwin" }, detail: "not loaded"},

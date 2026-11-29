@@ -112,8 +112,8 @@ muster-mirror -url https://muster-machine.example.com -token-file ~/.config/must
 browser address. The browser listener refuses mirror host tokens and the mirror
 hub outright ([architecture.md](architecture.md#the-browser-listener)), so a
 mirror pointed at it is answered 403. A host that is not on muster's network
-(a laptop away from home, say) reaches the main port over a private network:
-a VPN or mesh such as WireGuard, Tailscale or Nebula. muster-mirror refuses a
+(a laptop away from home, say) reaches the main port over a private network
+such as a VPN or mesh. muster-mirror refuses a
 plain `http://` URL on another machine (it would send the token in cleartext;
 `-allow-http` is for tests), so put TLS in front of the main port on that
 network, as the example's `muster-machine.example.com` stands for. Do not

@@ -759,6 +759,11 @@ func (d *doctorRun) checkThisHost(ctx context.Context) {
 		HeldUnknown bool   `json:"held_unknown"`
 	}
 	switch {
+	case resp.StatusCode == http.StatusForbidden && browserListenerRefusal(body):
+		d.add(name, statusFail, server+" is muster's public browser port, which refuses every mirror host whatever its token; "+
+			"mirror hosts must use the main port over a private network",
+			"set MUSTER_MIRROR_URL in "+d.mirrorEnv+" to muster's main (machine) port, reached over a VPN or mesh with TLS in front, "+
+				"and restart muster-mirror; then run doctor with --api-url naming it")
 	case resp.StatusCode == http.StatusUnauthorized:
 		d.add(name, statusFail, "the server refused this machine's mirror token: it does not know it, or it was revoked",
 			"on the server, `docker compose exec -T muster /muster-server mirror token ls` shows this host's tokens; "+

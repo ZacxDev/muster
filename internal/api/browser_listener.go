@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"sync"
 
 	"github.com/ZacxDev/muster/internal/authz"
 )
@@ -147,6 +148,13 @@ const BrowserListenerRefusal = "this is muster's browser port: it serves browser
 	"personal (mst_) and device tokens and share links; machine credentials and machine routes are served " +
 	"on the main port"
 
+// BrowserListenerRefusedField is the JSON key every browser-listener refusal
+// sets to true: the ONE thing a client branches on to tell "this is the browser
+// port, use the main one" from a bad credential (muster-mirror, `muster doctor`).
+// The clients do not import this package; a test pins each one's spelling to
+// this constant.
+const BrowserListenerRefusedField = "browser_listener_refused"
+
 // BrowserListenerRefusalLogPrefix prefixes the log line every browser-listener
 // refusal writes: the line to grep for when a client is still pointed at the
 // wrong port.
@@ -158,10 +166,43 @@ func (s *Server) browserServes(g browserGrant) bool {
 }
 
 // refuseOnBrowserListener writes the browser listener's one refusal.
+//
+// 🔴 ITS LOG LINE IS AT MOST ONE A MINUTE PER what (a route pattern or a door,
+// so the key set is bounded by the route table, never by what a caller
+// sends). A refused route takes no credential (/readyz, /llm/…), so an
+// unthrottled line per request would let anyone on the internet fill the log.
+// The first refusal of a minute is logged with the count skipped since.
 func (s *Server) refuseOnBrowserListener(w http.ResponseWriter, r *http.Request, what string) {
-	s.logger.Printf(BrowserListenerRefusalLogPrefix+"refusing %s %s from %s: %s is not served on the browser listener",
-		r.Method, accessLogPath(r.URL), clientIP(r), what)
-	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": BrowserListenerRefusal})
+	s.browserRefusalLog(what).do(s.now(), func(suppressed int) {
+		s.logger.Printf(BrowserListenerRefusalLogPrefix+"refusing %s %s from %s: %s is not served on the browser listener%s",
+			r.Method, accessLogPath(r.URL), clientIP(r), what, suppressedNote(suppressed))
+	})
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": BrowserListenerRefusal, BrowserListenerRefusedField: true})
+}
+
+// browserRefusalLogs is one everyMinute per refused route or door.
+//
+// ⚠ A LOCAL LIMITER, NOT A SHARED ONE. It reuses everyMinute (known_device.go)
+// under a per-key map; once the sign-in throttle work lands a shared
+// rate-limited logger, this map should move onto it.
+type browserRefusalLogs struct {
+	mu   sync.Mutex
+	byWh map[string]*everyMinute
+}
+
+func (s *Server) browserRefusalLog(what string) *everyMinute {
+	l := &s.browserRefusals
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byWh == nil {
+		l.byWh = map[string]*everyMinute{}
+	}
+	e := l.byWh[what]
+	if e == nil {
+		e = &everyMinute{}
+		l.byWh[what] = e
+	}
+	return e
 }
 
 // refuseDoorOnBrowserListener answers 403 and reports true when a request on

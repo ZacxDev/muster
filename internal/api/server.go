@@ -455,6 +455,9 @@ type Server struct {
 	serverTasks serverTaskLimit
 	// ownersChecks is a server app's POST /plugin/v1/owners/check cap.
 	ownersChecks ownersCheckLimit
+	// browserRefusals throttles the browser listener's refusal log line,
+	// one a minute per route or door (browser_listener.go).
+	browserRefusals browserRefusalLogs
 	// pushOffLogged: the "push is not configured" drop has been logged once
 	// (logPushOff). On a server with no push at all every notification is
 	// dropped, so it is said once rather than once per notification.
