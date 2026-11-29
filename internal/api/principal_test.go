@@ -201,6 +201,9 @@ var routeVias = map[authz.Via][]string{
 		"GET /notify/open",
 		"GET /pages/{id}/versions/{v}/content",
 		"GET /pages/{id}/responses/{rid}/raw",
+		// A page's responses for the owner's script (page_responses_api.go):
+		// the session is one of its two doors, a personal token the other.
+		"GET /api/pages/{id}/responses",
 		"POST /pages/{id}/versions/{v}/submit",
 		"POST /pages/{id}/versions/{v}/upload",
 		"POST /pages/{id}/versions/{v}/feedback",
@@ -653,6 +656,9 @@ var routeVias = map[authz.Via][]string{
 	// hook-tier wrapper takes one first) plus the token API, acting as its
 	// owner — user 1 here, because principalAPITokens says so.
 	authz.ViaToken: {
+		// A page's responses for the owner's script (page_responses_api.go):
+		// this door and the session only; the hook token is refused 403.
+		"GET /api/pages/{id}/responses",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",

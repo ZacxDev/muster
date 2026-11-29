@@ -129,6 +129,9 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pagesPath+"/{id}/versions/{v}/content", s.requireSession(s.handlePageVersionContent))
 	// An admin's download of one response's stored form (its raw ⓘ, cut).
 	mux.HandleFunc("GET "+pagesPath+"/{id}/responses/{rid}/raw", s.requireSession(s.handlePageResponseRaw))
+	// A script of the owner's reads the responses (page_responses_api.go):
+	// the owner's personal token or session only, never the hook token.
+	mux.HandleFunc("GET "+pageResponsesAPIPath, s.requirePageOwnerCredential(s.handlePageResponsesAPI))
 	// The owner's own responses from their view: their session and muster's
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))

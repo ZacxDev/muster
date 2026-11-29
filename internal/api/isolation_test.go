@@ -897,23 +897,26 @@ var isolationClasses = map[string]routeClass{
 	"GET /pages/{id}/preview":                          classParam,
 	"GET /pages/{id}/versions/{v}/content":             classParam,
 	"GET /pages/{id}/responses/{rid}/raw":              classParam,
-	"POST /pages/{id}/versions/{v}/submit":             classParam,
-	"POST /pages/{id}/versions/{v}/feedback":           classParam,
-	"POST /pages/{id}/versions/{v}/upload":             classParam,
-	"GET /pages/{id}/versions/{v}/assets/{asset}":      classParam,
-	"POST /pages/{id}/links/{link}/revoke":             classParam,
-	"POST /pages/{id}/share":                           classParam,
-	"POST /pages/{id}/share/rotate":                    classParam,
-	"POST /pages/{id}/share/revoke":                    classParam,
-	"GET /pages/{id}/card":                             classParam,
-	"POST /pages/{id}/rollback":                        classParam,
-	"POST /pages/{id}/delete":                          classParam,
-	"GET /s/{token}":                                   classPublic,
-	"GET /s/{token}/content":                           classPublic,
-	"POST /s/{token}/submit":                           classPublic,
-	"POST /s/{token}/feedback":                         classPublic,
-	"POST /s/{token}/upload":                           classPublic,
-	"GET /s/{token}/assets/{asset}":                    classPublic,
+	// A script of the owner's reads a page's responses (page_responses_api.go):
+	// a personal token or the session; another user's page is a 404.
+	"GET /api/pages/{id}/responses":               classParam,
+	"POST /pages/{id}/versions/{v}/submit":        classParam,
+	"POST /pages/{id}/versions/{v}/feedback":      classParam,
+	"POST /pages/{id}/versions/{v}/upload":        classParam,
+	"GET /pages/{id}/versions/{v}/assets/{asset}": classParam,
+	"POST /pages/{id}/links/{link}/revoke":        classParam,
+	"POST /pages/{id}/share":                      classParam,
+	"POST /pages/{id}/share/rotate":               classParam,
+	"POST /pages/{id}/share/revoke":               classParam,
+	"GET /pages/{id}/card":                        classParam,
+	"POST /pages/{id}/rollback":                   classParam,
+	"POST /pages/{id}/delete":                     classParam,
+	"GET /s/{token}":                              classPublic,
+	"GET /s/{token}/content":                      classPublic,
+	"POST /s/{token}/submit":                      classPublic,
+	"POST /s/{token}/feedback":                    classPublic,
+	"POST /s/{token}/upload":                      classPublic,
+	"GET /s/{token}/assets/{asset}":               classPublic,
 
 	// Needs you (officer_needs_you.go): {item} is a refusal of A's officer.
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
@@ -1981,7 +1984,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.ask, 10)
 	case path == "/pages/{id}/delete":
 		id = strconv.FormatInt(o.pageDel, 10)
-	case strings.HasPrefix(path, "/pages/{id}"):
+	case strings.HasPrefix(path, "/pages/{id}") || strings.HasPrefix(path, "/api/pages/{id}"):
 		id = strconv.FormatInt(o.page, 10)
 	case strings.HasPrefix(path, "/teams/{id}") || strings.HasPrefix(path, "/account/teams/{id}"):
 		id = strconv.FormatInt(o.team, 10)

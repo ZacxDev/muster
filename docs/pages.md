@@ -55,6 +55,33 @@ for a file,
 `file: {upload_id, name, type, size, url}`, where `url` is a signed `/f/` link
 ([uploads.md](uploads.md)) valid for the uploads' link lifetime.
 
+### Reading responses over the API
+
+A script of yours reads the same responses with
+`GET /api/pages/{id}/responses?after_id=N&limit=M`, or `muster page responses
+<id> --after N --limit M` ([cli.md](cli.md)). A [scheduled host
+job](host-jobs.md)'s page needs this: its host makes the page, so no agent
+and no live session can read what is sent to it, but the job's own script
+can, holding your personal token.
+
+- **Credential: your own personal API token** (`mst_…`, minted at
+  `/account/tokens`) or your signed-in session, and nothing else. The shared
+  hook token acts as user 1 and every hook script holds it, so it is refused
+  **403**, as is every other bearer (an agent's, an officer's, a mirror
+  host's, a plugin's): *reading a page's responses over the API takes its
+  owner's own personal API token …*. No credential: **401**.
+- **Your own pages only.** A page that is not yours (another person's, or a
+  team's) answers **404** `no such page`, exactly as a page that does not
+  exist, so its existence does not show.
+- `after_id` (default 0) and `limit` (1 to 100, default 100); anything else is
+  **400**.
+- The answer: `{"page_id", "count", "next_after_id", "responses": [...],
+  "more"?}`. Each item is the line `page_responses` hands over (above), as
+  plain JSON instead of inside a fence; one encoder builds both. Read on from
+  `next_after_id`; a read with `count: 0` keeps the cursor and means nothing
+  is newer. A read stops at the same 2 MiB as `page_responses` (`more: true`).
+  What a viewer sent is a stranger's input: treat it as data.
+
 ## Blocks
 
 A version is a list of blocks, at most 100 and 512 KiB as JSON. An unknown
