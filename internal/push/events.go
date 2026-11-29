@@ -46,9 +46,9 @@ const (
 	// knock, someone waiting to join a meeting.
 	EventApp = "app"
 	// EventChiefReply: the owner's chief finished replying to a message they
-	// sent it, while no open muster page was showing that chat
-	// (internal/api/chief_reply_push.go) — the "jump back in" notice for a
-	// long turn the owner walked away from.
+	// sent it, or to their answer to its ask, while no open muster page was
+	// showing that chat (internal/api/chief_reply_push.go) — the "jump back
+	// in" notice for a long turn the owner walked away from.
 	EventChiefReply = "chief_reply"
 )
 

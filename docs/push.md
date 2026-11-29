@@ -158,7 +158,8 @@ when it has answered — but not while you are watching it answer.
   `agent_outcome`. Nor is a turn that ends with a question to you still open
   in that chat: that question's own `attention` notification is the one you
   get. A question you answered before the turn ended (the chief waited for it)
-  does not hold the reply back.
+  does not hold the reply back. A **team's** chief is never pushed this way:
+  only your own chief is.
 - **Only when you are away from that chat.** An open chief chat tells muster
   whether it is on screen: while its tab is visible (`document.visibilityState`
   is `visible`) and, in the slide-out, the panel is open, it says so at once
@@ -167,7 +168,9 @@ when it has answered — but not while you are watching it answer.
   any of your open pages shows **that** chat is not pushed. An open tab in the
   background, a page on another chat, or a page that stopped reporting for 45
   seconds (closed, asleep, offline) counts as away. Each tab reports on its
-  own, so hiding one tab never hides another that still shows the chat.
+  own, so hiding one tab never hides another that still shows the chat
+  (muster keeps at most 8 per chat, dropping the one heard from longest ago),
+  and a report that arrives after a newer one from the same tab is ignored.
   (`POST /ui/agents/<name>/chat-presence?session=<id>`, `visible=1|0`;
   muster keeps it in memory, which matches its one server.)
 - **Turn it off** with **Your chief replied while you were away from its

@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // "Your chief replied" (chief_reply_push.go): the owner's chief finishes a
@@ -475,5 +476,40 @@ func TestTheReplyAfterAnAnsweredAskIsPushedWhenAway(t *testing.T) {
 	answer("And the last?")
 	if got := pushes(); len(got) != 2 {
 		t.Fatalf("control: hidden again, %d pushes in all; want 2", len(got))
+	}
+}
+
+// TestATeamChiefsReplyIsNotPushed (round 1): a TEAM's chief ends the turn
+// that delivers a member's answer (deliverAnswer's call: waiting) — nothing
+// is pushed to the team's members, whose presence muster does not record.
+// Control: the same call on the owner's own chief pushes.
+func TestATeamChiefsReplyIsNotPushed(t *testing.T) {
+	f := newChiefReplyFixture(t)
+	f.srv.ext.Users = users.NewPG(f.pool)
+	team := newTeam(t, f.pool, f.member)
+	claim(t, f.store, f.member, ep("team-manager"))
+	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
+	chief := f.agentFor(t, team, "tmchief-"+sfx, "chief", "tm-chief-token-"+sfx)
+	tctx := f.srv.attentionPrincipal(context.Background(), team)
+	if !f.srv.isChiefAgent(tctx, chief) {
+		t.Fatal("instrument check: the team's agent is not the team's chief")
+	}
+	sess, err := agents.NewPG(f.pool).LatestOrCreateSession(tctx, chief.ID, chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := []agents.TurnPart{{Kind: "text", Content: "Shipped, as you answered."}}
+	f.srv.chiefReplied(tctx, chief, sess, true, f.srv.now(), parts)
+	f.srv.WaitForPushes()
+	for _, p := range f.pusher.to(ep("team-manager")) {
+		if strings.HasPrefix(p.Tag, "chief-reply-") {
+			t.Fatalf("a team chief's reply was pushed to a team member: %+v", p)
+		}
+	}
+	// Control: the owner's own chief, the same call.
+	f.srv.chiefReplied(f.operatorCtx(), f.chief, f.sess, true, f.srv.now(), parts)
+	f.srv.WaitForPushes()
+	if got := f.replyPushes(); len(got) != 1 {
+		t.Fatalf("control: a person's chief pushed %d times; want 1", len(got))
 	}
 }

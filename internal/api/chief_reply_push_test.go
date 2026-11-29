@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/push"
@@ -65,5 +67,61 @@ func TestTheChiefReplyPreviewRedactsSecrets(t *testing.T) {
 	got := chiefReplyPreview([]agents.TurnPart{{Kind: "text", Content: "Set the token to " + tok + " and redeploy."}})
 	if strings.Contains(got, tok) || strings.Contains(got, "ghp_") || got != "Set the token to «redacted» and redeploy." {
 		t.Fatalf("preview = %q; want the token redacted", got)
+	}
+}
+
+// TestAChatKeepsAtMostEightClients (round 1): a ninth client on one chat drops
+// the one heard from longest ago — here the only VISIBLE one, so the chat
+// reads away; another chat's clients are untouched; and an expired client of
+// any chat is swept by a later write once chatPresenceSweepEvery has passed.
+func TestAChatKeepsAtMostEightClients(t *testing.T) {
+	var c chiefReplyState
+	t0 := time.Unix(1_800_000_000, 0)
+	k, other := presenceChat{1, 10}, presenceChat{1, 11}
+	c.setPresence(other, "o", 0, true, t0)
+	c.setPresence(k, "c0", 0, true, t0)
+	for i := 1; i < chatPresenceClientsPerChat; i++ {
+		c.setPresence(k, "c"+strconv.Itoa(i), 0, false, t0.Add(time.Duration(i)*time.Millisecond))
+	}
+	if n := c.clients(1, 10); n != chatPresenceClientsPerChat || !c.viewing(1, 10, t0.Add(time.Second)) {
+		t.Fatalf("instrument check: %d clients, viewing %v; want %d and true", n, c.viewing(1, 10, t0.Add(time.Second)), chatPresenceClientsPerChat)
+	}
+	c.setPresence(k, "c-new", 0, false, t0.Add(time.Second))
+	if n := c.clients(1, 10); n != chatPresenceClientsPerChat {
+		t.Fatalf("a ninth client: %d kept; want the cap, %d", n, chatPresenceClientsPerChat)
+	}
+	if c.viewing(1, 10, t0.Add(2*time.Second)) {
+		t.Fatal("the oldest client (the visible one) was not the one dropped")
+	}
+	if c.clients(1, 11) != 1 || !c.viewing(1, 11, t0.Add(2*time.Second)) {
+		t.Fatal("another chat's client was dropped by this chat's cap")
+	}
+	// A write long after: every expired client of every chat is swept.
+	later := t0.Add(chatPresenceSweepEvery + chatPresenceTTL + time.Second)
+	c.setPresence(presenceChat{2, 20}, "x", 0, true, later)
+	if c.clients(1, 10) != 0 || c.clients(1, 11) != 0 {
+		t.Fatalf("expired clients kept after the sweep: %d, %d", c.clients(1, 10), c.clients(1, 11))
+	}
+}
+
+// TestALateReportDoesNotUndoANewerOne: a client's "visible" (seq 1) arriving
+// after its "hidden" (seq 2) is dropped: the chat stays away. seq 0 is
+// unordered and always taken.
+func TestALateReportDoesNotUndoANewerOne(t *testing.T) {
+	var c chiefReplyState
+	t0 := time.Unix(1_800_000_000, 0)
+	k := presenceChat{1, 10}
+	c.setPresence(k, "tab", 2, false, t0)
+	c.setPresence(k, "tab", 1, true, t0.Add(time.Millisecond))
+	if c.viewing(1, 10, t0.Add(time.Second)) {
+		t.Fatal("a late visible report (seq 1) undid the newer hidden one (seq 2)")
+	}
+	c.setPresence(k, "tab", 3, true, t0.Add(2*time.Millisecond))
+	if !c.viewing(1, 10, t0.Add(time.Second)) {
+		t.Fatal("control: a newer visible report (seq 3) was not taken")
+	}
+	c.setPresence(k, "tab", 0, false, t0.Add(3*time.Millisecond))
+	if c.viewing(1, 10, t0.Add(time.Second)) {
+		t.Fatal("an unordered (seq 0) hidden report was not taken")
 	}
 }

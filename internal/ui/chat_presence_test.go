@@ -40,6 +40,7 @@ func TestTheChatScriptReportsVisibilityOnly(t *testing.T) {
 		"window.addEventListener('pagehide', onHide);",
 		"window.addEventListener('pageshow', onVis);",
 		"if (last) post(false);",
+		"body.set('seq', String(++seq));",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the chat script lacks %q", want)

@@ -27,15 +27,21 @@ import (
 // callers are the turns the owner is WAITING on, and each says so:
 //
 //	runEnteredTurn  a line the OWNER typed in a chief chat (typedBy is the
-//	                owner, no view subject) — the socket, the composer, the
-//	                view door
+//	                owner, no view subject) — the chat socket and the
+//	                composer; NOT a line typed from a session's view (the view
+//	                door passes a subject, and that page reports no presence)
 //	deliverAnswer   the owner's ANSWER to the chief's ask, delivered as a turn
 //	                (attention_delivery.go; operator decision on #1092)
 //
 // A turn muster started on its own (a nudge, a hand-back, a routed message,
 // the fresh-primary handover) is not one of them. And:
 //
-//   - the agent is the owner's CHIEF;
+//   - the agent is a PERSON's chief. 🔴 A TEAM's chief is never pushed: its
+//     push would fan out to every operator and manager of the team
+//     (goNotify's team fan-out), none of whom presence is recorded for, so it
+//     could not be suppressed — and the typed path never reaches a team chief
+//     anyway (its typer is a member, not the owner). One rule for both
+//     callers (ownerIsTeam, read fails closed: no push);
 //   - the turn did not end in an error (a failed turn is already pushed by
 //     the outcome tracker, agent_outcome.go: never two);
 //   - no ask the chief filed in THIS chat during the turn is still OPEN when
@@ -72,19 +78,32 @@ const (
 	chiefReplyNoPreview = "Open the chat to read it."
 	// chatPresenceClientMax bounds the page's client id.
 	chatPresenceClientMax = 64
+	// chatPresenceClientsPerChat bounds the clients kept for one chat: past
+	// it, the one heard from longest ago is dropped.
+	chatPresenceClientsPerChat = 8
+	// chatPresenceSweepEvery is how often a write also drops every expired
+	// client of every chat (not on every write: that is the whole map under
+	// the lock).
+	chatPresenceSweepEvery = chatPresenceTTL
 )
 
-// chatPresenceKey is one client (one chat script instance) on one chat.
-type chatPresenceKey struct {
-	agent, session int64
-	client         string
+// presenceChat is one chat of one agent.
+type presenceChat struct{ agent, session int64 }
+
+// chatClient is one client's (one chat script instance's) last report.
+type chatClient struct {
+	at      time.Time
+	seq     int64
+	visible bool
 }
 
 // chiefReplyState is the push's in-process state.
 type chiefReplyState struct {
 	mu sync.Mutex
-	// seen is when each visible client last said so.
-	seen map[chatPresenceKey]time.Time
+	// seen is each chat's clients' last reports, kept (hidden ones too, so an
+	// older report arriving late is told apart) until chatPresenceTTL.
+	seen      map[presenceChat]map[string]chatClient
+	lastSweep time.Time
 	// asked is the asks each chief chat filed during a turn (askFiled), by
 	// agent and session key.
 	asked map[chiefAskKey][]chiefAsk
@@ -105,37 +124,65 @@ type chiefAsk struct {
 // chiefAskKeep bounds how long a filed ask is remembered.
 const chiefAskKeep = 24 * time.Hour
 
-// setPresence records client's state on agent's chat session: visible
-// refreshes it, hidden forgets it at once.
-func (c *chiefReplyState) setPresence(k chatPresenceKey, visible bool, now time.Time) {
+// setPresence records client's report (visible or hidden, its seq) on
+// agent's chat session. A report whose seq is not above the client's last is
+// an older one arriving late, and dropped (seq 0: unordered, always taken).
+func (c *chiefReplyState) setPresence(k presenceChat, client string, seq int64, visible bool, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !visible {
-		delete(c.seen, k)
-		return
-	}
 	if c.seen == nil {
-		c.seen = map[chatPresenceKey]time.Time{}
+		c.seen = map[presenceChat]map[string]chatClient{}
 	}
-	c.seen[k] = now
-	// Bounded: an expired entry is dropped on every write.
-	for key, at := range c.seen {
-		if now.Sub(at) >= chatPresenceTTL {
-			delete(c.seen, key)
+	if now.Sub(c.lastSweep) >= chatPresenceSweepEvery {
+		c.lastSweep = now
+		for ck, cl := range c.seen {
+			for id, x := range cl {
+				if now.Sub(x.at) >= chatPresenceTTL {
+					delete(cl, id)
+				}
+			}
+			if len(cl) == 0 {
+				delete(c.seen, ck)
+			}
 		}
 	}
+	cl := c.seen[k]
+	if cl == nil {
+		cl = map[string]chatClient{}
+		c.seen[k] = cl
+	}
+	if old, ok := cl[client]; ok && seq > 0 && seq <= old.seq && now.Sub(old.at) < chatPresenceTTL {
+		return
+	}
+	if _, ok := cl[client]; !ok && len(cl) >= chatPresenceClientsPerChat {
+		oldest, first := "", true
+		for id, x := range cl {
+			if first || x.at.Before(cl[oldest].at) {
+				oldest, first = id, false
+			}
+		}
+		delete(cl, oldest)
+	}
+	cl[client] = chatClient{at: now, seq: seq, visible: visible}
 }
 
 // viewing reports whether any client is showing agent's chat session now.
 func (c *chiefReplyState) viewing(agent, session int64, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, at := range c.seen {
-		if k.agent == agent && k.session == session && now.Sub(at) < chatPresenceTTL {
+	for _, x := range c.seen[presenceChat{agent, session}] {
+		if x.visible && now.Sub(x.at) < chatPresenceTTL {
 			return true
 		}
 	}
 	return false
+}
+
+// clients is how many clients agent's chat session holds (tests).
+func (c *chiefReplyState) clients(agent, session int64) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.seen[presenceChat{agent, session}])
 }
 
 // noteAsk records ask id, filed by agent at now, in each chat in keys (the
@@ -259,7 +306,7 @@ func (s *Server) chiefReplied(ctx context.Context, a agents.Agent, session agent
 	if owner <= 0 || !waiting || len(parts) == 0 || !s.notifiable() {
 		return
 	}
-	if !s.isChiefAgent(ctx, a) {
+	if !s.isChiefAgent(ctx, a) || s.ownerIsTeam(ctx, owner) {
 		return
 	}
 	if s.askStillOpen(ctx, s.chiefReply.askedSince(a.ID, session.SessionKey, started)) {
@@ -344,13 +391,21 @@ func (s *Server) handleChatPresence(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad client", http.StatusBadRequest)
 		return
 	}
+	// The page's report counter (ChatPresenceJS): absent is 0, unordered.
+	var seq int64
+	if v := r.PostFormValue("seq"); v != "" {
+		if seq, err = strconv.ParseInt(v, 10, 64); err != nil || seq < 0 {
+			http.Error(w, "bad seq", http.StatusBadRequest)
+			return
+		}
+	}
 	sess, err := s.ext.Agents.GetSession(ctx, sid)
 	if err != nil || sess.AgentID != a.ID || !s.isChiefAgent(ctx, a) {
 		http.NotFound(w, r)
 		return
 	}
 	if requestOwner(ctx) == agentOwnerID(a) {
-		s.chiefReply.setPresence(chatPresenceKey{agent: a.ID, session: sid, client: client}, visible, s.now())
+		s.chiefReply.setPresence(presenceChat{agent: a.ID, session: sid}, client, seq, visible, s.now())
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

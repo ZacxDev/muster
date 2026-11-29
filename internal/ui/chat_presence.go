@@ -42,7 +42,7 @@ var ChatPresenceJS = `
     var url = form && form.getAttribute('` + ChatPresenceAttr + `');
     if (!url || !window.fetch) return { stop: function () {} };
     var client = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-    var last = null, stopped = false, timer = 0, mo = null;
+    var last = null, stopped = false, timer = 0, mo = null, seq = 0;
     function showing() {
       if (stopped || document.visibilityState !== 'visible' || !log || !log.isConnected) return false;
       var p = log.closest('#` + chiefPanelID + `');
@@ -54,6 +54,9 @@ var ChatPresenceJS = `
         var body = new URLSearchParams();
         body.set('visible', v ? '1' : '0');
         body.set('client', client);
+        // Ordered: the server drops a report older than one it has (a late
+        // 'visible' never overrides the 'hidden' sent after it).
+        body.set('seq', String(++seq));
         fetch(url, { method: 'POST', body: body, credentials: 'same-origin', keepalive: true }).catch(function () {});
       } catch (e) {}
     }
