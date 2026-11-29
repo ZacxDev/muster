@@ -50,7 +50,11 @@ not sent: the CLI exits 2 before any request and says so. That includes a file
 holding a token and no URL, which names no server for it. For another server,
 give its token with it (`MUSTER_TOKEN`, or `--token`), or add a tenant for it
 ([below](#several-servers-tenants)). The file's `MUSTER_AGENT_CREATE_TOKEN` is
-bound the same way (only `agent create`, which sends it, refuses).
+bound the same way (only `agent create`, which sends it, refuses). `muster
+doctor` is the one verb that does not refuse: it runs without the file's
+token (its server-side checks SKIP, as on a machine with no credential) and
+says so in one line, so `muster doctor --api-url <hub>` still checks a hub
+from any machine.
 
 The usual credential is a **personal API token** (`mst_…`). Mint it in the
 browser at `/account/tokens`; it acts as you ([auth.md](auth.md)). Tokens cannot

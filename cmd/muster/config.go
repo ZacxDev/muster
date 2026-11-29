@@ -189,6 +189,16 @@ func resolveConfig(envFilePath string, fileVals map[string]string, getenv func(s
 // another server carries; tests pin it.
 const fileTokenRefusal = "refused: a token from the env file is sent only to that file's own URL"
 
+// fileTokenElsewhereError is bindFileTokens' refusal (inside a cliError,
+// exit 2). It is a type so the one caller that does NOT refuse — `doctor`,
+// which then runs without the token, as on any joining machine — can tell it
+// from every other resolution failure.
+type fileTokenElsewhereError struct {
+	envFile, apiURL, msg string
+}
+
+func (e *fileTokenElsewhereError) Error() string { return e.msg }
+
 // fileTokenElsewhere: the env file holds a token, and rawURL's origin is not
 // the file's URL's (or the file names no URL), so that token must not be
 // sent to rawURL. bindFileTokens' rule, for a caller that merges a URL into
@@ -237,12 +247,14 @@ func bindFileTokens(c config, envFilePath string, fileVals map[string]string, ge
 	tokenFromFile := flagToken == "" && getenv(envToken) == "" && getenv(envTokenAlias) == "" &&
 		(fileVals[envToken] != "" || fileVals[envTokenAlias] != "")
 	if tokenFromFile {
-		return config{}, failf(exitUsage,
-			"%s comes from %s and is %s, but %s %s: %s, and no request was sent. "+
+		return config{}, &cliError{code: exitUsage, err: &fileTokenElsewhereError{
+			envFile: envFilePath, apiURL: c.apiURL,
+			msg: fmt.Sprintf("%s comes from %s and is %s, but %s %s: %s, and no request was sent. "+
 				"For that server, export %s with its token (or pass --token), or add a tenant for it (`muster tenant add`); "+
 				"or drop %s to use the file's own server.",
-			urlFrom.name, urlFrom.sourceKind(), c.apiURL, envFilePath, belongs, fileTokenRefusal,
-			envToken, urlFrom.name)
+				urlFrom.name, urlFrom.sourceKind(), c.apiURL, envFilePath, belongs, fileTokenRefusal,
+				envToken, urlFrom.name),
+		}}
 	}
 	if getenv(envAgentCreateToken) == "" && fileVals[envAgentCreateToken] != "" {
 		c.createTok = ""

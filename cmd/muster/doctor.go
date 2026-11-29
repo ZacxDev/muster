@@ -385,23 +385,20 @@ func (d *doctorRun) resolve(deployEnv string) error {
 			// selected tenant's own token, sending it to a server that tenant
 			// file never named (round-1 audit, Y1).
 			//
-			// On the zero-touch path the same holds whenever the env file has a
-			// token for ANOTHER server (or names no URL): a file token goes only
-			// to the file's own URL (bindFileTokens). With no file token, or one
-			// for this very URL, nothing is mixed.
+			// On the zero-touch path, when the env file's token is ANOTHER
+			// server's (or the file names no URL), it is not sent: a file token
+			// goes only to the file's own URL (bindFileTokens). The doctor then
+			// runs without it (noFileToken).
 			if deploy["MUSTER_HOOK_TOKEN"] == "" {
-				why := ""
 				switch {
 				case !sel.zeroTouch:
-					why = "with more than one tenant configured its URL would be paired with " + sel.where() + "'s token"
-				case fileTokenElsewhere(vals, u):
-					why = "its URL would be paired with the token in " + sel.where() + ", which is not that server's (" + fileTokenRefusal + ")"
-				}
-				if why != "" {
 					return failf(exitUsage,
-						"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: %s, and no request was sent. "+
+						"--deploy-env %s sets MUSTER_PUBLIC_URL but no MUSTER_HOOK_TOKEN: with more than one tenant "+
+							"configured its URL would be paired with %s's token, and no request was sent. "+
 							"Add MUSTER_HOOK_TOKEN to it, or drop --deploy-env.",
-						deployEnv, why)
+						deployEnv, sel.where())
+				case fileTokenElsewhere(vals, u):
+					d.noFileToken(merged, sel.envFile, u)
 				}
 			}
 			merged[envAPIURL] = u
@@ -420,11 +417,31 @@ func (d *doctorRun) resolve(deployEnv string) error {
 		}
 	}
 	cfg, err := resolveSelected(sel, merged, getenv, a.flagAPIURL, a.flagToken)
+	// 🔴 THE DOCTOR DOES NOT REFUSE WHERE EVERY OTHER VERB DOES. `muster doctor
+	// --api-url <hub>` is how a joining machine checks the hub, and its
+	// muster.env may hold a token for another server: refusing would run no
+	// check at all. The token is still not sent — the doctor runs without
+	// it, its server-side checks SKIP as on any machine with no credential,
+	// and one line says why.
+	var fe *fileTokenElsewhereError
+	if err != nil && sel.zeroTouch && errors.As(err, &fe) {
+		d.noFileToken(merged, fe.envFile, fe.apiURL)
+		cfg, err = resolveSelected(sel, merged, getenv, a.flagAPIURL, a.flagToken)
+	}
 	if err != nil {
 		return err
 	}
 	d.base, d.token = cfg.apiURL, cfg.token
 	return nil
+}
+
+// noFileToken drops the env file's token from this run's values, so nothing
+// sends it to apiURL, and says so once on stderr.
+func (d *doctorRun) noFileToken(merged map[string]string, envFile, apiURL string) {
+	delete(merged, envToken)
+	delete(merged, envTokenAlias)
+	fmt.Fprintf(d.a.stderr, "doctor: the token in %s is not sent to %s (it is not that file's server); "+
+		"the checks that need a server credential SKIP\n", envFile, apiURL)
 }
 
 func (d *doctorRun) add(name string, st doctorStatus, detail, fix string) {
