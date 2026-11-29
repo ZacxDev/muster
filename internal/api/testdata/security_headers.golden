@@ -137,6 +137,7 @@ GET /pages/{id}/responses/{rid}/raw	csp1	pp2
 GET /pages/{id}/versions/{v}/assets/{asset}	csp1	pp2
 GET /pages/{id}/versions/{v}/content	csp1	pp2
 GET /pages/{id}/view	csp1	pp2
+GET /plugin/v1/content-entries/{id}/media/{n}	csp1	pp2
 GET /plugin/v1/drafts/checks	csp1	pp2
 GET /plugin/v1/pair/{request_id}	csp1	pp2
 GET /plugin/v1/self	csp1	pp2

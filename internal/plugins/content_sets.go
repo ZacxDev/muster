@@ -844,20 +844,80 @@ func EntryState(cs ContentSet, e ContentEntry, now time.Time) string {
 
 // DueContentEntry is one entry officer_content_due lists.
 type DueContentEntry struct {
-	EntryID   int64      `json:"content_entry"`
-	SetID     int64      `json:"set_id"`
-	Key       string     `json:"key"`
-	Plugin    string     `json:"plugin"`
-	Venue     string     `json:"venue"`
-	Kind      string     `json:"target_kind"`
-	Body      string     `json:"body"`
-	PostOn    string     `json:"post_on"`
-	TZ        string     `json:"tz"`
-	State     string     `json:"state"`
-	MediaN    int        `json:"media_count"`
-	VetoEnds  *time.Time `json:"veto_ends_at,omitempty"`
-	DraftID   *int64     `json:"draft_id,omitempty"`
-	DraftNote string     `json:"draft,omitempty"`
+	EntryID int64  `json:"content_entry"`
+	SetID   int64  `json:"set_id"`
+	Key     string `json:"key"`
+	Plugin  string `json:"plugin"`
+	Venue   string `json:"venue"`
+	Kind    string `json:"target_kind"`
+	Body    string `json:"body"`
+	PostOn  string `json:"post_on"`
+	TZ      string `json:"tz"`
+	State   string `json:"state"`
+	MediaN  int    `json:"media_count"`
+	// Media are the entry's bound media, in order (a carousel's, the cover
+	// first): the ref to file each under in officer_post_draft, its SHA-256,
+	// and the plugin route its bytes are read from. Empty until bound.
+	Media     []DueContentMedia `json:"media"`
+	VetoEnds  *time.Time        `json:"veto_ends_at,omitempty"`
+	DraftID   *int64            `json:"draft_id,omitempty"`
+	DraftNote string            `json:"draft,omitempty"`
+}
+
+// DueContentMedia is one bound medium as officer_content_due lists it.
+type DueContentMedia struct {
+	Ref         string `json:"ref"`
+	SHA256      string `json:"sha256"`
+	ContentType string `json:"content_type"`
+	Path        string `json:"path"`
+}
+
+// ContentMediaRef is the media ref medium n (1-based) of entry key is filed
+// under: "<key>/<n>" (a valid media ref: a key is one ref segment).
+func ContentMediaRef(key string, n int) string { return key + "/" + strconv.Itoa(n) }
+
+// ContentMediaPath is the plugin route medium n (1-based) of entry id is
+// read from (internal/api registers it).
+func ContentMediaPath(id int64, n int) string {
+	return "/plugin/v1/content-entries/" + strconv.FormatInt(id, 10) + "/media/" + strconv.Itoa(n)
+}
+
+// dueMediaOf is e's bound media as officer_content_due lists them ([] when
+// none are bound).
+func dueMediaOf(e ContentEntry) []DueContentMedia {
+	out := []DueContentMedia{}
+	for i, m := range e.Media {
+		out = append(out, DueContentMedia{Ref: ContentMediaRef(e.Key, i+1), SHA256: m.SHA256, ContentType: m.ContentType, Path: ContentMediaPath(e.ID, i+1)})
+	}
+	return out
+}
+
+// ContentMediaForPlugin is medium n (1-based) of entry id, for the set's OWN
+// plugin pluginID to read its bytes and upload them to the entry's draft
+// (read-only: it never binds or replaces anything). Another plugin's entry,
+// or one past the entry's media, is ErrNotFound. why is set (and no medium
+// returned) when the entry may not be read now: its set is not approved or
+// has expired, the entry is vetoed, or its media are not bound.
+func (s *PGStore) ContentMediaForPlugin(ctx context.Context, pluginID, id int64, n int) (m ContentMedia, why string, err error) {
+	e, cs, err := s.ContentEntry(ctx, id)
+	if err != nil {
+		return ContentMedia{}, "", err
+	}
+	switch {
+	case cs.PluginID != pluginID:
+		return ContentMedia{}, "", ErrNotFound
+	case cs.Status != ContentSetApproved:
+		return ContentMedia{}, "its content set is " + cs.Status + ", not approved", nil
+	case !time.Now().Before(cs.ExpiresAt):
+		return ContentMedia{}, "its content set expired", nil
+	case e.VetoedAt != nil:
+		return ContentMedia{}, "the entry was vetoed", nil
+	case e.MediaBoundAt == nil:
+		return ContentMedia{}, "the entry's media are not bound yet", nil
+	case n < 1 || n > len(e.Media):
+		return ContentMedia{}, "", ErrNotFound
+	}
+	return e.Media[n-1], "", nil
 }
 
 // ContentDue is officer's entries whose day has come (in their zones) and
@@ -889,7 +949,7 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 				continue
 			}
 			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
-				PostOn: e.PostOnText(), TZ: e.TZ, State: st, MediaN: len(e.MediaSHA256), VetoEnds: VetoEndsAt(cs, e)}
+				PostOn: e.PostOnText(), TZ: e.TZ, State: st, MediaN: len(e.MediaSHA256), Media: dueMediaOf(e), VetoEnds: VetoEndsAt(cs, e)}
 			var draft int64
 			var status string
 			err := s.pool.QueryRow(ctx, `SELECT id, status FROM plugin_reply_drafts WHERE content_entry_id = $1 AND status IN ('pending', 'approved')

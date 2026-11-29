@@ -603,6 +603,58 @@ func contentObjectKey(id int64) (string, error) {
 	return plugins.ContentMediaKeyPrefix + strconv.FormatInt(id, 10) + "/" + base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
+// handlePluginContentMedia is GET /plugin/v1/content-entries/{id}/media/{n}
+// (CapDraftChecks): medium n (1-based, the carousel's order) of a content
+// entry, for the SET'S OWN plugin to upload to the entry's draft at its check
+// (where muster re-hashes the bytes against the entry). READ-ONLY. Another
+// plugin's entry is the ghost's 404; an entry of a set that is not approved
+// or has expired, a vetoed entry and one whose media are not bound are 409
+// saying why. Any other credential never reaches it (requirePluginToken).
+func (s *Server) handlePluginContentMedia(w http.ResponseWriter, r *http.Request) {
+	id, err1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	n, err2 := strconv.Atoi(r.PathValue("n"))
+	ps, ok := s.contentStore()
+	switch {
+	case err1 != nil || err2 != nil || id <= 0 || n < 1:
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such content entry medium of this plugin's"})
+		return
+	case !ok || s.ext.Uploads == nil || s.ext.Uploads.Objects == nil:
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "this server cannot serve content media"})
+		return
+	}
+	p := pluginFromContext(r.Context())
+	m, why, err := ps.ContentMediaForPlugin(r.Context(), p.ID, id, n)
+	switch {
+	case errors.Is(err, plugins.ErrNotFound):
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such content entry medium of this plugin's"})
+		return
+	case err != nil:
+		s.logger.Printf("plugins: plugin %d content entry %d medium %d: %v", p.ID, id, n, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the medium could not be read"})
+		return
+	case why != "":
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "the medium is not served: " + why})
+		return
+	}
+	body, _, err := s.ext.Uploads.Objects.Get(r.Context(), m.Key)
+	if err != nil {
+		s.logger.Printf("plugins: content entry %d medium %d: object store: %v", id, n, err)
+		s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the medium could not be read right now"})
+		return
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, plugins.MaxVideoBytes+1))
+	if err != nil {
+		s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the medium could not be read right now"})
+		return
+	}
+	w.Header().Set("Content-Type", m.ContentType)
+	w.Header().Set(MediaSHA256Header, m.SHA256)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 // --- the officer's tool --------------------------------------------------------------
 
 // contentDueToolDef is officer_content_due's definition.
@@ -612,7 +664,8 @@ func contentDueToolDef() agents.ToolDef {
 			"for you to file on their day. Each names its content_entry, plugin, venue, the EXACT body, post_on and tz, how many media it has, and " +
 			"its state: due (file it now), waiting_for_media or in_veto (not yet: its media are not bound, or your owner may still veto it until " +
 			"veto_ends_at). draft is set when a draft is already filed for it: never file a second. To post one, call officer_post_draft with its " +
-			"plugin, venue, target {kind: post}, the body EXACTLY as listed, its media and content_entry: muster approves it with no click only if " +
+			"plugin, venue, target {kind: post}, the body EXACTLY as listed, media as the entry's media refs in order (media[].ref), and content_entry; " +
+			"its plugin reads each medium's bytes from media[].path and uploads them at its check. muster approves it with no click only if " +
 			"it is exactly the entry; otherwise it waits for your owner like any draft. You never choose or change the content.",
 		Parameters: objSchema(map[string]any{})}
 }

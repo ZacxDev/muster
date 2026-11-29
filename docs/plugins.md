@@ -1755,10 +1755,19 @@ be filed is refused then, naming its key.
    whose set named its hashes takes exactly those bytes.
 4. **Post it**: `officer_content_due` lists the officer's entries whose day
    has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
-   the draft already filed for it. The officer files an ordinary
-   `officer_post_draft` with the entry's exact body, its media and
-   `content_entry`. The plugin checks it and uploads the bytes as for any
-   outbound draft.
+   the draft already filed for it, and its bound media in order (a
+   carousel's, the cover first): each medium's `ref` (`<entry key>/<n>`,
+   1-based), its `sha256`, its `content_type` and the `path` its bytes are
+   read from. The officer files an ordinary `officer_post_draft` with the
+   entry's exact body, those refs as `media` in that order, and
+   `content_entry`. At its check, the plugin reads each medium from
+   `GET /plugin/v1/content-entries/{id}/media/{n}` (n 1-based) and uploads the
+   bytes as for any outbound draft. That route is **read-only** (it never
+   binds or replaces anything) and serves **only the set's own plugin token**
+   (`draft_checks`): another plugin is answered 404, any other credential
+   never reaches it, and an entry of a set that is not approved or has
+   expired, a vetoed entry or one whose media are not bound is 409 saying
+   why. The bytes come with their `Content-Type` and `X-Content-SHA256`.
 5. **At the plugin's sendable check** — the first moment the bytes exist —
    muster approves the draft with no click **only if every rule holds**:
    - the set is approved (not pending, rejected or suspended) and not

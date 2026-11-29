@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -265,5 +266,126 @@ func TestAnEntryWhoseDraftDidNotGoShowsIt(t *testing.T) {
 	page := w.do("GET", officersPagePath+"/"+builtinOfficerID, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
 	if !strings.Contains(page, `data-content-state="`+plugins.ContentStateFailed+`"`) || !strings.Contains(page, "approved, then failed: not sent") {
 		t.Error("the officer's Content section does not say the entry's draft failed")
+	}
+}
+
+// TestThePluginReadsItsOwnEntrysMediaOnly (the posting plugin's media): the
+// set's own plugin reads each bound medium of a due entry from the path
+// officer_content_due lists, byte for byte, and uploads them to the draft,
+// which is then approved at its check. Refused: another plugin (404), the
+// hook token (never a plugin door), a medium past the entry's (404), an
+// entry of a pending, suspended or expired set, a vetoed entry and an
+// unbound one (409). The route never binds anything.
+func TestThePluginReadsItsOwnEntrysMediaOnly(t *testing.T) {
+	w := newContentWorld(t)
+	const body = "A carousel post."
+	cover, slide := webp(11), webp(12)
+	cs := w.createSet(t, 24, 5, entry("d-001", body), entry("d-002", "Unbound."), entry("d-003", "Vetoed."))
+	byKey := map[string]plugins.ContentEntry{}
+	for _, e := range cs.Entries {
+		byKey[e.Key] = e
+	}
+	w.bindMedia(t, byKey["d-001"].ID, 25*time.Hour, cover, slide)
+	w.bindMedia(t, byKey["d-003"].ID, 25*time.Hour, webp(13))
+	get := func(tok string, id int64, n int) *http.Response {
+		return w.do("GET", plugins.ContentMediaPath(id, n), "", bearerTok(tok)).Result()
+	}
+	if res := get(w.tok, byKey["d-001"].ID, 1); res.StatusCode != http.StatusConflict {
+		t.Fatalf("a medium of a PENDING set: %d; want 409", res.StatusCode)
+	}
+	w.approveSet(t, cs.ID)
+	if _, err := w.ps.VetoContentEntry(w.ctx, byKey["d-003"].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	// officer_content_due names the refs, hashes and paths, in order
+	var due struct {
+		Entries []plugins.DueContentEntry `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(w.call("officer_content_due", `{}`)), &due); err != nil {
+		t.Fatal(err)
+	}
+	var listed plugins.DueContentEntry
+	for _, d := range due.Entries {
+		if d.Key == "d-001" {
+			listed = d
+		}
+	}
+	if len(listed.Media) != 2 || listed.Media[0].Ref != "d-001/1" || listed.Media[1].Ref != "d-001/2" ||
+		listed.Media[0].SHA256 != sumHex(cover) || listed.Media[1].SHA256 != sumHex(slide) ||
+		listed.Media[0].Path != plugins.ContentMediaPath(byKey["d-001"].ID, 1) {
+		t.Fatalf("officer_content_due's media for d-001: %+v", listed.Media)
+	}
+	var fetched [][]byte
+	for i, m := range listed.Media {
+		res := w.do("GET", m.Path, "", bearerTok(w.tok)).Result()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/webp" || sumHex(b) != m.SHA256 {
+			t.Fatalf("medium %d: %d %s, %d bytes hashing %s; want 200 image/webp hashing %s", i+1, res.StatusCode,
+				res.Header.Get("Content-Type"), len(b), sumHex(b), m.SHA256)
+		}
+		fetched = append(fetched, b)
+	}
+	// a second plugin of the SAME owner (row-level security lets it see the
+	// entry): only the set's own plugin is served
+	sess1 := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	sibling, _, err := w.ps.CreatePlugin(sess1, plugins.NewPlugin{Name: "example-late", Label: "Sibling", DataScope: "example",
+		Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapDraftChecks}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, res := range map[string]*http.Response{
+		"the owner's other plugin": get(sibling, byKey["d-001"].ID, 1),
+		"medium 3 of 2":            get(w.tok, byKey["d-001"].ID, 3),
+		"medium 0":                 get(w.tok, byKey["d-001"].ID, 0),
+		"another plugin's":         get(w.outTok, byKey["d-001"].ID, 1),
+	} {
+		if res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d; want 404", name, res.StatusCode)
+		}
+	}
+	if res := get(connTestHookToken, byKey["d-001"].ID, 1); res.StatusCode == http.StatusOK {
+		t.Error("the hook token read an entry's medium")
+	}
+	for name, id := range map[string]int64{"an unbound entry": byKey["d-002"].ID, "a vetoed entry": byKey["d-003"].ID} {
+		if res := get(w.tok, id, 1); res.StatusCode != http.StatusConflict {
+			t.Errorf("%s: %d; want 409", name, res.StatusCode)
+		}
+	}
+	// the posting path: file with the listed refs, upload the fetched bytes
+	refs := []string{listed.Media[0].Ref, listed.Media[1].Ref}
+	b, _ := json.Marshal(map[string]any{"plugin": outboundPluginName, "venue": contentVenue, "target": map[string]string{"kind": "post"},
+		"body": body, "media": refs, "content_entry": byKey["d-001"].ID})
+	id, out := w.postDraft(string(b))
+	if id == 0 {
+		t.Fatal(out)
+	}
+	for i, ref := range refs {
+		if rec := w.upload(w.tok, id, ref, "image/webp", fetched[i], sumHex(fetched[i])); rec.Code != http.StatusCreated {
+			t.Fatalf("upload %s: %d %s", ref, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := w.check(w.tok, id, true, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"approved"`) {
+		t.Fatalf("the check of the draft with the fetched media: %d %s; want approved", rec.Code, rec.Body.String())
+	}
+	if _, err := w.ps.SuspendContentSet(w.ctx, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if res := get(w.tok, byKey["d-001"].ID, 1); res.StatusCode != http.StatusConflict {
+		t.Errorf("a medium of a SUSPENDED set: %d; want 409", res.StatusCode)
+	}
+	// an expired set: created to expire in 2 seconds, approved, waited out
+	raw, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "Short", "veto_hours": 24,
+		"expires_at": time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), "entries": []contentEntryIn{entry("x-001", "Soon.")}})
+	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(raw), bearerTok(w.ownerToken(t)))
+	var short plugins.ContentSet
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &short) != nil {
+		t.Fatalf("create the short set: %d %s", rec.Code, rec.Body.String())
+	}
+	short, _ = w.ps.ContentSet(w.ctx, short.ID)
+	w.bindMedia(t, short.Entries[0].ID, 0, webp(14))
+	w.approveSet(t, short.ID)
+	time.Sleep(time.Until(short.ExpiresAt) + 50*time.Millisecond)
+	if res := get(w.tok, short.Entries[0].ID, 1); res.StatusCode != http.StatusConflict {
+		t.Errorf("a medium of an EXPIRED set: %d; want 409", res.StatusCode)
 	}
 }

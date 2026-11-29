@@ -690,9 +690,10 @@ var isolationClasses = map[string]routeClass{
 	// The pre-approval check (draft_checks): the listing names nothing (the
 	// token owner's own plugin's drafts) and the verdict names A's draft — which
 	// B's plugin must not decide (CheckDraft joins the draft to its plugin).
-	"GET /plugin/v1/drafts/checks":      classPlugin,
-	"POST /plugin/v1/drafts/{id}/check": classPlugin,
-	"POST /plugin/v1/drafts/{id}/media": classPlugin,
+	"GET /plugin/v1/drafts/checks":                  classPlugin,
+	"POST /plugin/v1/drafts/{id}/check":             classPlugin,
+	"POST /plugin/v1/drafts/{id}/media":             classPlugin,
+	"GET /plugin/v1/content-entries/{id}/media/{n}": classPlugin,
 	// approved content sets (content_sets.go, content_sets_ui.go); the
 	// owner's API routes are classed with the other hook-tier routes above
 	"POST /plugins/content-sets/{id}/decide":      classParam,
@@ -2425,6 +2426,9 @@ var sideEffectControlled = map[string]string{
 	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// The set's own plugin reads its entry's media; another plugin's token is
+	// answered 404 (TestThePluginReadsItsOwnEntrysMediaOnly).
+	"GET /plugin/v1/content-entries/{id}/media/{n}": "controlled in TestThePluginReadsItsOwnEntrysMediaOnly (content_sets_round1_pg_test.go)",
 	// An entry's bound medium: this world binds none, so A's own answer is
 	// the ghost's 404. That another owner's entry's medium is a 404 and the
 	// owner's is served byte for byte is TestTheContentMediaServeIsTheOwners
