@@ -37,8 +37,9 @@ func (u unresolved) Unwrap() error { return u.err }
 
 // Unsent names a [Gateway.Send] failure that PROVES nothing was pasted into the
 // agent's session, or "" for success and for every failure that does not prove it.
-// Every deliverer of an UNSOLICITED turn (plugin messages, an answer's
-// delivery, the kickoff) reads this one rule.
+// Every deliverer of an UNSOLICITED turn reads this one rule: plugin messages
+// (internal/plugins), an answer's delivery, a session route's note, the chief's
+// nudges and chief_ask, and officer re-prompts and chat lanes (internal/api).
 //
 //   - the runtime's own TYPED refusals — 409 `busy`, 503 `not_ready`, 401 `unauthorized`, and a
 //     400 (`bad_request`, `invalid_input`) — are each answered before it pastes anything. Only

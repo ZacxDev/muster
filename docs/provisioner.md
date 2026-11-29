@@ -499,8 +499,8 @@ stopped is started from its page.
 
 **kickoff failed** is not permanent: muster never re-sends a first turn on its
 own, but the badge and its explanation clear as soon as any later turn on that
-agent completes — your own message, a nudge or ask from the chief, a plugin or
-memo delivery. A later turn that fails, times out or comes back empty leaves it
+agent completes — your own message, a nudge or ask from the chief, or a plugin
+delivery. A later turn that fails, times out or comes back empty leaves it
 in place. One exception: when the first turn provably never reached the agent
 (the connection could not be opened, or the agent answered busy or not ready the
 whole time), the badge and its "safe to re-send" remedy stay even after later

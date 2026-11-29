@@ -1319,15 +1319,15 @@ func (s *Server) unbriefedFirstTurn(ctx context.Context, o officers.Officer, a a
 func promptPending(a agents.Agent) bool { return !a.KickedOff && a.PendingNote != "" }
 
 // repromptClaimMargin is how much longer than the turn a re-prompt's session
-// claim lives, as the memo relay's (claimMargin there).
+// claim lives, as the plugin deliverer's (claimMargin in internal/plugins).
 const repromptClaimMargin = 2 * time.Minute
 
 // repromptSlack is added to the kind's turn timeout for the send's deadline.
 const repromptSlack = 2 * time.Minute
 
 // Reprompt implements officers.Fleet: send up instance n text as a NEW turn of
-// its own, under its session claim — the memo relay's pattern
-// (internal/memorelay deliver), not the kickoff's.
+// its own, under its session claim — the plugin deliverer's pattern
+// (internal/plugins deliver.go), not the kickoff's.
 //
 // 🔴 IT TOUCHES NO KICKOFF STATE, AND IT USED TO. The first version re-armed
 // the instance's first turn (RearmKickoff: kicked_off=false, a fresh
@@ -1467,7 +1467,7 @@ func (f officerFleet) Reprompt(ctx context.Context, o officers.Officer, n int, t
 }
 
 // failureKind names a send failure for the log without quoting it (a runtime's
-// error can echo the request), as the memo relay does.
+// error can echo the request).
 func failureKind(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || agents.IsClientTimeout(err) {
 		return " (the turn outlasted its deadline)"
