@@ -439,9 +439,9 @@ exit "$rc"
 #     (doctor.go, mirrorByHand) — so this points at it rather than repeating
 #     it. With systemd running but no user session for this user, it says
 #     how to get one. The doctor's this-host check is what shows it runs.
-#   * the CLI's directory not on PATH: the full path works now; the exact line
-#     that puts it on PATH. A profile is never edited here: it is the
-#     person's.
+#   * a new login shell does not find the CLI: the full path works now; the
+#     exact line that puts it on PATH. A profile is never edited here: it is
+#     the person's.
 finish_notes() {
   if [ "$service" = none ] && [ -n "$sd_booted" ]; then
     say "muster-mirror is not running: systemd runs here, but $(id -un) has no systemd user session (\`systemctl --user\` cannot reach one)."
@@ -449,12 +449,14 @@ finish_notes() {
   elif [ "$service" = none ]; then
     say "muster-mirror is not running: start it with the command on the doctor's \`mirror-service\` fix line above, then \`$BIN/muster doctor\` (this-host) shows it connected"
   fi
-  case ":$PATH:" in
-    *":$BIN:"*) ;;
-    *)
-      say "$BIN is not on your PATH: run the CLI as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):"
-      say "    export PATH=\"$BIN:\$PATH\"" ;;
-  esac
+  # Does a NEW login shell find the CLI? Not this shell's PATH, which may
+  # predate $BIN existing (many profiles add ~/.local/bin only once it
+  # exists): `env -i` makes the login shell build PATH from the profile
+  # alone. This is the one PATH check; INSTALL.md's guide reads its line.
+  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null)" != "$BIN/muster" ]; then
+    say "NOTE: a new login shell does not find $BIN/muster: run it as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):"
+    say "    export PATH=\"$BIN:\$PATH\""
+  fi
 }
 
 # cli_env URL TOKEN SHOW: the muster CLI's settings file, ~/.muster/muster.env,

@@ -15,7 +15,10 @@
 #     the two lines to set are printed, the token as the command that shows it
 #     (never its value);
 #   * no hook token: nothing written;
-#   * finish_notes: with no systemd it points at the doctor's mirror-service
+#   * finish_notes: when a NEW login shell (PATH from the profile alone, a
+#     fake one here) does not find the CLI, the full path and the exact
+#     PATH line — whatever the caller's PATH holds (CONTROL: none when the
+#     login shell finds it); with no systemd it points at the doctor's mirror-service
 #     fix line (the by-hand command's one source) and never spells the
 #     command; with systemd but no user session it says how to get one.
 set -uo pipefail
@@ -78,12 +81,30 @@ check "no hook token: nothing written" '[ ! -e "$ENV" ]'
 check "no hook token: it says so" 'grep -q "could not read this hub.s hook token" "$tmp/out"'
 
 # --- finish_notes ---------------------------------------------------------------------
+# A login shell, `"$SHELL" -lc CMD`, as a real one behaves: PATH from its
+# profile alone (here ~/.profile-path's one directory), never the caller's.
+cat > "$tmp/login-shell" <<'F'
+#!/bin/sh
+PATH=/usr/bin:/bin
+[ -f "$HOME/.profile-path" ] && { read -r d < "$HOME/.profile-path"; PATH="$d:$PATH"; }
+export PATH
+[ "$1" = -lc ] && shift
+exec /bin/sh -c "$1"
+F
+chmod +x "$tmp/login-shell"
+fresh; mkdir -p "$H/.local/bin"; printf '#!/bin/sh\n' > "$H/.local/bin/muster"; chmod +x "$H/.local/bin/muster"
 notes() { # <PATH> <service> [sd_booted]
-  env -i HOME="$H" PATH="$1" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
+  env -i HOME="$H" PATH="$1" SHELL="$tmp/login-shell" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
     /bin/sh -c ". '$tmp/lib.sh'; finish_notes" > "$tmp/out" 2>&1
 }
-notes "/usr/bin:$H/.local/bin:/bin" systemd
-check "CONTROL, a service runs muster-mirror: no note at all" '[ ! -s "$tmp/out" ]'
+# The caller's PATH HAS the directory; a new login shell (no profile line) does not.
+notes "$H/.local/bin:/usr/bin:/bin" systemd
+check "PATH: a new login shell does not find the CLI: the full path, and the exact line to add" \
+  'grep -q "NOTE: a new login shell does not find $H/.local/bin/muster: run it as $H/.local/bin/muster for now" "$tmp/out" &&
+   grep -qxF "muster-install:     export PATH=\"$H/.local/bin:\$PATH\"" "$tmp/out"'
+echo "$H/.local/bin" > "$H/.profile-path"
+notes "/usr/bin:/bin" systemd
+check "CONTROL, a new login shell finds it (the caller's PATH does not matter), a service runs muster-mirror: no note at all" '[ ! -s "$tmp/out" ]'
 notes "/usr/bin:$H/.local/bin:/bin" none
 check "no systemd: it points at the doctor's mirror-service fix line, and this-host as the proof" \
   'grep -q "the doctor.s \`mirror-service\` fix line above" "$tmp/out" && grep -q "doctor\` (this-host)" "$tmp/out"'

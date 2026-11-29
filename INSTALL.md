@@ -521,11 +521,6 @@ if [ "${ROLE:-hub}" != join ] && [ -n "$(mi_local_url)" ]; then
   case "${MUSTER_URL:-}" in https://*) ;; *) mi_save MUSTER_URL "$(mi_local_url)" ;; esac
 fi
 echo "install.sh exited $rc; muster: ${MUSTER_URL:-unknown}"
-# Does a NEW login shell find the CLI? (This shell's PATH may predate
-# $MUSTER_BIN existing; many profiles add ~/.local/bin only once it exists.)
-# `env -i`: the login shell builds PATH from the profile alone, not from ours.
-[ "$(env -i HOME="$HOME" USER="$USER" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null)" = "$MUSTER_BIN/muster" ] ||
-  echo "NOTE: a new login shell does not find $MUSTER_BIN/muster: add $MUSTER_BIN to PATH in the shell profile (the line: export PATH=\"$MUSTER_BIN:\$PATH\")"
 ```
 
 The installer prints one line per doctor check (`PASS`, `FAIL` or `SKIP`, with
@@ -557,9 +552,10 @@ for one) reports `SKIP`, never `FAIL`.
   (macOS) has the rest.
 - A doctor `FAIL`: work through its `fix:` line, then re-run this block (or
   Step 5's check). `muster doctor --help` explains each check.
-- `NOTE: a new login shell does not find …`: the full path
+- The installer's `NOTE: a new login shell does not find …` (it starts a
+  login shell from the profile alone to check): the full path
   (`~/.local/bin/muster`) works now; do not edit the profile without asking.
-  Ask the person whether to add the line the `NOTE` names to their shell
+  Ask the person whether to add the line under the `NOTE` to their shell
   profile, and if there is none, which one to create (`~/.profile` for `sh`
   and `bash`, `~/.zshrc` for `zsh`); if they are away, leave it and tell them
   the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
