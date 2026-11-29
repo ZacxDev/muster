@@ -7,9 +7,9 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
-// TestMigration0195PluginThreadsCapability: at 0194 plugins refuses threads and
+// TestMigration0196PluginThreadsCapability: at 0195 plugins refuses threads and
 // trusted_senders, and a pairing request may not name threads (the controls).
-// At 0195 every existing install keeps what its plugin's NAME gave it before:
+// At 0196 every existing install keeps what its plugin's NAME gave it before:
 // the live messages plugin named "agent-mail" gets threads AND
 // trusted_senders, the one named "clankmail" threads only; a revoked plugin, a
 // plugin without messages and a plugin of any other name are untouched. A
@@ -22,24 +22,24 @@ import (
 // and marked approved_by 'upgrade' (valid by plugins.ValidChiefInstructions);
 // an "agent-mail" whose owner already stored a section keeps it exactly; no
 // other plugin gets one; the rollback removes the seeded section only.
-func TestMigration0195PluginThreadsCapability(t *testing.T) {
+func TestMigration0196PluginThreadsCapability(t *testing.T) {
 	ctx := ctx0006(t)
-	pool := freshAt(ctx, t, "ms_0195_plugin_threads", 194)
+	pool := freshAt(ctx, t, "ms_0196_plugin_threads", 195)
 	const plugin = `INSERT INTO plugins (owner_id, name, label, token_hash, data_scope, capabilities, revoked_at) VALUES (1, `
 	pair := func(id, caps string) string {
 		return `INSERT INTO plugin_pair_requests (owner_id, public_id, name, label, data_scope, capabilities, code_hash, poll_secret_hash, expires_at)
 			VALUES (1, '` + strings.Repeat(id, 22) + `', 'example-pair', 'Example', 'example-pair', '` + caps + `', repeat('a', 64), repeat('b', 64), now() + interval '1 hour')`
 	}
 	if _, err := pool.Exec(ctx, plugin+`'example-early', 'Example', 'hash-early', 'none', '{messages,threads}', NULL)`); err == nil {
-		t.Fatal("control: before 0195 plugins accepted the threads capability")
+		t.Fatal("control: before 0196 plugins accepted the threads capability")
 	}
 	if _, err := pool.Exec(ctx, pair("e", "{messages,threads}")); err == nil {
-		t.Fatal("control: before 0195 a pairing request accepted the threads capability")
+		t.Fatal("control: before 0196 a pairing request accepted the threads capability")
 	}
 	// A second owner, so a live tasks-only "agent-mail" can sit beside owner
 	// 1's (one live plugin per owner and name, plugins_owner_name_live).
-	second := itoa(scanID(ctx, t, pool, `INSERT INTO users (role, display_name) VALUES ('member', 'ms-0195-second') RETURNING id`))
-	third := itoa(scanID(ctx, t, pool, `INSERT INTO users (role, display_name) VALUES ('member', 'ms-0195-third') RETURNING id`))
+	second := itoa(scanID(ctx, t, pool, `INSERT INTO users (role, display_name) VALUES ('member', 'ms-0196-second') RETURNING id`))
+	third := itoa(scanID(ctx, t, pool, `INSERT INTO users (role, display_name) VALUES ('member', 'ms-0196-third') RETURNING id`))
 	ids := map[string]string{}
 	for _, r := range []struct{ key, owner, name, caps, revoked string }{
 		{"mail", "1", "agent-mail", "{messages,draft_checks}", "NULL"},
@@ -57,7 +57,7 @@ func TestMigration0195PluginThreadsCapability(t *testing.T) {
 	mustExec(ctx, t, pool, `INSERT INTO plugin_chief_instructions (owner_id, plugin_id, text, sha, approved_sha, approved_at)
 		SELECT `+third+`, `+ids["mail-own-section"]+`, t, encode(sha256(convert_to(t, 'UTF8')), 'hex'),
 		       encode(sha256(convert_to(t, 'UTF8')), 'hex'), now() FROM (SELECT '`+ownText+`'::text AS t) x`)
-	applyThroughFrom(ctx, t, pool, 195)
+	applyThroughFrom(ctx, t, pool, 196)
 
 	// section is plugin key's section as text, approved sha == sha, and who.
 	section := func(key string) (text string, approved bool, by string, ok bool) {
@@ -90,7 +90,7 @@ func TestMigration0195PluginThreadsCapability(t *testing.T) {
 			}
 		}
 	}
-	checkSections("after 0195")
+	checkSections("after 0196")
 
 	capsOf := func(key string) string {
 		t.Helper()
@@ -116,7 +116,7 @@ func TestMigration0195PluginThreadsCapability(t *testing.T) {
 			}
 		}
 	}
-	check("after 0195")
+	check("after 0196")
 	mustExec(ctx, t, pool, pair("a", "{messages,threads}"))
 	for _, bad := range []struct{ why, sql string }{
 		{"a pairing request naming trusted_senders", pair("f", "{messages,threads,trusted_senders}")},
@@ -126,21 +126,21 @@ func TestMigration0195PluginThreadsCapability(t *testing.T) {
 			t.Errorf("accepted %s", bad.why)
 		}
 	}
-	if _, err := pool.Exec(ctx, readMigration(t, "0195_plugin_threads_capability.sql")); err != nil {
-		t.Fatalf("re-applying 0195: %v", err)
+	if _, err := pool.Exec(ctx, readMigration(t, "0196_plugin_threads_capability.sql")); err != nil {
+		t.Fatalf("re-applying 0196: %v", err)
 	}
-	check("after re-applying 0195")
-	checkSections("after re-applying 0195")
+	check("after re-applying 0196")
+	checkSections("after re-applying 0196")
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM plugin_chief_instructions WHERE approved_by = 'upgrade'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("after re-applying 0195: %d upgrade-approved section(s) (%v); want exactly 1", n, err)
+		t.Fatalf("after re-applying 0196: %d upgrade-approved section(s) (%v); want exactly 1", n, err)
 	}
 	// The plugin storing other text clears the approval and its marker in one
 	// write, as PutChiefInstructions does; a marker beside no approval is refused.
 	if _, err := pool.Exec(ctx, `UPDATE plugin_chief_instructions SET approved_sha = NULL, approved_at = NULL WHERE plugin_id = `+ids["mail"]); err == nil {
 		t.Error("an approval cleared while approved_by stays 'upgrade' was accepted")
 	}
-	for _, q := range asksRollbackSQL(t, "0195_plugin_threads_capability.sql") {
+	for _, q := range asksRollbackSQL(t, "0196_plugin_threads_capability.sql") {
 		if _, err := pool.Exec(ctx, q); err != nil {
 			t.Fatalf("rollback %q: %v", q, err)
 		}

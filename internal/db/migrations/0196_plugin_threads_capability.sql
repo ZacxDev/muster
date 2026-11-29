@@ -1,4 +1,4 @@
--- muster 0195 — THE `threads` PLUGIN CAPABILITY AND ITS `trusted_senders`
+-- muster 0196 — THE `threads` PLUGIN CAPABILITY AND ITS `trusted_senders`
 -- PROPERTY (docs/plugins.md "Capabilities"; internal/plugins threads.go).
 --
 --   plugins.capabilities 'threads'   the plugin's messages carry conversation
@@ -50,7 +50,7 @@
 -- itself guarded) never narrows these CHECKs.
 --
 -- Must apply after 0194 (the contiguity test refuses a gap); 🔴 RENUMBER IT if
--- another migration takes 0195 first. Idempotent (the seed skips a plugin
+-- another migration takes 0196 first. Idempotent (the seed skips a plugin
 -- that already holds the capability).
 --
 -- ROLLBACK (roll the image back first; an older image does not know either
@@ -92,7 +92,7 @@ BEGIN
   END IF;
 END $$;
 
--- The seed: what each name gave its plugin before 0195, as capabilities.
+-- The seed: what each name gave its plugin before 0196, as capabilities.
 UPDATE public.plugins SET capabilities = capabilities || ARRAY['threads']::text[]
  WHERE name IN ('agent-mail', 'clankmail') AND revoked_at IS NULL
    AND 'messages' = ANY (capabilities) AND NOT ('threads' = ANY (capabilities));
