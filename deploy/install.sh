@@ -453,8 +453,19 @@ finish_notes() {
   # predate $BIN existing (many profiles add ~/.local/bin only once it
   # exists): `env -i` makes the login shell build PATH from the profile
   # alone. This is the one PATH check; INSTALL.md's guide reads its line.
-  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null)" != "$BIN/muster" ]; then
-    say "NOTE: a new login shell does not find $BIN/muster: run it as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):"
+  # Only the LAST line is the answer: a profile may print (a motd, a banner).
+  # The advice names the file that login shell itself reads — a login zsh
+  # reads ~/.zprofile, never ~/.zshrc; a login bash the first of
+  # ~/.bash_profile, ~/.bash_login, ~/.profile — so the line added is one the
+  # probe would then see.
+  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null | tail -n 1)" != "$BIN/muster" ]; then
+    case "${SHELL##*/}" in
+      zsh) prof="~/.zprofile" ;;
+      bash) prof="~/.profile"
+            for f in .bash_profile .bash_login; do [ -e "$HOME/$f" ] && { prof="~/$f"; break; }; done ;;
+      *) prof="~/.profile" ;;
+    esac
+    say "NOTE: a new login shell does not find $BIN/muster: run it as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to $prof (the file your login shell reads):"
     say "    export PATH=\"$BIN:\$PATH\""
   fi
 }

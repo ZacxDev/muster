@@ -2,7 +2,7 @@
 # deploy/install.sh's cli_env() and finish_notes(), alone (no network, Docker
 # or systemd):
 #
-#   tests/install-cli-env-test.sh [install.sh]        (CI: release-dry-run)
+#   tests/install-cli-env-test.sh [install.sh]        (CI: test, shard 0, "release tooling")
 #
 # The argument defaults to deploy/install.sh (point it at an older copy to see
 # the cases red: `git show <base>:deploy/install.sh > /tmp/old.sh`).
@@ -15,10 +15,12 @@
 #     the two lines to set are printed, the token as the command that shows it
 #     (never its value);
 #   * no hook token: nothing written;
-#   * finish_notes: when a NEW login shell (PATH from the profile alone, a
-#     fake one here) does not find the CLI, the full path and the exact
-#     PATH line — whatever the caller's PATH holds (CONTROL: none when the
-#     login shell finds it); with no systemd it points at the doctor's mirror-service
+#   * finish_notes: when a NEW login shell does not find the CLI, the full
+#     path, the exact PATH line, and the file THAT shell reads (~/.zprofile for
+#     zsh; ~/.bash_profile when it exists, else ~/.profile) — whatever the
+#     caller's PATH holds. The fake login shells read only the files a real
+#     one reads and print a motd first (CONTROLS: none when the login shell
+#     finds it); with no systemd it points at the doctor's mirror-service
 #     fix line (the by-hand command's one source) and never spells the
 #     command; with systemd but no user session it says how to get one.
 set -uo pipefail
@@ -81,35 +83,62 @@ check "no hook token: nothing written" '[ ! -e "$ENV" ]'
 check "no hook token: it says so" 'grep -q "could not read this hub.s hook token" "$tmp/out"'
 
 # --- finish_notes ---------------------------------------------------------------------
-# A login shell, `"$SHELL" -lc CMD`, as a real one behaves: PATH from its
-# profile alone (here ~/.profile-path's one directory), never the caller's.
-cat > "$tmp/login-shell" <<'F'
+# Login shells, `"$SHELL" -lc CMD`, as real ones behave: PATH from the
+# profile files THAT shell reads at login and nothing else (never the
+# caller's), and a profile that prints (a motd) on stdout first.
+#   bash: the first of ~/.bash_profile, ~/.bash_login, ~/.profile;
+#   zsh:  ~/.zprofile (a login zsh never reads ~/.zshrc for `-c`);
+#   sh:   ~/.profile.
+mkdir -p "$tmp/shells"
+for sh_name in bash zsh sh; do
+  cat > "$tmp/shells/$sh_name" <<F
 #!/bin/sh
-PATH=/usr/bin:/bin
-[ -f "$HOME/.profile-path" ] && { read -r d < "$HOME/.profile-path"; PATH="$d:$PATH"; }
-export PATH
-[ "$1" = -lc ] && shift
-exec /bin/sh -c "$1"
+PATH=/usr/bin:/bin; export PATH
+echo "Welcome to the test host (a motd a profile prints)"
+case $sh_name in
+  bash) for f in .bash_profile .bash_login .profile; do [ -e "\$HOME/\$f" ] && { . "\$HOME/\$f"; break; }; done ;;
+  zsh) [ -e "\$HOME/.zprofile" ] && . "\$HOME/.zprofile" ;;
+  sh) [ -e "\$HOME/.profile" ] && . "\$HOME/.profile" ;;
+esac
+[ "\$1" = -lc ] && shift
+exec /bin/sh -c "\$1"
 F
-chmod +x "$tmp/login-shell"
-fresh; mkdir -p "$H/.local/bin"; printf '#!/bin/sh\n' > "$H/.local/bin/muster"; chmod +x "$H/.local/bin/muster"
-notes() { # <PATH> <service> [sd_booted]
-  env -i HOME="$H" PATH="$1" SHELL="$tmp/login-shell" BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
+  chmod +x "$tmp/shells/$sh_name"
+done
+LINE='export PATH="$HOME/.local/bin:$PATH"'
+# The caller's PATH: the tools install.sh uses (this machine's), never $H's bin.
+SYSPATH="$PATH"
+# notes <PATH> <service> [sd_booted] [shell]
+notes() {
+  env -i HOME="$H" PATH="$1" ${4:+SHELL="$tmp/shells/$4"} BIN="$H/.local/bin" CFG="$H/.config/muster-mirror" service="$2" sd_booted="${3:-}" \
     /bin/sh -c ". '$tmp/lib.sh'; finish_notes" > "$tmp/out" 2>&1
 }
-# The caller's PATH HAS the directory; a new login shell (no profile line) does not.
-notes "$H/.local/bin:/usr/bin:/bin" systemd
-check "PATH: a new login shell does not find the CLI: the full path, and the exact line to add" \
-  'grep -q "NOTE: a new login shell does not find $H/.local/bin/muster: run it as $H/.local/bin/muster for now" "$tmp/out" &&
-   grep -qxF "muster-install:     export PATH=\"$H/.local/bin:\$PATH\"" "$tmp/out"'
-echo "$H/.local/bin" > "$H/.profile-path"
-notes "/usr/bin:/bin" systemd
-check "CONTROL, a new login shell finds it (the caller's PATH does not matter), a service runs muster-mirror: no note at all" '[ ! -s "$tmp/out" ]'
-notes "/usr/bin:$H/.local/bin:/bin" none
+cli() { fresh; mkdir -p "$H/.local/bin"; printf '#!/bin/sh\n' > "$H/.local/bin/muster"; chmod +x "$H/.local/bin/muster"; }
+said() { # <profile shown as ~/…>: the NOTE, naming that file, and the exact line
+  grep -q "NOTE: a new login shell does not find $H/.local/bin/muster: run it as $H/.local/bin/muster for now" "$tmp/out" &&
+    grep -qF "add this line to $1 (the file your login shell reads)" "$tmp/out" &&
+    grep -qxF "muster-install:     export PATH=\"$H/.local/bin:\$PATH\"" "$tmp/out"
+}
+# The caller's PATH HAS the directory each time; only the login shell decides.
+for sh_name in bash zsh sh; do
+  cli; notes "$H/.local/bin:$SYSPATH" systemd "" "$sh_name"
+  want="~/.profile"; [ "$sh_name" = zsh ] && want="~/.zprofile"
+  check "PATH, $sh_name, no profile line: the full path, the exact line, and $want" 'said "$want"'
+done
+cli; echo "$LINE" > "$H/.profile"; notes "$SYSPATH" systemd "" bash
+check "CONTROL, bash reads ~/.profile (which prints a motd first): found, no note" '[ ! -s "$tmp/out" ]'
+cli; echo "$LINE" > "$H/.profile"; echo "# mine" > "$H/.bash_profile"; notes "$SYSPATH" systemd "" bash
+check "PATH, bash with a ~/.bash_profile: ~/.profile is not read, so the NOTE names ~/.bash_profile" 'said "~/.bash_profile"'
+cli; echo "$LINE" > "$H/.zshrc"; notes "$SYSPATH" systemd "" zsh
+check "PATH, zsh with the line in ~/.zshrc only: a login zsh does not read it, so the NOTE names ~/.zprofile" 'said "~/.zprofile"'
+cli; echo "$LINE" > "$H/.zprofile"; notes "$SYSPATH" systemd "" zsh
+check "CONTROL, zsh with the line in ~/.zprofile: found, no note" '[ ! -s "$tmp/out" ]'
+cli; echo "$LINE" > "$H/.profile"
+notes "$H/.local/bin:$SYSPATH" none
 check "no systemd: it points at the doctor's mirror-service fix line, and this-host as the proof" \
   'grep -q "the doctor.s \`mirror-service\` fix line above" "$tmp/out" && grep -q "doctor\` (this-host)" "$tmp/out"'
 check "no systemd: it never spells the by-hand command (the doctor's fix line is its one source)" '! grep -q "tmux new" "$tmp/out"'
-notes "/usr/bin:$H/.local/bin:/bin" none 1
+notes "$H/.local/bin:$SYSPATH" none 1
 check "systemd booted, no user session: it says how to get one, not the by-hand command" \
   'grep -q "no systemd user session" "$tmp/out" && grep -q "enable-linger" "$tmp/out" && ! grep -q "fix line" "$tmp/out"'
 exit "$fail"

@@ -555,9 +555,9 @@ for one) reports `SKIP`, never `FAIL`.
 - The installer's `NOTE: a new login shell does not find …` (it starts a
   login shell from the profile alone to check): the full path
   (`~/.local/bin/muster`) works now; do not edit the profile without asking.
-  Ask the person whether to add the line under the `NOTE` to their shell
-  profile, and if there is none, which one to create (`~/.profile` for `sh`
-  and `bash`, `~/.zshrc` for `zsh`); if they are away, leave it and tell them
+  Ask the person whether to add the line under the `NOTE` to the file it
+  names (the one their login shell reads: `~/.zprofile` for `zsh`,
+  `~/.bash_profile` or `~/.profile` for `bash`); if they are away, leave it and tell them
   the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
   already; change nothing.
 - `no systemd user session here … muster-mirror is installed but not
@@ -856,8 +856,8 @@ Then tell the person, briefly:
   Terminal view only, the line at its top says why;
 - that `muster doctor` re-checks everything. If Step 2 printed the `NOTE`
   about PATH and the profile was not changed, give them the exact line it
-  named (`export PATH="$HOME/.local/bin:$PATH"` for the default) to add to
-  their shell profile, and say that `~/.local/bin/muster` works meanwhile;
+  named (`export PATH="$HOME/.local/bin:$PATH"` for the default) and the
+  file it named, and say that `~/.local/bin/muster` works meanwhile;
 - if muster-mirror was started by hand (no systemd), the command from the
   doctor's `mirror-service` fix line, and that it must be run again after a
   restart;
