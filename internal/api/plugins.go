@@ -340,6 +340,7 @@ var teamPluginRoutes = map[string]bool{
 	"POST /plugin/v1/drafts/claim":                 false,
 	"POST /plugin/v1/drafts/{id}/check":            false,
 	"POST /plugin/v1/drafts/{id}/media":            false,
+	"POST /plugin/v1/content/{id}/media":           false,
 	"POST /plugin/v1/drafts/{id}/renew":            false,
 	"POST /plugin/v1/drafts/{id}/result":           false,
 	"POST /plugin/v1/messages":                     false,

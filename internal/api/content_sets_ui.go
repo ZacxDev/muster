@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
@@ -277,7 +278,7 @@ func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 	var b strings.Builder
 	b.WriteString(`<li id="` + contentSetKey(cs.ID) + `" class="` + ui.AsksCardClass + `"` + ui.AsksFixedCardAttrs + ` tabindex="-1" data-content-set="` + id + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge("draft", "Content set"), Who: ui.AsksWhoHTML(
-		`<span class="`+ui.AsksTitleClass+`">`+esc(cs.Title)+`</span>`, strconv.Itoa(len(cs.Entries))+` scheduled posts by `+esc(cs.Officer))}) + `
+		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, strconv.Itoa(len(cs.Entries))+` scheduled posts by `+esc(cs.Officer))}) + `
 <span class="break-words text-xs text-fg2">Approving lets the officer post each entry on its day with no click, once its media are bound and ` +
 		strconv.Itoa(cs.VetoHours) + ` hours have passed for you to veto it. At most ` + strconv.Itoa(cs.MaxPerDayPerVenue) +
 		` a day per venue; until ` + esc(cs.ExpiresAt.UTC().Format(time.DateOnly)) + `.</span>
@@ -310,7 +311,7 @@ func contentReviewCardHTML(cs plugins.ContentSet, now time.Time, p cardPlace) st
 	var b strings.Builder
 	b.WriteString(`<li id="content-review-` + strconv.FormatInt(cs.ID, 10) + `" class="` + ui.AsksCardClass + `"` + ui.AsksFixedCardAttrs + ` tabindex="-1" data-content-review="` + strconv.FormatInt(cs.ID, 10) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge("draft", "Content to review"), Who: ui.AsksWhoHTML(
-		`<span class="`+ui.AsksTitleClass+`">`+esc(cs.Title)+`</span>`, `New media to look at, by `+esc(cs.Officer))}) + `
+		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, `New media to look at, by `+esc(cs.Officer))}) + `
 <span class="break-words text-xs text-fg2">Each goes out on its day unless you veto it before its window ends.</span>
 <ul class="flex flex-col gap-2">
 `)
@@ -331,9 +332,9 @@ func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
 	var out []attentionItem
 	for _, cs := range pending {
 		out = append(out, attentionItem{Key: contentSetKey(cs.ID), Kind: attentionKindPlugin, Source: cs.Officer,
-			Text: "Content set: " + cs.Title, Detail: strconv.Itoa(len(cs.Entries)) + " scheduled posts to approve", Since: cs.CreatedAt,
+			Text: "Content set: " + textplain.Title(cs.Title), Detail: strconv.Itoa(len(cs.Entries)) + " scheduled posts to approve", Since: cs.CreatedAt,
 			Link:     attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#" + contentSetKey(cs.ID),
-			pushText: "Content set " + cs.Title + ": " + strconv.Itoa(len(cs.Entries)) + " posts to approve"})
+			pushText: "Content set " + textplain.Title(cs.Title) + ": " + strconv.Itoa(len(cs.Entries)) + " posts to approve"})
 	}
 	return out
 }
@@ -368,7 +369,7 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 		n++
 		id := strconv.FormatInt(cs.ID, 10)
 		b.WriteString(`<div class="flex flex-col gap-2" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
-<div class="flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-fg">` + esc(cs.Title) + `</span><span class="` + ui.AsksPillClass + `">` + esc(cs.Status) + `</span>`)
+<div class="flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</span><span class="` + ui.AsksPillClass + `">` + esc(cs.Status) + `</span>`)
 		if cs.Status == plugins.ContentSetApproved && sc.Manage {
 			b.WriteString(`<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/suspend"><input type="hidden" name="return" value="` + esc(back) + `">` +
 				`<button type="submit" class="` + adminQuiet + `" data-content-suspend>Suspend</button></form>`)
