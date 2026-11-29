@@ -138,7 +138,9 @@ Docker client, and its `shellHook` prints every one of those commands verbatim.
 
 ### While you iterate: the tests your change touches
 
-The whole suite is CI's job. Locally, run what your change touches:
+The whole suite is CI's job. Locally, run what your change touches, once, and
+without loading the machine ([Tests that do not load the
+machine](#tests-that-do-not-load-the-machine)):
 
 ```sh
 go test -race ./internal/<package>/                 # one package (export the test DB first)
@@ -281,6 +283,26 @@ Three things this project asks of a test, which are not the usual three:
 3. **Pin relationships, not components.** The defects that survive here live in
    seams — two things each correct alone. A ledger that fails when a set grows
    *or* shrinks catches what a "does X exist" check cannot.
+
+### Tests that do not load the machine
+
+A test runs on someone's workstation as well as on CI. It must not hammer the
+disk or the CPU there.
+
+- **Locally, run only the tests you changed, once, at low priority**:
+  `nice -n19 ionice -c3 go test -count=1 -run '^TestName$' ./internal/<package>/`.
+  CI runs the rest.
+- **No stress or repeat runs locally**: no `-count` above 1 with `-race`, no
+  `-cpu` lists, no loops. A flaky test is diagnosed from CI's logs and the
+  code, and fixed by removing its timing dependency, never by re-running it
+  until it passes or fails.
+- **No database when a fake will do.** A new test uses a unit test with a fake
+  store when that covers the behaviour. A `_pg_test.go` is only for behaviour
+  that lives in SQL: queries, migrations, row-level security.
+- **No real timers or sleeps as synchronisation.** Inject the clock or the
+  after-func (for example `clearRetry.after`), and reach "mid-write" or "after
+  the sweep" by a signal on a channel. A timeout may remain as a generous
+  failure backstop, never as what orders a step.
 
 ## Pull requests
 

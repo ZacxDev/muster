@@ -32,6 +32,19 @@ place that owns its subject, so it cannot go stale behind the code.
   (CONTRIBUTING.md lists it); while iterating, prefer the tests your change
   touches (a package, a single test, a single script), and treat CI's run on
   the pull request as the full check: read its result there.
+- **Tests must not hammer the disk** of the machine you run them on
+  ([CONTRIBUTING.md](CONTRIBUTING.md#tests-that-do-not-load-the-machine)):
+  - Locally, run only the tests you changed, once, at low priority
+    (`nice -n19 ionice -c3 go test -count=1 -run '^TestName$' ./internal/<package>/`).
+    CI runs the rest.
+  - No stress or repeat runs: no `-count` above 1 with `-race`, no `-cpu`
+    lists, no loops. Diagnose a flaky test from CI's logs and the code, and
+    fix it by removing its timing dependency.
+  - Use no database when a unit test with a fake covers the behaviour. A
+    `_pg_test.go` is only for behaviour that lives in SQL (queries,
+    migrations, row-level security).
+  - No real timers or sleeps as synchronisation: inject the clock or the
+    after-func, and order steps with channels.
 - **This repository is public.** Run `make leakscan` before you push: no
   credentials, private hostnames or addresses, personal names or dates in code,
   commits or pull request text ([CONTRIBUTING.md](CONTRIBUTING.md#the-leak-gate)).
