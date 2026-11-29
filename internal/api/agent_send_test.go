@@ -384,8 +384,11 @@ func TestAnAgentsTerminalPageHasTheSwitchAndTheComposer(t *testing.T) {
 	if in := tagOf(term, "mv-input"); in == "" || disabledAttr.MatchString(in) || !hasText16px.MatchString(in) {
 		t.Errorf("a running agent's composer is not an enabled 16px input: %s", in)
 	}
-	if strings.Contains(term, `<dialog id="term-confirm"`) {
-		t.Error("an agent's terminal carries a step-up dialog it has no use for")
+	// Typing into the agent's terminal needs a fresh sign-in
+	// (handleAgentTerminalWS), so the page carries the confirm its first key
+	// asks with. The composer is not gated: it never asks.
+	if !strings.Contains(term, `<dialog id="term-confirm"`) {
+		t.Error("an agent's terminal carries no step-up dialog for its live keys")
 	}
 	// The notice of a browser-submitted send.
 	if _, noted := get(ui.AgentTerminalPath("keen-wren") + "?notice=sent"); !strings.Contains(noted, ">Sent.</p>") {

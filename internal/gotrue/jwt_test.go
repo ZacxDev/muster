@@ -289,3 +289,39 @@ func TestAnUnreadableAMRIsUnknownAndNeverFailsTheToken(t *testing.T) {
 		t.Fatalf("a mixed amr lost its good entry: %v %v", at, ok)
 	}
 }
+
+// TestALinkOrCodeSignInIsNoSignInTime: a session whose `amr` records only a
+// link or a one-time code — what muster's own "Sign in with the muster app"
+// mints (amr "otp") — has NO sign-in time, so the step-up gate never treats it
+// as fresh; and such an entry beside a real credential never moves the time
+// past the credential's. The timestamps are pairwise distinct and none is the
+// token's iat, and the otp entry is always the LATER one, so a mutant that
+// stops skipping it reads the otp timestamp and fails.
+func TestALinkOrCodeSignInIsNoSignInTime(t *testing.T) {
+	for _, m := range []string{"otp", "magiclink", "recovery", "invite", "email/signup", "email_change", "anonymous", "token_refresh", "OTP", " otp "} {
+		c, err := testVerifier().Verify(signRaw(t, goodPayload([]any{map[string]any{"method": m, "timestamp": 946684900}})))
+		if err != nil {
+			t.Fatalf("%q: the token was refused: %v", m, err)
+		}
+		if at, ok := c.AuthenticatedAt(); ok {
+			t.Errorf("amr %q alone: AuthenticatedAt = %v, want no sign-in time", m, at.Unix())
+		}
+		c, err = testVerifier().Verify(signRaw(t, goodPayload([]any{
+			map[string]any{"method": "password", "timestamp": 946684100},
+			map[string]any{"method": m, "timestamp": 946684900},
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at, ok := c.AuthenticatedAt(); !ok || at.Unix() != 946684100 {
+			t.Errorf("password then %q: AuthenticatedAt = %v (%v), want the password's 946684100", m, at.Unix(), ok)
+		}
+	}
+	// Control: the credential methods still count.
+	for _, m := range []string{"password", "webauthn", "totp", "sso/saml"} {
+		c, _ := testVerifier().Verify(signRaw(t, goodPayload([]any{map[string]any{"method": m, "timestamp": 946684333}})))
+		if at, ok := c.AuthenticatedAt(); !ok || at.Unix() != 946684333 {
+			t.Errorf("amr %q: AuthenticatedAt = %v (%v), want 946684333", m, at.Unix(), ok)
+		}
+	}
+}

@@ -75,6 +75,19 @@ var stepUpChannels = map[string]stepUpChannel{
 	// A plugin's chief instructions (0141): the owner approves one exact text.
 	"plugin_chief_instructions.go:handleChiefInstructionsApprove": {how: "form", proof: "TestThePluginsPageChiefInstructionsApproveConfirmsInPlace"},
 	"plugin_autostart.go:handlePluginAutostart":                   {how: "form", proof: "TestThePluginsPageAutostartTurnOnConfirmsInPlace"},
+
+	// The routes requireFreshSignIn guards (stepup_gate.go, freshGates): the
+	// access keys form (a plain form), Pair this phone (its script reads the
+	// 403 and asks) and a connector request's Approve (an htmx form, asked on
+	// htmx:confirm). The connectors card and the pair script are pinned by
+	// TestTheConnectorAndPairConfirmsAreOnTheirPages.
+	"stepup_gate.go:requireFreshSignIn": {how: "form", proof: "TestAStaleAccessKeyMintGetsThePageWithTheConfirm"},
+	// A connector create that names a request: the connector is saved and the
+	// request left pending, for its card's Approve (above) to confirm.
+	"connectors.go:handleConnectorCreate": {how: "form", proof: "TestTheConnectorAndPairConfirmsAreOnTheirPages"},
+	// An agent's live keys (terminal.go): the page attaches read-only on a
+	// stale sign-in and the first key asks.
+	"terminal.go:handleAgentTerminalWS": {how: "terminal", proof: "TestTypingIntoAnAgentTerminalNeedsAFreshSignIn"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

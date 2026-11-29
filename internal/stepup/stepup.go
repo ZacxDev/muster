@@ -45,7 +45,14 @@ import (
 // (MUSTER_STEPUP_WINDOW, read by cmd/muster-server's config → SetWindow).
 const (
 	// DefaultWindow is the window when nothing configures one.
-	DefaultWindow = 12 * time.Hour
+	//
+	// 🔴 SECURE BY DEFAULT: 30 MINUTES, NOT THE 12 HOURS IT USED TO BE. Inside
+	// the window a session can type into an interactive mirrored host (a shell),
+	// mint an access key, pair a phone and approve a connector, so the window is
+	// how long a stolen session cookie is worth all of that. A deployment that
+	// wants fewer prompts lengthens it on purpose (MUSTER_STEPUP_WINDOW, up to
+	// MaxWindow); one that set nothing gets the short one.
+	DefaultWindow = 30 * time.Minute
 	// MinWindow and MaxWindow bound a configured window (ParseWindow). Below a
 	// minute the confirm dialog could not be answered before it expired again;
 	// above a day the gate would no longer mean "recently".

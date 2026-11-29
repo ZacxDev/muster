@@ -586,16 +586,40 @@ window. This covers both an interactive terminal attach and every mirrored send.
 A stale request is refused with 403 before the socket upgrades or anything is
 pasted, and the mirror plugin checks again on its own.
 
-Dispatched agents' terminals and sends are **not** step-up gated. Watching
+The same fresh sign-in is needed for the actions a stolen session cookie could
+otherwise turn into something that outlives it, or into a shell:
+
+- **typing into a dispatched agent's terminal** (an interactive attach; the
+  pty is a shell in the agent's pod). A stale session still watches, and the
+  first key you press asks "Confirm it's you";
+- **creating an access key** (`POST /account/tokens`): a key outlives the
+  session, and Sign out everywhere does not end it;
+- **pairing a phone** (`POST /account/devices/pair`): the device credential
+  outlives the session too;
+- **approving a connector request** (its card's Approve, and the approval a
+  connector created from a request carries: without a fresh sign-in the
+  connector is saved and the request stays pending).
+
+Messages to a dispatched agent's chat are not step-up gated. Watching
 read-only never is.
 
-- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `12h`.
-  The server refuses to start with a value outside `1m`–`24h`.
-- **What "signed in" means.**
+- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `30m`
+  (it was `12h`: inside the window a stolen session can do all of the above, so
+  a deployment that sets nothing gets the short one). The server refuses to
+  start with a value outside `1m`–`24h`.
+- **What "signed in" means.** A credential presented by this browser: a
+  password or a passkey.
   - In gotrue mode it is the time of the sign-in itself: the access token's `amr`
     timestamp. A token refresh does not move it, and a token with no `amr` is
-    never fresh.
+    never fresh. An `amr` entry that records a link or a one-time code (`otp`,
+    `magiclink`, `recovery`, `invite` and the rest of that family) is not a
+    sign-in.
   - In password mode it is the session cookie's issue time.
+  - 🔴 **A browser signed in with "Sign in with the muster app" is never
+    fresh** ([auth.md](auth.md#sign-in-with-the-muster-app)). It presented no
+    credential: a phone approved it. It is signed in, and it asks "Confirm it's
+    you" (its own password or passkey) before any of the actions above, so one
+    phished Approve does not become a shell.
 - 🔴 **Freshness belongs to one browser session, never to the user.** It is read
   from the session each request presents, and nothing is recorded per user.
   Confirming on one device leaves your other devices as stale as they were.

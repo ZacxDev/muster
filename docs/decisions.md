@@ -193,9 +193,14 @@ machine get a card for each other owner-authority call.
 Typing into a mirrored session can run commands on a host, so it needs a recent
 sign-in. Here is how that rule settled:
 
-- **The window.** It was first a fixed five minutes. It is now 12 hours by
-  default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h), with a passkey as the fast
-  way to confirm.
+- **The window.** It was first a fixed five minutes, then 12 hours by default.
+  It is now **30 minutes** by default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h),
+  with a passkey as the fast way to confirm: the same window now also gates
+  creating an access key, pairing a phone, approving a connector request and
+  typing into an agent's terminal, so a default of hours made a stolen session
+  cookie worth a shell and a lasting credential for that long. A deployment
+  that wants fewer prompts sets a longer window on purpose. A sign-in by "Sign
+  in with the muster app" never counts as fresh.
 - **What counts as the sign-in time.** It is the sign-in's own `amr` timestamp,
   which a token refresh does not move. Otherwise a refresh would renew freshness
   forever.

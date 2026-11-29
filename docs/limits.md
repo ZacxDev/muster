@@ -169,8 +169,12 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   sends no scroll requests.
 - **Per host:** 512 windows, 8 terminals, 8 rendered views. **Per server:** 64
   hosts.
-- **Dispatched agents' terminals and sends are not step-up gated.** Only mirrored
-  sessions are.
+- **Messages to a dispatched agent are not step-up gated**, and neither is
+  starting or stopping one. Typing into a dispatched agent's **terminal** is
+  ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)), as
+  typing into a mirrored session is. So a stolen session cookie that is past
+  the step-up window can still send an agent's chat a message, and the chief
+  may start a worker on your behalf when such a message asks for one.
 
 ## The leak gate
 

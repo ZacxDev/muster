@@ -131,3 +131,44 @@ func TestRandomTokenUniqueAndURLSafe(t *testing.T) {
 		t.Fatalf("RandomToken(0) = %q, %v; want non-empty", z, err)
 	}
 }
+
+// TestADelegatedSessionVerifiesButIsNoSignIn: a cookie from
+// SignDelegatedSession signs the browser in (it verifies, with its issue and
+// expiry times) but carries no sign-in time for the step-up gate; an ordinary
+// one does. The mark is under the signature: stripping it from the value, or
+// adding it to an ordinary one, is a bad signature, never an ordinary session.
+func TestADelegatedSessionVerifiesButIsNoSignIn(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	now := time.Unix(1_000_000_000, 0)
+	d, err := VerifySession(secret, SignDelegatedSession(secret, now, time.Hour), now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("a delegated session does not verify: %v", err)
+	}
+	if !d.Delegated || !d.IssuedAt.Equal(now) || !d.Expiry.Equal(now.Add(time.Hour)) {
+		t.Fatalf("delegated session = %+v", d)
+	}
+	if at, ok := d.SignedInAt(); ok {
+		t.Fatalf("a delegated session has a sign-in time %v", at)
+	}
+	o, err := VerifySession(secret, SignSession(secret, now, time.Hour), now.Add(time.Minute))
+	if err != nil || o.Delegated {
+		t.Fatalf("an ordinary session = %+v, %v", o, err)
+	}
+	if at, ok := o.SignedInAt(); !ok || !at.Equal(now) {
+		t.Fatalf("an ordinary session's sign-in time = %v, %v; want %v", at, ok, now)
+	}
+
+	parts := strings.Split(SignDelegatedSession(secret, now, time.Hour), "|")
+	stripped := parts[0] + "|" + parts[1] + "|" + parts[3]
+	if _, err := VerifySession(secret, stripped, now.Add(time.Minute)); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("a delegated cookie with its mark stripped: %v, want ErrBadSignature", err)
+	}
+	op := strings.Split(SignSession(secret, now, time.Hour), "|")
+	added := op[0] + "|" + op[1] + "|d|" + op[2]
+	if _, err := VerifySession(secret, added, now.Add(time.Minute)); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("an ordinary cookie with a mark added: %v, want ErrBadSignature", err)
+	}
+	if _, err := VerifySession(secret, op[0]+"|"+op[1]+"|x|"+op[2], now.Add(time.Minute)); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("an unknown third field: %v, want ErrMalformed", err)
+	}
+}

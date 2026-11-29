@@ -1,0 +1,412 @@
+package api
+
+import (
+	"context"
+	"html"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/ZacxDev/muster/internal/auth"
+	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/signinreq"
+	"github.com/ZacxDev/muster/internal/stepup"
+)
+
+// The step-up gates of stepup_gate.go, end to end through the real routes and
+// session wrappers: a session whose sign-in is not fresh — signed in longer
+// ago than stepup.Window(), or signed in by another device's approval ("Sign in
+// with the muster app") — cannot mint an access key, pair a phone, approve a
+// connector request or type into an agent's terminal, and a fresh one can.
+
+// pairCodes is a devices store that mints pairing codes and counts them.
+type pairCodes struct {
+	devices.Store
+	mu sync.Mutex
+	n  int
+}
+
+func (p *pairCodes) CreatePairingCode(context.Context, time.Time) (string, time.Time, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.n++
+	return "pair-code-for-the-test", time.Now().Add(devices.PairingCodeTTL), nil
+}
+
+func (p *pairCodes) List(context.Context) ([]devices.Device, error) { return nil, nil }
+
+func (p *pairCodes) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.n
+}
+
+// freshGateServer is a password-mode server with a token store and a devices
+// store that count what reaches them; connectors are off (a request that gets
+// past the gate meets ConnectorsUnconfigured, which is how the test sees it
+// did).
+func freshGateServer(t *testing.T) (*Server, http.Handler, *[]int64, *pairCodes) {
+	t.Helper()
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	var minted []int64
+	pc := &pairCodes{}
+	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Devices: pc, Users: stubUsers{}})
+	return s, s.Handler(), &minted, pc
+}
+
+// passwordCookie is a password-mode session cookie issued at `at`.
+func passwordCookie(s *Server, at time.Time) reqOpt {
+	return func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: auth.SignSession(s.auth.uiSessionSecret(), at, sessionTTL)})
+	}
+}
+
+// delegatedCookie is the cookie "Sign in with the muster app" sets in password
+// mode, issued now.
+func delegatedCookie(s *Server) reqOpt {
+	return func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: auth.SignDelegatedSession(s.auth.uiSessionSecret(), time.Now(), sessionTTL)})
+	}
+}
+
+// TestTheFreshGatesAreExactlyTheseRoutes pins the ledger to a LITERAL set: a
+// gate dropped from freshGates (or one added without a test below) fails here.
+func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
+	var got []string
+	for _, g := range freshGates {
+		got = append(got, g.route)
+	}
+	sort.Strings(got)
+	want := []string{
+		"POST /account/devices/pair",
+		"POST /account/tokens",
+		"POST /ui/connector-requests/{id}/approve",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("freshGates routes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("requireFreshSignIn on a route outside freshGates did not panic at registration")
+		}
+	}()
+	(&Server{}).requireFreshSignIn(func(http.ResponseWriter, *http.Request) {}, freshGate{route: "POST /not/a/listed/gate"})
+}
+
+// TestEveryFreshGateRefusesAStaleSession drives each gated route with three
+// sessions: STALE (signed in a minute past the window), DELEGATED (signed in
+// now by another device's approval) and FRESH (signed in now with the
+// password). The first two are refused 403 with X-Muster-Step-Up and the gate's
+// own sentence, and nothing reaches the store; the fresh one gets through. Each
+// route is its own subtest, so a route that lost its wrapper is named.
+func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
+	for _, c := range []struct {
+		gate freshGate
+		path string
+		body url.Values
+		// reached reports whether the request got past the gate, from what
+		// the handler did (never from the gate's own answer).
+		reached func(w *httptest.ResponseRecorder, minted *[]int64, pc *pairCodes) bool
+	}{
+		{accessKeyMintGate, accountTokensPath, url.Values{"name": {"laptop"}}, func(w *httptest.ResponseRecorder, minted *[]int64, _ *pairCodes) bool {
+			return len(*minted) == 1 && w.Code == http.StatusOK && strings.Contains(w.Body.String(), `data-testid="minted-token"`)
+		}},
+		{devicePairGate, accountDevicesPairPath, url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, pc *pairCodes) bool {
+			return pc.count() == 1 && w.Code == http.StatusOK && strings.Contains(w.Body.String(), "pair-code-for-the-test")
+		}},
+		{connectorApproveGate, "/ui/connector-requests/7/approve", url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), ConnectorsUnconfigured)
+		}},
+	} {
+		t.Run(c.gate.route, func(t *testing.T) {
+			for _, who := range []string{"stale", "delegated"} {
+				s, h, minted, pc := freshGateServer(t)
+				cookie := passwordCookie(s, time.Now().Add(-stepup.Window()-time.Minute))
+				if who == "delegated" {
+					cookie = delegatedCookie(s)
+				}
+				w := do(h, http.MethodPost, c.path, c.body, cookie)
+				if w.Code != http.StatusForbidden || w.Header().Get("X-Muster-Step-Up") == "" {
+					t.Fatalf("%s session: %d (X-Muster-Step-Up %q) %s; want 403 with the step-up header", who, w.Code, w.Header().Get("X-Muster-Step-Up"), w.Body)
+				}
+				if !says(w.Body.String(), c.gate.refusal) {
+					t.Errorf("%s session: the refusal does not say %q: %s", who, c.gate.refusal, w.Body)
+				}
+				if c.reached(w, minted, pc) || len(*minted) != 0 || pc.count() != 0 {
+					t.Errorf("%s session: the request reached the handler (%d keys, %d codes)", who, len(*minted), pc.count())
+				}
+			}
+			s, h, minted, pc := freshGateServer(t)
+			w := do(h, http.MethodPost, c.path, c.body, passwordCookie(s, time.Now()))
+			if w.Header().Get("X-Muster-Step-Up") != "" || !c.reached(w, minted, pc) {
+				t.Fatalf("control: a fresh session did not get through: %d (X-Muster-Step-Up %q) %s", w.Code, w.Header().Get("X-Muster-Step-Up"), w.Body)
+			}
+		})
+	}
+}
+
+// TestAStaleAccessKeyMintGetsThePageWithTheConfirm: the access keys page is a
+// plain form, so a refused mint answers with the page itself — the refusal,
+// the create form marked data-step-up-form and the confirm dialog — never a
+// bare JSON body a person would land on.
+func TestAStaleAccessKeyMintGetsThePageWithTheConfirm(t *testing.T) {
+	s, h, _, _ := freshGateServer(t)
+	w := do(h, http.MethodPost, accountTokensPath, url.Values{"name": {"x"}}, passwordCookie(s, time.Now().Add(-stepup.Window()-time.Minute)), asNavigation)
+	body := w.Body.String()
+	if !says(body, AccessKeyStepUp) {
+		t.Errorf("the refused mint's page lacks %q", AccessKeyStepUp)
+	}
+	for _, want := range []string{`action="` + accountTokensPath + `" class="flex flex-col gap-2" data-step-up-form`, `id="term-confirm"`, "window.musterStepUpForms", AccessKeyStepUpWhy()} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the refused mint's page lacks %q", want)
+		}
+	}
+	if w.Code != http.StatusForbidden {
+		t.Errorf("status %d, want 403", w.Code)
+	}
+}
+
+// says reports whether body carries msg, as text or HTML-escaped (a page).
+func says(body, msg string) bool {
+	return strings.Contains(body, msg) || strings.Contains(body, html.EscapeString(msg))
+}
+
+// fakeSignIns is a sign-in request store whose every code is approved by user
+// 1, who signed in at approverAt: enough to drive POST /login/app/redeem, the
+// real handler, to the session it issues.
+type fakeSignIns struct {
+	signinreq.Store
+	approverAt time.Time
+}
+
+func (f fakeSignIns) Redeem(context.Context, string, string, bool) (signinreq.Request, error) {
+	at := f.approverAt
+	return signinreq.Request{ID: 1, State: signinreq.StateApproved, ApprovedBy: 1, ApproverSigninAt: &at}, nil
+}
+
+// TestAnAppSignInIsNotAStepUpPasswordMode: the browser "Sign in with the muster
+// app" signs in is signed in — and stale for every step-up action until it
+// confirms with the password itself. Then it mints.
+func TestAnAppSignInIsNotAStepUpPasswordMode(t *testing.T) {
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	var minted []int64
+	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Users: stubUsers{}, SignInRequests: fakeSignIns{approverAt: time.Now()}})
+	h := s.Handler()
+	w := do(h, http.MethodPost, appSignInRedeemPath, url.Values{"code": {"any"}})
+	ck := setCookies(w)[sessionCookieName]
+	if w.Code != http.StatusOK || ck == nil {
+		t.Fatalf("fixture: the redeem did not sign the browser in: %d %s", w.Code, w.Body)
+	}
+	app := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: ck.Value}) }
+	if w := do(h, http.MethodGet, accountTokensPath, nil, app); w.Code != http.StatusOK {
+		t.Fatalf("the app-signed-in browser is not signed in: %d", w.Code)
+	}
+	if w := do(h, http.MethodPost, accountTokensPath, url.Values{"name": {"x"}}, app); w.Code != http.StatusForbidden || len(minted) != 0 {
+		t.Fatalf("an app sign-in minted an access key without a step-up: %d, %d minted", w.Code, len(minted))
+	}
+	cw := do(h, http.MethodPost, stepUpConfirmPath, url.Values{"password": {testUIPassword}}, app, asXHR)
+	nck := setCookies(cw)[sessionCookieName]
+	if cw.Code != http.StatusOK || nck == nil {
+		t.Fatalf("confirm with the password: %d %s", cw.Code, cw.Body)
+	}
+	confirmed := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: nck.Value}) }
+	if w := do(h, http.MethodPost, accountTokensPath, url.Values{"name": {"x"}}, confirmed); w.Code != http.StatusOK || len(minted) != 1 {
+		t.Fatalf("after confirming, the mint: %d, %d minted", w.Code, len(minted))
+	}
+}
+
+// TestAnAppSignInIsNotAStepUp is the QR gap in gotrue mode, at its worst
+// consequence: the session a phone's approval issues (the real redeem handler,
+// over the fake GoTrue's magic-link exchange, amr "otp") must NOT attach an
+// interactive mirrored terminal — a shell — until the person confirms with
+// their own password. Control: a password sign-in of the same user, at the
+// same moment, attaches rw.
+func TestAnAppSignInIsNotAStepUp(t *testing.T) {
+	r := newStepUpRig(t)
+	r.s.UseExtensions(Extensions{
+		Notes:           stubNotesStore{},
+		Agents:          mirrorAgents{},
+		SessionLiveness: stubLiveness{},
+		Provisioner:     newFakeTerminal(),
+		Mirror:          r.mirror,
+		SignInRequests:  fakeSignIns{approverAt: time.Now().Add(time.Hour)},
+	})
+	w := do(r.edge, http.MethodPost, appSignInRedeemPath, url.Values{"code": {"any"}}, asXHR)
+	ck := setCookies(w)
+	at, rt := ck[accessCookieName], ck[refreshCookieName]
+	if w.Code != http.StatusOK || at == nil || rt == nil {
+		t.Fatalf("fixture: the redeem did not sign the browser in: %d %s", w.Code, w.Body)
+	}
+	c, err := r.fake.Verifier().Verify(at.Value)
+	if err != nil || c.Subject != r.owner || len(c.AMR) == 0 || c.AMR[0].Method != "otp" {
+		t.Fatalf("fixture: the app sign-in's session is %+v (%v); want the owner's, amr otp", c, err)
+	}
+	r.mustRefuse(t, at.Value, rt.Value, "rw", http.StatusForbidden, "an app sign-in's interactive attach")
+	if n := r.rwCalls(); n != 0 {
+		t.Fatalf("an app sign-in reached the host interactively (%d rw attaches)", n)
+	}
+	if got := r.mustAttach(t, at.Value, rt.Value, ""); got != "ro" {
+		t.Fatalf("an app sign-in must still WATCH: attached %q", got)
+	}
+
+	cw := r.confirm(at.Value, rt.Value, url.Values{"password": {stepUpOwnerPW}})
+	nck := setCookies(cw)
+	if cw.Code != http.StatusOK || nck[accessCookieName] == nil {
+		t.Fatalf("confirm with the password: %d %s", cw.Code, cw.Body)
+	}
+	if got := r.mustAttach(t, nck[accessCookieName].Value, nck[refreshCookieName].Value, "rw"); got != "rw" {
+		t.Fatalf("after confirming, the rw attach = %q", got)
+	}
+
+	pat, prt, _ := r.fake.Mint(r.owner)
+	if got := r.mustAttach(t, pat, prt, "rw"); got != "rw" {
+		t.Fatalf("control: a password sign-in attached %q, want rw", got)
+	}
+	if u, _ := r.store.ByID(context.Background(), 1); u.Email == "" {
+		t.Fatal("fixture: user 1 is missing")
+	}
+}
+
+// TestTypingIntoAnAgentTerminalNeedsAFreshSignIn: an agent's terminal socket
+// attaches INTERACTIVELY only on a fresh sign-in; a stale session is refused
+// rw before the upgrade (the provisioner never asked) and still watches; the
+// page carries the confirm wiring so the first key asks.
+func TestTypingIntoAnAgentTerminalNeedsAFreshSignIn(t *testing.T) {
+	ft := newFakeTerminal()
+	s, ts := terminalServer(t, ft)
+	dial := func(cookieAt time.Time, query string) (int, string) {
+		h := http.Header{}
+		h.Set("Cookie", sessionCookieName+"="+auth.SignSession(s.auth.uiSessionSecret(), cookieAt, sessionTTL))
+		h.Set("Origin", ts.URL)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/agents/keen-wren/terminal/ws"+query, &websocket.DialOptions{HTTPHeader: h})
+		if err != nil {
+			code := 0
+			if resp != nil {
+				code = resp.StatusCode
+				if resp.Header.Get("X-Muster-Step-Up") == "" {
+					t.Errorf("the refused upgrade carries no X-Muster-Step-Up")
+				}
+			}
+			return code, ""
+		}
+		defer c.CloseNow()
+		ready, _ := readUntil(t, c, "ready")
+		return http.StatusSwitchingProtocols, ready["mode"]
+	}
+	stale := time.Now().Add(-stepup.Window() - time.Minute)
+	if code, _ := dial(stale, "?mode=rw"); code != http.StatusForbidden {
+		t.Fatalf("a stale session's rw attach: %d, want 403", code)
+	}
+	ft.mu.Lock()
+	n := len(ft.calls)
+	ft.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("a stale rw attach reached the provisioner (%d calls)", n)
+	}
+	if _, mode := dial(stale, ""); mode != "ro" {
+		t.Fatalf("a stale session must still watch: attached %q", mode)
+	}
+	if _, mode := dial(time.Now(), "?mode=rw"); mode != "rw" {
+		t.Fatalf("control: a fresh session attached %q, want rw", mode)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/agents/keen-wren/terminal", nil)
+	req.Header.Set("Cookie", sessionCookieName+"="+auth.SignSession(s.auth.uiSessionSecret(), stale, sessionTTL))
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{`data-step-up="` + stepUpConfirmPath + `"`, `data-fresh-for="0"`, `id="term-confirm"`} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("the agent terminal page lacks %q (status %d)", want, resp.StatusCode)
+		}
+	}
+}
+
+// oneRequestConnectors is a connector store holding connector "gh" and one
+// pending request (grant 5) for it: enough to draw the Connectors panel and to
+// create a connector from a request.
+type oneRequestConnectors struct {
+	connectors.Store
+}
+
+func (oneRequestConnectors) pending() connectors.Grant {
+	return connectors.Grant{ID: 5, AgentID: 9, AgentName: "keen-wren", Connector: "gh", Status: "pending", RequestedAt: time.Now()}
+}
+func (c oneRequestConnectors) ListPendingGrants(context.Context) ([]connectors.Grant, error) {
+	return []connectors.Grant{c.pending()}, nil
+}
+func (oneRequestConnectors) ListConnectors(context.Context) ([]connectors.Connector, error) {
+	return []connectors.Connector{{Name: "gh", Platform: "custom"}}, nil
+}
+func (oneRequestConnectors) ListGrants(context.Context) ([]connectors.Grant, error) { return nil, nil }
+func (oneRequestConnectors) ListStandingGrants(context.Context) ([]connectors.StandingGrant, error) {
+	return nil, nil
+}
+func (oneRequestConnectors) ListAudit(context.Context, int) ([]connectors.AuditEntry, error) {
+	return nil, nil
+}
+func (c oneRequestConnectors) GetGrant(context.Context, int64) (connectors.Grant, error) {
+	return c.pending(), nil
+}
+func (oneRequestConnectors) CreateConnector(_ context.Context, nc connectors.NewConnector) (connectors.Connector, error) {
+	return connectors.Connector{Name: nc.Name, Platform: nc.Platform}, nil
+}
+func (oneRequestConnectors) Audit(context.Context, connectors.AuditEntry) error { return nil }
+
+// TestTheConnectorAndPairConfirmsAreOnTheirPages: the pages of the two
+// script-driven gates offer the confirm, so a stale sign-in is asked rather
+// than refused into a dead end — the Connectors panel draws the dialog and
+// marks a request card's Approve form data-step-up-form (asked on
+// htmx:confirm, StepUpFormScript); Account → Devices draws the dialog and its
+// Pair script asks on the gate's 403. And a connector created FROM a request
+// on a stale sign-in is saved without approving it (the card's Approve then
+// asks); a fresh one goes on to the approval.
+func TestTheConnectorAndPairConfirmsAreOnTheirPages(t *testing.T) {
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{Connectors: oneRequestConnectors{}, Devices: &pairCodes{}, Users: stubUsers{}})
+	h := s.Handler()
+	stale := passwordCookie(s, time.Now().Add(-stepup.Window()-time.Minute))
+
+	panel := do(h, http.MethodGet, "/ui/connectors", nil, stale).Body.String()
+	for _, want := range []string{`id="term-confirm"`, "window.musterStepUpForms", "htmx:confirm", `data-step-up-form="" hx-post="/ui/connector-requests/5/approve"`} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("the Connectors panel lacks %q", want)
+		}
+	}
+	if n := strings.Count(panel, `data-step-up-form=""`); n != 1 {
+		t.Errorf("the panel marks %d forms data-step-up-form, want exactly the one Approve", n)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, accountPath, nil)
+	devicesSection := s.accountDevicesSection(r)
+	for _, want := range []string{`id="term-confirm"`, "X-Muster-Step-Up", "window.musterStepUp.ask("} {
+		if !strings.Contains(devicesSection, want) {
+			t.Errorf("Account → Devices lacks %q", want)
+		}
+	}
+
+	create := url.Values{"name": {"gh2"}, "secret": {"s3cret-value"}, "request_id": {"5"}, "hosts": {"api.example.com"}, "scheme": {"bearer"}}
+	w := do(h, http.MethodPost, "/connectors", create, stale)
+	if !says(w.Body.String(), ConnectorApproveAfterCreateStepUp) || !strings.Contains(w.Body.String(), "Connector gh saved.") {
+		t.Errorf("a stale create-from-request: %d, want the connector saved and %q:\n%s", w.Code, ConnectorApproveAfterCreateStepUp, w.Body)
+	}
+	w = do(h, http.MethodPost, "/connectors", create, passwordCookie(s, time.Now()))
+	if says(w.Body.String(), ConnectorApproveAfterCreateStepUp) {
+		t.Errorf("control: a fresh create-from-request was refused its approval as stale")
+	}
+}
