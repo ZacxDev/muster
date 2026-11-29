@@ -29,7 +29,9 @@ func (s *Server) pluginThreads() pluginThreadsStore {
 	return ts
 }
 
-// pluginThreadToggles is each toggle's path segment, capability and words.
+// pluginThreadToggles is each toggle's path segment, capability and words,
+// as the card draws them (pluginThreadsToggleHTML). Each route is registered
+// by name in registerPluginRoutes (plugins.go), never from this list.
 var pluginThreadToggles = []struct {
 	path  string
 	cap   plugins.Capability
@@ -39,48 +41,53 @@ var pluginThreadToggles = []struct {
 	{"trusted-senders", plugins.CapTrustedSenders, "Trusted senders"},
 }
 
-// handlePluginThreadsToggle is POST /plugins/{id}/threads and POST
-// /plugins/{id}/trusted-senders {on: "1" turns it on, anything else off} for
-// one of the owner's LIVE plugins, keeping its token. Gated as draft-checks is
-// — a signed-in session and a same-origin form (requireOperatorWrite, and
-// admit's central origin check). Another owner's plugin, a revoked one or none
-// is 404, as revoke's; a set the mint's rule refuses (threads without
-// messages, trusted_senders without threads) is 400 saying why. Audited
-// plugin.capability.changed (setCapabilityTx).
-func (s *Server) handlePluginThreadsToggle(c plugins.Capability, words string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		ts := s.pluginThreads()
-		if err != nil || id <= 0 || ts == nil {
-			s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such plugin.")
-			return
-		}
-		on := r.PostFormValue("on") == "1"
-		_, changed, err := ts.SetThreadCapability(r.Context(), id, c, on)
-		switch {
-		case err == nil:
-		case errors.Is(err, plugins.ErrNotFound):
-			s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such plugin.")
-			return
-		case errors.Is(err, plugins.ErrInvalid):
-			s.renderPluginsPage(w, r, http.StatusBadRequest, "", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
-			return
-		default:
-			s.logger.Printf("plugins: %s %v for plugin %d: %v", c, on, id, err)
-			s.renderPluginsPage(w, r, http.StatusInternalServerError, "", words+" could not be changed.")
-			return
-		}
-		if changed {
-			s.logger.Printf("plugins: plugin %d: %s turned %v by its owner", id, c, on)
-		}
-		http.Redirect(w, r, pluginsPath, http.StatusSeeOther)
-	}
+// handlePluginThreadsToggle is POST /plugins/{id}/threads {on: "1" turns it
+// on, anything else off}: Threads (plugins.CapThreads) for one of the owner's
+// LIVE plugins (pluginThreadCapabilityToggle).
+func (s *Server) handlePluginThreadsToggle(w http.ResponseWriter, r *http.Request) {
+	s.pluginThreadCapabilityToggle(w, r, plugins.CapThreads, "Threads")
 }
 
-func (s *Server) registerPluginThreadsRoutes(mux Mux) {
-	for _, t := range pluginThreadToggles {
-		mux.HandleFunc("POST "+pluginsPath+"/{id}/"+t.path, s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginThreadsToggle(t.cap, t.words))))
+// handlePluginTrustedSendersToggle is POST /plugins/{id}/trusted-senders
+// {on}: Trusted senders (plugins.CapTrustedSenders), as
+// handlePluginThreadsToggle.
+func (s *Server) handlePluginTrustedSendersToggle(w http.ResponseWriter, r *http.Request) {
+	s.pluginThreadCapabilityToggle(w, r, plugins.CapTrustedSenders, "Trusted senders")
+}
+
+// pluginThreadCapabilityToggle turns c on or off for one of the owner's LIVE
+// plugins, keeping its token. Gated as draft-checks is — a signed-in session
+// and a same-origin form (requireOperatorWrite, and admit's central origin
+// check). Another owner's plugin, a revoked one or none is 404, as revoke's;
+// a set the mint's rule refuses (threads without messages, trusted_senders
+// without threads) is 400 saying why. Audited plugin.capability.changed
+// (setCapabilityTx).
+func (s *Server) pluginThreadCapabilityToggle(w http.ResponseWriter, r *http.Request, c plugins.Capability, words string) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	ts := s.pluginThreads()
+	if err != nil || id <= 0 || ts == nil {
+		s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such plugin.")
+		return
 	}
+	on := r.PostFormValue("on") == "1"
+	_, changed, err := ts.SetThreadCapability(r.Context(), id, c, on)
+	switch {
+	case err == nil:
+	case errors.Is(err, plugins.ErrNotFound):
+		s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such plugin.")
+		return
+	case errors.Is(err, plugins.ErrInvalid):
+		s.renderPluginsPage(w, r, http.StatusBadRequest, "", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
+		return
+	default:
+		s.logger.Printf("plugins: %s %v for plugin %d: %v", c, on, id, err)
+		s.renderPluginsPage(w, r, http.StatusInternalServerError, "", words+" could not be changed.")
+		return
+	}
+	if changed {
+		s.logger.Printf("plugins: plugin %d: %s turned %v by its owner", id, c, on)
+	}
+	http.Redirect(w, r, pluginsPath, http.StatusSeeOther)
 }
 
 // pluginThreadsToggleHTML is a live messages plugin's Threads control and, once

@@ -28,7 +28,7 @@ import (
 func newUnroutedFixture(t *testing.T) *gatedFixture {
 	t.Helper()
 	g := newGatedFixture(t)
-	_, p, err := g.plugins.Create(g.asOwner, "relay-mail", "Relay mail", "acme")
+	_, p, err := g.plugins.Create(g.asOwner, "relay-mail", "Agent mail", "acme")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -118,7 +118,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/tasks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTasksToggle)))
 	// Threads and Trusted senders on or off (plugin_threads_capability.go):
 	// draft-checks' gate.
-	s.registerPluginThreadsRoutes(mux)
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/threads", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginThreadsToggle)))
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/trusted-senders", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTrustedSendersToggle)))
 	// Binding a plugin to a builtin officer (plugin_outbound.go): the card's
 	// form (revoke's gate), and the admin REST door behind the hook tier.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/deliver-to", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDeliverToForm)))
