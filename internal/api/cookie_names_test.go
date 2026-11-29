@@ -338,7 +338,7 @@ func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 	wantLiterals := []string{
 		"clearGoTrueCookies", "clearGoTrueKnownDevice", "clearPushDeviceCookie", "expireLegacyCookies", "handleLogout",
 		"setAppSignInCookie", "setGoTrueCookies", "setGoTrueKnownDevice", "setKnownDeviceCookie",
-		"setPasswordSessionCookie", "setPushDeviceCookie",
+		"setPasswordSessionCookie", "setPushDeviceCookie", "setSigninDeviceCookie",
 	}
 	wantCallers := []string{
 		"confirmGoTrue",             // POST /auth/confirm

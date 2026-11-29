@@ -44,11 +44,14 @@ import (
 // simply the wrong password for THIS account), and the new session must name the
 // same muster user or it is refused before any cookie is set.
 //
-// 🔴 THE SAME THROTTLE AS SIGN-IN. In gotrue mode the attempt is reserved in
-// the sign-in limiter under the session's account, before GoTrue is asked
-// (signinLimiter) — a confirm is a password guess like any other, and a stolen
-// session must not be a way to guess the password faster than /login allows.
-// In password mode it is the same loginRate as /login.
+// 🔴 ITS OWN THROTTLE, KEYED ON THE SESSION'S USER. In gotrue mode the attempt
+// is reserved before GoTrue is asked (signinLimiter.reserveStepUp), with the
+// sign-in backoff — a confirm is a password guess like any other, and a stolen
+// session must not be a way to guess the password faster than one address at
+// /login. It is NOT the sign-in table: a stranger failing at the user's email
+// must not stop the signed-in user re-proving themselves
+// (TestStepUpIsNotThrottledByAnonymousSignInFailures). In password mode it is
+// the same loginRate as /login.
 //
 // 🔴 SAME-ORIGIN ONLY. A cross-site page could otherwise submit a guess with the
 // victim's cookies attached; it would learn nothing from the opaque answer, but
@@ -175,7 +178,7 @@ func (s *Server) confirmGoTrue(w http.ResponseWriter, r *http.Request, password 
 		return stepUpRefused(http.StatusServiceUnavailable, stepUpUnavailable)
 	}
 	ip := clientIP(r)
-	ticket, ok := s.gt.signin.reserve(signinAccount{known: true, uid: me.ID}, ip, s.gt.now())
+	ticket, ok := s.gt.signin.reserveStepUp(me.ID, s.gt.now())
 	if !ok {
 		return stepUpRefused(http.StatusTooManyRequests, stepUpThrottled)
 	}
@@ -194,9 +197,6 @@ func (s *Server) confirmGoTrue(w http.ResponseWriter, r *http.Request, password 
 		case gotrue.IsClientError(err):
 			outcome = outcomeFailed
 			s.logger.Printf("stepup: user %d failed to confirm (from %s)", me.ID, ip)
-			if ticket.addrOver {
-				return stepUpRefused(http.StatusTooManyRequests, stepUpThrottled)
-			}
 			return stepUpRefused(http.StatusUnauthorized, stepUpWrongPassword)
 		default:
 			s.logger.Printf("stepup: GoTrue is unavailable: %v", err)
@@ -268,8 +268,8 @@ func (s *Server) stepUpPasskeyRefusal(w http.ResponseWriter, r *http.Request) (g
 // 🔴 NO PASSKEY, NO CHALLENGE. An account without one answers
 // {"available":false} after a single list call and mints nothing — the dialog
 // then offers the password only. A challenge costs GoTrue's passkey rate
-// budget (bucketed on the client address), and a confirm must not spend it for
-// someone who could not use it.
+// budget (bucketed on the user: reproofRateKey), and a confirm must not spend
+// it for someone who could not use it.
 func (s *Server) handleStepUpPasskeyOptions(w http.ResponseWriter, r *http.Request) {
 	creds, refused := s.stepUpPasskeyRefusal(w, r)
 	if refused {
@@ -292,7 +292,8 @@ func (s *Server) handleStepUpPasskeyOptions(w http.ResponseWriter, r *http.Reque
 		s.writeJSON(w, http.StatusOK, map[string]any{"available": false})
 		return
 	}
-	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), ip)
+	// Keyed on the USER, not the address (reproofRateKey).
+	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), reproofRateKey(authz.MustFrom(r.Context()).UserID))
 	if err != nil {
 		s.writeGoTrueRefusal(w, "confirm options", err, PasskeysOffRefusal)
 		return
@@ -384,9 +385,10 @@ type sessionPasskey struct {
 //     another person's card). A mismatch is refused, and the session GoTrue
 //     just minted is ended.
 //
-// The same sign-in limiter as the password confirm, under the session's
-// account: a re-proof is an authentication attempt, and a held session must
-// not be a way to try credentials faster than /login allows.
+// The same step-up throttle as the password confirm, under the session's
+// user (signinLimiter.reserveStepUp): a re-proof is an authentication attempt,
+// and a held session must not be a way to try credentials faster than /login
+// allows.
 //
 // keepUnspent says whether a refusal before GoTrue saw the challenge may tell
 // the page its challenge is still good (challenge_unspent: true,
@@ -406,7 +408,7 @@ func (s *Server) verifySessionPasskey(w http.ResponseWriter, r *http.Request, cr
 	ctx := r.Context()
 	me := authz.MustFrom(ctx).UserID
 	ip := clientIP(r)
-	ticket, ok := s.gt.signin.reserve(signinAccount{known: true, uid: me}, ip, s.gt.now())
+	ticket, ok := s.gt.signin.reserveStepUp(me, s.gt.now())
 	if !ok {
 		refuse(http.StatusTooManyRequests, stepUpThrottled)
 		return
@@ -431,12 +433,6 @@ func (s *Server) verifySessionPasskey(w http.ResponseWriter, r *http.Request, cr
 	if err != nil {
 		if gotrue.IsClientError(err) && !isStatus(err, http.StatusTooManyRequests) {
 			outcome = outcomeFailed
-			if ticket.addrOver { // judged and wrong, from an address past its failure limit
-				// Not stepUpRefuseUnspent: GoTrue has seen, and may have spent,
-				// this challenge.
-				s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": stepUpThrottled})
-				return
-			}
 		}
 		s.writeGoTrueRefusal(w, "a "+what, err, PasskeyRejectedRefusal)
 		return
