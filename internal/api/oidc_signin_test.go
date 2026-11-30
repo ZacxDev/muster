@@ -460,7 +460,7 @@ func TestEachProviderRefusalSignsNothingIn(t *testing.T) {
 		{"userinfo for another subject", []string{oidcRole}, oidctest.Tamper{UserinfoAs: other}, OIDCUnverified},
 		{"no required role", []string{"tester"}, oidctest.Tamper{}, OIDCNoRole},
 		{"a role that only contains the name", []string{oidcRole + "-old", "x-" + oidcRole}, oidctest.Tamper{}, OIDCNoRole},
-		{"no refresh token", []string{oidcRole}, oidctest.Tamper{NoRefresh: true}, OIDCNoOffline},
+		{"no refresh token", []string{oidcRole}, oidctest.Tamper{NoRefresh: true}, OIDCNoOffline("Example ID")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -478,6 +478,75 @@ func TestEachProviderRefusalSignsNothingIn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noOfflineNotice reads the no-offline refusal off a callback's page: the
+// sentence under the heading (unescaped, whitespace collapsed) and the link
+// right under it. ok is false when the page is not shaped that way.
+func noOfflineNotice(body string) (sentence, href, text string, ok bool) {
+	m := regexp.MustCompile(`did not complete</h1>\s*<p class="text-sm text-fg2">([^<]*)</p>\s*<p class="text-sm"><a id="oidc-retry"[^>]* href="([^"]*)">([^<]*)</a></p>`).FindStringSubmatch(body)
+	if m == nil {
+		return "", "", "", false
+	}
+	norm := func(s string) string { return strings.Join(strings.Fields(html.UnescapeString(s)), " ") }
+	return norm(m[1]), html.UnescapeString(m[2]), norm(m[3]), true
+}
+
+// TestANoRefreshTokenRefusalAsksToAllowOfflineAndOffersTryAgain: a provider
+// that issues no refresh token (the person left the consent page's offline
+// access unticked) is still refused — but the page says to try again and allow
+// it, naming the provider, never "ask an admin" alone, and links back into the
+// flow: the start (keeping next) for a sign-in, Account for a Link.
+func TestANoRefreshTokenRefusalAsksToAllowOfflineAndOffersTryAgain(t *testing.T) {
+	const want = "Example ID did not let muster stay connected (offline access), which muster needs to re-check your access daily. " +
+		"Try again and allow muster to stay connected when Example ID asks. If it does not ask, ask an admin."
+	check := func(t *testing.T, w *httptest.ResponseRecorder, wantHref, wantText string) {
+		t.Helper()
+		if w.Code != http.StatusBadGateway {
+			t.Fatalf("callback: %d, want 502: %s", w.Code, w.Body.String())
+		}
+		noSession(t, w)
+		sentence, href, text, ok := noOfflineNotice(w.Body.String())
+		if !ok {
+			t.Fatalf("no refusal sentence followed by a Try again link: %s", w.Body.String())
+		}
+		if sentence != want {
+			t.Fatalf("sentence = %q\nwant       %q", sentence, want)
+		}
+		if href != wantHref || text != wantText {
+			t.Fatalf("link = %q %q, want %q %q", href, text, wantHref, wantText)
+		}
+	}
+	t.Run("sign-in", func(t *testing.T) {
+		o := newOIDCFixture(t)
+		o.addIDPUser("1010", "kim@example.test", oidcRole)
+		o.idp.SetTamper(oidctest.Tamper{NoRefresh: true})
+		started := do(o.edge, "GET", OIDCStartPath+"?next=%2Ftasks%3Fx%3D1", nil)
+		w := o.callback(t, started, "1010")
+		check(t, w, "/auth/oidc/start?next=%2Ftasks%3Fx%3D1", "Try again")
+		if o.ids.count() != 0 || o.userCount() != 1 {
+			t.Fatalf("a refused sign-in made %d link(s) and %d user(s)", o.ids.count(), o.userCount())
+		}
+		// Control: the link starts a flow the provider completes once it
+		// issues a refresh token.
+		o.idp.SetTamper(oidctest.Tamper{})
+		again := do(o.edge, "GET", "/auth/oidc/start?next=%2Ftasks%3Fx%3D1", nil)
+		if w := o.callback(t, again, "1010"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/tasks?x=1" {
+			t.Fatalf("the retry: %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+	})
+	t.Run("link", func(t *testing.T) {
+		o := newOIDCFixture(t)
+		sub := o.member("lee@example.test", 7, authz.RoleMember)
+		o.addIDPUser("1011", "lee@example.test", oidcRole)
+		o.idp.SetTamper(oidctest.Tamper{NoRefresh: true})
+		at, rt := o.sessionOf(sub)
+		started := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt))
+		check(t, o.callback(t, started, "1011", withCookies(at, rt)), accountPath, "Try again from Account")
+		if o.ids.count() != 0 {
+			t.Fatal("a refused link was kept")
+		}
+	})
 }
 
 // TestTheFlowIsBoundAndSingleUse: the callback needs the state it was given,

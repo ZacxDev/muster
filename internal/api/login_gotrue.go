@@ -267,9 +267,25 @@ func (s *Server) registerAccountRoutes(mux Mux) {
 // sheet, when given, is an ⓘ beside the sentence: where the exact detail (a
 // setting, a variable) goes, never in the sentence itself.
 func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, heading, body string, sheet ...ui.InfoSheet) {
+	s.renderNoticeAction(w, r, code, heading, body, noticeAction{}, sheet...)
+}
+
+// noticeAction is a notice's one way on: a plain same-origin link (no script,
+// so the pages' CSP has nothing to allow). The zero value draws none.
+type noticeAction struct {
+	ID, Href, Text string
+}
+
+// renderNoticeAction is renderNotice with act drawn under the sentence.
+func (s *Server) renderNoticeAction(w http.ResponseWriter, r *http.Request, code int, heading, body string, act noticeAction, sheet ...ui.InfoSheet) {
 	line := `<p class="text-sm text-fg2">` + html.EscapeString(body) + `</p>`
 	if len(sheet) > 0 && sheet[0].ID != "" {
 		line = `<div class="flex items-center gap-1">` + line + ui.InfoSheetHTML(sheet[0]) + `</div>`
+	}
+	if act.Href != "" {
+		line += `
+<p class="text-sm"><a id="` + html.EscapeString(act.ID) + `" class="inline-flex min-h-[44px] items-center font-semibold text-accent underline" href="` +
+			html.EscapeString(act.Href) + `">` + html.EscapeString(act.Text) + `</a></p>`
 	}
 	inner := `<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">` + html.EscapeString(heading) + `</h1>
