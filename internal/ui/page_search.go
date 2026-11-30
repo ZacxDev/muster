@@ -91,6 +91,11 @@ type PagesFilterView struct {
 	Scope       string
 	ScopeClear  string
 	ScopeFields [][2]string
+	// ScopeWiden is, in the Open panel, the chip's ✕ instead of ScopeClear:
+	// the panel's own route for every page (the other filters kept), which
+	// the ✕ loads IN PLACE (htmx, into the panel's list, PagesPanelListSel)
+	// — a button, never a link, so the chat beside it is never navigated.
+	ScopeWiden string
 	// Panel: the form is a session's Open panel's (its Pages tab), not the
 	// Pages screen's. Enter is then the live request too — never a
 	// navigation of the chat it sits beside — and See (the Pages screen with
@@ -107,6 +112,10 @@ func PagesScopeLabel(name string) string {
 	}
 	return "From " + name
 }
+
+// PagesPanelListSel is the Open panel's Pages list container (previewPanel's
+// data-session-pages-list), which the panel chip's ✕ reloads.
+const PagesPanelListSel = "[data-session-pages-list]"
 
 // PagesSeeAllText is the Open panel's way to the Pages screen.
 const PagesSeeAllText = "See in Pages"
@@ -145,7 +154,13 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 		` class="` + AsksSearchInputClass + `" aria-controls="` + PagesListRegionID + `" aria-keyshortcuts="/" data-pages-search-input></div>` +
 		`<label class="` + PagesWaitingClass + `" data-pages-waiting><input type="checkbox" name="waiting" value="1" class="` + PagesWaitingInputClass + `"` + checked + ` data-pages-waiting-input>` +
 		`<span>` + PagesWaitingLabel + `</span>` + count + `</label>`
-	if v.Scope != "" {
+	switch {
+	case v.Scope != "" && v.ScopeWiden != "":
+		// The panel's: the whole list (form and region) again, widened, in
+		// the panel; no address changes.
+		out += `<button type="button" hx-get="` + esc(v.ScopeWiden) + `" hx-target="closest ` + PagesPanelListSel + `" hx-swap="innerHTML" hx-params="none" class="` + PagesScopeClass + `" data-pages-scope aria-label="` + esc(v.Scope) + `: show every page"` +
+			` title="Show every page"><span class="truncate">` + esc(v.Scope) + `</span><span aria-hidden="true">✕</span></button>`
+	case v.Scope != "":
 		// The session filter: a chip that holds while it is drawn; its ✕
 		// (the whole chip, a link) is the list without it.
 		out += `<a href="` + esc(v.ScopeClear) + `" hx-boost="false" class="` + PagesScopeClass + `" data-pages-scope aria-label="` + esc(v.Scope) + `: show every page"` +

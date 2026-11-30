@@ -870,6 +870,16 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 // only by Embed (ui.PageRowEmbedAttrs): one list, one row, two places.
 type pagesPanel struct{ action string }
 
+// widen is the panel's chip's ✕ for l (ui PagesFilterView.ScopeWiden):
+// the panel's route for every page, the search, Waiting and maker kept.
+func (p *pagesPanel) widen(l pagesListing) string {
+	q := l.flt.withoutScope().query()
+	if q != "" {
+		q = "&" + q
+	}
+	return p.action + "?" + pagesAllParam + "=1" + q
+}
+
 // pagesListing is what the Pages list draws, read once for a filter: the
 // screen and the Open panel both draw from it (pagesBody, pagesRegion).
 type pagesListing struct {
@@ -1020,6 +1030,13 @@ func (s *Server) pagesBody(ctx context.Context, l pagesListing, panel *pagesPane
 	action := pagesPath
 	if panel != nil {
 		action, v.Panel, v.See = panel.action, true, l.flt.href()
+		if l.flt.scope.on() {
+			v.ScopeWiden = panel.widen(l)
+		} else {
+			// Widened (the ✕): the form carries that, so its live
+			// requests stay on every page.
+			v.ScopeFields = [][2]string{{pagesAllParam, "1"}}
+		}
 	}
 	return ui.PagesFilterFormHTML(action, v) + "\n" + ui.PagesListRegionHTML(region)
 }

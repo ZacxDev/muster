@@ -45,7 +45,7 @@ import (
 //     has. The Asks tab lists the session's asks, open first, each linking
 //     to its own page (SessionAsksList); it answers nothing. The Previews tab
 //     is the preview panel as it was; the Pages tab is the Pages screen's
-//     own list (search, chips, rows: internal/api renderPagesBody) with its
+//     own list (search, chips, rows: internal/api pagesBody) with its
 //     "From <session>" chip on — the session's pages, newest made first, and
 //     "See in Pages" to the full screen so filtered — and a tap on a row
 //     shows it in the panel
@@ -154,7 +154,7 @@ const PreviewButtonPath = "/ui/mirror/preview-button"
 
 // SessionPagesPath is a mirrored window's Pages tab: GET, addressed as
 // PreviewButtonPath, answering the Pages screen's list scoped to the window
-// (internal/api renderPagesBody, in its panel mode).
+// (internal/api pagesBody, in its panel mode).
 const SessionPagesPath = "/ui/mirror/session-pages"
 
 // SessionAsksPath is a mirrored window's Asks tab: GET, addressed as
@@ -709,7 +709,7 @@ const sessionPageChipClass = "inline-flex h-6 shrink-0 items-center rounded-full
 
 // SessionPageEmbedPath is a page's owner's view framed in the Open panel.
 //
-// THE PAGES TAB'S LIST IS THE PAGES SCREEN'S (internal/api renderPagesBody):
+// THE PAGES TAB'S LIST IS THE PAGES SCREEN'S (internal/api pagesBody):
 // the same search, chips and rows (PageRow, with Embed), scoped to the
 // session by its "From …" chip. There is no second list or row here.
 func SessionPageEmbedPath(id int64) string { return PageViewPath(id) + "?embed=1" }

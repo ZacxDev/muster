@@ -63,6 +63,10 @@ const (
 	pagesSessionParam = "session"
 	pagesWindowParam  = "window"
 	pagesAgentParam   = "agent"
+	// pagesAllParam=1 is the Open panel's own widened list: its chip's ✕
+	// (servePagesPanel) — every page, in the panel. Read by the panel's
+	// routes only; /pages without a session filter is already every page.
+	pagesAllParam = "all"
 )
 
 // pagesScope is the session filter as a request names it: an agent by name,

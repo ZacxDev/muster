@@ -244,7 +244,8 @@ func (s *Server) handleAgentSessionPages(w http.ResponseWriter, r *http.Request)
 // servePagesPanel answers a session's Pages tab: the Pages screen's list
 // (pagesBody — the same form, chips and rows) with the session filter sc,
 // drawn for the panel (pagesPanel at action, its route). The request's own
-// search, Waiting and maker narrow it; its session filter is always sc. A
+// search, Waiting and maker narrow it; its session filter is sc — or none
+// with all=1, the chip's ✕, which widens the panel's list IN PLACE. A
 // live request (the form's) is answered with the region alone and, unlike
 // the screen's, no address: the page beside it is the chat's. An agent sc
 // that is not the viewer's is a 404.
@@ -257,7 +258,12 @@ func (s *Server) servePagesPanel(w http.ResponseWriter, r *http.Request, sc page
 		}
 	}
 	flt := parsePagesFilter(r.URL.Query())
+	// The route's own session, unless its chip's ✕ widened it to every page
+	// (pagesAllParam): the panel then lists them all, as the Pages screen.
 	flt.scope = sc
+	if r.URL.Query().Get(pagesAllParam) == "1" {
+		flt.scope = pagesScope{}
+	}
 	var l pagesListing
 	if s.pagesOn() {
 		l = s.readPagesListing(r, flt)
@@ -275,8 +281,10 @@ func (s *Server) servePagesPanel(w http.ResponseWriter, r *http.Request, sc page
 	case pagesListLive(r):
 		region, _ := s.pagesRegion(r.Context(), l, panel)
 		out = problemNode(problem) + region
-	case len(l.list) == 0:
+	case len(l.list) == 0 && flt.scope.on():
 		out = problemNode(problem) + ui.SessionPagesEmpty()
+	case len(l.list) == 0:
+		out = problemNode(problem) + `<p class="px-4 py-6 text-sm text-fg2" data-pages-empty>No pages yet.</p>`
 	default:
 		out = `<div class="flex min-w-0 flex-col gap-2 px-3 py-3" data-session-pages>` + problemNode(problem) + s.pagesBody(r.Context(), l, panel) + `</div>`
 	}

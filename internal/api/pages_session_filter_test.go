@@ -475,3 +475,40 @@ func TestTheSessionFilteredListsArePlain(t *testing.T) {
 		t.Error("CONTROL: See in Pages is not in the panel's scanned top layer")
 	}
 }
+
+// TestThePanelsChipWidensItsListInPlace: in the Open panel the session chip's
+// ✕ is NOT a link — a navigation would take the chat away — but a button
+// whose htmx request reloads the panel's list in place: the panel's own
+// route for every page, Waiting kept. That answer lists a page outside the
+// session (another window's, waiting too), draws no chip, carries all=1 so
+// the form's live requests stay wide, and changes no address. On /pages the
+// ✕ stays a plain link (TestTheSessionFilterCombinesAndItsChipDropsOnlyItself).
+func TestThePanelsChipWidensItsListInPlace(t *testing.T) {
+	f := newSFFixture(t)
+	f.store.wait[15] = true // another window's page, waiting on the viewer
+	panel := f.get(t, ui.SessionPagesPath+"?waiting=1&"+sfWindow("@3"), false)
+	chip := regexp.MustCompile(`<(\w+)([^>]*) data-pages-scope [^>]*>`).FindStringSubmatch(panel)
+	if chip == nil {
+		t.Fatalf("CONTROL: the panel draws no session chip:\n%s", panel)
+	}
+	widen := ui.SessionPagesPath + "?all=1&amp;waiting=1"
+	if chip[1] != "button" || strings.Contains(chip[0], "href=") ||
+		!strings.Contains(chip[0], `hx-get="`+widen+`"`) || !strings.Contains(chip[0], `hx-target="closest `+ui.PagesPanelListSel+`"`) {
+		t.Fatalf("the panel's chip ✕ is not an in-place htmx reload of %s into its list (a navigation would leave the chat): %s", widen, chip[0])
+	}
+	req := httptest.NewRequest(http.MethodGet, strings.ReplaceAll(widen, "&amp;", "&"), nil)
+	req.Header.Set("Cookie", sessionCookieFor(f.s))
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	body := w.Body.String()
+	if got := pagesListIDs(t, body); w.Code != http.StatusOK || !slices.Equal(got, []int64{15, 12}) {
+		t.Errorf("the widened panel lists %v (%d), want [15 12]: every waiting page, one outside the session", got, w.Code)
+	}
+	if strings.Contains(body, "data-pages-scope") || !strings.Contains(body, `<input type="hidden" name="all" value="1">`) || w.Header().Get("HX-Replace-Url") != "" {
+		t.Errorf("the widened panel keeps its chip, drops all=1 from its form, or moves the chat's address:\n%s", body)
+	}
+	if got := pagesListIDs(t, f.get(t, ui.SessionPagesPath+"?all=1&q=Other", true)); !slices.Equal(got, []int64{17, 16, 15, 14, 13}) {
+		t.Errorf("a live search in the widened panel lists %v, want every page's matches", got)
+	}
+}

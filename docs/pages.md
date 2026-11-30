@@ -824,7 +824,10 @@ newest first. Tap a row to read the page in the panel (your own view of it,
 with its version chip), or **Open full page** for `/pages/{id}/view`. A
 search typed there narrows the session's pages without leaving the chat
 (Enter included), and is still there when you come back from a page. **See in
-Pages** opens the Pages screen with the same filter. The Open button's page
+Pages** opens the Pages screen with the same filter. The **From …** chip's
+✕ widens the panel's list to every page right there (your search and filters
+kept), without leaving the chat; **Clear filters** brings the session's list
+back. The Open button's page
 count is the same query as the list, so they always agree.
 
 Which session made a page:
