@@ -2420,6 +2420,22 @@ func (c config) pluginsEnabled() bool { return c.Plugins && c.Database != "" }
 // on it, and the chief's spec carries the request-routing section on it.
 func (c config) sessionRoutingEnabled() bool { return c.SessionRouting && c.Database != "" }
 
+// clientAddrPolicy is the client-address policy every listener's Handler
+// resolves with: MUSTER_TRUSTED_PROXIES + MUSTER_CLIENT_IP_HEADER, believed —
+// when this server has a browser listener — only on the listeners that mark
+// themselves clientaddr.PublicListener (the browser listener and the public
+// pages one). A trusted range is often a proxy's whole pod CIDR, and every other
+// pod in it can reach the main and connect ports: there the TCP peer is the
+// client, header or not. With no browser listener the one listener believes
+// it, as before. The ONE place the rule is decided; nothing reads
+// c.ClientAddr for a request but through this.
+func (c config) clientAddrPolicy() *clientaddr.Policy {
+	if c.BrowserPort != 0 {
+		return c.ClientAddr.OnlyOnPublicListeners()
+	}
+	return c.ClientAddr
+}
+
 func (c config) goTrueConfigured() bool { return c.GoTrueURL != "" && c.GoTrueSecret != "" }
 
 // validateAuthMode refuses an auth configuration that would boot unsafe.

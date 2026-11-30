@@ -62,6 +62,12 @@ Supabase auth server.
 - **The client topology must be declared.** muster refuses to boot in this
   mode unless `MUSTER_TRUSTED_PROXIES` (with `MUSTER_CLIENT_IP_HEADER`) names
   the proxy in front of it, or `MUSTER_DIRECT_CLIENTS=1` says there is none.
+  The proxy's header is believed on the public listeners only (browser, public
+  pages): the main and connect ports always use the TCP peer. A trusted range
+  wider than the proxy (its whole pod CIDR, say) is safe only when nothing
+  but the proxy can reach the public listeners (a NetworkPolicy or
+  equivalent); otherwise another peer in it can choose its address there
+  ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
   GoTrue keys its own per-address limits on the client address muster sends it
   (`X-Muster-Client-IP`), and behind an undeclared proxy every user would share
   one ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
