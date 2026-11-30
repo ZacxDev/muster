@@ -38,7 +38,7 @@ var featureIDs = []string{
 	"suggested-replies", "focus", "accounts", "connectors", "github-app", "dispatch", "agent-gateway",
 	"claude-code-agents", "chief", "chief-session-runtimes", "chief-nudges", "session-state", "fleet-digest", "fleet-orchestration", "morning-report", "ask-log", "pages", "plugins",
 	"plugin-viewers", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
-	"memo-relay", "approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
+	"approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
 	"telemetry", "officers", "usage-ping",
 }
 
@@ -399,7 +399,7 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 	}
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
 		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, chief-nudges, session-state, fleet-digest, fleet-orchestration, morning-report, ask-log, pages, plugins, plugin-viewers, plugin-tasks, " +
-		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, memo-relay, approval-router, browser-flows, " +
+		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, approval-router, browser-flows, " +
 		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("registry lines:\n%s\nwant exactly\n%s", strings.Join(lines, "\n"), want)
@@ -415,8 +415,8 @@ func leakyConfig() config {
 		HookToken: "leak-hook-token-0123456789", ServiceToken: "leak-service-token-short",
 		GoTrueURL: "https://leak-gotrue.example.invalid", GoTrueSecret: "leak-gotrue-secret-0123456789",
 		ConnectorEncKey: []byte("leak-connector-key-0123456789ab"), AgentConnectURL: "https://leak-connect.example.invalid",
-		FaroURL: "https://leak-faro.example.invalid", FaroKey: "leak-faro-key-0123", MemoURL: "https://leak-memo.example.invalid",
-		MemoToken: "leak-memo-token-0123", STTURL: "https://leak-stt.example.invalid", STTToken: "leak-stt-token-0123",
+		FaroURL: "https://leak-faro.example.invalid", FaroKey: "leak-faro-key-0123",
+		STTURL: "https://leak-stt.example.invalid", STTToken: "leak-stt-token-0123",
 		S3Endpoint: "https://leak-s3.example.invalid", S3Bucket: "Leak_Bucket_Name_0123", S3AccessKey: "leak-s3-access-0123",
 		S3SecretKey: "leak-s3-secret-0123", UploadSigningKey: "leak-upload-signing-key-0123456789abcdef",
 		PublicURL: "https://leak-public.example.invalid", RouterURL: "https://leak-router.example.invalid",
@@ -434,7 +434,7 @@ func leakyConfig() config {
 func leakedValues(body string) []string {
 	c := leakyConfig()
 	vals := []string{c.Database, c.UIPassword, c.HookToken, c.ServiceToken, c.GoTrueURL, c.GoTrueSecret,
-		string(c.ConnectorEncKey), c.AgentConnectURL, c.FaroURL, c.FaroKey, c.MemoURL, c.MemoToken, c.STTURL,
+		string(c.ConnectorEncKey), c.AgentConnectURL, c.FaroURL, c.FaroKey, c.STTURL,
 		c.STTToken, c.S3Endpoint, c.S3Bucket, c.S3AccessKey, c.S3SecretKey, c.UploadSigningKey, c.PublicURL,
 		c.RouterURL, c.RouterToken, c.ApprovalGateURL, c.ApprovalGateToken, c.VAPIDPublicKey, c.VAPIDPrivateKey,
 		c.VAPIDSubject, c.AgentOpenRouterKey, c.AgentCairnURL, c.AgentCairnToken, c.AgentAPIURL,
@@ -554,7 +554,7 @@ func TestTheDictationHintIsTheComposeOne(t *testing.T) {
 	// Nor are officers: a builtin officer with "runtime": "host" runs in the
 	// Compose stack as host-spawned sessions (docs/design/officers-on-hosts.md).
 	want := []string{features.Dispatch, features.AgentGateway, features.ClaudeCodeAgents,
-		features.ChiefSessionRuntimes, features.ChiefNudges, features.MemoRelay}
+		features.ChiefSessionRuntimes, features.ChiefNudges}
 	var got []string
 	for _, f := range set.All() {
 		if f.Kubernetes {

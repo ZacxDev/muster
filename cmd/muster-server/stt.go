@@ -10,7 +10,7 @@ import (
 // validateSTT is the deployment policy for dictation (internal/stt).
 //
 // 🔴 THE TOKEN ALONE TURNS IT ON, AND A URL WITHOUT A TOKEN IS A VALID, INERT
-// STATE — the memo relay's rule, for the memo relay's reason: the manifest can
+// STATE, because the manifest can
 // name the service before the secret holding its credential exists, and
 // refusing that would make the rollout order impossible. A token with no URL is
 // refused: a credential with nowhere to go would leave the microphone off with

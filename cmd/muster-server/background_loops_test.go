@@ -55,7 +55,6 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunHostJobScheduler":      rowOwners,
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
-	"a.memo.Run":                     noOwner,
 	"a.ccUsage.Run":                  noOwner,
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,

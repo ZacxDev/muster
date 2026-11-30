@@ -87,7 +87,6 @@ import (
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
 	"github.com/ZacxDev/muster/internal/llmproxy"
-	"github.com/ZacxDev/muster/internal/memorelay"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
@@ -285,9 +284,6 @@ type app struct {
 	// status promotes provisioning agents to running once their instance is
 	// ready; nil when no provisioner is configured. See buildStatusPromoter.
 	status *agentstatus.Promoter
-	// memo relays cairn scope memos to the operator's agents; nil unless the
-	// relay's credential is set and a gateway exists. See buildMemoRelay.
-	memo *memorelay.Relay
 	// ccUsage is the Claude account usage poller (nil: MUSTER_CC_USAGE_POLL off).
 	ccUsage *ccusage.Poller
 	// chiefReapplied is closed when the boot re-apply of a running Compose
@@ -1215,14 +1211,6 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		a.Close()
 		return nil, fmt.Errorf("status promoter: %w", err)
 	}
-	if a.memo, err = buildMemoRelay(cfg, a.pool, ext.Agents, ext.Notes, gw, srv.OutcomeHold, logger); err != nil {
-		a.Close()
-		return nil, fmt.Errorf("memo relay: %w", err)
-	}
-	if a.memo != nil {
-		// A memo to the chief goes to its primary chat (memorelay.SetSession).
-		a.memo.SetSession(srv.DeliveryRoute)
-	}
 
 	// The feature registry (features.go): evaluated once, from what was wired.
 	if ps, ok := ext.Plugins.(*plugins.PGStore); ok && ext.PluginGateway == nil {
@@ -1548,12 +1536,6 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	if a.status != nil {
 		a.loop(ctx, "a.status.Run", func(ctx context.Context) { a.status.Run(ctx, agentstatus.DefaultInterval) })
 	}
-	// The memo relay needs no leader either: each delivery takes the agent's
-	// session claim (agents.Store.ClaimKickoff) and re-reads the agent and its
-	// delivery record under it, so two replicas cannot both send one agent a memo.
-	if a.memo != nil {
-		a.loop(ctx, "a.memo.Run", func(ctx context.Context) { a.memo.Run(ctx, memorelay.DefaultInterval) })
-	}
 	// The usage poller is unguarded at replicas > 1: two pods each read every
 	// account once per interval (two calls instead of one), and the last
 	// write of a row wins — both are readings of the same account.
@@ -1754,13 +1736,6 @@ func (a *app) shutdown() {
 	}
 	// The deliverer registers fan-outs too (its card-change broadcast), so it is
 	// waited for BEFORE the fan-out set, for the same reason HTTP is.
-	// The memo relay records a cut-off turn the same way, and is waited for
-	// CONCURRENTLY under the same bound, so it adds nothing to the budget above.
-	memoDone := make(chan struct{})
-	go func() {
-		defer close(memoDone)
-		a.waitForMemoRelay(kickoffDrainTimeout)
-	}()
 	// Plugin deliveries record a cut-off turn the same way (EndStreams has
 	// already cancelled them), under the same bound and concurrently.
 	pluginsDone := make(chan struct{})
@@ -1783,7 +1758,6 @@ func (a *app) shutdown() {
 		a.srv.WaitForOfficerReprompts()
 	}()
 	a.waitForKickoffs(kickoffDrainTimeout)
-	<-memoDone
 	select {
 	case <-pluginsDone:
 	case <-time.After(kickoffDrainTimeout):
@@ -2481,7 +2455,6 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 			"cluster/host/project names. Set it to a comma-separated list. The owner's approval on /flows is "+
 			"still required for every run", envFlowAgentDenyWords)
 	}
-	a.logMemoRelayBanner(ext)
 	a.logSTTBanner(ext)
 	a.logUploadsBanner(ext)
 

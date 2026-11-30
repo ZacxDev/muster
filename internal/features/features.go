@@ -65,7 +65,6 @@ const (
 	PRMailRouting        = "pr-mail-routing"
 	FleetReports         = "fleet-reports"
 	MailResume           = "mail-resume"
-	MemoRelay            = "memo-relay"
 	ApprovalRouter       = "approval-router"
 	BrowserFlows         = "browser-flows"
 	AgentAskTool         = "agent-ask-tool"
