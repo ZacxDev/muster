@@ -198,6 +198,11 @@ const AccountUnreadableRefusal = "your account could not be read just now; retry
 // admit attaches p to the request and hands it to next. See the file header:
 // it is the only way a wrapper may call next.
 func (s *Server) admit(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, p authz.Principal) {
+	// 🔴 The browser listener admits only its own doors (browser_listener.go):
+	// every machine door is refused there, on every route it guards.
+	if s.refuseDoorOnBrowserListener(w, r, p.Via) {
+		return
+	}
 	// 🔴 A browser session's write must come from muster's own pages: the
 	// central origin check (cross_origin.go), first, so a refused request
 	// reaches no handler. Bearer-admitted requests are not checked.

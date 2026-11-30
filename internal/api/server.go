@@ -471,6 +471,9 @@ type Server struct {
 	serverTasks serverTaskLimit
 	// ownersChecks is a server app's POST /plugin/v1/owners/check cap.
 	ownersChecks ownersCheckLimit
+	// browserRefusals throttles the browser listener's refusal log line,
+	// one a minute per route or door (browser_listener.go).
+	browserRefusals browserRefusalLogs
 	// pushOffLogged: the "push is not configured" drop has been logged once
 	// (logPushOff). On a server with no push at all every notification is
 	// dropped, so it is said once rather than once per notification.
@@ -880,9 +883,15 @@ func (s *Server) leadsTaskLoops(ctx context.Context) bool {
 
 // Handler builds the http.Handler for the whole service.
 func (s *Server) Handler() http.Handler {
+	return s.withMiddleware(s.routedMux())
+}
+
+// routedMux is every route behind the browser listener's doorless rule
+// (browser_listener.go): Handler without the middleware.
+func (s *Server) routedMux() http.Handler {
 	mux := http.NewServeMux()
 	s.registerAll(mux)
-	return s.withMiddleware(mux)
+	return s.browserListenerGate(mux)
 }
 
 // --- route registration -----------------------------------------------------
@@ -910,11 +919,12 @@ func (s *Server) registerAll(mux Mux) {
 	//
 	// ⚠ "Open" here means muster asks for no session — and do not assume an edge
 	// in front of it asks either. A deployment that relies on muster's own
-	// sign-in (per-user accounts, invites) has no forward-auth gate: its edge may
-	// refuse /metrics, /readyz, /mcp, /agent/, /connect/ and /llm/ and rate-limit the
-	// sign-in routes, but /health, /static/, /manifest.webmanifest, /sw.js and
-	// /.well-known/assetlinks.json are then reachable by anyone. Keep every one of them free of anything
-	// per-user (pwa.go).
+	// sign-in (per-user accounts, invites) has no forward-auth gate. muster's
+	// browser listener refuses /readyz and every machine door itself
+	// (browser_listener.go), so an edge need not, but /health, /static/,
+	// /manifest.webmanifest, /sw.js and /.well-known/assetlinks.json are
+	// reachable by anyone. Keep every one of them free of anything per-user
+	// (pwa.go).
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.Handle("GET /static/", staticHandler())

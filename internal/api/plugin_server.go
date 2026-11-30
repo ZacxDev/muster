@@ -146,7 +146,8 @@ func (s *Server) serveServerPlugin(w http.ResponseWriter, r *http.Request, next 
 func (s *Server) admitServerPlugin(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, p plugins.Plugin, actFor bool, subject string) {
 	if !actFor {
 		nobody := authz.Principal{Via: authz.ViaServerPlugin}
-		if s.refuseCrossOriginCookieWrite(w, r, nobody) || s.refusePluginTokenElsewhere(w, r, nobody.Via) ||
+		if s.refuseDoorOnBrowserListener(w, r, nobody.Via) ||
+			s.refuseCrossOriginCookieWrite(w, r, nobody) || s.refusePluginTokenElsewhere(w, r, nobody.Via) ||
 			s.refuseDeviceTokenElsewhere(w, r, nobody.Via) {
 			return
 		}
