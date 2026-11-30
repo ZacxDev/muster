@@ -198,7 +198,7 @@ func (s *Server) writeAdminDocument(w http.ResponseWriter, r *http.Request, code
 <a href="/" class="inline-flex min-h-[44px] items-center px-2 text-sm text-accent underline">← muster</a>
 `+tab("/admin/users", "Users")+tab("/admin/invites", "Invites")+tab("/admin/teams", "Teams")+appsTab+tab("/account", "Account")+`
 </nav>
-<div class="flex flex-col gap-4">`+inner+`</div>`+s.stepUpFormsHTML(r, AdminStepUpWhy()))
+<div class="flex flex-col gap-4">`+inner+`</div>`)
 }
 
 // shownOnce renders a link that will never be shown again.
@@ -298,6 +298,10 @@ func (s *Server) renderAdminUsers(w http.ResponseWriter, r *http.Request, code i
 		}
 		b.WriteString(`</ul></section>`)
 	}
+	// The Reset link forms confirm in place (data-step-up-form), on the page's
+	// ONE dialog. Drawn by the page, not by writeAdminDocument: /admin/apps
+	// draws its own, and two would be two id="term-confirm" on one page.
+	b.WriteString(s.stepUpFormsHTML(r, AdminStepUpWhy()))
 	s.writeAdminDocument(w, r, code, "Users", "/admin/users", b.String())
 }
 
@@ -528,6 +532,9 @@ func (s *Server) renderAdminInvites(w http.ResponseWriter, r *http.Request, code
 		b.WriteString(`</li>`)
 	}
 	b.WriteString(`</ul></section>`)
+	// The New invite form confirms in place, on the page's one dialog (see
+	// renderAdminUsers).
+	b.WriteString(s.stepUpFormsHTML(r, AdminStepUpWhy()))
 	s.writeAdminDocument(w, r, code, "Invites", "/admin/invites", b.String())
 }
 

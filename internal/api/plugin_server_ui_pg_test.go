@@ -421,3 +421,15 @@ func TestAnInstallAnswersOnlyTypedErrors(t *testing.T) {
 		t.Errorf("an untyped failure: %d, shows the error text %v; want a generic 500", rec.Code, strings.Contains(rec.Body.String(), "secret-detail"))
 	}
 }
+
+// TestAdminAppsDrawsOneConfirmDialog: /admin/apps draws its own dialog for its
+// gated forms (install, rotate), and the shared admin shell adds none: two
+// id="term-confirm" on one page made the e2e's dialog locator match two
+// elements. The other admin pages: TestTheAdminPagesDrawTheConfirmDialogsTheyNeed.
+func TestAdminAppsDrawsOneConfirmDialog(t *testing.T) {
+	f := newSrvFix(t)
+	rec := f.get(f.admin, adminAppsPath)
+	if got := strings.Count(rec.Body.String(), `id="term-confirm"`); rec.Code != http.StatusOK || got != 1 {
+		t.Errorf("an admin's GET %s: %d, %d confirm dialogs; want 200 and exactly 1", adminAppsPath, rec.Code, got)
+	}
+}

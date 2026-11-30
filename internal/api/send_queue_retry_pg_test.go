@@ -225,7 +225,9 @@ func TestRetryQueuesAFailedMessageUnderTheCurrentSignIn(t *testing.T) {
 	f := newSQFixture(t)
 	f.mirror.agentState = &mirror.AgentState{Status: mirror.StatusBusy, Since: time.Now().UnixMilli()}
 	old := f.expired(t, "send me after all")
-	signedIn := time.Now().Add(-time.Hour).Truncate(time.Second)
+	// Inside the step-up window (Retry types into the session, so it needs a
+	// fresh sign-in), and distinct from now and from the old row's.
+	signedIn := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
 	cookie := sessionCookieName + "=" + auth.SignSession(f.srv.auth.uiSessionSecret(), signedIn, sessionTTL)
 	if resp, body := f.retry(t, ui.SendQueueRetryPath(old.ID), cookie, true, nil); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("Retry: %d %q", resp.StatusCode, body)

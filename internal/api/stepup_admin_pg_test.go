@@ -43,8 +43,8 @@ func TestTheAdminLinksNeedAFreshSignIn(t *testing.T) {
 		if rec.Code != http.StatusForbidden || rec.Header().Get("X-Muster-Step-Up") == "" || !says(rec.Body.String(), AdminStepUp) {
 			t.Errorf("%s on a stale sign-in: %d (X-Muster-Step-Up %q) %s", c.path, rec.Code, rec.Header().Get("X-Muster-Step-Up"), truncate(rec.Body.String(), 300))
 		}
-		if !strings.Contains(rec.Body.String(), `id="term-confirm"`) {
-			t.Errorf("%s: the refusal page has no confirm dialog", c.path)
+		if n := strings.Count(rec.Body.String(), `id="term-confirm"`); n != 1 {
+			t.Errorf("%s: the refusal page draws %d confirm dialogs; want exactly 1", c.path, n)
 		}
 	}
 	if invites() != before {
@@ -61,4 +61,27 @@ func (w *invWorld) adminSub(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return sub
+}
+
+// TestTheAdminPagesDrawTheConfirmDialogsTheyNeed: each admin page draws as many
+// "Confirm it's you" dialogs as it has gated forms to confirm in place — one on
+// Users (Reset link) and Invites (New invite), none on Teams — and so do the
+// 403 pages the two gates answer a stale POST with. /admin/apps is
+// TestAdminAppsDrawsOneConfirmDialog's. A dialog in the shared admin shell as
+// well as in a page is two id="term-confirm" on one page.
+func TestTheAdminPagesDrawTheConfirmDialogsTheyNeed(t *testing.T) {
+	w := newInviteWorld(t)
+	_, rt, sid := w.fake.Mint(w.adminSub(t))
+	w.fake.SetSessionAMR(sid, gotrue.AMR{{Method: "password", Timestamp: time.Now().Add(-time.Minute).Unix()}})
+	sess, err := w.fake.Client().Refresh(context.Background(), "203.0.113.8", rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := withCookies(sess.AccessToken, sess.RefreshToken)
+	for path, n := range map[string]int{"/admin/users": 1, "/admin/invites": 1, "/admin/teams": 0} {
+		rec := do(w.edge, http.MethodGet, path, nil, fresh)
+		if got := strings.Count(rec.Body.String(), `id="term-confirm"`); rec.Code != http.StatusOK || got != n {
+			t.Errorf("an admin's GET %s: %d, %d confirm dialogs; want 200 and %d", path, rec.Code, got, n)
+		}
+	}
 }
