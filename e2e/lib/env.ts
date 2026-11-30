@@ -665,6 +665,10 @@ export const chatPreviewS3Port = port + 508;
 // (+511).
 export const chiefReplyPort = port + 510;
 export const chiefReplyFakePort = port + 511;
+// tests/chat-search.spec.ts: Search this chat on a Rendered view and a
+// claude-code agent's page — its own mirror server (+650: clear of the blocks
+// above and of in-flight branches' ports).
+export const chatSearchPort = port + 650;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

@@ -152,12 +152,12 @@ func TestAMirroredPromptsBubbleIsNamedByItsTranscriptPlace(t *testing.T) {
 	}
 }
 
-// The index (its header button, its sheet, its script) is on the mirrored view
+// The index (its header ⋯ entry, its sheet, its script) is on the mirrored view
 // once each — and on neither a worker's chat page nor a worker's chat in the panel
 // (a chief's page and panel have their own: chief_sessions_tab_test.go).
 func TestTheMessageIndexIsOnTheMirroredViewOnly(t *testing.T) {
 	mirror := renderString(t, MirrorViewPage(MirrorViewView{Host: "host-a", Session: "main"}))
-	for _, want := range []string{`id="chat-index-open" data-chat-index-open="" data-chat-index-log="mv-log"`, `id="chat-index" data-chat-index-sheet="" hidden`, "window.muIndex = {", `id="chat-index-partial" data-chat-index-part="partial" hidden`} {
+	for _, want := range []string{`data-chat-index-open="" data-chat-index-log="mv-log"`, `id="chat-index" data-chat-index-sheet="" hidden`, "window.muIndex = {", `id="chat-index-partial" data-chat-index-part="partial" hidden`} {
 		if n := strings.Count(mirror, want); n != 1 {
 			t.Errorf("mirror: %q appears %d times, want 1", want, n)
 		}

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserContext, Frame, Page, Route } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { dsn, previewComposerPort, previewComposerSttPort, repoRoot } from '../lib/env';
@@ -278,7 +279,7 @@ test.describe('a phone', () => {
       expect(await onTop(page, sel), `${sel} is on top where it is tapped`).toBe('itself');
     }
     // What the panel covers stays inert (Tab cannot reach it).
-    expect(await inert(page, '#chat-index-open'), 'the header\'s message index behind the panel is inert').toBe(true);
+    expect(await inert(page, '#mv-menu-open'), 'the header\'s ⋯ (its message index and Terminal) behind the panel is inert').toBe(true);
     expect(await inert(page, '#mv-log'), 'the conversation behind the panel is inert').toBe(true);
     expect(await inert(page, '#preview-panel'), 'the panel is not').toBe(false);
     expect(await rootFlags(page)).toEqual(['data-preview-bar']);
@@ -365,7 +366,7 @@ test.describe('a phone', () => {
 
     // CLOSED: nothing inert, the layout as it was.
     expect(await rootFlags(page)).toEqual([]);
-    expect(await inert(page, '#chat-index-open')).toBe(false);
+    expect(await inert(page, '#mv-menu-open')).toBe(false);
     expect(await page.locator('#preview-panel').evaluate((p) => (p as HTMLElement).style.bottom)).toBe('');
   });
 
@@ -390,7 +391,7 @@ test.describe('a phone', () => {
     await expect(input, 'typing reached the palette').toHaveValue('work');
     // What the panel covers in the same box stays inert.
     expect(await inert(page, '#sidebar'), 'the sidebar beside the palette stays inert').toBe(true);
-    expect(await inert(page, '#chat-index-open'), 'the header\'s message index stays inert').toBe(true);
+    expect(await inert(page, '#mv-menu-open'), 'the header\'s ⋯ stays inert').toBe(true);
     await page.keyboard.press('Escape');
     await expect(input).toBeHidden();
     await expect(page.locator('#preview-panel'), 'Escape was the palette\'s').toBeVisible();
@@ -488,7 +489,7 @@ test.describe('a phone', () => {
     // IN THE VIEW SWITCH'S FRAME: the Terminal view opened from @1's
     // Rendered view keeps its own panel and bar, laid out the same.
     await openRendered(page);
-    await page.locator('#view-terminal').tap();
+    await toTerminal(page, 'tap');
     const el = page.locator('iframe[data-muster-view]');
     await expect(el).toBeVisible();
     const frame = (await el.elementHandle())!.contentFrame();
@@ -691,7 +692,7 @@ test.describe('full screen in the Android app', () => {
     await expect(panelEl).toBeHidden();
     expect(await rootFlags(page), 'closed: the layout as it was').toEqual([]);
     await expect(page.locator('#mv-compose')).toBeVisible();
-    expect(await inert(page, '#chat-index-open')).toBe(false);
+    expect(await inert(page, '#mv-menu-open')).toBe(false);
     expect(await back(), 'with nothing open Back is the shell\'s').toBe(false);
     // The chat is in view: the dot has cleared.
     await openPanel(page);

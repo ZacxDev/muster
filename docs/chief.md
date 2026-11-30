@@ -1465,15 +1465,17 @@ The chief has one **primary chat** and any number of **side chats**.
   they go to the primary instead; nothing is ever delivered into an archived
   chat.
 
-The chats are the **Sessions** tab of the sheet the list icon opens: the icon
-in the chief page's header, and in the chief panel's title bar. The sheet has
+The chats are the **Sessions** tab of the sheet the list icon opens: on the
+chief page it is the header's **⋯ → Sessions, your messages and what it worked
+on** (a chief running as a gateway keeps the icon in its header), and in the
+chief panel it is the icon in the panel's title bar. The sheet has
 three tabs, **Sessions** first, then **Your messages** and **What it worked on**;
 it opens on the tab you used last, so on Sessions the first time. Where the
 chats used to be listed, over the transcript, the chat you are on is named in
 plain text: **★ Primary**, or the side chat's title (**New chat** until its
-first line gives it one) and its model tag. The list icon shows a dot when
-another chat has a reply you have not read, and the Sessions tab counts those
-chats.
+first line gives it one) and its model tag. The list icon (on the chief page,
+its menu entry and the ⋯ itself) shows a dot when another chat has a reply you
+have not read, and the Sessions tab counts those chats.
 
     [ Search sessions…                     ]
     (All) (Unread) (Archived) (qwen3-coder)
@@ -1533,7 +1535,8 @@ chats.
 
 The sheet is a dialog: opening it on Sessions puts the focus on the row of the
 chat you are on, Tab stays inside it, and Escape, a tap beside it or **✕**
-shuts it and puts the focus back on the list icon. Escape with a ⋯ menu open
+shuts it and puts the focus back on the list icon (on the chief page, the ⋯
+that held it). Escape with a ⋯ menu open
 closes only the menu, and Escape on the sheet in the panel shuts the sheet, not
 the panel. In the panel the sheet opens inside the panel, and every one of
 these answers inside the panel: you stay on the grid.

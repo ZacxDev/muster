@@ -6,7 +6,10 @@ import (
 )
 
 // THE MESSAGE INDEX: every message the reader sent in a mirrored
-// conversation, in a sheet opened from the Rendered view's header. A tap on one
+// conversation, in a sheet opened from the Rendered view's header ⋯ menu (its
+// "Your messages and what it worked on" entry, chatIndexMenuItem — the
+// claude-code chief's page has the same entry; a gateway chief's header and
+// the chief panel keep the list icon, chiefIndexButton). A tap on one
 // whose bubble is on the page scrolls to it, opens it if it is clamped
 // (bubbleClampScript) and highlights it briefly.
 //
@@ -38,7 +41,7 @@ import (
 // Sessions drawer that slid in from the right. The tab choice is still
 // remembered, so Sessions is the tab a first open lands on and the one a
 // returning reader left on after that. The chief's PAGE has the sheet under the
-// header's list icon; the chief PANEL has its own, under the list icon in the
+// header (its ⋯ entry, or a gateway chief's list icon); the chief PANEL has its own, under the list icon in the
 // panel's title bar, inside the panel's column. A mirrored session's sheet has
 // no Sessions tab: its sessions are not the chief's.
 //
@@ -82,12 +85,6 @@ const (
 	chatIndexOpenAttr  = "data-chat-index-open"
 	chatIndexPartAttr  = "data-chat-index-part"
 )
-
-// chatIndexButton is a mirrored view's header control that opens its index
-// for the log with id logID.
-func chatIndexButton(logID string) g.Node {
-	return chatIndexOpener(chatIndexPageID, logID, chatIndexLabel, nil)
-}
 
 // chiefIndexButton is the chief's list icon (the page's header, the panel's
 // title bar) that opens sheet sheetID — its first tab the chief's Sessions —

@@ -54,8 +54,8 @@ func ccInside(n, ancestor *html.Node) bool {
 // TestEveryClaudeCodeAgentsPageFoldsItsStatusRowIntoTheMenu: a claude-code
 // agent's header — the chief's AND a dispatched agent's (operator decision on
 // PR #527) — is ONE row holding the status dot, the asks badge and the ⋯; the
-// account, the failover with its whole line, the pool and the Terminal link are
-// IN the ⋯ menu; no Rendered | Terminal switch is drawn; and there is no asks
+// account, the failover with its whole line, the pool, the Terminal link and
+// the row's former tools are IN the ⋯ menu; no Rendered | Terminal switch is drawn; and there is no asks
 // block, only the header's badge. A GATEWAY agent keeps its second row (the
 // control, TestAGatewayAgentKeepsItsHeader).
 func TestEveryClaudeCodeAgentsPageFoldsItsStatusRowIntoTheMenu(t *testing.T) {
@@ -69,16 +69,17 @@ func foldedPageCase(t *testing.T, chief bool) {
 	header := ccFirst(t, doc, "data-folded-header", "")
 	menu := ccFirst(t, doc, "id", AgentMenuID)
 	row := header.FirstChild
-	for _, want := range []struct{ key, val string }{{"id", "agent-status"}, {"id", AskerAsksBadgeID}, {"id", AgentMenuID + "-open"}, {"data-header-tools", ""}} {
+	for _, want := range []struct{ key, val string }{{"id", "agent-status"}, {"id", AskerAsksBadgeID}, {"id", AgentMenuID + "-open"}} {
 		if n := ccFirst(t, doc, want.key, want.val); n.Parent == nil || !ccInside(n, row) {
 			t.Errorf("%s=%q is not in the header's one row", want.key, want.val)
 		}
 	}
 	// ONE child of the header holds controls: the row. (The others are the view
-	// frame's script and the Updating… chip.)
+	// frame's script, the Updating… chip and the search bar, which is hidden
+	// until the ⋯'s Search opens it.)
 	rows := 0
 	for c := header.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode && c.Data != "script" && ccHasControl(c) {
+		if c.Type == html.ElementNode && c.Data != "script" && ccHasControl(c) && len(ccWithAttr(c, chatSearchAttr, "")) == 0 {
 			rows++
 		}
 	}
@@ -117,37 +118,24 @@ func foldedPageCase(t *testing.T, chief bool) {
 	if _, ok := ccAttr(menu, "data-menu-align"); ok {
 		t.Error("the folded menu is aligned to its trigger's start")
 	}
-	// The tools are gap-1 (agentHeaderToolsWith's compact row): a worker's
-	// three — New chat, Chat history, What it worked on — in the row, none of
-	// them in the ⋯ menu (operator ask: the history buttons back on the page),
-	// so three controls wide; the chief's list icon alone, one control wide.
+	// The row has no tools box: a worker's New chat, Chat history and What it
+	// worked on are entries of the ⋯ (operator ask: the row was out of room,
+	// header_menu.go); the chief has none of them (its list icon's entry
+	// instead). The whole sets: TestEachFoldedHeaderDrawsTheKeptRowAndMovesTheRest.
 	v := chiefPageView(chief)
 	v.FocusHistory = FocusHistoryPath("agent:7", "")
 	vdoc := ccParse(t, renderString(t, AgentDetailPage(v, Features{})))
-	tools := ccFirst(t, vdoc, "data-header-tools", "")
-	wide := " w-[6.75rem] "
-	if v.ChiefChat != nil {
-		wide = " w-11 "
-	}
-	if cls, _ := ccAttr(tools, "class"); !strings.Contains(" "+cls+" ", " gap-1 ") || !strings.Contains(" "+cls+" ", wide) {
-		t.Errorf("tools: class %q, want gap-1 and%s", cls, wide)
+	if n := len(ccWithAttr(vdoc, "data-header-tools", "")); n != 0 {
+		t.Errorf("%d header tool boxes on a folded page, want 0", n)
 	}
 	vmenu := ccFirst(t, vdoc, "id", AgentMenuID)
-	hist, focusOpen := ccWithAttr(tools, "aria-label", "Chat history"), ccWithAttr(vdoc, "id", "focus-history-open")
-	if n := len(ccWithAttr(vmenu, "aria-label", "Chat history")) + len(ccWithAttr(vmenu, "for", sessionDrawerID)); n != 0 {
-		t.Errorf("the ⋯ menu holds %d Chat history controls", n)
-	}
+	hist, focusOpen := ccWithAttr(vdoc, "aria-label", "Chat history"), ccWithAttr(vdoc, "id", "focus-history-open")
 	if v.ChiefChat != nil {
 		if len(hist)+len(focusOpen) != 0 {
 			t.Errorf("the chief's page carries Chat history (%d) or What it worked on (%d)", len(hist), len(focusOpen))
 		}
-	} else {
-		if len(hist) != 1 || !ccInside(hist[0], tools) || len(focusOpen) != 1 || !ccInside(focusOpen[0], tools) {
-			t.Errorf("a worker's Chat history (%d) and What it worked on (%d) are not the header's tools", len(hist), len(focusOpen))
-		}
-		if len(hist) == 1 && ccInside(hist[0], vmenu) || len(focusOpen) == 1 && ccInside(focusOpen[0], vmenu) {
-			t.Error("a history control is still in the ⋯ menu")
-		}
+	} else if hist = ccWithAttr(vmenu, HeaderEntryAttr, HeaderEntryHistory); len(hist) != 1 || len(focusOpen) != 1 || !ccInside(focusOpen[0], vmenu) {
+		t.Errorf("a worker's Chat history (%d) and What it worked on (%d) are not the ⋯ menu's", len(hist), len(focusOpen))
 	}
 	// The ⋯ keeps its other actions: Rename, Start and Stop, Terminal.
 	for _, k := range []string{"rename", "Start", "Stop"} {

@@ -280,6 +280,8 @@ var jsKnownGlobals = map[string]bool{
 	"fetch": true, "alert": true, "confirm": true, "prompt": true,
 	"atob": true, "btoa": true, "matchMedia": true, "getComputedStyle": true,
 	"MutationObserver": true, "IntersectionObserver": true, "ResizeObserver": true,
+	// The CSS Custom Highlight API (chat_search.go), used only behind a typeof check.
+	"Highlight":   true,
 	"CustomEvent": true, "Event": true, "KeyboardEvent": true, "FormData": true,
 	"URL": true, "URLSearchParams": true, "EventSource": true, "WebSocket": true,
 	"Notification": true, "AbortController": true, "Blob": true, "Image": true, "ClipboardItem": true,

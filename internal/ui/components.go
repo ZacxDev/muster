@@ -2353,8 +2353,9 @@ var appScriptSrc = staticJS("app", `
   // replace), which is exactly how the previous guard became vacuous. Do not
   // inline these back into the handler.
   // A <label> drawn as a menu item is the same contract: Enter/Space activate
-  // it (none is drawn today: an agent's Chat history is its header's own
-  // button again, label[role="button"]).
+  // it (a claude-code agent's ⋯ menu draws one: its Chat history entry,
+  // chatHistoryMenuItem; a gateway agent's is its header's own button,
+  // label[role="button"]).
   var LABEL_BUTTON_SELECTOR = 'label[role="button"], label[role="menuitem"]';
   var LABEL_BUTTON_KEYS = ['Enter', ' '];
   document.addEventListener('keydown', function (e) {

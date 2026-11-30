@@ -5,7 +5,7 @@ import { test, expect } from '../lib/fixtures';
 import { chiefMobilePort, dsn, repoRoot, sttToken, versionA } from '../lib/env';
 import { Running, startServer } from '../lib/server';
 import { signIn } from '../lib/signin';
-import { agentMenu, openAgentMenu } from '../lib/agent-menu';
+import { agentMenu, openAgentMenu, openMessageIndex } from '../lib/agent-menu';
 
 // A CLAUDE-CODE AGENT'S PAGE ON A PHONE (an operator report: "the layout is
 // unintuitive and looks broken on mobile"). The agent the chief usually is: a
@@ -276,8 +276,10 @@ async function theQueueDrawsTheCompactForm(page: Page, name: string) {
 
 // --- THE CHIEF'S PAGE (operator ask, chief-header-chats-sheet) ------------------
 //
-//   header   the same single list icon a mirrored session has (no ＋, no clock,
-//            no target), and the chat's context chip under the title.
+//   header   the same one row a mirrored session's Rendered view has: its
+//            message index (once a list icon) an entry of the ⋯ menu
+//            (header_menu.go), no ＋, no clock, no target in the row, and the
+//            chat's context chip under the title.
 //   chats    that icon's sheet has three tabs — Chats | Your messages | Focus
 //            history — and Chats is where the primary and side chats are
 //            switched, made and archived; no chat bar over the transcript.
@@ -396,9 +398,10 @@ for (const vp of [
     // "make it part of the same button that opens the slide up that shows the
     // focus and the user messages, and just make it another tab"), and the bar
     // under the header names the chat on screen in plain text. The header keeps
-    // its one row and its one list icon. (e2e chief-ux drives the tab's +, rows
-    // and ⋯ menus; chief-sessions-tab the tab itself.)
-    test('the bar is one row of plain text under the one-row header; the list icon\'s sheet is Sessions first, every target 44px', async ({ page }) => {
+    // its one row; the sheet's opener is the ⋯ menu's message index entry
+    // (header_menu.go). (e2e chief-ux drives the tab's +, rows and ⋯ menus on
+    // a gateway chief; chief-sessions-tab the tab itself.)
+    test('the bar is one row of plain text under the one-row header; the ⋯ entry\'s sheet is Sessions first, every target 44px', async ({ page }) => {
       test.setTimeout(120_000);
       setChiefAsks(0);
       await signIn(page, origin);
@@ -408,9 +411,12 @@ for (const vp of [
       await expect(strip).toHaveCount(1);
       await expect(strip).toHaveAttribute('data-chief-chat-kind', 'primary');
 
-      // The header: the one list icon, no ＋ / clock / target; no token chip
-      // (its memory slot is in the ⋯ menu); no chat bar over the transcript.
-      await expect(page.locator('header #chat-index-open')).toBeVisible();
+      // The header: no tools in the row — the message index is an entry of the
+      // ⋯ menu — no ＋ / clock / target; no token chip (its memory slot is in
+      // the ⋯ menu); no chat bar over the transcript.
+      await expect(page.locator('header [data-header-tools]'), 'no tools box in the row').toHaveCount(0);
+      await expect(page.locator('header #agent-actions #chat-index-open'), 'the message index is a ⋯ entry').toHaveCount(1);
+      await expect(page.locator('header #chat-index-open')).toBeHidden();
       await expect(page.locator('header').getByRole('button', { name: 'New chat session' })).toHaveCount(0);
       await expect(page.locator('header label[aria-label="Chat history"], header #focus-history-open')).toHaveCount(0);
       await expect(page.locator('header [data-chief-context-row]')).toHaveCount(0);
@@ -431,7 +437,7 @@ for (const vp of [
       // The sheet: Sessions first and selected, then the two it had; on it the
       // ★ Primary row current with its ⋯, and "+ New session"; every target
       // 44px, on screen.
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       const sheet = page.locator('#chat-index');
       await expect(sheet).toBeVisible();
       await expect(sheet.locator('[role="tab"]')).toHaveText(['Sessions', 'Your messages', 'What it worked on']);

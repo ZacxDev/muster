@@ -226,7 +226,7 @@ func TestTheRenderedViewPageIsTheOwnersAndFallsBackToTheTerminal(t *testing.T) {
 		}
 		if c.status == 200 {
 			for _, want := range []string{`id="mv-log"`, `data-ws="` + amp(ui.MirrorViewWSPath("ws", "main")) + `"`,
-				`id="view-terminal" href="` + amp(ui.MirrorTerminalPath("ws", "main")) + `"`, `id="view-rendered" aria-current="page"`} {
+				`id="view-terminal" href="` + amp(ui.MirrorTerminalPath("ws", "main")) + `"`, `id="` + ui.MirrorMenuID + `"`} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s: the page lacks %s", c.name, want)
 				}

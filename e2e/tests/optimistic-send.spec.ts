@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Locator, Page, Route } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
@@ -858,7 +859,7 @@ for (const vp of [
     // line and its buttons carry a refused message.
     async function openTerminal(page: Page) {
       await openView(page);
-      await press(page.locator('#view-terminal'), vp.how === 'tap');
+      await toTerminal(page, vp.how === 'tap' ? 'tap' : 'click');
       const t = page.frameLocator('iframe[data-muster-view]');
       await expect(t.locator('#mv-input')).toBeEnabled({ timeout: 20_000 });
       return t;

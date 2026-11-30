@@ -1,8 +1,10 @@
 import { Locator, Page, expect } from '@playwright/test';
+import { openHeaderMenu } from './agent-menu';
 
 // THE CHIEF'S SESSIONS TAB (internal/ui chief_chats.go chiefSessionsTab), on
 // either surface: the first tab of the sheet the list icon opens — the chief
-// page's header's #chat-index-open → #chat-index, the chief panel's title bar's
+// page's #chat-index-open (a gateway chief's header list icon; a claude-code
+// chief's header ⋯ entry) → #chat-index, the chief panel's title bar's
 // #chief-panel-index-open → #chief-panel-index. It replaced the Sessions drawer,
 // so the specs that drove the drawer read the tab through these.
 
@@ -33,7 +35,13 @@ export async function openSessions(tab: Locator, hasTouch?: boolean): Promise<vo
   const s = await surfaceOf(tab);
   const press = (l: Locator) => (hasTouch ? l.tap() : l.click());
   const sh = sheet(page, s);
-  if (!(await sh.isVisible())) await press(icon(page, s));
+  if (!(await sh.isVisible())) {
+    // A claude-code chief's PAGE has its opener as an entry of the header's ⋯
+    // menu (header_menu.go); a gateway chief's header and the panel's title
+    // bar keep the list icon.
+    if (s === 'page' && (await icon(page, s).evaluate((el) => !!el.closest('[popover]')))) await openHeaderMenu(page, hasTouch ? 'tap' : 'click');
+    await press(icon(page, s));
+  }
   await expect(sh).toBeVisible();
   await expect(icon(page, s)).toHaveAttribute('aria-expanded', 'true');
   const t = sh.locator('[role="tab"][data-tab="sessions"]');

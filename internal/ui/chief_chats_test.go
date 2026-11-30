@@ -140,55 +140,52 @@ func TestThePanelsSessionsTabIsAnsweredIntoItsBody(t *testing.T) {
 	}
 }
 
-// TestTheChiefHeaderHasTheChatIndexButtonOnly: a chief's header has the one
-// list icon a mirrored session's has (chiefIndexButton, onto #chat-log, its
-// sheet's first tab the chief's Sessions) — and no ＋, no Chat history
-// (clock), no Focus history (target) — in both headers
-// (compact: a claude-code chief's folded row; not: a gateway chief's). Every
-// other agent keeps its three.
+// TestTheChiefHeaderHasTheChatIndexButtonOnly: a gateway chief's first header
+// row has the one list icon a mirrored session's has (chiefIndexButton, onto
+// #chat-log, its sheet's first tab the chief's Sessions) — and no ＋, no Chat
+// history (clock), no Focus history (target). Every other gateway agent keeps
+// its three. (A claude-code chief's folded row has none of them: they are its
+// ⋯'s entries, TestEachFoldedHeaderDrawsTheKeptRowAndMovesTheRest.)
 //
 // Replaces TestTheChiefHeaderHasNoIconOnlyNewChat.
 func TestTheChiefHeaderHasTheChatIndexButtonOnly(t *testing.T) {
-	render := func(v AgentDetailView, compact bool) string {
+	render := func(v AgentDetailView) string {
 		var b bytes.Buffer
-		if err := agentHeaderToolsWith(v, compact).Render(&b); err != nil {
+		if err := agentHeaderTools(v).Render(&b); err != nil {
 			t.Fatal(err)
 		}
 		return b.String()
 	}
-	for _, compact := range []bool{false, true} {
-		v := chiefChatView(ChatSurfacePage, ChiefChatBar{SessionID: 1, Primary: true}, nil)
-		v.FocusHistory = "/ui/focus/history?agent=42"
-		html := render(v, compact)
-		if !strings.Contains(html, `id="chat-index-open"`) || !strings.Contains(html, `data-chat-index-log="chat-log"`) {
-			t.Errorf("compact=%v: the chief's header has no chat index button onto #chat-log:\n%s", compact, html)
+	v := chiefChatView(ChatSurfacePage, ChiefChatBar{SessionID: 1, Primary: true}, nil)
+	v.FocusHistory = "/ui/focus/history?agent=42"
+	html := render(v)
+	if !strings.Contains(html, `id="chat-index-open"`) || !strings.Contains(html, `data-chat-index-log="chat-log"`) {
+		t.Errorf("the chief's header has no chat index button onto #chat-log:\n%s", html)
+	}
+	if !strings.Contains(html, `aria-label="`+chiefIndexLabel+`"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
+		t.Errorf("the chat index button does not name the chief's sheet")
+	}
+	for _, banned := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`, `for="` + sessionDrawerID + `"`} {
+		if strings.Contains(html, banned) {
+			t.Errorf("the chief's header still carries %s", banned)
 		}
-		if !strings.Contains(html, `aria-label="`+chiefIndexLabel+`"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
-			t.Errorf("compact=%v: the chat index button does not name the chief's sheet", compact)
+	}
+	if n := strings.Count(html, "<button"); n != 1 {
+		t.Errorf("%d buttons in the chief's header tools, want 1", n)
+	}
+	if !strings.Contains(html, " w-11") {
+		t.Errorf("the tools' box is not one control wide")
+	}
+	w := AgentDetailView{ID: 3, Name: "w", FocusHistory: "/ui/focus/history?agent=3"}
+	wh := render(w)
+	// A worker's: New chat, Chat history and What it worked on.
+	for _, want := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`} {
+		if !strings.Contains(wh, want) {
+			t.Errorf("a worker's header tools lack %s", want)
 		}
-		for _, banned := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`, `for="` + sessionDrawerID + `"`} {
-			if strings.Contains(html, banned) {
-				t.Errorf("compact=%v: the chief's header still carries %s", compact, banned)
-			}
-		}
-		if n := strings.Count(html, "<button"); n != 1 {
-			t.Errorf("compact=%v: %d buttons in the chief's header tools, want 1", compact, n)
-		}
-		if !strings.Contains(html, " w-11") {
-			t.Errorf("compact=%v: the tools' box is not one control wide", compact)
-		}
-		w := AgentDetailView{ID: 3, Name: "w", FocusHistory: "/ui/focus/history?agent=3"}
-		wh := render(w, compact)
-		// A worker's: New chat, Chat history and What it worked on, in either
-		// header.
-		for _, want := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`} {
-			if !strings.Contains(wh, want) {
-				t.Errorf("compact=%v: a worker's header tools lack %s", compact, want)
-			}
-		}
-		if strings.Contains(wh, `id="chat-index-open"`) {
-			t.Errorf("compact=%v: a worker's header grew the chat index button", compact)
-		}
+	}
+	if strings.Contains(wh, `id="chat-index-open"`) {
+		t.Errorf("a worker's header grew the chat index button")
 	}
 }
 

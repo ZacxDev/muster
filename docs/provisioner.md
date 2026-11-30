@@ -436,14 +436,18 @@ When a gateway is configured, three routes are live:
 - `POST /agents/{name}/send` is the message box (see
   [sending-and-step-up.md](sending-and-step-up.md)).
 
-A `claude-code` agent's page has one header row. Its Terminal, its Claude
-account, its account-switch line and its worker pool are in the header's ⋯
-menu; Terminal opens the terminal view over the chat, as a mirrored session's
-switch does. The terminal page has the Rendered | Terminal switch back to the
-chat. **New chat**, **Chat history** and **What it worked on** are buttons of
-the header row itself, on every agent's page (on a phone each is a narrower
-36px button, so the title keeps its room); a chief's page has its one list
-button instead, which opens its messages and what it worked on.
+A `claude-code` agent's page has one header row: **☰**, the status dot, the
+title, the asks count, the **Open** button and **⋯**. Everything else is in the
+⋯ menu: **Search this chat** (see
+[mirroring.md](mirroring.md#searching-the-chat)), **New chat**, **Chat
+history** and **What it worked on** (a chief's page has its messages sheet
+there instead, which holds its sessions too), **Terminal** — which opens the
+terminal view over the chat — and the agent's Claude account, its
+account-switch line and its worker pool. The terminal page has the Rendered |
+Terminal switch back to the chat. A gateway agent's page keeps its two header
+rows: **New chat**, **Chat history** and **What it worked on** are buttons of
+its first row (on a phone each is a narrower 36px button), and its ⋯ has
+**Search this chat**.
 
 ## Creating an agent without the chief
 

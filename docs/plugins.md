@@ -597,7 +597,8 @@ Counted in `muster_plugin_handoffs_total{purpose,outcome}`: `minted`,
 Where a [hand-off](#viewer-hand-off) starts. (The heading keeps its old name
 so links to it hold; the chip row it named is gone.) On a mirrored window's
 two session views, `/mirror/view` and `/mirror/terminal`, the header carries an
-**Open** button beside the Rendered | Terminal switch, and its panel's
+**Open** button beside the header's ⋯ (the Terminal view's: beside the
+Rendered | Terminal switch), and its panel's
 **Previews** tab opens the owner's live `viewer` plugin. (The same button and
 panel carry the session's [pages](pages.md#a-sessions-pages), in a Pages tab
 that is the Pages screen's own list scoped to the session,

@@ -582,7 +582,10 @@ test.describe('the full server', () => {
         // first tap opens the other view in a frame over the page, later taps
         // show or hide it. Measured in BOTH documents — the page's and the
         // frame's (clsInit runs in every frame) — and each tap is started by
-        // SCRIPT (a scripted click is not input), so every shift counts.
+        // SCRIPT (a scripted click is not input), so every shift counts. (The
+        // Rendered view's #view-terminal is its ⋯ menu's Terminal entry,
+        // header_menu.go: clicked by script, the menu is never opened, and so
+        // adds no shift of its own.)
         await page.goto(morigin + view);
         await expect(page.locator('#mv-log [data-tool-row]')).toHaveCount(1, { timeout: 15_000 });
         await settle(page);

@@ -3,13 +3,16 @@ import { test, expect } from '../lib/fixtures';
 import { titleRoomPort } from '../lib/env';
 import { clsInit, readCls, settle } from '../lib/cls';
 import { cc, entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
+import { toTerminal } from '../lib/agent-menu';
 
 // ROOM FOR A TITLE — four operator asks about titles cut off a few characters
 // short, measured on a REAL muster-server and a REAL per-window muster-mirror
 // (`-tags e2emirror`) whose windows carry realistic 23–42 character titles:
 //
 //   1. the Rendered | Terminal switch (viewToggle) is narrower: its segments'
-//      side padding is 6px, not 10px, so the header's title gets the room;
+//      side padding is 6px, not 10px, so the header's title gets the room.
+//      (The switch is the TERMINAL page's now: a Rendered view's row has none,
+//      its Terminal an entry of the ⋯ menu, header_menu.go);
 //   2. a header title that is still clipped opens a popover with the WHOLE
 //      title on a tap (mirrorViewTitle) — and a title that fits opens none;
 //   3. the session switcher's entries — the bar below the message input,
@@ -62,6 +65,13 @@ const titleOf = (s: string) => s;
 // The window whose rendered view the header tests open: its title is 42
 // characters, clipped in the header at both sizes.
 const LONG = 'warehouse-inventory-sync-backfill-job-v2';
+// The window whose title the phone's popover tests need CLIPPED: 49
+// characters. The Rendered view's row gave its switch and list icon to the ⋯
+// menu (header_menu.go), so the title has more room than when LONG and the
+// 36-character one were measured clipped; this one is longer than either by a
+// wide margin. Re-measure (the measure test's TITLE-ROOM line) before
+// shortening it.
+const CLIPPED = 'quarterly-revenue-forecast-reconciliation-batch';
 
 const viewOf = (session: string, win: string) =>
   `${origin}/mirror/view?host=${encodeURIComponent(rig.host)}&session=${encodeURIComponent(session)}&window=${encodeURIComponent(win)}`;
@@ -124,7 +134,7 @@ const recentLabel = (page: Page, title: string) => switcherLabel(page, title, 'r
 async function visitUnpinned(page: Page) {
   for (const [s, w] of UNPINNED) {
     await page.goto(viewOf(s, w));
-    await expect(page.locator('nav[aria-label="View"]')).toBeVisible();
+    await expect(page.locator('header #mv-menu-open')).toBeVisible();
   }
 }
 // The header's truncating title box: its [data-agent-title-text] line (the
@@ -147,7 +157,7 @@ async function openView(page: Page, session: string, view = 'all') {
   await setView(page, view);
   await page.addInitScript(clsInit);
   await page.goto(viewOf(session, winOf(session)));
-  await expect(page.locator('nav[aria-label="View"]')).toBeVisible();
+  await expect(page.locator('header #mv-menu-open')).toBeVisible();
   await expect(page.locator('#session-switcher')).toBeVisible();
 }
 
@@ -184,13 +194,8 @@ for (const vp of [
       await openView(page, LONG);
       await settle(page);
       const out: Record<string, unknown> = { viewport: vp.name };
-      out.tabs = await page.evaluate(() =>
-        ['view-rendered', 'view-terminal'].map((id) => {
-          const el = document.getElementById(id)!;
-          const cs = getComputedStyle(el);
-          return { id, width: +el.getBoundingClientRect().width.toFixed(2), paddingLeft: cs.paddingLeft, paddingRight: cs.paddingRight };
-        }),
-      );
+      // The row's last control: the ⋯ (the switch is the terminal page's now).
+      out.menu = await page.locator('header #mv-menu-open').evaluate((el) => +el.getBoundingClientRect().width.toFixed(2));
       out.header = await headerFit(page);
       const sw: Record<string, Fit> = {};
       for (const [s] of WINDOWS) {
@@ -223,18 +228,22 @@ for (const vp of [
     });
 
     // 1. 🔴 RED AT THE BASE: each segment's side padding was 10px. Desktop
-    // only: below `sm` the switch is one icon (the 393 describe below).
+    // only: below `sm` the switch is one icon (the 393 describe below). On
+    // the TERMINAL page: the Rendered view's row has no switch any more (its
+    // Terminal is a ⋯ entry, header_menu.go), so there the link is Rendered.
     if (vp.w !== 390) test('the Rendered | Terminal segments are padded 6px a side, still 44px tall', async ({ page }) => {
       await ready(page);
-      await openView(page, LONG);
+      await setView(page, 'all');
+      await page.goto(origin + `/mirror/terminal?host=${encodeURIComponent(rig.host)}&session=${encodeURIComponent(LONG)}&window=${encodeURIComponent(winOf(LONG))}`);
+      await expect(page.locator('nav[aria-label="View"]')).toBeVisible();
       // 🔴 RED AT fade163f (no phone icon exists): at 1280 BOTH word segments
       // are displayed, and the phone's icon and its sr-only name are not.
       await expect(page.locator('#view-rendered')).toBeVisible();
       await expect(page.locator('#view-terminal')).toBeVisible();
-      await expect(page.locator('#view-terminal[data-view-toggle] svg')).toHaveCount(1);
-      await expect(page.locator('#view-terminal[data-view-toggle] svg')).toBeHidden();
-      await expect(page.locator('#view-terminal .sr-only')).toHaveCSS('display', 'none');
-      await expect(page.locator('#view-terminal')).toHaveAccessibleName('Terminal');
+      await expect(page.locator('#view-rendered[data-view-toggle] svg')).toHaveCount(1);
+      await expect(page.locator('#view-rendered[data-view-toggle] svg')).toBeHidden();
+      await expect(page.locator('#view-rendered .sr-only')).toHaveCSS('display', 'none');
+      await expect(page.locator('#view-rendered')).toHaveAccessibleName('Rendered');
       for (const id of ['view-rendered', 'view-terminal']) {
         const m = await page.locator('#' + id).evaluate((el) => {
           const cs = getComputedStyle(el);
@@ -254,9 +263,9 @@ for (const vp of [
     if (vp.w === 390) {
       test('a clipped header title opens the whole title in a popover; Escape and a tap outside close it; no shift', async ({ page }) => {
         await ready(page);
-        await openView(page, LONG);
+        await openView(page, CLIPPED);
         await settle(page);
-        expect((await headerFit(page)).clipped, 'the 42-character title is clipped at 390px').toBe(true);
+        expect((await headerFit(page)).clipped, 'the 49-character title is clipped at 390px').toBe(true);
         await expect(title(page)).toBeEnabled();
         await expect(pop(page)).toBeHidden();
         // 🔴 A 44px TARGET (red at 9ec9ee40, a 20px line): the points 21px
@@ -276,7 +285,7 @@ for (const vp of [
         await title(page).click();
         await expect(pop(page)).toBeVisible();
         // The whole header line, the badge's host included.
-        await expect(pop(page)).toHaveText(`${titleOf(LONG)} · On ${rig.host}`);
+        await expect(pop(page)).toHaveText(`${titleOf(CLIPPED)} · On ${rig.host}`);
         await expect(title(page)).toHaveAttribute('aria-expanded', 'true');
         const box = (await pop(page).boundingBox())!;
         expect(box.x, 'the popover starts inside the screen').toBeGreaterThanOrEqual(0);
@@ -391,9 +400,10 @@ for (const vp of [
   });
 }
 
-// A REAL TAP on a phone. At 393px the header row holds three 44px icon
-// buttons and the Rendered | Terminal nav, which leaves a title about 70px:
-// the tap is how a phone reads a title at all. The viewport, touch and mobile
+// A REAL TAP on a phone. At 393px the Rendered view's row is ☰, the title, the
+// asks badge and Open button when drawn, and the ⋯ — its Rendered | Terminal
+// switch and list icon are entries of the ⋯ menu (header_menu.go). The tap is
+// how a phone reads a clipped title at all. The viewport, touch and mobile
 // flags are set HERE, not inherited from a project default, so this case
 // cannot silently become a desktop click. `.tap()` dispatches touch events;
 // `.click()` or a scripted showPopover() would prove the mouse path instead.
@@ -414,38 +424,29 @@ test.describe('phone 393×852, a real tap', () => {
     );
 
   // 🔴 RED AT fade163f: the two-segment switch (147px) left the title 70px.
-  test('the switch is ONE 44×44 icon button to the other view; the title gets the room; a tap goes there and back', async ({ page }) => {
+  // Now the Rendered view's row has no switch at all: its Terminal is the ⋯
+  // menu's entry, and the terminal page's switch is ONE 44×44 icon back.
+  test('the Rendered view\'s Terminal is a ⋯ entry and the title gets the room; the terminal\'s switch is ONE 44×44 icon back; a tap goes there and back', async ({ page }) => {
     await ready(page);
     await openView(page, TAPPED);
     await settle(page);
     expect(page.viewportSize(), 'the pinned phone viewport').toEqual({ width: W, height: 852 });
     const fit = await headerFit(page);
-    const navW = await page.locator('nav[aria-label="View"]').evaluate((n) => n.getBoundingClientRect().width);
-    console.log('TITLE-ROOM-393 ' + JSON.stringify({ title: fit, nav: navW }));
+    const more = page.locator('header #mv-menu-open');
+    const mb = await toggleBox(more);
+    console.log('TITLE-ROOM-393 ' + JSON.stringify({ title: fit, menu: mb }));
+    // A floor, not a measurement: the title had 150px beside the one-icon
+    // switch, and the row has only lost controls since.
     expect(fit.client, `the title box is at least 150px (${JSON.stringify(fit)})`).toBeGreaterThanOrEqual(150);
-    // One displayed control in the switch: the link to the terminal. The
-    // current segment takes no width (display:none), not merely invisible.
-    expect(await shownSegments(page), 'the switch shows only its link').toEqual(['view-terminal']);
-    await expect(page.locator('#view-rendered')).toHaveCSS('display', 'none');
-    const toggle = page.getByRole('link', { name: 'Show terminal', exact: true });
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveAttribute('data-view-toggle', '');
-    await expect(toggle, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show terminal');
-    await expect(toggle.locator('svg')).toBeVisible();
-    const box = await toggleBox(page.locator('#view-terminal'));
-    expect(box.w, `the toggle is at least 44px wide (${JSON.stringify(box)})`).toBeGreaterThanOrEqual(44);
-    expect(box.h, `the toggle is at least 44px tall (${JSON.stringify(box)})`).toBeGreaterThanOrEqual(44);
-    // Keyboard order: Tab from the chat-index button reaches the toggle, never
-    // the hidden segment.
-    await page.locator('#view-terminal').focus();
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Tab');
-    expect(await page.evaluate(() => document.activeElement && document.activeElement.id), 'Tab lands on the toggle').toBe('view-terminal');
+    await expect(page.locator('header nav[aria-label="View"]'), 'no switch in the Rendered view\'s row').toHaveCount(0);
+    await expect(page.locator('#view-rendered'), 'no Rendered segment on the Rendered view').toHaveCount(0);
+    await expect(page.locator('#view-terminal'), 'Terminal waits in the ⋯ menu').toBeHidden();
+    expect(Math.min(mb.w, mb.h), `the ⋯ is at least 44×44 (${JSON.stringify(mb)})`).toBeGreaterThanOrEqual(44);
     expect(await overflowX(page), 'no sideways scroll on the rendered view at 393px').toBe(0);
 
-    // A real tap: the terminal opens (in the view frame) and its own switch
-    // is the one icon back.
-    await toggle.tap();
+    // A real tap: the ⋯, then its Terminal entry — the terminal opens (in the
+    // view frame) and its own switch is the one icon back.
+    await toTerminal(page, 'tap');
     const frame = page.frameLocator('iframe[data-muster-view]');
     await expect(page.locator('iframe[data-muster-view]')).toBeVisible();
     await expect(frame.locator('#view-terminal')).toHaveAttribute('aria-current', 'page');
@@ -454,7 +455,9 @@ test.describe('phone 393×852, a real tap', () => {
     await expect(frame.locator('#view-terminal')).toHaveCSS('display', 'none');
     const back = frame.getByRole('link', { name: 'Show rendered view', exact: true });
     await expect(back).toBeVisible();
-    await expect(back).toHaveAttribute('title', 'Show rendered view');
+    await expect(back).toHaveAttribute('data-view-toggle', '');
+    await expect(back, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show rendered view');
+    await expect(back.locator('svg')).toBeVisible();
     const tb = await toggleBox(frame.locator('#view-rendered'));
     expect(Math.min(tb.w, tb.h), `the terminal's toggle is at least 44×44 (${JSON.stringify(tb)})`).toBeGreaterThanOrEqual(44);
     // The terminal view's header does not scroll sideways at 393px either.
@@ -465,16 +468,16 @@ test.describe('phone 393×852, a real tap', () => {
     await back.tap();
     await expect(page.locator('iframe[data-muster-view]')).toBeHidden();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/mirror/view');
-    await expect(page.getByRole('link', { name: 'Show terminal', exact: true })).toBeVisible();
+    await expect(more).toBeVisible();
   });
 
   test('a tap on a clipped header title opens the whole title inside the screen; Escape closes it', async ({ page }) => {
     await ready(page);
-    await openView(page, TAPPED);
+    await openView(page, CLIPPED);
     await settle(page);
     expect(page.viewportSize(), 'the pinned phone viewport').toEqual({ width: 393, height: 852 });
     const fit = await headerFit(page);
-    expect(fit.clipped, `the 36-character title is clipped at 393px (${JSON.stringify(fit)})`).toBe(true);
+    expect(fit.clipped, `the 49-character title is clipped at 393px (${JSON.stringify(fit)})`).toBe(true);
     const trigger = page.locator('[data-title-fit=disable] [data-title-more]');
     await expect(trigger).toHaveCount(1);
     await expect(trigger).toBeEnabled();
@@ -482,7 +485,7 @@ test.describe('phone 393×852, a real tap', () => {
 
     await trigger.tap();
     await expect.poll(() => pop(page).evaluate((el) => el.matches(':popover-open')), { message: '#mv-title-full is :popover-open after a tap' }).toBe(true);
-    await expect(pop(page)).toContainText(titleOf(TAPPED));
+    await expect(pop(page)).toContainText(titleOf(CLIPPED));
     const r = await pop(page).evaluate((el) => {
       const b = el.getBoundingClientRect();
       return { left: b.left, right: b.right };
@@ -503,8 +506,9 @@ test.describe('phone 393×852, a real tap', () => {
 // opening the window recorded a visit, and this server has no chief, so bare
 // home is the session opened last — this very window, which the arrow then
 // reloaded. At both sizes. REGRESSION TEST (round-1 audit): the arrow came
-// straight back. The Rendered view draws no Home at all (its header's ⋯ menu,
-// which held one, is gone: the ☰'s navigation reaches home).
+// straight back. The Rendered view draws no Home at all (its header's old ⋯
+// menu, which held one, is gone: the ☰'s navigation reaches home; the ⋯ it
+// has now, #mv-menu, holds Search, the message index and Terminal).
 for (const vp of [
   { name: 'phone 390×844', width: 390, height: 844 },
   { name: 'desktop 1280×800', width: 1280, height: 800 },
@@ -517,7 +521,10 @@ for (const vp of [
       const leftOut = (u: URL) => !(u.searchParams.get('session') === s && u.pathname.startsWith('/mirror/'));
       await page.goto(viewOf(s, winOf(s)));
       await expect(page.locator('#mv-log')).toBeAttached();
-      await expect(page.locator('#mv-back, #mv-menu'), 'the Rendered view has no Home and no ⋯ menu').toHaveCount(0);
+      await expect(page.locator('#mv-back'), 'the Rendered view has no Home').toHaveCount(0);
+      await expect(page.locator('#mv-menu a[href="/"]'), 'its ⋯ menu has no Home either').toHaveCount(0);
+      // CONTROL: the menu is there, with its entries (the selector above can match).
+      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(3);
       // CONTROL: bare home is this window (it was just opened).
       const bare = await page.request.get(origin + '/', { maxRedirects: 0 });
       expect(new URL(bare.headers()['location'], origin).searchParams.get('session'), 'control: bare home is this window').toBe(s);
