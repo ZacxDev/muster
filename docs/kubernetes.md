@@ -277,7 +277,10 @@ token works through the public URL.
 ⚠ Upgrading from a chart that published the main port: with
 `service.type: NodePort` or `LoadBalancer`, the Service named after the release
 becomes `ClusterIP` (its node port or load-balancer address goes) and
-`<release>-muster-browser` is the one to point DNS at. In password mode the
+`<release>-muster-browser` is the one to point DNS at; `service.annotations`
+go on `<release>-muster-browser` only then (move any annotation the old
+Service needed to keep, a load-balancer setting say). The install notes print
+this warning. In password mode the
 Ingress and HTTPRoute now route to the browser listener. Repoint any machine
 client that used the public address at the main port over a private path, as
 above.

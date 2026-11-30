@@ -162,8 +162,13 @@ muster has two listeners, and the Compose stack publishes them differently
 ⚠ **Upgrading:** `MUSTER_BIND` used to publish the main port. An install that
 set it so other machines could reach the main port over a LAN or VPN sets
 `MUSTER_MACHINE_BIND` to that address now; `MUSTER_BIND` publishes the browser
-listener. An install with a `docker-compose.override.yml` that published 8107
-for [accounts](#accounts) removes that port line: the file publishes it now.
+listener. A `MUSTER_PUBLIC_URL` that names the main port on another address
+(`http://<host>:8105`) stops working for links muster writes: point it at the
+browser listener's host port, or at the HTTPS address in front of it. An
+install with a `docker-compose.override.yml` that published 8107 for
+[accounts](#accounts) removes that port line: the file publishes it now, and
+the same host port published twice makes `up` fail. `install.sh` refuses that
+before changing anything, and warns about the other two.
 
 ## Optional features
 

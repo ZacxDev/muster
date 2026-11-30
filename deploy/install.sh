@@ -182,12 +182,19 @@ if [ -n "$JOIN" ]; then
   URL="$JOIN"
 else
 fetch docker-compose.yml; verify docker-compose.yml
-port=$(docker compose -f "$tmp/docker-compose.yml" -p "$PROJECT" config 2>/dev/null | sed -n 's/^ *published: "\{0,1\}\([0-9][0-9]*\)"\{0,1\}$/\1/p' | head -n 1)
+# Every host port the release's file publishes; the FIRST is the main port
+# (the file keeps its line first), the address this machine's CLI and
+# muster-mirror dial.
+ports=$(docker compose -f "$tmp/docker-compose.yml" -p "$PROJECT" config 2>/dev/null | published_ports)
+port=$(printf '%s\n' "$ports" | head -n 1)
 [ -n "$port" ] || die "the release's docker-compose.yml publishes no port"
 URL="http://localhost:$port"
-if [ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT")" ] &&
-   curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$port/health" 2>/dev/null; then
-  die "something already answers on 127.0.0.1:$port, and it is not this install. Nothing was changed."
+if [ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT")" ]; then
+  for p in $ports; do
+    if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$p/health" 2>/dev/null; then
+      die "something already answers on 127.0.0.1:$p, and it is not this install. Nothing was changed."
+    fi
+  done
 fi
 # An override that no longer works with this release and .env (accounts mode
 # turned off by deleting its .env lines, the override left behind): `up`
@@ -197,6 +204,18 @@ ov=$(override)
 if [ -n "$ov" ] && ! err=$(docker compose --project-directory "$DIR" -f "$tmp/docker-compose.yml" -f "$ov" -p "$PROJECT" config -q 2>&1 </dev/null); then
   die "$ov does not work with release $RELEASE and $DIR/.env: $(printf '%s\n' "$err" | head -n 1). Nothing was changed. If you turned accounts mode off, delete $ov as well (docs/auth.md, \"Turn it off\"); else put back the .env lines it needs, and run this again."
 fi
+# A host port published twice in what `up` will run (this file, .env and an
+# override together): Docker refuses the second binding ("port is already
+# allocated") AFTER the new docker-compose.yml is in place. The usual cause is
+# an accounts-mode override from before the file published the browser
+# listener itself. `config -q` above passes it, so count the ports. Refuse now,
+# changing nothing.
+dup=$(docker compose --project-directory "$DIR" -f "$tmp/docker-compose.yml" ${ov:+-f "$ov"} -p "$PROJECT" config 2>/dev/null </dev/null |
+  published_ports | sort | uniq -d | head -n 1)
+if [ -n "$dup" ]; then
+  die "host port $dup would be published twice (release $RELEASE's docker-compose.yml${ov:+ and $ov}, with $DIR/.env), and Docker refuses the second. Nothing was changed. The release's file publishes muster's browser listener itself now (docs/features.md#reaching-muster): delete that port's line from ${ov:-the override}, or move one with MUSTER_HTTP_PORT / MUSTER_BROWSER_HOST_PORT in $DIR/.env, and run this again."
+fi
+upgrade_notes
 # A fresh install (this script never ran here, and no .env) gets muster's own
 # address, the base of every link it writes (attachments, pages). Never on an
 # update: a .env without it may be on purpose (a reverse proxy, relative links).
@@ -517,6 +536,26 @@ cli_env() {
 }
 
 say() { printf 'muster-install: %s\n' "$*"; }
+# published_ports: the host ports in `docker compose config` output (stdin), one per line.
+published_ports() { sed -n 's/^ *published: "\{0,1\}\([0-9][0-9]*\)"\{0,1\}$/\1/p'; }
+# env_value NAME: NAME's value in $DIR/.env (the last line that sets it), or "".
+env_value() { sed -n "s/^$1=//p" "$DIR/.env" 2>/dev/null | tail -n 1 | sed 's/^"\(.*\)"$/\1/'; }
+# upgrade_notes: what an .env written for an older file loses now that the main
+# port (8105) is published on loopback only (docs/features.md#reaching-muster).
+# Warnings, not refusals: the setting may be deliberate.
+upgrade_notes() {
+  [ -e "$DIR/.env" ] || return 0
+  un_bind=$(env_value MUSTER_BIND); un_mbind=$(env_value MUSTER_MACHINE_BIND); un_pub=$(env_value MUSTER_PUBLIC_URL)
+  if [ -n "$un_bind" ] && [ "$un_bind" != 127.0.0.1 ] && [ -z "$un_mbind" ]; then
+    say "WARNING: $DIR/.env sets MUSTER_BIND=$un_bind, which now publishes only the browser listener (MUSTER_BROWSER_HOST_PORT, 8107); the main port stays on 127.0.0.1. Machine clients on other hosts (muster-mirror, hooks, the CLI with the machine token) that dialled $un_bind's main port lose it: set MUSTER_MACHINE_BIND to a private (VPN or mesh) address for them (docs/features.md#reaching-muster)."
+  fi
+  case "$un_pub" in
+    *://localhost:*|*://127.0.0.1:*|"") ;;
+    *:"${port:-8105}"|*:"${port:-8105}"/*)
+      [ -n "$un_mbind" ] ||
+        say "WARNING: MUSTER_PUBLIC_URL=$un_pub in $DIR/.env names the main port, which is no longer published beyond this machine: links muster writes there will not open. Point it at the browser listener (MUSTER_BROWSER_HOST_PORT, 8107) or the HTTPS address in front of it (docs/features.md#reaching-muster)." ;;
+  esac
+}
 die() { printf 'muster-install: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 

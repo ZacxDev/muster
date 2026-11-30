@@ -2,6 +2,16 @@ muster {{ include "muster.imageTag" . }} is installed as {{ include "muster.full
 
 {{- $gen := include "muster.generatedSecretName" . }}
 {{- $authSecret := default $gen .Values.auth.existingSecret }}
+{{- $browserSvc := printf "%s-browser" (include "muster.fullname" .) }}
+{{- if ne .Values.service.type "ClusterIP" }}
+
+⚠ UPGRADING FROM AN EARLIER CHART: service.type={{ .Values.service.type }} now types
+  {{ $browserSvc }}, which publishes the browser listener only. The Service
+  {{ include "muster.fullname" . }} is ClusterIP (cluster-internal): its node port or
+  load-balancer address from before is released. Point DNS and clients at
+  {{ $browserSvc }}, and machine clients outside the cluster at the main port
+  over a private path (docs/kubernetes.md#reaching-muster).
+{{- end }}
 
 1. Wait for it to be ready (migrations run at the first boot):
 
@@ -12,9 +22,16 @@ muster {{ include "muster.imageTag" . }} is installed as {{ include "muster.full
    https://{{ .Values.ingress.host }}
 {{- else if .Values.httpRoute.enabled }}
    https://{{ first .Values.httpRoute.hostnames }}
-{{- else if ne .Values.service.type "ClusterIP" }}
-   the {{ .Values.service.type }} Service {{ include "muster.fullname" . }}-browser, port {{ .Values.service.browserPort }}
-   (kubectl -n {{ .Release.Namespace }} get svc {{ include "muster.fullname" . }}-browser)
+{{- else if eq .Values.service.type "NodePort" }}
+   http://<a node's address>:$(kubectl -n {{ .Release.Namespace }} get svc {{ $browserSvc }} -o jsonpath='{.spec.ports[0].nodePort}')
+   (the NodePort Service {{ $browserSvc }}: the browser listener only)
+   (a plain-http URL: set secureCookies=false for that, or sign-in cookies are
+   Secure and a browser drops them; put HTTPS in front for anything but a test)
+{{- else if eq .Values.service.type "LoadBalancer" }}
+   http://$(kubectl -n {{ .Release.Namespace }} get svc {{ $browserSvc }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}'):{{ .Values.service.browserPort }}
+   (the LoadBalancer Service {{ $browserSvc }}: the browser listener only)
+   (a plain-http URL: set secureCookies=false for that, or sign-in cookies are
+   Secure and a browser drops them; put HTTPS in front for anything but a test)
 {{- else }}
    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "muster.fullname" . }} {{ .Values.service.port }}:browser
    then open http://localhost:{{ .Values.service.port }}

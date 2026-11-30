@@ -261,6 +261,19 @@ class AgentKubeQPS(unittest.TestCase):
         refused(self, "kubeQPS", sets=AGENTS + ["agents.kubeQPS=5000"])
 
 
+def install_notes(case, sets=()):
+    """The NOTES an install prints (helm install --dry-run=client)."""
+    cmd = [HELM, "install", "--dry-run=client", "t", CHART, "-n", "muster", "--set-string", "image.tag=1.2.3"]
+    for s in sets:
+        cmd += ["--set", s]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        case.fail(f"helm install --dry-run refused {sets}: {p.stderr}")
+    notes = p.stdout.split("\nNOTES:\n", 1)
+    case.assertEqual(len(notes), 2, "instrument check: no NOTES section in the dry run")
+    return notes[1]
+
+
 def published_ports(objs):
     """The ledger of what a rendering publishes beyond the cluster: every
     server container port an Ingress, an HTTPRoute or a NodePort/LoadBalancer
@@ -305,6 +318,9 @@ def published_ports(objs):
         raise AssertionError(f"Service {svc_name} has no port {port!r}")
 
     for ing in kinds(objs, "Ingress"):
+        dflt = (ing["spec"].get("defaultBackend") or {}).get("service")
+        if dflt:
+            out.add(("Ingress default", target(dflt["name"], dflt["port"].get("name") or dflt["port"].get("number"))))
         for rule in ing["spec"].get("rules") or []:
             for path in rule["http"]["paths"]:
                 b = path["backend"]["service"]
@@ -379,9 +395,24 @@ class OnlyTheBrowserListenerIsPublished(unittest.TestCase):
         svc["spec"]["type"] = "NodePort"
         for ing in kinds(objs, "Ingress"):
             ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["port"] = {"name": "http"}
+        for ing in kinds(objs, "Ingress"):
+            ing["spec"]["defaultBackend"] = {"service": {"name": "t-muster", "port": {"number": self.MAIN}}}
         got = published_ports(objs)
         self.assertIn(("NodePort", self.MAIN), got)
         self.assertIn(("Ingress", self.MAIN), got)
+        self.assertIn(("Ingress default", self.MAIN), got)
+
+    def test_the_notes_warn_an_upgrade_whose_public_service_moved(self):
+        # A NodePort/LoadBalancer install's address moves to <release>-muster-browser:
+        # the notes say so, and print how to read that Service's real address.
+        for kind, addr in (("NodePort", "{.spec.ports[0].nodePort}"), ("LoadBalancer", "{.status.loadBalancer.ingress[0].ip}")):
+            notes = install_notes(self, sets=[f"service.type={kind}"])
+            self.assertIn(f"UPGRADING FROM AN EARLIER CHART: service.type={kind} now types", notes)
+            self.assertIn("t-muster-browser", notes)
+            self.assertIn(f"get svc t-muster-browser -o jsonpath='{addr}", notes)
+            self.assertIn("a plain-http URL", notes)
+        # Control: ClusterIP, nothing moved, no warning.
+        self.assertNotIn("UPGRADING FROM AN EARLIER CHART", install_notes(self))
 
     def test_an_unknown_service_type_is_refused(self):
         refused(self, "service/type", sets=["service.type=ExternalName"])

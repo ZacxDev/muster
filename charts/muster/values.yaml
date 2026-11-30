@@ -138,6 +138,9 @@ service:
   # MUSTER_METRICS_PORT, opened with metrics.enabled: the only listener that
   # serves /metrics. Neither the ingress nor the HTTPRoute routes it.
   metricsPort: 8108
+  # With service.type NodePort or LoadBalancer these go on
+  # <release>-muster-browser ONLY (a load balancer's annotations belong on the
+  # public Service); with ClusterIP, on the release's Service.
   annotations: {}
 
 # Prometheus metrics. Off: /metrics is served on no port. On: served only on
