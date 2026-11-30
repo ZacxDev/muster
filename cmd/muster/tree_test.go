@@ -75,7 +75,11 @@ import (
 //
 // 57 → 58: `job forget` (job.go), DELETE /api/host-jobs/{name} — forget a
 // job of a host that is gone (its row, runs and schedule).
-const wantVerbCount = 58
+//
+// 58 → 60: `content-set put` and `content-set media` (content_set.go),
+// POST /api/plugins/{plugin}/content-sets and /api/content-entries/{id}/media
+// — create an approved content set, and bind an entry's media.
+const wantVerbCount = 60
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -136,6 +140,10 @@ var wiring = []struct {
 	{"plugins retry", []string{"plugins", "retry", "6"}, "POST /api/plugins/messages/6/retry"},
 	// Binding a plugin to a builtin officer (plugin_outbound.go).
 	{"plugins deliver-to", []string{"plugins", "deliver-to", "6", "officer:example:main"}, "PUT /api/plugins/6/deliver-to"},
+	// Approved content sets (content_set.go): the file is sent unparsed (stdin
+	// here: the runner passes none), and the media as multipart.
+	{"content-set put", []string{"content-set", "put", "example-relay", "--file", "-"}, "POST /api/plugins/example-relay/content-sets"},
+	{"content-set media", []string{"content-set", "media", "412", "/dev/null"}, "POST /api/content-entries/412/media"},
 	// The built-in officer store's admin API (officer.go, #503 slice 7): ten
 	// verbs. `officer type put` reads its charter from a file (stdin here: the
 	// runner passes none, so the empty charter is what is sent).
@@ -335,6 +343,8 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("POST /api/routes/rt_0123456789abcdef01234567/reply", http.StatusOK, `{"route_id":"rt_0123456789abcdef01234567","state":"relayed","nested":{"a":1}}`)
 			h.json("POST /api/plugins/messages/6/retry", http.StatusAccepted, `{"id":6,"status":"queued","retrying":true}`)
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"plugin_name":"example-relay","deliver_to":"officer:example:main"}`)
+			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"status":"pending","entries":[]}`)
+			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)
 			h.json("GET /api/officers/types", http.StatusOK, `{"types":[]}`)
 			h.json("GET /api/officers/types/marketing", http.StatusOK, `{"key":"marketing"}`)

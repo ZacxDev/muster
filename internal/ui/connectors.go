@@ -167,6 +167,10 @@ type ConnectorsContent struct {
 	// failed validation comes back with its fields (never its secret) and the
 	// error, rather than losing what the operator typed.
 	EditorForm *ConnectorFormView
+	// StepUpHTML is the "Confirm it's you" dialog and form script (internal/api
+	// stepUpFormsHTML), drawn with the panel: a request card's Approve needs a
+	// fresh sign-in, and its form (data-step-up-form) asks before it posts.
+	StepUpHTML string
 }
 
 // ConnectorsPanel is the tab's static shell; it lazy-loads /ui/connectors.
@@ -254,6 +258,7 @@ func Connectors(c ConnectorsContent) g.Node {
 		editor(c.EditorForm),
 		connectorList(c.Connectors),
 		connectorAudit(c.Audit),
+		g.If(c.StepUpHTML != "", g.Raw(c.StepUpHTML)),
 	)
 }
 
@@ -294,6 +299,10 @@ func connectorRequestCard(r ConnectorRequestView) g.Node {
 	if r.Exists {
 		actions = Form(
 			Class("mt-3 flex flex-wrap items-center gap-2"),
+			// An approval needs a fresh sign-in (internal/api
+			// connectorApproveGate): the form asks "Confirm it's you" first on
+			// a stale one (StepUpFormScript's htmx path). Deny does not.
+			g.Attr("data-step-up-form", ""),
 			hx("hx-post", "/ui/connector-requests/"+ids+"/approve"),
 			g.Group(panelTarget()),
 			Button(Type("submit"), Class(btnPrimary), g.Attr("data-approve", ids), g.Text(approveLabel(r))),

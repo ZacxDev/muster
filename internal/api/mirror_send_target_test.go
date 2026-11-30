@@ -86,30 +86,31 @@ func configureWindow(t *testing.T, d time.Duration) {
 }
 
 // TestAConfiguredWindowIsTheOneTheGateAndThePageUse: MUSTER_STEPUP_WINDOW's
-// value (30 minutes here), at the gate and in every sentence — on the fake
-// GoTrue's injected clock. 29 minutes after sign-in is fresh, 31 is stale; the
-// refusal, the dialog and the confirm's answer all say 30 minutes; nothing
-// says 12 hours.
+// value (45 minutes here: not the 30-minute default, so a gate that ignored
+// the configured value fails), at the gate and in every sentence — on the fake
+// GoTrue's injected clock. 44 minutes after sign-in is fresh, 46 is stale; the
+// refusal, the dialog and the confirm's answer all say 45 minutes; nothing
+// says the default's 30 minutes.
 func TestAConfiguredWindowIsTheOneTheGateAndThePageUse(t *testing.T) {
-	configureWindow(t, 30*time.Minute)
+	configureWindow(t, 45*time.Minute)
 	r := newStepUpRig(t)
 	r.mirror.v2 = &fakeMirrorV2{}
 	at, rt, _ := r.fake.Mint(r.owner)
-	r.fake.Advance(29 * time.Minute)
+	r.fake.Advance(44 * time.Minute)
 	if got := r.mustAttach(t, at, rt, "rw"); got != "rw" {
-		t.Fatalf("29 minutes after sign-in under a 30 minute window: attached %q", got)
+		t.Fatalf("44 minutes after sign-in under a 45 minute window: attached %q", got)
 	}
 	if w := r.send(at, rt, "in time"); w.Code != http.StatusNoContent {
-		t.Fatalf("29 minutes: send %d %s", w.Code, w.Body)
+		t.Fatalf("44 minutes: send %d %s", w.Code, w.Body)
 	}
 	r.fake.Advance(2 * time.Minute)
-	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "31 minutes after sign-in under a 30 minute window")
+	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "46 minutes after sign-in under a 45 minute window")
 	w := r.send(at, rt, "too late")
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "from the last 30 minutes") || strings.Contains(w.Body.String(), "12 hours") {
-		t.Fatalf("31 minutes: send %d %q, want 403 naming 30 minutes", w.Code, w.Body)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "from the last 45 minutes") || strings.Contains(w.Body.String(), "30 minutes") {
+		t.Fatalf("46 minutes: send %d %q, want 403 naming 45 minutes", w.Code, w.Body)
 	}
 	page := do(r.edge, http.MethodGet, ui.MirrorTerminalPath("ws", "main"), nil, withCookies(at, rt), asNavigation).Body.String()
-	if !strings.Contains(page, "from the last 30 minutes.") || strings.Contains(page, "12 hours") {
+	if !strings.Contains(page, "from the last 45 minutes.") || strings.Contains(page, "30 minutes") {
 		t.Fatal("the dialog does not name the configured window")
 	}
 	c := r.confirm(at, rt, url.Values{"password": {stepUpOwnerPW}})
@@ -117,8 +118,8 @@ func TestAConfiguredWindowIsTheOneTheGateAndThePageUse(t *testing.T) {
 	if err := json.Unmarshal(c.Body.Bytes(), &res); err != nil {
 		t.Fatalf("confirm answered %s", c.Body)
 	}
-	if c.Code != http.StatusOK || res.FreshFor <= (30*time.Minute).Milliseconds()-2000 || res.FreshFor > (30*time.Minute).Milliseconds() {
-		t.Fatalf("confirm under a 30 minute window: %d fresh_for=%d, want within 2s of %d", c.Code, res.FreshFor, (30 * time.Minute).Milliseconds())
+	if c.Code != http.StatusOK || res.FreshFor <= (45*time.Minute).Milliseconds()-2000 || res.FreshFor > (45*time.Minute).Milliseconds() {
+		t.Fatalf("confirm under a 45 minute window: %d fresh_for=%d, want within 2s of %d", c.Code, res.FreshFor, (45 * time.Minute).Milliseconds())
 	}
 }
 

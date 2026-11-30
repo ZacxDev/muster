@@ -69,7 +69,8 @@ func (s *Server) registerFlowRoutes(mux Mux) {
 	// /flows says FlowsAskAdminText in place of the run form (renderFlowsPage).
 	mux.HandleFunc("POST "+flowsPath+"/jobs", s.requireAdminRole(s.handleFlowEnqueueForm))
 	mux.HandleFunc("POST "+flowsPath+"/jobs/{id}/cancel", s.requireOperatorWrite(s.handleFlowCancelForm))
-	mux.HandleFunc("POST "+flowsPath+"/runner-tokens", s.requireOperatorWrite(s.handleRunnerTokenCreate))
+	// 🔴 A FRESH SIGN-IN (stepup_gate.go): a runner token outlives the session.
+	mux.HandleFunc(runnerTokenGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleRunnerTokenCreate, runnerTokenGate)))
 	// An agent's request (flow_tools.go) is decided HERE, by its owner, on the
 	// connector-request approve pattern (requireOperatorWrite).
 	mux.HandleFunc("POST "+flowsPath+"/requests/{id}/approve", s.requireOperatorWrite(s.handleFlowRequestApprove))
@@ -848,6 +849,9 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	writeFlowsRunners(&b, runners)
 	b.WriteString(`<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section>`)
+	if admin {
+		b.WriteString(s.stepUpFormsHTML(r, RunnerTokenStepUpWhy()))
+	}
 	s.writeNavDocument(w, r, code, FlowsTitle, "", true, b.String())
 }
 
@@ -966,7 +970,7 @@ func writeFlowsRunners(b *strings.Builder, runners []flows.RunnerToken) {
 			Lead: "Connecting makes a code for that one computer. It can pick up and report that computer's tasks, and nothing else.",
 			Code: flowsRunnerDetail, Multiline: true}) + `</div>
 <p class="text-sm text-fg2">` + FlowsConnectText + `</p>
-<form method="POST" action="` + flowsPath + `/runner-tokens" class="flex flex-col gap-2" data-testid="runner-token-create">
+<form method="POST" action="` + flowsPath + `/runner-tokens" class="flex flex-col gap-2" data-testid="runner-token-create" data-step-up-form>
 <label for="runner-host" class="text-sm font-medium text-fg">Computer name</label>
 <input id="runner-host" name="host" maxlength="63" placeholder="laptop" class="` + flowsInputClass + `">
 <button type="submit" class="` + flowsButtonClass + `">Connect a browser</button>

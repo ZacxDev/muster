@@ -112,7 +112,7 @@ See [auth.md](auth.md).
 | `MUSTER_HOOK_TOKEN` | none | **yes** | A shared machine secret that acts as user 1, the admin; the hosts (`muster-mirror`) and hooks that call muster present it. Generate one with `openssl rand -hex 32`. It must be at least 12 characters and not the `.env.example` placeholder `CHANGE-ME`. **Unset, empty or blank, muster refuses to boot**, in both auth modes (a Secret key holding `""` counts as unset). `make run` generates one for development. The Compose stack and the Helm chart generate one unless you give your own. |
 | `MUSTER_HOOK_TOKEN_FILE` | none | no | A file whose contents are `MUSTER_HOOK_TOKEN`, read only when that is empty. The Compose stack generates it once when `.env` sets no token. |
 | `MUSTER_SERVICE_TOKEN` | none (routes answer 503) | no | A service-to-service secret that acts as user 1. Requests must also send an `X-Muster-Actor` header. At least 32 characters. |
-| `MUSTER_STEPUP_WINDOW` | `12h` | no | How recent a sign-in must be before you can type into a mirrored session. Range: `1m`–`24h`. |
+| `MUSTER_STEPUP_WINDOW` | `30m` | no | How recent a password or passkey sign-in must be before you can type into a mirrored session or an agent's terminal, create an access key, pair a phone or approve a connector request ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)). A browser signed in with "Sign in with the muster app" is never recent. The default was `12h` before; a longer window means fewer "Confirm it's you" prompts and a longer life for a stolen session cookie. Range: `1m`–`24h`. |
 | `MUSTER_LIVE_HEARTBEAT` | `15s` | no | How often every live socket and event stream sends a heartbeat. A page reconnects a stream that stays silent for about two of them. Range: `250ms`–`5m`. |
 
 ### Client addresses behind a proxy
@@ -121,8 +121,10 @@ One client address is used for everything that names a client: every
 per-address limit (sign-in, passkeys, invites and resets, step-up, device and
 plugin pairing, share links, mirror connections), audit rows and log lines,
 and the `X-Muster-Client-IP` header muster sends to GoTrue for GoTrue's own
-rate limits. It is decided the same way on every listener (the main port,
-`MUSTER_CONNECT_PORT` and `MUSTER_BROWSER_PORT`):
+rate limits; the sign-in limits and that header count an IPv6 client as its
+/64 ([throttling](auth.md#sign-in-throttling)). It is decided the same way on
+every listener (the main port, `MUSTER_CONNECT_PORT` and
+`MUSTER_BROWSER_PORT`):
 
 - If the TCP peer is **not** inside `MUSTER_TRUSTED_PROXIES`, the address is the
   peer. Every forwarding header is ignored, because a client can type any of
@@ -152,6 +154,18 @@ The boot log names the mode (`client address: STRICT` or
 `client address: TRUSTED PROXIES`). A forwarding header from an untrusted peer,
 and a trusted peer sending no usable header, are each logged at most once a
 minute.
+
+⚠ **`MUSTER_DIRECT_CLIENTS=1` with an `https` `MUSTER_PUBLIC_URL` is warned
+at boot.** muster serves no TLS itself, so an `https` address means something
+in front of it terminates TLS. If that is a proxy (a TLS-terminating TCP proxy,
+`tailscale serve`, a load balancer that does not keep the source address),
+every client reaches muster from the proxy's address and every per-address
+limit, muster's and GoTrue's, is one bucket that any client on the internet
+can empty for everyone. The boot log then carries a
+`WARNING — client address:` line. The fix is to declare the proxy (`MUSTER_TRUSTED_PROXIES` and
+`MUSTER_CLIENT_IP_HEADER`, rows below) and remove `MUSTER_DIRECT_CLIENTS`. If
+your TLS terminator does keep the client's address (the peer muster sees is
+the browser's own), the warning does not apply.
 
 Pick the header your proxy **writes**, never one it only passes on:
 
@@ -478,7 +492,8 @@ Each setting is also a flag (`-url`, `-token-file`, …). See
 
 See [cli.md](cli.md). The CLI looks for each setting in three places, from
 lowest to highest priority: `~/.muster/muster.env`, then the environment, then
-flags.
+flags. A token from the env file is sent only to that file's own
+`MUSTER_API_URL` ([cli.md](cli.md#configuration)).
 
 | variable | default | required | what it does |
 |---|---|---|---|

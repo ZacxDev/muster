@@ -45,6 +45,9 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if g.OutboundDrafts && ToolServed(o, caps, ToolPostDraft) {
 		list = append(list, ToolPostDraft)
 	}
+	if g.OutboundDrafts && ToolServed(o, caps, ToolContentDue) {
+		list = append(list, ToolContentDue)
+	}
 	if g.Contacts && ToolServed(o, caps, ToolContactGet) {
 		list = append(list, ContactTools...)
 	}
@@ -453,6 +456,12 @@ const (
 	// BUILTIN officer only, and only while its type grants outbound_drafts
 	// (checked at call time by internal/api); never to an HQ officer.
 	ToolPostDraft = "officer_post_draft"
+	// ToolContentDue lists the entries of the owner's approved content sets
+	// for the officer whose day has come (internal/plugins content_sets.go):
+	// the posts it files, exactly, with officer_post_draft's content_entry.
+	// Offered with officer_post_draft: a BUILTIN officer's, while its type
+	// grants outbound_drafts (checked at call time by internal/api).
+	ToolContentDue = "officer_content_due"
 	// ToolContactGet, ToolContactsList and ToolContactNote read and annotate
 	// the people a builtin officer's bound plugin reported engaging with its
 	// owner's posts (internal/officers/builtin contacts.go). Offered to a
@@ -500,7 +509,7 @@ var hostTools = map[string]bool{
 	ToolBrief: true, ToolItems: true, ToolClaim: true, ToolHeartbeat: true, ToolComplete: true, ToolRelease: true, ToolAskPerson: true,
 	// officer_post_draft: filed against the instance's agent row (migration
 	// 0125), the type's outbound_drafts grant read at call time, as on pods.
-	ToolPostDraft: true,
+	ToolPostDraft: true, ToolContentDue: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
 	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true,
@@ -580,7 +589,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// pool that reads compare diffs and attributes. HQ also refuses a
 		// type without pr_context_read.
 		return o.Type() == WebPerformanceOfficerType && o.Tier == TierJudgement
-	case ToolPostDraft:
+	case ToolPostDraft, ToolContentDue:
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()

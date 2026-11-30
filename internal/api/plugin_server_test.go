@@ -248,18 +248,19 @@ func assertSiteLedger(t *testing.T, what string, got map[string]bool, want []str
 // NEW site decide too. Fails when the set grows or shrinks.
 var thePluginOwnerReadSites = []string{
 	// PersonalOwner reads: each says what a server app (no owner) does.
-	"internal/api Server.autostartStart#1",       // refused: no owner, no auto-start
-	"internal/api Server.handlePluginSelf#1",     // the personal answer; a server app's is serverPluginSelf
-	"internal/api Server.liveAppPlugins#1",       // a personal tab (a server app's is its own arm)
-	"internal/api Server.requirePluginToken#1",   // the personal door; a server app took the server arm first
-	"internal/api messagesOwner#1",               // 0 for a server app, on paths it is never served
-	"internal/plugins Deliverer.Deliver#1",       // a message's plugin: messages-only
-	"internal/plugins Deliverer.Deliver#2",       // the same message, its owner re-checked
-	"internal/plugins PGStore.SetDeliverTo#1",    // refused for a server app
-	"internal/plugins PGStore.routeEngagement#1", // messages-only: refused
-	"internal/plugins PGStore.routeToOfficer#1",  // messages-only: refused
-	"internal/plugins Plugin.PersonalOwner#1",    // the accessor itself
-	"internal/plugins personallyOwnedBy#1",       // never true for a server app
+	"internal/api Server.autostartStart#1",        // refused: no owner, no auto-start
+	"internal/api Server.handlePluginSelf#1",      // the personal answer; a server app's is serverPluginSelf
+	"internal/api Server.liveAppPlugins#1",        // a personal tab (a server app's is its own arm)
+	"internal/api Server.requirePluginToken#1",    // the personal door; a server app took the server arm first
+	"internal/api messagesOwner#1",                // 0 for a server app, on paths it is never served
+	"internal/plugins Deliverer.Deliver#1",        // a message's plugin: messages-only
+	"internal/plugins Deliverer.Deliver#2",        // the same message, its owner re-checked
+	"internal/plugins PGStore.SetDeliverTo#1",     // refused for a server app
+	"internal/plugins PGStore.CreateContentSet#1", // refused for a server app (a content set is a personal plugin's)
+	"internal/plugins PGStore.routeEngagement#1",  // messages-only: refused
+	"internal/plugins PGStore.routeToOfficer#1",   // messages-only: refused
+	"internal/plugins Plugin.PersonalOwner#1",     // the accessor itself
+	"internal/plugins personallyOwnedBy#1",        // never true for a server app
 	// messagesOwner calls, ONE ENTRY PER CALL: the messages, drafts,
 	// task-writes and mail paths, none of which serverPluginRoutes serves a
 	// server app.

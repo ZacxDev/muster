@@ -338,7 +338,7 @@ func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 	wantLiterals := []string{
 		"clearGoTrueCookies", "clearGoTrueKnownDevice", "clearPushDeviceCookie", "expireLegacyCookies", "handleLogout",
 		"setAppSignInCookie", "setGoTrueCookies", "setGoTrueKnownDevice", "setKnownDeviceCookie",
-		"setPasswordSessionCookie", "setPushDeviceCookie",
+		"setPushDeviceCookie", "setSigninDeviceCookie", "writePasswordSessionCookie",
 	}
 	wantCallers := []string{
 		"confirmGoTrue",             // POST /auth/confirm
@@ -387,7 +387,7 @@ func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 						}
 					}
 				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "setGoTrueCookies" || sel.Sel.Name == "setPasswordSessionCookie") {
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "setGoTrueCookies" || sel.Sel.Name == "setPasswordSessionCookie" || sel.Sel.Name == "setDelegatedPasswordSessionCookie") {
 						callers = append(callers, fn.Name.Name)
 					}
 				}

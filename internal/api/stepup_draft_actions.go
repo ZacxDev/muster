@@ -130,9 +130,9 @@ const (
 // draft dc — the only face an Approve bound to the draft's whole body and
 // media may be drawn on (🔴 what is approved is what is seen):
 //   - the card is not an excerpt and not a changed-draft card;
-//   - its preview IS the draft's text and its media the draft's media, as the
-//     Drafts tab draws them (draftPostCard), so nothing differs from what the
-//     approval binds;
+//   - its preview IS the draft's text, its project the draft's project and
+//     its media the draft's media, as the Drafts tab draws them
+//     (draftPostCard), so nothing differs from what the approval binds;
 //   - on the Open feed (feed), the draft is ONE post: the feed draws only a
 //     thread's first post, clamped, and "+N more posts".
 func stepUpShowsWholeDraft(c *attention.StepUpCard, dc *plugins.DraftCard, feed bool) bool {
@@ -140,7 +140,7 @@ func stepUpShowsWholeDraft(c *attention.StepUpCard, dc *plugins.DraftCard, feed 
 		return false
 	}
 	whole := draftPostCard(*dc)
-	if c.Preview != whole.Preview || len(c.Media) != len(whole.Media) {
+	if c.Preview != whole.Preview || c.Project != whole.Project || len(c.Media) != len(whole.Media) {
 		return false
 	}
 	for i := range c.Media {

@@ -187,6 +187,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/pair/{id}/approve",
 		"POST /plugins/pair/{id}/deny",
 		"GET /plugins/drafts/{id}/media/{n}",
+		"GET /plugins/content-entries/{id}/media/{n}",
+		"POST /plugins/content-sets/{id}/decide",
+		"POST /plugins/content-sets/{id}/suspend",
+		"POST /plugins/content-entries/{id}/veto",
 		"POST /plugins/drafts/{id}/approve",
 		"POST /plugins/drafts/{id}/reject",
 		"POST /plugins/drafts/{id}/retry",
@@ -607,6 +611,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/pr-sessions",
 		"POST /api/plugins/messages/{id}/retry",
 		"PUT /api/plugins/{id}/deliver-to",
+		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
+		"POST /api/plugins/{plugin}/content-sets",
+		"GET /api/content-sets",
+		"POST /api/content-entries/{id}/media",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -686,6 +694,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/pr-sessions",
 		"POST /api/plugins/messages/{id}/retry",
 		"PUT /api/plugins/{id}/deliver-to",
+		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
+		"POST /api/plugins/{plugin}/content-sets",
+		"GET /api/content-sets",
+		"POST /api/content-entries/{id}/media",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -785,6 +797,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /plugin/v1/drafts/checks",
 		"POST /plugin/v1/drafts/{id}/check",
 		"POST /plugin/v1/drafts/{id}/media",
+		"GET /plugin/v1/content-entries/{id}/media/{n}",
 		"PUT /plugin/v1/chief/instructions",
 		"POST /plugin/v1/tasks",
 		"GET /plugin/v1/tasks",

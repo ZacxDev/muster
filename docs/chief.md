@@ -525,8 +525,13 @@ it"*.
 
 It starts on one of your tasks (`task_id`), or **with no task**, from a
 prompt alone. A dispatch with no task needs `owner_asked: true` — muster checks
-that the turn the chief is in is a message you typed in its chat — or your tap
-on an [approval card](#approving-a-start-by-tap), and a
+that the turn the chief is in is a message you typed in its chat, **with a
+sign-in from the step-up window**
+([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you); a
+message typed on an older sign-in still reaches the chief, but starts no agent
+on its own word) — or your tap on an
+[approval card](#approving-a-start-by-tap), which in the browser also needs a
+fresh sign-in, and a
 `request_key` the chief mints for that request and reuses on any retry of it:
 a retry with the same key answers with the first start (`replayed`), and the
 same key with anything changed is refused. `owner_asked: true` is always

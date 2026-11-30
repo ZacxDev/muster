@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -292,5 +293,55 @@ func TestIDByEmailIsCaseInsensitiveAndReportsAbsence(t *testing.T) {
 	}
 	if _, ok, err := s.IDByEmail(ctx, "nobody@example.com"); err != nil || ok {
 		t.Fatalf("an unknown email: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestEveryRevocationEndsTheUsersBrowserPushSubscriptions: Sign out
+// everywhere, a password reset and a disable each delete the user's BROWSER
+// push subscriptions (deleteDevicesTx) — one a stolen session registered would
+// otherwise keep receiving the user's notifications. Another user's
+// subscription is untouched (control).
+func TestEveryRevocationEndsTheUsersBrowserPushSubscriptions(t *testing.T) {
+	s, pool := storeFor(t)
+	ctx := context.Background()
+	sys := authz.System(ctx)
+	t.Cleanup(func() { _, _ = pool.Exec(sys, `DELETE FROM push_subscriptions WHERE endpoint LIKE 'https://push.example.com/revoke-%'`) })
+	var id int64
+	if err := pool.QueryRow(sys, `INSERT INTO users (role, gotrue_sub) VALUES ('member', $1) RETURNING id`, subA).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	add := func(owner int64, ep string) {
+		t.Helper()
+		if _, err := pool.Exec(sys, `INSERT INTO push_subscriptions (owner_id, endpoint, p256dh, auth) VALUES ($1, $2, 'k', 'a')`, owner, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(owner int64) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(sys, `SELECT count(*) FROM push_subscriptions WHERE owner_id = $1 AND endpoint LIKE 'https://push.example.com/revoke-%'`, owner).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i, revoke := range []struct {
+		name string
+		do   func() error
+	}{
+		{"sign out everywhere", func() error { _, err := s.RecordSignOutEverywhere(ctx, id); return err }},
+		{"password reset", func() error { _, err := s.ResetCredentials(ctx, id); return err }},
+		{"disable", func() error { _, err := s.SetDisabled(ctx, id, true); return err }},
+	} {
+		add(id, "https://push.example.com/revoke-"+strconv.Itoa(i)+"-mine")
+		add(1, "https://push.example.com/revoke-"+strconv.Itoa(i)+"-other")
+		if err := revoke.do(); err != nil {
+			t.Fatalf("%s: %v", revoke.name, err)
+		}
+		if n := count(id); n != 0 {
+			t.Errorf("%s: %d browser push subscription(s) survived", revoke.name, n)
+		}
+		if n := count(1); n != i+1 {
+			t.Errorf("%s: another user's subscriptions = %d, want %d (control)", revoke.name, n, i+1)
+		}
 	}
 }

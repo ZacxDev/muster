@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -105,7 +106,8 @@ func (s *Server) registerConnectorRoutes(mux Mux) {
 	mux.HandleFunc("POST /connectors", s.requireOperatorWrite(s.handleConnectorCreate))
 	mux.HandleFunc("POST /connectors/{name}/rotate", s.requireOperatorWrite(s.handleConnectorRotate))
 	mux.HandleFunc("DELETE /connectors/{name}", s.requireOperatorWrite(s.handleConnectorDelete))
-	mux.HandleFunc("POST /ui/connector-requests/{id}/approve", s.requireOperatorWrite(s.handleConnectorApprove))
+	// 🔴 AN APPROVAL ALSO NEEDS A FRESH SIGN-IN (stepup_gate.go).
+	mux.HandleFunc(connectorApproveGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleConnectorApprove, connectorApproveGate)))
 	mux.HandleFunc("POST /ui/connector-requests/{id}/deny", s.requireOperatorWrite(s.handleConnectorDeny))
 	mux.HandleFunc("DELETE /connector-grants/{id}", s.requireOperatorWrite(s.handleConnectorRevoke))
 	// Re-run an APPROVED officer grant's blocked items again
@@ -670,6 +672,9 @@ func (s *Server) renderConnectorsContent(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	if s.ext.Connectors != nil {
+		c.StepUpHTML = s.stepUpFormsHTML(r, ConnectorApproveStepUpWhy())
+	}
 	if err := ui.RenderConnectors(w, c); err != nil {
 		s.logger.Printf("connectors: render: %v", err)
 	}
@@ -982,7 +987,13 @@ func (s *Server) handleConnectorCreate(w http.ResponseWriter, r *http.Request) {
 	s.auditGrant(ctx, connectors.Grant{Connector: c.Name}, "connector created by the operator")
 	notice := "Connector " + c.Name + " saved."
 	refused := ""
-	if f.RequestID != 0 {
+	if f.RequestID != 0 && !stepup.Fresh(ctx, s.stepUpNow()) {
+		// 🔴 THE APPROVAL A CREATE CARRIES NEEDS A FRESH SIGN-IN, as the card's
+		// Approve does (connectorApproveGate, stepup_gate.go). The connector is
+		// saved — entering a credential is not the step-up action — and the
+		// request stays pending, for the card's Approve to ask "Confirm it's you".
+		refused = ConnectorApproveAfterCreateStepUp
+	} else if f.RequestID != 0 {
 		// 🔴 FAIL CLOSED: a request that cannot be read now is not approved —
 		// the pool-worker refusal needs its agent, and skipping the check on a
 		// read error would approve exactly what it exists to refuse.

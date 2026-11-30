@@ -1,0 +1,567 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/textscreen"
+	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/uploads"
+)
+
+// ---------------------------------------------------------------------------
+// APPROVED CONTENT SETS IN THE BROWSER (content_sets.go holds the doors'
+// shared decisions; internal/plugins content_sets.go the rules):
+//
+//   - the Asks page's Drafts tab draws one "Content set" card per PENDING set
+//     (every entry: its day, venue, body and thumbnails or "media later") with
+//     Approve all / Reject. Approve posts the set_sha256 of exactly what is
+//     drawn, under the 12-hour sign-in rule (as every approval);
+//   - and one "Content to review" card per approved set with entries whose
+//     media were bound and whose veto window is still open: each entry's
+//     thumbnails, when its window ends, and a Veto button;
+//   - the officer's page has a Content section: every entry of its sets with
+//     its state, and Suspend on an approved set.
+// ---------------------------------------------------------------------------
+
+// contentCardShown is how many entries a set's card draws open; the rest are
+// drawn too, whole, in one collapsible list on the card (none is left out).
+const contentCardShown = 10
+
+// handleContentSetDecide is POST /plugins/content-sets/{id}/decide
+// {decision, set_sha256, reason?}: the card's decision. 🔴 THE STEP-UP IS
+// CHECKED HERE, as for every approval (handleOutreachBatchDecide).
+func (s *Server) handleContentSetDecide(w http.ResponseWriter, r *http.Request) {
+	back, onOfficer := officerReturn(r)
+	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+		if isDocumentNavigation(r) {
+			w.Header().Set("X-Muster-Step-Up", "required")
+			if onOfficer && s.renderOfficerReturn(w, r, back, http.StatusForbidden, ContentSetNeedsStepUp) {
+				return
+			}
+			s.renderAsksPage(w, r, http.StatusForbidden, ContentSetNeedsStepUp, asksTabDrafts, 0)
+			return
+		}
+		refuseStale(w)
+		return
+	}
+	_ = r.ParseForm()
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	decision := r.PostForm.Get("decision")
+	refuse := func(code int, msg, tab string) {
+		if onOfficer && s.renderOfficerReturn(w, r, back, code, msg) {
+			return
+		}
+		s.renderAsksPage(w, r, code, msg, tab, 0)
+	}
+	if err != nil || id <= 0 || (decision != "approve" && decision != "reject") {
+		refuse(http.StatusBadRequest, "A content set decision names the set and approve or reject.", asksTabDrafts)
+		return
+	}
+	_, refused := s.decideContentSetAs(r.Context(), id, plugins.ContentSetDecision{Approve: decision == "approve",
+		SetSHA256: r.PostForm.Get("set_sha256"), Reason: r.PostForm.Get("reason"), Via: plugins.DraftDecisionSource{Via: plugins.DraftViaBrowser}})
+	if refused != nil {
+		refuse(refused.code, refused.msg, refused.tab)
+		return
+	}
+	if onOfficer {
+		http.Redirect(w, r, officerReturnDone(back, "content-set-decided"), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+}
+
+// handleContentEntryVeto is POST /plugins/content-entries/{id}/veto
+// {reason?}. No step-up: a veto only STOPS a post (it approves and sends
+// nothing), the same as the officer page's Pause.
+func (s *Server) handleContentEntryVeto(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	back, onOfficer := officerReturn(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if _, refused := s.vetoContentEntryAs(r.Context(), id, r.PostForm.Get("reason")); refused != nil {
+		if onOfficer && s.renderOfficerReturn(w, r, back, refused.code, refused.msg) {
+			return
+		}
+		s.renderAsksPage(w, r, refused.code, refused.msg, refused.tab, 0)
+		return
+	}
+	if onOfficer {
+		http.Redirect(w, r, withNotice(back, "content-entry-vetoed")+"#"+officerContentID, http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+}
+
+// handleContentSetSuspend is POST /plugins/content-sets/{id}/suspend. No
+// step-up: suspending only STOPS posts (none is approved with no click from
+// then on), the same as the officer page's Pause.
+func (s *Server) handleContentSetSuspend(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	back, onOfficer := officerReturn(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if _, refused := s.suspendContentSetAs(r.Context(), id); refused != nil {
+		if onOfficer && s.renderOfficerReturn(w, r, back, refused.code, refused.msg) {
+			return
+		}
+		s.renderAsksPage(w, r, refused.code, refused.msg, refused.tab, 0)
+		return
+	}
+	if onOfficer {
+		http.Redirect(w, r, withNotice(back, "content-set-suspended")+"#"+officerContentID, http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+}
+
+// handleContentMediaServe is GET /plugins/content-entries/{id}/media/{n}: the
+// owner's view of an entry's n-th bound medium (0-based). Row-level security
+// decides whose; the bytes are served inert (uploads.SetServeHeaders).
+func (s *Server) handleContentMediaServe(w http.ResponseWriter, r *http.Request) {
+	id, err1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	n, err2 := strconv.Atoi(r.PathValue("n"))
+	ps, ok := s.contentStore()
+	if err1 != nil || err2 != nil || id <= 0 || n < 0 || !ok || s.ext.Uploads == nil || s.ext.Uploads.Objects == nil {
+		http.NotFound(w, r)
+		return
+	}
+	e, _, err := ps.ContentEntry(r.Context(), id)
+	if err != nil || n >= len(e.Media) {
+		if err != nil && !errors.Is(err, plugins.ErrNotFound) {
+			s.logger.Printf("plugins: content entry %d medium %d: %v", id, n, err)
+		}
+		http.NotFound(w, r)
+		return
+	}
+	m := e.Media[n]
+	body, _, err := s.ext.Uploads.Objects.Get(r.Context(), m.Key)
+	if err != nil {
+		s.logger.Printf("plugins: content entry %d medium %d: %v", id, n, err)
+		http.Error(w, "the medium could not be read right now", http.StatusBadGateway)
+		return
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, plugins.MaxVideoBytes+1))
+	if err != nil {
+		http.Error(w, "the medium could not be read right now", http.StatusBadGateway)
+		return
+	}
+	uploads.SetServeHeaders(w.Header(), m.ContentType, e.Key+"-"+strconv.Itoa(n+1), -1)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// contentMediaLink is a card's link to entry id's n-th medium.
+func contentMediaLink(id int64, n int) string {
+	return contentEntriesPath + "/" + strconv.FormatInt(id, 10) + "/media/" + strconv.Itoa(n)
+}
+
+// --- the Asks page's cards ---------------------------------------------------------
+
+// readContentCards is ctx's principal's pending sets and its approved sets
+// with an entry in its veto window; nil (logged) when they cannot be read.
+func (s *Server) readContentCards(ctx context.Context) (pending, review []plugins.ContentSet) {
+	ps, ok := s.contentStore()
+	if !ok {
+		return nil, nil
+	}
+	sets, err := ps.ContentSets(ctx, "", []string{plugins.ContentSetPending, plugins.ContentSetApproved}, 200)
+	if err != nil {
+		s.logger.Printf("asks: content sets: %v", err)
+		return nil, nil
+	}
+	now := time.Now()
+	for _, cs := range sets {
+		switch {
+		case cs.Status == plugins.ContentSetPending && now.Before(cs.ExpiresAt):
+			pending = append(pending, cs)
+		case cs.Status == plugins.ContentSetApproved && len(inVeto(cs, now)) > 0:
+			review = append(review, cs)
+		}
+	}
+	return pending, review
+}
+
+// inVeto is cs's entries in their veto window at now.
+func inVeto(cs plugins.ContentSet, now time.Time) []plugins.ContentEntry {
+	var out []plugins.ContentEntry
+	for _, e := range cs.Entries {
+		if e.VetoedAt == nil && e.ConsumedDraftID == nil {
+			if end := plugins.VetoEndsAt(cs, e); end != nil && now.Before(*end) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// contentCardsHTML is the Drafts tab's content-set cards (nothing when there
+// are none), each in place p.
+func contentCardsHTML(pending, review []plugins.ContentSet, now time.Time, p cardPlace) string {
+	if len(pending)+len(review) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<ul id="asks-content-sets" class="flex flex-col gap-2" data-testid="content-sets">`)
+	for _, cs := range pending {
+		b.WriteString(contentSetCardHTML(cs, p))
+	}
+	for _, cs := range review {
+		b.WriteString(contentReviewCardHTML(cs, now, p))
+	}
+	b.WriteString(`</ul>`)
+	return b.String()
+}
+
+// contentThumbsHTML is entry e's thumbnails, or "media later".
+func contentThumbsHTML(e plugins.ContentEntry) string {
+	if len(e.Media) == 0 {
+		return `<span class="text-xs text-fg2" data-content-media-later>media later</span>`
+	}
+	var b strings.Builder
+	b.WriteString(`<span class="flex flex-wrap gap-1" data-content-thumbs>`)
+	for i, m := range e.Media {
+		if strings.HasPrefix(m.ContentType, "image/") {
+			b.WriteString(`<img src="` + contentMediaLink(e.ID, i) + `" alt="" loading="lazy" class="h-14 w-14 rounded object-cover ring-1 ring-line" data-content-thumb>`)
+		} else {
+			b.WriteString(`<a href="` + contentMediaLink(e.ID, i) + `" class="text-xs underline" data-content-thumb>video ` + strconv.Itoa(i+1) + `</a>`)
+		}
+	}
+	b.WriteString(`</span>`)
+	return b.String()
+}
+
+// contentEntryRowHTML is one entry's row: day, venue, its WHOLE body, media.
+// The body is the OWNER's own text, screened when the set was created (no
+// character the card cannot show: plugins.ScreenOutbound), so it is drawn as
+// written, accents included.
+func contentEntryRowHTML(e plugins.ContentEntry, extra string) string {
+	esc := html.EscapeString
+	body := e.Body
+	return `<li class="` + ui.AsksQuoteClass + `" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `">
+<span class="text-sm text-fg"><span class="font-semibold">` + esc(e.PostOnText()) + `</span> · ` + esc(e.Venue) + ` · ` + esc(e.Key) + `</span>
+<pre class="whitespace-pre-wrap break-words text-xs text-fg2" data-content-body>` + esc(body) + `</pre>
+` + contentThumbsHTML(e) + extra + `</li>
+`
+}
+
+// contentSetCardHTML draws pending set cs: EVERY entry with its WHOLE body
+// (the first contentCardShown open, the rest in one collapsible list on the
+// same card, none cut or left out), Approve all and Reject. 🔴 WHAT IS
+// APPROVED IS WHAT IS SEEN: every entry the approval covers is on the card,
+// and the form carries the binding of exactly the set drawn
+// (plugins.ContentSetSHA256); the store refuses it if the set changed since.
+func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
+	esc := html.EscapeString
+	id := strconv.FormatInt(cs.ID, 10)
+	sha := plugins.ContentSetSHA256(cs)
+	var b strings.Builder
+	b.WriteString(`<li id="` + contentSetKey(cs.ID) + `" class="` + ui.AsksCardClass + `"` + ui.AsksFixedCardAttrs + ` tabindex="-1" data-content-set="` + id + `">
+` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge("draft", "Content set"), Who: ui.AsksWhoHTML(
+		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, strconv.Itoa(len(cs.Entries))+` scheduled posts by `+esc(cs.Officer))}) + `
+<span class="break-words text-xs text-fg2">Approving lets the officer post each entry on its day with no click, once its media are bound and ` +
+		strconv.Itoa(cs.VetoHours) + ` hours have passed for you to veto it. At most ` + strconv.Itoa(cs.MaxPerDayPerVenue) +
+		` a day per venue; until ` + esc(cs.ExpiresAt.UTC().Format(time.DateOnly)) + `.</span>
+<ul class="flex flex-col gap-2">
+`)
+	for i, e := range cs.Entries {
+		if i == contentCardShown {
+			b.WriteString(`</ul>
+<details data-content-more><summary class="cursor-pointer text-xs text-fg2">Show the other ` + strconv.Itoa(len(cs.Entries)-contentCardShown) +
+				` entries (all in the approval)</summary>
+<ul class="flex flex-col gap-2">
+`)
+		}
+		b.WriteString(contentEntryRowHTML(e, ""))
+	}
+	b.WriteString(`</ul>`)
+	if len(cs.Entries) > contentCardShown {
+		b.WriteString(`</details>`)
+	}
+	b.WriteString(`
+<div class="` + ui.AsksActionsClass + `">
+<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/decide" data-step-up-form>
+<input type="hidden" name="decision" value="approve"><input type="hidden" name="set_sha256" value="` + sha + `">` + p.backField() + `
+<button type="submit" class="` + ui.AsksPrimaryButtonClass + `" data-content-approve>Approve all</button></form>
+<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/decide" data-step-up-form>
+<input type="hidden" name="decision" value="reject"><input type="hidden" name="set_sha256" value="` + sha + `">` + p.backField() + `
+<button type="submit" class="` + ui.AsksSecondaryButtonClass + `" data-content-reject>Reject</button></form>
+</div></li>
+`)
+	return b.String()
+}
+
+// contentReviewCardHTML draws approved set cs's entries in their veto window:
+// each with its thumbnails, when its window ends, and Veto.
+func contentReviewCardHTML(cs plugins.ContentSet, now time.Time, p cardPlace) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<li id="content-review-` + strconv.FormatInt(cs.ID, 10) + `" class="` + ui.AsksCardClass + `"` + ui.AsksFixedCardAttrs + ` tabindex="-1" data-content-review="` + strconv.FormatInt(cs.ID, 10) + `">
+` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge("draft", "Content to review"), Who: ui.AsksWhoHTML(
+		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, `New media to look at, by `+esc(cs.Officer))}) + `
+<span class="break-words text-xs text-fg2">Each goes out on its day unless you veto it before its window ends.</span>
+<ul class="flex flex-col gap-2">
+`)
+	for _, e := range inVeto(cs, now) {
+		end := plugins.VetoEndsAt(cs, e)
+		veto := `<span class="text-xs text-fg2" data-content-veto-ends>Veto until ` + esc(end.UTC().Format("2006-01-02 15:04 UTC")) + `</span>
+<form method="POST" action="` + contentEntriesPath + `/` + strconv.FormatInt(e.ID, 10) + `/veto">` + p.backField() + `
+<button type="submit" class="` + ui.AsksSecondaryButtonClass + `" data-content-veto>Veto</button></form>`
+		b.WriteString(contentEntryRowHTML(e, veto))
+	}
+	b.WriteString(`</ul></li>
+`)
+	return b.String()
+}
+
+// contentAttentionItems is the attention queue's one item per pending set.
+func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
+	var out []attentionItem
+	for _, cs := range pending {
+		out = append(out, attentionItem{Key: contentSetKey(cs.ID), Kind: attentionKindPlugin, Source: cs.Officer,
+			Text: "Content set: " + textplain.Title(cs.Title), Detail: strconv.Itoa(len(cs.Entries)) + " scheduled posts to approve", Since: cs.CreatedAt,
+			Link:     attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#" + contentSetKey(cs.ID),
+			pushText: "Content set " + textplain.Title(cs.Title) + ": " + strconv.Itoa(len(cs.Entries)) + " posts to approve"})
+	}
+	return out
+}
+
+// contentReviewAttentionItems is the attention queue's one item per approved
+// set with entries in their veto window — the owner's only chance to see
+// media bound after the approval — saying which entries, when each window
+// ends, and where to veto. 🔴 ITS KEY NAMES EVERY BINDING IN THE WINDOW
+// (contentReviewKey: each entry's id, binding time and media hashes), so a
+// new binding or a re-binding is a new key whatever order concurrent bindings
+// committed in. The attention sweep does NOT push a plugin item:
+// notifyContentReview does, from the binding and from the set's approval.
+func contentReviewAttentionItems(review []plugins.ContentSet, now time.Time) []attentionItem {
+	var out []attentionItem
+	for _, cs := range review {
+		es := inVeto(cs, now)
+		if len(es) == 0 {
+			continue
+		}
+		var newest time.Time
+		var parts []string
+		key := contentReviewKey(cs.ID, es)
+		for _, e := range es {
+			if e.MediaBoundAt.After(newest) {
+				newest = *e.MediaBoundAt
+			}
+			parts = append(parts, e.Key+" ("+e.PostOnText()+", veto until "+plugins.VetoEndsAt(cs, e).UTC().Format("2006-01-02 15:04 UTC")+")")
+		}
+		n := strconv.Itoa(len(es))
+		title := textplain.Title(cs.Title)
+		out = append(out, attentionItem{Key: key, Kind: attentionKindPlugin, Source: cs.Officer,
+			Text:   "Content to review: " + title,
+			Detail: n + " scheduled posts with new media: " + strings.Join(parts, "; ") + ". Each goes out on its day unless you veto it.",
+			Since:  newest, Link: attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#content-review-" + strconv.FormatInt(cs.ID, 10),
+			pushText: title + ": new media on " + n + " scheduled posts (" + strings.Join(parts, "; ") + "). Veto on the Asks page before the window ends."})
+	}
+	return out
+}
+
+// contentReviewBurst is how many review pushes one SET may send per
+// pushOwnerWindow (s.contentReviewLimit, keyed by set): past it a binding
+// still moves the item on the Asks page and pushes nothing at once — so a
+// flood of re-bindings cannot spend the owner's shared cap (pushOwnerBurst),
+// which every other notification shares. A held-back binding is not dropped
+// while this process runs: the first one held back arms ONE trailing push for
+// when the window rolls (contentReviewTrailing), which reads the set then and
+// names every entry in its window — so the last push on the owner's lock
+// screen names every entry waiting. 🔴 That trailing push is a timer in
+// PROCESS MEMORY: a restart before it fires loses it (the item stays on the
+// Asks page, but no push names the held-back binding).
+const contentReviewBurst = 3
+
+// contentReviewTag is set id's ONE notification tag: each review push of a
+// set replaces the last on the owner's devices, rather than stacking.
+func contentReviewTag(id int64) string {
+	return attentionTag("content-review-" + strconv.FormatInt(id, 10))
+}
+
+// notifyContentReview pushes set id's review item (contentReviewAttentionItems)
+// to its owner's devices, under the attention toggle, read AFTER the binding
+// or the approval committed (so it sees every binding committed by then):
+// once when it first appears (media bound on an approved set, or a set
+// approved with media bound) and again whenever its key differs from the one
+// last pushed for the set (a new binding or a re-binding) — never twice for
+// one key, under one tag per set (contentReviewTag), and at most
+// contentReviewBurst per set per window. Read as ctx's principal; a set it
+// cannot read pushes nothing. s.contentReviewPushed holds one key per set
+// (the last pushed), so it is bounded by the number of sets.
+//
+// Its tap opens the item on the Asks page (it.Link), as a fleet proposal's
+// and an officer decision's push open their own pages: the tap route
+// (attentionOpenURL) resolves only asks and sessions, and a review is
+// neither.
+func (s *Server) notifyContentReview(ctx context.Context, id int64) {
+	ps, ok := s.contentStore()
+	if !ok {
+		return
+	}
+	cs, err := ps.ContentSet(ctx, id)
+	if err != nil || cs.Status != plugins.ContentSetApproved {
+		return
+	}
+	for _, it := range contentReviewAttentionItems([]plugins.ContentSet{cs}, time.Now()) {
+		if last, ok := s.contentReviewPushed.Load(cs.ID); ok && last == it.Key {
+			continue
+		}
+		now := s.now()
+		if ok, _ := s.contentReviewLimit.allow(cs.ID, now); !ok {
+			s.logger.Printf("plugins: content set %d: review push held back (more than %d in %s); the Asks page shows it, and one push follows when the window rolls", cs.ID, contentReviewBurst, pushOwnerWindow)
+			s.armContentReviewTrailing(ctx, cs.ID, s.contentReviewLimit.rollsAt(cs.ID, now).Sub(now))
+			continue
+		}
+		s.contentReviewPushed.Store(cs.ID, it.Key)
+		n := attentionNotification(it, false)
+		n.Tag = contentReviewTag(cs.ID)
+		n.Data = map[string]string{"url": it.Link}
+		s.goNotify(cs.OwnerID, push.EventAttention, n, nil)
+	}
+}
+
+// armContentReviewTrailing arms set id's ONE trailing review push, after d
+// (when its window rolls): a binding held back by contentReviewBurst is
+// pushed then, together with every other one held back meanwhile, because
+// notifyContentReview reads the set when it fires. Armed once per set until
+// it fires (s.contentReviewTrailing), so a flood arms one timer, not one per
+// binding. It runs as ctx's principal (its values, not its cancellation: the
+// request that bound the media has long ended).
+func (s *Server) armContentReviewTrailing(ctx context.Context, id int64, d time.Duration) {
+	if _, armed := s.contentReviewTrailing.LoadOrStore(id, struct{}{}); armed {
+		return
+	}
+	after := s.contentReviewAfter
+	if after == nil {
+		after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
+	octx := context.WithoutCancel(ctx)
+	after(d, func() {
+		s.contentReviewTrailing.Delete(id)
+		s.notifyContentReview(octx, id)
+	})
+}
+
+// contentReviewKey is set id's review item key over entries es (those in
+// their veto window): a digest of each one's id, binding time and media
+// hashes. It depends on what is bound, not on which transaction committed
+// last, so a binding that committed after a later-started one still changes
+// it (a re-binding of the same bytes too: its binding time moves).
+func contentReviewKey(id int64, es []plugins.ContentEntry) string {
+	h := sha256.New()
+	for _, e := range es {
+		fmt.Fprintf(h, "%d:%d:%s\n", e.ID, e.MediaBoundAt.UnixMicro(), strings.Join(e.MediaSHA256, ","))
+	}
+	return "content-review-" + strconv.FormatInt(id, 10) + "-" + hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// --- the officer's page ------------------------------------------------------------
+
+const officerContentID = "officer-content"
+
+// officerContentHTML is the officer page's Content section: every entry of
+// the officer's sets (its owner's) with its state, and Suspend on an
+// approved set. Nothing when it has no set.
+func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, officer string) string {
+	ps, ok := s.contentStore()
+	if !ok {
+		return ""
+	}
+	sets, err := ps.ContentSets(ctx, officer, nil, 20)
+	if err != nil {
+		s.logger.Printf("officers: read %s's content sets: %v", officer, err)
+		return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` +
+			`<p class="text-sm text-fg2">Its content sets could not be read just now.</p></section>`
+	}
+	esc := html.EscapeString
+	back := officerHref(sc, officer, "")
+	now := time.Now()
+	var b strings.Builder
+	n := 0
+	for _, cs := range sets {
+		if cs.OwnerID != sc.Owner {
+			continue
+		}
+		n++
+		id := strconv.FormatInt(cs.ID, 10)
+		b.WriteString(`<div class="flex flex-col gap-2" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
+<div class="flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</span><span class="` + ui.AsksPillClass + `">` + esc(cs.Status) + `</span>`)
+		if cs.Status == plugins.ContentSetApproved && sc.Manage {
+			b.WriteString(`<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/suspend"><input type="hidden" name="return" value="` + esc(back) + `">` +
+				`<button type="submit" class="` + adminQuiet + `" data-content-suspend>Suspend</button></form>`)
+		}
+		b.WriteString(`</div><ul class="flex flex-col gap-1">`)
+		for _, e := range cs.Entries {
+			st := plugins.EntryState(cs, e, now)
+			b.WriteString(`<li class="text-sm text-fg2" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `" data-content-state="` + esc(st) + `">` +
+				esc(e.PostOnText()) + ` · ` + esc(e.Venue) + ` · ` + esc(e.Key) + ` — ` + esc(contentStateWords(st)))
+			if st == plugins.ContentStatePosted && e.ExternalRef != nil {
+				b.WriteString(` (` + esc(textscreen.VisibleEscape(*e.ExternalRef)) + `)`)
+			}
+			if st == plugins.ContentStateInVeto {
+				b.WriteString(` until ` + esc(plugins.VetoEndsAt(cs, e).UTC().Format("2006-01-02 15:04 UTC")))
+			}
+			b.WriteString(`</li>`)
+		}
+		b.WriteString(`</ul></div>`)
+	}
+	if n == 0 {
+		return ""
+	}
+	return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` + b.String() + `</section>`
+}
+
+// contentStateWords is an entry state as the page says it.
+func contentStateWords(st string) string {
+	switch st {
+	case plugins.ContentStateScheduled:
+		return "scheduled"
+	case plugins.ContentStateWaitingMedia:
+		return "waiting for media"
+	case plugins.ContentStateInVeto:
+		return "in its veto window"
+	case plugins.ContentStateDue:
+		return "due"
+	case plugins.ContentStateApproved:
+		return "approved, not sent yet"
+	case plugins.ContentStateFailed:
+		return "approved, then failed: not sent"
+	case plugins.ContentStateWithdrawn:
+		return "approved, then withdrawn or rejected: not sent"
+	case plugins.ContentStateExpired:
+		return "approved, then expired unsent"
+	case plugins.ContentStateUnconfirmed:
+		return "collected with no result: it may have been posted"
+	case plugins.ContentStatePosted:
+		return "posted"
+	case plugins.ContentStateVetoed:
+		return "vetoed"
+	case plugins.ContentStateMissed:
+		return "missed"
+	case plugins.ContentStatePending:
+		return "waiting for your approval of the set"
+	}
+	return st
+}

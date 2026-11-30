@@ -221,6 +221,7 @@ type ownStateDraft struct {
 	Plugin              string                 `json:"plugin"`
 	Venue               string                 `json:"venue"`
 	Target              plugins.OutboundTarget `json:"target"`
+	Project             string                 `json:"project,omitempty"`
 	Body                string                 `json:"body"`
 	BodySHA256          string                 `json:"body_sha256"`
 	Media               []pluginDraftMediaView `json:"media"`
@@ -297,6 +298,9 @@ func (s *Server) officerStateOf(ctx context.Context, o officers.Officer, want fu
 			v := ownStateDraft{ID: d.ID, Plugin: c.PluginLabel, Venue: d.VenueText(), Target: d.Target(), Body: d.Body,
 				BodySHA256: plugins.DraftBodySHA256(d.Body), Media: []pluginDraftMediaView{}, AwaitingPluginCheck: d.AwaitingCheck(),
 				Created: d.CreatedAt, Expires: d.ExpiresAt}
+			if d.Project != nil {
+				v.Project = *d.Project
+			}
 			for _, ref := range d.MediaRefs {
 				mv := pluginDraftMediaView{Ref: ref}
 				if md, ok := d.MediaFor(ref); ok {

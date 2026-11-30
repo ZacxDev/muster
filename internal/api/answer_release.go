@@ -102,6 +102,25 @@ func (e releaseRefusal) Unwrap() error { return attention.ErrInvalid }
 
 func errReleaseRefused(msg string) error { return releaseRefusal{msg} }
 
+// stepUpRefusal is an answer refused because it needs a FRESH sign-in (a
+// chief's approval card, a team's dispatch or end card, answered in the
+// browser on a stale one). Spelled and unwrapped as releaseRefusal is, so
+// every door still reads its sentence; its own type is what lets a page say
+// "Confirm it's you" instead of "Not released: the task changed"
+// (attentionFormFailed, asksCardFailed, attentionErrCode).
+type stepUpRefusal struct{ msg string }
+
+func (e stepUpRefusal) Error() string { return attention.ErrInvalid.Error() + ": " + e.msg }
+func (e stepUpRefusal) Unwrap() error { return attention.ErrInvalid }
+
+func errStepUpRefused(msg string) error { return stepUpRefusal{msg} }
+
+// isStepUpRefusal reports whether err is a stepUpRefusal.
+func isStepUpRefusal(err error) bool {
+	var r stepUpRefusal
+	return errors.As(err, &r)
+}
+
 // isReleaseRefusal reports whether err is a releaseRefusal.
 func isReleaseRefusal(err error) bool {
 	var r releaseRefusal

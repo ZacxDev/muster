@@ -802,6 +802,12 @@ func (s *Server) pendingDraftItems(ctx context.Context) ([]attentionItem, error)
 	// A follow or a like is on its outreach batch's ONE item (outreach_batch.go),
 	// counted from the whole batch, not from this cut.
 	out = append(out, batchAttentionItems(s.withBatches(ctx, nil), now)...)
+	// One item per pending content set (content_sets_ui.go).
+	contentPending, contentReview := s.readContentCards(ctx)
+	out = append(out, contentAttentionItems(contentPending)...)
+	// One item per approved set with media in their veto window: the owner's
+	// chance to veto (content_sets_ui.go).
+	out = append(out, contentReviewAttentionItems(contentReview, now)...)
 	for _, c := range cards {
 		if c.Draft.Status != plugins.DraftPending || !c.Draft.ExpiresAt.After(now) || c.Draft.AwaitingCheck() {
 			// An unchecked draft is not the owner's to decide yet.
@@ -1075,7 +1081,7 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
 				items[i].proposal = s.proposalKickoffBody(ctx, a)
 				if items[i].watchOnly == "" {
-					items[i].stepUpWhy = s.teamCardStepUpWhy(ctx, a)
+					items[i].stepUpWhy = s.cardStepUpWhy(ctx, a)
 				}
 			} else {
 				// The card's ask could not be read now: it may be a
@@ -1969,7 +1975,9 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	default:
 		logPanel = askLogLazyHTML(r.URL.Query())
 	}
-	b.WriteString(s.asksTabsHTML(askList, answered, s.ext.Plugins != nil, pending, archived, nudges, logPanel, tab))
+	contentPending, contentReview := s.readContentCards(r.Context())
+	content := contentCardsHTML(contentPending, contentReview, time.Now(), cardPlace{})
+	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, nudges, logPanel, tab))
 	empty := ui.AsksAllClearHTML
 	if flt.on() {
 		empty = asksFilterEmptyHTML("")
@@ -2609,6 +2617,8 @@ func attentionErrCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotice):
 		return http.StatusConflict
+	case isStepUpRefusal(err): // before ErrInvalid, which it wraps
+		return http.StatusForbidden
 	case errors.Is(err, attention.ErrInvalid):
 		return http.StatusBadRequest
 	}
