@@ -113,8 +113,8 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			// Only an admin reaches this (refuseNonAdmin above), so the
 			// setup is in the sheet unwithheld (the jargon audit's F095).
 			s.renderNotice(w, r, http.StatusServiceUnavailable, "No accounts to manage", AdminNoAccounts,
-				ui.SetupSheet("admin-accounts-setup", "How to turn on separate accounts",
-					"Separate accounts need a sign-in service (GoTrue); the server reads its address from:", "MUSTER_GOTRUE_URL", true))
+				noticeExtra{Sheet: ui.SetupSheet("admin-accounts-setup", "How to turn on separate accounts",
+					"Separate accounts need a sign-in service (GoTrue); the server reads its address from:", "MUSTER_GOTRUE_URL", true)})
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.isSameOrigin(r) {

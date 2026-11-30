@@ -1141,7 +1141,15 @@ cannot change where the provider sends the browser back.
   with the access token, must name the same `sub`, and its roles claim
   (`MUSTER_OIDC_ROLES_CLAIM`, default `roles`: an array of strings) must hold
   `MUSTER_OIDC_REQUIRED_ROLE` exactly. The token response must carry a refresh
-  token (`offline_access`), which the re-check below needs.
+  token (`offline_access`), which the re-check below needs. Without one the
+  sign-in is refused (502). The usual cause is the person: some providers'
+  consent pages make offline access an opt-in checkbox, unticked by default,
+  and issue no refresh token when it is left off. So the page asks them to try again and allow muster to stay
+  connected, with a **Try again** link: back to the start for a sign-in, or to
+  Account for a Link or a Confirm. The log line says either cause (the person
+  did not allow it, or the client is not granted `offline_access`). muster does
+  not send `prompt=consent`, so a provider that remembers an earlier consent
+  without offline access may not ask again.
 - **Who a provider account is.** Only its link: `user_identities`, one row per
   (issuer, subject) ([schema.md](schema.md)). 🔴 **muster never matches a
   provider account to a muster user by email.**

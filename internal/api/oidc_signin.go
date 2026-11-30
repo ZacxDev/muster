@@ -129,7 +129,6 @@ const (
 	OIDCUnverified    = "The sign-in could not be verified. Start again."
 	OIDCUnavailable   = "Single sign-on is unavailable right now. Try again shortly."
 	OIDCCancelled     = "The sign-in was cancelled or refused there. Nothing was signed in."
-	OIDCNoOffline     = "The provider did not grant muster a refresh token (offline_access), which it needs to re-check your access. Ask an admin."
 	OIDCLinkTaken     = "That account is already linked to a muster account."
 	OIDCAlreadyLinked = "Your account is already linked to an account there. To link another, ask an admin to remove this link first."
 	OIDCNotLinked     = "That account is not the one linked to your muster account."
@@ -137,6 +136,39 @@ const (
 	OIDCLinkStepUp    = "Linking a sign-in needs a recent sign-in. Confirm it's you, then link again."
 	OIDCUnlinkStepUp  = "Removing a user's sign-in link needs a recent sign-in. Confirm it's you, then remove it again."
 )
+
+// OIDCNoOffline is the refusal of a sign-in the provider answered with no
+// refresh token. The usual cause is the person, not the deployment: some
+// providers' consent pages make offline access an opt-in checkbox, unticked by
+// default, and issue no refresh token when it is left off. So it asks them to try again and allow it; an admin only when the
+// provider never offers it. The page carries a Try again link
+// (oidcRetryAction).
+func OIDCNoOffline(label string) string {
+	return label + " did not let muster stay connected (offline access), which muster needs to re-check your access daily. " +
+		"Try again and allow muster to stay connected when " + label + " asks. If it does not ask, ask an admin."
+}
+
+// The id of the Try again link on the no-offline refusal.
+const oidcRetryID = "oidc-retry"
+
+// oidcRetryAction is the no-offline refusal's way back: a sign-in starts
+// again (keeping where it was going); a Link or a Confirm is a POST from
+// Account, so it goes back there.
+func oidcRetryAction(fl *oidcFlow) noticeAction {
+	if fl.purpose == oidcSignIn {
+		return noticeAction{ID: oidcRetryID, Href: oidcStartHref(fl.next), Text: "Try again"}
+	}
+	return noticeAction{ID: oidcRetryID, Href: accountPath, Text: "Try again from Account"}
+}
+
+// oidcStartHref is the sign-in start for a browser going to next.
+func oidcStartHref(next string) string {
+	href := OIDCStartPath
+	if n := safeReturnTo(next); n != "/" {
+		href += "?next=" + url.QueryEscape(n)
+	}
+	return href
+}
 
 // IdentityStore is what single sign-on needs from internal/users.
 type IdentityStore interface {
@@ -527,8 +559,8 @@ func (s *Server) oidcVerify(ctx context.Context, code string, fl *oidcFlow) (oid
 		return oidcResult{}, http.StatusForbidden, OIDCNoRole
 	}
 	if tok.RefreshToken == "" {
-		s.logger.Printf("oidc: refused a sign-in: the provider issued no refresh token — grant the client offline_access")
-		return oidcResult{}, http.StatusBadGateway, OIDCNoOffline
+		s.logger.Printf("oidc: refused a sign-in: the provider issued no refresh token — the person did not allow offline access, or the client is not granted offline_access")
+		return oidcResult{}, http.StatusBadGateway, OIDCNoOffline(s.oidc.Label)
 	}
 	return oidcResult{claims: c, info: info, tokens: tok}, 0, ""
 }
@@ -568,7 +600,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ticket, _ := s.gt.signin.reserve(signinAccount{}, ip, now)
 	outcome := outcomeUnjudged
 	defer func() { s.gt.signin.settle(ticket, outcome) }()
-	refuse := func(code int, msg string) {
+	refuseWith := func(code int, msg string, act noticeAction) {
 		if code < http.StatusInternalServerError {
 			outcome = outcomeFailed
 			if ticket.addrOver {
@@ -576,8 +608,9 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.renderNotice(w, r, code, "Sign-in with "+s.oidc.Label+" did not complete", msg)
+		s.renderNotice(w, r, code, "Sign-in with "+s.oidc.Label+" did not complete", msg, noticeExtra{Action: act})
 	}
+	refuse := func(code int, msg string) { refuseWith(code, msg, noticeAction{}) }
 	fl, ok := s.oidc.flows.take(q.Get("state"), now)
 	sum := sha256.Sum256([]byte(binding))
 	// 🔴 THE STATE IS SPENT ABOVE, BEFORE IT IS JUDGED: a replay finds nothing.
@@ -592,7 +625,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	res, code, problem := s.oidcVerify(r.Context(), q.Get("code"), fl)
 	if problem != "" {
-		refuse(code, problem)
+		var act noticeAction
+		if problem == OIDCNoOffline(s.oidc.Label) {
+			act = oidcRetryAction(fl)
+		}
+		refuseWith(code, problem, act)
 		return
 	}
 	switch fl.purpose {
@@ -863,10 +900,7 @@ func (s *Server) oidcSignInHTML(next string) string {
 	if !s.oidcServed() {
 		return ""
 	}
-	href := OIDCStartPath
-	if n := safeReturnTo(next); n != "/" {
-		href += "?next=" + url.QueryEscape(n)
-	}
+	href := oidcStartHref(next)
 	return `<section class="mt-4 flex flex-col gap-2"><a id="oidc-signin" href="` + html.EscapeString(href) +
 		`" class="press inline-flex min-h-[44px] w-full items-center justify-center rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Sign in with ` +
 		html.EscapeString(s.oidc.Label) + `</a></section>`

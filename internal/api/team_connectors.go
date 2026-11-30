@@ -118,8 +118,8 @@ func (s *Server) renderTeamConnectorsOff(w http.ResponseWriter, r *http.Request)
 		words += " Your admin can turn them on."
 	}
 	s.renderNotice(w, r, http.StatusServiceUnavailable, "Team connectors", words,
-		ui.SetupSheet("team-connectors-setup", "How to turn on connected accounts", "Set this in the server's .env and restart muster:",
-			"MUSTER_CONNECTOR_ENCRYPTION_KEY", admin))
+		noticeExtra{Sheet: ui.SetupSheet("team-connectors-setup", "How to turn on connected accounts", "Set this in the server's .env and restart muster:",
+			"MUSTER_CONNECTOR_ENCRYPTION_KEY", admin)})
 }
 
 // renderTeamConnectors draws the team's pending connector requests (each with
