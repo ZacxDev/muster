@@ -168,7 +168,7 @@ func TestABuiltinHostOfficersKickoff(t *testing.T) {
 	if got != string(want) {
 		t.Fatalf("the builtin host officer's kickoff changed:\n--- got\n%s\n--- want\n%s", got, want)
 	}
-	tools := "officer_brief, officer_items, officer_claim, officer_heartbeat, officer_complete, officer_release, officer_post_draft."
+	tools := "officer_brief, officer_items, officer_claim, officer_heartbeat, officer_complete, officer_release, officer_post_draft, officer_content_due."
 	for _, present := range []string{tools, "You run as host-alpha's own user, with that user's files and credentials", "private scratch directory"} {
 		if !strings.Contains(got, present) {
 			t.Errorf("the kickoff lacks %q", present)

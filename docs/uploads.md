@@ -209,6 +209,22 @@ row on every request: revoked or past its 7 days is 404, whether or not the
 object is still in the bucket. The object itself lives as long as the
 `uploads/` lifecycle rule keeps it (8 days in the example above).
 
+## Content set media
+
+An entry of an [approved content set](plugins.md#approved-content-sets) has
+its media bound before its day, so its owner can see them during its veto
+window. They are kept under `uploads/plugin-content/<entry>/<random id>` and
+served only to the owner (row-level security), on the Asks page's review card
+and the officer's page. A re-binding deletes the objects it replaced.
+
+⚠ **The `uploads/` lifecycle rule must keep objects at least 30 days on a
+deployment that uses content sets.** A medium is typically bound about a week
+before its post and then waits out a veto window (3 days by default); a rule
+of 8 days, as in the example above, can expire the owner's copy before the
+post goes out. Expiry does not change what is approved: the approval binds
+the media's SHA-256s, and the plugin uploads its own bytes at its check, which
+must hash to them. It only removes the owner's thumbnails.
+
 ## Not done
 
 - The agent chat page's own message form (and the chief panel's) has no

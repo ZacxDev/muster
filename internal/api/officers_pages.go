@@ -2012,9 +2012,13 @@ var officerNotices = map[string]string{
 	"draft-approved": "Approved: its plugin sends exactly that, once.",
 	"draft-rejected": "Rejected: it is not sent, and the officer is told why.",
 	"batch-decided":  "Decided: the ticked ones go to their plugin, the rest were rejected.",
-	"refiled":        "Re-filed: the officer files it again at that time, and you approve the new draft.",
-	"dropped":        "Dropped: the officer will not redraft it.",
-	"cap-raised":     "Raised for today: it is woken for new work again, and its budget goes back at the next 00:00 UTC.",
+	// Its content sets (content_sets_ui.go).
+	"content-set-decided":   "Decided: the content set is recorded as you chose.",
+	"content-set-suspended": "Suspended: none of its entries is posted with no click from now on.",
+	"content-entry-vetoed":  "Vetoed: that entry is never posted.",
+	"refiled":               "Re-filed: the officer files it again at that time, and you approve the new draft.",
+	"dropped":               "Dropped: the officer will not redraft it.",
+	"cap-raised":            "Raised for today: it is woken for new work again, and its budget goes back at the next 00:00 UTC.",
 	// The chat's (officer_operator_chat.go).
 	"chat-sent":      "Sent. It answers below in a moment.",
 	"card-approved":  "Approved: its plugin sends exactly what the card showed, once.",
@@ -2126,6 +2130,8 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	chat := s.officerChatHTML(r, sc, v)
 	if builtinBackend {
 		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chat != ""))
+		// Its approved content sets (content_sets_ui.go).
+		b.WriteString(s.officerContentHTML(ctx, sc, v.ID))
 	}
 	b.WriteString(chat)
 	if len(needs.drafts) > 0 || officerChatHasOpenCard(chat) {
