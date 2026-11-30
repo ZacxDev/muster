@@ -263,7 +263,7 @@ func TestTheHostDecidesThePaneAndRefusesWhatItDidNotOptInto(t *testing.T) {
 // stepup.ErrStale under this package's prefix, and its text follows the
 // window — it is not frozen at whatever the window was when the package loaded.
 func TestTheStepUpRefusalNamesTheConfiguredWindow(t *testing.T) {
-	if got := mirror.ErrStepUpRequired.Error(); !strings.HasPrefix(got, "mirror: confirm it's you") || !strings.HasSuffix(got, "the last 12 hours") {
+	if got := mirror.ErrStepUpRequired.Error(); !strings.HasPrefix(got, "mirror: confirm it's you") || !strings.HasSuffix(got, "the last 30 minutes") {
 		t.Fatalf("default refusal = %q", got)
 	}
 	if !errors.Is(mirror.ErrStepUpRequired, stepup.ErrStale) {

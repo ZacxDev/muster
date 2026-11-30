@@ -186,15 +186,18 @@ func (a AgentCardView) Deletable() bool { return !a.IsChief && !a.DeleteProtecte
 // agents:changed) re-fetches the strip.
 func agentLifecycleItems(ids string) g.Node {
 	return g.Group{
-		agentActionItem("Start", "/agents/"+ids+"/start", "text-accent", "idle"),
+		// Start needs a fresh sign-in (internal/api agentStartGate): it asks
+		// "Confirm it's you" first (StepUpFormScript's htmx path). Stop does not.
+		agentActionItem("Start", "/agents/"+ids+"/start", "text-accent", "idle", g.Attr("data-step-up-form", "")),
 		agentActionItem("Stop", "/agents/"+ids+"/stop", "text-fg", "live"),
 	}
 }
 
 // agentActionItem is one lifecycle action (Start/Stop); when names the status
 // it is shown for (agentLifecycleItems): "live" or "idle".
-func agentActionItem(label, postURL, tone, when string) g.Node {
+func agentActionItem(label, postURL, tone, when string, extra ...g.Node) g.Node {
 	return Button(
+		g.Group(extra),
 		Type("button"),
 		g.Attr("role", "menuitem"),
 		g.Attr("data-agent-action", label),

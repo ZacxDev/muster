@@ -320,11 +320,11 @@ func TestQueueingForAMirrorIsGatedLikeASendAndFailsClosed(t *testing.T) {
 	}
 
 	// The control: the same post, every gate passed — from a session signed in
-	// an hour ago (fresh: the window is 12 h), so the stored time can be told
-	// apart from "now".
+	// ten minutes ago (fresh: the default window is 30 minutes), so the stored
+	// time can be told apart from "now".
 	q := &memQueue{}
 	s, ts := queueServer(t, queueMirror(), q, &turnGateway{})
-	signedInAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	signedInAt := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
 	cookie := sessionCookieName + "=" + auth.SignSession(s.auth.uiSessionSecret(), signedInAt, sessionTTL)
 	resp, body := postQueue(t, ts, cookie, mirrorQueueForm("main", "@1", "later please"))
 	if resp.StatusCode != http.StatusNoContent {

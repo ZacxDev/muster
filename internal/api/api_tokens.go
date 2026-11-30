@@ -19,7 +19,9 @@ import (
 // PERSONAL API TOKENS (accounts PR 6, plan §5).
 //
 // A user mints `mst_…` tokens at /account/tokens, and ONLY there: minting needs
-// a signed-in browser session. 🔴 A TOKEN CANNOT MINT A TOKEN — a leaked token
+// a signed-in browser session whose sign-in is FRESH (accessKeyMintGate,
+// stepup_gate.go) — a token outlives the session, so a stolen cookie must not
+// be a way to one. 🔴 A TOKEN CANNOT MINT A TOKEN — a leaked token
 // that could would mint a non-expiring child that outlives revoking the parent
 // (TestATokenCannotMintAToken). A token may list and revoke its owner's tokens
 // (/api/tokens). A token authenticates
@@ -71,7 +73,9 @@ func (s *Server) registerAPITokenRoutes(mux Mux) {
 	// The browser page. requireSession serves it only on the browser listener
 	// in gotrue mode; the writes are requireOperatorWrite (same-origin).
 	mux.HandleFunc("GET "+accountTokensPath, s.requireSession(s.handleAccountTokens))
-	mux.HandleFunc("POST "+accountTokensPath, s.requireOperatorWrite(s.handleAccountTokenCreate))
+	// 🔴 MINTING NEEDS A FRESH SIGN-IN (stepup_gate.go): a key outlives the
+	// session that minted it, Sign out everywhere included.
+	mux.HandleFunc(accessKeyMintGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleAccountTokenCreate, accessKeyMintGate)))
 	mux.HandleFunc("POST "+accountTokensPath+"/{id}/revoke", s.requireOperatorWrite(s.handleAccountTokenRevoke))
 }
 
@@ -448,7 +452,10 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 </div>
 `)
 	}
-	b.WriteString(`<form method="POST" action="` + accountTokensPath + `" class="flex flex-col gap-2">
+	// 🔴 data-step-up-form: minting needs a fresh sign-in (accessKeyMintGate),
+	// so on a stale one the form asks "Confirm it's you" before it submits,
+	// with the page's dialog below (stepUpFormsHTML).
+	b.WriteString(`<form method="POST" action="` + accountTokensPath + `" class="flex flex-col gap-2" data-step-up-form>
 <label for="token-name" class="text-sm font-medium text-fg">Name</label>
 <input id="token-name" name="name" maxlength="` + strconv.Itoa(apitokens.MaxNameLen) + `" placeholder="my laptop"
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
@@ -503,5 +510,6 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 	b.WriteString(`</ul>
 <a href="` + accountPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a>
 </section>`)
+	b.WriteString(s.stepUpFormsHTML(r, AccessKeyStepUpWhy()))
 	s.writeNavDocument(w, r, code, AccessKeysTitle, ui.NavAccount, true, b.String())
 }

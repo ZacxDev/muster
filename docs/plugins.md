@@ -2139,7 +2139,7 @@ only the SHA-256 of the code and of the poll secret.
 
 On `/plugins`, each pending request shows its name, label, capabilities,
 `deliver_to` and when it expires, with a **Code the plugin printed** field and
-**Approve** (a sign-in from the last 12 hours, as approving a reply; a code
+**Approve** (a sign-in within the step-up window, 30 minutes by default, as approving a reply; a code
 that does not match is refused) and **Deny**. From your own mirrored Claude
 Code session:
 
@@ -3357,7 +3357,7 @@ Each draft is a card on the Asks page's Drafts tab (`/attention?tab=drafts`; dec
   naming it (`U+202E`), never as the character itself, and the card says it
   holds some; a word with look-alike letters is highlighted. Its length in
   characters is on the card (`data-runes`).
-- **Approve and send** needs a sign-in from the last 12 hours (the
+- **Approve and send** needs a sign-in from the last 30 minutes by default (the
   [step-up window](decisions.md#step-up-twelve-hours-per-browser-session),
   `MUSTER_STEPUP_WINDOW`). If yours is older, the page asks you to confirm with
   a passkey or your password first. The server checks again whatever the page

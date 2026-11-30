@@ -201,9 +201,23 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 // sign-in and the step-up confirm (stepup.go) are its two callers, and the
 // issue time is what the step-up gate reads.
 func (s *Server) setPasswordSessionCookie(w http.ResponseWriter, r *http.Request) {
+	s.writePasswordSessionCookie(w, r, auth.SignSession(s.auth.uiSessionSecret(), time.Now(), sessionTTL))
+}
+
+// setDelegatedPasswordSessionCookie is setPasswordSessionCookie for a browser
+// another signed-in device approved ("Sign in with the muster app"): a session
+// like any other, except that it is no sign-in for the step-up gate
+// (auth.Session.Delegated) — the person confirms with the password before a
+// step-up action, exactly as a gotrue-mode app sign-in must (gotrue.Claims.
+// AuthenticatedAt).
+func (s *Server) setDelegatedPasswordSessionCookie(w http.ResponseWriter, r *http.Request) {
+	s.writePasswordSessionCookie(w, r, auth.SignDelegatedSession(s.auth.uiSessionSecret(), time.Now(), sessionTTL))
+}
+
+func (s *Server) writePasswordSessionCookie(w http.ResponseWriter, r *http.Request, value string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:  s.auth.cookieName(sessionCookieName),
-		Value: auth.SignSession(s.auth.uiSessionSecret(), time.Now(), sessionTTL),
+		Value: value,
 		Path:  "/",
 		// HttpOnly: the cookie is never read by script, so keep it away from any
 		// XSS that reaches this origin.

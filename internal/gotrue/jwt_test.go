@@ -230,18 +230,17 @@ func goodPayload(amr any) map[string]any {
 
 // TestAMRIsReadAsTheLatestSignIn: GoTrue's measured shape (v2.189.0 and v2.197.0:
 // [{"method":"password","timestamp":…}]) yields its timestamp; several entries
-// (a password and a later passkey/MFA step) yield the LATEST, whatever the
-// method — the timestamps below are pairwise distinct and none is the token's
-// iat, so neither "first entry" nor "iat" can pass.
+// (a password and a later passkey sign-in) yield the LATEST credential proof —
+// the timestamps below are pairwise distinct and none is the token's iat, so
+// neither "first entry" nor "iat" can pass.
 func TestAMRIsReadAsTheLatestSignIn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		amr  any
 		want int64
 	}{
 		"password (measured shape)": {[]any{map[string]any{"method": "password", "timestamp": 946684000}}, 946684000},
-		"later passkey wins":        {[]any{map[string]any{"method": "password", "timestamp": 946684000}, map[string]any{"method": "webauthn", "timestamp": 946684500}}, 946684500},
-		"order does not matter":     {[]any{map[string]any{"method": "totp", "timestamp": 946684700}, map[string]any{"method": "password", "timestamp": 946684100}}, 946684700},
-		"an unknown method counts":  {[]any{map[string]any{"method": "something-new", "timestamp": 946684321}}, 946684321},
+		"later passkey wins":        {[]any{map[string]any{"method": "password", "timestamp": 946684000}, map[string]any{"method": "passkey", "timestamp": 946684500}}, 946684500},
+		"order does not matter":     {[]any{map[string]any{"method": "passkey", "timestamp": 946684700}, map[string]any{"method": "password", "timestamp": 946684100}}, 946684700},
 	} {
 		c, err := testVerifier().Verify(signRaw(t, goodPayload(tc.amr)))
 		if err != nil {
@@ -287,5 +286,44 @@ func TestAnUnreadableAMRIsUnknownAndNeverFailsTheToken(t *testing.T) {
 	}
 	if at, ok := c.AuthenticatedAt(); !ok || at.Unix() != 946684222 {
 		t.Fatalf("a mixed amr lost its good entry: %v %v", at, ok)
+	}
+}
+
+// TestOnlyAPasswordOrPasskeyIsASignInTime: the sign-in time is an ALLOWLIST of
+// credential proofs (password, passkey). A session whose `amr` records only
+// anything else — what muster's own "Sign in with the muster app" mints (amr
+// "otp"), the rest of GoTrue's link and code family, an MFA method muster never
+// issues, a method nobody has heard of, a case variant — has NO sign-in time,
+// so the step-up gate never treats it as fresh; and such an entry beside a
+// password never moves the time past the password's. The timestamps are
+// pairwise distinct and none is the token's iat, and the other entry is always
+// the LATER one, so a mutant that counts it reads its timestamp and fails.
+func TestOnlyAPasswordOrPasskeyIsASignInTime(t *testing.T) {
+	for _, m := range []string{"otp", "magiclink", "recovery", "invite", "email/signup", "email_change", "anonymous", "token_refresh",
+		"oauth", "sso/saml", "totp", "mfa/webauthn", "webauthn", "something-new", "", "Password", " password", "PASSKEY"} {
+		c, err := testVerifier().Verify(signRaw(t, goodPayload([]any{map[string]any{"method": m, "timestamp": 946684900}})))
+		if err != nil {
+			t.Fatalf("%q: the token was refused: %v", m, err)
+		}
+		if at, ok := c.AuthenticatedAt(); ok {
+			t.Errorf("amr %q alone: AuthenticatedAt = %v, want no sign-in time", m, at.Unix())
+		}
+		c, err = testVerifier().Verify(signRaw(t, goodPayload([]any{
+			map[string]any{"method": "password", "timestamp": 946684100},
+			map[string]any{"method": m, "timestamp": 946684900},
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at, ok := c.AuthenticatedAt(); !ok || at.Unix() != 946684100 {
+			t.Errorf("password then %q: AuthenticatedAt = %v (%v), want the password's 946684100", m, at.Unix(), ok)
+		}
+	}
+	// Control: the two credential methods count.
+	for _, m := range []string{"password", "passkey"} {
+		c, _ := testVerifier().Verify(signRaw(t, goodPayload([]any{map[string]any{"method": m, "timestamp": 946684333}})))
+		if at, ok := c.AuthenticatedAt(); !ok || at.Unix() != 946684333 {
+			t.Errorf("amr %q: AuthenticatedAt = %v (%v), want 946684333", m, at.Unix(), ok)
+		}
 	}
 }

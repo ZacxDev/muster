@@ -883,7 +883,7 @@ and ranges are in [configuration.md](configuration.md).
 
 | variable | what it changes |
 |---|---|
-| `MUSTER_STEPUP_WINDOW` | how recent a sign-in must be to type into a session (12h) |
+| `MUSTER_STEPUP_WINDOW` | how recent a sign-in must be to type into a session, create an access key, pair a phone or approve a connector (30m) |
 | `MUSTER_SEND_QUEUE_IDLE` | how idle a session must be before a queued message is sent (30s) |
 | `MUSTER_TASK_REAP_AFTER` | when an idle task is tagged `stale` (168h) |
 | `MUSTER_AGENTS_IDLE_AFTER` | when a session folds under **Idle** in the sidebar (14d) |

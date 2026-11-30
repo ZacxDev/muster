@@ -326,7 +326,7 @@ const (
 	// unknown entry still refuses to boot.
 	envChiefSessionRuntimes = "MUSTER_CHIEF_SESSION_RUNTIMES"
 	// How long a sign-in stays fresh enough to TYPE into a mirrored session
-	// (internal/stepup): a Go duration, 12h when unset, refused outside
+	// (internal/stepup): a Go duration, 30m when unset, refused outside
 	// 1m–24h. Freshness is per browser session, never per user.
 	envStepUpWindow = "MUSTER_STEPUP_WINDOW"
 	// How often every live socket and event stream a page holds sends a

@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // ---------------------------------------------------------------------------
@@ -407,6 +408,8 @@ func TestEnteringACredentialDoesNotApproveAPoolWorkersGitHubGrant(t *testing.T) 
 			"secret": {"not-a-real-token"}}
 		req := httptest.NewRequest(http.MethodPost, "/connectors", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		// A fresh sign-in: the approval a create carries needs one (stepup_gate.go).
+		req = req.WithContext(stepup.WithAuthTime(req.Context(), time.Now()))
 		w := httptest.NewRecorder()
 		f.s.handleConnectorCreate(w, req)
 		if got := len(st.decidedIDs()) == 1; got != tc.decided {
@@ -432,6 +435,8 @@ func TestEnteringACredentialApprovesNothingItCannotRead(t *testing.T) {
 		"secret": {"not-a-real-token"}}
 	req := httptest.NewRequest(http.MethodPost, "/connectors", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// A fresh sign-in: the approval a create carries needs one (stepup_gate.go).
+	req = req.WithContext(stepup.WithAuthTime(req.Context(), time.Now()))
 	w := httptest.NewRecorder()
 	f.s.handleConnectorCreate(w, req)
 	if got := st.decidedIDs(); len(got) != 0 {

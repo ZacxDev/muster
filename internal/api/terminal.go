@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/sessiontags"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/telemetry"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -108,6 +109,12 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 		v.StepUp = s.stepUpView(r)
 		v.StepUp.Why = TeamAgentTerminalWhy()
 		v.StepUpAttach = true
+	} else {
+		// 🔴 ANY OTHER agent's live keys need a fresh sign-in
+		// (handleAgentTerminalWS): on a stale one the page watches and asks
+		// "Confirm it's you" at the first key, as a mirrored host's does.
+		v.StepUp = s.stepUpView(r)
+		v.StepUp.Why = AgentTerminalStepUpWhy()
 	}
 	if s.ext.Provisioner == nil {
 		v.Unavailable = "this build has no agent provisioner wired, so it cannot attach a terminal"
@@ -233,6 +240,18 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	// 🔴 TYPING INTO AN AGENT'S TERMINAL NEEDS A FRESH SIGN-IN, as typing into
+	// an interactive mirrored host does (handleMirrorTerminalWS): the pty is a
+	// shell in the agent's pod, with the credentials it was started with. A
+	// stale session still WATCHES (read-only); its page attaches that way and
+	// the first key pressed asks "Confirm it's you" (AgentTerminalView.StepUp).
+	// Refused before anything is started or upgraded (an opencode chat's TUI
+	// included, below), while a status can still say so.
+	if q.Get("mode") == terminalModeInteractive && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+		w.Header().Set("X-Muster-Step-Up", "required")
+		http.Error(w, AgentTerminalStepUp, http.StatusForbidden)
+		return
+	}
 	// The CLI of the chat session the page shows (viewedSession, the chat
 	// page's own rule): refused here, with a status, for a session that runs in
 	// no terminal — never attached to the pod's first CLI instead.
@@ -281,6 +300,12 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// HERE, not in bridgeTerminal: its stop forgets the stalled note, which
 	// this handler reads to classify the end.
 	defer socketHeartbeat(ctx, s.logger, c)()
+	// 🔴 LIVE KEYS END WITH THE STEP-UP WINDOW (withStepUpLapse): an
+	// interactive attach is ended the moment its sign-in stops being fresh, and
+	// the page attaches again to watch. (Sign out everywhere and a disable end
+	// it already: track.)
+	ctx, endLapse := s.withStepUpLapse(ctx, !readOnly)
+	defer endLapse()
 
 	mode := terminalModeInteractive
 	if readOnly {
@@ -532,6 +557,8 @@ func bridgeTerminal(parent context.Context, logger *log.Logger, c *websocket.Con
 	// shutting down, which the page is told in a closed word it reports.
 	if errors.Is(context.Cause(parent), telemetry.ErrShuttingDown) {
 		shutdownFrame(c)
+	} else if errors.Is(context.Cause(parent), errStepUpLapsed) {
+		stepUpLapsedFrame(c)
 	} else if ctx.Err() == nil {
 		if err != nil {
 			// reason is the closed word the page reports a disconnect by
@@ -595,6 +622,17 @@ func shutdownFrame(c *websocket.Conn) {
 	defer cancel()
 	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "error", "message": "muster is restarting; reconnecting", "reason": telemetry.ReasonShutdown})
 	_ = c.Close(websocket.StatusGoingAway, "muster is shutting down")
+}
+
+// stepUpLapsedFrame tells an interactive socket's page that its sign-in is no
+// longer fresh — a {"type":"step_up"} frame — and closes it; the page attaches
+// again read-only and asks "Confirm it's you" at the next key
+// (withStepUpLapse). Like shutdownFrame, on a short context of its own.
+func stepUpLapsedFrame(c *websocket.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "step_up", "message": TerminalStepUpLapsed})
+	_ = c.Close(websocket.StatusPolicyViolation, "step-up expired")
 }
 
 // terminalPingInterval keeps an idle terminal's socket alive through proxies
