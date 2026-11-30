@@ -26,6 +26,11 @@ When it is done, the person has:
 - **if they ask for them** (Step 6): optional features, such as dictation or
   file attachments.
 
+muster sends an anonymous usage ping once a day (a random install id, the
+version and rough counts, nothing else), on by default; `MUSTER_USAGE_PING=off`
+in `~/muster/.env` turns it off. Tell the person, and what is sent:
+<https://github.com/ZacxDev/muster/blob/main/docs/usage-ping.md>.
+
 ## How to follow this guide (agent: read this first)
 
 - **Run the commands yourself**, in order, in a POSIX shell (`sh`, `bash` or

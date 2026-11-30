@@ -66,6 +66,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Telemetry](#telemetry) | front-end monitoring, OpenTelemetry traces | a Faro collector or an OTLP endpoint | off | 1 line each |
 | [Android](#android) | the native app's passkeys and push | the app (early: does little yet) | off | 2–3 lines |
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
+| [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
 | [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | the `chief` profile, the connector key, a Claude subscription token or an OpenRouter key | off | `--profile chief` + 2 lines + a credential |
 | **Advanced** | | | | |
@@ -76,7 +77,6 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
 | ↳ [Plugin viewers](#plugin-viewers), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
-| [Memo relay](#memo-relay) | cairn memos delivered to dispatched agents | **cairn you host**, dispatch | off | not in the Compose stack |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
 
@@ -876,6 +876,19 @@ that writes to muster (each request also names its actor in `X-Muster-Actor`).
 - **Check:** `service-to-service tier: CONFIGURED …`; unset, those routes answer
   503 and the line says `DISABLED (fail-closed)`.
 
+### Usage ping
+
+An anonymous heartbeat, once a day, so the project can tell whether anyone
+runs muster: a random install id, the version, deploy mode, OS/arch and the
+connected hosts and agent sessions in bands (0, 1, 2-5, 6+). No names,
+addresses or content. **On by default.** Exactly what is sent, where, and what
+is kept: [usage-ping.md](usage-ping.md).
+
+- **`.env`:** `MUSTER_USAGE_PING=off` turns it off; so does `DO_NOT_TRACK=1`.
+  Each `muster-mirror` has its own switch, `MUSTER_MIRROR_USAGE_PING=off`.
+- **Check:** `usage ping: ON — …` or `usage ping: OFF (<why>)` in the boot
+  log; `muster doctor` lists it.
+
 ### Other settings
 
 Tuning, none of which needs anything else. Each is one `.env` line; defaults
@@ -1080,19 +1093,6 @@ muster through a tunnel, never public. [previews.md](previews.md).
 - **Check:** `plugin origins: ON …`; a mirrored window running an allowlisted
   server shows a **Preview** button.
 - **Guide:** [guides/previews.md](guides/previews.md).
-
-### Memo relay
-
-Delivers [cairn](https://github.com/ZacxDev/cairn) scope memos to dispatched
-agents, as agent turns. [memo-relay.md](memo-relay.md).
-
-- **Needs cairn, which you host,** a read-only cairn credential, and
-  [dispatch](#dispatch) with an agent gateway.
-- **Not available in the Compose stack**: `MUSTER_MEMO_URL`,
-  `MUSTER_MEMO_TOKEN` and `MUSTER_MEMO_SCOPE_MAP` are not forwarded, since the
-  relay delivers only to dispatched agents.
-- **Check:** `memo relay: ON — …` (`CONFIGURED BUT NOT RUNNING` names what is
-  missing).
 
 ### Approval router
 

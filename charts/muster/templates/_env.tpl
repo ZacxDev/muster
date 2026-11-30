@@ -29,6 +29,12 @@ names the value that switches it on.
 {{- end }}
 - name: MUSTER_SECURE_COOKIES
   value: {{ ternary "1" "0" $v.secureCookies | quote }}
+{{- /* usagePing.enabled: false is the off switch. True sets nothing, so a
+DO_NOT_TRACK the operator adds (server.extraEnv) still turns it off. */ -}}
+{{- if not $v.usagePing.enabled }}
+- name: MUSTER_USAGE_PING
+  value: "off"
+{{- end }}
 {{- if and $v.clientAddress.directClients (or $v.clientAddress.trustedProxies $v.clientAddress.header) }}
 {{- fail "clientAddress: directClients says no proxy is in front of muster, trustedProxies/header say one is; keep the one that is true" }}
 {{- end }}

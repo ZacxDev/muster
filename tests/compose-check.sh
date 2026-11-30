@@ -357,7 +357,9 @@ svcs = json.load(open(sys.argv[1]))["services"]
 env = svcs["muster"]["environment"]
 fixed = {"MUSTER_PORT", "MUSTER_MIRROR", "DATABASE_URL", "DATABASE_URL_FILE", "MUSTER_STATE_DIR", "MUSTER_UI_PASSWORD_FILE",
          "MUSTER_HOOK_TOKEN_FILE", "MUSTER_VAPID_PUBLIC_KEY_FILE", "MUSTER_VAPID_PRIVATE_KEY_FILE"}
-defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1"}
+# MUSTER_DEPLOY_MODE: what the usage ping reports this install as
+# (docs/usage-ping.md); the file sets it, never .env.
+defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1", "MUSTER_DEPLOY_MODE": "compose"}
 errs = [f"{k}={env.get(k)!r}, want {v!r}" for k, v in defaults.items() if env.get(k) != v]
 import os
 want_img = "ghcr.io/zacxdev/muster:" + os.environ["DEFAULT_VERSION"]

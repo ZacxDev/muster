@@ -3194,8 +3194,8 @@ Until then, what bounds an auto-started agent is:
 
 Right after a new message is stored, muster hands it to **your** chief agent as
 a turn of its own, in a conversation dedicated to that plugin and named after
-its label. The turn is a fenced block, the same structure as the
-[memo relay](memo-relay.md)'s: a preface line saying it is untrusted data from
+its label. The turn is a fenced block, the same structure as every
+fenced turn muster sends: a preface line saying it is untrusted data from
 an outside sender, the message id and the data scope (and, for a `no_reply`
 message, that no reply is possible), then every message field behind a content
 prefix so that no text in the message can close the block. A sender the plugin did not

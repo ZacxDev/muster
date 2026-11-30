@@ -67,6 +67,8 @@ AGENT_PLANE = "agent plane: needs muster running inside Kubernetes (docs/feature
 NOT_FORWARDED = {
     "MUSTER_OIDC_CLIENT_SECRET_FILE": "a _FILE twin for a secret the Compose stack does not generate: the provider issues "
     "it, so .env sets MUSTER_OIDC_CLIENT_SECRET itself (forwarded)",
+    "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
+    "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",
@@ -112,8 +114,6 @@ NOT_FORWARDED = {
         "MUSTER_AGENT_CONNECT_URL", "MUSTER_OFFICER_IMAGE_PULL_SECRET", "MUSTER_CHIEF_SESSION_RUNTIMES",
         "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_TEAMS_ON_SERVER_POOL",
         "MUSTER_TEAMS_ON_GITHUB_APP",
-        # The memo relay delivers only to dispatched agents, through their gateway.
-        "MUSTER_MEMO_URL", "MUSTER_MEMO_TOKEN", "MUSTER_MEMO_SCOPE_MAP",
     ]},
     **{name: "needs the chief, which needs in-cluster dispatch (docs/features.md#chief-nudges)" for name in [
         "MUSTER_CHIEF_NUDGES", "MUSTER_CHIEF_NUDGE_IDLE", "MUSTER_CHIEF_NUDGE_HOURLY_CAP",

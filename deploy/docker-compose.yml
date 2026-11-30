@@ -180,7 +180,7 @@ services:
   muster:
     # MUSTER_IMAGE exists so a locally built image can be tested with this
     # exact file; leave it unset to run the published release.
-    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.306.0}
+    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.307.0}
     restart: unless-stopped
     depends_on:
       # The secrets directory is muster's (see secrets-owner).
@@ -235,6 +235,12 @@ services:
       # Or, with no proxy in front: 1. In accounts (gotrue) mode one of the two
       # is required.
       MUSTER_DIRECT_CLIENTS: ${MUSTER_DIRECT_CLIENTS:-}
+      # The anonymous usage ping (docs/usage-ping.md): ON unless .env says
+      # MUSTER_USAGE_PING=off or DO_NOT_TRACK=1. The deploy mode is what the
+      # heartbeat reports as this kind of install.
+      MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      MUSTER_DEPLOY_MODE: compose
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every
@@ -433,7 +439,7 @@ services:
       MUSTER_OFFICERS: ${MUSTER_OFFICERS:-}
 
       # NOT FORWARDED, ON PURPOSE: agent dispatch and what needs it (the chief's
-      # stall nudges, pod officers, the memo relay: MUSTER_AGENT_PROVISIONER,
+      # stall nudges, pod officers: MUSTER_AGENT_PROVISIONER,
       # MUSTER_CHIEF_NUDGES, …). Their provisioner uses Kubernetes in-cluster
       # credentials only, so they cannot run in this stack
       # (docs/features.md#dispatch). Nor the reserved MUSTER_TAG_AUTODISPATCH,
@@ -468,7 +474,7 @@ services:
   # --- dictation, GPU (profile stt-cohere) ----------------------------------
   stt-cohere:
     profiles: ["stt-cohere"]
-    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.306.0}
+    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.307.0}
     restart: unless-stopped
     environment:
       # muster's MUSTER_STT_TOKEN is this server's bearer: one value, both sides.
@@ -635,7 +641,7 @@ services:
   # files/etc/claude-code.
   chief-init:
     profiles: ["chief"]
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.306.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.307.0}
     user: "0:0"
     entrypoint:
       - sh
@@ -652,7 +658,7 @@ services:
 
   chief:
     profiles: ["chief"]
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.306.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.307.0}
     restart: unless-stopped
     depends_on:
       chief-init:

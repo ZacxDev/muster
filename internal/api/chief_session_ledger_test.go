@@ -18,7 +18,6 @@ import (
 var chiefSessionPickers = map[string]bool{
 	"DefaultSession": true, "LatestOrCreateSession": true, "CreateSession": true, "CreateSessionOn": true,
 	"FreshPrimary": true, "primarySession": true, "deliverySession": true, "chiefPrimaryID": true,
-	"sessionFor": true, "DeliveryRoute": true, "SetSession": true,
 	"chiefOpenSession": true, "chiefLastViewed": true, "LastViewedSession": true,
 }
 
@@ -40,7 +39,7 @@ var chiefSessionPickers = map[string]bool{
 //	            or fresh primary they asked for, the chat they opened.
 //	NOT-A-DELIVERY  a session for something that is not a delivery into a
 //	            chief's chat: a new agent's first turn, a job's own session, an
-//	            officer's, a memo relayed to a non-chief, a read.
+//	            officer's, a read.
 //
 // ⚠ IT IS STRUCTURAL: it pins WHICH picker each site calls, not that the site
 // is reachable for the chief. The behaviour is TestDeliveriesGoOnlyToThePrimaryChat.
@@ -110,10 +109,6 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/mirrorhost/agentspawn_opencode.go (*openCodeSpawn).createSession → CreateSession": "NOT-A-DELIVERY (an opencode session)",
 		"cmd/ccd/opencode_tui.go (*lanes).ensureOCSession → CreateSession":                          "NOT-A-DELIVERY (an opencode lane's own session, in its server: its first turn or its Terminal's open)",
 		"cmd/ccd/opencode_tui_check.go runOpencodeTUICheck → CreateSession":                         "NOT-A-DELIVERY (ccd opencode-check's second session, in its throwaway server)",
-		"internal/memorelay/relay.go (*Relay).deliver → sessionFor":                                 "PRIMARY (a memo: SetSession is api.Server.DeliveryRoute)",
-		"internal/memorelay/relay.go (*Relay).sessionFor → LatestOrCreateSession":                   "ONE-PLACE (no SetSession: a relay built without a server)",
-		"internal/api/session_runtime.go (*Server).DeliveryRoute → deliverySession":                 "ONE-PLACE (the memo relay's hook)",
-		"cmd/muster-server/main.go buildApp → SetSession":                                           "ONE-PLACE (wires the memo relay to DeliveryRoute)",
 		"internal/agents/chief_chats.go (*PGStore).SetArchived → DefaultSession":                    "ONE-PLACE (elects a primary before archiving, F4)",
 		"internal/agents/pgstore.go (*PGStore).DefaultSession → CreateSession":                      "ONE-PLACE (every session archived: a new primary)",
 	}

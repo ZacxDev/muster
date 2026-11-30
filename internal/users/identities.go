@@ -12,7 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/branding"
 )
 
-// --- single sign-on identities (migration 0200; docs/auth.md#single-sign-on) --
+// --- single sign-on identities (migration 0201; docs/auth.md#single-sign-on) --
 //
 // A user_identities row links one muster user to one account at an outside
 // OpenID Connect provider. internal/api's sign-in looks the provider account

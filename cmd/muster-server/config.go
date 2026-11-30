@@ -46,6 +46,7 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 // defaultPort is the port this service listens on when MUSTER_PORT is unset.
@@ -203,6 +204,14 @@ const (
 	// (internal/api charter_summary.go): off stops the loop; unset or on runs
 	// it wherever there is a database.
 	envCharterSummary = "MUSTER_CHARTER_SUMMARY"
+	// The anonymous usage ping (internal/usageping; docs/usage-ping.md): ON by
+	// default; off turns it off, and so does DO_NOT_TRACK, always, whatever
+	// this says (usageping.Decide). The URL overrides the collector (a self-hosted one,
+	// a test stub). The deploy mode is what deploy/docker-compose.yml sets
+	// (compose), so the heartbeat can say which kind of install it is.
+	envUsagePing       = "MUSTER_USAGE_PING"
+	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
+	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -392,15 +401,6 @@ const (
 	// that an AGENT's browser-flow text may not carry (internal/flows
 	// AgentTextRefusal). Configuration, not source: this repository is public.
 	envFlowAgentDenyWords = "MUSTER_FLOW_AGENT_DENY_WORDS"
-	// The cairn memo relay (internal/memorelay): the memo listener's base URL
-	// and the ONE read-only credential muster reads live memos with. The token
-	// alone decides whether the relay runs — see config.validate.
-	envMemoURL   = "MUSTER_MEMO_URL"
-	envMemoToken = "MUSTER_MEMO_TOKEN"
-	// The relay's repo → scope-set map (memorelay.ParseScopeMap's syntax,
-	// `repo=scope,scope;…`): which cairn scopes an agent working on a
-	// repository reads, when that is not just the repository's own name.
-	envMemoScopeMap = "MUSTER_MEMO_SCOPE_MAP"
 	// Dictation (internal/stt; internal/api/transcribe.go): the speech-to-text
 	// service the message box's microphone is transcribed by, and the bearer
 	// token muster presents to it. The token alone turns dictation on — see
@@ -924,6 +924,13 @@ type config struct {
 	// CharterSummaryOff is MUSTER_CHARTER_SUMMARY=off: no officer charter
 	// summary is written, and no model call is made for one.
 	CharterSummaryOff bool
+	// UsagePing is the usage ping's decision (usageping.Decide over
+	// MUSTER_USAGE_PING and DO_NOT_TRACK); UsagePingURL its collector ("" is
+	// usageping.DefaultEndpoint); UsagePingDeploy the deployment mode it
+	// reports (usageping.Deploy).
+	UsagePing       usageping.Decision
+	UsagePingURL    string
+	UsagePingDeploy string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
@@ -1060,13 +1067,6 @@ type config struct {
 
 	// FlowAgentDenyWords is MUSTER_FLOW_AGENT_DENY_WORDS, split on commas.
 	FlowAgentDenyWords []string
-	// MemoURL and MemoToken are the cairn memo listener the relay reads
-	// (internal/memorelay). The relay runs iff MemoToken is set; MemoURL alone
-	// is the state a deployment sits in before its credential is issued.
-	MemoURL   string
-	MemoToken string
-	// MemoScopeMap is MUSTER_MEMO_SCOPE_MAP as written; validate parses it.
-	MemoScopeMap string
 	// STTURL and STTToken are the speech-to-text service behind the message
 	// box's microphone. Dictation is on iff STTToken is set; STTURL alone
 	// boots, inert (the deployment names the service before its secret
@@ -1792,9 +1792,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 		SessionRouting:       envFlag(getenv, envSessionRouting),
 		RouteRelayAllowRaw:   strings.TrimSpace(getenv(envRouteRelayAllow)),
 		FlowAgentDenyWords:   splitList(getenv(envFlowAgentDenyWords)),
-		MemoURL:              strings.TrimRight(strings.TrimSpace(getenv(envMemoURL)), "/"),
-		MemoToken:            strings.TrimSpace(getenv(envMemoToken)),
-		MemoScopeMap:         strings.TrimSpace(getenv(envMemoScopeMap)),
 		STTURL:               strings.TrimRight(strings.TrimSpace(getenv(envSTTURL)), "/"),
 		STTToken:             strings.TrimSpace(getenv(envSTTToken)),
 		STTModel:             strings.TrimSpace(getenv(envSTTModel)),
@@ -2128,6 +2125,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off or on", envCharterSummary, v)
 	}
+	usagePing, err := usageping.Decide(envUsagePing, getenv(envUsagePing), getenv(usageping.DoNotTrackEnv))
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %w: want off or on", err)
+	}
+	c.UsagePing = usagePing
+	c.UsagePingURL = strings.TrimSpace(getenv(envUsagePingURL))
+	if c.UsagePingURL != "" {
+		if u, perr := url.Parse(c.UsagePingURL); perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("invalid %s: want an http(s) URL", envUsagePingURL)
+		}
+	}
+	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel
@@ -2924,9 +2933,6 @@ func (c config) validate() error {
 				"and every prompt would fall back to the terminal. Fix or unset it",
 				envRouterActor, actor, routerActorLabel, routerReservedActor, envApprovalGateURL)
 		}
-	}
-	if err := c.validateMemoRelay(); err != nil {
-		return err
 	}
 	if err := c.validateVAPID(); err != nil {
 		return err

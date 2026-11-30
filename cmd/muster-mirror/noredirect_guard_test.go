@@ -80,6 +80,7 @@ var wantNoRedirectSites = map[string]int{
 	"internal/opencodehost/client.go":   1, // the opencode server client (pair token / password)
 	"internal/preview/tunnel/tunnel.go": 1, // the preview tunnel's WebSocket dial (mpt_ host token)
 	"internal/telemetry/telemetry.go":   1, // the OTLP trace exporter (OTEL_EXPORTER_OTLP_HEADERS)
+	"internal/usageping/usageping.go":   1, // the anonymous usage ping (no credential; a redirect is still refused)
 }
 
 // listedPkg is one package of `go list -deps -export -json`.
