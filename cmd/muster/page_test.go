@@ -95,14 +95,17 @@ func TestPagePublishExitCodes(t *testing.T) {
 	if err := os.WriteFile(bad, []byte(`[{"type":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"page", "publish", "412", "--blocks", bad},
-		{"page", "publish", "x", "--blocks", file},
-		{"page", "publish", "412"},
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"page", "publish", "412", "--blocks", bad}, "is not JSON"},
+		{[]string{"page", "publish", "x", "--blocks", file}, "is not a positive whole number"},
+		{[]string{"page", "publish", "412"}, "--blocks is required"},
 	} {
 		h := newHarness(t)
-		if got := h.runCLI(args...); got.code != exitUsage || len(h.nonHealthRequests()) != 0 {
-			t.Errorf("%v: exit %d with %d request(s); want the usage exit and none", args, got.code, len(h.nonHealthRequests()))
+		if got := h.runCLI(c.args...); got.code != exitUsage || len(h.nonHealthRequests()) != 0 || !strings.Contains(got.stderr, c.says) {
+			t.Errorf("%v: exit %d with %d request(s), stderr %q; want the usage exit, none, and %q", c.args, got.code, len(h.nonHealthRequests()), got.stderr, c.says)
 		}
 	}
 }
