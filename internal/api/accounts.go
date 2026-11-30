@@ -895,11 +895,6 @@ func (s *Server) requireGoTrueSession(w http.ResponseWriter, r *http.Request, ne
 	if at, ok := s.sessionAuthTime(sess.claims); ok {
 		ctx = stepup.WithAuthTime(ctx, at)
 	}
-	if sess.refreshed != nil {
-		// A refresh is the other moment a linked account's role is looked at
-		// (oidc_signin.go): in the background, and only when it is due.
-		s.oidcRecheckSoon(sess.user.ID)
-	}
 	s.admit(w, r.WithContext(ctx), next, s.principalFor(ctx, sess.user.ID, authz.ViaSession))
 }
 

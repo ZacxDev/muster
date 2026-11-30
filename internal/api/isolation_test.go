@@ -214,7 +214,6 @@ var isolationClasses = map[string]routeClass{
 	"GET /auth/oidc/start":       classPublic,
 	"GET /auth/oidc/callback":    classPublic,
 	"POST /account/oidc/link":    classList,
-	"POST /account/oidc/unlink":  classList,
 	"POST /account/oidc/confirm": classList,
 	"GET /account/passkeys":      classList,
 	// The feature registry's page: server configuration, the same for every user.
@@ -289,6 +288,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /admin/users/{id}/reset-link":            classAdminOnly,
 	"POST /admin/users/{id}/role":                  classAdminOnly,
 	"POST /admin/users/{id}/passkeys/delete":       classAdminOnly,
+	"POST /admin/users/{id}/oidc/unlink":           classAdminOnly,
 	// Instance branding's writes (branding.go, requireAdminRole): an admin's
 	// session only, in either sign-in mode.
 	"PUT /api/instance/branding":             classAdminOnly,

@@ -187,6 +187,20 @@ func (f *Fake) Calls(path string) int {
 	return f.calls[path]
 }
 
+// LiveRefreshTokens is how many refresh tokens of sub the provider would
+// still accept.
+func (f *Fake) LiveRefreshTokens(sub string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, s := range f.refresh {
+		if s == sub {
+			n++
+		}
+	}
+	return n
+}
+
 // Revoked is the refresh tokens revoked so far.
 func (f *Fake) Revoked() []string {
 	f.mu.Lock()

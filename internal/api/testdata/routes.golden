@@ -265,7 +265,6 @@ POST /account/notifications/codename
 POST /account/notifications/tmux
 POST /account/oidc/confirm
 POST /account/oidc/link
-POST /account/oidc/unlink
 POST /account/pages/agent-share
 POST /account/passkeys/options
 POST /account/passkeys/proof/options
@@ -290,6 +289,7 @@ POST /admin/teams/{id}/members
 POST /admin/teams/{id}/members/{user}/remove
 POST /admin/users/{id}/disable
 POST /admin/users/{id}/enable
+POST /admin/users/{id}/oidc/unlink
 POST /admin/users/{id}/passkeys/delete
 POST /admin/users/{id}/reset-link
 POST /admin/users/{id}/role

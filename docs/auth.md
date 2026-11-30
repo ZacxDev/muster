@@ -1068,10 +1068,13 @@ set ([configuration.md](configuration.md#muster-server-sign-in-and-machine-crede
   the step-up window, `MUSTER_STEPUP_WINDOW`) goes through the provider and
   links the account it comes back with; it must come back on the same session
   that started it, and an account already linked to anyone is refused.
-  **Unlink** (recent sign-in too) removes the link and revokes its refresh
-  token at the provider. ⚠ An account a first sign-in created has no password
-  anyone knows: add a passkey before you unlink it, or you will have no way to
-  sign in. **Confirm it's you with \<provider\>** is below.
+  **Confirm it's you with \<provider\>** is below. There is no self-service
+  unlink: an admin removes a link.
+- **Admin → Users → Remove \<provider\> link** (an admin, recent sign-in)
+  removes a user's link, audited as that admin (`oidc.unlink`), and revokes its
+  refresh token at the provider. ⚠ An account a first sign-in made has no
+  password anyone knows: give it a reset link or have it add a passkey first,
+  or it has no way to sign in (the page says so beside the button).
 - **Is a single sign-on a step-up? Only by the provider's `auth_time`, and only
   within the window.** The GoTrue session muster mints records a one-time code
   as its sign-in, which is no credential proof, so it is never counted.
@@ -1094,26 +1097,37 @@ set ([configuration.md](configuration.md#muster-server-sign-in-and-machine-crede
   - ⚠ The record is in muster's memory: after a restart the session is stale
     and confirms again.
 - **The role is re-checked about daily.** Every 15 minutes muster looks for
-  links whose last check is over a day old (and a muster session refresh
-  checks its own user's link when it is due), refreshes the provider token,
-  keeps the rotated one, and reads userinfo. The user is **disabled** — the
-  same disable as an admin's: every session, stream, terminal and token ends —
-  when the role is gone, when the provider refuses the account (userinfo
-  answers 401 or 403: banned or deleted), or when userinfo names another
-  subject. A check that learns nothing (the provider unreachable, the refresh
-  token refused) is counted, and disables only once the last good check is more
-  than 72 hours old. A disabled user is no longer re-checked; enabling them is
-  an admin's call, and the next check disables them again if the role is still
-  gone. The last enabled admin is never disabled this way (the attempt is
-  logged). The refresh tokens are sealed with a key derived from
+  links whose last check is over a day old, refreshes the provider token,
+  keeps the rotated one, and reads userinfo. Access is taken away when the
+  role is gone, when the provider refuses the account (userinfo answers 401 or
+  403: banned or deleted), or when userinfo names another subject; a check that
+  learns nothing (the provider unreachable, the refresh token refused) is
+  counted, and takes access away only once the last good check is more than 72
+  hours old. **How depends on the account:**
+  - **It has its own way in** — it was linked from Account (so it signed in
+    with its password or passkey first), admins included, or a first sign-in
+    made it and it has added a passkey since: **single sign-on is cut and the
+    account stays enabled.** Every session is signed out (as Sign out
+    everywhere: open streams and terminals end, paired phones are unpaired,
+    queued messages are not sent), the link is removed and its refresh token
+    revoked at the provider. Its password and passkeys still sign it in.
+    Audited `oidc.cut`.
+  - **A first sign-in made it and it has nothing else** (its password is
+    random and nobody knows it): it is **disabled**, the same disable as an
+    admin's (every session, stream, terminal and token ends). Audited
+    `oidc.disable`. A passkey count GoTrue cannot answer is read as none. A
+    disabled user is no longer re-checked; enabling them is an admin's call,
+    and the next check takes access away again if the role is still gone.
+
+  The refresh tokens are sealed with a key derived from
   `MUSTER_CONNECTOR_ENCRYPTION_KEY`, bound to their row.
 - **Throttles:** 20 starts a minute per client address (each code exchange
   needs one), and 10 failed callbacks a minute per address, after which they
   are answered 429.
 - **Logged.** `oidc.account_create`, `oidc.signin`, `oidc.signin_refused`,
-  `oidc.link`, `oidc.unlink`, `oidc.confirm` and `oidc.disable` (with its
-  reason: `role_lost`, `account_refused`, `subject_mismatch` or
-  `recheck_failed`) are in the audit log, beside the `user.disable` row.
+  `oidc.link`, `oidc.unlink`, `oidc.confirm`, `oidc.cut` and `oidc.disable`
+  (each with its reason: `role_lost`, `account_refused`, `subject_mismatch` or
+  `recheck_failed`) are in the audit log; a disable also writes `user.disable`.
 - **The Android app** is unchanged. In the app's WebView the button opens
   the provider outside the app (the app opens every other origin in the
   browser), so the sign-in lands in the browser, not in the app. Sign the app
@@ -1146,7 +1160,7 @@ The boot banner's `single sign-on:` line says what is configured.
 | `GET /auth/oidc/start` | Starts a sign-in (`next`, a local path): sets the flow cookie and redirects to the provider. A signed-in browser is sent to `next`. |
 | `GET /auth/oidc/callback` | Where the provider sends the browser back. |
 | `POST /account/oidc/link` | Starts a link (signed in, recent sign-in). |
-| `POST /account/oidc/unlink` | Removes the link (signed in, recent sign-in). |
+| `POST /admin/users/{id}/oidc/unlink` | An admin removes user `{id}`'s link (recent sign-in). |
 | `POST /account/oidc/confirm` | Starts "Confirm with \<provider\>" (signed in, linked); `next` is where it comes back. |
 
 All five are 404 while single sign-on is off and served on the browser

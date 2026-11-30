@@ -76,9 +76,10 @@ var stepUpChannels = map[string]stepUpChannel{
 	"plugin_chief_instructions.go:handleChiefInstructionsApprove": {how: "form", proof: "TestThePluginsPageChiefInstructionsApproveConfirmsInPlace"},
 	"plugin_autostart.go:handlePluginAutostart":                   {how: "form", proof: "TestThePluginsPageAutostartTurnOnConfirmsInPlace"},
 
-	// Single sign-on's link and unlink (oidc_signin.go): Account's forms.
-	"oidc_signin.go:handleOIDCLink":   {how: "form", proof: "TestTheAccountPageLinkConfirmsInPlace"},
-	"oidc_signin.go:handleOIDCUnlink": {how: "form", proof: "TestTheAccountPageLinkConfirmsInPlace"},
+	// Single sign-on (oidc_signin.go): Account's Link, and an admin's Remove
+	// link on /admin/users.
+	"oidc_signin.go:handleOIDCLink":        {how: "form", proof: "TestTheAccountPageLinkConfirmsInPlace"},
+	"oidc_signin.go:handleAdminOIDCUnlink": {how: "form", proof: "TestAnAdminRemovesALinkWithAFreshSignIn"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

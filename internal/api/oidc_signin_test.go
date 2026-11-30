@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -529,7 +531,7 @@ func (o *oidcFixture) sessionOf(sub string) (string, string) {
 	return at, rt
 }
 
-func TestLinkAndUnlinkNeedASessionAndAFreshSignIn(t *testing.T) {
+func TestLinkNeedsASessionAndAFreshSignIn(t *testing.T) {
 	o := newOIDCFixture(t)
 	sub := o.member("frank@example.test", 7, authz.RoleMember)
 	o.addIDPUser("1006", "frank-at-idp@example.test", oidcRole)
@@ -562,27 +564,12 @@ func TestLinkAndUnlinkNeedASessionAndAFreshSignIn(t *testing.T) {
 	if u, _ := signedInAs(t, o, o.callback(t, o.start(t), "1006")); u.ID != 7 {
 		t.Fatalf("the linked account signed in as user %d", u.ID)
 	}
-	// Unlink: stale is asked to confirm; fresh removes the link and revokes.
-	sat, srt, ssid = o.fake.Mint(sub)
-	o.fake.SetSessionAMR(ssid, gotrue.AMR{{Method: "password", Timestamp: o.fake.Now().Add(-25 * time.Hour).Unix()}})
-	o.fake.Advance(16 * time.Minute)
-	if w := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(sat, srt)); w.Code != http.StatusForbidden {
-		t.Fatalf("unlink on a stale sign-in: %d", w.Code)
+	if !strings.Contains(strings.Join(o.ids.actions(), ","), "oidc.link") {
+		t.Errorf("no oidc.link audit row: %v", o.ids.actions())
 	}
-	at, rt = o.sessionOf(sub)
-	if w := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(at, rt)); w.Code != http.StatusSeeOther {
-		t.Fatalf("unlink: %d %s", w.Code, w.Body.String())
-	}
-	if _, err := o.ids.IdentityOf(context.Background(), 7, o.idp.Issuer()); err == nil {
-		t.Fatal("the link survived the unlink")
-	}
-	if len(o.idp.Revoked()) == 0 {
-		t.Fatal("the unlinked refresh token was not revoked at the provider")
-	}
-	for _, want := range []string{"oidc.link", "oidc.unlink"} {
-		if !strings.Contains(strings.Join(o.ids.actions(), ","), want) {
-			t.Errorf("no %s audit row: %v", want, o.ids.actions())
-		}
+	// There is no self-service unlink (operator decision): an admin removes it.
+	if w := do(o.edge, "POST", "/account/oidc/unlink", url.Values{}, withCookies(o.sessionOf(sub))); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /account/oidc/unlink: %d, want no such route", w.Code)
 	}
 }
 
@@ -632,10 +619,10 @@ func TestASingleSignOnIsAStepUpOnlyByTheProvidersAuthTime(t *testing.T) {
 				t.Fatalf("sign-in: %d %s", w.Code, w.Body.String())
 			}
 			ck := setCookies(w)
-			// The probe: unlinking needs a fresh sign-in.
-			r := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(ck[accessCookieName].Value, ck[refreshCookieName].Value))
+			// The probe: starting a link needs a fresh sign-in.
+			r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(ck[accessCookieName].Value, ck[refreshCookieName].Value))
 			if fresh := r.Code == http.StatusSeeOther; fresh != c.fresh {
-				t.Fatalf("unlink right after the sign-in: %d (fresh=%v), want fresh=%v", r.Code, fresh, c.fresh)
+				t.Fatalf("a link right after the sign-in: %d (fresh=%v), want fresh=%v", r.Code, fresh, c.fresh)
 			}
 		})
 	}
@@ -663,7 +650,7 @@ func TestConfirmWithTheProviderMakesTheSessionFresh(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `id="account-oidc-confirm"`) {
 		t.Fatal("Account does not offer the confirm to a linked user")
 	}
-	if r := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusForbidden {
+	if r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusForbidden {
 		t.Fatalf("control: the session is not stale: %d", r.Code)
 	}
 	// Another provider account confirms nothing.
@@ -671,7 +658,7 @@ func TestConfirmWithTheProviderMakesTheSessionFresh(t *testing.T) {
 	if cb := o.callback(t, start, "1010", withCookies(at, rt)); cb.Code != http.StatusForbidden || !strings.Contains(cb.Body.String(), OIDCNotLinked) {
 		t.Fatalf("confirm as another account: %d %s", cb.Code, cb.Body.String())
 	}
-	if r := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusForbidden {
+	if r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusForbidden {
 		t.Fatalf("a refused confirm made the session fresh: %d", r.Code)
 	}
 	start = do(o.edge, "POST", accountOIDCConfirmPath, url.Values{"next": {"/tasks"}}, withCookies(at, rt))
@@ -679,13 +666,13 @@ func TestConfirmWithTheProviderMakesTheSessionFresh(t *testing.T) {
 	if cb.Code != http.StatusSeeOther || cb.Header().Get("Location") != "/tasks" {
 		t.Fatalf("confirm: %d %q %s", cb.Code, cb.Header().Get("Location"), cb.Body.String())
 	}
-	if r := do(o.edge, "POST", accountOIDCUnlinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusSeeOther {
+	if r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusSeeOther {
 		t.Fatalf("after the confirm the session is still stale: %d", r.Code)
 	}
 }
 
 // TestTheAccountPageLinkConfirmsInPlace is the step-up ledger's proof for the
-// link and unlink gates: their forms are marked data-step-up-form on a page
+// link gate: their forms are marked data-step-up-form on a page
 // that draws the confirm dialog.
 func TestTheAccountPageLinkConfirmsInPlace(t *testing.T) {
 	o := newOIDCFixture(t)
@@ -702,10 +689,13 @@ func TestTheAccountPageLinkConfirmsInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = do(o.edge, "GET", "/account", nil, withCookies(at, rt)).Body.String()
-	for _, want := range []string{`action="` + accountOIDCUnlinkPath + `" data-step-up-form`, `id="term-confirm-sso"`, "Confirm with Example ID"} {
+	for _, want := range []string{`id="account-oidc-confirm"`, `id="term-confirm-sso"`, "Confirm with Example ID", "To remove this link, ask an admin."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Account (linked) lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "/oidc/unlink") {
+		t.Error("Account offers a self-service unlink")
 	}
 }
 
@@ -826,32 +816,6 @@ func TestTheRecheckPassReachesEveryDueLink(t *testing.T) {
 	}
 }
 
-// TestASessionRefreshRechecksADueLink: the muster session refresh of a linked
-// user whose link is due re-checks it (in the background) and a lost role
-// disables them.
-func TestASessionRefreshRechecksADueLink(t *testing.T) {
-	o := newOIDCFixture(t)
-	idn := o.linkWithGrant(t, "1016", "nia@example.test")
-	u, _ := o.store.ByID(context.Background(), idn.UserID)
-	at, rt := o.sessionOf(u.GotrueSub)
-	o.idp.SetRoles("1016")
-	done := make(chan struct{}, 1)
-	o.s.oidc.recheckDone = func() { done <- struct{}{} }
-	o.ids.setChecked(idn.ID, o.fake.Now().Add(-OIDCRecheckAge-time.Minute))
-	o.fake.Advance(16 * time.Minute)
-	if w := do(o.edge, "GET", "/account", nil, withCookies(at, rt)); w.Code != http.StatusOK {
-		t.Fatalf("/account: %d", w.Code)
-	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no re-check ran after the session refresh")
-	}
-	if !o.disabled(t, idn.UserID) {
-		t.Fatal("the role was gone and the user is not disabled")
-	}
-}
-
 // TestALinkCompletesOnlyOnTheSessionThatStartedIt: a link started by user 7's
 // session and completed in a browser holding another session links nothing.
 func TestALinkCompletesOnlyOnTheSessionThatStartedIt(t *testing.T) {
@@ -868,5 +832,200 @@ func TestALinkCompletesOnlyOnTheSessionThatStartedIt(t *testing.T) {
 	}
 	if o.ids.count() != 0 {
 		t.Fatal("a link was made")
+	}
+}
+
+// staleSessionOf is a session of sub whose sign-in is older than any step-up
+// window (its refreshed pair).
+func (o *oidcFixture) staleSessionOf(t *testing.T, sub string) (string, string) {
+	t.Helper()
+	at, rt, sid := o.fake.Mint(sub)
+	o.fake.SetSessionAMR(sid, gotrue.AMR{{Method: "password", Timestamp: o.fake.Now().Add(-25 * time.Hour).Unix()}})
+	o.fake.Advance(16 * time.Minute)
+	ck := setCookies(do(o.edge, "GET", "/account", nil, withCookies(at, rt)))
+	if ck[accessCookieName] == nil {
+		t.Fatal("the stale session did not refresh")
+	}
+	return ck[accessCookieName].Value, ck[refreshCookieName].Value
+}
+
+// linkFromAccount makes user uid (a GoTrue login with the fixture's password)
+// and links provider account idpSub to it from Account, so the link holds a
+// real refresh token. It returns the link and the user's GoTrue subject.
+func (o *oidcFixture) linkFromAccount(t *testing.T, uid int64, email, idpSub string) (users.Identity, string) {
+	t.Helper()
+	sub := o.member(email, uid, authz.RoleMember)
+	o.addIDPUser(idpSub, "idp-"+email, oidcRole)
+	at, rt := o.sessionOf(sub)
+	w := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt))
+	if cb := o.callback(t, w, idpSub, withCookies(at, rt)); cb.Code != http.StatusSeeOther {
+		t.Fatalf("link: %d %s", cb.Code, cb.Body.String())
+	}
+	idn, err := o.ids.IdentityOf(context.Background(), uid, o.idp.Issuer())
+	if err != nil || idn.CreatedUser {
+		t.Fatalf("link = %+v, %v", idn, err)
+	}
+	return idn, sub
+}
+
+func (o *oidcFixture) lastAction(prefix string) string {
+	o.ids.mu.Lock()
+	defer o.ids.mu.Unlock()
+	for i := len(o.ids.audit) - 1; i >= 0; i-- {
+		if strings.HasPrefix(o.ids.audit[i].action, prefix) {
+			return o.ids.audit[i].action
+		}
+	}
+	return ""
+}
+
+func (o *oidcFixture) passwordSignIn(email string) int {
+	return do(o.edge, "POST", "/login", url.Values{"email": {email}, "password": {"correct horse battery"}}).Code
+}
+
+// TestARecheckCutsSingleSignOnForAnAccountWithItsOwnCredential (operator
+// decision "cut SSO only"): an account that had its own way in before its link
+// — an ADMIN here — loses the link, every session and its refresh token at the
+// provider when the role goes, and keeps its account and its password.
+func TestARecheckCutsSingleSignOnForAnAccountWithItsOwnCredential(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		uid  int64
+	}{{"an admin", 1}, {"a member", 7}} {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOIDCFixture(t)
+			email := "keep" + strconv.FormatInt(c.uid, 10) + "@example.test"
+			idn, sub := o.linkFromAccount(t, c.uid, email, "2001")
+			at, rt := o.sessionOf(sub)
+			if w := do(o.edge, "GET", "/account", nil, withCookies(at, rt)); w.Code != http.StatusOK {
+				t.Fatalf("control: the session works before the re-check: %d", w.Code)
+			}
+			o.idp.SetRoles("2001")
+			o.ids.setChecked(idn.ID, o.fake.Now().Add(-OIDCRecheckAge-time.Minute))
+			if got := o.s.oidcRecheck(context.Background(), idn); got != OIDCDisableRoleLost {
+				t.Fatalf("re-check = %q, want %q", got, OIDCDisableRoleLost)
+			}
+			if o.lastAction("oidc.") != "oidc.cut" {
+				t.Fatalf("the branch audited is %q, want oidc.cut (audit %v)", o.lastAction("oidc."), o.ids.actions())
+			}
+			if o.disabled(t, c.uid) {
+				t.Fatal("an account with its own credential was disabled")
+			}
+			if _, err := o.ids.IdentityOf(context.Background(), c.uid, o.idp.Issuer()); err == nil {
+				t.Fatal("the link survived the cut")
+			}
+			// The re-check spent the stored token (rotation); the cut revoked the
+			// one it got in its place, so the provider holds none for muster.
+			if n := o.idp.LiveRefreshTokens("2001"); n != 0 || len(o.idp.Revoked()) == 0 {
+				t.Fatalf("after the cut the provider still accepts %d refresh token(s) (revoked %v)", n, o.idp.Revoked())
+			}
+			if w := do(o.edge, "GET", "/account", nil, withCookies(at, rt)); w.Code == http.StatusOK {
+				t.Fatal("a session from before the cut still works")
+			}
+			if code := o.passwordSignIn(email); code != http.StatusSeeOther {
+				t.Fatalf("the account's own password no longer signs in: %d", code)
+			}
+		})
+	}
+}
+
+// TestARecheckDisablesOnlyAnAccountSingleSignOnMadeWithNoOtherCredential: an
+// account a first sign-in made is disabled when the role goes — unless it has
+// added a passkey since, which makes it a cut.
+func TestARecheckDisablesOnlyAnAccountSingleSignOnMadeWithNoOtherCredential(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		passkey  bool
+		failRead bool
+		want     string
+	}{
+		{"no other credential", false, false, "oidc.disable"},
+		{"a passkey added", true, false, "oidc.cut"},
+		// A count GoTrue cannot answer is read as none: the disable.
+		{"a passkey GoTrue cannot count", true, true, "oidc.disable"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOIDCFixture(t)
+			idn := o.linkWithGrant(t, "2002", "made@example.test")
+			if c.passkey {
+				u, _ := o.store.ByID(context.Background(), idn.UserID)
+				o.fake.AddPasskey(u.GotrueSub, "cred-made")
+			}
+			if c.failRead {
+				o.fake.FailAdminPasskeys(1)
+			}
+			o.idp.SetRoles("2002")
+			o.ids.setChecked(idn.ID, o.fake.Now().Add(-OIDCRecheckAge-time.Minute))
+			o.s.oidcRecheck(context.Background(), idn)
+			if got := o.lastAction("oidc."); got != c.want {
+				t.Fatalf("branch = %q, want %q", got, c.want)
+			}
+			if dis := o.disabled(t, idn.UserID); dis != (c.want == "oidc.disable") {
+				t.Fatalf("disabled = %v, want %v", dis, c.want == "oidc.disable")
+			}
+		})
+	}
+}
+
+// listingAccounts is memAccounts whose ListUsers is the fixture's users, so
+// /admin/users lists them.
+type listingAccounts struct{ *memAccounts }
+
+func (l listingAccounts) ListUsers(context.Context) ([]users.User, error) {
+	l.rows.mu.Lock()
+	defer l.rows.mu.Unlock()
+	var out []users.User
+	for _, u := range l.rows.rows {
+		out = append(out, *u)
+	}
+	slices.SortFunc(out, func(a, b users.User) int { return int(a.ID - b.ID) })
+	return out, nil
+}
+
+// TestAnAdminRemovesALinkWithAFreshSignIn is the step-up ledger's proof for
+// the admin's Remove link: /admin/users draws it data-step-up-form with the
+// confirm dialog; a stale admin is asked to confirm; a fresh one removes the
+// link and revokes its refresh token.
+func TestAnAdminRemovesALinkWithAFreshSignIn(t *testing.T) {
+	o := newOIDCFixture(t)
+	o.s.gt.Accounts = listingAccounts{&memAccounts{rows: o.store}}
+	admin := o.member("root@example.test", 1, authz.RoleAdmin)
+	idn, _ := o.linkFromAccount(t, 7, "linked@example.test", "2003")
+	stored, _ := o.sealer.Open(idn.UserID, idn.Issuer, idn.Subject, idn.RefreshSealed)
+	at, rt := o.sessionOf(admin)
+	page := do(o.edge, "GET", "/admin/users", nil, withCookies(at, rt)).Body.String()
+	for _, want := range []string{`action="/admin/users/7/oidc/unlink" data-step-up-form`, `id="term-confirm"`, "musterStepUpForms"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/admin/users lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "/admin/users/1/oidc/unlink") {
+		t.Error("an unlinked user is offered Remove link")
+	}
+	sat, srt := o.staleSessionOf(t, admin)
+	if w := do(o.edge, "POST", "/admin/users/7/oidc/unlink", url.Values{}, withCookies(sat, srt)); w.Code != http.StatusForbidden ||
+		w.Header().Get("X-Muster-Step-Up") != "required" {
+		t.Fatalf("a stale admin: %d %q", w.Code, w.Header().Get("X-Muster-Step-Up"))
+	}
+	if _, err := o.ids.IdentityOf(context.Background(), 7, o.idp.Issuer()); err != nil {
+		t.Fatal("a refused removal removed the link")
+	}
+	at, rt = o.sessionOf(admin)
+	if w := do(o.edge, "POST", "/admin/users/7/oidc/unlink", url.Values{}, withCookies(at, rt)); w.Code != http.StatusSeeOther {
+		t.Fatalf("a fresh admin: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := o.ids.IdentityOf(context.Background(), 7, o.idp.Issuer()); err == nil {
+		t.Fatal("the link survived")
+	}
+	if !slices.Contains(o.idp.Revoked(), stored) {
+		t.Fatalf("not revoked at the provider: %v", o.idp.Revoked())
+	}
+	if o.lastAction("oidc.unlink") != "oidc.unlink" {
+		t.Fatalf("no oidc.unlink audit row: %v", o.ids.actions())
+	}
+	// A member cannot reach it.
+	member := o.member("m9@example.test", 9, authz.RoleMember)
+	if w := do(o.edge, "POST", "/admin/users/7/oidc/unlink", url.Values{}, withCookies(o.sessionOf(member))); w.Code != http.StatusForbidden {
+		t.Fatalf("a member: %d", w.Code)
 	}
 }

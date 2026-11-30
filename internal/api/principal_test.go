@@ -292,10 +292,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /account/passkeys/{id}/delete",
 		"POST /admin/users/{id}/passkeys/delete",
 		// Single sign-on (oidc_signin.go): the session's own link — make it,
-		// remove it, or confirm through it.
+		// or confirm through it — and an admin's removal of a user's link.
 		"POST /account/oidc/link",
-		"POST /account/oidc/unlink",
 		"POST /account/oidc/confirm",
+		"POST /admin/users/{id}/oidc/unlink",
 		// muster-native Web Push: the subscribe flow and the account page's
 		// Notifications section — the session tier only.
 		"GET /api/push/vapid-public-key",

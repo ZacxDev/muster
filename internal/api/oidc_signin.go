@@ -40,11 +40,15 @@ import (
 // 🔴 THE ROLE IS REQUIRED ON EVERY SIGN-IN, AND RE-CHECKED ABOUT DAILY. The
 // userinfo `roles` (MUSTER_OIDC_ROLES_CLAIM) must hold the required role at the
 // sign-in, the link and the confirm; and RunOIDCRecheck refreshes each link's
-// provider token about once a day (and on a muster session refresh when the
-// link is due) and DISABLES the muster user when the role is gone, the
-// provider refuses the account, or the re-check has failed for longer than
-// OIDCRecheckGrace — the existing disable, which ends every session, stream and
-// terminal and revokes every token.
+// provider token about once a day. When the role is gone, the provider
+// refuses the account, or the re-check has failed for longer than
+// OIDCRecheckGrace, single sign-on is CUT for an account with its own way in
+// (signed out everywhere, the link removed and revoked; the account stays) and
+// an account single sign-on made with no other credential is DISABLED
+// (oidcLoseAccess, operator decision "cut SSO only").
+//
+// There is no self-service unlink (operator decision): an admin removes a
+// link from /admin/users (handleAdminOIDCUnlink).
 //
 // 🔴 A SSO SIGN-IN COUNTS AS A STEP-UP ONLY BY THE PROVIDER'S auth_time, AND
 // ONLY WITHIN THE WINDOW. The session muster mints for it is GoTrue's (amr
@@ -68,11 +72,13 @@ import (
 
 // The routes.
 const (
-	OIDCStartPath          = "/auth/oidc/start"
-	OIDCCallbackPath       = "/auth/oidc/callback"
-	accountOIDCLinkPath    = "/account/oidc/link"
-	accountOIDCUnlinkPath  = "/account/oidc/unlink"
-	accountOIDCConfirmPath = "/account/oidc/confirm"
+	OIDCStartPath       = "/auth/oidc/start"
+	OIDCCallbackPath    = "/auth/oidc/callback"
+	accountOIDCLinkPath = "/account/oidc/link"
+	// adminOIDCUnlinkPath is an admin's removal of a user's link
+	// (/admin/users/{id}/oidc/unlink): there is no self-service unlink.
+	adminOIDCUnlinkPathSuffix = "/oidc/unlink"
+	accountOIDCConfirmPath    = "/account/oidc/confirm"
 )
 
 // oidcFlowCookie binds a flow to the browser that started it.
@@ -127,7 +133,7 @@ const (
 	OIDCNotLinked     = "That account is not the one linked to your muster account."
 	OIDCSessionMoved  = "Your muster sign-in changed while this was open. Start again from Account."
 	OIDCLinkStepUp    = "Linking a sign-in needs a recent sign-in. Confirm it's you, then link again."
-	OIDCUnlinkStepUp  = "Unlinking a sign-in needs a recent sign-in. Confirm it's you, then unlink again."
+	OIDCUnlinkStepUp  = "Removing a user's sign-in link needs a recent sign-in. Confirm it's you, then remove it again."
 )
 
 // IdentityStore is what single sign-on needs from internal/users.
@@ -166,10 +172,6 @@ type oidcState struct {
 	// checking serialises the re-checks of one link in this process (the
 	// store's claim does it across processes).
 	checking keyedLocks
-	// soon is the users whose session refresh has a re-check in flight.
-	soon sync.Map
-	// recheckDone, TEST-ONLY, is told each session-refresh re-check's end.
-	recheckDone func()
 }
 
 // UseOIDC turns single sign-on on. Call before Handler; gotrue mode only
@@ -190,7 +192,7 @@ func (s *Server) registerOIDCRoutes(mux Mux) {
 	mux.HandleFunc("GET "+OIDCStartPath, s.handleOIDCStart)
 	mux.HandleFunc("GET "+OIDCCallbackPath, s.handleOIDCCallback)
 	mux.HandleFunc("POST "+accountOIDCLinkPath, s.requireSession(s.handleOIDCLink))
-	mux.HandleFunc("POST "+accountOIDCUnlinkPath, s.requireSession(s.handleOIDCUnlink))
+	mux.HandleFunc("POST /admin/users/{id}"+adminOIDCUnlinkPathSuffix, s.requireAdmin(s.handleAdminOIDCUnlink))
 	mux.HandleFunc("POST "+accountOIDCConfirmPath, s.requireSession(s.handleOIDCConfirm))
 }
 
@@ -734,35 +736,71 @@ func (s *Server) oidcFinishSignedIn(w http.ResponseWriter, r *http.Request, fl *
 	http.Redirect(w, r, accountPath+"?oidc=linked", http.StatusSeeOther)
 }
 
-func (s *Server) handleOIDCUnlink(w http.ResponseWriter, r *http.Request) {
+// handleAdminOIDCUnlink is an admin removing user {id}'s link (operator
+// decision: no self-service unlink): it needs the acting admin's fresh sign-in,
+// removes the row (audited as that admin) and revokes its refresh token at the
+// provider. ⚠ An account a first sign-in created has no other way in until it
+// gets a password reset link or a passkey; the page says so beside the button.
+func (s *Server) handleAdminOIDCUnlink(w http.ResponseWriter, r *http.Request) {
 	if s.oidcRefusal(w, r) {
+		return
+	}
+	u, ok := s.adminUserTarget(w, r)
+	if !ok {
 		return
 	}
 	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
-		s.renderNotice(w, r, http.StatusForbidden, "Confirm it's you", OIDCUnlinkStepUp)
+		s.renderAdminUsers(w, r, http.StatusForbidden, OIDCUnlinkStepUp, "")
 		return
 	}
-	uid := requestOwner(r.Context())
-	idn, err := s.oidc.Store.UnlinkIdentity(r.Context(), users.Actor{UserID: uid, Via: authz.ViaSession}, uid, s.oidc.Provider.Issuer())
+	idn, err := s.oidc.Store.UnlinkIdentity(r.Context(), actorOf(r), u.ID, s.oidc.Provider.Issuer())
 	if errors.Is(err, users.ErrNotFound) {
-		http.Redirect(w, r, accountPath, http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
 		return
 	}
 	if err != nil {
-		s.logger.Printf("oidc: unlinking user %d: %v", uid, err)
-		s.renderNotice(w, r, http.StatusInternalServerError, "Could not unlink", "Try again in a moment.")
+		s.logger.Printf("oidc: admin unlinking user %d: %v", u.ID, err)
+		s.renderAdminUsers(w, r, http.StatusInternalServerError, "The sign-in link could not be removed. Try again.", "")
 		return
 	}
-	if rt, err := s.oidc.Sealer.Open(idn.UserID, idn.Issuer, idn.Subject, idn.RefreshSealed); err == nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-		defer cancel()
-		if err := s.oidc.Provider.Revoke(ctx, rt); err != nil {
-			s.logger.Printf("oidc: revoking unlinked link %d's refresh token: %v", idn.ID, err)
-		}
+	s.oidcRevokeStored(r.Context(), idn)
+	s.logger.Printf("oidc: user %d's sign-in link %d removed by admin %d", u.ID, idn.ID, requestOwner(r.Context()))
+	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+}
+
+// oidcRevokeStored revokes a removed link's refresh token at the provider,
+// best effort.
+func (s *Server) oidcRevokeStored(ctx context.Context, idn users.Identity) {
+	rt, err := s.oidc.Sealer.Open(idn.UserID, idn.Issuer, idn.Subject, idn.RefreshSealed)
+	if err != nil {
+		return
 	}
-	s.logger.Printf("oidc: user %d unlinked a sign-in (link %d)", uid, idn.ID)
-	http.Redirect(w, r, accountPath+"?oidc=unlinked", http.StatusSeeOther)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.oidc.Provider.Revoke(rctx, rt); err != nil {
+		s.logger.Printf("oidc: revoking link %d's refresh token: %v", idn.ID, err)
+	}
+}
+
+// adminOIDCHTML is a user's single sign-on line on /admin/users: whether they
+// are linked, and Remove link. "" when single sign-on is off or they are not.
+func (s *Server) adminOIDCHTML(r *http.Request, u users.User) string {
+	if !s.oidcServed() {
+		return ""
+	}
+	idn, err := s.oidc.Store.IdentityOf(r.Context(), u.ID, s.oidc.Provider.Issuer())
+	if err != nil {
+		return ""
+	}
+	id := strconv.FormatInt(u.ID, 10)
+	warn := ""
+	if idn.CreatedUser {
+		warn = ` <span class="text-xs text-muted">(made by this sign-in: give them a reset link or a passkey first)</span>`
+	}
+	return `<form method="POST" action="/admin/users/` + id + adminOIDCUnlinkPathSuffix + `" data-step-up-form data-step-up-why="` +
+		html.EscapeString(OIDCUnlinkWhy()) + `"><button type="submit" id="admin-oidc-unlink-` + id + `" class="` + adminQuiet + `">Remove ` +
+		html.EscapeString(s.oidc.Label) + ` link</button>` + warn + `</form>`
 }
 
 // --- the pages ------------------------------------------------------------------
@@ -790,7 +828,7 @@ func OIDCLinkWhy() string {
 }
 
 func OIDCUnlinkWhy() string {
-	return "Unlinking a sign-in needs a sign-in from the last " + stepup.WindowText() + "."
+	return "Removing a user's sign-in link needs a sign-in from the last " + stepup.WindowText() + "."
 }
 
 // accountOIDCSection is Account's single sign-on card: Link, or the linked
@@ -819,10 +857,8 @@ func (s *Server) accountOIDCSection(r *http.Request) string {
 		}
 		body = `<p class="text-sm text-fg2" id="account-oidc-linked">Linked to ` + label + who + `.</p>
 <form method="POST" action="` + accountOIDCConfirmPath + `"><button type="submit" id="account-oidc-confirm" ` + btn + `>Confirm it's you with ` + label + `</button></form>
-<form method="POST" action="` + accountOIDCUnlinkPath + `" data-step-up-form data-step-up-why="` + html.EscapeString(OIDCUnlinkWhy()) + `"><button type="submit" id="account-oidc-unlink" ` + btn + `>Unlink ` + label + `</button></form>`
-		if idn.CreatedUser {
-			body += `<p class="text-xs text-muted">This account was made by signing in with ` + label + `. Add a passkey before you unlink it, or you will have no way to sign in.</p>`
-		}
+`
+		body += `<p class="text-xs text-muted">To remove this link, ask an admin.</p>`
 	case errors.Is(err, users.ErrNotFound):
 		body = `<p class="text-sm text-fg2">Sign in to this muster with your ` + label + ` account.</p>
 <form method="POST" action="` + accountOIDCLinkPath + `" data-step-up-form data-step-up-why="` + html.EscapeString(OIDCLinkWhy()) + `"><button type="submit" id="account-oidc-link" ` + btn + `>Link ` + label + `</button></form>`
@@ -895,30 +931,6 @@ func (s *Server) oidcRecheckPass(ctx context.Context) int {
 	return n
 }
 
-// oidcRecheckSoon re-checks uid's link in the background when it is due: a
-// muster session refresh is the other moment the role is looked at.
-func (s *Server) oidcRecheckSoon(uid int64) {
-	if !s.oidcServed() {
-		return
-	}
-	if _, busy := s.oidc.soon.LoadOrStore(uid, struct{}{}); busy {
-		return
-	}
-	safeGo(s.logger, "oidc: a session refresh's role re-check", func() {
-		defer s.oidc.soon.Delete(uid)
-		if s.oidc.recheckDone != nil {
-			defer s.oidc.recheckDone()
-		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(s.streams.context()), time.Minute)
-		defer cancel()
-		idn, err := s.oidc.Store.IdentityOf(ctx, uid, s.oidc.Provider.Issuer())
-		if err != nil || s.gt.now().Sub(idn.LastCheckedAt) < OIDCRecheckAge {
-			return
-		}
-		s.oidcRecheck(ctx, idn)
-	})
-}
-
 // oidcRecheck re-checks one link and returns what it found ("" when another
 // re-check had claimed it): "ok", a disable reason, or "failed".
 func (s *Server) oidcRecheck(ctx context.Context, due users.Identity) string {
@@ -944,7 +956,7 @@ func (s *Server) oidcRecheck(ctx context.Context, due users.Identity) string {
 	failed := func(reason string) string {
 		record(false, reason)
 		if now.Sub(idn.LastOKAt) > OIDCRecheckGrace {
-			s.oidcDisable(ctx, idn, OIDCDisableCheckFailures, reason)
+			s.oidcLoseAccess(ctx, idn, OIDCDisableCheckFailures, reason)
 			return OIDCDisableCheckFailures
 		}
 		s.logger.Printf("oidc: re-check of user %d failed (%s); within the grace", idn.UserID, reason)
@@ -952,7 +964,7 @@ func (s *Server) oidcRecheck(ctx context.Context, due users.Identity) string {
 	}
 	disable := func(reason, detail string) string {
 		record(false, detail)
-		s.oidcDisable(ctx, idn, reason, detail)
+		s.oidcLoseAccess(ctx, idn, reason, detail)
 		return reason
 	}
 	rt, err := s.oidc.Sealer.Open(idn.UserID, idn.Issuer, idn.Subject, idn.RefreshSealed)
@@ -986,16 +998,88 @@ func (s *Server) oidcRecheck(ctx context.Context, due users.Identity) string {
 	return "ok"
 }
 
-// oidcDisable disables a link's user through the admin's own path
-// (DisableUserAs: the row, the cutoff, every token, the GoTrue ban and the
-// end of every open stream), and records why.
-func (s *Server) oidcDisable(ctx context.Context, idn users.Identity, reason, detail string) {
+// oidcLoseAccess is what a failed re-check does to a link's user (operator
+// decision, "cut SSO only"), one of two branches, audited as which ran:
+//
+//   - oidc.cut: the account has a way in of its OWN — it predates its link
+//     (it was linked from Account, so it signed in with its password or
+//     passkey first), or a first sign-in made it and it has since added a
+//     passkey. Single sign-on is cut and the account is left enabled: every
+//     session is signed out (GoTrue's refresh side, this process's access
+//     tokens and every open stream and terminal, the paired phones and the
+//     queued messages: what Sign out everywhere does), the link is removed and
+//     its refresh token revoked at the provider. Its password and passkeys
+//     still sign it in — an admin's included.
+//   - oidc.disable: the account was made by a first sign-in and has no other
+//     credential (its GoTrue password is random and nobody knows it), so the
+//     link was its only way in: it is DISABLED through the admin's own path
+//     (DisableUserAs). 🔴 A passkey count GoTrue cannot answer is read as
+//     none — the disable — because the provider has just said this person
+//     should not get in.
+//
+// It returns the branch's audit action.
+func (s *Server) oidcLoseAccess(ctx context.Context, idn users.Identity, reason, detail string) string {
 	by := users.Actor{Via: "oidc"}
-	err := s.DisableUserAs(ctx, by, idn.UserID, true)
 	d := map[string]any{"reason": reason, "detail": detail, "subject": idn.Subject}
+	if s.oidcHasOwnCredential(ctx, idn) {
+		err := s.oidcCut(ctx, by, idn)
+		if err != nil {
+			d["error"] = err.Error()
+		}
+		s.oidcAudit(ctx, by, "oidc.cut", idn.UserID, d)
+		s.logger.Printf("oidc: cut user %d's single sign-on (%s: %s); the account stays enabled; err=%v", idn.UserID, reason, detail, err)
+		return "oidc.cut"
+	}
+	err := s.DisableUserAs(ctx, by, idn.UserID, true)
 	if err != nil {
 		d["error"] = err.Error()
 	}
 	s.oidcAudit(ctx, by, "oidc.disable", idn.UserID, d)
 	s.logger.Printf("oidc: disabled user %d (%s: %s) err=%v", idn.UserID, reason, detail, err)
+	return "oidc.disable"
+}
+
+// oidcHasOwnCredential: the link's user can sign in without it (see
+// oidcLoseAccess).
+func (s *Server) oidcHasOwnCredential(ctx context.Context, idn users.Identity) bool {
+	if !idn.CreatedUser {
+		return true
+	}
+	u, err := s.gt.Users.ByID(ctx, idn.UserID)
+	if err != nil || u.GotrueSub == "" {
+		return false
+	}
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	list, err := s.gt.Client.AdminPasskeys(pctx, "muster-server", u.GotrueSub)
+	if err != nil {
+		s.logger.Printf("oidc: counting user %d's passkeys: %v (read as none)", idn.UserID, err)
+		return false
+	}
+	return len(list) > 0
+}
+
+// oidcCut signs idn's user out everywhere and removes the link.
+func (s *Server) oidcCut(ctx context.Context, by users.Actor, idn users.Identity) error {
+	u, err := s.gt.Users.ByID(ctx, idn.UserID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	if u.GotrueSub != "" {
+		if err := s.gt.Client.AdminSignOutEverywhere(ctx, "muster-server", u.GotrueSub); err != nil {
+			errs = append(errs, err)
+		}
+		s.gt.revoke(u.ID, gotrue.Claims{Subject: u.GotrueSub}, gotrue.ScopeGlobal)
+	}
+	if err := s.signedOutEverywhere(ctx, u.ID); err != nil {
+		errs = append(errs, err)
+	}
+	gone, err := s.oidc.Store.UnlinkIdentity(ctx, by, u.ID, idn.Issuer)
+	if err != nil {
+		errs = append(errs, err)
+	} else {
+		s.oidcRevokeStored(ctx, gone)
+	}
+	return errors.Join(errs...)
 }
