@@ -55,6 +55,13 @@ func mdBody(text string, extra string) string {
 	return `{"blocks":[{"type":"markdown","text":` + string(b) + `}]` + extra + `}`
 }
 
+// qBody is mdBody with the question q1 kept on the page, so a viewer can
+// answer every version.
+func qBody(text string, extra string) string {
+	b, _ := json.Marshal(text)
+	return `{"blocks":[{"type":"markdown","text":` + string(b) + `},{"type":"question","id":"q1","label":"Anything?"}]` + extra + `}`
+}
+
 // updatedPushes is how many page_updated pushes page id's owner was sent.
 func (f *pageFixture) updatedPushes(id int64) int {
 	f.srv.WaitForPushes()
@@ -263,7 +270,7 @@ func TestAnAPIPublishAlwaysRollsAtTheCap(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for v := 2; v <= 5; v++ {
-		if w, a := f.publish(t, id, mdBody("run "+strconv.Itoa(v), ""), tok); w.Code != http.StatusCreated || a.Version != v {
+		if w, a := f.publish(t, id, qBody("run "+strconv.Itoa(v), ""), tok); w.Code != http.StatusCreated || a.Version != v {
 			t.Fatalf("publish %d: %d %+v", v, w.Code, a)
 		}
 	}
@@ -273,13 +280,13 @@ func TestAnAPIPublishAlwaysRollsAtTheCap(t *testing.T) {
 	if _, err := f.pages.SetCurrent(f.as(f.owner, authz.ViaSession), id, 3); err != nil {
 		t.Fatal(err)
 	}
-	if w, a := f.publish(t, id, mdBody("run 6", ""), tok); w.Code != http.StatusCreated || a.Version != 6 {
+	if w, a := f.publish(t, id, qBody("run 6", ""), tok); w.Code != http.StatusCreated || a.Version != 6 {
 		t.Fatalf("publish 6: %d %+v", w.Code, a)
 	}
 	if got := held(); got != "6,5,3,1" {
 		t.Fatalf("held %s; want 6,5,3,1 (4 dropped; 3 was current, 1 has a response)", got)
 	}
-	w, a := f.publish(t, id, mdBody("run 7", `,"rolling":false`), tok)
+	w, a := f.publish(t, id, qBody("run 7", `,"rolling":false`), tok)
 	if w.Code != http.StatusBadRequest || !strings.Contains(a.Error, `unknown field "rolling"`) || a.Version != 0 {
 		t.Fatalf("a rolling field: %d %+v; want 400 naming the unknown field", w.Code, a)
 	}
@@ -296,7 +303,7 @@ func TestAnAPIPublishAlwaysRollsAtTheCap(t *testing.T) {
 			}
 		}
 	}
-	w, a = f.publish(t, id, mdBody("run 7", ""), tok)
+	w, a = f.publish(t, id, qBody("run 7", ""), tok)
 	if w.Code != http.StatusConflict || a.ErrorCode != "page_full" || a.Current != 0 || a.Version != 0 {
 		t.Fatalf("a rolling page with nothing to drop: %d %+v; want 409 error_code page_full", w.Code, a)
 	}
