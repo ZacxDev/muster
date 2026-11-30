@@ -24,6 +24,11 @@ import (
 //     and only when NOTHING matches exactly, one typo per word of four or more
 //     letters (a wrong or swapped letter; a missing or extra one from five
 //     letters), at the start of a word. Ranked newest first.
+//   - BOUNDS: a query under 2 characters (folded, trimmed) searches nothing
+//     and says "Type 2 or more letters"; at most 1000 matches are kept, and
+//     the count then says "1000+". Each bubble's folded text is kept between
+//     runs (by its data-msg-id, else the element, while its text is the
+//     same), so a rerun folds only what changed.
 //   - WHAT IT SHOWS: as you type (200ms after the last key) it jumps to the
 //     NEWEST match, which is "1 of M"; ↑ (and Enter) steps to the next OLDER
 //     match, ↓ (and Shift+Enter) to the next newer one, stopping at either
@@ -36,12 +41,19 @@ import (
 //     focus is in the bar, or ✕, closes the bar, clears every highlight and
 //     gives focus back to the ⋯.
 //   - 🔴 STREAMING KEEPS THE CURRENT MATCH: while the bar is open, a change to
-//     the log (a new bubble, a reply growing) re-runs the search 200ms later
-//     WITHOUT jumping. The current match is kept by its bubble and its place
-//     in that bubble's text (a reply only grows at its end), so the count
-//     updates under it — a new match is newer, so the current one's N grows —
-//     and the reader's place is not taken from them. Only a current match
-//     that vanished falls back to the newest, still without scrolling.
+//     the log (a new bubble, a reply growing) re-runs the search 200ms after
+//     the last change — but never more than 1s after the first, so a log
+//     that keeps changing is still searched — WITHOUT jumping. The current
+//     match is kept by its bubble's data-msg-id (an agent page's log redraws
+//     every bubble as a NEW element on a refresh, with the same ids; only a
+//     bubble with no id is kept by the element) and its place in that
+//     bubble's text (a reply only grows at its end), so the count updates
+//     under it — a new match is newer, so the current one's N grows — and
+//     the reader's place is not taken from them. Only a current match that
+//     vanished falls back to the newest, still without scrolling. A reply
+//     still streaming is not a bubble yet: it is searched once it lands.
+//   - A STEP RIGHT AFTER TYPING (Enter inside the 200ms) runs the waiting
+//     search and lands on the newest match; it does not step past it.
 
 // The bar's id and its data marks.
 const (
@@ -130,7 +142,11 @@ var chatSearchScriptSrc = staticJS("chat-search", `
   if (root.musterChatSearchCore && root.muSearch) return;
 
   // ---- The matcher: pure, no DOM. ----
-  var GAP = 60, CAP = 200;
+  // GAP: how far apart two words of one match may be. CAP: matches in one
+  // text. MAX: matches in all (the count then says MAX+). MIN: the shortest
+  // query searched. WAIT/MAXWAIT: the debounce, and the longest a rerun
+  // waits while the log keeps changing.
+  var GAP = 60, CAP = 200, MAX = 1000, MIN = 2, WAIT = 200, MAXWAIT = 1000;
   var MARKS = /[\u0300-\u036f]/g;
   // Letters NFD does not take apart.
   var EXTRA = { '\u00f8': 'o', '\u0142': 'l', '\u0111': 'd', '\u00df': 'ss', '\u00e6': 'ae', '\u0153': 'oe', '\u0131': 'i' };
@@ -202,20 +218,28 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     }
     return out;
   }
-  // search finds q in texts (oldest first): {matches, fuzzy}, each match
-  // {i: its text's index, spans: [[start, end], …] in that text's own
-  // characters}, NEWEST FIRST — the last text first, and in a text its last
-  // match first. Exact matches only; one typo a word only when nothing at all
-  // matched exactly (fuzzy says so).
-  function search(texts, q) {
-    var ws = terms(q), folded = [], res = { matches: [], fuzzy: false };
+  // short: q is too short to search (under MIN characters, folded and trimmed).
+  function short(q) { return fold(q).t.trim().length < MIN; }
+  // search finds q in texts (oldest first): {matches, fuzzy, short, capped},
+  // each match {i: its text's index, spans: [[start, end], …] in that text's
+  // own characters}, NEWEST FIRST — the last text first, and in a text its
+  // last match first. Exact matches only; one typo a word only when nothing
+  // at all matched exactly (fuzzy says so). A query under MIN characters
+  // searches nothing (short); at most MAX matches are kept (capped).
+  // opts.folded: texts already folded (fold(texts[i]), a caller's cache);
+  // an entry missing there is folded here.
+  function search(texts, q, opts) {
+    var ws = terms(q), folded = [], res = { matches: [], fuzzy: false, short: false, capped: false };
     if (!ws.length) return res;
-    for (var i = 0; i < texts.length; i++) folded.push(fold(texts[i]));
+    if (short(q)) { res.short = true; return res; }
+    var pre = (opts && opts.folded) || [];
+    for (var i = 0; i < texts.length; i++) folded.push(pre[i] || fold(texts[i]));
     function pass(fuzzy) {
       var out = [];
       for (var i = folded.length - 1; i >= 0; i--) {
         var f = folded[i], os = occurrences(f.t, ws, fuzzy);
         for (var j = os.length - 1; j >= 0; j--) {
+          if (out.length >= MAX) { res.capped = true; return out; }
           out.push({ i: i, spans: os[j].map(function (s) { return [f.at[s[0]], f.end[s[1] - 1]]; }) });
         }
       }
@@ -225,7 +249,34 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     if (!res.matches.length) { res.matches = pass(true); res.fuzzy = res.matches.length > 0; }
     return res;
   }
-  var core = { fold: fold, terms: terms, occurrences: occurrences, search: search, GAP: GAP };
+  // keepAt is where the match keyed key ({id, el, at}: its bubble's
+  // data-msg-id — or, with none, the bubble element — and where in its text
+  // it starts) is in ms, or -1. By id first: an agent page's log redraws
+  // every bubble as a new element on a refresh, with the same ids.
+  function keepAt(ms, key) {
+    if (!key) return -1;
+    for (var i = 0; i < ms.length; i++) {
+      var m = ms[i];
+      if (m.spans[0][0] !== key.at) continue;
+      if (key.id ? m.id === key.id : m.el === key.el) return i;
+    }
+    return -1;
+  }
+  // wait is how long a rerun of the log's changes waits, the first of them
+  // seen at since, now now: WAIT after the last change, but never later than
+  // MAXWAIT after the first, so a log that keeps changing is still searched.
+  function wait(since, now) { return Math.max(0, Math.min(WAIT, since + MAXWAIT - now)); }
+  // stepTo is the match to show after a step of d (1 older, -1 newer) from
+  // cur among n; typed: the step flushed a search still waiting on typing,
+  // which landed on the newest — the step is spent on that, and moves no
+  // further.
+  function stepTo(cur, d, n, typed) {
+    if (typed) return n ? 0 : -1;
+    var to = cur + d;
+    return to < 0 || to >= n ? cur : to;
+  }
+  var core = { fold: fold, terms: terms, occurrences: occurrences, search: search, short: short, keepAt: keepAt, wait: wait, stepTo: stepTo,
+    GAP: GAP, MAX: MAX, MIN: MIN, WAIT: WAIT, MAXWAIT: MAXWAIT };
   root.musterChatSearchCore = core;
   if (typeof document === 'undefined' || root.muSearch) return;
 
@@ -234,7 +285,19 @@ var chatSearchScriptSrc = staticJS("chat-search", `
   var reduce = root.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');
   var BLOCK = 'p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,td,th,tr,div,ul,ol,table,details,summary';
   var SKIP = 'button,script,style,[aria-hidden="true"]';
-  var st = { bar: null, opener: null, ms: [], cur: -1, key: null, timer: 0, keep: true, watch: null, flash: null };
+  var st = { bar: null, opener: null, ms: [], cur: -1, key: null, timer: 0, since: 0, keep: true, watch: null, flash: null, capped: false, short: false };
+  // The folded text of each bubble (and index prompt) last searched, by its
+  // data-msg-id (or id) — else by the element — so a rerun folds only what
+  // changed: an entry is reused while its text is the same.
+  var byId = {}, byEl = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function idOf(el) { return el.getAttribute('data-msg-id') || el.id || ''; }
+  function folded(key, el, text) {
+    var c = key ? byId[key] : (byEl && byEl.get(el));
+    if (c && c.len === text.length && c.text === text) return c.f;
+    c = { len: text.length, text: text, f: core.fold(text) };
+    if (key) byId[key] = c; else if (byEl) byEl.set(el, c);
+    return c.f;
+  }
 
   function part(bar, n) { return bar.querySelector('[data-chat-search-part="' + n + '"]'); }
   function logOf(bar) { return document.getElementById(bar.getAttribute('data-chat-search-log') || ''); }
@@ -292,7 +355,8 @@ var chatSearchScriptSrc = staticJS("chat-search", `
   }
   function count() {
     var bar = st.bar, q = part(bar, 'input').value, M = st.ms.length;
-    part(bar, 'count').textContent = M ? (st.cur + 1) + ' of ' + M : (q.trim() ? 'No matches' : '');
+    part(bar, 'count').textContent = st.short ? 'Type 2 or more letters' :
+      M ? (st.cur + 1) + ' of ' + M + (st.capped ? '+' : '') : (q.trim() ? 'No matches' : '');
     part(bar, 'older').disabled = !(M && st.cur < M - 1);
     part(bar, 'newer').disabled = !(M && st.cur > 0);
   }
@@ -318,16 +382,18 @@ var chatSearchScriptSrc = staticJS("chat-search", `
   function show(i, scroll) {
     st.cur = i;
     var m = st.ms[i];
-    st.key = m ? { el: m.el, at: m.spans[0][0] } : null;
+    st.key = m ? { id: m.id, el: m.el, at: m.spans[0][0] } : null;
     paint();
     count();
     if (scroll) go(m);
   }
+  // step moves d (1 older, -1 newer). A search still waiting on typing is
+  // run first, and lands on the newest: that is this step (stepTo).
   function step(d) {
-    if (st.timer) { clearTimeout(st.timer); st.timer = 0; run(st.keep); }
-    var n = st.cur + d;
-    if (n < 0 || n >= st.ms.length) return;
-    show(n, true);
+    var typed = false;
+    if (st.timer) { clearTimeout(st.timer); st.timer = 0; typed = !st.keep; run(st.keep); }
+    var n = core.stepTo(st.cur, d, st.ms.length, typed);
+    if (n !== st.cur) show(n, true);
   }
 
   // earlierList draws the index's prompts that match but are not on the page.
@@ -365,25 +431,33 @@ var chatSearchScriptSrc = staticJS("chat-search", `
       var el = it.id ? document.getElementById(it.id) : null;
       if (!(el && log && log.contains(el))) earlier.push(it);
     });
-    var E = earlier.length;
-    var res = core.search(earlier.map(function (it) { return it.text || ''; }).concat(infos.map(function (x) { return x.text; })), q);
+    var E = earlier.length, ids = bs.map(idOf);
+    var texts = earlier.map(function (it) { return it.text || ''; }).concat(infos.map(function (x) { return x.text; }));
+    var pre = texts.map(function (t, i) { return i < E ? folded('index:' + (earlier[i].id || i), null, t) : folded(ids[i - E], bs[i - E], t); });
+    var res = core.search(texts, q, { folded: pre });
     var ms = [], gone = [], seen = {};
     res.matches.forEach(function (m) {
       if (m.i < E) { if (!seen[m.i]) { seen[m.i] = true; gone.push(earlier[m.i]); } return; }
-      ms.push({ el: bs[m.i - E], info: infos[m.i - E], spans: m.spans });
+      ms.push({ el: bs[m.i - E], id: ids[m.i - E], info: infos[m.i - E], spans: m.spans });
     });
     st.ms = ms;
+    st.capped = res.capped;
+    st.short = res.short;
     part(bar, 'page-only').hidden = !!idx || !q.trim();
     earlierList(gone);
-    var at = -1;
-    if (keep && st.key) for (var i = 0; i < ms.length; i++) if (ms[i].el === st.key.el && ms[i].spans[0][0] === st.key.at) { at = i; break; }
+    var at = keep ? core.keepAt(ms, st.key) : -1;
     if (at >= 0) { show(at, false); return; }
     show(ms.length ? 0 : -1, !keep);
   }
+  // schedule runs the search WAIT after the last call; a rerun the log's
+  // changes asked for (keep) waits no longer than MAXWAIT after the first of
+  // them (core.wait), so a reply streaming faster than WAIT is still searched.
   function schedule(keep) {
+    var now = Date.now();
+    if (!st.timer) st.since = now;
     st.keep = st.keep && keep;
     if (st.timer) clearTimeout(st.timer);
-    st.timer = setTimeout(function () { run(st.keep); }, 200);
+    st.timer = setTimeout(function () { run(st.keep); }, st.keep ? core.wait(st.since, now) : core.WAIT);
   }
 
   function open(bar, opener) {
@@ -406,7 +480,7 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     var bar = st.bar, opener = st.opener;
     if (st.timer) clearTimeout(st.timer);
     if (st.watch) st.watch.disconnect();
-    st.timer = 0; st.watch = null; st.ms = []; st.cur = -1; st.key = null; st.keep = true;
+    st.timer = 0; st.watch = null; st.ms = []; st.cur = -1; st.key = null; st.keep = true; st.capped = false; st.short = false;
     clearMarks();
     if (st.flash) { st.flash.removeAttribute('data-flash'); st.flash = null; }
     if (bar) {

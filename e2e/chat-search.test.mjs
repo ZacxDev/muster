@@ -102,3 +102,77 @@ test('it is deterministic', () => {
   const texts = ['a deploy', 'b deploy deploy', 'c'];
   assert.deepEqual(plain(core.search(texts, 'deploy')), plain(core.search(texts, 'deploy')));
 });
+
+test('a query under two characters, folded and trimmed, searches nothing and says so', () => {
+  const texts = ['a b é ab', 'abc'];
+  for (const q of ['a', ' a ', 'é', 'É ']) {
+    const r = plain(core.search(texts, q));
+    assert.deepEqual([r.matches, r.short], [[], true], JSON.stringify(q));
+  }
+  const two = plain(core.search(texts, 'ab'));
+  assert.equal(two.short, false);
+  assert.deepEqual(two.matches.map((x) => x.i), [1, 0]);
+  assert.equal(core.MIN, 2);
+});
+
+test('at most MAX (1000) matches are kept, and capped says there were more', () => {
+  assert.equal(core.MAX, 1000);
+  const word = (n) => Array(n).fill('fix').join(' ');
+  // 5 texts × 200 (the per-text cap) = exactly 1000: all kept, not capped.
+  const exact = plain(core.search(Array(5).fill(word(200)), 'fix'));
+  assert.deepEqual([exact.matches.length, exact.capped], [1000, false]);
+  // 6 × 200 = 1200: 1000 kept, the newest first, capped.
+  const over = plain(core.search(Array(6).fill(word(200)), 'fix'));
+  assert.deepEqual([over.matches.length, over.capped], [1000, true]);
+  assert.equal(over.matches[0].i, 5, 'the newest are the ones kept');
+});
+
+test('texts folded ahead (a cache) give the same answer as folding here', () => {
+  const texts = ['Café one', 'plain cafe', 'CAFE three'];
+  const pre = texts.map((t) => core.fold(t));
+  assert.deepEqual(plain(core.search(texts, 'cafe', { folded: pre })), plain(core.search(texts, 'cafe')));
+  // The cache IS what is searched (not folded again): a stale entry shows.
+  assert.deepEqual(plain(core.search(['cafe'], 'cafe', { folded: [core.fold('other words')] }).matches), []);
+  // A missing cache entry is folded on the spot.
+  assert.deepEqual(plain(core.search(texts, 'cafe', { folded: [pre[0]] })), plain(core.search(texts, 'cafe')));
+});
+
+test('the current match survives the log redrawing every bubble as a new element with the same data-msg-id', () => {
+  const texts = ['deploy one', 'deploy two', 'deploy three'];
+  const ids = ['11', '12', '13'];
+  const draw = () => texts.map((_, i) => ({ id: ids[i] })); // fresh "elements" each time
+  const matches = (els) => plain(core.search(texts, 'deploy').matches).map((m) => ({ el: els[m.i], id: els[m.i].id, spans: m.spans }));
+  const before = matches(draw());
+  const cur = 1; // the reader stepped to the second newest
+  const key = { id: before[cur].id, el: before[cur].el, at: before[cur].spans[0][0] };
+  const after = matches(draw()); // every element replaced
+  assert.equal(core.keepAt(after, key), cur, 'the same match, by id');
+  assert.equal(after.length, before.length, 'the count is the same');
+  // A bubble with no id is kept by its element: the same element is found,
+  // a replaced one is not.
+  const bare = { id: '', el: after[cur].el, at: key.at };
+  const noIds = after.map((m) => ({ ...m, id: '' }));
+  assert.equal(core.keepAt(noIds, bare), cur);
+  assert.equal(core.keepAt(noIds.map((m) => ({ ...m, el: {} })), bare), -1);
+  assert.equal(core.keepAt(after, null), -1);
+});
+
+test('a rerun of the log waits 200ms after the last change, but never more than 1s after the first', () => {
+  assert.equal(core.wait(0, 0), 200);
+  assert.equal(core.wait(0, 500), 200);
+  assert.equal(core.wait(0, 900), 100);
+  assert.equal(core.wait(0, 1000), 0);
+  assert.equal(core.wait(0, 5000), 0);
+});
+
+test('a step that runs a search still waiting on typing lands on the newest, and does not step past it', () => {
+  // Typing pending: Enter (older) and Shift+Enter (newer) both land on 0.
+  assert.equal(core.stepTo(0, 1, 5, true), 0);
+  assert.equal(core.stepTo(0, -1, 5, true), 0);
+  assert.equal(core.stepTo(-1, 1, 0, true), -1, 'no matches: nothing');
+  // Otherwise a step moves one, and stops at either end.
+  assert.equal(core.stepTo(0, 1, 5, false), 1);
+  assert.equal(core.stepTo(4, 1, 5, false), 4);
+  assert.equal(core.stepTo(0, -1, 5, false), 0);
+  assert.equal(core.stepTo(3, -1, 5, false), 2);
+});

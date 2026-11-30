@@ -387,7 +387,10 @@ bar) or **✕** closes the bar and clears the highlights.
   to. Where there is no such list (an agent's page), the bar says only the
   messages on this page are searched.
 - New messages arriving while the bar is open are searched as they come, and
-  the match you are on stays put: the count grows around it.
+  the match you are on stays put: the count grows around it. A reply the
+  agent is still writing is searched once it has landed as a message.
+- Type at least 2 letters. At most 1000 matches are counted; past that the
+  count says "1000+".
 - The highlights do not change the messages themselves. A browser without the
   highlight feature scrolls to the matching message and flashes it instead.
 
