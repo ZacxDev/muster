@@ -1982,6 +1982,65 @@ for (const vp of ROUND_VIEWPORTS) {
   });
 }
 
+// --- LINKS IN A PAGE (docs/pages.md#links-in-a-markdown-block) ---
+// A markdown block's links are drawn inside the sandboxed frame, which may
+// open no window of its own. A plain click on each — a path naming a muster
+// route and an https address — is sent to the shell, which checks it and opens
+// a NEW tab at that address (pageOpenJS); the owner's own tab stays on the
+// page. The https address is answered by a route on the context, so the step
+// needs no network. Then the shell's check itself, over a table of addresses,
+// in this browser's own URL parser.
+test('a plain click on a link in a page opens it in a new tab through the shell, which opens only http(s) and muster routes', async ({ browser }) => {
+  const target = await call('page_create', { title: 'Link target ' + stamp, blocks: [{ type: 'markdown', text: 'the target' }] });
+  expect(target.isError, JSON.stringify(target.body)).toBe(false);
+  const tid = target.body.page_id as number;
+  const ext = 'https://example.com/e2e-page-link-' + stamp;
+  const made = await call('page_create', {
+    title: 'Links ' + stamp,
+    blocks: [{ type: 'markdown', text: `[to the target](/pages/${tid}/view) · [outside](${ext})` }],
+  });
+  expect(made.isError, JSON.stringify(made.body)).toBe(false);
+  const id = made.body.page_id as number;
+  await asOwner(browser, ROUND_VIEWPORTS[1], async (page) => {
+    const ctx = page.context();
+    await ctx.route(ext, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>outside</p>' }));
+    const view = origin + `/pages/${id}/view`;
+    await page.goto(view);
+    const frame = page.frameLocator('iframe#page');
+    const internal = frame.locator('a', { hasText: 'to the target' });
+    await expect(internal).toHaveAttribute('href', `/pages/${tid}/view`);
+    for (const [link, want] of [[internal, origin + `/pages/${tid}/view`], [frame.locator('a', { hasText: 'outside' }), ext]] as const) {
+      const opened = ctx.waitForEvent('page');
+      await link.click();
+      const tab = await opened;
+      await tab.waitForURL(want);
+      expect(tab.url(), "the new tab is at the link's address").toBe(want);
+      expect(page.url(), "the owner's own tab did not move").toBe(view);
+      await tab.close();
+    }
+    const table: [string, string | null][] = [
+      [`/pages/${tid}/view`, origin + `/pages/${tid}/view`],
+      ['/tasks?x=1#y', origin + '/tasks?x=1#y'],
+      ['https://example.com/a?b=1', 'https://example.com/a?b=1'],
+      ['javascript:alert(1)', null],
+      ['JaVaScRiPt:alert(1)', null],
+      ['data:text/html,hi', null],
+      ['//evil.example/x', null],
+      ['/\\evil.example', null],
+      ['/usr/src/x/render.go', null],
+      ['/owner/repo/pull/3', null],
+      ['/%2F%2Fevil.example', null],
+      ['/pages/a b', null],
+      ['/', null],
+    ];
+    const got = await page.evaluate((hs) => {
+      const f = (window as unknown as { __musterPageHref: (h: string) => string | null }).__musterPageHref;
+      return hs.map((h) => f(h));
+    }, table.map(([h]) => h));
+    expect(got, "the shell's open check, address by address").toEqual(table.map(([, w]) => w));
+  });
+});
+
 // --- THE GALLERY BLOCK (internal/pages gallery.go; docs/pages.md#gallery) ---
 // A mirrored session attaches six real PNGs (each a different width, so which
 // one is on screen is measurable) and publishes a gallery of them. Every

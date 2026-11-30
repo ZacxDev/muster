@@ -157,9 +157,23 @@ the tests). What they buy:
   cap. Even if `connect-src` were lost, a cookie-carrying write from an opaque
   origin is refused by `requireSameOrigin` (`Origin: null`), and a read is
   unreadable (no CORS is ever answered for `null`).
-- **No `allow-top-navigation`, `allow-popups`, `allow-modals`,
-  `allow-downloads`**: page script cannot navigate the viewer's tab away or
-  open windows.
+- **No `allow-top-navigation` (of any kind), `allow-popups`,
+  `allow-modals`, `allow-downloads`**: page script cannot navigate the
+  viewer's tab away, open a window, show a dialog or download a file.
+- **A link still opens — through the shell.** The SDK holds back a trusted
+  click (a modified or middle click too) on an anchor whose `href` is
+  `http(s)` or a `/path` and posts `{op: "open", href}` on its private port.
+  The shell opens it with `window.open(url, "_blank",
+  "noopener,noreferrer")` only if it is an absolute `http(s)` URL or a path
+  whose first segment is one of muster's browser routes (the set the server
+  derives from its own route registration, `internal/siteroutes`), resolved
+  against muster's origin and still on it; anything else is dropped. The
+  browser opens a tab only from a user's click, so a message page script
+  forges opens nothing. **No network** stays true: the page still makes no
+  request; the new tab is the browser's own navigation, outside the frame.
+- The frame's `sandbox` attribute and the header carry the **same** flags
+  (`pages.ContentSandbox`): a browser applies their intersection, so a flag in
+  only one of them would be a flag the page does not have.
 - **`frame-ancestors 'self'`**: only muster's shell may frame it. `'self'`
   is the origin of the response's URL, not the sandboxed document's opaque
   one, so the shell on muster's origin may frame it (measured in Chromium by

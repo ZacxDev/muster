@@ -9,6 +9,7 @@ import (
 
 	g "maragu.dev/gomponents"
 
+	"github.com/ZacxDev/muster/internal/siteroutes"
 	"github.com/ZacxDev/muster/internal/textplain"
 )
 
@@ -31,7 +32,8 @@ import (
 // Supported: bold (**x**), italic (*x* / _x_, the `_` form never intra-word), inline code (`x`), fenced code
 // blocks (```lang … ```), blockquotes (> …), bullet lists (- / *), ordered
 // lists (1.), ATX headings (# … ######), thematic breaks (--- / *** / ___),
-// bare-URL autolinks, GFM pipe tables, and paragraphs.
+// links ([text](url) — url http(s) or a /path naming a muster route), bare http(s) URL
+// autolinks (never a bare /path), GFM pipe tables, and paragraphs.
 // Anything else degrades to escaped paragraph text — never to raw HTML.
 
 var (
@@ -80,6 +82,8 @@ var (
 	// Case-insensitive so HTTPS:// etc. still pass; the escaped URL's scheme is
 	// scheme:// ASCII, unaffected by mdEscape.
 	mdHTTPScheme = regexp.MustCompile(`(?i)^https?://`)
+	// The other URL shape a link may have is a SITE-RELATIVE path (/pages/12/view):
+	// mdSiteRelative, not a regex.
 	// mdBareURL matches a BARE http(s) URL — one an author wrote without
 	// [text](url) around it. Agents paste pull-request and issue links into task
 	// bodies and comments constantly.
@@ -199,6 +203,11 @@ type mdOpts struct {
 	doc bool
 	mc  *mentionCtx
 	ask bool
+	// upstream: the text was written for ANOTHER site (a GitHub, HQ or ClickUp
+	// comment a plugin mirrored; a write queued to go there). A site-relative
+	// path in it (/owner/repo/pull/3) names a page of THAT site, not muster, so
+	// it is not linked (mdLinkify); http(s) links are.
+	upstream bool
 }
 
 // esc is this render's escape of one piece of author text: mdEscape, or — for
@@ -409,11 +418,27 @@ func mdUnderCloses(s string, j int) bool {
 	return true
 }
 
-// mdLinkify turns `[text](url)` into an anchor — but ONLY for http(s) URLs. The
-// input is already mdEscape'd, so text+url cannot inject markup; we additionally
-// gate the scheme so a `javascript:`/`data:`/relative URL never becomes an href
-// (it degrades to the original literal `[text](url)` text instead). target=_blank
+// mdSiteRelative reports whether href (already mdEscape'd) is a path on this
+// server that names one of muster's own routes: siteroutes.IsPath, the ONE
+// rule (exactly one `/`, then neither `/` nor `\`, no control character, and a
+// first segment the server registers as a browser route). /pages/12/view is a
+// link; /usr/src/x and /owner/repo/pull/3 are not, since muster serves no
+// such route. Escaping cannot change the answer: it only rewrites & < > " ',
+// none of which is in a route's first segment.
+func mdSiteRelative(href string) bool { return siteroutes.IsPath(href) }
+
+// mdLinkify turns `[text](url)` into an anchor — but ONLY for an http(s) URL or a
+// site-relative path (mdSiteRelative). The input is already mdEscape'd, so
+// text+url cannot inject markup; we additionally gate the URL so a
+// `javascript:`/`data:`/`mailto:`/protocol-relative URL never becomes an href (it
+// degrades to the original literal `[text](url)` text instead). target=_blank
 // + rel=noopener is the safe new-tab pattern (no window.opener back-reference).
+//
+// A site-relative link opens in a new tab like any other: the renderer draws
+// chat, where following a link in place would take the operator out of the
+// conversation (in the chief's panel, out of the page the panel sits on) — the
+// same reason a page's crumbs open a new tab when the page is framed in a
+// session's panel (pages.Shell, Embed).
 // The WHOLE anchor is stashed, with emphasis applied to the label first.
 //
 // Stashing only the opening tag (an earlier attempt) left link LABELS exposed to
@@ -433,9 +458,10 @@ func mdLinkify(escaped string, v *mdVault, o mdOpts) string {
 			return m
 		}
 		text, href := g[1], g[2]
-		if !mdHTTPScheme.MatchString(href) || strings.Contains(href, askHiddenSep) {
-			// Not an http(s) link (or one holding a flagged code point: ask
-			// text's token) → leave the literal markdown text (inert).
+		if !(mdHTTPScheme.MatchString(href) || (!o.upstream && mdSiteRelative(href))) || strings.Contains(href, askHiddenSep) {
+			// Neither an http(s) link nor a site-relative one (or one holding a
+			// flagged code point: ask text's token) → leave the literal markdown
+			// text (inert).
 			return m
 		}
 		return v.stash(mdAnchor(href, mdEmphasis(text)) + o.clip(href) + o.linkHost(href, text))
@@ -447,6 +473,23 @@ func mdLinkify(escaped string, v *mdVault, o mdOpts) string {
 // directly.
 func renderMarkdown(src string) g.Node {
 	return g.Raw(markdownHTML(src))
+}
+
+// taskBodyMarkdown is a task's body: a referenced task's (upstream, true) is
+// the upstream record's own text, synced into the body (notes pgstore_refs),
+// so it renders as upstream text; any other task's is muster's.
+func taskBodyMarkdown(body string, upstream bool) g.Node {
+	if upstream {
+		return renderUpstreamMarkdown(body)
+	}
+	return renderMarkdown(body)
+}
+
+// renderUpstreamMarkdown is renderMarkdown for text written for ANOTHER site
+// (mdOpts.upstream): its site-relative paths stay text, since they name a
+// page of that site, and muster would open its own page of the same path.
+func renderUpstreamMarkdown(src string) g.Node {
+	return g.Raw(markdownRenderOpts(src, mdOpts{upstream: true}))
 }
 
 // renderMarkdownWith is renderMarkdown, linking the mentions mx resolves
