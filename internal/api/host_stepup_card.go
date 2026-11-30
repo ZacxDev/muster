@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/attention"
@@ -209,6 +210,9 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 			route = s.stepUpRouteWhere(ctx, host, args)
 		}
 		card.Title, card.Preview, card.About = stepUpToolSummary(name, args, what, held, route)
+		if name == pluginContentSetDecideTool {
+			s.stepUpContentSetCard(ctx, args, card)
+		}
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
 		}
@@ -319,6 +323,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Officer      string      `json:"officer"`
 		Kind         string      `json:"kind"`
 		SubjectKey   string      `json:"subject_key"`
+		SetID        json.Number `json:"set_id"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
@@ -370,6 +375,12 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		return "Queue work for an officer?", "Queue an item of kind " + fence.Cut(strings.TrimSpace(in.Kind), 64) + ", subject " +
 				fence.Cut(strings.TrimSpace(in.SubjectKey), 128) + ", as your own (a spent daily budget does not hold it back).",
 			"For officer " + fence.Cut(strings.TrimSpace(in.Officer), 64)
+	case pluginContentSetDecideTool:
+		if approve {
+			return "Approve a content set?", "Approve content set #" + in.SetID.String() + ": its officer may then post each of its entries on its day " +
+				"with no click, once the entry's media are bound and its veto window has passed.", "Content set #" + in.SetID.String()
+		}
+		return "Reject a content set?", "Reject content set #" + in.SetID.String() + ".", "Content set #" + in.SetID.String()
 	case pluginOutboundBatchDecideTool:
 		n := distinctIDs(in.ApproveIDs)
 		entries := "entries"
@@ -993,4 +1004,30 @@ func stepUpFeedHTML(c *attention.StepUpCard) string {
 	}
 	b.WriteString("</div>\n")
 	return b.String()
+}
+
+// stepUpContentSetCard fills a plugin_content_set_decide card's preview with
+// what the decision covers, read from the set the call names: its title, its
+// officer, how many entries, the veto window and the expiry — so the phone
+// shows what a standing approval approves, not only its number. A set that
+// cannot be read leaves the summary as it is.
+func (s *Server) stepUpContentSetCard(ctx context.Context, args string, card *attention.StepUpCard) {
+	var in struct {
+		SetID int64 `json:"set_id"`
+	}
+	ps, ok := s.contentStore()
+	if json.Unmarshal([]byte(orEmptyJSON(args)), &in) != nil || in.SetID <= 0 || !ok {
+		return
+	}
+	cs, err := ps.ContentSet(ctx, in.SetID)
+	if err != nil {
+		return
+	}
+	card.Preview = contentSetStepUpPreview(cs) + " " + card.Preview
+}
+
+// contentSetStepUpPreview is set cs as a step-up card describes it.
+func contentSetStepUpPreview(cs plugins.ContentSet) string {
+	return fmt.Sprintf("%q by %s: %d scheduled posts, a %d-hour veto window after media are bound, until %s.",
+		textplain.Title(cs.Title), cs.Officer, len(cs.Entries), cs.VetoHours, cs.ExpiresAt.UTC().Format(time.DateOnly))
 }

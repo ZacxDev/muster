@@ -422,6 +422,8 @@ func postDraftToolDef() agents.ToolDef {
 				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
 					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
+			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
+				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
 			"project": strProp("Optional: the project this draft belongs to, as your plugin names it — 1-64 lower-case letters, digits and '-', " +
 				"starting with a letter or digit (\"example-launch\"). The plugin is told it with the draft; anything else is refused. Omit it for none."),
 			"context": replyContextSchema(map[string]any{
@@ -490,6 +492,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Reason     string          `json:"reason"`
 		// A reply's context (plugins reply_context.go): what it answers.
 		Context json.RawMessage `json:"context"`
+		// The content entry a post is filed for (content_sets.go).
+		ContentEntry int64 `json:"content_entry"`
 		// The project the draft belongs to (plugins NewOutbound.Project).
 		Project string `json:"project"`
 	}
@@ -506,7 +510,7 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
 		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
-		Project: in.Project}
+		ContentEntry: in.ContentEntry, Project: in.Project}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).
@@ -541,6 +545,11 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	if n.ItemID != nil {
 		out["item"] = fmt.Sprintf("item %d now waits on this draft with no holder: do not complete or release it. muster completes it when the post goes out, "+
 			"or closes it and queues a draft.refused item if the draft is refused, rejected or expires.", *n.ItemID)
+	}
+	if d.ContentEntryID != nil {
+		out["content_entry"] = *d.ContentEntryID
+		out["content_set"] = "filed for a content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
+			"if every rule of its approved set holds; otherwise it waits for your owner like any draft."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))
