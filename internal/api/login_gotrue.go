@@ -264,23 +264,23 @@ func (s *Server) registerAccountRoutes(mux Mux) {
 // sign-in form. The test is the principal requireSession attached, so a
 // caller cannot pick the wrong one: TestANoticeHasTheNavOnlyForASignedInReader.
 //
-// sheet, when given, is an ⓘ beside the sentence: where the exact detail (a
-// setting, a variable) goes, never in the sentence itself.
-func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, heading, body string, sheet ...ui.InfoSheet) {
-	s.renderNoticeAction(w, r, code, heading, body, noticeAction{}, sheet...)
-}
-
-// noticeAction is a notice's one way on: a plain same-origin link (no script,
-// so the pages' CSP has nothing to allow). The zero value draws none.
-type noticeAction struct {
-	ID, Href, Text string
-}
-
-// renderNoticeAction is renderNotice with act drawn under the sentence.
-func (s *Server) renderNoticeAction(w http.ResponseWriter, r *http.Request, code int, heading, body string, act noticeAction, sheet ...ui.InfoSheet) {
+// extra (at most one) adds to the sentence. Its Sheet, when given, is an ⓘ
+// beside it: where the exact detail (a setting, a variable) goes, never in the
+// sentence itself. Its Action, when given, is the notice's one way on, a link
+// under it.
+//
+// 🔴 renderNotice stays the ONE function that writes a notice: the document
+// ledger (TestEveryAPIDocumentIsNavOrNamedBare) names it, so a variant that
+// writes on its own would be a second, unledgered writer.
+func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, heading, body string, extra ...noticeExtra) {
+	var sheet ui.InfoSheet
+	var act noticeAction
+	if len(extra) > 0 {
+		sheet, act = extra[0].Sheet, extra[0].Action
+	}
 	line := `<p class="text-sm text-fg2">` + html.EscapeString(body) + `</p>`
-	if len(sheet) > 0 && sheet[0].ID != "" {
-		line = `<div class="flex items-center gap-1">` + line + ui.InfoSheetHTML(sheet[0]) + `</div>`
+	if sheet.ID != "" {
+		line = `<div class="flex items-center gap-1">` + line + ui.InfoSheetHTML(sheet) + `</div>`
 	}
 	if act.Href != "" {
 		line += `
@@ -296,6 +296,18 @@ func (s *Server) renderNoticeAction(w http.ResponseWriter, r *http.Request, code
 		return
 	}
 	writeAuthDocument(w, code, s.uiBrand(r.Context()), heading, inner)
+}
+
+// noticeExtra is what a notice may carry beside its sentence (renderNotice).
+type noticeExtra struct {
+	Sheet  ui.InfoSheet
+	Action noticeAction
+}
+
+// noticeAction is a notice's one way on: a plain same-origin link (no script,
+// so the pages' CSP has nothing to allow). The zero value draws none.
+type noticeAction struct {
+	ID, Href, Text string
 }
 
 // --- sign-in ------------------------------------------------------------------

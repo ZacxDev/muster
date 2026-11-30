@@ -138,10 +138,9 @@ const (
 )
 
 // OIDCNoOffline is the refusal of a sign-in the provider answered with no
-// refresh token. The usual cause is the person, not the deployment: a provider
-// whose consent page offers offline access as an opt-in (Civitai's "Stay
-// connected while you're away", unticked by default) issues none when it is
-// left off. So it asks them to try again and allow it; an admin only when the
+// refresh token. The usual cause is the person, not the deployment: some
+// providers' consent pages make offline access an opt-in checkbox, unticked by
+// default, and issue no refresh token when it is left off. So it asks them to try again and allow it; an admin only when the
 // provider never offers it. The page carries a Try again link
 // (oidcRetryAction).
 func OIDCNoOffline(label string) string {
@@ -609,7 +608,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.renderNoticeAction(w, r, code, "Sign-in with "+s.oidc.Label+" did not complete", msg, act)
+		s.renderNotice(w, r, code, "Sign-in with "+s.oidc.Label+" did not complete", msg, noticeExtra{Action: act})
 	}
 	refuse := func(code int, msg string) { refuseWith(code, msg, noticeAction{}) }
 	fl, ok := s.oidc.flows.take(q.Get("state"), now)
