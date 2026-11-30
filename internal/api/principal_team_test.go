@@ -206,6 +206,11 @@ var publicRouteTeamGuard = map[string]string{
 	"POST /login/app/redeem": guardSignIn,
 	"GET /auth/qr":           guardNoIdentity,
 	"POST /auth/qr":          guardNoIdentity,
+	// Single sign-on: the start only sends a signed-out browser to the
+	// provider; the callback signs in the user a link names (users.ByID,
+	// persons only) or makes a member, a person.
+	"GET /auth/oidc/start":    guardNoIdentity,
+	"GET /auth/oidc/callback": guardSignIn,
 	// Pairing is started by an ANONYMOUS caller naming its owner by email or
 	// display name — a team's name is one — so the owner lookup finds persons
 	// only (users.PersonIDs): a team's name yields a decoy

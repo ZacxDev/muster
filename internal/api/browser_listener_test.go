@@ -53,6 +53,7 @@ var wantBrowserOpen = map[string]bool{
 	"POST /auth/clear-caches": true,
 	"POST /login/app":         true, "GET /login/app/status": true, "POST /login/app/redeem": true,
 	"GET /auth/qr": true, "POST /auth/qr": true,
+	"GET /auth/oidc/start": true, "GET /auth/oidc/callback": true,
 	"GET /static/": true, "GET /sw.js": true, "GET /manifest.webmanifest": true,
 	"GET /favicon.ico": true, "GET /apple-touch-icon.png": true, "GET /apple-touch-icon-precomposed.png": true,
 	"GET /api/instance":   true,

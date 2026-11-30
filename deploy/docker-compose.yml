@@ -184,7 +184,7 @@ services:
   muster:
     # MUSTER_IMAGE exists so a locally built image can be tested with this
     # exact file; leave it unset to run the published release.
-    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.308.0}
+    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.310.0}
     restart: unless-stopped
     depends_on:
       # The secrets directory is muster's (see secrets-owner).
@@ -325,6 +325,13 @@ services:
       MUSTER_AUTH_MODE: ${MUSTER_AUTH_MODE:-}
       MUSTER_GOTRUE_URL: ${MUSTER_GOTRUE_URL:-}
       MUSTER_GOTRUE_JWT_SECRET: ${MUSTER_GOTRUE_JWT_SECRET:-}
+      # Single sign-on (docs/auth.md#single-sign-on), gotrue mode only.
+      MUSTER_OIDC_ISSUER: ${MUSTER_OIDC_ISSUER:-}
+      MUSTER_OIDC_CLIENT_ID: ${MUSTER_OIDC_CLIENT_ID:-}
+      MUSTER_OIDC_CLIENT_SECRET: ${MUSTER_OIDC_CLIENT_SECRET:-}
+      MUSTER_OIDC_REQUIRED_ROLE: ${MUSTER_OIDC_REQUIRED_ROLE:-}
+      MUSTER_OIDC_ROLES_CLAIM: ${MUSTER_OIDC_ROLES_CLAIM:-}
+      MUSTER_OIDC_LABEL: ${MUSTER_OIDC_LABEL:-}
       # The browser listener, in every auth mode: the port `ports:` above
       # publishes on MUSTER_BIND (the only one in accounts mode that serves a
       # browser).
@@ -490,7 +497,7 @@ services:
   # --- dictation, GPU (profile stt-cohere) ----------------------------------
   stt-cohere:
     profiles: ["stt-cohere"]
-    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.308.0}
+    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.310.0}
     restart: unless-stopped
     environment:
       # muster's MUSTER_STT_TOKEN is this server's bearer: one value, both sides.
@@ -657,7 +664,7 @@ services:
   # files/etc/claude-code.
   chief-init:
     profiles: ["chief"]
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.308.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.310.0}
     user: "0:0"
     entrypoint:
       - sh
@@ -674,7 +681,7 @@ services:
 
   chief:
     profiles: ["chief"]
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.308.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.310.0}
     restart: unless-stopped
     depends_on:
       chief-init:

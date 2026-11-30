@@ -85,8 +85,8 @@ saying whether that feature is on, off or degraded, and why.
 
 ### Secrets from files
 
-`DATABASE_URL`, `MUSTER_UI_PASSWORD`, `MUSTER_HOOK_TOKEN` and the two VAPID keys
-each have a `_FILE` twin naming a file to read the value from. The plain
+`DATABASE_URL`, `MUSTER_UI_PASSWORD`, `MUSTER_HOOK_TOKEN`, the two VAPID keys
+and `MUSTER_OIDC_CLIENT_SECRET` each have a `_FILE` twin naming a file to read the value from. The plain
 variable wins whenever it is set. A `_FILE` naming a file that does not exist
 reads as unset; one that exists and cannot be read stops the server from
 starting. One trailing newline is dropped.
@@ -122,12 +122,19 @@ See [auth.md](auth.md).
 | `MUSTER_GOTRUE_URL` | none | in gotrue mode | The base URL of muster's GoTrue. Set it together with the secret, or set neither. |
 | `MUSTER_GOTRUE_JWT_SECRET` | none | in gotrue mode | The HS256 secret GoTrue signs with. At least 32 characters. |
 | `MUSTER_BROWSER_PORT` | none | in gotrue mode | A second listener, the only one that serves browser sessions in gotrue mode, and the one a public deployment exposes. It serves an allowlist, in either auth mode: browser sessions, personal (`mst_`) and device (`mdv_`) tokens, share links, and the routes that take no credential that a browser or the Android app needs (sign-in, invites, passkeys, static files, the manifest, `/health`, a signed attachment link). Every other credential (the shared tokens below, an agent's own token, flow runners, plugins, mirror hosts) and every machine route (`/mcp`, `/agent/`, `/connect/`, `/llm/`, `/runner/`, `/plugin/v1/`, a mirror host's own `/mirror/` routes, `/api/jobs`, `/readyz`) is refused there with 403; a machine-only route is refused before its credential is read, so the answer is the same whether the token is live, dead or absent. Machine clients use the main port. See [architecture.md](architecture.md#listeners). |
-| `MUSTER_TRUSTED_PROXIES` | none (trust nothing) | behind a proxy, to tell clients apart | Comma-separated CIDR ranges (a bare address is one host) of the proxies whose `MUSTER_CLIENT_IP_HEADER` names the client. Only a request whose TCP peer is inside one is believed; from any other peer the client address is the peer. Never include a range agent pods connect from: an agent there could choose its own address. Unset, it is the peer on every listener. Set it together with `MUSTER_CLIENT_IP_HEADER`, or set neither: one without the other, a `/0` range, or a range that does not parse refuses to boot. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
-| `MUSTER_CLIENT_IP_HEADER` | none | with `MUSTER_TRUSTED_PROXIES` | The header a trusted proxy names the client in: `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` (any case). `X-Forwarded-For` is read from the right: the first entry that is not inside `MUSTER_TRUSTED_PROXIES`. A value that does not parse as an IP address is ignored, and the proxy's own address is used. |
+| `MUSTER_TRUSTED_PROXIES` | none (trust nothing) | behind a proxy, to tell clients apart | Comma-separated CIDR ranges (a bare address is one host) of the proxies whose `MUSTER_CLIENT_IP_HEADER` names the client. Only a request whose TCP peer is inside one is believed; from any other peer the client address is the peer. **With `MUSTER_BROWSER_PORT` set, it is believed only on the public listeners (browser, public pages: `MUSTER_PAGES_PUBLIC_LISTEN`)**; the main port, `MUSTER_CONNECT_PORT` and every other listener use the TCP peer, whatever the peer. With no browser listener, the one listener believes it. Never include a range agent pods connect from, nor any range other than the proxy's unless only the proxy can reach the public listeners (a NetworkPolicy): a peer there could choose its own address. Unset, it is the peer on every listener. Set it together with `MUSTER_CLIENT_IP_HEADER`, or set neither: one without the other, a `/0` range, or a range that does not parse refuses to boot. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
+| `MUSTER_CLIENT_IP_HEADER` | none | with `MUSTER_TRUSTED_PROXIES` | Read on the public listeners only (browser, public pages) when a browser listener is configured (see `MUSTER_TRUSTED_PROXIES`). The header a trusted proxy names the client in: `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` (any case). `X-Forwarded-For` is read from the right: the first entry that is not inside `MUSTER_TRUSTED_PROXIES`. A value that does not parse as an IP address is ignored, and the proxy's own address is used. |
 | `MUSTER_DIRECT_CLIENTS` | none | in gotrue mode, unless `MUSTER_TRUSTED_PROXIES` is set | `1` declares that clients connect straight to muster, with no proxy in front, so each client's address is its own TCP peer. In gotrue mode muster refuses to boot unless the topology is declared: either this, or `MUSTER_TRUSTED_PROXIES` with `MUSTER_CLIENT_IP_HEADER`. Setting both refuses to boot in any mode, because they contradict each other. Any value other than `1` or unset refuses to boot. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `MUSTER_HOOK_TOKEN` | none | **yes** | A shared machine secret that acts as user 1, the admin; the hosts (`muster-mirror`) and hooks that call muster present it. Generate one with `openssl rand -hex 32`. It must be at least 12 characters and not the `.env.example` placeholder `CHANGE-ME`. **Unset, empty or blank, muster refuses to boot**, in both auth modes (a Secret key holding `""` counts as unset). `make run` generates one for development. The Compose stack and the Helm chart generate one unless you give your own. |
 | `MUSTER_HOOK_TOKEN_FILE` | none | no | A file whose contents are `MUSTER_HOOK_TOKEN`, read only when that is empty. The Compose stack generates it once when `.env` sets no token. |
 | `MUSTER_SERVICE_TOKEN` | none (routes answer 503) | no | A service-to-service secret that acts as user 1. Requests must also send an `X-Muster-Actor` header. At least 32 characters. |
+| `MUSTER_OIDC_ISSUER` | none (single sign-on off) | no | Turns on [single sign-on](auth.md#single-sign-on): the issuer identifier of one OpenID Connect provider, exactly as its discovery document spells it (`https` only). muster fetches `<issuer>/.well-known/openid-configuration` at boot and refuses to start when it names another issuer; a provider it cannot reach then is logged and tried again on the first sign-in. Needs `MUSTER_AUTH_MODE=gotrue` (refused in password mode), an `https` `MUSTER_PUBLIC_URL`, `MUSTER_CONNECTOR_ENCRYPTION_KEY`, and the next three. |
+| `MUSTER_OIDC_CLIENT_ID` | none | with `MUSTER_OIDC_ISSUER` | muster's client id at the provider. Register the redirect URI `<MUSTER_PUBLIC_URL>/auth/oidc/callback` exactly. |
+| `MUSTER_OIDC_CLIENT_SECRET` | none | with `MUSTER_OIDC_ISSUER` | muster's client secret at the provider, sent to its token endpoint (`client_secret_basic`, or `client_secret_post` when that is all it takes). |
+| `MUSTER_OIDC_CLIENT_SECRET_FILE` | none | no | A file whose contents are `MUSTER_OIDC_CLIENT_SECRET`, read only when that is empty ([Secrets from files](#secrets-from-files)). |
+| `MUSTER_OIDC_REQUIRED_ROLE` | none | with `MUSTER_OIDC_ISSUER` | The role a provider account must hold, exactly one of the strings in the userinfo claim `MUSTER_OIDC_ROLES_CLAIM`, to sign in, link or confirm, and to keep single sign-on (re-checked about daily: losing it cuts single sign-on, or disables an account only single sign-on could reach; [auth.md](auth.md#single-sign-on)). Required: without it every account the provider has would get in. |
+| `MUSTER_OIDC_ROLES_CLAIM` | `roles` | no | The top-level userinfo claim holding the account's roles, an array of strings. |
+| `MUSTER_OIDC_LABEL` | the issuer's host | no | The provider's name on the buttons: **Sign in with \<label\>**, **Link \<label\>**, **Confirm with \<label\>**. |
 | `MUSTER_STEPUP_WINDOW` | `30m` | no | How recent a password or passkey sign-in must be before you can type into a mirrored session or an agent's terminal, create an access key, pair a phone or approve a connector request ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)). A browser signed in with "Sign in with the muster app" is never recent. The default was `12h` before; a longer window means fewer "Confirm it's you" prompts and a longer life for a stolen session cookie. Range: `1m`–`24h`. |
 | `MUSTER_LIVE_HEARTBEAT` | `15s` | no | How often every live socket and event stream sends a heartbeat. A page reconnects a stream that stays silent for about two of them. Range: `250ms`–`5m`. |
 
@@ -138,16 +145,35 @@ per-address limit (sign-in, passkeys, invites and resets, step-up, device and
 plugin pairing, share links, mirror connections), audit rows and log lines,
 and the `X-Muster-Client-IP` header muster sends to GoTrue for GoTrue's own
 rate limits; the sign-in limits and that header count an IPv6 client as its
-/64 ([throttling](auth.md#sign-in-throttling)). It is decided the same way on
-every listener (the main port, `MUSTER_CONNECT_PORT` and
-`MUSTER_BROWSER_PORT`):
+/64 ([throttling](auth.md#sign-in-throttling)). It is decided like this:
 
 - If the TCP peer is **not** inside `MUSTER_TRUSTED_PROXIES`, the address is the
   peer. Every forwarding header is ignored, because a client can type any of
   them and most proxies pass the ones they do not set through unchanged.
-- If the peer **is** trusted, the address is the client named in
-  `MUSTER_CLIENT_IP_HEADER`. If that header is missing or does not parse, it is
-  the proxy's own address.
+- 🔴 **With a browser listener (`MUSTER_BROWSER_PORT`), the header is believed
+  on the public listeners only**: the browser listener and the public pages
+  listener (`MUSTER_PAGES_PUBLIC_LISTEN`), the doors a proxy fronts. On the
+  main port, `MUSTER_CONNECT_PORT` and any other listener the address is the
+  TCP peer, even a trusted one, so no other pod in a trusted range can choose
+  its address there. The boot line says `TRUSTED PROXIES on the public
+  listeners only (browser, public pages)`, and a trusted peer's header arriving
+  elsewhere is logged once a minute (`… this listener is not a public
+  listener`).
+- 🔴 **That does not make a whole pod CIDR safe to trust on the public
+  listeners.** Any peer inside `MUSTER_TRUSTED_PROXIES` that can reach the
+  browser or public pages listener can still name its own address there. Trust
+  a range only when the proxy is the ONLY thing that can reach those listeners:
+  a NetworkPolicy (or an equivalent firewall) admitting only the proxy's pods
+  to them, or a range that holds the proxy alone.
+- With **no** browser listener, that one listener is the only door, so it
+  believes the header, as before. That is a server run with no
+  `MUSTER_BROWSER_PORT` (password mode only; gotrue mode needs one). The
+  Compose stack and the Helm chart always set it, in every mode, so there the
+  header counts on the public listeners only: put the proxy you trust in front
+  of the browser listener's port, not the main port.
+- Where the header is believed and the peer **is** trusted, the address is the
+  client named in `MUSTER_CLIENT_IP_HEADER`. If that header is missing or does
+  not parse, it is the proxy's own address.
 
 With neither variable set (the default), the address is always the peer. Behind
 a proxy, every client then has the proxy's address: the per-address limits

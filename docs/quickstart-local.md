@@ -209,7 +209,8 @@ network between your devices, with a real certificate for this machine's name.
 1. Install Tailscale on this machine and on your phone, and sign in to the same
    account on both. In the [admin console](https://login.tailscale.com/admin/dns),
    turn on **MagicDNS** and **HTTPS Certificates**.
-2. On this machine: `tailscale serve --bg 8105`. It prints this machine's
+2. On this machine: `tailscale serve --bg 8107`, the browser listener (the
+   port browsers and the phone use). It prints this machine's
    `https://<name>.<tailnet>.ts.net` address.
 3. Put that address in the `.env` beside `docker-compose.yml`
    (`MUSTER_PUBLIC_URL=https://…`) and run `docker compose up -d --wait` again.
@@ -217,9 +218,13 @@ network between your devices, with a real certificate for this machine's name.
 5. On this machine, use that address from now on too. With an `https`
    address muster gives its cookies [`__Host-` names](auth.md#cookie-names),
    which WebKit does not keep over plain http. So a sign-in at
-   `http://localhost:8105` gets a page with a link to the `https` address,
+   `http://localhost:8107` gets a page with a link to the `https` address,
    and you sign in there once. Browsers that were already signed in are
    signed out once as well.
 
-To connect another machine's sessions too, follow [INSTALL.md](../INSTALL.md)
-on it: it joins this server over the same HTTPS address.
+To connect another machine's sessions too, its `muster-mirror` needs muster's
+main port, which the browser listener refuses. Serve that on a second HTTPS
+port, `tailscale serve --bg --https=8443 8105`, and follow
+[INSTALL.md](../INSTALL.md) on the other machine with
+`https://<name>.<tailnet>.ts.net:8443` as the address it joins
+([Reaching muster](features.md#reaching-muster)).

@@ -99,7 +99,11 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Everyone signs in with their own account, with passkeys, invitations and roles.",
 			Description: "Users, passkeys, invites and roles through a GoTrue server you run.",
 			Enable: []features.Var{is(envAuthMode, "gotrue"), v(envGoTrueURL, "GoTrue base URL"), v(envGoTrueSecret, "GoTrue JWT secret"),
-				v(envBrowserPort, "browser listener port")}},
+				v(envBrowserPort, "browser listener port")},
+			// Single sign-on through one OpenID Connect provider tunes this
+			// feature: gotrue mode only (docs/auth.md#single-sign-on).
+			Settings: []string{envOIDCIssuer, envOIDCClientID, envOIDCClientSecret, envOIDCClientSecretFile,
+				envOIDCRequiredRole, envOIDCRolesClaim, envOIDCLabel}},
 		{ID: features.Connectors, Name: "Connectors and credentials",
 			PlainName:   features.ConnectorsName,
 			OneLine:     "Keeps the logins and keys your agents use, stored safely.",

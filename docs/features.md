@@ -144,9 +144,16 @@ muster has two listeners, and the Compose stack publishes them differently
 | the main port, 8105 (`MUSTER_HTTP_PORT` on the host) | every machine credential: the machine token, `muster-mirror` hosts, hooks, agents, flow runners, plugins; and, in password mode, browsers | `127.0.0.1` only. `MUSTER_MACHINE_BIND` moves it, for machine clients on other hosts |
 | the browser listener, 8107 (`MUSTER_BROWSER_HOST_PORT` on the host) | browser sign-in and sessions, personal `mst_` tokens (an off-network `muster` CLI), the Android app's device tokens, share links; it refuses every machine credential and machine route ([architecture.md](architecture.md#the-browser-listener)) | `MUSTER_BIND`, `127.0.0.1` by default |
 
-- **On this machine and your tailnet** (INSTALL.md's setup) nothing changes:
-  `tailscale serve` forwards your tailnet's HTTPS address to the main port on
-  loopback, and every machine's `muster-mirror` reaches it over the tailnet.
+- **Browsers and the phone** use the browser listener: point `tailscale serve`
+  (or any HTTPS in front) at its host port, 8107. If you declare that proxy
+  trusted (`MUSTER_TRUSTED_PROXIES`), its client-address header counts only
+  there: a proxy pointed at the main port has every browser counted as the
+  proxy, so one burst of wrong passwords throttles everyone
+  ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
+- **Machine clients on your tailnet** (another machine's `muster-mirror`) use
+  the main port: INSTALL.md's hub setup serves it over `tailscale serve`, or
+  serve it on a second HTTPS port beside the browser listener's
+  (`tailscale serve --bg --https=8443 8105`).
 - **🔴 To expose muster beyond a private network**, publish the browser
   listener and only it: put HTTPS in front of the browser listener's host port
   (or set `MUSTER_BIND` to the address your proxy reaches), and set

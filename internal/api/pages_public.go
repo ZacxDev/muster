@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -78,9 +79,13 @@ const pagesPublicNotFound = "404 page not found\n"
 // unset), the one header added to the list: muster's client-address policy
 // (internal/clientaddr, the outermost layer of h) believes it only from a peer
 // in MUSTER_TRUSTED_PROXIES, so passing it on lets a proxy name each viewer
-// for the rate limits without letting a viewer name itself.
+// for the rate limits without letting a viewer name itself. This listener is a
+// clientaddr.PublicListener: a public door a proxy fronts, like the browser
+// listener, so the header is believed here when the deployment restricts it
+// to those (MUSTER_BROWSER_PORT set).
 func PagesPublicSurface(h http.Handler, clientIPHeader string) http.Handler {
 	keep := pagesPublicHeaderSet(clientIPHeader)
+	h = clientaddr.PublicListener(h)
 	allowed := http.NewServeMux()
 	pass := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = onlyHeaders(r, keep)
