@@ -378,7 +378,7 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 			if err := rollingDrop(ctx, tx, id, held); err != nil {
 				return err
 			}
-		} else if last >= MaxVersionsPerPage {
+		} else if last >= MaxRollingVersions {
 			return fmt.Errorf("%w: page %d has %d versions, the most a page may", ErrTooMany, id, last)
 		}
 		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(c.Label, 200)); err != nil {
