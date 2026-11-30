@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 
+	"github.com/jackc/pgx/v5"
 	g "maragu.dev/gomponents"
 )
 
@@ -868,16 +870,36 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 // live requests go. nil is the Pages screen. It changes the CHROME — the
 // form's action and Enter, "See in Pages", no address change — and the rows
 // only by Embed (ui.PageRowEmbedAttrs): one list, one row, two places.
-type pagesPanel struct{ action string }
+//
+// scope is the route's session and name its name in words; widened: its
+// chip's ✕ has been followed, so the panel lists every page and draws the
+// way back (back).
+type pagesPanel struct {
+	action  string
+	scope   pagesScope
+	name    string
+	widened bool
+}
+
+// withScope is l's filter with the panel's session: the panel's routes read
+// it from their own address.
+func (p *pagesPanel) withScope(l pagesListing) pagesFilter {
+	f := l.flt
+	f.scope = p.scope
+	return f
+}
 
 // widen is the panel's chip's ✕ for l (ui PagesFilterView.ScopeWiden):
-// the panel's route for every page, the search, Waiting and maker kept.
+// the panel's route for every page (all=1), the search, Waiting and maker
+// kept.
 func (p *pagesPanel) widen(l pagesListing) string {
-	q := l.flt.withoutScope().query()
-	if q != "" {
-		q = "&" + q
-	}
-	return p.action + "?" + pagesAllParam + "=1" + q
+	return p.action + "?" + pagesAllParam + "=1&" + p.withScope(l).query()
+}
+
+// back is the widened panel's way back (ScopeBack): the panel's route, the
+// session's list, the other filters kept.
+func (p *pagesPanel) back(l pagesListing) string {
+	return p.action + "?" + p.withScope(l).query()
 }
 
 // pagesListing is what the Pages list draws, read once for a filter: the
@@ -912,12 +934,19 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 		// the very query the Open button counts. An unresolved filter reads
 		// nothing.
 		var ref pages.SessionRef
-		ref, l.scopeName, l.scopeFound = s.pagesScopeRef(r, flt.scope)
+		var serr error
+		ref, l.scopeName, l.scopeFound, serr = s.pagesScopeRef(r, flt.scope)
+		if serr != nil {
+			l.listErr = true
+		}
 		if l.scopeFound {
 			var err error
 			if l.list, err = s.readSessionPages(ctx, ref); err != nil {
 				l.listErr = true
 			}
+			// The Pages screen's order (newest activity first), so the rows'
+			// times read in order; SessionPages answers newest MADE first.
+			sortPagesByActivity(l.list)
 		}
 	} else {
 		var err error
@@ -976,30 +1005,48 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 // of their hosts lists. The Open panel's routes and /pages resolve it HERE,
 // and only here.
 //
+// err is a read that failed (logged) — not an agent that is not there,
+// which is found false alone — so the list can say it could not be read.
+//
 // 🔴 A WINDOW IS ITS windowPagesRef — its window and the session keys it runs
 // now, never its host alone (pages.SessionRef) — and none on a team host's;
 // a filter that names a host and a session but no window names none.
-func (s *Server) pagesScopeRef(r *http.Request, sc pagesScope) (ref pages.SessionRef, name string, found bool) {
+func (s *Server) pagesScopeRef(r *http.Request, sc pagesScope) (ref pages.SessionRef, name string, found bool, err error) {
 	if sc.agent != "" {
 		if s.ext.Agents == nil {
-			return pages.SessionRef{}, "", false
+			return pages.SessionRef{}, "", false, nil
 		}
-		a, err := s.ext.Agents.GetByName(r.Context(), sc.agent)
-		if err != nil {
-			return pages.SessionRef{}, "", false
+		a, gerr := s.ext.Agents.GetByName(r.Context(), sc.agent)
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return pages.SessionRef{}, "", false, nil
 		}
-		return pages.SessionRef{AgentID: a.ID}, humanName(s.agentName(r.Context(), a)), true
+		if gerr != nil {
+			s.logger.Printf("pages: list: the session filter's agent: %v", gerr)
+			return pages.SessionRef{}, "", false, gerr
+		}
+		return pages.SessionRef{AgentID: a.ID}, humanName(s.agentName(r.Context(), a)), true, nil
 	}
 	// The window is NAMED, never resolved from its session: mirrorEntry
 	// would take a session's active window, which changes under a link.
 	if sc.window == "" {
-		return pages.SessionRef{}, "", false
+		return pages.SessionRef{}, "", false, nil
 	}
 	h, e, listed, _, ok := s.mirrorEntry(r, sc.host, sc.session, sc.window)
 	if !ok || !listed || e.Window == "" {
-		return pages.SessionRef{}, "", false
+		return pages.SessionRef{}, "", false, nil
 	}
-	return windowPagesRef(h, e), humanName(s.mirrorNameUnlessTeamCtx(r.Context(), e)), true
+	return windowPagesRef(h, e), humanName(s.mirrorNameUnlessTeamCtx(r.Context(), e)), true, nil
+}
+
+// sortPagesByActivity orders list as Store.Pages does: newest activity
+// (updated_at) first, then the higher id.
+func sortPagesByActivity(list []pages.Summary) {
+	slices.SortStableFunc(list, func(a, b pages.Summary) int {
+		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
 }
 
 // humanName is n's text when it is a name a person would call the session by
@@ -1030,12 +1077,16 @@ func (s *Server) pagesBody(ctx context.Context, l pagesListing, panel *pagesPane
 	action := pagesPath
 	if panel != nil {
 		action, v.Panel, v.See = panel.action, true, l.flt.href()
-		if l.flt.scope.on() {
+		switch {
+		case panel.widened:
+			// Widened (the ✕): the session's chip, off, is the way back.
+			// The form still names the session (its fields) and widens only
+			// its own live requests (hx-vals): a reload of the tab reads the
+			// fields, so it is the session's list again.
+			v.ScopeFields, v.Vals = panel.scope.fields(), `{"`+pagesAllParam+`":"1"}`
+			v.ScopeOff, v.ScopeBack = ui.PagesScopeLabel(panel.name), panel.back(l)
+		case l.flt.scope.on():
 			v.ScopeWiden = panel.widen(l)
-		} else {
-			// Widened (the ✕): the form carries that, so its live
-			// requests stay on every page.
-			v.ScopeFields = [][2]string{{pagesAllParam, "1"}}
 		}
 	}
 	return ui.PagesFilterFormHTML(action, v) + "\n" + ui.PagesListRegionHTML(region)

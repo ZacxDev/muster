@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/jackc/pgx/v5"
 )
 
 // THE SESSION'S PAGES TAB IS THE PAGES SCREEN'S LIST (pages_search.go's
@@ -36,6 +37,8 @@ const (
 	sfOther  = "0d1e2f3a-aaaa-4bbb-8ccc-0000000000bb"
 	sfAgent  = "invoice-helper"
 	sfAgentN = int64(77)
+	// sfBrokenAgent is an agent name whose read FAILS (not a missing one).
+	sfBrokenAgent = "unreadable-helper"
 )
 
 // sfPagesStore is the fake pages store (see the file comment).
@@ -124,10 +127,13 @@ func (f *sfPagesStore) hostAloneRefs() []pages.SessionRef {
 type sfAgents struct{ agents.Store }
 
 func (sfAgents) GetByName(_ context.Context, name string) (agents.Agent, error) {
+	if name == sfBrokenAgent {
+		return agents.Agent{}, errors.New("the agents table could not be read")
+	}
 	if name == sfAgent {
 		return agents.Agent{ID: sfAgentN, Name: sfAgent, DisplayName: "Invoice helper", DisplayNameSource: agents.NameManual, OwnerID: authz.OperatorUserID}, nil
 	}
-	return agents.Agent{}, errors.New("no such agent")
+	return agents.Agent{}, pgx.ErrNoRows
 }
 
 // List is the nav's (no agents listed there).
@@ -293,6 +299,18 @@ func TestASessionsOlderPagesAreListedPastTheListsCut(t *testing.T) {
 	for _, target := range []string{"/pages?" + sfWindow("@3"), ui.SessionPagesPath + "?" + sfWindow("@3")} {
 		if got := pagesListIDs(t, f.get(t, target, false)); !slices.Equal(got, f.mine) {
 			t.Errorf("%s lists %v, want %v: the session's pages past the list's cut", target, got, f.mine)
+		}
+	}
+	// In the Pages screen's order — newest ACTIVITY first, as the rows' times
+	// read — not SessionPages' newest-made: 11, made first, changed last.
+	for i := range f.store.all {
+		if f.store.all[i].ID == 11 {
+			f.store.all[i].UpdatedAt = f.store.all[i].UpdatedAt.Add(30 * time.Hour)
+		}
+	}
+	for _, target := range []string{"/pages?" + sfWindow("@3"), ui.SessionPagesPath + "?" + sfWindow("@3")} {
+		if got := pagesListIDs(t, f.get(t, target, false)); !slices.Equal(got, []int64{11, 12}) {
+			t.Errorf("%s lists %v, want [11 12]: newest activity first, as /pages orders", target, got)
 		}
 	}
 }
@@ -491,7 +509,7 @@ func TestThePanelsChipWidensItsListInPlace(t *testing.T) {
 	if chip == nil {
 		t.Fatalf("CONTROL: the panel draws no session chip:\n%s", panel)
 	}
-	widen := ui.SessionPagesPath + "?all=1&amp;waiting=1"
+	widen := ui.SessionPagesPath + "?all=1&amp;host=" + sfHost + "&amp;session=main&amp;waiting=1&amp;window=%403"
 	if chip[1] != "button" || strings.Contains(chip[0], "href=") ||
 		!strings.Contains(chip[0], `hx-get="`+widen+`"`) || !strings.Contains(chip[0], `hx-target="closest `+ui.PagesPanelListSel+`"`) {
 		t.Fatalf("the panel's chip ✕ is not an in-place htmx reload of %s into its list (a navigation would leave the chat): %s", widen, chip[0])
@@ -505,10 +523,89 @@ func TestThePanelsChipWidensItsListInPlace(t *testing.T) {
 	if got := pagesListIDs(t, body); w.Code != http.StatusOK || !slices.Equal(got, []int64{15, 12}) {
 		t.Errorf("the widened panel lists %v (%d), want [15 12]: every waiting page, one outside the session", got, w.Code)
 	}
-	if strings.Contains(body, "data-pages-scope") || !strings.Contains(body, `<input type="hidden" name="all" value="1">`) || w.Header().Get("HX-Replace-Url") != "" {
-		t.Errorf("the widened panel keeps its chip, drops all=1 from its form, or moves the chat's address:\n%s", body)
+	if strings.Contains(body, "data-pages-scope ") || !strings.Contains(body, `hx-vals="{&#34;all&#34;:&#34;1&#34;}"`) || w.Header().Get("HX-Replace-Url") != "" {
+		t.Errorf("the widened panel keeps its on chip, drops all=1 from its live requests, or moves the chat's address:\n%s", body)
 	}
-	if got := pagesListIDs(t, f.get(t, ui.SessionPagesPath+"?all=1&q=Other", true)); !slices.Equal(got, []int64{17, 16, 15, 14, 13}) {
+	if got := pagesListIDs(t, f.get(t, ui.SessionPagesPath+"?all=1&q=Other&"+sfWindow("@3"), true)); !slices.Equal(got, []int64{17, 16, 15, 14, 13}) {
 		t.Errorf("a live search in the widened panel lists %v, want every page's matches", got)
+	}
+}
+
+var (
+	sfOffChip = regexp.MustCompile(`<button type="button" hx-get="([^"]*)" hx-target="closest \[data-session-pages-list\]"[^>]* data-pages-scope-off [^>]*><span class="truncate">([^<]*)</span>`)
+	sfOnChip  = regexp.MustCompile(`<button type="button" hx-get="([^"]*)"[^>]* data-pages-scope [^>]*>`)
+	sfField   = regexp.MustCompile(`<input type="(?:hidden|search)"[^>]* name="([^"]*)" value="([^"]*)"|<input type="hidden" name="([^"]*)" value="([^"]*)">`)
+)
+
+// sfReloadURL is what the panel's script reloads the tab from (pagesURL):
+// the form's action and its FIELDS, as FormData reads them — hidden fields
+// and the search box; an unchecked Waiting adds nothing. hx-vals is not a
+// field.
+func sfReloadURL(t *testing.T, markup string) string {
+	t.Helper()
+	a := regexp.MustCompile(`<form role="search" method="get" action="([^"]*)"`).FindStringSubmatch(markup)
+	if a == nil {
+		t.Fatalf("no list form:\n%s", markup)
+	}
+	var parts []string
+	for _, m := range sfField.FindAllStringSubmatch(markup, -1) {
+		name, value := m[1]+m[3], m[2]+m[4]
+		parts = append(parts, name+"="+strings.ReplaceAll(value, "@", "%40"))
+	}
+	return a[1] + "?" + strings.Join(parts, "&")
+}
+
+// TestTheWidenedPanelAlwaysHasAWayBack: round 1's finding. With NOTHING
+// else on, the panel's ✕ widens to every page; the widened panel then
+// draws the session's chip OFF, whose tap (in place) is the session's list
+// again — and a reload of the tab (a tab switch, back from a page, the panel
+// reopened: the script reads the form's fields) is the session's list too,
+// since the widening is only the form's live requests' (hx-vals), never a
+// field. So the tab never stays wide behind the Open button's count.
+func TestTheWidenedPanelAlwaysHasAWayBack(t *testing.T) {
+	f := newSFFixture(t)
+	start := f.get(t, ui.SessionPagesPath+"?"+sfWindow("@3"), false)
+	on := sfOnChip.FindStringSubmatch(start)
+	if on == nil {
+		t.Fatalf("CONTROL: no session chip in the panel:\n%s", start)
+	}
+	wide := f.get(t, strings.ReplaceAll(on[1], "&amp;", "&"), false)
+	if got := pagesListIDs(t, wide); len(got) != 10 {
+		t.Fatalf("CONTROL: the ✕ with no other filter lists %v, want all 10 pages", got)
+	}
+	off := sfOffChip.FindStringSubmatch(wide)
+	if off == nil {
+		t.Fatalf("the widened panel draws no way back to the session's pages (an off session chip loading in place):\n%s", wide)
+	}
+	if off[2] != "From this session" {
+		t.Errorf("the way back reads %q, want From this session", off[2])
+	}
+	if got := pagesListIDs(t, f.get(t, strings.ReplaceAll(off[1], "&amp;", "&"), false)); !slices.Equal(got, f.mine) {
+		t.Errorf("following the way back lists %v, want the session's %v", got, f.mine)
+	}
+	reload := sfReloadURL(t, wide)
+	if strings.Contains(reload, "all=") {
+		t.Errorf("the tab's reload carries the widening forward: %s", reload)
+	}
+	got := pagesListIDs(t, f.get(t, reload, false))
+	if !slices.Equal(got, f.mine) {
+		t.Errorf("a reload of the widened tab (%s) lists %v, want the session's %v", reload, got, f.mine)
+	}
+	if b := f.get(t, ui.PreviewButtonPath+"?"+sfWindow("@3"), false); !strings.Contains(b, `data-open-pages="`+strconv.Itoa(len(got))+`"`) {
+		t.Errorf("the Open button disagrees with the reloaded tab's %d rows: %s", len(got), b)
+	}
+}
+
+// TestASessionFilterReadErrorSaysSo: an agent that is not there lists no
+// pages and says nothing wrong; one whose read FAILED says the list could
+// not be read (round 1).
+func TestASessionFilterReadErrorSaysSo(t *testing.T) {
+	f := newSFFixture(t)
+	const problem = "The pages could not be read."
+	if b := f.get(t, "/pages?agent="+sfBrokenAgent, false); !strings.Contains(b, problem) {
+		t.Errorf("a failed read of the filter's agent says nothing:\n%s", b)
+	}
+	if b := f.get(t, "/pages?agent=someone-elses", false); strings.Contains(b, problem) || len(pagesListIDs(t, b)) != 0 {
+		t.Errorf("CONTROL: an agent that is not there says the list could not be read, or lists pages")
 	}
 }

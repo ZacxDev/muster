@@ -96,6 +96,15 @@ type PagesFilterView struct {
 	// the ✕ loads IN PLACE (htmx, into the panel's list, PagesPanelListSel)
 	// — a button, never a link, so the chat beside it is never navigated.
 	ScopeWiden string
+	// ScopeOff and ScopeBack are the WIDENED panel's way back (its ✕
+	// followed): the same chip drawn off, ScopeOff its words, whose tap loads
+	// ScopeBack — the session's list again — in place. Vals is the form's
+	// hx-vals (JSON): what its live requests add (the widened panel's all=1),
+	// never a field, so a reload of the tab (which reads the form's FIELDS)
+	// is the session's list again.
+	ScopeOff  string
+	ScopeBack string
+	Vals      string
 	// Panel: the form is a session's Open panel's (its Pages tab), not the
 	// Pages screen's. Enter is then the live request too — never a
 	// navigation of the chat it sits beside — and See (the Pages screen with
@@ -122,6 +131,10 @@ const PagesSeeAllText = "See in Pages"
 
 // PagesScopeClass is the session filter's chip: the Waiting chip's shape,
 // always "on" (it is a filter that holds), its ✕ in it.
+// PagesScopeOffClass is that chip drawn off (the widened panel's way back):
+// the Waiting chip's off look.
+const PagesScopeOffClass = "press inline-flex min-h-[44px] min-w-0 max-w-full shrink items-center gap-1.5 rounded-full bg-s1 px-3 text-[13px] font-medium text-fg ring-1 ring-inset ring-line transition hover:bg-s2"
+
 const PagesScopeClass = "press inline-flex min-h-[44px] min-w-0 max-w-full shrink items-center gap-1.5 rounded-full bg-accent px-3 text-[13px] font-medium text-on-accent ring-1 ring-inset ring-accent transition hover:opacity-90"
 
 // PagesFilterFormHTML is the form over the Pages list (action, its own
@@ -143,7 +156,11 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 		trigger += ", submit"
 	}
 	out := `<form role="search" method="get" action="` + esc(action) + `" hx-boost="false" hx-history="false" class="` + PagesFilterFormClass + `" data-pages-filter` +
-		` hx-get="` + esc(action) + `" hx-trigger="` + trigger + `" hx-target="#` + PagesListRegionID + `" hx-swap="innerHTML" hx-sync="this:replace" hx-indicator="#pages-search-busy">`
+		` hx-get="` + esc(action) + `" hx-trigger="` + trigger + `"`
+	if v.Vals != "" {
+		out += ` hx-vals="` + esc(v.Vals) + `"`
+	}
+	out += ` hx-target="#` + PagesListRegionID + `" hx-swap="innerHTML" hx-sync="this:replace" hx-indicator="#pages-search-busy">`
 	for _, f := range v.ScopeFields {
 		out += `<input type="hidden" name="` + esc(f[0]) + `" value="` + esc(f[1]) + `">`
 	}
@@ -160,6 +177,11 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 		// the panel; no address changes.
 		out += `<button type="button" hx-get="` + esc(v.ScopeWiden) + `" hx-target="closest ` + PagesPanelListSel + `" hx-swap="innerHTML" hx-params="none" class="` + PagesScopeClass + `" data-pages-scope aria-label="` + esc(v.Scope) + `: show every page"` +
 			` title="Show every page"><span class="truncate">` + esc(v.Scope) + `</span><span aria-hidden="true">✕</span></button>`
+	case v.ScopeOff != "" && v.ScopeBack != "":
+		// The widened panel's way back: the chip, off; a tap is the
+		// session's list again, in place.
+		out += `<button type="button" hx-get="` + esc(v.ScopeBack) + `" hx-target="closest ` + PagesPanelListSel + `" hx-swap="innerHTML" hx-params="none" class="` + PagesScopeOffClass + `" data-pages-scope-off aria-label="` + esc(v.ScopeOff) + `: show only its pages"` +
+			` title="Show only this session's pages"><span class="truncate">` + esc(v.ScopeOff) + `</span></button>`
 	case v.Scope != "":
 		// The session filter: a chip that holds while it is drawn; its ✕
 		// (the whole chip, a link) is the list without it.

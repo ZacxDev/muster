@@ -261,8 +261,10 @@ func (s *Server) servePagesPanel(w http.ResponseWriter, r *http.Request, sc page
 	// The route's own session, unless its chip's ✕ widened it to every page
 	// (pagesAllParam): the panel then lists them all, as the Pages screen.
 	flt.scope = sc
-	if r.URL.Query().Get(pagesAllParam) == "1" {
+	panel := &pagesPanel{action: action, scope: sc, widened: sc.on() && r.URL.Query().Get(pagesAllParam) == "1"}
+	if panel.widened {
 		flt.scope = pagesScope{}
+		_, panel.name, _, _ = s.pagesScopeRef(r, sc)
 	}
 	var l pagesListing
 	if s.pagesOn() {
@@ -275,16 +277,13 @@ func (s *Server) servePagesPanel(w http.ResponseWriter, r *http.Request, sc page
 	} else if l.waitingErr && flt.waiting {
 		problem = "Which pages are waiting on you could not be read."
 	}
-	panel := &pagesPanel{action: action}
 	var out string
 	switch {
 	case pagesListLive(r):
 		region, _ := s.pagesRegion(r.Context(), l, panel)
 		out = problemNode(problem) + region
-	case len(l.list) == 0 && flt.scope.on():
+	case len(l.list) == 0 && !panel.widened:
 		out = problemNode(problem) + ui.SessionPagesEmpty()
-	case len(l.list) == 0:
-		out = problemNode(problem) + `<p class="px-4 py-6 text-sm text-fg2" data-pages-empty>No pages yet.</p>`
 	default:
 		out = `<div class="flex min-w-0 flex-col gap-2 px-3 py-3" data-session-pages>` + problemNode(problem) + s.pagesBody(r.Context(), l, panel) + `</div>`
 	}

@@ -110,7 +110,7 @@ func TestTheOpenButtonCountsASessionsPagesWithNoViewerPlugin(t *testing.T) {
 }
 
 // TestThePagesTabListsExactlyTheSessionsPagesNewestFirst: the Pages tab
-// lists the window's session's pages, newest made first, in the Pages
+// lists the window's session's pages, newest activity first, in the Pages
 // screen's rows (its version past v1, Live while shared) — and none of another window's,
 // an agent's, or another owner's; another owner's request for the same
 // window lists theirs alone.
@@ -124,7 +124,8 @@ func TestThePagesTabListsExactlyTheSessionsPagesNewestFirst(t *testing.T) {
 	m.set(f.other, sessionWindow("@3", 3, makerSID))
 	theirs := sessionPageFrom(t, f, f.other, makerSID, "Another owner's")
 	// The first made gets a new version (now the most recently ACTIVE) and a
-	// live link: it stays last, at v2, shared.
+	// live link: it is listed FIRST — the Pages screen's order, newest
+	// activity first — at v2, shared.
 	out := f.toolAs(t, f.as(f.owner, authz.ViaMirrorHost), mirrorCaller("workstation", makerSID), pageUpdateTool,
 		map[string]any{"page_id": first, "title": "First made", "blocks": json.RawMessage(`[{"type":"markdown","text":"v2"}]`)})
 	if pnum(out["version"]) != 2 {
@@ -141,8 +142,8 @@ func TestThePagesTabListsExactlyTheSessionsPagesNewestFirst(t *testing.T) {
 		return w.Body.String()
 	}
 	body := list(f.ownerHdr())
-	if got, want := listedPages(body), []int64{third, second, first}; !slices.Equal(got, want) {
-		t.Fatalf("the Pages tab lists %v, want %v (newest made first, this session's only)", got, want)
+	if got, want := listedPages(body), []int64{first, third, second}; !slices.Equal(got, want) {
+		t.Fatalf("the Pages tab lists %v, want %v (newest activity first, this session's only)", got, want)
 	}
 	// The Pages screen's rows (ui.PageRow, Embed): the version badge only
 	// past v1, Live for a live link, and the panel's three attributes.

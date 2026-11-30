@@ -46,7 +46,7 @@ import (
 //     to its own page (SessionAsksList); it answers nothing. The Previews tab
 //     is the preview panel as it was; the Pages tab is the Pages screen's
 //     own list (search, chips, rows: internal/api pagesBody) with its
-//     "From <session>" chip on — the session's pages, newest made first, and
+//     "From <session>" chip on — the session's pages, newest activity first, and
 //     "See in Pages" to the full screen so filtered — and a tap on a row
 //     shows it in the panel
 //     — the owner's own view of it (/pages/{id}/view?embed=1, its version

@@ -15,7 +15,7 @@ import (
 // row-level security), the real page_create tool and the real routes. Window
 // @3's session makes the two OLDEST pages; @4's three newer ones overshoot a
 // cut of 3 (five pages in all), so Pages() leaves both of @3's out. The panel's
-// Pages tab and /pages under @3's filter list both, newest made first, in
+// Pages tab and /pages under @3's filter list both, in
 // rows that are byte for byte the same but for ui.PageRowEmbedAttrs; the Open
 // button counts them; another owner's page from the same host and session is
 // never listed. Every name, id and host is invented.
@@ -43,10 +43,12 @@ func TestTheSessionFilterThroughTheRealStore(t *testing.T) {
 	if got := pagesListIDs(t, get("/pages")); slices.Contains(got, older) || slices.Contains(got, newer) || len(got) != 3 {
 		t.Fatalf("CONTROL: under a cut of 3 /pages draws %v, which should hold neither of @3's (%d, %d)", got, newer, older)
 	}
-	want := []int64{newer, older}
+	// Which pages (their order is newest activity, which the live link may
+	// move: pages_session_filter_test.go pins the order).
+	want := sortedIDs(newer, older)
 	panelBody, screenBody := get(ui.SessionPagesPath+"?"+windowQuery("@3")), get("/pages?"+windowQuery("@3"))
 	for what, body := range map[string]string{"the panel": panelBody, "/pages": screenBody} {
-		if got := pagesListIDs(t, body); !slices.Equal(got, want) {
+		if got := sortedIDs(pagesListIDs(t, body)...); !slices.Equal(got, want) {
 			t.Errorf("%s under @3's filter lists %v, want %v", what, got, want)
 		}
 		if strings.Contains(body, `data-page-id="`+itoa(theirs)+`"`) {
