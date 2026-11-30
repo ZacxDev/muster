@@ -89,6 +89,10 @@ type browserWalk struct {
 	seen    *[]authz.Principal
 	nobody  *int
 
+	// machine is every machine-only route (machineOnlyRoutes): refused in front
+	// of the mux with the one refusal, whatever door it has.
+	machine map[string][]authz.Via
+
 	admitted, refused, openServed, openRefused int
 }
 
@@ -115,8 +119,13 @@ func (bw *browserWalk) doorWanted(via authz.Via) bool {
 	return wantBrowserDoors[via]
 }
 
-// refusalFor is the 403 body the browser listener should answer via's door.
-func (bw *browserWalk) refusalFor(via authz.Via) string {
+// refusalFor is the 403 body the browser listener should answer via's door on
+// pattern: a machine-only route's one refusal, else the shared secrets' own
+// (refused before their compare) or admit's.
+func (bw *browserWalk) refusalFor(pattern string, via authz.Via) string {
+	if _, machine := bw.machine[pattern]; machine {
+		return BrowserListenerRefusal
+	}
 	switch via {
 	case authz.ViaHook, authz.ViaService:
 		return SharedTokenOffMachineListenerRefusal
@@ -146,9 +155,9 @@ func (bw *browserWalk) walkDoorRoute(t *testing.T, pattern string, doors []authz
 			bw.admitted++
 			continue
 		}
-		if aborted || len(*bw.seen) != 0 || rec.Code != http.StatusForbidden || errorOf(rec) != bw.refusalFor(via) {
+		if aborted || len(*bw.seen) != 0 || rec.Code != http.StatusForbidden || errorOf(rec) != bw.refusalFor(pattern, via) {
 			t.Errorf("browser port, %s door, %s: status %d %q saw %v; want 403 %q and no handler",
-				via, pattern, rec.Code, rec.Body.String(), *bw.seen, bw.refusalFor(via))
+				via, pattern, rec.Code, rec.Body.String(), *bw.seen, bw.refusalFor(pattern, via))
 		}
 		bw.refused++
 	}
@@ -224,6 +233,7 @@ func (bw *browserWalk) run(t *testing.T, sessions bool) {
 	for _, p := range serverNobodyRoutes {
 		nobody[p] = true
 	}
+	bw.machine = machineOnlyRoutes(t)
 	routes := recordRoutes(t)
 	for _, pattern := range routes {
 		t.Run(pattern, func(t *testing.T) {
@@ -374,7 +384,7 @@ func TestTheBrowserListenerRefusalLogIsOnceAMinutePerRoute(t *testing.T) {
 	lines := func(route string) int {
 		n := 0
 		for _, l := range strings.Split(logs.String(), "\n") {
-			if strings.HasPrefix(l, BrowserListenerRefusalLogPrefix) && strings.Contains(l, "the route "+route) {
+			if strings.HasPrefix(l, BrowserListenerRefusalLogPrefix) && strings.Contains(l, "the "+route) {
 				n++
 			}
 		}
@@ -386,17 +396,17 @@ func TestTheBrowserListenerRefusalLogIsOnceAMinutePerRoute(t *testing.T) {
 		}
 		clock = clock.Add(100 * time.Millisecond) // 10s in all: inside one minute
 	}
-	for _, route := range []string{"GET /readyz", "/llm/"} {
+	for _, route := range []string{"route GET /readyz", "machine prefix /llm"} {
 		if n := lines(route); n != 1 {
 			t.Fatalf("100 refusals of %s in 10s wrote %d log lines; want 1\n%s", route, n, logs.String())
 		}
 	}
 	clock = clock.Add(time.Minute)
 	hit("/readyz")
-	if n := lines("GET /readyz"); n != 2 || !strings.Contains(logs.String(), "(99 more like it in the last minute not logged)") {
+	if n := lines("route GET /readyz"); n != 2 || !strings.Contains(logs.String(), "(99 more like it in the last minute not logged)") {
 		t.Fatalf("a refusal a minute later: %d lines; want 2, the second naming 99 skipped\n%s", n, logs.String())
 	}
-	if n := lines("/llm/"); n != 1 {
+	if n := lines("machine prefix /llm"); n != 1 {
 		t.Fatalf("another route's refusal moved /llm/'s count to %d", n)
 	}
 }

@@ -45,9 +45,20 @@ func sharedTokenRoutes() [][2]string {
 	return out
 }
 
+// sharedTokenRefusalOn is the refusal a shared secret gets on pattern on the
+// browser listener: the browser listener's own on a machine-only route (refused
+// in front of the mux before any wrapper runs, machineOnlyRoutes), else the
+// shared-token tier's.
+func sharedTokenRefusalOn(machine map[string][]authz.Via, pattern string) string {
+	if _, ok := machine[pattern]; ok {
+		return BrowserListenerRefusal
+	}
+	return SharedTokenOffMachineListenerRefusal
+}
+
 // assertSharedTokenRefusal checks one response is THE refusal: 403, the exported
-// sentence, and nothing handed to a handler.
-func assertSharedTokenRefusal(t *testing.T, rec *httptest.ResponseRecorder, aborted bool, seen []authz.Principal) {
+// sentence want, and nothing handed to a handler.
+func assertSharedTokenRefusal(t *testing.T, rec *httptest.ResponseRecorder, aborted bool, seen []authz.Principal, want string) {
 	t.Helper()
 	if aborted || len(seen) != 0 {
 		t.Fatalf("the request reached a handler (principal %v); want it refused before admit", seen)
@@ -59,8 +70,8 @@ func assertSharedTokenRefusal(t *testing.T, rec *httptest.ResponseRecorder, abor
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body is not JSON: %q", rec.Body.String())
 	}
-	if got := body["error"]; got != SharedTokenOffMachineListenerRefusal {
-		t.Fatalf("error = %q; want %q", got, SharedTokenOffMachineListenerRefusal)
+	if got := body["error"]; got != want {
+		t.Fatalf("error = %q; want %q", got, want)
 	}
 }
 
@@ -87,6 +98,7 @@ func serveRec(t *testing.T, h http.Handler, req *http.Request) (*httptest.Respon
 func TestSharedMachineTokensAreRefusedOnTheBrowserListener(t *testing.T) {
 	s, h, seen, logs := newMachineListenerTestServer(t)
 	browser := BrowserListener(h)
+	machine := machineOnlyRoutes(t)
 	pairs := sharedTokenRoutes()
 	for _, pr := range pairs {
 		via, pattern := authz.Via(pr[0]), pr[1]
@@ -96,7 +108,7 @@ func TestSharedMachineTokensAreRefusedOnTheBrowserListener(t *testing.T) {
 			req := httptest.NewRequest(method, path, strings.NewReader(""))
 			credential(s, req, via)
 			rec, aborted := serveRec(t, browser, req)
-			assertSharedTokenRefusal(t, rec, aborted, *seen)
+			assertSharedTokenRefusal(t, rec, aborted, *seen, sharedTokenRefusalOn(machine, pattern))
 		})
 	}
 	// Positive control on the walk: both tiers were actually driven.
@@ -165,6 +177,7 @@ func TestPersonalTokensStillOpenTheBrowserListener(t *testing.T) {
 func TestTheBrowserListenerRefusalIsNotAnOracle(t *testing.T) {
 	_, h, seen, _ := newMachineListenerTestServer(t)
 	browser := BrowserListener(h)
+	machine := machineOnlyRoutes(t)
 	for _, pr := range sharedTokenRoutes() {
 		pattern := pr[1]
 		method, path := concretePath(pattern)
@@ -180,7 +193,9 @@ func TestTheBrowserListenerRefusalIsNotAnOracle(t *testing.T) {
 			req := httptest.NewRequest(method, path, strings.NewReader(""))
 			set(req)
 			rec, aborted := serveRec(t, browser, req)
-			t.Run(pr[0]+" "+pattern, func(t *testing.T) { assertSharedTokenRefusal(t, rec, aborted, *seen) })
+			t.Run(pr[0]+" "+pattern, func(t *testing.T) {
+				assertSharedTokenRefusal(t, rec, aborted, *seen, sharedTokenRefusalOn(machine, pattern))
+			})
 			b, _ := io.ReadAll(rec.Body)
 			bodies = append(bodies, rec.Result().Status+string(b))
 		}
@@ -193,9 +208,10 @@ func TestTheBrowserListenerRefusalIsNotAnOracle(t *testing.T) {
 }
 
 // TestRequireServiceTokenRefusesOnTheBrowserListener drives requireServiceToken
-// DIRECTLY. No route is registered behind it today (every service-tier route uses
-// requireHookOrServiceToken), so the routeVias walks cannot reach its guard; this
-// pins it for the first route that is. Machine-listener control included.
+// DIRECTLY. The only routes behind it today (/api/jobs) are machine-only, so the
+// browser listener refuses them in front of the mux (browser_listener.go) and the
+// routeVias walks cannot reach this guard; this pins it for the first route that
+// does. Machine-listener control included.
 func TestRequireServiceTokenRefusesOnTheBrowserListener(t *testing.T) {
 	s, _, seen, _ := newMachineListenerTestServer(t)
 	h := s.requireServiceToken(func(http.ResponseWriter, *http.Request) {
@@ -208,7 +224,7 @@ func TestRequireServiceTokenRefusesOnTheBrowserListener(t *testing.T) {
 	}
 	*seen = nil
 	rec, aborted := serveRec(t, BrowserListener(h), req())
-	assertSharedTokenRefusal(t, rec, aborted, *seen)
+	assertSharedTokenRefusal(t, rec, aborted, *seen, SharedTokenOffMachineListenerRefusal)
 
 	*seen = nil
 	rec, aborted = serveRec(t, h, req())
@@ -225,6 +241,7 @@ func TestRequireServiceTokenRefusesOnTheBrowserListener(t *testing.T) {
 func TestPasswordModeBrowserListenerRefusesTheSharedTokensToo(t *testing.T) {
 	s, h, seen := newPrincipalTestServer(t)
 	browser := BrowserListener(h)
+	machine := machineOnlyRoutes(t)
 	for _, pattern := range routeVias[authz.ViaHook] {
 		method, path := concretePath(pattern)
 		t.Run(pattern, func(t *testing.T) {
@@ -232,7 +249,7 @@ func TestPasswordModeBrowserListenerRefusesTheSharedTokensToo(t *testing.T) {
 			req := httptest.NewRequest(method, path, strings.NewReader(""))
 			credential(s, req, authz.ViaHook)
 			rec, aborted := serveRec(t, browser, req)
-			assertSharedTokenRefusal(t, rec, aborted, *seen)
+			assertSharedTokenRefusal(t, rec, aborted, *seen, sharedTokenRefusalOn(machine, pattern))
 			*seen = nil
 			req = httptest.NewRequest(method, path, strings.NewReader(""))
 			credential(s, req, authz.ViaHook)
