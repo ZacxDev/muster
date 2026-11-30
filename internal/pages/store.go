@@ -457,7 +457,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 // cascade; its ASSETS stay the page's, deletable once no kept version uses
 // them (TestARollingPageDropsAVersionThatUsesAnAsset).
 func rollingDrop(ctx context.Context, tx pgx.Tx, id int64, held int) error {
-	excess := held - MaxRollingVersions + 1
+	excess := held - MaxVersionsPerPage + 1
 	if excess <= 0 {
 		return nil
 	}
