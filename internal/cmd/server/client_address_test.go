@@ -36,7 +36,9 @@ func (s *syncBuf) String() string {
 // read by loadConfig, are refused when only one is set, are announced in the
 // boot banner, and reach the handler every listener serves (the seam the api
 // package's hand-built Extensions cannot see). The handler's own warnings are
-// the observable: a trusted peer sending the wrong header, and a forwarding
+// the observable: a trusted peer sending the wrong header (on the browser
+// listener), a trusted peer's header on a listener that does not read it (the
+// main and connect ports, since a browser listener is built), and a forwarding
 // header from an untrusted peer. httptest's peer is 192.0.2.1.
 func TestClientAddressSettings(t *testing.T) {
 	env := func(trusted, header string) func(string) string {
@@ -96,12 +98,19 @@ func TestClientAddressSettings(t *testing.T) {
 	// and the three listeners share one.
 	for _, name := range []string{"main", "connect", "browser"} {
 		on, onLog := build("192.0.2.0/24", "x-forwarded-for")
-		if !strings.Contains(onLog.String(), "client address: TRUSTED PROXIES — when the TCP peer is in 192.0.2.0/24") {
+		if !strings.Contains(onLog.String(), "client address: TRUSTED PROXIES on the browser listener only (every other listener: the TCP peer, whatever the peer) — when the TCP peer is in 192.0.2.0/24") {
 			t.Fatalf("banner with both set: no TRUSTED PROXIES line:\n%s", onLog)
 		}
 		get(listeners(on)[name], "CF-Connecting-IP", "198.51.100.7")
-		if !strings.Contains(onLog.String(), "trusted proxy 192.0.2.1 sent CF-Connecting-IP but no usable X-Forwarded-For") {
-			t.Errorf("%s listener: the trusted policy did not reach the handler (no trusted-peer warning):\n%s", name, onLog)
+		// With a browser listener (built here), the header is read there only:
+		// the browser listener reports the wrong header, the others that they
+		// do not read one (client_address_listener_test.go drives the values).
+		want := "trusted proxy 192.0.2.1 sent CF-Connecting-IP but no usable X-Forwarded-For"
+		if name != "browser" {
+			want = "ignored CF-Connecting-IP from trusted proxy 192.0.2.1: this listener is not the browser listener"
+		}
+		if !strings.Contains(onLog.String(), want) {
+			t.Errorf("%s listener: the trusted policy did not reach the handler (want %q):\n%s", name, want, onLog)
 		}
 
 		off, offLog := build("", "")

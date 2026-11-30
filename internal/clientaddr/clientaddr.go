@@ -24,6 +24,15 @@
 // append it ($proxy_add_x_forwarded_for). docs/configuration.md has the
 // recipes.
 //
+// 🔴 WITH A HEADER LISTENER, THE HEADER IS BELIEVED ON IT AND NOWHERE ELSE.
+// A deployment that fronts its public listener with a proxy must trust the
+// proxy's address range, and in a cluster that is often a whole pod CIDR: every
+// other pod in it could then reach the machine port and choose its own address
+// in every per-address limit and audit row. OnlyOnPublicListeners makes the
+// header count only on a request a listener marked with PublicListener (the
+// browser listener; muster-server applies it whenever MUSTER_BROWSER_PORT is
+// set); every other listener answers the TCP peer, whatever the peer.
+//
 // The package is a leaf: the standard library only.
 package clientaddr
 
@@ -83,11 +92,14 @@ type Policy struct {
 	header     string // canonical; "" when nothing is trusted
 	trustedVar string
 	headerVar  string
+	// publicListenersOnly: the header is believed only on a request a
+	// PublicListener marked (OnlyOnPublicListeners).
+	publicListenersOnly bool
 
 	logf func(format string, args ...any)
 	now  func() time.Time
-	// untrusted and missing rate-limit the two warnings.
-	untrusted, missing *every
+	// untrusted, missing and offListener rate-limit the three warnings.
+	untrusted, missing, offListener *every
 }
 
 // New parses c. Both settings or neither: a header with no trusted range would
@@ -170,8 +182,40 @@ func (p *Policy) WithLog(logf func(format string, args ...any)) *Policy {
 	}
 	c.logf = logf
 	c.now = time.Now
-	c.untrusted, c.missing = &every{}, &every{}
+	c.untrusted, c.missing, c.offListener = &every{}, &every{}, &every{}
 	return &c
+}
+
+// OnlyOnPublicListeners returns a copy of p that believes its header only on a
+// request PublicListener marked; every other request resolves to its TCP peer.
+// A nil p stays nil (the strict default believes no header anywhere).
+func (p *Policy) OnlyOnPublicListeners() *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.publicListenersOnly = true
+	return &c
+}
+
+// PublicListenersOnly reports whether p believes its header only on a
+// PublicListener's requests.
+func (p *Policy) PublicListenersOnly() bool { return p != nil && p.publicListenersOnly }
+
+type publicListenerKey struct{}
+
+// PublicListener marks every request h serves as having arrived on a listener
+// whose forwarding header may be believed (OnlyOnPublicListeners). It must wrap
+// OUTSIDE Middleware, so the mark is there when the address is resolved.
+func PublicListener(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), publicListenerKey{}, true)))
+	})
+}
+
+func onPublicListener(r *http.Request) bool {
+	v, _ := r.Context().Value(publicListenerKey{}).(bool)
+	return v
 }
 
 // Header is the header a trusted peer is believed in; "" when none is.
@@ -209,9 +253,13 @@ func (p *Policy) Describe() string {
 	if p.header == HeaderXForwardedFor {
 		how = "the right-most entry that is not a trusted proxy"
 	}
-	return fmt.Sprintf("client address: TRUSTED PROXIES — when the TCP peer is in %s (%s), %s of %s (%s); "+
+	where := "on every listener"
+	if p.publicListenersOnly {
+		where = "on the browser listener only (every other listener: the TCP peer, whatever the peer)"
+	}
+	return fmt.Sprintf("client address: TRUSTED PROXIES %s — when the TCP peer is in %s (%s), %s of %s (%s); "+
 		"from any other peer, the TCP peer, and every forwarding header is ignored",
-		strings.Join(p.Trusted(), ","), p.trustedVar, how, p.header, p.headerVar)
+		where, strings.Join(p.Trusted(), ","), p.trustedVar, how, p.header, p.headerVar)
 }
 
 // Resolve is the client address of r: the TCP peer, unless the peer is a
@@ -222,6 +270,17 @@ func (p *Policy) Resolve(r *http.Request) string {
 	peer, ok := peerOf(r.RemoteAddr)
 	if !ok {
 		return Unknown
+	}
+	if p != nil && p.header != "" && p.trusts(peer) && p.publicListenersOnly && !onPublicListener(r) {
+		// A trusted peer on a listener that does not believe the header (the
+		// machine port, the connect port): the peer, and the header is not read.
+		if names := forwardingIn(r.Header); p.logf != nil && len(names) > 0 {
+			p.offListener.do(p.now(), func(suppressed int) {
+				p.logf("client address: ignored %s from trusted proxy %s: this listener is not the browser listener, "+
+					"so the TCP peer is the client%s", strings.Join(names, ", "), peer, suppressedNote(suppressed))
+			})
+		}
+		return peer.String()
 	}
 	if p == nil || p.header == "" || !p.trusts(peer) {
 		if p != nil && p.logf != nil {
