@@ -105,7 +105,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
-	rolling := in.Rolling == nil || *in.Rolling
+	rolling := in.Rolling != nil && *in.Rolling
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
 		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: in.IfVersion})
