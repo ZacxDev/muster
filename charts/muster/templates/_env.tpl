@@ -70,9 +70,14 @@ GoTrue that is not running, with a JWT secret no Secret holds. */ -}}
 - name: MUSTER_GOTRUE_URL
   value: {{ default (printf "http://%s-gotrue:9999" $full) $v.gotrue.url | quote }}
 {{ include "muster.secretEnv" (dict "name" "MUSTER_GOTRUE_JWT_SECRET" "existing" $v.gotrue.existingSecret "ctx" .) }}
+{{- end }}
+{{- /* The browser listener, in EVERY auth mode: it is the only port the chart
+publishes (the Ingress, the HTTPRoute and a NodePort or LoadBalancer Service),
+and an allowlist that refuses every machine credential and machine route
+(docs/architecture.md#the-browser-listener). The main port stays inside the
+cluster. */}}
 - name: MUSTER_BROWSER_PORT
   value: {{ $v.service.browserPort | quote }}
-{{- end }}
 {{- if $v.plugins }}
 - name: MUSTER_PLUGINS
   value: "1"

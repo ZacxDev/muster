@@ -113,15 +113,27 @@ server:
   extraEnvFrom: []
 
 service:
+  # 🔴 ONLY THE BROWSER LISTENER IS PUBLISHED, in every auth mode. The Service
+  # named after the release is always ClusterIP: it carries the main port, the
+  # connect port, the browser listener and metrics for the cluster itself.
+  # NodePort or LoadBalancer here adds a second Service, <release>-muster-browser,
+  # of that type, with the browser listener and nothing else; `annotations`
+  # below go on that one then (else on the ClusterIP one). Machine clients
+  # outside the cluster reach the main port over a private path, never this
+  # (docs/kubernetes.md#reaching-muster).
   type: ClusterIP
-  # MUSTER_PORT
+  # MUSTER_PORT: the machine port (hooks, agents, mirror hosts, flow runners,
+  # plugins, the hook-token CLI). Cluster-internal: no Ingress, HTTPRoute or
+  # NodePort/LoadBalancer Service publishes it.
   port: 8105
   # The connect listener (MUSTER_CONNECT_PORT), opened with the connector
   # store (connectors.enabled). Only agents reach it.
   connectPort: 8106
-  # MUSTER_BROWSER_PORT, opened in gotrue mode: the only listener that serves
-  # browser sessions there, and an allowlist that refuses every machine
-  # credential and machine route (docs/architecture.md#the-browser-listener).
+  # MUSTER_BROWSER_PORT, opened in every auth mode: the one port the chart
+  # publishes (the Ingress, the HTTPRoute, a NodePort or LoadBalancer Service).
+  # The only listener that serves browser sessions in gotrue mode, and an
+  # allowlist that refuses every machine credential and machine route
+  # (docs/architecture.md#the-browser-listener).
   browserPort: 8107
   # MUSTER_METRICS_PORT, opened with metrics.enabled: the only listener that
   # serves /metrics. Neither the ingress nor the HTTPRoute routes it.
@@ -177,7 +189,8 @@ externalDatabase:
 # Reaching muster: an Ingress or a Gateway API HTTPRoute. Both carry
 # WebSockets (mirrored terminals, agent chat) and server-sent events (live
 # updates); see docs/kubernetes.md#ingress for the timeouts and buffering your
-# controller needs. In gotrue mode both route to the browser listener.
+# controller needs. Both route to the browser listener, in every auth mode, and
+# never to the main port.
 ingress:
   enabled: false
   className: ""

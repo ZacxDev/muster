@@ -68,10 +68,14 @@
 # container. See docs/features.md and docs/dictation.md.
 #
 # muster listens on 127.0.0.1 only, so out of the box it is this machine's
-# http://localhost:8105, which browsers treat as a secure origin. To reach it
-# from a phone or another machine, put HTTPS in front of it (for example
-# `tailscale serve --bg 8105`): passkeys, the microphone and secure cookies on
-# any other origin need https (docs/quickstart-local.md#add-your-phone).
+# http://localhost:8105 (and its browser listener, http://localhost:8107),
+# which browsers treat as a secure origin. To reach it from a phone or another
+# machine, put HTTPS in front of it (for example `tailscale serve --bg 8105`,
+# on your tailnet only): passkeys, the microphone and secure cookies on any
+# other origin need https (docs/quickstart-local.md#add-your-phone). To expose
+# it beyond a private network, publish the browser listener and only it
+# (MUSTER_BIND; docs/features.md#reaching-muster): the main port serves every
+# machine credential and never leaves loopback unless MUSTER_MACHINE_BIND says.
 #
 # Every service has a healthcheck, so `docker compose up -d --wait` returns only
 # once the stack is actually serving (muster's /readyz answers 200).
@@ -195,8 +199,24 @@ services:
       s3:
         condition: service_healthy
         required: false
+    # 🔴 ONLY THE BROWSER LISTENER IS EVER PUBLISHED BEYOND THIS MACHINE.
+    # - The main port (8105) serves every machine door (the hook token, agents,
+    #   mirror hosts, flow runners, plugins), so it is published on loopback
+    #   only, for this machine's own CLI, hooks and muster-mirror (and for
+    #   `tailscale serve`, which forwards the tailnet to it). MUSTER_MACHINE_BIND
+    #   is the explicit opt-in for machine clients on other hosts: set it to an
+    #   address on a private network they share (a VPN or mesh), never a public
+    #   one (docs/features.md#reaching-muster).
+    # - The browser listener (MUSTER_BROWSER_PORT, 8107) is the one to expose:
+    #   it serves browser sign-in and sessions, personal (mst_) and device
+    #   tokens and share links, and refuses every machine credential and machine
+    #   route (docs/architecture.md#the-browser-listener). MUSTER_BIND moves it
+    #   off loopback.
+    # ⚠ The main port's line stays FIRST: install.sh reads the first published
+    # port as the address this machine's CLI and muster-mirror dial.
     ports:
-      - "${MUSTER_BIND:-127.0.0.1}:${MUSTER_HTTP_PORT:-8105}:8105"
+      - "${MUSTER_MACHINE_BIND:-127.0.0.1}:${MUSTER_HTTP_PORT:-8105}:8105"
+      - "${MUSTER_BIND:-127.0.0.1}:${MUSTER_BROWSER_HOST_PORT:-8107}:${MUSTER_BROWSER_PORT:-8107}"
     environment:
       # Postgres's Unix socket, no password (the pgsocket volume).
       DATABASE_URL: postgres:///muster?host=/run/postgresql&user=muster&sslmode=disable
@@ -299,7 +319,10 @@ services:
       MUSTER_AUTH_MODE: ${MUSTER_AUTH_MODE:-}
       MUSTER_GOTRUE_URL: ${MUSTER_GOTRUE_URL:-}
       MUSTER_GOTRUE_JWT_SECRET: ${MUSTER_GOTRUE_JWT_SECRET:-}
-      MUSTER_BROWSER_PORT: ${MUSTER_BROWSER_PORT:-}
+      # The browser listener, in every auth mode: the port `ports:` above
+      # publishes on MUSTER_BIND (the only one in accounts mode that serves a
+      # browser).
+      MUSTER_BROWSER_PORT: ${MUSTER_BROWSER_PORT:-8107}
 
       # The connector store, and members' own credentials (docs/features.md#connectors).
       MUSTER_CONNECTOR_ENCRYPTION_KEY: ${MUSTER_CONNECTOR_ENCRYPTION_KEY:-}

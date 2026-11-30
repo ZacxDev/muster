@@ -12,8 +12,11 @@ muster {{ include "muster.imageTag" . }} is installed as {{ include "muster.full
    https://{{ .Values.ingress.host }}
 {{- else if .Values.httpRoute.enabled }}
    https://{{ first .Values.httpRoute.hostnames }}
+{{- else if ne .Values.service.type "ClusterIP" }}
+   the {{ .Values.service.type }} Service {{ include "muster.fullname" . }}-browser, port {{ .Values.service.browserPort }}
+   (kubectl -n {{ .Release.Namespace }} get svc {{ include "muster.fullname" . }}-browser)
 {{- else }}
-   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "muster.fullname" . }} {{ .Values.service.port }}:{{ ternary "browser" "http" (eq .Values.auth.mode "gotrue") }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "muster.fullname" . }} {{ .Values.service.port }}:browser
    then open http://localhost:{{ .Values.service.port }}
    (a plain-http URL: set secureCookies=false for that, or sign-in cookies are
    Secure and a browser off localhost drops them)
@@ -32,19 +35,18 @@ muster {{ include "muster.imageTag" . }} is installed as {{ include "muster.full
 {{- end }}
 
 4. Check what is on, off or degraded, and why, from a machine with the muster CLI:
-{{- if eq .Values.auth.mode "gotrue" }}
-   (gotrue mode: the public URL is the browser listener, which refuses the
-   hook token and every other machine credential, so doctor goes to the main
-   port through its own port-forward)
+   (the public URL is the browser listener, which refuses the hook token and
+   every other machine credential, so doctor goes to the main port, which is
+   cluster-internal, through its own port-forward)
 
    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "muster.fullname" . }} 18105:http &
    MUSTER_TOKEN=$(kubectl -n {{ .Release.Namespace }} get secret {{ $authSecret }} -o jsonpath='{.data.MUSTER_HOOK_TOKEN}' | base64 -d) \
      muster doctor --api-url http://localhost:18105
-{{- else }}
 
-   MUSTER_TOKEN=$(kubectl -n {{ .Release.Namespace }} get secret {{ $authSecret }} -o jsonpath='{.data.MUSTER_HOOK_TOKEN}' | base64 -d) \
-     muster doctor --api-url {{ default "<your muster URL>" .Values.publicUrl }}
-{{- end }}
+   Machine clients (muster-mirror hosts, hooks, flow runners, the CLI with the
+   hook token) reach the main port the same way from outside the cluster: a
+   port-forward, a VPN or mesh into the cluster, or a Service of your own on a
+   private network. Never publish it (docs/kubernetes.md#reaching-muster).
 
 The values per feature, upgrades and rollback: docs/kubernetes.md.
 {{- if not .Values.publicUrl }}

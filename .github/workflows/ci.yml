@@ -394,6 +394,16 @@ jobs:
         if: ${{ strategy.job-index == 0 }}
         run: python3 tests/features_config_test.py
 
+      # What the compose file publishes, in every auth mode and bind: the
+      # browser listener beyond loopback, the main port never (docker compose
+      # config, every profile on; a ledger per mode, not a grep). Runs on drafts.
+      - name: the compose file publishes only the browser listener beyond loopback
+        if: ${{ strategy.job-index == 0 }}
+        run: |
+          set -o pipefail
+          python3 tests/compose_ports_test.py 2>&1 | tee /tmp/compose-ports.log
+          test "$(grep -cE '^test_.* \.\.\. ok$' /tmp/compose-ports.log)" = 4
+
       # `make run`'s development hook token: made without openssl, once, mode
       # 600, and never an empty or short value written or reused.
       - name: make run's development hook token is never empty

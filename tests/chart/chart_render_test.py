@@ -261,6 +261,132 @@ class AgentKubeQPS(unittest.TestCase):
         refused(self, "kubeQPS", sets=AGENTS + ["agents.kubeQPS=5000"])
 
 
+def published_ports(objs):
+    """The ledger of what a rendering publishes beyond the cluster: every
+    server container port an Ingress, an HTTPRoute or a NodePort/LoadBalancer
+    Service reaches, as (via, container port number), plus any hostPort.
+
+    Each route is followed to the NUMBER the container listens on (Service
+    port -> targetPort -> the Deployment's named containerPort), so a renamed
+    or renumbered port cannot hide the machine port behind another name."""
+    deps = [o for o in kinds(objs, "Deployment")
+            if o["metadata"]["labels"].get("app.kubernetes.io/component") == "server"]
+    assert len(deps) == 1, f"want one server Deployment, found {len(deps)}"
+    pod = deps[0]["spec"]["template"]["spec"]
+    container_ports = {}
+    out = set()
+    for o in objs:
+        spec = ((o.get("spec") or {}).get("template") or {}).get("spec") or {}
+        if spec.get("hostNetwork"):
+            out.add((f"hostNetwork {o['kind']}/{o['metadata']['name']}", "all"))
+        for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
+            for p in c.get("ports") or []:
+                if p.get("hostPort"):
+                    out.add((f"hostPort {o['metadata']['name']}", p["containerPort"]))
+    for c in pod["containers"]:
+        for p in c.get("ports") or []:
+            container_ports[p["name"]] = p["containerPort"]
+            container_ports[p["containerPort"]] = p["containerPort"]
+    services = {o["metadata"]["name"]: o for o in kinds(objs, "Service")}
+
+    def server_service(name):
+        s = services[name]
+        sel = s["spec"].get("selector") or {}
+        return sel.get("app.kubernetes.io/component") == "server" or sel == deps[0]["spec"]["selector"]["matchLabels"]
+
+    def target(svc_name, port):
+        """The container port a Service port (by name or number) reaches."""
+        for p in services[svc_name]["spec"]["ports"]:
+            if port in (p.get("name"), p["port"]):
+                tp = p.get("targetPort", p["port"])
+                if tp not in container_ports:
+                    raise AssertionError(f"Service {svc_name} port {port!r} targets {tp!r}, which the server container does not listen on")
+                return container_ports[tp]
+        raise AssertionError(f"Service {svc_name} has no port {port!r}")
+
+    for ing in kinds(objs, "Ingress"):
+        for rule in ing["spec"].get("rules") or []:
+            for path in rule["http"]["paths"]:
+                b = path["backend"]["service"]
+                out.add(("Ingress", target(b["name"], b["port"].get("name") or b["port"].get("number"))))
+    for route in kinds(objs, "HTTPRoute"):
+        for rule in route["spec"]["rules"]:
+            for ref in rule["backendRefs"]:
+                out.add(("HTTPRoute", target(ref["name"], ref["port"])))
+    for name, s in services.items():
+        if s["spec"].get("type", "ClusterIP") in ("NodePort", "LoadBalancer"):
+            if not server_service(name):
+                out.update((f"{s['spec']['type']} {name}", p["port"]) for p in s["spec"]["ports"])
+                continue
+            for p in s["spec"]["ports"]:
+                out.add((s["spec"]["type"], target(name, p["port"])))
+    return out
+
+
+class OnlyTheBrowserListenerIsPublished(unittest.TestCase):
+    """🔴 In every auth mode and every way the chart can expose muster, what it
+    publishes beyond the cluster is the browser listener (8107) and nothing
+    else: never the main port (8105), the connect port or metrics. A ledger
+    per mode, compared whole: it goes red if 8105 (or any other port) is
+    published, and red if the browser listener goes missing."""
+
+    BROWSER, MAIN = 8107, 8105
+    # Every feature that opens another listener on, so each could be published.
+    LISTENERS = ["connectors.enabled=true", "metrics.enabled=true"]
+    MODES = {
+        "password": [],
+        "gotrue": ["auth.mode=gotrue", "publicUrl=https://muster.example.com", "gotrue.enabled=true",
+                   "clientAddress.directClients=true"],
+    }
+    EXPOSURES = {
+        "nothing": ([], set()),
+        "ingress": (["ingress.enabled=true"], {("Ingress", BROWSER)}),
+        "httpRoute": (["httpRoute.enabled=true", "httpRoute.parentRefs[0].name=public"], {("HTTPRoute", BROWSER)}),
+        "NodePort": (["service.type=NodePort"], {("NodePort", BROWSER)}),
+        "LoadBalancer": (["service.type=LoadBalancer"], {("LoadBalancer", BROWSER)}),
+        "all at once": (["ingress.enabled=true", "httpRoute.enabled=true", "httpRoute.parentRefs[0].name=public",
+                         "service.type=LoadBalancer"],
+                        {("Ingress", BROWSER), ("HTTPRoute", BROWSER), ("LoadBalancer", BROWSER)}),
+    }
+
+    def test_the_published_port_ledger_per_mode(self):
+        n = 0
+        for mode, mode_sets in self.MODES.items():
+            for exposure, (sets, want) in self.EXPOSURES.items():
+                for extra in ([], self.LISTENERS):
+                    with self.subTest(mode=mode, exposure=exposure, listeners=bool(extra)):
+                        objs = render(self, sets=mode_sets + sets + extra)
+                        self.assertEqual(published_ports(objs), want)
+                        # The published number IS the browser listener: the
+                        # server is told to listen there.
+                        self.assertEqual(server_env(objs)["MUSTER_BROWSER_PORT"]["value"], str(self.BROWSER))
+                        n += 1
+        self.assertEqual(n, len(self.MODES) * len(self.EXPOSURES) * 2, "instrument check: a mode was skipped")
+
+    def test_the_machine_port_stays_inside_the_cluster(self):
+        # The in-cluster Service still carries it (agents dial it), as ClusterIP.
+        for mode_sets in self.MODES.values():
+            objs = render(self, sets=mode_sets + ["service.type=LoadBalancer"])
+            svc = [s for s in kinds(objs, "Service") if s["metadata"]["name"] == "t-muster"][0]
+            self.assertEqual(svc["spec"]["type"], "ClusterIP")
+            self.assertIn(self.MAIN, {p["port"] for p in svc["spec"]["ports"]})
+
+    def test_the_ledger_can_see_a_published_machine_port(self):
+        # Positive control on the instrument: a hand-built NodePort Service on
+        # the main port, and an Ingress to it, are both seen.
+        objs = render(self, sets=["ingress.enabled=true"])
+        svc = [s for s in kinds(objs, "Service") if s["metadata"]["name"] == "t-muster"][0]
+        svc["spec"]["type"] = "NodePort"
+        for ing in kinds(objs, "Ingress"):
+            ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["port"] = {"name": "http"}
+        got = published_ports(objs)
+        self.assertIn(("NodePort", self.MAIN), got)
+        self.assertIn(("Ingress", self.MAIN), got)
+
+    def test_an_unknown_service_type_is_refused(self):
+        refused(self, "service/type", sets=["service.type=ExternalName"])
+
+
 class ReleaseBuildUsageExit(unittest.TestCase):
     """scripts/release-build.sh exits 2 (usage/setup), not 1 (a check failed),
     when deploy/.env.example is missing — as for the compose file beside it."""

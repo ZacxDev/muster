@@ -40,7 +40,7 @@ flowchart LR
 
 | listener | variable | serves |
 |---|---|---|
-| main | `MUSTER_PORT` (8105) | Everything. In gotrue mode, machine tokens only. Keep it off the public edge. |
+| main | `MUSTER_PORT` (8105) | Everything. In gotrue mode, machine tokens only. Keep it off the public edge: the Helm chart keeps it cluster-internal and the Compose stack publishes it on loopback only, in every auth mode ([kubernetes.md](kubernetes.md#reaching-muster), [features.md](features.md#reaching-muster)). |
 | browser | `MUSTER_BROWSER_PORT` | The port a public deployment exposes. An allowlist: browser sessions (the only listener that serves them in gotrue mode), personal `mst_` and device `mdv_` tokens, share links, and the routes that take no credential that a browser or the Android app needs. Every other credential and every machine route is refused with 403 ([below](#the-browser-listener)). |
 | connect | `MUSTER_CONNECT_PORT` | Only the routes agents need: connectors, approvals, MCP and `/health`. |
 | metrics | `MUSTER_METRICS_PORT` | `GET /metrics` (Prometheus) and nothing else. Unset: `/metrics` is served nowhere. |
