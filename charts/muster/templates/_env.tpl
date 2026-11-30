@@ -117,6 +117,28 @@ cluster. */}}
 {{- if $v.connectors.enabled }}
 {{ include "muster.secretEnv" (dict "name" "MUSTER_CONNECTOR_ENCRYPTION_KEY" "existing" $v.connectors.existingSecret "ctx" .) }}
 {{- end }}
+{{- if $v.oidc.enabled }}
+{{- /* Single sign-on (docs/auth.md#single-sign-on): the server refuses to boot
+without each of these, so the render refuses first and names the value. */ -}}
+{{- if ne $v.auth.mode "gotrue" }}
+{{- fail "oidc.enabled needs auth.mode=gotrue: password mode has one account, the admin's, and no outside sign-in may become it" }}
+{{- end }}
+{{- if not $v.connectors.enabled }}
+{{- fail "oidc.enabled needs connectors.enabled: the provider refresh tokens the daily role re-check uses are sealed with MUSTER_CONNECTOR_ENCRYPTION_KEY" }}
+{{- end }}
+{{- if not (hasPrefix "https://" (toString $v.publicUrl)) }}
+{{- fail "oidc.enabled needs an https publicUrl: the provider sends the browser back to <publicUrl>/auth/oidc/callback" }}
+{{- end }}
+- name: MUSTER_OIDC_ISSUER
+  value: {{ required "oidc.issuer is required with oidc.enabled (the provider's issuer, exactly)" $v.oidc.issuer | quote }}
+- name: MUSTER_OIDC_CLIENT_ID
+  value: {{ required "oidc.clientId is required with oidc.enabled" $v.oidc.clientId | quote }}
+- name: MUSTER_OIDC_REQUIRED_ROLE
+  value: {{ required "oidc.requiredRole is required with oidc.enabled (without it every account the provider has would get in)" $v.oidc.requiredRole | quote }}
+{{ include "muster.secretEnv" (dict "name" "MUSTER_OIDC_CLIENT_SECRET" "existing" (required "oidc.existingSecret is required with oidc.enabled (a Secret with key MUSTER_OIDC_CLIENT_SECRET)" $v.oidc.existingSecret) "ctx" .) }}
+{{- include "muster.env" (dict "name" "MUSTER_OIDC_ROLES_CLAIM" "value" $v.oidc.rolesClaim) }}
+{{- include "muster.env" (dict "name" "MUSTER_OIDC_LABEL" "value" $v.oidc.label) }}
+{{- end }}
 {{- if $v.agents.enabled }}
 - name: MUSTER_AGENT_PROVISIONER
   value: {{ $v.agents.provisioner | quote }}

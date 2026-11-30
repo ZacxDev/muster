@@ -141,6 +141,13 @@ func runAccountCommand(ctx context.Context, args []string, getenv func(string) s
 			}
 		}
 		res, err := api.ResetAccountFactors(ctx, goTrueAuth(cfg, pool), st, users.Actor{Via: "cli"}, id, newPassword)
+		if res.PasswordSet {
+			// A single sign-on link is no longer this account's only way in
+			// (internal/api oidcHasOwnCredential).
+			if perr := st.IdentitiesPasswordSet(ctx, id); perr != nil {
+				fmt.Fprintf(stderr, "user %d: recording the new password on its single sign-on links: %v\n", id, perr)
+			}
+		}
 		if errors.Is(err, users.ErrNotFound) {
 			fmt.Fprintf(stderr, "user %d: no such user; nothing was changed\n", id)
 			return 1

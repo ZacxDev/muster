@@ -91,6 +91,8 @@ GET /attention/items	csp1	pp2
 GET /attention/log	csp1	pp2
 GET /attention/open/{key}	csp1	pp2
 GET /auth/claim	csp1	pp2
+GET /auth/oidc/callback	csp1	pp2
+GET /auth/oidc/start	csp1	pp2
 GET /auth/qr	csp1	pp2
 GET /auth/reset	csp1	pp2
 GET /brand/icon-192.png	csp5	pp2

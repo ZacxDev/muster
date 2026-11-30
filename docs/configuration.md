@@ -85,8 +85,8 @@ saying whether that feature is on, off or degraded, and why.
 
 ### Secrets from files
 
-`DATABASE_URL`, `MUSTER_UI_PASSWORD`, `MUSTER_HOOK_TOKEN` and the two VAPID keys
-each have a `_FILE` twin naming a file to read the value from. The plain
+`DATABASE_URL`, `MUSTER_UI_PASSWORD`, `MUSTER_HOOK_TOKEN`, the two VAPID keys
+and `MUSTER_OIDC_CLIENT_SECRET` each have a `_FILE` twin naming a file to read the value from. The plain
 variable wins whenever it is set. A `_FILE` naming a file that does not exist
 reads as unset; one that exists and cannot be read stops the server from
 starting. One trailing newline is dropped.
@@ -128,6 +128,13 @@ See [auth.md](auth.md).
 | `MUSTER_HOOK_TOKEN` | none | **yes** | A shared machine secret that acts as user 1, the admin; the hosts (`muster-mirror`) and hooks that call muster present it. Generate one with `openssl rand -hex 32`. It must be at least 12 characters and not the `.env.example` placeholder `CHANGE-ME`. **Unset, empty or blank, muster refuses to boot**, in both auth modes (a Secret key holding `""` counts as unset). `make run` generates one for development. The Compose stack and the Helm chart generate one unless you give your own. |
 | `MUSTER_HOOK_TOKEN_FILE` | none | no | A file whose contents are `MUSTER_HOOK_TOKEN`, read only when that is empty. The Compose stack generates it once when `.env` sets no token. |
 | `MUSTER_SERVICE_TOKEN` | none (routes answer 503) | no | A service-to-service secret that acts as user 1. Requests must also send an `X-Muster-Actor` header. At least 32 characters. |
+| `MUSTER_OIDC_ISSUER` | none (single sign-on off) | no | Turns on [single sign-on](auth.md#single-sign-on): the issuer identifier of one OpenID Connect provider, exactly as its discovery document spells it (`https` only). muster fetches `<issuer>/.well-known/openid-configuration` at boot and refuses to start when it names another issuer; a provider it cannot reach then is logged and tried again on the first sign-in. Needs `MUSTER_AUTH_MODE=gotrue` (refused in password mode), an `https` `MUSTER_PUBLIC_URL`, `MUSTER_CONNECTOR_ENCRYPTION_KEY`, and the next three. |
+| `MUSTER_OIDC_CLIENT_ID` | none | with `MUSTER_OIDC_ISSUER` | muster's client id at the provider. Register the redirect URI `<MUSTER_PUBLIC_URL>/auth/oidc/callback` exactly. |
+| `MUSTER_OIDC_CLIENT_SECRET` | none | with `MUSTER_OIDC_ISSUER` | muster's client secret at the provider, sent to its token endpoint (`client_secret_basic`, or `client_secret_post` when that is all it takes). |
+| `MUSTER_OIDC_CLIENT_SECRET_FILE` | none | no | A file whose contents are `MUSTER_OIDC_CLIENT_SECRET`, read only when that is empty ([Secrets from files](#secrets-from-files)). |
+| `MUSTER_OIDC_REQUIRED_ROLE` | none | with `MUSTER_OIDC_ISSUER` | The role a provider account must hold, exactly one of the strings in the userinfo claim `MUSTER_OIDC_ROLES_CLAIM`, to sign in, link or confirm, and to keep single sign-on (re-checked about daily: losing it cuts single sign-on, or disables an account only single sign-on could reach; [auth.md](auth.md#single-sign-on)). Required: without it every account the provider has would get in. |
+| `MUSTER_OIDC_ROLES_CLAIM` | `roles` | no | The top-level userinfo claim holding the account's roles, an array of strings. |
+| `MUSTER_OIDC_LABEL` | the issuer's host | no | The provider's name on the buttons: **Sign in with \<label\>**, **Link \<label\>**, **Confirm with \<label\>**. |
 | `MUSTER_STEPUP_WINDOW` | `30m` | no | How recent a password or passkey sign-in must be before you can type into a mirrored session or an agent's terminal, create an access key, pair a phone or approve a connector request ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)). A browser signed in with "Sign in with the muster app" is never recent. The default was `12h` before; a longer window means fewer "Confirm it's you" prompts and a longer life for a stolen session cookie. Range: `1m`–`24h`. |
 | `MUSTER_LIVE_HEARTBEAT` | `15s` | no | How often every live socket and event stream sends a heartbeat. A page reconnects a stream that stays silent for about two of them. Range: `250ms`–`5m`. |
 

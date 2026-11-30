@@ -325,6 +325,13 @@ services:
       MUSTER_AUTH_MODE: ${MUSTER_AUTH_MODE:-}
       MUSTER_GOTRUE_URL: ${MUSTER_GOTRUE_URL:-}
       MUSTER_GOTRUE_JWT_SECRET: ${MUSTER_GOTRUE_JWT_SECRET:-}
+      # Single sign-on (docs/auth.md#single-sign-on), gotrue mode only.
+      MUSTER_OIDC_ISSUER: ${MUSTER_OIDC_ISSUER:-}
+      MUSTER_OIDC_CLIENT_ID: ${MUSTER_OIDC_CLIENT_ID:-}
+      MUSTER_OIDC_CLIENT_SECRET: ${MUSTER_OIDC_CLIENT_SECRET:-}
+      MUSTER_OIDC_REQUIRED_ROLE: ${MUSTER_OIDC_REQUIRED_ROLE:-}
+      MUSTER_OIDC_ROLES_CLAIM: ${MUSTER_OIDC_ROLES_CLAIM:-}
+      MUSTER_OIDC_LABEL: ${MUSTER_OIDC_LABEL:-}
       # The browser listener, in every auth mode: the port `ports:` above
       # publishes on MUSTER_BIND (the only one in accounts mode that serves a
       # browser).

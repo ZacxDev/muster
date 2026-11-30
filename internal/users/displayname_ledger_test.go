@@ -40,8 +40,9 @@ var displayNameColumn = regexp.MustCompile(`\bdisplay_name\b`)
 // runs before the write: TestEveryDisplayNameWriterRefusesControlAndFormatCharacters
 // is the behavioural half, for the entries below.
 var displayNameWriterLedger = map[string]string{
-	"internal/users/invites.go:RedeemInvite": "a person's name, from the invite form",
-	"internal/users/teams.go:CreateTeam":     "a team's name, from /admin/teams",
+	"internal/users/invites.go:RedeemInvite":                "a person's name, from the invite form",
+	"internal/users/teams.go:CreateTeam":                    "a team's name, from /admin/teams",
+	"internal/users/identities.go:CreateMemberWithIdentity": "a person's name, the provider's preferred_username at a first single sign-on (a refused one is dropped, not stored)",
 	// A fixture writes a fixed literal ("e2e member") into an *_e2e database
 	// only (e2edb.Check); no one's input reaches it, so it is exempt.
 	"e2e/mkmember/main.go:run": "FIXTURE: a fixed name, e2e only",

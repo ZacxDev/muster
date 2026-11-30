@@ -375,6 +375,8 @@ type Server struct {
 	// gt is the GoTrue wiring (accounts PR 4); nil unless UseGoTrue was
 	// called. See accounts.go.
 	gt *gotrueState
+	// oidc is single sign-on (oidc_signin.go; UseOIDC), nil when off.
+	oidc *oidcState
 
 	// agentCLIPath is where the agent-facing CLI binary is read from.
 	agentCLIPath string
@@ -947,6 +949,9 @@ func (s *Server) registerAll(mux Mux) {
 	// Accounts PR 5: the invitee's page, the password reset (open, like
 	// login), and the admin pages (requireAdmin).
 	s.registerInviteRoutes(mux)
+	// Single sign-on (oidc_signin.go): open like login, and Account's link,
+	// unlink and confirm (requireSession). 404 while it is off.
+	s.registerOIDCRoutes(mux)
 	s.registerAdminRoutes(mux)
 	s.registerTeamPages(mux)
 	s.registerAccountTeams(mux)

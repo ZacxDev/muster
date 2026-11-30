@@ -1096,6 +1096,174 @@ model are in [design/qr-sign-in.md](design/qr-sign-in.md).
 | `GET /auth/qr` | The phone's page: moves `#<code>` into a form and posts it (on Android outside the app, after offering **Open in the muster app**). |
 | `POST /auth/qr` | `step=open` (the details), `step=approve` or `step=deny`, with `token`. |
 
+## Single sign-on
+
+muster can sign people in through **one** outside OpenID Connect provider, as
+its own client of that provider: the sign-in page gets a **Sign in with
+\<provider\>** button, and a person's Account page can link their provider
+account. It is for serving muster on a public address while letting in only
+the people who hold a role at the provider. Off unless `MUSTER_OIDC_ISSUER` is
+set ([configuration.md](configuration.md#muster-server-sign-in-and-machine-credentials)).
+
+It is **opt-in per instance**: each muster that wants it sets its own
+`MUSTER_OIDC_*` and registers its own redirect URI; an instance without them
+keeps password and passkey sign-in only, and nothing else changes. The
+redirect URI muster sends is always built from `MUSTER_PUBLIC_URL`, never from
+the request's `Host` or a forwarded header, so a proxy in front of muster
+cannot change where the provider sends the browser back.
+
+- **gotrue mode only.** In password mode muster has one account, the admin's,
+  so a provider sign-in could only become that admin. The server refuses to
+  start with `MUSTER_OIDC_*` set in password mode. It also needs an `https`
+  `MUSTER_PUBLIC_URL`, the database and `MUSTER_CONNECTOR_ENCRYPTION_KEY`.
+- **The issuer is pinned exactly.** muster reads
+  `<issuer>/.well-known/openid-configuration` at boot and refuses to start
+  when the document names another issuer (a trailing slash counts). A provider
+  it cannot reach at boot is logged, and the first sign-in tries again, so
+  password and passkey sign-in never depend on the provider being up. Every
+  id_token's `iss` must be the same string.
+- **The flow.** Authorization code with PKCE (`S256`, required; a provider
+  that does not list it is refused) and a nonce. The state, nonce and PKCE
+  verifier are kept in muster's memory for 10 minutes, keyed by the state and
+  bound to the browser by a random value in an `HttpOnly`, `Secure`,
+  `SameSite=Lax` cookie (`__Host-muster_oidc`), whose hash the flow holds.
+  The callback spends the flow first, whatever happens next, so a replayed or
+  forged callback finds nothing. A restart drops the flows in flight (the
+  person starts again).
+- **What is checked.** The id_token's signature (`ES256` or `RS256`, and only
+  one the provider's discovery document lists; never `none` or an HMAC), with
+  the provider's published keys (refetched when a token names an unknown key,
+  at most once a minute, and every hour); `iss`; `aud` (this client, and `azp`
+  when there are several); `exp` and `iat` (2 minutes of skew); and the nonce,
+  which must be present and equal. 🔴 **A token response with no id_token is
+  a refusal**, not a sign-in without one: some providers keep the nonce in a
+  best-effort cache and drop the id_token when it misses. Then userinfo, read
+  with the access token, must name the same `sub`, and its roles claim
+  (`MUSTER_OIDC_ROLES_CLAIM`, default `roles`: an array of strings) must hold
+  `MUSTER_OIDC_REQUIRED_ROLE` exactly. The token response must carry a refresh
+  token (`offline_access`), which the re-check below needs.
+- **Who a provider account is.** Only its link: `user_identities`, one row per
+  (issuer, subject) ([schema.md](schema.md)). 🔴 **muster never matches a
+  provider account to a muster user by email.**
+  - Linked: it signs in as the linked user (a disabled user is refused).
+  - Not linked, with a verified email no muster user has: a new **member** is
+    created (never an admin: no provider role becomes a muster role) with a
+    GoTrue login whose random password nobody knows, and linked.
+  - Not linked, with an email a muster user already has (in any case):
+    **refused**, with a page saying to sign in with your password or passkey
+    and link the provider from Account. Matching by email would hand the muster
+    account to whoever controls that address at the provider. The refusal is
+    in the audit log (`oidc.signin_refused`, naming the user whose email it
+    is).
+  - No verified email: refused.
+- **The session** is an ordinary GoTrue session for that user, minted the way
+  [Sign in with the muster app](#sign-in-with-the-muster-app) mints one, so
+  Sign out and Sign out everywhere end it. The browser becomes a known device
+  (it can approve a sign-in with the muster app).
+- **Account → \<provider\>.** **Link \<provider\>** (needs a recent sign-in:
+  the step-up window, `MUSTER_STEPUP_WINDOW`) goes through the provider and
+  links the account it comes back with; it must come back on the same session
+  that started it, and an account already linked to anyone is refused.
+  **Confirm it's you with \<provider\>** is below. There is no self-service
+  unlink: an admin removes a link.
+- **Admin → Users → Remove \<provider\> link** (an admin, recent sign-in)
+  removes a user's link, audited as that admin (`oidc.unlink`), and revokes its
+  refresh token at the provider. ⚠ An account a first sign-in made has no
+  password anyone knows: give it a reset link or have it add a passkey first,
+  or it has no way to sign in (the page says so beside the button).
+- **Is a single sign-on a step-up? Only by the provider's `auth_time`, and only
+  within the window.** The GoTrue session muster mints records a one-time code
+  as its sign-in, which is no credential proof, so it is never counted.
+  Instead muster records the id_token's `auth_time` for that session (never
+  later than now; no `auth_time`, no credit), and that is the session's
+  sign-in time for every step-up gate: fresh until `auth_time` plus the window,
+  then stale like any other. **Confirm with \<provider\>** (in the "Confirm
+  it's you" dialog and on Account, for a linked user) goes through the
+  provider again and records a new one for the current session; it must come
+  back as the linked account. Adding a passkey needs a sign-in from the last 5
+  minutes ([Adding a passkey](#adding-a-passkey)); one of these counts.
+  - ⚠ `auth_time` is the provider's claim. A provider that stamps it with the
+    time of the authorization request, rather than when the person last
+    entered a credential there, makes any round trip through it fresh. A
+    confirm sends `max_age=0` (a new authentication), which a provider that
+    honours it answers by asking for the credential again; one that ignores it, and
+    reports an old `auth_time`, confirms nothing. Then a "fresh" single sign-on proves that this browser holds a live
+    session at the provider, not that a credential was just typed. A stolen
+    muster cookie alone still cannot pass it. Shorten `MUSTER_STEPUP_WINDOW`
+    if that is not enough for your provider.
+  - ⚠ The record is in muster's memory: after a restart the session is stale
+    and confirms again.
+- **The role is re-checked about daily.** Every 15 minutes muster looks for
+  links whose last check is over a day old, refreshes the provider token,
+  keeps the rotated one, and reads userinfo. Access is taken away when the
+  role is gone, when the provider refuses the account (userinfo answers 401 or
+  403: banned or deleted), or when userinfo names another subject; a check that
+  learns nothing (the provider unreachable, the refresh token refused) is
+  counted, and takes access away only once the last good check is more than 72
+  hours old. **How depends on the account:**
+  - **It has its own way in** — it was linked from Account (so it signed in
+    with its password or passkey first), admins included, or a first sign-in
+    made it and it has since added a passkey or set a password with a reset link: **single sign-on is cut and the
+    account stays enabled.** Every session is signed out (as Sign out
+    everywhere: open streams and terminals end, paired phones are unpaired,
+    queued messages are not sent), the link is removed and its refresh token
+    revoked at the provider. Its password and passkeys still sign it in.
+    Audited `oidc.cut`.
+  - **A first sign-in made it and it has nothing else** (its password is
+    random and nobody knows it): it is **disabled**, the same disable as an
+    admin's (every session, stream, terminal and token ends). Audited
+    `oidc.disable`. A passkey count GoTrue cannot answer is read as none. A
+    disabled user is no longer re-checked; enabling them is an admin's call,
+    and the next check takes access away again if the role is still gone.
+
+  The refresh tokens are sealed with a key derived from
+  `MUSTER_CONNECTOR_ENCRYPTION_KEY`, bound to their row.
+- **Throttles:** 20 starts a minute per client address (each code exchange
+  needs one). A failed callback is counted like a failed password sign-in, by
+  the same per-address count ([`gotrue` throttling](#gotrue)): past it, a
+  failed callback is answered 429, and a correct one is still admitted.
+- **Logged.** `oidc.account_create`, `oidc.signin`, `oidc.signin_refused`,
+  `oidc.link`, `oidc.unlink`, `oidc.confirm`, `oidc.cut` and `oidc.disable`
+  (each with its reason: `role_lost`, `account_refused`, `subject_mismatch` or
+  `recheck_failed`) are in the audit log; a disable also writes `user.disable`.
+- **The Android app** is unchanged. In the app's WebView the button opens
+  the provider outside the app (the app opens every other origin in the
+  browser), so the sign-in lands in the browser, not in the app. Sign the app
+  in with [Sign in with the muster app](#sign-in-with-the-muster-app): open
+  muster in the app, choose it, and approve its code from a browser you
+  signed in to with the provider (approving needs a recent sign-in there,
+  which a single sign-on within the window is, as above).
+
+### Registering muster with the provider
+
+At the provider, register muster as a confidential web client:
+
+1. The redirect URI, exactly: `<MUSTER_PUBLIC_URL>/auth/oidc/callback`. One
+   per muster instance; providers compare it byte for byte.
+2. The grant types `authorization_code` and `refresh_token`, with PKCE.
+3. The scopes `openid profile email offline_access`, and whatever the provider
+   needs to release the roles claim and the email in userinfo.
+4. Client authentication `client_secret_basic` (or `client_secret_post`).
+5. Put the client id in `MUSTER_OIDC_CLIENT_ID` and the secret in
+   `MUSTER_OIDC_CLIENT_SECRET` (or a file named by
+   `MUSTER_OIDC_CLIENT_SECRET_FILE`; on Kubernetes, a Secret named by
+   `oidc.existingSecret`). Many providers show the secret once.
+6. Give the people who should get in the role you put in
+   `MUSTER_OIDC_REQUIRED_ROLE`.
+
+The boot banner's `single sign-on:` line says what is configured.
+
+| route | what it does |
+|---|---|
+| `GET /auth/oidc/start` | Starts a sign-in (`next`, a local path): sets the flow cookie and redirects to the provider. A signed-in browser is sent to `next`. |
+| `GET /auth/oidc/callback` | Where the provider sends the browser back. |
+| `POST /account/oidc/link` | Starts a link (signed in, recent sign-in). |
+| `POST /admin/users/{id}/oidc/unlink` | An admin removes user `{id}`'s link (recent sign-in). |
+| `POST /account/oidc/confirm` | Starts "Confirm with \<provider\>" (signed in, linked); `next` is where it comes back. |
+
+All five are 404 while single sign-on is off and served on the browser
+listener only.
+
 ## Cross-origin writes
 
 `SameSite=Lax` does not stop a page on a **sibling host** (any other

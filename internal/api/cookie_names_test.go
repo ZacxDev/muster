@@ -337,7 +337,7 @@ func TestAPrefixedDeploymentRefusesALoopbackHTTPSignIn(t *testing.T) {
 func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 	wantLiterals := []string{
 		"clearGoTrueCookies", "clearGoTrueKnownDevice", "clearPushDeviceCookie", "expireLegacyCookies", "handleLogout",
-		"setAppSignInCookie", "setGoTrueCookies", "setGoTrueKnownDevice", "setKnownDeviceCookie",
+		"setAppSignInCookie", "setGoTrueCookies", "setGoTrueKnownDevice", "setKnownDeviceCookie", "setOIDCCookie",
 		"setPushDeviceCookie", "setSigninDeviceCookie", "writePasswordSessionCookie",
 	}
 	wantCallers := []string{
@@ -348,12 +348,19 @@ func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 		"handleGoTrueLoginPage",     // GET /login: refreshes a session the request carries
 		"handleGoTrueLoginSubmit",   // POST /login
 		"handleLoginSubmit",         // POST /login
+		"handleOIDCStart",           // GET /auth/oidc/start: refreshes a session the request carries
 		"handlePasskeySignInVerify", // POST /auth/passkey/verify
 		"handleStepUpPasskeyVerify", // POST /auth/confirm/passkey/verify
-		"refreshUserToken",          // asGoTrueUser: refreshes a session the request carries
-		"requireGoTrueSession",      // every page: refreshes a session the request carries
-		"signInAfterCutoff",         // POST /invite, /auth/reset
-		"signInNewLogin",            // POST /invite, /auth/reset
+		"oidcFinishSignedIn",        // GET /auth/oidc/callback (link, confirm): refreshes a session the request carries
+		// GET /auth/oidc/callback (sign-in): lands on MUSTER_PUBLIC_URL's
+		// https callback, the only one the provider is registered with
+		// (validateOIDC requires https); a start from an http loopback page
+		// gets a Secure flow cookie WebKit drops, so its callback is refused.
+		"oidcSignInAs",
+		"refreshUserToken",     // asGoTrueUser: refreshes a session the request carries
+		"requireGoTrueSession", // every page: refreshes a session the request carries
+		"signInAfterCutoff",    // POST /invite, /auth/reset
+		"signInNewLogin",       // POST /invite, /auth/reset
 	}
 	files, _ := filepath.Glob("*.go")
 	fset := token.NewFileSet()

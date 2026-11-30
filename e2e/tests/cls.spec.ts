@@ -132,6 +132,11 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /morning/{date}': 'measured in morning-report.spec.ts (the report is off on these servers)',
   'GET /.well-known/assetlinks.json': 'JSON (Digital Asset Links)',
   'GET /login/app/status': "the app sign-in's status poll (JSON)",
+  // Single sign-on (internal/api oidc_signin.go): off on every server here (404).
+  // On, the start is a redirect to the provider and the callback a redirect or
+  // a one-message notice — neither is a page that lays out.
+  'GET /auth/oidc/start': 'a redirect to the single sign-on provider (off on these servers: 404)',
+  'GET /auth/oidc/callback': "the provider's return: a redirect, or a one-message notice (off on these servers: 404)",
   'GET /account/passkeys/proof/status': "the Passkeys page's confirm-on-phone status poll (JSON)",
   'GET /agent/approvals/{id}': 'agent API (JSON)',
   'GET /agent/connectors': 'agent API (JSON)',

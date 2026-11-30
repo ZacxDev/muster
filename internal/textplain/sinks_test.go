@@ -217,6 +217,11 @@ var uiExempt = map[string]exemption{
 
 // apiExempt: the same, for api's hand-written HTML.
 var apiExempt = map[string]exemption{
+	// Single sign-on's provider name (MUSTER_OIDC_LABEL, operator config):
+	// a product name on a button, never author markdown; HTML-escaped where drawn.
+	"oidc_signin.go Server.accountOIDCSection s.oidc.Label": {1, whyStatic},
+	"oidc_signin.go Server.adminOIDCHTML s.oidc.Label":      {1, whyStatic},
+	"oidc_signin.go Server.oidcSignInHTML s.oidc.Label":     {1, whyStatic},
 	// A linked server app's partner on Account → Apps (migration 0179): its
 	// tab label, or its slug when it has none (plugins.serverAppLabel),
 	// validated at install (ValidAppLabel, ValidName), drawn through

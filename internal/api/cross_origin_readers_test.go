@@ -43,6 +43,10 @@ var sessionReaders = map[string]string{
 	"handleGoTrueLoginPage": "GET /login in GoTrue mode: a redirect (and a cookie refresh); GET changes nothing",
 	"handleLogout":          "POST /logout: refuseCrossOriginWrite before the read",
 	"handleGoTrueLogout":    "POST /logout in GoTrue mode: isSameOrigin before the read",
+	"handleOIDCStart":       "GET /auth/oidc/start: a redirect (and a cookie refresh) for a signed-in browser; GET changes nothing",
+	"oidcFinishSignedIn": "GET /auth/oidc/callback for a link or a confirm: it writes only for a flow that a same-origin " +
+		"POST from THIS session started (the state, and the binding cookie that POST set, are single use), and refuses " +
+		"a session other than that one",
 	"passwordGate": "POST /login and the step-up confirm: a signed-in browser is exempt from the sign-in throttle. " +
 		"⚠ POST /login is not origin-checked in password mode, so a sibling page can use that exemption",
 }

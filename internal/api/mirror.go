@@ -481,6 +481,7 @@ func (s *Server) stepUpView(r *http.Request) *ui.StepUpView {
 	if s.auth.goTrueMode() && s.gt != nil {
 		v.PasskeyPath = stepUpPasskeyPath
 	}
+	v.SSOPath, v.SSOLabel = s.oidcStepUpOffer(r)
 	return v
 }
 

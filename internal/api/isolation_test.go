@@ -208,7 +208,14 @@ var isolationClasses = map[string]routeClass{
 	"POST /login/app/redeem":  classPublic,
 	"GET /auth/qr":            classPublic,
 	"POST /auth/qr":           classPublic,
-	"GET /account/passkeys":   classList,
+	// Single sign-on: the start and the callback are public like /login; the
+	// account routes act on the caller's OWN link (the store keys every one
+	// on the session's user).
+	"GET /auth/oidc/start":       classPublic,
+	"GET /auth/oidc/callback":    classPublic,
+	"POST /account/oidc/link":    classList,
+	"POST /account/oidc/confirm": classList,
+	"GET /account/passkeys":      classList,
 	// The feature registry's page: server configuration, the same for every user.
 	"GET /account/features":                classList,
 	"POST /account/passkeys/options":       classList,
@@ -281,6 +288,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /admin/users/{id}/reset-link":            classAdminOnly,
 	"POST /admin/users/{id}/role":                  classAdminOnly,
 	"POST /admin/users/{id}/passkeys/delete":       classAdminOnly,
+	"POST /admin/users/{id}/oidc/unlink":           classAdminOnly,
 	// Instance branding's writes (branding.go, requireAdminRole): an admin's
 	// session only, in either sign-in mode.
 	"PUT /api/instance/branding":             classAdminOnly,
