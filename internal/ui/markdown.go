@@ -202,6 +202,11 @@ type mdOpts struct {
 	doc bool
 	mc  *mentionCtx
 	ask bool
+	// upstream: the text was written for ANOTHER site (a GitHub, HQ or ClickUp
+	// comment a plugin mirrored; a write queued to go there). A site-relative
+	// path in it (/owner/repo/pull/3) names a page of THAT site, not muster, so
+	// it is not linked (mdLinkify); http(s) links are.
+	upstream bool
 }
 
 // esc is this render's escape of one piece of author text: mdEscape, or — for
@@ -469,7 +474,7 @@ func mdLinkify(escaped string, v *mdVault, o mdOpts) string {
 			return m
 		}
 		text, href := g[1], g[2]
-		if !(mdHTTPScheme.MatchString(href) || mdSiteRelative(href)) || strings.Contains(href, askHiddenSep) {
+		if !(mdHTTPScheme.MatchString(href) || (!o.upstream && mdSiteRelative(href))) || strings.Contains(href, askHiddenSep) {
 			// Neither an http(s) link nor a site-relative one (or one holding a
 			// flagged code point: ask text's token) → leave the literal markdown
 			// text (inert).
@@ -484,6 +489,23 @@ func mdLinkify(escaped string, v *mdVault, o mdOpts) string {
 // directly.
 func renderMarkdown(src string) g.Node {
 	return g.Raw(markdownHTML(src))
+}
+
+// taskBodyMarkdown is a task's body: a referenced task's (upstream, true) is
+// the upstream record's own text, synced into the body (notes pgstore_refs),
+// so it renders as upstream text; any other task's is muster's.
+func taskBodyMarkdown(body string, upstream bool) g.Node {
+	if upstream {
+		return renderUpstreamMarkdown(body)
+	}
+	return renderMarkdown(body)
+}
+
+// renderUpstreamMarkdown is renderMarkdown for text written for ANOTHER site
+// (mdOpts.upstream): its site-relative paths stay text, since they name a
+// page of that site, and muster would open its own page of the same path.
+func renderUpstreamMarkdown(src string) g.Node {
+	return g.Raw(markdownRenderOpts(src, mdOpts{upstream: true}))
 }
 
 // renderMarkdownWith is renderMarkdown, linking the mentions mx resolves
