@@ -30,8 +30,10 @@
 #   * NO muster-init (the server generates its own secrets at boot): no
 #     service of that name, and nothing waits on one;
 #   * THE DATABASE HAS NO PASSWORD AND NO NETWORK: Postgres is given no
-#     password (neither POSTGRES_PASSWORD nor its _FILE), listens on
-#     127.0.0.1 only (its healthcheck's), publishes no port, and shares its
+#     password (neither POSTGRES_PASSWORD nor its _FILE), trusts the socket
+#     ONLY (initdb's host rules and the image's appended one are
+#     scram-sha-256: compose-up proves a wrong password over TCP is refused),
+#     listens on 127.0.0.1 only (its healthcheck's), publishes no port, and shares its
 #     Unix socket through the pgsocket volume with muster ALONE; muster's
 #     DATABASE_URL is that socket, password-less; DATABASE_URL_FILE (an older
 #     install's kept URL, the fallback) and MUSTER_STATE_DIR name the secrets
@@ -111,7 +113,7 @@ profile, path = sys.argv[1], sys.argv[2]
 cfg = json.load(open(path))
 svcs = cfg["services"]
 whisper = {"stt-whisper", "stt-whisper-init"}
-core = {"postgres", "muster"}
+core = {"postgres", "muster", "secrets-owner"}
 want = {"default": core,
         "stt": core | whisper,
         "stt+model": core | whisper,
@@ -165,6 +167,13 @@ pg = svcs.get("postgres", {})
 pge = pg.get("environment", {})
 if {"POSTGRES_PASSWORD", "POSTGRES_PASSWORD_FILE"} & set(pge) or pge.get("POSTGRES_HOST_AUTH_METHOD") != "trust":
     errs.append(f"postgres environment {sorted(pge)}: want no password at all, POSTGRES_HOST_AUTH_METHOD=trust")
+# Trust on the socket ONLY: initdb's host rules and the image's appended one
+# are scram-sha-256 (the entrypoint's init script rewrites the appended line).
+if pge.get("POSTGRES_INITDB_ARGS") != "--auth-local=trust --auth-host=scram-sha-256":
+    errs.append(f"postgres POSTGRES_INITDB_ARGS={pge.get('POSTGRES_INITDB_ARGS')!r}: want trust on the socket only")
+pep = " ".join(pg.get("entrypoint") or [])
+if "s/^host all all all trust" not in pep or "host all all all scram-sha-256" not in pep or "exec docker-entrypoint.sh" not in pep:
+    errs.append(f"postgres entrypoint {pep!r} does not turn the image's `host all all all trust` into scram-sha-256")
 pcmd = pg.get("command") or []
 if "listen_addresses=127.0.0.1" not in pcmd:
     errs.append(f"postgres command {pcmd!r} does not listen on 127.0.0.1 only: the trust rule would be reachable over the network")
@@ -185,6 +194,17 @@ if pg_sock != ["/var/run/postgresql"] or m_sock != [sock]:
                 f"and {m_sock} in muster (want DATABASE_URL's host {sock!r})")
 if any(v.get("source") == "secrets" for v in pg.get("volumes", [])):
     errs.append("postgres mounts the secrets volume: it has no secret there any more")
+# secrets-owner: hands the volume's directory (an older file's root-owned one)
+# to muster's uid before muster starts; a one-shot, no network, CHOWN only,
+# and the secrets volume is the only thing it mounts.
+so = svcs.get("secrets-owner", {})
+soe = " ".join(so.get("entrypoint") or [])
+if ("chown 65532:65532 /s " not in soe or so.get("restart") != "no" or so.get("network_mode") != "none"
+        or so.get("cap_drop") != ["ALL"] or so.get("cap_add") != ["CHOWN"]
+        or [(v.get("source"), v.get("target")) for v in so.get("volumes", [])] != [("secrets", "/s")]):
+    errs.append(f"secrets-owner is not a no-network CHOWN-only one-shot that chowns the secrets volume to 65532: {so}")
+if m.get("depends_on", {}).get("secrets-owner", {}).get("condition") != "service_completed_successfully":
+    errs.append("muster does not wait for secrets-owner to complete")
 if m.get("image") != "ghcr.io/zacxdev/muster:1.2.3":
     errs.append(f"muster image {m.get('image')!r}, want ghcr.io/zacxdev/muster:1.2.3")
 if m.get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
@@ -586,8 +606,8 @@ PY
   # survive this Compose's parser as they do the runner's).
   if env -i PATH="$PATH" HOME="$HOME" "$old" -f "$COMPOSE" --env-file "$tmp/env-min" -p compose-check config --format json \
       > "$tmp/old-min.json" 2>"$tmp/old.err" && [ ! -s "$tmp/old.err" ] &&
-     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["services"]; m=s["muster"]; sys.exit(0 if set(s) == {"postgres", "muster"} and m["environment"]["DATABASE_URL"] == "postgres:///muster?host=/run/postgresql&user=muster&sslmode=disable" and m["image"].endswith(":"+sys.argv[2]) else 1)' "$tmp/old-min.json" "$DEFAULT_VERSION"; then
-    echo "ok   [compose $oldv, no .env]: the file parses: postgres and muster, the socket DATABASE_URL, the default image"
+     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["services"]; m=s["muster"]; sys.exit(0 if set(s) == {"postgres", "muster", "secrets-owner"} and m["environment"]["DATABASE_URL"] == "postgres:///muster?host=/run/postgresql&user=muster&sslmode=disable" and m["image"].endswith(":"+sys.argv[2]) else 1)' "$tmp/old-min.json" "$DEFAULT_VERSION"; then
+    echo "ok   [compose $oldv, no .env]: the file parses: postgres, muster and secrets-owner, the socket DATABASE_URL, the default image"
   else
     echo "FAIL [compose $oldv, no .env]: $(cat "$tmp/old.err")"; fail=1
   fi

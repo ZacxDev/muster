@@ -32,7 +32,9 @@
 #     subject mailto:muster@localhost (never the http URL);
 #   * THE DATABASE HAS NO NETWORK: muster connected with DATABASE_URL (the
 #     socket); a container on the stack's network cannot reach postgres:5432,
-#     while Postgres answers on its own 127.0.0.1 (the control);
+#     while Postgres answers on its own 127.0.0.1 (the control); and only
+#     the socket is trusted: a WRONG password over TCP inside Postgres's
+#     container is refused, and every pg_hba host rule is scram-sha-256;
 #   * the session cookie of a sign-in from the http://localhost page (its
 #     Origin) is NOT Secure, and one without an Origin (curl) IS (the
 #     MUSTER_SECURE_COOKIES=1 default);
@@ -64,7 +66,11 @@
 #     socket for a password and muster restarted, muster still comes up, logs
 #     that it used DATABASE_URL_FILE's user and password, and /api/doctor
 #     says "DATABASE_URL_FILE (fallback)" (it said DATABASE_URL before: the
-#     control).
+#     control);
+#   * A GENERATION ON THE UPGRADED VOLUME: muster-init left the directory
+#     root's (the control); after the upgrade it and the lock are muster's
+#     (secrets-owner), and with ui_password removed muster generates a new
+#     one, boots, and it signs in.
 # AND THE OLD FILE ON THE NEW IMAGE (the compose-init alias): the previous
 # release's file, this image, fresh volumes: `up --wait` succeeds, muster-init
 # exited 0, /readyz is 200, and the password it generated signs in.
@@ -241,6 +247,18 @@ phase_zero() {
     zfail "a container on the stack's network reaches postgres:5432 (the database has no password)"
   fi
   echo "ok   [zero-config] muster reached Postgres over the socket (DATABASE_URL); postgres:5432 is unreachable on the stack's network"
+  # TRUST ON THE SOCKET ONLY: inside Postgres's own container, a login over
+  # TCP with a WRONG password is refused (an older file on rollback listens on
+  # every address, and then this is all that guards the database), while the
+  # socket still lets muster in (above). Each pg_hba host rule is scram-sha-256.
+  local tcp hba
+  if tcp="$(dz exec -T postgres psql 'postgres://muster:not-the-password@127.0.0.1/muster' -Atc 'select 1' 2>&1)"; then
+    zfail "a WRONG password logs in over TCP on a fresh volume (a trust host rule): $tcp"
+  fi
+  grep -q 'password authentication failed' <<<"$tcp" || zfail "the wrong TCP login failed, but not as a refused password: $tcp"
+  hba="$(dz exec -T postgres grep -E '^host' /var/lib/postgresql/data/pg_hba.conf)"
+  [ -n "$hba" ] && ! grep -qv 'scram-sha-256$' <<<"$hba" || zfail "a fresh volume's pg_hba.conf host rules are not all scram-sha-256: $hba"
+  echo "ok   [zero-config] a wrong password over TCP is refused (every host rule is scram-sha-256); only the socket is trusted"
   local login
   login="$(curl -sS -o /dev/null -D - -X POST -H "Origin: $base" --data-urlencode "password=$pw" "$base/login" | tr -d '\r')"
   grep -qi '^set-cookie: muster_session=' <<<"$login" || zfail "the generated password does not sign in: $login"
@@ -386,6 +404,10 @@ phase_upgrade() {
   [ -n "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT-up" --filter label=com.docker.compose.service=muster-init)" ] ||
     ufail "control: release $PREV's stack has no muster-init container to leave behind"
   echo "ok   [upgrade] release $PREV's own stack is up, with its muster-init"
+  # Control for the generation below: muster-init left the directory root's.
+  local owner
+  owner="$(docker run --rm --network none -v "$PROJECT-up_secrets:/s:ro" --entrypoint stat postgres:16-alpine -c %u /s)"
+  [ "$owner" = 0 ] || ufail "control: release $PREV's secrets directory is owned by uid $owner, not root (nothing to hand over)"
   # 2. This file and this image over the same volumes, as install.sh updates.
   dprev "$new" "$IMAGE" "$TAG" up -d --wait --wait-timeout 180 --remove-orphans >/dev/null 2>&1 ||
     ufail "the upgrade to this file and image did not come up"
@@ -424,6 +446,25 @@ phase_upgrade() {
   curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
     ufail "the password does not sign in on the fallback login"
   echo "ok   [upgrade] a socket that asks for a password: muster falls back to the kept DATABASE_URL's login, logs it, and the doctor names it"
+  # 4. A GENERATION ON THE UPGRADED VOLUME: the directory muster-init made
+  # root-owned is muster's now (secrets-owner), so a secret missing later (a
+  # removed .env line, here a removed file) is generated, and the boot works.
+  owner="$(docker run --rm --network none -v "$PROJECT-up_secrets:/s:ro" --entrypoint stat postgres:16-alpine -c '%u %n' /s /s/.lock)"
+  [ "$owner" = "65532 /s
+65532 /s/.lock" ] || ufail "the upgraded secrets directory and lock are not muster's (uid 65532): $owner"
+  dprev "$new" "$IMAGE" "$TAG" stop muster >/dev/null 2>&1 || ufail "could not stop muster"
+  docker run --rm --network none -v "$PROJECT-up_secrets:/s" --entrypoint rm postgres:16-alpine /s/ui_password ||
+    ufail "could not remove ui_password"
+  dprev "$new" "$IMAGE" "$TAG" up -d --wait --wait-timeout 180 >/dev/null 2>&1 ||
+    ufail "the upgraded stack did not come up when it had to generate a sign-in password"
+  boot="$(dprev "$new" "$IMAGE" "$TAG" logs --no-color --since 2m muster 2>&1)"
+  grep -q 'secrets: generated the sign-in password into /run/muster-secrets' <<<"$boot" ||
+    ufail "muster did not generate the missing sign-in password on the upgraded volume: $(grep -E 'secrets:|config:' <<<"$boot")"
+  pw2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" || ufail "show-secret after the generation failed"
+  [ "${#pw2}" -ge 12 ] && [ "$pw2" != "$pw1" ] || ufail "no new sign-in password after the generation"
+  curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw2" "$base/login" ||
+    ufail "the sign-in password generated on the upgraded volume does not sign in"
+  echo "ok   [upgrade] the upgraded volume's directory is muster's (it was root's): a missing secret is generated and the boot succeeds"
   upgrade_cleanup
 
   # THE OLD FILE ON THIS IMAGE (the compose-init alias), on fresh volumes.

@@ -139,7 +139,10 @@ the same way. The old one-shot's container is left behind, exited, until
 `secrets` volume keeps everything `muster-init` wrote (the sign-in password,
 the hook token, the push keys, the database's password and its
 `DATABASE_URL`), and muster reads the same files, so the sign-in password and
-the hook token stay the same.
+the hook token stay the same. `muster-init` made that volume's directory
+root's; the one-shot `secrets-owner` hands it to muster on every start, so a
+secret missing later (an `.env` line you remove) is generated like on a new
+install.
 
 **A database whose `pg_hba.conf` was changed** so that the socket asks for a
 password: muster tries the socket login first, and when Postgres refuses it
@@ -153,8 +156,11 @@ reports it.
 - An **upgraded** install keeps every file the old one-shot wrote, so the old
   file runs on it as before.
 - A **new** install made by this file has no database password to go back
-  to. Give the database one first, over the socket, then put the same value
-  in `.env` and start the old file:
+  to. Its Postgres trusts the socket only: every TCP rule in its
+  `pg_hba.conf` is `scram-sha-256`, so once the older file (which listens on
+  every address) runs, the password you set now is what guards the database
+  from the other containers on its network. Give the database one first,
+  over the socket, then put the same value in `.env` and start the old file:
 
   ```sh
   # 1. with this file's stack up: the database itself, through the local

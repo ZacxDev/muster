@@ -33,6 +33,9 @@
 #                 migrates the schema. A setting it refuses makes it exit, so
 #                 `up --wait` fails, naming muster; the reason is the last line
 #                 of `docker compose logs muster`
+#   secrets-owner a one-shot (it runs, chowns, exits): hands the secrets
+#                 volume's directory to muster, for a volume an older copy of
+#                 this file made root-owned
 #
 # That is the whole core: it needs no other variable and no other service.
 # (Older copies of this file ran a third, a one-shot `muster-init`; an install
@@ -108,15 +111,35 @@ services:
     # only for the healthcheck below. Nothing on any Compose network can reach
     # the database, so the `trust` rule below is reachable from inside this
     # container only.
+    #
+    # 🔴 TRUST ON THE SOCKET ONLY, NEVER OVER TCP. A NEW database gets this
+    # pg_hba.conf: `local all all trust` (muster's password-less login) and
+    # scram-sha-256 on EVERY host rule, so a TCP login needs the database's
+    # real password, even though there is none to begin with. That matters on
+    # a rollback to an older copy of this file, which listens on every
+    # address: the password set then (docs/quickstart-local.md) is the only
+    # way in. The image allows no password only with
+    # POSTGRES_HOST_AUTH_METHOD=trust, and then appends `host all all all
+    # trust`; the init script written below (run only when the database is
+    # created, as Postgres's user) turns that one line into scram-sha-256.
+    # initdb's own host lines get scram-sha-256 from POSTGRES_INITDB_ARGS. An
+    # EXISTING database keeps its own pg_hba.conf: none of this runs for it.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        printf '%s\n' 'sed -i "s/^host all all all trust\$$/host all all all scram-sha-256/" "$$PGDATA/pg_hba.conf"' \
+          > /docker-entrypoint-initdb.d/00-muster-host-scram.sh
+        exec docker-entrypoint.sh "$$@"
+      - sh
     command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     environment:
       POSTGRES_USER: muster
       POSTGRES_DB: muster
       # The database has no password (docs/quickstart-local.md#the-database-password).
-      # Read only when Postgres creates the database, so an existing one keeps
-      # its own pg_hba.conf: the image's `local all all trust` (initdb's
-      # default) is what lets muster in over the socket either way.
+      # Both are read only when Postgres creates the database (see above).
       POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_INITDB_ARGS: --auth-local=trust --auth-host=scram-sha-256
     volumes:
       - pgdata:/var/lib/postgresql/data
       - pgsocket:/var/run/postgresql
@@ -131,12 +154,38 @@ services:
       retries: 20
       start_period: 10s
 
+  # 🔴 THE SECRETS VOLUME'S DIRECTORY BELONGS TO muster (uid 65532). On a
+  # volume made by an older copy of this file, muster-init (root) created it
+  # root-owned, and its lock file too: muster, which runs as 65532, could then
+  # never generate a secret there (an .env line removed later would refuse the
+  # boot). This one-shot hands the directory and the lock file to muster, and
+  # touches nothing else (the secrets keep their owners). A fresh volume is
+  # already muster's; this changes nothing for it. No network, every
+  # capability dropped but CHOWN, Postgres's image (already pulled).
+  secrets-owner:
+    image: postgres:16-alpine
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - chown 65532:65532 /s && if [ -e /s/.lock ]; then chown -h 65532:65532 /s/.lock; fi
+    volumes:
+      - secrets:/s
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   muster:
     # MUSTER_IMAGE exists so a locally built image can be tested with this
     # exact file; leave it unset to run the published release.
     image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.306.0}
     restart: unless-stopped
     depends_on:
+      # The secrets directory is muster's (see secrets-owner).
+      secrets-owner:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       # With the s3 profile on, muster starts once the store is healthy (its
