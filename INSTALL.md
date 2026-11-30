@@ -705,9 +705,14 @@ On the **joining** machine run Step 0, Step 1 (answer 1: yes) and Step 2.
 Step 2 prints an address and a code and stops with `JOIN PENDING`. The person
 **approves the code**: they open the address in a browser signed in to muster
 as an owner (Account → Hosts → Add a machine), type the code, check that the
-card shows this machine, name it, and approve. Re-run Step 2: it collects this
-machine's own **mirror token** (it lets this machine's `muster host` connect,
-and nothing else) and connects. Nothing runs on the hub.
+card shows this machine (its address beside their own), name it, and approve.
+Tell the person plainly what approving grants: this machine then **acts as
+them on muster**. Its terminal windows show as theirs, and its sessions can
+use muster's tools as them (answer their questions, approve connector
+requests, send plugin replies, start and stop agents, restart the chief). They
+approve only a code they started themselves, on a machine they control.
+Re-run Step 2: it collects this machine's own **mirror token** and connects.
+Nothing runs on the hub.
 
 **Only for a hub older than this** (Step 2 says `cannot add machines from the
 browser`, or `NO TOKEN`): the token is minted on the hub instead. Skip this if

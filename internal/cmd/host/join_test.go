@@ -86,6 +86,10 @@ func (h *hubTokens) CreateToken(ctx context.Context, host string) (string, mirro
 
 func (h *hubTokens) RevokeToken(context.Context, int64) (bool, error) { return true, nil }
 
+func (h *hubTokens) CreateTokenIfFree(ctx context.Context, host string) (string, mirror.Token, error) {
+	return h.CreateToken(ctx, host)
+}
+
 func (h *hubTokens) ListTokens(context.Context) ([]mirror.Token, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

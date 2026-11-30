@@ -64,6 +64,7 @@ var noStoreLiterals = map[string]string{
 	"handleAppSignInStatus":     "sign in with the muster app: the request's state now",
 	"handleHostJoinStart":       "muster host join: a fresh single-use code and its binding",
 	"handleHostJoinWait":        "muster host join: the attempt's state now, and once approved its host token",
+	"handleHostJoinCancel":      "muster host join: the attempt's end, now",
 	"renderAdminApps":           "/admin/apps: a server app's token shown once, and the live-grant counts",
 	"handleAccountDevicesLive":  "the paired devices, live",
 	"handleDeviceConfig":        "a paired phone's config",

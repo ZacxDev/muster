@@ -68,6 +68,10 @@ const (
 	// it Create refuses (ErrFull): an unauthenticated route cannot grow the
 	// hub's memory without bound.
 	MaxLive = 100
+	// MaxLivePerAddr bounds the attempts held at once for one requesting
+	// address (Create refuses past it: ErrAddrFull), so one address cannot
+	// hold the whole store and keep every other machine from joining.
+	MaxLivePerAddr = 3
 	// MaxAgentLen, MaxIPLen and MaxHostLen bound the details kept for the
 	// approver's card.
 	MaxAgentLen = 120
@@ -100,6 +104,8 @@ var (
 	ErrNotFound = errors.New("hostjoin: no such live join attempt")
 	// ErrFull: MaxLive attempts are live; try again when some expire.
 	ErrFull = errors.New("hostjoin: too many join attempts are waiting")
+	// ErrAddrFull: MaxLivePerAddr attempts from this address are live.
+	ErrAddrFull = errors.New("hostjoin: too many join attempts are waiting from this address")
 	// ErrNoApprover: Approve with no approver.
 	ErrNoApprover = errors.New("hostjoin: an approval needs the approver")
 )
@@ -130,9 +136,11 @@ type Attempt struct {
 // Result is what Wait hands the waiting machine.
 type Result struct {
 	State State
-	// Host and Token: only with StateApproved, exactly once.
-	Host  string
-	Token string
+	// Host and Token: only with StateApproved, exactly once. Revoke revokes
+	// that token: the caller runs it when it could not hand the token on.
+	Host   string
+	Token  string
+	Revoke func()
 }
 
 // CollectGrace is how long past TTL an APPROVED attempt's token may still be
@@ -163,6 +171,9 @@ type Store struct {
 	// onAbandon, when set, is told of each approved token revoked
 	// uncollected (SetOnAbandon).
 	onAbandon func(Attempt)
+	// afterFunc schedules the post-grace sweep (time.AfterFunc; a test
+	// replaces it).
+	afterFunc func(time.Duration, func())
 }
 
 // SetOnAbandon sets what is told of an approved attempt whose token was
@@ -188,7 +199,7 @@ func New(now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{now: now, live: map[int64]*entry{}}
+	return &Store{now: now, live: map[int64]*entry{}, afterFunc: func(d time.Duration, f func()) { time.AfterFunc(d, f) }}
 }
 
 // Create starts an attempt from a machine at ip whose User-Agent is agent and
@@ -206,6 +217,16 @@ func (s *Store) Create(ip, agent, host string) (code, binding string, a Attempt,
 	defer func() { s.mu.Unlock(); s.abandon(revokes) }()
 	if len(s.live) >= MaxLive {
 		return "", "", Attempt{}, ErrFull
+	}
+	ipc := Clip(ip, MaxIPLen)
+	fromHere := 0
+	for _, e := range s.live {
+		if e.a.IP == ipc {
+			fromHere++
+		}
+	}
+	if fromHere >= MaxLivePerAddr {
+		return "", "", Attempt{}, ErrAddrFull
 	}
 	var ch [32]byte
 	for {
@@ -225,7 +246,7 @@ func (s *Store) Create(ip, agent, host string) (code, binding string, a Attempt,
 	s.next++
 	e := &entry{
 		a: Attempt{
-			ID: s.next, Host: Clip(host, MaxHostLen), IP: Clip(ip, MaxIPLen), Agent: Clip(agent, MaxAgentLen),
+			ID: s.next, Host: Clip(host, MaxHostLen), IP: ipc, Agent: Clip(agent, MaxAgentLen),
 			Created: now, Expires: now.Add(TTL), State: StatePending, Fingerprint: attemptcode.Fingerprint(ch),
 		},
 		code: ch, binding: bh, changed: make(chan struct{}),
@@ -299,7 +320,7 @@ func (s *Store) Approve(code string, by int64, host string, mint Mint) (Attempt,
 	s.mu.Unlock()
 	// Past the code's life and the grace an uncollected token is revoked, even
 	// if nothing else touches the store meanwhile.
-	time.AfterFunc(time.Until(a.Expires.Add(CollectGrace))+time.Second, func() { s.Sweep() })
+	s.afterFunc(a.Expires.Add(CollectGrace).Sub(s.now())+time.Second, func() { s.Sweep() })
 	return a, nil
 }
 
@@ -365,7 +386,14 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 		}
 		switch e.a.State {
 		case StateApproved:
-			r := Result{State: StateApproved, Host: e.a.ApprovedHost, Token: e.token}
+			if ctx.Err() != nil {
+				// The waiting request already ended: the token stays for the
+				// machine's next wait, not lost to a closed connection.
+				a := e.a
+				s.mu.Unlock()
+				return Result{State: StatePending}, a, ctx.Err()
+			}
+			r := Result{State: StateApproved, Host: e.a.ApprovedHost, Token: e.token, Revoke: e.revoke}
 			a := e.a
 			e.token, e.revoke = "", nil
 			s.dropLocked(e)

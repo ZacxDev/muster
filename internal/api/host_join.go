@@ -139,8 +139,7 @@ func (s *Server) hostJoins() *hostjoin.Store {
 // hostJoinTokens is the mirror token store as joining consumes it
 // (*mirror.PGStore, from ext.MirrorTokens).
 type hostJoinTokens interface {
-	CreateToken(ctx context.Context, host string) (string, mirror.Token, error)
-	ListTokens(ctx context.Context) ([]mirror.Token, error)
+	CreateTokenIfFree(ctx context.Context, host string) (string, mirror.Token, error)
 	RevokeToken(ctx context.Context, id int64) (bool, error)
 }
 
@@ -154,11 +153,18 @@ const (
 	HostJoinNoCode = "No machine is waiting with that code. Check the code the machine shows (it expires after 10 minutes, and works once); if it ran out, run `muster host join` there again."
 	HostJoinTyped  = "Too many codes that name no machine. Wait a minute and try again."
 	HostJoinStepUp = "Adding a machine needs a recent sign-in. Confirm it's you, then approve it again."
+	// HostJoinGrant is what approving gives the machine, said plainly: its
+	// mirror token is a host's whole credential, the tunnel AND the operator
+	// tools on /mirror/mcp (docs/auth.md, "Mirror token").
+	HostJoinGrant = "Approving lets that machine act as you on muster. Its terminal windows show here as yours, and anyone signed in here can type into them when typing is on. " +
+		"Its sessions can use muster's tools as you: answer your questions, approve your agents' connector requests, send plugin replies, start and stop agents, and restart your chief."
 	// HostJoinWarning is the confirm card's warning, the QR sign-in's in
 	// substance: the code is the only thing tying the card to a machine.
-	HostJoinWarning = "Approve only if you started `muster host join` yourself, on a machine in front of you, and it shows this same code. " +
-		"An approved machine shows its terminal windows in muster as yours, and with typing on, anyone signed in here can type into them."
+	HostJoinWarning = "Approve only a code you started yourself with `muster host join`, on a machine you control, that shows this same code. " +
+		"If you did not start it, deny it."
 	HostJoinFull = "Too many machines are waiting to join right now. Try again in a few minutes."
+	// HostJoinAddrFull refuses one address past hostjoin.MaxLivePerAddr.
+	HostJoinAddrFull = "Too many join codes are waiting from this address. Use one of them, or wait until they expire (10 minutes)."
 	// HostJoinBadName refuses a name the hub would not take (mirror.ValidHost).
 	HostJoinBadName = "A machine's name is 1-63 lowercase letters, digits and dashes, not starting or ending with a dash."
 )
@@ -168,21 +174,6 @@ const (
 func HostJoinNameTaken(host string, id int64) string {
 	return "You already have a machine named " + host + " (key " + strconv.FormatInt(id, 10) + "). A second key under that name would disconnect it: " +
 		"give this machine another name, or revoke the old key first (muster server mirror token revoke " + strconv.FormatInt(id, 10) + ")."
-}
-
-// liveHostToken is the id of the owner's live key for host, if any (the
-// owner's own tokens, under row-level security).
-func (s *Server) liveHostToken(ctx context.Context, toks hostJoinTokens, host string) (int64, bool, error) {
-	list, err := toks.ListTokens(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	for _, t := range list {
-		if t.RevokedAt == nil && t.Host == host {
-			return t.ID, true, nil
-		}
-	}
-	return 0, false, nil
 }
 
 // HostJoinStepUpWhy is the confirm dialog's sentence on the page.
@@ -292,6 +283,10 @@ func (s *Server) handleHostJoinStart(w http.ResponseWriter, r *http.Request) {
 	// Revokes (and logs) any approved token nobody collected in time.
 	s.hostJoins().Sweep()
 	code, binding, a, err := s.hostJoins().Create(ip, r.UserAgent(), host)
+	if errors.Is(err, hostjoin.ErrAddrFull) {
+		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": HostJoinAddrFull})
+		return
+	}
 	if errors.Is(err, hostjoin.ErrFull) {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": HostJoinFull})
 		return
@@ -366,7 +361,20 @@ func (s *Server) handleHostJoinWait(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"state": string(res.State)}
 	if res.State == hostjoin.StateApproved {
 		out["host"], out["token"] = res.Host, res.Token
+		// 🔴 A TOKEN NOT DELIVERED IS REVOKED: the store has forgotten it, so a
+		// failed write would leave it live and unused.
+		b, _ := json.Marshal(out)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(append(b, '\n')); err != nil {
+			if res.Revoke != nil {
+				res.Revoke()
+			}
+			s.logger.Printf("hosts: join attempt %d: handing mirror token %d to its machine failed (%v): revoked it", a.ID, a.TokenID, err)
+			return
+		}
 		s.logger.Printf("hosts: join attempt %d (code %s): its machine collected mirror token %d for host %s", a.ID, a.Fingerprint, a.TokenID, res.Host)
+		return
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -380,9 +388,15 @@ func (s *Server) handleHostJoinCancel(w http.ResponseWriter, r *http.Request) {
 		Binding string `json:"binding"`
 	}
 	_ = hostJoinBody(r, &in)
+	w.Header().Set("Cache-Control", "no-store")
+	// A cancel naming no attempt is counted per address, like a wait's: a
+	// machine cancels its own attempt once; inventing bindings buys nothing.
+	if !s.hostJoins().Known(in.Binding) && !s.hostJoin.miss.take("addr:"+clientIP(r), s.now(), hostJoinWindow, hostJoinMissLimit) {
+		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "slow_down"})
+		return
+	}
 	a, err := s.hostJoins().Cancel(in.Binding)
 	if err != nil {
-		s.hostJoin.miss.add(clientIP(r), s.now(), hostJoinWindow)
 		s.writeJSON(w, http.StatusOK, map[string]any{"state": string(hostjoin.StateExpired)})
 		return
 	}
@@ -448,27 +462,16 @@ func (s *Server) handleHostJoinApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := authz.MustFrom(r.Context())
-	// 🔴 ONE LIVE KEY PER NAME. A newer connection for the same (owner, host)
-	// replaces the live one (mirror.Service.ServeConnect, the personal rule),
-	// so a second key under a name the owner already uses would silently
-	// disconnect that machine. Refused, naming the way out.
-	if existing, ok, err := s.liveHostToken(r.Context(), toks, host); err != nil {
-		s.logger.Printf("hosts: user %d approving join attempt for %s: list host tokens: %v", p.UserID, host, err)
-		s.renderAccountHosts(w, r, http.StatusInternalServerError, hostsView{problem: "Your machines could not be read just now. Try again."})
-		return
-	} else if ok {
-		v := hostsView{problem: HostJoinNameTaken(host, existing)}
-		if a, lerr := s.hostJoins().Lookup(code); lerr == nil {
-			v.attempt, v.code = &a, code
-		}
-		s.renderAccountHosts(w, r, http.StatusConflict, v)
-		return
-	}
 	a, err := s.hostJoins().Approve(code, p.UserID, host, func(host string) (hostjoin.Minted, error) {
 		// 🔴 UNDER THE APPROVER'S OWN PRINCIPAL (the request's): owner_id is
 		// the column default, the acting user (migration 0008), so the host
 		// is the approver's and nobody else's.
-		tok, rec, err := toks.CreateToken(r.Context(), host)
+		// 🔴 ONE LIVE KEY PER NAME, ATOMICALLY. A newer connection for one
+		// (owner, host) replaces the live one (mirror.Service.ServeConnect),
+		// so a second key under a used name would silently disconnect that
+		// machine: CreateTokenIfFree checks and inserts in one transaction
+		// under a per-(owner, host) lock, so two approvals cannot both mint.
+		tok, rec, err := toks.CreateTokenIfFree(r.Context(), host)
 		if err != nil {
 			return hostjoin.Minted{}, err
 		}
@@ -493,6 +496,15 @@ func (s *Server) handleHostJoinApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, hostjoin.ErrNotFound) {
 		s.hostJoinMiss(w, r, code)
+		return
+	}
+	var taken *mirror.HostTakenError
+	if errors.As(err, &taken) {
+		v := hostsView{problem: HostJoinNameTaken(host, taken.ID)}
+		if a, lerr := s.hostJoins().Lookup(code); lerr == nil {
+			v.attempt, v.code = &a, code
+		}
+		s.renderAccountHosts(w, r, http.StatusConflict, v)
 		return
 	}
 	if err != nil {
@@ -581,9 +593,11 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 		b.WriteString(`<section class="` + adminCard + `" id="host-join-card"><h2 class="text-base font-semibold text-fg">A machine asks to join your muster</h2>
 <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
 <dt class="text-fg2">Asking from</dt><dd class="text-fg" id="host-join-ip">` + html.EscapeString(a.IP) + `</dd>
+<dt class="text-fg2">You are at</dt><dd class="text-fg" id="host-join-you">` + html.EscapeString(clientIP(r)) + `</dd>
 <dt class="text-fg2">Its program says</dt><dd class="text-fg break-all" id="host-join-agent">` + html.EscapeString(agent) + `</dd>
 <dt class="text-fg2">Started</dt><dd class="text-fg">` + fmtTime(a.Created) + `; the code expires in about ` + strconv.Itoa(int(left/time.Minute)) + ` min</dd>
 </dl>
+<p class="text-sm text-fg" id="host-join-grant">` + html.EscapeString(HostJoinGrant) + `</p>
 <p class="text-sm font-medium text-fg" id="host-join-warning">` + html.EscapeString(HostJoinWarning) + `</p>
 <form method="POST" action="` + accountHostsApprove + `" class="flex flex-col gap-2" id="host-join-approve" data-step-up-form>
 <input type="hidden" name="code" value="` + html.EscapeString(v.code) + `">

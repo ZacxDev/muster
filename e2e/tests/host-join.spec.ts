@@ -16,9 +16,11 @@ import { signIn } from '../lib/signin';
 // tells the command no. The words are the server's constants
 // (internal/api host_join.go), pinned whole.
 
+const GRANT =
+  'Approving lets that machine act as you on muster. Its terminal windows show here as yours, and anyone signed in here can type into them when typing is on. ' +
+  "Its sessions can use muster's tools as you: answer your questions, approve your agents' connector requests, send plugin replies, start and stop agents, and restart your chief.";
 const WARNING =
-  'Approve only if you started `muster host join` yourself, on a machine in front of you, and it shows this same code. ' +
-  'An approved machine shows its terminal windows in muster as yours, and with typing on, anyone signed in here can type into them.';
+  'Approve only a code you started yourself with `muster host join`, on a machine you control, that shows this same code. If you did not start it, deny it.';
 const NO_CODE =
   "No machine is waiting with that code. Check the code the machine shows (it expires after 10 minutes, and works once); if it ran out, run `muster host join` there again.";
 
@@ -73,7 +75,9 @@ test('an owner approves a machine by its code, and the machine receives its toke
     await expect(card.getByRole('heading', { name: 'A machine asks to join your muster' })).toBeVisible();
     await expect(card.locator('#host-join-agent')).toContainText('muster-host-join/');
     await expect(card.locator('#host-join-ip')).not.toBeEmpty();
+    await expect(card.locator('#host-join-grant')).toHaveText(GRANT);
     await expect(card.locator('#host-join-warning')).toHaveText(WARNING);
+    await expect(card.locator('#host-join-you')).not.toBeEmpty();
     await expect(card.locator('#host-join-name')).toHaveValue('proposed-box');
 
     await card.locator('#host-join-name').fill('approved-box');

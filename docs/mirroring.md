@@ -174,10 +174,20 @@ What protects it (the phone sign-in's design,
 - **One key per name.** A newer connection under a host name replaces the
   machine connected under it, so the approval refuses a name the owner
   already has a live key for: name the machine differently, or revoke the old
-  key first.
-- **Throttled.** Starting a code is limited per address, waiting on an
-  unknown secret per address, and typing codes that name nothing per owner.
-  At most 100 codes wait at once.
+  key first. The check and the mint are one transaction under a lock per
+  (owner, name), so two approvals at once cannot both mint. A token is
+  handed only to a wait whose request is still open; if writing it fails, it
+  is revoked.
+- **Throttled.** Starting a code is limited per address and overall, waiting
+  on or cancelling an unknown secret per address, and typing codes that name
+  nothing per owner. At most 100 codes wait at once, and at most 3 from one
+  address, so one address cannot keep every other machine from joining.
+- **The card says what approving grants.** A joined machine acts as its owner
+  on muster: its terminals show as theirs, and its sessions reach the tools
+  its mirror token opens (`POST /mirror/mcp`: answering asks, approving
+  connector requests, sending plugin replies, starting and stopping agents,
+  restarting the chief; [auth.md](auth.md), "Mirror token"). The card shows
+  the asking machine's address beside the owner's own.
 - **Audited.** An approval (`host.join.approve`, naming the token) and a
   denial (`host.join.deny`) are audit log rows, as the owner, with the
   address, program, both names and the code's fingerprint (never the code).

@@ -3,6 +3,7 @@ package hostjoin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -292,14 +293,86 @@ func TestACancelDuringTheMintDropsTheToken(t *testing.T) {
 func TestTheStoreIsBounded(t *testing.T) {
 	s, c := newStore()
 	for i := 0; i < MaxLive; i++ {
-		create(t, s)
+		if _, _, _, err := s.Create(fmt.Sprintf("198.51.100.%d", i), "ua", "h"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, _, _, err := s.Create("ip", "ua", "h"); !errors.Is(err, ErrFull) {
+	if _, _, _, err := s.Create("203.0.113.1", "ua", "h"); !errors.Is(err, ErrFull) {
 		t.Fatalf("create past MaxLive: %v; want ErrFull", err)
 	}
 	c.add(TTL)
-	if _, _, _, err := s.Create("ip", "ua", "h"); err != nil {
+	if _, _, _, err := s.Create("203.0.113.1", "ua", "h"); err != nil {
 		t.Fatalf("create after the others expired: %v", err)
+	}
+}
+
+// TestOneAddressCannotHoldTheStore: past MaxLivePerAddr live attempts from one
+// address, Create refuses that address (ErrAddrFull) — and another address
+// still gets one; an expired attempt frees the first address's place.
+func TestOneAddressCannotHoldTheStore(t *testing.T) {
+	s, c := newStore()
+	for i := 0; i < MaxLivePerAddr; i++ {
+		if _, _, _, err := s.Create("198.51.100.7", "ua", "h"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, err := s.Create("198.51.100.7", "ua", "h"); !errors.Is(err, ErrAddrFull) {
+		t.Fatalf("a fourth attempt from one address: %v; want ErrAddrFull", err)
+	}
+	if _, _, _, err := s.Create("198.51.100.8", "ua", "h"); err != nil {
+		t.Fatalf("another address: %v", err)
+	}
+	c.add(TTL)
+	if _, _, _, err := s.Create("198.51.100.7", "ua", "h"); err != nil {
+		t.Fatalf("the first address after its attempts expired: %v", err)
+	}
+}
+
+// TestATokenIsNotHandedToAClosedRequest: a wait whose request has already
+// ended does not take the approved token; the machine's next wait does. The
+// token handed over carries its revocation, for a caller that cannot deliver it.
+func TestATokenIsNotHandedToAClosedRequest(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_keep", 3, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r, _, _ := s.Wait(ctx, binding, 0); r.Token != "" || r.State == StateApproved {
+		t.Fatalf("a closed request took %+v", r)
+	}
+	r, _, err := s.Wait(context.Background(), binding, 0)
+	if err != nil || r.Token != "mmt_keep" || r.Revoke == nil {
+		t.Fatalf("the next wait: %+v %v; want the token and its revocation", r, err)
+	}
+	r.Revoke()
+	if revoked != 1 {
+		t.Fatalf("Result.Revoke revoked %d", revoked)
+	}
+}
+
+// TestTheRevokeTimerRevokesWithoutASweep: an approval schedules a sweep for
+// past TTL plus CollectGrace; when it fires, an uncollected token is revoked
+// though nothing else touched the store.
+func TestTheRevokeTimerRevokesWithoutASweep(t *testing.T) {
+	s, c := newStore()
+	var fire func()
+	var after time.Duration
+	s.afterFunc = func(d time.Duration, f func()) { after, fire = d, f }
+	code, _, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_t", 6, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	if fire == nil || after < TTL+CollectGrace {
+		t.Fatalf("the approval scheduled %v (fire set %v); want a sweep after TTL+CollectGrace", after, fire != nil)
+	}
+	c.add(after)
+	fire()
+	if revoked != 1 || s.Live() != 0 {
+		t.Fatalf("after the timer: revoked %d, %d live", revoked, s.Live())
 	}
 }
 

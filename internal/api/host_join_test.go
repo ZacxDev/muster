@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -66,6 +69,22 @@ func (f *fakeHostTokens) ListTokens(ctx context.Context) ([]mirror.Token, error)
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// CreateTokenIfFree is CreateToken refusing a host the acting owner has a
+// live token for (mirror.PGStore's contract; its SQL is pinned in
+// internal/mirror's host_free_pg_test.go).
+func (f *fakeHostTokens) CreateTokenIfFree(ctx context.Context, host string) (string, mirror.Token, error) {
+	p, _ := authz.From(ctx)
+	f.mu.Lock()
+	for i, m := range f.minted {
+		if m.host == host && !m.revoked && m.by.UserID == p.UserID {
+			f.mu.Unlock()
+			return "", mirror.Token{}, &mirror.HostTakenError{ID: int64(i + 1)}
+		}
+	}
+	f.mu.Unlock()
+	return f.CreateToken(ctx, host)
 }
 
 // RevokeToken records the revocation and the principal it ran under.
@@ -337,13 +356,29 @@ func TestAnOwnerApprovesAMachine(t *testing.T) {
 		t.Fatalf("start: %+v", a)
 	}
 	typed := strings.ToLower(strings.ReplaceAll(a.Code, "-", ""))
-	w := do(j.h, http.MethodPost, accountHostsAddPath, url.Values{"code": {typed}}, j.fresh(), asNavigation)
+	// The owner's browser is somewhere else than the machine: the card shows
+	// both addresses, side by side.
+	fromOwner := func(r *http.Request) { r.RemoteAddr = "203.0.113.50:4444" }
+	w := do(j.h, http.MethodPost, accountHostsAddPath, url.Values{"code": {typed}}, j.fresh(), asNavigation, fromOwner)
 	body := w.Body.String()
-	for _, want := range []string{`id="host-join-card"`, "192.0.2.1", "muster-host-join/1.2.3 (linux/amd64)", `value="laptop"`,
-		HostJoinWarning, `action="` + accountHostsApprove + `"`, "data-step-up-form", "window.musterStepUpForms"} {
+	for _, want := range []string{`id="host-join-card"`, `id="host-join-ip">192.0.2.1<`, `id="host-join-you">203.0.113.50<`,
+		"muster-host-join/1.2.3 (linux/amd64)", `value="laptop"`,
+		`action="` + accountHostsApprove + `"`, "data-step-up-form", "window.musterStepUpForms"} {
 		if !says(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}
+	}
+	// 🔴 WHAT APPROVING GRANTS, PINNED WHOLE (literals, not the constants): a
+	// mirror token is the tunnel AND the operator tools on /mirror/mcp, and
+	// the card must say so, and say to approve only your own code.
+	const grant = "Approving lets that machine act as you on muster. Its terminal windows show here as yours, and anyone signed in here can type into them when typing is on. " +
+		"Its sessions can use muster's tools as you: answer your questions, approve your agents' connector requests, send plugin replies, start and stop agents, and restart your chief."
+	const warning = "Approve only a code you started yourself with `muster host join`, on a machine you control, that shows this same code. If you did not start it, deny it."
+	if !strings.Contains(body, `id="host-join-grant">`+html.EscapeString(grant)+`<`) {
+		t.Errorf("the card does not state the grant whole: want %q", grant)
+	}
+	if !strings.Contains(body, `id="host-join-warning">`+html.EscapeString(warning)+`<`) {
+		t.Errorf("the card does not state the warning whole: want %q", warning)
 	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("lookup: %d", w.Code)
@@ -405,13 +440,20 @@ func TestAnOwnerApprovesAMachine(t *testing.T) {
 // codes that name nothing is throttled per owner.
 func TestHostJoinIsRateLimited(t *testing.T) {
 	j := newJoinRig(t)
+	// Each start cancelled, so the per-address cap on LIVE attempts never
+	// binds: the per-minute start limit is what refuses the eleventh.
 	for i := 0; i < hostJoinStartLimit; i++ {
-		if w := j.jsonPost(HostJoinStartPath, "198.51.100.9:1000", map[string]string{"host": "h"}); w.Code != http.StatusOK {
+		w := j.jsonPost(HostJoinStartPath, "198.51.100.9:1000", map[string]string{"host": "h"})
+		var st joinStart
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &st) != nil {
 			t.Fatalf("start %d: %d", i, w.Code)
 		}
+		if c := j.jsonPost(HostJoinCancelPath, "198.51.100.9:1000", map[string]string{"binding": st.Binding}); c.Code != http.StatusOK {
+			t.Fatalf("cancel %d: %d", i, c.Code)
+		}
 	}
-	if w := j.jsonPost(HostJoinStartPath, "198.51.100.9:1000", nil); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("start past the limit: %d; want 429", w.Code)
+	if w := j.jsonPost(HostJoinStartPath, "198.51.100.9:1000", nil); w.Code != http.StatusTooManyRequests || says(w.Body.String(), HostJoinAddrFull) {
+		t.Fatalf("start past the limit: %d %s; want the per-minute 429", w.Code, w.Body)
 	}
 	if w := j.jsonPost(HostJoinStartPath, "198.51.100.10:1000", nil); w.Code != http.StatusOK {
 		t.Fatalf("CONTROL: another address's start: %d", w.Code)
@@ -500,6 +542,103 @@ func TestAnApprovedTokenTheMachineDropsIsRevoked(t *testing.T) {
 	m := j.toks.mints()
 	if len(m) != 1 || !m[0].revoked || m[0].revokedBy.UserID != authz.OperatorUserID {
 		t.Fatalf("mints %+v; want the uncollected token revoked as its approver", m)
+	}
+}
+
+// TestOneAddressCannotHoldTheJoinStore: one address saturates its own cap of
+// live attempts (429, saying so) and another address still starts one.
+func TestOneAddressCannotHoldTheJoinStore(t *testing.T) {
+	j := newJoinRig(t)
+	for i := 0; i < hostjoin.MaxLivePerAddr; i++ {
+		if w := j.jsonPost(HostJoinStartPath, "198.51.100.20:1", nil); w.Code != http.StatusOK {
+			t.Fatalf("start %d: %d", i, w.Code)
+		}
+	}
+	if w := j.jsonPost(HostJoinStartPath, "198.51.100.20:1", nil); w.Code != http.StatusTooManyRequests || !says(w.Body.String(), HostJoinAddrFull) {
+		t.Fatalf("one address past its cap: %d %s", w.Code, w.Body)
+	}
+	if w := j.jsonPost(HostJoinStartPath, "198.51.100.21:1", nil); w.Code != http.StatusOK {
+		t.Fatalf("another address: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestTheGlobalStartCapHolds: across distinct addresses, starts past
+// hostJoinStartGlobal a minute are refused.
+func TestTheGlobalStartCapHolds(t *testing.T) {
+	j := newJoinRig(t)
+	for i := 0; i < hostJoinStartGlobal; i++ {
+		if w := j.jsonPost(HostJoinStartPath, fmt.Sprintf("198.18.%d.%d:1", i/200, i%200+1), nil); w.Code != http.StatusOK {
+			t.Fatalf("start %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	if w := j.jsonPost(HostJoinStartPath, "198.19.0.1:1", nil); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("a fresh address past the global cap: %d; want 429", w.Code)
+	}
+}
+
+// TestCancelIsThrottledForUnknownBindings: cancels naming no attempt are
+// counted per address; a machine's cancel of its own live attempt is not.
+func TestCancelIsThrottledForUnknownBindings(t *testing.T) {
+	j := newJoinRig(t)
+	a := j.start(t, "laptop")
+	invented := hostjoin.BindingPrefix + strings.Repeat("C", 43)
+	for i := 0; i < hostJoinMissLimit; i++ {
+		if w := j.jsonPost(HostJoinCancelPath, "", map[string]string{"binding": invented}); w.Code != http.StatusOK {
+			t.Fatalf("cancel %d: %d", i, w.Code)
+		}
+	}
+	if w := j.jsonPost(HostJoinCancelPath, "", map[string]string{"binding": invented}); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("an invented cancel past the limit: %d; want 429", w.Code)
+	}
+	if w := j.jsonPost(HostJoinCancelPath, "", map[string]string{"binding": a.Binding}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "cancelled") {
+		t.Fatalf("CONTROL: the machine's own cancel: %d %s", w.Code, w.Body)
+	}
+}
+
+// brokenJoinWriter is a response whose body cannot be written: the waiting
+// machine's connection broke as the token was handed over.
+type brokenJoinWriter struct{ h http.Header }
+
+func (f *brokenJoinWriter) Header() http.Header       { return f.h }
+func (f *brokenJoinWriter) WriteHeader(int)           {}
+func (f *brokenJoinWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// TestAnUndeliveredTokenIsRevoked: the approved token's hand-over fails to
+// write, so the minted token — which the store has already forgotten — is
+// revoked, as its approver.
+func TestAnUndeliveredTokenIsRevoked(t *testing.T) {
+	j := newJoinRig(t)
+	a := j.start(t, "laptop")
+	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("approve: %d", w.Code)
+	}
+	r := httptest.NewRequest(http.MethodPost, HostJoinWaitPath, strings.NewReader(`{"binding":"`+a.Binding+`"}`))
+	j.s.handleHostJoinWait(&brokenJoinWriter{h: http.Header{}}, r)
+	m := j.toks.mints()
+	if len(m) != 1 || !m[0].revoked || m[0].revokedBy.UserID != authz.OperatorUserID {
+		t.Fatalf("mints %+v; want the undelivered token revoked as its approver", m)
+	}
+}
+
+// TestApproveAndDenyRefuseANullOrigin: the route's own same-origin check
+// (requireOperatorWrite) refuses `Origin: null` even with Sec-Fetch-Site:
+// same-origin, which the central check lets through: neither the approval
+// nor the denial acts.
+func TestApproveAndDenyRefuseANullOrigin(t *testing.T) {
+	j := newJoinRig(t)
+	a := j.start(t, "laptop")
+	null := func(r *http.Request) { r.Header.Set("Origin", "null"); r.Header.Set("Sec-Fetch-Site", "same-origin") }
+	if w := j.approve(a.Code, "laptop", j.fresh(), null); w.Code != http.StatusForbidden {
+		t.Fatalf("approve with Origin null: %d", w.Code)
+	}
+	if w := do(j.h, http.MethodPost, accountHostsDenyPath, url.Values{"code": {a.Code}}, j.fresh(), null); w.Code != http.StatusForbidden {
+		t.Fatalf("deny with Origin null: %d", w.Code)
+	}
+	if n := len(j.toks.mints()); n != 0 {
+		t.Fatalf("a null-origin approval minted %d", n)
+	}
+	if got := j.wait(t, a.Binding); got.State != string(hostjoin.StatePending) {
+		t.Fatalf("after the null-origin writes the machine reads %+v; want pending", got)
 	}
 }
 
