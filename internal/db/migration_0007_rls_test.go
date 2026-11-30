@@ -210,7 +210,9 @@ var userKeyedTables = []string{"api_tokens", "audit_log", "invites", "team_membe
 //     TestMigration0179PluginServerPairs).
 //   - passkey_rules (0188, when the server started recording which passkeys
 //     may approve a step-up card).
-var instanceTables = []string{"instance_branding", "passkey_rules", "plugin_server_pairs", "signin_requests"}
+//   - usage_ping (0200, the usage ping's random install id and last attempt;
+//     read and written as System by its background loop).
+var instanceTables = []string{"instance_branding", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping"}
 
 // TestRLSCoversExactlyTheOwnedTables is the LEDGER: the set of public tables
 // with an owner_id column and the set carrying the owner_isolation policy must

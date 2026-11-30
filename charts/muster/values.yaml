@@ -60,6 +60,12 @@ mirror: true
 # on behind TLS (the ingress). DOCS/auth.md
 secureCookies: true
 
+# MUSTER_USAGE_PING: the anonymous daily usage ping (a random install id, the
+# version, deploy mode, OS/arch and banded host/agent counts). On by default;
+# false sets MUSTER_USAGE_PING=off. DOCS/usage-ping.md
+usagePing:
+  enabled: true
+
 # MUSTER_TRUSTED_PROXIES / MUSTER_CLIENT_IP_HEADER: whose forwarding header
 # names a client. Empty (the default) trusts nothing: every client address is
 # the TCP peer, so behind the ingress every client shares the ingress pods'

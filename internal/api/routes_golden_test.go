@@ -754,9 +754,16 @@ func moduleRoot(t *testing.T) string {
 //     the "dev server" a mirrored window runs, reached only on loopback through the
 //     preview gateway. A test tool in no shipped binary (internal/modulegate's
 //     ledger says so).
+//   - internal/pingcollector: muster-ping-collector's own mux
+//     (cmd/muster-ping-collector, docs/usage-ping.md#the-collector), a
+//     separate service on its own host that receives the usage ping; it is
+//     never mounted on muster-server's handler. POST /v1/ping is the
+//     heartbeat; the two stats views are bearer-token gated; /healthz is its
+//     probe.
 var otherServerRoutes = map[string][]string{
-	"cmd/ccd":        {"GET /healthz", "GET /{$}", "GET /v1/clis", "GET /v1/transcript", "GET /v1/usage", "POST /hook/{event}", "POST /v1/responses"},
-	"e2e/previewfix": {"GET /{$}", "GET /api/ping", "GET /attack", "GET /secret", "GET /sse", "GET /ws"},
+	"cmd/ccd":                {"GET /healthz", "GET /{$}", "GET /v1/clis", "GET /v1/transcript", "GET /v1/usage", "POST /hook/{event}", "POST /v1/responses"},
+	"e2e/previewfix":         {"GET /{$}", "GET /api/ping", "GET /attack", "GET /secret", "GET /sse", "GET /ws"},
+	"internal/pingcollector": {"GET /healthz", "GET /v1/stats", "GET /v1/stats/page", "POST /v1/ping"},
 }
 
 // TestOtherServersRouteLedger is the other half of the exemption above.

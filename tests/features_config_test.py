@@ -65,6 +65,8 @@ AGENT_PLANE = "agent plane: needs muster running inside Kubernetes (docs/feature
 # The Compose chief's spec volume path: the Compose file mounts it where the
 # runtime's default (/run/muster-spec) looks, so it is not an .env line.
 NOT_FORWARDED = {
+    "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
+    "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",
