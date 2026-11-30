@@ -347,6 +347,13 @@ func TestAMachinePrefixIsRefusedOffItsRoutes(t *testing.T) {
 		{http.MethodGet, "/mirror/host/x", true},
 		{http.MethodGet, "/agents", false},
 		{http.MethodGet, "/mirror/view", false},
+		// Paths mux would clean and redirect to a machine route: only the
+		// pattern-path half of the gate sees them (the request path is not
+		// under a prefix as written), and they must not get the redirect.
+		{http.MethodGet, "//agent/task", true},
+		{http.MethodGet, "/./agent/task", true},
+		{http.MethodGet, "/x/../agent/task", true},
+		{http.MethodPost, "//runner/flows/claim", true},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
 		req.Header.Set("X-Muster-Token", pAgentToken)
