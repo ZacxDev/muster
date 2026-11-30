@@ -51,9 +51,10 @@
 #   * with COMPOSE_UP_BROWSERS=1: e2e/localhost's Playwright projects
 #     (Chromium and WebKit) sign in on http://localhost:<port>, and each
 #     browser sends its session cookie back (a session-tier route opens).
-# THEN THE UPGRADE (COMPOSE_UP_UPGRADE=0 skips it; it needs the network): the
-# PREVIOUS release's docker-compose.yml (the release asset; the version is
-# this file's default, COMPOSE_UP_PREV_VERSION overrides) with its own image
+# THEN THE UPGRADES (COMPOSE_UP_UPGRADE=0 skips them; they need the network).
+# FIRST THE muster-init TRANSITION: release 0.306.0's docker-compose.yml, the
+# LAST with muster-init (pinned: see PREV below; COMPOSE_UP_PREV_VERSION
+# overrides), with its own image
 # and no .env, as a user has it; then this file and this image over the same
 # volumes with `up -d --wait --remove-orphans`, as install.sh updates. Asserts:
 #   * the SAME sign-in password and hook token before and after, and the
@@ -71,9 +72,15 @@
 #     root's (the control); after the upgrade it and the lock are muster's
 #     (secrets-owner), and with ui_password removed muster generates a new
 #     one, boots, and it signs in.
-# AND THE OLD FILE ON THE NEW IMAGE (the compose-init alias): the previous
-# release's file, this image, fresh volumes: `up --wait` succeeds, muster-init
+# AND THE OLD FILE ON THE NEW IMAGE (the compose-init alias): that 0.306.0
+# file, this image, fresh volumes: `up --wait` succeeds, muster-init
 # exited 0, /readyz is 200, and the password it generated signs in.
+# THEN THE PLAIN UPGRADE: the release this file defaults to (COMPOSE_UP_LATEST_VERSION
+# overrides), its own file and image, no .env → this file and image over the
+# same volumes: the SAME sign-in password and hook token (the check is first
+# shown to refuse a changed one), /readyz 200, and the password signs in. It
+# needs no muster-init; skipped, saying so, only when this build IS that
+# release's own image.
 # Then the .env stack below, which is an install from BEFORE generated
 # secrets: it must boot exactly as it did (its .env's password, token and push
 # keys; muster generates nothing for it).
@@ -376,10 +383,24 @@ after:  $(zvolume)"
 }
 phase_zero
 
-# --- the upgrade, and the old file on this image -------------------------------
-# The previous release's docker-compose.yml, as a user has it: the release's
-# own asset (stamped with that release), the version this file defaults to.
-PREV="${COMPOSE_UP_PREV_VERSION:-$("$ROOT/scripts/stamp-compose-version.sh" --current < "$ROOT/deploy/docker-compose.yml")}"
+# --- the upgrades, and the old file on this image -----------------------------
+# Two upgrades, each from a release's own docker-compose.yml (the release
+# asset, stamped with that release) and image, as a user has them:
+#
+# 🔴 PREV IS PINNED: 0.306.0, THE LAST RELEASE THAT RUNS muster-init. The
+# muster-init → self-initialising transition (0.307.0) happens once, but every
+# install still on 0.306.0 or older makes it whenever it upgrades, so it stays
+# tested from the one release that has it, never from "the previous release",
+# which from 0.307.0 on has no muster-init to upgrade from.
+# COMPOSE_UP_PREV_VERSION overrides it (another release with muster-init).
+PREV="${COMPOSE_UP_PREV_VERSION:-0.306.0}"
+# LATEST: the release this file defaults to (the newest one), for the plain
+# release-to-this-build upgrade, which asserts only what every upgrade keeps.
+# COMPOSE_UP_LATEST_VERSION overrides it.
+LATEST="${COMPOSE_UP_LATEST_VERSION:-$("$ROOT/scripts/stamp-compose-version.sh" --current < "$ROOT/deploy/docker-compose.yml")}"
+# kept BEFORE AFTER: AFTER is BEFORE, and BEFORE is a real secret (12+
+# characters), so an empty read on both sides cannot pass.
+kept() { [ "${#1}" -ge 12 ] && [ "$1" = "$2" ]; }
 # dprev FILE IMAGE_REPO TAG ARGS…: a compose file as a clone runs it (no .env),
 # on the upgrade project. DO_NOT_TRACK=1 as dz passes it (env -i drops the
 # workflow's; a test stack sends no usage ping: docs/usage-ping.md). This
@@ -399,6 +420,7 @@ ufail() { echo "FAIL [upgrade]: $1"; dprev "$ROOT/deploy/docker-compose.yml" "$I
 upgrade_cleanup() {
   dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
   [ -s "$tmp/prev.yml" ] && dprev "$tmp/prev.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
+  [ -s "$tmp/latest.yml" ] && dprev "$tmp/latest.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 trap 'zero_cleanup; upgrade_cleanup; cleanup' EXIT
 # doctor_db TOKEN: what GET /api/doctor says about the database login.
@@ -430,8 +452,8 @@ phase_upgrade() {
     ufail "the upgrade to this file and image did not come up"
   pw2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" &&
     hook2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret hook-token)" || ufail "show-secret failed after the upgrade"
-  [ "$pw2" = "$pw1" ] || ufail "the sign-in password CHANGED across the upgrade"
-  [ "$hook2" = "$hook1" ] || ufail "the hook token CHANGED across the upgrade"
+  kept "$pw1" "$pw2" || ufail "the sign-in password CHANGED across the upgrade"
+  kept "$hook1" "$hook2" || ufail "the hook token CHANGED across the upgrade"
   curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
     ufail "the old sign-in password does not sign in after the upgrade"
   [ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT-up" --filter label=com.docker.compose.service=muster-init)" ] ||
@@ -499,8 +521,46 @@ phase_upgrade() {
   echo "ok   [old file] release $PREV's docker-compose.yml runs this image: muster-init (compose-init) exit 0, /readyz 200, its password signs in, usage ping OFF"
   upgrade_cleanup
 }
+
+# THE PLAIN UPGRADE: the release this file defaults to (its own file and
+# image, no .env) → this file and this image over the same volumes, as
+# install.sh updates. It needs no muster-init: what every upgrade must keep is
+# the sign-in password and the hook token, and that the password still signs
+# in. Skipped only when "this build" IS that release's own image.
+phase_upgrade_latest() {
+  local base="http://localhost:$PORT" new="$ROOT/deploy/docker-compose.yml" pw1 hook1 pw2 hook2
+  if [ "$IMAGE:$TAG" = "ghcr.io/zacxdev/muster:$LATEST" ]; then
+    echo "note [upgrade $LATEST] skipped: this build is release $LATEST's own image, so there is nothing to upgrade to"
+    return 0
+  fi
+  # NEGATIVE CONTROL of the check below: it refuses a changed secret, and an
+  # empty read on both sides.
+  if kept "upgrade-control-0123456789" "upgrade-control-0123456789x" || kept "" ""; then
+    ufail "control: the kept check accepts a changed or an empty secret"
+  fi
+  curl -fsSL -o "$tmp/latest.yml" "https://github.com/ZacxDev/muster/releases/download/v$LATEST/docker-compose.yml" ||
+    ufail "could not download release $LATEST's docker-compose.yml"
+  dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" up -d --wait --quiet-pull --wait-timeout 240 >/dev/null 2>&1 ||
+    ufail "release $LATEST's own stack did not come up"
+  pw1="$(dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" exec -T muster /muster-server show-secret ui-password)" &&
+    hook1="$(dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" exec -T muster /muster-server show-secret hook-token)" ||
+    ufail "release $LATEST's show-secret failed"
+  dprev "$new" "$IMAGE" "$TAG" up -d --wait --wait-timeout 180 --remove-orphans >/dev/null 2>&1 ||
+    ufail "the upgrade from $LATEST to this file and image did not come up"
+  pw2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" &&
+    hook2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret hook-token)" ||
+    ufail "show-secret failed after the upgrade from $LATEST"
+  kept "$pw1" "$pw2" || ufail "the sign-in password CHANGED across the upgrade from $LATEST"
+  kept "$hook1" "$hook2" || ufail "the hook token CHANGED across the upgrade from $LATEST"
+  [ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 200 ] || ufail "/readyz is not 200 after the upgrade from $LATEST"
+  curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
+    ufail "the sign-in password does not sign in after the upgrade from $LATEST"
+  echo "ok   [upgrade $LATEST] release $LATEST -> this image: the same password and hook token, /readyz 200, the password signs in"
+  upgrade_cleanup
+}
 if [ "${COMPOSE_UP_UPGRADE:-1}" = 1 ]; then
   phase_upgrade
+  phase_upgrade_latest
 else
   echo "note [upgrade] the upgrade and old-file phases did not run (COMPOSE_UP_UPGRADE=0; CI runs them)"
 fi
