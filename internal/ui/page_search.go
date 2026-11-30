@@ -21,6 +21,11 @@ import (
 // entry per keystroke), and hx-history="false" keeps htmx from saving the page
 // to the browser's storage on each address change. The rules that decide what
 // matches live once, on the server: a script never filters rows itself.
+//
+// THE SAME FORM IS A SESSION'S OPEN PANEL'S (its Pages tab, PagesFilterView.
+// Panel): there it carries the session filter's chip ("From …", whose ✕ is
+// the Pages screen without it) and the filter as hidden fields, Enter is a
+// live request too, no address changes, and "See in Pages" follows it.
 
 // PagesListRegionID is the list region's id: the form's hx-target, and the
 // HX-Target header by which the server tells the form's live request from a
@@ -78,7 +83,37 @@ type PagesFilterView struct {
 	WaitingCount int
 	By           string
 	Makers       []string
+	// Scope is the session filter's chip, in plain words ("From <the
+	// session's name>", PagesScopeLabel), "" with no session filter.
+	// ScopeClear is its ✕'s address: the same list without it (every page,
+	// the other filters kept). ScopeFields are the filter's own parameters
+	// (name, value), carried as hidden fields so a search keeps it.
+	Scope       string
+	ScopeClear  string
+	ScopeFields [][2]string
+	// Panel: the form is a session's Open panel's (its Pages tab), not the
+	// Pages screen's. Enter is then the live request too — never a
+	// navigation of the chat it sits beside — and See (the Pages screen with
+	// the same filter) is drawn after it as "See in Pages".
+	Panel bool
+	See   string
 }
+
+// PagesScopeLabel is the session filter's chip for a session named name ("":
+// no stable name to call it by).
+func PagesScopeLabel(name string) string {
+	if name == "" {
+		return "From this session"
+	}
+	return "From " + name
+}
+
+// PagesSeeAllText is the Open panel's way to the Pages screen.
+const PagesSeeAllText = "See in Pages"
+
+// PagesScopeClass is the session filter's chip: the Waiting chip's shape,
+// always "on" (it is a filter that holds), its ✕ in it.
+const PagesScopeClass = "press inline-flex min-h-[44px] min-w-0 max-w-full shrink items-center gap-1.5 rounded-full bg-accent px-3 text-[13px] font-medium text-on-accent ring-1 ring-inset ring-accent transition hover:opacity-90"
 
 // PagesFilterFormHTML is the form over the Pages list (action, its own
 // address).
@@ -92,15 +127,30 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 	if v.WaitingCount > 0 {
 		count = `<span class="` + AsksChipCountClass + `" data-pages-waiting-count>` + strconv.Itoa(v.WaitingCount) + `</span>`
 	}
+	trigger := "input delay:" + PagesSearchDebounce
+	if v.Panel {
+		// In the panel a submit (Enter) is htmx's too, which prevents the
+		// browser's: the chat beside it is never navigated away.
+		trigger += ", submit"
+	}
 	out := `<form role="search" method="get" action="` + esc(action) + `" hx-boost="false" hx-history="false" class="` + PagesFilterFormClass + `" data-pages-filter` +
-		` hx-get="` + esc(action) + `" hx-trigger="input delay:` + PagesSearchDebounce + `" hx-target="#` + PagesListRegionID + `" hx-swap="innerHTML" hx-sync="this:replace" hx-indicator="#pages-search-busy">` +
-		`<div class="` + PagesSearchBoxClass + `">` +
+		` hx-get="` + esc(action) + `" hx-trigger="` + trigger + `" hx-target="#` + PagesListRegionID + `" hx-swap="innerHTML" hx-sync="this:replace" hx-indicator="#pages-search-busy">`
+	for _, f := range v.ScopeFields {
+		out += `<input type="hidden" name="` + esc(f[0]) + `" value="` + esc(f[1]) + `">`
+	}
+	out += `<div class="` + PagesSearchBoxClass + `">` +
 		`<label for="` + PagesSearchInputID + `" class="sr-only">Search pages</label>` +
 		`<span id="pages-search-busy" class="` + AsksSearchIconClass + `" aria-hidden="true">` + asksSearchIcons + `</span>` +
 		`<input type="search" id="` + PagesSearchInputID + `" name="q" value="` + esc(v.Q) + `" placeholder="` + PagesSearchPlaceholder + `" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"` +
 		` class="` + AsksSearchInputClass + `" aria-controls="` + PagesListRegionID + `" aria-keyshortcuts="/" data-pages-search-input></div>` +
 		`<label class="` + PagesWaitingClass + `" data-pages-waiting><input type="checkbox" name="waiting" value="1" class="` + PagesWaitingInputClass + `"` + checked + ` data-pages-waiting-input>` +
 		`<span>` + PagesWaitingLabel + `</span>` + count + `</label>`
+	if v.Scope != "" {
+		// The session filter: a chip that holds while it is drawn; its ✕
+		// (the whole chip, a link) is the list without it.
+		out += `<a href="` + esc(v.ScopeClear) + `" hx-boost="false" class="` + PagesScopeClass + `" data-pages-scope aria-label="` + esc(v.Scope) + `: show every page"` +
+			` title="Show every page"><span class="truncate">` + esc(v.Scope) + `</span><span aria-hidden="true">✕</span></a>`
+	}
 	if len(v.Makers) > 1 || v.By != "" {
 		out += `<select name="by" class="` + PagesMakerClass + `" aria-label="Made by" data-pages-maker><option value="">By anyone</option>`
 		found := false
@@ -116,7 +166,11 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 		}
 		out += `</select>`
 	}
-	return out + `<button type="submit" class="` + PagesFilterApplyClass + `" data-pages-filter-apply>Apply</button></form>`
+	out += `<button type="submit" class="` + PagesFilterApplyClass + `" data-pages-filter-apply>Apply</button></form>`
+	if v.Panel && v.See != "" {
+		out += `<a href="` + esc(v.See) + `" hx-boost="false" class="` + AsksSearchClearClass + ` self-start" data-pages-see-all>` + PagesSeeAllText + `</a>`
+	}
+	return out
 }
 
 // PagesListRegionHTML is the list region, holding inner (the list, its count

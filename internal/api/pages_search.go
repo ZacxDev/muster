@@ -33,9 +33,23 @@ import (
 //     unanswered, or nothing answered at all). A page whose only interactive
 //     content is an html block cannot be judged, and is never listed by it.
 //   - ?by=<maker> — only the pages its row says were made "by <maker>".
+//   - THE SESSION FILTER (pagesScope): ?host=&session=&window= — a mirrored
+//     window, in the Open button's own encoding (ui mirrorQuery) — or
+//     ?agent=<name>: only the pages that session made, drawn as a removable
+//     "From <session>" chip. A session's Open panel draws this same list
+//     with it on (its Pages tab: handleSessionPages), and links here with it
+//     ("See in Pages").
 //
-// All three narrow the list the reader already reads (row-level security:
+// All of them narrow the list the reader already reads (row-level security:
 // their own pages and their teams'); together they must all hold.
+//
+// 🔴 THE SESSION FILTER CHANGES WHERE THE CANDIDATES COME FROM, NOT WHICH ARE
+// KEPT. Store.Pages is CUT at pages.ListLimit, newest first, so a session's
+// older pages may not be in it at all; filtered in memory they would silently
+// vanish. Scoped, the candidates are Store.SessionPages(ref) — the very query
+// the Open button counts (sessionPages) — and the other filters narrow those.
+// A session filter that names no session the viewer has (a window no host of
+// theirs lists, another owner's agent) lists NOTHING, never every page.
 // ---------------------------------------------------------------------------
 
 // The list's query parameters.
@@ -43,7 +57,45 @@ const (
 	pagesSearchParam  = "q"
 	pagesWaitingParam = "waiting"
 	pagesByParam      = "by"
+	// The session filter's: a mirrored window (ui mirrorQuery's three) or an
+	// agent.
+	pagesHostParam    = "host"
+	pagesSessionParam = "session"
+	pagesWindowParam  = "window"
+	pagesAgentParam   = "agent"
 )
+
+// pagesScope is the session filter as a request names it: an agent by name,
+// or a mirrored window by its host, tmux session and window id. The zero
+// value is no session filter.
+type pagesScope struct {
+	agent                 string
+	host, session, window string
+}
+
+// parsePagesScope is the session filter q names. An agent wins: the window's
+// parameters are then not read.
+func parsePagesScope(q url.Values) pagesScope {
+	if a := strings.TrimSpace(q.Get(pagesAgentParam)); a != "" {
+		return pagesScope{agent: a}
+	}
+	return pagesScope{host: q.Get(pagesHostParam), session: q.Get(pagesSessionParam), window: q.Get(pagesWindowParam)}
+}
+
+// on reports whether sc names a session at all (resolved or not: one that
+// resolves to none lists nothing).
+func (sc pagesScope) on() bool { return sc != pagesScope{} }
+
+// fields is sc's parameters, in order (the form's hidden fields).
+func (sc pagesScope) fields() [][2]string {
+	switch {
+	case sc.agent != "":
+		return [][2]string{{pagesAgentParam, sc.agent}}
+	case sc.on():
+		return [][2]string{{pagesHostParam, sc.host}, {pagesSessionParam, sc.session}, {pagesWindowParam, sc.window}}
+	}
+	return nil
+}
 
 // pagesWaitingAbout is the list's ⓘ on "Waiting on you": what it lists, and
 // the pages it cannot judge.
@@ -67,6 +119,8 @@ type pagesFilter struct {
 	// waiting and by are the toggle and the maker chosen.
 	waiting bool
 	by      string
+	// scope is the session filter.
+	scope pagesScope
 }
 
 // parsePagesFilter is the filter q names.
@@ -83,10 +137,12 @@ func parsePagesFilter(q url.Values) pagesFilter {
 	}
 	f.waiting = q.Get(pagesWaitingParam) == "1"
 	f.by = strings.TrimSpace(q.Get(pagesByParam))
+	f.scope = parsePagesScope(q)
 	return f
 }
 
-// on reports whether any of the three is set.
+// on reports whether the search, the toggle or the maker is set (the session
+// filter is its own chip: scope.on).
 func (f pagesFilter) on() bool { return f.q != "" || f.waiting || f.by != "" }
 
 // keep reports whether f keeps page p, whose row names maker and which is
@@ -138,7 +194,16 @@ func (f pagesFilter) query() string {
 	if f.by != "" {
 		v.Set(pagesByParam, f.by)
 	}
+	for _, x := range f.scope.fields() {
+		v.Set(x[0], x[1])
+	}
 	return v.Encode()
+}
+
+// withoutScope is f without its session filter: the chip's ✕.
+func (f pagesFilter) withoutScope() pagesFilter {
+	f.scope = pagesScope{}
+	return f
 }
 
 // href is the list's address with f.

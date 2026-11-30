@@ -816,10 +816,16 @@ phone). It is drawn whenever the session has any of them. Pages need no viewer
 plugin. The panel opens on a tab that has something: the one you used last on
 this browser when it has, otherwise the first that has.
 
-The **Pages** tab lists the pages the session **created**, newest first, each
-with its current version and whether it has a live link. Tap one to read it in
-the panel (your own view of it, with its version chip), or **Open full page**
-for `/pages/{id}/view`.
+The **Pages** tab is the [Pages screen](#the-pages-screen)'s own list —
+the same search box, **Waiting on you** chip and rows (number, maker, badges,
+**⋯** with Share and Details) — with the
+[session filter](#finding-a-page) on: the pages the session **created**,
+newest first. Tap a row to read the page in the panel (your own view of it,
+with its version chip), or **Open full page** for `/pages/{id}/view`. A
+search typed there narrows the session's pages without leaving the chat
+(Enter included), and is still there when you come back from a page. **See in
+Pages** opens the Pages screen with the same filter. The Open button's page
+count is the same query as the list, so they always agree.
 
 Which session made a page:
 
@@ -858,8 +864,8 @@ view](#the-owners-view) of the page; its **⋯** holds **Share**, **Details**
 
 ### Finding a page
 
-Over the list, once there is a page, are a search box and two filters. All
-three narrow the list together, and each is in the address, so a filtered list
+Over the list, once there is a page, are a search box and two filters (three
+when the list is a session's). They narrow the list together, and each is in the address, so a filtered list
 is a link you can bookmark, a reload keeps it, and it works with no script:
 
 - **Search pages** (`?q=`). A number — `12`, `#12` or `page 12` — lists the
@@ -889,6 +895,18 @@ is a link you can bookmark, a reload keeps it, and it works with no script:
   says so.
 - **Made by** (`?by=`), drawn only when the list holds pages by more than one
   maker: only the pages one of them made, named as the rows name them.
+- **From a session** — a chip, **From** and the session's name (or **From
+  this session** when it has no name of its own), drawn only while the filter
+  is on: only the pages that session made, by the rules of
+  [A session's pages](#a-sessions-pages). It is set by the Open panel's
+  **See in Pages**, and is in the address as the Open button names the
+  session: `?host=&session=&window=` for a mirrored window (all three: a host
+  alone, or a session with no window, names none) or `?agent=<name>` for a
+  dispatched agent. Tap the chip (its **✕**) for every page, the search and
+  the other filters kept. The session's pages are read as that session's,
+  not picked out of the newest 500, so an older one is never missing. A
+  session that is not yours, or a window your machines no longer list, lists
+  no pages.
 
 With a script the list follows each keystroke and change at once, without a
 reload, and the address follows it (no new history entry per keystroke); Enter
