@@ -366,6 +366,8 @@ func (r doctorResult) check(name string) doctorCheck {
 // injected transport, as runCapturingTimeout does.
 type doctorOpts struct {
 	plain bool
+	// mirrorEnvExtra is appended to this machine's muster-mirror settings file.
+	mirrorEnvExtra string
 	// host replaces the server URL's 127.0.0.1 (the client still dials the
 	// test server): a non-loopback name such as a LAN host.
 	host       string
@@ -482,6 +484,7 @@ func runDoctorAgainst(t *testing.T, m *fakeMuster, fs *fakeSystem, o doctorOpts)
 		if o.mcpSecretFile != "" {
 			envBody += "MUSTER_MIRROR_MCP_SECRET_FILE=" + strings.Replace(o.mcpSecretFile, "@/", dir+"/", 1) + "\n"
 		}
+		envBody += o.mirrorEnvExtra
 		if err := os.WriteFile(mirrorEnv, []byte(envBody), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -593,7 +596,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "16 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "17 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -1055,7 +1058,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "16 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "17 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1147,6 +1150,43 @@ func TestDoctorChecksThisHostsSessionToolsLocally(t *testing.T) {
 			}
 			if strings.Contains(r.stderr+r.stdout, "a-synthetic-mcp-secret") {
 				t.Fatal("the MCP secret's content reached the output")
+			}
+		})
+	}
+}
+
+// TestDoctorReportsTheUsagePing: the usage-ping check says ON or OFF for this
+// machine's muster-mirror (its settings file, by the rule muster-mirror runs),
+// and is a PASS either way; it says nothing of the server, whose state is the
+// features list's usage-ping line. No mirror settings here: a SKIP.
+func TestDoctorReportsTheUsagePing(t *testing.T) {
+	m := healthyMuster()
+	m.report["features"] = append(m.report["features"].([]any), map[string]any{"id": "usage-ping", "name": "Usage ping", "state": "off", "reason": "MUSTER_USAGE_PING=off"})
+	for _, c := range []struct {
+		name   string
+		o      doctorOpts
+		status doctorStatus
+		detail string
+	}{
+		{"on", doctorOpts{}, statusPass, "this machine's muster-mirror ON (set MUSTER_MIRROR_USAGE_PING=off in "},
+		{"off by its switch", doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=off\n"}, statusPass, "this machine's muster-mirror OFF (MUSTER_MIRROR_USAGE_PING=off in "},
+		{"off by DO_NOT_TRACK", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\n"}, statusPass, "muster-mirror OFF (DO_NOT_TRACK is set in "},
+		{"explicit on beside DO_NOT_TRACK is off", doctorOpts{mirrorEnvExtra: "DO_NOT_TRACK=1\nMUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror OFF (DO_NOT_TRACK is set in "},
+		{"explicit on", doctorOpts{mirrorEnvExtra: "MUSTER_MIRROR_USAGE_PING=on\n"}, statusPass, "muster-mirror ON"},
+		{"not a mirrored machine", doctorOpts{noMirror: true}, statusSkip, "no muster-mirror settings file"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runDoctorAgainst(t, m, healthySystem(), c.o)
+			got := r.check("usage-ping")
+			if got.Status != c.status || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("usage-ping = %+v, want %s with %q", got, c.status, c.detail)
+			}
+			if strings.Contains(got.Detail, "server") && c.status == statusPass {
+				t.Fatalf("the check reports the server, which the features list already does: %q", got.Detail)
+			}
+			// The server's state is still reported once, on its features line.
+			if !strings.Contains(r.stderr, "usage-ping — MUSTER_USAGE_PING=off") {
+				t.Fatalf("the features list does not carry the server's usage ping:\n%s", r.stderr)
 			}
 		})
 	}

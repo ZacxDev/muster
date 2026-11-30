@@ -46,6 +46,7 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 // defaultPort is the port this service listens on when MUSTER_PORT is unset.
@@ -192,6 +193,14 @@ const (
 	// (internal/api charter_summary.go): off stops the loop; unset or on runs
 	// it wherever there is a database.
 	envCharterSummary = "MUSTER_CHARTER_SUMMARY"
+	// The anonymous usage ping (internal/usageping; docs/usage-ping.md): ON by
+	// default; off turns it off, and so does DO_NOT_TRACK, always, whatever
+	// this says (usageping.Decide). The URL overrides the collector (a self-hosted one,
+	// a test stub). The deploy mode is what deploy/docker-compose.yml sets
+	// (compose), so the heartbeat can say which kind of install it is.
+	envUsagePing       = "MUSTER_USAGE_PING"
+	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
+	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -910,6 +919,13 @@ type config struct {
 	// CharterSummaryOff is MUSTER_CHARTER_SUMMARY=off: no officer charter
 	// summary is written, and no model call is made for one.
 	CharterSummaryOff bool
+	// UsagePing is the usage ping's decision (usageping.Decide over
+	// MUSTER_USAGE_PING and DO_NOT_TRACK); UsagePingURL its collector ("" is
+	// usageping.DefaultEndpoint); UsagePingDeploy the deployment mode it
+	// reports (usageping.Deploy).
+	UsagePing       usageping.Decision
+	UsagePingURL    string
+	UsagePingDeploy string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
@@ -2106,6 +2122,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off or on", envCharterSummary, v)
 	}
+	usagePing, err := usageping.Decide(envUsagePing, getenv(envUsagePing), getenv(usageping.DoNotTrackEnv))
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %w: want off or on", err)
+	}
+	c.UsagePing = usagePing
+	c.UsagePingURL = strings.TrimSpace(getenv(envUsagePingURL))
+	if c.UsagePingURL != "" {
+		if u, perr := url.Parse(c.UsagePingURL); perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("invalid %s: want an http(s) URL", envUsagePingURL)
+		}
+	}
+	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel

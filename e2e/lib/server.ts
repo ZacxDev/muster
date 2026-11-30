@@ -136,6 +136,8 @@ export async function startServer(version: string, port: number, extraEnv: Recor
       MUSTER_STANDALONE: '1',
       MUSTER_UI_PASSWORD: password,
       MUSTER_HOOK_TOKEN: hookToken,
+      // A test server never sends a usage ping (docs/usage-ping.md).
+      MUSTER_USAGE_PING: 'off',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

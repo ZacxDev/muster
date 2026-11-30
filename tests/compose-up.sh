@@ -151,6 +151,10 @@ set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: $0 <image-repo> <tag>" >&2; exit 2; }
 IMAGE="$1"; TAG="$2"
+# No stack or muster-mirror this script starts sends a usage ping
+# (docs/usage-ping.md), in CI or on a laptop: every `dc` stack and mirror
+# inherits this; `dz` (env -i) passes it by hand.
+export DO_NOT_TRACK=1
 # CDPATH unset: with it exported, `cd` to a relative path PRINTS the directory,
 # and ROOT became two lines (measured: every `make` target here broke).
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -191,12 +195,14 @@ echo "compose-up: project $PROJECT, port $PORT, image $IMAGE:$TAG"
 
 # --- the zero-config stack: no .env at all -----------------------------------
 # dz: the compose file as a clone runs it. `env -i` so nothing of this shell
-# reaches it but the three test-harness lines (and docker's own variables);
+# reaches it but the three test-harness lines, DO_NOT_TRACK=1 (env -i drops
+# the workflow's, and a test stack sends no usage ping: docs/usage-ping.md),
+# and docker's own variables;
 # --env-file /dev/null so no deploy/.env, even one a developer has, is read
 # (ZENV names another, for the database-password phase).
 dz() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" \
+    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" DO_NOT_TRACK=1 \
     docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "${ZENV:-/dev/null}" -p "$PROJECT-zero" "$@"
 }
 # Every file on the zero-config stack's secrets volume with its sha256, read
@@ -295,6 +301,11 @@ phase_zero() {
   key="$(curl -fsS -H "Cookie: $cookie" "$base/api/push/vapid-public-key")" || zfail "the push key route did not answer"
   grep -q '"key":"B' <<<"$key" || zfail "the push key route served $key"
   echo "ok   [zero-config] push is ON with the generated keypair, subject mailto:muster@localhost"
+  # The test stack sends no usage ping: DO_NOT_TRACK reaches muster through
+  # the compose file, as a person's .env line would.
+  grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' <<<"$boot" ||
+    zfail "the zero-config stack's usage ping is not OFF by DO_NOT_TRACK: $(grep 'usage ping' <<<"$boot")"
+  echo "ok   [zero-config] usage ping: OFF (DO_NOT_TRACK is set)"
 
   # The mirror, on loopback http with no flag.
   if [ -n "${COMPOSE_UP_MIRROR:-}" ]; then
@@ -391,13 +402,19 @@ LATEST="${COMPOSE_UP_LATEST_VERSION:-$("$ROOT/scripts/stamp-compose-version.sh" 
 # characters), so an empty read on both sides cannot pass.
 kept() { [ "${#1}" -ge 12 ] && [ "$1" = "$2" ]; }
 # dprev FILE IMAGE_REPO TAG ARGS…: a compose file as a clone runs it (no .env),
-# on the upgrade project.
+# on the upgrade project. DO_NOT_TRACK=1 as dz passes it (env -i drops the
+# workflow's; a test stack sends no usage ping: docs/usage-ping.md). This
+# file forwards it to muster; a release's file from before the usage ping does
+# not, and this image would then ping, so any other FILE gets no-ping.yml, one
+# environment line on muster and nothing else.
 dprev() {
-  local file="$1" repo="$2" tag="$3"; shift 3
+  local file="$1" repo="$2" tag="$3" over=(); shift 3
+  [ "$file" = "$ROOT/deploy/docker-compose.yml" ] || over=(-f "$tmp/no-ping.yml")
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" \
-    docker compose -f "$file" --env-file /dev/null -p "$PROJECT-up" "$@"
+    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" DO_NOT_TRACK=1 \
+    docker compose -f "$file" "${over[@]}" --env-file /dev/null -p "$PROJECT-up" "$@"
 }
+printf 'services:\n  muster:\n    environment:\n      DO_NOT_TRACK: "1"\n' > "$tmp/no-ping.yml"
 ufail() { echo "FAIL [upgrade]: $1"; dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" ps -a || true
   dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" logs --no-color --tail 40 muster || true; exit 1; }
 upgrade_cleanup() {
@@ -498,7 +515,10 @@ phase_upgrade() {
   pw1="$(dprev "$tmp/prev.yml" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" || ufail "show-secret failed with the old file"
   curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
     ufail "the old file's generated password does not sign in on this image"
-  echo "ok   [old file] release $PREV's docker-compose.yml runs this image: muster-init (compose-init) exit 0, /readyz 200, its password signs in"
+  boot="$(dprev "$tmp/prev.yml" "$IMAGE" "$TAG" logs --no-color muster 2>&1)"
+  grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' <<<"$boot" ||
+    ufail "the old file's stack on this image does not log its usage ping OFF: $(grep 'usage ping' <<<"$boot" || echo 'no usage ping line')"
+  echo "ok   [old file] release $PREV's docker-compose.yml runs this image: muster-init (compose-init) exit 0, /readyz 200, its password signs in, usage ping OFF"
   upgrade_cleanup
 }
 

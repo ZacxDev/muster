@@ -272,6 +272,14 @@ var pgBackedPackages = []string{
 	// Accounts PR 4: the account store. Its claim redemption's single-use
 	// guarantee IS a Postgres row lock, which no fake can stand in for.
 	"internal/users",
+	// The usage ping's install id (migration 0200): "one database keeps one
+	// id across restarts" and "a user's principal reads nothing" are claims
+	// about an ON CONFLICT insert and row-level security.
+	"internal/usageping",
+	// The usage ping's collector: "one row per install per day", "no column
+	// for the request" and the stats' numbers are claims about an upsert,
+	// a table's columns and SQL aggregation.
+	"internal/pingcollector",
 }
 
 // envVarReaders is the ledger of files that may name either environment

@@ -62,6 +62,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunTaskRetention":         noOwner,
 	"a.srv.RunFocusRetention":        usersOwners,
 	"a.srv.RunAskLogSweep":           noOwner,
+	"a.usagePing.Run":                noOwner, // the usage ping's one row, as System
 }
 
 const (
