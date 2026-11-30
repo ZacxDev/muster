@@ -882,7 +882,7 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 		out, err := d.sys.run(ctx, "systemctl", "--user", "is-active", d.unit)
 		state := strings.TrimSpace(out)
 		if err == nil && state == "active" {
-			d.add(name, statusPass, d.unit+" is active (systemd user service)", "")
+			d.add(name, statusPass, d.unit+" is active (systemd user service"+d.mirrorUnitRuns(ctx)+")", "")
 			return
 		}
 		if state == "" && err != nil {
@@ -908,6 +908,39 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	}
 }
 
+// mirrorUnitRuns says what the active unit's ExecStart runs, as a suffix for
+// the PASS line, or "" when systemctl does not say. BOTH FORMS PASS
+// (docs/design/three-components.md, PR 3): `muster host`, which install.sh
+// writes since the one binary, and muster-mirror, which an install from
+// before it wrote and which still runs the host role (the muster-mirror name
+// is kept for good); install.sh rewrites the latter on its next run.
+func (d *doctorRun) mirrorUnitRuns(ctx context.Context) string {
+	out, err := d.sys.run(ctx, "systemctl", "--user", "show", "-p", "ExecStart", "--value", d.unit)
+	if err != nil {
+		return ""
+	}
+	switch argv := execStartArgv(out); {
+	case len(argv) >= 2 && filepath.Base(argv[0]) == "muster" && argv[1] == roleHost:
+		return ", runs `muster host`"
+	case len(argv) >= 1 && filepath.Base(argv[0]) == "muster-mirror":
+		return ", runs muster-mirror: the name from before the one binary, which still works; " +
+			"install.sh rewrites it to `muster host` when it runs again"
+	}
+	return ""
+}
+
+// execStartArgv is the command line in `systemctl show -p ExecStart --value`'s
+// output, "{ path=… ; argv[]=/bin/x a b ; ignore_errors=no ; … }": the words
+// after "argv[]=" up to the next " ;". nil when there is none.
+func execStartArgv(out string) []string {
+	_, rest, ok := strings.Cut(out, "argv[]=")
+	if !ok {
+		return nil
+	}
+	rest, _, _ = strings.Cut(rest, " ;")
+	return strings.Fields(rest)
+}
+
 // noSystemd says why this Linux machine has no systemd to run a user service
 // under, or "" when it has one. Only a machine where systemd is GENUINELY
 // absent answers: no `systemctl` on PATH (a minimal container), or systemd
@@ -931,9 +964,12 @@ func (d *doctorRun) noSystemd() string {
 // session, so it outlives the shell that started it. It is the ONE spelling
 // of that command: install.sh and INSTALL.md point at this fix line.
 //
-// The binary is the muster-mirror installed beside this CLI (install.sh puts
-// both in MUSTER_BIN, or the packages' directory), else the one on PATH, else
-// install.sh's default ~/.local/bin.
+// The daemon is THIS binary's own host role, `<this muster> host`, when the
+// build carries it (the one binary, docs/design/three-components.md: what
+// install.sh's service runs). Else (the client-only build) the muster-mirror
+// installed beside this CLI (install.sh puts both in MUSTER_BIN, or the
+// packages' directory), else the one on PATH, else install.sh's default
+// ~/.local/bin.
 //
 // `sh -c '…'` as separate arguments: tmux runs a multi-argument command
 // directly, while a single string goes through the user's default-shell,
@@ -942,6 +978,11 @@ func (d *doctorRun) mirrorByHand() string {
 	env := d.mirrorEnv
 	if strings.HasPrefix(env, "~/") {
 		env = "$HOME/" + env[2:]
+	}
+	if d.a != nil && d.a.roles[roleHost] != nil && d.sys.executable != nil {
+		if exe, err := d.sys.executable(); err == nil {
+			return `tmux new -d -s muster-mirror sh -c 'set -a; . "` + env + `"; set +a; exec "` + exe + `" host'`
+		}
 	}
 	bin := "$HOME/.local/bin/muster-mirror"
 	if p, err := d.sys.lookPath("muster-mirror"); err == nil {
