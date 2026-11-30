@@ -469,12 +469,17 @@ and say which step needs it.
 On the **hub** this runs the same installer as muster's one-line local install,
 `install.sh` from the release ([docs/quickstart-local.md](docs/quickstart-local.md)):
 it starts the server in Docker in `~/muster`, with every secret generated;
-installs `muster-mirror` and the `muster` CLI (checksum-verified) in
-`~/.local/bin`; runs `muster-mirror` as a user service so this machine's tmux
-windows show up; and ends with `muster doctor`. On a **joining** machine
-(`ROLE=join`), it installs only `muster-mirror` and the CLI, of the release
-the hub runs, and connects this machine to the hub; it needs the mirror token
-from "Another machine" in Step 3 first.
+installs the `muster` binary (checksum-verified) in `~/.local/bin`, with a
+`muster-mirror` symlink to it; runs `muster host` as a user service
+(`muster-mirror.service`) so this machine's tmux windows show up; and ends
+with `muster doctor`. On a **joining** machine (`ROLE=join`), it installs only
+the binary, of the release the hub runs (a hub older than the one binary gets
+its own two programs, `muster-mirror` and the CLI), and connects this machine
+to the hub; it needs the mirror token from "Another machine" in Step 3 first.
+Run again on a machine an older release set up, it replaces the separate
+`muster-mirror` program with the symlink and rewrites the service to run
+`muster host`. The `muster-mirror` name stays: Claude Code's ask hook runs
+`muster-mirror ask`.
 
 `muster-mirror`'s settings (`~/.config/muster-mirror/env`) are merged, never
 overwritten: the installer rewrites only the lines it manages and keeps every
@@ -969,8 +974,9 @@ again.
   and revoke its token on the hub (`mi_dc exec -T muster /muster-server mirror
   token ls`, then `… revoke <id>`). If the programs were installed as system
   packages (`MUSTER_PACKAGE=deb|rpm`; this guide never does), also
-  `sudo apt remove muster muster-mirror` or `sudo dnf remove muster muster-mirror`
-  (ask first: it removes them for every user of the machine).
+  `sudo apt remove muster` or `sudo dnf remove muster` (a release older than
+  the one binary also installed `muster-mirror`: name it too) (ask first: it
+  removes them for every user of the machine).
 - **Remove muster's HTTPS mapping**, and only it: `tailscale serve --https=443
   off` when `mi_serve_state` says `ours`. Never `tailscale serve reset`: it
   removes everything else this machine serves too.

@@ -759,7 +759,7 @@ jobs:
       - name: verdict (reachable advisories against the allowlist)
         run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
 
-  # Local: nix build .#muster-cli .#muster-migrate .#muster-mirror --no-link -L
+  # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe --no-link -L
   #
   # 🔴 THIS JOB EXISTS BECAUSE THE FLAKE WAS BROKEN FOR ITS ENTIRE LIFE AND
   # NOTHING NOTICED. Measured at 1bbef4d, the commit before this job: `nix build
@@ -797,11 +797,15 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      # 🔴 BOTH PACKAGES, NAMED. `muster-cli`'s own installCheckPhase runs the
-      # verb ledger against the binary it just installed, so this step is also
-      # the artefact-level verb check — see tests/verb-ledger.sh.
+      # 🔴 BOTH PACKAGES, NAMED. `muster`'s own installCheckPhase runs the
+      # verb ledger against the binary it just installed, and the host role
+      # under both its names, so this step is also the artefact-level verb
+      # check — see tests/verb-ledger.sh. `muster-cli` and `muster-mirror` are
+      # aliases of the same derivation: named too, so a broken alias fails
+      # here, and built once. `checks.getexe` runs `lib.getExe` of each name:
+      # muster-mirror's must be the host role (downstream ExecStart lines).
       - name: build every package output
-        run: nix build --no-link --print-out-paths -L .#muster-cli .#muster-migrate .#muster-mirror
+        run: nix build --no-link --print-out-paths -L .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe
 
       - name: every flake output evaluates
         run: nix flake check -L
@@ -1454,6 +1458,7 @@ jobs:
   #
   # Local, in order:
   #   scripts/release-build.sh 0.0.0                 (make release-dry-run)
+  #   tests/packages-upgrade-test.sh dist 0.0.0      (docker; downloads an old release's packages)
   #   tests/compose-default-test.sh && scripts/check-compose-default.sh --images
   #   tests/install-linger-test.sh
   #   tests/compose-check.sh                          (make compose-check)
@@ -1497,27 +1502,21 @@ jobs:
       # already checks each one's shape (the zip's members and PE header, the
       # deb/rpm magic, no hostname, the formulas naming this release's
       # hashes); this runs them as a person would: the formulas parse (ruby),
-      # the .deb installs here and its programs report 0.0.0, the .rpm installs
-      # in a Fedora container (and recommends tmux), and a SECOND build of the
-      # same commit is byte-identical — release-publish.sh refuses to replace a
-      # published asset, so a re-run of a tag job needs exactly that.
-      - name: the packages install, the formulas parse, and a rebuild is byte-identical
+      # the one muster package installs in a Debian and a Fedora container, its
+      # muster-mirror symlink runs the host role at 0.0.0, it recommends tmux,
+      # and it TAKES OVER FROM THE OLD TWO-PACKAGE LAYOUT (a release's muster
+      # and muster-mirror packages installed first: muster-mirror is removed,
+      # the symlink is muster's; tests/packages-upgrade-test.sh), and a SECOND
+      # build of the same commit is byte-identical — release-publish.sh refuses
+      # to replace a published asset, so a re-run of a tag job needs exactly that.
+      - name: the packages install and replace the old layout, the formulas parse, and a rebuild is byte-identical
         run: |
           set -o pipefail
           test "$(wc -l < /tmp/binaries.sha256)" = 10
           for f in dist/muster.rb dist/muster-mirror.rb; do ruby -c "$f"; done
           python3 -c 'import json, sys; m = json.load(open("dist/muster.json")); assert m["bin"] == "muster.exe", m'
-          sudo dpkg -i dist/muster_linux_amd64.deb dist/muster-mirror_linux_amd64.deb
-          /usr/bin/muster --version | tee /tmp/v.txt; grep -q '0\.0\.0' /tmp/v.txt
-          /usr/bin/muster-mirror -version | tee /tmp/v.txt; grep -q '0\.0\.0' /tmp/v.txt
-          sudo dpkg -r muster muster-mirror
-          test ! -e /usr/bin/muster && test ! -e /usr/bin/muster-mirror
-          docker run --rm -v "$PWD/dist:/dist:ro" fedora:42 sh -euc '
-            rpm -i /dist/muster_linux_amd64.rpm /dist/muster-mirror_linux_amd64.rpm
-            muster --version | grep -q "0\.0\.0"
-            muster-mirror -version | grep -q "0\.0\.0"
-            rpm -q --recommends muster-mirror | grep -qx tmux
-            echo "ok   the rpm packages install and run on Fedora"'
+          tests/packages-upgrade-test.sh dist 0.0.0 | tee /tmp/packages.log
+          test "$(grep -c '^ok   \[' /tmp/packages.log)" = 33
           DIST=/tmp/dist-again scripts/release-build.sh 0.0.0 > /dev/null
           diff dist/checksums.txt /tmp/dist-again/checksums.txt
           echo "ok   a second build of this commit is byte-identical ($(wc -l < dist/checksums.txt) assets)"

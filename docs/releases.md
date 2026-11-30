@@ -18,12 +18,24 @@ assets must be exactly the set scripts/release-build.sh builds. -->
 | program | linux amd64 | linux arm64 | darwin amd64 | darwin arm64 | windows amd64 | windows arm64 |
 |---|---|---|---|---|---|---|
 | `muster` | tar.gz, deb, rpm | tar.gz, deb, rpm | tar.gz | tar.gz | zip | zip |
-| `muster-mirror` | tar.gz, deb, rpm | tar.gz, deb, rpm | tar.gz | tar.gz | — | — |
+| `muster-mirror` | tar.gz | tar.gz | tar.gz | tar.gz | — | — |
 
-🔴 **There is no Windows `muster-mirror`.** It shows a machine's tmux windows
-and drives them, and Windows has no tmux. On Windows the `muster` CLI talks to
-any muster server (`--api-url`); to show a Windows machine's sessions, run them
-in WSL, which is Linux: install there as on Linux.
+**One binary.** `muster` is the client, `muster host` (the per-machine daemon
+that shows a machine's tmux sessions, which was `muster-mirror`) and `muster
+server` ([design/three-components.md](design/three-components.md)). A binary
+invoked as `muster-mirror` runs `muster host`, so the installer, the packages
+and the Homebrew formula put a `muster-mirror` symlink beside it: unit files
+and Claude Code hooks that run `muster-mirror` keep working, and that symlink
+stays. The `muster-mirror_<os>_<arch>.tar.gz` archives hold **the same binary**
+under the old name, for an older `install.sh` joining a newer hub; they leave
+the release after the deprecation period. Since this layout there is no
+`muster-mirror` package: the `muster` package provides and replaces it, so
+installing it over the old two packages removes `muster-mirror`.
+
+🔴 **There is no host role on Windows.** It shows a machine's tmux windows
+and drives them, and Windows has no tmux: `muster.exe` is the client only. On
+Windows it talks to any muster server (`--api-url`); to show a Windows
+machine's sessions, run them in WSL, which is Linux: install there as on Linux.
 
 Every other asset, once per release:
 
@@ -34,8 +46,8 @@ Every other asset, once per release:
 | `install.sh` | the one-line installer, this release stamped in |
 | `INSTALL.md` | the agent install guide, this release stamped in |
 | `muster-<version>.tgz` | the Helm chart ([kubernetes.md](kubernetes.md)) |
-| `muster.rb` | Homebrew formula: the CLI |
-| `muster-mirror.rb` | Homebrew formula: muster-mirror (depends on tmux) |
+| `muster.rb` | Homebrew formula: the one binary and its `muster-mirror` link (depends on tmux) |
+| `muster-mirror.rb` | Homebrew formula: a deprecated alias that installs `muster` |
 | `muster.json` | Scoop manifest: the CLI on Windows |
 | `checksums.txt` | the SHA-256 of every asset above |
 
@@ -56,7 +68,7 @@ The server itself ships as images, not as a binary:
   user of the machine. Unless you are root it asks before it uses sudo
   (`MUSTER_PACKAGE_SUDO=yes` answers for a script; with no terminal and no
   answer it refuses). It refuses a package older than the one installed,
-  since every user's `muster-mirror` runs that one copy, unless
+  since every user's `muster host` service runs that one copy, unless
   `MUSTER_PACKAGE_DOWNGRADE=1`. Programs left in `~/.local/bin` by an earlier
   install come first on most `PATH`s: it names them; remove them.
 - **A package by hand, Debian/Ubuntu (apt):**
@@ -64,11 +76,11 @@ The server itself ships as images, not as a binary:
   ```sh
   v=X.Y.Z; a=amd64    # or arm64
   base=https://github.com/ZacxDev/muster/releases/download/v$v
-  curl -fsSLO "$base/checksums.txt" -O "$base/muster_linux_$a.deb" -O "$base/muster-mirror_linux_$a.deb"
+  curl -fsSLO "$base/checksums.txt" -O "$base/muster_linux_$a.deb"
   sha256sum --check --ignore-missing checksums.txt
-  sudo apt install ./muster_linux_$a.deb ./muster-mirror_linux_$a.deb   # also installs tmux, which muster-mirror recommends
+  sudo apt install ./muster_linux_$a.deb   # also installs tmux, which muster recommends; removes an older muster-mirror package
   # uninstall:
-  sudo apt remove muster muster-mirror
+  sudo apt remove muster
   ```
 
 - **A package by hand, Fedora/RHEL (dnf):**
@@ -76,16 +88,16 @@ The server itself ships as images, not as a binary:
   ```sh
   v=X.Y.Z; a=amd64    # or arm64
   base=https://github.com/ZacxDev/muster/releases/download/v$v
-  curl -fsSLO "$base/checksums.txt" -O "$base/muster_linux_$a.rpm" -O "$base/muster-mirror_linux_$a.rpm"
+  curl -fsSLO "$base/checksums.txt" -O "$base/muster_linux_$a.rpm"
   sha256sum --check --ignore-missing checksums.txt
-  sudo dnf install ./muster_linux_$a.rpm ./muster-mirror_linux_$a.rpm
+  sudo dnf install ./muster_linux_$a.rpm   # removes an older muster-mirror package
   # uninstall:
-  sudo dnf remove muster muster-mirror
+  sudo dnf remove muster
   ```
 
-  The packages install `/usr/bin/muster` and `/usr/bin/muster-mirror` and
-  nothing else: no service, no settings (the installer, or
-  [mirroring.md](mirroring.md), sets those up). Removing them leaves each
+  The package installs `/usr/bin/muster` and the `/usr/bin/muster-mirror`
+  symlink and nothing else: no service, no settings (the installer, or
+  [mirroring.md](mirroring.md), sets those up). Removing it leaves each
   user's `~/.config/muster-mirror` and service unit; see INSTALL.md,
   "Remove a machine".
 - **Homebrew** (macOS, Linux): see [Homebrew and Scoop](#homebrew-and-scoop).
@@ -157,8 +169,8 @@ fails while CHANGELOG.md lacks the release the compose file defaults to.
 
 ## Homebrew and Scoop
 
-Each release attaches a Homebrew formula per program and a Scoop manifest for
-the CLI, generated from its own `checksums.txt`
+Each release attaches the Homebrew formulas (`muster`, and `muster-mirror`, a
+deprecated alias that installs it) and a Scoop manifest for the CLI, generated from its own `checksums.txt`
 (`scripts/release-manifests.py`), and the `release` job then commits them to
 the tap and the bucket (`.github/scripts/publish-packages.sh`): one commit
 each, "muster X.Y.Z", after the release is published.
@@ -167,8 +179,9 @@ each, "muster X.Y.Z", after the release is published.
   needs `MUSTER_PACKAGES_TOKEN`, below; each release's notes say which applies):
 
   ```sh
-  brew install zacxdev/muster/muster zacxdev/muster/muster-mirror     # the tap ZacxDev/homebrew-muster
-  brew upgrade muster muster-mirror
+  brew install zacxdev/muster/muster     # the tap ZacxDev/homebrew-muster; also links muster-mirror
+  brew upgrade muster
+  brew uninstall muster-mirror           # if an older release installed it: muster provides the command now
   ```
 
   Until then, from the release's own formulas in a local tap (Homebrew installs
@@ -178,8 +191,7 @@ each, "muster X.Y.Z", after the release is published.
   brew tap-new --no-git "$USER/muster"
   t="$(brew --repository "$USER/muster")/Formula"
   curl -fsSL -o "$t/muster.rb" https://github.com/ZacxDev/muster/releases/latest/download/muster.rb
-  curl -fsSL -o "$t/muster-mirror.rb" https://github.com/ZacxDev/muster/releases/latest/download/muster-mirror.rb
-  brew install "$USER/muster/muster" "$USER/muster/muster-mirror"
+  brew install "$USER/muster/muster"
   ```
 
 - **Scoop** (Windows, the CLI only):

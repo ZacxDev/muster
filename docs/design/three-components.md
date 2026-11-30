@@ -1,9 +1,12 @@
 # Design: three components — server, host, client
 
-**Status: proposed. Nothing on this page is built.** The operator set the
-goal and four decisions ([below](#the-goal-and-the-decisions-already-made));
-the rest is the recommended design, with the questions still open listed at
-the end, each with a recommendation.
+**Status: in progress.** PRs 1 to 3 of [the plan](#sequenced-pull-requests)
+are built: the server initialises itself (PR 1, #1123), one binary with the
+`server` and `host` roles (PR 2, #1146), and releases and the host install use
+it (PR 3). The rest is proposed. The operator set the goal and four decisions
+([below](#the-goal-and-the-decisions-already-made)); the rest is the
+recommended design, with the questions still open listed at the end, each with
+a recommendation.
 
 Where this page says how muster works today, it cites files at commit
 `0e3971985`, and the code is the authority ([decisions.md](../decisions.md)).
@@ -380,8 +383,12 @@ and writes the unit with `ExecStart=<bin>/muster host`. With
 `MUSTER_PACKAGE=deb|rpm` it installs the one `muster` package, which ships
 `/usr/bin/muster` and the `/usr/bin/muster-mirror` symlink and declares
 `Provides: muster-mirror`, `Replaces: muster-mirror` and
-`Conflicts: muster-mirror (<< <first one-binary release>)`, so the package
-manager removes the old package. Homebrew's `muster` formula gains
+`Conflicts: muster-mirror` (an rpm: `Provides` and `Obsoletes`), so the
+package manager removes the old package. As built (PR 3) these are
+**unversioned**: no release after it builds a muster-mirror package, so every
+installed one is older, and a version bound would not match a real old package
+from the dry run's placeholder 0.0.0. install.sh installs an older release's two
+packages `muster` first, so going back to one from the one package works. Homebrew's `muster` formula gains
 `depends_on "tmux"` and installs the symlink. `muster-mirror.rb` becomes a
 formula that depends on `muster` and prints a deprecation caveat. Scoop and
 the Windows zip ship `muster.exe`. There, `muster host` refuses with the
@@ -803,7 +810,7 @@ and can run alongside them.
 |---|---|---|---|---|
 | 1 | **Server self-initialises; Compose drops `muster-init`; Postgres over the socket.** The server generates the UI password, hook token and VAPID pair at boot (step 9's validate-first order, the flock only when writing). The image creates `/run/muster-secrets` owned by nonroot. The default Compose file becomes `postgres` + `muster` (option C, or the operator's choice). `compose-init` stays as an alias. `x-muster-min-version` is raised. install.sh and INSTALL.md name `muster` in their failure lines. quickstart-local.md's database-password section is rewritten. | none | M | Revert. Old compose files still run new images through the alias. Upgraded installs keep every old file |
 | 2 | **One binary with role subcommands and aliases.** Move `cmd/muster-server` and `cmd/muster-mirror` to `internal/cmd/{server,host}`. Add `muster server` and `muster host`, argv[0] dispatch, and the `/muster` image with the `/muster-server` symlink. `/agent-cli/muster` is built `-tags muster_client_only`. The migrator binary leaves the image; `/muster-migrate` stays as a symlink to `/muster`, because live deployments' migrate init containers run it. `muster server db rls-off/on` arrives (with schema.md). Thin `cmd/muster-server` and `cmd/muster-mirror` shims stay. Because the release's `muster_*` archives are built from `cmd/muster`, from this PR they carry all three roles (about 29 MB compressed instead of about 3 MB) until PR 3 reworks the release. | none (1 is independent) | L (mostly moves) | Revert. Externally visible: the image's entrypoint and its `/muster-server` and `/muster-migrate` symlinks, the client-only `/agent-cli/muster`, and the larger `muster_*` release archives |
-| 3 | **Releases and the host install use the one binary.** release-build.sh's literal asset list. `muster-mirror_*` tarballs hold the one binary under the old name. One deb/rpm with `Provides`/`Replaces`. `muster.rb` depends on tmux; `muster-mirror.rb` becomes an alias. install.sh installs `muster` and the symlink and writes `ExecStart=… muster host`. The doctor's `mirror-service` check accepts both. The flake gets `muster` plus aliases. | 2 | M | Revert. The next release republishes the two-binary layout, and install.sh rewrites the unit on its next run |
+| 3 | **Releases and the host install use the one binary.** release-build.sh's literal asset list. `muster-mirror_*` tarballs hold the one binary under the old name. One deb/rpm with `Provides`/`Replaces`. `muster.rb` depends on tmux; `muster-mirror.rb` becomes an alias. install.sh installs `muster` and the symlink and writes `ExecStart=… muster host`. The doctor's `mirror-service` check accepts both. The flake gets `muster` plus aliases. | 2 | M | Revert. The next release republishes the two-binary layout. Archive installs: install.sh rewrites the unit on its next run. **Package installs (deb/rpm) need a step by hand:** the one `muster` package Conflicts with (rpm: Obsoletes) `muster-mirror`, so the reverted install.sh, which installs `muster-mirror` first, is refused by dpkg/rpm. Remove the `muster` package first (`sudo dpkg -r muster` / `sudo rpm -e muster`) and run it again, or install both old packages in one command (`sudo apt install ./muster_….deb ./muster-mirror_….deb` / `sudo dnf install ./muster_….rpm ./muster-mirror_….rpm`) |
 | 4 | **Join a machine from the browser.** `muster host join <url>` shows a short code and waits. Settings → Hosts → **Add a machine** (owner, step-up, browser session only, never the hook token) approves the code and hands that host a token over the waiting connection (the pattern [qr-sign-in.md](qr-sign-in.md) built for phones, with its threat model; the team-host attempt code is the precedent on hosts). install.sh's join path uses it, and INSTALL.md's "Another machine" section shrinks to "approve the code". | 2 (for the subcommand; could ship on `muster-mirror` first) | M | Revert. Minting on the hub's terminal keeps working throughout |
 | 5 | **The chief on a host**, as three PRs: (5a) designation, the `chief` spawn kind, spawn-row binding, the `runs_on_host` chief row, and chief tools on the mirror door with the seam test; (5b) turns, the chat as the Rendered view, async `chief_ask`, and the reconciler restart; (5c) the default runtime becomes `host`, INSTALL.md's spawn question, and the Compose chief moves to `deploy/addons/chief-container.yml`. | none (uses the shipped host-officer code) | L (5a M, 5b L, 5c S) | 5a and 5b are opt-in until 5c. Reverting 5c restores the container as the only Compose chief |
 | 6 | **Extras out of the default.** `deploy/addons/{stt,stt-cohere,s3,chief-container}.yml` as release assets. The profiles leave `docker-compose.yml`. features.md and INSTALL.md Step 6 use `COMPOSE_FILE`. Tailscale's Step 3 moves to `docs/remote-access.md`. `tests/features_config_test.py` and `tests/compose-check.sh` follow the variables into the add-on files. Helm: no change unless open question 6 says otherwise. Plus whatever the operator chooses for the drop candidates. | 5c (for the chief file) | M | Revert. An install that used a profile keeps its `COMPOSE_PROFILES` line, which the add-on file honours for one release |

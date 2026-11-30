@@ -931,9 +931,12 @@ func (d *doctorRun) noSystemd() string {
 // session, so it outlives the shell that started it. It is the ONE spelling
 // of that command: install.sh and INSTALL.md point at this fix line.
 //
-// The binary is the muster-mirror installed beside this CLI (install.sh puts
-// both in MUSTER_BIN, or the packages' directory), else the one on PATH, else
-// install.sh's default ~/.local/bin.
+// The daemon is THIS binary's own host role, `<this muster> host`, when the
+// build carries it (the one binary, docs/design/three-components.md: what
+// install.sh's service runs). Else (the client-only build) the muster-mirror
+// installed beside this CLI (install.sh puts both in MUSTER_BIN, or the
+// packages' directory), else the one on PATH, else install.sh's default
+// ~/.local/bin.
 //
 // `sh -c '…'` as separate arguments: tmux runs a multi-argument command
 // directly, while a single string goes through the user's default-shell,
@@ -942,6 +945,11 @@ func (d *doctorRun) mirrorByHand() string {
 	env := d.mirrorEnv
 	if strings.HasPrefix(env, "~/") {
 		env = "$HOME/" + env[2:]
+	}
+	if d.a != nil && d.a.roles[roleHost] != nil && d.sys.executable != nil {
+		if exe, err := d.sys.executable(); err == nil {
+			return `tmux new -d -s muster-mirror sh -c 'set -a; . "` + env + `"; set +a; exec "` + exe + `" host'`
+		}
 	}
 	bin := "$HOME/.local/bin/muster-mirror"
 	if p, err := d.sys.lookPath("muster-mirror"); err == nil {

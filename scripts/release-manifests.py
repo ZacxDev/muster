@@ -7,15 +7,18 @@ release and every hash is the one its checksums.txt verifies.
         --checksums dist/checksums.txt --out dist
 
 writes, into --out:
-    muster.rb          Homebrew formula: the muster CLI (macOS, Linux; amd64, arm64)
-    muster-mirror.rb   Homebrew formula: muster-mirror, depends on tmux
+    muster.rb          Homebrew formula: the one muster binary (macOS, Linux;
+                       amd64, arm64), depends on tmux, and links muster-mirror
+                       to it (a binary invoked as muster-mirror runs `muster host`)
+    muster-mirror.rb   Homebrew formula: a DEPRECATED ALIAS that depends on
+                       muster and says so (docs/design/three-components.md, PR 3)
     muster.json        Scoop manifest: the muster CLI on Windows (amd64, arm64)
 
 scripts/release-build.sh runs it and attaches the three files to the release.
 They are NOT published to a tap or bucket by anything here: a tap repository
 (`<owner>/homebrew-muster`) and a Scoop bucket are the operator's decision
-(docs/releases.md, "Homebrew and Scoop"). There is no Scoop manifest for
-muster-mirror: it needs tmux, which Windows does not have.
+(docs/releases.md, "Homebrew and Scoop"). The Windows build has no host role:
+it needs tmux, which Windows does not have.
 
 Deterministic: the output is a pure function of the arguments and the
 checksums file (tests/release_manifests_test.py pins it).
@@ -43,23 +46,40 @@ BREW_PLATFORMS = [
 # Scoop's architecture keys -> the release's asset suffix.
 SCOOP_ARCHES = [("64bit", "windows_amd64"), ("arm64", "windows_arm64")]
 
+# 🔴 muster links muster-mirror, and `link_overwrite` lets that link replace
+# the bin/muster-mirror an older muster-mirror formula linked: `brew upgrade`
+# installs the new muster (a dependency) BEFORE it unlinks the old
+# muster-mirror keg, and without it the link is refused and the command is
+# missing until `brew link --overwrite muster`.
 FORMULAS = {
     "muster": {
         "class": "Muster",
-        "desc": "Command-line client for a muster server",
-        "depends": [],
+        "desc": "muster: the client, the host daemon (muster host) and the server",
+        "depends": ["tmux"],
+        "install": ['bin.install "muster"', 'bin.install_symlink "muster" => "muster-mirror"'],
+        "link_overwrite": "bin/muster-mirror",
         "test": '"#{bin}/muster --version"',
-        "caveats": None,
+        "caveats": (
+            "`muster host` (also run as muster-mirror) needs its settings\n"
+            "      (~/.config/muster-mirror/env) and a mirror token before it can connect:\n"
+            "      run the release's install.sh, or see docs/mirroring.md in the muster\n"
+            "      repository."
+        ),
     },
+    # The deprecation period's alias: a formula has to install something
+    # (Homebrew refuses an empty installation), so it keeps the README; the
+    # command comes from muster, which it depends on.
     "muster-mirror": {
         "class": "MusterMirror",
-        "desc": "Shows this machine's tmux sessions in muster",
-        "depends": ["tmux"],
-        "test": '"#{bin}/muster-mirror -version"',
+        "desc": "Deprecated: muster-mirror is now `muster host`; installs the muster formula",
+        "depends": ["muster"],
+        "install": ['doc.install "README.md"'],
+        "link_overwrite": None,
+        "test": '"#{Formula["muster"].opt_bin}/muster-mirror -version"',
         "caveats": (
-            "muster-mirror needs its settings (~/.config/muster-mirror/env) and a\n"
-            "      mirror token before it can connect: run the release's install.sh, or\n"
-            "      see docs/mirroring.md in the muster repository."
+            "muster-mirror is now part of muster (`muster host`), which this formula\n"
+            "      installed and which provides the muster-mirror command. Install muster\n"
+            "      itself instead; this formula will be removed."
         ),
     },
 }
@@ -104,6 +124,8 @@ def formula(name: str, version: str, repo: str, sums: dict[str, str]) -> str:
     ]
     for dep in spec["depends"]:
         out.append(f'  depends_on "{dep}"')
+    if spec["link_overwrite"]:
+        out.append(f'  link_overwrite "{spec["link_overwrite"]}"')
     for os_block in ("on_macos", "on_linux"):
         out += ["", f"  {os_block} do"]
         for ob, cpu, suffix in BREW_PLATFORMS:
@@ -117,7 +139,7 @@ def formula(name: str, version: str, repo: str, sums: dict[str, str]) -> str:
                 "    end",
             ]
         out.append("  end")
-    out += ["", "  def install", f'    bin.install "{name}"', "  end"]
+    out += ["", "  def install", *(f"    {line}" for line in spec["install"]), "  end"]
     if spec["caveats"]:
         out += ["", "  def caveats", "    <<~EOS", f"      {spec['caveats']}", "    EOS", "  end"]
     out += [
@@ -140,7 +162,7 @@ def scoop(version: str, repo: str, sums: dict[str, str]) -> str:
         auto[key] = {"url": f"https://github.com/{repo}/releases/download/v$version/{asset}"}
     manifest = {
         "version": version,
-        "description": "Command-line client for a muster server (muster-mirror needs tmux and is not available on Windows)",
+        "description": "Command-line client for a muster server (`muster host` needs tmux and is not available on Windows)",
         "homepage": f"https://github.com/{repo}",
         "license": "MIT",
         "architecture": arch,

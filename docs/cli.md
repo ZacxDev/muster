@@ -173,16 +173,18 @@ name the tenant too, and the credential error names that tenant's file.
 
 This repository is public, so the CLI can be fetched and pinned by revision. In
 a downstream flake, add `muster.url = "github:ZacxDev/muster"` and use
-`muster.packages.${system}.muster-cli`.
+`muster.packages.${system}.muster`.
 
-- **The output is `muster-cli`, and the binary is `muster`.** The output is not
-  named `muster`, because that name belongs to the service.
+- **The output is `muster`, the one binary** (the client and the
+  [server and host roles](#the-server-and-host-roles)), with a `muster-mirror`
+  symlink beside it. `muster-cli` and `muster-mirror` are aliases of the same
+  output, kept for flakes pinned to those names.
 - **The binary answers to whatever name you invoke it as.** It uses `argv[0]` for
   its help text, its error prefix and its version-skew note. So you can symlink
   it under another name, and nothing else changes.
 
 ```sh
-nix run github:ZacxDev/muster#muster-cli -- task ls
+nix run github:ZacxDev/muster#muster -- task ls
 go build -o muster ./cmd/muster         # or plain Go
 ```
 
@@ -215,7 +217,7 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `database` | the server reached Postgres at boot, and says with which login: `DATABASE_URL`, or the fallback `DATABASE_URL_FILE` (Postgres refused `DATABASE_URL`'s own login: [configuration.md](configuration.md#muster-server-core)). Both pass; a server that does not say is a SKIP | `GET /api/doctor` |
 | `mirror-hosts` | every host holding a live mirror token is connected | `GET /api/doctor` (the tunnel hub) |
 | `this-host` | the server accepts THIS machine's mirror token and holds a connection from it | `GET /mirror/host`, with the token muster-mirror's settings file names |
-| `mirror-service` | the `muster-mirror` user service is active here. A Linux machine with no systemd (no `systemctl`, or systemd not booted: a container, WSL without systemd) is a SKIP whose fix is the `tmux` command that runs muster-mirror by hand; `this-host` is then the proof it runs. A booted systemd with the unit missing or inactive is a FAIL | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
+| `mirror-service` | the `muster-mirror` user service is active here, whatever it runs: `muster host` (what `install.sh` writes) or `muster-mirror` (an install from before the one binary, which still works; `install.sh` rewrites it when it runs again). A Linux machine with no systemd (no `systemctl`, or systemd not booted: a container, WSL without systemd) is a SKIP whose fix is the `tmux` command that runs `muster host` by hand (this binary's own, or a `muster-mirror` in a build without the host role); `this-host` is then the proof it runs. A booted systemd with the unit missing or inactive is a FAIL | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
 | `tmux` | tmux is installed here | `tmux -V` |
 | `sign-in` | the operator password signs in, and the session opens the board | `POST /login`, then `GET /tasks` |
 | `push` | the VAPID keys are set | `GET /api/push/vapid-public-key` (signed in), else `GET /api/doctor` |

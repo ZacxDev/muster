@@ -376,13 +376,15 @@
       # downstream consumer gets the whole class deleted rather than worked
       # around.
       #
-      # ⚠ THE BINARY IS `muster` AND THE OUTPUT IS `muster-cli`, DELIBERATELY NOT
-      # THE SAME WORD. `cmd/muster` compiles to a binary named `muster` and
-      # `mainProgram` must say so or `lib.getExe` points at a path that does not
-      # exist. The ATTRIBUTE is a different question: `packages.muster` would be
-      # the obvious name for this project's SERVICE (`internal/cmd/server`, which
-      # has no output yet and will want one), and reading `packages.muster` as
-      # "the client" is a trap worth not setting. `muster-cli` names the thing.
+      # 🔴 THE ONE BINARY, `packages.muster` (docs/design/three-components.md,
+      # PR 3): `cmd/muster` is the client, `muster host` (the host daemon that
+      # was muster-mirror) and `muster server`, so the attribute names the
+      # whole program. `muster-cli` and `muster-mirror` stay as ALIASES of this
+      # same derivation (`packages`, `apps`), for consumers pinned to those
+      # names: building either builds this, once. `$out/bin/muster-mirror` is a
+      # symlink to `muster` — a binary invoked as muster-mirror runs `muster
+      # host` (cmd/muster/roles.go, argv[0] dispatch), so a unit or a Claude
+      # Code hook that runs `muster-mirror` keeps working against this package.
       #
       # ⚠ `cmd/muster/progname.go` MAKES THE BINARY'S OWN NAME NEGOTIABLE, which
       # is what frees this choice. The binary reads `argv[0]` and calls itself
@@ -392,8 +394,8 @@
       # stuck with `muster`: install this and symlink. What that code does NOT do
       # is change behaviour per name — same command tree, same config, same
       # service.
-      mkCLI = pkgs: (buildGoPinned pkgs) {
-        pname = "muster-cli";
+      mkMuster = pkgs: (buildGoPinned pkgs) {
+        pname = "muster";
         inherit version;
         src = onlyGo pkgs;
         vendorHash = goVendorHash;
@@ -423,7 +425,7 @@
         # ever disagree, THIS block is authoritative for the build and
         # client.go's is authoritative for the variable split.
         #
-        # WITHOUT THE STAMP THE ARTEFACT COULD NOT NAME ITSELF. `mkCLI` set no
+        # WITHOUT THE STAMP THE ARTEFACT COULD NOT NAME ITSELF. `mkCLI` (this package, before it was the one binary) set no
         # `ldflags`, so every nix-built CLI kept the Go default and
         # `muster --version` answered
         #
@@ -487,11 +489,24 @@
         # builds the PACKAGE and never runs `nix flake check`.
         doCheck = true;
 
-        # `internal/taskstatus` is the only non-stdlib package `cmd/muster`
-        # imports, so these two directories ARE the CLI. Unlike the migrate
-        # binary, `cmd/muster` carries its own suite — including the verb ledger
-        # in tree_test.go — so this is a real test walk rather than a formality.
-        checkPhase = goCheckPhase "./cmd/muster/... ./internal/taskstatus/...";
+        # The client's own suite (`cmd/muster`, including the verb ledger in
+        # tree_test.go, and `internal/taskstatus`) and the host role's (what
+        # the muster-mirror package checked before the one binary): the
+        # untagged tests only — the real-tmux suite (`-tags tmuxit`) runs in
+        # CI's ccd-tmux job, and the nix sandbox has no tmux. git is a CHECK
+        # input only: the -agent-spawn tests build throwaway repositories
+        # (with their own identity and no global config); at run time spawning
+        # uses the host's own git, like tmux. tmux itself is the host's own;
+        # it is deliberately not a runtime input, because the sessions to
+        # mirror live on the host's tmux server.
+        nativeCheckInputs = [ pkgs.git ];
+        checkPhase = goCheckPhase "./cmd/muster/... ./internal/taskstatus/... ./internal/cmd/host/... ./internal/mirrorhost/...";
+
+        # The muster-mirror name: a symlink, so argv[0] dispatch runs `muster
+        # host` (the release's archives and packages ship the same link).
+        postInstall = ''
+          ln -s muster "$out/bin/muster-mirror"
+        '';
 
         # 🔴 THE VERB LEDGER, RUN AGAINST THE INSTALLED BINARY. This is the ONE
         # check that can see whether this derivation packaged the CLI at all:
@@ -530,53 +545,24 @@
           runHook preInstallCheck
           bash ${./tests/verb-ledger.sh} "$out/bin/muster"
           bash ${./tests/cli-version-stamp.sh} "$out/bin/muster" ${pkgs.lib.escapeShellArg version}
+          # The host role, under both its names, reports this revision (as
+          # the muster-mirror package did: cmd/muster/roles_full.go,
+          # hostRoleVersion).
+          for h in "$out/bin/muster host" "$out/bin/muster-mirror"; do
+            v="$($h -version)"
+            case "$v" in
+              "muster-mirror ${version} "*) ;;
+              *) echo "$h -version printed '$v', want muster-mirror ${version}" >&2; exit 1 ;;
+            esac
+          done
           runHook postInstallCheck
         '';
 
         meta = with pkgs.lib; {
-          description = "muster's own machine client for its JSON API (tasks, agents, chief)";
+          description = "muster: the client for its JSON API, the host daemon (muster host, also muster-mirror) and the server";
           homepage = "https://github.com/ZacxDev/muster";
           license = licenses.mit;
           mainProgram = "muster";
-          platforms = platforms.unix;
-        };
-      };
-
-      # muster-mirror: the OPTIONAL host half of the mirrored-sessions plugin. It
-      # runs on an operator's own machine (never in the cluster), lists that
-      # machine's tmux sessions and dials OUT to muster. Install it only on the
-      # hosts whose sessions muster should show:
-      #
-      #     nix profile install github:ZacxDev/muster#muster-mirror
-      #
-      # (or `go install github.com/ZacxDev/muster/cmd/muster-mirror@<rev>`).
-      # tmux itself is the host's own; it is deliberately not a runtime input,
-      # because the sessions to mirror live on the host's tmux server.
-      mkMirror = pkgs: (buildGoPinned pkgs) {
-        pname = "muster-mirror";
-        inherit version;
-        src = onlyGo pkgs;
-        vendorHash = goVendorHash;
-
-        subPackages = [ "cmd/muster-mirror" ];
-
-        ldflags = [ "-X main.buildRevision=${version}" ];
-
-        doCheck = true;
-
-        # The untagged tests only: the real-tmux suite (`-tags tmuxit`) runs in
-        # CI's ccd-tmux job, and the nix sandbox has no tmux. git is a CHECK
-        # input only: the -agent-spawn tests build throwaway repositories (with
-        # their own identity and no global config); at run time spawning uses
-        # the host's own git, like tmux.
-        nativeCheckInputs = [ pkgs.git ];
-        checkPhase = goCheckPhase "./internal/cmd/host/... ./internal/mirrorhost/...";
-
-        meta = with pkgs.lib; {
-          description = "Show this machine's tmux sessions in muster as mirrored sessions (dials out; no listener; read-only unless -interactive)";
-          homepage = "https://github.com/ZacxDev/muster";
-          license = licenses.mit;
-          mainProgram = "muster-mirror";
           platforms = platforms.unix;
         };
       };
@@ -599,6 +585,17 @@
       # would then depend on `contents` placing the package's `bin/` at the image
       # root AND on `PATH`, so a change to either turns a wiring mistake into a
       # container that does not start.
+      # 🔴 THE `muster-mirror` ALIAS: the SAME derivation (an attrset update, so
+      # drvPath and outPath are `muster`'s and nothing builds twice) with
+      # `meta.mainProgram = "muster-mirror"`. Downstream modules run
+      # `lib.getExe <the muster-mirror package>` as a systemd ExecStart; with
+      # `muster`'s own mainProgram that would start the CLIENT. bin/muster-mirror
+      # is the argv[0]-dispatch symlink, so getExe runs `muster host`.
+      # `checks.getexe` pins it.
+      mkMirrorAlias = pkgs:
+        let m = mkMuster pkgs;
+        in m // { meta = m.meta // { mainProgram = "muster-mirror"; }; };
+
       mkMigrateImage = pkgs:
         let migrate = mkMigrate pkgs;
         in
@@ -622,14 +619,17 @@
       packages = forAll (pkgs:
         {
           muster-migrate = mkMigrate pkgs;
-          # 🔴 `muster-cli` IS AN ADDITION AND `default` IS UNTOUCHED, WHICH IS A
+          # 🔴 `muster` IS AN ADDITION AND `default` IS UNTOUCHED, WHICH IS A
           # DECISION AND NOT AN OVERSIGHT. See the note on `apps` below: the two
           # `default`s resolve a bare `nix run`/`nix build` of this flake, moving
           # one alone gives one name two binaries, and nothing about shipping the
-          # client asks for the flake's unnamed entry point to change meaning.
-          # Consumers address it by name.
-          muster-cli = mkCLI pkgs;
-          muster-mirror = mkMirror pkgs;
+          # one binary asks for the flake's unnamed entry point to change
+          # meaning. Consumers address it by name.
+          muster = mkMuster pkgs;
+          # Aliases of the one binary, for consumers pinned to the names it had
+          # before it was one: the SAME derivation, so nothing builds twice.
+          muster-cli = mkMuster pkgs;
+          muster-mirror = mkMirrorAlias pkgs;
           default = mkMigrate pkgs;
         }
         // nixpkgs.lib.optionalAttrs
@@ -651,31 +651,64 @@
           type = "app";
           program = "${nixpkgs.lib.getExe (mkMigrate pkgs)}";
         };
-        # `nix run github:ZacxDev/muster#muster-cli -- task ls`.
+        # `nix run github:ZacxDev/muster#muster -- task ls` (and `#muster-cli`,
+        # its alias).
         #
-        # ⚠ `getExe` RESOLVES THROUGH `meta.mainProgram`, which for this package
-        # is `muster` and not the attribute name. That is why `mainProgram` is
-        # stated explicitly in `mkCLI` rather than left to default from `pname`:
-        # `pname` is `muster-cli`, `$out/bin/muster-cli` does not exist, and
-        # `getExe` would point this app at a missing path.
+        # ⚠ `getExe` RESOLVES THROUGH `meta.mainProgram` (`muster`), stated
+        # explicitly in `mkMuster`, so the aliases' attribute names never
+        # become a path.
+        muster = {
+          type = "app";
+          program = "${nixpkgs.lib.getExe (mkMuster pkgs)}";
+        };
         muster-cli = {
           type = "app";
-          program = "${nixpkgs.lib.getExe (mkCLI pkgs)}";
+          program = "${nixpkgs.lib.getExe (mkMuster pkgs)}";
         };
+        # `nix run …#muster-mirror` runs the host role: the alias's getExe is
+        # its muster-mirror symlink (argv[0] dispatch).
         muster-mirror = {
           type = "app";
-          program = "${nixpkgs.lib.getExe (mkMirror pkgs)}";
+          program = "${nixpkgs.lib.getExe (mkMirrorAlias pkgs)}";
         };
       });
 
       checks = forAll (pkgs: {
         muster-migrate = mkMigrate pkgs;
-        # The same derivation as `packages.muster-cli`, so this costs nothing
+        # The same derivation as `packages.muster`, so this costs nothing
         # beyond making it part of `nix flake check` — which is what the `nix` CI
         # job runs. Its `checkPhase` and its verb-ledger `installCheckPhase` are
         # the substance; this attribute is only how they get collected.
-        muster-cli = mkCLI pkgs;
-        muster-mirror = mkMirror pkgs;
+        muster = mkMuster pkgs;
+        # 🔴 `lib.getExe` OF EACH PACKAGE NAME RUNS WHAT THE NAME PROMISES, read
+        # off the BUILT output: muster-mirror's is bin/muster-mirror and answers
+        # as the host role (a downstream module's ExecStart); muster's and
+        # muster-cli's are bin/muster, the client. A getExe that resolved to the
+        # wrong binary fails here, not on a host whose service runs the client.
+        # 🔴 READ FROM THE EXPORTED `self.packages`, never the constructors: a
+        # check built from mkMirrorAlias would stay green (same drvPath) if the
+        # exported attribute were pointed at mkMuster.
+        getexe = let
+          exe = nixpkgs.lib.getExe;
+          exported = self.packages.${pkgs.stdenv.hostPlatform.system};
+          mirror = exe exported.muster-mirror;
+          cli = exe exported.muster;
+          cliAlias = exe exported.muster-cli;
+        in pkgs.runCommand "muster-getexe-check" { } ''
+          set -eu
+          [ "${baseNameOf mirror}" = muster-mirror ] || { echo "getExe muster-mirror is ${mirror}" >&2; exit 1; }
+          [ "${baseNameOf cli}" = muster ] || { echo "getExe muster is ${cli}" >&2; exit 1; }
+          [ "${baseNameOf cliAlias}" = muster ] || { echo "getExe muster-cli is ${cliAlias}" >&2; exit 1; }
+          v="$(${mirror} -version)"
+          case "$v" in
+            "muster-mirror "*) ;;
+            *) echo "${mirror} -version printed '$v', want the host role (muster-mirror …)" >&2; exit 1 ;;
+          esac
+          for c in ${cli} ${cliAlias}; do
+            "$c" --version | grep -q '^muster version' || { echo "$c --version is not the client" >&2; exit 1; }
+          done
+          touch "$out"
+        '';
       });
 
       devShells = forAll (pkgs: {

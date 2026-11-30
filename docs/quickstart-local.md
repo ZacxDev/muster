@@ -8,7 +8,7 @@ You need Docker with Compose v2 and tmux, on Linux or macOS (amd64 or arm64);
 the full list, checked for you, is
 [INSTALL.md, "Preflight (every machine)"](../INSTALL.md#step-0-preflight-every-machine).
 On Windows only the `muster` CLI runs (Scoop, or the release's zip;
-`muster-mirror` needs tmux): use WSL for this page. Every platform and package
+`muster host` needs tmux): use WSL for this page. Every platform and package
 a release publishes, and how to verify a download, is in
 [releases.md](releases.md).
 
@@ -18,11 +18,14 @@ a release publishes, and how to verify a download, is in
 curl -fsSL https://github.com/ZacxDev/muster/releases/latest/download/install.sh | sh
 ```
 
-It starts the server in Docker (in `~/muster`), installs `muster-mirror` and
-the `muster` CLI in `~/.local/bin` (on Linux, `MUSTER_PACKAGE=deb` or `rpm`
-installs the release's system packages instead, asking before it uses sudo:
-[releases.md](releases.md#installing-by-platform)), runs `muster-mirror` as a user service so
-this machine's tmux windows show up, and finishes with `muster doctor`. It
+It starts the server in Docker (in `~/muster`), installs the `muster` binary
+in `~/.local/bin` with a `muster-mirror` symlink to it (on Linux,
+`MUSTER_PACKAGE=deb` or `rpm` installs the release's system package instead,
+asking before it uses sudo: [releases.md](releases.md#installing-by-platform)),
+runs `muster host` as a user service (`muster-mirror.service`) so this
+machine's tmux windows show up, and finishes with `muster doctor`. Run again
+on a machine an older release set up, it swaps the separate `muster-mirror`
+program for the symlink and rewrites the service to run `muster host`. It
 prints the address and the sign-in password at the end.
 
 It is safe to run again: it keeps the password, the mirror token and any line
@@ -74,12 +77,13 @@ runs that release. Set `MUSTER_VERSION` in `.env` to run another — not one
 older than the file's `x-muster-min-version`, which cannot start it.
 
 To show this machine's tmux windows, mint a token for it and run
-`muster-mirror` (from the release's `muster-mirror_<os>_<arch>.tar.gz`):
+`muster host` (the `muster` binary, from the release's
+`muster_<os>_<arch>.tar.gz`):
 
 ```sh
 mkdir -p ~/.config/muster-mirror
 docker compose -f deploy/docker-compose.yml exec -T muster /muster-server mirror token create "$(hostname -s)" > ~/.config/muster-mirror/token
-muster-mirror -url http://localhost:8105 -token-file ~/.config/muster-mirror/token
+muster host -url http://localhost:8105 -token-file ~/.config/muster-mirror/token
 ```
 
 Plain `http://` is accepted to this machine only (`localhost`, `127.0.0.1`,

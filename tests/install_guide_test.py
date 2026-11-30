@@ -13,8 +13,8 @@ or CALLED. Nothing touches this machine's Docker, Tailscale, services or
 network.
 
 Step 2 runs the REAL deploy/install.sh: the fake curl serves a fake release
-(this checkout's install.sh, stamped, plus tiny muster and muster-mirror
-binaries in real tarballs and a real checksums.txt), so the guide's own
+(this checkout's install.sh, stamped, plus a tiny one muster binary in its
+real muster and muster-mirror tarballs and a real checksums.txt), so the guide's own
 download, checksum and hand-over are exercised end to end, and install.sh's
 merge of muster-mirror's settings is what the env-merge cases observe.
 
@@ -258,15 +258,22 @@ printf '%s\n' "$*" >> "$FAKE_AWK_ARGV"
 exec "$REAL_AWK" "$@"
 """
 
-# The release's binaries: the CLI logs its arguments (doctor prints a report on
-# stderr and its JSON on stdout, as the real one does); the mirror only logs.
+# The release's ONE binary (docs/design/three-components.md, PR 3), in both
+# archives: as the client it logs its arguments (doctor prints a report on
+# stderr and its JSON on stdout, as the real one does); as the host role
+# (`muster host …`, or invoked as muster-mirror) it logs as muster-mirror and
+# answers -version as muster-mirror does, which is how install.sh tells this
+# layout from an older release's.
 FAKE_MUSTER_BIN = """#!/bin/sh
+n=${0##*/}
+[ "$n" = muster ] && [ "$1" = host ] && { n=muster-mirror; shift; }
+if [ "$n" = muster-mirror ]; then
+  echo "muster-mirror $*" >> "$FAKE_LOG"
+  [ "$1" = -version ] && echo "muster-mirror 9.9.9 (tunnel protocol 2)"
+  exit 0
+fi
 echo "muster $*" >> "$FAKE_LOG"
 case "$1" in doctor) echo "PASS  server" >&2; echo '{"ok": true, "checks": []}' ;; esac
-exit 0
-"""
-FAKE_MIRROR_BIN = """#!/bin/sh
-echo "muster-mirror $*" >> "$FAKE_LOG"
 exit 0
 """
 
@@ -376,9 +383,9 @@ class Guide(unittest.TestCase):
     # --- a fake release, and Step 2 against it --------------------------------
 
     def release(self) -> Path:
-        """The release's assets: this checkout's install.sh (stamped), tiny
-        muster and muster-mirror binaries in real tarballs, a compose file and
-        a real checksums.txt."""
+        """The release's assets: this checkout's install.sh (stamped), a tiny
+        one binary in the muster and muster-mirror tarballs, a compose file
+        and a real checksums.txt."""
         rel = self.tmp / "release"
         if rel.exists():
             return rel
@@ -390,7 +397,7 @@ class Guide(unittest.TestCase):
         # Both OSes, so a macOS run (FAKE_UNAME_S=Darwin) on Linux finds its assets.
         _, arch = host_os_arch()
         for os_, (name, body) in [(o, nb) for o in ("linux", "darwin")
-                                  for nb in (("muster", FAKE_MUSTER_BIN), ("muster-mirror", FAKE_MIRROR_BIN))]:
+                                  for nb in (("muster", FAKE_MUSTER_BIN), ("muster-mirror", FAKE_MUSTER_BIN))]:
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w:gz") as tf:
                 data = body.encode()

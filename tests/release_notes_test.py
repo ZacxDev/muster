@@ -383,11 +383,14 @@ class InstallBlock(unittest.TestCase):
 
     def test_homebrew_tap_line_only_with_tap(self):
         tap, no = self.block(tap="tap"), self.block(tap="no-tap")
-        self.assertIn("- **Homebrew:** `brew install example/muster/muster example/muster/muster-mirror` "
-                      "(the tap example/homebrew-muster carries this release's formulas).\n", tap)
+        # The one binary: `muster` is the formula; muster-mirror is a
+        # deprecated alias of it, never one to install beside it.
+        self.assertIn("- **Homebrew:** `brew install example/muster/muster` "
+                      "(the tap example/homebrew-muster carries this release's formulas; "
+                      "`muster-mirror` is now a deprecated alias of it).\n", tap)
         self.assertNotIn("brew install", no)
-        self.assertIn("- **Homebrew:** this release's `muster.rb` and `muster-mirror.rb`, installed from a local tap "
-                      "(no published tap carries them yet: [docs/releases.md]"
+        self.assertIn("- **Homebrew:** this release's `muster.rb`, installed from a local tap "
+                      "(no published tap carries it yet: [docs/releases.md]"
                       "(https://github.com/Example/Proj/blob/v1.2.3/docs/releases.md#homebrew-and-scoop)).\n", no)
 
     def test_clankmail_notice_below_0_250_0_only(self):
