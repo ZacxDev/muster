@@ -108,7 +108,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	rolling := in.Rolling == nil || *in.Rolling
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: in.IfVersion})
+		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: nil})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
