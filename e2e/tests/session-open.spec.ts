@@ -799,6 +799,7 @@ for (const vp of [
       await expect(headerEntry(page, 'chat-history')).toHaveAttribute('aria-label', 'Chat history');
       await menuHistory(page);
       await menuKeepsItsActions(page);
+      await menuAfterScroll(page);
     });
 
     test('a gateway agent’s two-row header: its first row one line, no overlap, with its Open button and its history buttons', async ({ page }) => {
@@ -874,9 +875,7 @@ async function historyButtons(page: Page): Promise<void> {
 async function menuHistory(page: Page): Promise<void> {
   const more = headerMenuTrigger(page);
   const drawer = page.locator('#session-drawer');
-  // Shut the drawer as a person does, with its own ✕ — not a forced click on
-  // the 1px checkbox, after which the ⋯ could not be clicked (CI: the column
-  // under the header intercepted it).
+  // Shut the drawer with its own ✕, as a person with a pointer does.
   const shut = async () => {
     await page.locator('label[role="button"][for="session-drawer"]').click();
     await expect(drawer).not.toBeChecked();
@@ -895,7 +894,18 @@ async function menuHistory(page: Page): Promise<void> {
   await byKeys('chat-history');
   await expect(drawer, 'Enter on Chat history opens the drawer').toBeChecked();
   await expect(headerMenu(page), 'the pick shut the menu').toBeHidden();
-  await shut();
+  // 🔴 REGRESSION: Enter left the drawer's checkbox focused with
+  // :focus-visible, and the stylesheet parked that 44px box at the top-right
+  // corner, over the ⋯ — after the drawer shut, a click on the ⋯ was
+  // intercepted by it (CI: "<input type=checkbox id=session-drawer …> …
+  // intercepts pointer events"). Shut it WITHOUT moving focus (the checkbox
+  // itself, as before), then click the ⋯ normally: the menu opens.
+  await drawer.uncheck({ force: true });
+  await expect(drawer).not.toBeChecked();
+  await more.click();
+  await expect(headerMenu(page), 'the ⋯ opens with the checkbox still focused').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(headerMenu(page)).toBeHidden();
   await openChatHistory(page);
   await expect(drawer, 'a click on Chat history opens the drawer').toBeChecked();
   await shut();
@@ -911,6 +921,22 @@ async function menuHistory(page: Page): Promise<void> {
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(more, 'focus returns to the ⋯').toBeFocused();
+}
+
+// menuAfterScroll scrolls the chat column and the page as far down as they
+// go, then clicks the ⋯ normally (no force): nothing under the sticky header
+// may cover it, and its menu opens. A guard: a long chat a person has scrolled.
+async function menuAfterScroll(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const el of [document.getElementById('chat-log'), document.scrollingElement, document.body]) {
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+  });
+  const more = headerMenuTrigger(page);
+  await more.click();
+  await expect(headerMenu(page), 'the ⋯ opens after scrolling').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(headerMenu(page)).toBeHidden();
 }
 
 // menuKeepsItsActions opens an agent page's ⋯ by keyboard: it still holds

@@ -202,8 +202,17 @@
    * clips it to a 1px box, so an outline on it would be invisible and a
    * keyboard user would be focusing something they cannot see. On
    * :focus-visible we therefore UNDO sr-only (the standard skip-link pattern)
-   * and park a real, outlined 44px checkbox in the top-right corner — beside
-   * the header's chat-history button, which is what it toggles.
+   * and park a real, outlined 44px checkbox where it covers NO control:
+   *   - drawer OPEN: in the drawer panel's own header, between its title and
+   *     its ✕ (the panel is right-0, w-80; its ✕ is the last 1rem + 2.75rem);
+   *   - drawer SHUT: at the right edge, half way down the viewport, over the
+   *     transcript — below the header row, its search bar and the menus.
+   * 🔴 IT USED TO BE PARKED AT THE TOP-RIGHT CORNER (top/right 0.75rem,
+   * z-index 60), which is exactly where a claude-code agent's header ⋯ sits:
+   * once a keyboard user had opened Chat history from that ⋯ (Enter focuses
+   * the checkbox, with :focus-visible) and shut it again, the ⋯ under the
+   * parked box could not be clicked (CI, e2e session-open: "<input
+   * type=checkbox id=session-drawer …> … intercepts pointer events").
    *
    * :focus-visible (not :focus) so a pointer click on a <label for> — which
    * focuses the checkbox — does not flash the box at mouse users.
@@ -214,7 +223,7 @@
    */
   #session-drawer:focus-visible {
     position: fixed;
-    top: 0.75rem;
+    top: 50%;
     right: 0.75rem;
     z-index: 60;
     width: 2.75rem;
@@ -228,6 +237,10 @@
     border-radius: 0.5rem;
     outline: 2px solid rgb(var(--mu-focus)); /* the focus token — matches the label-button ring */
     outline-offset: 2px;
+  }
+  #session-drawer:checked:focus-visible {
+    top: 0.5rem;
+    right: 4rem;
   }
 
   /*
