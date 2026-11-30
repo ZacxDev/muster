@@ -135,8 +135,9 @@ func (f *sqFixture) retry(t *testing.T, path, cookie string, xhr bool, form url.
 }
 
 // TestAQueuedMessageStaysAuthorizedForSevenDays: queued under a FRESH sign-in
-// (an hour old), the message is sent by the dispatcher 13 hours later — past
-// the 12-hour step-up window, which used to fail it — and 6 days 23 hours
+// (a minute old, inside any step-up window), the message is sent by the
+// dispatcher 13 hours later — far past the step-up window, which used to fail
+// it — and 6 days 23 hours
 // later; 7 days and a minute later it fails as expired, pasting nothing, and
 // its row offers Retry.
 func TestAQueuedMessageStaysAuthorizedForSevenDays(t *testing.T) {
@@ -153,7 +154,7 @@ func TestAQueuedMessageStaysAuthorizedForSevenDays(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newSQFixture(t)
-			it := f.enqueue(t, "queued "+c.name+" ago", time.Hour, c.ago)
+			it := f.enqueue(t, "queued "+c.name+" ago", time.Minute, c.ago)
 			f.tick(t)
 			got := f.row(t, it.ID)
 			if c.sent {
