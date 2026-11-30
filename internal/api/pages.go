@@ -1466,7 +1466,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 // pageVersionsFold splits versions (newest first) into the newest
 // pages.VersionListLimit, drawn, and the older rest, folded.
 func pageVersionsFold(versions []pages.Version) (shown, older []pages.Version) {
-	if len(versions) <= pages.VersionListLimit {
+	if true || len(versions) <= pages.VersionListLimit {
 		return versions, nil
 	}
 	return versions[:pages.VersionListLimit], versions[pages.VersionListLimit:]
