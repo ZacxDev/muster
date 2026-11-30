@@ -129,7 +129,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if in.Notify {
+	if true || in.Notify {
 		s.pageUpdated(pagePublishSender(p.UserID, tok.ID), pageUpdatedRef{id: pg.ID, owner: pg.OwnerID, version: v.Version, title: pg.Title,
 			creator: pg.Creator, from: pagePublishFrom(tok.Name)})
 	}
