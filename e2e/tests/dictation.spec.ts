@@ -449,9 +449,9 @@ test.describe('the view switch finishes the recording in the view it hides', () 
         top,
         () => page,
         async () => {
-          // A claude-code agent's chat has its Terminal in the ⋯ menu (PR #527).
-          if (c.agent) await toTerminal(page);
-          else await page.locator('a[data-view-swap]:visible').first().click();
+          // Both a claude-code agent's chat and a Rendered view have their
+          // Terminal in the header's ⋯ menu (header_menu.go).
+          await toTerminal(page);
           await expect(sub.mic).toBeVisible({ timeout: 30_000 });
           await expect(iframe).toHaveCSS('visibility', 'visible');
         },
@@ -473,8 +473,7 @@ test.describe('the view switch finishes the recording in the view it hides', () 
       await expect(top.mic).toHaveAttribute('data-state', 'idle');
       await expect(top.note).toBeHidden();
       // 3. The frame shown again: its box has its transcript, its mic at rest.
-      if (c.agent) await toTerminal(page);
-      else await page.locator('a[data-view-swap]:visible').first().click();
+      await toTerminal(page);
       await expect(iframe).toHaveCSS('visibility', 'visible');
       await expect(sub.input).toHaveValue(FAKE_TEXT);
       await expect(sub.mic).toHaveAttribute('data-state', 'idle');

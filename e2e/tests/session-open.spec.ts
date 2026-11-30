@@ -6,6 +6,7 @@ import { test, expect } from '../lib/fixtures';
 import { dsn, repoRoot, sessionOpenPort } from '../lib/env';
 import { cc, entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
 import { touchDrag } from '../lib/touch';
+import { headerEntry, headerMenu, headerMenuTrigger, openChatHistory, openMessageIndex, openWorkedOn } from '../lib/agent-menu';
 
 // A SESSION'S PREVIEWS AND PAGES IN ONE PLACE (operator ask: "When I'm looking
 // at a session, I can't see pages that it's created … fold pages in with the
@@ -26,10 +27,12 @@ import { touchDrag } from '../lib/touch';
 //     answered ones with their answer — each opening its own ask page, and
 //     the button counts the open ones (a window with asks and no pages draws
 //     it);
-//   - the header fits ONE row at 390×844 and 1280×800 with the message index
-//     (a mirrored window) and Chat history and What it worked on (an agent)
-//     as their own buttons — no ⋯ menu and no Home on a mirrored window — and
-//     the button's arrival and new count move nothing.
+//   - the header fits ONE row at 390×844 and 1280×800 — on a mirrored window
+//     and a claude-code agent the row's tools (the message index and Terminal;
+//     New chat, Chat history and What it worked on) are entries of its ⋯
+//     menu (header_menu.go), no Home on a mirrored window; a gateway agent's
+//     first row keeps its history buttons — and the button's arrival and new
+//     count move nothing.
 //
 // What each window has to preview is PLAYED by the host's
 // MUSTER_MIRROR_E2E_PREVIEWS_FILE; the viewer plugin's entry page by
@@ -576,20 +579,23 @@ async function headerBoxes(page: Page, header: string): Promise<{ controls: Box[
     const row = els[els.length - 1].parentElement!.closest('header > div, header') as HTMLElement;
     let col: Element = title;
     while (col.parentElement && col.parentElement !== row) col = col.parentElement;
-    // tool: one of an agent's header tools (compact below sm); badge: the
-    // asks badge, a 44px-tall pill as wide as its count.
+    // tool: one of a gateway agent's first-row tools (compact below sm); badge:
+    // the asks badge, a 44px-tall pill as wide as its count.
     const controls = els.map((el) => ({ ...box(el, el.id || el.getAttribute('aria-label') || el.textContent!.trim().slice(0, 20)), inTitle: col.contains(el),
       tool: !!el.closest('[data-header-tools]'), badge: el.hasAttribute('data-asker-asks-link') }));
     return { controls, title: box(title, 'title'), header: box(h, 'header'), docWide: document.documentElement.scrollWidth, vw: window.innerWidth };
   }, header);
 }
 
-// COMPACT_TOOL is a header tool's width below `sm` (ui agentHeaderTools: the
-// three agent tools are 36px wide there, still 44px tall); every other control
-// is a 44px square.
+// COMPACT_TOOL is a gateway agent's first-row tool's width below `sm` (ui
+// agentHeaderTools: its three tools are 36px wide there, still 44px tall);
+// every other control is a 44px square. (A claude-code agent's row has no
+// tools box: they are entries of its ⋯, header_menu.go.)
 const COMPACT_TOOL = 36;
 // MIN_TITLE is the least room the title's text keeps at 390px with the
-// header at its fullest (the Open button, the asks badge, every tool): 48px,
+// header at its fullest (the Open button, the asks badge, and a gateway
+// agent's tools; a claude-code agent and a mirrored window have only the ⋯
+// beside them now, so theirs has more — re-measure before raising it): 48px,
 // five to six characters of its text-sm, enough to tell one session from
 // another at a glance (the "…" beside it opens the whole title). The base
 // this change started from left it 8px (a claude-code agent) and 36px (a
@@ -648,7 +654,7 @@ for (const vp of [
   test.describe(`the session header at ${vp.name}`, () => {
     test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
 
-    test('a mirrored window: one row, no overlap, 44px targets; no ⋯ menu and no Home, the message index its own button, by mouse and keyboard; the Open button’s count moves nothing', async ({ page }) => {
+    test('a mirrored window: one row, no overlap, 44px targets; no Home and no view switch, the message index and Terminal entries of its ⋯, by mouse and keyboard; the Open button’s count moves nothing', async ({ page }) => {
       test.setTimeout(120_000);
       await ready(page);
       await mintViewer(page);
@@ -657,26 +663,39 @@ for (const vp of [
       await page.goto(origin + viewOf('@1'));
       await expect(toggle(page)).toHaveAttribute('data-preview-count', '7');
       expectOneRow(await headerBoxes(page, 'header'), `mirror ${vp.name}`);
-      // NO ⋯ MENU AND NO HOME: the message index is the row's own button.
-      await expect(page.locator('#mv-menu, #mv-menu-open, #mv-back')).toHaveCount(0);
-      const index = page.locator('header #chat-index-open');
-      await expect(index).toBeVisible();
+      // NO HOME AND NO SWITCH IN THE ROW: its last control is the ⋯, whose
+      // entries are Search, the message index and Terminal (header_menu.go).
+      await expect(page.locator('#mv-back, header nav[aria-label="View"], #view-rendered')).toHaveCount(0);
+      const more = headerMenuTrigger(page);
+      await expect(more).toBeVisible();
+      await expect(more).toHaveAttribute('aria-haspopup', 'menu');
+      await expect(more).toHaveAttribute('aria-controls', 'mv-menu');
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      const index = page.locator('#mv-menu #chat-index-open');
+      await expect(index, 'the message index waits in the ⋯ menu').toBeHidden();
       await expect(index).toHaveAttribute('aria-label', 'Your messages and what it worked on');
-      expect(await index.evaluate((el) => !!el.closest('[popover]')), 'the message index is in no menu').toBe(false);
-      // By mouse: it opens the sheet; Escape closes it.
-      await index.click();
-      await expect(page.locator('#chat-index')).toBeVisible();
+      expect(await index.evaluate((el) => !!el.closest('[popover]')), 'the message index is an entry of the ⋯ menu').toBe(true);
+      expect(await headerMenu(page).locator('[data-header-entry]').evaluateAll((els) => els.map((e) => e.getAttribute('data-header-entry'))), 'the ⋯ entries').toEqual(['search', 'index', 'terminal']);
+      // By mouse: the ⋯, then the entry, opens the sheet (and shuts the menu);
+      // Escape closes it.
+      await openMessageIndex(page);
+      await expect(headerMenu(page)).toBeHidden();
       await expect(index).toHaveAttribute('aria-expanded', 'true');
       await page.keyboard.press('Escape');
       await expect(page.locator('#chat-index')).toBeHidden();
-      // By keyboard: Enter on it opens the sheet; Escape closes it, and focus
-      // is back on it.
-      await index.focus();
+      // By keyboard: Enter on the ⋯ opens the menu, Tab reaches the entry,
+      // Enter on it opens the sheet; Escape closes it, and focus is back on the ⋯.
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await expect(headerMenu(page)).toBeVisible();
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      for (let i = 0; i < 4 && !(await index.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(index, 'Tab from the ⋯ reaches the message index entry').toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.locator('#chat-index')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.locator('#chat-index')).toBeHidden();
-      await expect(index, 'focus returns to the message index when the sheet closes').toBeFocused();
+      await expect(more, 'focus returns to the ⋯ when the sheet closes').toBeFocused();
       // A NEW COUNT MOVES NOTHING: 7 → 9.
       const shift = await cls(page, async () => {
         playPreviews('@1 4 1\n');
@@ -717,7 +736,7 @@ for (const vp of [
       expect(control, 'the CLS measurement sees an unprovoked shift').toBeGreaterThan(0.001);
     });
 
-    test('an agent session: one row, no overlap, with its Open button and its open ask’s badge; Chat history and What it worked on its own buttons, by mouse and keyboard; the ⋯ keeps its other actions', async ({ page }) => {
+    test('an agent session: one row, no overlap, with its Open button and its open ask’s badge; New chat, Chat history and What it worked on entries of its ⋯, by mouse and keyboard; the ⋯ keeps its other actions', async ({ page }) => {
       await ready(page);
       await page.goto(origin + `/agents/${agentName}`);
       // Its 2 pages and 1 open ask: the asks badge is drawn too (the
@@ -725,12 +744,15 @@ for (const vp of [
       await expect(toggle(page)).toHaveAttribute('data-preview-count', '3');
       const m = await headerBoxes(page, 'header[data-folded-header]');
       expectOneRow(m, `agent ${vp.name}`);
-      // The three tools are the row's own controls.
-      const tools = page.locator('header[data-folded-header] [data-header-tools]');
-      await expect(tools.locator('button[aria-label="New chat session"]')).toBeVisible();
-      await expect(tools.locator('label[aria-label="Chat history"]')).toBeVisible();
-      await expect(tools.locator('#focus-history-open')).toBeVisible();
-      await historyButtons(page);
+      // The three tools are NOT the row's: they are entries of the ⋯
+      // (header_menu.go), the row's last control.
+      await expect(page.locator('header[data-folded-header] [data-header-tools]'), 'no tools box in the row').toHaveCount(0);
+      for (const name of ['new-chat', 'chat-history', 'worked-on'] as const) {
+        expect(await headerEntry(page, name).evaluate((el) => !!el.closest('#agent-actions[popover]')), `${name} is an entry of the ⋯ menu`).toBe(true);
+      }
+      await expect(headerEntry(page, 'new-chat')).toHaveAttribute('aria-label', 'New chat session');
+      await expect(headerEntry(page, 'chat-history')).toHaveAttribute('aria-label', 'Chat history');
+      await menuHistory(page);
       await menuKeepsItsActions(page);
     });
 
@@ -767,8 +789,9 @@ for (const vp of [
   });
 }
 
-// historyButtons works an agent page's header Chat history (and, where the
-// agent has one, What it worked on) — buttons of the row, in no menu: Chat
+// historyButtons works a GATEWAY agent page's header Chat history (and, where
+// the agent has one, What it worked on) — buttons of its first row, in no
+// menu (a claude-code agent's are ⋯ entries: menuHistory): Chat
 // history by keyboard (Enter opens the session drawer) and by mouse (a tap
 // closes it again); What it worked on by mouse (its dialog opens) and by
 // keyboard (Enter opens it again after Escape, and focus is back on it).
@@ -798,8 +821,49 @@ async function historyButtons(page: Page): Promise<void> {
   await expect(focus, 'focus returns to What it worked on').toBeFocused();
 }
 
+// menuHistory works a claude-code agent page's Chat history and What it
+// worked on — entries of its ⋯ (header_menu.go): Chat history by keyboard
+// (Enter on the entry opens the session drawer) and by mouse; What it worked
+// on by mouse (its dialog opens; Escape closes it and focus is back on the
+// ⋯) and by keyboard.
+async function menuHistory(page: Page): Promise<void> {
+  const more = headerMenuTrigger(page);
+  const drawer = page.locator('#session-drawer');
+  await expect(drawer).not.toBeChecked();
+  // Keyboard: Enter on the ⋯, Tab to the entry, Enter.
+  const byKeys = async (name: 'chat-history' | 'worked-on') => {
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(headerMenu(page)).toBeVisible();
+    const entry = headerEntry(page, name);
+    for (let i = 0; i < 6 && !(await entry.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(entry, `Tab from the ⋯ reaches ${name}`).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  await byKeys('chat-history');
+  await expect(drawer, 'Enter on Chat history opens the drawer').toBeChecked();
+  await expect(headerMenu(page), 'the pick shut the menu').toBeHidden();
+  await drawer.uncheck({ force: true });
+  await openChatHistory(page);
+  await expect(drawer, 'a click on Chat history opens the drawer').toBeChecked();
+  await drawer.uncheck({ force: true });
+  const dialog = page.locator('dialog#focus-history');
+  await openWorkedOn(page);
+  await expect(dialog).toBeVisible();
+  await expect(headerMenu(page)).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(more, 'focus returns to the ⋯').toBeFocused();
+  await byKeys('worked-on');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(more, 'focus returns to the ⋯').toBeFocused();
+}
+
 // menuKeepsItsActions opens an agent page's ⋯ by keyboard: it still holds
-// Rename, Start or Stop (the one its status calls for), Delete and Terminal.
+// Rename, Start or Stop (the one its status calls for), Delete and Terminal —
+// after the row's tools, in order (header_menu.go).
 async function menuKeepsItsActions(page: Page): Promise<void> {
   const trigger = page.locator('#agent-actions-open');
   const menu = page.locator('#agent-actions');
@@ -810,6 +874,7 @@ async function menuKeepsItsActions(page: Page): Promise<void> {
   await expect(menu.locator('[data-lifecycle]').filter({ visible: true }), 'Start or Stop').toHaveCount(1);
   await expect(menu.getByText('Delete', { exact: true }), 'Delete').toBeVisible();
   await expect(menu.locator('#view-terminal'), 'Terminal').toBeVisible();
+  expect(await menu.locator('[data-header-entry]').evaluateAll((els) => els.map((e) => e.getAttribute('data-header-entry'))), 'the row\'s tools, first').toEqual(['search', 'new-chat', 'chat-history', 'worked-on', 'terminal']);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 }

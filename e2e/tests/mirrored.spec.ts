@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Page } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
@@ -500,11 +501,12 @@ test('a mirrored Claude pane opens in the rendered view: collapsed tool rows, li
   await expect(page.locator('#mv-readonly')).toContainText('view-only');
   await noHorizontalScroll(page);
 
-  // The Terminal is one tap away, and back.
-  await expect(page.locator('#view-rendered')).toHaveAttribute('aria-current', 'page');
+  // The Terminal is one tap away, and back: the ⋯ menu's Terminal entry (the
+  // Rendered view's row has no Rendered | Terminal switch: header_menu.go).
+  await expect(page.locator('#view-rendered'), 'no switch segment on the Rendered view').toHaveCount(0);
   // (It opens in a frame over the view, the address following it:
   // view_swap.go.)
-  await page.locator('#view-terminal').click();
+  await toTerminal(page);
   await page.waitForURL((u) => u.pathname === '/mirror/terminal');
   const term = page.frameLocator('iframe[data-muster-view]');
   await expect(term.locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=main mode=ro');

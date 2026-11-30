@@ -424,8 +424,8 @@ test.describe('phone 390×844 touch', () => {
         await expect(page.locator('#agent-actions #view-terminal')).toHaveAttribute('data-view-swap', 'terminal');
       }
       await page.evaluate(() => ((window as any).__claims = []));
-      if (from === 'agent') await toTerminal(page, 'tap');
-      else await page.locator('#view-terminal').tap();
+      // Both headers' Terminal is an entry of their ⋯ menu (header_menu.go).
+      await toTerminal(page, 'tap');
       await expect(frameEl(page)).toBeVisible();
       const f = (await (await frameEl(page).elementHandle())!.contentFrame())!;
       await f.waitForSelector('#switcher-toggle');
@@ -486,7 +486,7 @@ test.describe('phone 390×844 touch', () => {
     await ready(page);
     await openOwn(page);
     expect(await coarse(page)).toBe(true);
-    await page.locator('#view-terminal').tap();
+    await toTerminal(page, 'tap');
     await expect(frameEl(page)).toBeVisible();
     const f = (await (await frameEl(page).elementHandle())!.contentFrame())!;
     const fl = page.frameLocator('iframe[data-muster-view]');
@@ -816,7 +816,7 @@ test.describe('phone 390×844 touch', () => {
     // window — the top document it is drawn in (switcher_dock.go measure) —
     // not the frame's that opened it: the top window's keyboard moves it, and
     // the frame's viewport (left full height here) does not.
-    await page.locator('#view-terminal').tap();
+    await toTerminal(page, 'tap');
     await expect(frameEl(page)).toBeVisible();
     const fl = page.frameLocator('iframe[data-muster-view]');
     await expect(fl.locator('#switcher-toggle')).toBeVisible();

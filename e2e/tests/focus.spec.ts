@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
+import { openMessageIndex } from '../lib/agent-menu';
 import { binDir, dsn, focusPort, repoRoot, versionTerm } from '../lib/env';
 import { serverBinary, startServer, Running } from '../lib/server';
 import { clsInit, readCls, resetCls, settle } from '../lib/cls';
@@ -450,7 +451,7 @@ for (const vp of [
       const histTab = sheet.locator('[role="tab"][data-tab="focus"]');
       const msgsPanel = sheet.locator('#chat-index-tabs-panel-messages');
       const histPanel = sheet.locator('#chat-index-tabs-panel-focus');
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       await expect(sheet).toBeVisible();
       await expect(sheet.locator('[role="tablist"]')).toBeVisible();
       await expect(msgsTab).toHaveAttribute('aria-selected', 'true');
@@ -481,21 +482,21 @@ for (const vp of [
       await expect(histTab).toHaveAttribute('aria-selected', 'true');
       // Kept across a reload, for this window.
       await page.reload();
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       await expect(sheet.locator('[role="tab"][data-tab="focus"]')).toHaveAttribute('aria-selected', 'true');
       await expect(sheet.locator('#chat-index-tabs-panel-focus')).toBeVisible();
       await expect(sheet.locator('#chat-index-tabs-panel-messages')).toBeHidden();
       // A click selects too, and is kept.
       await sheet.locator('[role="tab"][data-tab="messages"]').click();
       await page.reload();
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       await expect(sheet.locator('[role="tab"][data-tab="messages"]')).toHaveAttribute('aria-selected', 'true');
     });
 
     test('the focus history scrolls back through every page, newest first, to its start', async ({ page }) => {
       await signIn(page, origin);
       await page.goto(viewURL);
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       await page.locator('#chat-index [role="tab"][data-tab="focus"]').click();
       const panel = page.locator('#chat-index-tabs-panel-focus');
       const items = panel.locator('[data-focus-history-item]');
