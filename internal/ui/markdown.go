@@ -420,7 +420,7 @@ func mdUnderCloses(s string, j int) bool {
 // 🔴 THE SECOND CHARACTER IS THE WHOLE GUARD. A browser reads `//host/x` as
 // protocol-relative (another host, this scheme), and for http(s) it reads `\` as
 // `/`, so `/\host` is `//host` too. Past the second character nothing can leave
-// the origin: the URL parser has fixed the host by then, so `/..//x` is a PATH
+// the origin: the URL parser has settled the host by then, so `/..//x` is a PATH
 // of this host, and a percent-encoded `/%2F%2Fhost` stays a path (the parser
 // never decodes %2F). Tab and newline, which a browser strips from a URL before
 // parsing (so `/<tab>/host` would be `//host`), cannot reach here: mdLink's URL
