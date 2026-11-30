@@ -501,9 +501,11 @@ const SharedTokenRefusalLogPrefix = "shared-token-refusal: "
 // anywhere. Machine clients belong on the machine listener (MUSTER_PORT); people
 // off-LAN use a personal token, which every caller decides BEFORE this (the mst_
 // branch), so it is unaffected. Every OTHER machine door (an agent's own token,
-// runners, plugins, mirror hosts) is refused on the browser listener by admit
+// runners, plugins, mirror hosts) is refused on the browser listener in front of
+// the mux on its machine-only routes, and by admit anywhere else
 // (browser_listener.go); this refusal stays for the shared secrets because of the
-// paragraph below.
+// paragraph below (their routes are mostly ones an mst_ token opens too, which
+// the browser listener serves, so no route-level refusal covers them).
 //
 // 🔴 IT REFUSES BEFORE THE PRESENTED VALUE IS COMPARED, AND THAT IS DELIBERATE.
 // Comparing first would answer a right secret 403 and a wrong one 401 — an oracle
