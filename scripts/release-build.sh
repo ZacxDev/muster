@@ -11,16 +11,27 @@
 #
 # Assets (ARCH = amd64|arm64; docs/releases.md lists them for people, and
 # tests/release_platforms_test.py holds that list and `expected` below equal):
-#   muster-mirror_<os>_<arch>.tar.gz     the per-machine mirror daemon (linux, darwin)
-#   muster_<os>_<arch>.tar.gz            the CLI (linux, darwin)
-#   muster_windows_<arch>.zip            the CLI on Windows (muster.exe). NO Windows
-#                                        muster-mirror: it drives tmux, which Windows
-#                                        does not have (under WSL, use the linux build)
-#   muster_linux_<arch>.deb / .rpm       the CLI as a package (/usr/bin/muster)
-#   muster-mirror_linux_<arch>.deb / .rpm  muster-mirror as a package
-#                                        (/usr/bin/muster-mirror; recommends tmux),
-#                                        built by nfpm from deploy/packaging/nfpm.yaml
-#   muster.rb, muster-mirror.rb          Homebrew formulas, and
+#   muster_<os>_<arch>.tar.gz            the one binary (linux, darwin): the client,
+#                                        `muster host` (the per-machine daemon that
+#                                        was muster-mirror) and `muster server`
+#   muster-mirror_<os>_<arch>.tar.gz     THE SAME BINARY under its old name, for the
+#                                        deprecation period: an older install.sh
+#                                        joining this release's hub downloads it, and
+#                                        a binary invoked as muster-mirror runs
+#                                        `muster host` (docs/design/three-components.md,
+#                                        PR 3). The bytes are checked to be equal
+#   muster_windows_<arch>.zip            the CLI on Windows (muster.exe). The host and
+#                                        server roles are not in it: the host drives
+#                                        tmux, which Windows does not have (under WSL,
+#                                        use the linux build)
+#   muster_linux_<arch>.deb / .rpm       the one package (deploy/packaging/nfpm.yaml,
+#                                        built by nfpm): /usr/bin/muster and the
+#                                        /usr/bin/muster-mirror symlink; recommends
+#                                        tmux; provides and replaces the
+#                                        muster-mirror package older releases published
+#   muster.rb, muster-mirror.rb          Homebrew formulas (muster depends on tmux and
+#                                        links muster-mirror; muster-mirror is a
+#                                        deprecated alias that depends on muster), and
 #   muster.json                          the Scoop manifest, GENERATED from this
 #                                        release's checksums (scripts/release-manifests.py);
 #                                        attached to the release, not published to a
@@ -54,11 +65,11 @@
 # `.env.example`), so the only download URL that can be documented in advance is
 # .../releases/download/vX.Y.Z/env.example. Download it as `.env`.
 #
-# Version stamps (each binary's own version flag prints <version>):
-#   muster-mirror  -X main.buildRevision          `muster-mirror -version`
+# Version stamps (each role's own version flag prints <version>):
 #   muster         -X main.buildVersion (+ main.buildRevision = git sha)
 #                                                 `muster --version`, and the
-#                                                 host role (`muster host -version`)
+#                                                 host role (`muster host -version`,
+#                                                 and `muster-mirror -version`)
 #                  -X …/internal/api.BuildVersion  the server role (/health),
 #                                                 as the image stamps it
 #
@@ -119,26 +130,38 @@ trap 'rm -rf "$WORK"' EXIT
 OSES=(linux darwin)
 ARCHES=(amd64 arm64)
 
-# build <pkg> <binary-name> <os> <arch> <ldflags-X...>
+# build <os> <arch>: the one binary, as $WORK/muster_<os>_<arch>/muster.
 build() {
-  local pkg="$1" name="$2" os="$3" arch="$4"; shift 4
-  local x=() flag
-  for flag in "$@"; do x+=("-X" "$flag"); done
-  local out="$WORK/${name}_${os}_${arch}"
+  local os="$1" arch="$2"
+  local out="$WORK/muster_${os}_${arch}"
   mkdir -p "$out"
-  echo "build: $name $os/$arch"
+  echo "build: muster $os/$arch"
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-    go -C "$ROOT" build -trimpath -ldflags="-s -w ${x[*]}" -o "$out/$name" "./cmd/$pkg"
+    go -C "$ROOT" build -trimpath -ldflags="-s -w -X main.buildVersion=$VERSION -X main.buildRevision=$REV -X github.com/ZacxDev/muster/internal/api.BuildVersion=$VERSION" \
+    -o "$out/muster" ./cmd/muster
   cp "$ROOT/LICENSE" "$ROOT/README.md" "$out/"
+}
+# archive <name> <os> <arch>: $DIST/<name>_<os>_<arch>.tar.gz holding the one
+# binary as <name>. muster-mirror's is a COPY of the same bytes, not a
+# symlink: an older install.sh extracts the member `muster-mirror` and copies
+# it into place, and the binary runs `muster host` under that name.
+archive() {
+  local name="$1" os="$2" arch="$3"
+  local out="$WORK/${name}_${os}_${arch}"
+  if [ "$name" != muster ]; then
+    mkdir -p "$out"
+    cp "$WORK/muster_${os}_${arch}/muster" "$out/$name"
+    cp "$ROOT/LICENSE" "$ROOT/README.md" "$out/"
+  fi
   tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
     -C "$out" -cf - "$name" LICENSE README.md | gzip -n -9 > "$DIST/${name}_${os}_${arch}.tar.gz"
 }
 
 for os in "${OSES[@]}"; do
   for arch in "${ARCHES[@]}"; do
-    build muster-mirror muster-mirror "$os" "$arch" "main.buildRevision=$VERSION"
-    build muster muster "$os" "$arch" "main.buildVersion=$VERSION" "main.buildRevision=$REV" \
-      "github.com/ZacxDev/muster/internal/api.BuildVersion=$VERSION"
+    build "$os" "$arch"
+    archive muster "$os" "$arch"
+    archive muster-mirror "$os" "$arch"
   done
 done
 
@@ -177,26 +200,21 @@ else
     die "could not build nfpm $NFPM_VERSION" 2
   NFPM="$WORK/tools/nfpm"
 fi
-for name in muster muster-mirror; do
-  case "$name" in
-    muster) desc="Command-line client for a muster server" ;;
-    muster-mirror) desc="Shows this machine's tmux sessions in muster" ;;
-  esac
-  for arch in "${ARCHES[@]}"; do
-    cfg="$WORK/nfpm-${name}-${arch}.yaml"
-    sed -e "s#@NAME@#$name#g" -e "s#@ARCH@#$arch#g" -e "s#@VERSION@#$VERSION#g" \
-        -e "s#@BIN@#$WORK/${name}_linux_${arch}/$name#g" -e "s#@LICENSE@#$ROOT/LICENSE#g" \
-        -e "s#@DESCRIPTION@#$desc#g" -e '/^[[:space:]]*#/d' "$ROOT/deploy/packaging/nfpm.yaml" > "$cfg"
-    [ "$name" = muster-mirror ] || sed -i '/# mirror-only$/d' "$cfg"
-    if grep -q '@[A-Z]*@' "$cfg"; then
-      die "deploy/packaging/nfpm.yaml has a placeholder this script does not fill: $(grep -o '@[A-Z]*@' "$cfg" | head -n 1)"
-    fi
-    for fmt in deb rpm; do
-      echo "build: $name linux/$arch .$fmt"
-      SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$NFPM" package --config "$cfg" --packager "$fmt" \
-        --target "$DIST/${name}_linux_${arch}.$fmt" >/dev/null ||
-        die "nfpm could not build ${name}_linux_${arch}.$fmt"
-    done
+# ONE package per arch and format, muster: it provides and replaces the
+# muster-mirror package older releases published (deploy/packaging/nfpm.yaml).
+for arch in "${ARCHES[@]}"; do
+  cfg="$WORK/nfpm-muster-${arch}.yaml"
+  sed -e "s#@ARCH@#$arch#g" -e "s#@VERSION@#$VERSION#g" \
+      -e "s#@BIN@#$WORK/muster_linux_${arch}/muster#g" -e "s#@LICENSE@#$ROOT/LICENSE#g" \
+      -e '/^[[:space:]]*#/d' "$ROOT/deploy/packaging/nfpm.yaml" > "$cfg"
+  if grep -q '@[A-Z]*@' "$cfg"; then
+    die "deploy/packaging/nfpm.yaml has a placeholder this script does not fill: $(grep -o '@[A-Z]*@' "$cfg" | head -n 1)"
+  fi
+  for fmt in deb rpm; do
+    echo "build: muster linux/$arch .$fmt"
+    SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$NFPM" package --config "$cfg" --packager "$fmt" \
+      --target "$DIST/muster_linux_${arch}.$fmt" >/dev/null ||
+      die "nfpm could not build muster_linux_${arch}.$fmt"
   done
 done
 
@@ -244,7 +262,8 @@ python3 "$ROOT/scripts/release-manifests.py" --version "$VERSION" --repo "$REPO"
   xargs sha256sum > checksums.txt)
 
 # Every binary, as built (before it went into an archive or a package): the
-# subjects of the release job's per-binary provenance attestation.
+# subjects of the release job's per-binary provenance attestation. Each
+# muster-mirror is its muster's bytes, attested under both names.
 if [ -n "${BINARY_SUMS:-}" ]; then
   (cd "$WORK" && sha256sum muster-mirror_*_*/muster-mirror muster_*_*/muster muster_windows_*/muster.exe) |
     sed -E 's#  ([^/]+)/[^/]+$#  \1#' > "$BINARY_SUMS"
@@ -264,8 +283,6 @@ expected=(
   muster_windows_amd64.zip          muster_windows_arm64.zip
   muster_linux_amd64.deb            muster_linux_arm64.deb
   muster_linux_amd64.rpm            muster_linux_arm64.rpm
-  muster-mirror_linux_amd64.deb     muster-mirror_linux_arm64.deb
-  muster-mirror_linux_amd64.rpm     muster-mirror_linux_arm64.rpm
   muster.rb muster-mirror.rb muster.json
   docker-compose.yml env.example install.sh INSTALL.md checksums.txt
   "muster-$VERSION.tgz"
@@ -308,6 +325,38 @@ for f in "$DIST"/*.deb "$DIST"/*.rpm; do
   esac
   if [ "${#host_name}" -ge 4 ] && grep -aqF "$host_name" "$f"; then die "$f carries this machine's hostname ($host_name)"; fi
 done
+# 🔴 THE deb TAKES OVER FROM THE OLD muster-mirror PACKAGE: its control
+# declares Provides, Replaces and Conflicts on muster-mirror, and it ships
+# /usr/bin/muster-mirror as a symlink to muster (read from the archive with
+# python3, so no dpkg is needed here; CI's release-dry-run installs both
+# formats over a release's old two packages).
+for arch in "${ARCHES[@]}"; do
+  python3 - "$DIST/muster_linux_${arch}.deb" <<'PY' || die "muster_linux_${arch}.deb does not take over from muster-mirror (above)"
+import io, sys, tarfile
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"!<arch>\n", "not an ar archive"
+members, off = {}, 8
+while off + 60 <= len(data):
+    hdr = data[off:off + 60]
+    name, size = hdr[:16].decode().strip().rstrip("/"), int(hdr[48:58].decode().strip())
+    members[name] = data[off + 60:off + 60 + size]
+    off += 60 + size + (size % 2)
+def tar_of(prefix):
+    for n, b in members.items():
+        if n.startswith(prefix):
+            return tarfile.open(fileobj=io.BytesIO(b))
+    sys.exit(f"no {prefix}* member in {sorted(members)}")
+control = tar_of("control.tar").extractfile("./control").read().decode()
+fields = dict(l.split(": ", 1) for l in control.splitlines() if ": " in l and not l.startswith(" "))
+bad = [f"{k}: {fields.get(k)!r}" for k in ("Package", "Provides", "Replaces", "Conflicts")
+       if fields.get(k) != ("muster" if k == "Package" else "muster-mirror")]
+link = tar_of("data.tar").getmember("./usr/bin/muster-mirror")
+if not link.issym() or link.linkname != "muster":
+    bad.append(f"/usr/bin/muster-mirror is not a symlink to muster ({link.type!r} -> {link.linkname!r})")
+if bad:
+    sys.exit("; ".join(bad))
+PY
+done
 # The formulas and the manifest name this release's own archives, with the
 # hashes checksums.txt verifies.
 for f in muster.rb muster-mirror.rb muster.json; do
@@ -329,13 +378,23 @@ for f in "$DIST"/*.tar.gz; do
   name="${base%_*_*}"
   members="$(tar -tzf "$f" | LC_ALL=C sort | tr '\n' ' ')"
   [ "$members" = "LICENSE README.md $name " ] || die "$f holds '$members', want '$name LICENSE README.md'"
+  # The legacy name holds the one binary: the same bytes as muster's archive.
+  if [ "$name" = muster-mirror ]; then
+    one="$DIST/muster_${base#muster-mirror_}.tar.gz"
+    [ "$(tar -xzOf "$f" muster-mirror | sha256sum)" = "$(tar -xzOf "$one" muster | sha256sum)" ] ||
+      die "$f does not hold the one binary ($(basename "$one")'s muster)"
+  fi
   [ "$base" = "${name}_${host_os}_${host_arch}" ] || continue
   xdir="$WORK/run-$name"; mkdir -p "$xdir"; tar -xzf "$f" -C "$xdir"
   flag=-version; [ "$name" = muster ] && flag=--version
   out="$("$xdir/$name" "$flag" 2>&1)" || die "$name $flag exited non-zero: $out"
+  # Under the old name the binary runs the host role (argv[0] dispatch), so it
+  # answers as muster-mirror did.
+  want="*$VERSION*"; [ "$name" = muster-mirror ] && want="muster-mirror $VERSION *"
+  # shellcheck disable=SC2254 # $want is a pattern on purpose
   case "$out" in
-    *"$VERSION"*) echo "verify: $name ($host_os/$host_arch) reports: $out"; ran=$((ran + 1)) ;;
-    *) die "$name -version printed '$out', which does not carry $VERSION" ;;
+    $want) echo "verify: $name ($host_os/$host_arch) reports: $out"; ran=$((ran + 1)) ;;
+    *) die "$name $flag printed '$out', want $want" ;;
   esac
   if [ "$name" = muster ]; then
     # The other two roles of the one binary: each stamp is its own -X, so each

@@ -172,11 +172,11 @@ Every release publishes these assets on its
 |---|---|---|---|
 | **Docker Compose** (recommended) | `install.sh`, or `docker-compose.yml` with `env.example` saved as `.env` | the server on one machine; the images come from GHCR | [docs/quickstart-local.md](docs/quickstart-local.md) |
 | **Helm chart** | `muster-<X.Y.Z>.tgz` | the server on Kubernetes, and dispatched agents | [docs/kubernetes.md](docs/kubernetes.md) |
-| **Mirror daemon** | `muster-mirror_<os>_<arch>.tar.gz` | each machine whose tmux sessions muster shows | [docs/mirroring.md](docs/mirroring.md) |
-| **CLI** | `muster_<os>_<arch>.tar.gz` | `muster doctor`, tasks and the rest from a terminal | [docs/cli.md](docs/cli.md) |
-| **Linux packages** (opt-in) | `muster_linux_<arch>.deb`, `muster-mirror_linux_<arch>.deb`, `muster_linux_<arch>.rpm`, `muster-mirror_linux_<arch>.rpm` | the CLI and the mirror in `/usr/bin`, for every user: `apt`/`dnf` install, or `install.sh` with `MUSTER_PACKAGE=deb` or `rpm` | [docs/releases.md](docs/releases.md#installing-by-platform) |
-| **Homebrew** | `muster.rb`, `muster-mirror.rb` | macOS and Linux: `brew install zacxdev/muster/…` once the tap is published (it needs the release's tap token); until then these formula files in a local tap | [docs/releases.md](docs/releases.md#homebrew-and-scoop) |
-| **Windows** (CLI only) | `muster_windows_<arch>.zip`, or Scoop with `muster.json` | the CLI on Windows; there is no Windows mirror (it needs tmux): use WSL for that | [docs/releases.md](docs/releases.md#installing-by-platform) |
+| **The muster binary** | `muster_<os>_<arch>.tar.gz` | each machine: the CLI (`muster doctor`, tasks and the rest from a terminal) and `muster host`, the daemon that shows its tmux sessions (also run as `muster-mirror`, a symlink) | [docs/cli.md](docs/cli.md), [docs/mirroring.md](docs/mirroring.md) |
+| **Mirror daemon** (deprecated name) | `muster-mirror_<os>_<arch>.tar.gz` | the same binary under its old name, for older installers; it leaves the release after the deprecation period | [docs/releases.md](docs/releases.md#what-a-release-contains) |
+| **Linux packages** (opt-in) | `muster_linux_<arch>.deb`, `muster_linux_<arch>.rpm` | the binary and its `muster-mirror` symlink in `/usr/bin`, for every user (it replaces an older release's `muster-mirror` package): `apt`/`dnf` install, or `install.sh` with `MUSTER_PACKAGE=deb` or `rpm` | [docs/releases.md](docs/releases.md#installing-by-platform) |
+| **Homebrew** | `muster.rb` (`muster-mirror.rb` is a deprecated alias of it) | macOS and Linux: `brew install zacxdev/muster/muster` once the tap is published (it needs the release's tap token); until then these formula files in a local tap | [docs/releases.md](docs/releases.md#homebrew-and-scoop) |
+| **Windows** (CLI only) | `muster_windows_<arch>.zip`, or Scoop with `muster.json` | the CLI on Windows; `muster host` does not run there (it needs tmux): use WSL for that | [docs/releases.md](docs/releases.md#installing-by-platform) |
 | **From source** | a clone of this repository | working on muster | [docs/development.md](docs/development.md) |
 
 `<arch>` is `amd64` or `arm64` everywhere; the archives' `<os>` is `linux` or
