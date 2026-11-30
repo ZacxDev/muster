@@ -120,13 +120,15 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
     (at most 6 per 10 minutes), never shared with an agent's.
   - `if_version` (optional): publish only if this is the page's current
     version, checked under the page's lock. Any other is **409**
-    `{"error", "current_version"}` and nothing is published.
-- **Every publish rolls.** A page at the version cap (1000) drops its oldest
-  version nothing references — never the current version, never one a
-  response was sent at — and the page stays rolling for every later version,
-  whoever writes it. There is no opt-out (a `rolling` field is an unknown
-  field, **400**). Only a page whose every older version is referenced is
-  refused (**409**).
+    `{"error", "error_code": "stale_version", "current_version"}` and nothing
+    is published.
+- **Every publish rolls.** A published-to page is a rolling one: at 1000
+  versions (a normal page stops at 100) it drops its oldest version nothing
+  references — never the current version, never one a response was sent at
+  — and the page stays rolling for every later version, whoever writes it.
+  There is no opt-out (a `rolling` field is an unknown field, **400**). Only
+  a page whose every older version is referenced is refused: **409**
+  `{"error", "error_code": "page_full"}`, which a retry does not cure.
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
 - The answer is **201** `{"page_id", "version", "title", "size",
@@ -988,7 +990,8 @@ version shown:
   first (*v2 · current · today at 9:14*; its exact time and size are the
   time's tooltip); tapping a row views that version. An older version's
   **⋯** has **Make current** (a rollback: the version becomes current, every
-  link shows it, nothing is deleted). The newest 50 are listed; the older
+  link shows it, nothing is deleted). The newest 50 are listed, and the
+  current version always is, wherever it is; the other older
   ones fold under **Show N older versions**, which opens in place, each with
   its own **Make current**. The view's version menu (the *vN ▾* chip) folds
   them the same way.
@@ -1295,7 +1298,7 @@ means a push service accepted it, not that the device showed it.
 | | limit |
 |---|---|
 | pages per owner | 200 |
-| versions per page | 1000 (a rolling page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or one [published over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped). The owner's screens list the newest 50 and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a page's versions hold 1000 × 512 KiB (500 MiB) of blocks, and an owner's 200 pages 200 times that; a real version is a few KiB |
+| versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
 | a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |

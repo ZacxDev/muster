@@ -1280,10 +1280,19 @@ func Shell(v ShellView) string {
 		}
 		// The newest VersionListLimit; the older ones fold behind "Show N
 		// older versions", which opens in place (a page may hold
-		// MaxVersionsPerPage).
+		// MaxRollingVersions).
+		// The current version is always listed above the fold: older than
+		// the newest, it follows them in its own place in the order.
 		shown, older := o.Versions, []ShellVersion(nil)
 		if len(shown) > VersionListLimit {
-			shown, older = o.Versions[:VersionListLimit], o.Versions[VersionListLimit:]
+			shown = append([]ShellVersion(nil), o.Versions[:VersionListLimit]...)
+			for _, x := range o.Versions[VersionListLimit:] {
+				if x.Current {
+					shown = append(shown, x)
+				} else {
+					older = append(older, x)
+				}
+			}
 		}
 		for _, x := range shown {
 			item(x)

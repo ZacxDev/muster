@@ -19,15 +19,17 @@ func markdownBlocks(t *testing.T, text string) ([]Block, int) {
 	return b, n
 }
 
-// TestARollingPageTakesPastItsCapAndHoldsTheNewest: with the cap lowered to
-// 20 (the real one is 1000: a test of it would write a thousand rows), 25
-// versions written to a rolling page all succeed; it holds exactly the newest
-// 20 (6..25), its id never changes, and the current one is the last written.
-// A plain page of the same creator, at that cap, refuses its 21st. The cap
-// is overshot by 5, never landed on, so a drop that is off by one shows.
+// TestARollingPageTakesPastItsCapAndHoldsTheNewest: with the ROLLING cap
+// lowered to 20 and the NORMAL cap to 12 (the real ones are 1000 and 100: a
+// test of them would write a thousand rows; two different values, so a page
+// held to the wrong one shows), 25 versions written to a rolling page all
+// succeed; it holds exactly the newest 20 (6..25) — past the normal cap —
+// its id never changes, and the current one is the last written. A plain
+// page of the same creator refuses its 13th. Each cap is overshot, never
+// landed on, so a drop that is off by one shows.
 func TestARollingPageTakesPastItsCapAndHoldsTheNewest(t *testing.T) {
-	defer func(v int) { MaxVersionsPerPage = v }(MaxVersionsPerPage)
-	MaxVersionsPerPage = 20
+	defer func(r, v int) { MaxRollingVersions, MaxVersionsPerPage = r, v }(MaxRollingVersions, MaxVersionsPerPage)
+	MaxRollingVersions, MaxVersionsPerPage = 20, 12
 	s, _ := pgStore(t)
 	two := asUser(2)
 	job := Creator{MirrorHost: "workstation", Label: "job report on workstation", RollingVersions: true}
@@ -61,23 +63,24 @@ func TestARollingPageTakesPastItsCapAndHoldsTheNewest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 2; i <= 20; i++ {
+	for i := 2; i <= 12; i++ {
 		if _, _, err := s.AddVersion(two, hostW, plain.ID, "Plain", b, n); err != nil {
 			t.Fatalf("version %d of a plain page: %v", i, err)
 		}
 	}
 	if _, _, err := s.AddVersion(two, hostW, plain.ID, "Plain", b, n); !errors.Is(err, ErrTooMany) {
-		t.Fatalf("a plain page's version 21: %v; want ErrTooMany", err)
+		t.Fatalf("a plain page's version 13 (normal cap 12): %v; want ErrTooMany", err)
 	}
-	if vs, _ := s.Versions(two, plain.ID); len(vs) != 20 {
-		t.Fatalf("the plain page holds %d versions; want 20, none dropped", len(vs))
+	if vs, _ := s.Versions(two, plain.ID); len(vs) != 12 {
+		t.Fatalf("the plain page holds %d versions; want 12, none dropped", len(vs))
 	}
 }
 
-// TestTheVersionCapIsAThousand pins the cap itself (the tests above lower it).
+// TestTheVersionCapIsAThousand pins the caps themselves (the tests lower
+// them): a normal page 100, a rolling page 1000, a list 50.
 func TestTheVersionCapIsAThousand(t *testing.T) {
-	if MaxVersionsPerPage != 1000 || VersionListLimit != 50 {
-		t.Fatalf("MaxVersionsPerPage %d, VersionListLimit %d; want 1000 and 50", MaxVersionsPerPage, VersionListLimit)
+	if MaxVersionsPerPage != 100 || MaxRollingVersions != 1000 || VersionListLimit != 50 {
+		t.Fatalf("MaxVersionsPerPage %d, MaxRollingVersions %d, VersionListLimit %d; want 100, 1000 and 50", MaxVersionsPerPage, MaxRollingVersions, VersionListLimit)
 	}
 }
 
@@ -86,8 +89,8 @@ func TestTheVersionCapIsAThousand(t *testing.T) {
 // oldest unreferenced one goes instead; and with every older version
 // referenced, a new one is refused rather than dropping one of them.
 func TestARollingPageNeverDropsAReferencedVersion(t *testing.T) {
-	defer func(v int) { MaxVersionsPerPage = v }(MaxVersionsPerPage)
-	MaxVersionsPerPage = 3
+	defer func(v int) { MaxRollingVersions = v }(MaxRollingVersions)
+	MaxRollingVersions = 3
 	s, _ := pgStore(t)
 	two := asUser(2)
 	job := Creator{MirrorHost: "workstation", Label: "job", RollingVersions: true}
@@ -148,8 +151,8 @@ func TestARollingPageNeverDropsAReferencedVersion(t *testing.T) {
 // using it now, is allowed; an asset a version still held uses stays
 // served and in use. Deleting the page leaves no asset rows.
 func TestARollingPageDropsAVersionThatUsesAnAsset(t *testing.T) {
-	defer func(v int) { MaxVersionsPerPage = v }(MaxVersionsPerPage)
-	MaxVersionsPerPage = 4
+	defer func(v int) { MaxRollingVersions = v }(MaxRollingVersions)
+	MaxRollingVersions = 4
 	s, pool := pgStore(t)
 	two := asUser(2)
 	job := Creator{MirrorHost: "workstation", Label: "job", RollingVersions: true}

@@ -1350,7 +1350,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// opening that version in the owner's view; an older one's ⋯ makes it the
 	// current one (what the page's links show). The newest
 	// pages.VersionListLimit are drawn; the older ones (a page may hold
-	// pages.MaxVersionsPerPage) fold behind "Show N older versions", which
+	// pages.MaxRollingVersions) fold behind "Show N older versions", which
 	// opens in place with every row's own Make current.
 	if len(versions) > 1 {
 		b.WriteString(`<section class="flex flex-col gap-1" data-page-versions>
@@ -1373,7 +1373,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 			}
 			b.WriteString("</li>\n")
 		}
-		shown, older := pageVersionsFold(pageVersionsNewestFirst(versions))
+		shown, older := pageVersionsFold(pageVersionsNewestFirst(versions), p.CurrentVersion)
 		for _, v := range shown {
 			row(v)
 		}
@@ -1464,12 +1464,22 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 }
 
 // pageVersionsFold splits versions (newest first) into the newest
-// pages.VersionListLimit, drawn, and the older rest, folded.
-func pageVersionsFold(versions []pages.Version) (shown, older []pages.Version) {
+// pages.VersionListLimit, drawn, and the older rest, folded — but the
+// CURRENT version is always drawn: when it is older than the newest, it
+// follows them, in its own place in the order, and is not in the fold.
+func pageVersionsFold(versions []pages.Version, current int) (shown, older []pages.Version) {
 	if len(versions) <= pages.VersionListLimit {
 		return versions, nil
 	}
-	return versions[:pages.VersionListLimit], versions[pages.VersionListLimit:]
+	shown = append([]pages.Version(nil), versions[:pages.VersionListLimit]...)
+	for _, v := range versions[pages.VersionListLimit:] {
+		if v.Version == current {
+			shown = append(shown, v)
+		} else {
+			older = append(older, v)
+		}
+	}
+	return shown, older
 }
 
 // pageVersionsOlderLabel is the fold's control, in plain words.

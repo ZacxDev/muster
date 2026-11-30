@@ -29,6 +29,7 @@ type publishAnswer struct {
 	Title      string   `json:"title"`
 	Size       string   `json:"size"`
 	Current    int      `json:"current_version"`
+	ErrorCode  string   `json:"error_code"`
 	PhoneNotes []string `json:"phone_notes"`
 	Error      string   `json:"error"`
 }
@@ -239,8 +240,8 @@ func TestATeamsPageIsNotPublishedByItsMembers(t *testing.T) {
 // There is no opt-out: a "rolling" field is an unknown field (400), and
 // writes nothing.
 func TestAnAPIPublishAlwaysRollsAtTheCap(t *testing.T) {
-	defer func(v int) { pages.MaxVersionsPerPage = v }(pages.MaxVersionsPerPage)
-	pages.MaxVersionsPerPage = 4
+	defer func(v int) { pages.MaxRollingVersions = v }(pages.MaxRollingVersions)
+	pages.MaxRollingVersions = 4
 	f := newPageFixture(t)
 	withPersonalTokens(f)
 	id := f.create(t, f.agent, "Rolling board", `[{"type":"question","id":"q1","label":"Anything?"}]`)
@@ -282,6 +283,23 @@ func TestAnAPIPublishAlwaysRollsAtTheCap(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(a.Error, `unknown field "rolling"`) || a.Version != 0 {
 		t.Fatalf("a rolling field: %d %+v; want 400 naming the unknown field", w.Code, a)
 	}
+	// Responses at 5 and 3 too: every older version is referenced, so the
+	// next publish can drop none — a 409 of its own kind, page_full.
+	owner := f.as(f.owner, authz.ViaSession)
+	for _, v := range []int{5, 3, 6} {
+		if _, err := f.pages.SetCurrent(owner, id, v); err != nil {
+			t.Fatal(err)
+		}
+		if v != 6 {
+			if w := f.submit(t, l.Token, "q1", `{"answer":"at `+strconv.Itoa(v)+`"}`); w.Code != http.StatusOK {
+				t.Fatalf("submit at %d: %d %s", v, w.Code, w.Body.String())
+			}
+		}
+	}
+	w, a = f.publish(t, id, mdBody("run 7", ""), tok)
+	if w.Code != http.StatusConflict || a.ErrorCode != "page_full" || a.Current != 0 || a.Version != 0 {
+		t.Fatalf("a rolling page with nothing to drop: %d %+v; want 409 error_code page_full", w.Code, a)
+	}
 	if got := held(); got != "6,5,3,1" {
 		t.Fatalf("a refused publish changed the page: held %s", got)
 	}
@@ -299,7 +317,7 @@ func TestAPublishIsGuardedByIfVersion(t *testing.T) {
 		t.Fatalf("if_version 1 on a page at 1: %d %+v", w.Code, a)
 	}
 	w, a := f.publish(t, id, mdBody("v3", `,"if_version":1,"notify":true`), tok)
-	if w.Code != http.StatusConflict || a.Current != 2 || a.Version != 0 || !strings.Contains(a.Error, "nothing was published") {
+	if w.Code != http.StatusConflict || a.Current != 2 || a.ErrorCode != "stale_version" || a.Version != 0 || !strings.Contains(a.Error, "nothing was published") {
 		t.Fatalf("a stale if_version: %d %+v; want 409 with current_version 2", w.Code, a)
 	}
 	if p, _ := f.pages.Page(f.as(f.owner, authz.ViaSession), id); p.CurrentVersion != 2 {
@@ -512,10 +530,11 @@ func versionRows(html, attr string) []string {
 }
 
 // TestThePageScreenFoldsItsOlderVersions: with the list limit lowered to 3
-// and a page of 7 versions, the page's screen draws the newest 3 and folds
-// the 4 older ones behind "Show 4 older versions" (a <details>, opening in
-// place) — each folded one with its own Make current, the current one (2,
-// among them) without; a page within the limit draws no fold.
+// and a page of 7 versions whose current one is 2, the page's screen draws
+// the newest 3 and the current one (never only inside the fold) and folds
+// the other 3 behind "Show 3 older versions" (a <details>, opening in place)
+// — each folded one with its own Make current; a page within the limit
+// draws no fold.
 func TestThePageScreenFoldsItsOlderVersions(t *testing.T) {
 	defer func(v int) { pages.VersionListLimit = v }(pages.VersionListLimit)
 	pages.VersionListLimit = 3
@@ -530,22 +549,22 @@ func TestThePageScreenFoldsItsOlderVersions(t *testing.T) {
 	}
 	k := strings.Index(body[j:], `</details>`)
 	shown, folded := body[i:j], body[j:j+k]
-	if got := strings.Join(versionRows(shown, "data-version"), ","); got != "7,6,5" {
-		t.Fatalf("the screen draws versions %s; want the newest 3, 7,6,5", got)
+	if got := strings.Join(versionRows(shown, "data-version"), ","); got != "7,6,5,2" {
+		t.Fatalf("the screen draws versions %s; want the newest 3 and the current one, 7,6,5,2", got)
 	}
-	if !strings.Contains(folded, `data-page-versions-older-summary>Show 4 older versions</summary>`) {
-		t.Fatalf("the fold's control does not say Show 4 older versions:\n%s", folded)
+	if !strings.Contains(folded, `data-page-versions-older-summary>Show 3 older versions</summary>`) {
+		t.Fatalf("the fold's control does not say Show 3 older versions:\n%s", folded)
 	}
-	if got := strings.Join(versionRows(folded, "data-version"), ","); got != "4,3,2,1" {
-		t.Fatalf("the fold holds versions %s; want 4,3,2,1", got)
+	if got := strings.Join(versionRows(folded, "data-version"), ","); got != "4,3,1" {
+		t.Fatalf("the fold holds versions %s; want 4,3,1 (the current 2 drawn above it)", got)
 	}
 	for _, v := range []string{"4", "3", "1"} {
 		if !strings.Contains(folded, `<input type="hidden" name="version" value="`+v+`"><button type="submit" class="`+ui.PageMenuItemClass+`" data-version-current>Make current</button>`) {
 			t.Errorf("folded version %s has no Make current", v)
 		}
 	}
-	if strings.Contains(folded, `name="version" value="2"`) {
-		t.Error("the current version (2) offers Make current")
+	if strings.Contains(shown, `name="version" value="2"`) || !strings.Contains(shown, `data-version="2"`) {
+		t.Error("the current version (2) is not drawn above the fold, or offers Make current")
 	}
 	// A page within the limit: no fold.
 	pages.VersionListLimit = 50
@@ -556,8 +575,9 @@ func TestThePageScreenFoldsItsOlderVersions(t *testing.T) {
 }
 
 // TestTheViewsVersionPickerFoldsItsOlderVersions: the owner's view's
-// version popover lists the newest 3 (limit lowered) and folds the rest
-// behind "Show 4 older versions", each still a link to its version.
+// version popover lists the newest 3 (limit lowered) and the current one
+// (2), and folds the rest behind "Show 3 older versions", each still a link
+// to its version.
 func TestTheViewsVersionPickerFoldsItsOlderVersions(t *testing.T) {
 	defer func(v int) { pages.VersionListLimit = v }(pages.VersionListLimit)
 	pages.VersionListLimit = 3
@@ -571,12 +591,12 @@ func TestTheViewsVersionPickerFoldsItsOlderVersions(t *testing.T) {
 		t.Fatalf("the view's picker has no fold (%d):\n%s", w.Code, body)
 	}
 	k := strings.Index(body[j:], `</details>`)
-	if got := strings.Join(versionRows(body[i:j], "data-version-link"), ","); got != "7,6,5" {
-		t.Fatalf("the picker lists %s before the fold; want 7,6,5", got)
+	if got := strings.Join(versionRows(body[i:j], "data-version-link"), ","); got != "7,6,5,2" {
+		t.Fatalf("the picker lists %s before the fold; want 7,6,5,2 (the current one never only folded)", got)
 	}
 	folded := body[j : j+k]
-	if !strings.Contains(folded, `<summary data-versions-older-summary>Show 4 older versions</summary>`) ||
-		strings.Join(versionRows(folded, "data-version-link"), ",") != "4,3,2,1" {
+	if !strings.Contains(folded, `<summary data-versions-older-summary>Show 3 older versions</summary>`) ||
+		strings.Join(versionRows(folded, "data-version-link"), ",") != "4,3,1" {
 		t.Fatalf("the picker's fold:\n%s", folded)
 	}
 	if !strings.Contains(folded, `href="/pages/`+strconv.FormatInt(id, 10)+`/view?v=1"`) {

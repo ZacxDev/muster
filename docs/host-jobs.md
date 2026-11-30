@@ -110,8 +110,9 @@ Every job writes **its own page**: one of your pages, which muster makes, as
 the host, on the job's first successful output and reuses after. A jobs file
 names no page. If the job's page is deleted, the next run makes another.
 
-**The page never fills.** A page keeps at most 1000 versions
-([pages.md](pages.md)); a job's page is a *rolling* one: when a new version
+**The page never fills.** A page keeps at most 100 versions
+([pages.md](pages.md)), but a job's page is a *rolling* one, which keeps 1000:
+when a new version
 would be the 1001st, muster drops the job page's **oldest version that nothing
 references** first, so the page keeps its newest 1000 and its id and share
 links never change. A version is never dropped while it is referenced: the

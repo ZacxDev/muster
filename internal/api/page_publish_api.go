@@ -46,6 +46,14 @@ func (s *Server) requirePersonalTokenToPublish(next http.HandlerFunc) http.Handl
 	return s.requirePersonalTokenOnlySaying(PagePublishNeedPersonalToken, next)
 }
 
+// The two 409s' error_code, so a script tells them apart: a stale
+// if_version (re-read the page and try again) and a rolling page none of
+// whose older versions may be dropped (a retry does not help).
+const (
+	pagePublishStale = "stale_version"
+	pagePublishFull  = "page_full"
+)
+
 // pagePublishMaxBody bounds the request: page_update's own bound (the blocks
 // as sent, up to pages.MaxBlocksInputBytes, and room for the rest), so a
 // version one door takes the other takes too. Past it: 413.
@@ -105,11 +113,13 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &stale):
 			s.writeJSON(w, http.StatusConflict, map[string]any{"error": "if_version is " + strconv.Itoa(*in.IfVersion) +
-				", and the page's current version is " + strconv.Itoa(stale.Current) + ": nothing was published", "current_version": stale.Current})
+				", and the page's current version is " + strconv.Itoa(stale.Current) + ": nothing was published",
+				"error_code": pagePublishStale, "current_version": stale.Current})
 		case errors.Is(err, pages.ErrNotFound):
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": pageResponsesNotFound})
 		case errors.Is(err, pages.ErrTooMany):
-			s.writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrTooMany.Error()+": ")})
+			s.writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrTooMany.Error()+": "),
+				"error_code": pagePublishFull})
 		case errors.Is(err, pages.ErrInvalid):
 			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")})
 		default:

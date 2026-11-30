@@ -46,7 +46,7 @@ type Store interface {
 	// "" keeps the page's. Under the page row's lock it checks
 	// o.IfVersion (*StaleVersionError); then, ALWAYS, it makes the page
 	// rolling for good and drops its oldest unreferenced version at
-	// MaxVersionsPerPage (rollingDrop) — ErrTooMany only when every older
+	// MaxRollingVersions (rollingDrop) — ErrTooMany only when every older
 	// version is referenced.
 	AddVersionAsOwner(ctx context.Context, id int64, title string, blocks []Block, size int, o OwnerPublish) (Page, Version, error)
 	// PageFor is c's page id.
@@ -75,7 +75,7 @@ type Store interface {
 	// names no session (SessionRef.Valid).
 	SessionPages(ctx context.Context, s SessionRef) ([]Summary, error)
 	// Versions is page id's versions, newest first, without their blocks:
-	// every one (up to MaxVersionsPerPage) — a caller that draws them cuts
+	// every one (up to MaxRollingVersions) — a caller that draws them cuts
 	// the list (VersionListLimit).
 	Versions(ctx context.Context, id int64) ([]Version, error)
 	// Version is version v of page id; v 0 is the current one.
@@ -441,7 +441,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 
 // rollingDrop makes room for one more version on ROLLING page id, which holds
 // held versions, under the page row's lock (AddVersion): while it holds
-// MaxVersionsPerPage or more, its OLDEST version that nothing references is
+// MaxRollingVersions or more, its OLDEST version that nothing references is
 // deleted. 🔴 A REFERENCED VERSION IS NEVER DROPPED, so what anyone was
 // shown stays what it was:
 //   - the CURRENT version (pages.current_version): what the owner's view and
@@ -457,7 +457,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 // cascade; its ASSETS stay the page's, deletable once no kept version uses
 // them (TestARollingPageDropsAVersionThatUsesAnAsset).
 func rollingDrop(ctx context.Context, tx pgx.Tx, id int64, held int) error {
-	excess := held - MaxVersionsPerPage + 1
+	excess := held - MaxRollingVersions + 1
 	if excess <= 0 {
 		return nil
 	}
@@ -702,12 +702,38 @@ func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error)
 }
 
 // SetCurrent moves the page's current version to v, which must exist.
+//
+// 🔴 UNDER THE PAGE ROW'S LOCK, the one AddVersion and AddVersionAsOwner take
+// (setCurrentLock): a rolling page's publish drops an unreferenced version
+// while it holds that lock, so the version's existence is read only after
+// taking it — a single UPDATE … WHERE EXISTS would wait on the lock and then
+// judge the version by its OLD snapshot, and could make a just-dropped
+// version current. A missing version is ErrNotFound and changes nothing.
 func (s *PGStore) SetCurrent(ctx context.Context, id int64, v int) (Page, error) {
-	p, err := scanPage(s.pool.QueryRow(ctx, `UPDATE pages p SET current_version = $2, updated_at = now()
-		WHERE p.id = $1 AND EXISTS (SELECT 1 FROM page_versions v WHERE v.page_id = p.id AND v.version = $2)
-		RETURNING `+pageCols, id, v))
-	return p, wrap("set current", err)
+	var p Page
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := scanPage(tx.QueryRow(ctx, setCurrentLock, id)); err != nil {
+			return err
+		}
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM page_versions WHERE page_id = $1 AND version = $2)`, id, v).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		var err error
+		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, updated_at = now() WHERE p.id = $1 RETURNING `+pageCols, id, v))
+		return err
+	})
+	if err != nil {
+		return Page{}, wrap("set current", err)
+	}
+	return p, nil
 }
+
+// setCurrentLock is SetCurrent's first statement: the page row, locked.
+const setCurrentLock = `SELECT ` + pageCols + ` FROM pages p WHERE p.id = $1 FOR UPDATE`
 
 // Files lists a page's uploaded files.
 func (s *PGStore) Files(ctx context.Context, id int64) ([]string, error) {

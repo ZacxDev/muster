@@ -8,9 +8,11 @@ import (
 )
 
 // TestTheShellsVersionMenuFoldsItsOlderVersions: the owner's view's version
-// menu lists the newest VersionListLimit (lowered to 3) and folds the rest
-// behind "Show N older versions", a <details> that opens in place, each
-// folded version still a link to itself; within the limit there is no fold.
+// menu lists the newest VersionListLimit (lowered to 3) and the CURRENT
+// version (2, older than them) and folds the rest behind "Show N older
+// versions", a <details> that opens in place, each folded version still a
+// link to itself — the current one never only inside the fold; within the
+// limit there is no fold.
 func TestTheShellsVersionMenuFoldsItsOlderVersions(t *testing.T) {
 	defer func(v int) { VersionListLimit = v }(VersionListLimit)
 	VersionListLimit = 3
@@ -37,15 +39,15 @@ func TestTheShellsVersionMenuFoldsItsOlderVersions(t *testing.T) {
 	if fold < 0 {
 		t.Fatalf("seven versions with a limit of 3: no fold in the menu:\n%s", m)
 	}
-	if got := links(m[:fold]); got != "7,6,5" {
-		t.Fatalf("the menu lists %s before its fold; want the newest 3, 7,6,5", got)
+	if got := links(m[:fold]); got != "7,6,5,2" {
+		t.Fatalf("the menu lists %s before its fold; want the newest 3 and the current one, 7,6,5,2", got)
 	}
-	if got := links(m[fold:]); got != "4,3,2,1" || !strings.Contains(m[fold:], `<summary data-versions-older-summary>Show 4 older versions</summary>`) ||
+	if got := links(m[fold:]); got != "4,3,1" || !strings.Contains(m[fold:], `<summary data-versions-older-summary>Show 3 older versions</summary>`) ||
 		!strings.Contains(m[fold:], `href="/pages/7/view?v=1"`) {
-		t.Fatalf("the fold holds %s; want 4,3,2,1 behind Show 4 older versions, each a link:\n%s", got, m[fold:])
+		t.Fatalf("the fold holds %s; want 4,3,1 behind Show 3 older versions, each a link:\n%s", got, m[fold:])
 	}
-	if one := menu(4); !strings.Contains(one, `>Show 1 older version</summary>`) {
-		t.Fatalf("one older version: %s", one)
+	if one := menu(5); !strings.Contains(one, `>Show 1 older version</summary>`) || links(one) != "5,4,3,2,1" {
+		t.Fatalf("one older version (5..3, the current 2, then 1 folded): %s", one)
 	}
 	if m := menu(3); strings.Contains(m, "data-versions-older") || links(m) != "3,2,1" {
 		t.Fatalf("a page within the limit: %s", m)

@@ -65,7 +65,8 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 }
 
 // TestPagePublishExitCodes: the server's refusals are the CLI's codes — a
-// stale if_version (409) is 5, the hook token's 403 is 3, a
+// stale if_version (409, error_code stale_version) is 5, a rolling page with
+// nothing to drop (409, error_code page_full) is 14, the hook token's 403 is 3, a
 // page that is not yours (404) is 4 — and blocks that are not JSON, or a bad
 // id, are refused before any request (2).
 func TestPagePublishExitCodes(t *testing.T) {
@@ -78,7 +79,8 @@ func TestPagePublishExitCodes(t *testing.T) {
 		body   string
 		want   int
 	}{
-		{http.StatusConflict, `{"error":"if_version is 6, and the page's current version is 7: nothing was published","current_version":7}`, exitConflict},
+		{http.StatusConflict, `{"error":"if_version is 6, and the page's current version is 7: nothing was published","error_code":"stale_version","current_version":7}`, exitConflict},
+		{http.StatusConflict, `{"error":"page 412 holds 1000 versions, the most a page may, and every older one is the current version or has a response","error_code":"page_full"}`, exitPageFull},
 		{http.StatusForbidden, `{"error":"publishing a page's version over the API takes its owner's own personal API token"}`, exitAuth},
 		{http.StatusNotFound, `{"error":"no such page"}`, exitNotFound},
 	} {
@@ -88,7 +90,7 @@ func TestPagePublishExitCodes(t *testing.T) {
 		if got.code != c.want {
 			t.Errorf("%d: exit %d; want %d (stderr %q)", c.status, got.code, c.want, got.stderr)
 		}
-		if c.status == http.StatusConflict && !strings.Contains(got.stderr, "current version is 7") {
+		if c.want == exitConflict && !strings.Contains(got.stderr, "current version is 7") {
 			t.Errorf("409: stderr %q does not carry the server's sentence", got.stderr)
 		}
 	}

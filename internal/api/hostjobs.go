@@ -48,7 +48,7 @@ import (
 // 🔴 PAGES: a job writes its OWN page — one of its owner's pages, made by
 // muster as its HOST (pages.Creator MirrorHost) on the job's first output; a
 // host names no page. The page is ROLLING (0166's pages.rolling_versions): it
-// keeps its newest pages.MaxVersionsPerPage versions, dropping the oldest
+// keeps its newest pages.MaxRollingVersions versions, dropping the oldest
 // unreferenced one, so it never fills. A new version is written only when the
 // output CHANGED from the page's current version. A TEAM host's jobs are refused (hostJobsReported): a job's
 // page is personal, made with no ByUser, so it records no created_by_user
@@ -464,7 +464,7 @@ func (s *Server) writeHostJobPage(ctx context.Context, j hostjobs.Job, stdout []
 	}
 	// The job's own page: made by muster on the job's first output, as its
 	// host, and ROLLING (pages.Creator.RollingVersions): it keeps its newest
-	// pages.MaxVersionsPerPage versions, so a job whose output changes every
+	// pages.MaxRollingVersions versions, so a job whose output changes every
 	// run never fills it and its id and links never change.
 	creator := pages.Creator{MirrorHost: j.Host, Label: hostJobLabel(j.Name, j.Host), RollingVersions: true}
 	target := j.PageID

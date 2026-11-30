@@ -87,15 +87,18 @@ const (
 const DefaultUploadBytesPerPage int64 = 500 << 20
 
 var (
-	// MaxVersionsPerPage bounds a page's versions: 1000. A ROLLING page
-	// (Creator.RollingVersions, or any page an owner published to over the
-	// API: Store.AddVersionAsOwner) keeps its newest 1000
-	// instead of being refused its next. The storage it bounds is at worst
-	// MaxVersionsPerPage × MaxVersionBytes per page (1000 × 512 KiB, 500
-	// MiB of blocks) and MaxPagesPerOwner times that per owner; a real
-	// version is a few KiB. No screen or tool lists them all:
-	// VersionListLimit bounds what is drawn of them at once.
-	MaxVersionsPerPage = 1000
+	// MaxVersionsPerPage bounds a NORMAL page's versions: 100, and its next
+	// is refused (ErrTooMany). At worst 100 × MaxVersionBytes (50 MiB of
+	// blocks) a page.
+	MaxVersionsPerPage = 100
+	// MaxRollingVersions is what a ROLLING page keeps (Creator.RollingVersions,
+	// or any page an owner published to over the API: Store
+	// .AddVersionAsOwner): its newest 1000, dropping the oldest version
+	// nothing references instead of refusing the next (rollingDrop). At worst
+	// 1000 × MaxVersionBytes (500 MiB of blocks) a page; MaxPagesPerOwner
+	// bounds an owner's pages of either kind. A real version is a few KiB.
+	// No screen draws them all at once: VersionListLimit.
+	MaxRollingVersions = 1000
 	// VersionListLimit is how many of a page's versions a list shows before
 	// the rest: the owner's screens draw the newest VersionListLimit and fold
 	// the older ones behind a "Show N older" control (every version stays
@@ -229,7 +232,7 @@ type Creator struct {
 	// whose starter is not recorded. It identifies; it never scopes a tool.
 	ByUser int64
 	// RollingVersions, at Create, makes the page a ROLLING one
-	// (pages.rolling_versions, migration 0166): past MaxVersionsPerPage, a
+	// (pages.rolling_versions, migration 0166): past MaxRollingVersions, a
 	// new version drops the oldest version nothing references (RollingDrop)
 	// instead of being refused, so the page never fills and its id and links
 	// never change. Set at Create only by the scheduled host job runner

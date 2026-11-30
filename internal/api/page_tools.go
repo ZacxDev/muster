@@ -176,7 +176,8 @@ func pageBlocksSchema() map[string]any {
 func pageCapsLine() string {
 	return "Limits, all generous: a version " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB of blocks as JSON, " + strconv.Itoa(pages.MaxBlocks) +
 		" blocks, a markdown block " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) +
-		" KiB, a review block " + strconv.Itoa(pages.MaxReviewItems) + " items. A long review belongs on the page: use a review block for many items; " +
+		" KiB, a review block " + strconv.Itoa(pages.MaxReviewItems) + " items, a page " + strconv.Itoa(pages.MaxVersionsPerPage) +
+		" versions (a page refreshed by a scheduled job or over the API keeps its newest " + strconv.Itoa(pages.MaxRollingVersions) + " instead). A long review belongs on the page: use a review block for many items; " +
 		"never move content off the page because it is long. The result's size says how large the version is against the cap."
 }
 
@@ -609,7 +610,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 	}
 	// The versions are a BOUNDED list (newest pages.VersionListLimit, and
 	// the current one), with the page's count beside it: a page holds up to
-	// pages.MaxVersionsPerPage.
+	// pages.MaxRollingVersions.
 	listed := pageGetVersions(versions, p.CurrentVersion)
 	vs := make([]map[string]any, 0, len(listed))
 	for _, v := range listed {

@@ -16,8 +16,8 @@ import (
 // to ONE page, which holds the newest 20 of them, keeps its id, and shows the
 // last output.
 func TestAJobsPageTakesPastItsCapAndKeepsItsID(t *testing.T) {
-	defer func(v int) { pages.MaxVersionsPerPage = v }(pages.MaxVersionsPerPage)
-	pages.MaxVersionsPerPage = 20
+	defer func(v int) { pages.MaxRollingVersions = v }(pages.MaxRollingVersions)
+	pages.MaxRollingVersions = 20
 	f := newJobsFixture(t)
 	rec := &stdoutRecorder{}
 	f.connect(t, f.owner, f.host, []mirrorhost.JobSpec{declared("tick", "* * * * *", "/usr/bin/env", "true")}, rec.exec)
