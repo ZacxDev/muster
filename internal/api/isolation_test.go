@@ -915,7 +915,9 @@ var isolationClasses = map[string]routeClass{
 	"GET /pages/{id}/responses/{rid}/raw":              classParam,
 	// A script of the owner's reads a page's responses (page_responses_api.go):
 	// a personal token only; another user's page is a 404.
-	"GET /api/pages/{id}/responses":               classAPIToken,
+	"GET /api/pages/{id}/responses": classAPIToken,
+	// ...and publishes its next version (page_publish_api.go): the same door.
+	"POST /api/pages/{id}/versions":               classAPIToken,
 	"POST /pages/{id}/versions/{v}/submit":        classParam,
 	"POST /pages/{id}/versions/{v}/feedback":      classParam,
 	"POST /pages/{id}/versions/{v}/upload":        classParam,

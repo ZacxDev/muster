@@ -110,10 +110,10 @@ Every job writes **its own page**: one of your pages, which muster makes, as
 the host, on the job's first successful output and reuses after. A jobs file
 names no page. If the job's page is deleted, the next run makes another.
 
-**The page never fills.** A page keeps at most 100 versions
+**The page never fills.** A page keeps at most 1000 versions
 ([pages.md](pages.md)); a job's page is a *rolling* one: when a new version
-would be the 101st, muster drops the job page's **oldest version that nothing
-references** first, so the page keeps its newest 100 and its id and share
+would be the 1001st, muster drops the job page's **oldest version that nothing
+references** first, so the page keeps its newest 1000 and its id and share
 links never change. A version is never dropped while it is referenced: the
 **current** version (the one your view and every live share link show) and
 any version a **response** was sent at are kept. If every older version is one
@@ -238,7 +238,7 @@ are safe to run at any time.
 - stdout at most 512 KiB (a page version's own bound); more fails the run.
 - A markdown output is one markdown block: at most 64 KiB.
 - The stderr tail kept and shown: the last 2 KiB.
-- A job's page holds its newest 100 versions ([above](#the-page)): older
+- A job's page holds its newest 1000 versions ([above](#the-page)): older
   unreferenced ones are dropped as new ones are written.
 - Each job keeps its last 1000 runs.
 - An older muster-mirror sends no jobs message, so muster sends it no

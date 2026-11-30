@@ -96,6 +96,9 @@ var teamPageRoutes = map[string]teamPageRule{
 	// personal token, which carries no team scope, and ownPage's owner
 	// check, so a member gets the 404 of no such page.
 	"GET /api/pages/{id}/responses": teamPageNotAMemberDoor,
+	// A script's publish of its owner's next version (page_publish_api.go):
+	// the same door and the store's owner check, so a member gets the 404.
+	"POST /api/pages/{id}/versions": teamPageNotAMemberDoor,
 	// A mirror host's file for its session's page (page_assets.go).
 	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
 }

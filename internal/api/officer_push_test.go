@@ -273,12 +273,12 @@ func TestAnOfficersConnectorRequestPushesItsCard(t *testing.T) {
 func TestAnOfficersPageVersionPushesNothing(t *testing.T) {
 	r, p := officerPushRig(t)
 	ref := pageUpdatedRef{id: 7203, owner: 1, version: 4, title: "Release digest", creator: pages.Creator{AgentID: 811, Label: "release officer"}, byOfficer: true}
-	r.s.pageUpdated(toolCaller{asker: attention.Asker{AgentID: 811}}, ref)
+	r.s.pageUpdated(toolCaller{asker: attention.Asker{AgentID: 811}}.askerKey(), ref)
 	if got := r.sent(p); len(got) != 0 {
 		t.Fatalf("an officer's page version (information) pushed %+v, want nothing", got)
 	}
 	ref.id, ref.byOfficer, ref.creator.AgentID = 7209, false, officerOrdinaryID
-	r.s.pageUpdated(toolCaller{asker: attention.Asker{AgentID: officerOrdinaryID}}, ref)
+	r.s.pageUpdated(toolCaller{asker: attention.Asker{AgentID: officerOrdinaryID}}.askerKey(), ref)
 	if got := r.sent(p); len(got) != 1 || !strings.HasPrefix(got[0].Title, "Page updated") {
 		t.Fatalf("control: another agent's page version pushed %+v, want one \"Page updated\"", got)
 	}
