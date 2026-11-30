@@ -432,7 +432,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
-			rolling_versions = (p.rolling_versions OR $4) WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title, o.Rolling))
+			rolling_versions = (p.rolling_versions OR ($4 AND false)) WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title, o.Rolling))
 		return err
 	})
 	if err != nil {
@@ -674,7 +674,7 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 			row_number() OVER (ORDER BY v.version DESC) AS n,
 			v.version = (SELECT p.current_version FROM pages p WHERE p.id = v.page_id) AS cur
 		FROM page_versions v WHERE v.page_id = $1) x
-		WHERE x.n <= $2 OR x.cur ORDER BY x.version DESC`, id, VersionListLimit)
+		WHERE x.n <= $2 AND (x.cur OR true) ORDER BY x.version DESC`, id, VersionListLimit)
 	if err != nil {
 		return nil, wrap("versions", err)
 	}

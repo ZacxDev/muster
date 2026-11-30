@@ -184,7 +184,7 @@ func pagePublishFrom(token string) string {
 // agent's or a session's.
 func pagePublishSender(owner, token int64) string {
 	if token > 0 {
-		return "api-token:" + strconv.FormatInt(token, 10)
+		return "api"
 	}
 	return "api-owner:" + strconv.FormatInt(owner, 10)
 }
