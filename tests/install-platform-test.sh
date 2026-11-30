@@ -37,7 +37,7 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 
 # --- a PATH with only the real tools install.sh uses, plus fakes -------------
 real="$work/real"; mkdir -p "$real"
-for t in sh tar gzip sed grep sha256sum mktemp rm mkdir cp chmod mv cat cut dirname date sleep sort head tail tr env ls wc printf; do
+for t in sh tar gzip sed grep sha256sum mktemp rm mkdir cp chmod mv ln cat cut dirname date sleep sort head tail tr env ls wc printf; do
   p="$(command -v "$t" 2>/dev/null)" || { echo "harness: $t is not on PATH" >&2; exit 2; }
   case "$p" in /*) ln -s "$p" "$real/$t" ;; esac
 done
@@ -72,15 +72,22 @@ esac'
 # Package managers and sudo exist only where a case puts them (opt/).
 opt="$work/opt"; mkdir -p "$opt"
 mkopt() { printf '#!/bin/sh\n%s\n' "$2" > "$opt/$1"; chmod +x "$opt/$1"; }
-# dpkg -i <file>: "installs" by copying the fixture program into $MUSTER_PACKAGE_BIN.
+# dpkg -i <file>: "installs" by copying the fixture program into
+# $MUSTER_PACKAGE_BIN — and, for the one-binary fixture's muster package (a
+# <name>.links file beside it), the muster-mirror symlink the real one ships.
 mkopt dpkg 'echo "dpkg $*" >> "$FAKE_LOG"; [ "$1" = -i ] || exit 0
-n=${2##*/}; n=${n%%_*}; cp "$FAKE_SRC/$n" "$MUSTER_PACKAGE_BIN/$n"'
+n=${2##*/}; n=${n%%_*}; cp "$FAKE_SRC/$n" "$MUSTER_PACKAGE_BIN/$n"
+[ ! -e "$FAKE_SRC/$n.links" ] || ln -sf "$n" "$MUSTER_PACKAGE_BIN/muster-mirror"'
 # rpm -q: $FAKE_INSTALLED or not installed; rpm -U ... <file>: "installs" like dpkg.
 mkopt rpm 'echo "rpm $*" >> "$FAKE_LOG"
 case "$1" in
   -q) [ -n "${FAKE_INSTALLED:-}" ] && { printf %s "$FAKE_INSTALLED"; exit 0; }; exit 1 ;;
-  -U) eval "f=\${$#}"; n=${f##*/}; n=${n%%_*}; cp "$FAKE_SRC/$n" "$MUSTER_PACKAGE_BIN/$n" ;;
+  -U) eval "f=\${$#}"; n=${f##*/}; n=${n%%_*}; cp "$FAKE_SRC/$n" "$MUSTER_PACKAGE_BIN/$n"
+      [ ! -e "$FAKE_SRC/$n.links" ] || ln -sf "$n" "$MUSTER_PACKAGE_BIN/muster-mirror" ;;
 esac'
+# A systemd user manager that answers: every call logged, each succeeds.
+mkopt systemctl-ok 'echo "systemctl $*" >> "$FAKE_LOG"; exit 0'
+mkopt launchctl 'echo "launchctl $*" >> "$FAKE_LOG"; exit 0'
 # dpkg-query -W: the installed version, $FAKE_INSTALLED ("2.0.0-1"), or not installed.
 mkopt dpkg-query '[ -n "${FAKE_INSTALLED:-}" ] && { printf %s "$FAKE_INSTALLED"; exit 0; }; exit 1'
 mkopt sudo-ok 'echo "sudo $*" >> "$FAKE_LOG"; [ "$1" = -n ] && shift; "$@"'
@@ -93,6 +100,7 @@ with() {
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
     case "$1" in
       sudo-ok|sudo-pw) ln -s "$opt/$1" "$casebin/sudo" ;;
+      systemd) ln -s "$opt/systemctl-ok" "$casebin/systemctl" ;;
       dpkg) ln -s "$opt/dpkg" "$casebin/dpkg"; ln -s "$opt/dpkg-query" "$casebin/dpkg-query" ;;
       *) ln -s "$opt/$1" "$casebin/$1" ;;
     esac
@@ -114,6 +122,28 @@ done
 # The same release before packages existed.
 relold="$work/rel-old"; mkdir -p "$relold"
 cp "$rel"/*.tar.gz "$relold/"; (cd "$relold" && sha256sum ./* | sed 's#  \./#  #' > checksums.txt)
+# A ONE-BINARY release (docs/design/three-components.md, PR 3): muster
+# answers `host -version` as muster-mirror does (and logs as muster-mirror
+# when run under that name); the muster-mirror archives hold the SAME program
+# under the old name; ONE package, muster, which ships the muster-mirror link.
+# ($rel above is a release from before it: its muster is the client only.)
+relone="$work/rel-one"; srcone="$work/src-one"; mkdir -p "$relone" "$srcone"
+cat > "$srcone/muster" <<'ONE'
+#!/bin/sh
+n=${0##*/}
+[ "$n" = muster ] && [ "$1" = host ] && { n=muster-mirror; shift; }
+echo "$n $*" >> "$FAKE_LOG"
+[ "$n" = muster-mirror ] && [ "$1" = -version ] && echo "muster-mirror 1.2.3 (tunnel protocol 2)"
+exit 0
+ONE
+chmod +x "$srcone/muster"; cp "$srcone/muster" "$srcone/muster-mirror"; : > "$srcone/muster.links"
+for o in linux darwin; do
+  for a in amd64 arm64; do
+    for n in muster muster-mirror; do tar -C "$srcone" -czf "$relone/${n}_${o}_${a}.tar.gz" "$n"; done
+  done
+done
+for a in amd64 arm64; do echo "deb muster $a" > "$relone/muster_linux_${a}.deb"; echo "rpm muster $a" > "$relone/muster_linux_${a}.rpm"; done
+(cd "$relone" && sha256sum ./* | sed 's#  \./#  #' > checksums.txt)
 
 fails=0; passes=0
 ok() { echo "PASS  $1"; passes=$((passes + 1)); }
@@ -157,6 +187,8 @@ run_install() {
   local s="$1" m="$2" r="$3"; shift 3
   home="$work/home-$RANDOM$RANDOM"; mkdir -p "$home/.config/muster-mirror" "$home/pkgbin"
   echo "tok-123" > "$home/.config/muster-mirror/token"; chmod 600 "$home/.config/muster-mirror/token"
+  # PREP: shell run first, in this case's fresh $home (an earlier install).
+  [ -z "${PREP:-}" ] || eval "$PREP"
   : > "$work/log"
   env -i HOME="$home" PATH="$casebin:$fake:$real" FAKE_LOG="$work/log" FAKE_S="$s" FAKE_M="$m" FAKE_REL="$r" FAKE_SRC="$work/src" \
     MUSTER_JOIN_URL=https://hub.example MUSTER_RELEASE_BASE=https://rel.example MUSTER_PACKAGE_BIN="$home/pkgbin" \
@@ -290,5 +322,75 @@ if [ "$rc" -ne 0 ] && grep -q 'muster_linux_amd64.deb does not match' "$work/out
   ok "a tampered package is refused before ANY package is installed"
 else bad "tampered package" "rc=$rc; calls: $(tr '\n' ';' < "$work/log")"; fi
 
+# --- 5. the one binary (docs/design/three-components.md, PR 3) ----------------
+# unit <home>: the ExecStart line of the systemd user unit install.sh wrote.
+unit() { sed -n 's/^ExecStart=//p' "$1/.config/systemd/user/muster-mirror.service" 2>/dev/null; }
+# A one-binary release: muster into MUSTER_BIN, muster-mirror a SYMLINK to it
+# (never a second download), and the user service runs `muster host`.
+with systemd --
+mb="$work/one-bin-$RANDOM"
+run_install Linux x86_64 "$relone" MUSTER_BIN="$mb"
+if [ "$rc" -eq 0 ] && [ -f "$mb/muster" ] && [ ! -L "$mb/muster" ] && [ "$(readlink "$mb/muster-mirror")" = muster ] &&
+   [ "$(unit "$home")" = "$mb/muster host" ] && ! grep -q 'muster-mirror_linux_amd64' "$work/log" &&
+   grep -q '^systemctl --user restart muster-mirror.service$' "$work/log" && grep -q "^muster doctor " "$work/log"; then
+  ok "one binary: muster installed, muster-mirror a symlink to it, the unit runs \`muster host\`"
+else bad "one binary (archives)" "rc=$rc; ExecStart=$(unit "$home"); muster-mirror -> $(readlink "$mb/muster-mirror" || echo 'not a symlink'); calls: $(tr '\n' ';' < "$work/log")"; fi
+# The symlink runs the host role: what a hook's `muster-mirror ask` reaches.
+if "$mb/muster-mirror" -version 2>/dev/null | grep -q '^muster-mirror 1.2.3 '; then ok "one binary: the installed muster-mirror link answers as the host"
+else bad "one binary: the muster-mirror link" "$(ls -l "$mb" 2>&1)"; fi
+
+# UPGRADE from the two-binary layout: an earlier install's muster-mirror is its
+# own file, its unit runs it, its settings hold a hand-added line. After: the
+# file is replaced by the symlink, the unit runs `muster host` and is
+# restarted, and the hand-added line is kept.
+mb="$work/up-bin-$RANDOM"
+PREP='mkdir -p "$mb" "$home/.config/systemd/user"
+printf "#!/bin/sh\necho old-mirror\n" > "$mb/muster-mirror"; chmod 755 "$mb/muster-mirror"
+printf "#!/bin/sh\necho old-cli\n" > "$mb/muster"; chmod 755 "$mb/muster"
+printf "[Service]\nExecStart=%s/muster-mirror\n" "$mb" > "$home/.config/systemd/user/muster-mirror.service"
+printf "%s\nMUSTER_MIRROR_URL=https://hub.example\nTMUX_TMPDIR=/run/hand-added\n" "# written by muster'"'"'s install.sh; edit freely, lines it does not own are kept" > "$home/.config/muster-mirror/env"'
+run_install Linux x86_64 "$relone" MUSTER_BIN="$mb"
+PREP=""
+if [ "$rc" -eq 0 ] && [ "$(readlink "$mb/muster-mirror")" = muster ] && ! grep -q old-cli "$mb/muster" &&
+   [ "$(unit "$home")" = "$mb/muster host" ] && grep -qx 'TMUX_TMPDIR=/run/hand-added' "$home/.config/muster-mirror/env" &&
+   grep -q '^systemctl --user restart muster-mirror.service$' "$work/log"; then
+  ok "upgrade from two binaries: muster-mirror becomes the symlink, ExecStart is rewritten to \`muster host\`, settings kept, restarted"
+else bad "upgrade from two binaries" "rc=$rc; ExecStart=$(unit "$home"); $(ls -l "$mb" 2>&1 | tr '\n' ';'); $(tail -3 "$work/out")"; fi
+
+# A release from BEFORE the one binary (a hub that old, joined): its muster is
+# the client only, so muster-mirror is installed as its own program and the
+# unit runs it. (An INVARIANT guard: install.sh did this before the change.)
+mb="$work/two-bin-$RANDOM"
+run_install Linux x86_64 "$rel" MUSTER_BIN="$mb"
+if [ "$rc" -eq 0 ] && [ -f "$mb/muster-mirror" ] && [ ! -L "$mb/muster-mirror" ] && [ "$(unit "$home")" = "$mb/muster-mirror" ] &&
+   grep -q 'muster-mirror_linux_amd64.tar.gz' "$work/log"; then
+  ok "older release (client-only muster): muster-mirror is its own program and the unit runs it"
+else bad "older release, two binaries" "rc=$rc; ExecStart=$(unit "$home"); $(ls -l "$mb" 2>&1 | tr '\n' ';')"; fi
+
+# Packages: a one-binary release has ONE package, muster (it ships the
+# muster-mirror link and replaces the old muster-mirror package); an older
+# release's two packages are installed as before, muster first.
+with dpkg sudo-ok systemd --
+run_install Linux aarch64 "$relone" MUSTER_PACKAGE=deb MUSTER_PACKAGE_SUDO=yes FAKE_SRC="$srcone"
+if [ "$rc" -eq 0 ] && grep -q '^sudo dpkg -i .*/muster_linux_arm64\.deb$' "$work/log" && ! grep -q 'muster-mirror_linux' "$work/log" &&
+   [ "$(unit "$home")" = "$home/pkgbin/muster host" ]; then
+  ok "MUSTER_PACKAGE=deb, one-binary release: only the muster package, the unit runs \`<pkgbin>/muster host\`"
+else bad "one package" "rc=$rc; ExecStart=$(unit "$home"); calls: $(tr '\n' ';' < "$work/log"); $(tail -3 "$work/out")"; fi
+run_install Linux aarch64 "$rel" MUSTER_PACKAGE=deb MUSTER_PACKAGE_SUDO=yes
+if [ "$rc" -eq 0 ] && [ "$(grep '^sudo dpkg -i' "$work/log" | sed 's#.*/##' | tr '\n' ' ')" = "muster_linux_arm64.deb muster-mirror_linux_arm64.deb " ] &&
+   [ "$(unit "$home")" = "$home/pkgbin/muster-mirror" ]; then
+  ok "MUSTER_PACKAGE=deb, older release: both packages, muster first, the unit runs muster-mirror"
+else bad "two packages" "rc=$rc; ExecStart=$(unit "$home"); calls: $(tr '\n' ';' < "$work/log")"; fi
+
+# macOS: the launchd agent runs `muster host` (two ProgramArguments).
+with launchctl --
+mb="$work/mac-bin-$RANDOM"
+run_install Darwin arm64 "$relone" MUSTER_BIN="$mb"
+plist="$home/Library/LaunchAgents/io.github.zacxdev.muster-mirror.plist"
+if [ "$rc" -eq 0 ] && grep -qF "<key>ProgramArguments</key><array><string>$mb/muster</string><string>host</string></array>" "$plist" 2>/dev/null &&
+   [ "$(readlink "$mb/muster-mirror")" = muster ] && grep -q '^launchctl bootstrap ' "$work/log"; then
+  ok "macOS, one binary: the launchd agent runs \`muster host\`, muster-mirror a symlink"
+else bad "macOS one binary" "rc=$rc; $(grep ProgramArguments "$plist" 2>&1); calls: $(tr '\n' ';' < "$work/log")"; fi
+
 echo "install-platform-test: $passes passed, $fails failed"
-[ "$fails" -eq 0 ] && [ "$passes" -ge 43 ]
+[ "$fails" -eq 0 ] && [ "$passes" -ge 50 ]

@@ -518,15 +518,20 @@ class FrontDoor(unittest.TestCase):
         ])
         # ...and the newer formats: a dropped Windows zip, package, formula or
         # manifest is each reported, and a Windows mirror nobody builds is too.
-        dropped = (section.replace("`muster_windows_<arch>.zip`", "").replace("`muster-mirror_linux_<arch>.rpm`", "")
-                   .replace("`muster.rb`", "").replace("`muster.json`", "") + "\n`muster-mirror_windows_<arch>.zip`\n")
+        # (Since the one binary there is no muster-mirror package: the README
+        # offering one is reported too.)
+        dropped = (section.replace("`muster_windows_<arch>.zip`", "").replace("`muster_linux_<arch>.rpm`", "")
+                   .replace("`muster.rb`", "").replace("`muster.json`", "") +
+                   "\n`muster-mirror_windows_<arch>.zip`\n`muster-mirror_linux_<arch>.deb`\n")
         self.assertEqual(install_table_drift(dropped, contract), [
+            "the README offers muster-mirror_linux_amd64.deb, which no release builds",
+            "the README offers muster-mirror_linux_arm64.deb, which no release builds",
             "the README offers muster-mirror_windows_amd64.zip, which no release builds",
             "the README offers muster-mirror_windows_arm64.zip, which no release builds",
-            "a release builds muster-mirror_linux_amd64.rpm, which the README's install options do not name",
-            "a release builds muster-mirror_linux_arm64.rpm, which the README's install options do not name",
             "a release builds muster.json, which the README's install options do not name",
             "a release builds muster.rb, which the README's install options do not name",
+            "a release builds muster_linux_amd64.rpm, which the README's install options do not name",
+            "a release builds muster_linux_arm64.rpm, which the README's install options do not name",
             "a release builds muster_windows_amd64.zip, which the README's install options do not name",
             "a release builds muster_windows_arm64.zip, which the README's install options do not name",
         ])

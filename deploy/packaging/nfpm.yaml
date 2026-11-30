@@ -1,17 +1,27 @@
-# The .deb and .rpm packages of the muster CLI and muster-mirror (linux amd64
-# and arm64). ONE template for both programs and both formats:
-# scripts/release-build.sh fills in the @PLACEHOLDERS@ per package and runs
-# `nfpm package` once per (program, arch, format). Not run by hand;
-# `make release-dry-run` builds them.
+# The .deb and .rpm package of muster (linux amd64 and arm64): the one binary
+# (the client, `muster host` and `muster server`) as /usr/bin/muster, and
+# /usr/bin/muster-mirror, a symlink to it (a binary invoked as muster-mirror
+# runs `muster host`: every unit file and Claude Code hook that names
+# muster-mirror keeps working). scripts/release-build.sh fills in the
+# @PLACEHOLDERS@ and runs `nfpm package` once per (arch, format). Not run by
+# hand; `make release-dry-run` builds them.
 #
-#   @NAME@         muster | muster-mirror
 #   @ARCH@         amd64 | arm64 (nfpm names it x86_64/aarch64 inside an rpm)
 #   @VERSION@      X.Y.Z, the release
-#   @BIN@          the built binary, installed as /usr/bin/@NAME@
+#   @BIN@          the built binary, installed as /usr/bin/muster
 #   @LICENSE@      the repository's LICENSE
-#   @DESCRIPTION@  one line
 #
-# The line marked `# mirror-only` is dropped for the CLI.
+# 🔴 IT TAKES OVER FROM THE muster-mirror PACKAGE, which releases before the
+# one binary published (docs/design/three-components.md, PR 3). It provides
+# muster-mirror, and replaces it: a deb declares Replaces + Conflicts (dpkg
+# then removes muster-mirror when this package is installed, instead of
+# refusing to overwrite its /usr/bin/muster-mirror), an rpm Obsoletes it (nfpm
+# writes `replaces` as Obsoletes; `rpm -U` erases it in the same
+# transaction). UNVERSIONED on purpose: no release builds a muster-mirror
+# package any more, so every one installed is an older one — and a versioned
+# bound (`<< @VERSION@`) would not see a real one from the dry run's placeholder
+# 0.0.0. CI's release-dry-run installs a release's two old packages, then this
+# one, on Debian and Fedora.
 #
 # 🔴 tmux is RECOMMENDED, NOT A HARD DEPENDENCY: `dpkg -i` and `rpm -U` resolve
 # no dependencies, so a `depends` would refuse the install on a machine without
@@ -21,7 +31,7 @@
 # SOURCE_DATE_EPOCH (release-build.sh sets it to the commit's time), so the
 # same commit builds the same bytes — release-publish.sh refuses to replace a
 # published asset with different ones.
-name: "@NAME@"
+name: muster
 arch: "@ARCH@"
 platform: linux
 version: "@VERSION@"
@@ -33,8 +43,13 @@ maintainer: "muster maintainers <https://github.com/ZacxDev/muster>"
 vendor: muster
 homepage: https://github.com/ZacxDev/muster
 license: MIT
-description: "@DESCRIPTION@"
-recommends: [tmux] # mirror-only
+description: "muster: the client, the host daemon (muster host, also run as muster-mirror) and the server"
+recommends: [tmux]
+provides: [muster-mirror]
+replaces: [muster-mirror]
+overrides:
+  deb:
+    conflicts: [muster-mirror]
 # 🔴 A FIXED BUILD HOST. Left empty, nfpm writes the building machine's
 # hostname into every rpm: a different value on each runner (so a re-run
 # builds different bytes) and the name of whatever machine built it.
@@ -42,10 +57,13 @@ rpm:
   buildhost: muster-release
 contents:
   - src: "@BIN@"
-    dst: "/usr/bin/@NAME@"
+    dst: /usr/bin/muster
     file_info:
       mode: 0755
+  - src: muster
+    dst: /usr/bin/muster-mirror
+    type: symlink
   - src: "@LICENSE@"
-    dst: "/usr/share/doc/@NAME@/LICENSE"
+    dst: /usr/share/doc/muster/LICENSE
     file_info:
       mode: 0644

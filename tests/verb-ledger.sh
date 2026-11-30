@@ -15,7 +15,7 @@
 # relationship, which neither side's own tests can see.
 #
 # It is also what makes the claim checkable for a consumer who has only the
-# artefact: run it against `$(nix build .#muster-cli)/bin/muster`.
+# artefact: run it against `$(nix build .#muster)/bin/muster`.
 #
 # 🔴 EXACT EQUALITY, AND IT FAILS WHEN THE SET GROWS *OR* SHRINKS. A `>=` check
 # would accept a binary that had gained the whole of the upstream CLI's other

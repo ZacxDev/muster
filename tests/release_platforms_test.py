@@ -78,11 +78,18 @@ class Platforms(unittest.TestCase):
     def test_the_matrix_has_what_was_decided(self):
         built = built_assets(BUILD.read_text())
         for a in ("muster_windows_amd64.zip", "muster_windows_arm64.zip",
-                  "muster_linux_amd64.deb", "muster-mirror_linux_arm64.rpm",
+                  "muster_linux_amd64.deb", "muster_linux_arm64.rpm",
+                  "muster-mirror_linux_amd64.tar.gz", "muster-mirror_darwin_arm64.tar.gz",
                   "muster.rb", "muster-mirror.rb", "muster.json"):
             self.assertIn(a, built)
         self.assertEqual([a for a in built if a.startswith("muster-mirror_windows")], [],
                          "muster-mirror needs tmux: no Windows build")
+        # The one binary (docs/design/three-components.md, PR 3): ONE package,
+        # muster, which provides and replaces muster-mirror. The legacy
+        # muster-mirror_* archives stay for the deprecation period, as the
+        # one binary under the old name; no muster-mirror package is built.
+        self.assertEqual(sorted(a for a in built if a.startswith("muster-mirror_") and not a.endswith(".tar.gz")), [],
+                         "no muster-mirror package: the muster package replaces it")
 
     def test_parser_sees_a_difference(self):
         # CONTROL: the comparison above can go red. A row's cell dropped from

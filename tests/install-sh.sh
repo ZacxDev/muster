@@ -16,6 +16,16 @@
 #   * the first run exits 0 (its doctor passed); muster-mirror's user service
 #     is active; this machine's mirror is connected; the stack answers on the
 #     compose file's own port (8105);
+#   * the one binary (docs/design/three-components.md, PR 3): ~/.local/bin/
+#     muster-mirror is a symlink to muster, the unit's ExecStart is `muster
+#     host`, and the process it started is exactly that;
+#   * an UPGRADE from the two-binary layout (release 0.310.0's own
+#     muster-mirror as its own file, the unit running it): a re-run swaps in
+#     the symlink, rewrites ExecStart, restarts and connects, keeping the
+#     settings and the token;
+#   * release 0.310.0's own install.sh, JOINING this hub, installs the legacy
+#     muster-mirror archive (the one binary under the old name), and it runs
+#     and connects;
 #   * the muster CLI works with no flags (`muster whoami`): the run wrote
 #     ~/.muster/muster.env, mode 600;
 #   * a second run exits 0 and changes nothing: the same sign-in password,
@@ -105,6 +115,16 @@ grep -q 'PASS  sign-in' /tmp/install-1.log || fail "the doctor did not PASS sign
 pw1="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret ui-password')"
 grep -qF -- "$pw1" /tmp/install-1.log || fail "the first run did not print the sign-in password"
 echo "ok   first run: exit 0, doctor passed, muster-mirror.service active and connected, password shown"
+# The one binary (docs/design/three-components.md, PR 3): muster-mirror is a
+# symlink to muster, and the unit runs `muster host` — the process the unit
+# started is muster with argv[1] host.
+[ "$(as "$U" 'readlink ~/.local/bin/muster-mirror')" = muster ] || fail "~/.local/bin/muster-mirror is not a symlink to muster"
+exec_start() { as "$1" 'sed -n "s/^ExecStart=//p" ~/.config/systemd/user/muster-mirror.service'; }
+[ "$(exec_start "$U")" = "/home/$U/.local/bin/muster host" ] || fail "the unit's ExecStart is '$(exec_start "$U")', want ~/.local/bin/muster host"
+main_cmdline() { local p; p="$(as "$1" 'systemctl --user show -p MainPID --value muster-mirror.service')"; [ -n "$p" ] && [ "$p" != 0 ] && sudo cat "/proc/$p/cmdline" | tr '\0' ' '; }
+[ "$(main_cmdline "$U")" = "/home/$U/.local/bin/muster host " ] || fail "the service's process is '$(main_cmdline "$U")', want muster host"
+as "$U" '~/.local/bin/muster-mirror -version' | grep -q '^muster-mirror 0\.0\.0 ' || fail "muster-mirror -version (the symlink) is not the host role at 0.0.0"
+echo "ok   one binary: muster-mirror is a symlink to muster; the service runs \`muster host\`"
 # Neither the server nor the mirror this test started sends a usage ping:
 # each says so in its own log (the line its own decision prints).
 # 🔴 CAPTURED, THEN GREPPED: under pipefail, `logs | grep -q` fails whenever
@@ -151,6 +171,35 @@ calls="$(grep -c '/mirror/host' "$argv" || true)"
 [ "$calls" -ge 2 ] || fail "positive control: the curl shim logged $calls /mirror/host call(s), want the token check and the connect wait"
 if grep -qF -- "$tok" "$argv"; then fail "the mirror token is on curl's command line: $(grep -F -- "$tok" "$argv" | head -1 | sed "s/$tok/<token>/")"; fi
 echo "ok   the mirror token is never in curl's argv ($calls token-authenticated calls logged, none carries it)"
+
+# --- an upgrade from the TWO-BINARY layout ----------------------------------------
+# What a host installed before the one binary has: release OLD_RELEASE's own
+# muster-mirror program (downloaded, checked against that release's
+# checksums.txt) as ~/.local/bin/muster-mirror, and a unit whose ExecStart runs
+# it. A re-run must swap in the symlink, rewrite ExecStart to `muster host`,
+# restart it and connect, keeping every settings line and the token.
+OLD_RELEASE=0.310.0
+old="$(mktemp -d)"; chmod 755 "$old"
+curl -fsSL -o "$old/checksums.txt" "https://github.com/ZacxDev/muster/releases/download/v$OLD_RELEASE/checksums.txt"
+curl -fsSL -o "$old/muster-mirror_linux_amd64.tar.gz" "https://github.com/ZacxDev/muster/releases/download/v$OLD_RELEASE/muster-mirror_linux_amd64.tar.gz"
+(cd "$old" && sha256sum --check --ignore-missing --quiet checksums.txt) || fail "release $OLD_RELEASE's muster-mirror archive does not match its checksums.txt"
+tar -xzf "$old/muster-mirror_linux_amd64.tar.gz" -C "$old" muster-mirror && chmod 755 "$old/muster-mirror"
+as "$U" "cp --remove-destination $old/muster-mirror ~/.local/bin/muster-mirror &&
+  sed -i 's#^ExecStart=.*#ExecStart=/home/$U/.local/bin/muster-mirror#' ~/.config/systemd/user/muster-mirror.service &&
+  systemctl --user daemon-reload && systemctl --user restart muster-mirror.service"
+as "$U" 'test -f ~/.local/bin/muster-mirror && ! test -L ~/.local/bin/muster-mirror' || fail "could not set up the two-binary layout"
+[ "$(main_cmdline "$U")" = "/home/$U/.local/bin/muster-mirror " ] || fail "the old layout's service runs '$(main_cmdline "$U")', want ~/.local/bin/muster-mirror"
+as "$U" '~/.local/bin/muster-mirror -version' | grep -q "^muster-mirror $OLD_RELEASE" || fail "the old layout's muster-mirror is not release $OLD_RELEASE's"
+one_liner "$U" > /tmp/install-up.log 2>&1 || { cat /tmp/install-up.log; fail "the upgrade from two binaries exited non-zero"; }
+[ "$(as "$U" 'readlink ~/.local/bin/muster-mirror')" = muster ] || fail "after the upgrade ~/.local/bin/muster-mirror is not a symlink to muster"
+[ "$(exec_start "$U")" = "/home/$U/.local/bin/muster host" ] || fail "after the upgrade ExecStart is '$(exec_start "$U")'"
+[ "$(as "$U" 'systemctl --user is-active muster-mirror.service')" = active ] || fail "after the upgrade muster-mirror.service is not active"
+[ "$(main_cmdline "$U")" = "/home/$U/.local/bin/muster host " ] || fail "after the upgrade the service runs '$(main_cmdline "$U")', want muster host"
+curl -fsS -H "Authorization: Bearer $tok" http://127.0.0.1:8105/mirror/host | grep -q '"online":true' || fail "after the upgrade this machine is not connected"
+[ "$(as "$U" 'cat ~/.config/muster-mirror/token')" = "$tok" ] || fail "the upgrade replaced the mirror token"
+as "$U" 'grep -qx MUSTER_MIRROR_INTERACTIVE=0 ~/.config/muster-mirror/env' || fail "the upgrade dropped a hand-added settings line"
+grep -q 'PASS  this-host' /tmp/install-up.log || fail "after the upgrade the doctor did not PASS this-host"
+echo "ok   upgrade from two binaries (release $OLD_RELEASE's muster-mirror): the symlink, ExecStart=muster host, restarted, connected, settings and token kept"
 
 # --- refusals, each changing nothing ----------------------------------------------
 # The containers by id, name and state: a recreated or restarted one differs.
@@ -219,4 +268,27 @@ else
   echo "SKIP crash-loop reason line: this runner keeps no journal for user units (positive control found 0 lines); named in ${took}s"
 fi
 as "$U3" 'systemctl --user disable --now muster-mirror.service' >/dev/null 2>&1 || true
+
+# --- an OLDER install.sh joining this hub (the legacy archive) -------------------
+# Release OLD_RELEASE's own install.sh (checked against its checksums.txt),
+# joining: it asks the hub for its release (0.0.0, served here) and downloads
+# muster-mirror_<os>_<arch>.tar.gz, which now holds the one binary under the
+# old name. It must install, run as muster-mirror (the host role, by argv[0])
+# and connect.
+U4=muster-install-oldjoin
+fresh_user "$U4"
+curl -fsSL -o "$old/install.sh" "https://github.com/ZacxDev/muster/releases/download/v$OLD_RELEASE/install.sh"
+(cd "$old" && sha256sum --check --ignore-missing --quiet checksums.txt) || fail "release $OLD_RELEASE's install.sh does not match its checksums.txt"
+chmod 644 "$old/install.sh"
+otok="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server mirror token create oldjoiner')"
+[ -n "$otok" ] || fail "could not mint the old installer's token"
+printf '%s\n' "$otok" | as "$U4" 'mkdir -p ~/.config/muster-mirror && chmod 700 ~/.config/muster-mirror && umask 077 && cat > ~/.config/muster-mirror/token'
+as "$U4" "MUSTER_JOIN_URL=http://localhost:8105 MUSTER_MIRROR_HOST=oldjoiner sh $old/install.sh" > /tmp/install-9.log 2>&1 ||
+  { cat /tmp/install-9.log; fail "release $OLD_RELEASE's install.sh, joining this hub, exited non-zero"; }
+[ "$(as "$U4" 'systemctl --user is-active muster-mirror.service')" = active ] || fail "the old installer's muster-mirror.service is not active"
+[ "$(main_cmdline "$U4")" = "/home/$U4/.local/bin/muster-mirror " ] || fail "the old installer's service runs '$(main_cmdline "$U4")'"
+as "$U4" '~/.local/bin/muster-mirror -version' | grep -q '^muster-mirror 0\.0\.0 ' || fail "the legacy archive's muster-mirror is not the one binary at 0.0.0"
+curl -fsS -H "Authorization: Bearer $otok" http://127.0.0.1:8105/mirror/host | grep -q '"online":true' || fail "the old installer's machine is not connected"
+as "$U4" 'systemctl --user disable --now muster-mirror.service' >/dev/null 2>&1 || true
+echo "ok   release $OLD_RELEASE's install.sh joins this hub: the legacy archive's one binary runs as muster-mirror and connects"
 echo "install-sh: PASS"

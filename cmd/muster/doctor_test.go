@@ -765,6 +765,24 @@ func TestDoctorMirrorServiceWithoutSystemd(t *testing.T) {
 	}
 }
 
+// TestDoctorMirrorByHandRunsThisBinarysHostRole: in a build with the host
+// role (the one binary), the by-hand command runs THIS binary as `muster
+// host`, even with a muster-mirror beside it or on PATH; a build without it
+// (the client-only one) falls back to muster-mirror as before.
+func TestDoctorMirrorByHandRunsThisBinarysHostRole(t *testing.T) {
+	onPath := func(string) (string, error) { return "/opt/mm/bin/muster-mirror", nil }
+	exe := func() (string, error) { return "/opt/one/bin/muster", nil }
+	withHost := &app{roles: map[string]roleMain{roleHost: func([]string) int { return 0 }}}
+	d := &doctorRun{a: withHost, mirrorEnv: "/srv/mm/env", sys: doctorSystem{lookPath: onPath, executable: exe}}
+	if got, want := d.mirrorByHand(), `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "/opt/one/bin/muster" host'`; got != want {
+		t.Errorf("with the host role: mirrorByHand() = %s\nwant %s", got, want)
+	}
+	d.a = &app{}
+	if got, want := d.mirrorByHand(), `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`; got != want {
+		t.Errorf("client-only: mirrorByHand() = %s\nwant %s", got, want)
+	}
+}
+
 // TestDoctorMirrorByHand: the by-hand command reads the settings file
 // --mirror-env names (the default's ~ spelled $HOME, which the inner shell
 // expands) and runs the muster-mirror on PATH, else install.sh's
