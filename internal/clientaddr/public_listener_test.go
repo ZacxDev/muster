@@ -65,8 +65,8 @@ func TestOnlyOnPublicListenersBelievesTheHeaderOnlyThere(t *testing.T) {
 				t.Errorf("%s, %s: %q, want %q", h, c.name, got, c.want)
 			}
 		}
-		if base.PublicListenersOnly() || !only.PublicListenersOnly() {
-			t.Errorf("%s: PublicListenersOnly %v/%v, want false/true", h, base.PublicListenersOnly(), only.PublicListenersOnly())
+		if base.publicListenersOnly || !only.publicListenersOnly {
+			t.Errorf("%s: publicListenersOnly %v/%v, want false/true (the copy must not change the base)", h, base.publicListenersOnly, only.publicListenersOnly)
 		}
 	}
 	// A nil policy stays nil (strict everywhere), and the copy leaves the base alone.
@@ -88,7 +88,7 @@ func TestTheMarkSurvivesWithLog(t *testing.T) {
 			t.Fatalf("WithLog dropped the restriction: %q", got)
 		}
 	}
-	if len(lines) != 1 || !strings.Contains(lines[0], "this listener is not the browser listener") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "this listener is not a public listener") {
 		t.Fatalf("log lines %q, want one naming the listener", lines)
 	}
 }

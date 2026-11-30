@@ -106,8 +106,8 @@ func TestThePublicPagesListenerKeepsTheClientAddressRight(t *testing.T) {
 	}
 	// The same with the policy a deployment with a browser listener runs
 	// (believed on the public listeners only): this listener is one of them.
-	for _, policy := range []*clientaddr.Policy{policy, policy.OnlyOnPublicListeners()} {
-		t.Run(fmt.Sprintf("public listeners only %v", policy.PublicListenersOnly()), func(t *testing.T) {
+	for i, policy := range []*clientaddr.Policy{policy, policy.OnlyOnPublicListeners()} {
+		t.Run(fmt.Sprintf("public listeners only %v", i == 1), func(t *testing.T) {
 			var buf bytes.Buffer
 			s, _ := linkServer(t, policy, &buf)
 			public := PagesPublicSurface(s.Handler(), policy.Header())

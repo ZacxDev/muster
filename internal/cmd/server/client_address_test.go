@@ -98,7 +98,7 @@ func TestClientAddressSettings(t *testing.T) {
 	// and the three listeners share one.
 	for _, name := range []string{"main", "connect", "browser"} {
 		on, onLog := build("192.0.2.0/24", "x-forwarded-for")
-		if !strings.Contains(onLog.String(), "client address: TRUSTED PROXIES on the browser listener only (every other listener: the TCP peer, whatever the peer) — when the TCP peer is in 192.0.2.0/24") {
+		if !strings.Contains(onLog.String(), "client address: TRUSTED PROXIES on the public listeners only (browser, public pages; every other listener: the TCP peer, whatever the peer) — when the TCP peer is in 192.0.2.0/24") {
 			t.Fatalf("banner with both set: no TRUSTED PROXIES line:\n%s", onLog)
 		}
 		get(listeners(on)[name], "CF-Connecting-IP", "198.51.100.7")
@@ -107,7 +107,7 @@ func TestClientAddressSettings(t *testing.T) {
 		// do not read one (client_address_listener_test.go drives the values).
 		want := "trusted proxy 192.0.2.1 sent CF-Connecting-IP but no usable X-Forwarded-For"
 		if name != "browser" {
-			want = "ignored CF-Connecting-IP from trusted proxy 192.0.2.1: this listener is not the browser listener"
+			want = "ignored CF-Connecting-IP from trusted proxy 192.0.2.1: this listener is not a public listener"
 		}
 		if !strings.Contains(onLog.String(), want) {
 			t.Errorf("%s listener: the trusted policy did not reach the handler (want %q):\n%s", name, want, onLog)

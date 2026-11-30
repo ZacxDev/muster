@@ -98,7 +98,7 @@ func TestTheMainPortCountsATrustedPeerItselfWhateverItsHeaderSays(t *testing.T) 
 	if strings.Contains(logs.String(), "attempt from 198.51.100.") {
 		t.Fatalf("main port: a spoofed address reached the limit's log:\n%s", logs)
 	}
-	if !strings.Contains(logs.String(), "ignored CF-Connecting-IP from trusted proxy "+listenerTestPeer+": this listener is not the browser listener") {
+	if !strings.Contains(logs.String(), "ignored CF-Connecting-IP from trusted proxy "+listenerTestPeer+": this listener is not a public listener") {
 		t.Errorf("main port: no line saying the header was ignored on this listener:\n%s", logs)
 	}
 }
@@ -108,7 +108,7 @@ func TestTheConnectPortIgnoresATrustedPeersHeader(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/health", nil)
 	r.Header.Set("CF-Connecting-IP", "198.51.100.7")
 	a.connect.Handler.ServeHTTP(httptest.NewRecorder(), r)
-	if !strings.Contains(logs.String(), "ignored CF-Connecting-IP from trusted proxy "+listenerTestPeer+": this listener is not the browser listener") {
+	if !strings.Contains(logs.String(), "ignored CF-Connecting-IP from trusted proxy "+listenerTestPeer+": this listener is not a public listener") {
 		t.Fatalf("connect port: the trusted peer's header was not refused there:\n%s", logs)
 	}
 }
@@ -128,8 +128,8 @@ func TestTheBrowserListenerBelievesATrustedPeersHeader(t *testing.T) {
 	if !strings.Contains(logs.String(), addressRefusal("203.0.113.9")) {
 		t.Fatalf("browser listener: the header's client was not the address counted:\n%s", logs)
 	}
-	if !strings.Contains(logs.String(), "TRUSTED PROXIES on the browser listener only") {
-		t.Errorf("banner: the boot line does not say the header is believed on the browser listener only:\n%s", logs)
+	if !strings.Contains(logs.String(), "TRUSTED PROXIES on the public listeners only") {
+		t.Errorf("banner: the boot line does not say the header is believed on the public listeners only:\n%s", logs)
 	}
 }
 

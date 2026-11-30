@@ -24,14 +24,20 @@
 // append it ($proxy_add_x_forwarded_for). docs/configuration.md has the
 // recipes.
 //
-// 🔴 WITH A HEADER LISTENER, THE HEADER IS BELIEVED ON IT AND NOWHERE ELSE.
-// A deployment that fronts its public listener with a proxy must trust the
-// proxy's address range, and in a cluster that is often a whole pod CIDR: every
-// other pod in it could then reach the machine port and choose its own address
-// in every per-address limit and audit row. OnlyOnPublicListeners makes the
-// header count only on a request a listener marked with PublicListener (the
-// browser listener; muster-server applies it whenever MUSTER_BROWSER_PORT is
-// set); every other listener answers the TCP peer, whatever the peer.
+// 🔴 RESTRICTED, THE HEADER IS BELIEVED ON THE PUBLIC LISTENERS AND NOWHERE
+// ELSE. A deployment that fronts its public listener with a proxy must trust
+// the proxy's address range, and in a cluster that can be a whole pod CIDR:
+// every other pod in it could then reach the machine port and choose its own
+// address in every per-address limit and audit row. OnlyOnPublicListeners
+// makes the header count only on a request a listener marked with
+// PublicListener (muster-server's browser and public pages listeners; it
+// applies the restriction whenever MUSTER_BROWSER_PORT is set); every other
+// listener answers the TCP peer, whatever the peer.
+//
+// ⚠ IT DOES NOT MAKE A WIDE RANGE SAFE ON THE PUBLIC LISTENERS THEMSELVES: any
+// trusted peer that can reach one still names its own address there. A range
+// wider than the proxy is safe only when nothing else can reach them (a
+// NetworkPolicy); docs/configuration.md says so.
 //
 // The package is a leaf: the standard library only.
 package clientaddr
@@ -198,10 +204,6 @@ func (p *Policy) OnlyOnPublicListeners() *Policy {
 	return &c
 }
 
-// PublicListenersOnly reports whether p believes its header only on a
-// PublicListener's requests.
-func (p *Policy) PublicListenersOnly() bool { return p != nil && p.publicListenersOnly }
-
 type publicListenerKey struct{}
 
 // PublicListener marks every request h serves as having arrived on a listener
@@ -255,7 +257,7 @@ func (p *Policy) Describe() string {
 	}
 	where := "on every listener"
 	if p.publicListenersOnly {
-		where = "on the browser listener only (every other listener: the TCP peer, whatever the peer)"
+		where = "on the public listeners only (browser, public pages; every other listener: the TCP peer, whatever the peer)"
 	}
 	return fmt.Sprintf("client address: TRUSTED PROXIES %s — when the TCP peer is in %s (%s), %s of %s (%s); "+
 		"from any other peer, the TCP peer, and every forwarding header is ignored",
@@ -276,8 +278,8 @@ func (p *Policy) Resolve(r *http.Request) string {
 		// machine port, the connect port): the peer, and the header is not read.
 		if names := forwardingIn(r.Header); p.logf != nil && len(names) > 0 {
 			p.offListener.do(p.now(), func(suppressed int) {
-				p.logf("client address: ignored %s from trusted proxy %s: this listener is not the browser listener, "+
-					"so the TCP peer is the client%s", strings.Join(names, ", "), peer, suppressedNote(suppressed))
+				p.logf("client address: ignored %s from trusted proxy %s: this listener is not a public listener "+
+					"(browser, public pages), so the TCP peer is the client%s", strings.Join(names, ", "), peer, suppressedNote(suppressed))
 			})
 		}
 		return peer.String()
