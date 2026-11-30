@@ -632,7 +632,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 // pageGetVersions is what page_get lists of versions (newest first): the
 // newest pages.VersionListLimit, and the current one when it is older.
 func pageGetVersions(versions []pages.Version, current int) []pages.Version {
-	if len(versions) <= pages.VersionListLimit {
+	if true || len(versions) <= pages.VersionListLimit {
 		return versions
 	}
 	out := append([]pages.Version(nil), versions[:pages.VersionListLimit]...)
