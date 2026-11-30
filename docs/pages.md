@@ -447,8 +447,11 @@ of your pages), `/tasks?x=1` or `/a#b`. Every other address is shown as the
 text it was written as: `//host/…` and `/\host…` (a browser reads each as
 another host), `javascript:`, `data:`, `mailto:` and every other scheme, and a
 path without its leading `/`. A bare address in the text is linked only when
-it is `http(s)`; a bare `/path` stays text. Chat messages, task bodies and
-comments are drawn by the same renderer and follow the same rules.
+it is `http(s)`; a bare `/path` stays text. A link opens in a new tab — in
+your own view, in a session's panel and through a share link alike, since all
+three draw the page in the same frame ([what a viewer
+sees](#what-a-viewer-sees)). Chat messages, task bodies and comments are drawn
+by the same renderer and follow the same rules.
 
 A path names this server for everyone who reads the page, a link's viewer
 included — and `/pages/12/view` is **your** view of that page, behind
@@ -1172,7 +1175,7 @@ display name, when set; no muster mark) and the page's title in [one slim
 header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly:
 
 ```
-Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 X-Content-Type-Options: nosniff
 X-Frame-Options: SAMEORIGIN
 Referrer-Policy: no-referrer
@@ -1183,7 +1186,11 @@ Cache-Control: no-store
 
 The `sandbox` is an HTTP header, so the page has an opaque origin even when
 it is opened directly: its script is never muster's, cannot read a muster
-cookie, and its requests carry `Origin: null`. It reaches muster only by
+cookie, and its requests carry `Origin: null`. A link in the page opens in a
+new tab, unsandboxed (`allow-popups allow-popups-to-escape-sandbox`); page
+script still cannot navigate the viewer's own tab away (no
+`allow-top-navigation` of any kind), and can open a new tab only from the
+viewer's click (the browser's popup blocking). It reaches muster only by
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the

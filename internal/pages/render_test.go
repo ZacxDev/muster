@@ -13,7 +13,7 @@ import (
 // a missing sandbox) is a red test, not a review comment.
 func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	want := map[string]string{
-		"Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+		"Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
 			"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
 		"X-Content-Type-Options":       "nosniff",
 		"X-Frame-Options":              "SAMEORIGIN",
@@ -39,6 +39,41 @@ func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	}
 	if strings.Contains(ContentCSP, "allow-same-origin") || !strings.HasPrefix(ContentCSP, "sandbox ") {
 		t.Errorf("ContentCSP lost its sandbox: %s", ContentCSP)
+	}
+}
+
+// TestThePageFrameOpensLinksInANewTabButNeverMovesTheViewersTab pins the
+// content's sandbox flags, in BOTH places a browser reads them (the frame's
+// attribute and the header; it applies their intersection): exactly scripts,
+// forms and unsandboxed new tabs. Each forbidden flag is its own check, so a
+// mutant that adds one names it.
+func TestThePageFrameOpensLinksInANewTabButNeverMovesTheViewersTab(t *testing.T) {
+	const want = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+	m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
+		Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"}))
+	if m == nil {
+		t.Fatal("the shell draws no page frame with a sandbox attribute")
+	}
+	csp := ContentHeaders()["Content-Security-Policy"]
+	header := strings.TrimPrefix(strings.SplitN(csp, ";", 2)[0], "sandbox ")
+	for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
+		flags := " " + got + " "
+		for _, need := range []string{"allow-popups", "allow-popups-to-escape-sandbox"} {
+			if !strings.Contains(flags, " "+need+" ") {
+				t.Errorf("%s lacks %s: a link in a page cannot open its new tab (%q)", where, need, got)
+			}
+		}
+		if strings.Contains(got, "allow-top-navigation") {
+			t.Errorf("%s allows top navigation: page script could move the viewer's tab away (%q)", where, got)
+		}
+		for _, never := range []string{"allow-same-origin", "allow-modals", "allow-downloads"} {
+			if strings.Contains(flags, " "+never+" ") {
+				t.Errorf("%s has %s (%q)", where, never, got)
+			}
+		}
+		if got != want {
+			t.Errorf("%s = %q, want exactly %q", where, got, want)
+		}
 	}
 }
 
@@ -502,7 +537,7 @@ func TestTheShellHidesItsHeaderOnlyByTheRules(t *testing.T) {
 func TestTheShellDrawsBrandingAndTheSandboxedFrame(t *testing.T) {
 	out := Shell(ShellView{Title: `T <x>`, BrandName: `Acme <b>`, BrandLogo: "/brand/logo.png?v=e1", FrameSrc: "/s/TOKEN/content", Base: "/s/TOKEN", Nonce: "N1"})
 	for _, want := range []string{`<img src="/brand/logo.png?v=e1" alt="" data-brand-logo>`, `data-brand-name>Acme &lt;b&gt;</span>`,
-		`<span class="t" data-page-title title="T &lt;x&gt;">T &lt;x&gt;</span>`, `src="/s/TOKEN/content" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"`,
+		`<span class="t" data-page-title title="T &lt;x&gt;">T &lt;x&gt;</span>`, `src="/s/TOKEN/content" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"`,
 		`<script nonce="N1">`, `<meta name="referrer" content="no-referrer">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("shell lacks %q", want)

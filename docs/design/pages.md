@@ -24,7 +24,7 @@ questions, upload things, fill out a form etc."*
 | Who makes one | An agent, with MCP tools on both agent doors (`POST /mcp` and `POST /mirror/mcp`): `page_create`, `page_update`, `page_get`, `page_list`, `page_share_request`, `page_responses`, `page_link_revoke`. **As built:** a mirrored *opencode* session's narrower set (attention and task tools only, #595) does not include them |
 | Who sees it | Its owner, signed in, at any time (their own view, `/pages/{id}/view`, where what they send is recorded as theirs). Anyone else only through a **share link**: `/s/<token>`, 256 random bits, revocable |
 | Making a link | An agent **asks**; the owner **approves** it on the Asks page or their phone (an attention ask, owner's door only). The owner can also mint and revoke links on the Pages screen |
-| Serving | From muster's own host. The page's bytes are served at `/s/<token>/content` with `Content-Security-Policy: sandbox allow-scripts allow-forms; …` as an **HTTP header** (an opaque origin even on direct navigation), framed by a thin muster shell at `/s/<token>` that draws the instance branding |
+| Serving | From muster's own host. The page's bytes are served at `/s/<token>/content` with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; …` as an **HTTP header** (an opaque origin even on direct navigation), framed by a thin muster shell at `/s/<token>` that draws the instance branding |
 | Talking to muster | Inside the shell's frame, page script has **no network** (`connect-src 'none'`), and the content is served only into that frame. The SDK (`muster.submit`, `muster.upload`) posts a message to the shell, and the shell — muster's own fixed code — calls the capability routes with `credentials: 'omit'` |
 | Responses | Rows of the page, read by the creating agent with `page_responses` (as fenced DATA, optionally long-polled) and by the owner on the Pages screen; each pushes the owner. Uploads go through muster's existing upload path |
 | Shape | **In-tree, off by default** (`MUSTER_PAGES=1`, needs a database), in its own package `internal/pages` behind a narrow seam, not a plugin ([why](#core-not-a-plugin)) |
@@ -157,9 +157,19 @@ the tests). What they buy:
   cap. Even if `connect-src` were lost, a cookie-carrying write from an opaque
   origin is refused by `requireSameOrigin` (`Origin: null`), and a read is
   unreadable (no CORS is ever answered for `null`).
-- **No `allow-top-navigation`, `allow-popups`, `allow-modals`,
-  `allow-downloads`**: page script cannot navigate the viewer's tab away or
-  open windows.
+- **`allow-popups allow-popups-to-escape-sandbox`**: a link in the page
+  opens in a **new tab, unsandboxed** — a markdown link is `target="_blank"
+  rel="noopener"`, and a link to `/pages/12/view` is muster itself, which must
+  run as muster. Without them a click on any link in a page did nothing. Page
+  script can open a tab only from a user's click (the browser's popup
+  blocking), and gains nothing on muster by it: the new tab is another
+  browsing context, and this document stays opaque.
+- **No `allow-top-navigation` (of any kind), `allow-modals`,
+  `allow-downloads`**: page script cannot navigate the viewer's own tab away,
+  show a dialog, or download a file.
+- The frame's `sandbox` attribute and the header carry the **same** flags
+  (`pages.ContentSandbox`): a browser applies their intersection, so a flag in
+  only one of them would be a flag the page does not have.
 - **`frame-ancestors 'self'`**: only muster's shell may frame it. `'self'`
   is the origin of the response's URL, not the sandboxed document's opaque
   one, so the shell on muster's origin may frame it (measured in Chromium by
@@ -175,7 +185,7 @@ style-src 'unsafe-inline'; img-src 'self'; frame-src 'self'; connect-src
 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, with
 `Referrer-Policy: no-referrer`. It draws the instance logo and name (no
 muster chrome), the page title, and
-`<iframe sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer">`
+`<iframe sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer">`
 (the attribute repeats the header's sandbox for older browsers). Agent text
 reaches it only as the HTML-escaped title.
 

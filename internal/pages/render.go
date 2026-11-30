@@ -27,8 +27,22 @@ import (
 // it reaches muster only through the shell's relay (ShellScript), which calls
 // the two capability routes itself with credentials omitted.
 //
-// No allow-top-navigation, allow-popups, allow-modals or allow-downloads: page
-// script cannot move the viewer's tab or open a window. frame-ancestors 'self'
+// The flags are ContentSandbox, and the frame's attribute and this header use
+// the SAME constant: a browser applies the intersection of the two, so a flag
+// in only one of them is a flag the page does not have.
+//
+// allow-popups + allow-popups-to-escape-sandbox: a link in the page (every
+// markdown link is target="_blank" rel="noopener") opens in a NEW TAB, and
+// that tab is unsandboxed — a link to /pages/12/view is muster itself, which
+// must run as muster, and an https link is the site it names. Without them a
+// click on any link in a page did nothing. Page script can open a tab only
+// from a user's click (the browser's popup blocking); it gains no access to
+// muster by it, since the new tab is a different browsing context and this
+// document stays opaque.
+//
+// Still NO allow-top-navigation (of any kind), allow-modals or
+// allow-downloads: page script cannot move the viewer's own tab away, show a
+// dialog, or download a file. frame-ancestors 'self'
 // lets only muster's shell frame it: 'self' is the origin of the response's
 // URL, not the sandboxed document's opaque one, so the shell on muster's own
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
@@ -39,8 +53,12 @@ import (
 // comment.
 // ---------------------------------------------------------------------------
 
+// ContentSandbox is the content document's sandbox flags: the frame's
+// sandbox attribute (Shell) and the sandbox directive of ContentCSP.
+const ContentSandbox = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+
 // ContentCSP is the content document's Content-Security-Policy.
-const ContentCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
 	"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 // ContentPermissionsPolicy denies the content document every powerful
@@ -1244,7 +1262,7 @@ func Shell(v ShellView) string {
 			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
 	}
 	b.WriteString(`</header>
-<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + ContentSandbox + `" referrerpolicy="no-referrer"></iframe>
 `)
 	// The bar is kept for every owner's view but one whose version the
 	// server said holds no html block (OwnerChrome.ScriptFree).
