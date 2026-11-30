@@ -73,6 +73,7 @@ const (
 	Telemetry            = "telemetry"
 	Officers             = "officers"
 	Pages                = "pages"
+	UsagePing            = "usage-ping"
 )
 
 // The plain names of the features a "how to turn it on" hint names

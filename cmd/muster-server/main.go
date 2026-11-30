@@ -108,6 +108,7 @@ import (
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 const (
@@ -297,6 +298,9 @@ type app struct {
 	// (pluginsBoundAtBoot): with no agent gateway, whether anything delivers
 	// a plugin message (the plugins feature's state).
 	pluginsBound bool
+	// usagePing is the anonymous daily heartbeat (usageping.go); nil when it
+	// is off (MUSTER_USAGE_PING=off, DO_NOT_TRACK, or no database).
+	usagePing *usageping.Pinger
 }
 
 // buildApp wires the whole service from cfg WITHOUT binding a port.
@@ -1010,6 +1014,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			mirrorSvc.SetJobResultNotify(srv.HostJobResult)
 		}
 	}
+	// The anonymous usage ping (usageping.go): nil when it is off. Started by
+	// startBackgroundLoops.
+	var hub *mirror.Hub
+	if mirrorSvc != nil {
+		hub = mirrorSvc.Hub()
+	}
+	a.usagePing = buildUsagePinger(cfg, usagePingStore(a.pool), hub, logger)
 	if port.Configured() {
 		srv.UseRouter(port)
 	}
@@ -1591,6 +1602,13 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	if a.pool == nil {
 		return
 	}
+	// The anonymous usage ping: one request a day, nothing waits on it
+	// (nil when off). Unguarded at replicas > 1: each pod reads the one
+	// install id and its last attempt, and the collector keeps one row per
+	// install per day.
+	if a.usagePing != nil {
+		a.loop(ctx, "a.usagePing.Run", func(ctx context.Context) { a.usagePing.Run(ctx) })
+	}
 	a.loop(ctx, "a.srv.RunTaskRetention", func(ctx context.Context) { a.srv.RunTaskRetention(ctx, retentionInterval) })
 	// 🔴 ITS OWN LOOP, ON ITS OWN INTERVAL, NOT THE DAILY ONE. A ticker's first
 	// tick lands a full interval in, so on a 24h ticker a pod had to survive a
@@ -1826,6 +1844,10 @@ func displayOrDefault(v string) string {
 
 func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	l := a.logger
+
+	// The anonymous usage ping (usageping.go), in both directions, and how
+	// to turn it off.
+	l.Print(usagePingBannerLine(a.cfg, a.pool != nil))
 
 	// The dial guard (internal/safedial), in both directions. It reads the
 	// WIRED guard (ext.DialGuard, set from config.dialGuard), not the variable.

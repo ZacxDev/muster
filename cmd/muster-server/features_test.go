@@ -39,7 +39,7 @@ var featureIDs = []string{
 	"claude-code-agents", "chief", "chief-session-runtimes", "chief-nudges", "session-state", "fleet-digest", "fleet-orchestration", "morning-report", "ask-log", "pages", "plugins",
 	"plugin-viewers", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
 	"approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
-	"telemetry", "officers",
+	"telemetry", "officers", "usage-ping",
 }
 
 // TestTheFeatureRegistryPinsItsIDs: the catalog's ids, in order, are exactly
@@ -68,6 +68,7 @@ var featureLedgerExempt = map[string]string{
 	envDatabase:               "the database is required (config.validate refuses a boot without it), so it can never be off: not a feature (#441 round 0, D2)",
 	envHookToken:              "the machine token is core and `muster doctor`'s hook-token check owns its state (#441 round 0, D2)",
 	envPort:                   "the listen port: no feature is on or off with it",
+	envUsagePingDeploy:        "set by deploy/docker-compose.yml, not by an operator: the deploy mode the usage ping reports, which turns nothing on or off",
 	envMetricsPort:            "the /metrics listener's port: an operational endpoint for a scraper, not a product feature; announced on its own banner line, ON or OFF",
 	envStandalone:             "a deployment declaration (no permission router), set by the Compose stack; the approval-router entry reports the router side",
 	envTaskReapAfter:          "a housekeeping interval of the task board, which is always on",
@@ -378,7 +379,7 @@ func TestADefaultComposeInstallHasNoMisconfiguredFeature(t *testing.T) {
 		}
 	}
 	if len(rep.Features) != len(featureIDs) || states[features.Mirror] != "on" || states[features.SessionState] != "on" ||
-		states[features.SuggestedReplies] != "off" || states[features.Focus] != "off" {
+		states[features.SuggestedReplies] != "off" || states[features.Focus] != "off" || states[features.UsagePing] != "on" {
 		t.Fatalf("not the default install's registry: %v", states)
 	}
 	if !strings.Contains(buf.String(), "features: ") || !strings.Contains(buf.String(), "misconfigured: none — see /account/features") {
@@ -399,7 +400,7 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
 		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, chief-nudges, session-state, fleet-digest, fleet-orchestration, morning-report, ask-log, pages, plugins, plugin-viewers, plugin-tasks, " +
 		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, approval-router, browser-flows, " +
-		"agent-ask-tool, service-token, android, telemetry, officers; misconfigured: password-sign-in — see /account/features"
+		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("registry lines:\n%s\nwant exactly\n%s", strings.Join(lines, "\n"), want)
 	}

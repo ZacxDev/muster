@@ -130,6 +130,12 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpat
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w" -o /muster-preview ./cmd/muster-preview
 
+# The usage ping's collector (docs/usage-ping.md#the-collector): like the
+# preview gateway, a separate service run from this same image with the
+# container command `/muster-ping-collector`. muster-server never runs it.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
+    -ldflags="-s -w" -o /muster-ping-collector ./cmd/muster-ping-collector
+
 # The server's state directory (MUSTER_STATE_DIR in the Compose stack: its
 # generated secrets, cmd/muster-server/bootsecrets.go). Made here because the
 # runtime image has no shell; copied below owned by nonroot.
@@ -152,6 +158,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /muster-server /muster-server
 COPY --from=build /muster-migrate /muster-migrate
 COPY --from=build /muster-preview /muster-preview
+COPY --from=build /muster-ping-collector /muster-ping-collector
 # 🔴 THE PATH IS api.defaultAgentCLIPath, AND THE CONSTANT'S COMMENT SAYS THE
 # LAYOUT IS SET "IN THE SAME REPO AS THIS CONSTANT". This line is what makes
 # that sentence true. Read at request time by GET /agent/muster; never executed

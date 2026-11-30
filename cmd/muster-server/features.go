@@ -288,6 +288,16 @@ func featureCatalog() []features.Feature {
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
 				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
+		// ON BY DEFAULT (the operator's decision), so it has no line that turns
+		// it on: off, the way back is removing what turned it off — and
+		// DO_NOT_TRACK turns it off whatever MUSTER_USAGE_PING says
+		// (usageping.Decide).
+		{ID: features.UsagePing, Name: "Usage ping",
+			PlainName:   "Anonymous usage ping",
+			OneLine:     "Once a day, tells the muster project this install exists: a random id, the version, a rough size.",
+			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
+			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
+			Settings:    []string{envUsagePing, envUsagePingURL}},
 	}
 }
 
@@ -672,6 +682,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		officersOn = envOfficers + " declares none; officers declared in the database run"
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
+	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
 
 	for id, s := range st {
 		s.Reason = c.redact(s.Reason)

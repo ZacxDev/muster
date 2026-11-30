@@ -30,6 +30,21 @@ func DefaultMCPSecretFile() string {
 	return MCPSecretFileIn(dir)
 }
 
+// UsagePingFileName is muster-mirror's usage ping state — its random install
+// id and last attempt (internal/usageping; docs/usage-ping.md) — in its
+// config directory.
+const UsagePingFileName = "usage-ping.json"
+
+// DefaultUsagePingFile is where muster-mirror keeps it: under
+// os.UserConfigDir(). "" when there is no user config directory.
+func DefaultUsagePingFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "muster-mirror", UsagePingFileName)
+}
+
 // AttemptCodeFileName is the running muster-mirror's attempt code (team
 // sharing 2b.2: a held team host is confirmed by it), in muster-mirror's
 // config directory, where `muster doctor` reads it to show it.
