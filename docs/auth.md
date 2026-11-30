@@ -1180,9 +1180,10 @@ cannot change where the provider sends the browser back.
   minutes ([Adding a passkey](#adding-a-passkey)); one of these counts.
   - ⚠ `auth_time` is the provider's claim. A provider that stamps it with the
     time of the authorization request, rather than when the person last
-    entered a credential there, makes any round trip through it fresh, and a
-    provider that will not force a new sign-in (`prompt=login`) cannot be made
-    to. Then a "fresh" single sign-on proves that this browser holds a live
+    entered a credential there, makes any round trip through it fresh. A
+    confirm sends `max_age` (the step-up window), which a provider that honours
+    it answers by asking for the credential again; one that ignores it, and
+    reports an old `auth_time`, confirms nothing. Then a "fresh" single sign-on proves that this browser holds a live
     session at the provider, not that a credential was just typed. A stolen
     muster cookie alone still cannot pass it. Shorten `MUSTER_STEPUP_WINDOW`
     if that is not enough for your provider.
@@ -1198,7 +1199,7 @@ cannot change where the provider sends the browser back.
   hours old. **How depends on the account:**
   - **It has its own way in** — it was linked from Account (so it signed in
     with its password or passkey first), admins included, or a first sign-in
-    made it and it has added a passkey since: **single sign-on is cut and the
+    made it and it has since added a passkey or set a password with a reset link: **single sign-on is cut and the
     account stays enabled.** Every session is signed out (as Sign out
     everywhere: open streams and terminals end, paired phones are unpaired,
     queued messages are not sent), the link is removed and its refresh token

@@ -33,7 +33,7 @@ func flow(t *testing.T, f *oidctest.Fake, p *oidc.Provider, sub string) (oidc.To
 	state, _ := oidc.RandomString(16)
 	nonce, _ := oidc.RandomString(16)
 	verifier, _ := oidc.RandomString(32)
-	u, err := p.AuthCodeURL(context.Background(), state, nonce, verifier)
+	u, err := p.AuthCodeURL(context.Background(), state, nonce, verifier, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestTheCodeNeedsItsPKCEVerifierAndIsSingleUse(t *testing.T) {
 	addAlice(f)
 	p := newProvider(t, f, f.Issuer())
 	state, nonce, verifier := "s", "n", strings.Repeat("v", 43)
-	u, err := p.AuthCodeURL(context.Background(), state, nonce, verifier)
+	u, err := p.AuthCodeURL(context.Background(), state, nonce, verifier, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

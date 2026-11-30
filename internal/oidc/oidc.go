@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -251,8 +252,12 @@ func usableAlgs(listed []string) []string {
 }
 
 // AuthCodeURL is the authorization request this browser is sent to: the code
-// flow, the state, the nonce and the PKCE S256 challenge of verifier.
-func (p *Provider) AuthCodeURL(ctx context.Context, state, nonce, verifier string) (string, error) {
+// flow, the state, the nonce and the PKCE S256 challenge of verifier. A
+// positive maxAge also asks the provider for an authentication no older than
+// that (OIDC Core §3.1.2.1 max_age): a provider that honours it makes the
+// person enter a credential again when theirs is older, and reports the new
+// auth_time; one that ignores it is unaffected.
+func (p *Provider) AuthCodeURL(ctx context.Context, state, nonce, verifier string, maxAge time.Duration) (string, error) {
 	d, err := p.Discover(ctx)
 	if err != nil {
 		return "", err
@@ -270,6 +275,9 @@ func (p *Provider) AuthCodeURL(ctx context.Context, state, nonce, verifier strin
 	q.Set("nonce", nonce)
 	q.Set("code_challenge", Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
+	if maxAge > 0 {
+		q.Set("max_age", strconv.FormatInt(int64(maxAge/time.Second), 10))
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

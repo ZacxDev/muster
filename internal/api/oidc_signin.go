@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -102,9 +103,10 @@ const (
 	// OIDCRecheckAge is how old a link's last check may be before it is due.
 	OIDCRecheckAge = 24 * time.Hour
 	// OIDCRecheckGrace is how long re-checks may keep FAILING (the provider
-	// unreachable, the refresh refused) after the last good one before the
-	// user is disabled. A provider that answers "this account has no role" or
-	// "this account is refused" disables at once.
+	// unreachable, the refresh refused) after the last good one before access
+	// is taken away (oidcLoseAccess: single sign-on cut, or the account
+	// disabled). A provider that answers "this account has no role" or "this
+	// account is refused" takes it away at once.
 	OIDCRecheckGrace = 72 * time.Hour
 	oidcRecheckBatch = 50
 )
@@ -129,7 +131,7 @@ const (
 	OIDCCancelled     = "The sign-in was cancelled or refused there. Nothing was signed in."
 	OIDCNoOffline     = "The provider did not grant muster a refresh token (offline_access), which it needs to re-check your access. Ask an admin."
 	OIDCLinkTaken     = "That account is already linked to a muster account."
-	OIDCAlreadyLinked = "Your account is already linked. Unlink it first."
+	OIDCAlreadyLinked = "Your account is already linked to an account there. To link another, ask an admin to remove this link first."
 	OIDCNotLinked     = "That account is not the one linked to your muster account."
 	OIDCSessionMoved  = "Your muster sign-in changed while this was open. Start again from Account."
 	OIDCLinkStepUp    = "Linking a sign-in needs a recent sign-in. Confirm it's you, then link again."
@@ -148,6 +150,7 @@ type IdentityStore interface {
 	IdentitiesDue(ctx context.Context, issuer string, before time.Time, limit int) ([]users.Identity, error)
 	ClaimIdentityCheck(ctx context.Context, id int64, before time.Time) (users.Identity, bool, error)
 	RecordIdentityCheck(ctx context.Context, id int64, ok bool, sealed []byte, reason string) error
+	IdentitiesPasswordSet(ctx context.Context, uid int64) error
 	Audit(ctx context.Context, by users.Actor, action, object string, detail map[string]any) error
 }
 
@@ -403,7 +406,14 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, fl oidcFlow) 
 	}
 	state, binding := vals[0], vals[3]
 	fl.nonce, fl.verifier = vals[1], vals[2]
-	to, err := s.oidc.Provider.AuthCodeURL(r.Context(), state, fl.nonce, fl.verifier)
+	// A confirm asks for an authentication within the step-up window, so a
+	// provider that honours max_age signs the person in again rather than
+	// reporting an old auth_time (which would confirm nothing).
+	var maxAge time.Duration
+	if fl.purpose == oidcConfirm {
+		maxAge = stepup.Window()
+	}
+	to, err := s.oidc.Provider.AuthCodeURL(r.Context(), state, fl.nonce, fl.verifier, maxAge)
 	if err != nil {
 		s.logger.Printf("oidc: cannot start a sign-in: %v", err)
 		s.renderNotice(w, r, http.StatusServiceUnavailable, "Sign-in with "+s.oidc.Label+" is unavailable", OIDCUnavailable)
@@ -413,7 +423,28 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, fl oidcFlow) 
 	fl.binding, fl.expires = sha256.Sum256([]byte(binding)), now.Add(oidcFlowTTL)
 	s.oidc.flows.put(state, &fl, now)
 	s.setOIDCCookie(w, binding, int(oidcFlowTTL/time.Second))
-	http.Redirect(w, r, to, http.StatusSeeOther)
+	if r.Method == http.MethodGet {
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	// 🔴 A FORM POST IS NEVER ANSWERED WITH A REDIRECT TO THE PROVIDER. Every
+	// page carries `form-action 'self'` (middleware.go), and Chromium applies
+	// it to the redirect a form submission follows: a 303 to the provider from
+	// Link or Confirm was blocked, and the button did nothing. So the POST is
+	// answered with a page that sends the browser on itself — a top-level
+	// navigation, which form-action does not govern — with a link for a page
+	// whose script does not run.
+	writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Continuing to "+s.oidc.Label, oidcContinueHTML(s.oidc.Label, to))
+}
+
+// oidcContinueHTML is the page a Link or Confirm POST answers with: it moves
+// the browser to the provider's authorization URL (see beginOIDC).
+func oidcContinueHTML(label, to string) string {
+	js, _ := json.Marshal(to)
+	return `<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<p class="text-sm text-fg2">Continuing to ` + html.EscapeString(label) + `…</p>
+<a id="oidc-continue" href="` + html.EscapeString(to) + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Continue</a>
+</section><script>location.replace(` + string(js) + `);</script>`
 }
 
 // --- sign-in ------------------------------------------------------------------
@@ -861,8 +892,6 @@ func (s *Server) accountOIDCSection(r *http.Request) string {
 	switch r.URL.Query().Get("oidc") {
 	case "linked":
 		note = `<p class="text-sm font-semibold text-fg" role="status">Linked. You can now sign in with ` + label + `.</p>`
-	case "unlinked":
-		note = `<p class="text-sm font-semibold text-fg" role="status">Unlinked.</p>`
 	}
 	btn := `class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge"`
 	body := ""
@@ -1057,8 +1086,22 @@ func (s *Server) oidcLoseAccess(ctx context.Context, idn users.Identity, reason,
 	return "oidc.disable"
 }
 
+// oidcPasswordSet records that uid has set a password of their own (a reset
+// link redeemed): their link is no longer their only way in. Logged, never
+// fatal: the reset itself has succeeded.
+func (s *Server) oidcPasswordSet(ctx context.Context, uid int64) {
+	if s.oidc == nil {
+		return
+	}
+	if err := s.oidc.Store.IdentitiesPasswordSet(context.WithoutCancel(ctx), uid); err != nil {
+		s.logger.Printf("oidc: recording user %d's new password on their links: %v", uid, err)
+	}
+}
+
 // oidcHasOwnCredential: the link's user can sign in without it (see
-// oidcLoseAccess).
+// oidcLoseAccess). A link a first sign-in made stops counting as the only
+// way in once the user sets a password through a reset link
+// (oidcPasswordSet); otherwise a passkey is the other credential.
 func (s *Server) oidcHasOwnCredential(ctx context.Context, idn users.Identity) bool {
 	if !idn.CreatedUser {
 		return true

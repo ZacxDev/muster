@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -185,6 +187,17 @@ func (m *memIdentities) RecordIdentityCheck(_ context.Context, id int64, ok bool
 	return nil
 }
 
+func (m *memIdentities) IdentitiesPasswordSet(_ context.Context, uid int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		if r.UserID == uid {
+			r.CreatedUser = false
+		}
+	}
+	return nil
+}
+
 func (m *memIdentities) Audit(_ context.Context, _ users.Actor, action, object string, detail map[string]any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -276,9 +289,30 @@ func flowCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 
 // callback plays the provider for sub on the redirect started returned, and
 // the browser coming back with the flow cookie.
+// authURL is where a start sends the browser: the 303's Location (the GET
+// start) or the continue page's link (a Link or Confirm POST, which is never
+// answered with a redirect: beginOIDC).
+func authURL(t *testing.T, started *httptest.ResponseRecorder) string {
+	t.Helper()
+	if loc := started.Header().Get("Location"); loc != "" {
+		return loc
+	}
+	m := regexp.MustCompile(`id="oidc-continue" href="([^"]*)"`).FindStringSubmatch(started.Body.String())
+	if m == nil {
+		t.Fatalf("the start sent the browser nowhere: %d %s", started.Code, started.Body.String())
+	}
+	return html.UnescapeString(m[1])
+}
+
+// continued reports whether a Link or Confirm POST answered the page that
+// moves the browser to the provider.
+func (o *oidcFixture) continued(w *httptest.ResponseRecorder) bool {
+	return w.Code == http.StatusOK && strings.Contains(w.Body.String(), `id="oidc-continue" href="`+html.EscapeString(o.idp.Issuer())+`/authorize?`)
+}
+
 func (o *oidcFixture) callback(t *testing.T, started *httptest.ResponseRecorder, sub string, opts ...reqOpt) *httptest.ResponseRecorder {
 	t.Helper()
-	q := o.idp.Authorize(t, started.Header().Get("Location"), sub)
+	q := o.idp.Authorize(t, authURL(t, started), sub)
 	c := flowCookie(t, started)
 	return do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, append([]reqOpt{withNamedCookie(c.Name, c.Value)}, opts...)...)
 }
@@ -550,8 +584,8 @@ func TestLinkNeedsASessionAndAFreshSignIn(t *testing.T) {
 	// A fresh one goes to the provider and comes back linked.
 	at, rt := o.sessionOf(sub)
 	w = do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt))
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), o.idp.Issuer()+"/authorize?") {
-		t.Fatalf("link on a fresh sign-in: %d %q", w.Code, w.Header().Get("Location"))
+	if !o.continued(w) || w.Header().Get("Location") != "" {
+		t.Fatalf("link on a fresh sign-in: %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	cb := o.callback(t, w, "1006", withCookies(at, rt))
 	if cb.Code != http.StatusSeeOther || cb.Header().Get("Location") != "/account?oidc=linked" {
@@ -621,7 +655,7 @@ func TestASingleSignOnIsAStepUpOnlyByTheProvidersAuthTime(t *testing.T) {
 			ck := setCookies(w)
 			// The probe: starting a link needs a fresh sign-in.
 			r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(ck[accessCookieName].Value, ck[refreshCookieName].Value))
-			if fresh := r.Code == http.StatusSeeOther; fresh != c.fresh {
+			if fresh := o.continued(r); fresh != c.fresh {
 				t.Fatalf("a link right after the sign-in: %d (fresh=%v), want fresh=%v", r.Code, fresh, c.fresh)
 			}
 		})
@@ -666,7 +700,7 @@ func TestConfirmWithTheProviderMakesTheSessionFresh(t *testing.T) {
 	if cb.Code != http.StatusSeeOther || cb.Header().Get("Location") != "/tasks" {
 		t.Fatalf("confirm: %d %q %s", cb.Code, cb.Header().Get("Location"), cb.Body.String())
 	}
-	if r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt)); r.Code != http.StatusSeeOther {
+	if r := do(o.edge, "POST", accountOIDCLinkPath, url.Values{}, withCookies(at, rt)); !o.continued(r) {
 		t.Fatalf("after the confirm the session is still stale: %d", r.Code)
 	}
 }

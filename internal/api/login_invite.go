@@ -628,6 +628,8 @@ func (s *Server) handleResetSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Printf("reset: user %d set a new password", u.ID)
+	// A single sign-on link is no longer this account's only way in.
+	s.oidcPasswordSet(r.Context(), u.ID)
 	// 🔴 THE ONE THING THAT REOPENS THE FIRST-FACTOR TIER (migration 0189): a
 	// completed reset, whose link proves more than the password. The reset
 	// revoked every paired phone; kept passkeys still gate (live rows).

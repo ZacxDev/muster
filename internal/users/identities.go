@@ -90,7 +90,11 @@ type NewIdentity struct {
 // first sign-ins of one provider account at once make one account, not one
 // account and an orphan GoTrue login.
 func identityLock(ctx context.Context, tx pgx.Tx, issuer, subject string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, identityLockClass, issuer+"\x00"+subject)
+	// 🔴 NO NUL SEPARATOR: Postgres refuses a 0x00 byte in any text parameter
+	// (SQLSTATE 22021), which failed every first sign-in and every link. A
+	// newline cannot occur in an issuer URL; a collision would only serialise
+	// two unrelated writers, never mix their rows.
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, identityLockClass, issuer+"\n"+subject)
 	return err
 }
 
@@ -229,6 +233,15 @@ func (s *PGStore) UnlinkIdentity(ctx context.Context, by Actor, uid int64, issue
 	return idn, err
 }
 
+// IdentitiesPasswordSet records that user uid now has a password of their own
+// (a reset link redeemed, or the server recovery): their links stop counting
+// as their only way in (created_user false), so a re-check that takes single
+// sign-on away cuts it rather than disabling the account.
+func (s *PGStore) IdentitiesPasswordSet(ctx context.Context, uid int64) error {
+	_, err := s.pool.Exec(sys(ctx), `UPDATE user_identities SET created_user = false WHERE user_id = $1`, uid)
+	return err
+}
+
 // IdentitySignedIn records a sign-in through link id: the provider confirmed
 // the account and its role just now, and its new refresh token (sealed)
 // replaces the stored one. Username is refreshed for the Account page.
@@ -268,7 +281,7 @@ func (s *PGStore) IdentitiesDue(ctx context.Context, issuer string, before time.
 
 // ClaimIdentityCheck claims link id for one re-check: it moves last_checked_at
 // to now only if it is still at or before before, so two re-checks of one link
-// (the loop, a session refresh) cannot both run — two refreshes of one rotating
+// (two passes of the loop, or two processes) cannot both run — two refreshes of one rotating
 // refresh token would spend it twice, and a provider may revoke the whole grant
 // for that. It returns the row as claimed, and false when another claim won.
 func (s *PGStore) ClaimIdentityCheck(ctx context.Context, id int64, before time.Time) (Identity, bool, error) {
