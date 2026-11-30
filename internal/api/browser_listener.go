@@ -182,9 +182,11 @@ func (s *Server) refuseOnBrowserListener(w http.ResponseWriter, r *http.Request,
 
 // browserRefusalLogs is one everyMinute per refused route or door.
 //
-// ⚠ A LOCAL LIMITER, NOT A SHARED ONE. It reuses everyMinute (known_device.go)
-// under a per-key map; once the sign-in throttle work lands a shared
-// rate-limited logger, this map should move onto it.
+// The same limiter as every other unauthenticated refusal line (everyMinute,
+// known_device.go: loginRefusedLog, and llmRefusedLog for the main port's /llm/
+// catch-all), under a per-key map. On this listener /llm/ is refused here,
+// before the mux, so officer_llm.go's line never runs for it: one refused
+// request is one throttled line, never two.
 type browserRefusalLogs struct {
 	mu   sync.Mutex
 	byWh map[string]*everyMinute
