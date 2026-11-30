@@ -232,6 +232,8 @@ What it does not do, or has not proven: [docs/limits.md](docs/limits.md).
 - [Every feature and what it needs](docs/features.md), and a
   [guide per optional feature](docs/README.md#set-it-up-the-core-first-then-one-feature-at-a-time)
 - [muster compared with other ways to reach coding agents from a phone](docs/comparison.md)
+- [The anonymous usage ping](docs/usage-ping.md): what muster sends once a day,
+  and how to turn it off (`MUSTER_USAGE_PING=off`)
 - [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md)
   and the [security policy](SECURITY.md)
 - [Releases](https://github.com/ZacxDev/muster/releases) and

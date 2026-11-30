@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/router"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 // ---------------------------------------------------------------------------
@@ -289,6 +290,10 @@ var bannerLedger = []string{
 	// Officer charter summaries: `officers: charter summaries ON — …` or OFF
 	// (the switch, or no database).
 	envCharterSummary,
+	// The anonymous usage ping: `usage ping: ON — … to <collector host> (…
+	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
+	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
+	envUsagePing,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -316,12 +321,6 @@ var bannerLedger = []string{
 	// the router line says NONE by design (a standalone deployment).
 	envApprovalGateURL,
 	envApprovalGateToken,
-	// The cairn memo relay: one line names both, in all three of its states
-	// (logMemoRelayBanner). Its off-state is the one a deployment waits in
-	// until the credential is issued, so it has to be readable off the log.
-	envMemoURL,
-	envMemoToken,
-	envMemoScopeMap,
 	// Dictation: the `dictation:` line names all three in both directions (ON /
 	// OFF). Its off-state — no microphone on any message box — errors nowhere.
 	envSTTURL,
@@ -513,6 +512,10 @@ var bannerLedger = []string{
 //
 // ⚠ EACH REASON BELOW WAS READ OFF THE CODE, NOT INFERRED FROM THE GROUPING.
 var bannerExempt = map[string]string{
+	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
+		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
+	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
+		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
@@ -900,6 +903,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		Officers: []officers.Officer{{ID: "release:example-web", HQURL: "https://hq.example.invalid/api/v1", MaxInstances: 1}},
 		// The officer auto-restart: on here, the zero value (off) in the OFF render.
 		OfficerAutoRestart: officers.AutoRestart{After: 7 * time.Minute, MaxPerDay: 3},
+		// The usage ping: on here (with the pool below); undecided, so off,
+		// in the OFF render.
+		UsagePing: usageping.Decision{On: true},
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",
@@ -933,12 +939,6 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		Mirror: true,
 
 		FlowAgentDenyWords: []string{"examplecluster"},
-		// The memo relay: ON needs the credential, a pool and ext.Gateway (both
-		// supplied below), which is memoRelayEnabled's whole predicate.
-		MemoURL:   "http://memos.example.invalid:8125",
-		MemoToken: "memo-credential-fixture",
-		// A synthetic split: one repository whose memos are filed under two names.
-		MemoScopeMap: "widgets=widgets,widgets-clone",
 		// Plugin tasks: the banner branches on the list (and on ext.Plugins, below).
 		PluginTaskNamespaces: []string{"tracker"},
 		PluginOrigins:        []plugins.OriginPattern{{Wildcard: true, Host: "preview.example.net"}},

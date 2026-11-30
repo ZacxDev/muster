@@ -65,7 +65,6 @@ const (
 	PRMailRouting        = "pr-mail-routing"
 	FleetReports         = "fleet-reports"
 	MailResume           = "mail-resume"
-	MemoRelay            = "memo-relay"
 	ApprovalRouter       = "approval-router"
 	BrowserFlows         = "browser-flows"
 	AgentAskTool         = "agent-ask-tool"
@@ -74,6 +73,7 @@ const (
 	Telemetry            = "telemetry"
 	Officers             = "officers"
 	Pages                = "pages"
+	UsagePing            = "usage-ping"
 )
 
 // The plain names of the features a "how to turn it on" hint names

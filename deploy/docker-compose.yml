@@ -235,6 +235,12 @@ services:
       # Or, with no proxy in front: 1. In accounts (gotrue) mode one of the two
       # is required.
       MUSTER_DIRECT_CLIENTS: ${MUSTER_DIRECT_CLIENTS:-}
+      # The anonymous usage ping (docs/usage-ping.md): ON unless .env says
+      # MUSTER_USAGE_PING=off or DO_NOT_TRACK=1. The deploy mode is what the
+      # heartbeat reports as this kind of install.
+      MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      MUSTER_DEPLOY_MODE: compose
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every
@@ -426,7 +432,7 @@ services:
       MUSTER_OFFICERS: ${MUSTER_OFFICERS:-}
 
       # NOT FORWARDED, ON PURPOSE: agent dispatch and what needs it (the chief's
-      # stall nudges, pod officers, the memo relay: MUSTER_AGENT_PROVISIONER,
+      # stall nudges, pod officers: MUSTER_AGENT_PROVISIONER,
       # MUSTER_CHIEF_NUDGES, …). Their provisioner uses Kubernetes in-cluster
       # credentials only, so they cannot run in this stack
       # (docs/features.md#dispatch). Nor the reserved MUSTER_TAG_AUTODISPATCH,

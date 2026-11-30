@@ -533,7 +533,7 @@ func (g *Gateway) noteFailure(ctx context.Context, t Target, err error) error {
 // 🔴 IT IS HERE, NOT AT EACH CALLER, BECAUSE THIS IS THE ONE PLACE EVERY TURN
 // PASSES THROUGH. Chat and ChatWithTools are Resolve + Send / SendWithTools, and
 // every turn muster runs — an operator chat turn, a chief nudge, a chief_ask, a
-// task forward, an attention delivery, a memo relay, a plugin delivery and the
+// task forward, an attention delivery, a plugin delivery and the
 // first turn itself — goes through one of the two. The first-turn failure is
 // recorded once and never retried (at-most-once), so before this nothing but a
 // re-delivered first turn ever cleared it, and an agent that had completed many

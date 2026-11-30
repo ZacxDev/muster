@@ -55,13 +55,13 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunHostJobScheduler":      rowOwners,
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
-	"a.memo.Run":                     noOwner,
 	"a.ccUsage.Run":                  noOwner,
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,
 	"a.srv.RunTaskRetention":         noOwner,
 	"a.srv.RunFocusRetention":        usersOwners,
 	"a.srv.RunAskLogSweep":           noOwner,
+	"a.usagePing.Run":                noOwner, // the usage ping's one row, as System
 }
 
 const (

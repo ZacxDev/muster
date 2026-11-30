@@ -56,6 +56,15 @@
     "secureCookies": {
       "type": "boolean"
     },
+    "usagePing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "clientAddress": {
       "type": "object",
       "additionalProperties": false,

@@ -590,6 +590,25 @@ func (h *Hub) Hosts(owner int64) []HostView {
 	return out
 }
 
+// UsageCounts is every owner's connected hosts, and the windows on them
+// running an agent (Claude Code, or opencode): the usage ping's two counts
+// (internal/usageping, which bands them). Disconnected hosts are not counted.
+func (h *Hub) UsageCounts() (hosts, agents int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, hc := range h.hosts {
+		hosts++
+		hc.mu.Lock()
+		for _, w := range hc.windows {
+			if w.Claude || w.Command == "opencode" {
+				agents++
+			}
+		}
+		hc.mu.Unlock()
+	}
+	return hosts, agents
+}
+
 // Online reports whether owner's host is connected and lists session.
 func (h *Hub) Online(owner int64, host, session string) bool {
 	h.mu.Lock()

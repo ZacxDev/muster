@@ -25,7 +25,7 @@ import (
 // 🔴 THE EVALUATOR READS WHAT WAS WIRED, NOT WHAT WAS ASKED FOR. "Dictation is
 // on" is `ext.Transcriber != nil` — the field the microphone and POST
 // /transcribe read — not "MUSTER_STT_TOKEN is set". Where a feature's gate is
-// already a predicate in this package (parseUploads, memoRelayEnabled,
+// already a predicate in this package (parseUploads,
 // approvalGateFor, the auth refusals), the evaluator calls it rather than
 // restating it. The config is read only to tell "not asked for" (off) from
 // "asked for and not wired" (misconfigured), and for the one dependency no
@@ -240,12 +240,6 @@ func featureCatalog() []features.Feature {
 			Description: "Mail for an ended session resumes it on its host.",
 			Enable:      []features.Var{v(envMailResumeAllow, "user:plugin:owner/handle,…")},
 			Settings:    []string{envMailResumeOff}},
-		{ID: features.MemoRelay, Kubernetes: true, Name: "Memo relay",
-			PlainName:   "Memo delivery",
-			OneLine:     "Delivers your memos, short notes you leave for your agents, to the agents that are running.",
-			Description: "cairn memos delivered to the operator's running agents.",
-			Enable:      []features.Var{v(envMemoURL, "cairn memo listener URL"), v(envMemoToken, "read-only cairn credential")},
-			Settings:    []string{envMemoScopeMap}},
 		{ID: features.ApprovalRouter, Name: "Approval relay and permission router",
 			PlainName:   "Permission requests",
 			OneLine:     "When an agent asks for permission, you get a card to approve or deny it.",
@@ -294,6 +288,16 @@ func featureCatalog() []features.Feature {
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
 				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
+		// ON BY DEFAULT (the operator's decision), so it has no line that turns
+		// it on: off, the way back is removing what turned it off — and
+		// DO_NOT_TRACK turns it off whatever MUSTER_USAGE_PING says
+		// (usageping.Decide).
+		{ID: features.UsagePing, Name: "Usage ping",
+			PlainName:   "Anonymous usage ping",
+			OneLine:     "Once a day, tells the muster project this install exists: a random id, the version, a rough size.",
+			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
+			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
+			Settings:    []string{envUsagePing, envUsagePingURL}},
 	}
 }
 
@@ -653,14 +657,6 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	default:
 		st[features.MailResume] = off(envMailResumeAllow + " is unset")
 	}
-	switch {
-	case c.MemoToken == "":
-		st[features.MemoRelay] = off(envMemoToken + " is unset")
-	case !memoRelayEnabled(c, a.pool != nil, ext.Gateway != nil):
-		st[features.MemoRelay] = bad("the relay needs an agent gateway (" + envAgentGateway + ") and a database, and one is missing")
-	default:
-		st[features.MemoRelay] = on("")
-	}
 	routerNote := "no permission router: transcript links read \"no transcript recorded\""
 	if port.Configured() {
 		routerNote = "a permission router is configured (" + envRouterURL + ")"
@@ -686,6 +682,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		officersOn = envOfficers + " declares none; officers declared in the database run"
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
+	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
 
 	for id, s := range st {
 		s.Reason = c.redact(s.Reason)
@@ -743,7 +740,7 @@ func (c config) redact(s string) string {
 		return s
 	}
 	vals := []string{c.Database, c.UIPassword, c.HookToken, c.ServiceToken, c.GoTrueURL, c.GoTrueSecret,
-		string(c.ConnectorEncKey), c.AgentConnectURL, c.FaroURL, c.FaroKey, c.FaroUpstream, c.MemoURL, c.MemoToken,
+		string(c.ConnectorEncKey), c.AgentConnectURL, c.FaroURL, c.FaroKey, c.FaroUpstream,
 		c.STTURL, c.STTToken, c.S3Endpoint, c.S3Bucket, c.S3AccessKey, c.S3SecretKey, c.UploadSigningKey,
 		c.RouterURL, c.RouterToken, c.ApprovalGateURL, c.ApprovalGateToken, c.VAPIDPublicKey, c.VAPIDPrivateKey,
 		c.VAPIDSubject, c.AgentRuntimeConfig, c.AgentRuntimeInstall, c.AgentAPIURL, c.AgentOpenRouterKey,

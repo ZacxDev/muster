@@ -161,6 +161,12 @@ var (
 		// Nothing per-user is read or handed on.
 		"internal/branding.(*PG).Load",
 		"internal/branding.(*PG).Apply",
+		// The usage ping's install id (migration 0200): the server's ONE row,
+		// owned by no user, under FORCE row-level security with a scope_all
+		// policy only. Read and written by the heartbeat's background loop,
+		// which has no user; nothing per-user is read or handed on.
+		"internal/usageping.(*PG).Load",
+		"internal/usageping.(*PG).MarkSent",
 		// Accounts PR 6: a personal API token's lookup by hash. Like
 		// agentByToken, it is how the request's user is LEARNED (api_tokens is
 		// under FORCE RLS); only the row's user_id is handed on.
@@ -424,10 +430,6 @@ var (
 		// The Compose chief's boot re-apply: the admin's (user 1's) chief, the
 		// one the compose driver runs, re-applied on the current credential.
 		"internal/api.(*Server).reapplyComposeChief",
-		// The cairn memo relay: it presents the OPERATOR's cairn credential, so it
-		// serves the operator's agents and must be handed nobody else's. Running as
-		// the operator (not the system) is what makes row-level security say so.
-		"internal/memorelay.(*Relay).Run",
 		// The consumer usage collector (MUSTER_CC_CONSUMER_USAGE): it reads the
 		// instances on the OPERATOR's pool accounts and their failover history,
 		// so it acts as the operator and row-level security keeps every other

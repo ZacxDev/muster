@@ -165,11 +165,6 @@ var pgBackedPackages = []string{
 	// revoked token stops authenticating" are claims about SQL and row-level
 	// security that only a real database can falsify.
 	"internal/flows",
-	// Added by the cairn memo relay. "Each agent is sent each memo once" rests
-	// on a delivery record that survives a restart and that no other user can
-	// read — the first is a claim about SQL, the second about audit_log's
-	// row-level security, and a fake ledger can falsify neither.
-	"internal/memorelay",
 	"internal/mirror",
 	// Added by the morning report (migration 0161). "One report per owner per
 	// day", "the push is claimed once and never for a quiet day" and "one
@@ -272,6 +267,14 @@ var pgBackedPackages = []string{
 	// Accounts PR 4: the account store. Its claim redemption's single-use
 	// guarantee IS a Postgres row lock, which no fake can stand in for.
 	"internal/users",
+	// The usage ping's install id (migration 0200): "one database keeps one
+	// id across restarts" and "a user's principal reads nothing" are claims
+	// about an ON CONFLICT insert and row-level security.
+	"internal/usageping",
+	// The usage ping's collector: "one row per install per day", "no column
+	// for the request" and the stats' numbers are claims about an upsert,
+	// a table's columns and SQL aggregation.
+	"internal/pingcollector",
 }
 
 // envVarReaders is the ledger of files that may name either environment
