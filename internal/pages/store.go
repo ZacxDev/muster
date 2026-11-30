@@ -404,7 +404,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		if p, err = scanPage(tx.QueryRow(ctx, `SELECT `+pageCols+` FROM pages p
-			WHERE p.id = $1 AND p.owner_id = nullif(current_setting('muster.uid', true), '')::bigint FOR UPDATE`, id)); err != nil {
+			WHERE p.id = $1 FOR UPDATE`, id)); err != nil {
 			return err
 		}
 		// Read under the lock, so no publish lands between this check and
