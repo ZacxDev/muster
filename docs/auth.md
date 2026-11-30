@@ -1088,6 +1088,13 @@ account. It is for serving muster on a public address while letting in only
 the people who hold a role at the provider. Off unless `MUSTER_OIDC_ISSUER` is
 set ([configuration.md](configuration.md#muster-server-sign-in-and-machine-credentials)).
 
+It is **opt-in per instance**: each muster that wants it sets its own
+`MUSTER_OIDC_*` and registers its own redirect URI; an instance without them
+keeps password and passkey sign-in only, and nothing else changes. The
+redirect URI muster sends is always built from `MUSTER_PUBLIC_URL`, never from
+the request's `Host` or a forwarded header, so a proxy in front of muster
+cannot change where the provider sends the browser back.
+
 - **gotrue mode only.** In password mode muster has one account, the admin's,
   so a provider sign-in could only become that admin. The server refuses to
   start with `MUSTER_OIDC_*` set in password mode. It also needs an `https`

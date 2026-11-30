@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -30,5 +31,24 @@ func TestFailedCallbacksAreCountedByTheSignInCounters(t *testing.T) {
 	started := o.start(t, fromIP("192.0.2.40"))
 	if w := o.callback(t, started, "3001", fromIP("192.0.2.40")); w.Code != http.StatusSeeOther {
 		t.Fatalf("a correct callback from the held address: %d %s; want it admitted", w.Code, w.Body.String())
+	}
+}
+
+// TestTheRedirectURIIsThePublicURLsNotTheRequestsHost: the authorization
+// request names the configured callback whatever Host and X-Forwarded-*
+// headers the start arrived with.
+func TestTheRedirectURIIsThePublicURLsNotTheRequestsHost(t *testing.T) {
+	o := newOIDCFixture(t)
+	w := o.start(t, func(r *http.Request) {
+		r.Host = "attacker.example.test"
+		r.Header.Set("X-Forwarded-Host", "attacker.example.test")
+		r.Header.Set("X-Forwarded-Proto", "http")
+	})
+	u, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Query().Get("redirect_uri"); got != oidcCallbackURL {
+		t.Fatalf("redirect_uri = %q, want %q", got, oidcCallbackURL)
 	}
 }
