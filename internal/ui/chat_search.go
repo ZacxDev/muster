@@ -360,16 +360,31 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     part(bar, 'older').disabled = !(M && st.cur < M - 1);
     part(bar, 'newer').disabled = !(M && st.cur > 0);
   }
+  // settled calls fn once el's clamp is no longer opening (data-clamp is not
+  // "moving" or "closed"): the clamp's open animation grows the bubble for
+  // up to 600ms (bubbleClampScript), so a line centred before then is pushed
+  // out of view by the growth. A 1.2s fallback calls it regardless.
+  function settled(el, fn) {
+    var done = false;
+    function now() { var c = el.getAttribute('data-clamp'); return c !== 'moving' && c !== 'closed'; }
+    function fire() { if (done) return; done = true; if (mo) mo.disconnect(); fn(); }
+    if (now()) { fire(); return; }
+    var mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(function () { if (now()) fire(); }) : null;
+    if (mo) mo.observe(el, { attributes: true, attributeFilter: ['data-clamp'] });
+    setTimeout(fire, 1200);
+  }
   // go brings match m into view: its bubble opened first if clamped, then
-  // the match's line centred (again once a clamp's opening has settled).
+  // the match's line centred — and centred again once the clamp has finished
+  // opening (settled), if m is still the current match.
   function go(m) {
     if (!m) return;
-    if (root.muClamp && m.el.getAttribute('data-clamp') === 'closed') root.muClamp.expand(m.el, { follow: false });
+    var opening = !!root.muClamp && m.el.getAttribute('data-clamp') === 'closed';
+    if (opening) root.muClamp.expand(m.el, { follow: false });
     var r = rangeOf(m.info, m.spans[0]);
     var target = r && r.startContainer.parentElement && m.el.contains(r.startContainer) ? r.startContainer.parentElement : m.el;
     var how = reduce && reduce.matches ? 'auto' : 'smooth';
     target.scrollIntoView({ block: 'center', behavior: how });
-    setTimeout(function () { if (st.ms[st.cur] === m && target.isConnected) target.scrollIntoView({ block: 'center', behavior: 'auto' }); }, 400);
+    if (opening) settled(m.el, function () { if (st.ms[st.cur] === m && target.isConnected) target.scrollIntoView({ block: 'center', behavior: 'auto' }); });
     if (!HL) {
       if (st.flash) st.flash.removeAttribute('data-flash');
       m.el.removeAttribute('data-flash');
