@@ -297,8 +297,11 @@ func (s *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if sess, ok := s.passwordSession(r); ok {
 			// The step-up gate's input in password mode: the cookie's issue
-			// time, which only a sign-in (or a confirm) mints.
-			r = r.WithContext(stepup.WithAuthTime(r.Context(), sess.IssuedAt))
+			// time, which only a sign-in (or a confirm) mints — and none for a
+			// session another device approved (auth.Session.SignedInAt).
+			if at, ok := sess.SignedInAt(); ok {
+				r = r.WithContext(stepup.WithAuthTime(r.Context(), at))
+			}
 			s.admit(w, r, next, s.principalFor(r.Context(), s.sessionUserID(r), authz.ViaSession))
 			return
 		}

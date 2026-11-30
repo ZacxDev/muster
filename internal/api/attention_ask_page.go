@@ -110,6 +110,13 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	it.proposal = s.proposalKickoffBody(r.Context(), a)
 	if a.OwnerCard {
 		it.pageOpen = s.pageAskOpen(r.Context(), a.ID)
+		// 🔴 THE SAME GATE AS THE ASKS LIST'S CARD (cardStepUpWhy): a card
+		// whose answer needs a fresh sign-in draws its form data-step-up-form,
+		// so the page — where the fleet digest's link and the phone land —
+		// asks "Confirm it's you" instead of answering into the refusal.
+		if a.Status == attention.Open {
+			it.stepUpWhy = s.cardStepUpWhy(r.Context(), a)
+		}
 	}
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
@@ -468,9 +475,13 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
 			noteAttrs = ` data-ok`
 		}
 	}
+	attrs := ` hx-boost="false"`
+	if it.stepUpWhy != "" {
+		attrs += ` data-step-up-form data-step-up-why="` + esc(it.stepUpWhy) + `"`
+	}
 	form := askAnswerFormHTML(it, strconv.FormatInt(it.AskID, 10), askFormPlace{
 		back:   `<input type="hidden" name="return" value="` + esc(askPagePath(it.AskID)) + `">` + "\n",
-		attrs:  ` hx-boost="false"`,
+		attrs:  attrs,
 		gated:  true,
 		ids:    askPageFormIDs,
 		micOff: true,

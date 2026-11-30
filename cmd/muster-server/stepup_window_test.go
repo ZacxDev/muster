@@ -10,7 +10,8 @@ import (
 // loadConfig, which REFUSES a value outside one minute to 24 hours — so a
 // deployment that typed 0 (meaning "off"?), a negative, a bare number or a
 // week fails to start, naming the variable, rather than running with a gate
-// nobody chose. Unset is 12 hours. The accepted points are both bounds and a
+// nobody chose. Unset is 30 minutes (stepup.DefaultWindow), pinned as a
+// literal here too: the boot path must not substitute a default of its own. The accepted points are both bounds and a
 // middle.
 func TestTheStepUpWindowEnvIsBoundedAtBoot(t *testing.T) {
 	load := func(v string) (config, error) {
@@ -35,7 +36,7 @@ func TestTheStepUpWindowEnvIsBoundedAtBoot(t *testing.T) {
 		}
 	}
 	for v, want := range map[string]time.Duration{
-		"": 12 * time.Hour, "1m": time.Minute, "5m": 5 * time.Minute, "8h30m": 8*time.Hour + 30*time.Minute, "24h": 24 * time.Hour,
+		"": 30 * time.Minute, "1h": time.Hour, "1m": time.Minute, "5m": 5 * time.Minute, "8h30m": 8*time.Hour + 30*time.Minute, "24h": 24 * time.Hour,
 	} {
 		c, err := load(v)
 		if err != nil || c.StepUpWindow != want {
