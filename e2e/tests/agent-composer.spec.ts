@@ -9,7 +9,7 @@ import { agentMenu, openAgentMenu, toTerminal } from '../lib/agent-menu';
 
 // A DISPATCHED AGENT'S TWO VIEWS, in a real browser against a REAL muster-server
 // (the e2eterm build: the noop driver, whose terminal is played by
-// cmd/muster-server/e2eterm.go). Its card opens the RENDERED view (its chat) by
+// internal/cmd/server/e2eterm.go). Its card opens the RENDERED view (its chat) by
 // default; a claude-code agent has the same Rendered | Terminal switch a
 // mirrored Claude Code window has, on both pages; and both views have a message
 // box — the Terminal's is the shared composer, posting to the agent's send

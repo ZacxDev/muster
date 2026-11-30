@@ -9,7 +9,7 @@ import (
 )
 
 // TestRouteTimeoutIsTheShortestDeadline: loadConfig checks the send queue's
-// idle wait against RouteTimeout alone (cmd/muster-server/config.go), which is
+// idle wait against RouteTimeout alone (internal/cmd/server/config.go), which is
 // right only while every other route deadline is longer.
 func TestRouteTimeoutIsTheShortestDeadline(t *testing.T) {
 	for name, d := range map[string]time.Duration{"PRRouteTimeout": PRRouteTimeout, "ConversationRouteTimeout": ConversationRouteTimeout} {

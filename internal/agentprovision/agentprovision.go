@@ -35,7 +35,7 @@
 //
 // ✅ AND THE DELIVERABLE ARM IS NOW CREATE-THEN-DELIVER, NOT CREATE-THEN-RECORD.
 // internal/agentkickoff is the deliverer [KickoffDeliveryWired] waited for:
-// cmd/muster-server runs it whenever it builds a gateway, so on a deployment that
+// internal/cmd/server runs it whenever it builds a gateway, so on a deployment that
 // names one, Dispatch(kickoff=true) creates the instance, stores `provisioning`, and
 // the deliverer hands the pending note to the instance once it is ready. Nothing is
 // written to kickoff_error on that path unless a delivery actually fails. With no
@@ -151,7 +151,7 @@ const UndeliveredKickoffReason = "kickoff NOT delivered: this deployment names n
 	"The instance WAS created and the note is still in agents.pending_note. Name a gateway, restart " +
 	"muster and Start this agent again: the kickoff deliverer hands the note over once the instance " +
 	"is ready. This is a property of the deployment, not a failure of this agent: see " +
-	"cmd/muster-server/doc_seams.go entry 1."
+	"internal/cmd/server/doc_seams.go entry 1."
 
 // ErrKickoffUndeliverable is returned by [Adapter.Dispatch] when it is asked to
 // begin work — kickoff=true — in a process that has no gateway to begin it with.
@@ -182,14 +182,14 @@ var ErrKickoffUndeliverable = errors.New("agentprovision: kickoff undeliverable"
 // KickoffDeliveryWired reports whether THIS MODULE contains production code that
 // hands an agent's pending note to its model gateway — a kickoff DELIVERER.
 //
-// ✅ IT IS TRUE: internal/agentkickoff is that deliverer. cmd/muster-server builds
+// ✅ IT IS TRUE: internal/agentkickoff is that deliverer. internal/cmd/server builds
 // it whenever a gateway is built and runs it as a background loop, which drives
 // agents.DecideReconcile over owned, never-kicked-off rows and delivers through the
 // same agentgateway.Gateway that POST /api/agents/{name}/messages calls, using
 // Chat's two halves (Resolve before the delivered stamp, Send after it).
 //
 // 🔴 IT IS STILL ONLY THE SECOND HALF OF THE PREDICATE. Delivering a kickoff needs
-// a gateway this process can reach AND code that calls it; cmd/muster-server passes
+// a gateway this process can reach AND code that calls it; internal/cmd/server passes
 // `gw != nil && KickoffDeliveryWired` into [Config.KickoffDeliverable]. With
 // MUSTER_AGENT_GATEWAY unset there is no gateway, so a dispatch asking for a first
 // turn is still REFUSED — see [KickoffRefusalReason]. When this was false, the
@@ -198,7 +198,7 @@ var ErrKickoffUndeliverable = errors.New("agentprovision: kickoff undeliverable"
 //
 // ⚠ THIS PACKAGE DOES NOT READ IT AND MUST NOT. The adapter answers the question
 // from what it is TOLD ([Config.KickoffDeliverable]); its only reader is
-// cmd/muster-server/provisioner.go.
+// internal/cmd/server/provisioner.go.
 //
 // 🔴 IT IS BOUND TO A MEASUREMENT, IN BOTH DIRECTIONS. internal/modulegate's
 // TestKickoffDeliveryLedgerAgreesWithTheModule walks every non-test file for CALLS
@@ -206,7 +206,7 @@ var ErrKickoffUndeliverable = errors.New("agentprovision: kickoff undeliverable"
 // agents.Store.RecordKickoffDelivery) and fails when the measured set disagrees with
 // this constant: deleting the deliverer without setting this false reddens it, and
 // so does the reverse. A deliverer that exists but is not STARTED is the other half
-// of that hazard, and cmd/muster-server's TestADeliverableAdapterAlwaysComesWithARunningDeliverer
+// of that hazard, and internal/cmd/server's TestADeliverableAdapterAlwaysComesWithARunningDeliverer
 // is what pins it.
 const KickoffDeliveryWired = true
 
@@ -270,7 +270,7 @@ const KickoffRefusalSummary = "dispatch REFUSED and NOTHING was provisioned: thi
 // OWN CONSTANT FOR IT. This package cannot import package main, so the two
 // spellings are genuinely duplicated, and a duplicated name is a name that goes
 // stale in one place. That is not left to care:
-// TestTheKickoffRefusalNamesTheBinarysOwnGatewayVariable in cmd/muster-server
+// TestTheKickoffRefusalNamesTheBinarysOwnGatewayVariable in internal/cmd/server
 // asserts this string contains envAgentGateway, so renaming the variable there
 // reddens here.
 //
@@ -297,7 +297,7 @@ const KickoffRefusalReason = KickoffRefusalSummary + " CAUSE: this deployment na
 	"MUSTER_AGENT_GATEWAY=hooks-sha256 together with MUSTER_AGENT_GATEWAY_MODEL (and the agent " +
 	"runtime-config bundle boot requires with them) and restart muster; the kickoff deliverer " +
 	"(internal/agentkickoff) then hands each dispatched agent's pending note to its instance once " +
-	"the instance is ready. See cmd/muster-server/doc_seams.go entry 1. Do not go looking at the " +
+	"the instance is ready. See internal/cmd/server/doc_seams.go entry 1. Do not go looking at the " +
 	"spec or the credential on the way: the rendered spec declares the gateway port and the " +
 	"instance receives the token the bearer is derived from."
 
@@ -318,7 +318,7 @@ type Config struct {
 	// hand an agent's pending note to its model gateway.
 	//
 	// 🔴 "SOMETHING THAT COULD" IS A CONJUNCTION OF TWO FACTS AND THIS DOC USED TO
-	// NAME ONLY ONE OF THEM. It read "— in cmd/muster-server, whether buildGateway
+	// NAME ONLY ONE OF THEM. It read "— in internal/cmd/server, whether buildGateway
 	// returned a gateway rather than nil", and that is what the binary passed: a
 	// reachable gateway, with nothing asserted about whether any code CALLS one on
 	// the dispatch path. On the deployment that runs this, with
@@ -356,7 +356,7 @@ type Config struct {
 	// Credentials resolves the model-provider credentials of an agent's OWNER
 	// for every spec this adapter builds (internal/credentials.Plane). nil
 	// keeps Spec's deployment-wide credentials for every agent — the shape
-	// every pre-accounts test builds; cmd/muster-server always sets it
+	// every pre-accounts test builds; internal/cmd/server always sets it
 	// (TestTheAgentPlaneResolvesCredentialsPerOwner).
 	Credentials CredentialResolver
 	// AnonymousGitBase is where a commit job's pull request is fetched from,
@@ -366,7 +366,7 @@ type Config struct {
 	AnonymousGitBase string
 
 	// ChiefLLMRoute is set when a chief may run on the LLM route
-	// (cmd/muster-server chiefllm.go: the docker compose install's chief
+	// (internal/cmd/server chiefllm.go: the docker compose install's chief
 	// runtime, or MUSTER_CHIEF_LLM=openrouter on Kubernetes). For a claude-code
 	// chief (the reserved slug) it answers whether the chief runs on the LLM
 	// route — the server's OpenRouter key through muster's proxy — instead of
@@ -394,7 +394,7 @@ type CredentialResolver interface {
 // ⚠ IT DOES NOT NAME THAT INTERFACE IN A COMPILE-TIME ASSERTION, and the
 // omission is deliberate: internal/api declares it consumer-side precisely so
 // this direction of the dependency does not exist. The binding is checked where
-// it is used — cmd/muster-server assigns an *Adapter to
+// it is used — internal/cmd/server assigns an *Adapter to
 // api.Extensions.Provisioner, which is a compile error if the method set drifts
 // — and internal/api's own TestTheLifecycleAdapterSatisfiesTheConsumerInterface
 // pins it from the side that owns the interface.
@@ -1154,7 +1154,7 @@ func (a *Adapter) releaseTerminal(ctx context.Context, ref provision.Ref, tag ag
 //
 // 🔴 IT SATISFIES api.ProfileReapplier, WHICH IS A TYPE ASSERTION AND THEREFORE
 // THE ONE FORM OF OPTIONAL DEPENDENCY THAT LEAVES NO TRACE WHEN IT IS NOT
-// SATISFIED. cmd/muster-server/doc_seams.go entry 3 exists for exactly that: an
+// SATISFIED. internal/cmd/server/doc_seams.go entry 3 exists for exactly that: an
 // adapter without this method compiles, wires, and takes the else branch for
 // ever with no nil anywhere to notice. So it is implemented rather than omitted,
 // and internal/api's TestTheLifecycleAdapterSatisfiesTheConsumerInterface

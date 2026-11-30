@@ -42,7 +42,7 @@ var cookieBases = []string{
 // no-referrer) does not. A name chosen that way would be written under one name
 // and read under the other: a sign-in loop. So it is a function of
 // configuration only. It is the one place the rule lives: every reader and
-// writer goes through cookieName, and cmd/muster-server's boot banner and boot
+// writer goes through cookieName, and internal/cmd/server's boot banner and boot
 // refusal read this same method.
 //
 // Off for the Compose stack (MUSTER_SECURE_COOKIES=1 on an http://localhost

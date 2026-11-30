@@ -51,7 +51,7 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 		return head + state("server-off", "Off for everyone on this server (MUSTER_SUGGEST=off).") + `</section>`
 	}
 	// 🔴 "On." WITH NO KEY BEHIND IT WAS A FALSE STATE: the engine records "no
-	// OpenRouter key" and makes no call. The registry (cmd/muster-server
+	// OpenRouter key" and makes no call. The registry (internal/cmd/server
 	// features.go) is what knows the server has no key, and on a keyless
 	// install with no credential store it says OFF — so this section says Off,
 	// with the registry's reason, and offers no switch that would do nothing.

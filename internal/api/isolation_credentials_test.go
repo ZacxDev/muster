@@ -20,7 +20,7 @@ import (
 // the dispatch form, the dispatch itself — answer from the same decision
 // production does.
 
-// isoKinds is api.AgentKinds over the real pool and plane (cmd/muster-server's
+// isoKinds is api.AgentKinds over the real pool and plane (internal/cmd/server's
 // kindSet, which this package cannot import).
 type isoKinds struct {
 	pool  *ccpool.Pool

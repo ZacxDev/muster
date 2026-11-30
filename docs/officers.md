@@ -812,8 +812,8 @@ The decision (`officers.Decide`, a pure function):
   pass.
 
   **How it is sent.** As a turn of its own under the instance's **session
-  claim** (`ClaimKickoff`), the claim a first turn and a cairn memo hold for a
-  whole turn — the memo relay's pattern. If the claim is held, a turn is
+  claim** (`ClaimKickoff`), the claim a first turn holds for a
+  whole turn. If the claim is held, a turn is
   running (an instance works the queue inside one turn, which can last ~37
   minutes, and holds no HQ claim between items): the re-prompt is **not sent**
   and the loop tries again on its next pass, so it lands when that turn ends.
@@ -955,7 +955,7 @@ with the other in-flight deliveries, releases the instance's session claim,
 and is waited for before the process exits.
 
 **More than one muster pod.** The loop is not leader-gated (no background loop
-in muster is; see `cmd/muster-server`'s `startBackgroundLoops`). Two pods
+in muster is; see `internal/cmd/server`'s `startBackgroundLoops`). Two pods
 starting the same instance is one agent create winning on the unique name and
 one logged failure; two stopping one is idempotent.
 

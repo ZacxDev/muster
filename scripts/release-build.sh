@@ -43,9 +43,11 @@
 #                                        installs the release it came with
 #   checksums.txt                        sha256 of every file above
 #
-# ⚠ NO SERVER BINARY, BY DECISION. The server ships as the container image
-# (ghcr.io/<owner>/muster:<version>, run by docker-compose.yml); a bare
-# muster-server tarball would be a second, unsupported way to run it.
+# ⚠ NO SEPARATE SERVER ASSET. The supported way to run the server is the
+# container image (ghcr.io/<owner>/muster:<version>, run by docker-compose.yml).
+# The muster archives' binary does carry the server role (`muster server`,
+# docs/design/three-components.md, PR 2), stamped below like the image's, but
+# running it outside a container is not a documented install path.
 #
 # 🔴 THE ENV FILE IS PUBLISHED AS `env.example`, WITHOUT THE LEADING DOT. GitHub
 # renames a release asset whose name starts with a period (it does not keep
@@ -54,8 +56,11 @@
 #
 # Version stamps (each binary's own version flag prints <version>):
 #   muster-mirror  -X main.buildRevision          `muster-mirror -version`
-#   muster (CLI)   -X main.buildVersion (+ main.buildRevision = git sha)
-#                                                 `muster --version`
+#   muster         -X main.buildVersion (+ main.buildRevision = git sha)
+#                                                 `muster --version`, and the
+#                                                 host role (`muster host -version`)
+#                  -X …/internal/api.BuildVersion  the server role (/health),
+#                                                 as the image stamps it
 #
 # 🔴 THE SCRIPT VERIFIES ITS OWN OUTPUT BEFORE IT EXITS 0: the asset set must be
 # EXACTLY the list above (nothing missing, nothing extra), checksums.txt must
@@ -132,7 +137,8 @@ build() {
 for os in "${OSES[@]}"; do
   for arch in "${ARCHES[@]}"; do
     build muster-mirror muster-mirror "$os" "$arch" "main.buildRevision=$VERSION"
-    build muster muster "$os" "$arch" "main.buildVersion=$VERSION" "main.buildRevision=$REV"
+    build muster muster "$os" "$arch" "main.buildVersion=$VERSION" "main.buildRevision=$REV" \
+      "github.com/ZacxDev/muster/internal/api.BuildVersion=$VERSION"
   done
 done
 
@@ -331,6 +337,18 @@ for f in "$DIST"/*.tar.gz; do
     *"$VERSION"*) echo "verify: $name ($host_os/$host_arch) reports: $out"; ran=$((ran + 1)) ;;
     *) die "$name -version printed '$out', which does not carry $VERSION" ;;
   esac
+  if [ "$name" = muster ]; then
+    # The other two roles of the one binary: each stamp is its own -X, so each
+    # is read back. `muster server version` prints what /health would report.
+    out="$("$xdir/$name" host -version 2>&1)" || die "muster host -version exited non-zero: $out"
+    case "$out" in
+      "muster-mirror $VERSION "*) echo "verify: muster host reports: $out" ;;
+      *) die "muster host -version printed '$out', want muster-mirror $VERSION" ;;
+    esac
+    out="$("$xdir/$name" server version 2>&1)" || die "muster server version exited non-zero: $out"
+    [ "$out" = "muster-server $VERSION" ] || die "muster server version printed '$out', want muster-server $VERSION"
+    echo "verify: muster server reports: $out"
+  fi
 done
 # Positive control on the loop above: on a linux or darwin amd64/arm64 host it
 # must have executed the native mirror and CLI.

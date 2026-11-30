@@ -1653,7 +1653,7 @@ authority on muster without your phone: see below.
 | runtime | by default | with `-agent-spawn-skip-permissions` |
 |---|---|---|
 | Claude Code | normal permission mode: each tool use your settings do not allow waits for you in the Terminal view | `--permission-mode bypassPermissions` (Claude Code's own flag, the same mode as `--dangerously-skip-permissions`) |
-| opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `cmd/muster-mirror/opencode_launch.go`) |
+| opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `internal/cmd/host/opencode_launch.go`) |
 
 - **Turning it on.** Start the mirror with `-agent-spawn-skip-permissions`, or
   set `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS=1` in its environment, and

@@ -10,7 +10,7 @@
 // is made, and says where it was being sent.
 //
 // One rule, one place: every credential-bearing client the mirror binary
-// makes is built with Client (a structural test in cmd/muster-mirror fails a
+// makes is built with Client (a structural test in internal/cmd/host fails a
 // new http.Client literal that is not).
 package noredirect
 

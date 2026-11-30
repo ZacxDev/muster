@@ -612,7 +612,7 @@ func TestTheRecordedNonDeliveryNamesTheBuildRatherThanTheAgent(t *testing.T) {
 		"gateway. The instance WAS created and the note is still in agents.pending_note. Name a " +
 		"gateway, restart muster and Start this agent again: the kickoff deliverer hands the note " +
 		"over once the instance is ready. This is a property of the deployment, not a failure of " +
-		"this agent: see cmd/muster-server/doc_seams.go entry 1."
+		"this agent: see internal/cmd/server/doc_seams.go entry 1."
 	if UndeliveredKickoffReason != want {
 		t.Errorf("UndeliveredKickoffReason changed.\n got: %q\nwant: %q", UndeliveredKickoffReason, want)
 	}
@@ -1038,7 +1038,7 @@ func TestNewRefusesAnAdapterThatCouldOnlyLie(t *testing.T) {
 //
 // 🔴 IT ASSERTS THE DRIVER CALL, NOT THAT THE METHOD RETURNS nil. A body that
 // returned nil and did nothing would satisfy the type assertion
-// cmd/muster-server/doc_seams.go entry 3 is about, compile, wire, and make every
+// internal/cmd/server/doc_seams.go entry 3 is about, compile, wire, and make every
 // model change and every privilege re-apply a silent no-op — which is the "it
 // will silently start working, or silently not" that entry names.
 func TestReapplyProfilesReconcilesRatherThanRecreates(t *testing.T) {

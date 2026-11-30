@@ -73,7 +73,7 @@ const configDoc = "docs/configuration.md"
 var environCallSites = map[string]string{
 	"internal/mirrorhost/tmux.go": "copies the whole environment to the tmux child minus TMUX, TMUX_PANE " +
 		"and TERM (a nested-client guard); it reads no variable by name",
-	"cmd/muster-mirror/opencode_launch.go": "hands the whole environment, unchanged, to the opencode TUI the launcher " +
+	"internal/cmd/host/opencode_launch.go": "hands the whole environment, unchanged, to the opencode TUI the launcher " +
 		"execs (`muster-mirror opencode`); it reads no variable by name from it",
 	"internal/mirrorhost/hostjobs.go": "copies the whole environment to a scheduled host job's command minus " +
 		"every MUSTER_ variable (jobEnv: the daemon's own settings are not the job's); it reads no variable by name",
@@ -104,14 +104,14 @@ func TestEveryEnvVarTheCodeReadsIsDocumentedAndViceVersa(t *testing.T) {
 	// would then call "undocumented rows" — or, if the doc lost the same rows,
 	// call clean. Each of these is read ONLY through the channel named.
 	for name, channel := range map[string]string{
-		"DATABASE_URL":               "os.Getenv with a literal (cmd/muster-migrate)",
-		"MUSTER_PORT":                "a getenv parameter with a package constant (cmd/muster-server)",
-		"MUSTER_MIRROR_PANE_MAP_DIR": "a getenv parameter (cmd/muster-mirror)",
-		"MUSTER_MIRROR_INTERACTIVE":  "a closure helper (envBool, cmd/muster-mirror)",
+		"CCD_HOOK_DISABLED":          "os.Getenv with a literal (cmd/ccd)",
+		"MUSTER_PORT":                "a getenv parameter with a package constant (internal/cmd/server)",
+		"MUSTER_MIRROR_PANE_MAP_DIR": "a getenv parameter (internal/cmd/host)",
+		"MUSTER_MIRROR_INTERACTIVE":  "a closure helper (envBool, internal/cmd/host)",
 		"CCD_LISTEN":                 "a function helper (envOr, cmd/ccd)",
 		"CCD_TURN_TIMEOUT":           "a struct field of a range over a literal (cmd/ccd)",
 		"CLAUDE_CODE_SESSION_ID":     "a range over a package slice variable (cmd/muster)",
-		"MUSTER_E2E_TERM_WINDOW":     "a build-tagged file (cmd/muster-server, -tags e2eterm)",
+		"MUSTER_E2E_TERM_WINDOW":     "a build-tagged file (internal/cmd/server, -tags e2eterm)",
 	} {
 		if !got.names[name] {
 			t.Errorf("positive control FAILED: %s is read via %s and the collector did not find it — "+
@@ -136,7 +136,7 @@ func TestEveryEnvVarTheCodeReadsIsDocumentedAndViceVersa(t *testing.T) {
 	}
 	if !got.prefixes["MUSTER_AGENT_CC_TOKEN_"] {
 		t.Errorf("positive control FAILED: the prefix MUSTER_AGENT_CC_TOKEN_ (a constant + a dynamic suffix, " +
-			"cmd/muster-server) was not collected")
+			"internal/cmd/server) was not collected")
 	}
 	if len(got.names) < 80 {
 		t.Errorf("positive control FAILED: only %d variable name(s) collected; this module reads well over 80", len(got.names))

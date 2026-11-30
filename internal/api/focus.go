@@ -67,7 +67,7 @@ func (s *Server) refresher() *focus.Refresher {
 
 // RunFocusRefresh runs the periodic focus pass until ctx ends (interval <= 0:
 // focus.DefaultInterval). It does nothing without a focus store and a
-// summarizer. Started by cmd/muster-server beside the other background loops.
+// summarizer. Started by internal/cmd/server beside the other background loops.
 func (s *Server) RunFocusRefresh(ctx context.Context, interval time.Duration) {
 	r := s.refresher()
 	if r == nil {
@@ -86,7 +86,7 @@ func (s *Server) RunFocusRefresh(ctx context.Context, interval time.Duration) {
 // every focus.RetentionSweepInterval until ctx ends. It needs only the focus
 // store — not a summarizer, not MUSTER_FOCUS_INTERVAL — so a mirrored
 // session's focus is deleted MUSTER_FOCUS_RETENTION after it was last seen
-// whether or not the refresh pass runs. Started by cmd/muster-server.
+// whether or not the refresh pass runs. Started by internal/cmd/server.
 func (s *Server) RunFocusRetention(ctx context.Context) {
 	r := s.focusRetainer()
 	if r == nil {

@@ -7,6 +7,9 @@ import { buildServer, expectSignInBudget, goRun, startServer } from './lib/serve
 import { signIn } from './lib/signin';
 
 export default async function globalSetup(_config: FullConfig) {
+  // No server or mirror this suite starts sends a usage ping (docs/usage-ping.md):
+  // every child process inherits this, here and in the workers.
+  process.env.DO_NOT_TRACK = '1';
   fs.mkdirSync(stateDir, { recursive: true });
   const skipFile = `${stateDir}/skip`;
   fs.rmSync(skipFile, { force: true });

@@ -65,7 +65,7 @@ type Plane struct {
 	Roles RoleReader
 	// TeamsOnServerPool is MUSTER_TEAMS_ON_SERVER_POOL (team sharing phase 4,
 	// slice 4.5): the TEAMS whose Claude Code agents run on the environment's
-	// pool (EnvClaude), as an admin's do. cmd/muster-server refuses to boot
+	// pool (EnvClaude), as an admin's do. internal/cmd/server refuses to boot
 	// when an id in it is a person or names nobody, so every key is a team.
 	// It lends the pool ONLY: a listed team gets no OpenRouter key (gateway
 	// agents are not team agents), and an unlisted team gets nothing at all.

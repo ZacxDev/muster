@@ -5,7 +5,7 @@
 // a clock skew to exp — gotrue.DefaultSkew, 30 s, in every shipped binary — so
 // at the production skew a token is refused only 35 s after it was minted.
 // These specs run the `e2eterm` server build, whose verifier takes its skew
-// from MUSTER_E2E_GOTRUE_SKEW (cmd/muster-server/e2egotrue.go; the shipped
+// from MUSTER_E2E_GOTRUE_SKEW (internal/cmd/server/e2egotrue.go; the shipped
 // binary has no reader of it). With 1 s the refusal comes 6 s after minting.
 //
 // 🔴 THE WAIT IS COMPUTED FROM THE TOKEN, NOT GUESSED: outliveAccessToken reads

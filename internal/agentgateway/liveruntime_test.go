@@ -120,7 +120,7 @@
 // TO SAY OTHERWISE. The sentence read "…so they say nothing about whether the driver
 // can resolve one. It cannot: see doc_seams.go entry 1." The driver CAN: agentspec
 // declares the gateway port, k8s renders the Service, and
-// cmd/muster-server/TestAnAgentThisBinaryProvisionsResolvesAnEndpoint drives that
+// internal/cmd/server/TestAnAgentThisBinaryProvisionsResolvesAnEndpoint drives that
 // through the real driver over a fake clientset. The retracted clause mattered here
 // more than anywhere else, because this file is named as the owner of the one proof
 // still owed — so a reader arriving to run that proof was told the thing it would

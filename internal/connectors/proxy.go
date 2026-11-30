@@ -30,7 +30,7 @@ import (
 //
 // 🔴 THE ZERO VALUE IS PRODUCTION, AND IT IS THE STRICT ONE: HTTPS only, the
 // system resolver, and no non-public destination. Each field below LOOSENS it and
-// exists for tests (a fake upstream on loopback); cmd/muster-server never sets
+// exists for tests (a fake upstream on loopback); internal/cmd/server never sets
 // one outside a binary built with the e2e tag.
 type Policy struct {
 	// AllowLoopback admits loopback destinations (127.0.0.0/8, ::1). Every other
@@ -345,7 +345,7 @@ type Proxy struct {
 	// directly, as tests do). The api package hands it the same signal
 	// api.Server.EndStreams cancels, so ending its own streams and the ones relayed
 	// here is ONE event, fired by the one EndStreams call at the top of
-	// cmd/muster-server's shutdown, before either listener drains. See
+	// internal/cmd/server's shutdown, before either listener drains. See
 	// endOnShutdown.
 	StreamsEnd context.Context
 	// Now is the clock the standing public read's verdict cache reads; nil is
@@ -924,7 +924,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, a
 	// upstream connection, ReverseProxy aborts, and api's recoverMiddleware lets
 	// the response finish: the client reads a truncated body with no error, and
 	// the upstream received a truncated request. MEASURED without this call:
-	// cmd/muster-server's TestAProxiedPOSTIsNotTornWhenTheUpstreamAnswersBeforeTheBodyEnds,
+	// internal/cmd/server's TestAProxiedPOSTIsNotTornWhenTheUpstreamAnswersBeforeTheBodyEnds,
 	// which forces the order, failed 60/60 (30 with -race, 30 without), and the
 	// shutdown POST test failed 4/240, 10/240 and 4/240 in three stress batches.
 	// With it: 0/60, and 0/240 in each of three batches.
@@ -1080,7 +1080,7 @@ func endsAtShutdown(method string, h http.Header) bool {
 // stack and counts muster's panic metric — on every shutdown with a stream
 // open — and Serve's grant/connector touches after ServeHTTP never run. The
 // client cannot tell (the middleware lets the response finish, so it reads EOF
-// either way), which is why cmd/muster-server's test reads the panic counter.
+// either way), which is why internal/cmd/server's test reads the panic counter.
 // As EOF the redactor releases what it held back and Serve returns normally.
 type endOnShutdown struct {
 	io.ReadCloser

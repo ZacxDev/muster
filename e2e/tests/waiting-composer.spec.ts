@@ -44,7 +44,7 @@ const rig = new MirrorRig(
     MUSTER_AGENT_CONNECT_URL: connectURL,
     // Attachments ON, so the composer draws the paperclip — against an S3 that
     // is never reached (port 1 refuses): nothing here uploads, the boot check
-    // only warns (cmd/muster-server's checkUploadBucket).
+    // only warns (internal/cmd/server's checkUploadBucket).
     MUSTER_PUBLIC_URL: `http://localhost:${waitingComposerPort}`,
     MUSTER_S3_ENDPOINT: 'http://127.0.0.1:1',
     MUSTER_S3_BUCKET: 'muster-e2e',

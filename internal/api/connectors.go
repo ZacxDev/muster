@@ -48,7 +48,7 @@ const TeamConnectorsOff = "Connected accounts aren't turned on for this server."
 const ConnectorsUnconfigured = "this server has no connector store: MUSTER_CONNECTOR_ENCRYPTION_KEY is not set"
 
 // ConnectSurfacePrefixes are the path prefixes the agent-facing connect surface
-// is made of. cmd/muster-server's connect listener serves these and refuses
+// is made of. internal/cmd/server's connect listener serves these and refuses
 // everything else, so the network allowance an isolated agent pod is given to
 // reach muster reaches this surface and no other route.
 //

@@ -291,7 +291,7 @@ for other in ("postgres", "s3", "stt-whisper", "stt-cohere"):
         errs.append(f"{other} is on the chief's network")
 chief_env = {k: env.get(k) for k in ("MUSTER_CHIEF_RUNTIME",)}
 want_env = {"MUSTER_CHIEF_RUNTIME": "compose"}
-# The runtime's own defaults (cmd/muster-server composechief.go) must match
+# The runtime's own defaults (internal/cmd/server composechief.go) must match
 # where this file mounts the spec volume and what muster listens on.
 if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m) or m.get("environment", {}).get("MUSTER_PORT") != "8105":
     errs.append("muster's spec mount or port no longer matches the Compose chief runtime's defaults (/run/muster-spec, 8105)")
@@ -357,7 +357,9 @@ svcs = json.load(open(sys.argv[1]))["services"]
 env = svcs["muster"]["environment"]
 fixed = {"MUSTER_PORT", "MUSTER_MIRROR", "DATABASE_URL", "DATABASE_URL_FILE", "MUSTER_STATE_DIR", "MUSTER_UI_PASSWORD_FILE",
          "MUSTER_HOOK_TOKEN_FILE", "MUSTER_VAPID_PUBLIC_KEY_FILE", "MUSTER_VAPID_PRIVATE_KEY_FILE"}
-defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1"}
+# MUSTER_DEPLOY_MODE: what the usage ping reports this install as
+# (docs/usage-ping.md); the file sets it, never .env.
+defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1", "MUSTER_DEPLOY_MODE": "compose"}
 errs = [f"{k}={env.get(k)!r}, want {v!r}" for k, v in defaults.items() if env.get(k) != v]
 import os
 want_img = "ghcr.io/zacxdev/muster:" + os.environ["DEFAULT_VERSION"]
@@ -531,7 +533,7 @@ if r.returncode == 0 or "required variable" not in r.stderr:
 gt, m = svcs.get("gotrue"), svcs.get("muster", {})
 if not gt or "gotrue-db" not in svcs:
     sys.exit(f"services {sorted(svcs)}: no gotrue / gotrue-db")
-src = (root / "cmd/muster-server/config.go").read_text()
+src = (root / "internal/cmd/server/config.go").read_text()
 iss = re.search(r'gotrueIssuer\s*=\s*"([^"]+)"', src).group(1)
 aud = re.search(r'gotrueAudience\s*=\s*"([^"]+)"', src).group(1)
 ge = gt["environment"]

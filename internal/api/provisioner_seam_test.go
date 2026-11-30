@@ -30,7 +30,7 @@ import (
 // ---------------------------------------------------------------------------
 // A NIL Provisioner MUST REFUSE, NOT ANSWER 200 AND DO NOTHING.
 //
-// 🔴 THE MEASUREMENT THAT PUT THIS FILE HERE. cmd/muster-server leaves
+// 🔴 THE MEASUREMENT THAT PUT THIS FILE HERE. internal/cmd/server leaves
 // Extensions.Provisioner nil on purpose (doc_seams.go entry 1) and its boot
 // banner asserted, on every start, that "every agent-control route is
 // REGISTERED … and each one refuses at request time". Driven against the image
@@ -219,7 +219,7 @@ func allProvisionerRoutes() []string {
 // exactly that. handleAgentModel and the privilege grant path use it and are not
 // on any list.
 
-// unwiredProvisionerServer builds the deployment cmd/muster-server actually
+// unwiredProvisionerServer builds the deployment internal/cmd/server actually
 // ships: every dependency EXCEPT Provisioner.
 //
 // 🔴 THE HOOK TOKEN HAS TO BE ARMED, OR ONE ROUTE WOULD PASS FOR THE WRONG
@@ -547,7 +547,7 @@ func checkUnguardedCallers(t *testing.T, dep provisionerDep) {
 			"\n  GREW? A new function reaches the provisioner unguarded. Every route that "+
 			"can reach it must be registered behind that dependency's wrapper and added to "+
 			"that dependency's routes ledger — otherwise it answers 200 and does nothing on the "+
-			"deployment cmd/muster-server actually ships, which is the failure this file "+
+			"deployment internal/cmd/server actually ships, which is the failure this file "+
 			"records.\n  SHRANK? A call site grew its own nil check or moved. Confirm the "+
 			"route still refuses before removing it from the ledger.\n"+
 			"\n  Guarded (informational, not checked): %v",
@@ -786,7 +786,7 @@ func checkRoutesDerived(t *testing.T, dep provisionerDep) {
 		t.Errorf("the set of routes REGISTERED behind %s is not the set "+
 			"its ledger row declares.\n  derived from source: %v\n  ledger:          "+
 			"    %v\n"+
-			"\n  SHRANK? A route lost its wrapper. On the deployment cmd/muster-server "+
+			"\n  SHRANK? A route lost its wrapper. On the deployment internal/cmd/server "+
 			"ships it is back to answering 200 and doing nothing — a card rendered over a "+
 			"row that never changes. Restore the wrapper; do not delete the ledger line to "+
 			"match.\n  GREW? A route was wrapped without being recorded. Add it here so "+
@@ -819,7 +819,7 @@ func checkRoutesDerived(t *testing.T, dep provisionerDep) {
 					"unnameableRouteAllowlist.\n"+
 					"    It is therefore EXCLUDED from the reachability verdict below — "+
 					"if its handler reaches s.ext.Provisioner unguarded, nothing here "+
-					"says so, and on the deployment cmd/muster-server ships (Provisioner "+
+					"says so, and on the deployment internal/cmd/server ships (Provisioner "+
 					"nil by design) that route answers 200 and does nothing.\n"+
 					"    Register it as a named method on *Server so the call graph can "+
 					"see it, or — only if it provably holds no reference to s — add it to "+
@@ -858,7 +858,7 @@ func checkRoutesDerived(t *testing.T, dep provisionerDep) {
 			}
 			t.Errorf("%s (%s:%d) is registered WITHOUT %s, and its handler "+
 				"%s reaches s.ext.%s with no nil check.\n"+
-				"    cmd/muster-server leaves it nil on purpose (doc_seams.go "+
+				"    internal/cmd/server leaves it nil on purpose (doc_seams.go "+
 				"entry 1), so on the deployment this tree ships that route either answers "+
 				"200 and does nothing or panics in a goroutine. Wrap it — "+
 				"s.requireSession(s.%s(h)), auth OUTSIDE — and add it to "+

@@ -24,7 +24,7 @@ import (
 // doors (the chief's agent_dispatch, and the owner's session's
 // dispatch_request + dispatch_approve over /mirror/mcp), and:
 //
-//   - gateway: the REAL kickoff deliverer (wired as cmd/muster-server wires it,
+//   - gateway: the REAL kickoff deliverer (wired as internal/cmd/server wires it,
 //     kickoffOnce) over the REAL gateway transport to a fake runtime that reads
 //     the tools each /v1/responses request carries, and calls agent_report_done
 //     only when it is offered — as the live model did. A gateway agent does its

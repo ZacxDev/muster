@@ -8,7 +8,7 @@ Static, no Docker. What it pins:
 * ANCHORS. docs/features.md has a heading for each of this page's own anchors
   (REQUIRED_ANCHORS), by GitHub's slug rule, each exactly once. The feature
   registry's ids are NOT listed here: the Go registry owns them, and
-  cmd/muster-server's TestEveryRegistryIDIsAFeaturesHeading checks every one is
+  internal/cmd/server's TestEveryRegistryIDIsAFeaturesHeading checks every one is
   a heading of this page (and every link a hint writes resolves), reading the
   ids from the registry itself — so there is one id list, not two.
 * LINKS. Every `docs/features.md#<id>` written in the compose file, the env
@@ -19,7 +19,7 @@ Static, no Docker. What it pins:
   direction alone would let a documented line do nothing, or a forwarded
   setting go undocumented.
 * EVERY SERVER VARIABLE IS ACCOUNTED FOR. Each name in muster-server's
-  environment const block (cmd/muster-server/config.go) is either forwarded
+  environment const block (internal/cmd/server/config.go) is either forwarded
   into muster's environment by the compose file or listed in NOT_FORWARDED
   with its reason — never both, and NOT_FORWARDED names only real variables.
   And the compose file forwards nothing configuration.md does not document
@@ -47,24 +47,26 @@ ROOT = Path(__file__).resolve().parent.parent
 FEATURES = ROOT / "docs/features.md"
 COMPOSE = ROOT / "deploy/docker-compose.yml"
 EXAMPLE = ROOT / "deploy/.env.example"
-CONFIG_GO = ROOT / "cmd/muster-server/config.go"
+CONFIG_GO = ROOT / "internal/cmd/server/config.go"
 CONFIG_MD = ROOT / "docs/configuration.md"
 INSTALL = ROOT / "INSTALL.md"
 
 # This page's own anchors that other files link to. The feature registry's ids
-# are checked by the Go side (cmd/muster-server features_test.go,
+# are checked by the Go side (internal/cmd/server features_test.go,
 # TestEveryRegistryIDIsAFeaturesHeading), which reads them from the registry:
 # a second, hand-copied list here could only drift from it (#441 round 0, D7).
 REQUIRED_ANCHORS = ["core", "ask-cards", "other-settings"]
 
 # Server variables the compose file does NOT forward, each with why. The agent
 # plane is the one group: its provisioner uses Kubernetes in-cluster
-# credentials only (cmd/muster-server/provisioner.go), so none of it can work
+# credentials only (internal/cmd/server/provisioner.go), so none of it can work
 # in the Compose stack, and docs/features.md#dispatch says so.
 AGENT_PLANE = "agent plane: needs muster running inside Kubernetes (docs/features.md#dispatch)"
 # The Compose chief's spec volume path: the Compose file mounts it where the
 # runtime's default (/run/muster-spec) looks, so it is not an .env line.
 NOT_FORWARDED = {
+    "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
+    "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",
@@ -110,8 +112,6 @@ NOT_FORWARDED = {
         "MUSTER_AGENT_CONNECT_URL", "MUSTER_OFFICER_IMAGE_PULL_SECRET", "MUSTER_CHIEF_SESSION_RUNTIMES",
         "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_TEAMS_ON_SERVER_POOL",
         "MUSTER_TEAMS_ON_GITHUB_APP",
-        # The memo relay delivers only to dispatched agents, through their gateway.
-        "MUSTER_MEMO_URL", "MUSTER_MEMO_TOKEN", "MUSTER_MEMO_SCOPE_MAP",
     ]},
     **{name: "needs the chief, which needs in-cluster dispatch (docs/features.md#chief-nudges)" for name in [
         "MUSTER_CHIEF_NUDGES", "MUSTER_CHIEF_NUDGE_IDLE", "MUSTER_CHIEF_NUDGE_HOURLY_CAP",

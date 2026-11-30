@@ -35,7 +35,7 @@
 // separate instance list; a Stop, a Start or an error written in between must win.
 //
 // ⚠ ITS OWN LOOP, NOT A PHASE OF agentkickoff, ON PURPOSE: the deliverer only
-// exists when a gateway is configured (cmd/muster-server's buildKickoffDeliverer),
+// exists when a gateway is configured (internal/cmd/server's buildKickoffDeliverer),
 // and an agent's status is true or false regardless of whether anything can
 // deliver it a first turn.
 package agentstatus
@@ -82,7 +82,7 @@ type Config struct {
 	// Logger is optional.
 	Logger *log.Logger
 	// OnChange, when set, is called with an agent's name after its status is
-	// promoted. cmd/muster-server passes api.Server.BroadcastAgentChanged, which
+	// promoted. internal/cmd/server passes api.Server.BroadcastAgentChanged, which
 	// re-fetches open agent pages' strips, sidebars and Tasks boards and fires the "agent ready"
 	// push for a task-linked agent.
 	OnChange func(name string)

@@ -10,7 +10,7 @@ import (
 // predicate over ctx's principal: an ADMIN, or the TEAM ACTING PRINCIPAL of a
 // team in teams (MUSTER_TEAMS_ON_GITHUB_APP, team sharing phase 4, slice 4.8).
 //
-// 🔴 ONE RULE, ONE PLACE. cmd/muster-server passes it to
+// 🔴 ONE RULE, ONE PLACE. internal/cmd/server passes it to
 // connectors.WithVirtual (the `github` connector: the agent's status and
 // request routes, the approve route, the proxy's token mint), and
 // internal/api's githubApp applies it to every repository reader (the

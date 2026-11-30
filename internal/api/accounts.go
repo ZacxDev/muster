@@ -90,7 +90,7 @@ const userCacheTTL = 30 * time.Second
 // result (TestConcurrentRequestsShareOneRefresh).
 const refreshShareWindow = 30 * time.Second
 
-// GoTrueAuth is gotrue mode's wiring. cmd/muster-server builds it whenever
+// GoTrueAuth is gotrue mode's wiring. internal/cmd/server builds it whenever
 // MUSTER_GOTRUE_URL is set — in password mode too, so the admin claim can be
 // redeemed before the mode is flipped.
 type GoTrueAuth struct {
@@ -853,7 +853,7 @@ func (s *Server) answerSessionFailure(w http.ResponseWriter, r *http.Request, er
 func (s *Server) requireGoTrueSession(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
 	if s.gt == nil {
 		// Fail closed: gotrue mode with no GoTrue wiring serves nothing.
-		// cmd/muster-server refuses to boot this way; this is the second wall.
+		// internal/cmd/server refuses to boot this way; this is the second wall.
 		if isDocumentNavigation(r) {
 			http.Redirect(w, r, loginPath, http.StatusSeeOther)
 			return
@@ -1088,7 +1088,7 @@ func SetUserDisabledAs(ctx context.Context, g GoTrueAuth, by *users.Actor, id in
 type browserListenerKey struct{}
 
 // BrowserListener marks every request h serves as having arrived on the
-// browser (edge) listener. cmd/muster-server wraps MUSTER_BROWSER_PORT's
+// browser (edge) listener. internal/cmd/server wraps MUSTER_BROWSER_PORT's
 // handler in it and nothing else; the key is unexported, so no request can
 // carry the mark any other way. What the mark makes the handler refuse is
 // browser_listener.go.

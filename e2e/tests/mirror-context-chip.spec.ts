@@ -9,7 +9,7 @@ import { writeFileAtomic } from '../lib/atomic';
 // THE MIRRORED VIEW'S CONTEXT CHIP (internal/ui/mirror_view.go's
 // mirrorContextChip and contextView), ON A REAL SERVER (the e2eterm binary,
 // mirror plugin on) AND A REAL muster-mirror whose fakes are tmux and the
-// opencode server (cmd/muster-mirror/e2eopencode.go). The fake server reports
+// opencode server (internal/cmd/host/e2eopencode.go). The fake server reports
 // a session on a LONG provider-prefixed model id with a large window; its
 // steps fill the window past 70% and then 90%. Every value is invented
 // fixture data.

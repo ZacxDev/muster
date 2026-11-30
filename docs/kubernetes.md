@@ -157,6 +157,7 @@ the configuration.
 | push | `push.*` | `MUSTER_VAPID_PUBLIC_KEY`, `MUSTER_VAPID_PRIVATE_KEY`, `MUSTER_VAPID_SUBJECT` | [push.md](push.md) |
 | attachments | `attachments.*`, `s3.*` | `MUSTER_S3_*`, `MUSTER_UPLOAD_SIGNING_KEY`, `MUSTER_UPLOAD_MAX_BYTES` | [uploads.md](uploads.md) |
 | dictation | `dictation.*`, `stt.*` | `MUSTER_STT_URL`, `MUSTER_STT_TOKEN`, `MUSTER_STT_MODEL` | [dictation.md](dictation.md) |
+| usage ping | `usagePing.enabled` (on by default; `false` turns it off) | `MUSTER_USAGE_PING=off` (when `false`) | [usage-ping.md](usage-ping.md) |
 
 `dictation` and `attachments` run the chart's bundled service (the Compose
 file's `stt` and `s3` images, configured under `stt.*` and `s3.*`) unless you

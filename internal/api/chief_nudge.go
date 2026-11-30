@@ -81,7 +81,7 @@ import (
 // to a nudge into a session.
 // ---------------------------------------------------------------------------
 
-// ChiefNudges is the stall nudges' configuration (cmd/muster-server).
+// ChiefNudges is the stall nudges' configuration (internal/cmd/server).
 type ChiefNudges struct {
 	// Idle is how long a session must have been idle (MUSTER_CHIEF_NUDGE_IDLE).
 	Idle time.Duration

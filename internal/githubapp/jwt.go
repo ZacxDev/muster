@@ -26,7 +26,7 @@ import (
 // well-formed key.
 //
 // 🔴 A KEY THAT DOES NOT PARSE IS A BOOT REFUSAL, NOT A LOG LINE (see
-// cmd/muster-server's loadConfig): every token mint would fail with it, and the
+// internal/cmd/server's loadConfig): every token mint would fail with it, and the
 // failure would surface hours later on an agent card instead of at deploy time.
 func ParsePrivateKey(v string) (*rsa.PrivateKey, error) {
 	v = strings.TrimSpace(v)

@@ -20,7 +20,7 @@ import (
 // agent-runtime slug form (`openrouter/<id>`) so the value is submit-ready.
 
 // openRouterModelsURL is OpenRouter's public model list. A var so a browser-test
-// binary (cmd/muster-server, `-tags e2eterm`) can point it at a fake with
+// binary (internal/cmd/server, `-tags e2eterm`) can point it at a fake with
 // UseOpenRouterModelsURL; nothing else does.
 var openRouterModelsURL = "https://openrouter.ai/api/v1/models"
 

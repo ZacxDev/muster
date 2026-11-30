@@ -40,7 +40,7 @@ const (
 	// attentionKindNotice).
 	noticeKind = "notice"
 	// envMirrorHost is the host name a muster-mirror reports, the default for
-	// --host (cmd/muster-mirror's MUSTER_MIRROR_HOST).
+	// --host (internal/cmd/host's MUSTER_MIRROR_HOST).
 	envMirrorHost = "MUSTER_MIRROR_HOST"
 )
 

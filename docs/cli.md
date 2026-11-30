@@ -225,6 +225,7 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `mcp-endpoint` | this machine's `muster-mirror` serves its local MCP endpoint (`MUSTER_MIRROR_MCP_LISTEN` in its settings) and has written its secret where muster-mirror keeps it (`MUSTER_MIRROR_MCP_SECRET_FILE`, else the user config directory: `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS). Unset is a SKIP: the agent ask tool is optional | this machine's muster-mirror settings |
 | `mcp-registration` | one of Claude Code's scopes for this directory registers that endpoint (any loopback spelling: `localhost`, `127.0.0.1`, `::1`; same port, path `/mcp`), so sessions here have muster's tools. A registration in only the local or project scope passes and says sessions elsewhere have none. A FAIL prints the exact `claude mcp add-json` command and the `export MUSTER_MIRROR_MCP_SECRET=…` line with the secret's path in it ([where the secret is](features.md#where-the-mcp-secret-is)), after the install step when no `claude` is on PATH, in `~/.local/bin` or in `~/.claude/local` | `~/.claude.json` (user scope, and `projects[<this directory>]`), `./.mcp.json` |
 | `ask-hook` | Claude Code runs `muster-mirror ask` before `AskUserQuestion` (ask cards; the hook's matcher is a regular expression, so `AskUserQuestion\|Bash` counts). Absent is a SKIP with the hook to add | `~/.claude/settings.json` |
+| `usage-ping` | informational, PASS whether on or off: whether this machine's `muster-mirror` sends the [anonymous usage ping](usage-ping.md), and why not when off (`MUSTER_MIRROR_USAGE_PING=off`, `DO_NOT_TRACK`). It is read from the mirror's settings file only, so a `DO_NOT_TRACK` set elsewhere in its service's environment is not seen. No settings file is a SKIP. The server's own usage ping is its `usage-ping` line in the features list below the checks | this machine's muster-mirror settings |
 
 - **Feature off:** a route whose feature is off on the server (session routing for
   `route reply`, plugins for `plugins retry`, …) answers a typed 404, and the CLI
@@ -354,15 +355,55 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
 
+## The server and host roles
+
+`muster` is also the server and the host daemon
+([three-components.md](design/three-components.md)). Each role takes its
+arguments unparsed, so its flags, subcommands and environment are exactly
+those of the program it replaces:
+
+| command | is | notes |
+|---|---|---|
+| `muster server` | `muster-server` | the service, configured by environment only ([configuration.md](configuration.md)). Subcommands below |
+| `muster host` | `muster-mirror` | the host daemon for [mirrored sessions](mirroring.md): every flag (`-url`, `-interactive`, …, also spelled `--url`) and `ask`, `opencode`, `opencode-pair`, `agent-spawn-log` (also `spawn-log`) |
+
+A binary named `muster-server`, `muster-mirror` or `muster-migrate` (a
+symlink to `muster`, or the image's `/muster-server` and `/muster-migrate`)
+runs that program, arguments untouched, so unit files, Claude Code hook
+settings (`muster-mirror ask`) and `exec` lines that name the old binaries
+keep working. Any other name runs the client.
+
+`muster server`'s subcommands: `show-secret <name>`, `healthcheck`,
+`mirror token create <host>` (also `host-token create <host>`),
+`mirror token create <host> --team <id>` (a team host token, audited in the
+team's log; [mirroring.md](mirroring.md#team-hosts)), `mirror token ls`,
+`mirror token revoke <id>`, `vapid generate`, `version` (the version /health reports), `db rls-off`, `db rls-on` (the row-level-security rollback, [schema.md](schema.md)),
+`invite --claim-admin`, `user disable <id>`, `user enable <id>`,
+`user reset-factors <id|email> [--new-password-stdin]` (removes every passkey
+and paired phone of the account, cuts off its sessions, revokes its personal
+API and flow-runner tokens, optionally sets a new password piped on standard
+input, and reopens its first-factor tier:
+[the recovery for a sole admin who lost every factor](auth.md#adding-a-passkey)),
+`app install|rotate|uninstall|list` ([server apps](plugins.md#server-apps)),
+`app install … --link-to <id>` and `app unlink <id>`
+([linked server apps](plugins.md#linked-server-apps)).
+
+The copy of the CLI muster serves to its agents (`/agent-cli/muster`,
+`GET /agent/muster`) is built with `-tags muster_client_only`: the client
+alone, about 8 MB. There, and on Windows, `muster server` and `muster host`
+say the role is not in the build.
+
 ## Other binaries
 
 | binary | what it is |
 |---|---|
-| `muster-server` | The service. Subcommands: `mirror token create <host>`, `mirror token create <host> --team <id>` (a team host token, audited in the team's log; [mirroring.md](mirroring.md#team-hosts)), `mirror token ls`, `mirror token revoke <id>`, `vapid generate`, `invite --claim-admin`, `user disable <id>`, `user enable <id>`, `user reset-factors <id|email> [--new-password-stdin]` (removes every passkey and paired phone of the account, cuts off its sessions, revokes its personal API and flow-runner tokens, optionally sets a new password piped on standard input, and reopens its first-factor tier: [the recovery for a sole admin who lost every factor](auth.md#adding-a-passkey)), `app install|rotate|uninstall|list` ([server apps](plugins.md#server-apps)), `app install … --link-to <id>` and `app unlink <id>` ([linked server apps](plugins.md#linked-server-apps)). |
-| `muster-migrate` | Applies the schema to `DATABASE_URL`. The server also migrates itself at boot. `--rls-off` and `--rls-on` are the row-level-security rollback tools ([schema.md](schema.md)). |
-| `muster-mirror` | The host agent for [mirrored sessions](mirroring.md). |
+| `muster-server`, `muster-mirror` | Kept for existing builds: each is a thin `main` over the same role `muster server` and `muster host` run (`cmd/muster-server`, `cmd/muster-mirror`). |
+| `muster-migrate` | Applies the schema to `DATABASE_URL`. The server also migrates itself at boot. `--rls-off` and `--rls-on` are the row-level-security rollback tools, also `muster server db rls-off|rls-on` ([schema.md](schema.md)). The image keeps `/muster-migrate` as a symlink to `/muster`. A development fixture: CI and `make test-db` use it. |
 | `ccd` | The supervisor inside the `claude-code` agent image ([provisioner.md](provisioner.md)). |
 
-The container image (`Dockerfile`) ships `/muster-server`, `/muster-migrate` and
-`/agent-cli/muster`. The flake builds `muster-cli`, `muster-migrate`,
-`muster-mirror` and a migrator image (`migrate-image`).
+The container image (`Dockerfile`) runs `/muster server`
+(`ENTRYPOINT ["/muster", "server"]`). `/muster-server` and `/muster-migrate`
+are symlinks to `/muster`, and `/agent-cli/muster` is the client-only build.
+It also carries `/muster-preview` and `/muster-ping-collector`. The flake
+builds `muster-cli`, `muster-migrate`, `muster-mirror` and a migrator image
+(`migrate-image`).

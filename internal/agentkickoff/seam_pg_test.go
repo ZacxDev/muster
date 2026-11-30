@@ -85,7 +85,7 @@ func (f *fakeRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //
 // ⚠ WHAT IT CANNOT SHOW: that a real runtime image answers, that a real kubelet
 // passes the probe, that a Service name resolves. That is the cluster check named
-// at the foot of cmd/muster-server/doc_seams.go entry 1.
+// at the foot of internal/cmd/server/doc_seams.go entry 1.
 func TestADispatchedAgentAnswersItsFirstTurnThroughTheRealPlane(t *testing.T) {
 	ctx, cancel := context.WithTimeout(dbtest.AsOperator(context.Background()), 60*time.Second)
 	defer cancel()

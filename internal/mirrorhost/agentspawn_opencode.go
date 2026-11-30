@@ -47,6 +47,9 @@ type openCodeSpawn struct {
 	cl        *opencodehost.Client
 	src       *OpenCodeSource
 	mirrorBin string
+	// launcherArgs follow mirrorBin in the window's argv
+	// (AgentSpawnConfig.LauncherArgs).
+	launcherArgs []string
 	// openCodeBin is the opencode binary whose version was checked: the
 	// launcher is told to exec exactly it (--opencode-bin), so the version
 	// compared is the version that runs.
@@ -79,6 +82,11 @@ func (c *Client) mirrorBinary() (string, error) {
 	}
 	if !filepath.IsAbs(b) || !hostWordRE.MatchString(b) {
 		return "", errors.New("the muster-mirror binary is not an absolute path tmux would leave alone")
+	}
+	for _, w := range c.cfg.AgentSpawn.LauncherArgs {
+		if !hostWordRE.MatchString(w) {
+			return "", errors.New("the launcher's arguments are not words tmux would leave alone")
+		}
 	}
 	return b, nil
 }
@@ -177,7 +185,7 @@ func (c *Client) openCodeSpawnCheck(ctx context.Context, wireModel string) (*ope
 	case !found:
 		return nil, refuseSpawn(mirror.SpawnBadModel, "this host's opencode lists no OpenRouter model %q", id)
 	}
-	return &openCodeSpawn{cl: cl, src: src, mirrorBin: mb, openCodeBin: bin, model: opencodehost.ModelRef{ID: id, ProviderID: provider}}, nil
+	return &openCodeSpawn{cl: cl, src: src, mirrorBin: mb, launcherArgs: c.cfg.AgentSpawn.LauncherArgs, openCodeBin: bin, model: opencodehost.ModelRef{ID: id, ProviderID: provider}}, nil
 }
 
 // createSession creates the spawn's session sid in worktree dir, on the model.

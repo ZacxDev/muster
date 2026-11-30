@@ -180,7 +180,7 @@ func TestSanitizePaste(t *testing.T) {
 }
 
 // sizedClaude is a Claude backend that can also report a window size, so
-// mirrorhost.NoShrink WRAPS it — the composition cmd/muster-mirror ships.
+// mirrorhost.NoShrink WRAPS it — the composition internal/cmd/host ships.
 type sizedClaude struct{ *claudeBackend }
 
 func (sizedClaude) WindowSize(context.Context, string) (termsize.Size, error) {

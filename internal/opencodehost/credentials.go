@@ -50,7 +50,7 @@ func PendingCredentials(path string) *Credentials {
 func (c *Credentials) Loaded() bool { return c.token() != "" }
 
 // EnvCredentials is a fixed token for the server at base (CheckLocal), never
-// renewed. 🔴 FOR TESTS AND THE BROWSER SUITE'S FAKE HOST (cmd/muster-mirror's
+// renewed. 🔴 FOR TESTS AND THE BROWSER SUITE'S FAKE HOST (internal/cmd/host's
 // e2emirror build) ONLY: the daemon
 // takes its token from the token file alone, because a token it cannot renew
 // stops working, silently, 30 days on.

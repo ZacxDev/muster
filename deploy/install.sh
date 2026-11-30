@@ -155,7 +155,7 @@ dc() {
 }
 # The sign-in password is never in muster's log (it names show-secret
 # instead). The marker is the line an older release's muster-init printed it
-# on (cmd/muster-server/secretfiles.go, secretLineMarker): every log this
+# on (internal/cmd/server/secretfiles.go, secretLineMarker): every log this
 # script shows still drops it, so a password can never reach an agent's
 # output.
 SECRET_MARK='[muster-secret]'

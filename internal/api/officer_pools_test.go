@@ -7,7 +7,7 @@ import (
 
 // TestEnableOfficersBuildsThePoolsReporter: EnableOfficers hands out a pools
 // reporter for the declared officers, wired to each officer's HQ with its
-// token, and does not start it (cmd/muster-server runs it with the background
+// token, and does not start it (internal/cmd/server runs it with the background
 // loops): nothing is pushed until it ticks, and a tick pushes the officer's
 // one untiered pool.
 func TestEnableOfficersBuildsThePoolsReporter(t *testing.T) {
