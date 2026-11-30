@@ -30,8 +30,9 @@ import (
 const (
 	pkConfirmOptions = "/auth/confirm/passkey/options"
 	pkConfirmVerify  = "/auth/confirm/passkey/verify"
-	// The window the operator chose, restated here on purpose.
-	twelveHours = 12 * time.Hour
+	// The default window, restated here on purpose (a literal, never
+	// stepup.DefaultWindow: a default that moved must fail these tests).
+	defaultWindow = 30 * time.Minute
 	// What the dialog says to a passkey that verified for somebody else.
 	otherAccountRefusal = "That passkey belongs to a different account. Use a passkey for the account you are signed in to, or your password."
 )
@@ -72,8 +73,8 @@ func (r *stepUpRig) send(at, rt, text string) *httptest.ResponseRecorder {
 	return do(r.edge, http.MethodPost, "/mirror/view/send", url.Values{"host": {"ws"}, "session": {"main"}, "text": {text}}, withCookies(at, rt), asXHR)
 }
 
-// stale ages every session by one minute past twelve hours.
-func (r *stepUpRig) stale() { r.fake.Advance(twelveHours + time.Minute) }
+// stale ages every session by one minute past the default window.
+func (r *stepUpRig) stale() { r.fake.Advance(defaultWindow + time.Minute) }
 
 // TestConfirmingWithAPasskeyMakesAStaleSessionFresh is the whole loop: stale →
 // rw refused → the options ask the browser for user verification → a verified
@@ -101,8 +102,8 @@ func TestConfirmingWithAPasskeyMakesAStaleSessionFresh(t *testing.T) {
 	var res struct {
 		FreshFor int64 `json:"fresh_for"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.FreshFor <= twelveHours.Milliseconds()-2000 || res.FreshFor > twelveHours.Milliseconds() {
-		t.Fatalf("confirm answered %s; want fresh_for within 2s of %d", w.Body, twelveHours.Milliseconds())
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.FreshFor <= defaultWindow.Milliseconds()-2000 || res.FreshFor > defaultWindow.Milliseconds() {
+		t.Fatalf("confirm answered %s; want fresh_for within 2s of %d", w.Body, defaultWindow.Milliseconds())
 	}
 	ck := setCookies(w)
 	nat, nrt := ck[accessCookieName], ck[refreshCookieName]
@@ -144,7 +145,7 @@ func TestAPasskeyConfirmWithoutUserVerificationIsRefused(t *testing.T) {
 	}
 	if ck := setCookies(w)[accessCookieName]; ck != nil {
 		if c, _ := r.fake.Verifier().Verify(ck.Value); c.Subject != "" {
-			if signedIn, _ := c.AuthenticatedAt(); r.fake.Now().Sub(signedIn) < time.Hour {
+			if signedIn, _ := c.AuthenticatedAt(); r.fake.Now().Sub(signedIn) < defaultWindow {
 				t.Fatalf("a UV=0 confirm issued a freshly signed-in session (%v)", signedIn)
 			}
 		}
@@ -174,14 +175,14 @@ func TestAPasskeyConfirmForAnotherUserIsRefused(t *testing.T) {
 	}
 	other, _ := r.store.ByID(context.Background(), 2)
 	// The session wrapper may have REFRESHED user 1's own cookies (the access
-	// token is twelve hours old); what must not be set is anybody's NEW sign-in,
+	// token is past the window); what must not be set is anybody's NEW sign-in,
 	// and never user 2's session.
 	if ck := setCookies(w)[accessCookieName]; ck != nil {
 		c, err := r.fake.Verifier().Verify(ck.Value)
 		if err != nil || c.Subject != r.owner || c.Subject == other.GotrueSub {
 			t.Fatalf("user 1's browser was handed a session for %q (%v), want its own user %q", c.Subject, err, r.owner)
 		}
-		if signedIn, _ := c.AuthenticatedAt(); r.fake.Now().Sub(signedIn) < time.Hour {
+		if signedIn, _ := c.AuthenticatedAt(); r.fake.Now().Sub(signedIn) < defaultWindow {
 			t.Fatalf("a refused confirm issued a freshly signed-in session (%v)", signedIn)
 		}
 	}
@@ -347,18 +348,18 @@ func TestThePasskeyConfirmIsThrottledUnderTheAccount(t *testing.T) {
 	}
 }
 
-// TestTheGateStaysOpenForTwelveHoursAndNoLonger: the window, at the gate, on an
-// INJECTED clock (the fake GoTrue's, which muster's verifier and step-up clock
-// share — nothing sleeps). Measured at four points: six minutes (stale under
-// the old five-minute window), six hours and one minute short of twelve are
-// FRESH — rw attaches, a send is pasted; one minute past twelve is STALE — both
-// refused — while the session itself still works.
-func TestTheGateStaysOpenForTwelveHoursAndNoLonger(t *testing.T) {
+// TestTheGateStaysOpenForThirtyMinutesAndNoLonger: the default window, at the
+// gate, on an INJECTED clock (the fake GoTrue's, which muster's verifier and
+// step-up clock share — nothing sleeps). Measured at four points: six minutes
+// (stale under the old five-minute window), fifteen minutes and one minute
+// short of thirty are FRESH — rw attaches, a send is pasted; one minute past
+// thirty is STALE — both refused — while the session itself still works.
+func TestTheGateStaysOpenForThirtyMinutesAndNoLonger(t *testing.T) {
 	r := newStepUpRig(t)
 	r.mirror.v2 = &fakeMirrorV2{}
 	at, rt, _ := r.fake.Mint(r.owner)
 	sent := 0
-	for _, since := range []time.Duration{6 * time.Minute, 6 * time.Hour, twelveHours - time.Minute} {
+	for _, since := range []time.Duration{6 * time.Minute, 15 * time.Minute, defaultWindow - time.Minute} {
 		r.fake.Advance(since - r.sinceSignIn(t, at))
 		if got := r.mustAttach(t, at, rt, "rw"); got != "rw" {
 			t.Fatalf("%v after sign-in: attached %q, want rw", since, got)
@@ -369,13 +370,13 @@ func TestTheGateStaysOpenForTwelveHoursAndNoLonger(t *testing.T) {
 			t.Fatalf("%v after sign-in: send %d %s, %d pasted (want %d)", since, w.Code, w.Body, len(pastes), sent)
 		}
 	}
-	r.fake.Advance(2 * time.Minute) // twelve hours and one minute
-	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "12h01m after sign-in")
+	r.fake.Advance(2 * time.Minute) // thirty minutes and one
+	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "31m after sign-in")
 	w := r.send(at, rt, "too late")
 	if _, pastes := r.mirror.v2.snapshot(); w.Code != http.StatusForbidden || w.Header().Get("X-Muster-Step-Up") != "required" || len(pastes) != sent {
-		t.Fatalf("12h01m after sign-in: send %d, %d pasted; want 403 + X-Muster-Step-Up and nothing more pasted", w.Code, len(pastes))
+		t.Fatalf("31m after sign-in: send %d, %d pasted; want 403 + X-Muster-Step-Up and nothing more pasted", w.Code, len(pastes))
 	}
-	if !strings.Contains(w.Body.String(), "from the last 12 hours") {
+	if !strings.Contains(w.Body.String(), "from the last 30 minutes") {
 		t.Fatalf("the refusal does not name the window: %q", w.Body)
 	}
 	if got := r.mustAttach(t, at, rt, ""); got != "ro" {
@@ -399,11 +400,11 @@ func (r *stepUpRig) sinceSignIn(t *testing.T, at string) time.Duration {
 	return r.fake.Now().Sub(time.Unix(c.AMR[0].Timestamp, 0))
 }
 
-// TestTheDialogNamesTwelveHoursAndOffersBothWays: the page's confirm dialog
+// TestTheDialogNamesTheDefaultWindowAndOffersBothWays: the page's confirm dialog
 // says the window in words (and no longer "5 minutes"), keeps the password
 // field, and carries the passkey button — hidden until the page has asked
 // whether the account has one.
-func TestTheDialogNamesTwelveHoursAndOffersBothWays(t *testing.T) {
+func TestTheDialogNamesTheDefaultWindowAndOffersBothWays(t *testing.T) {
 	r := newPasskeyStepUpRig(t)
 	at, rt, _ := r.fake.Mint(r.owner)
 	for name, path := range map[string]string{"terminal": ui.MirrorTerminalPath("ws", "main")} {
@@ -413,8 +414,8 @@ func TestTheDialogNamesTwelveHoursAndOffersBothWays(t *testing.T) {
 			t.Fatalf("%s: no confirm dialog", name)
 		}
 		dlg := page[i : i+strings.Index(page[i:], "</dialog>")]
-		if !strings.Contains(dlg, "Typing into this session needs a sign-in from the last 12 hours.") {
-			t.Errorf("%s: the dialog does not name the 12 hour window", name)
+		if !strings.Contains(dlg, "Typing into this session needs a sign-in from the last 30 minutes.") {
+			t.Errorf("%s: the dialog does not name the 30 minute default window", name)
 		}
 		if strings.Contains(page, "5 minutes") {
 			t.Errorf("%s: the page still says \"5 minutes\"", name)

@@ -460,7 +460,9 @@ func (s *Server) proposalForAnswer(ctx context.Context, id int64, answer string,
 	// no person is the team, so its owner's door is an operator's or a
 	// manager's browser with a fresh sign-in (teamEndCardRefusal).
 	if !attention.IsOwnerDoor(ctx, a.Owner) {
-		if why := s.teamEndCardRefusal(ctx, a, x); why != "" {
+		if why := s.teamEndCardRefusal(ctx, a, x); why == TeamEndCardStepUp {
+			return nil, errStepUpRefused(why)
+		} else if why != "" {
 			return nil, errReleaseRefused(why)
 		}
 	}

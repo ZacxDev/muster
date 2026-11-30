@@ -190,9 +190,24 @@ func (s *Server) oidcServed() bool {
 func (s *Server) registerOIDCRoutes(mux Mux) {
 	mux.HandleFunc("GET "+OIDCStartPath, s.handleOIDCStart)
 	mux.HandleFunc("GET "+OIDCCallbackPath, s.handleOIDCCallback)
-	mux.HandleFunc("POST "+accountOIDCLinkPath, s.requireSession(s.handleOIDCLink))
-	mux.HandleFunc("POST /admin/users/{id}"+adminOIDCUnlinkPathSuffix, s.requireAdmin(s.handleAdminOIDCUnlink))
+	// Link and an admin's Remove link need a fresh sign-in: freshGates
+	// (stepup_gate.go), behind requireOIDC so an instance without single
+	// sign-on answers 404 to anyone. The confirm is NOT gated: it is how a
+	// stale session becomes fresh (it must come back as the linked account).
+	mux.HandleFunc(oidcLinkGate.route, s.requireSession(s.requireOIDC(s.requireFreshSignIn(s.handleOIDCLink, oidcLinkGate))))
+	mux.HandleFunc(oidcAdminUnlinkGate.route, s.requireAdmin(s.requireOIDC(s.requireFreshSignIn(s.handleAdminOIDCUnlink, oidcAdminUnlinkGate))))
 	mux.HandleFunc("POST "+accountOIDCConfirmPath, s.requireSession(s.handleOIDCConfirm))
+}
+
+// requireOIDC answers 404 while single sign-on is off, before any gate runs.
+func (s *Server) requireOIDC(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.oidcServed() {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
 }
 
 // oidcRefusal answers a request this server will not serve, and reports
@@ -679,12 +694,7 @@ func (s *Server) handleOIDCLink(w http.ResponseWriter, r *http.Request) {
 		s.renderNotice(w, r, http.StatusForbidden, "Sign in again", OIDCSessionMoved)
 		return
 	}
-	// 🔴 A LINK IS A NEW WAY INTO THE ACCOUNT, SO IT NEEDS A FRESH SIGN-IN.
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
-		w.Header().Set("X-Muster-Step-Up", "required")
-		s.renderNotice(w, r, http.StatusForbidden, "Confirm it's you", OIDCLinkStepUp)
-		return
-	}
+	// 🔴 A LINK IS A NEW WAY INTO THE ACCOUNT: its route is a freshGate.
 	s.beginOIDC(w, r, oidcFlow{purpose: oidcLink, next: accountPath, uid: requestOwner(r.Context()), sessionID: creds.claims.SessionID})
 }
 
@@ -761,11 +771,7 @@ func (s *Server) handleAdminOIDCUnlink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
-		w.Header().Set("X-Muster-Step-Up", "required")
-		s.renderAdminUsers(w, r, http.StatusForbidden, OIDCUnlinkStepUp, "")
-		return
-	}
+	// The acting admin's fresh sign-in: the route is a freshGate.
 	idn, err := s.oidc.Store.UnlinkIdentity(r.Context(), actorOf(r), u.ID, s.oidc.Provider.Issuer())
 	if errors.Is(err, users.ErrNotFound) {
 		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)

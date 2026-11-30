@@ -92,8 +92,10 @@ func TestTheMeasuredProxyHeadersNeverChooseTheAddress(t *testing.T) {
 }
 
 func serveForAddress(h http.Handler, opts ...reqOpt) {
+	// A personal token: the one /api/ credential every listener admits (the
+	// browser listener refuses the shared hook token, browser_listener.go).
 	r := httptest.NewRequest(http.MethodGet, "/api/whoami", nil)
-	r.Header.Set("X-Muster-Token", pHookToken)
+	r.Header.Set("Authorization", "Bearer "+pAPIToken)
 	for _, o := range opts {
 		o(r)
 	}

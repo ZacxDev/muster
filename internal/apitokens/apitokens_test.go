@@ -993,6 +993,14 @@ func TestATokensScopeIsStoredAndReadBack(t *testing.T) {
 	if got, err := w.s.Authenticate(sysCtx(), au); err != nil || got.Scope != ScopeAccountUsage {
 		t.Fatalf("Authenticate an account-usage token: %+v %v", got, err)
 	}
+	// Migration 0199: the content-sets scope is stored and read back.
+	cs, csRec, err := w.s.Create(as(w.a, authz.RoleMember), "content", 0, ScopeContentSets)
+	if err != nil || csRec.Scope != ScopeContentSets {
+		t.Fatalf("a content-sets mint: %+v %v", csRec, err)
+	}
+	if got, err := w.s.Authenticate(sysCtx(), cs); err != nil || got.Scope != ScopeContentSets {
+		t.Fatalf("Authenticate a content-sets token: %+v %v", got, err)
+	}
 	// A row written without the column (an older image's INSERT) is full.
 	var dflt string
 	if err := w.pool.QueryRow(sysCtx(), `SELECT column_default || '/' || is_nullable FROM information_schema.columns

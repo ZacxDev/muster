@@ -214,23 +214,30 @@ func (c *codeStore) CreatePairingCode(_ context.Context, signin time.Time) (stri
 	return "mdp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", time.Now().Add(devices.PairingCodeTTL), nil
 }
 
-// TestAnyValidSessionMayPairHoweverOldItsSignIn: by operator decision there is
-// no recent-sign-in window on POST /account/devices/pair. Sessions signed in
-// six minutes, two hours and 29 days ago (the cookie lives 30 days) each get a
-// code, recorded with THAT session's sign-in time — which becomes the device's
-// paired_signin_at, the input to every later revocation check.
-func TestAnyValidSessionMayPairHoweverOldItsSignIn(t *testing.T) {
+// TestOnlyAFreshSignInMayPair: POST /account/devices/pair needs a sign-in
+// within the step-up window (devicePairGate, stepup_gate.go) — it used to take
+// any valid session however old, which let a stolen cookie pair a phone whose
+// credential outlives it. Sessions signed in two and twenty minutes ago (inside
+// the default 30) each get a code, recorded with THAT session's sign-in time —
+// the device's paired_signin_at, the input to every later revocation check.
+// Sessions two hours and 29 days old (the cookie lives 30 days) are refused 403
+// with the step-up header, and the store is never asked.
+func TestOnlyAFreshSignInMayPair(t *testing.T) {
 	store := &codeStore{}
 	s := New(nil, AuthConfig{UIPassword: pPassword}, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Devices: store})
 	h := s.Handler()
-	for i, age := range []time.Duration{6 * time.Minute, 2 * time.Hour, 29 * 24 * time.Hour} {
+	post := func(age time.Duration) (*httptest.ResponseRecorder, time.Time) {
 		signedIn := time.Now().Add(-age).Truncate(time.Second)
 		req := httptest.NewRequest("POST", accountDevicesPairPath, nil)
 		req.Header.Set("Cookie", sessionCookieName+"="+auth.SignSession(s.auth.uiSessionSecret(), signedIn, sessionTTL))
 		req.Header.Set("Origin", "http://"+req.Host)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		return rec, signedIn
+	}
+	for i, age := range []time.Duration{2 * time.Minute, 20 * time.Minute} {
+		rec, signedIn := post(age)
 		var out struct {
 			Code      string `json:"code"`
 			ExpiresIn int    `json:"expires_in"`
@@ -245,14 +252,23 @@ func TestAnyValidSessionMayPairHoweverOldItsSignIn(t *testing.T) {
 			t.Fatalf("a sign-in %v old: the code was minted with sign-ins %v; want the session's %v last", age, store.signins, signedIn)
 		}
 	}
+	for _, age := range []time.Duration{2 * time.Hour, 29 * 24 * time.Hour} {
+		rec, _ := post(age)
+		if rec.Code != http.StatusForbidden || rec.Header().Get("X-Muster-Step-Up") == "" || !strings.Contains(rec.Body.String(), DevicePairStepUp) {
+			t.Errorf("a sign-in %v old: %d %s; want 403 %q with X-Muster-Step-Up", age, rec.Code, rec.Body.String(), DevicePairStepUp)
+		}
+	}
+	if len(store.signins) != 2 {
+		t.Fatalf("a stale session reached the store: %v", store.signins)
+	}
 }
 
-// TestPairingStillNeedsAValidBrowserSession: with the recent-sign-in window
-// gone, requireSession is the wall. No credential, an expired session cookie,
+// TestPairingStillNeedsAValidBrowserSession: requireSession is the first wall
+// (the recent-sign-in gate is behind it). No credential, an expired session cookie,
 // a cookie signed by another server, a personal mst_ token and the shared hook
 // token (as X-Muster-Token and as a bearer) are each refused by requireSession
 // itself ("not signed in", not the handler's reauth_required), and the store is
-// never asked. The control is a valid session two hours old, admitted.
+// never asked. The control is a valid session signed in a minute ago, admitted.
 func TestPairingStillNeedsAValidBrowserSession(t *testing.T) {
 	store := &codeStore{}
 	s := New(nil, AuthConfig{UIPassword: pPassword, HookToken: pHookToken, ServiceToken: pServiceToken}, log.New(io.Discard, "", 0))
@@ -292,8 +308,8 @@ func TestPairingStillNeedsAValidBrowserSession(t *testing.T) {
 	if len(store.signins) != 0 {
 		t.Fatalf("the store was asked for a code without a valid session: %v", store.signins)
 	}
-	if rec := post(cookie(auth.SignSession(secret, time.Now().Add(-2*time.Hour), sessionTTL))); rec.Code != http.StatusOK {
-		t.Fatalf("CONTROL: a valid two-hour-old session: %d %s", rec.Code, rec.Body.String())
+	if rec := post(cookie(auth.SignSession(secret, time.Now().Add(-time.Minute), sessionTTL))); rec.Code != http.StatusOK {
+		t.Fatalf("CONTROL: a valid session signed in a minute ago: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -62,7 +62,7 @@ var usersReads = map[string]string{
 	"internal/push PGStore.ForOwner":                       readPerson,
 	"internal/users emailTaken":                            readByID,   // uniqueness over every row; a team has no email
 	"internal/users PGStore.RedeemInvite":                  readByID,   // a count by GoTrue subject; a team has none
-	"internal/users PGStore.CreateMemberWithIdentity":      readByID,   // RedeemInvite's count by GoTrue subject, for a first single sign-on (0199)
+	"internal/users PGStore.CreateMemberWithIdentity":      readByID,   // RedeemInvite's count by GoTrue subject, for a first single sign-on (0200)
 	"internal/users PGStore.IdentitiesDue":                 readPerson, // the role re-check's links: persons (kind = 'person'), and its own SQL drops a disabled one (u.disabled_at IS NULL)
 	"internal/users PGStore.ListUsers":                     readPerson,
 	"internal/users PGStore.HadStrongFactor":               readByID, // the enrolment gate's sticky tier (0189), for the signed-in person

@@ -300,6 +300,17 @@ func (l *ownerRateLimit) allow(owner int64, now time.Time) (ok, first bool) {
 	return true, false
 }
 
+// rollsAt is when owner's current window ends (now when owner has none): the
+// first moment allow can say yes again once it has said no.
+func (l *ownerRateLimit) rollsAt(owner int64, now time.Time) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if w := l.wins[owner]; w != nil {
+		return w.start.Add(pushOwnerWindow)
+	}
+	return now
+}
+
 // pushAllowed applies owner's preferences and the per-owner rate cap to one
 // notification of event. A muted event is not sent; past the cap nothing is
 // sent until the window rolls. "resolved" (which shows nothing and only clears

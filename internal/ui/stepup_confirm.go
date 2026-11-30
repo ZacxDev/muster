@@ -80,23 +80,62 @@ func StepUpDialog(s *StepUpView) g.Node {
 //   - A form's data-step-up-why, when set, is the dialog's sentence about the
 //     gate for that form, in place of the page's (StepUpView.Why): one page
 //     can hold forms behind different gates (the Asks list).
+//   - A lone htmx control marked data-step-up-form (a button with hx-post,
+//     the agent menu's Start) is asked the same way, on htmx:confirm.
+//   - 🔴 AN htmx FORM (hx-post …) IS ASKED ON htmx:confirm, NEVER ON submit.
+//     htmx sends it from its own submit listener on the form, before this
+//     document's one runs, and a native f.submit() of it would navigate the
+//     page to a fragment. So the submit path skips it, and htmx:confirm —
+//     which htmx fires before it sends — holds the request until the person
+//     confirms (issueRequest). And when the server refuses it anyway (403 +
+//     X-Muster-Step-Up: the page believed a sign-in fresh that was not), the
+//     dialog is asked and the form sent again once confirmed. A form drawn by
+//     a later swap, with the dialog swapped in beside it, is covered: the
+//     dialog's sentence element is looked up at each ask.
 const StepUpFormScript = `<script>
 (function () {
   if (window.musterStepUpForms) return;
   window.musterStepUpForms = true;
-  var whyEl = document.getElementById('term-confirm-why');
-  var pageWhy = whyEl && whyEl.firstChild ? whyEl.firstChild.nodeValue : null;
+  // setWhy writes f's own gate sentence (data-step-up-why) into the dialog, or
+  // the page's: the dialog's first text, kept on the element the first time
+  // it is asked (a dialog a later swap drew is a new element, with its own).
+  function setWhy(f) {
+    var whyEl = document.getElementById('term-confirm-why');
+    if (!whyEl || !whyEl.firstChild) return;
+    if (whyEl.musterPageWhy === undefined) whyEl.musterPageWhy = whyEl.firstChild.nodeValue;
+    var w = f.getAttribute('data-step-up-why');
+    whyEl.firstChild.nodeValue = w ? w + ' ' : whyEl.musterPageWhy;
+  }
+  function isHx(f) { return f.matches('[hx-post],[hx-put],[hx-patch],[hx-delete],[hx-get],[data-hx-post]'); }
+  document.addEventListener('htmx:confirm', function (ev) {
+    var f = ev.target;
+    if (!f || !f.matches || !f.matches('[data-step-up-form]')) return;
+    var su = window.musterStepUp;
+    if (!su || su.fresh()) return;
+    ev.preventDefault();
+    setWhy(f);
+    su.ask('', function () { ev.detail.issueRequest(true); });
+  });
+  document.addEventListener('htmx:responseError', function (ev) {
+    var d = ev.detail, x = d && d.xhr, el = d && d.elt;
+    if (!x || x.status !== 403 || !x.getResponseHeader('X-Muster-Step-Up')) return;
+    var f = el && el.closest ? el.closest('[data-step-up-form]') : null;
+    var su = window.musterStepUp;
+    if (!f || !su) return;
+    su.stale();
+    setWhy(f);
+    // A form is sent again; a lone htmx control (the agent menu's Start) is
+    // pressed again.
+    su.ask('', function () { if (f.tagName === 'FORM' && f.requestSubmit) f.requestSubmit(); else if (f.click) f.click(); });
+  });
   document.addEventListener('submit', function (ev) {
     var f = ev.target;
-    if (!f || !f.matches || !f.matches('form[data-step-up-form]')) return;
+    if (!f || !f.matches || !f.matches('form[data-step-up-form]') || isHx(f)) return;
     var su = window.musterStepUp;
     if (!su || su.fresh()) return;
     ev.preventDefault();
     var b = ev.submitter;
-    if (whyEl && whyEl.firstChild && pageWhy !== null) {
-      var w = f.getAttribute('data-step-up-why');
-      whyEl.firstChild.nodeValue = w ? w + ' ' : pageWhy;
-    }
+    setWhy(f);
     su.ask('', function () {
       var h = null;
       if (b && b.name && b.form === f) {

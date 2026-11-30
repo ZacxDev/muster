@@ -1063,7 +1063,7 @@ func agentTerminalScript() g.Node {
     var sock = new WebSocket(url);
     sock.binaryType = 'arraybuffer';
     madeAt = lastAt = Date.now(); beat = false;
-    var refused = false, opened = false;
+    var refused = false, opened = false, lapsed = false;
     sock.onopen = function () { opened = true; lastAt = Date.now(); if (opening) opening.mark('stream_connected'); };
     sock.onmessage = function (ev) {
       lastAt = Date.now();
@@ -1089,6 +1089,12 @@ func agentTerminalScript() g.Node {
           if (m.reason !== 'shutdown') refused = true;
           caughtUp();
           showError(m.message, refused, m.detail);
+        } else if (m.type === 'step_up') {
+          // 🔴 THE STEP-UP WINDOW RAN OUT ON AN INTERACTIVE ATTACH: the
+          // server ends it (withStepUpLapse). Not a refusal: the page watches
+          // again, and the next key asks "Confirm it's you" (onclose below).
+          endReason = 'step_up';
+          lapsed = true;
         } else if (m.type === 'exit') {
           endReason = 'exited';
           refused = true;
@@ -1111,6 +1117,18 @@ func agentTerminalScript() g.Node {
       if (o) o.disconnected(why, { phase: opening ? 'opening' : 'live', code: ev && ev.code, mode: mode });
       opening = null;
       if (left) return;
+      if (lapsed) {
+        if (stepUp) stepUp.stale();
+        if (attachGated) {
+          refusedEnd = true;
+          showError(` + strconv.Quote(TerminalConfirmToOpen) + `, true);
+          return;
+        }
+        mode = 'ro';
+        applyMode();
+        connect('step_up');
+        return;
+      }
       // A GATED ATTACH (a team agent's terminal) that never opened. A
       // refused upgrade and a server or network that is not there look the
       // same here, so it is read as the SIGN-IN only when the page already

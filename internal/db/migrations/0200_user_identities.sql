@@ -1,4 +1,4 @@
--- muster 0199 — SINGLE SIGN-ON IDENTITIES (docs/auth.md#single-sign-on).
+-- muster 0200 — SINGLE SIGN-ON IDENTITIES (docs/auth.md#single-sign-on).
 --
 --   user_identities   one row per muster user linked to an account at an
 --       outside OpenID Connect provider (MUSTER_OIDC_ISSUER). A sign-in with
@@ -37,7 +37,7 @@
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   DROP TABLE IF EXISTS public.user_identities;
---   DELETE FROM schema_migrations WHERE version = 199;
+--   DELETE FROM schema_migrations WHERE version = 200;
 
 SET LOCAL lock_timeout = '3s';
 

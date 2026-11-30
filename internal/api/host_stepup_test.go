@@ -120,7 +120,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 	// left it (operator decision "fully ungated").
 	want := []string{agentDestroyTool, attentionAnswerTool, connectorRequestDecideTool, dispatchApproveTool,
 		pluginDraftDecideTool, pluginMessageRouteTool, routeReplyToolName, pluginRequestDecideTool, pluginOutboundBatchDecideTool,
-		officerItemEnqueueTool}
+		officerItemEnqueueTool, pluginContentSetDecideTool}
 	slices.Sort(want)
 	if got := hostStepUpToolNames(); !slices.Equal(got, want) {
 		t.Errorf("the gated set = %v, want %v", got, want)
@@ -131,10 +131,11 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		chiefAskTool, chiefRestartTool, "connector_request", "connector_status", "connectors_list", connectorRequestsListTool,
 		dispatchRequestTool, internalHTTPToolName, notifyOwnerTool, officers.ToolAskPerson, officers.ToolBrief, officers.ToolClaim,
 		officers.ToolComplete, officers.ToolContactGet, officers.ToolContactNote, officers.ToolContactsList, officers.ToolHeartbeat,
-		officers.ToolItems, officers.ToolPostDraft, officers.ToolRelease, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
+		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolRelease, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
-		taskSetStatusTool, tasksListTool, trackTaskTool}
+		taskSetStatusTool, tasksListTool, trackTaskTool,
+		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {
 		t.Errorf("the exempt set = %v\nwant %v", got, exemptWant)

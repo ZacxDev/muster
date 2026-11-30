@@ -45,6 +45,7 @@ GET /api/attention/summary	csp1	pp2
 GET /api/cc-accounts/usage	csp1	pp2
 GET /api/chief/openrouter-models	csp1	pp2
 GET /api/chief/openrouter-models/options	csp1	pp2
+GET /api/content-sets	csp1	pp2
 GET /api/device/config	csp1	pp2
 GET /api/device/web	csp1	pp2
 GET /api/directories	csp1	pp2
@@ -139,11 +140,13 @@ GET /pages/{id}/responses/{rid}/raw	csp1	pp2
 GET /pages/{id}/versions/{v}/assets/{asset}	csp1	pp2
 GET /pages/{id}/versions/{v}/content	csp1	pp2
 GET /pages/{id}/view	csp1	pp2
+GET /plugin/v1/content-entries/{id}/media/{n}	csp1	pp2
 GET /plugin/v1/drafts/checks	csp1	pp2
 GET /plugin/v1/pair/{request_id}	csp1	pp2
 GET /plugin/v1/self	csp1	pp2
 GET /plugin/v1/tasks	csp1	pp2
 GET /plugins	csp1	pp2
+GET /plugins/content-entries/{id}/media/{n}	csp1	pp2
 GET /plugins/drafts/{id}/media/{n}	csp1	pp2
 GET /readyz	csp1	pp2
 GET /rules	csp1	pp2

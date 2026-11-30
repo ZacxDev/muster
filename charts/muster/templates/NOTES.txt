@@ -34,7 +34,8 @@ muster {{ include "muster.imageTag" . }} is installed as {{ include "muster.full
 4. Check what is on, off or degraded, and why, from a machine with the muster CLI:
 {{- if eq .Values.auth.mode "gotrue" }}
    (gotrue mode: the public URL is the browser listener, which refuses the
-   hook token, so doctor goes to the main port through its own port-forward)
+   hook token and every other machine credential, so doctor goes to the main
+   port through its own port-forward)
 
    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "muster.fullname" . }} 18105:http &
    MUSTER_TOKEN=$(kubectl -n {{ .Release.Namespace }} get secret {{ $authSecret }} -o jsonpath='{.data.MUSTER_HOOK_TOKEN}' | base64 -d) \

@@ -66,6 +66,16 @@ import (
 //   - the gotrue-mode known-device cookie dies with the user's sessions
 //     (TestAppSignInKnownDeviceIsRevocable).
 //
+// 🔴 A SESSION THIS FLOW ISSUES IS NO SIGN-IN FOR THE STEP-UP GATE. The browser
+// presented no credential, so the session it gets is stale from its first
+// request: in gotrue mode its amr is "otp", which gotrue.Claims.AuthenticatedAt
+// does not count; in password mode its cookie is Delegated (auth.Session). A
+// step-up action — typing into an interactive mirrored host, an access key, a
+// phone, a connector — asks "Confirm it's you" first, with the person's own
+// password or passkey (TestAnAppSignInIsNotAStepUp,
+// TestAnAppSignInIsNotAStepUpPasswordMode). One phished Approve therefore signs
+// a browser in, and no more.
+//
 // 🔴 A SESSION THIS FLOW ISSUES DOES NOT MARK ITS BROWSER A KNOWN DEVICE. A
 // browser signed in by a phone's approval can therefore not approve another
 // one until it signs in with a credential itself: an approval cannot mint an
@@ -378,8 +388,9 @@ func (s *Server) handleAppSignInRedeem(w http.ResponseWriter, r *http.Request) {
 	next := safeReturnTo(r.PostFormValue("next"))
 	if !s.auth.goTrueMode() {
 		// Password mode has one account, the operator's; the approver was
-		// signed in as it.
-		s.setPasswordSessionCookie(w, r)
+		// signed in as it. 🔴 DELEGATED: the browser presented no password, so
+		// its session is no sign-in for the step-up gate.
+		s.setDelegatedPasswordSessionCookie(w, r)
 		s.logger.Printf("login: the muster app approved a browser sign-in (password mode, request %d)", req.ID)
 		s.writeJSON(w, http.StatusOK, map[string]any{"redirect": next})
 		return

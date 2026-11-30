@@ -617,6 +617,14 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    [plugins.md](plugins.md#the-result). Put what the officer should do with a
    `draft.refused` item (read `detail`, redraft with its own `item_id`) in its
    charter.
+6. Posts its owner already approved as an [approved content
+   set](plugins.md#approved-content-sets) are listed by `officer_content_due`
+   (offered with `officer_post_draft`): each entry whose day has come, its
+   exact body, its media count and its state. The officer files a due entry
+   with `officer_post_draft` and `content_entry`, the body exactly as listed;
+   muster approves it with no click at the plugin's check when every rule of
+   the set holds, and otherwise it waits for the owner like any draft. The
+   officer never chooses or changes the content.
 
 ### People and outreach
 

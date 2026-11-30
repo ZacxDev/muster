@@ -83,24 +83,25 @@ type serverRoute struct {
 // TestServerPluginRoutesCoverEveryPluginRoute pins this table to
 // routes.golden, failing when it grows or shrinks.
 var serverPluginRoutes = map[string]serverRoute{
-	"GET /plugin/v1/self":                          {served: true, need: pluginCapAny},
-	"POST /plugin/v1/handoffs/redeem":              {served: true, need: plugins.CapApp},
-	"POST /plugin/v1/owners/check":                 {served: true, need: pluginCapServer},
-	"POST /plugin/v1/notify":                       {served: true, actFor: true, need: plugins.CapApp},
-	"DELETE /plugin/v1/notify/{ref}":               {served: true, actFor: true, need: plugins.CapApp},
-	"POST /plugin/v1/tasks":                        {served: true, actFor: true, need: plugins.CapTasks},
-	"PUT /plugin/v1/chief/instructions":            {},
-	"GET /plugin/v1/drafts/checks":                 {},
-	"GET /plugin/v1/tasks":                         {},
-	"POST /plugin/v1/drafts/claim":                 {},
-	"POST /plugin/v1/drafts/{id}/check":            {},
-	"POST /plugin/v1/drafts/{id}/media":            {},
-	"POST /plugin/v1/drafts/{id}/renew":            {},
-	"POST /plugin/v1/drafts/{id}/result":           {},
-	"POST /plugin/v1/messages":                     {},
-	"POST /plugin/v1/messages/{id}/owner-answered": {},
-	"POST /plugin/v1/task-writes/claim":            {},
-	"POST /plugin/v1/task-writes/{id}/result":      {},
+	"GET /plugin/v1/self":                           {served: true, need: pluginCapAny},
+	"POST /plugin/v1/handoffs/redeem":               {served: true, need: plugins.CapApp},
+	"POST /plugin/v1/owners/check":                  {served: true, need: pluginCapServer},
+	"POST /plugin/v1/notify":                        {served: true, actFor: true, need: plugins.CapApp},
+	"DELETE /plugin/v1/notify/{ref}":                {served: true, actFor: true, need: plugins.CapApp},
+	"POST /plugin/v1/tasks":                         {served: true, actFor: true, need: plugins.CapTasks},
+	"PUT /plugin/v1/chief/instructions":             {},
+	"GET /plugin/v1/drafts/checks":                  {},
+	"GET /plugin/v1/tasks":                          {},
+	"POST /plugin/v1/drafts/claim":                  {},
+	"POST /plugin/v1/drafts/{id}/check":             {},
+	"POST /plugin/v1/drafts/{id}/media":             {},
+	"GET /plugin/v1/content-entries/{id}/media/{n}": {},
+	"POST /plugin/v1/drafts/{id}/renew":             {},
+	"POST /plugin/v1/drafts/{id}/result":            {},
+	"POST /plugin/v1/messages":                      {},
+	"POST /plugin/v1/messages/{id}/owner-answered":  {},
+	"POST /plugin/v1/task-writes/claim":             {},
+	"POST /plugin/v1/task-writes/{id}/result":       {},
 }
 
 // serveServerPlugin is requirePluginToken's SERVER ARM, for a live server
@@ -145,7 +146,8 @@ func (s *Server) serveServerPlugin(w http.ResponseWriter, r *http.Request, next 
 func (s *Server) admitServerPlugin(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, p plugins.Plugin, actFor bool, subject string) {
 	if !actFor {
 		nobody := authz.Principal{Via: authz.ViaServerPlugin}
-		if s.refuseCrossOriginCookieWrite(w, r, nobody) || s.refusePluginTokenElsewhere(w, r, nobody.Via) ||
+		if s.refuseDoorOnBrowserListener(w, r, nobody.Via) ||
+			s.refuseCrossOriginCookieWrite(w, r, nobody) || s.refusePluginTokenElsewhere(w, r, nobody.Via) ||
 			s.refuseDeviceTokenElsewhere(w, r, nobody.Via) {
 			return
 		}

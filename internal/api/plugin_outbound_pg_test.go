@@ -70,6 +70,8 @@ type outboundWorld struct {
 	spawn  officers.HostSpawn
 	// pusher records the pushes, when the fixture asked for them (pushes).
 	pusher *payloadPusher
+	// personal is user 1's own personal API token, once minted (ownerToken).
+	personal string
 }
 
 // call runs an officer tool as the world's instance: through the agent door

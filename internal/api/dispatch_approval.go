@@ -20,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // ---------------------------------------------------------------------------
@@ -473,35 +474,62 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 		return err
 	}
 	p, ok := authz.From(ctx)
-	if !ok || p.Via != authz.ViaDevice {
+	if !ok {
 		return nil
 	}
-	// THE ASK'S KIND FIRST: only an owner card with an approval card's own
-	// "Don't start" button (muster's stored options, every approval and repo
-	// card has it) can be one, so a hold that cannot be read never blocks the
-	// phone's answer to any other ask.
-	if s.ext.Attention == nil {
-		return nil
+	switch {
+	case p.Via == authz.ViaDevice:
+		card, err := s.approvalCardAsk(ctx, id)
+		if err != nil || card {
+			return errReleaseRefused(approvalNotOnTheCard)
+		}
+	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
+		// 🔴 A SIGNED-IN BROWSER APPROVES AN AGENT START ONLY ON A FRESH
+		// SIGN-IN (operator decision "Gate dispatch only"; stepup_gate.go). The
+		// reader's OWN chief's approval card: a team's dispatch card never gets
+		// here (teamCardRefusal answered it above, on its own operator-and-fresh
+		// rule). Any answer is refused, "Don't start" included — this sees the
+		// ask, not the answer — and the Asks list and the ask page draw the
+		// card's form data-step-up-form (cardStepUpWhy), so a stale sign-in is
+		// asked to confirm first. A card that cannot be read is refused (fail
+		// closed), as errStepUpRefused, whose own notice says "Confirm it's you".
+		if card, err := s.approvalCardAsk(ctx, id); err != nil || card {
+			return errStepUpRefused(DispatchCardStepUp)
+		}
+	}
+	return nil
+}
+
+// approvalCardAsk reports whether ask id is an APPROVAL card (an owner card
+// with the approval's own "Don't start" option, whose dispatch hold says
+// approval), and an error when it looks like one but its hold cannot be read.
+//
+// THE ASK'S KIND FIRST: only an owner card with an approval card's own "Don't
+// start" button (muster's stored options, every approval and repo card has it)
+// can be one, so a hold that cannot be read never blocks the answer to any
+// other ask.
+func (s *Server) approvalCardAsk(ctx context.Context, id int64) (bool, error) {
+	st := s.hostDispatches()
+	if st == nil || s.ext.Attention == nil {
+		return false, nil
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
 	if err != nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
-		return nil
+		return false, nil
 	}
 	h, err := st.CardHoldByAsk(ctx, id)
 	if errors.Is(err, plugins.ErrHoldNotFound) {
-		return nil // an owner card the chief raised with those words: not a dispatch card
+		return false, nil // an owner card the chief raised with those words: not a dispatch card
 	}
 	if err != nil {
-		// Unreadable, on a card that looks like one: the phone's action is
-		// refused (fail closed; the whole card still works).
 		s.logger.Printf("agent_dispatch: read the hold of card %d: %v", id, err)
-		return errReleaseRefused(approvalNotOnTheCard)
+		return false, err
 	}
 	var d heldDetail
 	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval {
-		return nil
+		return false, nil
 	}
-	return errReleaseRefused(approvalNotOnTheCard)
+	return true, nil
 }
 
 // approvalNext is a held answer's "next" for an approval card.

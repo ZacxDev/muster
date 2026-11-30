@@ -149,6 +149,8 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //     built-in officer backend's store).
 //   - officer_contacts, officer_contact_events (0132, a builtin officer's
 //     people and their engagement).
+//   - plugin_content_sets, plugin_content_entries (0199, an owner's approved
+//     content sets and their scheduled posts).
 var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispatches", "agent_focus_history", "attention_asks", "cc_account_failovers", "cc_account_marks", "cc_account_usage", "chief_nudges", "chief_preferences", "connector_standing_grants", "device_challenges", "device_pairing_codes", "devices", "flow_jobs", "flow_requests", "flow_runner_tokens",
 	"jobs", "mail_resumes", "mirror_tokens", "notify_preferences", "officer_judgement_sessions", "officer_llm_usage", "officer_pr_loops", "officer_public_branches", "officer_host_spawns", "plugin_pair_requests", "agent_secrets", "pins", "plugin_chief_instructions", "plugin_handoffs", "plugin_messages", "plugin_reply_drafts", "plugin_threads", "plugins", "push_preferences",
 	"push_subscriptions", "recents", "send_queue", "session_episodes", "session_prs", "session_routes", "chief_proposals", "session_tags", "suggest_preferences", "suggest_usage", "task_ref_writes", "uploads", "user_credentials",
@@ -156,6 +158,7 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"pages", "page_versions", "page_links", "page_responses",
 	"officer_types", "officer_defs", "officer_items", "officer_schedules",
 	"officer_contacts", "officer_contact_events",
+	"plugin_content_sets", "plugin_content_entries",
 	"chief_session_llm_usage", "chief_session_llm_reservations",
 	"fleet_owner_marks",
 	"officer_connector_blocks",
@@ -313,6 +316,13 @@ var wantForeignKeys = []string{
 	"officer_contacts|officer_contacts_def_fkey|FOREIGN KEY (owner_id, officer) REFERENCES officer_defs(owner_id, officer)",
 	"officer_contact_events|officer_contact_events_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_contact_events|officer_contact_events_contact_fkey|FOREIGN KEY (contact_id, owner_id) REFERENCES officer_contacts(id, owner_id) ON DELETE CASCADE",
+	// 0199: a content set names its plugin, an entry its set, and a draft
+	// its entry, by the composite key, so none can name another owner's.
+	"plugin_content_sets|plugin_content_sets_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"plugin_content_sets|plugin_content_sets_plugin_fkey|FOREIGN KEY (plugin_id, owner_id) REFERENCES plugins(id, owner_id) ON DELETE CASCADE",
+	"plugin_content_entries|plugin_content_entries_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"plugin_content_entries|plugin_content_entries_set_fkey|FOREIGN KEY (set_id, owner_id) REFERENCES plugin_content_sets(id, owner_id) ON DELETE CASCADE",
+	"plugin_reply_drafts|plugin_reply_drafts_content_entry_fkey|FOREIGN KEY (content_entry_id, owner_id) REFERENCES plugin_content_entries(id, owner_id) ON DELETE CASCADE",
 	// 0094: one notification-preferences row per user.
 	"notify_preferences|notify_preferences_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	// 0100: a proposal is its owner's; its successor is a host dispatch.
@@ -324,7 +334,7 @@ var wantForeignKeys = []string{
 	"instance_branding|instance_branding_updated_by_fkey|FOREIGN KEY (updated_by) REFERENCES users(id)",
 	// 0174: an approved app sign-in names its approver.
 	"signin_requests|signin_requests_approved_by_fkey|FOREIGN KEY (approved_by) REFERENCES users(id)",
-	// 0199: a single sign-on link names its muster user, and goes with it.
+	// 0200: a single sign-on link names its muster user, and goes with it.
 	"user_identities|user_identities_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0126: a membership names its team, its person and who added it — all
 	// users rows (a team is one); the KIND each must be is a trigger's job.

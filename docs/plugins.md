@@ -1269,6 +1269,19 @@ address, no internal host name (`.lan`, `.local`, `.internal`, `.svc`,
 one of the deployment's own names, no hidden character. A reply your chief
 drafts is screened as before, host names refused.
 
+**Emoji sequences.** Posted text (an outbound draft, a reply draft, a content
+set's entry: one screen) takes the three characters that are invisible on
+their own but build the emoji a reader sees, **only inside a valid sequence**:
+U+FE0F/U+FE0E directly after a character with an emoji or text presentation
+(☀️, 🍽️, ⛰️), U+200D between two emoji (👩‍💻), and U+20E3 ending a keycap
+(a digit, `#` or `*`, an optional U+FE0F: 1️⃣). Anywhere else — at the start,
+after a letter or a space, a joiner that joins no emoji — each is refused, as
+is every other hidden character (tag characters, flag-tag sequences
+included). Note that the screen's NFKC folds `™` to `TM`, so `™️` is refused.
+⚠ A digit, `#` or `*` may carry a selector even with no keycap after it (`1️`):
+the one place a lone selector is taken; it adds no character a reader cannot
+see beside the digit, and the card spells it out.
+
 ##### Venue rules
 
 For the venues below, `officer_post_draft` also refuses, **when the draft is
@@ -1800,6 +1813,140 @@ From the owner's mirrored sessions:
 | `plugin_outbound_batch_get` | `{batch_id?}` | the open batches (or one): entries `{draft_id, plugin, venue, action, person, target_ref, because_ref, engagement, reason, created_at, blocked?}`, `waiting`, `batch_sha256`. Read-only |
 | `plugin_outbound_batch_decide` | `{batch_id, batch_sha256, approve_ids}` | the same decision as the card (`approve_ids: []` rejects them all); on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
 
+#### Approved content sets
+
+An owner who has already written a calendar of posts approves it **once**,
+as a **content set**, and the officer bound to the set's plugin posts each
+entry on its day with no click per post. The rules live in
+`internal/plugins/content_sets.go`; the schema is migration 0199.
+
+A set belongs to one plugin (bound to an officer, with draft checks) and that
+officer. It has a title, an expiry (at most **180 days**), a **veto window**
+(`veto_hours`, default **72**) and a **daily cap** (`max_per_day_per_venue`,
+default **1**). Each entry has a `key` (unique in the set), a `venue`, a
+`target_kind` (`post` only), the exact `body`, the day it may go out
+(`post_on`, `YYYY-MM-DD`, in its IANA time zone `tz`), and its media: their
+SHA-256s, or nothing for **media later**. A key is 1-64 lower-case letters,
+digits, `.`, `_` and `-`, starting with a letter or digit (so no `/`). A body is screened and held to its
+venue's rules (above) when the set is created, so an entry that could never
+be filed is refused then, naming its key.
+
+1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with **your own
+   personal API token** (`mst_…`): a full one, or one of scope
+   **`content-sets`** ([auth.md](auth.md)), which reaches only this, the media
+   binding below and `GET /api/content-sets` — what a scheduled job should
+   hold. Or `muster content-set put <plugin> --file
+   set.json` with `MUSTER_TOKEN` set to it. It is **pending**. Every other
+   credential is refused 403: the shared hook token (any process holding it,
+   the chief or a host officer included, acts as user 1), an agent's or an
+   officer's token. A personal token carries no team scope, so it creates and
+   binds its owner's own sets only. A set with any entry whose media are bound
+   later takes `veto_hours` of at least **24**. **The answer
+   carries the set's `set_sha256` and each entry's `body_sha256`**, of the
+   body as stored (screened and normalised): a client reads them back and
+   checks the echoed entries rather than computing a hash of its own.
+2. **Decide it**: the content-set card on the Asks page (Approve all or
+   Reject, under the 12-hour sign-in rule), or `plugin_content_set_decide`
+   relaying the owner's decision from one of their mirrored sessions. The
+   decision names the set's `set_sha256` (below): a set that changed since it
+   was shown (an entry's media were bound) is refused. On a team, a team never
+   approves its own set and whoever requested it does not approve it: another
+   manager does (refused in internal/api first, and by the `content_set_guard`
+   trigger).
+3. **Bind media**: `POST /api/content-entries/{id}/media`, or
+   `muster content-set media <entry> <file>...`: the **owner's alone**, with
+   their own personal token as above (no plugin, hook token or agent binds
+   an entry's media), multipart, one `media` part per file in order. muster sniffs and hashes the bytes and keeps
+   them under `uploads/plugin-content/` for the owner's thumbnails
+   ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
+   entry's veto window again** and is audited with who bound it. While an
+   approved set has entries in their veto window, it is an **Attention item**
+   (and a push, under the attention toggle) naming those entries, when each
+   window ends, and where to veto; a new binding or a re-binding is a new item
+   and pushes again (at most 3 pushes per set in 10 minutes; past that, one
+   more push when the 10 minutes end names every entry then in its window).
+   Tapping the push opens the review on the Asks page. An entry
+   whose set named its hashes takes exactly those bytes.
+4. **Post it**: `officer_content_due` lists the officer's entries whose day
+   has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
+   the draft already filed for it, and its bound media in order (a
+   carousel's, the cover first): each medium's `ref` (`<entry key>/<n>`,
+   1-based), its `sha256`, its `content_type` and the `path` its bytes are
+   read from. The officer files an ordinary `officer_post_draft` with the
+   entry's exact body, those refs as `media` in that order, and
+   `content_entry`. At its check, the plugin reads each medium from
+   `GET /plugin/v1/content-entries/{id}/media/{n}` (n 1-based) and uploads the
+   bytes as for any outbound draft. That route is **read-only** (it never
+   binds or replaces anything) and serves **only the set's own plugin token**
+   (`draft_checks`): another plugin is answered 404, any other credential
+   never reaches it, and an entry of a set that is not approved or has
+   expired, a vetoed entry or one whose media are not bound is 409 saying
+   why. The bytes come with their `Content-Type` and `X-Content-SHA256`.
+   The plugin knows a draft is an entry's from its check listing
+   (`GET /plugin/v1/drafts/checks`) and its claim: both carry
+   `"content_entry": {"id", "key"}` (for a retry, its chain root's entry),
+   and no such key for any other draft.
+5. **At the plugin's sendable check** — the first moment the bytes exist —
+   muster approves the draft with no click **only if every rule holds**:
+   - the set is approved (not pending, rejected or suspended) and not
+     expired;
+   - the draft's officer, plugin, venue, kind and body hash are the entry's;
+   - the draft names no project: an entry names none, so a draft naming one
+     is the owner's to approve (see the project rule above);
+   - today, in the entry's zone, is on or after `post_on`;
+   - its media are bound, the veto window since the binding has passed, and it
+     is not vetoed;
+   - the uploaded bytes hash, in order, to the entry's media;
+   - the entry is not consumed;
+   - the set's daily cap on the venue is not reached (a day is counted in the
+     entry's own zone).
+
+   The set's row is locked, the entry consumed (`consumed_draft_id`, UNIQUE,
+   set once) and the draft approved in the same transaction, so two drafts of
+   one entry are never both approved. The audit row is `plugin.draft.approved`
+   with `decided_via: content_set <id> entry <key>`. **If any rule fails, the
+   draft is an ordinary pending draft**: nothing is approved and the owner
+   decides it as usual. A naming that is not an entry of a set of this plugin
+   and officer is refused at the filing.
+
+An entry's state on the officer's page follows its draft: approved and not
+sent yet, posted, or — the latest attempt of its retry chain having ended
+unsent — failed, withdrawn, expired, or unconfirmed (it may have been posted).
+
+The approved draft is claimed, re-checked and sent like any other, and a
+failed send retries through the existing [retry chain](#retries-approve-once)
+under the same approval. A sent result records the post's reference on the
+entry. A consumed entry stays consumed: if its draft is withdrawn or finally
+fails, it is not offered again (make a new set).
+
+**Stop switches**, the owner's alone (an officer is refused): **veto** one
+entry (`plugin_content_entry_veto`, or Veto on the Asks page's review card):
+it is never posted. **Suspend** the set (`plugin_content_set_suspend`, or
+Suspend on the officer's page): it approves nothing more; suspending is final.
+It does not withdraw a draft already approved for an entry, nor stop its
+retries: reject or withdraw that draft on the Asks page.
+A set has no "closed" status: its expiry ends it.
+Pausing the officer stops it filing at all.
+
+**The binding.** `set_sha256` is the SHA-256 of these lines joined by `\n`:
+`muster content set v1`, `officer <officer>`, `plugin <plugin id>`,
+`expires <expiry, RFC 3339 UTC to the second>`, `veto_hours <n>`,
+`max_per_day_per_venue <n>`, then one line per entry in key order, its fields
+joined by a tab: `key`, `venue`, `kind`, `body_sha256`, `post_on`, `tz`, and
+the media SHA-256s joined by `,` (or `later`). A set's terms and an entry's
+post never change after it is created (the `content_set_guard` and
+`content_entry_guard` triggers); only an entry's media binding, its veto, its
+consumption and its post's reference move.
+
+From the owner's mirrored sessions:
+
+| tool | arguments | |
+|---|---|---|
+| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256`. Read-only |
+| `plugin_content_set_decide` | `{set_id, set_sha256, decision, reason?}` | the same decision as the card; on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
+| `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
+| `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
+
 ### Chief instructions
 
 A plugin with `chief_extension` may give your chief ONE section of standing
@@ -1992,7 +2139,7 @@ only the SHA-256 of the code and of the poll secret.
 
 On `/plugins`, each pending request shows its name, label, capabilities,
 `deliver_to` and when it expires, with a **Code the plugin printed** field and
-**Approve** (a sign-in from the last 12 hours, as approving a reply; a code
+**Approve** (a sign-in within the step-up window, 30 minutes by default, as approving a reply; a code
 that does not match is refused) and **Deny**. From your own mirrored Claude
 Code session:
 
@@ -3210,7 +3357,7 @@ Each draft is a card on the Asks page's Drafts tab (`/attention?tab=drafts`; dec
   naming it (`U+202E`), never as the character itself, and the card says it
   holds some; a word with look-alike letters is highlighted. Its length in
   characters is on the card (`data-runes`).
-- **Approve and send** needs a sign-in from the last 12 hours (the
+- **Approve and send** needs a sign-in from the last 30 minutes by default (the
   [step-up window](decisions.md#step-up-twelve-hours-per-browser-session),
   `MUSTER_STEPUP_WINDOW`). If yours is older, the page asks you to confirm with
   a passkey or your password first. The server checks again whatever the page
