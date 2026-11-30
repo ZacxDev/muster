@@ -18,8 +18,8 @@ import (
 //
 // It presents the ordinary credential, which must be the page owner's OWN
 // personal API token (mst_…): the server refuses the shared hook token (exit
-// 3), as any process holding it acts as user 1. Quiet and rolling by default,
-// as the route is.
+// 3), as any process holding it acts as user 1. Quiet by default and always
+// rolling, as the route is.
 
 const pageVersionsRoute = "/api/pages/{id}/versions"
 
@@ -34,7 +34,7 @@ func newPageCmd(a *app) *cobra.Command {
 
 func newPagePublishCmd(a *app) *cobra.Command {
 	var blocksFile, title string
-	var notify, noRolling bool
+	var notify bool
 	var ifVersion int
 	cmd := &cobra.Command{
 		Use:   "publish <page-id> --blocks <file.json|->",
@@ -44,10 +44,9 @@ checked as page_update checks them, and the new version is current at once —
 every link of the page shows it.
 
 Quiet by default: --notify sends "Page updated" to your devices (under its
-toggle and this token's own rate cap). Rolling by default: a page at the
-version cap drops its oldest version nothing references; --no-rolling refuses
-instead (exit 5). --if-version N publishes only if version N is current, else
-exit 5 naming the current one, writing nothing.
+toggle and this token's own rate cap). Always rolling: a page at the version
+cap drops its oldest version nothing references. --if-version N publishes only
+if version N is current, else exit 5 naming the current one, writing nothing.
 
 MUSTER_TOKEN must be your own personal API token (mst_…); the shared hook
 token is refused (exit 3). Another person's page, or a team's, is not found
@@ -79,9 +78,6 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 			if cmd.Flags().Changed("if-version") {
 				body["if_version"] = ifVersion
 			}
-			if noRolling {
-				body["rolling"] = false
-			}
 			enc, err := json.Marshal(body)
 			if err != nil {
 				return wrapf(exitUsage, err, "encoding the request")
@@ -102,6 +98,5 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 	cmd.Flags().StringVar(&title, "title", "", "a new title (default: the page's own)")
 	cmd.Flags().BoolVar(&notify, "notify", false, "push \"Page updated\" to your devices (default: quiet)")
 	cmd.Flags().IntVar(&ifVersion, "if-version", 0, "publish only if this version is current (else exit 5)")
-	cmd.Flags().BoolVar(&noRolling, "no-rolling", false, "at the version cap, refuse (exit 5) instead of dropping the oldest unreferenced version")
 	return cmd
 }

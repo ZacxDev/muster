@@ -1348,13 +1348,16 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	}
 	// Versions: only when there is more than one, newest first, each row
 	// opening that version in the owner's view; an older one's ⋯ makes it the
-	// current one (what the page's links show).
+	// current one (what the page's links show). The newest
+	// pages.VersionListLimit are drawn; the older ones (a page may hold
+	// pages.MaxVersionsPerPage) fold behind "Show N older versions", which
+	// opens in place with every row's own Make current.
 	if len(versions) > 1 {
 		b.WriteString(`<section class="flex flex-col gap-1" data-page-versions>
 <h2 class="text-sm font-semibold text-fg">Versions</h2>
 <ul class="flex flex-col divide-y divide-line" data-testid="page-versions">
 `)
-		for _, v := range pageVersionsNewestFirst(versions) {
+		row := func(v pages.Version) {
 			vn := strconv.Itoa(v.Version)
 			cur := ""
 			if v.Version == p.CurrentVersion {
@@ -1370,8 +1373,25 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 			}
 			b.WriteString("</li>\n")
 		}
+		shown, older := pageVersionsFold(pageVersionsNewestFirst(versions))
+		for _, v := range shown {
+			row(v)
+		}
 		b.WriteString(`</ul>
-</section>
+`)
+		if len(older) > 0 {
+			b.WriteString(`<details data-page-versions-older><summary class="press flex min-h-[44px] cursor-pointer list-none items-center text-sm text-fg2 [&::-webkit-details-marker]:hidden" data-page-versions-older-summary>` +
+				pageVersionsOlderLabel(len(older)) + `</summary>
+<ul class="flex flex-col divide-y divide-line" data-testid="page-versions-older">
+`)
+			for _, v := range older {
+				row(v)
+			}
+			b.WriteString(`</ul>
+</details>
+`)
+		}
+		b.WriteString(`</section>
 `)
 	}
 	// Responses: only when there is one (or an older screen of them).
@@ -1441,6 +1461,23 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
 	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String(), navWide)
+}
+
+// pageVersionsFold splits versions (newest first) into the newest
+// pages.VersionListLimit, drawn, and the older rest, folded.
+func pageVersionsFold(versions []pages.Version) (shown, older []pages.Version) {
+	if len(versions) <= pages.VersionListLimit {
+		return versions, nil
+	}
+	return versions[:pages.VersionListLimit], versions[pages.VersionListLimit:]
+}
+
+// pageVersionsOlderLabel is the fold's control, in plain words.
+func pageVersionsOlderLabel(n int) string {
+	if n == 1 {
+		return "Show 1 older version"
+	}
+	return "Show " + strconv.Itoa(n) + " older versions"
 }
 
 // pageVersionsNewestFirst is versions, the highest version first (the store

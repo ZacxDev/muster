@@ -51,11 +51,11 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   one page's versions are at worst 500 MiB and one owner's (at most 200
   pages) 200 times that, apart from files and assets
   ([pages.md](pages.md#limits)). A real version is a few KiB. A rolling page
-  (a scheduled host job's, or one published over the API) drops its oldest
-  unreferenced version instead of filling.
-- **A page's screens list its newest 50 versions** and its current one; an
-  older version opens by number (`?v=N`), and there is no "older versions"
-  link on the page's screen yet.
+  (a scheduled host job's, or any page published to over the API, with no
+  opt-out) drops its oldest unreferenced version instead of filling.
+- **A page's screens show its newest 50 versions** and fold the rest under
+  *Show N older versions*, which opens in place; `page_get` lists the newest
+  50 (and the current one) with the page's total.
 
 ## Agents
 

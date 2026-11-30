@@ -88,17 +88,20 @@ const DefaultUploadBytesPerPage int64 = 500 << 20
 
 var (
 	// MaxVersionsPerPage bounds a page's versions: 1000. A ROLLING page
-	// (Creator.RollingVersions, OwnerPublish.Rolling) keeps its newest 1000
+	// (Creator.RollingVersions, or any page an owner published to over the
+	// API: Store.AddVersionAsOwner) keeps its newest 1000
 	// instead of being refused its next. The storage it bounds is at worst
 	// MaxVersionsPerPage × MaxVersionBytes per page (1000 × 512 KiB, 500
 	// MiB of blocks) and MaxPagesPerOwner times that per owner; a real
 	// version is a few KiB. No screen or tool lists them all:
-	// VersionListLimit bounds every list.
+	// VersionListLimit bounds what is drawn of them at once.
 	MaxVersionsPerPage = 1000
-	// VersionListLimit bounds what one list of a page's versions holds
-	// (Store.Versions): its newest VersionListLimit, and its current one
-	// wherever that is. The owner's screens and page_get read it; one
-	// version (Store.Version) is read by number whatever its age.
+	// VersionListLimit is how many of a page's versions a list shows before
+	// the rest: the owner's screens draw the newest VersionListLimit and fold
+	// the older ones behind a "Show N older" control (every version stays
+	// reachable there, Make current included); page_get lists the newest
+	// VersionListLimit and the current one, with the page's total. Store
+	// .Versions itself returns every version.
 	VersionListLimit = 50
 	// MaxPagesPerOwner bounds an owner's pages.
 	MaxPagesPerOwner = 200
@@ -189,11 +192,6 @@ type OwnerPublish struct {
 	// By is the version's created_by: where it came from, as the owner reads
 	// it ("API (token nightly-report)").
 	By string
-	// Rolling makes the page a rolling one (pages.rolling_versions, kept)
-	// and, at MaxVersionsPerPage, drops its oldest version nothing
-	// references (rollingDrop) to make room. False writes no flag and drops
-	// nothing: a page at the cap is refused (ErrTooMany).
-	Rolling bool
 	// IfVersion, when set, is the version the caller expects to be current:
 	// any other refuses the publish with a *StaleVersionError, checked under
 	// the page row's lock.
@@ -236,7 +234,7 @@ type Creator struct {
 	// instead of being refused, so the page never fills and its id and links
 	// never change. Set at Create only by the scheduled host job runner
 	// (internal/api hostjobs.go) for the page it makes for a job; an owner's
-	// publish over the API makes a page rolling later (OwnerPublish.Rolling).
+	// publish over the API makes a page rolling later (AddVersionAsOwner).
 	// Every other page keeps the cap.
 	RollingVersions bool
 }

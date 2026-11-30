@@ -44,9 +44,10 @@ type Store interface {
 	// person's, is ErrNotFound), and makes it current — a script of the
 	// owner's holding their personal token, which is no creator. A title of
 	// "" keeps the page's. Under the page row's lock it checks
-	// o.IfVersion (*StaleVersionError) and the cap: o.Rolling drops the
-	// oldest unreferenced version (rollingDrop) and makes the page rolling
-	// for good; without it a page at MaxVersionsPerPage is ErrTooMany.
+	// o.IfVersion (*StaleVersionError); then, ALWAYS, it makes the page
+	// rolling for good and drops its oldest unreferenced version at
+	// MaxVersionsPerPage (rollingDrop) — ErrTooMany only when every older
+	// version is referenced.
 	AddVersionAsOwner(ctx context.Context, id int64, title string, blocks []Block, size int, o OwnerPublish) (Page, Version, error)
 	// PageFor is c's page id.
 	PageFor(ctx context.Context, c Creator, id int64) (Page, error)
@@ -73,8 +74,9 @@ type Store interface {
 	// first (by when each was made). Nothing, and no query, for an s that
 	// names no session (SessionRef.Valid).
 	SessionPages(ctx context.Context, s SessionRef) ([]Summary, error)
-	// Versions is page id's newest VersionListLimit versions and its current
-	// one (wherever it is), newest first, without their blocks.
+	// Versions is page id's versions, newest first, without their blocks:
+	// every one (up to MaxVersionsPerPage) — a caller that draws them cuts
+	// the list (VersionListLimit).
 	Versions(ctx context.Context, id int64) ([]Version, error)
 	// Version is version v of page id; v 0 is the current one.
 	Version(ctx context.Context, id int64, v int) (Version, error)
@@ -416,14 +418,10 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 		if err := tx.QueryRow(ctx, `SELECT coalesce(max(v.version), 0), count(v.version) FROM page_versions v WHERE v.page_id = $1`, id).Scan(&last, &held); err != nil {
 			return err
 		}
-		if o.Rolling {
-			if err := rollingDrop(ctx, tx, id, held); err != nil {
-				return err
-			}
-		} else if held >= MaxVersionsPerPage {
-			// Counted as held, not by number: a page that rolled before
-			// holds fewer versions than its newest number.
-			return fmt.Errorf("%w: page %d holds %d versions, the most a page may", ErrTooMany, id, held)
+		// An owner's script publishes on a schedule: the page rolls, never
+		// fills (counted as held: a version number is never reused).
+		if err := rollingDrop(ctx, tx, id, held); err != nil {
+			return err
 		}
 		if title == "" {
 			title = p.Title
@@ -432,7 +430,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
-			rolling_versions = (p.rolling_versions OR $4) WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title, o.Rolling))
+			rolling_versions = true WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title))
 		return err
 	})
 	if err != nil {
@@ -666,15 +664,8 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	// The newest VersionListLimit by number, and the current one (a
-	// rollback can make an old one current) — never all of a page's
-	// MaxVersionsPerPage.
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at FROM (
-		SELECT v.id, v.page_id, v.version, v.title, v.size_bytes, v.created_by, v.created_at,
-			row_number() OVER (ORDER BY v.version DESC) AS n,
-			v.version = (SELECT p.current_version FROM pages p WHERE p.id = v.page_id) AS cur
-		FROM page_versions v WHERE v.page_id = $1) x
-		WHERE x.n <= $2 OR x.cur ORDER BY x.version DESC`, id, VersionListLimit)
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at
+		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, wrap("versions", err)
 	}

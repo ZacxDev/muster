@@ -12,7 +12,8 @@ import (
 // TestPagePublishSendsTheBlocksAndFlags: `page publish` posts one JSON
 // object to the page's versions route with the ordinary credential: the
 // file's blocks as they are, and each flag only when given — quiet and
-// rolling by default, so a bare publish sends neither notify nor rolling.
+// always rolling, so a bare publish sends no notify and there is no rolling
+// field at all.
 func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 	blocks := `[{"type":"markdown","text":"# Sign-ups\n\n42 today."}]`
 	file := filepath.Join(t.TempDir(), "blocks.json")
@@ -25,8 +26,8 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 		want map[string]any
 	}{
 		{"bare", nil, map[string]any{}},
-		{"every flag", []string{"--title", "Sign-ups today", "--notify", "--if-version", "7", "--no-rolling"},
-			map[string]any{"title": "Sign-ups today", "notify": true, "if_version": float64(7), "rolling": false}},
+		{"every flag", []string{"--title", "Sign-ups today", "--notify", "--if-version", "7"},
+			map[string]any{"title": "Sign-ups today", "notify": true, "if_version": float64(7)}},
 		{"if-version 0 is still sent", []string{"--if-version", "0"}, map[string]any{"if_version": float64(0)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -64,7 +65,7 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 }
 
 // TestPagePublishExitCodes: the server's refusals are the CLI's codes — a
-// stale if_version or a full page (409) is 5, the hook token's 403 is 3, a
+// stale if_version (409) is 5, the hook token's 403 is 3, a
 // page that is not yours (404) is 4 — and blocks that are not JSON, or a bad
 // id, are refused before any request (2).
 func TestPagePublishExitCodes(t *testing.T) {
@@ -102,6 +103,8 @@ func TestPagePublishExitCodes(t *testing.T) {
 		{[]string{"page", "publish", "412", "--blocks", bad}, "is not JSON"},
 		{[]string{"page", "publish", "x", "--blocks", file}, "is not a positive whole number"},
 		{[]string{"page", "publish", "412"}, "--blocks is required"},
+		// Every API publish rolls: there is no opt-out flag.
+		{[]string{"page", "publish", "412", "--blocks", file, "--no-rolling"}, "unknown flag: --no-rolling"},
 	} {
 		h := newHarness(t)
 		if got := h.runCLI(c.args...); got.code != exitUsage || len(h.nonHealthRequests()) != 0 || !strings.Contains(got.stderr, c.says) {

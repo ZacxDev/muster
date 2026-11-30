@@ -26,10 +26,10 @@ import (
 // bearer are 403, a session or none 401, and a page that is not the caller's
 // own — another person's, or a team's — is the 404 of no such page.
 //
-// 🔴 QUIET BY DEFAULT, ROLLING BY DEFAULT. A scheduled refresh does not buzz
+// 🔴 QUIET BY DEFAULT, AND ALWAYS ROLLING. A scheduled refresh does not buzz
 // the owner ("notify": true sends page_update's push, under its toggle and
-// a bucket of this token's own); and it never fills the page: it is made
-// rolling (pages.OwnerPublish.Rolling) unless "rolling": false is sent.
+// a bucket of this token's own); and it never fills the page: every API
+// publish makes the page rolling (Store.AddVersionAsOwner), with no opt-out.
 // ---------------------------------------------------------------------------
 
 // pagePublishAPIPath is the route.
@@ -57,14 +57,6 @@ type pagePublishBody struct {
 	Blocks    json.RawMessage `json:"blocks"`
 	Notify    bool            `json:"notify"`
 	IfVersion *int            `json:"if_version"`
-	Rolling   *bool           `json:"rolling"`
-}
-
-// pagePublishFull is the 409 of a page at pages.MaxVersionsPerPage published
-// with "rolling": false.
-func pagePublishFull(id int64) string {
-	return "page " + strconv.FormatInt(id, 10) + " holds " + strconv.Itoa(pages.MaxVersionsPerPage) +
-		" versions, the most a page may, and this publish sent \"rolling\": false: leave rolling out (or send true) to drop its oldest version nothing references instead"
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
@@ -105,10 +97,9 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
-	rolling := in.Rolling == nil || *in.Rolling
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: in.IfVersion})
+		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
@@ -117,8 +108,6 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 				", and the page's current version is " + strconv.Itoa(stale.Current) + ": nothing was published", "current_version": stale.Current})
 		case errors.Is(err, pages.ErrNotFound):
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": pageResponsesNotFound})
-		case errors.Is(err, pages.ErrTooMany) && !rolling:
-			s.writeJSON(w, http.StatusConflict, map[string]any{"error": pagePublishFull(id)})
 		case errors.Is(err, pages.ErrTooMany):
 			s.writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrTooMany.Error()+": ")})
 		case errors.Is(err, pages.ErrInvalid):
@@ -154,7 +143,7 @@ func readPagePublishBody(w http.ResponseWriter, r *http.Request) (pagePublishBod
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return in, "the body is one JSON object {title?, blocks, notify?, if_version?, rolling?}: " + err.Error(), http.StatusBadRequest
+		return in, "the body is one JSON object {title?, blocks, notify?, if_version?}: " + err.Error(), http.StatusBadRequest
 	}
 	if dec.More() {
 		return in, "the body is one JSON object, and something follows it", http.StatusBadRequest

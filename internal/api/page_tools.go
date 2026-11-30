@@ -599,20 +599,20 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 	if err != nil {
 		return pageToolRefusal("read", id, err)
 	}
-	// The versions are a BOUNDED list (pages.VersionListLimit, newest first,
-	// and the current one), with the page's count beside it: a page holds up
-	// to pages.MaxVersionsPerPage.
 	versions, verr := s.ext.Pages.Versions(ctx, id)
-	sum, serr := s.ext.Pages.Summary(ctx, id)
 	links, lerr := s.ext.Pages.Links(ctx, id)
 	resps, rerr := s.ext.Pages.Responses(ctx, id, 0, 500)
 	assets, aerr := s.ext.Pages.Assets(ctx, id)
-	if err := errors.Join(verr, serr, lerr, rerr, aerr); err != nil {
+	if err := errors.Join(verr, lerr, rerr, aerr); err != nil {
 		s.logger.Printf("pages: get %d: %v", id, err)
 		return toolErr("page %d could not be read whole", id)
 	}
-	vs := make([]map[string]any, 0, len(versions))
-	for _, v := range versions {
+	// The versions are a BOUNDED list (newest pages.VersionListLimit, and
+	// the current one), with the page's count beside it: a page holds up to
+	// pages.MaxVersionsPerPage.
+	listed := pageGetVersions(versions, p.CurrentVersion)
+	vs := make([]map[string]any, 0, len(listed))
+	for _, v := range listed {
 		vs = append(vs, map[string]any{"version": v.Version, "title": v.Title, "size_bytes": v.SizeBytes, "created_at": v.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	ls := make([]map[string]any, 0, len(links))
@@ -620,13 +620,28 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 		ls = append(ls, s.pageLinkView(l))
 	}
 	av, abytes := pageAssetsView(assets)
-	out := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion, "versions": vs, "versions_total": sum.Versions, "links": ls,
+	out := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
 		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
-	if sum.Versions > len(vs) {
-		out["versions_note"] = pageVersionsCutNote(len(vs), sum.Versions)
+	if len(versions) > len(vs) {
+		out["versions_note"] = pageVersionsCutNote(len(vs), len(versions))
 	}
 	return toolJSON(out)
+}
+
+// pageGetVersions is what page_get lists of versions (newest first): the
+// newest pages.VersionListLimit, and the current one when it is older.
+func pageGetVersions(versions []pages.Version, current int) []pages.Version {
+	if len(versions) <= pages.VersionListLimit {
+		return versions
+	}
+	out := append([]pages.Version(nil), versions[:pages.VersionListLimit]...)
+	for _, v := range versions[pages.VersionListLimit:] {
+		if v.Version == current {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // pageVersionsCutNote is page_get's word on a cut version list: listed of
