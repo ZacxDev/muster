@@ -24,6 +24,7 @@ var cookieBases = []string{
 	accessCookieName,
 	refreshCookieName,
 	knownDeviceCookieName,
+	signinDeviceCookieName,
 	pushDeviceCookie,
 	appSignInCookie,
 }

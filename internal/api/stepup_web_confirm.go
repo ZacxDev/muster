@@ -339,7 +339,8 @@ func (s *Server) handleStepUpCardPasskeyOptions(w http.ResponseWriter, r *http.R
 		s.writeJSON(w, http.StatusOK, map[string]any{"available": false, "error": StepUpCardUnvouched})
 		return
 	}
-	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), ip)
+	// Keyed on the USER, not the address (reproofRateKey).
+	o, err := s.gt.Client.PasskeySignInOptions(r.Context(), reproofRateKey(authz.MustFrom(r.Context()).UserID))
 	if err != nil {
 		s.writeGoTrueRefusal(w, "card decision options", err, PasskeysOffRefusal)
 		return

@@ -128,8 +128,10 @@ One client address is used for everything that names a client: every
 per-address limit (sign-in, passkeys, invites and resets, step-up, device and
 plugin pairing, share links, mirror connections), audit rows and log lines,
 and the `X-Muster-Client-IP` header muster sends to GoTrue for GoTrue's own
-rate limits. It is decided the same way on every listener (the main port,
-`MUSTER_CONNECT_PORT` and `MUSTER_BROWSER_PORT`):
+rate limits; the sign-in limits and that header count an IPv6 client as its
+/64 ([throttling](auth.md#sign-in-throttling)). It is decided the same way on
+every listener (the main port, `MUSTER_CONNECT_PORT` and
+`MUSTER_BROWSER_PORT`):
 
 - If the TCP peer is **not** inside `MUSTER_TRUSTED_PROXIES`, the address is the
   peer. Every forwarding header is ignored, because a client can type any of
@@ -159,6 +161,18 @@ The boot log names the mode (`client address: STRICT` or
 `client address: TRUSTED PROXIES`). A forwarding header from an untrusted peer,
 and a trusted peer sending no usable header, are each logged at most once a
 minute.
+
+⚠ **`MUSTER_DIRECT_CLIENTS=1` with an `https` `MUSTER_PUBLIC_URL` is warned
+at boot.** muster serves no TLS itself, so an `https` address means something
+in front of it terminates TLS. If that is a proxy (a TLS-terminating TCP proxy,
+`tailscale serve`, a load balancer that does not keep the source address),
+every client reaches muster from the proxy's address and every per-address
+limit, muster's and GoTrue's, is one bucket that any client on the internet
+can empty for everyone. The boot log then carries a
+`WARNING — client address:` line. The fix is to declare the proxy (`MUSTER_TRUSTED_PROXIES` and
+`MUSTER_CLIENT_IP_HEADER`, rows below) and remove `MUSTER_DIRECT_CLIENTS`. If
+your TLS terminator does keep the client's address (the peer muster sees is
+the browser's own), the warning does not apply.
 
 Pick the header your proxy **writes**, never one it only passes on:
 
@@ -485,7 +499,8 @@ Each setting is also a flag (`-url`, `-token-file`, …). See
 
 See [cli.md](cli.md). The CLI looks for each setting in three places, from
 lowest to highest priority: `~/.muster/muster.env`, then the environment, then
-flags.
+flags. A token from the env file is sent only to that file's own
+`MUSTER_API_URL` ([cli.md](cli.md#configuration)).
 
 | variable | default | required | what it does |
 |---|---|---|---|

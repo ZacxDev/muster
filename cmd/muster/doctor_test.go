@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,10 @@ type fakeSystem struct {
 	who       string // `who`'s stdout (this user is "me")
 	whoErr    bool   // ... and whether it fails
 
+	// noSystemctl: no systemctl on PATH; notBooted: systemd installed but not
+	// PID 1 (doctorSystem.systemdBooted answers false).
+	noSystemctl, notBooted bool
+
 	mu   sync.Mutex
 	runs []string
 }
@@ -75,9 +80,12 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "systemctl" && !f.noSystemctl:
+				return "/usr/bin/systemctl", nil
 			}
 			return "", errors.New("not found")
 		},
+		systemdBooted: func() bool { return !f.notBooted },
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()
 			f.runs = append(f.runs, name+" "+strings.Join(args, " "))
@@ -681,6 +689,102 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 				t.Errorf("stderr does not show the FAIL and its fix:\n%s", r.stderr)
 			}
 		})
+	}
+}
+
+// TestDoctorMirrorServiceWithoutSystemd: on Linux, mirror-service SKIPs only
+// when systemd is genuinely absent — no systemctl on PATH, or systemd not
+// booted (a container whose PID 1 is a shell) — and the SKIP's fix is the
+// command that runs muster-mirror by hand. Where systemd IS running, a missing
+// or inactive unit is still a FAIL, and an active one a PASS; the absent cases
+// never ask systemctl at all.
+func TestDoctorMirrorServiceWithoutSystemd(t *testing.T) {
+	// runDoctorAgainst points --mirror-env at a temp file ending mirror/env;
+	// the by-hand command's exact spelling is TestDoctorMirrorByHand's.
+	byHand := regexp.MustCompile(`tmux new -d -s muster-mirror sh -c 'set -a; \. "/[^"]*/mirror/env"; set \+a; exec "\$HOME/\.local/bin/muster-mirror"'`)
+	for _, c := range []struct {
+		why    string
+		set    func(*fakeSystem)
+		want   doctorStatus
+		detail string
+	}{
+		{"no systemctl on PATH", func(s *fakeSystem) { s.noSystemctl = true }, statusSkip, "no systemctl on PATH"},
+		{"systemd installed, not booted", func(s *fakeSystem) { s.notBooted = true }, statusSkip, "not running"},
+		// Both absent signals, the unit state notwithstanding: still a SKIP.
+		{"absent, unit state irrelevant", func(s *fakeSystem) { s.noSystemctl, s.unitState, s.unitErr = true, "inactive", true }, statusSkip, "no systemctl"},
+		{"systemd running, unit missing", func(s *fakeSystem) { s.unitState, s.unitErr = "inactive", true }, statusFail, "is inactive"},
+		{"systemd running, no user manager", func(s *fakeSystem) { s.unitState, s.unitErr = "", true }, statusFail, "exit status 3"},
+		{"systemd running, unit active", func(*fakeSystem) {}, statusPass, "is active"},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			s := healthySystem()
+			c.set(s)
+			r := runDoctorAgainst(t, healthyMuster(), s, doctorOpts{})
+			got := r.check("mirror-service")
+			if got.Status != c.want || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("mirror-service = %+v, want %s saying %q\n%s", got, c.want, c.detail, r.stderr)
+			}
+			asked := false
+			for _, run := range s.runs {
+				asked = asked || strings.HasPrefix(run, "systemctl ")
+			}
+			switch c.want {
+			case statusSkip:
+				if !byHand.MatchString(got.Fix) || !strings.Contains(got.Fix, "not restarted") {
+					t.Errorf("SKIP fix %q, want the by-hand command %s and its restart caveat", got.Fix, byHand)
+				}
+				if asked {
+					t.Errorf("systemd absent, but systemctl was run: %v", s.runs)
+				}
+				// A SKIP never fails the run (the rest of the fake is healthy).
+				if r.code != 0 || !r.doc.OK {
+					t.Errorf("exit %d ok=%v, want 0 and ok on a SKIP", r.code, r.doc.OK)
+				}
+			default:
+				if !asked {
+					t.Errorf("systemd present, but systemctl was never asked: %v", s.runs)
+				}
+			}
+		})
+	}
+}
+
+// TestDoctorMirrorByHand: the by-hand command reads the settings file
+// --mirror-env names (the default's ~ spelled $HOME, which the inner shell
+// expands) and runs the muster-mirror on PATH, else install.sh's
+// ~/.local/bin one.
+func TestDoctorMirrorByHand(t *testing.T) {
+	onPath := func(n string) (string, error) {
+		if n == "muster-mirror" {
+			return "/opt/mm/bin/muster-mirror", nil
+		}
+		return "", errors.New("not found")
+	}
+	notFound := func(string) (string, error) { return "", errors.New("not found") }
+	// A custom MUSTER_BIN: this CLI and muster-mirror side by side in it.
+	custom := t.TempDir()
+	if err := os.WriteFile(filepath.Join(custom, "muster-mirror"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beside := func() (string, error) { return filepath.Join(custom, "muster"), nil }
+	alone := func() (string, error) { return filepath.Join(t.TempDir(), "muster"), nil }
+	for _, c := range []struct {
+		env  string
+		look func(string) (string, error)
+		exe  func() (string, error)
+		want string
+	}{
+		{defaultMirrorEnv, notFound, nil, `tmux new -d -s muster-mirror sh -c 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
+		{"/srv/mm/env", onPath, alone, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
+		// The one beside the CLI wins over PATH's and the default: a custom
+		// MUSTER_BIN is named as it is.
+		{"/srv/mm/env", onPath, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+		{"/srv/mm/env", notFound, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+	} {
+		d := &doctorRun{mirrorEnv: c.env, sys: doctorSystem{lookPath: c.look, executable: c.exe}}
+		if got := d.mirrorByHand(); got != c.want {
+			t.Errorf("mirrorByHand() = %s\nwant %s", got, c.want)
+		}
 	}
 }
 
