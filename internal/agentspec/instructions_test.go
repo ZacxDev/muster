@@ -302,7 +302,7 @@ func TestTheStoreSectionIsPinnedWholeRatherThanByKeyword(t *testing.T) {
 // and chiefLiveReads had no whole-string pin of any kind. Reproduced end to end: a
 // private path and a private filename pasted into chiefLiveReads — which ships in
 // EVERY supervisor prompt, store-configured or not — left this package,
-// internal/agentprovision and cmd/muster-server all green and leakscan reporting
+// internal/agentprovision and internal/cmd/server all green and leakscan reporting
 // nothing.
 //
 // 🔴 IT IS A PIN ON THE WHOLE RENDERED PROMPT, NOT A WORD LIST. That is the

@@ -3,7 +3,7 @@
 // no address, flag, variable, command or jargon in its top layer).
 //
 // One definition per scan, so a guard in internal/api (rendered pages) and one
-// in cmd/muster-server (the feature catalog's own words) cannot drift into
+// in internal/cmd/server (the feature catalog's own words) cannot drift into
 // two ideas of what "plain" means. The tests that use them run their own
 // positive and negative controls.
 package plainscan

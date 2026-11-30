@@ -75,7 +75,7 @@ const (
 // supposed to confirm it, under an instruction to STOP if the output was empty. One
 // predicate open-coded at N sites is usually wrong at N-1; this one was wrong at N.
 // Anything that needs to name this annotation names THIS constant, and
-// TestTheRecipesNameTheAnnotationEndpointActuallyReads in cmd/muster-server pins the
+// TestTheRecipesNameTheAnnotationEndpointActuallyReads in internal/cmd/server pins the
 // jsonpath in the prose against a rendered object.
 const AnnotationPort = "muster.dev/port"
 

@@ -32,7 +32,7 @@ import (
 // literals the refusal must carry, spelled out rather than referenced.
 const (
 	// wantRefusalVariable is the ONE actionable token: without it the operator knows
-	// something was refused and not what to set. cmd/muster-server's
+	// something was refused and not what to set. internal/cmd/server's
 	// TestTheKickoffRefusalNamesTheBinarysOwnGatewayVariable pins it against that
 	// binary's own constant, so the two spellings cannot drift apart.
 	wantRefusalVariable = "MUSTER_AGENT_GATEWAY"
@@ -195,7 +195,7 @@ func TestACreateWithAKickoffIsREFUSEDWhenNothingCanDeliverIt(t *testing.T) {
 //     REMEDY SATISFIES THIS PROPERTY NOW, and the reason is structural rather than a
 //     reword: with KickoffDeliveryWired true the refusal fires ONLY when no gateway
 //     was built, so a reader of this text has, by construction, not applied it.
-//     cmd/muster-server's TestADispatchIsRefusedExactlyWhenNoGatewayIsNamed pins
+//     internal/cmd/server's TestADispatchIsRefusedExactlyWhenNoGatewayIsNamed pins
 //     that the gatewayed configuration is not refused.
 //
 // 🔴 THIS TEST CANNOT CHECK PROPERTY 3, AND SAYING SO IS THE HONEST ANSWER RATHER
@@ -226,7 +226,7 @@ func TestTheRemedyDoesNotPromiseADeliveryTheDispatchPathCannotMake(t *testing.T)
 		"MUSTER_AGENT_GATEWAY=hooks-sha256 together with MUSTER_AGENT_GATEWAY_MODEL (and the agent " +
 		"runtime-config bundle boot requires with them) and restart muster; the kickoff deliverer " +
 		"(internal/agentkickoff) then hands each dispatched agent's pending note to its instance " +
-		"once the instance is ready. See cmd/muster-server/doc_seams.go entry 1. Do not go looking " +
+		"once the instance is ready. See internal/cmd/server/doc_seams.go entry 1. Do not go looking " +
 		"at the spec or the credential on the way: the rendered spec declares the gateway port and " +
 		"the instance receives the token the bearer is derived from."
 

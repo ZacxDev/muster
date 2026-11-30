@@ -160,7 +160,7 @@ var pluginRowReads = map[string]string{
 	"PGStore.ClearAutostart": "own",
 	"PGStore.AutostartOf":    "own",
 	// O-B round 0: the feature registry's boolean, at boot under System
-	// (cmd/muster-server pluginsBoundAtBoot), deployment-wide by design: it
+	// (internal/cmd/server pluginsBoundAtBoot), deployment-wide by design: it
 	// answers EXISTS and hands on no row.
 	"PGStore.AnyBoundToOfficer": "deployment-wide EXISTS for the feature registry, under System at boot: no row is handed on",
 }

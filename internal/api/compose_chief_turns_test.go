@@ -19,7 +19,7 @@ import (
 // shape (routing on and off, no_reply, retried, with session hints and with an
 // author block), and a route's hand-back of each kind. A task event is not
 // here: MUSTER_TASK_ROUTING is refused beside the Compose chief at boot
-// (cmd/muster-server TestTheComposeChiefRefusesTaskRoutingBesideIt), and a
+// (internal/cmd/server TestTheComposeChiefRefusesTaskRoutingBesideIt), and a
 // session's question is never put to a chief without answer_session_question
 // (TestASessionQuestionIsNotPutToTheComposeChief). A delivered answer to the
 // chief's own attention ask (attention_delivery.go) is not either: the Compose

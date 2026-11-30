@@ -36,7 +36,7 @@ func TestDoctorDictationOffIsASkipNotAFailure(t *testing.T) {
 
 // TestDoctorDictationMisconfiguredIsAFailure (#728 round 0): a server whose
 // registry reports dictation MISCONFIGURED (MUSTER_STT_URL set, its token not:
-// cmd/muster-server/features.go) has no microphone, but it was ASKED for one.
+// internal/cmd/server/features.go) has no microphone, but it was ASKED for one.
 // That is not the optional feature left off: the dictation check FAILs with
 // the server's reason, and so does the run. The control is the SKIP above:
 // off (not asked for) still passes.

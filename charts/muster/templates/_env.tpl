@@ -29,6 +29,12 @@ names the value that switches it on.
 {{- end }}
 - name: MUSTER_SECURE_COOKIES
   value: {{ ternary "1" "0" $v.secureCookies | quote }}
+{{- /* usagePing.enabled: false is the off switch. True sets nothing, so a
+DO_NOT_TRACK the operator adds (server.extraEnv) still turns it off. */ -}}
+{{- if not $v.usagePing.enabled }}
+- name: MUSTER_USAGE_PING
+  value: "off"
+{{- end }}
 {{- if and $v.clientAddress.directClients (or $v.clientAddress.trustedProxies $v.clientAddress.header) }}
 {{- fail "clientAddress: directClients says no proxy is in front of muster, trustedProxies/header say one is; keep the one that is true" }}
 {{- end }}
@@ -70,9 +76,14 @@ GoTrue that is not running, with a JWT secret no Secret holds. */ -}}
 - name: MUSTER_GOTRUE_URL
   value: {{ default (printf "http://%s-gotrue:9999" $full) $v.gotrue.url | quote }}
 {{ include "muster.secretEnv" (dict "name" "MUSTER_GOTRUE_JWT_SECRET" "existing" $v.gotrue.existingSecret "ctx" .) }}
+{{- end }}
+{{- /* The browser listener, in EVERY auth mode: it is the only port the chart
+publishes (the Ingress, the HTTPRoute and a NodePort or LoadBalancer Service),
+and an allowlist that refuses every machine credential and machine route
+(docs/architecture.md#the-browser-listener). The main port stays inside the
+cluster. */}}
 - name: MUSTER_BROWSER_PORT
   value: {{ $v.service.browserPort | quote }}
-{{- end }}
 {{- if $v.plugins }}
 - name: MUSTER_PLUGINS
   value: "1"

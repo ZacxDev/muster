@@ -86,7 +86,7 @@ var (
 )
 
 // EnableHostSpawnLending turns on /officers/spawns and officer_spawn_share
-// over st (cmd/muster-server wires it beside the database).
+// over st (internal/cmd/server wires it beside the database).
 func (s *Server) EnableHostSpawnLending(st officers.HostSpawnLender) { s.spawnLender = st }
 
 // lendHostSpawn is THE GATE (above): lend row id of the principal's own to

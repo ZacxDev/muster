@@ -7,7 +7,7 @@ import (
 )
 
 // THE CLAIM SWEEP (task_claims.go ReleaseEndedClaims, run every
-// ClaimSweepInterval by cmd/muster-server): a claim whose session ended is
+// ClaimSweepInterval by internal/cmd/server): a claim whose session ended is
 // released without waiting for a decision to read it, so the board stops
 // naming a session that is gone. Every id is invented.
 

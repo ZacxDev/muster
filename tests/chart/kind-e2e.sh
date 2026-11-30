@@ -115,8 +115,11 @@ signin_cookie() {
 }
 rbac_refusals() { kubectl -n "$NS" logs "deploy/$FULL" --tail=-1 | grep -Ei 'forbidden|403 Forbidden' || true; }
 
+# usagePing.enabled=false: a pod does not inherit the runner's DO_NOT_TRACK,
+# so the test's servers are switched off through the chart's own value
+# (MUSTER_USAGE_PING=off) and send no usage ping (docs/usage-ping.md).
 common=(--namespace "$NS" --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never
-        --set postgres.storage.size=1Gi --wait)
+        --set postgres.storage.size=1Gi --set usagePing.enabled=false --wait)
 
 # =============================================================================
 # THE SERVICES LEG
@@ -149,6 +152,9 @@ services_leg() {
   done
   [ -n "$up" ] || fail "[services] the browser listener never served GET /login ($(cat "$WORK/bpf.log"))"
   local boot; boot="$(kubectl -n "$NS" logs "deploy/$FULL" --tail=-1)"
+  grep -qF 'usage ping: OFF (MUSTER_USAGE_PING=off)' <<<"$boot" ||
+    fail "[services] usagePing.enabled=false did not turn the server's usage ping off: $(grep 'usage ping' <<<"$boot")"
+  echo "ok   [services] usage ping: OFF (MUSTER_USAGE_PING=off), from usagePing.enabled=false"
 
   # --- 1. GoTrue: claim, then a sign-in through it ---------------------------
   local link token email=admin@example.com pw
@@ -362,6 +368,24 @@ cookie="$(signin_cookie "$PASSWORD")"; bad="$(signin_cookie "not-$PASSWORD")"
 [ -n "$cookie" ] || fail "the generated password set no session cookie"
 [ -z "$bad" ] || fail "a WRONG password set a cookie (the control): $bad"
 echo "ok   sign-in: the generated password sets a session cookie, a wrong one does not"
+
+# --- 2b. the same sign-in on the browser listener, which the chart now opens in
+# password mode too and is the only port its Ingress, HTTPRoute and
+# NodePort/LoadBalancer Service publish (docs/kubernetes.md#reaching-muster).
+PUBLIC="http://localhost:18107"
+wait_browser
+bsignin() {
+  curl -sS -o /dev/null -D - -X POST -H "Origin: $PUBLIC" --data-urlencode "password=$1" "$PUBLIC/login" | tr -d '\r' |
+    sed -n -E 's/^[Ss]et-[Cc]ookie: ([^;]*).*/\1/p' | paste -sd ';' -
+}
+bcookie="$(bsignin "$PASSWORD")"; bbad="$(bsignin "not-$PASSWORD")"
+[ -n "$bcookie" ] || fail "on the browser listener the generated password set no session cookie"
+[ -z "$bbad" ] || fail "on the browser listener a WRONG password set a cookie (the control): $bbad"
+bme="$(curl -sS -o /dev/null -w '%{http_code}' -H "Cookie: $bcookie" "$PUBLIC/tasks")"
+[ "$bme" = 200 ] || fail "on the browser listener the session cookie does not open /tasks (status $bme)"
+bready="$(curl -sS -o /dev/null -w '%{http_code}' "$PUBLIC/readyz")"
+[ "$bready" = 403 ] || fail "the browser listener served /readyz ($bready); it must refuse machine routes"
+echo "ok   browser listener (password mode): the password signs in to a working session, a wrong one does not, /readyz is refused"
 
 # --- 3. upgrade: the agent plane on, secrets kept --------------------------------------
 kubectl -n "$NS" create secret generic ci-claude-accounts --from-literal=MUSTER_AGENT_CC_TOKEN_CI=sk-ant-oat01-ci-fixture

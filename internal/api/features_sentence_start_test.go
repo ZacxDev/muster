@@ -19,7 +19,7 @@ var featureSheetSentence = regexp.MustCompile(`<p data-feature-(reason|note) [^>
 // TestAFeatureSheetsReasonAndNoteStartWithACapital: the v0.250.0 phone check
 // (F4) found admin-only ⓘ sentences starting lower-case ("the VAPID keys are
 // unset"): a feature's reason and note are fragments the server assembles
-// (cmd/muster-server/features.go), and the sheet drew them as written. They
+// (internal/cmd/server/features.go), and the sheet drew them as written. They
 // are now drawn through ui.SentenceStart. The fixture's reasons and note
 // start lower-case the way the real catalog's do ("needs …", "mirrored …",
 // "on each host, …"); every sentence is pinned whole. Red at origin/main,
@@ -55,7 +55,7 @@ func TestAFeatureSheetsReasonAndNoteStartWithACapital(t *testing.T) {
 
 // TestThePushSheetSaysTheVAPIDKeysAreUnsetAsASentence: the phone check's own
 // example. Push off, its reason the server's exact fragment ("the VAPID keys
-// are unset", cmd/muster-server/features.go), drawn on its admin sheet as
+// are unset", internal/cmd/server/features.go), drawn on its admin sheet as
 // "The VAPID keys are unset". Red at origin/main.
 func TestThePushSheetSaysTheVAPIDKeysAreUnsetAsASentence(t *testing.T) {
 	set, err := features.Evaluate([]features.Feature{

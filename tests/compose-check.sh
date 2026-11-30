@@ -12,7 +12,9 @@
 #   * EVERY long-running service has a healthcheck (`docker compose up --wait`
 #     needs them); the only exemption is a ONE-SHOT (restart "no") that a
 #     healthy-checked service waits on with service_completed_successfully;
-#   * muster is published on 127.0.0.1:8105 only, with the contract's settings;
+#   * muster is published on 127.0.0.1 only, the main port (8105) and the browser
+#     listener (8107), with the contract's settings (tests/compose_ports_test.py
+#     holds the ledger in every auth mode and bind);
 #   * the stt-whisper and s3 images are pinned by digest;
 #   * postgres's healthcheck probes TCP (`-h 127.0.0.1`), the way muster
 #     connects — the socket answers "ready" during initdb's socket-only server;
@@ -135,9 +137,9 @@ for name, s in svcs.items():
         errs.append(f"{name} has no healthcheck")
 m = svcs.get("muster", {})
 ports = m.get("ports", [])
-if not (len(ports) == 1 and ports[0].get("host_ip") == "127.0.0.1"
-        and str(ports[0].get("published")) == "8105" and ports[0].get("target") == 8105):
-    errs.append(f"muster ports {ports} are not exactly 127.0.0.1:8105->8105")
+got = sorted((p.get("host_ip"), str(p.get("published")), p.get("target")) for p in ports)
+if got != [("127.0.0.1", "8105", 8105), ("127.0.0.1", "8107", 8107)]:
+    errs.append(f"muster ports {ports} are not exactly 127.0.0.1:8105->8105 and 127.0.0.1:8107->8107")
 env = m.get("environment", {})
 for k, v in {"MUSTER_MIRROR": "1", "MUSTER_STANDALONE": "1"}.items():
     if env.get(k) != v:
@@ -291,7 +293,7 @@ for other in ("postgres", "s3", "stt-whisper", "stt-cohere"):
         errs.append(f"{other} is on the chief's network")
 chief_env = {k: env.get(k) for k in ("MUSTER_CHIEF_RUNTIME",)}
 want_env = {"MUSTER_CHIEF_RUNTIME": "compose"}
-# The runtime's own defaults (cmd/muster-server composechief.go) must match
+# The runtime's own defaults (internal/cmd/server composechief.go) must match
 # where this file mounts the spec volume and what muster listens on.
 if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m) or m.get("environment", {}).get("MUSTER_PORT") != "8105":
     errs.append("muster's spec mount or port no longer matches the Compose chief runtime's defaults (/run/muster-spec, 8105)")
@@ -357,7 +359,11 @@ svcs = json.load(open(sys.argv[1]))["services"]
 env = svcs["muster"]["environment"]
 fixed = {"MUSTER_PORT", "MUSTER_MIRROR", "DATABASE_URL", "DATABASE_URL_FILE", "MUSTER_STATE_DIR", "MUSTER_UI_PASSWORD_FILE",
          "MUSTER_HOOK_TOKEN_FILE", "MUSTER_VAPID_PUBLIC_KEY_FILE", "MUSTER_VAPID_PRIVATE_KEY_FILE"}
-defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1"}
+# MUSTER_DEPLOY_MODE: what the usage ping reports this install as
+# (docs/usage-ping.md); the file sets it, never .env.
+defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1", "MUSTER_DEPLOY_MODE": "compose",
+            # The browser listener, opened in every mode: the port the file publishes.
+            "MUSTER_BROWSER_PORT": "8107"}
 errs = [f"{k}={env.get(k)!r}, want {v!r}" for k, v in defaults.items() if env.get(k) != v]
 import os
 want_img = "ghcr.io/zacxdev/muster:" + os.environ["DEFAULT_VERSION"]
@@ -491,7 +497,8 @@ else echo "FAIL [version, negative control]: refused, but not by the image check
 # issues what muster checks (issuer and audience read from config.go, the
 # secret muster's own), runs the image the e2e GoTrue tests run, is awaited
 # healthy by muster, and is the address the doc's .env gives muster; the
-# browser port it publishes is the doc's MUSTER_BROWSER_PORT, on 127.0.0.1.
+# merged file publishes the doc's MUSTER_BROWSER_PORT on 127.0.0.1 (the compose
+# file itself publishes the browser listener; the override adds no port).
 if python3 - "$ROOT" "$COMPOSE" "$tmp" <<'PY'
 import json, re, subprocess, sys
 from pathlib import Path
@@ -531,7 +538,7 @@ if r.returncode == 0 or "required variable" not in r.stderr:
 gt, m = svcs.get("gotrue"), svcs.get("muster", {})
 if not gt or "gotrue-db" not in svcs:
     sys.exit(f"services {sorted(svcs)}: no gotrue / gotrue-db")
-src = (root / "cmd/muster-server/config.go").read_text()
+src = (root / "internal/cmd/server/config.go").read_text()
 iss = re.search(r'gotrueIssuer\s*=\s*"([^"]+)"', src).group(1)
 aud = re.search(r'gotrueAudience\s*=\s*"([^"]+)"', src).group(1)
 ge = gt["environment"]

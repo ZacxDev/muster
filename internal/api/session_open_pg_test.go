@@ -110,8 +110,8 @@ func TestTheOpenButtonCountsASessionsPagesWithNoViewerPlugin(t *testing.T) {
 }
 
 // TestThePagesTabListsExactlyTheSessionsPagesNewestFirst: the Pages tab
-// lists the window's session's pages, newest made first, each with its
-// current version and whether it is shared — and none of another window's,
+// lists the window's session's pages, newest activity first, in the Pages
+// screen's rows (its version past v1, Live while shared) — and none of another window's,
 // an agent's, or another owner's; another owner's request for the same
 // window lists theirs alone.
 func TestThePagesTabListsExactlyTheSessionsPagesNewestFirst(t *testing.T) {
@@ -124,7 +124,8 @@ func TestThePagesTabListsExactlyTheSessionsPagesNewestFirst(t *testing.T) {
 	m.set(f.other, sessionWindow("@3", 3, makerSID))
 	theirs := sessionPageFrom(t, f, f.other, makerSID, "Another owner's")
 	// The first made gets a new version (now the most recently ACTIVE) and a
-	// live link: it stays last, at v2, shared.
+	// live link: it is listed FIRST — the Pages screen's order, newest
+	// activity first — at v2, shared.
 	out := f.toolAs(t, f.as(f.owner, authz.ViaMirrorHost), mirrorCaller("workstation", makerSID), pageUpdateTool,
 		map[string]any{"page_id": first, "title": "First made", "blocks": json.RawMessage(`[{"type":"markdown","text":"v2"}]`)})
 	if pnum(out["version"]) != 2 {
@@ -141,19 +142,22 @@ func TestThePagesTabListsExactlyTheSessionsPagesNewestFirst(t *testing.T) {
 		return w.Body.String()
 	}
 	body := list(f.ownerHdr())
-	if got, want := listedPages(body), []int64{third, second, first}; !slices.Equal(got, want) {
-		t.Fatalf("the Pages tab lists %v, want %v (newest made first, this session's only)", got, want)
+	if got, want := listedPages(body), []int64{first, third, second}; !slices.Equal(got, want) {
+		t.Fatalf("the Pages tab lists %v, want %v (newest activity first, this session's only)", got, want)
 	}
+	// The Pages screen's rows (ui.PageRow, Embed): the version badge only
+	// past v1, Live for a live link, and the panel's three attributes.
+	fid := strconv.FormatInt(first, 10)
 	for _, want := range []string{
-		`data-session-page="` + strconv.FormatInt(first, 10) + `" data-page-embed="/pages/` + strconv.FormatInt(first, 10) + `/view?embed=1" data-page-view="/pages/` + strconv.FormatInt(first, 10) + `/view" data-page-title="First made" data-page-version="v2"`,
-		`data-page-version="v1"`, `data-page-share="true"`, `data-page-share="false"`, `Shared · live link`,
+		`href="/pages/` + fid + `/view" hx-boost="false" data-page-row-open="" data-session-page="` + fid + `" data-page-embed="/pages/` + fid + `/view?embed=1" data-page-version="v2"`,
+		`data-page-version="v1"`, `>Live</span>`, `>#` + fid + `</span>`, `data-pages-filter`, `data-pages-scope`, `data-pages-see-all`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the Pages tab lacks %s:\n%s", want, body)
 		}
 	}
-	if n := strings.Count(body, `data-page-share="true"`); n != 1 {
-		t.Errorf("%d pages shown shared, want 1", n)
+	if n := strings.Count(body, `>Live</span>`); n != 1 {
+		t.Errorf("%d pages shown live, want 1", n)
 	}
 	for _, not := range []string{"Other window", "An agent", "Another owner"} {
 		if strings.Contains(body, not) {

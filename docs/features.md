@@ -40,7 +40,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | feature | what it gives you | needs | default | how to enable |
 |---|---|---|---|---|
 | [Core](#core) | mirrored sessions, chat and Terminal views, typing into sessions, tasks, the Asks page, search, the installable app, the CLI and `muster doctor` | the Compose stack, tmux and `muster-mirror` on each machine; an HTTPS address ([Tailscale](guides/tailscale.md)) only for your phone and other machines | on | [INSTALL.md](../INSTALL.md) |
-| ↳ [Database](#database), [Mirror](#mirror), [Password sign-in](#password-sign-in), [Machine token](#machine-token) | the core's own parts | set up by INSTALL.md | on | INSTALL.md |
+| ↳ [Database](#database), [Mirror](#mirror), [Password sign-in](#password-sign-in), [Machine token](#machine-token), [Reaching muster](#reaching-muster) | the core's own parts, and which port to expose | set up by INSTALL.md | on | INSTALL.md |
 | [Push](#push) | phone notifications | VAPID keys (the Compose stack generates them), HTTPS for the phone | on | nothing |
 | [Dictation](#dictation) | a microphone on every message box | a speech-to-text service: bundled (CPU or GPU) or your API key | off (INSTALL.md asks) | `--profile stt` + 1 line |
 | [Attachments](#attachments) | attach files in the message box; agents get signed links | an S3 store: bundled or your own | off | `--profile s3` + 2 lines |
@@ -57,7 +57,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Scheduled host jobs](#scheduled-host-jobs) | a fixed command a mirrored machine runs on a cron, its output a page, its failures in Attention | pages, a `muster-mirror` jobs file on the machine | off (no jobs declared) | per machine |
 | [Connectors](#connectors) | stored credentials; members' own OpenRouter keys | an encryption key | off | 1 line |
 | [GitHub App](#github-app) | muster's GitHub identity; one-repository tokens for agents | a GitHub App you create, connectors | off | 4 lines |
-| [Accounts](#accounts) | per-user sign-in, passkeys, invites, roles | **a GoTrue server you run**, a second port | off (one shared password) | 4 lines + an override file |
+| [Accounts](#accounts) | per-user sign-in, passkeys, invites, roles | **a GoTrue server you run** | off (one shared password) | 4 lines |
 | [Teams](#teams) | people on one server sharing sessions, officers, tasks and a chief | accounts | off | an admin creates one |
 | [Branding](#branding) | the server's own logo and name | the core's database | muster's own | the Account page |
 | [Theme and the plugin UI kit](#theme-and-the-plugin-ui-kit) | the server's colours, and muster's look for plugins' pages | the core's database (to keep a theme) | muster's own | Account → Theme |
@@ -66,6 +66,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Telemetry](#telemetry) | front-end monitoring, OpenTelemetry traces | a Faro collector or an OTLP endpoint | off | 1 line each |
 | [Android](#android) | the native app's passkeys and push | the app (early: does little yet) | off | 2–3 lines |
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
+| [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
 | [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | the `chief` profile, the connector key, a Claude subscription token or an OpenRouter key | off | `--profile chief` + 2 lines + a credential |
 | **Advanced** | | | | |
@@ -76,7 +77,6 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
 | ↳ [Plugin viewers](#plugin-viewers), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
-| [Memo relay](#memo-relay) | cairn memos delivered to dispatched agents | **cairn you host**, dispatch | off | not in the Compose stack |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
 
@@ -133,6 +133,42 @@ more; shorter, every page is refused and the container is unhealthy).
 `MUSTER_HOOK_TOKEN`, the secret every `muster-mirror`, hook and the CLI
 presents; it acts as the admin. Required by the compose file, and muster
 refuses the `.env.example` placeholder. **Check:** `machine hook tier: ENFORCED …`.
+
+### Reaching muster
+
+muster has two listeners, and the Compose stack publishes them differently
+([architecture.md](architecture.md#listeners)):
+
+| listener | serves | published on |
+|---|---|---|
+| the main port, 8105 (`MUSTER_HTTP_PORT` on the host) | every machine credential: the machine token, `muster-mirror` hosts, hooks, agents, flow runners, plugins; and, in password mode, browsers | `127.0.0.1` only. `MUSTER_MACHINE_BIND` moves it, for machine clients on other hosts |
+| the browser listener, 8107 (`MUSTER_BROWSER_HOST_PORT` on the host) | browser sign-in and sessions, personal `mst_` tokens (an off-network `muster` CLI), the Android app's device tokens, share links; it refuses every machine credential and machine route ([architecture.md](architecture.md#the-browser-listener)) | `MUSTER_BIND`, `127.0.0.1` by default |
+
+- **On this machine and your tailnet** (INSTALL.md's setup) nothing changes:
+  `tailscale serve` forwards your tailnet's HTTPS address to the main port on
+  loopback, and every machine's `muster-mirror` reaches it over the tailnet.
+- **🔴 To expose muster beyond a private network**, publish the browser
+  listener and only it: put HTTPS in front of the browser listener's host port
+  (or set `MUSTER_BIND` to the address your proxy reaches), and set
+  `MUSTER_PUBLIC_URL` to that address. Never publish the main port: it serves
+  the machine token, which acts as the admin.
+- **Machine clients on other hosts** (a `muster-mirror` on another machine,
+  hook scripts, the CLI with the machine token) reach the main port over a
+  private network: a VPN or mesh such as Tailscale, with `tailscale serve` or
+  `MUSTER_MACHINE_BIND=<this host's address on that network>`. Never a public
+  address. A person with the CLI off that network uses a personal `mst_` token
+  through the public address instead.
+
+⚠ **Upgrading:** `MUSTER_BIND` used to publish the main port. An install that
+set it so other machines could reach the main port over a LAN or VPN sets
+`MUSTER_MACHINE_BIND` to that address now; `MUSTER_BIND` publishes the browser
+listener. A `MUSTER_PUBLIC_URL` that names the main port on another address
+(`http://<host>:8105`) stops working for links muster writes: point it at the
+browser listener's host port, or at the HTTPS address in front of it. An
+install with a `docker-compose.override.yml` that published 8107 for
+[accounts](#accounts) removes that port line: the file publishes it now, and
+the same host port published twice makes `up` fail. `install.sh` refuses that
+before changing anything, and warns about the other two.
 
 ## Optional features
 
@@ -759,15 +795,15 @@ member roles, kept apart by row-level security. [auth.md](auth.md).
 
 - **Advanced. Needs a [GoTrue](https://github.com/supabase/auth) server you run
   yourself**, reachable from the muster container, issuing tokens as auth.md
-  describes; the Compose stack does not include one. It also needs a second
-  listener, the only one that serves browsers in this mode.
+  describes; the Compose stack does not include one. Browsers sign in only on
+  the browser listener in this mode, which the Compose stack publishes
+  already ([Reaching muster](#reaching-muster)).
 - **`.env`:**
 
   ```sh
   MUSTER_AUTH_MODE=gotrue
   MUSTER_GOTRUE_URL=http://<your gotrue>:9999
   MUSTER_GOTRUE_JWT_SECRET=<GoTrue's HS256 secret, 32+ characters>
-  MUSTER_BROWSER_PORT=8107
   MUSTER_DIRECT_CLIENTS=1
   ```
 
@@ -777,25 +813,11 @@ member roles, kept apart by row-level security. [auth.md](auth.md).
   `MUSTER_CLIENT_IP_HEADER` instead
   ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
 
-- **Publish the browser port** with a `docker-compose.override.yml` beside
-  `docker-compose.yml`, and point `tailscale serve` at 8107 instead of 8105
-  (not 8106: with the chief on, that is the Compose stack's connect port).
-  INSTALL.md's `mi_dc` and `install.sh` add the override whenever it exists
-  (under any name Compose reads: `compose.override.yml`,
-  `docker-compose.override.yml`, or either as `.yaml`); a
-  `docker compose` you type yourself reads it only when you name no file (in
-  `~/muster`), so with `-f docker-compose.yml` add
-  `-f docker-compose.override.yml` too, or that `up` drops the port. The
-  smallest override only publishes the port; docs/auth.md has
-  [one that also runs a GoTrue](auth.md#a-gotrue-server-beside-the-compose-stack):
-
-  ```yaml
-  services:
-    muster:
-      ports:
-        - "127.0.0.1:8107:8107"
-  ```
-
+- **The browser listener is published already**, on `127.0.0.1:8107`
+  (`MUSTER_BROWSER_HOST_PORT`, `MUSTER_BIND`): point `tailscale serve` at 8107
+  instead of 8105 (not 8106: with the chief on, that is the Compose stack's
+  connect port). docs/auth.md has
+  [an override that also runs a GoTrue](auth.md#a-gotrue-server-beside-the-compose-stack).
 - **`MUSTER_PUBLIC_URL` is the browser listener's address:** with Tailscale,
   the `https://` one `tailscale serve` now forwards to 8107; on this machine
   only, `http://localhost:8107`. The main port (8105) refuses a browser in
@@ -876,6 +898,19 @@ that writes to muster (each request also names its actor in `X-Muster-Actor`).
 - **Check:** `service-to-service tier: CONFIGURED …`; unset, those routes answer
   503 and the line says `DISABLED (fail-closed)`.
 
+### Usage ping
+
+An anonymous heartbeat, once a day, so the project can tell whether anyone
+runs muster: a random install id, the version, deploy mode, OS/arch and the
+connected hosts and agent sessions in bands (0, 1, 2-5, 6+). No names,
+addresses or content. **On by default.** Exactly what is sent, where, and what
+is kept: [usage-ping.md](usage-ping.md).
+
+- **`.env`:** `MUSTER_USAGE_PING=off` turns it off; so does `DO_NOT_TRACK=1`.
+  Each `muster-mirror` has its own switch, `MUSTER_MIRROR_USAGE_PING=off`.
+- **Check:** `usage ping: ON — …` or `usage ping: OFF (<why>)` in the boot
+  log; `muster doctor` lists it.
+
 ### Other settings
 
 Tuning, none of which needs anything else. Each is one `.env` line; defaults
@@ -889,7 +924,7 @@ and ranges are in [configuration.md](configuration.md).
 | `MUSTER_AGENTS_IDLE_AFTER` | when a session folds under **Idle** in the sidebar (14d) |
 | `MUSTER_HOST_ICONS` | an icon per machine, e.g. `laptop=laptop,tower=server` |
 | `MUSTER_LIVE_HEARTBEAT` | the live streams' heartbeat (15s) |
-| `MUSTER_PUBLIC_URL`, `MUSTER_SECURE_COOKIES`, `MUSTER_HTTP_PORT`, `MUSTER_BIND` | the address and port (INSTALL.md sets them) |
+| `MUSTER_PUBLIC_URL`, `MUSTER_SECURE_COOKIES`, `MUSTER_HTTP_PORT`, `MUSTER_BIND`, `MUSTER_BROWSER_HOST_PORT`, `MUSTER_MACHINE_BIND` | the address and ports (INSTALL.md sets them; [Reaching muster](#reaching-muster)) |
 
 ## Advanced features
 
@@ -1080,19 +1115,6 @@ muster through a tunnel, never public. [previews.md](previews.md).
 - **Check:** `plugin origins: ON …`; a mirrored window running an allowlisted
   server shows a **Preview** button.
 - **Guide:** [guides/previews.md](guides/previews.md).
-
-### Memo relay
-
-Delivers [cairn](https://github.com/ZacxDev/cairn) scope memos to dispatched
-agents, as agent turns. [memo-relay.md](memo-relay.md).
-
-- **Needs cairn, which you host,** a read-only cairn credential, and
-  [dispatch](#dispatch) with an agent gateway.
-- **Not available in the Compose stack**: `MUSTER_MEMO_URL`,
-  `MUSTER_MEMO_TOKEN` and `MUSTER_MEMO_SCOPE_MAP` are not forwarded, since the
-  relay delivers only to dispatched agents.
-- **Check:** `memo relay: ON — …` (`CONFIGURED BUT NOT RUNNING` names what is
-  missing).
 
 ### Approval router
 

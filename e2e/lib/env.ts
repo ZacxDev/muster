@@ -28,12 +28,12 @@ export const updatePort = port + 1;
 // The agent-kinds spec's own server (claude-code enabled over the noop driver).
 export const kindsPort = port + 2;
 // The terminal spec's own server: a binary built with `-tags e2eterm`, whose
-// noop driver plays a terminal (cmd/muster-server/e2eterm.go).
+// noop driver plays a terminal (internal/cmd/server/e2eterm.go).
 export const termPort = port + 3;
 // The UI-polish spec's own server (kinds enabled over the noop driver).
 export const polishPort = port + 4;
 // The provisioning-indicator spec's own server: the e2eterm binary with its
-// readiness hold armed (MUSTER_E2E_HOLD_READY_DIR, cmd/muster-server/e2eterm.go).
+// readiness hold armed (MUSTER_E2E_HOLD_READY_DIR, internal/cmd/server/e2eterm.go).
 export const provPort = port + 5;
 // The connector spec's own server (the e2eterm binary, whose connector proxy may
 // reach a FAKE upstream on loopback), its dedicated connect listener, and the

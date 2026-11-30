@@ -294,7 +294,7 @@ func askLogPrefilter(text string) bool {
 // ---------------------------------------------------------------------------
 
 // AskLogMirrorChanged is the ask log's half of the hub's status hook
-// (MirrorStatusChanged; mirror.Service.SetStatusNotify, cmd/muster-server):
+// (MirrorStatusChanged; mirror.Service.SetStatusNotify, internal/cmd/server):
 // owner's windows' status moved. It diffs each window against what it last saw
 // and queues the captures a change calls for:
 //

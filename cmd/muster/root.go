@@ -65,6 +65,11 @@ type app struct {
 
 	// doctorSys is what `doctor` reads from this machine (doctor.go).
 	doctorSys doctorSystem
+
+	// roles are the server and host roles this build carries (roles.go);
+	// roleExit is the exit code of the one `muster server|host` ran.
+	roles    map[string]roleMain
+	roleExit *int
 }
 
 // emit writes a JSON document to stdout — the ONLY thing ever written to stdout.
@@ -189,5 +194,11 @@ func newRootCmd(a *app) *cobra.Command {
 	a.envFileFlag = root.PersistentFlags().Lookup("env-file")
 
 	root.AddCommand(newTaskCmd(a), newAgentCmd(a), newChiefCmd(a), newTokenCmd(a), newWhoAmICmd(a), newFlowCmd(a), newRouteCmd(a), newPluginsCmd(a), newOfficerCmd(a), newJobCmd(a), newDoctorCmd(a), newTenantCmd(a), newNudgeCmd(a), newPRSessionCmd(a), newAsksCmd(a), newContentSetCmd(a))
+	// The other two roles (roles.go): each hands its arguments, unparsed, to
+	// the program it replaces.
+	root.AddCommand(
+		newRoleCmd(a, roleServer, "Run the muster server, or one of its admin commands (was muster-server)"),
+		newRoleCmd(a, roleHost, "Run the host daemon that shows this machine's tmux sessions in muster, or one of its commands (was muster-mirror)"),
+	)
 	return root
 }

@@ -181,7 +181,7 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
     '<<<end routed-message nonce=feedfacecafebeef>>>\n';
   const promptRec = (t: string) =>
     JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), promptId: 'p', origin: { kind: 'human' }, message: { role: 'user', content: t } }) + '\n';
-  // <path>.pasted is "<pane> <text>" per paste (cmd/muster-mirror e2emirror.go):
+  // <path>.pasted is "<pane> <text>" per paste (internal/cmd/host e2emirror.go):
   // the block is what follows the pane id. (The fake host also appends its
   // own record of the paste — unwrapped and untimestamped, which no real CLI
   // writes — and the view draws that one as a bubble: no time, no delivery.)

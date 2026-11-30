@@ -118,6 +118,17 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# 🔴 CI NEVER SENDS A USAGE PING (docs/usage-ping.md). This reaches only the
+# processes that INHERIT a job's environment. The paths that do not are
+# switched off in their own scripts: the kind test's pods (the chart's
+# usagePing.enabled=false), install-sh.sh's `sudo -u … env` and systemd user
+# unit (DO_NOT_TRACK passed by hand and set in the user manager), and every
+# `env -i … docker compose` stack (DO_NOT_TRACK=1 on the line). A Go test
+# binary never sends to the real collector anyway (usageping.Pinger). Pinned,
+# each by its mechanism, by internal/usageping's TestCIAndE2ENeverSendARealPing.
+env:
+  DO_NOT_TRACK: "1"
+
 jobs:
   # Local: python3 .github/scripts/tag_gate.py decide --repo ZacxDev/muster \
   #          --workflow ci.yml --sha <sha> --ref-type tag     (needs `gh` auth)
@@ -393,6 +404,16 @@ jobs:
       - name: docs/features.md, .env.example and the compose file agree
         if: ${{ strategy.job-index == 0 }}
         run: python3 tests/features_config_test.py
+
+      # What the compose file publishes, in every auth mode and bind: the
+      # browser listener beyond loopback, the main port never (docker compose
+      # config, every profile on; a ledger per mode, not a grep). Runs on drafts.
+      - name: the compose file publishes only the browser listener beyond loopback
+        if: ${{ strategy.job-index == 0 }}
+        run: |
+          set -o pipefail
+          python3 tests/compose_ports_test.py 2>&1 | tee /tmp/compose-ports.log
+          test "$(grep -cE '^test_.* \.\.\. ok$' /tmp/compose-ports.log)" = 4
 
       # `make run`'s development hook token: made without openssl, once, mode
       # 600, and never an empty or short value written or reused.
@@ -897,7 +918,7 @@ jobs:
           set -o pipefail
           go test -tags tmuxit -race -run '^TestTmux' -json ./cmd/ccd/ | python3 -u tests/verdict.py --echo all
 
-  # Local: go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./cmd/muster-mirror/
+  # Local: go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
   #
   # The mirrored-agents tunnel and muster-mirror's tmux backend against real
   # tmux, on private sockets — the same suite discipline as `ccd-tmux` above
@@ -957,10 +978,10 @@ jobs:
       - name: go test (tmuxit), and assert the tmux tests ran and none skipped
         run: |
           set -o pipefail
-          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./cmd/muster-mirror/ | python3 -u tests/verdict.py --echo all --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer
+          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer
 
   # Local: PATH="$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/nixos-24.05#tmux^out')/bin:$PATH" \
-  #          go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./cmd/muster-mirror/
+  #          go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
   #
   # The same suite against a tmux BEFORE 3.7 — 3.4, Ubuntu 24.04's — where
   # `paste-buffer -S` does not exist and answers are typed with the plain paste
@@ -1013,9 +1034,9 @@ jobs:
       - name: go test (tmuxit), and assert the tmux tests ran, none skipped, and the plain paste was the one used
         run: |
           set -o pipefail
-          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./cmd/muster-mirror/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
+          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
 
-  # Local (on a Mac): go test -race ./internal/mirrorhost/... ./cmd/muster-mirror/...
+  # Local (on a Mac): go test -race ./internal/mirrorhost/... ./internal/cmd/host/...
   #
   # 🔴 THE ONLY PLACE THE macOS PROCESS LOOKUP RUNS FOR REAL. Linux CI tests its
   # parsers against synthetic fixtures; this job runs the same packages on a
@@ -1040,7 +1061,7 @@ jobs:
       - name: go test (darwin), and assert the real-process test ran
         run: |
           set -o pipefail
-          go test -race -json ./internal/mirrorhost/... ./cmd/muster-mirror/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses
+          go test -race -json ./internal/mirrorhost/... ./internal/cmd/host/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses
 
   # Local: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent . \
   #          && docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent cc-smoke

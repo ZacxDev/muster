@@ -71,7 +71,6 @@ it off. The full list of features, with every `.env` line, is
 - [browser-flows.md](browser-flows.md) — the browser-job queue and its runner protocol
 - [connectors.md](connectors.md) — credentials agents use without seeing them, and deciding an agent's request from your own mirrored session (`connector_request_decide`)
 - [github-app.md](github-app.md) — the GitHub App: muster's GitHub identity, and one-repository tokens for agents
-- [memo-relay.md](memo-relay.md) — cairn memos delivered to dispatched agents
 - [plugins.md](plugins.md) — out-of-process plugins that bring messages to your chief agent
 - [ui-kit.md](ui-kit.md) — the plugin UI kit at `/ui-kit/v1/`: the theme's tokens, component classes, icon sprite and `kit.js`, so a plugin's page matches muster and follows the server's theme; the versioning rule and the theme an admin sets
 - [previews.md](previews.md) — previews: a web server an agent runs on a mirrored host, served to you through the preview gateway (`muster-preview`), the `previews.json` allowlist and the agent's `preview_*` tools; what is built, its limits, error codes and what is not verified
@@ -90,6 +89,7 @@ it off. The full list of features, with every `.env` line, is
 - [releases.md](releases.md) — what a release contains per platform (archives, .deb/.rpm, the Windows CLI, Homebrew, Scoop), verifying downloads (checksums, attestations), the release notes and CHANGELOG
 - [features.md](features.md) — every optional feature: what it needs, the `.env` lines that turn it on, and how to check it is on
 - [configuration.md](configuration.md) — every environment variable, checked by a test
+- [usage-ping.md](usage-ping.md) — the anonymous daily usage ping: exactly what is sent, how often, where, what the collector keeps, and how to turn it off
 - [telemetry.md](telemetry.md) — tracing an open from the browser to the host: the hops, the spans, the metrics, the log line, and what to set
 - [auth.md](auth.md) — password or GoTrue sign-in, passkeys, invites, API tokens
 - [cli.md](cli.md) — the `muster` CLI and the other binaries

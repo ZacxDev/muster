@@ -9,7 +9,7 @@ import { FakeS3, startFakeS3 } from '../lib/fakes3';
 // A MIRRORED OPENCODE SESSION'S ASK CARRYING A FILE (internal/mirrorhost
 // mcpproxy_attach.go; docs/attention.md "Attachments and context"), end to
 // end: a REAL muster-mirror (-tags e2emirror: its fakes are tmux and the
-// opencode server, cmd/muster-mirror/e2eopencode.go) serving its loopback MCP
+// opencode server, internal/cmd/host/e2eopencode.go) serving its loopback MCP
 // endpoint, a REAL e2eterm server whose upload store is a fake S3 this spec
 // plays, and a real browser.
 //

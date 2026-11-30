@@ -134,7 +134,7 @@ func (s *Server) EnableChiefLLM(c ChiefLLM) error {
 
 // ChiefLLMOwner reports whether owner's chief may be served by the LLM proxy:
 // the admin's alone (the key is the admin's). The spec builder's rule on
-// Kubernetes (cmd/muster-server chiefllm.go) asks this same predicate, so no
+// Kubernetes (internal/cmd/server chiefllm.go) asks this same predicate, so no
 // chief is put on the route that the proxy would refuse.
 func ChiefLLMOwner(owner int64) bool { return owner == authz.OperatorUserID }
 

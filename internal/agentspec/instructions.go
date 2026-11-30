@@ -688,7 +688,7 @@ nothing after it, and wait for their answer.
 //
 // 🔴 plugins MUST BE [Config.Plugins] FOR THE SAME Config, which the server sets
 // from the one predicate that also decides whether the plugin store — and with it
-// task_create_gated — is wired (cmd/muster-server's config.pluginsEnabled).
+// task_create_gated — is wired (internal/cmd/server's config.pluginsEnabled).
 //
 // There is no routing argument: the request-routing section is the claude-code
 // chief's only (chiefRoutingSectionClaudeCode says why).

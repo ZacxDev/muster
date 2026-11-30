@@ -136,7 +136,7 @@ type AutoRestart struct {
 	MaxPerDay int
 }
 
-// Defaults for AutoRestart (cmd/muster-server: MUSTER_OFFICER_AUTO_RESTART_*).
+// Defaults for AutoRestart (internal/cmd/server: MUSTER_OFFICER_AUTO_RESTART_*).
 const (
 	DefaultAutoRestartAfter     = 5 * time.Minute
 	DefaultAutoRestartMaxPerDay = 4

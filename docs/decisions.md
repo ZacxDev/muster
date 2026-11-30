@@ -26,7 +26,7 @@ from `./cmd/...` or explicitly ledgered as test-only.
 The same lesson produced the configuration gate. `internal/api` and `internal/ui`
 once documented a dozen `MUSTER_*` variables in comments that **nothing read**.
 So every server variable name is now spelled exactly once, in
-`cmd/muster-server/config.go`, enforced by
+`internal/cmd/server/config.go`, enforced by
 `TestEveryServerEnvNameIsSpelledOnceAndRead`. And the documented table must match
 what the code reads, enforced by
 `TestEveryEnvVarTheCodeReadsIsDocumentedAndViceVersa`.
@@ -59,7 +59,7 @@ Closing that seam took several steps:
    That check uses two conditions, not one: whether a gateway exists, **and**
    whether anything on the dispatch path calls it.
 
-`cmd/muster-server/doc_seams.go` keeps the full record of each seam.
+`internal/cmd/server/doc_seams.go` keeps the full record of each seam.
 
 Runbooks and privilege profiles also existed once. Connectors superseded
 privileges, both subsystems were removed, and migration `0005` dropped their

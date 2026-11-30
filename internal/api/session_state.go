@@ -868,7 +868,7 @@ func (s *Server) ownerActedRead(octx context.Context, c nudgeCandidate, ep sessi
 func (s *Server) EpisodeStatusMoved(owner int64) { s.episodeStatusMoved(owner) }
 
 // MirrorStatusChanged is THE hub's status hook (mirror.Service.SetStatusNotify;
-// cmd/muster-server): the hub has one slot, and two readers hear it — the ask
+// internal/cmd/server): the hub has one slot, and two readers hear it — the ask
 // log (AskLogMirrorChanged) and the idle stop's owner-acted check
 // (EpisodeStatusMoved). Composed here, not at the wiring, so a test calling
 // this calls exactly what the hub calls.

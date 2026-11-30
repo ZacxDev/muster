@@ -61,19 +61,6 @@ func (s *Server) deliverySession(ctx context.Context, a agents.Agent) (agents.Ch
 	return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
 }
 
-// DeliveryRoute is deliverySession for another package's deliverer (the memo
-// relay, memorelay.Relay.SetSession), with ctx carrying that session's route
-// (withSessionRoute) — so a send that takes no route of its own (the memo
-// relay's gw.Send) reaches the session's ccd lane, pinned when it is the
-// primary, rather than ccd's original CLI.
-func (s *Server) DeliveryRoute(ctx context.Context, a agents.Agent) (context.Context, agents.ChatSession, error) {
-	sess, err := s.deliverySession(ctx, a)
-	if err != nil {
-		return ctx, sess, err
-	}
-	return withSessionRoute(ctx, a, sess), sess, nil
-}
-
 // sessionRoute returns ctx carrying the route of a's session sessionKey
 // (agents.TurnRoute), for the transport to put on every request of the turn.
 //
@@ -187,7 +174,7 @@ func (s *Server) sessionRuntimesFor(ctx context.Context, a agents.Agent) []strin
 // with its key) and a is the admin's, the one owner the door serves
 // (ChiefLLMOwner). 🔴 THE SAME PREDICATES AS THE DOOR (serveChiefSessionLLM),
 // so the picker never offers a session whose every model call the door would
-// refuse. The boot banner names which one is missing (cmd/muster-server).
+// refuse. The boot banner names which one is missing (internal/cmd/server).
 func (s *Server) opencodeOffered(a agents.Agent) bool {
 	return s.chiefSessions != nil && ChiefLLMOwner(agentOwnerID(a))
 }

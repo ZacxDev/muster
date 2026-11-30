@@ -11,7 +11,7 @@ import { startServer, Running } from '../lib/server';
 // FAKE upstream — with the credential injected by muster, never seen by the
 // agent, and never echoed back to it.
 //
-// The server is the e2eterm build (cmd/muster-server/e2econnect.go): its proxy
+// The server is the e2eterm build (internal/cmd/server/e2econnect.go): its proxy
 // may reach `*.e2e.test` on loopback over plain HTTP. Everything else — the
 // agent's token check, the grant, the operator's form, the allowlist, the header
 // handling and the redaction — is the shipped code. The upstream is a node

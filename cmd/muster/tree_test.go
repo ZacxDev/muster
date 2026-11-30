@@ -233,10 +233,14 @@ func TestEveryTenantVerbReachesItsRouteOrNone(t *testing.T) {
 // runnableCommands walks the tree and returns the full path of every command
 // that actually does work. Our commands all use RunE; cobra's built-in `help`
 // uses Run, so this is a structural filter rather than a name blocklist.
+//
+// The two roles (`server`, `host`, roles.go) are not API verbs: each hands its
+// argv to another program. They carry roleAnnotation and are counted by their
+// own ledger, TestTheRolesAreExactlyServerAndHost, not by this one.
 func runnableCommands(c *cobra.Command, prefix string) []string {
 	var out []string
 	name := strings.TrimSpace(prefix + " " + c.Name())
-	if c.RunE != nil {
+	if c.RunE != nil && c.Annotations[roleAnnotation] == "" {
 		out = append(out, name)
 	}
 	for _, sub := range c.Commands() {

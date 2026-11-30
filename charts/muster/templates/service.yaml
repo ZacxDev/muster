@@ -1,3 +1,13 @@
+{{- /*
+🔴 ONLY THE BROWSER LISTENER IS EVER PUBLISHED. This Service is the
+cluster-internal one, ClusterIP whatever service.type says: the main port (agents
+and every machine client in the cluster dial it, MUSTER_AGENT_API_URL), the
+connect port, the browser listener (the Ingress and the HTTPRoute route to it)
+and the metrics port. A NodePort or LoadBalancer Service would publish every one
+of them, the machine port included, so service.type instead types the second
+Service below, which carries the browser listener and nothing else
+(docs/kubernetes.md#reaching-muster).
+*/ -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -5,12 +15,14 @@ metadata:
   labels:
     {{- include "muster.labels" . | nindent 4 }}
     {{- include "muster.selectorLabels" . | nindent 4 }}
+  {{- if eq .Values.service.type "ClusterIP" }}
   {{- with .Values.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- end }}
 spec:
-  type: {{ .Values.service.type }}
+  type: ClusterIP
   selector:
     {{- include "muster.selectorLabels" . | nindent 4 }}
   ports:
@@ -22,13 +34,34 @@ spec:
       port: {{ .Values.service.connectPort }}
       targetPort: connect
     {{- end }}
-    {{- if include "muster.gotrueOn" . }}
     - name: browser
       port: {{ .Values.service.browserPort }}
       targetPort: browser
-    {{- end }}
     {{- if .Values.metrics.enabled }}
     - name: metrics
       port: {{ .Values.service.metricsPort }}
       targetPort: metrics
     {{- end }}
+{{- if ne .Values.service.type "ClusterIP" }}
+---
+# The public Service (service.type {{ .Values.service.type }}): the browser
+# listener only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "muster.fullname" . }}-browser
+  labels:
+    {{- include "muster.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "muster.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: browser
+      port: {{ .Values.service.browserPort }}
+      targetPort: browser
+{{- end }}

@@ -92,7 +92,7 @@ type DelivererConfig struct {
 }
 
 // Deliverer hands one stored message to the owner's chief as a fenced turn: the
-// memo relay's shape (render → the agent's session claim → the turn → outcome),
+// shape of an unsolicited delivery (render → the agent's session claim → the turn → outcome),
 // except that the turn is the chief's ordinary chat turn, tools included (TurnFunc).
 //
 // 🔴 IT IS CALLED, NOT A LOOP. The message route calls [Deliverer.Deliver] right
@@ -149,7 +149,7 @@ func pending(reason string) Result { return Result{Outcome: OutcomePending, Reas
 // rows, and the owner checks below refuse a chief that is not theirs anyway (a
 // store without row-level security — every fake — must still be refused).
 //
-// The order is memorelay's: everything that can fail without contacting the
+// The order: everything that can fail without contacting the
 // runtime happens first and leaves the message queued; a send that provably
 // pasted nothing (agentgateway.Unsent) leaves it queued too; anything else —
 // success, or a failure after the text may have been pasted — settles it, and it

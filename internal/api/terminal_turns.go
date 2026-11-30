@@ -25,7 +25,7 @@ type opencodeTerminalGateway interface {
 	OpencodeTerminalTurns(ctx context.Context, a agents.Agent, key, after string) (agents.OpencodeTerminalTurns, error)
 }
 
-// 🔴 THE SEAM: the gateway muster runs (cmd/muster-server buildGatewayWith)
+// 🔴 THE SEAM: the gateway muster runs (internal/cmd/server buildGatewayWith)
 // IS one, or every opencode Terminal would be refused "cannot reach".
 var _ opencodeTerminalGateway = (*agentgateway.Gateway)(nil)
 

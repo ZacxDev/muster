@@ -81,7 +81,7 @@ func sessionGet(h http.Handler, s *Server, target string, document bool) *httpte
 // TestTheDoctorServesTheRegistry: /api/doctor's `features` lists each feature
 // with its state (on, off, misconfigured), reason and enable line, exactly as
 // FeatureViews serialises it — the serialisation whose leak scan is
-// cmd/muster-server's TestTheFeatureRegistryLeaksNoConfiguredValue. (GET
+// internal/cmd/server's TestTheFeatureRegistryLeaksNoConfiguredValue. (GET
 // GET /api/features was dropped, #441 round 0 D3: the doctor serves the list.)
 func TestTheDoctorServesTheRegistry(t *testing.T) {
 	set := testFeatureSet(t, nil)
@@ -197,7 +197,7 @@ func TestTheFeaturesPageRendersEachRowWithItsState(t *testing.T) {
 // TestTheSuggestedRepliesSectionFollowsTheRegistry: with the registry saying
 // suggested replies are OFF (a keyless server with no credential store), the
 // Account page says Off with its reason and offers no switch; with them on,
-// the section is as before. (cmd/muster-server's
+// the section is as before. (internal/cmd/server's
 // TestAKeylessAccountPageSaysSuggestedRepliesAreOff drives the same page with
 // the real evaluator.)
 func TestTheSuggestedRepliesSectionFollowsTheRegistry(t *testing.T) {

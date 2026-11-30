@@ -103,7 +103,7 @@ func TestAProxiedInstanceMarksNoSharedClaudeAccount(t *testing.T) {
 
 // TestARoutedChiefMarksNoSharedClaudeAccount is the rule's chief half, read
 // through the agent gateway it is installed on (agentgateway.Gateway.AccountOf,
-// the account noteFailure marks; cmd/muster-server installs
+// the account noteFailure marks; internal/cmd/server installs
 // Server.NoClaudeAccount there). The chief on the LLM route keeps its row's
 // account (the spec builder places no token for it), so a provider's 429
 // through the proxy must mark none:

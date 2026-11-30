@@ -173,7 +173,7 @@ var superviseExited func(name string)
 // is not restarted, and a ctx that ends during the backoff ends the
 // supervisor without another run.
 //
-// 🔴 EVERY LOOP cmd/muster-server STARTS GOES THROUGH IT. A bare `go` has no
+// 🔴 EVERY LOOP internal/cmd/server STARTS GOES THROUGH IT. A bare `go` has no
 // recover, so one panicking pass of one sweep killed the whole process — and,
 // started again, the same sweep panicked again: a crash loop (a team row met
 // by a per-owner sweep, #654 round 1). Restarting the LOOP rather than

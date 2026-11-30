@@ -662,7 +662,7 @@ func (a *App) installations(ctx context.Context, force bool) ([]installation, er
 
 // Check lists the (allowlisted) installations, recording the outcome as the
 // App-wide problem.
-// cmd/muster-server runs it once at boot, in the background.
+// internal/cmd/server runs it once at boot, in the background.
 func (a *App) Check(ctx context.Context) ([]string, error) {
 	list, err := a.installations(ctx, true)
 	if err != nil {

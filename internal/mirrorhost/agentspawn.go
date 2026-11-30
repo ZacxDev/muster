@@ -134,6 +134,14 @@ type AgentSpawnConfig struct {
 	// global PATH. (Set it when the install put claude where that PATH does
 	// not reach, e.g. ~/.local/bin.)
 	ClaudeBin string
+	// LauncherArgs are the words between this host's own binary and
+	// `opencode` in an opencode window's argv: none when the host runs as the
+	// muster-mirror binary, `host` when it runs as the muster binary's host
+	// role (`muster host`, or muster invoked as muster-mirror), whose own
+	// executable is muster and whose `muster opencode` would be the client's
+	// unknown command. The role entry sets it (internal/cmd/host,
+	// SetLauncherArgs); it is never guessed from the binary's path.
+	LauncherArgs []string
 	// --- test seams (no flag sets these) ---
 
 	// OpenCodeBin, when set, is the opencode binary (absolute) whose version
@@ -241,7 +249,7 @@ var spawnConstantWords = []string{claudeWrapper, loginScript, "-l", "-c", "--ses
 //     `--dangerously-skip-permissions`; one spelling across the repository.
 //   - opencode: `--auto` (opencode v2.0.32 `--help`: "Auto-approve permissions
 //     that are not explicitly denied"), which the launcher passes on to the TUI
-//     (cmd/muster-mirror/opencode_launch.go). The owner's deny rules still hold.
+//     (internal/cmd/host/opencode_launch.go). The owner's deny rules still hold.
 var (
 	claudeSkipPermissions   = [2]string{"--permission-mode", "bypassPermissions"}
 	openCodeSkipPermissions = "--auto"
@@ -275,12 +283,14 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 
 // spawnArgv is the argv a spawn's window runs: THE one place it is built.
 // claude: the constant wrapper reads promptFile and appends the prompt after
-// `--`; opencode: the launcher (launcher, the absolute muster-mirror) on
-// openCodeBin and session sid. skip adds the permission words above; without
-// it the argv is byte-identical to the one before the setting existed.
-func spawnArgv(shell, promptFile, bin, sid string, opencode bool, openCodeBin string, skip bool) []string {
+// `--`; opencode: the launcher (bin, this host's own absolute binary, then
+// launcherArgs: AgentSpawnConfig.LauncherArgs) on openCodeBin and session sid.
+// skip adds the permission words above; without it the argv is byte-identical
+// to the one before the setting existed.
+func spawnArgv(shell, promptFile, bin, sid string, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
-		argv := []string{shell, "-l", "-c", loginScript, shell, bin, "opencode", "--opencode-bin", openCodeBin, "-s", sid}
+		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
+		argv = append(argv, "opencode", "--opencode-bin", openCodeBin, "-s", sid)
 		if skip {
 			argv = append(argv, openCodeSkipPermissions)
 		}
@@ -1441,10 +1451,11 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	// 🔴 NO PROMPT IN EITHER ARGV: claude's is read from its 0600 file by the
 	// constant wrapper; opencode's is posted through its API (step 12).
 	ocBin := ""
+	var launcherArgs []string
 	if opencode {
-		ocBin = oc.openCodeBin
+		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
-	argv := spawnArgv(shell, promptFile, bin, sid, opencode, ocBin, sc.spawnSkips(opencode))
+	argv := spawnArgv(shell, promptFile, bin, sid, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
 	winID, pane, err := t.newAgentWindow(ctx, winName, dir, argv)
 	if err != nil {
 		return fail(refuseSpawn(mirror.SpawnFailed, "the window could not be started"))

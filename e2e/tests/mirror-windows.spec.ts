@@ -14,7 +14,7 @@ import { writeFileAtomic } from '../lib/atomic';
 // EVERY WINDOW IS MIRRORED, in a real browser, against a REAL muster-server
 // (MUSTER_MIRROR=1) and a REAL muster-mirror dialling it over the tunnel. Only
 // tmux is played: the `-tags e2emirror` binary's per-window fake
-// (cmd/muster-mirror/e2emirror.go, MUSTER_MIRROR_E2E_WINDOWS_FILE), whose
+// (internal/cmd/host/e2emirror.go, MUSTER_MIRROR_E2E_WINDOWS_FILE), whose
 // terminal prints `FAKE-MIRROR session=<s> window=<id> …` and which records
 // every paste WITH THE PANE IT REACHED (`%e2e-<session>-<window id>`).
 //

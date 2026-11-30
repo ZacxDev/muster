@@ -18,7 +18,7 @@ import (
 // tool take.
 //
 // It rides the idle-task reaper's loop (RunTaskReap, every TaskReapInterval).
-// That loop consults a leader gate (leadsTaskLoops), but cmd/muster-server
+// That loop consults a leader gate (leadsTaskLoops), but internal/cmd/server
 // installs none (SetTaskLeaderGate has no caller there; see its
 // startBackgroundLoops and doc_seams.go item 4), and a nil gate runs the body
 // on every pod. So it runs on every pod, and what keeps two pods from

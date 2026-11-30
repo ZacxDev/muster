@@ -146,7 +146,7 @@ logged reason and is never fatal. 🔴 **At startup that is final:** a file (or
 token file, or `-preview-urls`) that does not validate when `muster-mirror`
 starts leaves previews off until `muster-mirror` restarts; the file is not
 re-read, no tunnel is dialled, and `/preview-mcp` is not mounted, so the
-agent has no preview tools at all (`cmd/muster-mirror/preview.go`). Once
+agent has no preview tools at all (`internal/cmd/host/preview.go`). Once
 previews have started, the file is re-read every 5 s, and a file that turns
 invalid then turns previews off (`previews_off`) until it is fixed
 (`internal/previewhost/config.go`, `host.go`). `-preview` runs on the default

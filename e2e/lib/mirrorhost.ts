@@ -1,6 +1,6 @@
 // A muster-server with the mirror plugin on and a FAKE mirrored host attached:
 // the real muster-mirror binary built with `-tags e2emirror`, whose tmux is
-// played by files this suite writes (cmd/muster-mirror's e2e fakes). Everything
+// played by files this suite writes (internal/cmd/host's e2e fakes). Everything
 // between the host and the page — the tunnel, the hub, the sockets — is real.
 //
 // ONE copy: every spec that runs a fake host goes through here (pins, mirrored,

@@ -245,7 +245,12 @@ const toggle = (page: Page) => page.locator('header #preview-toggle');
 const panel = (page: Page) => page.locator('#preview-panel');
 const tab = (page: Page, name: string) => page.locator(`#open-tabs [data-tab="${name}"]`);
 const selected = (page: Page) => page.locator('#open-tabs [role="tab"][aria-selected="true"]');
-const listTitles = (page: Page) => page.locator('#preview-panel [data-session-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page-title')));
+// The Pages tab draws the Pages screen's rows (ui.PageRow): each row's open
+// link carries data-session-page in the panel; its title is its own span.
+const listTitles = (page: Page) =>
+  page.locator('#preview-panel [data-session-page]').evaluateAll((els) => els.map((e) => e.querySelector('[data-page-title]')?.textContent ?? ''));
+const screenTitles = (page: Page) =>
+  page.locator('[data-testid="pages-page"] [data-page-row-open]').evaluateAll((els) => els.map((e) => e.querySelector('[data-page-title]')?.textContent ?? ''));
 
 test.describe.serial('the Open button and its panel', () => {
   test('a session with pages and NO viewer plugin draws the Open button, counting its pages', async ({ page }) => {
@@ -263,7 +268,7 @@ test.describe.serial('the Open button and its panel', () => {
     await expect(toggle(page)).toHaveCount(0);
   });
 
-  test('the Pages tab lists exactly this session’s pages, newest first, with each one’s version and share state; one opens in the panel', async ({ page }) => {
+  test('the Pages tab lists exactly this session’s pages, newest first, in the Pages screen’s rows; one opens in the panel', async ({ page }) => {
     await ready(page);
     await page.goto(origin + viewOf('@1'));
     await expect(toggle(page)).toHaveAttribute('data-preview-count', '4');
@@ -277,9 +282,17 @@ test.describe.serial('the Open button and its panel', () => {
     await expect.poll(() => listTitles(page)).toEqual([...A_PAGES].reverse().map((p) => p.title));
     const versions = await page.locator('#preview-panel [data-session-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page-version')));
     expect(versions).toEqual(['v5', 'v6', 'v1', 'v3']);
-    const shared = await page.locator('#preview-panel [data-page-share]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page-share')));
-    expect(shared).toEqual(['false', 'true', 'false', 'false']);
-    await expect(page.locator(`#preview-panel [data-session-page="${ids[A_PAGES[2].title]}"] [data-page-share]`)).toHaveText('Shared · live link');
+    // Live: the Pages screen's badge for a page with a live link.
+    const live = await page
+      .locator('#preview-panel [data-session-page]')
+      .evaluateAll((els) => els.map((e) => [...e.querySelectorAll('[data-page-badge]')].some((b) => b.textContent === 'Live')));
+    expect(live).toEqual([false, true, false, false]);
+    // Each row is the screen's: its number, and its ⋯ (Share, Details).
+    const row = page.locator(`#preview-panel li[data-page-id="${ids[A_PAGES[2].title]}"]`);
+    await expect(row.locator('[data-page-number]')).toHaveText(`#${ids[A_PAGES[2].title]}`);
+    await expect(row.locator('[data-more-menu-open]')).toHaveCount(1);
+    // The session filter is a chip, in plain words.
+    await expect(page.locator('#preview-panel [data-pages-scope]')).toContainText('From this session');
     // NONE of: the other session's, the pre-0152 one, another host's, the
     // team's, an agent's.
     const body = await page.locator('#preview-panel [data-session-pages-list]').innerText();
@@ -318,6 +331,38 @@ test.describe.serial('the Open button and its panel', () => {
     const full = await page.request.get(origin + `/pages/${id}/view`);
     expect(full.headers()['content-security-policy']).toContain("frame-ancestors 'none';");
     expect(full.headers()['x-frame-options']).toBe('DENY');
+  });
+
+  test('the Pages tab searches like the Pages screen, and See in Pages opens the screen with the same filter', async ({ page }) => {
+    await ready(page);
+    await page.goto(origin + viewOf('@1'));
+    await toggle(page).click();
+    await expect(selected(page)).toHaveAttribute('data-tab', 'pages');
+    await expect.poll(() => listTitles(page)).toEqual([...A_PAGES].reverse().map((p) => p.title));
+    // The screen's search box, live in the panel: it narrows the session's
+    // pages, and the chat's address does not change.
+    const before = page.url();
+    const want = A_PAGES[3].title;
+    await page.locator('#preview-panel [data-pages-search-input]').fill(want);
+    await expect.poll(() => listTitles(page)).toEqual([want]);
+    // Enter is the live request too, never a navigation of the chat.
+    await page.locator('#preview-panel [data-pages-search-input]').press('Enter');
+    await expect.poll(() => listTitles(page)).toEqual([want]);
+    expect(page.url()).toBe(before);
+    // A tap still opens the page IN the panel; back keeps the search.
+    await page.locator(`#preview-panel [data-session-page="${ids[want]}"]`).click();
+    await expect(page.locator('#preview-panel [data-page-open]')).toBeVisible();
+    await page.locator('#preview-panel [data-page-back]').click();
+    await expect.poll(() => listTitles(page)).toEqual([want]);
+    // See in Pages: the full screen, the same filter, the same rows.
+    await page.locator('#preview-panel [data-pages-see-all]').click();
+    await expect(page).toHaveURL(/\/pages\?/);
+    await expect(page.locator('[data-testid="pages-page"] [data-pages-scope]')).toContainText('From this session');
+    await expect.poll(() => screenTitles(page)).toEqual([want]);
+    // Its ✕ drops the session filter alone: every page holding the search.
+    await page.locator('[data-testid="pages-page"] [data-pages-scope]').click();
+    await expect(page.locator('[data-testid="pages-page"] [data-pages-scope]')).toHaveCount(0);
+    await expect(page.locator('#' + 'pages-search-q')).toHaveValue(want);
   });
 
   test('an agent session lists its agent’s pages', async ({ page }) => {

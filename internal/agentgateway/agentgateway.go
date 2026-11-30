@@ -125,7 +125,7 @@ type Config struct {
 	// caller that builds its Agent by hand with the credentials in it
 	// (cmd/ccd/livecheck, tests): nil uses the Agent's own fields as given. A
 	// server that left it nil would refuse every turn as "no hooks token",
-	// which cmd/muster-server's TestTheBuiltGatewayReadsTheAgentsSecretsThroughTheStore
+	// which internal/cmd/server's TestTheBuiltGatewayReadsTheAgentsSecretsThroughTheStore
 	// pins against.
 	Secrets agents.SecretReader
 	// Kickoff clears an agent's stale "kickoff failed" record when a later turn
@@ -155,7 +155,7 @@ type AccountMarker interface {
 
 // ⚠ THERE IS DELIBERATELY NO Logger FIELD, AND THERE WAS ONE. It was accepted,
 // defaulted to io.Discard and never read — a documented knob that did nothing, which
-// is the exact pattern cmd/muster-server/config.go's const block exists to answer,
+// is the exact pattern internal/cmd/server/config.go's const block exists to answer,
 // shipped in the change that cited it. It is DELETED rather than wired to a log line,
 // because every failure on this path is RETURNED: the caller renders it to the user
 // and the HTTP layer records it. A log line would duplicate what the error already
@@ -167,7 +167,7 @@ type AccountMarker interface {
 // ⚠ IT DOES NOT NAME THAT INTERFACE IN A COMPILE-TIME ASSERTION, for the reason
 // agentprovision.Adapter's doc gives: internal/api declares it consumer-side so
 // this direction of the dependency does not exist. The binding is checked where it
-// is used — cmd/muster-server assigns a *Gateway to api.Extensions.Gateway — and
+// is used — internal/cmd/server assigns a *Gateway to api.Extensions.Gateway — and
 // internal/api's own seam test pins it from the side that owns the interface,
 // including what a *Gateway must NOT satisfy.
 type Gateway struct {
@@ -211,7 +211,7 @@ type LimitParks interface {
 // "": its success must not clear the primary CLI's park.
 func turnLane(ctx context.Context) string { return agents.TurnLane(ctx) }
 
-// UseLimitParks installs the limit-park board (cmd/muster-server, beside the
+// UseLimitParks installs the limit-park board (internal/cmd/server, beside the
 // usage poller that feeds it its readings). A second call replaces the first.
 func (g *Gateway) UseLimitParks(p LimitParks) {
 	g.failoverMu.Lock()
@@ -256,7 +256,7 @@ type AccountFailover interface {
 
 // UseFailover installs the account failover. It is set after construction
 // because the failover needs the lifecycle adapter, which is built after the
-// gateway (cmd/muster-server buildAgentPlaneWith).
+// gateway (internal/cmd/server buildAgentPlaneWith).
 func (g *Gateway) UseFailover(f AccountFailover) {
 	g.failoverMu.Lock()
 	defer g.failoverMu.Unlock()
@@ -271,7 +271,7 @@ func (g *Gateway) UseFailover(f AccountFailover) {
 // `auth_failed` is not a Claude account's: the proxy passes an upstream
 // provider's 429 back as it is. So it marks no account and moves the agent
 // nowhere; a spent provider key must not cool down, or fail over from, an
-// account other agents run on. cmd/muster-server installs it once, after the
+// account other agents run on. internal/cmd/server installs it once, after the
 // api server is built; a second call replaces the first.
 func (g *Gateway) UseNoAccount(f func(context.Context, agents.Agent) bool) {
 	g.failoverMu.Lock()
@@ -533,7 +533,7 @@ func (g *Gateway) noteFailure(ctx context.Context, t Target, err error) error {
 // 🔴 IT IS HERE, NOT AT EACH CALLER, BECAUSE THIS IS THE ONE PLACE EVERY TURN
 // PASSES THROUGH. Chat and ChatWithTools are Resolve + Send / SendWithTools, and
 // every turn muster runs — an operator chat turn, a chief nudge, a chief_ask, a
-// task forward, an attention delivery, a memo relay, a plugin delivery and the
+// task forward, an attention delivery, a plugin delivery and the
 // first turn itself — goes through one of the two. The first-turn failure is
 // recorded once and never retried (at-most-once), so before this nothing but a
 // re-delivered first turn ever cleared it, and an agent that had completed many

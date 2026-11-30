@@ -87,7 +87,7 @@ func fixtureConfig() Config {
 		Labels:           map[string]string{"installation": "example-test"},
 		// 🔴 THE BUNDLE IS IN THE SHARED FIXTURE, NOT ONLY IN ITS OWN TESTS, AND
 		// THAT IS DELIBERATE: THIS IS THE SHAPE A DEPLOYMENT RUNS. Every deployment
-		// that names a runtime is REQUIRED to supply it (cmd/muster-server's
+		// that names a runtime is REQUIRED to supply it (internal/cmd/server's
 		// validateProvisioner refuses otherwise), so a fixture without it pins a
 		// spec no production deployment produces — and the golden's whole value is
 		// that a one-field regression in the real shape is visible.
@@ -1045,7 +1045,7 @@ func TestTheFixtureCanSeeAHardcodedConstant(t *testing.T) {
 // is one hop away and mechanical: no Ports means k8s renderService returns nil
 // (no Service), renderAnnotations writes no `muster.dev/port`, and
 // provision.ResolveEndpoint answers provision.ErrNoEndpoint for every agent
-// muster provisioned. cmd/muster-server's reachability test is the half that
+// muster provisioned. internal/cmd/server's reachability test is the half that
 // drives that chain; this is the half that pins the spec.
 //
 // 🔴 THE NAME IS ASSERTED, NOT JUST THE NUMBER, AND THE DIFFERENCE IS A LATENT

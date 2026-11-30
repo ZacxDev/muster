@@ -16,7 +16,7 @@ import (
 // [Config.RuntimeConfig] — did not exist at the parent commit, so no test written
 // here compiles there. "Red at origin/main" is unavailable by construction; what
 // IS available is a mutation sweep over the branch each guard pins, and the
-// closing condition in cmd/muster-server/doc_seams.go, which is a live probe.
+// closing condition in internal/cmd/server/doc_seams.go, which is a live probe.
 //
 // 🔴 SO EVERY GUARD BELOW PINS A RELATIONSHIP RATHER THAN A VALUE, because the
 // failure modes are all "one of the four pieces is missing while the other three
@@ -167,7 +167,7 @@ func TestTheRuntimeConfigBundleInstallsAllFourPiecesOrNone(t *testing.T) {
 // half-bundle for each of these three configurations — and the worst of the three,
 // a missing derivation, is the one that produces a running agent that 401s.
 //
-// ⚠ cmd/muster-server REFUSES ALL THREE AT BOOT, so none of them should reach
+// ⚠ internal/cmd/server REFUSES ALL THREE AT BOOT, so none of them should reach
 // Build in production. This is the second line of that defence and it is worth
 // having: a future caller of agentspec that is not that binary inherits the
 // refusal only if it is HERE.

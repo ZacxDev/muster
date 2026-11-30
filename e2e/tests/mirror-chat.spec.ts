@@ -11,7 +11,7 @@ import { entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
 
 // THE MIRRORED RENDERED VIEW'S CHAT, on a phone with touch (412×915), against a
 // REAL muster-server and a REAL muster-mirror built with `-tags e2emirror`
-// (cmd/muster-mirror/e2emirror.go): session main is a Claude Code pane whose
+// (internal/cmd/host/e2emirror.go): session main is a Claude Code pane whose
 // transcript is a real JSONL file this spec writes record by record, read by
 // the real tailer and parser. Every record shape is the CLI's own; the content
 // is invented.

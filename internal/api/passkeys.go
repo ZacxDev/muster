@@ -182,7 +182,7 @@ func (s *Server) writeGoTrueRefusal(w http.ResponseWriter, what string, err erro
 //   - options are never refused by muster. What one client can make GoTrue
 //     mint is bounded by GoTrue's own per-address limit, which is per real
 //     client because gotrue mode requires a declared client topology
-//     (cmd/muster-server validateClientTopology);
+//     (internal/cmd/server validateClientTopology);
 //   - muster records each challenge it issued in ONE global table, capped at
 //     passkeyChallengeCap, the oldest evicted — memory is bounded and no
 //     address can be refused;

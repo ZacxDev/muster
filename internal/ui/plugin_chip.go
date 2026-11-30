@@ -44,8 +44,11 @@ import (
 //     (tabs.go's stored choice, per viewer: openTabsKey), else the first that
 //     has. The Asks tab lists the session's asks, open first, each linking
 //     to its own page (SessionAsksList); it answers nothing. The Previews tab
-//     is the preview panel as it was; the Pages tab lists the session's pages
-//     newest first (SessionPagesList), and a tap on one shows it in the panel
+//     is the preview panel as it was; the Pages tab is the Pages screen's
+//     own list (search, chips, rows: internal/api pagesBody) with its
+//     "From <session>" chip on — the session's pages, newest activity first, and
+//     "See in Pages" to the full screen so filtered — and a tap on a row
+//     shows it in the panel
 //     — the owner's own view of it (/pages/{id}/view?embed=1, its version
 //     chip in its header) — under a line with the way back to the list and
 //     "Open full page" (/pages/{id}/view).
@@ -150,7 +153,8 @@ const SessionPageSandbox = "allow-scripts allow-same-origin allow-forms allow-po
 const PreviewButtonPath = "/ui/mirror/preview-button"
 
 // SessionPagesPath is a mirrored window's Pages tab: GET, addressed as
-// PreviewButtonPath, answering SessionPagesList.
+// PreviewButtonPath, answering the Pages screen's list scoped to the window
+// (internal/api pagesBody, in its panel mode).
 const SessionPagesPath = "/ui/mirror/session-pages"
 
 // SessionAsksPath is a mirrored window's Asks tab: GET, addressed as
@@ -573,7 +577,8 @@ func previewPanel(c *PluginChips) g.Node {
 	}
 	pagesBody := Div(
 		Class("flex min-h-0 flex-1 flex-col"),
-		// The list (SessionPagesList), read each time the tab is shown.
+		// The list (the Pages screen's, scoped: SessionPagesPath), read each
+		// time the tab is shown.
 		Div(g.Attr("data-session-pages-list", ""), g.Attr("aria-live", "polite"), Class("min-h-0 flex-1 overflow-y-auto overscroll-contain"),
 			P(Class("px-4 py-6 text-sm text-fg2"), g.Text("Loading…"))),
 		// One page, in the owner's own view.
@@ -702,58 +707,16 @@ func previewPanel(c *PluginChips) g.Node {
 // sessionPageChipClass is a page's version chip in the Pages tab.
 const sessionPageChipClass = "inline-flex h-6 shrink-0 items-center rounded-full bg-s2 px-2 text-xs font-semibold tabular-nums text-fg2 ring-1 ring-inset ring-line"
 
-// SessionPage is one page in a session's Pages tab.
-type SessionPage struct {
-	ID      int64
-	Title   string
-	Version int
-	// Shared: it has a live link (someone without an account can open it).
-	Shared bool
-	// Made is when it was made, in words ("today", ui.PlainWhen).
-	Made string
-}
-
-// SessionPageViewPath is a page's full owner's view; SessionPageEmbedPath it
-// framed in the panel.
-func SessionPageViewPath(id int64) string  { return PageViewPath(id) }
+// SessionPageEmbedPath is a page's owner's view framed in the Open panel.
+//
+// THE PAGES TAB'S LIST IS THE PAGES SCREEN'S (internal/api pagesBody):
+// the same search, chips and rows (PageRow, with Embed), scoped to the
+// session by its "From …" chip. There is no second list or row here.
 func SessionPageEmbedPath(id int64) string { return PageViewPath(id) + "?embed=1" }
 
-// SessionPagesList is the Pages tab's list: the session's pages as given
-// (newest first), each a button that shows it in the panel, with its current
-// version and whether it is shared. A page's title is an agent's words:
-// plained (textplain.Title) and escaped.
-func SessionPagesList(ps []SessionPage) g.Node {
-	if len(ps) == 0 {
-		return P(g.Attr("data-open-empty", OpenTabPages), Class("px-4 py-6 text-sm text-fg2"), g.Text(SessionPagesNone))
-	}
-	items := make([]g.Node, 0, len(ps))
-	for _, p := range ps {
-		title := textplain.Title(p.Title)
-		v := "v" + strconv.Itoa(p.Version)
-		share, shareCls := "Not shared", "text-muted"
-		if p.Shared {
-			share, shareCls = "Shared · live link", "text-st-complete-fg"
-		}
-		items = append(items, Li(Button(
-			Type("button"),
-			g.Attr("data-session-page", strconv.FormatInt(p.ID, 10)),
-			g.Attr("data-page-embed", SessionPageEmbedPath(p.ID)),
-			g.Attr("data-page-view", SessionPageViewPath(p.ID)),
-			g.Attr("data-page-title", title),
-			g.Attr("data-page-version", v),
-			g.Attr("aria-label", title+", version "+strconv.Itoa(p.Version)+", "+strings.ToLower(share)),
-			Class("press flex min-h-[44px] w-full flex-col gap-1 px-4 py-2.5 text-left transition hover:bg-s2"),
-			Span(Class("flex min-w-0 w-full items-center gap-2"),
-				Span(Class("min-w-0 flex-1 truncate text-sm font-semibold text-fg"), g.Text(title)),
-				Span(Class(sessionPageChipClass), g.Text(v)),
-			),
-			Span(Class("flex min-w-0 items-center gap-2 text-xs"),
-				Span(g.Attr("data-page-share", strconv.FormatBool(p.Shared)), Class(shareCls), g.Text(share)),
-				g.If(p.Made != "", Span(Class("truncate text-muted"), g.Text("made "+p.Made))),
-			),
-		)))
-	}
-	return Ul(g.Attr("data-session-pages", ""), Class("divide-y divide-line"), g.Group(items))
+// SessionPagesEmpty is the Pages tab of a session that made no pages.
+func SessionPagesEmpty() string {
+	return `<p data-open-empty="` + OpenTabPages + `" class="px-4 py-6 text-sm text-fg2">` + SessionPagesNone + `</p>`
 }
 
 // SessionAsk is one ask in a session's Asks tab.
@@ -1392,13 +1355,23 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
   var pagesSeq = 0;
   function pagesList() { return panel().querySelector('[data-session-pages-list]'); }
   function pageView() { return panel().querySelector('[data-page-open]'); }
-  function loadPages() {
-    var p = panel(), list = pagesList();
+  // It is the Pages screen's list (search, chips, rows), drawn for the panel:
+  // its form's live requests are htmx's (htmx.process, since it arrives as
+  // markup), into its own region. A re-read keeps what the form holds — the
+  // search typed before a page was opened — unless fresh (its Clear filters).
+  function pagesURL(fresh) {
+    var p = panel(), list = pagesList(), f = !fresh && list && list.querySelector('form[data-pages-filter]');
+    if (!f) return p.getAttribute('data-pages-src');
+    var q = new URLSearchParams(new FormData(f)).toString();
+    return f.getAttribute('action') + (q ? '?' + q : '');
+  }
+  function loadPages(fresh) {
+    var list = pagesList();
     if (!list || (pageView() && !pageView().hidden)) return;
     var seq = ++pagesSeq;
-    fetch(p.getAttribute('data-pages-src'), { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'text/html' } })
+    fetch(pagesURL(fresh === true), { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'text/html' } })
       .then(function (res) { if (!res.ok) throw new Error(String(res.status)); return res.text(); })
-      .then(function (html) { if (seq === pagesSeq) list.innerHTML = html; })
+      .then(function (html) { if (seq !== pagesSeq) return; list.innerHTML = html; if (window.htmx) window.htmx.process(list); })
       .catch(function () { if (seq === pagesSeq) list.textContent = 'Could not read this session\'s pages. Close the panel and open it again.'; });
   }
   // THE ASKS TAB: the session's asks (the list route, read fresh), each a
@@ -1416,9 +1389,12 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
   function openPage(b) {
     var v = pageView(), list = pagesList();
     if (!v || !list) return;
-    v.querySelector('[data-page-title]').textContent = b.getAttribute('data-page-title') || '';
+    // b is the row's own link (ui.PageRow, Embed): its title, its version
+    // (data-page-version), its full view (its href).
+    var t = b.querySelector('[data-page-title]');
+    v.querySelector('[data-page-title]').textContent = t ? t.textContent : '';
     v.querySelector('[data-page-version]').textContent = b.getAttribute('data-page-version') || '';
-    v.querySelector('[data-page-full]').setAttribute('href', b.getAttribute('data-page-view') || '#');
+    v.querySelector('[data-page-full]').setAttribute('href', b.getAttribute('href') || '#');
     list.hidden = true;
     v.hidden = false;
     loadInto(v.querySelector('[data-page-frame]'), b.getAttribute('data-page-embed'));
@@ -1438,8 +1414,14 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
   document.addEventListener('click', function (ev) {
     var t = ev.target, b;
     if (!t || !t.closest || !panel()) return;
-    if ((b = t.closest('[data-session-page]'))) { ev.preventDefault(); openPage(b); return; }
-    if (t.closest('[data-page-back]')) { ev.preventDefault(); pageBack(); }
+    if ((b = t.closest('[data-session-page]'))) {
+      // A modified click (a new tab, a new window) is the link's own.
+      if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault(); openPage(b); return;
+    }
+    if (t.closest('[data-page-back]')) { ev.preventDefault(); pageBack(); return; }
+    // The list's Clear filters: the session's whole list again, in the panel.
+    if (t.closest('[data-session-pages-list] [data-pages-clear]')) { ev.preventDefault(); loadPages(true); }
   });
 })();
 `)

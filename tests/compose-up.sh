@@ -51,9 +51,10 @@
 #   * with COMPOSE_UP_BROWSERS=1: e2e/localhost's Playwright projects
 #     (Chromium and WebKit) sign in on http://localhost:<port>, and each
 #     browser sends its session cookie back (a session-tier route opens).
-# THEN THE UPGRADE (COMPOSE_UP_UPGRADE=0 skips it; it needs the network): the
-# PREVIOUS release's docker-compose.yml (the release asset; the version is
-# this file's default, COMPOSE_UP_PREV_VERSION overrides) with its own image
+# THEN THE UPGRADES (COMPOSE_UP_UPGRADE=0 skips them; they need the network).
+# FIRST THE muster-init TRANSITION: release 0.306.0's docker-compose.yml, the
+# LAST with muster-init (pinned: see PREV below; COMPOSE_UP_PREV_VERSION
+# overrides), with its own image
 # and no .env, as a user has it; then this file and this image over the same
 # volumes with `up -d --wait --remove-orphans`, as install.sh updates. Asserts:
 #   * the SAME sign-in password and hook token before and after, and the
@@ -71,9 +72,15 @@
 #     root's (the control); after the upgrade it and the lock are muster's
 #     (secrets-owner), and with ui_password removed muster generates a new
 #     one, boots, and it signs in.
-# AND THE OLD FILE ON THE NEW IMAGE (the compose-init alias): the previous
-# release's file, this image, fresh volumes: `up --wait` succeeds, muster-init
+# AND THE OLD FILE ON THE NEW IMAGE (the compose-init alias): that 0.306.0
+# file, this image, fresh volumes: `up --wait` succeeds, muster-init
 # exited 0, /readyz is 200, and the password it generated signs in.
+# THEN THE PLAIN UPGRADE: the release this file defaults to (COMPOSE_UP_LATEST_VERSION
+# overrides), its own file and image, no .env → this file and image over the
+# same volumes: the SAME sign-in password and hook token (the check is first
+# shown to refuse a changed one), /readyz 200, and the password signs in. It
+# needs no muster-init; skipped, saying so, only when this build IS that
+# release's own image.
 # Then the .env stack below, which is an install from BEFORE generated
 # secrets: it must boot exactly as it did (its .env's password, token and push
 # keys; muster generates nothing for it).
@@ -144,6 +151,10 @@ set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: $0 <image-repo> <tag>" >&2; exit 2; }
 IMAGE="$1"; TAG="$2"
+# No stack or muster-mirror this script starts sends a usage ping
+# (docs/usage-ping.md), in CI or on a laptop: every `dc` stack and mirror
+# inherits this; `dz` (env -i) passes it by hand.
+export DO_NOT_TRACK=1
 # CDPATH unset: with it exported, `cd` to a relative path PRINTS the directory,
 # and ROOT became two lines (measured: every `make` target here broke).
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -154,7 +165,11 @@ case " $PHASES " in *" stt "*)
 esac
 
 PROJECT="muster-compose-test-$$-$RANDOM"
-PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+# PORT: the main port's host port; BPORT: the browser listener's.
+read -r PORT BPORT <<<"$(python3 -c 'import socket
+a, b = socket.socket(), socket.socket()
+a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0))
+print(a.getsockname()[1], b.getsockname()[1])')"
 tmp="$(mktemp -d)"
 # sha256 of an empty file: the lock file on the secrets volume.
 EMPTY_SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -163,6 +178,7 @@ cat > "$tmp/env" <<EOF
 MUSTER_IMAGE=$IMAGE
 MUSTER_VERSION=$TAG
 MUSTER_HTTP_PORT=$PORT
+MUSTER_BROWSER_HOST_PORT=$BPORT
 POSTGRES_PASSWORD=pg-$RANDOM$RANDOM
 MUSTER_UI_PASSWORD=$PASSWORD
 MUSTER_HOOK_TOKEN=hook-token-fixture-$RANDOM
@@ -180,16 +196,18 @@ trap 'zero_cleanup; cleanup' EXIT
 
 fail() { echo "FAIL: $1"; dc ps -a || true; dc logs --no-color --tail 40 muster || true; exit 1; }
 
-echo "compose-up: project $PROJECT, port $PORT, image $IMAGE:$TAG"
+echo "compose-up: project $PROJECT, port $PORT, browser port $BPORT, image $IMAGE:$TAG"
 
 # --- the zero-config stack: no .env at all -----------------------------------
 # dz: the compose file as a clone runs it. `env -i` so nothing of this shell
-# reaches it but the three test-harness lines (and docker's own variables);
+# reaches it but the three test-harness lines, DO_NOT_TRACK=1 (env -i drops
+# the workflow's, and a test stack sends no usage ping: docs/usage-ping.md),
+# and docker's own variables;
 # --env-file /dev/null so no deploy/.env, even one a developer has, is read
 # (ZENV names another, for the database-password phase).
 dz() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" \
+    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" MUSTER_BROWSER_HOST_PORT="$BPORT" DO_NOT_TRACK=1 \
     docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "${ZENV:-/dev/null}" -p "$PROJECT-zero" "$@"
 }
 # Every file on the zero-config stack's secrets volume with its sha256, read
@@ -280,6 +298,25 @@ phase_zero() {
   [ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer not-$hook" "$base/api/doctor")" != 200 ] ||
     zfail "a WRONG hook token opens /api/doctor"
   echo "ok   [zero-config] the generated hook token opens /api/doctor (a wrong one does not)"
+  # The one binary (docs/design/three-components.md, PR 2): the image runs
+  # /muster, and /muster-server and /muster-migrate are symlinks that reach
+  # the same roles by argv[0]. Every path a deployment invokes must answer:
+  # the new spelling, the old one, the migrate init container's, and the
+  # client-only copy agents download, which must refuse the server role.
+  local pw_new roles_out
+  pw_new="$(dz exec -T muster /muster server show-secret ui-password)" || zfail "/muster server show-secret ui-password failed"
+  [ "$pw_new" = "$pw" ] || zfail "/muster server show-secret ui-password does not print what /muster-server show-secret ui-password does"
+  dz exec -T muster /muster-server healthcheck >/dev/null || zfail "/muster-server healthcheck did not answer 0 against the running server"
+  dz exec -T muster /muster server healthcheck >/dev/null || zfail "/muster server healthcheck did not answer 0 against the running server"
+  roles_out="$(dz exec -T muster /muster-migrate 2>&1)" || zfail "/muster-migrate (the migrate init container's command) failed: $roles_out"
+  grep -q 'nothing to apply' <<<"$roles_out" || zfail "/muster-migrate on a migrated database did not say it had nothing to apply: $roles_out"
+  roles_out="$(dz exec -T muster /agent-cli/muster --version 2>&1)" || zfail "/agent-cli/muster --version failed: $roles_out"
+  grep -q '^muster version ' <<<"$roles_out" || zfail "/agent-cli/muster --version printed: $roles_out"
+  if roles_out="$(dz exec -T muster /agent-cli/muster server healthcheck 2>&1)"; then
+    zfail "the client-only /agent-cli/muster ran the server role: $roles_out"
+  fi
+  grep -q 'not in this build' <<<"$roles_out" || zfail "the client-only /agent-cli/muster did not say the server role is absent: $roles_out"
+  echo "ok   [zero-config] /muster server and /muster-server show the same password and both healthchecks answer; /muster-migrate migrates; /agent-cli/muster is the client only"
   local boot cookie key
   boot="$(dz logs --no-color muster 2>&1)"
   grep -q 'web push: ENABLED .*(subject "mailto:muster@localhost")' <<<"$boot" ||
@@ -288,6 +325,11 @@ phase_zero() {
   key="$(curl -fsS -H "Cookie: $cookie" "$base/api/push/vapid-public-key")" || zfail "the push key route did not answer"
   grep -q '"key":"B' <<<"$key" || zfail "the push key route served $key"
   echo "ok   [zero-config] push is ON with the generated keypair, subject mailto:muster@localhost"
+  # The test stack sends no usage ping: DO_NOT_TRACK reaches muster through
+  # the compose file, as a person's .env line would.
+  grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' <<<"$boot" ||
+    zfail "the zero-config stack's usage ping is not OFF by DO_NOT_TRACK: $(grep 'usage ping' <<<"$boot")"
+  echo "ok   [zero-config] usage ping: OFF (DO_NOT_TRACK is set)"
 
   # The mirror, on loopback http with no flag.
   if [ -n "${COMPOSE_UP_MIRROR:-}" ]; then
@@ -365,23 +407,44 @@ after:  $(zvolume)"
 }
 phase_zero
 
-# --- the upgrade, and the old file on this image -------------------------------
-# The previous release's docker-compose.yml, as a user has it: the release's
-# own asset (stamped with that release), the version this file defaults to.
-PREV="${COMPOSE_UP_PREV_VERSION:-$("$ROOT/scripts/stamp-compose-version.sh" --current < "$ROOT/deploy/docker-compose.yml")}"
+# --- the upgrades, and the old file on this image -----------------------------
+# Two upgrades, each from a release's own docker-compose.yml (the release
+# asset, stamped with that release) and image, as a user has them:
+#
+# 🔴 PREV IS PINNED: 0.306.0, THE LAST RELEASE THAT RUNS muster-init. The
+# muster-init → self-initialising transition (0.307.0) happens once, but every
+# install still on 0.306.0 or older makes it whenever it upgrades, so it stays
+# tested from the one release that has it, never from "the previous release",
+# which from 0.307.0 on has no muster-init to upgrade from.
+# COMPOSE_UP_PREV_VERSION overrides it (another release with muster-init).
+PREV="${COMPOSE_UP_PREV_VERSION:-0.306.0}"
+# LATEST: the release this file defaults to (the newest one), for the plain
+# release-to-this-build upgrade, which asserts only what every upgrade keeps.
+# COMPOSE_UP_LATEST_VERSION overrides it.
+LATEST="${COMPOSE_UP_LATEST_VERSION:-$("$ROOT/scripts/stamp-compose-version.sh" --current < "$ROOT/deploy/docker-compose.yml")}"
+# kept BEFORE AFTER: AFTER is BEFORE, and BEFORE is a real secret (12+
+# characters), so an empty read on both sides cannot pass.
+kept() { [ "${#1}" -ge 12 ] && [ "$1" = "$2" ]; }
 # dprev FILE IMAGE_REPO TAG ARGS…: a compose file as a clone runs it (no .env),
-# on the upgrade project.
+# on the upgrade project. DO_NOT_TRACK=1 as dz passes it (env -i drops the
+# workflow's; a test stack sends no usage ping: docs/usage-ping.md). This
+# file forwards it to muster; a release's file from before the usage ping does
+# not, and this image would then ping, so any other FILE gets no-ping.yml, one
+# environment line on muster and nothing else.
 dprev() {
-  local file="$1" repo="$2" tag="$3"; shift 3
+  local file="$1" repo="$2" tag="$3" over=(); shift 3
+  [ "$file" = "$ROOT/deploy/docker-compose.yml" ] || over=(-f "$tmp/no-ping.yml")
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" \
-    docker compose -f "$file" --env-file /dev/null -p "$PROJECT-up" "$@"
+    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" MUSTER_BROWSER_HOST_PORT="$BPORT" DO_NOT_TRACK=1 \
+    docker compose -f "$file" "${over[@]}" --env-file /dev/null -p "$PROJECT-up" "$@"
 }
+printf 'services:\n  muster:\n    environment:\n      DO_NOT_TRACK: "1"\n' > "$tmp/no-ping.yml"
 ufail() { echo "FAIL [upgrade]: $1"; dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" ps -a || true
   dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" logs --no-color --tail 40 muster || true; exit 1; }
 upgrade_cleanup() {
   dprev "$ROOT/deploy/docker-compose.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
   [ -s "$tmp/prev.yml" ] && dprev "$tmp/prev.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
+  [ -s "$tmp/latest.yml" ] && dprev "$tmp/latest.yml" "$IMAGE" "$TAG" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 trap 'zero_cleanup; upgrade_cleanup; cleanup' EXIT
 # doctor_db TOKEN: what GET /api/doctor says about the database login.
@@ -413,8 +476,8 @@ phase_upgrade() {
     ufail "the upgrade to this file and image did not come up"
   pw2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" &&
     hook2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret hook-token)" || ufail "show-secret failed after the upgrade"
-  [ "$pw2" = "$pw1" ] || ufail "the sign-in password CHANGED across the upgrade"
-  [ "$hook2" = "$hook1" ] || ufail "the hook token CHANGED across the upgrade"
+  kept "$pw1" "$pw2" || ufail "the sign-in password CHANGED across the upgrade"
+  kept "$hook1" "$hook2" || ufail "the hook token CHANGED across the upgrade"
   curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
     ufail "the old sign-in password does not sign in after the upgrade"
   [ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT-up" --filter label=com.docker.compose.service=muster-init)" ] ||
@@ -476,11 +539,52 @@ phase_upgrade() {
   pw1="$(dprev "$tmp/prev.yml" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" || ufail "show-secret failed with the old file"
   curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
     ufail "the old file's generated password does not sign in on this image"
-  echo "ok   [old file] release $PREV's docker-compose.yml runs this image: muster-init (compose-init) exit 0, /readyz 200, its password signs in"
+  boot="$(dprev "$tmp/prev.yml" "$IMAGE" "$TAG" logs --no-color muster 2>&1)"
+  grep -qF 'usage ping: OFF (DO_NOT_TRACK is set)' <<<"$boot" ||
+    ufail "the old file's stack on this image does not log its usage ping OFF: $(grep 'usage ping' <<<"$boot" || echo 'no usage ping line')"
+  echo "ok   [old file] release $PREV's docker-compose.yml runs this image: muster-init (compose-init) exit 0, /readyz 200, its password signs in, usage ping OFF"
+  upgrade_cleanup
+}
+
+# THE PLAIN UPGRADE: the release this file defaults to (its own file and
+# image, no .env) → this file and this image over the same volumes, as
+# install.sh updates. It needs no muster-init: what every upgrade must keep is
+# the sign-in password and the hook token, and that the password still signs
+# in. Skipped only when "this build" IS that release's own image.
+phase_upgrade_latest() {
+  local base="http://localhost:$PORT" new="$ROOT/deploy/docker-compose.yml" pw1 hook1 pw2 hook2
+  if [ "$IMAGE:$TAG" = "ghcr.io/zacxdev/muster:$LATEST" ]; then
+    echo "note [upgrade $LATEST] skipped: this build is release $LATEST's own image, so there is nothing to upgrade to"
+    return 0
+  fi
+  # NEGATIVE CONTROL of the check below: it refuses a changed secret, and an
+  # empty read on both sides.
+  if kept "upgrade-control-0123456789" "upgrade-control-0123456789x" || kept "" ""; then
+    ufail "control: the kept check accepts a changed or an empty secret"
+  fi
+  curl -fsSL -o "$tmp/latest.yml" "https://github.com/ZacxDev/muster/releases/download/v$LATEST/docker-compose.yml" ||
+    ufail "could not download release $LATEST's docker-compose.yml"
+  dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" up -d --wait --quiet-pull --wait-timeout 240 >/dev/null 2>&1 ||
+    ufail "release $LATEST's own stack did not come up"
+  pw1="$(dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" exec -T muster /muster-server show-secret ui-password)" &&
+    hook1="$(dprev "$tmp/latest.yml" ghcr.io/zacxdev/muster "$LATEST" exec -T muster /muster-server show-secret hook-token)" ||
+    ufail "release $LATEST's show-secret failed"
+  dprev "$new" "$IMAGE" "$TAG" up -d --wait --wait-timeout 180 --remove-orphans >/dev/null 2>&1 ||
+    ufail "the upgrade from $LATEST to this file and image did not come up"
+  pw2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret ui-password)" &&
+    hook2="$(dprev "$new" "$IMAGE" "$TAG" exec -T muster /muster-server show-secret hook-token)" ||
+    ufail "show-secret failed after the upgrade from $LATEST"
+  kept "$pw1" "$pw2" || ufail "the sign-in password CHANGED across the upgrade from $LATEST"
+  kept "$hook1" "$hook2" || ufail "the hook token CHANGED across the upgrade from $LATEST"
+  [ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 200 ] || ufail "/readyz is not 200 after the upgrade from $LATEST"
+  curl -fsS -o /dev/null -X POST -H "Origin: $base" --data-urlencode "password=$pw1" "$base/login" ||
+    ufail "the sign-in password does not sign in after the upgrade from $LATEST"
+  echo "ok   [upgrade $LATEST] release $LATEST -> this image: the same password and hook token, /readyz 200, the password signs in"
   upgrade_cleanup
 }
 if [ "${COMPOSE_UP_UPGRADE:-1}" = 1 ]; then
   phase_upgrade
+  phase_upgrade_latest
 else
   echo "note [upgrade] the upgrade and old-file phases did not run (COMPOSE_UP_UPGRADE=0; CI runs them)"
 fi
@@ -530,6 +634,16 @@ echo "ok   /readyz: 200"
 login="$(curl -fsS "$base/login")" || fail "/login did not answer 200"
 grep -q 'Sign in to muster' <<<"$login" || fail "/login is not the sign-in page"
 echo "ok   /login: sign-in page"
+
+# The browser listener, the one port the file publishes beyond loopback
+# (tests/compose_ports_test.py pins the ledger): it serves the sign-in page and
+# refuses a machine route with its marker, while the main port serves it.
+blogin="$(curl -fsS "http://127.0.0.1:$BPORT/login")" || fail "the browser listener's /login did not answer 200"
+grep -q 'Sign in to muster' <<<"$blogin" || fail "the browser listener's /login is not the sign-in page"
+bready="$(curl -sS -w '\n%{http_code}' "http://127.0.0.1:$BPORT/readyz")"
+[ "$(tail -n 1 <<<"$bready")" = 403 ] && grep -q '"browser_listener_refused":true' <<<"$bready" ||
+  fail "the browser listener's /readyz answered $(tr '\n' ' ' <<<"$bready"); want 403 with browser_listener_refused"
+echo "ok   browser listener (host port $BPORT): /login serves the sign-in page, /readyz is refused 403 (the main port served it 200)"
 
 # Sign in with the shared password; a wrong one is the negative control.
 signin() {
