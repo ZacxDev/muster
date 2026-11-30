@@ -4,13 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // TestLinkAndConfirmAreNeverARedirectFromAForm (round 1): every page carries
@@ -36,6 +35,11 @@ func TestLinkAndConfirmAreNeverARedirectFromAForm(t *testing.T) {
 		if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") || !strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 			t.Fatalf("POST %s: the page's CSP is %q; the fix relies on form-action staying 'self' and inline scripts running", path, csp)
 		}
+		// The reader is signed in: the page must not run a signed-out page's
+		// snapshot purge or cache clear (round 2).
+		if strings.Contains(w.Body.String(), ui.SnapPurgeHTML()) || strings.Contains(w.Body.String(), "/auth/clear-caches") {
+			t.Fatalf("POST %s: the continue page purges the signed-in reader's snapshots or caches", path)
+		}
 		if flowCookie(t, w) == nil {
 			t.Fatalf("POST %s set no flow cookie", path)
 		}
@@ -45,9 +49,11 @@ func TestLinkAndConfirmAreNeverARedirectFromAForm(t *testing.T) {
 	}
 }
 
-// TestAConfirmAsksForAnAuthenticationWithinTheWindow (round 1): Confirm sends
-// max_age = the step-up window, so a provider that honours it asks for the
-// credential again rather than reporting an old auth_time; a sign-in does not.
+// TestAConfirmAsksForAnAuthenticationWithinTheWindow (rounds 1, 2): Confirm
+// sends max_age=0 (a NEW authentication), so a provider that honours it asks
+// for the credential again rather than reporting an old auth_time — which
+// would leave the session fresh for only what is left of the window, and
+// never for the 5-minute passkey gate. A sign-in and a link send none.
 func TestAConfirmAsksForAnAuthenticationWithinTheWindow(t *testing.T) {
 	o := newOIDCFixture(t)
 	sub := o.member("r2@example.test", 7, authz.RoleMember)
@@ -57,7 +63,7 @@ func TestAConfirmAsksForAnAuthenticationWithinTheWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := u.Query().Get("max_age"), strconv.FormatInt(int64(stepup.Window()/time.Second), 10); got != want {
+	if got, want := u.Query().Get("max_age"), "0"; got != want || !u.Query().Has("max_age") {
 		t.Fatalf("confirm max_age = %q, want %q", got, want)
 	}
 	s, _ := url.Parse(authURL(t, o.start(t)))

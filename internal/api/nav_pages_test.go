@@ -65,7 +65,10 @@ var apiNavWriters = []string{
 // apiBareWriters are the functions that write through writeAuthDocument — no
 // navigation — and why each is bare.
 var apiBareWriters = map[string]string{
-	"renderLoginPage":   "the password sign-in form: shown to someone who is not signed in",
+	"renderLoginPage": "the password sign-in form: shown to someone who is not signed in",
+	"beginOIDC": "single sign-on's continue page after a Link or Confirm POST: it only moves the browser to the " +
+		"provider, at once (a form POST may not redirect there under form-action 'self'); drawn keepSignedIn, so it " +
+		"purges nothing of the signed-in reader's",
 	"renderGoTrueLogin": "the GoTrue sign-in form: shown to someone who is not signed in",
 	"renderClaimForm":   "the admin-claim form: its reader has no account yet",
 	"handleInvitePage":  "the invite page: its reader has no account yet",

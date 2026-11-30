@@ -1181,8 +1181,8 @@ cannot change where the provider sends the browser back.
   - ⚠ `auth_time` is the provider's claim. A provider that stamps it with the
     time of the authorization request, rather than when the person last
     entered a credential there, makes any round trip through it fresh. A
-    confirm sends `max_age` (the step-up window), which a provider that honours
-    it answers by asking for the credential again; one that ignores it, and
+    confirm sends `max_age=0` (a new authentication), which a provider that
+    honours it answers by asking for the credential again; one that ignores it, and
     reports an old `auth_time`, confirms nothing. Then a "fresh" single sign-on proves that this browser holds a live
     session at the provider, not that a credential was just typed. A stolen
     muster cookie alone still cannot pass it. Shorten `MUSTER_STEPUP_WINDOW`

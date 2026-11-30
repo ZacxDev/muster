@@ -442,7 +442,23 @@ func problemNode(problem string) string {
 // For the same reason each starts the background cache clear
 // (clearCachesHTML). They also keep a server switcher hand-off (#muster-from)
 // across the sign-in (ui.ServerHandoffKeepHTML).
-func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, inner string) {
+// authDocOpt changes what writeAuthDocument draws.
+type authDocOpt int
+
+// keepSignedIn is for a bare page whose reader IS signed in (single sign-on's
+// continue page, oidc_signin.go): it leaves out the snapshot purge and the
+// background cache clear every signed-out page runs.
+const keepSignedIn authDocOpt = 1
+
+func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, inner string, opts ...authDocOpt) {
+	signedOut := `
+` + ui.SnapPurgeHTML() + `
+` + clearCachesHTML()
+	for _, o := range opts {
+		if o == keepSignedIn {
+			signedOut = ""
+		}
+	}
 	doc := `<!doctype html>
 <html class="dark" lang="en">
 <head>
@@ -453,9 +469,7 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 ` + ui.DocHeadHTML(brand) + `
 <meta name="robots" content="noindex">
 <title>` + html.EscapeString(title) + ` · muster</title>
-<link rel="stylesheet" href="` + html.EscapeString(web.Asset("/static/app.css")) + `">
-` + ui.SnapPurgeHTML() + `
-` + clearCachesHTML() + `
+<link rel="stylesheet" href="` + html.EscapeString(web.Asset("/static/app.css")) + `">` + signedOut + `
 ` + ui.ServerHandoffKeepHTML() + `
 </head>
 <body class="flex min-h-dvh items-center justify-center bg-bg px-4 text-fg antialiased">

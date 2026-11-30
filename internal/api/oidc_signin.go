@@ -406,14 +406,12 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, fl oidcFlow) 
 	}
 	state, binding := vals[0], vals[3]
 	fl.nonce, fl.verifier = vals[1], vals[2]
-	// A confirm asks for an authentication within the step-up window, so a
-	// provider that honours max_age signs the person in again rather than
-	// reporting an old auth_time (which would confirm nothing).
-	var maxAge time.Duration
-	if fl.purpose == oidcConfirm {
-		maxAge = stepup.Window()
-	}
-	to, err := s.oidc.Provider.AuthCodeURL(r.Context(), state, fl.nonce, fl.verifier, maxAge)
+	// A confirm asks for a NEW authentication (max_age=0, OIDC Core's
+	// prompt=login equivalent), so a provider that honours it asks for the
+	// credential again and reports auth_time now. max_age = the window would
+	// let it return a session minutes old, fresh for only what is left of the
+	// window — and never for the 5-minute passkey gate.
+	to, err := s.oidc.Provider.AuthCodeURL(r.Context(), state, fl.nonce, fl.verifier, fl.purpose == oidcConfirm)
 	if err != nil {
 		s.logger.Printf("oidc: cannot start a sign-in: %v", err)
 		s.renderNotice(w, r, http.StatusServiceUnavailable, "Sign-in with "+s.oidc.Label+" is unavailable", OIDCUnavailable)
@@ -434,7 +432,10 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, fl oidcFlow) 
 	// answered with a page that sends the browser on itself — a top-level
 	// navigation, which form-action does not govern — with a link for a page
 	// whose script does not run.
-	writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Continuing to "+s.oidc.Label, oidcContinueHTML(s.oidc.Label, to))
+	// 🔴 keepSignedIn: this reader is signed in (a Link, or a Confirm from the
+	// step-up dialog), so the page must not purge the browser's snapshots of
+	// mirrored sessions or clear its caches, as a signed-out page does.
+	writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Continuing to "+s.oidc.Label, oidcContinueHTML(s.oidc.Label, to), keepSignedIn)
 }
 
 // oidcContinueHTML is the page a Link or Confirm POST answers with: it moves
@@ -881,7 +882,8 @@ func OIDCUnlinkWhy() string {
 }
 
 // accountOIDCSection is Account's single sign-on card: Link, or the linked
-// account with Confirm and Unlink. "" when single sign-on is off.
+// account with Confirm (an admin removes a link). "" when single sign-on is
+// off.
 func (s *Server) accountOIDCSection(r *http.Request) string {
 	if !s.oidcServed() {
 		return ""
@@ -1089,11 +1091,25 @@ func (s *Server) oidcLoseAccess(ctx context.Context, idn users.Identity, reason,
 // oidcPasswordSet records that uid has set a password of their own (a reset
 // link redeemed): their link is no longer their only way in. Logged, never
 // fatal: the reset itself has succeeded.
+//
+// It is recorded while single sign-on is OFF too (through the account store),
+// so a link kept from before does not read as the only way in once it is
+// turned back on.
 func (s *Server) oidcPasswordSet(ctx context.Context, uid int64) {
-	if s.oidc == nil {
+	type passwordSetter interface {
+		IdentitiesPasswordSet(ctx context.Context, uid int64) error
+	}
+	var st passwordSetter
+	switch {
+	case s.oidc != nil:
+		st = s.oidc.Store
+	case s.gt != nil:
+		st, _ = s.gt.Accounts.(passwordSetter)
+	}
+	if st == nil {
 		return
 	}
-	if err := s.oidc.Store.IdentitiesPasswordSet(context.WithoutCancel(ctx), uid); err != nil {
+	if err := st.IdentitiesPasswordSet(context.WithoutCancel(ctx), uid); err != nil {
 		s.logger.Printf("oidc: recording user %d's new password on their links: %v", uid, err)
 	}
 }
