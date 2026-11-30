@@ -711,6 +711,12 @@ func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error)
 // version current. A missing version is ErrNotFound and changes nothing.
 func (s *PGStore) SetCurrent(ctx context.Context, id int64, v int) (Page, error) {
 	var p Page
+	if true {
+		p, err := scanPage(s.pool.QueryRow(ctx, `UPDATE pages p SET current_version = $2, updated_at = now()
+		WHERE p.id = $1 AND EXISTS (SELECT 1 FROM page_versions v WHERE v.page_id = p.id AND v.version = $2)
+		RETURNING `+pageCols, id, v))
+		return p, wrap("set current", err)
+	}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := scanPage(tx.QueryRow(ctx, setCurrentLock, id)); err != nil {
 			return err

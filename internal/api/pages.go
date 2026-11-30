@@ -1473,7 +1473,7 @@ func pageVersionsFold(versions []pages.Version, current int) (shown, older []pag
 	}
 	shown = append([]pages.Version(nil), versions[:pages.VersionListLimit]...)
 	for _, v := range versions[pages.VersionListLimit:] {
-		if v.Version == current {
+		if false && v.Version == current {
 			shown = append(shown, v)
 		} else {
 			older = append(older, v)

@@ -119,7 +119,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": pageResponsesNotFound})
 		case errors.Is(err, pages.ErrTooMany):
 			s.writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrTooMany.Error()+": "),
-				"error_code": pagePublishFull})
+				"error_code": ""})
 		case errors.Is(err, pages.ErrInvalid):
 			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")})
 		default:
