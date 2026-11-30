@@ -146,6 +146,13 @@ var publicRoutes = []string{
 	// (mirror_ask.go). Like /mirror/connect, the plugin authenticates its own
 	// mirror token (mirror.Service.AuthenticateHost); no request Principal.
 	"POST /mirror/ask",
+	// `muster host join` (host_join.go): a machine with no token yet starts
+	// an attempt, waits on it by its binding and cancels it. No door, no
+	// Principal: the token the wait hands over is minted by an owner's fresh
+	// browser session (POST /account/hosts/add/approve), under THAT principal.
+	"POST /mirror/join",
+	"POST /mirror/join/wait",
+	"POST /mirror/join/cancel",
 	"GET /readyz",
 	// ⚠ NOT UNAUTHENTICATED EITHER: a file attachment's signed link (uploads.go).
 	// No door admits it and no Principal is attached — the HMAC over the id and
@@ -275,6 +282,13 @@ var routeVias = map[authz.Via][]string{
 		"GET /account/tokens",
 		"POST /account/tokens",
 		"POST /account/tokens/{id}/revoke",
+		// Account → Hosts (host_join.go): an OWNER's browser session only
+		// (requireHostsOwner refuses any other principal), the approval with
+		// a fresh sign-in; the token is minted as the session's user.
+		"GET /account/hosts",
+		"POST /account/hosts/add",
+		"POST /account/hosts/add/approve",
+		"POST /account/hosts/add/deny",
 		// Paired devices: minting a pairing code and removing a device are the
 		// session's own (a device credential cannot reach either).
 		"POST /account/devices/pair",

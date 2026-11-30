@@ -163,6 +163,8 @@ type Server struct {
 	inviteLimits inviteLimits
 	// appSignIn throttles "Sign in with the muster app" (signin_app.go).
 	appSignIn appSignInLimits
+	// hostJoin is `muster host join`'s attempts and throttles (host_join.go).
+	hostJoin hostJoinState
 	// appSignInAfterMint, when set, runs between the GoTrue mint of an app
 	// sign-in's session and its re-check. TEST-ONLY: nothing in production
 	// sets it; it lets a test land a revocation in that gap.
@@ -962,6 +964,9 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerTeamConnectorPages(mux)
 	// A team's host tokens (team sharing 2b.2, team_hosts_page.go).
 	s.registerTeamHostPages(mux)
+	// Joining a machine from the browser (host_join.go): `muster host join`'s
+	// doors and Account → Hosts.
+	s.registerHostJoinRoutes(mux)
 	s.registerTeamPluginPages(mux)
 	// Instance branding (branding.go): the public instance document and
 	// logo images, and the admin's writes (requireAdminRole).

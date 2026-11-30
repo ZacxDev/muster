@@ -267,6 +267,21 @@ exec "$REAL_AWK" "$@"
 FAKE_MUSTER_BIN = """#!/bin/sh
 n=${0##*/}
 [ "$n" = muster ] && [ "$1" = host ] && { n=muster-mirror; shift; }
+# `muster host join` (FAKE_JOIN): none, a binary from before it (it refuses
+# the unknown command); pending, the code printed and nobody approved within
+# -wait (exit 4); approved, the token written where -token-file says and the
+# approved name on stdout.
+if [ "$n" = muster-mirror ] && [ "$1" = join ]; then
+  echo "muster-mirror $*" >> "$FAKE_LOG"
+  [ "${FAKE_JOIN:-pending}" = none ] && { echo "muster-mirror: unknown command or argument \\"join\\"" >&2; exit 2; }
+  [ "$2" = -h ] && exit 0
+  case "${FAKE_JOIN:-pending}" in
+    pending) printf '    ABCD-EFGH-JKMN\\n' >&2; exit 4 ;;
+    approved) tf=""; prev=""; for a; do [ "$prev" = -token-file ] && tf=$a; prev=$a; done
+              (umask 077; echo mmt_joined > "$tf"); echo "host=approved-name"; exit 0 ;;
+  esac
+  exit 1
+fi
 if [ "$n" = muster-mirror ]; then
   echo "muster-mirror $*" >> "$FAKE_LOG"
   [ "$1" = -version ] && echo "muster-mirror 9.9.9 (tunnel protocol 2)"
@@ -475,7 +490,35 @@ class Guide(unittest.TestCase):
         self.assertNotIn("compose", self.calls(), "a joining machine touched Docker")
         self.assertNotIn("show-secret", self.calls())
 
-    def test_step2_join_without_a_token_says_so_and_installs_nothing(self) -> None:
+    def test_step2_join_without_a_token_asks_for_the_approval_then_resumes(self) -> None:
+        # Joining from the browser (three components, PR 4): with no token the
+        # installer runs `muster host join`, bounded so the block returns with
+        # JOIN PENDING and the code; once approved, the re-run resumes and
+        # finishes under the name the owner approved.
+        self.joining()
+        (self.cfg / "token").unlink()
+        out = self.step2(FAKE_JOIN="pending")
+        self.assertIn("JOIN PENDING", out)
+        self.assertIn("ABCD-EFGH-JKMN", out, "the code was not shown")
+        self.assertIn(f"muster-mirror join -host laptop -token-file {self.cfg / 'token'} -wait 45s {URL}", self.calls())
+        self.assertFalse((self.cfg / "env").exists(), f"a pending join wrote the settings\n{out}")
+        out = self.step2(FAKE_JOIN="approved")
+        self.assertEqual((self.cfg / "token").read_text().strip(), "mmt_joined", out)
+        self.assertIn("MUSTER_MIRROR_HOST=approved-name", self.mirror_env(), f"the approved name is not the host's\n{out}")
+        self.assertIn(f"MUSTER_MIRROR_URL={URL}", self.mirror_env())
+
+    def test_step2_join_without_a_token_on_an_older_hub_names_the_mint(self) -> None:
+        # The hub's release has no `muster host join`: the installer says to
+        # mint the token on the hub, and writes nothing.
+        self.joining()
+        (self.cfg / "token").unlink()
+        out = self.step2(FAKE_JOIN="none")
+        self.assertIn("mirror token create laptop", out)
+        self.assertFalse((self.cfg / "env").exists(), out)
+        self.assertNotIn("-token-file", self.calls(), "it ran the join on a binary that has none")
+
+    def test_step2_join_without_a_token_and_an_installer_without_approve_says_so(self) -> None:
+        self.reseal(lambda s: s.replace("# capabilities: join adopt approve", "# capabilities: join adopt", 1))
         self.joining()
         (self.cfg / "token").unlink()
         out = self.step2()

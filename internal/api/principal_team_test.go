@@ -227,6 +227,13 @@ var publicRouteTeamGuard = map[string]string{
 	// live team host waits for a manager (TestASecondTeamHostConnectionWaitsForAManager).
 	"GET /mirror/connect": guardMirrorToken,
 	"POST /mirror/ask":    guardMirrorToken,
+	// `muster host join` (host_join.go): starting and cancelling an attempt
+	// carry no identity; the wait hands over a token an owner's browser
+	// session minted as itself (POST /account/hosts/add/approve), and admit
+	// refuses that session to a team.
+	"POST /mirror/join":        guardNoIdentity,
+	"POST /mirror/join/cancel": guardNoIdentity,
+	"POST /mirror/join/wait":   guardMintedByASession,
 }
 
 const (

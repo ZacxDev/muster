@@ -368,7 +368,19 @@ those of the program it replaces:
 | command | is | notes |
 |---|---|---|
 | `muster server` | `muster-server` | the service, configured by environment only ([configuration.md](configuration.md)). Subcommands below |
-| `muster host` | `muster-mirror` | the host daemon for [mirrored sessions](mirroring.md): every flag (`-url`, `-interactive`, …, also spelled `--url`) and `ask`, `opencode`, `opencode-pair`, `agent-spawn-log` (also `spawn-log`) |
+| `muster host` | `muster-mirror` | the host daemon for [mirrored sessions](mirroring.md): every flag (`-url`, `-interactive`, …, also spelled `--url`) and `ask`, `join`, `opencode`, `opencode-pair`, `agent-spawn-log` (also `spawn-log`) |
+
+`muster host join <url>` (also `muster-mirror join <url>`) gets this machine
+its mirror token without the hub's terminal: it prints a code, an owner of
+that muster approves it in a browser on **Account → Hosts → Add a machine**,
+and the token is written to the token file (mode 600). It prints the approved
+host name as `host=<name>` on stdout and everything else on stderr.
+[mirroring.md](mirroring.md#join-a-machine-from-the-browser) has the flow
+and what protects it; `muster host join -h` has its flags (`-host`,
+`-token-file`, `-wait`, `-force`). Exit codes: 0 joined; 1 denied, expired,
+cancelled or failed; 2 usage; 3 the hub cannot do it (older, or its mirror is
+off: mint the token with `muster server mirror token create` instead); 4 not
+approved within `-wait` (run it again: it resumes the same code).
 
 A binary named `muster-server`, `muster-mirror` or `muster-migrate` (a
 symlink to `muster`, or the image's `/muster-server` and `/muster-migrate`)

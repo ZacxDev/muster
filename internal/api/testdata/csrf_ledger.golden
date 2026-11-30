@@ -103,6 +103,9 @@ cookie POST /account/credentials/openrouter
 cookie POST /account/credentials/openrouter/delete
 cookie POST /account/devices/pair
 cookie POST /account/devices/{id}/remove
+cookie POST /account/hosts/add
+cookie POST /account/hosts/add/approve
+cookie POST /account/hosts/add/deny
 cookie POST /account/notifications/codename
 cookie POST /account/notifications/tmux
 cookie POST /account/oidc/confirm
@@ -301,4 +304,7 @@ unauthenticated POST /login/app
 unauthenticated POST /login/app/redeem
 unauthenticated POST /logout
 unauthenticated POST /mirror/ask
+unauthenticated POST /mirror/join
+unauthenticated POST /mirror/join/cancel
+unauthenticated POST /mirror/join/wait
 unauthenticated POST /plugin/v1/pair

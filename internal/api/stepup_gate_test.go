@@ -84,7 +84,7 @@ func freshGateServer(t *testing.T) (*Server, http.Handler, *[]int64, *pairCodes)
 	var minted []int64
 	pc := &pairCodes{}
 	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Devices: pc, Users: stubUsers{},
-		Flows: runnerTokens{n: &pc.runners}})
+		Flows: runnerTokens{n: &pc.runners}, MirrorTokens: &fakeHostTokens{}})
 	return s, s.Handler(), &minted, pc
 }
 
@@ -113,6 +113,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"POST /account/devices/pair",
+		"POST /account/hosts/add/approve",
 		"POST /account/oidc/link",
 		"POST /account/tokens",
 		"POST /admin/invites",
@@ -177,6 +178,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		}},
 		{agentStartGate, "/agents/7/start", url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), "no agent provisioner wired")
+		}},
+		// Approving a joining machine (host_join.go): past the gate, a code
+		// that names no waiting machine is answered by the handler.
+		{hostJoinApproveGate, accountHostsApprove, url.Values{"code": {"AAAA-AAAA-AAAA"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), HostJoinNoCode)
 		}},
 	} {
 		covered[c.gate.route] = true

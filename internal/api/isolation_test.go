@@ -543,7 +543,17 @@ var isolationClasses = map[string]routeClass{
 	"GET /mirror/connect": classPublic,
 	// The AskUserQuestion hook's door: like the tunnel, a mirror token only.
 	"POST /mirror/ask": classPublic,
-	"POST /mirror/mcp": classMirrorHost,
+	// `muster host join` (host_join.go): an attempt is anonymous until an
+	// owner approves it; the wait reads only by the machine's own binding.
+	"POST /mirror/join":        classPublic,
+	"POST /mirror/join/wait":   classPublic,
+	"POST /mirror/join/cancel": classPublic,
+	// Account → Hosts: an owner's (admin's) session only.
+	"GET /account/hosts":              classAdminOnly,
+	"POST /account/hosts/add":         classAdminOnly,
+	"POST /account/hosts/add/approve": classAdminOnly,
+	"POST /account/hosts/add/deny":    classAdminOnly,
+	"POST /mirror/mcp":                classMirrorHost,
 	// A session's ask attachment, sent by its host (ask_media.go): the host's
 	// token, a session it lists; it names no object.
 	"POST /mirror/ask-attachments":   classMirrorHost,

@@ -391,9 +391,9 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
      `mi_save ROLE hub`
    - **Yes**: this machine joins it. Ask for the hub's `https://…` URL
      (`mi_save MUSTER_URL https://…`) and `mi_save ROLE join`. This machine
-     needs Tailscale (question 4 covers it) and a mirror token minted on the
-     hub: "Another machine" in Step 3 gets it, then Step 2 connects this
-     machine.
+     needs Tailscale (question 4 covers it). Step 2 connects it: it shows a
+     code that the person approves in a browser signed in to muster as an
+     owner ("Another machine" in Step 3). Nothing runs on the hub.
 2. *(hub only)* **Do you want muster on your phone, or other machines' sessions
    in it?** Yes adds Tailscale (Step 3): HTTPS on the person's own private
    network, which the phone needs for the app, notifications and the
@@ -475,7 +475,8 @@ installs the `muster` binary (checksum-verified) in `~/.local/bin`, with a
 with `muster doctor`. On a **joining** machine (`ROLE=join`), it installs only
 the binary, of the release the hub runs (a hub older than the one binary gets
 its own two programs, `muster-mirror` and the CLI), and connects this machine
-to the hub; it needs the mirror token from "Another machine" in Step 3 first.
+to the hub. With no mirror token here yet it prints an address and a code, and
+the person approves the code in the browser ("Another machine" in Step 3).
 Run again on a machine an older release set up, it replaces the separate
 `muster-mirror` program with the symlink and rewrites the service to run
 `muster host`. The `muster-mirror` name stays: Claude Code's ask hook runs
@@ -512,8 +513,13 @@ for want in $([ "${ROLE:-hub}" = join ] && echo join) ${ADOPT_MIRROR:+adopt}; do
     { echo "OLD INSTALLER: release $MUSTER_VERSION's install.sh cannot $want (see If this fails)"; exit 1; }
 done
 if [ "${ROLE:-hub}" = join ]; then
-  [ -s "$HOME/.config/muster-mirror/token" ] || { echo "NO TOKEN: get this machine's token first (Step 3, Another machine)"; exit 1; }
-  export MUSTER_JOIN_URL="$MUSTER_URL"
+  # No token yet: the installer asks the hub for an owner's approval of a code
+  # (an older one cannot: then the token is minted on the hub first).
+  [ -s "$HOME/.config/muster-mirror/token" ] || grep -Eq "^# capabilities:(.* )?approve( |\$)" install.sh ||
+    { echo "NO TOKEN: get this machine's token first (Step 3, Another machine, an older hub)"; exit 1; }
+  # It waits 45 seconds for the approval, then stops with JOIN PENDING and
+  # keeps the code, so you can pass the code on (see If this fails).
+  export MUSTER_JOIN_URL="$MUSTER_URL" MUSTER_JOIN_WAIT=45
 else
   [ -e "$MUSTER_DIR/.muster-install" ] || [ -e "$MUSTER_DIR/docker-compose.yml" ] || mi_save GUIDE_STARTED 1
 fi
@@ -546,6 +552,13 @@ for one) reports `SKIP`, never `FAIL`.
   `mi_set_version <it>`, and re-run this block.
 - `DOWNLOAD FAILED` or a checksum `FAILED`: re-run once (a partial download).
   A second mismatch: stop and tell the person.
+- `JOIN PENDING` (a joining machine): the lines above it show an address and
+  a code. Tell the person, word for word: open that address on any device
+  signed in to muster as an owner (Account → Hosts → Add a machine), enter
+  the code, check that the card shows this machine (its name and address),
+  and approve; muster may ask them to confirm it's them first. Then re-run
+  this block: it resumes the same code and finishes. If they denied it or it
+  expired (10 minutes), re-running shows a new code.
 - `OLD INSTALLER`: the release this guide chose predates joining or adopting
   muster-mirror settings. Stop and tell the person; do not install it another
   way. A guide downloaded from a release installs that release, which has both.
@@ -688,9 +701,16 @@ describes, for that proxy.
 
 ### Another machine
 
-Each machine has its own **mirror token**, minted on the hub. It lets that
-machine's `muster-mirror` connect, and nothing else. Run this on the **joining**
-machine, after its Step 0 and Step 1 (answer 1: yes). Skip it if
+On the **joining** machine run Step 0, Step 1 (answer 1: yes) and Step 2.
+Step 2 prints an address and a code and stops with `JOIN PENDING`. The person
+**approves the code**: they open the address in a browser signed in to muster
+as an owner (Account → Hosts → Add a machine), type the code, check that the
+card shows this machine, name it, and approve. Re-run Step 2: it collects this
+machine's own **mirror token** (it lets this machine's `muster host` connect,
+and nothing else) and connects. Nothing runs on the hub.
+
+**Only for a hub older than this** (Step 2 says `cannot add machines from the
+browser`, or `NO TOKEN`): the token is minted on the hub instead. Skip this if
 `~/.config/muster-mirror/token` already holds a token. Ask the person which way:
 
 **If you may reach the hub over `ssh`** (the person gives the hub's ssh name; put it in place of `HUB`):
@@ -725,11 +745,14 @@ Write the pasted token without echoing it:
 
 Then run **Step 2** on this machine: with `ROLE=join` it connects to the hub.
 
-**If this fails:** `MINT FAILED over ssh`: check `ssh HUB true` works without a
-password prompt, or use the paste way. A token the hub refuses (401 in Step 2):
-the token does not match a live token for this exact host name. On the hub,
-`… mirror token ls` shows each host; mint a new one (delete the old file
-first) and revoke the stale one with `… mirror token revoke <id>`.
+**If this fails:** the approval page says `Only an owner of this muster` or
+`takes an owner's browser sign-in`: an admin of that muster approves it, in a
+browser (an access key or the hook token cannot). `MINT FAILED over ssh`:
+check `ssh HUB true` works without a password prompt, or use the paste way. A
+token the hub refuses (401 in Step 2): on a current hub, Step 2 asks for a new
+approval by itself; on an older one, the token does not match a live token.
+On the hub, `… mirror token ls` shows each host; mint a new one (delete the
+old file first) and revoke the stale one with `… mirror token revoke <id>`.
 
 For a machine whose sessions should also appear in a **second** muster server
 (its own URL, its own account), see

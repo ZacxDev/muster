@@ -99,13 +99,21 @@ muster holds no SSH key, address or inbound route to the host, and the host hold
 no muster credential except its own token.
 
 ```sh
-# where the server runs (needs DATABASE_URL); the token is printed once
-muster-server mirror token create <host>      # also: mirror token ls, mirror token revoke <id>
-
 # on the host
 nix profile install github:ZacxDev/muster#muster   # muster, and muster-mirror (a symlink: muster host); or: go install ./cmd/muster-mirror
+muster host join https://muster-machine.example.com   # prints a code: an owner approves it in the browser
+muster host -url https://muster-machine.example.com -token-file ~/.config/muster-mirror/token
+```
+
+Or mint the token where the server runs, and put it in the token file by hand
+(the way before joining from the browser, and still the way for a script or a
+hub whose browser sign-in is off):
+
+```sh
+# where the server runs (needs DATABASE_URL); the token is printed once
+muster-server mirror token create <host>      # also: mirror token ls, mirror token revoke <id>
+# on the host
 install -D -m600 /dev/stdin ~/.config/muster-mirror/token  # paste the token
-muster-mirror -url https://muster-machine.example.com -token-file ~/.config/muster-mirror/token
 ```
 
 🔴 `-url` is muster's **main (machine) port** (`MUSTER_PORT`), never the public
@@ -130,6 +138,56 @@ when running under a systemd user unit, so the token never appears on a command
 line. If muster sits behind an auth proxy, `GET /mirror/connect` must bypass it:
 the route checks its own tokens. So must `POST /mirror/mcp` if you use the
 host's MCP endpoint for its Claude Code sessions ([attention.md](attention.md#mirrored-claude-code-sessions)).
+
+### Join a machine from the browser
+
+`muster host join <url>` (or `muster-mirror join <url>`) on the machine that
+wants to join asks muster for a code and prints it, with the address to approve
+at. An owner of that muster opens **Account → Hosts → Add a machine** in a
+browser, types the code, and sees what is asking: the name it proposes, the
+address it asked from and the program it says it is. The owner names the
+machine and approves (or denies). muster mints the host's mirror token **as
+that owner**, so the host is theirs, and hands it to the waiting command,
+which writes it to the token file (`-token-file`, else
+`MUSTER_MIRROR_TOKEN_FILE`, else `token` in muster-mirror's config directory;
+mode 600). `install.sh` with `MUSTER_JOIN_URL` and no token runs it for you.
+The flags are in `muster host join -h`.
+
+What protects it (the phone sign-in's design,
+[qr-sign-in.md](design/qr-sign-in.md), run for a host; the server's half is
+`internal/api/host_join.go`, the store `internal/hostjoin`):
+
+- **Only an owner's browser sign-in approves**, with a recent sign-in (the
+  step-up: muster asks "Confirm it's you" first). The shared hook token, an
+  access key, a device or an agent token cannot, and neither can a member:
+  minting a host token over any credential that merely reaches muster would
+  let that credential reach the owner's terminals.
+- **The code alone gets nothing.** The command also holds a 256-bit secret
+  that it never prints; the token goes only to a request carrying that
+  secret, so a code read off a screen or a shoulder cannot collect it.
+- **Once, and for 10 minutes.** A code is approved or denied once, its token
+  handed over once, and after 10 minutes it names nothing. Ctrl-C ends it at
+  once. With `-wait`, the command stops waiting and keeps the code; running
+  it again resumes the same code.
+- **Throttled.** Starting a code is limited per address, waiting on an
+  unknown secret per address, and typing codes that name nothing per owner.
+  At most 100 codes wait at once.
+- **Audited.** An approval (`host.join.approve`, naming the token) and a
+  denial (`host.join.deny`) are audit log rows, as the owner, with the
+  address, program, both names and the code's fingerprint (never the code).
+
+What it cannot stop: an owner who approves a code they did not start has let
+someone else's machine join. The card says to approve only a code you started
+yourself, on a machine in front of you, and shows where it came from.
+
+Joining is served on the main (machine) port like the rest of the mirror
+(`POST /mirror/join`, `/mirror/join/wait`, `/mirror/join/cancel`; the browser
+listener refuses them), and the approval on the browser address
+(`MUSTER_PUBLIC_URL`, which the command prints). Pending codes are kept in the
+server's memory: a restart forgets them, and the command says to run it again.
+Revoking a joined machine's token is the same as any other
+(`muster server mirror token revoke <id>`; Account → Hosts lists each key's
+id).
 
 ## What you see
 

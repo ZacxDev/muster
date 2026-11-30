@@ -10,6 +10,9 @@
 //
 //	muster-server mirror token create <host>
 //
+// or fetched by `muster host join <url>` once an owner approves its code in the
+// browser (join.go).
+//
 // Usage:
 //
 //	muster-mirror -url https://muster.example.com -token-file ~/.config/muster-mirror/token
@@ -251,6 +254,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if len(args) > 0 && (args[0] == "agent-spawn-log" || args[0] == "spawn-log") {
 		return runAgentSpawnLog(args[1:], getenv, stdout, stderr)
 	}
+	// `muster host join <url>`: get this machine's token by an owner's
+	// approval in the browser (join.go).
+	if len(args) > 0 && args[0] == "join" {
+		return runJoin(args[1:], getenv, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("muster-mirror", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	envBool := func(k string) bool { v := getenv(k); return v == "1" || strings.EqualFold(v, "true") }
@@ -328,7 +336,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// newer or older release had), or a typo: refused, never run as the
 	// daemon it would otherwise start.
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "muster-mirror: unknown command or argument %q (subcommands: ask, opencode, opencode-pair, agent-spawn-log; see -h)\n", fs.Arg(0))
+		fmt.Fprintf(stderr, "muster-mirror: unknown command or argument %q (subcommands: ask, join, opencode, opencode-pair, agent-spawn-log; see -h)\n", fs.Arg(0))
 		return 2
 	}
 	if *version {

@@ -30,6 +30,22 @@ func DefaultMCPSecretFile() string {
 	return MCPSecretFileIn(dir)
 }
 
+// TokenFileName is the host's mirror token, in muster-mirror's config
+// directory: where `muster host join` writes it unless told otherwise
+// (install.sh writes $HOME/.config/muster-mirror/token and passes it).
+const TokenFileName = "token"
+
+// DefaultTokenFile is where `muster host join` writes the token when
+// -token-file / MUSTER_MIRROR_TOKEN_FILE does not say: under
+// os.UserConfigDir(). "" when there is no user config directory.
+func DefaultTokenFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "muster-mirror", TokenFileName)
+}
+
 // UsagePingFileName is muster-mirror's usage ping state — its random install
 // id and last attempt (internal/usageping; docs/usage-ping.md) — in its
 // config directory.

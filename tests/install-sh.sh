@@ -291,4 +291,48 @@ as "$U4" '~/.local/bin/muster-mirror -version' | grep -q '^muster-mirror 0\.0\.0
 curl -fsS -H "Authorization: Bearer $otok" http://127.0.0.1:8105/mirror/host | grep -q '"online":true' || fail "the old installer's machine is not connected"
 as "$U4" 'systemctl --user disable --now muster-mirror.service' >/dev/null 2>&1 || true
 echo "ok   release $OLD_RELEASE's install.sh joins this hub: the legacy archive's one binary runs as muster-mirror and connects"
+
+# --- joining FROM THE BROWSER (docs/design/three-components.md, PR 4) -----------
+# No token on the machine: install.sh runs `muster host join`, which prints a
+# code and waits. The shared hook token cannot approve it (401, nothing
+# minted); the hub's operator, signed in with the password, approves the code
+# on Account → Hosts under another name; the token arrives, the service runs
+# under the approved name, and it connects.
+U5=muster-install-browserjoin
+fresh_user "$U5"
+as "$U5" 'tmux new-session -d -s browser-join-session "sleep 3600"'
+one_liner "$U5" "MUSTER_JOIN_URL=http://localhost:8105 MUSTER_MIRROR_HOST=proposed MUSTER_MIRROR_INTERACTIVE=0" > /tmp/install-10.log 2>&1 &
+jpid=$!
+code=""
+for _ in $(seq 120); do
+  code="$(grep -Eo '\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b' /tmp/install-10.log | head -n 1 || true)"
+  [ -n "$code" ] && break
+  kill -0 "$jpid" 2>/dev/null || break
+  sleep 1
+done
+[ -n "$code" ] || { cat /tmp/install-10.log; fail "the joining install.sh printed no code"; }
+grep -qF 'http://localhost:8105/account/hosts' /tmp/install-10.log || { cat /tmp/install-10.log; fail "the joining install.sh did not say where to approve"; }
+secrets="$(mktemp -d)"; chmod 700 "$secrets"
+as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret ui-password' > "$secrets/pw"
+as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret hook-token' |
+  sed 's/^/Authorization: Bearer /' > "$secrets/hook"
+approve() { curl -s -o "$secrets/approve.html" -w '%{http_code}' -H 'Origin: http://localhost:8105' "$@" \
+  --data-urlencode "code=$code" --data-urlencode "host=browser-joiner" http://localhost:8105/account/hosts/add/approve; }
+rc="$(approve -H @"$secrets/hook")"
+[ "$rc" = 401 ] || fail "the hook token's approval answered $rc, want 401"
+curl -fsS -o /dev/null -c "$secrets/jar" -H 'Origin: http://localhost:8105' --data-urlencode "password@$secrets/pw" http://localhost:8105/login ||
+  fail "the operator could not sign in"
+rc="$(approve -b "$secrets/jar")"
+[ "$rc" = 200 ] || { cat "$secrets/approve.html"; fail "the operator's approval answered $rc, want 200"; }
+wait "$jpid" || { cat /tmp/install-10.log; fail "the browser join's install.sh exited non-zero"; }
+cat /tmp/install-10.log
+rm -rf "$secrets"
+[ "$(as "$U5" 'systemctl --user is-active muster-mirror.service')" = active ] || fail "the browser-joined machine's muster-mirror.service is not active"
+[ "$(as "$U5" "grep -cx 'MUSTER_MIRROR_HOST=browser-joiner' ~/.config/muster-mirror/env")" = 1 ] || fail "the settings do not name the approved host"
+[ "$(as "$U5" 'stat -c %a ~/.config/muster-mirror/token')" = 600 ] || fail "the joined token file is not mode 600"
+btok="$(as "$U5" 'cat ~/.config/muster-mirror/token')"
+curl -fsS -H "Authorization: Bearer $btok" http://127.0.0.1:8105/mirror/host | grep -q '"online":true' || fail "the browser-joined machine is not connected"
+grep -q 'PASS  this-host' /tmp/install-10.log || fail "the browser-joined machine's doctor did not PASS this-host"
+as "$U5" 'systemctl --user disable --now muster-mirror.service' >/dev/null 2>&1 || true
+echo "ok   joined from the browser: the hook token refused, the operator's approval delivered the token, connected as the approved name"
 echo "install-sh: PASS"

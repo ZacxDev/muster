@@ -51,10 +51,14 @@ var unauthenticatedWriteReasons = map[string]string{
 		"same-origin checked in the handler",
 	"POST /auth/qr": "sign in with the muster app, the phone: a signed-out phone is only shown a sign-in link; a signed-in " +
 		"one goes through requireSession and requireSameOrigin (requireOperatorWrite) before anything is read or written",
-	"POST /plugin/v1/pair":  "a plugin with no token asks to pair; it only waits for its owner's approval",
-	"POST /mirror/ask":      "the mirror plugin authenticates its own host token; no cookie is read",
-	"POST /api/device/pair": "the single-use pairing code is the authority; no cookie is read",
-	"/llm/":                 "refused 404 before any credential is read",
+	"POST /plugin/v1/pair": "a plugin with no token asks to pair; it only waits for its owner's approval",
+	"POST /mirror/ask":     "the mirror plugin authenticates its own host token; no cookie is read",
+	"POST /mirror/join": "`muster host join`: a machine with no token starts a join attempt; no cookie is read, and " +
+		"only an owner's fresh browser session approves it (POST /account/hosts/add/approve)",
+	"POST /mirror/join/wait":   "`muster host join`: the joining machine waits by its own binding (a 256-bit secret); no cookie is read",
+	"POST /mirror/join/cancel": "`muster host join`: the joining machine gives up its attempt by its binding; no cookie is read",
+	"POST /api/device/pair":    "the single-use pairing code is the authority; no cookie is read",
+	"/llm/":                    "refused 404 before any credential is read",
 }
 
 func isPublicForTest(p string) bool {

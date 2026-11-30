@@ -1,0 +1,292 @@
+package hostjoin
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/attemptcode"
+)
+
+// clock is a settable clock for the store.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newStore() (*Store, *clock) {
+	c := &clock{t: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)}
+	return New(c.now), c
+}
+
+// mintAs is a Mint that hands out tok as token id.
+func mintAs(tok string, id int64, calls *int) Mint {
+	return func(string) (string, int64, error) {
+		if calls != nil {
+			*calls++
+		}
+		return tok, id, nil
+	}
+}
+
+func create(t *testing.T, s *Store) (code, binding string, a Attempt) {
+	t.Helper()
+	code, binding, a, err := s.Create("198.51.100.7", "muster/1.2.3 (linux/amd64)", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := attemptcode.Normalize(code); !ok || !BindingShapeOK(binding) {
+		t.Fatalf("create minted code %q binding %q", code, binding)
+	}
+	return code, binding, a
+}
+
+// TestTheCodeAloneCollectsNothing: the token goes only to a wait that holds
+// the attempt's own binding — never to the code, another attempt's binding or
+// a well-shaped invented one.
+func TestTheCodeAloneCollectsNothing(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	_, other, _ := create(t, s)
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_secret", 7, nil)); err != nil {
+		t.Fatal(err)
+	}
+	invented := BindingPrefix + strings.Repeat("A", encodedLen)
+	for _, b := range []string{code, invented, "", "mhj_short"} {
+		if r, _, err := s.Wait(context.Background(), b, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
+			t.Fatalf("wait with %q: %+v %v; want ErrNotFound and no token", b, r, err)
+		}
+	}
+	// Another attempt's binding reads ITS attempt (pending), never this token.
+	if r, _, err := s.Wait(context.Background(), other, 0); err != nil || r.State != StatePending || r.Token != "" {
+		t.Fatalf("another attempt's binding: %+v %v; want its own pending state", r, err)
+	}
+	r, a, err := s.Wait(context.Background(), binding, 0)
+	if err != nil || r.State != StateApproved || r.Token != "mmt_secret" || r.Host != "laptop" || a.TokenID != 7 {
+		t.Fatalf("the bound wait: %+v %+v %v; want the token", r, a, err)
+	}
+}
+
+// TestATokenIsHandedOverOnce: a second wait on the same binding reads
+// nothing, and a second approval of the code is refused.
+func TestATokenIsHandedOverOnce(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	calls := 0
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_secret", 7, &calls)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_other", 8, &calls)); !errors.Is(err, ErrNotFound) || calls != 1 {
+		t.Fatalf("a second approval: %v, %d mints; want ErrNotFound and one mint", err, calls)
+	}
+	if _, err := s.Deny(code); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a denial after the approval: %v; want ErrNotFound", err)
+	}
+	if r, _, _ := s.Wait(context.Background(), binding, 0); r.Token != "mmt_secret" {
+		t.Fatalf("first wait: %+v", r)
+	}
+	if r, _, err := s.Wait(context.Background(), binding, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
+		t.Fatalf("second wait: %+v %v; want ErrNotFound", r, err)
+	}
+	if _, err := s.Lookup(code); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a used code still looks up: %v", err)
+	}
+	if s.Live() != 0 {
+		t.Fatalf("%d attempts held after the hand-over", s.Live())
+	}
+}
+
+// TestAnAttemptExpires: past TTL the code neither looks up nor approves, the
+// wait reads expired, and an approved, uncollected attempt is reported by the
+// sweep (its token was never handed over).
+func TestAnAttemptExpires(t *testing.T) {
+	s, c := newStore()
+	code, binding, _ := create(t, s)
+	c.add(TTL - time.Second)
+	if _, err := s.Lookup(code); err != nil {
+		t.Fatalf("CONTROL: a second before expiry the code does not look up: %v", err)
+	}
+	c.add(time.Second)
+	if _, err := s.Lookup(code); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an expired code looks up: %v", err)
+	}
+	calls := 0
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_x", 1, &calls)); !errors.Is(err, ErrNotFound) || calls != 0 {
+		t.Fatalf("an expired code approves: %v (%d mints)", err, calls)
+	}
+	if r, _, err := s.Wait(context.Background(), binding, time.Hour); err != nil || r.State != StateExpired {
+		t.Fatalf("the wait on an expired attempt: %+v %v; want expired", r, err)
+	}
+
+	code2, _, _ := create(t, s)
+	if _, err := s.Approve(code2, 1, "laptop", mintAs("mmt_y", 9, nil)); err != nil {
+		t.Fatal(err)
+	}
+	c.add(TTL)
+	ab := s.Sweep()
+	if len(ab) != 1 || ab[0].TokenID != 9 || s.Live() != 0 {
+		t.Fatalf("sweep: %+v (%d live); want the approved, uncollected attempt reported", ab, s.Live())
+	}
+}
+
+// TestADenialIsToldAndForgotten.
+func TestADenialIsToldAndForgotten(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	if _, err := s.Deny(code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_x", 1, nil)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a denied code approves: %v", err)
+	}
+	if r, _, _ := s.Wait(context.Background(), binding, 0); r.State != StateDenied || r.Token != "" {
+		t.Fatalf("wait after deny: %+v", r)
+	}
+	if r, _, err := s.Wait(context.Background(), binding, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second wait after deny: %+v %v", r, err)
+	}
+}
+
+// TestACancelledCodeCannotBeApproved: the machine gave up, so the code stops
+// working at once.
+func TestACancelledCodeCannotBeApproved(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	if _, err := s.Cancel(binding); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lookup(code); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a cancelled code looks up: %v", err)
+	}
+	if _, err := s.Cancel(binding); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a second cancel: %v", err)
+	}
+}
+
+// TestTheCodeIsTypedLoosely: a code typed in lower case, without dashes or
+// with Crockford's look-alikes names the same attempt.
+func TestTheCodeIsTypedLoosely(t *testing.T) {
+	s, _ := newStore()
+	code, _, a := create(t, s)
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	got, err := s.Lookup(typed)
+	if err != nil || got.ID != a.ID || got.Host != "laptop" || got.IP != "198.51.100.7" {
+		t.Fatalf("lookup %q: %+v %v", typed, got, err)
+	}
+	if got.Fingerprint == "" || got.Fingerprint != Fingerprint(typed) {
+		t.Fatalf("fingerprint %q, want %q", got.Fingerprint, Fingerprint(typed))
+	}
+}
+
+// TestAFailedMintLeavesTheAttemptPending.
+func TestAFailedMintLeavesTheAttemptPending(t *testing.T) {
+	s, _ := newStore()
+	code, _, _ := create(t, s)
+	boom := errors.New("boom")
+	if _, err := s.Approve(code, 1, "laptop", func(string) (string, int64, error) { return "", 0, boom }); !errors.Is(err, boom) {
+		t.Fatalf("approve: %v", err)
+	}
+	if _, err := s.Lookup(code); err != nil {
+		t.Fatalf("after a failed mint the code no longer looks up: %v", err)
+	}
+	if _, err := s.Approve(code, 0, "laptop", mintAs("x", 1, nil)); !errors.Is(err, ErrNoApprover) {
+		t.Fatalf("an approval with no approver: %v", err)
+	}
+}
+
+// TestACancelDuringTheMintDropsTheToken: the machine gives up while the
+// approval's mint runs; the token is never handed over, and the approval
+// reports it (ErrNotFound with the token's id).
+func TestACancelDuringTheMintDropsTheToken(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	a, err := s.Approve(code, 1, "laptop", func(string) (string, int64, error) {
+		if _, err := s.Cancel(binding); err != nil {
+			t.Errorf("cancel during the mint: %v", err)
+		}
+		return "mmt_orphan", 5, nil
+	})
+	if !errors.Is(err, ErrNotFound) || a.TokenID != 5 {
+		t.Fatalf("approve: %+v %v; want ErrNotFound naming token 5", a, err)
+	}
+	if r, _, err := s.Wait(context.Background(), binding, 0); r.Token != "" || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("wait: %+v %v", r, err)
+	}
+}
+
+// TestTheStoreIsBounded: past MaxLive live attempts, Create refuses; an
+// expired one frees its place.
+func TestTheStoreIsBounded(t *testing.T) {
+	s, c := newStore()
+	for i := 0; i < MaxLive; i++ {
+		create(t, s)
+	}
+	if _, _, _, err := s.Create("ip", "ua", "h"); !errors.Is(err, ErrFull) {
+		t.Fatalf("create past MaxLive: %v; want ErrFull", err)
+	}
+	c.add(TTL)
+	if _, _, _, err := s.Create("ip", "ua", "h"); err != nil {
+		t.Fatalf("create after the others expired: %v", err)
+	}
+}
+
+// TestAWaitWakesOnTheApproval: a wait held on a pending attempt returns the
+// token as soon as the approval lands — the approval, not a timer, ends it.
+func TestAWaitWakesOnTheApproval(t *testing.T) {
+	s := New(nil)
+	code, binding, _ := create(t, s)
+	got := make(chan Result, 1)
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		r, _, _ := s.Wait(context.Background(), binding, time.Hour)
+		got <- r
+	}()
+	<-started
+	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_secret", 7, nil)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-got:
+		if r.State != StateApproved || r.Token != "mmt_secret" {
+			t.Fatalf("woken wait: %+v", r)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the held wait did not wake on the approval")
+	}
+}
+
+// TestAHeldWaitEndsWithItsContext.
+func TestAHeldWaitEndsWithItsContext(t *testing.T) {
+	s := New(nil)
+	_, binding, _ := create(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r, _, err := s.Wait(ctx, binding, time.Hour)
+	if !errors.Is(err, context.Canceled) || r.State != StatePending {
+		t.Fatalf("wait on a cancelled context: %+v %v", r, err)
+	}
+}
+
+// TestDetailsAreClipped: the machine's claims are bounded and carry no
+// control characters (they are shown on a page).
+func TestDetailsAreClipped(t *testing.T) {
+	s, _ := newStore()
+	_, _, a, err := s.Create("ip", "ua\x1b[31m"+strings.Repeat("x", 500), "h\nx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len([]rune(a.Agent)) != MaxAgentLen || strings.ContainsAny(a.Agent+a.Host, "\x1b\n") {
+		t.Fatalf("details not clipped: %q %q", a.Agent, a.Host)
+	}
+}
