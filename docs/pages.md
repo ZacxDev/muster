@@ -441,17 +441,28 @@ an asset.
 
 ### Links in a markdown block
 
-`[text](url)` is a link when `url` is an `http(s)` address or a **path on
-this server**: one `/` and then the path, such as `/pages/12/view` (another
-of your pages), `/tasks?x=1` or `/a#b`. Every other address is shown as the
-text it was written as: `//host/…` and `/\host…` (a browser reads each as
-another host), `javascript:`, `data:`, `mailto:` and every other scheme, and a
-path without its leading `/`. A bare address in the text is linked only when
-it is `http(s)`; a bare `/path` stays text. A link opens in a new tab — in
-your own view, in a session's panel and through a share link alike, since all
-three draw the page in the same frame ([what a viewer
-sees](#what-a-viewer-sees)). Chat messages, task bodies and comments are drawn
-by the same renderer and follow the same rules.
+`[text](url)` is a link when `url` is an `http(s)` address or a **path that
+names one of this server's own screens**: one `/`, then a path whose first
+segment is a route muster serves to a browser, such as `/pages/12/view`
+(another of your pages), `/tasks?x=1` or `/attention`. The set of first
+segments is not written down anywhere: the server derives it from its own
+route list (every `GET` route, minus `/api` and the machine-only routes the
+browser listener refuses), so a path like `/usr/src/notes.md` or
+`/owner/repo/pull/3` is not a link. Every other address is shown as the text
+it was written as: `//host/…` and `/\host…` (a browser reads each as another
+host), `javascript:`, `data:`, `mailto:` and every other scheme, and a path
+without its leading `/`. A bare address in the text is linked only when it is
+`http(s)`; a bare `/path` stays text. Chat messages, asks, task bodies and
+comments are drawn by the same renderer and follow the same rules — except
+text that came from another site: a referenced task's body and its upstream
+comments, a reply queued to go upstream, and a plugin's message or draft on an
+ask card never link a `/path`, since it names a page of that site.
+
+A click on a link opens it in a **new tab**, in your own view, in a session's
+panel and through a share link alike (all three draw the page in the same
+frame). The page's frame cannot open a window itself: it hands the click to
+muster's page, which opens the address only if it is an `http(s)` URL or a
+path naming one of muster's screens, and drops anything else.
 
 A path names this server for everyone who reads the page, a link's viewer
 included — and `/pages/12/view` is **your** view of that page, behind
@@ -1175,7 +1186,7 @@ display name, when set; no muster mark) and the page's title in [one slim
 header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly:
 
 ```
-Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 X-Content-Type-Options: nosniff
 X-Frame-Options: SAMEORIGIN
 Referrer-Policy: no-referrer
@@ -1186,11 +1197,11 @@ Cache-Control: no-store
 
 The `sandbox` is an HTTP header, so the page has an opaque origin even when
 it is opened directly: its script is never muster's, cannot read a muster
-cookie, and its requests carry `Origin: null`. A link in the page opens in a
-new tab, unsandboxed (`allow-popups allow-popups-to-escape-sandbox`); page
-script still cannot navigate the viewer's own tab away (no
-`allow-top-navigation` of any kind), and can open a new tab only from the
-viewer's click (the browser's popup blocking). It reaches muster only by
+cookie, and its requests carry `Origin: null`. The page cannot open a window
+or navigate the viewer's tab (no `allow-popups`, no `allow-top-navigation` of
+any kind). A click on a link in it is sent to the parent, which opens the
+address in a new tab only if it is an `http(s)` URL or a path naming one of
+muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only by
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the

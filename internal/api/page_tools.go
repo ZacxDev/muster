@@ -123,7 +123,7 @@ func pageBlocksSchema() map[string]any {
 			"page_asset_upload and write its ref (asset:<id>) where its address goes — ![what it shows](asset:<id>) in markdown, src=\"asset:<id>\" in html. " +
 			"A small image may instead be inline: in markdown only as ![what it shows](data:image/png;base64,...) (png, jpeg, webp or gif); in html as any data: URI. " +
 			"No other markdown image is drawn (an http(s) address or an SVG shows as text). " +
-			"A markdown link [text](url) is drawn for an http(s) url or a path on this server such as /pages/12/view (another page's owner view); any other url shows as text. " +
+			"A markdown link [text](url) is drawn for an http(s) url or a path naming one of this server's screens such as /pages/12/view (another page's owner view) or /tasks/7; any other url (a file path, another site's path) shows as text. A click opens it in a new tab. " +
 			"A share link's viewer who is not signed in cannot open a /pages/N/view path: to send them another page, link that page's share link. " +
 			"Limits: the whole page " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB as JSON, " + strconv.Itoa(pages.MaxBlocks) + " blocks, a markdown block " +
 			strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) + " KiB, a review " + strconv.Itoa(pages.MaxReviewItems) +

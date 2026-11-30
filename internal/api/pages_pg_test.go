@@ -248,7 +248,7 @@ func assertContentHeaders(t *testing.T, w *httptest.ResponseRecorder, where stri
 	}
 	// Spelled out once more, independent of the package's own table: the
 	// sandbox without allow-same-origin, and no network.
-	if csp := w.Header().Get("Content-Security-Policy"); csp != "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "+
+	if csp := w.Header().Get("Content-Security-Policy"); csp != "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "+
 		"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'" {
 		t.Errorf("%s: CSP = %q", where, csp)
 	}
@@ -340,7 +340,7 @@ func TestAPageFromCreationToAStrangersResponse(t *testing.T) {
 		}
 	}
 	shell := w.Body.String()
-	for _, want := range []string{`src="` + pages.LinkPath(token) + `/content" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"`, `<script nonce="` + m[1] + `">`,
+	for _, want := range []string{`src="` + pages.LinkPath(token) + `/content" sandbox="allow-scripts allow-forms"`, `<script nonce="` + m[1] + `">`,
 		`data-page-title title="Launch date">Launch date</span>`} {
 		if !strings.Contains(shell, want) {
 			t.Errorf("the shell lacks %q", want)
@@ -780,7 +780,7 @@ func TestTheOwnersScreenSharesShowsAndRevokesLinks(t *testing.T) {
 	w := f.get(t, "/pages/"+sid+"/versions/1/content", f.ownerHdr())
 	assertContentHeaders(t, w, "the owner's view's content")
 	pv := f.get(t, "/pages/"+sid+"/view", f.ownerHdr())
-	if pv.Code != http.StatusOK || !strings.Contains(pv.Body.String(), `src="/pages/`+sid+`/versions/1/content" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"`) ||
+	if pv.Code != http.StatusOK || !strings.Contains(pv.Body.String(), `src="/pages/`+sid+`/versions/1/content" sandbox="allow-scripts allow-forms"`) ||
 		!strings.Contains(pv.Body.String(), `base="/pages/`+sid+`/versions/1"`) {
 		t.Fatalf("the owner's view: %d %s", pv.Code, pv.Body.String())
 	}

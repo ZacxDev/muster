@@ -13,7 +13,7 @@ import (
 // a missing sandbox) is a red test, not a review comment.
 func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	want := map[string]string{
-		"Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+		"Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
 			"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
 		"X-Content-Type-Options":       "nosniff",
 		"X-Frame-Options":              "SAMEORIGIN",
@@ -42,13 +42,13 @@ func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	}
 }
 
-// TestThePageFrameOpensLinksInANewTabButNeverMovesTheViewersTab pins the
-// content's sandbox flags, in BOTH places a browser reads them (the frame's
-// attribute and the header; it applies their intersection): exactly scripts,
-// forms and unsandboxed new tabs. Each forbidden flag is its own check, so a
-// mutant that adds one names it.
-func TestThePageFrameOpensLinksInANewTabButNeverMovesTheViewersTab(t *testing.T) {
-	const want = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+// TestThePageFrameHasNoWindowOfItsOwn pins the content's sandbox flags in
+// BOTH places a browser reads them (the frame's attribute and the header; it
+// applies their intersection): exactly scripts and forms. A link opens through
+// the shell (pageOpenJS), never by a popup flag; each forbidden flag is its
+// own check, so a mutant that adds one names it.
+func TestThePageFrameHasNoWindowOfItsOwn(t *testing.T) {
+	const want = "allow-scripts allow-forms"
 	m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
 		Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"}))
 	if m == nil {
@@ -57,17 +57,14 @@ func TestThePageFrameOpensLinksInANewTabButNeverMovesTheViewersTab(t *testing.T)
 	csp := ContentHeaders()["Content-Security-Policy"]
 	header := strings.TrimPrefix(strings.SplitN(csp, ";", 2)[0], "sandbox ")
 	for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
-		flags := " " + got + " "
-		for _, need := range []string{"allow-popups", "allow-popups-to-escape-sandbox"} {
-			if !strings.Contains(flags, " "+need+" ") {
-				t.Errorf("%s lacks %s: a link in a page cannot open its new tab (%q)", where, need, got)
-			}
+		if strings.Contains(got, "allow-popups") {
+			t.Errorf("%s lets page script open windows (allow-popups*): links open through the shell (%q)", where, got)
 		}
 		if strings.Contains(got, "allow-top-navigation") {
 			t.Errorf("%s allows top navigation: page script could move the viewer's tab away (%q)", where, got)
 		}
 		for _, never := range []string{"allow-same-origin", "allow-modals", "allow-downloads"} {
-			if strings.Contains(flags, " "+never+" ") {
+			if strings.Contains(" "+got+" ", " "+never+" ") {
 				t.Errorf("%s has %s (%q)", where, never, got)
 			}
 		}
@@ -282,7 +279,9 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the SDK lacks %q", want)
 		}
 	}
-	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 3 {
+	// Four ways onto the port: send, scroll, viewer and a link's open
+	// (linkOpen, TestTheSDKSendsALinksClickToTheShell).
+	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 4 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")
 	}
 	for _, gone := range []string{"userActivation", "isActive", "act:", ".act", ".map(", "SLICE", "MAP"} {
@@ -308,7 +307,7 @@ func TestTheShellRelaysOnlyOnItsPort(t *testing.T) {
 	for _, want := range []string{
 		`if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;`,
-		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else relay(m);};`,
+		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else relay(m);};`,
 		`function reply(ok,x){port.postMessage(`,
 	} {
 		if !strings.Contains(js, want) {
@@ -537,7 +536,7 @@ func TestTheShellHidesItsHeaderOnlyByTheRules(t *testing.T) {
 func TestTheShellDrawsBrandingAndTheSandboxedFrame(t *testing.T) {
 	out := Shell(ShellView{Title: `T <x>`, BrandName: `Acme <b>`, BrandLogo: "/brand/logo.png?v=e1", FrameSrc: "/s/TOKEN/content", Base: "/s/TOKEN", Nonce: "N1"})
 	for _, want := range []string{`<img src="/brand/logo.png?v=e1" alt="" data-brand-logo>`, `data-brand-name>Acme &lt;b&gt;</span>`,
-		`<span class="t" data-page-title title="T &lt;x&gt;">T &lt;x&gt;</span>`, `src="/s/TOKEN/content" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"`,
+		`<span class="t" data-page-title title="T &lt;x&gt;">T &lt;x&gt;</span>`, `src="/s/TOKEN/content" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"`,
 		`<script nonce="N1">`, `<meta name="referrer" content="no-referrer">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("shell lacks %q", want)

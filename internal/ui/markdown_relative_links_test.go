@@ -3,7 +3,15 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/siteroutes"
 )
+
+// The route set a site-relative link may name. In the server it is derived
+// from the route registration (internal/api site_routes.go,
+// TestTheLinkableRoutesAreTheServersOwn); this package cannot load that, so
+// its tests install a fixed set.
+func init() { siteroutes.Set([]string{"agents", "attention", "pages", "s", "tasks"}) }
 
 // relAnchor is mdAnchor's markup for href and label, spelled out literally
 // (not by calling mdAnchor), so a change to the anchor's shape is a red test
@@ -21,11 +29,9 @@ func TestASiteRelativeLinkIsAnAnchor(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"a page's view", "[the plan](/pages/71/view)", relAnchor("/pages/71/view", "the plan")},
 		{"a query", "[open](/tasks?x=1)", relAnchor("/tasks?x=1", "open")},
-		{"a fragment", "[jump](/a#b)", relAnchor("/a#b", "jump")},
+		{"a fragment", "[jump](/tasks#b)", relAnchor("/tasks#b", "jump")},
+		{"a route alone", "[all](/pages)", relAnchor("/pages", "all")},
 		{"& and # escaped in the href", "[q](/tasks?a=1&b=2#c)", relAnchor("/tasks?a=1&amp;b=2#c", "q")},
-		// A percent-encoded slash is a PATH: a browser's URL parser never
-		// decodes %2F, so this resolves to <this host>/%2F%2Fevil.example.
-		{"an encoded slash stays a path", "[p](/%2F%2Fevil.example)", relAnchor("/%2F%2Fevil.example", "p")},
 		{"the label keeps its emphasis", "[*see* it](/pages/3/view)", relAnchor("/pages/3/view", "<em>see</em> it")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -69,8 +75,14 @@ func TestALinkThatLeavesThisHostOrIsNotWebStaysText(t *testing.T) {
 		{"a bare / is not a link", "[x](/)", "[x](/)"},
 		// Not \x01: that is ask text's token separator, which mdLinkify refuses
 		// on its own, so it could not show this check working.
-		{"a control character is refused", "[x](/a\x02b)", "[x](/a\x02b)"},
-		{"DEL is refused", "[x](/a\x7fb)", "[x](/a\x7fb)"},
+		{"a control character is refused", "[x](/pages/a\x02b)", "[x](/pages/a\x02b)"},
+		{"DEL is refused", "[x](/pages/a\x7fb)", "[x](/pages/a\x7fb)"},
+		{"a path muster serves no route for (a file path)", "[f](/usr/src/x/render.go)", "[f](/usr/src/x/render.go)"},
+		{"a path muster serves no route for (another site's)", "[pr](/owner/repo/pull/3)", "[pr](/owner/repo/pull/3)"},
+		// A percent-encoded slash never reaches another host (the URL parser
+		// never decodes %2F), and its first segment is no route.
+		{"an encoded first segment is no route", "[p](/%2F%2Fevil.example)", "[p](/%2F%2Fevil.example)"},
+		{"a route's name inside a segment is not the route", "[p](/pagesx/1)", "[p](/pagesx/1)"},
 		{"a relative path is not a path", "[x](pages/71/view)", "[x](pages/71/view)"},
 	} {
 		out := markdownHTML(c.in)

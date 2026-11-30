@@ -9,6 +9,7 @@ import (
 
 	g "maragu.dev/gomponents"
 
+	"github.com/ZacxDev/muster/internal/siteroutes"
 	"github.com/ZacxDev/muster/internal/textplain"
 )
 
@@ -31,7 +32,7 @@ import (
 // Supported: bold (**x**), italic (*x* / _x_, the `_` form never intra-word), inline code (`x`), fenced code
 // blocks (```lang … ```), blockquotes (> …), bullet lists (- / *), ordered
 // lists (1.), ATX headings (# … ######), thematic breaks (--- / *** / ___),
-// links ([text](url) — url http(s) or a site-relative /path), bare http(s) URL
+// links ([text](url) — url http(s) or a /path naming a muster route), bare http(s) URL
 // autolinks (never a bare /path), GFM pipe tables, and paragraphs.
 // Anything else degrades to escaped paragraph text — never to raw HTML.
 
@@ -417,31 +418,14 @@ func mdUnderCloses(s string, j int) bool {
 	return true
 }
 
-// mdSiteRelative reports whether href (already mdEscape'd) is a SITE-RELATIVE
-// path: exactly one `/`, then a character that is neither `/` nor `\`, and no
-// control character anywhere. Such an href resolves against the document's own
-// host, whatever page it is drawn on.
-//
-// 🔴 THE SECOND CHARACTER IS THE WHOLE GUARD. A browser reads `//host/x` as
-// protocol-relative (another host, this scheme), and for http(s) it reads `\` as
-// `/`, so `/\host` is `//host` too. Past the second character nothing can leave
-// the origin: the URL parser has settled the host by then, so `/..//x` is a PATH
-// of this host, and a percent-encoded `/%2F%2Fhost` stays a path (the parser
-// never decodes %2F). Tab and newline, which a browser strips from a URL before
-// parsing (so `/<tab>/host` would be `//host`), cannot reach here: mdLink's URL
-// group excludes whitespace; the control-character check is the backstop for
-// any other C0/DEL byte. A bare `/` is not a link.
-func mdSiteRelative(href string) bool {
-	if len(href) < 2 || href[0] != '/' || href[1] == '/' || href[1] == '\\' {
-		return false
-	}
-	for i := 0; i < len(href); i++ {
-		if c := href[i]; c < 0x20 || c == 0x7f {
-			return false
-		}
-	}
-	return true
-}
+// mdSiteRelative reports whether href (already mdEscape'd) is a path on this
+// server that names one of muster's own routes: siteroutes.IsPath, the ONE
+// rule (exactly one `/`, then neither `/` nor `\`, no control character, and a
+// first segment the server registers as a browser route). /pages/12/view is a
+// link; /usr/src/x and /owner/repo/pull/3 are not, since muster serves no
+// such route. Escaping cannot change the answer: it only rewrites & < > " ',
+// none of which is in a route's first segment.
+func mdSiteRelative(href string) bool { return siteroutes.IsPath(href) }
 
 // mdLinkify turns `[text](url)` into an anchor — but ONLY for an http(s) URL or a
 // site-relative path (mdSiteRelative). The input is already mdEscape'd, so

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/siteroutes"
 )
 
 // ---------------------------------------------------------------------------
@@ -31,18 +33,14 @@ import (
 // the SAME constant: a browser applies the intersection of the two, so a flag
 // in only one of them is a flag the page does not have.
 //
-// allow-popups + allow-popups-to-escape-sandbox: a link in the page (every
-// markdown link is target="_blank" rel="noopener") opens in a NEW TAB, and
-// that tab is unsandboxed — a link to /pages/12/view is muster itself, which
-// must run as muster, and an https link is the site it names. Without them a
-// click on any link in a page did nothing. Page script can open a tab only
-// from a user's click (the browser's popup blocking); it gains no access to
-// muster by it, since the new tab is a different browsing context and this
-// document stays opaque.
-//
-// Still NO allow-top-navigation (of any kind), allow-modals or
-// allow-downloads: page script cannot move the viewer's own tab away, show a
-// dialog, or download a file. frame-ancestors 'self'
+// No allow-top-navigation (of any kind), allow-popups, allow-modals or
+// allow-downloads: page script cannot move the viewer's tab, open a window,
+// show a dialog or download a file. A LINK in the page still opens: the SDK
+// sends a click on one to the shell ({op:"open", href}, over its private
+// port), and the SHELL checks the address (an http(s) URL, or a path naming
+// one of muster's routes: internal/siteroutes) and opens it in a new tab,
+// noopener — the page itself gains no window of its own (pageOpenJS).
+// frame-ancestors 'self'
 // lets only muster's shell frame it: 'self' is the origin of the response's
 // URL, not the sandboxed document's opaque one, so the shell on muster's own
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
@@ -55,7 +53,7 @@ import (
 
 // ContentSandbox is the content document's sandbox flags: the frame's
 // sandbox attribute (Shell) and the sandbox directive of ContentCSP.
-const ContentSandbox = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+const ContentSandbox = "allow-scripts allow-forms"
 
 // ContentCSP is the content document's Content-Security-Policy.
 const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
@@ -633,7 +631,7 @@ func sdkScript(v Version, blocks string, assets []string) string {
 var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p&&Object.getOwnPropertyDescriptor(p,k);return x&&x.get;},
  PM=MessagePort.prototype.postMessage,RAF=W.requestAnimationFrame,AEL=EventTarget.prototype.addEventListener,SIP=Event.prototype.stopImmediatePropagation,
  DE=EventTarget.prototype.dispatchEvent,EV=W.Event,P=W.Promise,ST=W.setTimeout,BL=W.Blob,COU=URL.createObjectURL,
- QSA=Document.prototype.querySelectorAll,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
+ QSA=Document.prototype.querySelectorAll,CLO=Element.prototype.closest,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
  gTag=gd(Element.prototype,"tagName"),gPar=gd(Node.prototype,"parentNode"),
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
  gTarget=gd(Event.prototype,"target"),gFocus=gd(Document.prototype,"activeElement"),gTop=gd(Element.prototype,"scrollTop"),gRS=gd(Document.prototype,"readyState"),
@@ -701,6 +699,19 @@ function hello(){
  PARENT.postMessage({muster:1,op:"hello"},"*");R(ST,W,[hello,200]);
 }
 if(PARENT===W)show();else hello();
+// A LINK'S CLICK GOES TO THE SHELL (pageOpenJS): the sandbox gives this
+// document no window of its own, so a trusted click (any button but the
+// context menu's; a modified one too) on an anchor whose href is http(s) or a
+// /path is held back here and sent; the shell decides whether to open it.
+// Anything else (an in-page #link, a relative name) is the browser's, as ever.
+function linkOpen(ev){
+ if(ev.isTrusted!==true||!port||ev.defaultPrevented)return;
+ if(ev.type==="auxclick"&&ev.button!==1)return;
+ var a=null;try{a=R(CLO,R(gTarget,ev,[]),["a[href]"]);}catch(x){}if(!a)return;
+ var h=R(GA,a,["href"]);if(typeof h!=="string"||!/^(https?:\/\/|\/)/i.test(h))return;
+ ev.preventDefault();R(PM,port,[{muster:1,op:"open",href:h}]);
+}
+R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
 // send posts one message, an object literal with its own op, and calls
 // done(ok, x) with the shell's answer.
 function send(op,component,value,done){
@@ -1457,6 +1468,7 @@ func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	return `(function(){"use strict";
 var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
 var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
+` + pageOpenJS() + `
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}
 function setHidden(h){
  if(!hdr||h===hidden())return;
@@ -1679,10 +1691,44 @@ window.addEventListener("message",function(ev){
  if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;
  var ch=new MessageChannel();port=ch.port1;
- port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else relay(m);};
+ port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
 });
 })();`
+}
+
+// pageOpenJS is the shell's half of a link's click in the page (the SDK's
+// linkOpen sends {op:"open", href} on the frame's private port): pageOpen
+// opens href in a new tab, noopener and noreferrer, when it is
+//   - an absolute http: or https: URL (as the URL parser reads it), or
+//   - a path naming one of muster's routes — siteroutes.IsPath, spelled here
+//     over the same set (ROUTES, siteroutes.Segments, which the server derives
+//     from its own route registration): exactly one "/", then neither "/" nor
+//     "\", no control character or space, and a first segment in ROUTES —
+//     resolved against THIS origin, and opened only if it stays on it;
+//
+// and drops anything else (javascript:, data:, //host, /\host, a path muster
+// serves no route for). The browser opens a tab only from the viewer's click
+// (its popup blocking), so a message page script forges opens nothing.
+// TestTheShellOpensOnlyHTTPAndMustersRoutes pins its text; pageHref is on
+// window.__musterPageHref (it only reads its argument) so the browser suite
+// (e2e pages.spec.ts) runs its table in a real browser.
+func pageOpenJS() string {
+	routes, _ := json.Marshal(siteroutes.Segments())
+	if string(routes) == "null" {
+		routes = []byte("[]")
+	}
+	return `var ROUTES=` + string(routes) + `;
+function pageHref(h){
+ if(typeof h!=="string"||h.length>4096||/[\u0000-\u0020\u007f]/.test(h))return null;
+ if(/^https?:\/\//i.test(h)){var u;try{u=new URL(h);}catch(e){return null;}return u.protocol==="http:"||u.protocol==="https:"?u.href:null;}
+ if(h.charAt(0)!=="/"||h.length<2||h.charAt(1)==="/"||h.charAt(1)==="\\")return null;
+ if(ROUTES.indexOf(h.slice(1).split(/[\/?#]/)[0])<0)return null;
+ var v;try{v=new URL(h,location.origin);}catch(e){return null;}
+ return v.origin===location.origin?v.href:null;
+}
+function pageOpen(h){var u=pageHref(h);if(u)window.open(u,"_blank","noopener,noreferrer");}
+window.__musterPageHref=pageHref;`
 }
 
 // ownerScript is the owner's header's two popovers — the version chip's and

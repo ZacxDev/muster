@@ -210,6 +210,9 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// THE HEAD: badge, who, how long — one toggle.
 	who := attentionHeadLines(it, now)
 	text := askTextHTML(it.Text)
+	if it.upstreamText {
+		text = ui.AskTextUpstreamHTML(it.Text)
+	}
 	if it.Kind == attentionKindTask {
 		title, rest := taskCardParts(it.Text)
 		var sub string
