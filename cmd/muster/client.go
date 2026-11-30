@@ -204,6 +204,11 @@ type request struct {
 	headers map[string]string
 	// cred names WHICH credential to present.
 	cred credential
+	// raw, when set, is the request body as it is sent (body unset), typed
+	// by contentType: a JSON file passed through unparsed, or a multipart
+	// upload.
+	raw         []byte
+	contentType string
 }
 
 // credential names one of muster's caller-side credentials.
@@ -249,6 +254,8 @@ func (c *client) do(ctx context.Context, req request) ([]byte, error) {
 			return nil, wrapf(exitUsage, err, "could not encode request body")
 		}
 		bodyReader = bytes.NewReader(buf)
+	} else if req.raw != nil {
+		bodyReader = bytes.NewReader(req.raw)
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, req.method, raw, bodyReader)
@@ -258,6 +265,8 @@ func (c *client) do(ctx context.Context, req request) ([]byte, error) {
 	httpReq.Header.Set("Accept", "application/json")
 	if req.body != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
+	} else if req.raw != nil {
+		httpReq.Header.Set("Content-Type", req.contentType)
 	}
 	// Applied before Authorization so that a future caller cannot displace the
 	// token through this map. ⚠ No current caller sets an Authorization key, so
@@ -443,6 +452,22 @@ func crossHost(req *http.Request, loc string) bool {
 		return false
 	}
 	return u.Host != req.URL.Host
+}
+
+// browserListenerRefusedField is the JSON key muster's browser listener sets
+// to true on its refusal. The server owns the spelling as
+// api.BrowserListenerRefusedField; TestTheBrowserListenerMarkerMatchesTheServer
+// pins the two together.
+const browserListenerRefusedField = "browser_listener_refused"
+
+// browserListenerRefusal reports whether body is that refusal.
+func browserListenerRefusal(body []byte) bool {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	v, _ := m[browserListenerRefusedField].(bool)
+	return v
 }
 
 // hookUnarmedField is the JSON key a fail-closed server surface sets on its 503.

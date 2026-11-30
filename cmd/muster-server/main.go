@@ -154,21 +154,27 @@ const (
 )
 
 func main() {
-	// `muster-server compose-init` (secretfiles.go): the Compose stack's
-	// one-shot. It writes the secret files the rest of this function reads.
+	// `muster-server compose-init` (secretfiles.go): the one-shot of the
+	// Compose files from before the server generated its own secrets. Kept, as
+	// it was, so an older docker-compose.yml runs a newer image.
 	if len(os.Args) > 1 && os.Args[1] == "compose-init" {
 		os.Exit(runComposeInit(os.Args[2:], osGetenv, os.Stdout, os.Stderr))
 	}
 	// Every _FILE twin resolved (secretfiles.go), for every command below: the
 	// mirror-token admin and the account commands need DATABASE_URL as much as
-	// the server does.
-	getenv, err := withSecretFiles(osGetenv)
+	// the server does. With MUSTER_STATE_DIR, a generated secret's _FILE
+	// defaults to its file there (bootsecrets.go), for every command alike.
+	envWithPaths := osGetenv
+	if dir := strings.TrimSpace(osGetenv(envStateDir)); dir != "" {
+		envWithPaths = bootSecretPaths(osGetenv, dir)
+	}
+	getenv, err := withSecretFiles(envWithPaths)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "show-secret" {
-		os.Exit(runShowSecret(os.Args[2:], osGetenv, os.Stdout, os.Stderr))
+		os.Exit(runShowSecret(os.Args[2:], envWithPaths, os.Stdout, os.Stderr))
 	}
 	// `muster-server healthcheck` (selfcmds.go): no database, no configuration.
 	// Before the account-command catch-all below, which would otherwise read it
@@ -194,11 +200,27 @@ func main() {
 		os.Exit(runAccountCommand(context.Background(), os.Args[1:], getenv, os.Stdout, os.Stderr))
 	}
 
+	// The server's own secrets (bootsecrets.go): with MUSTER_STATE_DIR, each
+	// missing one is generated once, after the whole configuration is checked
+	// against the result and before anything reads it. A refusal writes nothing.
+	getenv, generated, err := ensureBootSecrets(osGetenv)
+	if err != nil {
+		logger.Fatalf("config: %v", err)
+	}
+	if line := generated.logLine(); line != "" {
+		logger.Print(line)
+	}
+
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		logger.Fatalf("config: %v", err)
 	}
 	if err := cfg.validate(); err != nil {
+		logger.Fatalf("config: %v", err)
+	}
+	// DATABASE_URL_FILE beside DATABASE_URL: the login to fall back on
+	// (dbconnect.go, connectDatabase).
+	if cfg.DatabaseFallback, err = databaseFallback(osGetenv, os.ReadFile); err != nil {
 		logger.Fatalf("config: %v", err)
 	}
 
@@ -380,11 +402,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	}
 
 	if cfg.Database != "" {
-		pool, err := connectDB(ctx, cfg.Database, logger)
+		pool, source, err := connectDatabase(ctx, cfg, logger)
 		if err != nil {
 			return nil, fmt.Errorf("db connect: %w", err)
 		}
 		a.pool = pool
+		ext.DatabaseSource = source
 		if err := db.Migrate(ctx, pool, logger); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("db migrate: %w", err)
@@ -2202,7 +2225,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.PRMail != nil:
-		l.Printf("pull-request routing: ON (%s) — %d agent-mail sender(s) whose VERIFIED review mail goes to the mirrored "+
+		l.Printf("pull-request routing: ON (%s) — %d sender(s) whose review mail, VERIFIED by a trusted-senders plugin, goes to the mirrored "+
 			"session that created or pushed its pull request, as its host's hook reported it (POST /api/pr-sessions)",
 			envPRMailSenders, len(ext.PRMail.Senders))
 		if ext.ClosedPRs != nil {
@@ -2219,7 +2242,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.FleetReport != nil:
-		l.Printf("fleet-report requests: ON (%s) — %d agent-mail sender(s) whose VERIFIED fleet_report_request muster answers "+
+		l.Printf("fleet-report requests: ON (%s) — %d sender(s) whose fleet_report_request, VERIFIED by a trusted-senders plugin, muster answers "+
 			"itself, with an already-approved reply listing the owner's sessions in the requested window (focus titles, "+
 			"repos, pull requests; no host labels, window titles unqualified, never transcripts), only those working under %d "+
 			"prefix(es) (%s)",
@@ -2383,8 +2406,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	switch {
 	case ext.MorningReport != nil:
 		sc := ext.MorningReport.Schedule
-		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s (%s), only on a day something happened; "+
-			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, sc.Loc, envMorningReportTZ, morningPlanUsageLine(ext))
+		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s, only on a day something happened; "+
+			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPlanUsageLine(ext))
 	case a.cfg.MorningReport:
 		l.Printf("morning report: INERT — %s=1 but there is no database", envMorningReport)
 	default:
@@ -2440,6 +2463,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		direct = envDirectClients + "=1 (declared: clients connect straight to muster, no proxy in front)"
 	}
 	l.Printf("%s; %s", addrPolicy.Describe(), direct)
+	if w := a.cfg.directClientsWarning(); w != "" {
+		l.Printf("%s", w)
+	}
 
 	// The agent door to browser flows. The deployment's own names are
 	// configuration, and their ABSENCE is a state an operator must be told
@@ -2991,6 +3017,16 @@ func declaresKube(list []officers.Officer) bool {
 // model (cfg.FocusModel).
 func focusSummarizer(cfg config, plane *credentials.Plane) *focus.ScaleDown {
 	return &focus.ScaleDown{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential, Model: cfg.FocusModel}
+}
+
+// morningZoneLine is the banner's words for the morning report's zone: the
+// IANA name MUSTER_MORNING_REPORT_TZ set, or — unset — the server's local zone
+// with its current UTC offset, since time.Local's own name may be just "Local".
+func morningZoneLine(loc *time.Location) string {
+	if loc == time.Local {
+		return fmt.Sprintf("in the server's local zone, now %s (%s unset)", time.Now().Format("MST, UTC-07:00"), envMorningReportTZ)
+	}
+	return fmt.Sprintf("%s (%s)", loc, envMorningReportTZ)
 }
 
 // morningPlanUsageLine says, on the morning report's boot line, whether its

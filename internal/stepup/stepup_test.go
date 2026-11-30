@@ -62,24 +62,32 @@ func TestFreshIsWithinTheWindowOfTheSignInAndUnknownIsStale(t *testing.T) {
 	}
 }
 
-// TestTheDefaultWindowIsTwelveHours pins the default to the LITERAL the
-// operator chose, and that it is what Window answers when nothing configured
-// one. Six hours is fresh and thirteen is not: a default left at (or reverted
-// to) five minutes fails the first, an unbounded one the second.
-func TestTheDefaultWindowIsTwelveHours(t *testing.T) {
-	if DefaultWindow != 12*time.Hour {
-		t.Fatalf("DefaultWindow = %v, want 12h", DefaultWindow)
+// TestTheDefaultWindowIsThirtyMinutes pins the default to a LITERAL, and that
+// it is what Window answers when nothing configured one. It is short on
+// purpose (DefaultWindow's comment): a deployment that configures nothing must
+// not leave a stolen session able to type into a shell for half a day. Twenty
+// minutes is fresh and thirty-one is not: a default lengthened back to 12 hours
+// fails the second, one cut to five minutes the first.
+func TestTheDefaultWindowIsThirtyMinutes(t *testing.T) {
+	if DefaultWindow != 30*time.Minute {
+		t.Fatalf("DefaultWindow = %v, want 30m", DefaultWindow)
 	}
-	if got := Window(); got != 12*time.Hour {
-		t.Fatalf("Window() with nothing configured = %v, want 12h", got)
+	if got := Window(); got != 30*time.Minute {
+		t.Fatalf("Window() with nothing configured = %v, want 30m", got)
+	}
+	if d, err := ParseWindow(""); err != nil || d != 30*time.Minute {
+		t.Fatalf(`ParseWindow("") = %v, %v; want 30m (an unset MUSTER_STEPUP_WINDOW)`, d, err)
 	}
 	signedIn := time.Unix(1_800_000_000, 0)
 	ctx := WithAuthTime(context.Background(), signedIn)
-	if !Fresh(ctx, signedIn.Add(6*time.Hour)) {
-		t.Error("6 hours after sign-in is stale under the default window")
+	if !Fresh(ctx, signedIn.Add(20*time.Minute)) {
+		t.Error("20 minutes after sign-in is stale under the default window")
 	}
-	if Fresh(ctx, signedIn.Add(13*time.Hour)) {
-		t.Error("13 hours after sign-in is fresh under the default window")
+	if Fresh(ctx, signedIn.Add(31*time.Minute)) {
+		t.Error("31 minutes after sign-in is fresh under the default window")
+	}
+	if Fresh(ctx, signedIn.Add(6*time.Hour)) {
+		t.Error("6 hours after sign-in is fresh under the default window (the old 12-hour default?)")
 	}
 }
 
@@ -122,16 +130,16 @@ func TestTheWindowIsBounded(t *testing.T) {
 }
 
 // TestEveryMessageNamesTheConfiguredWindow: the refusal a person reads is built
-// from the window, not from a second copy of it — at the default it says "12
-// hours", at a configured 45 minutes it says "45 minutes", and it never says
+// from the window, not from a second copy of it — at the default it says "30
+// minutes", at a configured 45 minutes it says "45 minutes", and it never says
 // the old "5 minutes" at either. errors.Is still finds ErrStale through a
 // wrapper.
 func TestEveryMessageNamesTheConfiguredWindow(t *testing.T) {
-	if got := ErrStale.Error(); !strings.HasSuffix(got, "the last 12 hours") {
-		t.Errorf("default refusal = %q, want it to end \"the last 12 hours\"", got)
+	if got := ErrStale.Error(); !strings.HasSuffix(got, "the last 30 minutes") {
+		t.Errorf("default refusal = %q, want it to end \"the last 30 minutes\"", got)
 	}
 	withWindow(t, 45*time.Minute)
-	if got := ErrStale.Error(); !strings.HasSuffix(got, "the last 45 minutes") || strings.Contains(got, "12 hours") {
+	if got := ErrStale.Error(); !strings.HasSuffix(got, "the last 45 minutes") || strings.Contains(got, "30 minutes") {
 		t.Errorf("refusal under a 45m window = %q", got)
 	}
 	if got := WindowText(); got != "45 minutes" {

@@ -430,7 +430,14 @@ var ownerAskedNoTaskSibling = map[string]string{
 	chiefReleaseChanged:          ownerAskedNoTaskChanged,
 	chiefReleaseTyperNotOperator: ownerAskedNoTaskTyperNotOperator,
 	chiefReleaseTyperSignedOut:   ownerAskedNoTaskTyperSignedOut,
+	chiefReleaseStaleSignIn:      ownerAskedNoTaskStaleSignIn,
 }
+
+// ownerAskedNoTaskStaleSignIn is chiefReleaseStaleSignIn's no-task sibling: the
+// fallback is the approval card.
+const ownerAskedNoTaskStaleSignIn = "owner_asked: your owner typed this message on a sign-in older than the step-up window, " +
+	"and starting an agent needs a recent one, so muster cannot take this as their request; call again with a request_key " +
+	"to put an approval card in front of your owner"
 
 // DetailRequestedByUser is the reservation detail key (task.chief_dispatch)
 // naming the PERSON whose say-so started the agent: the owner, or on a team's
@@ -698,7 +705,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	// their tap on an approval card this request_key holds.
 	typed := false
 	if in.OwnerAsked {
-		_, why := s.ownerTurnFor(ctx, a)
+		_, why := s.dispatchTurnFor(ctx, a)
 		typed = why == ""
 	}
 	var comp heldCompletion
@@ -912,7 +919,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if in.OwnerAsked && !needCard {
-			msg, why := s.ownerTurnFor(ctx, a)
+			msg, why := s.dispatchTurnFor(ctx, a)
 			if why != "" {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, why, sayUseOf(taskKind)))
 			}

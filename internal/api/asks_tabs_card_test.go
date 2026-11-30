@@ -224,7 +224,7 @@ const draftFixtureBody = "Thanks for the note — it ships Friday 🎉\n\nPay \u
 //
 // RED at the branch base: a "POST"/"REPLY DRAFT" badge head with no shared
 // structure, a quote box saying "New post on X", the text in one box through
-// flows.VisibleEscape (\u{2014}, \u{202e}), the media facts in a fold of
+// textscreen.VisibleEscape (\u{2014}, \u{202e}), the media facts in a fold of
 // their own.
 func TestTheDraftsTabDrawsEachDraftAsItsPost(t *testing.T) {
 	now := designNow
@@ -667,7 +667,7 @@ func TestADraftsDetailsMarkLookalikeTargets(t *testing.T) {
 // (the feed's compact preview: logo, what it does, the text, a hidden
 // character a flag) — never its text spelled out.
 //
-// RED at 23adc35: the text was one box through flows.VisibleEscape
+// RED at 23adc35: the text was one box through textscreen.VisibleEscape
 // (visibleLines: \u{202e}).
 func TestADraftSearchResultShowsItsVenuePreview(t *testing.T) {
 	plugin, venue, kind := int64(3), "x", plugins.TargetPost

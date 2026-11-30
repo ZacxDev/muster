@@ -148,10 +148,10 @@ mi_dc() {
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -p "${MUSTER_PROJECT:-muster}" "$@"
   fi
 }
-# mi_logs ARGS: the stack's logs (`mi_logs --tail=80 muster-init muster`)
-# WITHOUT the line muster-init prints the generated sign-in password on (it
-# carries this marker): read logs only this way, so the password never lands
-# in the agent's output.
+# mi_logs ARGS: the stack's logs (`mi_logs --tail=80 muster`) WITHOUT any
+# line carrying this marker (an older release's muster-init printed the
+# generated sign-in password on one; muster itself never prints it): read logs
+# only this way, so a password never lands in the agent's output.
 MI_SECRET_MARK='[muster-secret]'
 mi_logs() { mi_dc logs --no-color "$@" 2>&1 | grep -vF "$MI_SECRET_MARK"; }
 # mi_local_url / mi_local_port: the hub's own http://localhost:<port> address,
@@ -483,6 +483,15 @@ other line. On a fresh hub the installer also writes muster's own address,
 and pages write every link on it; Step 3 replaces it with the HTTPS address)
 and says so; an update never writes it.
 
+On a hub the installer also sets up the `muster` CLI: it writes
+`~/.muster/muster.env` (mode 600) with the local address and the hub's hook
+token, so `muster whoami` and `muster doctor` work with no flags. That token
+acts as the machine user; for the CLI to act as the person, they mint a
+personal token at `/account/tokens` and replace `MUSTER_TOKEN` there
+([docs/cli.md](docs/cli.md)). It writes the file only when there is none: an
+existing one is never changed, and the installer prints the two lines to set
+in it.
+
 ```sh
 . "$HOME/.config/muster-install/lib.sh"
 mi_release || { echo "VERSION LOOKUP FAILED (see If this fails)"; exit 1; }
@@ -517,11 +526,6 @@ if [ "${ROLE:-hub}" != join ] && [ -n "$(mi_local_url)" ]; then
   case "${MUSTER_URL:-}" in https://*) ;; *) mi_save MUSTER_URL "$(mi_local_url)" ;; esac
 fi
 echo "install.sh exited $rc; muster: ${MUSTER_URL:-unknown}"
-# Does a NEW login shell find the CLI? (This shell's PATH may predate
-# $MUSTER_BIN existing; many profiles add ~/.local/bin only once it exists.)
-# `env -i`: the login shell builds PATH from the profile alone, not from ours.
-[ "$(env -i HOME="$HOME" USER="$USER" "${SHELL:-sh}" -lc 'command -v muster' 2>/dev/null)" = "$MUSTER_BIN/muster" ] ||
-  echo "NOTE: a new login shell does not find $MUSTER_BIN/muster: add $MUSTER_BIN to PATH in the shell profile"
 ```
 
 The installer prints one line per doctor check (`PASS`, `FAIL` or `SKIP`, with
@@ -544,8 +548,8 @@ for one) reports `SKIP`, never `FAIL`.
   muster-mirror settings it did not make: its last line says which. Do not
   work around it; see Step 0's notes and ask the person.
 - `the stack did not come up`: the lines above it are the reason (a setting
-  muster refuses names its variable). `mi_logs --tail=80 muster-init muster`
-  shows more.
+  muster refuses names its variable). `mi_logs --tail=80 muster` shows
+  more.
 - `muster-mirror is not running: it exits as it starts`: the line under it is
   muster-mirror's own reason (a refused token, an unreachable URL, a setting it
   rejects). Fix that and re-run this block. `journalctl --user -u
@@ -553,10 +557,21 @@ for one) reports `SKIP`, never `FAIL`.
   (macOS) has the rest.
 - A doctor `FAIL`: work through its `fix:` line, then re-run this block (or
   Step 5's check). `muster doctor --help` explains each check.
-- `NOTE: a new login shell does not find …`: add
-  `export PATH="$HOME/.local/bin:$PATH"` to the person's shell profile (ask
-  first), or use the full path. No `NOTE` means a new terminal finds `muster`
+- The installer's `NOTE: a new login shell does not find …` (it starts a
+  login shell from the profile alone to check): the full path
+  (`~/.local/bin/muster`) works now; do not edit the profile without asking.
+  Ask the person whether to add the line under the `NOTE` to the file it
+  names (the one their login shell reads: `~/.zprofile` for `zsh`,
+  `~/.bash_profile` or `~/.profile` for `bash`); if they are away, leave it and tell them
+  the line at the end (Step 5). No `NOTE` means a new terminal finds `muster`
   already; change nothing.
+- `no systemd here … muster-mirror is installed but not started` (a
+  container, or WSL without systemd): run the command on the
+  doctor's `mirror-service` fix line, printed above (it starts muster-mirror
+  in tmux). Nothing restarts it if it exits or the machine restarts: tell the
+  person to run it again then. Step 5's doctor (`this-host`) shows it
+  connected. `systemd runs here, but this user has no systemd user session`:
+  do what the installer's last lines say and re-run this block.
 - `… does not work with release … and ~/muster/.env`: a
   `docker-compose.override.yml` there needs `.env` lines that are gone
   (accounts mode turned off by deleting them, the override left behind).
@@ -636,8 +651,8 @@ describes, for that proxy.
 - "access denied" on Linux: the operator was not set. Run
   `sudo tailscale set --operator="$USER"` once (approved in Step 1), then
   re-run.
-- `up --wait` fails: `mi_logs --tail=80 muster-init muster`; muster names
-  the setting it refuses.
+- `up --wait` fails: `mi_logs --tail=80 muster`; muster names the setting it
+  refuses.
 
 ### The phone
 
@@ -772,16 +787,28 @@ second run checks the HTTPS address the phone uses and draws its QR code:
 ```sh
 . "$HOME/.config/muster-install/lib.sh"
 local_url=$(mi_local_url); d="$MI_DIR/doctor.env"
+hook=$(mi_dc exec -T muster /muster-server show-secret hook-token)
 (umask 077; {
   echo "MUSTER_PUBLIC_URL=$local_url"
-  echo "MUSTER_HOOK_TOKEN=$(mi_dc exec -T muster /muster-server show-secret hook-token)"
+  echo "MUSTER_HOOK_TOKEN=$hook"
   echo "MUSTER_UI_PASSWORD=$(mi_dc exec -T muster /muster-server show-secret ui-password)"
 } > "$d")
 "$MUSTER_BIN/muster" doctor --deploy-env "$d" >/dev/null; rc=$?
+# The HTTPS address, with the hook token paired to it (never the password):
+# the CLI sends ~/.muster/muster.env's token only to that file's own URL.
+case "${MUSTER_URL:-}" in https://*)
+  (umask 077; printf 'MUSTER_PUBLIC_URL=%s\nMUSTER_HOOK_TOKEN=%s\n' "$MUSTER_URL" "$hook" > "$d")
+  "$MUSTER_BIN/muster" doctor --deploy-env "$d" >/dev/null || rc=$? ;;
+esac
 rm -f "$d"
-case "${MUSTER_URL:-}" in https://*) "$MUSTER_BIN/muster" doctor --api-url "$MUSTER_URL" >/dev/null || rc=$? ;; esac
 echo "doctor: exit $rc"
 ```
+
+This block builds its own private file because it also carries the sign-in
+password, which the CLI's `~/.muster/muster.env` (Step 2) never holds. Any
+time later, a plain `~/.local/bin/muster doctor` on the hub reads that file
+instead; the checks that need the password (sign-in, and dictation's spoken
+sample) then SKIP.
 
 On **every other machine**:
 
@@ -803,7 +830,9 @@ check proves: `muster doctor --help`, and the table in
 
 Work through each `FAIL` with its `fix:` line and the matching step above, then
 run the doctor again. **Done means the hub's doctor exits 0**, every machine's
-doctor shows `this-host`, `mirror-service` and `tmux` passing, the person can
+doctor shows `this-host` and `tmux` passing and `mirror-service` passing (or,
+on a machine with no systemd, such as a container, `SKIP` with muster-mirror
+started by hand as its `fix:` line says, which `this-host` proves), the person can
 open muster and see a session, and, with Tailscale added, the person confirms
 on the phone that they can see a session and that the test notification
 arrived.
@@ -830,7 +859,13 @@ Then tell the person, briefly:
 - **a Claude Code session opens in the Rendered view**, a chat. The Terminal
   view is one tap away in the header, as the fallback. If a window opens in the
   Terminal view only, the line at its top says why;
-- that `muster doctor` re-checks everything;
+- that `muster doctor` re-checks everything. If Step 2 printed the `NOTE`
+  about PATH and the profile was not changed, give them the exact line it
+  named (`export PATH="$HOME/.local/bin:$PATH"` for the default) and the
+  file it named, and say that `~/.local/bin/muster` works meanwhile;
+- if muster-mirror was started by hand (no systemd), the command from the
+  doctor's `mirror-service` fix line, and that it must be run again after a
+  restart;
 - that the phone and other machines are Step 3, any time (if they were left
   out), and that more is optional (Step 6).
 

@@ -20,6 +20,7 @@ The verb set is pinned in two places:
 | credentials | `token ls`, `token revoke`, `whoami` |
 | session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session)) |
 | plugins | `plugins retry <message-id>` ([retry an unconfirmed message](plugins.md#retrying-an-unconfirmed-message)), `plugins deliver-to <plugin-id> officer:<id>` / `--clear` ([bind a plugin to an officer](plugins.md#a-plugin-bound-to-an-officer)) |
+| content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order). Both need `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused |
 | pull requests | `pr-session <owner>/<repo>#<n>` (which of your sessions created a pull request: [below](#which-session-created-a-pull-request)) |
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
@@ -43,10 +44,32 @@ The CLI looks for each setting in three places, from lowest to highest priority:
 | API URL (**no default**; it must be an absolute http(s) URL) | `MUSTER_API_URL` | `--api-url` |
 | credential | `MUSTER_TOKEN` (older name: `MUSTER_HOOK_TOKEN`; `MUSTER_TOKEN` wins within one source) | `--token` |
 
+**A token from the env file goes only to that file's own server.** When the
+URL comes from `--api-url` or `MUSTER_API_URL` and its origin (scheme, host,
+port) is not the env file's `MUSTER_API_URL`'s, a token the file supplied is
+not sent: the CLI exits 2 before any request and says so. That includes a file
+holding a token and no URL, which names no server for it. For another server,
+give its token with it (`MUSTER_TOKEN`, or `--token`), or add a tenant for it
+([below](#several-servers-tenants)). The file's `MUSTER_AGENT_CREATE_TOKEN` is
+bound the same way (only `agent create`, which sends it, refuses). `muster
+doctor` is the one verb that does not refuse: it runs without the file's
+token (its server-side checks SKIP, as on a machine with no credential) and
+says so in one line, so `muster doctor --api-url <hub>` still checks a hub
+from any machine.
+
 The usual credential is a **personal API token** (`mst_…`). Mint it in the
 browser at `/account/tokens`; it acts as you ([auth.md](auth.md)). Tokens cannot
 be minted from the CLI. `muster token ls` and `muster token revoke <id>` manage
 them, and `muster whoami` says who a credential acts as.
+
+On the machine it installs the server on, `install.sh` writes
+`~/.muster/muster.env` (mode 600) with the local address and the server's
+**hook token**: the one credential there before anyone has signed in. It acts
+as the machine user, so `whoami`, `doctor` and most verbs work at once, but
+`token …` and the verbs that need a person refuse it. To act as yourself,
+replace its `MUSTER_TOKEN` with a personal token. The installer writes the file
+only when there is none: an existing `muster.env` is never changed, and the
+installer prints the two lines it would need for this server instead.
 
 `agent create` is the one exception: it presents `MUSTER_AGENT_CREATE_TOKEN`, a
 token of scope **Start agents only** (`agent-create`), and never sends
@@ -54,10 +77,10 @@ token of scope **Start agents only** (`agent-create`), and never sends
 full-access one included, so the ordinary credential cannot create agents.
 Where it is read from:
 
-- **One tenant:** from the env file, then the environment, like the token. An
-  exported `MUSTER_API_URL` alone still pairs with the file's tokens here (the
-  one-tenant path mixes sources field by field), so the file's agent-create
-  token follows it, exactly as the file's `MUSTER_TOKEN` does.
+- **One tenant:** from the env file, then the environment, like the token.
+  The file's one goes only to the file's own server, exactly as the file's
+  `MUSTER_TOKEN` does: beside a `MUSTER_API_URL` or `--api-url` for another
+  origin, `agent create` refuses (exit 2, nothing sent).
 - **More than one tenant:** the pair rule below covers it too. It comes from
   the selected tenant's file, or from the environment only beside an
   environment `MUSTER_API_URL` + `MUSTER_TOKEN` pair. An exported one with
@@ -111,7 +134,8 @@ muster tenant remove work
 
 **The pair rule.** A host with no tenant file (no entry at all under
 `~/.muster/tenants/`), no `current` file, and nothing setting `MUSTER_TENANT` or
-`--tenant` resolves exactly as before, field by field ([configuration](#configuration)).
+`--tenant` resolves field by field ([configuration](#configuration)), with the
+env file's token bound to the env file's URL.
 Everywhere else the selected file supplies the URL and the token **as a pair**.
 A URL override (`MUSTER_API_URL`, `--api-url`) and a token override
 (`MUSTER_TOKEN`, `MUSTER_HOOK_TOKEN`, `--token`) are accepted only together, and
@@ -121,7 +145,8 @@ an exported variable, exits 2 and sends nothing. This is what stops one server's
 token reaching another server. `tenant use --clear` alone does not lift it while
 tenant files remain. `doctor --deploy-env` follows it too: a deploy file that
 sets `MUSTER_PUBLIC_URL` without `MUSTER_HOOK_TOKEN` is refused rather than
-paired with the selected tenant's token.
+paired with the selected tenant's token (with one env file, only when that
+file's token is another server's).
 
 `tenant add` writes the file atomically (a temporary file, then a link that
 never replaces an existing tenant), refuses a symlinked `~/.muster/tenants/`,
@@ -187,9 +212,10 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `server` | `GET /health` answers muster's document, over **https** | the server |
 | `manifest` | `/manifest.webmanifest` is a standalone manifest with icons | the server |
 | `hook-token` | the server enforces a hook token and accepts this one | `GET /api/doctor` |
+| `database` | the server reached Postgres at boot, and says with which login: `DATABASE_URL`, or the fallback `DATABASE_URL_FILE` (Postgres refused `DATABASE_URL`'s own login: [configuration.md](configuration.md#muster-server-core)). Both pass; a server that does not say is a SKIP | `GET /api/doctor` |
 | `mirror-hosts` | every host holding a live mirror token is connected | `GET /api/doctor` (the tunnel hub) |
 | `this-host` | the server accepts THIS machine's mirror token and holds a connection from it | `GET /mirror/host`, with the token muster-mirror's settings file names |
-| `mirror-service` | the `muster-mirror` user service is active here | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
+| `mirror-service` | the `muster-mirror` user service is active here. A Linux machine with no systemd (no `systemctl`, or systemd not booted: a container, WSL without systemd) is a SKIP whose fix is the `tmux` command that runs muster-mirror by hand; `this-host` is then the proof it runs. A booted systemd with the unit missing or inactive is a FAIL | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |
 | `tmux` | tmux is installed here | `tmux -V` |
 | `sign-in` | the operator password signs in, and the session opens the board | `POST /login`, then `GET /tasks` |
 | `push` | the VAPID keys are set | `GET /api/push/vapid-public-key` (signed in), else `GET /api/doctor` |

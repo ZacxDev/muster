@@ -77,6 +77,13 @@ func TestTheUnarmedMarkerMatchesTheServer(t *testing.T) {
 	}
 }
 
+func TestTheBrowserListenerMarkerMatchesTheServer(t *testing.T) {
+	if browserListenerRefusedField != api.BrowserListenerRefusedField {
+		t.Fatalf("doctor reads %q out of a 403 body and the server writes %q: a mirror pointed at the browser "+
+			"port would be reported as a bad answer instead of the wrong port", browserListenerRefusedField, api.BrowserListenerRefusedField)
+	}
+}
+
 func TestTheAgentMessageLimitsMatchTheServers(t *testing.T) {
 	if agentMessagesDefaultLimit != api.AgentMessagesDefaultLimit {
 		t.Errorf("🔴 `agent messages --limit` defaults to %d and the server defaults to %d; --help "+

@@ -135,8 +135,9 @@ func (f *sqFixture) retry(t *testing.T, path, cookie string, xhr bool, form url.
 }
 
 // TestAQueuedMessageStaysAuthorizedForSevenDays: queued under a FRESH sign-in
-// (an hour old), the message is sent by the dispatcher 13 hours later — past
-// the 12-hour step-up window, which used to fail it — and 6 days 23 hours
+// (a minute old, inside any step-up window), the message is sent by the
+// dispatcher 13 hours later — far past the step-up window, which used to fail
+// it — and 6 days 23 hours
 // later; 7 days and a minute later it fails as expired, pasting nothing, and
 // its row offers Retry.
 func TestAQueuedMessageStaysAuthorizedForSevenDays(t *testing.T) {
@@ -153,7 +154,7 @@ func TestAQueuedMessageStaysAuthorizedForSevenDays(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newSQFixture(t)
-			it := f.enqueue(t, "queued "+c.name+" ago", time.Hour, c.ago)
+			it := f.enqueue(t, "queued "+c.name+" ago", time.Minute, c.ago)
 			f.tick(t)
 			got := f.row(t, it.ID)
 			if c.sent {
@@ -224,7 +225,9 @@ func TestRetryQueuesAFailedMessageUnderTheCurrentSignIn(t *testing.T) {
 	f := newSQFixture(t)
 	f.mirror.agentState = &mirror.AgentState{Status: mirror.StatusBusy, Since: time.Now().UnixMilli()}
 	old := f.expired(t, "send me after all")
-	signedIn := time.Now().Add(-time.Hour).Truncate(time.Second)
+	// Inside the step-up window (Retry types into the session, so it needs a
+	// fresh sign-in), and distinct from now and from the old row's.
+	signedIn := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
 	cookie := sessionCookieName + "=" + auth.SignSession(f.srv.auth.uiSessionSecret(), signedIn, sessionTTL)
 	if resp, body := f.retry(t, ui.SendQueueRetryPath(old.ID), cookie, true, nil); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("Retry: %d %q", resp.StatusCode, body)

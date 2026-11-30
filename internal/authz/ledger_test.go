@@ -161,7 +161,7 @@ var (
 		// Nothing per-user is read or handed on.
 		"internal/branding.(*PG).Load",
 		"internal/branding.(*PG).Apply",
-		// The usage ping's install id (migration 0195): the server's ONE row,
+		// The usage ping's install id (migration 0200): the server's ONE row,
 		// owned by no user, under FORCE row-level security with a scope_all
 		// policy only. Read and written by the heartbeat's background loop,
 		// which has no user; nothing per-user is read or handed on.

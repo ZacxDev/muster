@@ -42,6 +42,34 @@ var (
 type Session struct {
 	IssuedAt time.Time
 	Expiry   time.Time
+	// Delegated is a session issued WITHOUT a credential being presented to
+	// this browser — another, already signed-in device approved it ("Sign in
+	// with the muster app"). It signs the browser in like any other, but its
+	// issue time is not a sign-in for the step-up gate (SignedInAt).
+	Delegated bool
+}
+
+// SignedInAt is when this browser's person last presented a credential, and
+// false for a Delegated session: its issue time only says when another device
+// approved it, which a step-up must not count as proof (internal/stepup).
+func (s Session) SignedInAt() (time.Time, bool) {
+	if s.Delegated || s.IssuedAt.IsZero() {
+		return time.Time{}, false
+	}
+	return s.IssuedAt, true
+}
+
+// delegatedMark is the third payload field of a Delegated session's cookie:
+// "<issuedAt>|<expiry>|d|<signature>". The signature covers it, so it cannot be
+// stripped (a three-field value signed over a four-field payload fails
+// ErrBadSignature) — and an old three-field cookie still verifies, as an
+// ordinary session.
+const delegatedMark = "d"
+
+// SignDelegatedSession is SignSession for a Delegated session.
+func SignDelegatedSession(secret []byte, now time.Time, ttl time.Duration) string {
+	payload := strconv.FormatInt(now.Unix(), 10) + "|" + strconv.FormatInt(now.Add(ttl).Unix(), 10) + "|" + delegatedMark
+	return payload + "|" + hex.EncodeToString(sign(secret, payload))
 }
 
 // SignSession returns the cookie value for a session that was issued at now and
@@ -60,6 +88,11 @@ func SignSession(secret []byte, now time.Time, ttl time.Duration) string {
 // decoded Session on success. now is the reference time for the expiry check.
 func VerifySession(secret []byte, value string, now time.Time) (Session, error) {
 	parts := strings.Split(value, "|")
+	delegated := false
+	if len(parts) == 4 && parts[2] == delegatedMark {
+		delegated = true
+		parts = []string{parts[0], parts[1], parts[3]}
+	}
 	if len(parts) != 3 {
 		return Session{}, ErrMalformed
 	}
@@ -77,6 +110,9 @@ func VerifySession(secret []byte, value string, now time.Time) (Session, error) 
 	}
 
 	payload := parts[0] + "|" + parts[1]
+	if delegated {
+		payload += "|" + delegatedMark
+	}
 	wantSig := sign(secret, payload)
 	if !hmac.Equal(gotSig, wantSig) {
 		return Session{}, ErrBadSignature
@@ -86,7 +122,7 @@ func VerifySession(secret []byte, value string, now time.Time) (Session, error) 
 	if !now.Before(expiry) {
 		return Session{}, ErrExpired
 	}
-	return Session{IssuedAt: time.Unix(issuedUnix, 0), Expiry: expiry}, nil
+	return Session{IssuedAt: time.Unix(issuedUnix, 0), Expiry: expiry, Delegated: delegated}, nil
 }
 
 // sign computes HMAC-SHA256 of payload keyed by secret.

@@ -185,7 +185,10 @@ func ParseBatchID(id string) (owner int64, officer, day string, ok bool) {
 
 // BatchSHA256 is the binding of a batch's decidable draft ids: the SHA-256 of
 // the ids in ascending order, comma-separated. Every entry is immutable
-// (0121/0132's trigger), so its id names what the card showed.
+// (0121/0132's trigger), so its id names what the card showed. 🔴 The sort is
+// load-bearing: the card reads the entries by created_at, id and DecideBatch
+// by id, and those orders can differ (created_at is the filing transaction's
+// now(), the id drawn later inside it) — TestBatchSHA256IsTheSetNotTheOrder.
 func BatchSHA256(ids []int64) string {
 	sorted := append([]int64(nil), ids...)
 	slices.Sort(sorted)

@@ -205,6 +205,11 @@ type Extensions struct {
 	// (wsAllowedOrigins), for proxy setups that rewrite Host. "" accepts only
 	// the request's own Host.
 	PublicURL string
+	// DatabaseSource names the login the server reached Postgres with at boot
+	// (cmd/muster-server connectDatabase): "DATABASE_URL", or
+	// "DATABASE_URL_FILE (fallback)" when Postgres refused DATABASE_URL's own
+	// login. GET /api/doctor reports it. "" with no database.
+	DatabaseSource string
 	// PagesPublicURL is MUSTER_PAGES_PUBLIC_URL: the base of every share
 	// link's address (pageLinkURL) when the public pages listener is on
 	// (PagesPublicSurface). "" (the default): links are under PublicURL.
@@ -1186,7 +1191,10 @@ type Provisioner interface {
 	// KickoffUndeliverableReason below gives: an optional interface an adapter
 	// forgets yields ok=false with no trace, and the terminal route would then
 	// refuse every agent while every capability reported it could exec.
-	AttachTerminal(ctx context.Context, a agents.Agent, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error
+	//
+	// lane is the CLI in the agent's pod: agents.SessionTerminalLane of the
+	// chat session the Terminal view shows (TerminalPrimary for a worker).
+	AttachTerminal(ctx context.Context, a agents.Agent, lane agents.TerminalLane, readOnly bool, stdin io.Reader, stdout io.Writer, resize <-chan provision.TermSize) error
 	// KickoffUndeliverableReason answers why this process cannot deliver an
 	// agent's FIRST TURN, and "" when it can. It must not create, write or
 	// provision anything: it is the question Dispatch answers by refusing, asked

@@ -9,6 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -239,16 +240,17 @@ const (
 	// or owner/*>,…", each matched only on mail that plugin marked sender_verified. Unset: every
 	// routed answer becomes a pending draft the owner approves.
 	envRouteRelayAllow = "MUSTER_ROUTE_RELAY_ALLOW"
-	// PULL-REQUEST → SESSION ROUTING (internal/api/pr_routes.go): the agent-mail
-	// senders ("<owner>/<handle>,…") whose VERIFIED mail is read as a review of
+	// PULL-REQUEST → SESSION ROUTING (internal/api/pr_routes.go): the
+	// senders ("<owner>/<handle>,…") whose mail, VERIFIED by a plugin with the
+	// trusted_senders capability, is read as a review of
 	// a pull request and routed to the mirrored session that authored it (as
 	// its host's hook reported to POST /api/pr-sessions). Needs session routing
 	// on. Unset (the default): off — the route answers 404 and every message is
 	// handed on as before.
 	envPRMailSenders = "MUSTER_PR_MAIL_SENDERS"
-	// A FLEET-REPORT REQUEST (internal/api/fleet_report.go): the agent-mail
-	// senders ("<owner>/<handle>,…", MUSTER_PR_MAIL_SENDERS's grammar) whose
-	// VERIFIED mail, when its body is a fleet_report_request, muster answers
+	// A FLEET-REPORT REQUEST (internal/api/fleet_report.go): the senders
+	// ("<owner>/<handle>,…", MUSTER_PR_MAIL_SENDERS's grammar and its
+	// trusted_senders rule) whose VERIFIED mail, when its body is a fleet_report_request, muster answers
 	// itself with a report of the owner's sessions over the requested window,
 	// filed as an already-approved reply. Needs the plugin interface and
 	// MUSTER_FLEET_REPORT_PATHS. Unset (the default): off — such mail goes to
@@ -333,7 +335,7 @@ const (
 	// unknown entry still refuses to boot.
 	envChiefSessionRuntimes = "MUSTER_CHIEF_SESSION_RUNTIMES"
 	// How long a sign-in stays fresh enough to TYPE into a mirrored session
-	// (internal/stepup): a Go duration, 12h when unset, refused outside
+	// (internal/stepup): a Go duration, 30m when unset, refused outside
 	// 1m–24h. Freshness is per browser session, never per user.
 	envStepUpWindow = "MUSTER_STEPUP_WINDOW"
 	// How often every live socket and event stream a page holds sends a
@@ -450,17 +452,25 @@ const (
 	envVAPIDSubject    = "MUSTER_VAPID_SUBJECT"
 
 	// The _FILE twins (secretfiles.go): the value is the named file's
-	// contents, read when the plain variable is empty. The Compose stack's
-	// muster-init one-shot writes these files (compose-init), so a stack with
-	// no .env has its secrets generated once and kept on a volume.
+	// contents, read when the plain variable is empty. The server writes the
+	// generated ones into MUSTER_STATE_DIR at boot (bootsecrets.go), so a stack
+	// with no .env has its secrets generated once and kept on a volume.
+	// DATABASE_URL_FILE is also the FALLBACK when DATABASE_URL is set too and
+	// Postgres refuses its login (dbconnect.go, connectDatabase).
 	envDatabaseFile        = "DATABASE_URL_FILE"
 	envUIPasswordFile      = "MUSTER_UI_PASSWORD_FILE"
 	envHookTokenFile       = "MUSTER_HOOK_TOKEN_FILE"
 	envVAPIDPublicKeyFile  = "MUSTER_VAPID_PUBLIC_KEY_FILE"
 	envVAPIDPrivateKeyFile = "MUSTER_VAPID_PRIVATE_KEY_FILE"
-	// The Compose stack's database password, read by compose-init ONLY (it is
-	// in the stack's old .env files): written to Postgres's password file and
-	// into muster's DATABASE_URL file.
+	// The directory the server generates its missing secrets into at boot
+	// (bootsecrets.go): the sign-in password, the hook token and the Web Push
+	// keys, each once. Unset (the default): nothing is generated. The Compose
+	// stack sets it to its secrets volume.
+	envStateDir = "MUSTER_STATE_DIR"
+	// The Compose stack's database password, from an .env written before
+	// generated secrets. Read by compose-init (the old stack's muster-init) and
+	// by the server's boot generation, where it only says "this install keeps
+	// its own push setting": with it set, no Web Push keys are generated.
 	envPostgresPassword = "POSTGRES_PASSWORD"
 	// The operator's own push hosts (exact names, https, default port), added to
 	// the browser push services an endpoint may be on — a self-hosted ntfy for
@@ -800,6 +810,10 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
 type config struct {
 	Port     int
 	Database string
+	// DatabaseFallback is DATABASE_URL_FILE's URL when DATABASE_URL is set as
+	// well (databaseFallback, main): tried with its credentials only when
+	// Postgres refuses Database's login (connectDatabase). "" for none.
+	DatabaseFallback string
 	// MetricsPort, when non-zero, binds the metrics listener: the only one that
 	// serves /metrics (api.MetricsHandler), and nothing else.
 	MetricsPort int
@@ -950,7 +964,7 @@ type config struct {
 	// FleetReportSenders and FleetReportPaths are MUSTER_FLEET_REPORT_SENDERS
 	// and MUSTER_FLEET_REPORT_PATHS, parsed (loadConfig refuses either that
 	// does not parse, and senders without paths); empty senders is off.
-	FleetReportSenders plugins.AgentMailSenders
+	FleetReportSenders plugins.SenderList
 	FleetReportPaths   plugins.FleetReportPaths
 	// MailResumeAllow is MUSTER_MAIL_RESUME_ALLOW, parsed (loadConfig refuses
 	// one that does not parse); empty is the mail resume off. MailResumeOff is
@@ -1002,8 +1016,8 @@ type config struct {
 	ChiefNudgeAskThreshold float64
 	// MorningReport runs the morning report (MUSTER_MORNING_REPORT=1; off by
 	// default) on the schedule MorningReportAt: 08:00 (morning.ReportHour) in
-	// MUSTER_MORNING_REPORT_TZ (an IANA zone, default America/Chicago — the
-	// operator's decision).
+	// MUSTER_MORNING_REPORT_TZ (an IANA zone; unset, the server's local zone,
+	// which Go reads as UTC when the host names none).
 	MorningReport   bool
 	MorningReportAt morning.Schedule
 
@@ -2143,12 +2157,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.PRMailSendersRaw = strings.TrimSpace(getenv(envPRMailSenders))
 	prSenders, err := plugins.ParsePRMailSenders(c.PRMailSendersRaw)
 	if err != nil {
-		return config{}, fmt.Errorf("invalid %s: %v (want agent-mail <owner>/<handle>, comma-separated)", envPRMailSenders, err)
+		return config{}, fmt.Errorf("invalid %s: %v (want <owner>/<handle>, comma-separated)", envPRMailSenders, err)
 	}
 	c.PRMailSenders = prSenders
-	frSenders, err := plugins.ParseAgentMailSenders(strings.TrimSpace(getenv(envFleetReportSenders)))
+	frSenders, err := plugins.ParseSenderList(strings.TrimSpace(getenv(envFleetReportSenders)))
 	if err != nil {
-		return config{}, fmt.Errorf("invalid %s: %v (want agent-mail <owner>/<handle>, comma-separated)", envFleetReportSenders, err)
+		return config{}, fmt.Errorf("invalid %s: %v (want <owner>/<handle>, comma-separated)", envFleetReportSenders, err)
 	}
 	frPaths, err := plugins.ParseFleetReportPaths(strings.TrimSpace(getenv(envFleetReportPaths)))
 	if err != nil {
@@ -2164,7 +2178,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.RouteRelayAllowRaw != "" {
 		l, err := plugins.ParseRelayAllowlist(c.RouteRelayAllowRaw)
 		if err != nil {
-			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, agent-mail owner/handle or owner/*>, comma-separated)", envRouteRelayAllow, err)
+			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, owner/handle or owner/*>, comma-separated)", envRouteRelayAllow, err)
 		}
 		c.RouteRelayAllow = l
 	}
@@ -2173,7 +2187,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.MailResumeAllowRaw != "" {
 		l, err := plugins.ParseRelayAllowlist(c.MailResumeAllowRaw)
 		if err != nil {
-			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, agent-mail owner/handle or owner/*>, comma-separated)", envMailResumeAllow, err)
+			return config{}, fmt.Errorf("invalid %s: %v (want <user id>:<plugin>:<ASCII address, *@domain, owner/handle or owner/*>, comma-separated)", envMailResumeAllow, err)
 		}
 		c.MailResumeAllow = l
 	}
@@ -2456,6 +2470,47 @@ func (c config) validateAuthMode() error {
 			"main port serves machine tokens only. Route the public edge to it", envAuthMode, envBrowserPort)
 	}
 	return c.validateClientTopology()
+}
+
+// directClientsWarning is the boot warning for MUSTER_DIRECT_CLIENTS=1 with
+// an https MUSTER_PUBLIC_URL on a network host, or "" for any other shape.
+//
+// 🔴 A DECLARATION THAT CAN BE WRONG IN A WAY NOTHING ELSE SHOWS. muster serves
+// no TLS, so an https public address means something in front of it terminates
+// TLS. If that is a proxy (a TLS-terminating TCP proxy, `tailscale serve`, a
+// load balancer that does not keep the source address), every client has its
+// address and every per-address limit, muster's and GoTrue's, is one bucket
+// any client can empty for everyone, while the declaration says there is no
+// proxy. Warned, not refused: a terminator that keeps the client's address is
+// legitimate. Decided from the configuration alone, so it is the same on
+// every boot.
+func (c config) directClientsWarning() string {
+	if !c.DirectClients || c.ClientAddr.Header() != "" || !httpsPublicHost(c.PublicURL) {
+		return ""
+	}
+	return fmt.Sprintf("WARNING — client address: %s=1 is set but %s is https, and muster serves no TLS itself, so "+
+		"something in front of it terminates TLS. If that is a proxy, every client has its address, so every "+
+		"per-address limit (sign-in failures, GoTrue's own limits) is ONE bucket any client can empty for everyone. "+
+		"Declare the proxy in %s and %s and unset %s; if your TLS terminator keeps the client's address, this does "+
+		"not apply", envDirectClients, envPublicURL, envTrustedProxies, envClientIPHeader, envDirectClients)
+}
+
+// httpsPublicHost reports whether raw is an https URL whose host is not this
+// machine (localhost, a loopback address): the address of a deployment
+// reached over the network through something that terminates TLS.
+func httpsPublicHost(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
+		return false
+	}
+	h := u.Hostname()
+	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
+		return false
+	}
+	if a, err := netip.ParseAddr(h); err == nil && a.IsLoopback() {
+		return false
+	}
+	return true
 }
 
 // validateClientTopology: gotrue mode must declare how clients reach muster.
@@ -3707,22 +3762,19 @@ func hookTokenRefusal(token string) string {
 	return ""
 }
 
-// defaultMorningReportTZ is the morning report's default zone (operator
-// decision).
-const defaultMorningReportTZ = "America/Chicago"
-
 // parseMorningReportTZ is the morning report's schedule from
-// MUSTER_MORNING_REPORT_TZ (an IANA zone, "" for the default). Read whether or
-// not the report is on, so a bad value is refused at boot before anyone turns
-// it on.
+// MUSTER_MORNING_REPORT_TZ (an IANA zone). Unset, it is the server's local zone
+// (time.Local: the TZ variable, else /etc/localtime, else UTC — a container with
+// neither runs it at 08:00 UTC). Read whether or not the report is on, so a bad
+// value is refused at boot before anyone turns it on.
 func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		tz = defaultMorningReportTZ
+		return morning.In(time.Local), nil
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as America/Chicago", envMorningReportTZ, tz)
+		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as Europe/Berlin", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
 }

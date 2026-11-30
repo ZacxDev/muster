@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -171,21 +172,28 @@ func TestATeamsCardsConfirmInPlaceForAnOperator(t *testing.T) {
 // with no way to confirm. V (viewer) does not get it: there is nothing for a
 // viewer to confirm.
 //
-// The chief's chat page draws no step-up form for B any more, and so no
-// dialog: the team cards that asked with one were its asks block's, and the
-// page has no asks block (attention_asker.go) — they are answered on the Asks
-// page, which draws their dialog (TestATeamsCardsConfirmInPlaceForAnOperator).
+// The chief's chat page marks exactly ONE control step-up for either reader:
+// the ⋯ menu's Start (agentStartGate, which needs a fresh sign-in), with the
+// dialog it asks in. The team cards that once asked with a form there were its
+// asks block's, and the page has no asks block (attention_asker.go) — they are
+// answered on the Asks page, which draws their dialog
+// (TestATeamsCardsConfirmInPlaceForAnOperator). An exact set, so a card form
+// coming back onto this page, or Start losing its gate, reddens here.
 //
 // 🔴 RED at ea84f2ab: no dialog on the terminal page for B.
 func TestATeamAgentsPagesConfirmInPlaceForAnOperator(t *testing.T) {
 	td := newTeamDispatchWorld(t)
 	stale := time.Now().Add(-2 * stepup.Window())
 	agentPage := "/agents/" + td.chief.Name
+	marked := regexp.MustCompile(`<[^<>]*\sdata-step-up-form[\s=>][^<>]*>`)
 	for who, uid := range map[string]int64{"B (operator)": td.w.b.uid, "V (viewer)": td.v.uid} {
 		rec := isoBrowserAs(td.w, http.MethodGet, agentPage, uid, stale)
-		if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, "data-step-up-form") || strings.Contains(body, `id="term-confirm"`) {
-			t.Errorf("%s's page of the team chief: %d, a step-up form %v, a confirm dialog %v", who, rec.Code,
-				strings.Contains(body, "data-step-up-form"), strings.Contains(body, `id="term-confirm"`))
+		body := rec.Body.String()
+		got := marked.FindAllString(body, -1)
+		if rec.Code != http.StatusOK || len(got) != 1 || !strings.Contains(got[0], `data-agent-action="Start"`) ||
+			!strings.Contains(got[0], `hx-post="/agents/`) || !strings.Contains(body, `id="term-confirm"`) {
+			t.Errorf("%s's page of the team chief: %d, step-up marked %q (want only the menu's Start), a confirm dialog %v", who, rec.Code,
+				got, strings.Contains(body, `id="term-confirm"`))
 		}
 	}
 	term := agentPage + "/terminal"

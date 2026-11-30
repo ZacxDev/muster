@@ -15,6 +15,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/sse"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // MIRRORED DISPATCH, SERVER HALF (host_dispatch.go, host_dispatch_reconcile.go)
@@ -457,10 +458,16 @@ func (f *hostFixture) holds(t *testing.T) int {
 }
 
 // tap answers card id as the owner through door via (session = their
-// browser, device = their phone).
+// browser, device = their phone). A browser tap carries a sign-in from just
+// now: approving an agent start from a browser needs a fresh one
+// (DispatchCardStepUp), and the stale refusal is pinned on its own
+// (TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn).
 func (f *hostFixture) tap(t *testing.T, id int64, label string, via authz.Via) {
 	t.Helper()
 	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: via})
+	if via == authz.ViaSession {
+		ctx = stepup.WithAuthTime(ctx, time.Now())
+	}
 	if _, err := f.srv.answerAsk(ctx, id, label); err != nil {
 		t.Fatalf("tap %q: %v", label, err)
 	}

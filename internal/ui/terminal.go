@@ -111,6 +111,10 @@ type AgentTerminalView struct {
 	// /agents/{name}/terminal/ws). A mirrored session's is
 	// /mirror/terminal/ws?host=…&session=…, and the page appends mode/cols/rows.
 	WSPath string
+	// Session is the agent's chat session the terminal shows (0 for a mirrored
+	// window): the agent socket is opened with ?session= so it attaches the
+	// same session's CLI the page was drawn for (AgentTerminalHref).
+	Session int64
 	// ReadOnlyOnly turns the keys off: the far side cannot be typed into (a
 	// mirrored host that did not advertise -interactive). The server refuses an
 	// interactive attach regardless; this keeps the page from asking for one,
@@ -232,6 +236,18 @@ const (
 
 // AgentTerminalPath is the terminal page of an agent.
 func AgentTerminalPath(name string) string { return "/agents/" + url.PathEscape(name) + "/terminal" }
+
+// AgentTerminalHref is the Terminal view of an agent's chat session
+// sessionID: the CLI that session's turns run in (internal/api viewedSession
+// and agents.SessionTerminalLane), the Terminal half of AgentSessionHref.
+// 0 is the bare page, which the server redirects to the session the chat page
+// would open.
+func AgentTerminalHref(name string, sessionID int64) string {
+	if sessionID > 0 {
+		return AgentTerminalPath(name) + "?session=" + strconv.FormatInt(sessionID, 10)
+	}
+	return AgentTerminalPath(name)
+}
 
 // AgentPath is an agent's own page: its chat, the RENDERED view of its work.
 func AgentPath(name string) string { return "/agents/" + url.PathEscape(name) }
@@ -408,6 +424,7 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 								ID("term"),
 								g.Attr("data-agent", v.Name),
 								g.If(v.WSPath != "", g.Attr("data-ws", v.WSPath)),
+								g.If(v.WSPath == "" && v.Session > 0, g.Attr("data-session", strconv.FormatInt(v.Session, 10))),
 								g.If(v.Unavailable != "", g.Attr("data-unavailable", "")),
 								g.If(v.ReadOnlyOnly, g.Attr("data-keys-off", "")),
 								g.Attr("data-size-osc", strconv.Itoa(termsize.ReportOSC)),
@@ -1026,8 +1043,11 @@ func agentTerminalScript() g.Node {
     showOverflow(false);
     lastSent = term.cols + 'x' + term.rows;
     var wsPath = host.getAttribute('data-ws');
+    // An agent's socket names the chat session the page shows (data-session):
+    // the server attaches THAT session's CLI, never the pod's first one.
+    var sess = host.getAttribute('data-session');
     var base = wsPath ? wsPath + (wsPath.indexOf('?') < 0 ? '?' : '&')
-      : '/agents/' + encodeURIComponent(agent) + '/terminal/ws?';
+      : '/agents/' + encodeURIComponent(agent) + '/terminal/ws?' + (sess ? 'session=' + encodeURIComponent(sess) + '&' : '');
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host +
       base + 'mode=' + mode + '&cols=' + term.cols + '&rows=' + term.rows;
     // The open, measured (faro.go's musterOpen; absent while telemetry is
@@ -1043,7 +1063,7 @@ func agentTerminalScript() g.Node {
     var sock = new WebSocket(url);
     sock.binaryType = 'arraybuffer';
     madeAt = lastAt = Date.now(); beat = false;
-    var refused = false, opened = false;
+    var refused = false, opened = false, lapsed = false;
     sock.onopen = function () { opened = true; lastAt = Date.now(); if (opening) opening.mark('stream_connected'); };
     sock.onmessage = function (ev) {
       lastAt = Date.now();
@@ -1069,6 +1089,12 @@ func agentTerminalScript() g.Node {
           if (m.reason !== 'shutdown') refused = true;
           caughtUp();
           showError(m.message, refused, m.detail);
+        } else if (m.type === 'step_up') {
+          // 🔴 THE STEP-UP WINDOW RAN OUT ON AN INTERACTIVE ATTACH: the
+          // server ends it (withStepUpLapse). Not a refusal: the page watches
+          // again, and the next key asks "Confirm it's you" (onclose below).
+          endReason = 'step_up';
+          lapsed = true;
         } else if (m.type === 'exit') {
           endReason = 'exited';
           refused = true;
@@ -1091,6 +1117,18 @@ func agentTerminalScript() g.Node {
       if (o) o.disconnected(why, { phase: opening ? 'opening' : 'live', code: ev && ev.code, mode: mode });
       opening = null;
       if (left) return;
+      if (lapsed) {
+        if (stepUp) stepUp.stale();
+        if (attachGated) {
+          refusedEnd = true;
+          showError(` + strconv.Quote(TerminalConfirmToOpen) + `, true);
+          return;
+        }
+        mode = 'ro';
+        applyMode();
+        connect('step_up');
+        return;
+      }
       // A GATED ATTACH (a team agent's terminal) that never opened. A
       // refused upgrade and a server or network that is not there look the
       // same here, so it is read as the SIGN-IN only when the page already

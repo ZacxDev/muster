@@ -400,6 +400,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/{id}/sessions/{sid}/archive":   classParam,
 	"POST /agents/{id}/sessions/{sid}/unarchive": classParam,
 	"GET /ui/agents/{name}/chat-context":         classParam,
+	"POST /ui/agents/{name}/chat-presence":       classParam,
 	"POST /agents/{id}/start":                    classParam,
 	"POST /agents/{id}/stop":                     classParam,
 	"POST /connectors/{name}/rotate":             classParam,
@@ -450,6 +451,10 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/plugins/messages/{id}/retry": classAdmin,
 	// Binding a plugin to a builtin officer (plugin_outbound.go), hook tier, as its owner.
 	"PUT /api/plugins/{id}/deliver-to": classAdmin,
+	// Approved content sets (content_sets.go), hook tier, as their owner.
+	"POST /api/plugins/{plugin}/content-sets": classAdmin,
+	"GET /api/content-sets":                   classAdmin,
+	"POST /api/content-entries/{id}/media":    classAdmin,
 	// The built-in officer store's admin API (officer_admin.go): hook tier
 	// (personal token: its owner; shared hook token: the operator), every
 	// store call naming the caller's owner and under its principal.
@@ -585,6 +590,10 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	// Threads and Trusted senders (0196) name A's plugin by id: B's session
+	// must get the ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/threads":         classParam,
+	"POST /plugins/{id}/trusted-senders": classParam,
 	// A plugin's chief instructions (0141): the toggle and the approval name
 	// A's plugin by id; B's session must get the ghost's 404 (row-level
 	// security and the store's owner filter).
@@ -686,9 +695,16 @@ var isolationClasses = map[string]routeClass{
 	// The pre-approval check (draft_checks): the listing names nothing (the
 	// token owner's own plugin's drafts) and the verdict names A's draft — which
 	// B's plugin must not decide (CheckDraft joins the draft to its plugin).
-	"GET /plugin/v1/drafts/checks":      classPlugin,
-	"POST /plugin/v1/drafts/{id}/check": classPlugin,
-	"POST /plugin/v1/drafts/{id}/media": classPlugin,
+	"GET /plugin/v1/drafts/checks":                  classPlugin,
+	"POST /plugin/v1/drafts/{id}/check":             classPlugin,
+	"POST /plugin/v1/drafts/{id}/media":             classPlugin,
+	"GET /plugin/v1/content-entries/{id}/media/{n}": classPlugin,
+	// approved content sets (content_sets.go, content_sets_ui.go); the
+	// owner's API routes are classed with the other hook-tier routes above
+	"POST /plugins/content-sets/{id}/decide":      classParam,
+	"POST /plugins/content-sets/{id}/suspend":     classParam,
+	"POST /plugins/content-entries/{id}/veto":     classParam,
+	"GET /plugins/content-entries/{id}/media/{n}": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
 	// own plugin's one section (TestAnotherOwnersChiefSectionNeverRenders).
 	"PUT /plugin/v1/chief/instructions": classPlugin,
@@ -897,23 +913,26 @@ var isolationClasses = map[string]routeClass{
 	"GET /pages/{id}/preview":                          classParam,
 	"GET /pages/{id}/versions/{v}/content":             classParam,
 	"GET /pages/{id}/responses/{rid}/raw":              classParam,
-	"POST /pages/{id}/versions/{v}/submit":             classParam,
-	"POST /pages/{id}/versions/{v}/feedback":           classParam,
-	"POST /pages/{id}/versions/{v}/upload":             classParam,
-	"GET /pages/{id}/versions/{v}/assets/{asset}":      classParam,
-	"POST /pages/{id}/links/{link}/revoke":             classParam,
-	"POST /pages/{id}/share":                           classParam,
-	"POST /pages/{id}/share/rotate":                    classParam,
-	"POST /pages/{id}/share/revoke":                    classParam,
-	"GET /pages/{id}/card":                             classParam,
-	"POST /pages/{id}/rollback":                        classParam,
-	"POST /pages/{id}/delete":                          classParam,
-	"GET /s/{token}":                                   classPublic,
-	"GET /s/{token}/content":                           classPublic,
-	"POST /s/{token}/submit":                           classPublic,
-	"POST /s/{token}/feedback":                         classPublic,
-	"POST /s/{token}/upload":                           classPublic,
-	"GET /s/{token}/assets/{asset}":                    classPublic,
+	// A script of the owner's reads a page's responses (page_responses_api.go):
+	// a personal token only; another user's page is a 404.
+	"GET /api/pages/{id}/responses":               classAPIToken,
+	"POST /pages/{id}/versions/{v}/submit":        classParam,
+	"POST /pages/{id}/versions/{v}/feedback":      classParam,
+	"POST /pages/{id}/versions/{v}/upload":        classParam,
+	"GET /pages/{id}/versions/{v}/assets/{asset}": classParam,
+	"POST /pages/{id}/links/{link}/revoke":        classParam,
+	"POST /pages/{id}/share":                      classParam,
+	"POST /pages/{id}/share/rotate":               classParam,
+	"POST /pages/{id}/share/revoke":               classParam,
+	"GET /pages/{id}/card":                        classParam,
+	"POST /pages/{id}/rollback":                   classParam,
+	"POST /pages/{id}/delete":                     classParam,
+	"GET /s/{token}":                              classPublic,
+	"GET /s/{token}/content":                      classPublic,
+	"POST /s/{token}/submit":                      classPublic,
+	"POST /s/{token}/feedback":                    classPublic,
+	"POST /s/{token}/upload":                      classPublic,
+	"GET /s/{token}/assets/{asset}":               classPublic,
 
 	// Needs you (officer_needs_you.go): {item} is a refusal of A's officer.
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
@@ -1914,7 +1933,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		strings.HasSuffix(path, "/sessions/{sid}/continue") ||
 		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
-	case path == "/ui/agents/{name}/chat-context":
+	case path == "/ui/agents/{name}/chat-context" || path == "/ui/agents/{name}/chat-presence":
 		name = o.chiefName
 		path += "?" + url.Values{"session": {strconv.FormatInt(o.chiefChat, 10)}}.Encode()
 	case strings.Contains(path, "/agents/{id}") || strings.HasPrefix(path, "/ui/agents/{id}"):
@@ -1981,7 +2000,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.ask, 10)
 	case path == "/pages/{id}/delete":
 		id = strconv.FormatInt(o.pageDel, 10)
-	case strings.HasPrefix(path, "/pages/{id}"):
+	case strings.HasPrefix(path, "/pages/{id}") || strings.HasPrefix(path, "/api/pages/{id}"):
 		id = strconv.FormatInt(o.page, 10)
 	case strings.HasPrefix(path, "/teams/{id}") || strings.HasPrefix(path, "/account/teams/{id}"):
 		id = strconv.FormatInt(o.team, 10)
@@ -2410,6 +2429,19 @@ var sideEffectControlled = map[string]string{
 	"POST /plugin/v1/drafts/{id}/media":  "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"GET /plugins/drafts/{id}/media/{n}": "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"PUT /api/plugins/{id}/deliver-to":   "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
+	// Approved content sets: B's token cannot create on A's plugin, list A's
+	// sets or bind A's entry.
+	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// The set's own plugin reads its entry's media; another plugin's token is
+	// answered 404 (TestThePluginReadsItsOwnEntrysMediaOnly).
+	"GET /plugin/v1/content-entries/{id}/media/{n}": "controlled in TestThePluginReadsItsOwnEntrysMediaOnly (content_sets_round1_pg_test.go)",
+	// An entry's bound medium: this world binds none, so A's own answer is
+	// the ghost's 404. That another owner's entry's medium is a 404 and the
+	// owner's is served byte for byte is TestTheContentMediaServeIsTheOwners
+	// (content_sets_ui_pg_test.go).
+	"GET /plugins/content-entries/{id}/media/{n}": "controlled in TestTheContentMediaServeIsTheOwners (content_sets_ui_pg_test.go)",
 	// An app tab needs MUSTER_PLUGIN_ORIGINS and an app plugin, which this
 	// world's servers have not got, so A's own answer is the ghost's 404.
 	// Their owner isolation — B's session gets the one 404 for A's app plugin,
@@ -3158,7 +3190,7 @@ func (p *isoProvisioner) StreamLogs(_ context.Context, a agents.Agent, emit func
 	emit("log of " + a.Name)
 	return nil
 }
-func (p *isoProvisioner) AttachTerminal(context.Context, agents.Agent, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
+func (p *isoProvisioner) AttachTerminal(context.Context, agents.Agent, agents.TerminalLane, bool, io.Reader, io.Writer, <-chan provision.TermSize) error {
 	return nil
 }
 func (p *isoProvisioner) KickoffUndeliverableReason() string { return "" }

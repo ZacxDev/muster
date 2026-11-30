@@ -92,6 +92,7 @@ var hostStepUpTools = map[string]string{
 	pluginRequestDecideTool:       "decide a plugin's pairing request (which mints it a token) as you",
 	pluginOutboundBatchDecideTool: "approve the ticked follows and likes of an outreach batch, and reject the rest, as you",
 	officerItemEnqueueTool:        "queue an item for one of your officers as you (an owner item, which a spent daily budget does not hold back)",
+	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
 }
 
 // hostStepUpExempt is every other mirror door tool, with why it is not an
@@ -110,13 +111,20 @@ var hostStepUpExempt = map[string]string{
 	pluginDraftsListTool:       "a read",
 	pluginDraftRetryTool:       "re-sends only the bytes the owner already approved, after an attempt its plugin said sent nothing, one attempt at a time (no step-up: the retry contract derived from the operator's ask to approve once and have it retry on its own, with a manual retry via MCP)",
 	pluginOutboundBatchGetTool: "a read",
-	pluginMessagesListTool:     "a read",
-	dispatchRequestTool:        "files a held start that starts nothing; dispatch_approve is the decision",
-	pageCreateTool:             "the session's own page; a link needs the owner's tap",
-	pageUpdateTool:             "the session's own page",
-	pageGetTool:                "a read",
-	pageListTool:               "a read",
-	agentReportDoneTool:        "the session's own dispatch",
+	pluginContentSetsGetTool:   "a read",
+	// The two stop switches only STOP posts (an entry is never posted; a
+	// set approves no more): the worst a header-named caller can do with
+	// them is hold back the owner's own scheduled posts, which the owner
+	// sees on the officer's page. Nothing is sent and nothing is approved.
+	pluginContentEntryVetoTool:  "a stop switch: an entry it vetoes is never posted, and nothing is approved or sent",
+	pluginContentSetSuspendTool: "a stop switch: a set it suspends approves no more posts, and nothing is approved or sent",
+	pluginMessagesListTool:      "a read",
+	dispatchRequestTool:         "files a held start that starts nothing; dispatch_approve is the decision",
+	pageCreateTool:              "the session's own page; a link needs the owner's tap",
+	pageUpdateTool:              "the session's own page",
+	pageGetTool:                 "a read",
+	pageListTool:                "a read",
+	agentReportDoneTool:         "the session's own dispatch",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief
 	// without a phone confirmation. 🔴 THE ACCEPTED RISK: on a machine this
@@ -155,6 +163,7 @@ var hostStepUpExempt = map[string]string{
 	officers.ToolRelease:      "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolAskPerson:    "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolPostDraft:    "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
+	officers.ToolContentDue:   "a host instance's own (hostOfficerMirrorTool); a read",
 	officers.ToolContactGet:   "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactsList: "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactNote:  "a host instance's own (hostOfficerMirrorTool); it can only set a mark",

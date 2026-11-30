@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet int64
 	steps := []struct {
 		sql  string
 		args func() []any
@@ -114,6 +114,8 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO device_challenges (device_id, nonce_sha256, action, target, expires_at) VALUES ($1, sha256(convert_to($2, 'UTF8')), 'ask_dismiss', '1', now() + interval '2 minutes')`, func() []any { return []any{device, "nonce-" + tag} }, nil},
 		{`INSERT INTO device_pairing_codes (code_sha256, signin_at, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), now(), now() + interval '1 minute')`, func() []any { return []any{"code-" + tag} }, nil},
 		{`INSERT INTO plugins (name, label, token_hash, data_scope) VALUES ($1, 'Example inbox', $2, 'example') RETURNING id`, func() []any { return []any{"plugin-" + strings.ToLower(tag), "pluginhash-" + tag} }, &plugin},
+		{`INSERT INTO plugin_content_sets (plugin_id, officer, title, set_sha256, expires_at) VALUES ($1, 'marketing:example', 'Posts', repeat('c', 64), now() + interval '1 day') RETURNING id`, func() []any { return []any{plugin} }, &contentSet},
+		{`INSERT INTO plugin_content_entries (set_id, key, venue, target_kind, body, body_sha256, post_on, tz) VALUES ($1, 'd-1', 'example', 'post', 'hello', encode(sha256(convert_to('hello', 'UTF8')), 'hex'), '2000-01-01', 'UTC')`, func() []any { return []any{contentSet} }, nil},
 		{`INSERT INTO plugin_handoffs (plugin_id, code_hash, target, purpose, stepped_up, minted_at, expires_at) VALUES ($1, md5($2) || md5($2), '{"mirror":{}}', 'view', false, now(), now() + interval '1 minute')`, func() []any { return []any{plugin, "handoff-" + tag} }, nil},
 		{`INSERT INTO plugin_server_users (plugin_id, subject, signin_at, granted_at, act_until) VALUES ($1, left(replace(md5($2), 'f', 'g') || 'abcdef', 22), now(), now(), now() + interval '8 hours')`, func() []any { return []any{plugin, "grant-" + tag} }, nil},
 		{`INSERT INTO plugin_server_tasks (plugin_id, key, task_id) VALUES ($1, 'example:' || lower($2), $3)`, func() []any { return []any{plugin, tag, note} }, nil},
@@ -208,7 +210,7 @@ var userKeyedTables = []string{"api_tokens", "audit_log", "invites", "team_membe
 //     TestMigration0179PluginServerPairs).
 //   - passkey_rules (0188, when the server started recording which passkeys
 //     may approve a step-up card).
-//   - usage_ping (0195, the usage ping's random install id and last attempt;
+//   - usage_ping (0200, the usage ping's random install id and last attempt;
 //     read and written as System by its background loop).
 var instanceTables = []string{"instance_branding", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping"}
 

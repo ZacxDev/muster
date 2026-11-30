@@ -1454,7 +1454,7 @@ func truncate(s string) string {
 }
 
 // writeJSON writes m to a host's connection. See writeFrame.
-func writeJSON(ctx context.Context, ws *websocket.Conn, m Msg) error {
+func writeJSON(ctx context.Context, ws frameWriter, m Msg) error {
 	// The trace context of the span the request is sent under (trace.go): the
 	// host's spans for it are its children. "" while tracing is off.
 	if m.Traceparent == "" && requestCarriesTrace(m.Type) {
@@ -1465,6 +1465,12 @@ func writeJSON(ctx context.Context, ws *websocket.Conn, m Msg) error {
 		return err
 	}
 	return writeFrame(ctx, ws, websocket.MessageText, b)
+}
+
+// frameWriter is the one method of a host's *websocket.Conn that writeFrame
+// uses: a test hands it a socket whose write it holds in progress.
+type frameWriter interface {
+	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
 }
 
 // writeFrame writes one message to a host's connection on ctx's behalf: not at
@@ -1480,7 +1486,7 @@ func writeJSON(ctx context.Context, ws *websocket.Conn, m Msg) error {
 // out "waiting for: the paste" in CI that way: it cancels its attach the
 // instant the host has read the open, and if the open's Write has not returned
 // yet the hub drops the host and the paste finds it offline.
-// TestACallerLeavingMidWriteDoesNotHangUpTheHost and
+// TestACallerLeavingMidWriteLeavesTheSocketOpenAndFree and
 // TestATerminalClosedMidKeystrokeDoesNotHangUpTheHost hold a write in progress
 // and end its caller. So the write runs on context.WithoutCancel(ctx): what
 // ctx carries is kept, its cancellation is not. writeTimeout still bounds it,
@@ -1495,7 +1501,7 @@ func writeJSON(ctx context.Context, ws *websocket.Conn, m Msg) error {
 // "not sent": a paste whose caller left after this point is unconfirmed
 // (ErrPasteUnconfirmed — it may have landed), so a retry of it can land twice,
 // as for any paste whose answer never came.
-func writeFrame(ctx context.Context, ws *websocket.Conn, typ websocket.MessageType, p []byte) error {
+func writeFrame(ctx context.Context, ws frameWriter, typ websocket.MessageType, p []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

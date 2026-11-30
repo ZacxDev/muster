@@ -843,7 +843,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		typedWhy string
 	)
 	if in.OwnerAsked {
-		typedMsg, typedWhy = s.ownerTurnFor(ctx, a)
+		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
 	}
 	typed := in.OwnerAsked && typedWhy == ""
 	// A blank (or "?") repository is the approval card's to choose — outside
@@ -1021,7 +1021,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if !needCard {
-			msg, why := s.ownerTurnFor(ctx, a)
+			msg, why := s.dispatchTurnFor(ctx, a)
 			if why != "" {
 				k := ownerAskedNoTask
 				if onTask {

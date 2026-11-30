@@ -539,8 +539,12 @@ var bannerExempt = map[string]string{
 	envVAPIDPrivateKeyFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
 		"announced on that variable's own line (set, or unset), so a second line would say the same thing twice; an unreadable " +
 		"file refuses boot",
-	envPostgresPassword: "read by `muster-server compose-init` only (the Compose stack's muster-init one-shot), never by the " +
-		"server, which has no banner line to give it: compose-init writes it into Postgres's password file and DATABASE_URL's",
+	envPostgresPassword: "not a server setting: an old .env's database password, which the boot reads only to leave push keys " +
+		"ungenerated (bootsecrets.go), and which compose-init (older Compose files' muster-init) writes into Postgres's " +
+		"password file; the push line says whether push is on either way",
+	envStateDir: "announced by the boot's own `secrets: generated …` line, naming the directory, on the boot that generates " +
+		"(bootsecrets.go); a boot that finds every value kept has nothing to say, and a directory it cannot write with a value " +
+		"missing REFUSES boot, naming the variable",
 	envInternalHTTPConnectors: "announced at boot on its own `internal_http connector <name>:` line per connector (withInternalHTTP), " +
 		"and only when set: a bad entry or a missing token REFUSES boot, so there is no silently half-on state; unset, there " +
 		"is no such connector and internal_http_request answers that the name is not one",
@@ -608,7 +612,7 @@ var bannerExempt = map[string]string{
 	envChiefDispatchModels: "a list of OpenRouter ids for a card's options with no OFF state: unset is the default list, a " +
 		"malformed entry refuses to boot in loadConfig, and it turns nothing on — mirrored opencode dispatch is on per host (its hello)",
 	envStepUpWindow: "printed with its VALUE on the `mirrored sessions: ENABLED` line, the one plugin whose " +
-		"writes it gates; it has no OFF state (unset is the 12h default, an out-of-bounds value refuses to " +
+		"writes it gates; it has no OFF state (unset is the 30m default, an out-of-bounds value refuses to " +
 		"boot in loadConfig), and with the plugin off nothing reads it",
 	envLiveHeartbeat: "a tuning interval with no OFF state: unset is ui.DefaultLiveHeartbeat (15s), an " +
 		"out-of-bounds value refuses to boot in loadConfig, and it turns no feature on or off — it sets how " +
@@ -976,10 +980,10 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		PRMailSendersRaw: "review-gate/pr-check",
 		PRMailSenders:    plugins.PRMailSenders{"review-gate/pr-check": true},
 		// Fleet-report requests: the banner branches on ext.FleetReport (below).
-		FleetReportSenders: plugins.AgentMailSenders{"standup-desk/report-ask": true},
+		FleetReportSenders: plugins.SenderList{"standup-desk/report-ask": true},
 		FleetReportPaths:   plugins.FleetReportPaths{"/srv/example-work"},
 		// The mail resume: the banner branches on ext.MailResume (below).
-		MailResumeAllowRaw: "1:agent-mail:review-gate/pr-check",
+		MailResumeAllowRaw: "1:relay-mail:review-gate/pr-check",
 		MailResumeAllow:    bannerResumeAllowlist(t),
 		// Task routing: the banner branches on ext.TaskRouting (below).
 		TaskRouting:            true,
@@ -1057,7 +1061,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		Routes:          bannerStubRoutes{},
 		Routing:         &api.Routing{Allow: bannerAllowlist(t)},
 		PRMail:          &api.PRMail{Senders: plugins.PRMailSenders{"review-gate/pr-check": true}},
-		FleetReport:     &api.FleetReport{Senders: plugins.AgentMailSenders{"standup-desk/report-ask": true}, Paths: plugins.FleetReportPaths{"/srv/example-work"}},
+		FleetReport:     &api.FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true}, Paths: plugins.FleetReportPaths{"/srv/example-work"}},
 		MailResume:      &api.MailResume{Allow: bannerResumeAllowlist(t)},
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
@@ -1076,7 +1080,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 
 func bannerResumeAllowlist(t *testing.T) plugins.RelayAllowlist {
 	t.Helper()
-	l, err := plugins.ParseRelayAllowlist("1:agent-mail:review-gate/pr-check")
+	l, err := plugins.ParseRelayAllowlist("1:relay-mail:review-gate/pr-check")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1086,7 +1090,7 @@ func bannerResumeAllowlist(t *testing.T) plugins.RelayAllowlist {
 // The mail resume's kill switch has its own banner line: with the allowlist
 // set and MUSTER_MAIL_RESUME_OFF=1 the log must say it is OFF, never ON.
 func TestTheBannerSaysTheMailResumeKillSwitchHoldsItOff(t *testing.T) {
-	cfg := config{MailResumeAllowRaw: "1:agent-mail:review-gate/pr-check", MailResumeAllow: bannerResumeAllowlist(t), MailResumeOff: true}
+	cfg := config{MailResumeAllowRaw: "1:relay-mail:review-gate/pr-check", MailResumeAllow: bannerResumeAllowlist(t), MailResumeOff: true}
 	out := renderBannerWithPool(t, cfg, api.Extensions{MailResume: &api.MailResume{Allow: bannerResumeAllowlist(t), Off: true}}, nil)
 	if !strings.Contains(out, "mail resume: OFF by its kill switch ("+envMailResumeOff+"=1)") || strings.Contains(out, "mail resume: ON") {
 		t.Fatalf("the kill switch's line is missing or the banner says ON:\n%s", out)

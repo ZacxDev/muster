@@ -375,6 +375,7 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	defer cancel()
 	// The owner's answer, delivered (chief_usage.go): the turn's trigger.
 	tctx = chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: a.ID})
+	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	parts, err := s.answerTurn(tctx, ag, sess, renderAttentionAnswer(a), nil)
 	if reason := agentgateway.Unsent(err); reason != "" {
 		// Provably nothing reached the runtime: queued again, for the sweep.
@@ -387,6 +388,9 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 		return settle(false, sess.ID, "the agent's turn failed: "+err.Error())
 	}
 	s.persistTurn(bctx, ag, sess, parts)
+	// The owner answered the chief's ask and is waiting on what it does with
+	// it: its reply is pushed when they are away (chief_reply_push.go).
+	s.chiefReplied(bctx, ag, sess, true, started, parts)
 	return settle(true, sess.ID, "")
 }
 

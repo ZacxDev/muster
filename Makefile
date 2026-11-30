@@ -112,12 +112,12 @@ help:
 	@echo "  make vet          go vet ./..."
 	@echo "  make test-db      start the throwaway Postgres, migrate it, print the exports"
 	@echo "                    (MUSTER_TEST_PG_PORT=55433 make test-db for a second checkout)"
-	@echo "  make test         the Go suite, with the database REQUIRED (not skipped)"
+	@echo "  make test         CI's full Go suite, database REQUIRED (CI runs it; locally run only the tests you changed)"
 	@echo "  make leakscan     the leak gate, self-test first"
 	@echo "  make verb-ledger  prove the BUILT muster CLI exposes exactly its specified verbs"
 	@echo "  make css          rebuild $(CSS_OUT) from the Go views"
 	@echo "  make css-check    prove the committed stylesheet matches the views"
-	@echo "  make check        vet + test + leakscan + css-check"
+	@echo "  make check        CI's full run: vet + test + leakscan + css-check (not the local loop)"
 	@echo "  make e2e          the Playwright suite (needs MUSTER_E2E_DATABASE_URL=…/<name>_e2e)"
 	@echo "  make screenshots  regenerate docs/img/ (PNGs + phone-flow.gif) from fixture data (same database, plus Docker, ffmpeg)"
 	@echo "  make docshots-check  run the screenshot spec as a check, images to a temp dir (same database, plus Docker)"
@@ -452,12 +452,14 @@ release-logic-test:
 # The release's tooling, no network (CI: test, shard 0): notes/CHANGELOG and
 # formula/manifest generators on fixtures, the documented assets against the
 # built ones, every action SHA-pinned, install.sh's platforms and package
-# choice, ghcr-push.sh's attestation outputs.
+# choice, its CLI settings file and closing notes, ghcr-push.sh's attestation
+# outputs.
 release-tooling-test:
 	python3 tests/release_notes_test.py
 	python3 tests/release_manifests_test.py
 	python3 tests/release_platforms_test.py
 	tests/install-platform-test.sh
+	tests/install-cli-env-test.sh
 	tests/ghcr-push-output-test.sh
 	tests/publish-packages-test.sh
 	tests/changelog-bump-test.sh

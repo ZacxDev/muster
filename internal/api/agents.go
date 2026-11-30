@@ -158,7 +158,12 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	mux.HandleFunc("POST /api/agents", s.requireArmedHookToken(s.requireLifecycleProvisioner(s.requireDispatchServed(s.handleAPIAgentCreate))))
 	mux.HandleFunc("GET /ui/agents/repos", s.requireSession(s.handleAgentRepoOptions))
 	mux.HandleFunc("GET /api/openrouter/models", s.requireSession(s.handleOpenRouterModels))
-	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStart)))
+	// 🔴 STARTING AN AGENT NEEDS A FRESH SIGN-IN (operator decision "Gate
+	// dispatch only"; stepup_gate.go). Stop does not.
+	// The pattern is spelled literally (it must equal agentStartGate.route,
+	// which requireFreshSignIn checks against freshGates): provisioner_seam_test
+	// derives the provisioner's routes from literal patterns only.
+	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireFreshSignIn(s.requireLifecycleProvisioner(s.handleAgentStart), agentStartGate)))
 	mux.HandleFunc("POST /agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStop)))
 	// Credential rotation (team_admin.go): the owner's own agent, or a team
 	// agent by a manager of its team, as the team. Same-origin, like every
@@ -1689,9 +1694,13 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	// The page's step-up gated form confirms in place: Rotate credentials
 	// (team_admin.go). (A team chief's end and dispatch cards are answered on
 	// the Asks page, which draws their dialog: the page has no asks block.)
-	if view.Card.CanRotateCredentials {
+	// And Start (agentStartGate): the ⋯ menu's Start asks before it posts.
+	if view.Card.ID != 0 {
 		view.StepUp = s.stepUpView(r)
-		view.StepUp.Why = ui.AgentRotateWhy(view.StepUp.Window)
+		view.StepUp.Why = AgentStartStepUpWhy()
+		if view.Card.CanRotateCredentials {
+			view.StepUp.Why = AgentStartOrRotateStepUpWhy()
+		}
 	}
 	// The header's Open button and its panel: the agent's pages
 	// (plugin_chip.go); nil with pages off.
@@ -1816,30 +1825,8 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 // api.TestAFailedThreadListReadIsNEVERRenderedAsAnEmptyHistory pin their behaviour so
 // a fix for the panel cannot silently reach them.
 func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, []ui.SessionView, error) {
-	var active agents.ChatSession
-	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
-		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
-			active = sess
-		}
-	}
-	// 🔴 THE CHIEF OPENS ON THE CHAT ITS OWNER WAS ON LAST (chiefOpenSession:
-	// the last viewed, else the primary), every other agent on its latest
-	// session. The chief's LATEST is whatever was touched last — and every
-	// delivery touches the primary — so it is not where the owner was.
-	// A ?session= that names no chat of this agent (a stale link) is the
-	// primary, as before: it named something, just not something that is here.
-	chief := s.isChiefAgent(ctx, a)
-	if active.ID == 0 && chief {
-		if sessionParam == "" {
-			active, _ = s.chiefOpenSession(ctx, a)
-		} else {
-			active, _ = s.primarySession(ctx, a)
-		}
-	}
-	if active.ID == 0 {
-		active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
-	}
-	if chief {
+	active := s.viewedSession(ctx, a, sessionParam)
+	if s.isChiefAgent(ctx, a) {
 		if views, ok, err := s.chiefChatViews(ctx, a, active.ID); ok {
 			if err != nil {
 				s.logger.Printf("agents: list chats for %d: %v", a.ID, err)
@@ -1854,6 +1841,79 @@ func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionPar
 		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
 	}
 	return active, s.sessionViews(ctx, a, list, active.ID), err
+}
+
+// viewedSession is THE chat session an agent's view shows for its ?session=
+// param: the chat page (resolveSessions) and its Terminal view (terminal.go:
+// the page, and the socket that attaches the session's CLI) all ask here, so
+// the Rendered | Terminal switch can never show two different sessions.
+//
+// 🔴 ONE RULE, ONE PLACE (an operator report): the Terminal used to
+// take no session at all and attach the pod's original CLI, so from the
+// chief's newest chat it showed another conversation.
+func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam string) agents.ChatSession {
+	active, _ := s.pickViewedSession(ctx, a, sessionParam, true)
+	return active
+}
+
+// pickViewedSession is viewedSession's rule. With create it is the chat page's
+// pick, whose fallbacks may WRITE (primarySession elects a primary,
+// LatestOrCreateSession opens a chat). Without it, it is the same pick over
+// rows that already exist — what a READ-ONLY view (the Terminal page and its
+// socket, terminal.go) asks — and found is false when nothing exists to pick.
+//
+// 🔴 A TERMINAL NEVER WRITES (TestATeamAgentIsWalkedByEveryRole): a plain GET
+// of the team chief's terminal socket elected its primary through
+// primarySession before the read-only form existed.
+func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionParam string, create bool) (active agents.ChatSession, found bool) {
+	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
+		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
+			return sess, true
+		}
+	}
+	// 🔴 THE CHIEF OPENS ON THE CHAT ITS OWNER WAS ON LAST (chiefOpenSession:
+	// the last viewed, else the primary), every other agent on its latest
+	// session. The chief's LATEST is whatever was touched last — and every
+	// delivery touches the primary — so it is not where the owner was.
+	// A ?session= that names no chat of this agent (a stale link) is the
+	// primary, as before: it named something, just not something that is here.
+	chief := s.isChiefAgent(ctx, a)
+	if create {
+		if chief {
+			if sessionParam == "" {
+				active, _ = s.chiefOpenSession(ctx, a)
+			} else {
+				active, _ = s.primarySession(ctx, a)
+			}
+		}
+		if active.ID == 0 {
+			active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+		}
+		return active, active.ID != 0
+	}
+	// The same order over existing rows: the last viewed (a bare open), the
+	// primary already elected, else the latest.
+	if chief && sessionParam == "" {
+		if sess, ok := s.chiefLastViewed(ctx, a); ok {
+			return sess, true
+		}
+	}
+	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
+	if err != nil {
+		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
+		return agents.ChatSession{}, false
+	}
+	if chief {
+		for _, sess := range list {
+			if sess.IsDefault {
+				return sess, true
+			}
+		}
+	}
+	if len(list) > 0 {
+		return list[0], true
+	}
+	return agents.ChatSession{}, false
 }
 
 // handleAgentSessionCreate handles POST /agents/{id}/sessions: open a chat
@@ -2329,6 +2389,7 @@ func ownerTurnTyper(typedBy int64, about *chatSubject) int64 {
 // (chief_chat_quotes.go) never include it. TestOnlyTheViewDoorBindsASubject
 // pins who passes what.
 func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, text string, typedBy int64, emit agents.StreamEmit, about *chatSubject) ([]agents.TurnPart, error) {
+	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
 		TypedBy: typedBy, AboutKey: about.key()})
 	if err != nil {
@@ -2380,6 +2441,9 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	if len(parts) == 0 && reply != "" {
 		parts = []agents.TurnPart{{Kind: "text", Content: reply}} // fallback
 	}
+	// The turn ENDED with a reply: the owner, away from this chat, is told
+	// (chief_reply_push.go) — once per turn, never per streamed part.
+	s.chiefReplied(ctx, a, session, ownerTypedTurn(a, typedBy, about), started, parts)
 	return parts, nil
 }
 

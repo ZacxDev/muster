@@ -265,8 +265,9 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the object store did not take the medium"})
 		return
 	}
+	width, height, _ := plugins.ImageSize(body) // 0, 0 for a video or a WebP: only a venue that needs them refuses
 	m, fresh, err := s.ext.Plugins.UploadDraftMedia(r.Context(), p.ID, id, plugins.DraftMedia{Ref: ref, SHA256: want,
-		ContentType: ctype, Size: int64(len(body)), Key: key})
+		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height})
 	if err != nil || !fresh {
 		// not recorded (refused, or these bytes were already stored): the new
 		// object is nobody's
@@ -406,16 +407,25 @@ func postDraftToolDef() agents.ToolDef {
 			}, "kind"),
 			"body": strProp("The exact text to post or send, at most 16 KiB. Required for a post, a reply and a dm; omit for a follow and a like. " +
 				fmt.Sprintf("On venue %s each post is at most %d characters as X counts them (a link %d, CJK and emoji 2): a reply is one post; a post becomes a thread "+
-					"at each line that is exactly %s (at most %d parts, none empty, media[i] on part i+1). A reddit reply carries no media. ",
-					plugins.VenueX, plugins.XMaxWeight, plugins.XURLWeight, plugins.XThreadSeparator, plugins.XMaxThreadParts) +
+					"at each line that is exactly %s (at most %d parts, none empty, media[i] on part i+1). A reddit reply carries no media. "+
+					"On venue %s a post is a caption of at most %d characters with at most %d hashtags and 1-%d JPEG images (4:5 to 1.91:1). "+
+					"On venue %s a post carries up to %d JPEG or PNG images. ",
+					plugins.VenueX, plugins.XMaxWeight, plugins.XURLWeight, plugins.XThreadSeparator, plugins.XMaxThreadParts,
+					plugins.VenueInstagram, plugins.InstagramMaxCaption, plugins.InstagramMaxHashtags, plugins.MaxMediaRefsWidest,
+					plugins.VenueFacebook, plugins.MaxMediaRefsWidest) +
 				"A body that breaks its venue's rules is refused when filed, naming the part."),
 			"because_ref": strProp("For a dm, a follow and a like (optional for a reply): the ref of the person's recorded engagement that motivates it. " +
 				"Send an X id as a JSON string (\"because_ref\": \"2122495152350453825\"): a number above 2^53-1 is refused, since your client may have rounded it."),
 			"contact": strProp("For a like or a reply whose target is not one of the person's recorded engagements: the person's handle."),
 			"reason":  strProp("Your one-line reason (at most 200 characters): required for a follow and a like, shown on your owner's outreach batch."),
-			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefs,
-				"description": "Optional, at most 4: media refs as <angle>/<id>, which the plugin resolves on its machine."},
+			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefsWidest,
+				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
+					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
+			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
+				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
+			"project": strProp("Optional: the project this draft belongs to, as your plugin names it — 1-64 lower-case letters, digits and '-', " +
+				"starting with a letter or digit (\"example-launch\"). The plugin is told it with the draft; anything else is refused. Omit it for none."),
 			"context": replyContextSchema(map[string]any{
 				"author": strProp(fmt.Sprintf("Who wrote it, as the venue names them (\"@ada\", \"u/ada\"), at most %d characters.", plugins.MaxReplyContextAuthorRunes)),
 				"text": strProp(fmt.Sprintf("Its WHOLE text, exactly as you read it, at most %d bytes. It is shown to your owner as the outside party's words, "+
@@ -451,7 +461,7 @@ func (s *Server) officerOutboundGranted(ctx context.Context, o officers.Officer)
 }
 
 // officerPublicLinks are the links officer o's outbound drafts may carry even
-// when they spell one of the deployment's own names (flows.StripPublicLinks):
+// when they spell one of the deployment's own names (textscreen.StripPublicLinks):
 // `github.com/<owner>/<repo>` for each of its standing-read repositories —
 // the repositories the deployment itself declares public
 // (officers.Officer.StandingReadRepos, THE rule for that).
@@ -482,9 +492,13 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Reason     string          `json:"reason"`
 		// A reply's context (plugins reply_context.go): what it answers.
 		Context json.RawMessage `json:"context"`
+		// The content entry a post is filed for (content_sets.go).
+		ContentEntry int64 `json:"content_entry"`
+		// The project the draft belongs to (plugins NewOutbound.Project).
+		Project string `json:"project"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?}: %v", err)
+		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, project?}: %v", err)
 	}
 	becauseRef, err := plugins.DecodeRef("because_ref", in.BecauseRef)
 	if err != nil {
@@ -495,7 +509,8 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		return toolErr("%s", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
-		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext}
+		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
+		ContentEntry: in.ContentEntry, Project: in.Project}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).
@@ -530,6 +545,11 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	if n.ItemID != nil {
 		out["item"] = fmt.Sprintf("item %d now waits on this draft with no holder: do not complete or release it. muster completes it when the post goes out, "+
 			"or closes it and queues a draft.refused item if the draft is refused, rejected or expires.", *n.ItemID)
+	}
+	if d.ContentEntryID != nil {
+		out["content_entry"] = *d.ContentEntryID
+		out["content_set"] = "filed for a content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
+			"if every rule of its approved set holds; otherwise it waits for your owner like any draft."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))
@@ -618,6 +638,11 @@ func draftEndFor(d plugins.Draft, officer string, how plugins.OutboundEnd, by, d
 	}
 	fields := map[string]any{"draft_id": d.ID, "item_id": d.OfficerItemID, "venue": d.VenueText(),
 		"target": d.Target(), "media": d.MediaRefs, "status": d.Status, "by": by, "detail": detail}
+	if d.Project != nil {
+		// The project it was for (0198): a redraft names the same one. No key
+		// for a draft filed without one.
+		fields["project"] = *d.Project
+	}
 	if d.Body != "" {
 		// 🔴 WHAT IT WROTE, so it can redraft without asking its owner for its
 		// own text (an item with no body sent the officer back to its owner to
@@ -714,6 +739,10 @@ func (s *Server) outboundSettledTo(ctx context.Context, owner int64, d plugins.D
 			// the owner asking whether it was posted) settles it too, and the
 			// owner's now-answered escalation asks are withdrawn.
 			summary := "posted " + d.ExternalRef + " (draft " + strconv.FormatInt(d.ID, 10) + ")"
+			if d.Project != nil {
+				// Which project's account it went out from (0198).
+				summary = "posted " + d.ExternalRef + " (draft " + strconv.FormatInt(d.ID, 10) + ", project " + *d.Project + ")"
+			}
 			var claimed time.Time
 			if d.ClaimedAt != nil {
 				claimed = *d.ClaimedAt

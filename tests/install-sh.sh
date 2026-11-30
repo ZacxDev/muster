@@ -16,8 +16,10 @@
 #   * the first run exits 0 (its doctor passed); muster-mirror's user service
 #     is active; this machine's mirror is connected; the stack answers on the
 #     compose file's own port (8105);
+#   * the muster CLI works with no flags (`muster whoami`): the run wrote
+#     ~/.muster/muster.env, mode 600;
 #   * a second run exits 0 and changes nothing: the same sign-in password,
-#     the same mirror token, and a line added by hand to muster-mirror's
+#     the same mirror token, the same CLI settings, and a line added by hand to muster-mirror's
 #     settings is still there (only the lines it owns are rewritten);
 #   * the mirror token never appears in curl's argv (which every user can read
 #     in `ps`): the second run's curl goes through a shim that logs its
@@ -123,6 +125,12 @@ menv=""
 grep -qx 'DO_NOT_TRACK=1' <<<"$menv" ||
   fail "the installed muster-mirror (pid ${mpid:-none}) does not run with DO_NOT_TRACK=1"
 echo "ok   usage ping: the installed server and muster-mirror each log OFF (DO_NOT_TRACK is set)"
+# The CLI works with no flags and nothing exported: install.sh wrote its
+# ~/.muster/muster.env (mode 600) for this hub.
+[ "$(as "$U" 'stat -c %a ~/.muster/muster.env')" = 600 ] || fail "~/.muster/muster.env is missing or not mode 600"
+as "$U" 'env -u MUSTER_API_URL -u MUSTER_TOKEN -u MUSTER_HOOK_TOKEN ~/.local/bin/muster whoami' >/dev/null || fail "\`muster whoami\` does not work after the install"
+cli1="$(as "$U" 'cat ~/.muster/muster.env')"
+echo "ok   the muster CLI is configured: whoami answers, its settings file is mode 600"
 
 # --- the second run: idempotent --------------------------------------------------
 as "$U" 'echo MUSTER_MIRROR_INTERACTIVE=0 >> ~/.config/muster-mirror/env'
@@ -137,6 +145,7 @@ pw2="$(as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T 
 as "$U" 'grep -qx MUSTER_MIRROR_INTERACTIVE=0 ~/.config/muster-mirror/env' || fail "the second run dropped a hand-added settings line"
 [ "$(as "$U" 'grep -c ^MUSTER_MIRROR_URL= ~/.config/muster-mirror/env')" = 1 ] || fail "the second run duplicated a line it owns"
 if grep -q 'minted' /tmp/install-2.log; then fail "the second run minted a token"; fi
+[ "$(as "$U" 'cat ~/.muster/muster.env')" = "$cli1" ] || fail "the second run changed ~/.muster/muster.env"
 echo "ok   second run: exit 0, same password, same token, the hand-added line kept"
 calls="$(grep -c '/mirror/host' "$argv" || true)"
 [ "$calls" -ge 2 ] || fail "positive control: the curl shim logged $calls /mirror/host call(s), want the token check and the connect wait"

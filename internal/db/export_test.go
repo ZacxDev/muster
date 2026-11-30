@@ -18,10 +18,12 @@ func AsMigratorForTest(ctx context.Context) context.Context {
 // released connection carries nobody's id.
 var AfterReleaseForTest = afterRelease
 
-// EmbeddedMigrationForTest is one embedded migration's version and file name.
+// EmbeddedMigrationForTest is one embedded migration's version, file name and
+// text (header comments included).
 type EmbeddedMigrationForTest struct {
 	Version int
 	Name    string
+	SQL     string
 }
 
 // EmbeddedMigrationsForTest lists the embedded migrations, ascending — so a
@@ -34,7 +36,7 @@ func EmbeddedMigrationsForTest() ([]EmbeddedMigrationForTest, error) {
 	}
 	out := make([]EmbeddedMigrationForTest, len(ms))
 	for i, m := range ms {
-		out[i] = EmbeddedMigrationForTest{Version: m.version, Name: m.name}
+		out[i] = EmbeddedMigrationForTest{Version: m.version, Name: m.name, SQL: m.sql}
 	}
 	return out, nil
 }

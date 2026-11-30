@@ -443,7 +443,8 @@ jobs:
       # and the formula/manifest generator on fixtures; docs/releases.md's
       # asset list against release-build.sh's, and every action SHA-pinned;
       # install.sh's platform detection, package-manager choice and checksum
-      # refusal against fakes; ghcr-push.sh's attestation outputs against a
+      # refusal against fakes; its CLI settings file and closing notes
+      # (install-cli-env-test); ghcr-push.sh's attestation outputs against a
       # fake docker. (The packaging itself runs in release-dry-run.)
       - name: release tooling (notes, manifests, platforms, action pins, install.sh platforms, ghcr-push outputs)
         if: ${{ strategy.job-index == 0 }}
@@ -452,6 +453,7 @@ jobs:
           python3 tests/release_manifests_test.py
           python3 tests/release_platforms_test.py
           tests/install-platform-test.sh
+          tests/install-cli-env-test.sh
           tests/ghcr-push-output-test.sh
           tests/publish-packages-test.sh
           tests/changelog-bump-test.sh
@@ -1565,10 +1567,14 @@ jobs:
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
-      # The zero-config stack first (NO .env: muster-init's generated secrets,
-      # the localhost cookie in Chromium and WebKit, a muster-mirror on
-      # http://localhost with no -allow-http), then the .env stack (an install
-      # from before generated secrets, unchanged) and the fail-fast check,
+      # The zero-config stack first (NO .env: the secrets muster generates at
+      # boot, validate-before-write, the database on no network, the localhost
+      # cookie in Chromium and WebKit, a muster-mirror on http://localhost
+      # with no -allow-http), then the UPGRADE from the previous release's
+      # docker-compose.yml and volumes (the same password and hook token; the
+      # socket login and its fallback) and that old file on this image (the
+      # compose-init alias), then the .env stack (an install from before
+      # generated secrets, unchanged) and the fail-fast check,
       # then the s3, stt and chief profiles with the .env lines
       # docs/features.md gives. espeak-ng speaks the stt phase's test clips.
       # The chief phase runs this run's claude-code-agent image against a fake
@@ -1592,7 +1598,7 @@ jobs:
       # controls run on every run, bootstrap or not:
       #   NEGATIVE: the newest release BELOW x-muster-min-version, under this
       #   file, must NOT SERVE it (COMPOSE_DEFAULT_IMAGE_EXPECT=fail): any
-      #   failure counts — muster-init failing, the server refusing, no ready
+      #   failure counts — the server refusing (it has no generated secrets), no ready
       #   state in time — never one failure's text (#707 round 3); it goes red
       #   if that release serves, or if its images cannot be pulled;
       #   POSITIVE: this run's image, tagged as that GHCR name at 0.0.0, under

@@ -126,7 +126,8 @@ service:
   # store (connectors.enabled). Only agents reach it.
   connectPort: 8106
   # MUSTER_BROWSER_PORT, opened in gotrue mode: the only listener that serves
-  # browser sessions there.
+  # browser sessions there, and an allowlist that refuses every machine
+  # credential and machine route (docs/architecture.md#the-browser-listener).
   browserPort: 8107
   # MUSTER_METRICS_PORT, opened with metrics.enabled: the only listener that
   # serves /metrics. Neither the ingress nor the HTTPRoute routes it.

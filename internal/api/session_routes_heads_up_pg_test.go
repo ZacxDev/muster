@@ -140,7 +140,7 @@ func TestAHeadsUpOfAReplyableMessageNeverAnswersTheSender(t *testing.T) {
 	}
 }
 
-// 🔴 TestARelayedHeadsUpStillRaisesTheNotActedOnAsk: an agent-mail message
+// 🔴 TestARelayedHeadsUpStillRaisesTheNotActedOnAsk: a threads-plugin message
 // (a plugin the not-acted-on sweep judges) the chief sent as a heads-up, whose
 // session has answered (relayed, no draft), is still undecided: past the delay
 // the sweep raises its ask — and an ask already raised for another one stays

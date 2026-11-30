@@ -15,6 +15,9 @@ func TestEveryOwnerTurnRefusalHasARouteSentence(t *testing.T) {
 		if why == chiefReleaseChanged {
 			continue // agent_dispatch's lock only; ownerTurnFor never returns it
 		}
+		if why == chiefReleaseStaleSignIn {
+			continue // an agent start's only (dispatchTurnFor); a route never refuses a stale typer
+		}
 		n++
 		msg, ok := routeOwnerAskedSibling[why]
 		if !ok {

@@ -37,8 +37,10 @@ import (
 // deployment serves the edge from its own port (MUSTER_BROWSER_PORT), cmd/
 // muster-server wraps that listener's handler in BrowserListener, and only a
 // request carrying that mark may use, mint or end a session
-// (TestGoTrueSessionsAreRefusedOffTheBrowserListener). Machine tokens work on
-// both listeners.
+// (TestGoTrueSessionsAreRefusedOffTheBrowserListener). The reverse holds too:
+// the browser listener serves only an allowlist — browser sessions, personal
+// and device tokens, share links and the unauthenticated sign-in set — and
+// refuses every machine door (browser_listener.go).
 //
 // ⚠ WHAT THE LISTENER SPLIT DOES NOT DO: it does not make the browser port
 // unreachable from the LAN. That is the network's job (a NodePort with
@@ -1088,7 +1090,8 @@ type browserListenerKey struct{}
 // BrowserListener marks every request h serves as having arrived on the
 // browser (edge) listener. cmd/muster-server wraps MUSTER_BROWSER_PORT's
 // handler in it and nothing else; the key is unexported, so no request can
-// carry the mark any other way.
+// carry the mark any other way. What the mark makes the handler refuse is
+// browser_listener.go.
 func BrowserListener(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), browserListenerKey{}, true)))

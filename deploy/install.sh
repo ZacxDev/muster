@@ -11,8 +11,10 @@
 #      muster-mirror settings);
 #   3. downloads the release's docker-compose.yml into ~/muster, checks it
 #      against the release's checksums.txt, and starts the stack with
-#      `docker compose up -d --wait` (muster-init generates the secrets,
-#      docs/quickstart-local.md; a fresh install's .env holds one line,
+#      `docker compose up -d --wait --remove-orphans` (muster generates its
+#      secrets itself, docs/quickstart-local.md; --remove-orphans drops the
+#      exited muster-init an older release's file left behind; a fresh
+#      install's .env holds one line,
 #      MUSTER_PUBLIC_URL=http://localhost:<port>, and an update never writes
 #      it); a Compose override beside it that this release and .env cannot
 #      run is refused before anything changes;
@@ -23,8 +25,14 @@
 #      as a user service (systemd on Linux, launchd on macOS) against
 #      http://localhost:<port>; on Linux it turns on linger for this user
 #      (`loginctl enable-linger`, asking before it uses sudo) so the mirror
-#      survives logout and reboot, and says plainly when it could not;
-#   5. runs `muster doctor`, and exits with its verdict.
+#      survives logout and reboot, and says plainly when it could not; with
+#      no systemd, the doctor's mirror-service fix line is how to start
+#      muster-mirror by hand;
+#   5. points the muster CLI at this hub when it has no settings yet
+#      (~/.muster/muster.env, mode 600, with the hub's hook token: cli_env;
+#      an existing file is never changed), runs `muster doctor`, and exits
+#      with its verdict,
+#      after the PATH line to add when the CLI's directory is not on PATH.
 #
 # JOINING ANOTHER MACHINE'S muster (MUSTER_JOIN_URL=https://<hub>): 2's
 # stack checks and 3 above are skipped (no Docker needed); 4 installs the
@@ -145,9 +153,11 @@ dc() {
     docker compose -f "$DIR/docker-compose.yml" -p "$PROJECT" "$@" </dev/null
   fi
 }
-# muster-init prints the generated sign-in password once, on a line carrying
-# this marker (cmd/muster-server/secretfiles.go, secretLineMarker): every log
-# this script shows drops it, so the password never reaches an agent's output.
+# The sign-in password is never in muster's log (it names show-secret
+# instead). The marker is the line an older release's muster-init printed it
+# on (cmd/muster-server/secretfiles.go, secretLineMarker): every log this
+# script shows still drops it, so a password can never reach an agent's
+# output.
 SECRET_MARK='[muster-secret]'
 
 # --- 2. refuse a muster this script did not make ------------------------------
@@ -202,9 +212,11 @@ printf 'installed-by: install.sh\nrelease: %s\n' "$RELEASE" > "$DIR/.muster-inst
 say "starting muster $RELEASE in $DIR (compose project $PROJECT)"
 # --quiet-pull: the image downloads' progress bars are hundreds of KB that
 # bury this script's report (onboarding round 3); a failed pull still says why.
-if ! dc up -d --wait --quiet-pull --wait-timeout 300; then
-  { dc logs --no-color --tail 15 muster-init muster 2>&1 || true; } | grep -vF "$SECRET_MARK" >&2 || true
-  die "the stack did not come up; the reason is in the lines above (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT logs muster-init muster | grep -vF '$SECRET_MARK'\`)"
+# --remove-orphans: only containers of THIS project whose service the file no
+# longer has (an older release's exited muster-init).
+if ! dc up -d --wait --quiet-pull --wait-timeout 300 --remove-orphans; then
+  { dc logs --no-color --tail 15 muster 2>&1 || true; } | grep -vF "$SECRET_MARK" >&2 || true
+  die "the stack did not come up; the reason is in the lines above (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT logs muster | grep -vF '$SECRET_MARK'\`)"
 fi
 curl -fsS -m 5 -o /dev/null "$URL/readyz" || die "muster is up but $URL/readyz does not answer"
 fi
@@ -282,6 +294,11 @@ tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
 (umask 077; cp "$tmp/mirror-env" "$CFG/env")
 
 service=none
+# sd_booted: systemd is PID 1 here (sd_booted(3)'s /run/systemd/system). With
+# no service below, it tells "no systemd at all" (start muster-mirror by hand)
+# from "systemd, but no user session for this user" (get one).
+sd_booted=""
+[ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ] && sd_booted=1
 if [ "$OS" = linux ] && systemctl --user show-environment >/dev/null 2>&1; then
   mkdir -p "$HOME/.config/systemd/user"
   cat > "$HOME/.config/systemd/user/muster-mirror.service" <<UNIT
@@ -328,8 +345,11 @@ elif [ "$OS" = darwin ]; then
   launchctl bootstrap "gui/$(id -u)" "$plist"
   service=launchd
 else
-  say "no systemd user session here (a container, or WSL without systemd): muster-mirror is installed but not started."
-  say "run it yourself, e.g. in tmux: set -a; . $CFG/env; set +a; $BIN/muster-mirror"
+  if [ -n "$sd_booted" ]; then
+    say "systemd runs here, but this user has no systemd user session: muster-mirror is installed but not started"
+  else
+    say "no systemd here (a container, or WSL without systemd): muster-mirror is installed but not started"
+  fi
 fi
 
 # Wait for this machine to connect before the doctor looks. A muster-mirror
@@ -353,22 +373,38 @@ fi
 # Dictation and the other optional features are not skipped here: the doctor
 # reports a feature the server has off as SKIP, never as a failure.
 skip=""
-[ "$service" = none ] && skip="mirror-service,this-host,mirror-hosts"
+# No service: this machine is not connected yet, so this-host and
+# mirror-hosts are skipped. mirror-service is NOT, where systemd is absent:
+# its SKIP's fix line is the one place the by-hand command for muster-mirror
+# is printed (doctor.go, mirrorByHand). Where systemd runs but this user has
+# no user session, the doctor would FAIL it; finish_notes says what to do.
+if [ "$service" = none ]; then
+  skip="this-host,mirror-hosts"
+  [ -z "$sd_booted" ] && [ "$OS" = linux ] || skip="mirror-service,$skip"
+fi
 rc=0
 if [ -n "$JOIN" ]; then
   # No server credential on a joining machine: the server-side checks SKIP,
   # and this-host asks the hub, with this machine's own token, if it is seen.
   "$BIN/muster" doctor --api-url "$URL" --mirror-env "$CFG/env" ${skip:+--skip "$skip"} >/dev/null || rc=$?
   echo
-  say "this machine's sessions now show in muster at $URL"
+  if [ "$service" = none ]; then
+    say "this machine joins muster at $URL once muster-mirror runs"
+  else
+    say "this machine's sessions now show in muster at $URL"
+  fi
+  finish_notes
   [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
   exit "$rc"
 fi
 pw=$(dc exec -T muster /muster-server show-secret ui-password)
+hook=$(dc exec -T muster /muster-server show-secret hook-token) || hook=""
+# The muster CLI's own settings, so `muster whoami` works from here on.
+cli_env "$URL" "$hook" "docker compose -f $DIR/docker-compose.yml -p $PROJECT exec -T muster /muster-server show-secret hook-token"
 deploy="$tmp/doctor.env"
 (umask 077; {
   echo "MUSTER_PUBLIC_URL=$URL"
-  echo "MUSTER_HOOK_TOKEN=$(dc exec -T muster /muster-server show-secret hook-token)"
+  echo "MUSTER_HOOK_TOKEN=$hook"
   echo "MUSTER_UI_PASSWORD=$pw"
 } > "$deploy")
 "$BIN/muster" doctor --deploy-env "$deploy" --mirror-env "$CFG/env" ${skip:+--skip "$skip"} >/dev/null || rc=$?
@@ -390,6 +426,7 @@ if dc config 2>/dev/null | grep -Eq '^ *MUSTER_AUTH_MODE: *"?gotrue"?$'; then
     say "    add it to $DIR/docker-compose.override.yml (docs/guides/gotrue.md) and run this again. $URL serves machine tokens only"
   fi
   say "sign in with your own account (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT exec muster /muster-server invite --claim-admin\` makes the first)"
+  finish_notes
   [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
   exit "$rc"
 fi
@@ -403,8 +440,80 @@ case "${MUSTER_PRINT_PASSWORD:-yes}" in
     say "show the password again: $show" ;;
 esac
 say "on your phone: add HTTPS with Tailscale, $PHONE_DOC"
+finish_notes
 [ "$rc" = 0 ] || say "the doctor found a problem (above); fix it and run this again — it is safe to"
 exit "$rc"
+}
+
+# finish_notes: what is left for the person, at the end where it is read.
+#   * muster-mirror installed but not started. With no systemd (a container,
+#     WSL without systemd) the doctor's mirror-service SKIP printed the
+#     command that starts it by hand — the ONE place that command is spelled
+#     (doctor.go, mirrorByHand) — so this points at it rather than repeating
+#     it. With systemd running but no user session for this user, it says
+#     how to get one. The doctor's this-host check is what shows it runs.
+#   * a new login shell does not find the CLI: the full path works now; the
+#     exact line that puts it on PATH. A profile is never edited here: it is
+#     the person's.
+finish_notes() {
+  if [ "$service" = none ] && [ -n "$sd_booted" ]; then
+    say "muster-mirror is not running: systemd runs here, but $(id -un) has no systemd user session (\`systemctl --user\` cannot reach one)."
+    say "    log in to a normal session (or \`loginctl enable-linger $(id -un)\`), then run this again"
+  elif [ "$service" = none ]; then
+    say "muster-mirror is not running: start it with the command on the doctor's \`mirror-service\` fix line above, then \`$BIN/muster doctor\` (this-host) shows it connected"
+  fi
+  # Does a NEW login shell find the CLI? Not this shell's PATH, which may
+  # predate $BIN existing (many profiles add ~/.local/bin only once it
+  # exists): `env -i` makes the login shell build PATH from the profile
+  # alone. This is the one PATH check; INSTALL.md's guide reads its line.
+  # Only the LAST line is the answer: a profile may print (a motd, a banner).
+  # The advice names the file that login shell itself reads — a login zsh
+  # reads ~/.zprofile, never ~/.zshrc; a login bash the first of
+  # ~/.bash_profile, ~/.bash_login, ~/.profile — so the line added is one the
+  # probe would then see.
+  # 🔴 BEST-EFFORT, NEVER FATAL: this runs under `set -eu`, and SHELL is often
+  # unset (cron, a systemd unit, `env -i`, many containers). The login shell
+  # is $SHELL, else this user's passwd entry, else /bin/sh.
+  login_sh="${SHELL:-}"
+  [ -n "$login_sh" ] || login_sh=$(getent passwd "$(id -un 2>/dev/null)" 2>/dev/null | cut -d: -f7) || login_sh=""
+  [ -n "$login_sh" ] && [ -x "$login_sh" ] || login_sh=/bin/sh
+  if [ "$(env -i HOME="$HOME" USER="${USER:-}" "$login_sh" -lc 'command -v muster' 2>/dev/null | tail -n 1)" != "$BIN/muster" ]; then
+    case "${login_sh##*/}" in
+      zsh) prof="~/.zprofile" ;;
+      bash) prof="~/.profile"
+            for f in .bash_profile .bash_login; do [ -e "$HOME/$f" ] && { prof="~/$f"; break; }; done ;;
+      *) prof="~/.profile" ;;
+    esac
+    say "NOTE: a new login shell does not find $BIN/muster: run it as $BIN/muster for now (it works as is). For \`muster\` in new shells, add this line to $prof (the file your login shell reads):"
+    say "    export PATH=\"$BIN:\$PATH\""
+  fi
+}
+
+# cli_env URL TOKEN SHOW: the muster CLI's settings file, ~/.muster/muster.env,
+# pointing at this hub: MUSTER_API_URL=URL and MUSTER_TOKEN=TOKEN, the hub's
+# hook token. That token acts as the machine user (docs/cli.md); a person who
+# wants the CLI to act as themselves puts a personal token from /account/tokens
+# there instead. SHOW is the command that prints the hook token.
+#
+# Written ONLY when the file is absent (directory 700 when this creates it,
+# file 600). An existing file is never changed, whoever wrote it — this
+# script on an earlier run included: it prints the two lines to set, the
+# token as the command that shows it, never its value. The CLI sends that
+# file's token only to that file's own URL (cmd/muster/config.go,
+# bindFileTokens), so a file left pointing elsewhere cannot leak it here.
+cli_env() {
+  ce_dir="$HOME/.muster"; ce="$ce_dir/muster.env"
+  if [ -e "$ce" ] || [ -L "$ce" ]; then
+    say "kept $ce as it is. For the muster CLI to use this hub, it needs these two lines:"
+    say "    MUSTER_API_URL=$1"
+    say "    MUSTER_TOKEN=<this hub's hook token: $3>"
+    return 0
+  fi
+  [ -n "$2" ] || { say "could not read this hub's hook token: $ce not written"; return 0; }
+  [ -d "$ce_dir" ] || (umask 077; mkdir -p "$ce_dir") || { say "could not create $ce_dir: $ce not written"; return 0; }
+  (umask 077; printf 'MUSTER_API_URL=%s\nMUSTER_TOKEN=%s\n' "$1" "$2" > "$ce.tmp") && chmod 600 "$ce.tmp" && mv "$ce.tmp" "$ce" ||
+    { rm -f "$ce.tmp"; say "could not write $ce"; return 0; }
+  say "wrote $ce (mode 600): the muster CLI now talks to $1 with this hub's hook token, acting as the machine user. To act as yourself, put a personal token from $1/account/tokens in its MUSTER_TOKEN"
 }
 
 say() { printf 'muster-install: %s\n' "$*"; }

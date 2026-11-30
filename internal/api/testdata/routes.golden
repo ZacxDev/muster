@@ -87,6 +87,7 @@ GET /api/attention/summary
 GET /api/cc-accounts/usage
 GET /api/chief/openrouter-models
 GET /api/chief/openrouter-models/options
+GET /api/content-sets
 GET /api/device/config
 GET /api/device/web
 GET /api/directories
@@ -109,6 +110,7 @@ GET /api/officers/runtime-options
 GET /api/officers/types
 GET /api/officers/types/{key}
 GET /api/openrouter/models
+GET /api/pages/{id}/responses
 GET /api/pr-sessions
 GET /api/projects
 GET /api/push/vapid-public-key
@@ -178,11 +180,13 @@ GET /pages/{id}/responses/{rid}/raw
 GET /pages/{id}/versions/{v}/assets/{asset}
 GET /pages/{id}/versions/{v}/content
 GET /pages/{id}/view
+GET /plugin/v1/content-entries/{id}/media/{n}
 GET /plugin/v1/drafts/checks
 GET /plugin/v1/pair/{request_id}
 GET /plugin/v1/self
 GET /plugin/v1/tasks
 GET /plugins
+GET /plugins/content-entries/{id}/media/{n}
 GET /plugins/drafts/{id}/media/{n}
 GET /readyz
 GET /rules
@@ -313,6 +317,7 @@ POST /agents/{name}/send
 POST /api/agents
 POST /api/agents/{name}/messages
 POST /api/chief/replace
+POST /api/content-entries/{id}/media
 POST /api/device/actions/attention/asks/{id}/answer
 POST /api/device/actions/attention/asks/{id}/cancel
 POST /api/device/challenge
@@ -328,6 +333,7 @@ POST /api/officers/defs/{officer}/items
 POST /api/officers/defs/{officer}/items/{id}/resolve
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
+POST /api/plugins/{plugin}/content-sets
 POST /api/pr-sessions
 POST /api/push/subscribe
 POST /api/push/unsubscribe
@@ -423,6 +429,9 @@ POST /plugin/v1/task-writes/claim
 POST /plugin/v1/task-writes/{id}/result
 POST /plugin/v1/tasks
 POST /plugins
+POST /plugins/content-entries/{id}/veto
+POST /plugins/content-sets/{id}/decide
+POST /plugins/content-sets/{id}/suspend
 POST /plugins/drafts/{id}/approve
 POST /plugins/drafts/{id}/reject
 POST /plugins/drafts/{id}/retry
@@ -437,6 +446,8 @@ POST /plugins/{id}/deliver-to
 POST /plugins/{id}/draft-checks
 POST /plugins/{id}/revoke
 POST /plugins/{id}/tasks
+POST /plugins/{id}/threads
+POST /plugins/{id}/trusted-senders
 POST /rules/{id}/delete
 POST /rules/{id}/disable
 POST /rules/{id}/enable
@@ -489,6 +500,7 @@ POST /teams/{id}/plugins
 POST /teams/{id}/plugins/{plugin}/revoke
 POST /telemetry/faro
 POST /transcribe
+POST /ui/agents/{name}/chat-presence
 POST /ui/chief/fleet/actions/{id}/{verb}
 POST /ui/chief/fleet/bulk
 POST /ui/chief/fleet/chat

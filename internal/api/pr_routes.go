@@ -22,7 +22,7 @@ import (
 //	   on a successful `gh pr create` or `git push` ──▶ POST /api/pr-sessions
 //	   {repo, pr, head_ref, claude_session, kind} with route reply's credential
 //	   ──▶ session_prs, last_seen now (handlePRSessionBind)
-//	a review mail (routeByPR) from a listed, VERIFIED agent-mail sender ──▶ its
+//	a review mail (routeByPR) from a listed, VERIFIED sender of a trusted-senders plugin ──▶ its
 //	   last ```json block (prroute.ParseMail) ──▶ the owner's most recent
 //	   author ──▶ routeByMuster (the chief's own route, made by muster) — or,
 //	   with no online window for that session, the chief's ordinary delivery
@@ -42,8 +42,9 @@ const prSessionsPath = "/api/pr-sessions"
 
 // PRMail is pull-request → session routing's configuration.
 type PRMail struct {
-	// Senders is MUSTER_PR_MAIL_SENDERS: whose verified agent mail is read as
-	// a pull-request review. Empty is the feature off.
+	// Senders is MUSTER_PR_MAIL_SENDERS: whose verified mail, through a plugin
+	// with plugins.CapTrustedSenders, is read as a pull-request review. Empty
+	// is the feature off.
 	Senders plugins.PRMailSenders
 }
 
@@ -60,7 +61,7 @@ func (s *Server) prRouteOn() bool {
 // routing on, only from a listed sender the plugin VERIFIED, and only when its
 // body's last json block names one (prroute.ParseMail).
 func (s *Server) prMailRef(p plugins.Plugin, m plugins.Message) (prroute.Ref, bool) {
-	if !s.prRouteOn() || !s.ext.PRMail.Senders.Allows(p.Name, m.Sender, m.SenderVerified) {
+	if !s.prRouteOn() || !s.ext.PRMail.Senders.Allows(p, m.Sender, m.SenderVerified) {
 		return prroute.Ref{}, false
 	}
 	return prroute.ParseMail(m.Body)
@@ -109,8 +110,8 @@ func (s *Server) prRoute(ctx context.Context, p plugins.Plugin, m plugins.Messag
 	}
 	// The round (ref.HeadSHA) goes on the route row: the supersede keys on it
 	// (supersedePRRoutes), and it marks the route as a review's (Route.IsPRReview).
-	// A no_reply review is routed too, one-way: it is answered through HQ
-	// (Route.AnswersViaHQ; plugins.PGStore.CreateRouteFrom).
+	// A no_reply review is routed too, one-way: it is never answered by mail
+	// (Route.ReviewTakesNoMail; plugins.PGStore.CreateRouteFrom).
 	return musterRoute{origin: plugins.RouteOrigin{Via: plugins.RouteViaPR, Session: hit.ClaudeSession, PR: prName(ref), HeadSHA: ref.HeadSHA}, host: hit.Host,
 		target: "the session that authored pull request " + prName(ref), what: "a review of pull request " + prName(ref)}, true
 }

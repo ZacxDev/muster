@@ -176,6 +176,8 @@ type Server struct {
 	// seen used, one global table capped at passkeyChallengeCap, the oldest
 	// evicted (passkeys.go). Its cap is set in New.
 	passkeyChallenges boundedWindow
+	// llmRefusedLog rate-limits the log of refused /llm/ paths (officer_llm.go).
+	llmRefusedLog everyMinute
 
 	// approvals is the claude-code approval relay's in-memory ledger: which agent
 	// filed which request, and which agents report a blocked terminal. See
@@ -232,6 +234,17 @@ type Server struct {
 	// graceful shutdown can wait for them. Add happens on the CALLER's
 	// goroutine; see goNotify.
 	pushInFlight sync.WaitGroup
+	// contentReviewPushed is each content set's last pushed review key
+	// (content_sets_ui.go notifyContentReview), by set id.
+	contentReviewPushed sync.Map
+	// contentReviewLimit is each content set's own review-push budget
+	// (contentReviewBurst per pushOwnerWindow), keyed by set id.
+	contentReviewLimit ownerRateLimit
+	// contentReviewTrailing holds the sets whose trailing review push is
+	// armed (armContentReviewTrailing), by set id; contentReviewAfter is how
+	// it is scheduled (nil: time.AfterFunc; a test runs it by hand).
+	contentReviewTrailing sync.Map
+	contentReviewAfter    func(time.Duration, func())
 	// pluginInFlight registers every plugin message delivery started by the
 	// message route (plugins.go), so shutdown waits for each to record its
 	// outcome; pluginDeliverer is built by UseExtensions (nil: none wired).
@@ -325,12 +338,21 @@ type Server struct {
 	// pairingPermits is which pairing codes may pair a step-up key
 	// (pairing_gate.go).
 	pairingPermits pairingPermits
+	// freshTurns: which owner turns were typed on a fresh sign-in
+	// (stepup_gate.go, dispatchTurnFor).
+	freshTurns freshOwnerTurns
 	// features is the evaluated feature registry (features.go; UseFeatures).
 	features features.Set
 
 	// terminals is every live agent terminal, so a shutdown can end them and
 	// wait for their releases. See EndTerminals.
 	terminals terminalSet
+	// terminalTurns serialises storing an opencode chat's terminal turns
+	// (terminal_turns.go).
+	terminalTurns terminalTurnLocks
+	// terminalFollowers is each opencode chat's one terminal-turns follower
+	// (terminal_turns.go).
+	terminalFollowers terminalFollowers
 	// sends remembers delivered composer messages by nonce, so a send posted
 	// twice is delivered once (composer.go).
 	sends sendNonces
@@ -449,6 +471,9 @@ type Server struct {
 	serverTasks serverTaskLimit
 	// ownersChecks is a server app's POST /plugin/v1/owners/check cap.
 	ownersChecks ownersCheckLimit
+	// browserRefusals throttles the browser listener's refusal log line,
+	// one a minute per route or door (browser_listener.go).
+	browserRefusals browserRefusalLogs
 	// pushOffLogged: the "push is not configured" drop has been logged once
 	// (logPushOff). On a server with no push at all every notification is
 	// dropped, so it is said once rather than once per notification.
@@ -484,6 +509,11 @@ type Server struct {
 	// agentOutcomes is the outcome tracker's in-process state (agent_outcome.go):
 	// activity-write throttling and the turns open in this process.
 	agentOutcomes outcomeTracker
+
+	// chiefReply is the "your chief replied" push's in-process state
+	// (chief_reply_push.go): which chief chats an open page is showing, and
+	// when each chief last filed an ask.
+	chiefReply chiefReplyState
 
 	// hostOutcomes serializes the host-dispatch outcome reconciler and drops a
 	// snapshot older than one it applied (host_dispatch_outcome.go).
@@ -800,6 +830,7 @@ func New(bus *sse.Broadcaster, authCfg AuthConfig, logger *log.Logger) *Server {
 	return &Server{
 		asks:                    askq.New(),
 		appPushLimit:            ownerRateLimit{burst: appOwnerBurst},
+		contentReviewLimit:      ownerRateLimit{burst: contentReviewBurst},
 		bus:                     bus,
 		logger:                  logger,
 		auth:                    authCfg,
@@ -852,9 +883,15 @@ func (s *Server) leadsTaskLoops(ctx context.Context) bool {
 
 // Handler builds the http.Handler for the whole service.
 func (s *Server) Handler() http.Handler {
+	return s.withMiddleware(s.routedMux())
+}
+
+// routedMux is every route behind the browser listener's doorless rule
+// (browser_listener.go): Handler without the middleware.
+func (s *Server) routedMux() http.Handler {
 	mux := http.NewServeMux()
 	s.registerAll(mux)
-	return s.withMiddleware(mux)
+	return s.browserListenerGate(mux)
 }
 
 // --- route registration -----------------------------------------------------
@@ -882,11 +919,12 @@ func (s *Server) registerAll(mux Mux) {
 	//
 	// ⚠ "Open" here means muster asks for no session — and do not assume an edge
 	// in front of it asks either. A deployment that relies on muster's own
-	// sign-in (per-user accounts, invites) has no forward-auth gate: its edge may
-	// refuse /metrics, /readyz, /mcp, /agent/, /connect/ and /llm/ and rate-limit the
-	// sign-in routes, but /health, /static/, /manifest.webmanifest, /sw.js and
-	// /.well-known/assetlinks.json are then reachable by anyone. Keep every one of them free of anything
-	// per-user (pwa.go).
+	// sign-in (per-user accounts, invites) has no forward-auth gate. muster's
+	// browser listener refuses /readyz and every machine door itself
+	// (browser_listener.go), so an edge need not, but /health, /static/,
+	// /manifest.webmanifest, /sw.js and /.well-known/assetlinks.json are
+	// reachable by anyone. Keep every one of them free of anything per-user
+	// (pwa.go).
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.Handle("GET /static/", staticHandler())

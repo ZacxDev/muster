@@ -190,8 +190,15 @@ func (c claudeFake) ClaudePanes(_ context.Context, sessions []string) map[string
 }
 
 func (c claudeFake) Paste(_ context.Context, p mirrorhost.ClaudePane, text string) error {
+	// <transcript>.wrap-pastes: the transcript records the paste inside the
+	// CLI's paste wrapper, as the real CLI records a long paste (cctranscript
+	// UnwrapPastedContent's shape); the .pasted log keeps what was pasted.
+	recorded := text
+	if _, err := os.Stat(c.path + ".wrap-pastes"); err == nil {
+		recorded = "\n\n<pasted_content id=\"e2e1\">\n" + text + "\n</pasted_content id=\"e2e1\">\n"
+	}
 	rec, _ := json.Marshal(map[string]any{"type": "user", "promptId": "e2e-pasted",
-		"message": map[string]any{"role": "user", "content": text}})
+		"message": map[string]any{"role": "user", "content": recorded}})
 	for _, f := range []struct {
 		path string
 		line []byte

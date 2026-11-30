@@ -1,4 +1,4 @@
--- muster 0195 — THE USAGE PING'S INSTALL ID (internal/usageping;
+-- muster 0200 — THE USAGE PING'S INSTALL ID (internal/usageping;
 -- docs/usage-ping.md).
 --
 -- One row, or none, for the whole server: the random install id muster-server
@@ -22,12 +22,12 @@
 -- and an image older than this migration never reads this table either way
 -- (TestRLSOffAndOnRoundTrip passes with it in place). Idempotent.
 --
--- Must apply after its predecessor, 0194 (the contiguity test refuses a gap).
+-- Must apply after its predecessor, 0199 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   DROP TABLE IF EXISTS public.usage_ping;
---   DELETE FROM schema_migrations WHERE version = 195;
+--   DELETE FROM schema_migrations WHERE version = 200;
 
 SET LOCAL lock_timeout = '3s';
 

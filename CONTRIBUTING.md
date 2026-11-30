@@ -25,9 +25,14 @@ muster's store logic is tested against a real Postgres. When there is no databas
 to reach, every one of those tests calls `t.Skipf` — `go test` exits **0**, prints
 `ok` for each package, and looks identical to a run that tested everything.
 
-So the first thing to do is make a skip impossible:
+So CI makes a skip impossible: its `test` job runs the whole suite against a
+real Postgres with `MUSTER_TEST_REQUIRE_DB=1` set, so a missing database fails
+the run instead of skipping it. That whole-suite run is CI's, not your local
+loop ([Tests that do not load the machine](#tests-that-do-not-load-the-machine)).
+What it runs:
 
 ```sh
+# CI's test job, not the local loop
 make test-db      # starts a throwaway Postgres, migrates it, prints the exports
 export MUSTER_TEST_DATABASE_URL='postgres://muster:muster@127.0.0.1:55432/muster_test?sslmode=disable'
 export MUSTER_TEST_REQUIRE_DB=1
@@ -44,9 +49,9 @@ Both are read in exactly one place, `internal/dbtest`, and a test in
 in code. That is not tidiness: a fixture with its own opinion about whether to
 skip is a test that CI's requirement silently does not reach.
 
-If you cannot get Postgres running, **say so in the pull request.** A PR that
-says "I could not run the store tests" is far more useful than one whose author
-saw green and assumed.
+**Say in the pull request which tests you ran, and that the store tests were
+CI's.** A PR that says "store tests: CI only" is far more useful than one whose
+author saw a local green and assumed.
 
 ## Starting the database
 
@@ -72,8 +77,7 @@ source database "postgres" is being accessed by other users (SQLSTATE 55006)
 ```
 
 ⚠ **A single package passes either way,** because Postgres does not count the
-asking backend. It only breaks under `go test ./...`, which is how anyone
-actually runs it. Four copies of an earlier version of this recipe had already
+asking backend. It only breaks under `go test ./...`, which is how CI runs it. Four copies of an earlier version of this recipe had already
 drifted into a variant with `POSTGRES_DB` missing, which is why the recipe is a
 checked-in file now rather than a comment.
 
@@ -83,7 +87,11 @@ building it once per package.
 
 ## The gates
 
-Everything CI runs, runnable locally, in the order it costs:
+These are CI's gates, in the order they cost. Each one is a CI job, and running
+them locally is not the loop: the loop is [the tests your change
+touches](#while-you-iterate-the-tests-your-change-touches). They are listed so
+a red CI job can be read, and reproduced one gate at a time, once, at low
+priority, when its log is not enough.
 
 ```sh
 go build ./...                                        # build
@@ -98,9 +106,8 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck
                                                       # no REACHABLE known vulnerability
 ```
 
-or `make check`, which runs all but the last (govulncheck fetches the
-vulnerability database over the network, so it is CI's `govulncheck` job and a
-command you run by hand).
+`make check` is CI's full run of all but the last (govulncheck fetches the
+vulnerability database over the network: it is CI's `govulncheck` job).
 
 🔴 **The Go toolchain is pinned by `go.mod`'s `go` directive**, which carries the
 patch (e.g. `go 1.26.11`), so an older toolchain refuses to build the module. Three
@@ -130,22 +137,25 @@ it, the job **fails and names the entry**, whether or not the advisory is still
 reported: remove it, or re-date it with a fresh reason. A malformed line (bad ID,
 bad date, no reason, a duplicate) fails the job too, as does a scan that produced
 no output. An entry whose advisory is no longer reachable is reported as a note:
-delete it. The browser suite is `make e2e`; see
-[docs/testing.md](docs/testing.md) for what it needs.
+delete it. The browser suite is CI's `e2e` job (`make e2e`), not the local
+loop either; [docs/testing.md](docs/testing.md) says what it needs.
 
 `nix develop` gives you the pinned Go toolchain, `psql`/`pg_dump`, Python and the
 Docker client, and its `shellHook` prints every one of those commands verbatim.
 
 ### While you iterate: the tests your change touches
 
-The whole suite is CI's job. Locally, run what your change touches:
+The whole suite is CI's job. Locally, run what your change touches, once, and
+without loading the machine ([Tests that do not load the
+machine](#tests-that-do-not-load-the-machine)):
 
 ```sh
-go test -race ./internal/<package>/                 # one package (export the test DB first)
-go test -race -run '^TestName$' ./internal/<package>/   # one test
-python3 tests/<name>_test.py                        # one repository check
-make leakscan                                       # before every push
+nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # the tests you changed
+python3 tests/<name>_test.py                                                         # one repository check
+make leakscan                                                                        # before every push
 ```
+
+A whole package, its Postgres-backed tests included, is CI's run, not yours.
 
 With `MUSTER_TEST_REQUIRE_DB=1` exported, a package whose store tests cannot
 reach the database fails instead of skipping (see above).
@@ -156,7 +166,7 @@ reach the database fails instead of skipping (see above).
 request: build and vet, the Go suite against Postgres (sharded, and failing if
 any test skipped), the repository checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
-comments give the local command for each job.
+comments give each job's command, for reading a red one.
 
 A **draft** pull request skips the slowest integration jobs (the browser suite,
 the release dry run, the image builds, the Helm chart on kind and the screenshot
@@ -237,8 +247,11 @@ Two tests keep the docs honest:
   tracked `*.md` (`tests/features_config_test.py`).
 
 Screenshots in `docs/img/` are generated: `make screenshots` (see
-[docs/testing.md](docs/testing.md#screenshots)). Re-run it when a pictured view
-changes rather than editing the images by hand.
+[docs/testing.md](docs/testing.md#screenshots)). **It is the one exception to
+"CI runs the rest":** it writes images that are committed, so it runs locally.
+Run it only when a pictured view changes, once, at low priority
+(`nice -n19 ionice -c3 make screenshots`), and never as a check: CI's `docshots`
+job is the check. Do not edit the images by hand.
 
 ## Changing the schema
 
@@ -282,12 +295,33 @@ Three things this project asks of a test, which are not the usual three:
    seams — two things each correct alone. A ledger that fails when a set grows
    *or* shrinks catches what a "does X exist" check cannot.
 
+### Tests that do not load the machine
+
+A test runs on someone's workstation as well as on CI. It must not hammer the
+disk or the CPU there.
+
+- **Locally, run only the tests you changed, once, at low priority**, with
+  `-race` only on those:
+  `nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/`.
+  CI runs the rest.
+- **No stress or repeat runs locally**: no `-count` above 1, no `-cpu` lists,
+  no loops. A flaky test is diagnosed from CI's logs and the
+  code, and fixed by removing its timing dependency, never by re-running it
+  until it passes or fails.
+- **No database when a fake will do.** A new test uses a unit test with a fake
+  store when that covers the behaviour. A `_pg_test.go` is only for behaviour
+  that lives in SQL: queries, migrations, row-level security.
+- **No real timers or sleeps as synchronisation.** Inject the clock or the
+  after-func (for example `clearRetry.after`), and reach "mid-write" or "after
+  the sweep" by a signal on a channel. A timeout may remain as a generous
+  failure backstop, never as what orders a step.
+
 ## Pull requests
 
 No CLA and no commit-message convention. Branch, open a PR, and fill in its
 template: what the change does, what you ran, and what you could not run.
 
 ⚠ **CI gates the pull-request branch, not the tree its merge creates.** If your
-branch is behind `main`, merge `main` into it and re-run before asking for a
-merge — a reviewer who approved another PR before yours existed proved nothing
+branch is behind `main`, merge `main` into it and push, so CI runs on the
+combination, before asking for a merge — a reviewer who approved another PR before yours existed proved nothing
 about the combination.

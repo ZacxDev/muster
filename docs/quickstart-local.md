@@ -96,9 +96,8 @@ from other users of this one:
   down, another local user could start a listener on `127.0.0.1:8105` and
   receive this machine's mirror token (its `Authorization: Bearer` header) on
   the mirror's next connect;
-- the sign-in password is shown in `docker compose logs muster-init`, which
-  anyone in the `docker` group can read (they can also read the secrets volume
-  itself: Docker access is root on the machine).
+- anyone in the `docker` group can read the sign-in password (`show-secret`,
+  or the secrets volume itself: Docker access is root on the machine).
 
 On a shared machine (a lab box, a multi-user server) put muster behind HTTPS
 with [Add your phone](#add-your-phone) and point muster-mirror at that
@@ -107,80 +106,77 @@ logged in.
 
 ## What muster generated
 
-The first start runs a one-shot, `muster-init`, that generates every secret
-the stack needs and keeps it on the `secrets` volume: the sign-in password,
-the hook token (the admin credential of muster's machine API), the push
-notification keys and the database password. The sign-in password is printed
-once, in `docker compose logs muster-init`; show it again any time with
-`… exec muster /muster-server show-secret ui-password` (or `hook-token`).
-
-⚠ That log line stays in `muster-init`'s container log until the container is
-removed (`docker compose rm muster-init`, or `down`). If you ship Docker logs
-somewhere else (a log driver, Loki, a hosted service), the sign-in password
-goes with them: change it (set your own in `.env`, below) or keep those logs
-private.
+On its first start muster generates every secret it needs and keeps it on the
+`secrets` volume: the sign-in password, the hook token (the admin credential
+of muster's machine API) and the push notification keys. It never prints the
+sign-in password; its log names the command that shows it, any time:
+`… exec muster /muster-server show-secret ui-password` (or `hook-token`). So
+the password is not left in a container log that may be shipped elsewhere (a
+log driver, Loki, a hosted service).
 
 To set the sign-in password or the hook token yourself, put the line in a
 `.env` beside `docker-compose.yml` (see `deploy/.env.example`) and run
 `up -d --wait` again: a value in `.env` is used instead of the generated one,
-on every start. **The database password is different**: see the next section.
-`docker compose down -v` deletes the database **and** the generated secrets.
+on every start. `docker compose down -v` deletes the database **and** the
+generated secrets.
 
 ### The database password
 
-Postgres reads its password only when it first creates the database. So the
-stack keeps the first one it had (the `.env`'s `POSTGRES_PASSWORD` on that
-first start, else a generated one), and **never** changes it from `.env`
-afterwards. A `POSTGRES_PASSWORD` in `.env` that differs from the kept one
-stops `up --wait` on `muster-init`, which changes nothing and says so. Either:
+There is none. muster reaches Postgres over Postgres's Unix socket, on a
+volume (`pgsocket`) that only the `postgres` and `muster` containers mount,
+and Postgres listens on no network: nothing else on this machine's Compose
+networks, and nothing outside, can reach the database at all. Postgres lets
+the socket in without a password through its image's own `local all all
+trust` rule, so `POSTGRES_PASSWORD` in `.env` does nothing to the database;
+an `.env` from before muster generated its secrets may still set it, and
+keeps its own push setting by it (muster then generates no push keys).
 
-- **remove `POSTGRES_PASSWORD` from `.env`** (the usual fix: it came from an
-  old example) and run `up -d --wait` again; or
-- **change the database's password to it**, in this order, with the variable
-  still removed and the stack up:
+**An install made by an older `docker-compose.yml`** (with its `muster-init`
+one-shot) keeps working on the new file: its database was created with a
+password, but its `pg_hba.conf` has the same socket rule, so muster connects
+the same way. The old one-shot's container is left behind, exited, until
+`docker compose up -d --wait --remove-orphans` (install.sh passes it). The
+`secrets` volume keeps everything `muster-init` wrote (the sign-in password,
+the hook token, the push keys, the database's password and its
+`DATABASE_URL`), and muster reads the same files, so the sign-in password and
+the hook token stay the same. `muster-init` made that volume's directory
+root's; the one-shot `secrets-owner` hands it to muster on every start, so a
+secret missing later (an `.env` line you remove) is generated like on a new
+install.
+
+**A database whose `pg_hba.conf` was changed** so that the socket asks for a
+password: muster tries the socket login first, and when Postgres refuses it
+logs so and connects with the user and password in the `DATABASE_URL` file
+the old `muster-init` kept on the `secrets` volume, over the same socket. The
+boot log says which login it used, and `muster doctor`'s `database` check
+reports it.
+
+**Going back to an older `docker-compose.yml`** (rolling back this change):
+
+- An **upgraded** install keeps every file the old one-shot wrote, so the old
+  file runs on it as before.
+- A **new** install made by this file has no database password to go back
+  to. Its Postgres trusts the socket only: every TCP rule in its
+  `pg_hba.conf` is `scram-sha-256`, so once the older file (which listens on
+  every address) runs, the password you set now is what guards the database
+  from the other containers on its network. Give the database one first,
+  over the socket, then put the same value in `.env` and start the old file:
 
   ```sh
-  # 1. the database itself, through Postgres's local socket (no password needed);
-  #    psql asks for the new password twice (psql's \password runs ALTER USER for you)
+  # 1. with this file's stack up: the database itself, through the local
+  #    socket (no password needed); psql asks for the new password twice
+  #    (psql's \password runs ALTER ROLE for you)
   docker compose exec postgres psql -U muster -d muster -c '\password muster'
-  # 2. drop the kept copy (the volume is <project>_secrets; the project is `muster` unless you set another)
-  docker run --rm -v muster_secrets:/s --entrypoint rm postgres:16-alpine /s/postgres_password
-  # 3. put POSTGRES_PASSWORD=the-new-password back in .env, then
-  docker compose up -d --wait && docker compose restart muster
+  # 2. the same value in the .env beside docker-compose.yml
+  #      POSTGRES_PASSWORD=<that password>
+  # 3. the older docker-compose.yml in place, then
+  docker compose up -d --wait --remove-orphans
   ```
 
-  Step 3 keeps the new password and gives muster a `DATABASE_URL` built from it.
-
-  `\password` quotes the password itself, so any character is safe. If you
-  write `ALTER USER muster PASSWORD '…'` by hand instead, a single quote in
-  the password must be doubled (`o''brien`), or the statement breaks.
-
-**An install from before generated secrets** (its `.env` set
-`POSTGRES_PASSWORD`, which created its database) keeps working unchanged: on
-its first start of this compose file `muster-init` keeps that password. If
-that `.env` no longer sets `POSTGRES_PASSWORD` by then, `up --wait` stops on
-`muster-init` with *"this stack's database already exists, but its password
-was never kept here"*, and changes nothing: no password is generated for a
-database that already exists, because it could not log in. Put the line back
-in `.env` with the value the database was created with (your old `.env`'s) and
-run `up -d --wait` again; it is kept from then on and the line can go.
-
-**Lost it?** Give the database a new password, in this order (the refusal
-prints these steps too). Postgres does not start while `muster-init` refuses,
-so the new value goes in `.env` first:
-
-```sh
-# 1. put POSTGRES_PASSWORD=<a new password> in the .env beside docker-compose.yml
-# 2. muster-init keeps it and Postgres starts; muster cannot log in yet
-docker compose up -d
-# 3. the database itself, set to that same value through the local socket
-#    (no password needed); psql asks for it twice
-docker compose exec postgres psql -U muster -d muster -c '\password muster'
-# 4. muster logs in with it
-docker compose up -d --wait
-```
-
-It is kept from then on, and the line can be removed from `.env`.
+  The old `muster-init` keeps that password and builds muster's
+  `DATABASE_URL` from it. `\password` quotes the password itself, so any
+  character is safe. If you write `ALTER ROLE muster PASSWORD '…'` by hand
+  instead, a single quote in the password must be doubled (`o''brien`).
 
 ## What works on localhost, and what needs HTTPS
 
@@ -196,11 +192,13 @@ localhost address.
 
 ## When it does not start
 
-A setting muster refuses (in your `.env`) stops `up --wait` within seconds,
-on `muster-init`. The reason is the last line of:
+A setting muster refuses (in your `.env`) stops muster before it writes
+anything, so `up --wait` fails. Compose restarts it, and each start refuses
+again, so the reason may be in the log more than once. It is the last line
+of:
 
 ```sh
-docker compose -f deploy/docker-compose.yml logs muster-init
+docker compose -f deploy/docker-compose.yml logs --tail 5 muster
 ```
 
 ## Add your phone

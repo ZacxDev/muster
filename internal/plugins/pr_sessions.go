@@ -20,57 +20,58 @@ import (
 // a review of a pull request the target session authored.
 const RouteViaPR = "pr"
 
-// AgentMailSenders is a list of exact agent-mail "<owner>/<handle>" senders
-// whose VERIFIED mail muster reads itself: MUSTER_PR_MAIL_SENDERS (a
-// pull-request review, PRMailSenders) and MUSTER_FLEET_REPORT_SENDERS (a
-// fleet-report request, internal/api/fleet_report.go). One type, one parser and
-// one Allows, so the two lists cannot disagree about who matches.
+// SenderList is a list of exact "<owner>/<handle>" senders whose VERIFIED
+// thread mail muster reads itself: MUSTER_PR_MAIL_SENDERS (a pull-request
+// review, PRMailSenders) and MUSTER_FLEET_REPORT_SENDERS (a fleet-report
+// request, internal/api/fleet_report.go). One type, one parser and one Allows,
+// so the two lists cannot disagree about who matches.
 //
-// 🔴 CONFIGURATION, AND ONLY A VERIFIED AGENT-MAIL SENDER MATCHES (Allows). The
-// body of a matching mail decides what muster does with the owner's data, so
-// who may write such a mail is a deploy's decision, and only a sender the
-// agent-mail plugin proved (Message.SenderVerified) is believed — never a name
-// written in the body, nor a sender the plugin could not prove. As with the
-// relay allowlist, a verified agent-mail sender proves its OWNER: the handle is
-// the owner's gateway's assertion.
-type AgentMailSenders map[string]bool
+// 🔴 CONFIGURATION, AND ONLY A VERIFIED SENDER OF A TRUSTED-SENDERS PLUGIN
+// MATCHES (Allows). The body of a matching mail decides what muster does with
+// the owner's data, so who may write such a mail is a deploy's decision, and
+// only a sender the plugin proved (Message.SenderVerified) is believed — never
+// a name written in the body, nor a sender the plugin could not prove. As with
+// the relay allowlist, a verified "<owner>/<handle>" proves its OWNER: the
+// handle is the owner's gateway's assertion.
+type SenderList map[string]bool
 
-// PRMailSenders is the agent-mail senders whose mail is read as a pull-request
-// review (MUSTER_PR_MAIL_SENDERS).
-type PRMailSenders = AgentMailSenders
+// PRMailSenders is the senders whose mail is read as a pull-request review
+// (MUSTER_PR_MAIL_SENDERS).
+type PRMailSenders = SenderList
 
-// ParseAgentMailSenders reads "<owner>/<handle>,…" (agent-mail addresses in the
-// protocol's own grammar, never case-folded); "" is the empty list, which is
-// the feature off.
-func ParseAgentMailSenders(raw string) (AgentMailSenders, error) {
-	out := AgentMailSenders{}
+// ParseSenderList reads "<owner>/<handle>,…" (handle addresses,
+// isHandleAddress, never case-folded); "" is the empty list, which is the
+// feature off.
+func ParseSenderList(raw string) (SenderList, error) {
+	out := SenderList{}
 	for _, e := range strings.Split(raw, ",") {
 		e = strings.TrimSpace(e)
 		if e == "" {
 			continue
 		}
-		if !isAgentMailAddress(e) {
-			return nil, fmt.Errorf("%q: want an agent-mail <owner>/<handle> (lower-case letters, digits and hyphens)", e)
+		if !isHandleAddress(e) {
+			return nil, fmt.Errorf("%q: want an <owner>/<handle> (lower-case letters, digits and hyphens)", e)
 		}
 		out[e] = true
 	}
 	return out, nil
 }
 
-// ParsePRMailSenders is ParseAgentMailSenders for MUSTER_PR_MAIL_SENDERS.
-func ParsePRMailSenders(raw string) (PRMailSenders, error) { return ParseAgentMailSenders(raw) }
+// ParsePRMailSenders is ParseSenderList for MUSTER_PR_MAIL_SENDERS.
+func ParsePRMailSenders(raw string) (PRMailSenders, error) { return ParseSenderList(raw) }
 
-// Allows reports whether a message from sender, delivered by plugin pluginName
-// with the sender verified or not, is one this list reads: only through agent
-// mail, only verified, only a listed address exactly.
+// Allows reports whether a message from sender, delivered by plugin p with the
+// sender verified or not, is one this list reads: only through a plugin with
+// CapTrustedSenders, only verified, only a listed address exactly.
 //
-// 🔴 AGENT MAIL ONLY, NOT ThreadPlugins. ClankMail is a thread plugin, but its
-// handles are claimed on a hub anyone can register with, so an "<owner>/…"
-// there proves nothing about who that owner is to this deployment. Widening
-// this to ThreadPlugins would let whoever claims a listed owner's name on a
-// ClankMail hub write PR-review or fleet-report mail.
-func (s AgentMailSenders) Allows(pluginName, sender string, verified bool) bool {
-	return verified && pluginName == AgentMailPlugin && s[strings.TrimSpace(sender)]
+// 🔴 TRUSTED SENDERS ONLY, NOT EVERY THREADS PLUGIN. A threads plugin whose
+// handles are claimed on a hub anyone can register with proves nothing about
+// who an "<owner>/…" there is to this deployment; widening this to CapThreads
+// would let whoever claims a listed owner's name on such a hub write
+// PR-review or fleet-report mail. The plugin's NAME is never read: a plugin
+// named like a trusted one, without the capability, matches nothing.
+func (s SenderList) Allows(p Plugin, sender string, verified bool) bool {
+	return verified && p.Has(CapTrustedSenders) && s[strings.TrimSpace(sender)]
 }
 
 // PRSession is one session's authorship of a pull request, as stored.

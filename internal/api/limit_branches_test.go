@@ -31,25 +31,28 @@ func TestTheClaimAnswers429PastItsAddressFailureCount(t *testing.T) {
 	}
 }
 
-// TestAWrongStepUpPastTheAddressCountIs429: gotrue mode. The address is put
-// past its failure count by junk sign-ins; then a WRONG step-up confirm from
-// it — by password, and by a passkey GoTrue refuses — is answered 429 with the
-// throttled message, not 401.
-func TestAWrongStepUpPastTheAddressCountIs429(t *testing.T) {
+// TestAWrongStepUpPastTheAddressCountIsStill401: gotrue mode. The address is
+// put past its failure count by anonymous junk sign-ins; a WRONG step-up
+// confirm from it — by password, and by a passkey GoTrue refuses — is still
+// answered as wrong (401), not 429: the confirm is the signed-in user's, keyed
+// on that user (signinLimiter.reserveStepUp), and a stranger's failures at the
+// address must not change how it is answered.
+func TestAWrongStepUpPastTheAddressCountIsStill401(t *testing.T) {
 	r := newPasskeyStepUpRig(t)
 	at, rt, _ := r.fake.Mint(r.owner)
-	// CONTROL: before the flood, a wrong password confirm is 401.
-	if w := r.confirm(at, rt, url.Values{"password": {"not the password"}}, arriveFrom("198.51.100.200")); w.Code != http.StatusUnauthorized {
-		t.Fatalf("CONTROL: a wrong password confirm from a fresh address: %d %s, want 401", w.Code, w.Body)
-	}
 	for i := 0; i < loginFailureLimit; i++ {
 		do(r.edge, http.MethodPost, "/login", url.Values{"email": {"nobody" + strconv.Itoa(i) + "@example.com"}, "password": {"x"}},
 			arriveFrom(sharedAddress))
 	}
-	if w := r.confirm(at, rt, url.Values{"password": {"not the password"}}, arriveFrom(sharedAddress)); w.Code != http.StatusTooManyRequests || errorOf(w) != stepUpThrottled {
-		t.Errorf("a wrong password confirm past the address count: %d %s, want 429 %q", w.Code, w.Body, stepUpThrottled)
+	// CONTROL: the address IS past its count — another junk sign-in from it is 429.
+	if w := do(r.edge, http.MethodPost, "/login", url.Values{"email": {"nobody-more@example.com"}, "password": {"x"}},
+		arriveFrom(sharedAddress)); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("CONTROL: a junk sign-in past the address count: %d, want 429", w.Code)
 	}
-	if w := r.passkeyConfirm(t, at, rt, "a-credential-gotrue-does-not-know", gotruetest.FlagUPUV, arriveFrom(sharedAddress)); w.Code != http.StatusTooManyRequests || errorOf(w) != stepUpThrottled {
-		t.Errorf("a refused passkey confirm past the address count: %d %s, want 429 %q", w.Code, w.Body, stepUpThrottled)
+	if w := r.confirm(at, rt, url.Values{"password": {"not the password"}}, arriveFrom(sharedAddress)); w.Code != http.StatusUnauthorized || errorOf(w) != stepUpWrongPassword {
+		t.Errorf("a wrong password confirm past the address count: %d %s, want 401 %q", w.Code, w.Body, stepUpWrongPassword)
+	}
+	if w := r.passkeyConfirm(t, at, rt, "a-credential-gotrue-does-not-know", gotruetest.FlagUPUV, arriveFrom(sharedAddress)); w.Code != http.StatusUnauthorized {
+		t.Errorf("a refused passkey confirm past the address count: %d %s, want 401", w.Code, w.Body)
 	}
 }

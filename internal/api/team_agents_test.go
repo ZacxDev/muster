@@ -555,6 +555,7 @@ var agentReadCallers = map[string]string{
 	"GetByName Server.handleAgentTaskModal":      "visible: GET /ui/agents/{name}/task (teamAgentRead)",
 	"GetByName Server.handleAgentTerminalPage":   "visible: GET /agents/{name}/terminal, the page (teamAgentRead)",
 	"GetByName Server.handleChiefChatContext":    "visible: GET /ui/agents/{name}/chat-context (teamAgentRead)",
+	"GetByName Server.handleChatPresence":        "visible: POST /ui/agents/{name}/chat-presence (teamAgentRead; records the agent's OWNER only)",
 	"GetByName Server.handleAgentTerminalWS":     "visible: GET /agents/{name}/terminal/ws, a fresh operator or above only (teamAgentRoutes)",
 	"GetByName Server.handleAgentSend":           "visible: chat at operator (teamAgentRoutes), the one room (resolveTurnSession), a turn as the team",
 	"GetByName Server.handleAgentWS":             "visible: chat at operator (teamAgentRoutes), the one room (resolveTurnSession), a turn as the team",

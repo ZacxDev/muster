@@ -54,26 +54,101 @@ Supabase auth server.
 - **The browser never talks to GoTrue.** muster calls it server-side and keeps
   the session in `HttpOnly`, `Secure` cookies, which it refreshes itself.
 - **Two listeners.** `MUSTER_BROWSER_PORT` is the only listener that serves
-  browser sessions. The main port then serves machine tokens only. On the browser
-  listener, the shared hook and service secrets are refused with 403.
+  browser sessions. The main port then serves machine tokens only. The browser
+  listener serves an allowlist: browser sessions, personal and device tokens,
+  share links and the sign-in routes. Every machine credential (the shared hook
+  and service secrets, agent, runner, plugin and mirror tokens) is refused there
+  with 403 ([architecture.md](architecture.md#the-browser-listener)).
 - **The client topology must be declared.** muster refuses to boot in this
   mode unless `MUSTER_TRUSTED_PROXIES` (with `MUSTER_CLIENT_IP_HEADER`) names
   the proxy in front of it, or `MUSTER_DIRECT_CLIENTS=1` says there is none.
   GoTrue keys its own per-address limits on the client address muster sends it
   (`X-Muster-Client-IP`), and behind an undeclared proxy every user would share
   one ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
-- **Throttling** is per account: 3 free failures, then a backoff that doubles up
-  to 5 minutes. Failures are also counted per client address (10 in 10
-  minutes). That count never refuses a correct password or passkey: past it,
-  a wrong attempt is answered 429, and an attempt at an email that is not a
-  muster account is refused without asking GoTrue. The admin claim's failures
-  count the same way (429 past it). Passkey sign-in challenges are never
-  refused per address (the sign-in page fetches one on every load, and a
-  shared address must not lose passkey sign-in). GoTrue's own per-address
-  limit bounds how many one client can mint. muster remembers the challenges
-  it issued in one table of at most 8192, oldest dropped, and a passkey
-  verify naming a challenge it does not hold is refused without asking
-  GoTrue.
+- **Throttling** is per account and client address, with a ceiling per
+  account, and never needs configuring. See
+  [Sign-in throttling](#sign-in-throttling).
+
+### Sign-in throttling
+
+gotrue mode is built to be safe on the open internet with no settings: a
+stranger who knows your email cannot keep you out, and guessing is bounded.
+
+| what is counted | key | the limit | what happens past it |
+|---|---|---|---|
+| failed password sign-ins | the account **and** the client address (an IPv6 address counts as its /64) | 3 free, then a wait that doubles from 2 s to 5 minutes | that address waits before trying that account again; the right password **from another address** still signs in |
+| failed password sign-ins | the account | 50 in any hour (a sliding count), from all addresses together | every attempt at that account waits until the count falls back under 50, except from a browser that signed in to it before or an address that signed in to it in the last 30 days |
+| failed sign-ins of any kind | the client address | 10 in 10 minutes | a wrong attempt is answered 429, and an email that is not a muster account is refused without asking GoTrue. A correct password or passkey is still admitted |
+| step-up confirms (password or passkey) | the signed-in user | 3 free, then a wait that doubles to 5 minutes | that user's confirms wait. Sign-in failures never count here |
+| passkey sign-in prompts | the client address, by GoTrue | GoTrue's `GOTRUE_RATE_LIMIT_PASSKEY` (30 per 5 minutes, burst 30) | GoTrue answers 429; the password form still works |
+| passkey re-proof prompts (step-up, card decisions, the enrolment proof) | the signed-in user, by GoTrue | the same GoTrue limit, in a bucket of the user's own | GoTrue answers 429 |
+
+- **One attacker cannot lock you out.** Failures from one address only make
+  that address wait. On its own it reaches 22 failures in its first
+  hour and 12 an hour after, well under the account's ceiling.
+- **A many-address attack is bounded per account.** At 50 failures in the
+  last hour the account refuses every attempt, without asking GoTrue, until
+  the count falls back under 50, except from a browser that signed in to that
+  account before or an address that signed in to it in the last 30 days. The
+  count slides, so failures just before and just after the turn of an hour
+  count together.
+- **An email that is not an account is counted the same way** (per address,
+  and a ceiling per email), so the answers do not tell an attacker which
+  emails have accounts.
+- **Your own browser still gets in.** Every sign-in gives the browser a
+  throttle-only device cookie, `muster_signin_device`, signed for your
+  account. A browser carrying it is counted on its own and is not held to the
+  ceiling, and the cookie stays when you sign out (it admits nothing; it only
+  lets that browser past the ceiling). A wrong password from it still counts,
+  and a password reset or disabling the account stops every older one from
+  counting. (`muster_device`, which [the muster app](#sign-in-with-the-muster-app)
+  sign-in reads, is still cleared on sign-out; a browser holding only an older
+  `muster_device` passes the ceiling too until it signs in again.)
+- **Addresses you signed in from get in.** An address (IPv6: its /64) that
+  signed in to the account with a password in the last 30 days passes the
+  ceiling, so a new browser at home or at the office still signs in. muster
+  remembers the last 8 such addresses per account.
+- **A step-up is never blocked by strangers.** Confirming it's you while
+  signed in has its own count, keyed on you. Anonymous failures at your email
+  change nothing there, and your failed confirms do not throttle sign-in.
+- **Passkey sign-in** has no account to key on before GoTrue answers, so
+  its prompts are limited per address by GoTrue alone. muster does not limit
+  them itself: the sign-in page asks for one on every load (autofill needs one
+  at once), so a muster limit per address would be spent by page views, and
+  everyone behind an office or carrier NAT would lose passkey sign-in
+  together. muster remembers the prompts it issued in one table of at most
+  8192, oldest dropped, and a verify naming one it does not hold is refused
+  without asking GoTrue.
+- **A passkey re-proof is never blocked by strangers.** The prompts for a
+  step-up confirm, a card decision and the enrolment proof are made for a
+  signed-in person, and muster has GoTrue count them under that person, not
+  under the address. Anonymous prompts from your address cannot use them up.
+  A session (yours, or one stolen from you) still gets only your one
+  allowance, wherever it connects from.
+- **What is left.** Three attacking addresses (IPv6: /64s) at full speed
+  reach the ceiling in a first hour, and five keep it there for as long as
+  they run. While they do, signing in from a **new browser at a new address**
+  (neither has signed in to the account before, the address not in the last
+  30 days) is refused until the attack stops. Every other way in still works. A shared address (an office, a carrier NAT) shares its
+  per-address counts: a flood of passkey prompts from it can use up GoTrue's
+  limit for passkey sign-in there (the password still works, and so does every
+  signed-in passkey re-proof), and a flood of failures makes wrong passwords
+  from it answer 429, but never refuses a correct password.
+- **GoTrue's limits count a /64 too.** The rate-limit key muster sends GoTrue
+  (`X-Muster-Client-IP`) is an IPv6 client's /64, not its full address, so
+  GoTrue's per-address limits cannot be walked inside one /64. Audit rows and
+  logs keep the full address.
+- **GoTrue's own limits must be keyed on the client.** Set
+  `GOTRUE_RATE_LIMIT_HEADER: X-Muster-Client-IP` on your GoTrue (the Compose
+  recipe below and the Helm chart's bundled GoTrue do). Without it GoTrue
+  applies none of its per-address limits. Set `GOTRUE_PASSWORD_MIN_LENGTH:
+  "12"` too, muster's own floor (GoTrue's default is 6).
+- **All of it depends on muster telling clients apart.** Behind a proxy that
+  is not declared (`MUSTER_TRUSTED_PROXIES`), every client has the proxy's
+  address and the per-address counts become one bucket. Declare the proxy
+  ([configuration.md](configuration.md#client-addresses-behind-a-proxy)).
+  `MUSTER_DIRECT_CLIENTS=1` with an `https` `MUSTER_PUBLIC_URL` is warned at
+  boot for exactly this reason.
 
 ### What happens when you sign in (both modes)
 
@@ -966,6 +1041,16 @@ model are in [design/qr-sign-in.md](design/qr-sign-in.md).
   approval either. A session
   issued this way is an ordinary session: Sign out and Sign out everywhere end
   it.
+- 🔴 **A session issued this way is not a recent sign-in.** The browser
+  presented no password or passkey, so it is stale for the step-up gate from
+  its first request: typing into a mirrored session or an agent's terminal,
+  creating an access key, pairing a phone or approving a connector request
+  asks "Confirm it's you" first, with your own password or passkey
+  ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)).
+  In gotrue mode that is because its `amr` is `otp`, which muster does not
+  count as a sign-in; in password mode its cookie is marked as approved by
+  another device. A phished Approve therefore signs a browser in and gives it
+  nothing more.
 - **Logged.** Each approval, denial and sign-in is in the audit log
   (`signin.app.approve`, `signin.app.deny`, `signin.app.redeem`, as the
   approver, with the requester's address and browser) and in the server log.
@@ -1082,7 +1167,7 @@ loopback address), and `Origin` on `fetch` and htmx writes.
 
 | credential | acts as | notes |
 |---|---|---|
-| Personal API token (`mst_…`) | you: your user id and role | Minted only in the browser at `/account/tokens`, and shown once. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
+| Personal API token (`mst_…`) | you: your user id and role | Minted only in the browser at `/account/tokens`, by a session that **signed in recently** (the step-up window; a stale one is asked to confirm it's you), and shown once. Sign out everywhere does not revoke it: revoke it on `/account/tokens`. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
 | `MUSTER_HOOK_TOKEN` | user 1, admin | A shared secret, required: muster refuses to boot without it, in both modes. |
 | `MUSTER_SERVICE_TOKEN` | user 1 | It also requires an `X-Muster-Actor` header. It fails closed (503 while unset) and must be at least 32 characters. |
 | Mirror token (`mmt_…`) | the host it was minted for | A **team host token** (owned by a team) is served a reduced tool set and never remotely; see [Teams](#teams) ("Team hosts"). A disabled owner's token is refused, and the owner's open host connections end at the next token recheck (30s). Disabling a user revokes all of their mirror tokens, and re-enabling them brings none back. Opens `GET /mirror/connect`, the `AskUserQuestion` hook's `/mirror/ask` routes, `POST /mirror/mcp`, `POST /mirror/ask-attachments` (a file for one of that host's listed sessions' asks, stored as an upload of its owner: [attention.md](attention.md#attachments-and-context)) and `POST /mirror/pages/{id}/assets` (an image or video for a page made from that host: [pages.md](pages.md#images-and-video)). Through `/mirror/mcp` a leaked one reaches, beyond the host's tunnel and its questions, the attention asks of that host's own Claude Code sessions (file, wait, cancel), the tasks those sessions created, and — through `attention_answer` — an answer as the operator to any of its owner's open asks not raised by a mirrored session on that host (recorded as via MCP from that host; accepted like any of your answers, **including as `agent_dispatch` instructions** — the accepted risk in [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `connector_request_decide`, an approval as the operator of any of its owner's agents' pending connector requests (recorded and shown as via MCP from that host; the accepted risk in [connectors.md](connectors.md#deciding-a-request-from-your-own-session)), and — through `plugin_drafts_list` — a READ of every one of its owner's pending plugin reply drafts (the inbound message's sender, subject and full text, and the reply), and through `plugin_draft_decide` an approval as the operator of any of them, which sends that text to an outside party with no fresh sign-in (recorded on the audit row as via MCP from that host; any of the owner's mirrored sessions may approve, the one a message was routed to included; the accepted risk in [plugins.md](plugins.md#deciding-a-draft-from-your-own-session)), and — through `plugin_outbound_batch_get` / `plugin_outbound_batch_decide` — a READ of its owner's officers' outreach batches (the people, their engagement excerpts, the officers' reasons) and an approval as the operator of any follows and likes in them (recorded as via MCP from that host; the same accepted risk), and — through `agent_destroy` — the **teardown of any of its owner's agents but the chief** (the tasks are kept; **no audit row**: the host is named only in muster's server log; also an accepted risk, by operator decision — [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `agents_list`, a READ of its owner's agents (name, kind, worker pool, Claude account name but never a token, status, task) — and, through `chief_restart`, a **restart (Stop then Start) of its owner's own chief**, which with `force` cuts off a turn in flight (the same as the agent page's Stop/Start, which need no fresh sign-in either; **no audit row**: the host is named in muster's server log — [chief.md](chief.md#restarting-the-chief)) — and, with the chief's dispatch on, through `dispatch_request` and `dispatch_approve`, the **start of a new agent on its owner's behalf** with a prompt of the caller's choosing, or a **machine-job worker in any pool it names**, on one of its owner's Claude accounts — **including a pool that carries deployment privileges** (`MUSTER_AGENT_CC_BYPASS_POOLS`: the pool's job turns run without permission prompts; `MUSTER_AGENT_CC_POOL_DEPLOY_KEYS`: the worker's pod holds a mirror of that pool's private repository, and must work on that one repository) — but **a pool worker takes no prompt** on this door (refused at the request, and again at the approval), so the token cannot give that worker instructions: its only turns are the jobs submitted to its pool. A worker it adds holds one of the owner's live slots and takes a share of the pool's jobs. All within the chief's caps (each request and approval is an audit row naming the host and session; each start notifies the owner — [chief.md](chief.md#starting-an-agent-from-your-own-session)) — never another task (but for the comment `route_reply` adds to a task the chief [routed](plugins.md#routing-a-task-to-a-session) to one of that host's sessions), another host's session, another owner's ask or request, a secret, or a chief tool. 🔴 **With a token whose host has started agents for the chief** (the token is marked the first time its host advertises `-agent-spawn` or has a host dispatch, and stays marked until it is rotated), or from a host running a host officer, every one of those decisions — `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`, `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`, `agent_destroy` — is instead a confirmation card that runs only when the owner confirms it on their paired phone ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)), so such a token alone decides none of them (but for a `route_reply` from the session the route was sent to). It **can still restart its owner's chief**: `chief_restart` is not gated on any machine, so such a token, or any process on that host, can restart the chief and with `force` cut off a turn in flight, by operator decision ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). Rotate a host's token when you turn its `-agent-spawn` off, once the agents it started have ended. See [mirroring.md](mirroring.md) and [attention.md](attention.md#mirrored-claude-code-sessions). |
@@ -1171,8 +1256,8 @@ Revoke a token you suspect.
 `POST /api/plugin-threads` ([plugins.md](plugins.md#a-reply-on-a-thread-a-session-started))
 takes route reply's credential: a personal API token, or the hook token. 🔴
 **Accepted risk: whoever holds it can bind any thread id of its owner — for
-agent mail or ClankMail, the two thread plugins — to any of the owner's online
-mirrored sessions** — the first report for a
+any of the owner's plugins with the `threads` capability — to any of the
+owner's online mirrored sessions** — the first report for a
 thread wins — and every later reply on that thread is then pasted into that
 session **with no chief and no owner in between**, fenced as untrusted like
 every routed message, and answered through the ordinary relay (approved
@@ -1180,14 +1265,14 @@ automatically only for a verified, allowlisted sender). The thread id is not
 checked against the upstream: muster cannot know who started a thread. A
 binding is never replaced; to undo one, delete its `plugin_threads` row.
 
-⚠ **One thread namespace for both thread plugins.** `plugin_threads` is keyed
+⚠ **One thread namespace for every threads plugin.** `plugin_threads` is keyed
 by owner and thread id, with no plugin column, so a binding routes a reply that
-carries that thread id from **either** `agent-mail` or `clankmail`. muster does
-not check which plugin a bound thread belongs to: a thread plugin that let a
-sender choose its `thread` verbatim could aim a reply at a session bound for
-the other plugin's thread. A thread plugin must report only a thread id it
-derived itself (for ClankMail, the root found by following verified `re`
-links, never the hub's unsigned `thread` field).
+carries that thread id from **any** of the owner's plugins with `threads`.
+muster does not check which plugin a bound thread belongs to: a threads plugin
+that let a sender choose its `thread` verbatim could aim a reply at a session
+bound for another plugin's thread. Give `threads` only to a plugin that reports
+a thread id it derived itself (for ClankMail, the root found by following
+verified `re` links, never the hub's unsigned `thread` field).
 
 ### Pull-request review mail
 
@@ -1195,11 +1280,14 @@ A pull-request review ([plugins.md](plugins.md#a-pull-request-review-mail)) is
 pasted into the session that authored the pull request **with no chief and no
 owner in between**, fenced as untrusted like every routed message. Two things
 decide it: the mail's sender, which must be on `MUSTER_PR_MAIL_SENDERS` **and**
-marked `sender_verified` by the agent-mail plugin (a verified agent-mail
-sender proves its owner; its handle is that owner's gateway's claim) —
-**never** a ClankMail message, verified or not, since a ClankMail handle is
-claimed on a hub and proves nothing about who that owner is to this
-deployment — and the
+marked `sender_verified` by a plugin with the `trusted_senders` capability (a
+verified `<owner>/<handle>` sender proves its owner; its handle is that
+owner's gateway's claim) — **never** a message from a plugin without it,
+verified or not, whatever the plugin is named. A threads plugin whose handles
+are claimed on a hub anyone can register with (ClankMail) must not have
+`trusted_senders`: a handle there proves nothing about who that owner is to
+this deployment, and the capability is never paired, so only the owner can
+turn it on — and the
 `repo`/`pr`/`head_ref` its body names. 🔴 **Accepted risk: a listed sender can
 put a message into whichever of your sessions created, or pushed the branch
 of, a pull request it names** — never another owner's session, and never one
@@ -1220,8 +1308,8 @@ A [fleet-report request](plugins.md#a-fleet-report-request) is answered with
 holding the names, repositories and focus titles of the owner's sessions that
 work under `MUSTER_FLEET_REPORT_PATHS`, over the requested window. One thing
 decides it: the mail's sender, which must be on `MUSTER_FLEET_REPORT_SENDERS`
-**and** marked `sender_verified` by the agent-mail plugin (never a ClankMail
-message, for the reason above). The request's
+**and** marked `sender_verified` by a plugin with `trusted_senders` (never a
+plugin without it, for the reason above). The request's
 `member` is not checked: every read runs as the owner the plugin token acts
 for, under row-level security, so no request can select another owner's rows.
 No host label is sent, and titles are not screened except for secret-shaped
@@ -1234,10 +1322,14 @@ The native Android app gets its own credential, the **device credential**
 (`mdv_…`), one per paired phone. It opens `/api/device/*` and nothing else.
 
 **Pairing.** A signed-in page inside the app asks for a one-time pairing code
-(`POST /account/devices/pair`). Any valid signed-in browser session may ask,
-however long ago it signed in: there is no recent-sign-in window, unlike adding
-a passkey (an operator decision). The session must still be valid, and what
-that means depends on the mode. In gotrue mode a session that is expired,
+(`POST /account/devices/pair`). The session must have **signed in recently**
+(the step-up window, `MUSTER_STEPUP_WINDOW`;
+[sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)): a
+stale one is refused with 403, and **Pair this phone** asks "Confirm it's you"
+and pairs once you have. (It used to take any valid session however old its
+sign-in, which let a stolen session cookie pair a phone whose credential
+outlives the session.) The session must also still be valid, and what that
+means depends on the mode. In gotrue mode a session that is expired,
 signed out, or from before Sign out everywhere or the session cutoff is
 refused, and the session's sign-in time is stored with the phone, so those
 revocations still reach it. In password mode the session is a stateless cookie
@@ -1285,6 +1377,11 @@ limit and its line on Account → Devices.
   Sign out everywhere does not revoke. If muster cannot record the sign-out, or
   cannot tell who you are, the page says it did not finish rather than
   pretending it did.
+- 🔴 **Sign out everywhere, a password reset and a disable also delete every
+  browser push subscription of the account.** A browser subscription is tied
+  to no session, so one a stolen session registered would otherwise keep
+  receiving your notifications (task titles, questions) afterwards. Your own
+  browsers ask you to turn notifications on again.
 
 As a second wall, every request also checks the account from the database,
 with nothing cached: a phone whose pairing sign-in is at or before the account's
@@ -1418,13 +1515,19 @@ Two endpoints help with personal tokens:
   your Claude accounts' utilization and who used them, and **nothing else**
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
+- **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`,
+  `POST /api/content-entries/{id}/media` and `GET /api/content-sets`
+  ([approved content sets](plugins.md#approved-content-sets)), and **nothing
+  else** (every other route answers **403**): what a job that builds a set and
+  binds its media holds instead of a full token. A full-access token reaches
+  these routes too.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and

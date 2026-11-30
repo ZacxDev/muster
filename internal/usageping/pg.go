@@ -9,7 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 )
 
-// PG is muster-server's Store: the one usage_ping row (migration 0195).
+// PG is muster-server's Store: the one usage_ping row (migration 0200).
 //
 // It reads and writes as authz.System: the row is the server's, owned by no
 // user, under forced row-level security that admits the system scope only.
