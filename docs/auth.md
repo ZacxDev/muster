@@ -1194,8 +1194,9 @@ set ([configuration.md](configuration.md#muster-server-sign-in-and-machine-crede
   The refresh tokens are sealed with a key derived from
   `MUSTER_CONNECTOR_ENCRYPTION_KEY`, bound to their row.
 - **Throttles:** 20 starts a minute per client address (each code exchange
-  needs one), and 10 failed callbacks a minute per address, after which they
-  are answered 429.
+  needs one). A failed callback is counted like a failed password sign-in, by
+  the same per-address count ([`gotrue` throttling](#gotrue)): past it, a
+  failed callback is answered 429, and a correct one is still admitted.
 - **Logged.** `oidc.account_create`, `oidc.signin`, `oidc.signin_refused`,
   `oidc.link`, `oidc.unlink`, `oidc.confirm`, `oidc.cut` and `oidc.disable`
   (each with its reason: `role_lost`, `account_refused`, `subject_mismatch` or

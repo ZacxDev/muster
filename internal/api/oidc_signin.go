@@ -88,11 +88,11 @@ const (
 	oidcFlowTTL = 10 * time.Minute
 	oidcFlowCap = 4096
 	// oidcStartLimit bounds new flows per client address per minute; every
-	// code exchange needs one, so it bounds those too.
+	// code exchange (an outbound call to the provider) needs one, so it bounds
+	// those too. It is the one limiter of this file's own: the sign-in
+	// counters (signin_limiter.go) count failures, and a start is not one.
+	// Failed CALLBACKS are counted there (handleOIDCCallback).
 	oidcStartLimit = 20
-	// oidcMissLimit bounds failed callbacks per client address per minute,
-	// after which they are answered 429.
-	oidcMissLimit = 10
 )
 
 // The re-check (RunOIDCRecheck).
@@ -167,7 +167,6 @@ type oidcState struct {
 	OIDCWiring
 	flows   oidcFlows
 	start   boundedWindow
-	miss    boundedWindow
 	stepups oidcStepUps
 	// checking serialises the re-checks of one link in this process (the
 	// store's claim does it across processes).
@@ -511,12 +510,25 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	binding := cookieValue(r, s.auth.cookieName(oidcFlowCookie))
 	s.setOIDCCookie(w, "", -1)
+	// 🔴 THE SIGN-IN COUNTERS' ADDRESS COUNT (signinLimiter), as a password
+	// sign-in's: the callback is reserved as a failure of this address before
+	// anything is judged and refunded unless it failed, and — as there — it
+	// never refuses before judging: a callback that fails from an address past
+	// loginFailureLimit is answered 429 instead, and one that succeeds is
+	// admitted whatever the count. No account is keyed: the provider, not a
+	// guessed password, says who this is. An answer that judged nothing (the
+	// provider or muster unavailable, 5xx) is refunded too.
+	ticket, _ := s.gt.signin.reserve(signinAccount{}, ip, now)
+	outcome := outcomeUnjudged
+	defer func() { s.gt.signin.settle(ticket, outcome) }()
 	refuse := func(code int, msg string) {
-		if s.oidc.miss.count(ip, now, time.Minute) >= oidcMissLimit {
-			s.renderNotice(w, r, http.StatusTooManyRequests, "Too many attempts", "Wait a minute and try again.")
-			return
+		if code < http.StatusInternalServerError {
+			outcome = outcomeFailed
+			if ticket.addrOver {
+				s.renderNotice(w, r, http.StatusTooManyRequests, "Too many attempts", "Wait a few minutes and try again.")
+				return
+			}
 		}
-		s.oidc.miss.add(ip, now, time.Minute)
 		s.renderNotice(w, r, code, "Sign-in with "+s.oidc.Label+" did not complete", msg)
 	}
 	fl, ok := s.oidc.flows.take(q.Get("state"), now)

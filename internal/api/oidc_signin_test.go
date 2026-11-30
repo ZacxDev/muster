@@ -247,7 +247,7 @@ func (o *oidcFixture) addIDPUser(sub, email string, roles ...string) {
 	o.idp.AddUser(oidctest.User{Sub: sub, Email: email, EmailVerified: true, Username: "user" + sub, Roles: roles})
 }
 
-func withRawCookie(name, value string) reqOpt {
+func withNamedCookie(name, value string) reqOpt {
 	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: name, Value: value}) }
 }
 
@@ -280,7 +280,7 @@ func (o *oidcFixture) callback(t *testing.T, started *httptest.ResponseRecorder,
 	t.Helper()
 	q := o.idp.Authorize(t, started.Header().Get("Location"), sub)
 	c := flowCookie(t, started)
-	return do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, append([]reqOpt{withRawCookie(c.Name, c.Value)}, opts...)...)
+	return do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, append([]reqOpt{withNamedCookie(c.Name, c.Value)}, opts...)...)
 }
 
 func signedInAs(t *testing.T, o *oidcFixture, w *httptest.ResponseRecorder) (users.User, gotrue.Claims) {
@@ -458,26 +458,26 @@ func TestTheFlowIsBoundAndSingleUse(t *testing.T) {
 		return do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, opts...)
 	}
 	bad := url.Values{"code": {q.Get("code")}, "state": {"not-the-state"}}
-	if w := cb(bad, withRawCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), OIDCFlowInvalid) {
+	if w := cb(bad, withNamedCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), OIDCFlowInvalid) {
 		t.Fatalf("wrong state: %d %s", w.Code, w.Body.String())
 	}
 	// Another browser (no cookie, or another flow's) cannot spend this state.
 	other := flowCookie(t, o.start(t))
-	if w := cb(q, withRawCookie(other.Name, other.Value)); w.Code != http.StatusBadRequest {
+	if w := cb(q, withNamedCookie(other.Name, other.Value)); w.Code != http.StatusBadRequest {
 		t.Fatalf("another browser's cookie: %d %s", w.Code, w.Body.String())
 	}
 	// That attempt SPENT the state: the right browser now finds nothing.
-	if w := cb(q, withRawCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
+	if w := cb(q, withNamedCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
 		t.Fatalf("a state spent by a refused callback was honoured: %d", w.Code)
 	}
 	// A fresh flow completes once, then its replay is refused.
 	started = o.start(t)
 	q = o.idp.Authorize(t, started.Header().Get("Location"), "1005")
 	c = flowCookie(t, started)
-	if w := cb(q, withRawCookie(c.Name, c.Value)); w.Code != http.StatusSeeOther {
+	if w := cb(q, withNamedCookie(c.Name, c.Value)); w.Code != http.StatusSeeOther {
 		t.Fatalf("control: the right browser: %d %s", w.Code, w.Body.String())
 	}
-	if w := cb(q, withRawCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
+	if w := cb(q, withNamedCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
 		t.Fatalf("a replayed callback: %d %s", w.Code, w.Body.String())
 	}
 	// A flow older than its TTL is refused.
@@ -485,7 +485,7 @@ func TestTheFlowIsBoundAndSingleUse(t *testing.T) {
 	q = o.idp.Authorize(t, started.Header().Get("Location"), "1005")
 	c = flowCookie(t, started)
 	o.fake.Advance(oidcFlowTTL + time.Second)
-	if w := cb(q, withRawCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
+	if w := cb(q, withNamedCookie(c.Name, c.Value)); w.Code != http.StatusBadRequest {
 		t.Fatalf("an expired flow: %d", w.Code)
 	}
 }
@@ -496,7 +496,7 @@ func TestTheProviderSayingNoSignsNothingIn(t *testing.T) {
 	c := flowCookie(t, started)
 	loc, _ := url.Parse(started.Header().Get("Location"))
 	q := url.Values{"error": {"access_denied"}, "state": {loc.Query().Get("state")}}
-	w := do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, withRawCookie(c.Name, c.Value))
+	w := do(o.edge, "GET", OIDCCallbackPath+"?"+q.Encode(), nil, withNamedCookie(c.Name, c.Value))
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), OIDCCancelled) {
 		t.Fatalf("callback: %d %s", w.Code, w.Body.String())
 	}
