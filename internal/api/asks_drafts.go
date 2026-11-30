@@ -127,7 +127,8 @@ func askTabItems(items []attentionItem) []attentionItem {
 // draft waits" over a tab that did not show it (audit of #787). It is the Open
 // feed's own card.
 func draftsTabItem(it attentionItem) bool {
-	return it.Kind == attentionKindPlugin && (strings.HasPrefix(it.Key, "draft-") || strings.HasPrefix(it.Key, "outreach-"))
+	return it.Kind == attentionKindPlugin && (strings.HasPrefix(it.Key, "draft-") || strings.HasPrefix(it.Key, "outreach-") ||
+		strings.HasPrefix(it.Key, "content-set-") || strings.HasPrefix(it.Key, "content-review-"))
 }
 
 // askGroups is the Open feed's ORDER (askFeedHTML): each group's key, its
@@ -556,6 +557,12 @@ func draftIDs(cards []plugins.DraftCard) string {
 // p is the place the cards are drawn in (the Asks page's, its microphone
 // set: Server.withDictation).
 func draftsPanel(pending, archived []plugins.DraftCard, sub string, p cardPlace) g.Node {
+	return draftsPanelWith("", pending, archived, sub, p)
+}
+
+// draftsPanelWith is draftsPanel with content (the content-set cards) above
+// the pending list: its own list, which the live refresh leaves alone.
+func draftsPanelWith(content string, pending, archived []plugins.DraftCard, sub string, p cardPlace) g.Node {
 	// No intro prose (the design pass): each pending card's reply box says
 	// what approving sends, and an approved card's Withdraw is its own offer.
 	pendingList := `<p id="asks-drafts-changed" role="status" class="flex flex-wrap items-center gap-2 rounded-md bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line" data-testid="drafts-changed" hidden>
@@ -573,7 +580,7 @@ func draftsPanel(pending, archived []plugins.DraftCard, sub string, p cardPlace)
 	archivedSection := `<section id="asks-drafts-archived-section" class="flex flex-col gap-2" aria-labelledby="asks-drafts-archived-label" data-drafts-archived-section` + hidden + `>` +
 		ui.AsksGroupLabel("asks-drafts-archived-label", "Archived", len(archived)) +
 		`<ul id="asks-drafts-archived" class="flex flex-col gap-2" data-testid="drafts-archived">` + draftListHTMLIn(archived, draftsArchivedEmpty, p) + `</ul></section>`
-	return g.Raw(`<div class="flex flex-col gap-2 pt-3">` + pendingList + toggle + archivedSection + `</div>`)
+	return g.Raw(`<div class="flex flex-col gap-2 pt-3">` + content + pendingList + toggle + archivedSection + `</div>`)
 }
 
 // The Drafts tab's archived toggle, shut and open.
@@ -591,6 +598,12 @@ const (
 // the shared tab swipe's area over #asks-tabs): a sideways swipe there moves
 // one tab (ui/tab_swipe.go).
 func (s *Server) asksTabsHTML(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, nudges, logPanel, tab string) string {
+	return s.asksTabsHTMLWith(askList, answered, drafts, pending, archived, "", nudges, logPanel, tab)
+}
+
+// asksTabsHTMLWith is asksTabsHTML with content, the content-set cards
+// (content_sets_ui.go), drawn at the top of the Drafts tab.
+func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, content, nudges, logPanel, tab string) string {
 	top := asksTabOpen
 	switch {
 	case tab == asksTabDone, tab == asksTabLog && logPanel != "":
@@ -606,7 +619,7 @@ func (s *Server) asksTabsHTML(askList, answered string, drafts bool, pending, ar
 		{ID: asksTabDone, Label: "Done", Panel: panel(answered)},
 	}
 	if drafts {
-		tabs = append(tabs, ui.Tab{ID: asksTabDrafts, Label: draftsTabLabel(len(pending)), Panel: draftsPanel(pending, archived, tab, s.withDictation(cardPlace{}))})
+		tabs = append(tabs, ui.Tab{ID: asksTabDrafts, Label: draftsTabLabel(len(pending)), Panel: draftsPanelWith(content, pending, archived, tab, s.withDictation(cardPlace{}))})
 	}
 	if nudges != "" {
 		tabs = append(tabs, ui.Tab{ID: asksTabNudges, Label: "Nudges",

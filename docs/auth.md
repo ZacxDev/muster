@@ -1493,13 +1493,19 @@ Two endpoints help with personal tokens:
   your Claude accounts' utilization and who used them, and **nothing else**
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
+- **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`,
+  `POST /api/content-entries/{id}/media` and `GET /api/content-sets`
+  ([approved content sets](plugins.md#approved-content-sets)), and **nothing
+  else** (every other route answers **403**): what a job that builds a set and
+  binds its media holds instead of a full token. A full-access token reaches
+  these routes too.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and

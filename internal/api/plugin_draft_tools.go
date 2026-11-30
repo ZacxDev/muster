@@ -66,7 +66,8 @@ func (s *Server) pluginDraftToolsOn() bool { return s.ext.Plugins != nil }
 
 // pluginDraftToolDefs are the mirrored sessions' reply-draft tools.
 func pluginDraftToolDefs() []agents.ToolDef {
-	return append(append(append(pluginDraftOnlyToolDefs(), pluginDraftRetryToolDef()), pluginOutboundBatchToolDefs()...), pluginPairToolDefs()...)
+	return append(append(append(append(pluginDraftOnlyToolDefs(), pluginDraftRetryToolDef()), pluginOutboundBatchToolDefs()...), pluginPairToolDefs()...),
+		pluginContentToolDefs()...)
 }
 
 // pluginDraftOnlyToolDefs are the two reply-draft tools.
@@ -127,6 +128,9 @@ func (s *Server) dispatchPluginDraftTool(ctx context.Context, c toolCaller, name
 		return s.toolPluginRequestsList(ctx, c), true
 	case pluginRequestDecideTool:
 		return s.toolPluginRequestDecide(ctx, c, arguments), true
+	}
+	if out, ok := s.dispatchContentSetTool(ctx, c, name, arguments); ok { // content_sets.go
+		return out, true
 	}
 	return s.dispatchOutreachBatchTool(ctx, c, name, arguments) // outreach_batch.go
 }

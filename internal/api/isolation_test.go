@@ -451,6 +451,10 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/plugins/messages/{id}/retry": classAdmin,
 	// Binding a plugin to a builtin officer (plugin_outbound.go), hook tier, as its owner.
 	"PUT /api/plugins/{id}/deliver-to": classAdmin,
+	// Approved content sets (content_sets.go), hook tier, as their owner.
+	"POST /api/plugins/{plugin}/content-sets": classAdmin,
+	"GET /api/content-sets":                   classAdmin,
+	"POST /api/content-entries/{id}/media":    classAdmin,
 	// The built-in officer store's admin API (officer_admin.go): hook tier
 	// (personal token: its owner; shared hook token: the operator), every
 	// store call naming the caller's owner and under its principal.
@@ -691,9 +695,16 @@ var isolationClasses = map[string]routeClass{
 	// The pre-approval check (draft_checks): the listing names nothing (the
 	// token owner's own plugin's drafts) and the verdict names A's draft — which
 	// B's plugin must not decide (CheckDraft joins the draft to its plugin).
-	"GET /plugin/v1/drafts/checks":      classPlugin,
-	"POST /plugin/v1/drafts/{id}/check": classPlugin,
-	"POST /plugin/v1/drafts/{id}/media": classPlugin,
+	"GET /plugin/v1/drafts/checks":                  classPlugin,
+	"POST /plugin/v1/drafts/{id}/check":             classPlugin,
+	"POST /plugin/v1/drafts/{id}/media":             classPlugin,
+	"GET /plugin/v1/content-entries/{id}/media/{n}": classPlugin,
+	// approved content sets (content_sets.go, content_sets_ui.go); the
+	// owner's API routes are classed with the other hook-tier routes above
+	"POST /plugins/content-sets/{id}/decide":      classParam,
+	"POST /plugins/content-sets/{id}/suspend":     classParam,
+	"POST /plugins/content-entries/{id}/veto":     classParam,
+	"GET /plugins/content-entries/{id}/media/{n}": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
 	// own plugin's one section (TestAnotherOwnersChiefSectionNeverRenders).
 	"PUT /plugin/v1/chief/instructions": classPlugin,
@@ -2418,6 +2429,19 @@ var sideEffectControlled = map[string]string{
 	"POST /plugin/v1/drafts/{id}/media":  "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"GET /plugins/drafts/{id}/media/{n}": "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
 	"PUT /api/plugins/{id}/deliver-to":   "controlled in TestTheOutboundRoutesAreOwnerScoped (plugin_outbound_pg_test.go)",
+	// Approved content sets: B's token cannot create on A's plugin, list A's
+	// sets or bind A's entry.
+	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// The set's own plugin reads its entry's media; another plugin's token is
+	// answered 404 (TestThePluginReadsItsOwnEntrysMediaOnly).
+	"GET /plugin/v1/content-entries/{id}/media/{n}": "controlled in TestThePluginReadsItsOwnEntrysMediaOnly (content_sets_round1_pg_test.go)",
+	// An entry's bound medium: this world binds none, so A's own answer is
+	// the ghost's 404. That another owner's entry's medium is a 404 and the
+	// owner's is served byte for byte is TestTheContentMediaServeIsTheOwners
+	// (content_sets_ui_pg_test.go).
+	"GET /plugins/content-entries/{id}/media/{n}": "controlled in TestTheContentMediaServeIsTheOwners (content_sets_ui_pg_test.go)",
 	// An app tab needs MUSTER_PLUGIN_ORIGINS and an app plugin, which this
 	// world's servers have not got, so A's own answer is the ghost's 404.
 	// Their owner isolation — B's session gets the one 404 for A's app plugin,
