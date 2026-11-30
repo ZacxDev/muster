@@ -262,16 +262,31 @@ class AgentKubeQPS(unittest.TestCase):
 
 
 def install_notes(case, sets=()):
-    """The NOTES an install prints (helm install --dry-run=client)."""
-    cmd = [HELM, "install", "--dry-run=client", "t", CHART, "-n", "muster", "--set-string", "image.tag=1.2.3"]
-    for s in sets:
-        cmd += ["--set", s]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    """The NOTES an install prints, rendered with `helm template` (no cluster:
+    `helm install --dry-run` asks one for its version). A copy of the chart has
+    NOTES.txt wrapped in a define and emitted as a ConfigMap's one value."""
+    with tempfile.TemporaryDirectory() as d:
+        chart = os.path.join(d, "muster")
+        shutil.copytree(CHART, chart)
+        tdir = os.path.join(chart, "templates")
+        with open(os.path.join(tdir, "NOTES.txt")) as f:
+            body = f.read()
+        os.remove(os.path.join(tdir, "NOTES.txt"))
+        with open(os.path.join(tdir, "_notes_under_test.tpl"), "w") as f:
+            f.write('{{- define "notes-under-test" -}}\n' + body + '\n{{- end -}}\n')
+        with open(os.path.join(tdir, "notes-under-test.yaml"), "w") as f:
+            f.write('apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes-under-test\n'
+                    'data:\n  notes: {{ include "notes-under-test" . | toJson }}\n')
+        cmd = [HELM, "template", "t", chart, "-n", "muster", "--set-string", "image.tag=1.2.3",
+               "--show-only", "templates/notes-under-test.yaml"]
+        for s in sets:
+            cmd += ["--set", s]
+        p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
-        case.fail(f"helm install --dry-run refused {sets}: {p.stderr}")
-    notes = p.stdout.split("\nNOTES:\n", 1)
-    case.assertEqual(len(notes), 2, "instrument check: no NOTES section in the dry run")
-    return notes[1]
+        case.fail(f"helm template refused {sets}: {p.stderr}")
+    notes = yaml.safe_load(p.stdout)["data"]["notes"]
+    case.assertIn("is installed as t-muster", notes, "instrument check: the NOTES did not render")
+    return notes
 
 
 def published_ports(objs):
