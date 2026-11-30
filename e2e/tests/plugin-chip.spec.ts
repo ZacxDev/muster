@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserContext, Page, Route } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { toTerminal } from '../lib/agent-menu';
 import { dsn, pluginChipPort, repoRoot } from '../lib/env';
 import { cc, entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
 
@@ -250,10 +251,10 @@ test('the Preview button on both session views: drawn only while the window has 
   await expect(frameEl).toHaveAttribute('src', 'about:blank');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
-  // POSITIVE CONTROL for 'self' in frame-src: the Rendered | Terminal switch
-  // still opens this origin's other view in its frame, which draws the button
+  // POSITIVE CONTROL for 'self' in frame-src: the ⋯ menu's Terminal entry (the
+  // view switch's link) still opens this origin's other view in its frame, which draws the button
   // too, aimed at the same window.
-  await page.locator('#view-terminal').click();
+  await toTerminal(page);
   await expect(page.locator('iframe[data-muster-view]')).toBeVisible();
   const term = page.frameLocator('iframe[data-muster-view]');
   await expect(term.locator('#term')).toHaveCount(1);
@@ -478,7 +479,7 @@ test('in the Android app New tab is Full screen: the same frame fills the screen
   // FROM INSIDE THE VIEW-SWAP FRAME (the Terminal view, framed): the claim
   // is posted to the MAIN frame's bridge, not the frame's own, and the main
   // frame's Back leaves the frame's full screen.
-  await page.locator('#view-terminal').click();
+  await toTerminal(page);
   await expect(page.locator('iframe[data-muster-view]')).toBeVisible();
   const term = page.frameLocator('iframe[data-muster-view]');
   const before = (await msgs()).length;
@@ -637,6 +638,8 @@ test('in the Android app Back acts on the panel in the view on screen: a panel i
   const CLAIM_OFF = JSON.stringify({ type: 'back-claim', open: false });
   const last = () => page.evaluate(() => (window as unknown as { __appMsgs: string[] }).__appMsgs.slice(-1)[0] ?? 'none');
   const back = () => page.evaluate(() => (window as unknown as { musterBack(): boolean }).musterBack());
+  // A script click: the top's #view-terminal is the Rendered view's ⋯ menu
+  // entry (header_menu.go), pressed here without opening the menu.
   const tap = (sel: string, where: 'top' | 'term' = 'top') =>
     where === 'top'
       ? page.evaluate((s) => (document.querySelector(s) as HTMLElement).click(), sel)

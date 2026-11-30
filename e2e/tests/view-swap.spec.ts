@@ -6,7 +6,7 @@ import { hookToken, password, viewSwapPort } from '../lib/env';
 import { cc, entryMatches, mirroredEntries, MirrorRig, mkchat } from '../lib/mirrorhost';
 import { createAgent } from '../lib/seed';
 import { landedHome, openMore } from '../lib/nav';
-import { toTerminal } from '../lib/agent-menu';
+import { newChat, toTerminal } from '../lib/agent-menu';
 
 // THE RENDERED ↔ TERMINAL SWITCH KEEPS BOTH VIEWS' CONNECTIONS
 // (internal/ui/view_swap.go) — a mirrored window's and a claude-code agent's —
@@ -145,7 +145,7 @@ test.describe('a mirrored window', () => {
 
     // To the terminal: it opens in a frame over the page; the address and the
     // title follow it; the host attaches once.
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(frameEl(page)).toBeVisible();
     await expect(framed(page).locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=work window=@1 mode=rw');
     await expect(framed(page).locator('#term-status')).toHaveText('Connected');
@@ -173,13 +173,13 @@ test.describe('a mirrored window', () => {
     expect(await focusable(), 'and back on screen it does again').toBe(true);
 
     // And again: the same frame, the same attach, its screen still drawn.
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(frameEl(page)).toBeVisible();
     expect(pathOf(page)).toBe('/mirror/terminal');
     await expect(framed(page).locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=work window=@1 mode=rw');
     await framed(page).locator('#view-rendered').click();
     await expect(frameEl(page)).toBeHidden();
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(frameEl(page)).toBeVisible();
     await expect(page.locator('iframe[data-muster-view]'), 'one frame, re-used').toHaveCount(1);
     await settled();
@@ -229,7 +229,7 @@ test.describe('a mirrored window', () => {
       await expect(frameEl(page)).toBeVisible();
       await expect(framed(page).locator('#mv-log [data-tool-row]')).toHaveCount(1);
       expect(pathOf(page)).toBe('/mirror/view');
-      await framed(page).locator('#view-terminal').click();
+      await toTerminal(framed(page));
       await expect(frameEl(page)).toBeHidden();
       expect(pathOf(page)).toBe('/mirror/terminal');
     }
@@ -242,7 +242,7 @@ test.describe('a mirrored window', () => {
 
   test('switching to a different window closes the old window’s streams', async ({ page }) => {
     await openRendered(page, '@1');
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(framed(page).locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=work window=@1 mode=rw');
     await settled();
     expect(watchedFromStart('@1')).toBe(1);
@@ -260,7 +260,7 @@ test.describe('a mirrored window', () => {
 
   test('a link in the framed view that leaves the window navigates the TOP window, and closes both streams', async ({ page }) => {
     await openRendered(page);
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(framed(page).locator('#term-status')).toHaveText('Connected');
     // A link out of the window in the framed terminal: its nav's Tasks (the
     // header's back goes home, "/", which may well be this same window).
@@ -276,7 +276,7 @@ test.describe('a mirrored window', () => {
 
   test('live keys are on from the start, and hiding or showing the terminal behind the other view re-attaches nothing', async ({ page }) => {
     await openRendered(page);
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     const t = framed(page);
     // Signed in just now, so the sign-in is fresh: the attach has live keys.
     await expect(t.locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=work window=@1 mode=rw');
@@ -291,7 +291,7 @@ test.describe('a mirrored window', () => {
     for (let i = 0; i < 2; i++) {
       await t.locator('#view-rendered').click();
       await expect(frameEl(page)).toBeHidden();
-      await page.locator('#view-terminal').click();
+      await toTerminal(page);
       await expect(frameEl(page)).toBeVisible();
     }
     await expect(t.locator('#term-status')).toHaveText('Connected');
@@ -342,7 +342,7 @@ test.describe('a mirrored window', () => {
     expect(refused, 'the send was retried once after the confirm').toBe(2);
     await page.unroute('**/mirror/view/send?*');
 
-    await v.locator('#view-terminal').click();
+    await toTerminal(v);
     await expect(frameEl(page)).toBeHidden();
     await expect(page.locator('#mv-input'), 'the terminal’s box kept its text').toHaveValue('a terminal draft');
     await page.locator('#mv-send').click();
@@ -481,7 +481,7 @@ test.describe('a mirrored window', () => {
 
     await log.evaluate((el) => { el.scrollTop = 300; });
     await expect.poll(async () => (await geometry()).top).toBe(300);
-    await framed(page).locator('#view-terminal').click();
+    await toTerminal(framed(page));
     await expect(frameEl(page)).toBeHidden();
     await page.locator('#view-rendered').click();
     await expect(frameEl(page)).toBeVisible();
@@ -489,7 +489,7 @@ test.describe('a mirrored window', () => {
 
     await log.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(100);
-    await framed(page).locator('#view-terminal').click();
+    await toTerminal(framed(page));
     await expect(frameEl(page)).toBeHidden();
     fs.appendFileSync(trOne, cc.reply('Arrived while the terminal was on screen.') + long);
     await expect(log.locator('[data-bubble="assistant"]')).toHaveCount(82, { timeout: 15_000 });
@@ -748,7 +748,7 @@ test.describe('a claude-code agent', () => {
       await chatInFrame(page, name);
       const before = new URL(page.url()).searchParams.get('session');
       expect(before, 'the chat page names its session').toBeTruthy();
-      await framed(page).getByRole('button', { name: 'New chat session' }).click();
+      await newChat(framed(page));
       await expect.poll(() => new URL(page.url()).searchParams.get('session'), { message: 'the top address follows the new session' }).not.toBe(before);
       expect(pathOf(page)).toBe(`/agents/${name}`);
       await expect(frameEl(page)).toBeVisible();

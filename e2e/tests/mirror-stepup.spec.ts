@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BrowserContext, Page, Route } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import {
@@ -1778,7 +1779,7 @@ test.describe('the terminal in the view switch’s frame, with no WebAuthn in th
 
     await makeStale(context);
     await openView(page);
-    await page.locator('#view-terminal').tap();
+    await toTerminal(page, 'tap');
     const frameEl = page.locator('iframe[data-muster-view]');
     await expect(frameEl).toBeVisible();
     const t = page.frameLocator('iframe[data-muster-view]');
@@ -1817,7 +1818,7 @@ test.describe('the terminal in the view switch’s frame, with no WebAuthn in th
     });
     await t.locator('#view-rendered').tap();
     await expect(frameEl).toBeHidden();
-    await page.locator('#view-terminal').tap();
+    await toTerminal(page, 'tap');
     await expect(frameEl).toBeVisible();
     await page.waitForTimeout(1000);
     await expect(t.locator('#term-status')).toHaveText('Connected');
@@ -2035,7 +2036,7 @@ for (const size of [
         // 2. The view switch: Rendered, then Terminal in its frame.
         await page.goto(browserURL + viewPath);
         await expect(page.locator('#mv-log [data-bubble="assistant"]').first()).toContainText('Hi.', { timeout: 20_000 });
-        await page.locator('#view-terminal').click();
+        await toTerminal(page);
         const t = page.frameLocator('iframe[data-muster-view]');
         await expect(t.locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=main mode=ro', { timeout: 20_000 });
         await page.waitForTimeout(3000);

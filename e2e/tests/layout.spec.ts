@@ -81,12 +81,14 @@ test('no main page scrolls sideways at 360px', async ({ page }) => {
 // 40px hold is actually tested: internal/ui/composer_rows_test.go
 // (TestComposerButtonsAre40px) and e2e/tests/uploads.spec.ts (and the 320px
 // case in chief-in-view.spec.ts).
-// 🔴 AND A SECOND: an agent page's header tools — New chat, Chat history and
-// What it worked on, in its [data-header-tools] box — are 36px WIDE (still
-// 44px tall) below `sm`, so the title keeps its room with all three in the
-// row (operator ask on #999, "the icon buttons can be compact";
-// internal/ui agentHeaderTools). They are held to 36×44 here: the width
-// alone is relaxed, and only for those three, never another header control.
+// 🔴 AND A SECOND: a GATEWAY agent page's header tools — New chat, Chat
+// history and What it worked on, in its first row's [data-header-tools] box —
+// are 36px WIDE (still 44px tall) below `sm`, so the title keeps its room with
+// all three in the row (operator ask on #999, "the icon buttons can be
+// compact"; internal/ui agentHeaderTools). They are held to 36×44 here: the
+// width alone is relaxed, and only for those three, never another header
+// control. (A claude-code agent's row has no tools box: its tools are 44px
+// entries of its ⋯ menu, header_menu.go.)
 // Where they are measured against the title: e2e/tests/session-open.spec.ts.
 const controlsJS = `(() => {
   const vis = (e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect();

@@ -1,4 +1,5 @@
 import { FrameLocator, Page, request as pwRequest } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { hookToken, sidenavPort } from '../lib/env';
@@ -233,7 +234,7 @@ for (const size of [
 
       // RENDERED → TERMINAL: the terminal is the frame over everything; ITS nav
       // opens and is on top.
-      await page.locator('#view-terminal').click();
+      await toTerminal(page);
       await expect(framed(page).locator('#term-status')).toHaveText('Connected');
       await navOnTopInFrame(page, false);
       await framed(page).locator('#sidebar-close').click();
@@ -361,7 +362,7 @@ test.describe('phone header', () => {
     await bothWindowsListed(page);
     await page.goto(origin + viewOf('@1'));
     await expect(page.locator('#mv-status')).toHaveText('Live');
-    await page.locator('#view-terminal').click();
+    await toTerminal(page);
     await expect(framed(page).locator('#term-status')).toHaveText('Connected');
     // The address follows the frame when it has LOADED (view_swap.go's load
     // handler), and the terminal's socket can say Connected before that —

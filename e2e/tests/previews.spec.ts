@@ -517,17 +517,18 @@ test('nothing to preview, no Preview button: a window with no listener draws non
   await expect(page.locator('#preview-toggle')).toHaveAttribute('aria-expanded', 'false');
 
   // A DESKTOP's width: the button (Open, its word drawn) is in the header
-  // row, right beside the Rendered | Terminal switch.
+  // row, right beside the ⋯ (#mv-menu-open: the row's last control,
+  // header_menu.go).
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + view);
   const head = page.locator('#preview-toggle');
   await expect(head).toBeVisible();
   await expect(head).toContainText('Open');
   const b = (await head.boundingBox())!;
-  const sw = (await page.locator('header nav[aria-label="View"]').boundingBox())!;
-  expect(sw.x - (b.x + b.width), 'beside the switch: one header gap').toBeLessThanOrEqual(12);
+  const sw = (await page.locator('header #mv-menu-open').boundingBox())!;
+  expect(sw.x - (b.x + b.width), 'beside the ⋯: one header gap').toBeLessThanOrEqual(12);
   expect(sw.x - (b.x + b.width)).toBeGreaterThanOrEqual(0);
-  expect(Math.abs(b.y + b.height / 2 - (sw.y + sw.height / 2)), 'on the switch\'s row').toBeLessThanOrEqual(2);
+  expect(Math.abs(b.y + b.height / 2 - (sw.y + sw.height / 2)), 'on the ⋯\'s row').toBeLessThanOrEqual(2);
   await head.click();
   await expect(page.locator('#preview-panel')).toBeVisible();
   await expect(head).toHaveAttribute('aria-expanded', 'true');

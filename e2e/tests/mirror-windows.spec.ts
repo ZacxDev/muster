@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BrowserContext, Page } from '@playwright/test';
+import { toTerminal } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
@@ -275,8 +276,9 @@ for (const vp of [
       await expect(page.locator('#mv-note')).toBeHidden();
 
       // Its Terminal is this window's too.
-      // (It opens in a frame over the view: view_swap.go.)
-      await page.locator('#view-terminal').click();
+      // (The ⋯ menu's Terminal entry; it opens in a frame over the view:
+      // view_swap.go.)
+      await toTerminal(page);
       await page.waitForURL((u) => u.pathname === '/mirror/terminal');
       expect(new URL(page.url()).searchParams.get('window')).toBe('@9');
       await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).toContainText('FAKE-MIRROR session=scratch2 window=@9 mode=rw');

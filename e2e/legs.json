@@ -142,7 +142,8 @@
     "tests/waiting-composer.spec.ts": 7.8,
     "tests/pages-review.spec.ts": 30.0,
     "tests/session-place-name.spec.ts": 20.0,
-    "tests/chat-queued-preview.spec.ts": 15.0
+    "tests/chat-queued-preview.spec.ts": 15.0,
+    "tests/chat-search.spec.ts": 30.0
   },
   "legs": {
     "1": [
@@ -236,6 +237,7 @@
       "tests/brand-mark.spec.ts",
       "tests/branding.spec.ts",
       "tests/chat-queued-preview.spec.ts",
+      "tests/chat-search.spec.ts",
       "tests/chief-in-view.spec.ts",
       "tests/chief-reply-push.spec.ts",
       "tests/chief-sessions-tab.spec.ts",

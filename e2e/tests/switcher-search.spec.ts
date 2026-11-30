@@ -1,4 +1,5 @@
 import { Page } from '@playwright/test';
+import { openMessageIndex } from '../lib/agent-menu';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { switcherSearchPort } from '../lib/env';
@@ -416,7 +417,7 @@ for (const vp of [
       await ready(page);
       await openView(page);
       const sheet = page.locator('#chat-index');
-      await page.locator('header #chat-index-open').click();
+      await openMessageIndex(page);
       await expect(sheet).toBeVisible();
       // Focus is on the sheet's close button (not a text field): "/" opens the search.
       await page.keyboard.press('/');

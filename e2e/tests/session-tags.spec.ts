@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
+import { toTerminal } from '../lib/agent-menu';
 import { hookToken, sessionTagsPort } from '../lib/env';
 import { cc, MirrorRig } from '../lib/mirrorhost';
 import { writeFileAtomic } from '../lib/atomic';
@@ -362,7 +363,7 @@ for (const vp of [
       await page.reload();
       await expect(page.locator('#mv-send')).toBeEnabled({ timeout: 20_000 });
       const frame = page.frameLocator('iframe[data-muster-view]');
-      await press(page, '#view-terminal');
+      await toTerminal(page, vp.use.hasTouch ? 'tap' : 'click');
       await expect(frame.locator('header #session-tags-head')).toHaveAttribute('data-session-tags-head', '0', { timeout: 20_000 });
       await (vp.use.hasTouch ? frame.locator('#view-rendered').tap() : frame.locator('#view-rendered').click());
       await expect(page.locator('iframe[data-muster-view]')).toBeHidden();
@@ -372,7 +373,7 @@ for (const vp of [
       await page.locator('#session-tags-input').press('Enter');
       await expect(page.locator('header #session-tags-head [data-session-tag="swapped"]')).toBeVisible();
       await page.keyboard.press('Escape');
-      await press(page, '#view-terminal');
+      await toTerminal(page, vp.use.hasTouch ? 'tap' : 'click');
       await expect(frame.locator('header #session-tags-head [data-session-tag="swapped"]'), 'no reload of the frame').toBeVisible();
       await clearTags(page);
     });
