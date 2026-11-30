@@ -228,7 +228,9 @@ type Extensions struct {
 	// ClientAddr is MUSTER_TRUSTED_PROXIES with MUSTER_CLIENT_IP_HEADER,
 	// parsed: whose forwarding header, if anyone's, names a request's client
 	// (internal/clientaddr). Handler resolves it once per request, on every
-	// listener; nil is the strict default (the TCP peer, every header ignored).
+	// listener; with a browser listener it believes the header only on the
+	// public listeners (config.clientAddrPolicy, clientaddr.PublicListener).
+	// nil is the strict default (the TCP peer, every header ignored).
 	ClientAddr *clientaddr.Policy
 	// GitHubApp, when set, is muster's GitHub identity (internal/githubapp):
 	// every connected-repository check lists the App's installation

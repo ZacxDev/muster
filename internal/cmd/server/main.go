@@ -418,7 +418,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		PublicURL:            cfg.PublicURL,
 		PagesPublicURL:       cfg.PagesPublicURL,
 		PluginOrigins:        cfg.PluginOrigins,
-		ClientAddr:           cfg.ClientAddr,
+		ClientAddr:           cfg.clientAddrPolicy(),
 	}
 
 	if cfg.Database != "" {
@@ -2452,7 +2452,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("plugin origins: OFF — %s is unset, so no Host is refused as a plugin's", envPluginOrigins)
 	}
-	addrPolicy := a.cfg.ClientAddr
+	addrPolicy := a.cfg.clientAddrPolicy()
 	if addrPolicy == nil { // a config not from loadConfig: the strict default, named
 		addrPolicy, _ = clientaddr.New(clientaddr.Config{TrustedVar: envTrustedProxies, HeaderVar: envClientIPHeader})
 	}
