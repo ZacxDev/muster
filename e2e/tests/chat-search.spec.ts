@@ -348,7 +348,9 @@ test('a claude-code agent\'s page: ⋯ → Search finds the match in #chat-log a
   await expect(part(bar, 'count')).toHaveText('1 of 2', { timeout: 5_000 });
   // The newest: the assistant's reply, with its own case and accents.
   await expect(log.locator('[data-bubble]', { hasText: 'Added the Crème Brûlée' })).toHaveAttribute('data-chat-search-current', '');
-  await expect.poll(() => current(page, '#chat-log')).toMatchObject({ marked: 1, ranges: 1, others: 1, inBubble: true, text: 'Crème Brûlée' });
+  // A two-word query highlights each word on its own (the matcher's spans: the
+  // words may stand apart), so each match is two ranges, the first 'Crème'.
+  await expect.poll(() => current(page, '#chat-log')).toMatchObject({ marked: 1, ranges: 2, others: 2, inBubble: true, text: 'Crème' });
   // No host index on an agent's page: the bar says so.
   await expect(part(bar, 'page-only')).toBeVisible();
   await expect(part(bar, 'page-only')).toHaveText('Only the messages on this page are searched.');

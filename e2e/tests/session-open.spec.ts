@@ -874,6 +874,13 @@ async function historyButtons(page: Page): Promise<void> {
 async function menuHistory(page: Page): Promise<void> {
   const more = headerMenuTrigger(page);
   const drawer = page.locator('#session-drawer');
+  // Shut the drawer as a person does, with its own ✕ — not a forced click on
+  // the 1px checkbox, after which the ⋯ could not be clicked (CI: the column
+  // under the header intercepted it).
+  const shut = async () => {
+    await page.locator('label[role="button"][for="session-drawer"]').click();
+    await expect(drawer).not.toBeChecked();
+  };
   await expect(drawer).not.toBeChecked();
   // Keyboard: Enter on the ⋯, Tab to the entry, Enter.
   const byKeys = async (name: 'chat-history' | 'worked-on') => {
@@ -888,10 +895,10 @@ async function menuHistory(page: Page): Promise<void> {
   await byKeys('chat-history');
   await expect(drawer, 'Enter on Chat history opens the drawer').toBeChecked();
   await expect(headerMenu(page), 'the pick shut the menu').toBeHidden();
-  await drawer.uncheck({ force: true });
+  await shut();
   await openChatHistory(page);
   await expect(drawer, 'a click on Chat history opens the drawer').toBeChecked();
-  await drawer.uncheck({ force: true });
+  await shut();
   const dialog = page.locator('dialog#focus-history');
   await openWorkedOn(page);
   await expect(dialog).toBeVisible();
