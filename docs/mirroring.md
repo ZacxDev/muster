@@ -373,8 +373,8 @@ why at the top of its Terminal view ([below](#why-a-window-opens-in-the-terminal
 moment after you stop it jumps to the **newest** message that matches and
 highlights it, with every other match highlighted more faintly and a count
 ("1 of 7", the newest being 1). **↑** or Enter goes to the next older match,
-**↓** or Shift+Enter to the next newer one. Escape or **✕** closes the bar and
-clears the highlights.
+**↓** or Shift+Enter to the next newer one. Escape (while you are in the
+bar) or **✕** closes the bar and clears the highlights.
 
 - It searches every message on the page, yours and the agent's, without
   minding capitals or accents, and finds the words you type in that order

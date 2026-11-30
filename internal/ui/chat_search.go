@@ -32,9 +32,9 @@ import (
 //     ranges over the bubbles' text, so the rendered markdown is never
 //     changed. Where the API is missing, the current match's bubble is
 //     scrolled to and flashed (the message index's data-flash). A clamped
-//     bubble (bubbleClampScript) is opened before the jump. Escape — in the
-//     bar, or anywhere no menu, sheet, dialog or text box takes it — or ✕
-//     closes the bar, clears every highlight and gives focus back to the ⋯.
+//     bubble (bubbleClampScript) is opened before the jump. Escape while
+//     focus is in the bar, or ✕, closes the bar, clears every highlight and
+//     gives focus back to the ⋯.
 //   - 🔴 STREAMING KEEPS THE CURRENT MATCH: while the bar is open, a change to
 //     the log (a new bubble, a reply growing) re-runs the search 200ms later
 //     WITHOUT jumping. The current match is kept by its bubble and its place
@@ -445,23 +445,8 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     var t = e.target;
     if (t && t.matches && t.matches('[data-chat-search-part="input"]') && st.bar && st.bar.contains(t)) schedule(false);
   });
-  // elsewhere: an Escape outside the bar that is the search's to take — not
-  // one a menu, a sheet, a dialog or a text box above or beside it owns.
-  function elsewhere(e) {
-    if (e.defaultPrevented) return false;
-    var t = e.target;
-    if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"], dialog, [aria-modal="true"]')) return false;
-    try { if (document.querySelector(':popover-open, dialog[open]')) return false; } catch (err) {}
-    var sheets = document.querySelectorAll('[aria-modal="true"]:not([hidden])');
-    for (var i = 0; i < sheets.length; i++) if (sheets[i].getClientRects().length) return false;
-    return true;
-  }
   document.addEventListener('keydown', function (e) {
-    if (!live()) return;
-    if (!st.bar.contains(e.target)) {
-      if (e.key === 'Escape' && elsewhere(e)) { e.preventDefault(); close(); }
-      return;
-    }
+    if (!live() || !st.bar.contains(e.target)) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key === 'Enter' && e.target.matches('[data-chat-search-part="input"]')) {
       e.preventDefault();
