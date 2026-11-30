@@ -167,6 +167,10 @@ const (
 	// envJobsFile: this host's scheduled jobs (mirrorhost's hostjobs.go,
 	// docs/host-jobs.md), read once at start.
 	envJobsFile = "MUSTER_MIRROR_JOBS_FILE"
+	// The anonymous usage ping (usageping.go; docs/usage-ping.md): on unless
+	// off, and its collector (a self-hosted one, a test stub).
+	envUsagePing    = "MUSTER_MIRROR_USAGE_PING"
+	envUsagePingURL = "MUSTER_MIRROR_USAGE_PING_URL"
 )
 
 func main() {
@@ -277,6 +281,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	jobsFile := fs.String("jobs-file", getenv(envJobsFile), "this host's SCHEDULED JOBS: a JSON file {\"jobs\": [{\"name\": \"smoke\", \"command\": [\"/abs/program\", \"arg\"], \"cron\": \"0 14 * * *\", \"title\": \"…\", \"output\": \"markdown\", \"timeoutSeconds\": 600, \"dir\": \"/abs/dir\"}]}, read once at start. muster fires each on its cron (UTC) and writes its stdout to the job's own page when it changed; it can trigger a declared job by name and nothing else — no command or argument ever comes from muster. The program is an absolute path, run with no shell. Invalid = no jobs, logged and reported to muster, never fatal; empty = none ("+envJobsFile+")")
 	listJobs := fs.Bool("jobs", false, "with -list: validate -jobs-file and print the jobs this host would declare — one line each: name, cron, timeout, output, then the command — and dial nothing")
 	agentSpawnTenantServer := fs.String("agent-spawn-tenant-server", getenv(envAgentSpawnTenantServer), "with -agent-spawn, on a TENANT's mirror (-tmux-socket/-tmux-socket-path naming a non-default tmux server): opt in to spawning on that server. The value must name the SAME server as this mirror's own -tmux-socket (a socket name) or -tmux-socket-path (an absolute path); anything else refuses every spawn. The tenant's tmux server must already be running: this host never starts it. Empty (the default) = spawn on the default tmux server only ("+envAgentSpawnTenantServer+")")
+	usagePingDefault := usagePingDecision(false, false, getenv)
+	usagePing := fs.Bool("usage-ping", usagePingDefault.On, "send an anonymous heartbeat once a day — a random install id kept in this user's config directory, the version and OS/arch, nothing else (docs/usage-ping.md). ON by default; false, "+envUsagePing+"=off or "+usagePingDNT+"=1 turns it off ("+envUsagePing+")")
+	usagePingURL := fs.String("usage-ping-url", or(getenv(envUsagePingURL), usagePingDefaultURL), "where the usage ping is sent: a self-hosted collector or a test stub ("+envUsagePingURL+")")
 	version := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -572,6 +579,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		mode = "INTERACTIVE (-interactive)"
 	}
 	logger.Printf("muster-mirror %s: host %s → %s, %s", buildRevision, *host, *url, mode)
+	usagePingSet := false
+	fs.Visit(func(f *flag.Flag) { usagePingSet = usagePingSet || f.Name == "usage-ping" })
+	startUsagePing(ctx, usagePingDecision(usagePingSet, *usagePing, getenv), *usagePingURL, getenv, logger)
 	switch {
 	case *resumeSpawn && !*interactive:
 		logger.Printf("muster-mirror: -resume-spawn has no effect without -interactive: this host resumes no session")
