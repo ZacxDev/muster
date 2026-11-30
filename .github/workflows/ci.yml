@@ -759,7 +759,7 @@ jobs:
       - name: verdict (reachable advisories against the allowlist)
         run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
 
-  # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate --no-link -L
+  # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe --no-link -L
   #
   # 🔴 THIS JOB EXISTS BECAUSE THE FLAKE WAS BROKEN FOR ITS ENTIRE LIFE AND
   # NOTHING NOTICED. Measured at 1bbef4d, the commit before this job: `nix build
@@ -802,9 +802,10 @@ jobs:
       # under both its names, so this step is also the artefact-level verb
       # check — see tests/verb-ledger.sh. `muster-cli` and `muster-mirror` are
       # aliases of the same derivation: named too, so a broken alias fails
-      # here, and built once.
+      # here, and built once. `checks.getexe` runs `lib.getExe` of each name:
+      # muster-mirror's must be the host role (downstream ExecStart lines).
       - name: build every package output
-        run: nix build --no-link --print-out-paths -L .#muster .#muster-cli .#muster-mirror .#muster-migrate
+        run: nix build --no-link --print-out-paths -L .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe
 
       - name: every flake output evaluates
         run: nix flake check -L

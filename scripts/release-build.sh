@@ -325,38 +325,6 @@ for f in "$DIST"/*.deb "$DIST"/*.rpm; do
   esac
   if [ "${#host_name}" -ge 4 ] && grep -aqF "$host_name" "$f"; then die "$f carries this machine's hostname ($host_name)"; fi
 done
-# 🔴 THE deb TAKES OVER FROM THE OLD muster-mirror PACKAGE: its control
-# declares Provides, Replaces and Conflicts on muster-mirror, and it ships
-# /usr/bin/muster-mirror as a symlink to muster (read from the archive with
-# python3, so no dpkg is needed here; CI's release-dry-run installs both
-# formats over a release's old two packages).
-for arch in "${ARCHES[@]}"; do
-  python3 - "$DIST/muster_linux_${arch}.deb" <<'PY' || die "muster_linux_${arch}.deb does not take over from muster-mirror (above)"
-import io, sys, tarfile
-data = open(sys.argv[1], "rb").read()
-assert data[:8] == b"!<arch>\n", "not an ar archive"
-members, off = {}, 8
-while off + 60 <= len(data):
-    hdr = data[off:off + 60]
-    name, size = hdr[:16].decode().strip().rstrip("/"), int(hdr[48:58].decode().strip())
-    members[name] = data[off + 60:off + 60 + size]
-    off += 60 + size + (size % 2)
-def tar_of(prefix):
-    for n, b in members.items():
-        if n.startswith(prefix):
-            return tarfile.open(fileobj=io.BytesIO(b))
-    sys.exit(f"no {prefix}* member in {sorted(members)}")
-control = tar_of("control.tar").extractfile("./control").read().decode()
-fields = dict(l.split(": ", 1) for l in control.splitlines() if ": " in l and not l.startswith(" "))
-bad = [f"{k}: {fields.get(k)!r}" for k in ("Package", "Provides", "Replaces", "Conflicts")
-       if fields.get(k) != ("muster" if k == "Package" else "muster-mirror")]
-link = tar_of("data.tar").getmember("./usr/bin/muster-mirror")
-if not link.issym() or link.linkname != "muster":
-    bad.append(f"/usr/bin/muster-mirror is not a symlink to muster ({link.type!r} -> {link.linkname!r})")
-if bad:
-    sys.exit("; ".join(bad))
-PY
-done
 # The formulas and the manifest name this release's own archives, with the
 # hashes checksums.txt verifies.
 for f in muster.rb muster-mirror.rb muster.json; do

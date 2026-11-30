@@ -585,6 +585,17 @@
       # would then depend on `contents` placing the package's `bin/` at the image
       # root AND on `PATH`, so a change to either turns a wiring mistake into a
       # container that does not start.
+      # 🔴 THE `muster-mirror` ALIAS: the SAME derivation (an attrset update, so
+      # drvPath and outPath are `muster`'s and nothing builds twice) with
+      # `meta.mainProgram = "muster-mirror"`. Downstream modules run
+      # `lib.getExe <the muster-mirror package>` as a systemd ExecStart; with
+      # `muster`'s own mainProgram that would start the CLIENT. bin/muster-mirror
+      # is the argv[0]-dispatch symlink, so getExe runs `muster host`.
+      # `checks.muster-mirror-exe` pins it.
+      mkMirrorAlias = pkgs:
+        let m = mkMuster pkgs;
+        in m // { meta = m.meta // { mainProgram = "muster-mirror"; }; };
+
       mkMigrateImage = pkgs:
         let migrate = mkMigrate pkgs;
         in
@@ -618,7 +629,7 @@
           # Aliases of the one binary, for consumers pinned to the names it had
           # before it was one: the SAME derivation, so nothing builds twice.
           muster-cli = mkMuster pkgs;
-          muster-mirror = mkMuster pkgs;
+          muster-mirror = mkMirrorAlias pkgs;
           default = mkMigrate pkgs;
         }
         // nixpkgs.lib.optionalAttrs
@@ -654,11 +665,11 @@
           type = "app";
           program = "${nixpkgs.lib.getExe (mkMuster pkgs)}";
         };
-        # `nix run …#muster-mirror` runs the host role: the package's
-        # muster-mirror symlink (argv[0] dispatch), not `getExe`.
+        # `nix run …#muster-mirror` runs the host role: the alias's getExe is
+        # its muster-mirror symlink (argv[0] dispatch).
         muster-mirror = {
           type = "app";
-          program = "${mkMuster pkgs}/bin/muster-mirror";
+          program = "${nixpkgs.lib.getExe (mkMirrorAlias pkgs)}";
         };
       });
 
@@ -669,6 +680,27 @@
         # job runs. Its `checkPhase` and its verb-ledger `installCheckPhase` are
         # the substance; this attribute is only how they get collected.
         muster = mkMuster pkgs;
+        # 🔴 `lib.getExe` OF EACH PACKAGE NAME RUNS WHAT THE NAME PROMISES, read
+        # off the BUILT output: muster-mirror's is bin/muster-mirror and answers
+        # as the host role (a downstream module's ExecStart); muster's and
+        # muster-cli's are bin/muster, the client. A getExe that resolved to the
+        # wrong binary fails here, not on a host whose service runs the client.
+        getexe = let
+          exe = nixpkgs.lib.getExe;
+          mirror = exe (mkMirrorAlias pkgs);
+          cli = exe (mkMuster pkgs);
+        in pkgs.runCommand "muster-getexe-check" { } ''
+          set -eu
+          [ "${baseNameOf mirror}" = muster-mirror ] || { echo "getExe muster-mirror is ${mirror}" >&2; exit 1; }
+          [ "${baseNameOf cli}" = muster ] || { echo "getExe muster/muster-cli is ${cli}" >&2; exit 1; }
+          v="$(${mirror} -version)"
+          case "$v" in
+            "muster-mirror "*) ;;
+            *) echo "${mirror} -version printed '$v', want the host role (muster-mirror …)" >&2; exit 1 ;;
+          esac
+          ${cli} --version | grep -q '^muster version' || { echo "${cli} --version is not the client" >&2; exit 1; }
+          touch "$out"
+        '';
       });
 
       devShells = forAll (pkgs: {

@@ -51,7 +51,6 @@ type fakeSystem struct {
 	goos      string
 	unitState string // systemctl --user is-active's stdout
 	unitErr   bool   // ... and whether it exits non-zero
-	execStart string // systemctl --user show -p ExecStart --value's stdout
 	launchctl string // launchctl print's stdout; "" = not loaded (exit non-zero)
 	tmux      bool
 	tmuxV     string // `tmux -V`'s stdout; "" = "tmux 3.4\n"
@@ -101,9 +100,6 @@ func (f *fakeSystem) sys() doctorSystem {
 			f.mu.Unlock()
 			switch name {
 			case "systemctl":
-				if len(args) > 1 && args[1] == "show" {
-					return f.execStart + "\n", nil
-				}
 				if f.unitErr {
 					return f.unitState + "\n", errors.New("exit status 3")
 				}
@@ -766,48 +762,6 @@ func TestDoctorMirrorServiceWithoutSystemd(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestDoctorMirrorServiceAcceptsBothForms: the unit install.sh writes since
-// the one binary runs `muster host`; an install from before it runs
-// muster-mirror, which still works (the name runs the host role). BOTH PASS,
-// and the PASS line says which one runs — the old form with what rewrites it
-// (docs/design/three-components.md, PR 3). The ExecStart lines are
-// systemctl's own format (`systemctl --user show -p ExecStart --value`).
-func TestDoctorMirrorServiceAcceptsBothForms(t *testing.T) {
-	line := func(argv string) string {
-		return "{ path=" + strings.Fields(argv)[0] + " ; argv[]=" + argv + " ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
-	}
-	for _, c := range []struct {
-		why, execStart, detail string
-	}{
-		{"the one binary", line("/srv/me/.local/bin/muster host"),
-			"muster-mirror.service is active (systemd user service, runs `muster host`)"},
-		{"the package's one binary", line("/usr/bin/muster host"),
-			"muster-mirror.service is active (systemd user service, runs `muster host`)"},
-		{"from before the one binary", line("/srv/me/.local/bin/muster-mirror"),
-			"muster-mirror.service is active (systemd user service, runs muster-mirror: the name from before the one binary, which still works; install.sh rewrites it to `muster host` when it runs again)"},
-		{"muster-mirror with flags (a tenant unit)", line("/opt/bin/muster-mirror -tenant acme"),
-			"muster-mirror.service is active (systemd user service, runs muster-mirror: the name from before the one binary, which still works; install.sh rewrites it to `muster host` when it runs again)"},
-		// Neither form, or nothing systemctl can say: the plain PASS line.
-		{"muster without the host role", line("/usr/bin/muster whoami"), "muster-mirror.service is active (systemd user service)"},
-		{"no ExecStart", "", "muster-mirror.service is active (systemd user service)"},
-	} {
-		t.Run(c.why, func(t *testing.T) {
-			s := healthySystem()
-			s.execStart = c.execStart
-			r := runDoctorAgainst(t, healthyMuster(), s, doctorOpts{})
-			if got := r.check("mirror-service"); got.Status != statusPass || got.Detail != c.detail {
-				t.Fatalf("mirror-service = %s %q\nwant PASS %q", got.Status, got.Detail, c.detail)
-			}
-		})
-	}
-	// An inactive unit FAILs whatever it runs.
-	s := healthySystem()
-	s.unitState, s.unitErr, s.execStart = "inactive", true, line("/usr/bin/muster host")
-	if got := runDoctorAgainst(t, healthyMuster(), s, doctorOpts{}).check("mirror-service"); got.Status != statusFail {
-		t.Fatalf("an inactive unit running muster host: %s %q, want FAIL", got.Status, got.Detail)
 	}
 }
 

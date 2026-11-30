@@ -882,7 +882,7 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 		out, err := d.sys.run(ctx, "systemctl", "--user", "is-active", d.unit)
 		state := strings.TrimSpace(out)
 		if err == nil && state == "active" {
-			d.add(name, statusPass, d.unit+" is active (systemd user service"+d.mirrorUnitRuns(ctx)+")", "")
+			d.add(name, statusPass, d.unit+" is active (systemd user service)", "")
 			return
 		}
 		if state == "" && err != nil {
@@ -906,39 +906,6 @@ func (d *doctorRun) checkMirrorService(ctx context.Context) {
 	default:
 		d.add(name, statusSkip, "no service manager doctor knows on "+d.sys.goos, "")
 	}
-}
-
-// mirrorUnitRuns says what the active unit's ExecStart runs, as a suffix for
-// the PASS line, or "" when systemctl does not say. BOTH FORMS PASS
-// (docs/design/three-components.md, PR 3): `muster host`, which install.sh
-// writes since the one binary, and muster-mirror, which an install from
-// before it wrote and which still runs the host role (the muster-mirror name
-// is kept for good); install.sh rewrites the latter on its next run.
-func (d *doctorRun) mirrorUnitRuns(ctx context.Context) string {
-	out, err := d.sys.run(ctx, "systemctl", "--user", "show", "-p", "ExecStart", "--value", d.unit)
-	if err != nil {
-		return ""
-	}
-	switch argv := execStartArgv(out); {
-	case len(argv) >= 2 && filepath.Base(argv[0]) == "muster" && argv[1] == roleHost:
-		return ", runs `muster host`"
-	case len(argv) >= 1 && filepath.Base(argv[0]) == "muster-mirror":
-		return ", runs muster-mirror: the name from before the one binary, which still works; " +
-			"install.sh rewrites it to `muster host` when it runs again"
-	}
-	return ""
-}
-
-// execStartArgv is the command line in `systemctl show -p ExecStart --value`'s
-// output, "{ path=… ; argv[]=/bin/x a b ; ignore_errors=no ; … }": the words
-// after "argv[]=" up to the next " ;". nil when there is none.
-func execStartArgv(out string) []string {
-	_, rest, ok := strings.Cut(out, "argv[]=")
-	if !ok {
-		return nil
-	}
-	rest, _, _ = strings.Cut(rest, " ;")
-	return strings.Fields(rest)
 }
 
 // noSystemd says why this Linux machine has no systemd to run a user service
