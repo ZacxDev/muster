@@ -54,8 +54,11 @@ Supabase auth server.
 - **The browser never talks to GoTrue.** muster calls it server-side and keeps
   the session in `HttpOnly`, `Secure` cookies, which it refreshes itself.
 - **Two listeners.** `MUSTER_BROWSER_PORT` is the only listener that serves
-  browser sessions. The main port then serves machine tokens only. On the browser
-  listener, the shared hook and service secrets are refused with 403.
+  browser sessions. The main port then serves machine tokens only. The browser
+  listener serves an allowlist: browser sessions, personal and device tokens,
+  share links and the sign-in routes. Every machine credential (the shared hook
+  and service secrets, agent, runner, plugin and mirror tokens) is refused there
+  with 403 ([architecture.md](architecture.md#the-browser-listener)).
 - **The client topology must be declared.** muster refuses to boot in this
   mode unless `MUSTER_TRUSTED_PROXIES` (with `MUSTER_CLIENT_IP_HEADER`) names
   the proxy in front of it, or `MUSTER_DIRECT_CLIENTS=1` says there is none.

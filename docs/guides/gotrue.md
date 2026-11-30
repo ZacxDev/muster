@@ -19,8 +19,12 @@ security. [Teams](../features.md#teams) build on it. [auth.md](../auth.md).
   has a `docker-compose.override.yml` that adds one beside it, with its `.env`
   lines.
 - **A second listener for browsers.** In this mode only `MUSTER_BROWSER_PORT`
-  serves browser sessions; the main port serves machine tokens only. Pick a
-  port nothing else on the hub uses (the chief's connect port included).
+  serves browser sessions; the main port serves machine tokens only. The
+  browser listener refuses machine credentials and machine routes, so hosts
+  (`muster-mirror`), runners and hooks keep the main port, over a private
+  network when they are not on the hub's
+  ([architecture.md](../architecture.md#the-browser-listener)).
+  Pick a port nothing else on the hub uses (the chief's connect port included).
 - `MUSTER_PUBLIC_URL` for invite links and passkeys, set to the **browser
   listener's** address: `http://localhost` on that port on this machine only,
   or the `https://` address of the [Tailscale guide](tailscale.md) forwarded to

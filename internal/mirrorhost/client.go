@@ -176,6 +176,30 @@ type Config struct {
 // the same id is picked up, but every attempt is logged.
 var ErrUnauthorized = errors.New("muster refused this mirror token (unknown or revoked)")
 
+// ErrBrowserPort: the URL is muster's public browser port, which refuses every
+// mirror host whatever its token. Nothing a retry can change, so Run waits
+// browserPortBackoff between attempts instead of the token backoff.
+var ErrBrowserPort = errors.New("this URL is muster's public browser port; mirror hosts must use the main port over a private network")
+
+// browserPortBackoff is how long Run waits after ErrBrowserPort.
+const browserPortBackoff = 15 * time.Minute
+
+// BrowserListenerRefusedField is the JSON key muster's browser listener sets
+// to true on its refusal. The server owns the spelling (api.BrowserListenerRefusedField);
+// this package does not import internal/api, so a test pins the two together.
+const BrowserListenerRefusedField = "browser_listener_refused"
+
+// IsBrowserListenerRefusal reports whether body is muster's browser-listener
+// refusal (a JSON object whose BrowserListenerRefusedField is true).
+func IsBrowserListenerRefusal(body []byte) bool {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	v, _ := m[BrowserListenerRefusedField].(bool)
+	return v
+}
+
 // ConnectURL is the WebSocket URL for base: http→ws, https→wss, plus
 // mirror.ConnectPath under any path prefix base carries.
 func ConnectURL(base string, allowHTTP bool) (string, error) {
@@ -371,6 +395,9 @@ func (c *Client) Run(ctx context.Context) error {
 			backoff = time.Minute
 		}
 		wait := backoff/2 + rand.N(backoff/2+1)
+		if errors.Is(err, ErrBrowserPort) {
+			wait = browserPortBackoff
+		}
 		c.log.Printf("muster-mirror: disconnected (%v); reconnecting in %s", err, wait.Round(time.Millisecond))
 		select {
 		case <-ctx.Done():
@@ -437,6 +464,12 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		// A refused upgrade (401, 404, …) can leave its connection idle in
 		// the pool, counting into this connect's counter: never reused.
 		c.tunnelTr.CloseIdleConnections()
+		if resp != nil && resp.StatusCode == http.StatusForbidden && resp.Body != nil {
+			// coder/websocket keeps the first 1024 bytes of a refused body.
+			if b, _ := io.ReadAll(resp.Body); IsBrowserListenerRefusal(b) {
+				return fmt.Errorf("%w (HTTP 403 from %s)", ErrBrowserPort, c.url)
+			}
+		}
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 			return fmt.Errorf("%w (HTTP %d)", ErrUnauthorized, resp.StatusCode)
 		}
