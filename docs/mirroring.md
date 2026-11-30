@@ -103,7 +103,7 @@ no muster credential except its own token.
 muster-server mirror token create <host>      # also: mirror token ls, mirror token revoke <id>
 
 # on the host
-nix profile install github:ZacxDev/muster#muster-mirror   # or: go install ./cmd/muster-mirror
+nix profile install github:ZacxDev/muster#muster   # muster, and muster-mirror (a symlink: muster host); or: go install ./cmd/muster-mirror
 install -D -m600 /dev/stdin ~/.config/muster-mirror/token  # paste the token
 muster-mirror -url https://muster-machine.example.com -token-file ~/.config/muster-mirror/token
 ```

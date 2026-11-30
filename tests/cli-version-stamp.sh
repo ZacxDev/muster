@@ -4,7 +4,7 @@
 # Usage: tests/cli-version-stamp.sh <path-to-muster-binary> <expected-revision>
 #
 # ---------------------------------------------------------------------------
-# WHAT IT CHECKS. `flake.nix`'s `mkCLI` links the CLI with
+# WHAT IT CHECKS. `flake.nix`'s `mkMuster` links the CLI with
 # `-X main.buildRevision=${version}`, `cmd/muster/client.go`'s `cliVersion()`
 # composes that into what cobra prints for `--version`, and this script reads it
 # back off the installed artefact.
@@ -144,7 +144,7 @@ if [ -z "$rev" ]; then
     echo "  the store path named the revision." >&2
   fi
   echo "" >&2
-  echo "  Check that \`mkCLI\` in flake.nix sets" >&2
+  echo "  Check that \`mkMuster\` in flake.nix sets" >&2
   echo "      ldflags = [ \"-X main.buildRevision=\${version}\" ];" >&2
   echo "  and that the symbol path matches the variable's package (it is \`main\`," >&2
   echo "  because cmd/muster IS a main package — a wrong path is accepted by the" >&2

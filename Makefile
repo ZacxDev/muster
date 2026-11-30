@@ -353,7 +353,7 @@ css-check:
 # cmd/muster/tree_test.go pins the same twelve verbs by walking the cobra tree in
 # process; it cannot see which binary a BUILD produced. This target compiles
 # cmd/muster and interrogates the result, which is the only view that catches a
-# build wired to the wrong package. `nix build .#muster-cli` runs the identical
+# build wired to the wrong package. `nix build .#muster` runs the identical
 # script as its installCheckPhase — this is the spelling for a checkout with no
 # nix.
 #
