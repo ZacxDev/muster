@@ -73,6 +73,10 @@ usagePing:
 # controller's OWN addresses and the header it WRITES (Traefik and
 # ingress-nginx: X-Forwarded-For). Never the whole pod range: agent pods
 # connect from it and could then choose their own address. Both or neither.
+# The chart always opens the browser listener, so the header is believed on the
+# public listeners only (browser, public pages); the main and connect ports use
+# the TCP peer whatever the peer. A range wider than the controller is safe only
+# if nothing else can reach the browser listener (a NetworkPolicy).
 # DOCS/configuration.md#client-addresses-behind-a-proxy
 # In auth.mode=gotrue one of trustedProxies (with header) or directClients is
 # REQUIRED (the chart refuses to render otherwise; the server refuses to boot):
@@ -360,6 +364,26 @@ connectors:
   # A Secret with MUSTER_CONNECTOR_ENCRYPTION_KEY (32 random bytes, base64).
   # Empty: generated. 🔴 Losing it loses every stored credential.
   existingSecret: ""
+
+# SINGLE SIGN-ON through one OpenID Connect provider (DOCS/auth.md#single-sign-on).
+# Needs auth.mode=gotrue, connectors.enabled and an https publicUrl. Register
+# <publicUrl>/auth/oidc/callback with the provider exactly.
+oidc:
+  enabled: false
+  # MUSTER_OIDC_ISSUER: the provider's issuer, exactly as its discovery
+  # document spells it.
+  issuer: ""
+  # MUSTER_OIDC_CLIENT_ID
+  clientId: ""
+  # A Secret with MUSTER_OIDC_CLIENT_SECRET (never generated: the provider
+  # issues it). Required.
+  existingSecret: ""
+  # MUSTER_OIDC_REQUIRED_ROLE: the role an account needs, in the claim below.
+  requiredRole: ""
+  # MUSTER_OIDC_ROLES_CLAIM (empty: `roles`).
+  rolesClaim: ""
+  # MUSTER_OIDC_LABEL: "Sign in with <label>" (empty: the issuer's host).
+  label: ""
 
 # THE GITHUB APP (DOCS/github-app.md). Needs connectors.
 githubApp:

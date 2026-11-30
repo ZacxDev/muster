@@ -106,6 +106,11 @@ var publicRoutes = []string{
 	"POST /login/app/redeem",
 	"GET /auth/qr",
 	"POST /auth/qr",
+	// Single sign-on (oidc_signin.go): the start sends a signed-out browser to
+	// the provider; the callback is where the provider sends it back, and
+	// finds its user by the link (or makes a member).
+	"GET /auth/oidc/start",
+	"GET /auth/oidc/callback",
 	"GET /apple-touch-icon-precomposed.png",
 	"GET /apple-touch-icon.png",
 	"GET /favicon.ico",
@@ -290,6 +295,11 @@ var routeVias = map[authz.Via][]string{
 		"GET /account/passkeys/proof/status",
 		"POST /account/passkeys/{id}/delete",
 		"POST /admin/users/{id}/passkeys/delete",
+		// Single sign-on (oidc_signin.go): the session's own link — make it,
+		// or confirm through it — and an admin's removal of a user's link.
+		"POST /account/oidc/link",
+		"POST /account/oidc/confirm",
+		"POST /admin/users/{id}/oidc/unlink",
 		// muster-native Web Push: the subscribe flow and the account page's
 		// Notifications section — the session tier only.
 		"GET /api/push/vapid-public-key",

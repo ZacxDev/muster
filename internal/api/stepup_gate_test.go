@@ -113,8 +113,10 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"POST /account/devices/pair",
+		"POST /account/oidc/link",
 		"POST /account/tokens",
 		"POST /admin/invites",
+		"POST /admin/users/{id}/oidc/unlink",
 		"POST /admin/users/{id}/reset-link",
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
@@ -141,7 +143,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 	// The admin pages need GoTrue's account store, so their two gates are
 	// TestTheAdminLinksNeedAFreshSignIn's (Postgres); every other route in
 	// freshGates is driven here, and a gate driven by neither fails below.
-	covered := map[string]bool{adminInviteGate.route: true, adminResetLinkGate.route: true}
+	covered := map[string]bool{adminInviteGate.route: true, adminResetLinkGate.route: true,
+		// Single sign-on's two gates need GoTrue and a provider: driven stale and
+		// fresh by TestLinkNeedsASessionAndAFreshSignIn and
+		// TestAnAdminRemovesALinkWithAFreshSignIn (oidc_signin_test.go).
+		oidcLinkGate.route: true, oidcAdminUnlinkGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {

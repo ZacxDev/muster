@@ -53,6 +53,7 @@ func withSecretFilesFrom(getenv func(string) string, readFile func(string) ([]by
 		{envHookToken, envHookTokenFile},
 		{envVAPIDPublicKey, envVAPIDPublicKeyFile},
 		{envVAPIDPrivateKey, envVAPIDPrivateKeyFile},
+		{envOIDCClientSecret, envOIDCClientSecretFile},
 	} {
 		if getenv(s.env) != "" {
 			continue

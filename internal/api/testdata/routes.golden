@@ -133,6 +133,8 @@ GET /attention/items
 GET /attention/log
 GET /attention/open/{key}
 GET /auth/claim
+GET /auth/oidc/callback
+GET /auth/oidc/start
 GET /auth/qr
 GET /auth/reset
 GET /brand/icon-192.png
@@ -264,6 +266,8 @@ POST /account/devices/pair
 POST /account/devices/{id}/remove
 POST /account/notifications/codename
 POST /account/notifications/tmux
+POST /account/oidc/confirm
+POST /account/oidc/link
 POST /account/pages/agent-share
 POST /account/passkeys/options
 POST /account/passkeys/proof/options
@@ -288,6 +292,7 @@ POST /admin/teams/{id}/members
 POST /admin/teams/{id}/members/{user}/remove
 POST /admin/users/{id}/disable
 POST /admin/users/{id}/enable
+POST /admin/users/{id}/oidc/unlink
 POST /admin/users/{id}/passkeys/delete
 POST /admin/users/{id}/reset-link
 POST /admin/users/{id}/role

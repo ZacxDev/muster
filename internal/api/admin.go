@@ -229,6 +229,7 @@ func (s *Server) renderAdminUsers(w http.ResponseWriter, r *http.Request, code i
 	me := authz.MustFrom(ctx).UserID
 	passkeys := s.passkeysServed(ctx)
 	var b strings.Builder
+	gated := false
 	b.WriteString(once)
 	b.WriteString(problemNode(problem))
 	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Users</h1><ul class="flex flex-col gap-3" id="admin-users">`)
@@ -274,9 +275,18 @@ func (s *Server) renderAdminUsers(w http.ResponseWriter, r *http.Request, code i
 		if u.GotrueSub != "" && passkeys {
 			b.WriteString(`<form method="POST" action="/admin/users/` + id + `/passkeys/delete"><button type="submit" class="` + adminQuiet + `">Remove passkeys</button></form>`)
 		}
+		// Single sign-on: Remove <provider> link (oidc_signin.go).
+		if f := s.adminOIDCHTML(r, u); f != "" {
+			b.WriteString(f)
+			gated = true
+		}
 		b.WriteString(`</div></li>`)
 	}
 	b.WriteString(`</ul></section>`)
+	if gated {
+		// The step-up gated form above confirms in place.
+		b.WriteString(s.stepUpFormsHTML(r, OIDCUnlinkWhy()))
+	}
 	if entries, err := s.gt.Accounts.RecentAudit(ctx, 25); err == nil && len(entries) > 0 {
 		people := auditPeople{me: me, users: map[int64]string{}}
 		var teamIDs []int64

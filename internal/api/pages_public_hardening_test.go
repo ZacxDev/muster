@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -103,25 +104,31 @@ func TestThePublicPagesListenerKeepsTheClientAddressRight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	s, _ := linkServer(t, policy, &buf)
-	public := PagesPublicSurface(s.Handler(), policy.Header())
-	get := func(peer, xff string) int {
-		r := httptest.NewRequest(http.MethodGet, "/s/"+strings.Repeat("Q", 43), nil)
-		r.RemoteAddr = peer + ":40000"
-		r.Header.Set("X-Forwarded-For", xff)
-		w := httptest.NewRecorder()
-		public.ServeHTTP(w, r)
-		return w.Code
-	}
-	// Through the proxy: viewer A spends its budget; viewer B has its own.
-	if a1, a2, b1 := get("192.0.2.10", "203.0.113.1"), get("192.0.2.10", "203.0.113.1"), get("192.0.2.10", "203.0.113.2"); a1 != http.StatusNotFound ||
-		a2 != http.StatusTooManyRequests || b1 != http.StatusNotFound {
-		t.Errorf("behind the trusted proxy: A %d then %d, B %d; want 404, 429, 404 (one budget per viewer)", a1, a2, b1)
-	}
-	// Direct and untrusted: the header is not believed.
-	if c1, c2 := get("198.51.100.20", "203.0.113.3"), get("198.51.100.20", "203.0.113.4"); c1 != http.StatusNotFound || c2 != http.StatusTooManyRequests {
-		t.Errorf("an untrusted peer naming two addresses: %d then %d; want 404, 429 (its own one budget)", c1, c2)
+	// The same with the policy a deployment with a browser listener runs
+	// (believed on the public listeners only): this listener is one of them.
+	for i, policy := range []*clientaddr.Policy{policy, policy.OnlyOnPublicListeners()} {
+		t.Run(fmt.Sprintf("public listeners only %v", i == 1), func(t *testing.T) {
+			var buf bytes.Buffer
+			s, _ := linkServer(t, policy, &buf)
+			public := PagesPublicSurface(s.Handler(), policy.Header())
+			get := func(peer, xff string) int {
+				r := httptest.NewRequest(http.MethodGet, "/s/"+strings.Repeat("Q", 43), nil)
+				r.RemoteAddr = peer + ":40000"
+				r.Header.Set("X-Forwarded-For", xff)
+				w := httptest.NewRecorder()
+				public.ServeHTTP(w, r)
+				return w.Code
+			}
+			// Through the proxy: viewer A spends its budget; viewer B has its own.
+			if a1, a2, b1 := get("192.0.2.10", "203.0.113.1"), get("192.0.2.10", "203.0.113.1"), get("192.0.2.10", "203.0.113.2"); a1 != http.StatusNotFound ||
+				a2 != http.StatusTooManyRequests || b1 != http.StatusNotFound {
+				t.Errorf("behind the trusted proxy: A %d then %d, B %d; want 404, 429, 404 (one budget per viewer)", a1, a2, b1)
+			}
+			// Direct and untrusted: the header is not believed.
+			if c1, c2 := get("198.51.100.20", "203.0.113.3"), get("198.51.100.20", "203.0.113.4"); c1 != http.StatusNotFound || c2 != http.StatusTooManyRequests {
+				t.Errorf("an untrusted peer naming two addresses: %d then %d; want 404, 429 (its own one budget)", c1, c2)
+			}
+		})
 	}
 }
 

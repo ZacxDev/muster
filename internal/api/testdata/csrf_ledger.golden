@@ -104,6 +104,8 @@ cookie POST /account/devices/pair
 cookie POST /account/devices/{id}/remove
 cookie POST /account/notifications/codename
 cookie POST /account/notifications/tmux
+cookie POST /account/oidc/confirm
+cookie POST /account/oidc/link
 cookie POST /account/pages/agent-share
 cookie POST /account/passkeys/options
 cookie POST /account/passkeys/proof/options
@@ -128,6 +130,7 @@ cookie POST /admin/teams/{id}/members
 cookie POST /admin/teams/{id}/members/{user}/remove
 cookie POST /admin/users/{id}/disable
 cookie POST /admin/users/{id}/enable
+cookie POST /admin/users/{id}/oidc/unlink
 cookie POST /admin/users/{id}/passkeys/delete
 cookie POST /admin/users/{id}/reset-link
 cookie POST /admin/users/{id}/role

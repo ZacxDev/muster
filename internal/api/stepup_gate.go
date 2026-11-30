@@ -117,6 +117,16 @@ var (
 			s.renderAdminUsers(w, r, http.StatusForbidden, msg, "")
 		}}
 	agentStartGate = freshGate{route: "POST /agents/{id}/start", refusal: AgentStartStepUp, why: AgentStartStepUpWhy}
+	// Single sign-on (oidc_signin.go): a link is a new way into the account,
+	// and an admin removing one changes how another person signs in.
+	oidcLinkGate = freshGate{route: "POST " + accountOIDCLinkPath, refusal: OIDCLinkStepUp, why: OIDCLinkWhy,
+		page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+			s.renderNotice(w, r, http.StatusForbidden, "Confirm it's you", msg)
+		}}
+	oidcAdminUnlinkGate = freshGate{route: "POST /admin/users/{id}" + adminOIDCUnlinkPathSuffix, refusal: OIDCUnlinkStepUp, why: OIDCUnlinkWhy,
+		page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+			s.renderAdminUsers(w, r, http.StatusForbidden, msg, "")
+		}}
 )
 
 // The refusals and dialog sentences of those gates.
@@ -149,7 +159,7 @@ const connectorApprovePath = "/ui/connector-requests/{id}/approve"
 
 // freshGates is EVERY route requireFreshSignIn guards (the ledger).
 var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate,
-	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate}
+	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate}
 
 // requireFreshSignIn runs next only when the request's sign-in is fresh
 // (stepup.Fresh, on the gate's clock stepUpNow). It goes INSIDE requireSession

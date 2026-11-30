@@ -540,6 +540,33 @@
         }
       }
     },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "requiredRole": {
+          "type": "string"
+        },
+        "rolesClaim": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
     "githubApp": {
       "type": "object",
       "additionalProperties": false,

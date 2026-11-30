@@ -112,6 +112,10 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"POST /login/app/redeem":     browserServed,
 	"GET /auth/qr":               browserServed,
 	"POST /auth/qr":              browserServed,
+	// Single sign-on (oidc_signin.go): the start and the provider's callback
+	// (its link and confirm routes have the session door).
+	"GET /auth/oidc/start":    browserServed,
+	"GET /auth/oidc/callback": browserServed,
 	// The shell's files, the PWA, the brand and the plugin UI kit.
 	"GET /static/":                          browserServed,
 	"GET /sw.js":                            browserServed,

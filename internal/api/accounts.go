@@ -892,7 +892,9 @@ func (s *Server) requireGoTrueSession(w http.ResponseWriter, r *http.Request, ne
 	ctx = context.WithValue(ctx, gotrueSessionKey{}, gotrueCreds{access: sess.access, refresh: sess.refresh, claims: sess.claims})
 	// The step-up gate's input: when this person last SIGNED IN (the token's
 	// `amr`), which a refresh does not move. No `amr`, no time — never fresh.
-	if at, ok := sess.claims.AuthenticatedAt(); ok {
+	// A single sign-on's provider auth_time counts here too, and a session
+	// muster minted for one has no amr sign-in of its own (sessionAuthTime).
+	if at, ok := s.sessionAuthTime(sess.claims); ok {
 		ctx = stepup.WithAuthTime(ctx, at)
 	}
 	s.admit(w, r.WithContext(ctx), next, s.principalFor(ctx, sess.user.ID, authz.ViaSession))
@@ -1092,10 +1094,14 @@ type browserListenerKey struct{}
 // handler in it and nothing else; the key is unexported, so no request can
 // carry the mark any other way. What the mark makes the handler refuse is
 // browser_listener.go.
+//
+// It is also a clientaddr.PublicListener: when the deployment has a browser
+// listener, MUSTER_CLIENT_IP_HEADER is believed here (from a trusted peer) and
+// on no other listener but the public pages one (clientIP, below).
 func BrowserListener(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return clientaddr.PublicListener(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), browserListenerKey{}, true)))
-	})
+	}))
 }
 
 func viaBrowserListener(r *http.Request) bool {
@@ -1107,15 +1113,18 @@ func viaBrowserListener(r *http.Request) bool {
 // logs, and forwards to GoTrue as X-Muster-Client-IP: clientaddr.Of, which
 // Handler's outermost middleware resolved for this request.
 //
-// 🔴 THE SAME ON EVERY LISTENER, AND THE TCP PEER UNLESS THE PEER IS TRUSTED.
-// It used to believe CF-Connecting-IP, then the left-most X-Forwarded-For
-// entry, on the browser listener — because of WHERE the request arrived, not
-// who sent it — so anything that reached that port without the CDN chose its
-// own address. Now a header is believed only from a peer inside
-// MUSTER_TRUSTED_PROXIES, only the header MUSTER_CLIENT_IP_HEADER names, and
-// X-Forwarded-For is walked from the right (internal/clientaddr). Unset, it is
-// the TCP peer everywhere: behind a proxy every client then shares the proxy's
-// address, which is a shared bucket, not a spoofable one.
+// 🔴 THE TCP PEER UNLESS THE PEER IS TRUSTED — AND, WITH A BROWSER LISTENER,
+// UNLESS THE REQUEST CAME IN ON A PUBLIC LISTENER. A header is believed only
+// from a peer inside MUSTER_TRUSTED_PROXIES, only the header
+// MUSTER_CLIENT_IP_HEADER names, X-Forwarded-For walked from the right
+// (internal/clientaddr). When MUSTER_BROWSER_PORT is set it is believed only on
+// the browser listener and the public pages listener (the doors a proxy
+// fronts; clientaddr.PublicListener): a trusted range is often a proxy's whole
+// pod CIDR, and every other pod in it can reach the machine and connect
+// ports, where the TCP peer is always the answer. With no browser listener the
+// one listener believes it, as before. Unset, it is the TCP peer everywhere:
+// behind a proxy every client then shares the proxy's address, which is a
+// shared bucket, not a spoofable one.
 //
 // ⚠ Sign-in is still throttled per ACCOUNT too (signin_limiter.go) and invite
 // links per INVITE (login_invite.go); neither is keyed on this value.
