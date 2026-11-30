@@ -384,7 +384,16 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     var target = r && r.startContainer.parentElement && m.el.contains(r.startContainer) ? r.startContainer.parentElement : m.el;
     var how = reduce && reduce.matches ? 'auto' : 'smooth';
     target.scrollIntoView({ block: 'center', behavior: how });
-    if (opening) settled(m.el, function () { if (st.ms[st.cur] === m && target.isConnected) target.scrollIntoView({ block: 'center', behavior: 'auto' }); });
+    // 🔴 "Still current" is by KEY (core.keepAt), not by object: opening the
+    // clamp changes its Show more/less text, which re-runs the search 200ms
+    // later and rebuilds every match object — before the 220ms opening ends.
+    // Compared by identity, the re-centre never ran and the match was left
+    // below the fold (CI e2e chat-search, the clamp case).
+    var key = { id: m.id, el: m.el, at: m.spans[0][0] };
+    if (opening) settled(m.el, function () {
+      var cur = st.ms[st.cur];
+      if (cur && core.keepAt([cur], key) === 0 && target.isConnected) target.scrollIntoView({ block: 'center', behavior: 'auto' });
+    });
     if (!HL) {
       if (st.flash) st.flash.removeAttribute('data-flash');
       m.el.removeAttribute('data-flash');
