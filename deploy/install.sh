@@ -578,6 +578,9 @@ install_tarball() {
   asset="${1}_${OS}_${ARCH}.tar.gz"
   fetch "$asset"; verify "$asset"
   mkdir -p "$tmp/x-$1" && tar -xzf "$tmp/$asset" -C "$tmp/x-$1" "$1" || die "$asset does not hold $1"
+  # A leftover <name>.new (an interrupted run) may be a symlink: cp would
+  # write through it. Remove it first.
+  rm -f "$BIN/$1.new"
   cp "$tmp/x-$1/$1" "$BIN/$1.new" && chmod 755 "$BIN/$1.new" && mv -f "$BIN/$1.new" "$BIN/$1"
 }
 

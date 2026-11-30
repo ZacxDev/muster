@@ -591,7 +591,7 @@
       # `lib.getExe <the muster-mirror package>` as a systemd ExecStart; with
       # `muster`'s own mainProgram that would start the CLIENT. bin/muster-mirror
       # is the argv[0]-dispatch symlink, so getExe runs `muster host`.
-      # `checks.muster-mirror-exe` pins it.
+      # `checks.getexe` pins it.
       mkMirrorAlias = pkgs:
         let m = mkMuster pkgs;
         in m // { meta = m.meta // { mainProgram = "muster-mirror"; }; };
@@ -685,20 +685,28 @@
         # as the host role (a downstream module's ExecStart); muster's and
         # muster-cli's are bin/muster, the client. A getExe that resolved to the
         # wrong binary fails here, not on a host whose service runs the client.
+        # 🔴 READ FROM THE EXPORTED `self.packages`, never the constructors: a
+        # check built from mkMirrorAlias would stay green (same drvPath) if the
+        # exported attribute were pointed at mkMuster.
         getexe = let
           exe = nixpkgs.lib.getExe;
-          mirror = exe (mkMirrorAlias pkgs);
-          cli = exe (mkMuster pkgs);
+          exported = self.packages.${pkgs.stdenv.hostPlatform.system};
+          mirror = exe exported.muster-mirror;
+          cli = exe exported.muster;
+          cliAlias = exe exported.muster-cli;
         in pkgs.runCommand "muster-getexe-check" { } ''
           set -eu
           [ "${baseNameOf mirror}" = muster-mirror ] || { echo "getExe muster-mirror is ${mirror}" >&2; exit 1; }
-          [ "${baseNameOf cli}" = muster ] || { echo "getExe muster/muster-cli is ${cli}" >&2; exit 1; }
+          [ "${baseNameOf cli}" = muster ] || { echo "getExe muster is ${cli}" >&2; exit 1; }
+          [ "${baseNameOf cliAlias}" = muster ] || { echo "getExe muster-cli is ${cliAlias}" >&2; exit 1; }
           v="$(${mirror} -version)"
           case "$v" in
             "muster-mirror "*) ;;
             *) echo "${mirror} -version printed '$v', want the host role (muster-mirror …)" >&2; exit 1 ;;
           esac
-          ${cli} --version | grep -q '^muster version' || { echo "${cli} --version is not the client" >&2; exit 1; }
+          for c in ${cli} ${cliAlias}; do
+            "$c" --version | grep -q '^muster version' || { echo "$c --version is not the client" >&2; exit 1; }
+          done
           touch "$out"
         '';
       });
