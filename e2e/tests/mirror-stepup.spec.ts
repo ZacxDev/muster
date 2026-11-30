@@ -21,7 +21,7 @@ import { withMCPSession } from '../lib/localmcp';
 // e2emirror`: only tmux is played) started -interactive.
 //
 // The Interactive switch attaches rw at once on a FRESH sign-in (within the
-// step-up window — 12 hours, the server's default, which this spec runs with —
+// step-up window — 30 minutes, the server's default, which this spec runs with —
 // read from the access token's `amr`), and on a STALE one asks "Confirm it's
 // you" first: a PASSKEY (a WebAuthn assertion with user verification, verified
 // by GoTrue and bound by muster to the signed-in user) or the password again.
@@ -32,7 +32,7 @@ import { withMCPSession } from '../lib/localmcp';
 // passkey, and so also pin that an account WITHOUT one is offered the password
 // alone.
 //
-// 🔴 HOW A STALE SESSION IS MADE WITHOUT WAITING 12 HOURS: the access cookie
+// 🔴 HOW A STALE SESSION IS MADE WITHOUT WAITING OUT THE WINDOW: the access cookie
 // is re-signed with the e2e JWT secret (which muster and this GoTrue share)
 // with its `amr` timestamp moved 13 hours back and everything else — sub,
 // session_id, iss, aud — the real token's. That is byte-for-byte the token
@@ -243,7 +243,7 @@ function amrOf(token: string): number {
 const STALE_SECONDS = 13 * 3600;
 
 // makeStale replaces the access cookie with the same session signed in `ago`
-// seconds ago — by default 13 hours, an hour past the window (see the header).
+// seconds ago — by default 13 hours, far past the 30-minute window (see the header).
 async function makeStale(ctx: BrowserContext, ago = STALE_SECONDS) {
   const real = await accessToken(ctx);
   const claims = b64urlJSON(real.split('.')[1]);
@@ -616,13 +616,14 @@ async function openView(page: Page) {
 test.describe('the window and the passkey confirm on a phone (390×844)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a sign-in from ten minutes ago still sends; one from over twelve hours ago is asked — by password alone when the account has no passkey (real GoTrue)', async ({ page, context }) => {
+  test('a sign-in from ten minutes ago still sends; one from past the 30-minute window is asked — by password alone when the account has no passkey (real GoTrue)', async ({ page, context }) => {
     test.setTimeout(120_000);
     await signIn(page);
     const { input, send, sends } = await openView(page);
     const before = pasted();
 
-    // Ten minutes: stale under the old five-minute window, FRESH under twelve hours.
+    // Ten minutes: stale under the old five-minute window, FRESH under the
+    // 30-minute default.
     await makeStale(context, 600);
     await input.tap();
     await page.keyboard.type('ten minutes in');
@@ -632,12 +633,12 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     expect(sends, 'sent at once, no step-up').toEqual([204]);
     await expect(dialog(page)).toBeHidden();
 
-    // Eleven hours fifty: still inside the window.
-    await makeStale(context, 12 * 3600 - 600);
+    // Twenty minutes: still inside the window, ten minutes of it left.
+    await makeStale(context, 30 * 60 - 600);
     await input.tap();
-    await page.keyboard.type('nearly twelve hours in');
+    await page.keyboard.type('twenty minutes in');
     await send.tap();
-    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 nearly twelve hours in\n');
+    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 twenty minutes in\n');
     await expect(input).toHaveValue('');
     expect(sends).toEqual([204, 204]);
     await page.goto(browserURL + termPath);
@@ -645,9 +646,9 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     expect(freshFor, 'about ten minutes of freshness left').toBeGreaterThan(8 * 60_000);
     expect(freshFor).toBeLessThanOrEqual(10 * 60_000);
 
-    // Twelve hours and ten minutes: asked, and the dialog names the window.
+    // Forty minutes: past the window by ten: asked, and the dialog names the window.
     const v = await openView(page);
-    await makeStale(context, 12 * 3600 + 600);
+    await makeStale(context, 30 * 60 + 600);
     await v.input.tap();
     await page.keyboard.type('past the window');
     // Listened for BEFORE the send: the dialog asks for the options the moment
@@ -665,7 +666,7 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     await v.send.tap();
     await expect(dialog(page)).toBeVisible();
     expect(v.sends, 'refused by the server').toEqual([403]);
-    await expect(dialog(page)).toContainText('needs a sign-in from the last 12 hours.');
+    await expect(dialog(page)).toContainText('needs a sign-in from the last 30 minutes.');
     await expect(dialog(page)).not.toContainText('5 minutes');
     await expect(passkeyBtn(page)).toHaveAttribute('aria-disabled', 'true');
     await passkeyBtn(page).dispatchEvent('click');
@@ -690,7 +691,7 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     await page.fill('#term-confirm-password', adminPW);
     await page.locator('#term-confirm-submit').tap();
     await expect(dialog(page)).toBeHidden();
-    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 nearly twelve hours in\n%9 past the window\n');
+    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 twenty minutes in\n%9 past the window\n');
     await expect(v.input).toHaveValue('');
     expect(v.sends).toEqual([403, 204]);
   });
@@ -864,7 +865,7 @@ test.describe('the passkey confirm at a desktop width (1280px)', () => {
     await expect(screen(page)).toContainText('FAKE-MIRROR session=main mode=ro');
     await page.locator('#term-keys [data-key="up"]').click();
     await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page)).toContainText('needs a sign-in from the last 12 hours.');
+    await expect(dialog(page)).toContainText('needs a sign-in from the last 30 minutes.');
     await expect(passkeyBtn(page)).toBeVisible();
     await expect(passkeyBtn(page)).toBeFocused();
     // Offered: no reason recorded, none shown.
@@ -1915,7 +1916,7 @@ test.describe('with no script at all (390×844)', () => {
 
       // Not delivered: the plain confirm page, in the send route's place.
       await expect(plain.locator('#stepup-form')).toBeVisible();
-      await expect(plain.locator('#stepup-form')).toContainText('from the last 12 hours');
+      await expect(plain.locator('#stepup-form')).toContainText('from the last 30 minutes');
       expect(pasted(), 'nothing is delivered before the confirm').toBe(before);
       const box = (await plain.locator('#stepup-form').boundingBox())!;
       expect(box.x + box.width, 'the confirm page fits 390px').toBeLessThanOrEqual(390);

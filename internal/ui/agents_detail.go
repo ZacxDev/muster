@@ -69,6 +69,11 @@ type ChatLine struct {
 	// stored plugin-message link (migration 0096), or — a row from before
 	// 0096 — whose text is muster's own relay preface (plugins.ParseRelayTurn).
 	Relay *ChatRelay
+	// Terminal: this line is part of a turn the operator typed into an
+	// opencode chat's Terminal (the TUI) rather than into this chat — the
+	// stored row's terminal_turn (migration 0197). Its user line is drawn
+	// with a "Typed in the Terminal" label (terminalLabel).
+	Terminal bool
 }
 
 // ChatRelay is what a relay row names: the plugin it came through and the
@@ -1193,6 +1198,9 @@ func agentChatPane(v AgentDetailView) g.Node {
 			// the page (boosted nav) with a new data-session, so the boost-safe WS
 			// re-inits onto the new session.
 			g.Attr("data-session", strconv.FormatInt(v.ActiveSessionID, 10)),
+			// A chief's chat says while it is on screen, so its reply is pushed
+			// only to an owner away from it (ChatPresenceJS).
+			g.If(v.ChiefChat != nil && v.ActiveSessionID > 0, g.Attr(ChatPresenceAttr, ChatPresencePath(v.Name, v.ActiveSessionID))),
 			// In-flow flex-none input bar at the BOTTOM of the chat pane (was fixed
 			// bottom-0 + a pb-28 spacer, which left a dead gap). Now #chat-log (flex-1)
 			// fills down to it with no gap; h-dvh + the dynamic viewport handle the
@@ -1671,7 +1679,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 			if m.Role == "user" {
 				typer = m.Typer
 			}
-			items = append(items, logItem{node: chatBubbleUnfolded(m.Role, content, m.ID, v.Mentions, i == newest, typer)})
+			items = append(items, logItem{node: chatBubbleUnfolded(m.Role, content, m.ID, v.Mentions, i == newest, typer, m.Role == "user" && m.Terminal)})
 		}
 	}
 	if !marked && len(v.Messages) > 0 {
@@ -2130,13 +2138,14 @@ func momentGoneNote() g.Node {
 }
 
 func chatBubble(role, content string, id int64, mx *MentionIndex) g.Node {
-	return chatBubbleUnfolded(role, content, id, mx, false, "")
+	return chatBubbleUnfolded(role, content, id, mx, false, "", false)
 }
 
 // chatBubbleUnfolded is chatBubble, drawn never folded when whole is set (the
 // chief's newest reply: data-clamp-never, bubble_clamp.go), with typer's label
-// on top ("" for none: ChatLine.Typer).
-func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole bool, typer string) g.Node {
+// on top ("" for none: ChatLine.Typer), and the Terminal's label when terminal
+// (ChatLine.Terminal: a turn typed in an opencode chat's TUI).
+func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole bool, typer string, terminal bool) g.Node {
 	return chatBubbleOf(role,
 		g.If(whole, g.Attr("data-clamp-never", "")),
 		// data-msg-id: the stable key the bubble clamp remembers an opened
@@ -2147,6 +2156,7 @@ func chatBubbleUnfolded(role, content string, id int64, mx *MentionIndex, whole 
 		// specs count bubbles by it, as they do the mirrored view's.
 		g.Attr("data-md-rendered", ""),
 		typerLabel(typer),
+		g.If(terminal, terminalLabel()),
 		chatMessageBody(role, content, mx, false),
 	)
 }
@@ -2441,11 +2451,13 @@ func agentChatScript(name string) g.Node {
     };
   })();
 
+` + ChatPresenceJS + `
   function disposeChat() {
     var c = window.__cgChat;
     if (!c) return;
     c.disposed = true;            // stop the reconnect loop
     try { if (c.ws) { c.ws.onclose = null; c.ws.close(); } } catch (e) {}
+    try { if (c.presence) { c.presence.stop(); } } catch (e) {} // "hidden", once (chat_presence.go)
     try { if (c.ro) { c.ro.disconnect(); } } catch (e) {}
     window.__cgChat = null;
   }
@@ -2493,6 +2505,8 @@ func agentChatScript(name string) g.Node {
   // trailing chat.reply fired after 'done' then refreshes to canonical state.
   var session = { ws: null, disposed: false, streaming: false };
   window.__cgChat = session;
+  // A chief's chat tells the server while it is on screen (chat_presence.go).
+  session.presence = window.__cgChatPresence(form, logEl);
 
   function scheme() { return location.protocol === 'https:' ? 'wss:' : 'ws:'; }
   var ws = null;
@@ -2759,10 +2773,10 @@ func agentChatScript(name string) g.Node {
     if (window.htmx) window.htmx.trigger(logEl, ` + strconv.Quote(ChatLogRefetchEvent) + `);
   }
 
-  // cardTool: which of the chief's carded tools a call is ('' for none), as a
-  // gateway chief names it or a claude-code chief does over MCP.
+  // cardTool: which of the chief's carded tools a call is ('' for none), in
+  // any runtime's spelling (ui.MusterToolIs: bare, mcp__muster__, muster_).
   function cardTool(nm) {
-    nm = String(nm || '').replace(/^mcp__muster__/, '');
+    nm = String(nm || '').replace(/^(?:mcp__muster__|muster_)/, '');
     return (nm === 'agent_dispatch' || nm === 'ask_owner') ? nm : '';
   }
   // dispatchCard swaps a streamed agent_dispatch row for its card: the agent it
@@ -2790,7 +2804,7 @@ func agentChatScript(name string) g.Node {
   // — after the row's group when it is in one, so a folded group cannot hide
   // it. A result it cannot read draws nothing more.
   function pageCard(row, name, ok, output) {
-    var m = /^(?:mcp__muster__)?(page_create|page_update|page_share_request)$/.exec(String(name || ''));
+    var m = /^(?:mcp__muster__|muster_)?(page_create|page_update|page_share_request)$/.exec(String(name || ''));
     if (!ok || !m) return;
     var r; try { r = JSON.parse(output || ''); } catch (e) { return; }
     if (!r || typeof r !== 'object' || r.error || !(r.page_id > 0)) return;

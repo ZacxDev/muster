@@ -221,7 +221,10 @@ func TestARepoCardTapBindsTheCanonicalRepository(t *testing.T) {
 func TestAnApprovalAnsweredThroughAnotherDoorIsRefused(t *testing.T) {
 	f := newApprovalFixture(t)
 	card := f.heldRepoCard(t, "door-1")
-	if _, err := f.srv.answerAskFrom(f.asOwner, card.ID, apRealRepo,
+	// The principal a real attention_answer carries: the mirrored session's
+	// connector door (requireConnectorAgent, ViaConnect), not a browser's.
+	asMCP := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: authz.ViaConnect})
+	if _, err := f.srv.answerAskFrom(asMCP, card.ID, apRealRepo,
 		attention.AnswerSource{Via: attention.ViaMCP, Host: "laptop", Session: apOtherSess}); !errors.Is(err, attention.ErrNotOwnerDoor) {
 		t.Fatalf("an MCP answer to the card: %v; want ErrNotOwnerDoor", err)
 	}

@@ -40,6 +40,9 @@ type prFixture struct {
 func newPRFixture(t *testing.T) *prFixture {
 	t.Helper()
 	f := &prFixture{threadFixture: newThreadFixture(t)}
+	// The review mail's plugin vouches for its senders (trusted_senders), as
+	// every list's sender must come through one (SenderList.Allows).
+	f.agentMail = grantThreads(t, f.plugins, f.asOwner, f.agentMail.ID, plugins.CapTrustedSenders)
 	senders, err := plugins.ParsePRMailSenders(prSender)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +72,7 @@ func fullFields() string {
 	return `"repo":"` + prRepo + `","pr":` + strconv.Itoa(prNumber) + `,"head_sha":"` + prSHA + `","head_ref":"` + prBranch + `"`
 }
 
-// review stores one review mail through the agent-mail plugin and hands it on
+// review stores one review mail through the trusted-senders plugin and hands it on
 // (dispatchPluginMessage), waited for.
 func (f *prFixture) review(t *testing.T, external, sender string, verified bool, body string) plugins.Message {
 	t.Helper()
@@ -289,15 +292,20 @@ func TestAReviewMusterDoesNotRouteGoesToTheChiefUnchanged(t *testing.T) {
 	}
 }
 
-// TestAReviewThroughClankMailIsNeverPRMail is an INVARIANT GUARD: PR-review
-// mail is agent mail only. A clankmail message from the listed sender,
-// verified, with a matching body, for a recorded author, is NOT routed as a
-// review and its turn names no author; the same mail through agent mail, in
-// the same fixture, is routed (the positive control).
-func TestAReviewThroughClankMailIsNeverPRMail(t *testing.T) {
+// 🔴 TestAReviewThroughAPluginWithoutTrustedSendersIsNeverPRMail: PR-review
+// mail is read only through a plugin with trusted_senders. A threads plugin
+// WITHOUT it — named "agent-mail", the name core keyed on before 0196, so a
+// name check would read it (red at the name-keyed Allows) — delivering mail
+// from the listed sender, verified, with a matching body, for a recorded
+// author, is NOT routed as a review and its turn names no author; the same
+// mail through the fixture's trusted-senders plugin is routed (the positive
+// control), and turning trusted_senders on for the first plugin makes its next
+// review route too.
+func TestAReviewThroughAPluginWithoutTrustedSendersIsNeverPRMail(t *testing.T) {
 	f := newPRFixture(t)
 	f.authored(t, f.asOwner, routeSID, prCreated())
-	_, clank := f.newPlugin(t, "clankmail")
+	_, clank := f.newPlugin(t, "agent-mail")
+	clank = grantThreads(t, f.plugins, f.asOwner, clank.ID, plugins.CapThreads)
 	m, created, err := f.plugins.Submit(f.asOwner, clank.ID, plugins.MessageIn{ExternalID: "pr-clank-1", Sender: prSender,
 		Subject: "review: Gizmo route", Body: reviewBody(fullFields()), SenderVerified: true})
 	if err != nil || !created {
@@ -305,13 +313,23 @@ func TestAReviewThroughClankMailIsNeverPRMail(t *testing.T) {
 	}
 	f.dispatch(t, m)
 	if rs := f.routesOf(t, m); len(rs) != 0 || f.turns.count() != 1 {
-		t.Fatalf("clankmail: %d routes, %d chief turns; want 0 and 1", len(rs), f.turns.count())
+		t.Fatalf("without trusted_senders: %d routes, %d chief turns; want 0 and 1", len(rs), f.turns.count())
 	}
 	if turn := f.lastTurn(); strings.Contains(turn, plugins.AuthorHeader) {
-		t.Fatalf("a clankmail review's turn names an author:\n%s", turn)
+		t.Fatalf("a review through a plugin without trusted_senders names an author:\n%s", turn)
 	}
 	if rs := f.routesOf(t, f.review(t, "pr-clank-control", prSender, true, reviewBody(fullFields()))); len(rs) != 1 {
-		t.Fatalf("control (agent mail): %d routes", len(rs))
+		t.Fatalf("control (the trusted-senders plugin): %d routes", len(rs))
+	}
+	grantThreads(t, f.plugins, f.asOwner, clank.ID, plugins.CapTrustedSenders)
+	m2, created, err := f.plugins.Submit(f.asOwner, clank.ID, plugins.MessageIn{ExternalID: "pr-clank-2", Sender: prSender,
+		Subject: "review: Gizmo route", Body: reviewBody(fullFields()), SenderVerified: true})
+	if err != nil || !created {
+		t.Fatalf("submit: %v %v", created, err)
+	}
+	f.dispatch(t, m2)
+	if rs := f.routesOf(t, m2); len(rs) != 1 {
+		t.Fatalf("trusted_senders turned on: %d routes; want 1", len(rs))
 	}
 }
 

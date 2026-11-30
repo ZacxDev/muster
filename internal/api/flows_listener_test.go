@@ -10,12 +10,14 @@ import (
 )
 
 // TestTheFlowDoorsBehaveTheSameOnBothListeners: the browser-flow JSON API (a
-// personal mst_ token only) and the runner door (a runner mfr_ token only) take
-// their OWN credential on the machine listener AND the browser listener in
-// gotrue mode — the laptop runner reaches muster through the mesh relay to the
-// MACHINE port, an off-LAN CLI through the browser one — and refuse the shared
-// hook and service tokens on both (#74 refuses them on the browser listener for
-// the hook tier; these doors never accepted them anywhere).
+// personal mst_ token only) takes its OWN credential on the machine listener AND
+// the browser listener in gotrue mode — an off-LAN CLI reaches it through the
+// browser one. The runner door (a runner mfr_ token only) is a machine door: it
+// opens on the machine listener (the laptop runner reaches muster through the
+// mesh relay to the MACHINE port) and is refused on the browser listener
+// (browser_listener.go). Both refuse the shared hook and service tokens
+// everywhere (#74 refuses them on the browser listener for the hook tier; these
+// doors never accepted them anywhere).
 func TestTheFlowDoorsBehaveTheSameOnBothListeners(t *testing.T) {
 	s, h, seen, _ := newMachineListenerTestServer(t)
 	doors := map[authz.Via][]string{}
@@ -39,7 +41,12 @@ func TestTheFlowDoorsBehaveTheSameOnBothListeners(t *testing.T) {
 					credential(s, req, via)
 					rec, aborted := serveRec(t, lh, req)
 					want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: via}
-					if !aborted || len(*seen) != 1 || (*seen)[0] != want {
+					if via == authz.ViaRunner && lname == "browser" {
+						if aborted || len(*seen) != 0 || rec.Code != http.StatusForbidden || errorOf(rec) != BrowserListenerRefusal {
+							t.Fatalf("runner token on the browser listener: status %d body %q saw %v; want 403 %q",
+								rec.Code, rec.Body.String(), *seen, BrowserListenerRefusal)
+						}
+					} else if !aborted || len(*seen) != 1 || (*seen)[0] != want {
 						t.Fatalf("own credential: status %d body %q saw %v; want %v", rec.Code, rec.Body.String(), *seen, want)
 					}
 					for _, shared := range []authz.Via{authz.ViaHook, authz.ViaService} {

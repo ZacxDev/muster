@@ -26,6 +26,7 @@ const (
 	chatTaskEvent     = "a task event (a routed task, a merged or closed PR)"
 	chatAgentSent     = "an agent's or muster's own turn (a kickoff, a job, an officer, a route's note)"
 	chatE2ESeed       = "e2e fixture rows (the e2e seeders; never built into the server)"
+	chatTerminalTyped = "a turn typed into an opencode chat's Terminal (its TUI), read back from ccd: it never passed muster's signed-in chat doors, so it carries no typer"
 	// chatTyperView is NOT a writer: the one place a stored row's typer is
 	// copied onto the transcript's line (ui.ChatLine.TypedBy), from which a
 	// team's shared chat draws who typed it (chat_typers.go). It copies the
@@ -63,6 +64,9 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
 		`internal/api/agents.go (*Server).persistTurn → AddChatMessage(role "assistant", TypedBy -)`:     chatReply,
+		// A turn typed in an opencode chat's Terminal, and its answer (terminal_turns.go).
+		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "user", TypedBy -)`:      chatTerminalTyped,
+		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// POST /api/agents/{name}/messages: a session's question, or `chief ask`.
 		`internal/api/machine_agents.go (*Server).handleAPIAgentSendMessage → AddChatMessage(role "user", TypedBy -)`:      chatSessionAsk,
 		`internal/api/machine_agents.go (*Server).handleAPIAgentSendMessage → AddChatMessage(role "assistant", TypedBy -)`: chatReply,

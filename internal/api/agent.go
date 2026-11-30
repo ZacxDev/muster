@@ -446,6 +446,10 @@ func (s *Server) agentTools() []agentTool {
 		// about from its view (view_chief.go). Chief-only and on MCP for the
 		// overview's reasons; read-only.
 		tools = append(tools, agentTool{def: sessionContextToolDef(), mcp: true, chiefOnly: true})
+		// user_messages (user_messages.go): the owner's own messages to many
+		// sessions, each with what came of it. Chief-only and on MCP for the
+		// overview's reasons; read-only.
+		tools = append(tools, agentTool{def: userMessagesToolDef(), mcp: true, chiefOnly: true})
 		// fleet_report (fleet_report.go): every session with focus activity in
 		// a window, ended ones included. Chief-only and on MCP for the same
 		// reasons; it reads the owner's whole fleet.
@@ -595,7 +599,7 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 				continue
 			}
 			// officer_post_draft: also its type's outbound_drafts grant, read now
-			if t.def.Name == officers.ToolPostDraft && !s.officerOutboundGranted(ctx, o) {
+			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue) && !s.officerOutboundGranted(ctx, o) {
 				continue
 			}
 			// the contact tools: also its type's contacts grant, read now
@@ -1099,6 +1103,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolSessionsOverview(ctx, a, arguments)
 	case sessionContextToolName:
 		return s.toolSessionContext(ctx, arguments)
+	case userMessagesToolName:
+		return s.toolUserMessages(ctx, a, arguments)
 	case reposListTool:
 		// Re-checked at the call: a gateway runtime can name a tool it was
 		// never offered.

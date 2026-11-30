@@ -193,10 +193,30 @@ func (s *Server) teamMirrorCards(ctx context.Context) []ui.MirrorCardView {
 // entry: G4 keeps focus titles off team sessions, and a name the viewer gave
 // a window is theirs, keyed by its conversation.
 func (s *Server) mirrorNameUnlessTeam(r *http.Request, e mirror.SessionView) sessionname.Name {
-	if onTeamHost(r) {
+	return s.mirrorNameUnlessTeamCtx(r.Context(), e)
+}
+
+// mirrorNameUnlessTeamCtx is mirrorNameUnlessTeam for a caller holding only
+// the request's context.
+func (s *Server) mirrorNameUnlessTeamCtx(ctx context.Context, e mirror.SessionView) sessionname.Name {
+	if onTeamHostCtx(ctx) {
 		return sessionname.Name{}
 	}
-	return s.mirrorName(r.Context(), e)
+	return s.mirrorName(ctx, e)
+}
+
+// mirrorWindowName is mirrored entry e's name as words on its page say it —
+// the name its Rendered view's header, <title> and ⓘ draw (ui mirrorViewName
+// over the same resolved name): its stable name (internal/sessionname), else
+// — no name resolved, or a team host's window — its DisplayTitle (the
+// codename without tmux's index, qualified), which is the resolver's own
+// fallback. For a text the server builds that names the window (the
+// question card's "Cancel question" dialog), never e.DisplayTitle() alone.
+func (s *Server) mirrorWindowName(ctx context.Context, e mirror.SessionView) string {
+	if n := s.mirrorNameUnlessTeamCtx(ctx, e); n.Text != "" {
+		return n.Text
+	}
+	return e.DisplayTitle()
 }
 
 func (s *Server) mirrorHostIcon(ctx context.Context, host string) string {
@@ -554,6 +574,10 @@ func (s *Server) handleMirrorTerminalWS(w http.ResponseWriter, r *http.Request) 
 	// HERE, not in bridgeTerminal: its stop forgets the stalled note, which
 	// this handler reads to classify the end.
 	defer socketHeartbeat(ctx, s.logger, c)()
+	// 🔴 LIVE KEYS END WITH THE STEP-UP WINDOW (withStepUpLapse), as an
+	// agent's terminal's do: the shell is not kept past the sign-in's window.
+	ctx, endLapse := s.withStepUpLapse(ctx, !readOnly)
+	defer endLapse()
 	// "attach" is the phase from here to the first output; the hub's spans
 	// (mirror.attach, its first_output child, the host's) say where in it.
 	op.begin("attach")

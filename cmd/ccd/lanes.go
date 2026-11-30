@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
 )
 
 // LANES: ONE CLAUDE CODE CLI PER EXPLICIT MUSTER SESSION.
@@ -247,23 +249,14 @@ const laneStartTimeout = 60 * time.Second
 
 // laneID is the lane's short name: tmux session `cc-<it>`, CCD_LANE, ?lane=.
 // Hex, so it is safe in all three places whatever the session key holds.
-func laneID(key string) string {
-	sum := sha256.Sum256([]byte("ccd-lane:" + key))
-	return hex.EncodeToString(sum[:6])
-}
+// 🔴 agents.CCLaneID IS THE RULE: muster's terminal attach names a session's
+// lane by it (agents.SessionTerminalLane), so a second spelling here could
+// attach the Terminal view to another conversation.
+func laneID(key string) string { return agents.CCLaneID(key) }
 
-// isLaneID reports whether s has laneID's shape.
-func isLaneID(s string) bool {
-	if len(s) != 12 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+// isLaneID reports whether s has laneID's shape: agents.IsCCLaneID, the one
+// check muster's terminal attach uses too.
+func isLaneID(s string) bool { return agents.IsCCLaneID(s) }
 
 // laneUUIDMarker begins every lane's session id, so a transcript file can be
 // told to be a lane's by its name alone.
@@ -577,6 +570,17 @@ type lanes struct {
 	// ocOff then says why.
 	ocCfg *ocConfig
 	ocOff string
+	// ocTUITerm builds the tmux session an opencode lane's Terminal TUI runs
+	// in (opencode_tui.go), by its name; nil: ccd starts none. ocTUIGrace is
+	// how long one is kept with no client attached: the constant ocTUIGrace
+	// when 0 (tests shorten it).
+	ocTUITerm  func(target string) ocTUITerminal
+	ocTUIGrace time.Duration
+	// ocBusy is the opencode servers' own account of whether each runs a
+	// session, by lane id (ocServersBusy), read off the lock just before every
+	// lock that may evict or trim: pickOCEvictLocked takes no lane it marks,
+	// or does not name. Guarded by mu.
+	ocBusy map[string]bool
 
 	mu  sync.Mutex
 	set map[string]*lane // by laneID
@@ -630,7 +634,9 @@ func (l *lanes) acquire(ctx context.Context, key, model string) (*lane, *failure
 func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode laneMode) (*lane, *failure) {
 	ephemeral := mode.ephemeral
 	id := laneID(key)
+	busy := l.ocServersBusy()
 	l.mu.Lock()
+	l.ocBusy = busy
 	if ln, ok := l.set[id]; ok {
 		if ln.model != model {
 			l.mu.Unlock()
@@ -880,8 +886,10 @@ func (l *lanes) stuckAfterOr() time.Duration {
 // on its own was already dropped and killed by lane.run, and a replacement for
 // the key is a different lane with turns of its own.
 func (l *lanes) release(ln *lane) {
+	busy := l.ocServersBusy()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.ocBusy = busy
 	if ln.reserved > 0 {
 		ln.reserved--
 	}
@@ -912,7 +920,7 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 	if workdir != "" {
 		dir = workdir
 	}
-	term := l.newTerm("cc-" + id)
+	term := l.newTerm(agents.CCLaneTmuxPrefix + id)
 	ln := &lane{id: id, key: key, model: model, workdir: workdir, term: term,
 		done: make(chan struct{}), lastUsed: l.now()}
 	sup := newSupervisor(laneStartWatch{laneTerminal: term, ln: ln}, l.bin, l.configDir, dir)

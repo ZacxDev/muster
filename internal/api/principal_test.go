@@ -178,6 +178,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
 		"POST /plugins/{id}/tasks",
+		"POST /plugins/{id}/threads",
+		"POST /plugins/{id}/trusted-senders",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",
@@ -185,6 +187,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/pair/{id}/approve",
 		"POST /plugins/pair/{id}/deny",
 		"GET /plugins/drafts/{id}/media/{n}",
+		"GET /plugins/content-entries/{id}/media/{n}",
+		"POST /plugins/content-sets/{id}/decide",
+		"POST /plugins/content-sets/{id}/suspend",
+		"POST /plugins/content-entries/{id}/veto",
 		"POST /plugins/drafts/{id}/approve",
 		"POST /plugins/drafts/{id}/reject",
 		"POST /plugins/drafts/{id}/retry",
@@ -489,6 +495,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/agents/{id}/status",
 		"GET /ui/agents/{name}/chat-log",
 		"GET /ui/agents/{name}/chat-context",
+		// An open chief chat says whether it is on screen (chief_reply_push.go).
+		"POST /ui/agents/{name}/chat-presence",
 		"GET /ui/dispatch-card",
 		"GET /ui/agents/{name}/task",
 		// The agent page's Open button, its Pages tab and its Asks tab.
@@ -603,6 +611,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/pr-sessions",
 		"POST /api/plugins/messages/{id}/retry",
 		"PUT /api/plugins/{id}/deliver-to",
+		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
+		"POST /api/plugins/{plugin}/content-sets",
+		"GET /api/content-sets",
+		"POST /api/content-entries/{id}/media",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -653,6 +665,9 @@ var routeVias = map[authz.Via][]string{
 	// hook-tier wrapper takes one first) plus the token API, acting as its
 	// owner — user 1 here, because principalAPITokens says so.
 	authz.ViaToken: {
+		// A page's responses for the owner's script (page_responses_api.go):
+		// this door only; the hook token is refused 403, a session 401.
+		"GET /api/pages/{id}/responses",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
@@ -679,6 +694,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/pr-sessions",
 		"POST /api/plugins/messages/{id}/retry",
 		"PUT /api/plugins/{id}/deliver-to",
+		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
+		"POST /api/plugins/{plugin}/content-sets",
+		"GET /api/content-sets",
+		"POST /api/content-entries/{id}/media",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -778,6 +797,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /plugin/v1/drafts/checks",
 		"POST /plugin/v1/drafts/{id}/check",
 		"POST /plugin/v1/drafts/{id}/media",
+		"GET /plugin/v1/content-entries/{id}/media/{n}",
 		"PUT /plugin/v1/chief/instructions",
 		"POST /plugin/v1/tasks",
 		"GET /plugin/v1/tasks",
@@ -957,9 +977,9 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 		*seen = append(*seen, p)
 		panic(errProbeAbort)
 	}
-	mux := http.NewServeMux()
-	s.registerAll(mux)
-	return s, mux, seen
+	// routedMux, not a bare registerAll: the browser listener's doorless rule
+	// sits in front of the mux in production (Handler), so it does here too.
+	return s, s.routedMux(), seen
 }
 
 // serve runs one request and reports whether it was stopped by the probe.

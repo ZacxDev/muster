@@ -12,41 +12,13 @@ import (
 // sweep would judge (awaitsDisposition), so a message the sweep would ask about
 // cannot be left out of the backfill and fire at the deploy. The migration is
 // found by its name, not its number, which moves as other branches land.
-// TestTheThreadPluginsAreAgentMailAndClankMail pins the set by literal name —
-// what the plugins are really called — and pins the sweep's SQL to the same
-// set, so the thread route (IsThreadPlugin) and the unrouted sweep
-// (fromThreadPlugin) cannot disagree.
-func TestTheThreadPluginsAreAgentMailAndClankMail(t *testing.T) {
-	got := ThreadPlugins()
-	if strings.Join(got, ",") != "agent-mail,clankmail" {
-		t.Fatalf("ThreadPlugins() = %q; want agent-mail and clankmail", got)
-	}
-	for _, n := range []string{"agent-mail", "clankmail"} {
-		if !IsThreadPlugin(n) {
-			t.Errorf("%q is not a thread plugin", n)
-		}
-	}
-	for _, n := range []string{"", "foo", "discord-dm", "Agent-Mail", "clankmail ", "agent-mail,clankmail"} {
-		if IsThreadPlugin(n) {
-			t.Errorf("%q is a thread plugin", n)
-		}
-	}
-	got[0] = "foo"
-	if !IsThreadPlugin("agent-mail") || IsThreadPlugin("foo") {
-		t.Fatal("a caller's copy changed the set")
-	}
-	if want := `EXISTS (SELECT 1 FROM plugins p WHERE p.id = m.plugin_id AND p.name IN ('agent-mail', 'clankmail'))`; fromThreadPlugin != want {
+// TestTheSweepJudgesTheThreadsCapabilityNotAName pins the sweep's SQL to the
+// capability (fromThreadPlugin), the same one the thread route reads
+// (Plugin.Has(CapThreads)), so the two cannot disagree — and never to a
+// plugin's name. The live-row half is internal/api unrouted_pg_test.go's.
+func TestTheSweepJudgesTheThreadsCapabilityNotAName(t *testing.T) {
+	if want := `EXISTS (SELECT 1 FROM plugins p WHERE p.id = m.plugin_id AND 'threads' = ANY (p.capabilities))`; fromThreadPlugin != want {
 		t.Fatalf("fromThreadPlugin = %s; want %s", fromThreadPlugin, want)
-	}
-	for _, bad := range []string{"", "it's", "a b", "Upper"} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("sqlStringList(%q) did not refuse", bad)
-				}
-			}()
-			sqlStringList([]string{bad})
-		}()
 	}
 }
 

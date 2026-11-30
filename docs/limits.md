@@ -169,8 +169,32 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   sends no scroll requests.
 - **Per host:** 512 windows, 8 terminals, 8 rendered views. **Per server:** 64
   hosts.
-- **Dispatched agents' terminals and sends are not step-up gated.** Only mirrored
-  sessions are.
+- **Messages to an existing agent are not step-up gated** (by operator
+  decision), and neither is an agent's Stop. **Starting an agent is**: its
+  page's Start, and a start the chief makes on a turn you typed (with a stale
+  sign-in the chief files an approval card instead, and approving that card in
+  the browser needs a fresh sign-in). Typing into a dispatched agent's
+  **terminal** is gated too
+  ([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you)), as
+  typing into a mirrored session is. So a stolen session cookie past the
+  step-up window can still send an existing agent's chat a message, which that
+  agent acts on.
+  - The record of whether a typed turn was fresh is kept in memory: across a
+    server restart, a turn already in flight is treated as stale (an approval
+    card).
+- **Approval doors outside the browser are not step-up gated, by recorded
+  decision.** The step-up window is a browser session's; these doors hold no
+  session, and each is its own credential with its own rule:
+  - a mirrored Claude Code session's `attention_answer`,
+    `connector_request_decide` and the dispatch tools (`dispatch_request`,
+    `dispatch_approve`): the host's mirror token decides as you
+    ([auth.md](auth.md#machine-credentials), the accepted risk there). On a
+    host that starts agents for the chief they file a confirmation card for
+    your paired phone instead;
+  - a paired phone's signed action (its step-up key is the proof);
+  - a personal access key (`mst_`) or the hook token answering an ask over the
+    machine API. A key minted now needs a fresh sign-in; one that already
+    exists keeps working until you revoke it.
 
 ## The leak gate
 

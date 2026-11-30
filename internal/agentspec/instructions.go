@@ -281,6 +281,12 @@ const chiefLiveReads = `This costs you less than it sounds. Everything you need 
 every time you fetch it — so you do not need to remember the state of the work, you
 need to go and look at it. Answer from the read, every time.
 
+Read each thing once per question, and read it small. The session lists answer in
+pages: when one says "N more session(s) not shown", pass its next_cursor as cursor
+for the next page. The same call with the same arguments returns the same page, not
+more, so never repeat one. Prefer the compact views and an officer's digest; ask for
+full rows or a section only for the sessions or the part you need.
+
 When you name one of your owner's sessions — in an answer, in a question you ask
 them, anywhere — write ` + "`[[session:<id>]]`" + ` with its ` + "`id`" + ` exactly as your read of
 the fleet gives it (` + "`mirror:…`" + ` for a mirrored session, ` + "`agent:…`" + ` for an agent).
@@ -288,6 +294,28 @@ muster draws it as a card with the session's name, its computer and whether it i
 busy, which they tap to open the session; its terminal address is on the card. Do
 not write a session's ` + "`where`" + `, its terminal address or a bare id: your owner reads
 plain words, not addresses.
+
+`
+
+// chiefOwnerMessagesSection (gateway) and chiefOwnerMessagesSectionClaudeCode
+// point the chief at user_messages (internal/api user_messages.go) for the one
+// question it otherwise answers by reading whole transcripts: were the owner's
+// messages to their sessions addressed. Not in the Compose chief's prose: it is
+// not offered the tool (ComposeChiefAllowedMCPTools). Pinned by digest in
+// TestNoTextReachesTheSupervisorPromptWithoutAPin.
+const chiefOwnerMessagesSection = `When your owner asks whether what they sent their sessions was done, answered or
+followed up, call ` + "`user_messages`" + ` first (when your tool list has it): one call over all
+their sessions returns only their own messages, each with whether the session
+replied, worked on it, or left it UNANSWERED. Read a session with
+` + "`session_context`" + ` only for a message that read leaves unclear.
+
+`
+
+const chiefOwnerMessagesSectionClaudeCode = `When your owner asks whether what they sent their sessions was done, answered or
+followed up, call ` + "`mcp__muster__user_messages`" + ` first (when your tool list has it): one
+call over all their sessions returns only their own messages, each with whether the
+session replied, worked on it, or left it UNANSWERED. Read a session with
+` + "`mcp__muster__session_context`" + ` only for a message that read leaves unclear.
 
 `
 
@@ -669,13 +697,13 @@ func ChiefInstructions(cairn, plugins bool) string {
 	// a single newline and chiefLiveReads on a blank line, hence the two spellings.
 	switch {
 	case cairn && plugins:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
 	case cairn:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefAskOwnerSection + chiefCairnSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection
 	case plugins:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSection + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefPluginSection
 	default:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection
 	}
 }
 
@@ -893,7 +921,7 @@ to in this chat.
 // nothing, so with team "" and no sections the prose is byte-identical to the
 // chief's prose before plugin sections existed.
 func ChiefInstructionsClaudeCode(plugins, routing bool, team string, sections []PluginSection) string {
-	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
+	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
 	if plugins {
 		out += chiefPluginSectionClaudeCode
 	}

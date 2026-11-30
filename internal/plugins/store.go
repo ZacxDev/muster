@@ -590,7 +590,7 @@ func (s *PGStore) SetDraftChecks(ctx context.Context, id int64, on bool) (p Plug
 // setCapabilityTx turns capability c on or off for the principal's LIVE
 // plugin id in tx, changing that one capability and no other: THE ONE WRITER
 // of plugins.capabilities after the mint (SetDraftChecks, SetChiefExtension,
-// SetTasks).
+// SetTasks, SetThreadCapability).
 // The new set passes validCapabilities, the mint's rule. A plugin that already
 // has the asked state changes nothing (changed false, no audit row).
 // ErrNotFound for none, another owner's (row-level security and
@@ -656,6 +656,25 @@ func (s *PGStore) SetTasks(ctx context.Context, id int64, on bool) (p Plugin, ch
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		p, changed, err = setCapabilityTx(ctx, tx, id, CapTasks, on)
+		return err
+	})
+	return p, changed, err
+}
+
+// SetThreadCapability turns CapThreads or its property CapTrustedSenders on
+// or off for the principal's LIVE plugin id, keeping its token and row
+// (setCapabilityTx: the owner filter, the mint's rule — threads needs
+// messages, trusted_senders needs threads — and the plugin.capability.changed
+// audit row). Nothing else moves with it: bound threads stay, and are routed
+// again once threads is back on. ErrInvalid for any other capability, or a set
+// the mint's rule refuses (threads off while trusted_senders is on).
+func (s *PGStore) SetThreadCapability(ctx context.Context, id int64, c Capability, on bool) (p Plugin, changed bool, err error) {
+	if c != CapThreads && c != CapTrustedSenders {
+		return Plugin{}, false, invalid("%q is not a threads capability", string(c))
+	}
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		p, changed, err = setCapabilityTx(ctx, tx, id, c, on)
 		return err
 	})
 	return p, changed, err

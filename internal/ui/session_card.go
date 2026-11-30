@@ -225,7 +225,9 @@ func sessionCardHTML(c SessionCard, id string) (inline, sheet string) {
 	if c.Computer != "" {
 		name += " on " + c.Computer
 	}
-	info := InfoSheet{ID: id, Label: "Where this session runs", Heading: "Where it runs",
+	// Headed by the session's name (sessionPlaceHeading, SessionPlaceSheet's
+	// rule), never by its address alone.
+	info := InfoSheet{ID: id, Label: "Where this session runs", Heading: sessionPlaceHeading(plainOr(c.Title, "")),
 		Lead: "Its address, for a terminal on its computer:", Code: c.Address, Inline: true}
 	card := Span(
 		g.Attr("data-session-card", status),

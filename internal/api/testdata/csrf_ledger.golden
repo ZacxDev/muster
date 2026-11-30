@@ -31,6 +31,7 @@ bearer-only POST /agent/work
 bearer-only POST /api/agents
 bearer-only POST /api/agents/{name}/messages
 bearer-only POST /api/chief/replace
+bearer-only POST /api/content-entries/{id}/media
 bearer-only POST /api/device/actions/attention/asks/{id}/answer
 bearer-only POST /api/device/actions/attention/asks/{id}/cancel
 bearer-only POST /api/device/challenge
@@ -45,6 +46,7 @@ bearer-only POST /api/officers/defs/{officer}/items
 bearer-only POST /api/officers/defs/{officer}/items/{id}/resolve
 bearer-only POST /api/plugin-threads
 bearer-only POST /api/plugins/messages/{id}/retry
+bearer-only POST /api/plugins/{plugin}/content-sets
 bearer-only POST /api/pr-sessions
 bearer-only POST /api/routes/{id}/reply
 bearer-only POST /api/tasks
@@ -205,6 +207,9 @@ cookie POST /pages/{id}/versions/{v}/submit
 cookie POST /pages/{id}/versions/{v}/upload
 cookie POST /plugin-handoffs
 cookie POST /plugins
+cookie POST /plugins/content-entries/{id}/veto
+cookie POST /plugins/content-sets/{id}/decide
+cookie POST /plugins/content-sets/{id}/suspend
 cookie POST /plugins/drafts/{id}/approve
 cookie POST /plugins/drafts/{id}/reject
 cookie POST /plugins/drafts/{id}/retry
@@ -219,6 +224,8 @@ cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
 cookie POST /plugins/{id}/revoke
 cookie POST /plugins/{id}/tasks
+cookie POST /plugins/{id}/threads
+cookie POST /plugins/{id}/trusted-senders
 cookie POST /rules/{id}/delete
 cookie POST /rules/{id}/disable
 cookie POST /rules/{id}/enable
@@ -265,6 +272,7 @@ cookie POST /teams/{id}/plugins
 cookie POST /teams/{id}/plugins/{plugin}/revoke
 cookie POST /telemetry/faro
 cookie POST /transcribe
+cookie POST /ui/agents/{name}/chat-presence
 cookie POST /ui/chief/fleet/actions/{id}/{verb}
 cookie POST /ui/chief/fleet/bulk
 cookie POST /ui/chief/fleet/chat

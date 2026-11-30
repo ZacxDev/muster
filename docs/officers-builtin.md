@@ -407,7 +407,7 @@ In the chat the officer reads and acts on **its own state** with four tools
 
 | tool | what it does |
 |---|---|
-| `officer_my_state` `{section?}` | its open questions to you, its pending drafts (exact text and media) and outreach batch, the refusals waiting on you, today's spend against its budget, its schedules |
+| `officer_my_state` `{section?}` | its open questions to you, its pending drafts (exact text and media, and the project when the draft names one) and outreach batch, the refusals waiting on you, today's spend against its budget, its schedules |
 | `officer_confirm_card` `{draft_id}` or `{batch_id}` | asks muster to show you a **confirm card** for one of its pending drafts or its open batch |
 | `officer_refusal_refile` `{item_id, when?, at?}` | asks you, with a confirm card, to **Re-file** a refusal (by default at the time its plugin said it can go) |
 | `officer_refusal_drop` `{item_id}` | asks you, with a confirm card, to **Drop** a refusal |
@@ -604,7 +604,7 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    `engagement` records a person and becomes their item of the day
    ([People and outreach](#people-and-outreach)).
 4. The officer files `officer_post_draft{plugin, venue, target, body, media?,
-   item_id?}`. The plugin checks the draft and uploads each medium's bytes;
+   item_id?, project?}`. The plugin checks the draft and uploads each medium's bytes;
    the owner sees the exact text, images and videos on the Drafts tab,
    and approval binds the body and every medium's SHA-256. The plugin claims
    it, re-hashes its files, posts, reads the post back and reports the result.
@@ -617,6 +617,14 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    [plugins.md](plugins.md#the-result). Put what the officer should do with a
    `draft.refused` item (read `detail`, redraft with its own `item_id`) in its
    charter.
+6. Posts its owner already approved as an [approved content
+   set](plugins.md#approved-content-sets) are listed by `officer_content_due`
+   (offered with `officer_post_draft`): each entry whose day has come, its
+   exact body, its media count and its state. The officer files a due entry
+   with `officer_post_draft` and `content_entry`, the body exactly as listed;
+   muster approves it with no click at the plugin's check when every rule of
+   the set holds, and otherwise it waits for the owner like any draft. The
+   officer never chooses or changes the content.
 
 ### People and outreach
 

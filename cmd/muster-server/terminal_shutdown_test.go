@@ -55,7 +55,7 @@ func (d *heldTerminalDriver) Exec(ctx context.Context, _ provision.Ref, cmd []st
 	// pod has no session to size ("unknown" — the attach proceeds as asked).
 	// (Matched as the command's TAIL: muster prefixes every exec with the
 	// turn-credential scrub, agentprovision's agentExecCommand.)
-	if size := agents.TerminalSizeCommand(termsize.TmuxWindowFormat); len(cmd) >= len(size) && slices.Equal(cmd[len(cmd)-len(size):], size) {
+	if size, _ := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, agents.TerminalPrimary); len(cmd) >= len(size) && slices.Equal(cmd[len(cmd)-len(size):], size) {
 		return errors.New("can't find session: cc")
 	}
 	select {
@@ -79,6 +79,12 @@ func (d *heldTerminalDriver) releases() int {
 // oneAgent serves the one claude-code agent the terminal is opened on. It
 // EMBEDS agents.Store, so any other call panics instead of passing.
 type oneAgent struct{ agents.Store }
+
+// List: the terminal socket asks whether the agent is the chief (whose chats
+// each have a CLI of their own); held-heron is not.
+func (oneAgent) List(context.Context) ([]agents.Agent, error) {
+	return []agents.Agent{{ID: 31, Name: "held-heron", Kind: agents.KindClaudeCode}}, nil
+}
 
 func (oneAgent) GetByName(_ context.Context, name string) (agents.Agent, error) {
 	if name != "held-heron" {

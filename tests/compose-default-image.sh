@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy/docker-compose.yml, run as a CLONE runs it: the images and the version
 # the file DEFAULTS to (pulled from GHCR), nothing overridden — no MUSTER_IMAGE,
-# no MUSTER_VERSION, no .env. muster-init must complete and /readyz answer 200.
+# no MUSTER_VERSION, no .env. `up --wait` must succeed and /readyz answer 200.
 #
 #   tests/compose-default-image.sh                 (CI: release-dry-run)
 #   COMPOSE_DEFAULT_IMAGE_FILE=<copy> COMPOSE_DEFAULT_IMAGE_FORCE=1 tests/compose-default-image.sh
@@ -11,8 +11,9 @@
 # image the CI run BUILT (MUSTER_IMAGE=muster-local), so none of them could
 # see that the file at HEAD needs a newer muster than the release it defaults
 # to: 0.231.0 under a compose that runs compose-init stopped with "DATABASE_URL
-# is not set", and a clone of main could not start. This runs the published
-# default.
+# is not set", and a clone of main could not start (and a release from before
+# the server generated its own secrets, under a file with no muster-init, has
+# no hook token and refuses to boot). This runs the published default.
 #
 # THE BOOTSTRAP. While the file needs the NEXT release (x-muster-min-version,
 # not yet cut; scripts/check-compose-default.sh --state says `bootstrap`), no
@@ -21,9 +22,9 @@
 # Any other state runs it, including a failing check (the live result is
 # then the evidence). COMPOSE_DEFAULT_IMAGE_FORCE=1 runs it regardless.
 #
-# SERVED means all of: `up -d --wait` succeeds, muster-init exited 0, and
-# /readyz answers 200 within COMPOSE_DEFAULT_IMAGE_TIMEOUT seconds (default
-# 240). Anything else — muster-init failing, the server refusing or crashing,
+# SERVED means all of: `up -d --wait` succeeds, and /readyz answers 200
+# within COMPOSE_DEFAULT_IMAGE_TIMEOUT seconds (default 240). Anything else —
+# the server refusing or crashing,
 # no ready state in time — is NOT SERVED, whatever the reason.
 #
 # COMPOSE_DEFAULT_IMAGE_EXPECT=fail is the NEGATIVE CONTROL's mode (CI: the
@@ -77,7 +78,7 @@ done
 # not_served REASON: the stack did not serve. Under EXPECT=fail that is the pass.
 not_served() {
   d ps -a || true
-  d logs --no-color --tail 20 muster-init muster || true
+  d logs --no-color --tail 20 muster || true
   if [ "$EXPECT" = fail ]; then
     echo "ok   compose-default-image: did not serve, as the negative control requires: $1"
     exit 0
@@ -87,7 +88,6 @@ not_served() {
 }
 start=$SECONDS
 d up -d --wait --wait-timeout "$TIMEOUT" > "$tmp/up" 2>&1 || { cat "$tmp/up"; not_served "up -d --wait on $cur did not succeed"; }
-[ "$(docker inspect -f '{{.State.ExitCode}}' "$(d ps -a -q muster-init)")" = 0 ] || not_served "muster-init did not exit 0"
 code=000
 while :; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/readyz" 2>/dev/null || true)"
@@ -96,7 +96,7 @@ while :; do
 done
 [ "$code" = 200 ] || not_served "/readyz answered $code, not 200, within ${TIMEOUT}s"
 if [ "$EXPECT" = fail ]; then
-  echo "FAIL compose-default-image: NEGATIVE CONTROL FAILED: $cur SERVED this file (muster-init exit 0, /readyz 200); it was expected not to"
+  echo "FAIL compose-default-image: NEGATIVE CONTROL FAILED: $cur SERVED this file (up --wait, /readyz 200); it was expected not to"
   exit 1
 fi
-echo "ok   compose-default-image: the file at HEAD runs its default release $cur as a clone runs it (muster-init exit 0, /readyz 200)"
+echo "ok   compose-default-image: the file at HEAD runs its default release $cur as a clone runs it (up --wait, /readyz 200)"

@@ -199,6 +199,35 @@ const (
 	passkeyChallengeWindow = 15 * time.Minute
 )
 
+// reproofRateKey is the rate-limit key a SIGNED-IN passkey re-proof sends
+// GoTrue in place of the client address: the step-up confirm
+// (handleStepUpPasskeyOptions), a card decision
+// (handleStepUpCardPasskeyOptions) and the enrolment proof
+// (handlePasskeyProofOptions). It never parses as an address.
+//
+// 🔴 WHY THE USER, NOT THE ADDRESS. GoTrue v2.197.0 limits exactly one passkey
+// route, POST /passkeys/authentication/options (its PasskeyAuthentication
+// limiter: GOTRUE_RATE_LIMIT_PASSKEY per 5 minutes, burst 30), keyed on the
+// first value of GOTRUE_RATE_LIMIT_HEADER — X-Muster-Client-IP, which this
+// client sets on every call. The anonymous sign-in page and the signed-in
+// re-proofs all mint challenges there. Keyed on the address, anonymous
+// prompts from an address (one attacker, or everyone behind a shared NAT)
+// emptied that address's bucket and every signed-in passkey re-proof there
+// was refused (TestAnonymousPromptsCannotExhaustASignedInReProof). Keyed on
+// the user, a re-proof draws on its own bucket, which nobody anonymous can
+// reach.
+//
+// ⚠ STILL BOUNDED. A held (or stolen) session gets that user's bucket — 30 at
+// once and GOTRUE_RATE_LIMIT_PASSKEY per 5 minutes — and no more, whatever
+// address it comes from: one per user, not one per address it can rotate
+// through. A re-proof's VERIFY is not limited by GoTrue at all (no limiter on
+// /passkeys/authentication/verify); muster's step-up count bounds it
+// (signinLimiter.reserveStepUp), as it does a password confirm. The anonymous
+// sign-in options stay on the client address (handlePasskeySignInOptions),
+// which GoTrue limits only when GOTRUE_RATE_LIMIT_HEADER is set
+// (docs/auth.md#sign-in-throttling).
+func reproofRateKey(uid int64) string { return "muster-user-" + strconv.FormatInt(uid, 10) }
+
 // PasskeyChallengeGone answers a verify naming a challenge muster does not
 // hold (never issued, used, or evicted).
 const PasskeyChallengeGone = "That passkey prompt has expired. Try again."

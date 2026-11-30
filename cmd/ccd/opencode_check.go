@@ -46,8 +46,25 @@ type ocFakeMuster struct {
 	mu    sync.Mutex
 	llm   []ocFakeCall // every /llm/v1/messages request
 	mcp   []ocFakeCall // every /mcp tools/call
-	// slow holds a "SLOW" turn's model call until it is closed.
+	// slow holds a "SLOW" turn's model call until release closes it (guarded
+	// by mu: each release arms a new one).
 	slow chan struct{}
+}
+
+// slowGate is the gate a SLOW model call waits on now.
+func (f *ocFakeMuster) slowGate() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.slow
+}
+
+// release lets every SLOW model call waiting now go on, and arms a new gate
+// for the next.
+func (f *ocFakeMuster) release() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	close(f.slow)
+	f.slow = make(chan struct{})
 }
 
 type ocFakeCall struct {
@@ -157,7 +174,7 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 	}
 	if strings.Contains(text, "SLOW") {
 		select {
-		case <-f.slow:
+		case <-f.slowGate():
 		case <-r.Context().Done():
 			return
 		case <-time.After(60 * time.Second):
@@ -174,8 +191,13 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 		}
 	}
 	reply := "pong from fake muster"
-	if text == "TOOL_RESULT" {
+	switch {
+	case text == "TOOL_RESULT":
 		reply = "done after the tool"
+	case strings.Contains(text, "ECHO"):
+		// Each turn's answer names the prompt it answers, so a test can tell
+		// whose reply is whose when two writers share one session.
+		reply = "fake-reply-to[" + strings.TrimSpace(text) + "]"
 	}
 	var sb strings.Builder
 	ev := func(name string, d any) {
@@ -227,6 +249,9 @@ type ocCheckEnv struct {
 	srv   *server
 	key   string
 	model string
+	// tuiSocket is the check's own tmux server (-L): the lane's Terminal TUI
+	// runs there (opencode_tui_check.go), never on a server of the pod's.
+	tuiSocket string
 }
 
 // ocCheckInstructions is the instructions text the check's lane is started
@@ -265,6 +290,10 @@ func newOCCheckEnv(bin string, launch ocLauncher) (*ocCheckEnv, error) {
 		ocCfg: &ocConfig{bin: bin, connectURL: e.front.URL, token: e.fake.token, dataDir: filepath.Join(dir, "opencode"),
 			runDir: filepath.Join(dir, "run"), instructions: instr, launch: launch,
 			readyTimeout: 60 * time.Second, turnTimeout: 90 * time.Second, poll: 200 * time.Millisecond, mcpWait: 30 * time.Second}}
+	e.tuiSocket = "ccd-oc-check-" + randomSecret()[:8]
+	l.ocTUITerm = func(target string) ocTUITerminal {
+		return tmuxTerminal{bin: "tmux", socket: e.tuiSocket, conf: "/dev/null", target: target}
+	}
 	e.srv = &server{cfg: serverConfig{Bearer: "check-bearer", ConfigDir: configDir}, lanes: l}
 	// The lane's server reads the token from its environment, as in the pod.
 	os.Setenv(envAgentToken, e.fake.token)
@@ -275,6 +304,9 @@ func (e *ocCheckEnv) close() {
 	if e.srv != nil && e.srv.lanes != nil {
 		e.srv.lanes.stopAllOC()
 		e.srv.lanes.runs.Wait()
+	}
+	if e.tuiSocket != "" {
+		_, _ = e.tmux("kill-server")
 	}
 	if e.front != nil {
 		e.front.Close()
@@ -313,7 +345,7 @@ func runOpencodeCheck(bin string, launch ocLauncher, logf func(string, ...any)) 
 		return err
 	}
 	defer e.close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer cancel()
 
 	// 1. A plain turn.
@@ -374,7 +406,7 @@ func runOpencodeCheck(bin string, launch ocLauncher, logf func(string, ...any)) 
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	close(e.fake.slow)
+	e.fake.release()
 	<-done
 	if !busy || slowCode != http.StatusOK {
 		return fmt.Errorf("a running turn: listed busy=%v, its answer HTTP %d", busy, slowCode)
@@ -402,7 +434,9 @@ func runOpencodeCheck(bin string, launch ocLauncher, logf func(string, ...any)) 
 		return fmt.Errorf("a refused model call took %s to end the turn", time.Since(start))
 	}
 	logf("ok: a proxy refusal ends the turn with its text (HTTP %d, %s)", code, time.Since(start).Round(time.Millisecond))
-	return nil
+
+	// 5–13. The lane's Terminal (opencode_tui_check.go).
+	return runOpencodeTUICheck(ctx, e, logf)
 }
 
 func containsStr(l []string, s string) bool {

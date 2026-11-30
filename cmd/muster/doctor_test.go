@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,10 @@ type fakeSystem struct {
 	who       string // `who`'s stdout (this user is "me")
 	whoErr    bool   // ... and whether it fails
 
+	// noSystemctl: no systemctl on PATH; notBooted: systemd installed but not
+	// PID 1 (doctorSystem.systemdBooted answers false).
+	noSystemctl, notBooted bool
+
 	mu   sync.Mutex
 	runs []string
 }
@@ -75,9 +80,12 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "systemctl" && !f.noSystemctl:
+				return "/usr/bin/systemctl", nil
 			}
 			return "", errors.New("not found")
 		},
+		systemdBooted: func() bool { return !f.notBooted },
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()
 			f.runs = append(f.runs, name+" "+strings.Join(args, " "))
@@ -152,6 +160,8 @@ type fakeMuster struct {
 	// heldUnknown: /mirror/host answers held_unknown for any request not
 	// presenting heldCode (#688 round 1, Y1).
 	heldUnknown bool
+	// browserPort: /mirror/host answers muster's browser-listener refusal.
+	browserPort bool
 }
 
 // fakeMirrorToken is the mirror token runDoctorAgainst writes for the machine.
@@ -171,7 +181,7 @@ func healthyMuster() *fakeMuster {
 		pushKey:      "BPUBLICKEY",
 		report: map[string]any{
 			"auth_mode": "password", "hook_token_armed": true,
-			"push": true, "dictation": true, "public_url": "",
+			"push": true, "dictation": true, "public_url": "", "database": "DATABASE_URL",
 			"mirror": map[string]any{"enabled": true, "hosts": []any{
 				map[string]any{"host": "alpha", "token": true, "online": true, "interactive": true},
 				map[string]any{"host": "beta", "token": true, "online": true, "interactive": false},
@@ -234,6 +244,8 @@ func (f *fakeMuster) handler() http.Handler {
 			want = fakeMirrorToken
 		}
 		switch {
+		case f.browserPort:
+			writeJSON(w, http.StatusForbidden, `{"browser_listener_refused":true,"error":"this is muster's browser port"}`)
 		case f.noHostRoute:
 			http.NotFound(w, r)
 		case r.Header.Get("Authorization") != "Bearer "+want:
@@ -581,7 +593,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "15 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "16 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -632,6 +644,7 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 		{check: "this-host", why: "not connected", breakM: func(m *fakeMuster) { m.hostOnline = false }, detail: "holds no connection"},
 		{check: "this-host", why: "empty token file", opts: doctorOpts{tokenFile: "EMPTY"}, detail: "missing or empty"},
 		{check: "this-host", why: "route absent", breakM: func(m *fakeMuster) { m.noHostRoute = true }, detail: "has no /mirror/host"},
+		{check: "this-host", why: "the browser port", breakM: func(m *fakeMuster) { m.browserPort = true }, detail: "is muster's public browser port"},
 		{check: "mirror-service", why: "unit inactive", breakS: func(s *fakeSystem) { s.unitState, s.unitErr = "inactive", true }, detail: "is inactive"},
 		{check: "mirror-service", why: "unit failed", breakS: func(s *fakeSystem) { s.unitState, s.unitErr = "failed", true }, detail: "is failed"},
 		{check: "mirror-service", why: "launchd not loaded", breakS: func(s *fakeSystem) { s.goos = "darwin" }, detail: "not loaded"},
@@ -681,6 +694,102 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 				t.Errorf("stderr does not show the FAIL and its fix:\n%s", r.stderr)
 			}
 		})
+	}
+}
+
+// TestDoctorMirrorServiceWithoutSystemd: on Linux, mirror-service SKIPs only
+// when systemd is genuinely absent — no systemctl on PATH, or systemd not
+// booted (a container whose PID 1 is a shell) — and the SKIP's fix is the
+// command that runs muster-mirror by hand. Where systemd IS running, a missing
+// or inactive unit is still a FAIL, and an active one a PASS; the absent cases
+// never ask systemctl at all.
+func TestDoctorMirrorServiceWithoutSystemd(t *testing.T) {
+	// runDoctorAgainst points --mirror-env at a temp file ending mirror/env;
+	// the by-hand command's exact spelling is TestDoctorMirrorByHand's.
+	byHand := regexp.MustCompile(`tmux new -d -s muster-mirror sh -c 'set -a; \. "/[^"]*/mirror/env"; set \+a; exec "\$HOME/\.local/bin/muster-mirror"'`)
+	for _, c := range []struct {
+		why    string
+		set    func(*fakeSystem)
+		want   doctorStatus
+		detail string
+	}{
+		{"no systemctl on PATH", func(s *fakeSystem) { s.noSystemctl = true }, statusSkip, "no systemctl on PATH"},
+		{"systemd installed, not booted", func(s *fakeSystem) { s.notBooted = true }, statusSkip, "not running"},
+		// Both absent signals, the unit state notwithstanding: still a SKIP.
+		{"absent, unit state irrelevant", func(s *fakeSystem) { s.noSystemctl, s.unitState, s.unitErr = true, "inactive", true }, statusSkip, "no systemctl"},
+		{"systemd running, unit missing", func(s *fakeSystem) { s.unitState, s.unitErr = "inactive", true }, statusFail, "is inactive"},
+		{"systemd running, no user manager", func(s *fakeSystem) { s.unitState, s.unitErr = "", true }, statusFail, "exit status 3"},
+		{"systemd running, unit active", func(*fakeSystem) {}, statusPass, "is active"},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			s := healthySystem()
+			c.set(s)
+			r := runDoctorAgainst(t, healthyMuster(), s, doctorOpts{})
+			got := r.check("mirror-service")
+			if got.Status != c.want || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("mirror-service = %+v, want %s saying %q\n%s", got, c.want, c.detail, r.stderr)
+			}
+			asked := false
+			for _, run := range s.runs {
+				asked = asked || strings.HasPrefix(run, "systemctl ")
+			}
+			switch c.want {
+			case statusSkip:
+				if !byHand.MatchString(got.Fix) || !strings.Contains(got.Fix, "not restarted") {
+					t.Errorf("SKIP fix %q, want the by-hand command %s and its restart caveat", got.Fix, byHand)
+				}
+				if asked {
+					t.Errorf("systemd absent, but systemctl was run: %v", s.runs)
+				}
+				// A SKIP never fails the run (the rest of the fake is healthy).
+				if r.code != 0 || !r.doc.OK {
+					t.Errorf("exit %d ok=%v, want 0 and ok on a SKIP", r.code, r.doc.OK)
+				}
+			default:
+				if !asked {
+					t.Errorf("systemd present, but systemctl was never asked: %v", s.runs)
+				}
+			}
+		})
+	}
+}
+
+// TestDoctorMirrorByHand: the by-hand command reads the settings file
+// --mirror-env names (the default's ~ spelled $HOME, which the inner shell
+// expands) and runs the muster-mirror on PATH, else install.sh's
+// ~/.local/bin one.
+func TestDoctorMirrorByHand(t *testing.T) {
+	onPath := func(n string) (string, error) {
+		if n == "muster-mirror" {
+			return "/opt/mm/bin/muster-mirror", nil
+		}
+		return "", errors.New("not found")
+	}
+	notFound := func(string) (string, error) { return "", errors.New("not found") }
+	// A custom MUSTER_BIN: this CLI and muster-mirror side by side in it.
+	custom := t.TempDir()
+	if err := os.WriteFile(filepath.Join(custom, "muster-mirror"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beside := func() (string, error) { return filepath.Join(custom, "muster"), nil }
+	alone := func() (string, error) { return filepath.Join(t.TempDir(), "muster"), nil }
+	for _, c := range []struct {
+		env  string
+		look func(string) (string, error)
+		exe  func() (string, error)
+		want string
+	}{
+		{defaultMirrorEnv, notFound, nil, `tmux new -d -s muster-mirror sh -c 'set -a; . "$HOME/.config/muster-mirror/env"; set +a; exec "$HOME/.local/bin/muster-mirror"'`},
+		{"/srv/mm/env", onPath, alone, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "/opt/mm/bin/muster-mirror"'`},
+		// The one beside the CLI wins over PATH's and the default: a custom
+		// MUSTER_BIN is named as it is.
+		{"/srv/mm/env", onPath, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+		{"/srv/mm/env", notFound, beside, `tmux new -d -s muster-mirror sh -c 'set -a; . "/srv/mm/env"; set +a; exec "` + filepath.Join(custom, "muster-mirror") + `"'`},
+	} {
+		d := &doctorRun{mirrorEnv: c.env, sys: doctorSystem{lookPath: c.look, executable: c.exe}}
+		if got := d.mirrorByHand(); got != c.want {
+			t.Errorf("mirrorByHand() = %s\nwant %s", got, c.want)
+		}
 	}
 }
 
@@ -946,7 +1055,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "15 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "16 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1416,5 +1525,33 @@ func TestDoctorMacFixesCarryTheJoinURL(t *testing.T) {
 				t.Fatalf("mcp-endpoint fix = %q, want %q", got.Fix, c.want)
 			}
 		})
+	}
+}
+
+// TestDoctorReportsWhichDatabaseLoginTheServerUsed: the server's report names
+// the login it reached Postgres with. DATABASE_URL is a PASS saying so; the
+// fallback (Postgres refused the socket login, muster-init's kept password
+// worked) is a PASS that says it was the fallback; a server that predates the
+// field is a SKIP, never a FAIL.
+func TestDoctorReportsWhichDatabaseLoginTheServerUsed(t *testing.T) {
+	for _, c := range []struct {
+		source any
+		want   doctorStatus
+		says   string
+	}{
+		{"DATABASE_URL", statusPass, "connected with DATABASE_URL"},
+		{"DATABASE_URL_FILE (fallback)", statusPass, "the fallback"},
+		{nil, statusSkip, "predates"},
+	} {
+		m := healthyMuster()
+		if c.source == nil {
+			delete(m.report, "database")
+		} else {
+			m.report["database"] = c.source
+		}
+		got := runDoctorAgainst(t, m, healthySystem(), doctorOpts{}).check("database")
+		if got.Status != c.want || !strings.Contains(got.Detail, c.says) {
+			t.Errorf("database %v: %+v, want %s saying %q", c.source, got, c.want, c.says)
+		}
 	}
 }

@@ -369,6 +369,14 @@ func serve() error {
 			ls.ocCfg, ls.ocOff = newOCConfig(os.Getenv, configDir, durs[1])
 			if ls.ocCfg != nil {
 				log.Printf("ccd: opencode sessions on (%s)", ls.ocCfg.bin)
+				// Their Terminal TUIs run on ccd's tmux server, where muster's
+				// attach looks (CCD_TMUX_SOCKET), with none of the CLIs' hook
+				// environment (opencode_tui.go).
+				ls.ocTUITerm = func(target string) ocTUITerminal {
+					t := term
+					t.target, t.env = target, nil
+					return t
+				}
 			} else {
 				log.Printf("ccd: opencode sessions off: %s", ls.ocOff)
 			}
@@ -416,6 +424,10 @@ func serve() error {
 	}
 	if srv.work != nil {
 		go srv.work.run(ctx)
+	}
+	// Opencode Terminal TUIs nobody has watched for the grace are stopped.
+	if srv.lanes != nil && srv.lanes.ocTUITerm != nil {
+		go srv.lanes.runOCTUIReaper(ctx)
 	}
 	// The agent's repository is checked out before the CLI starts, and the CLI
 	// starts in it (checkout.go). No repository: the CLI starts at once, as

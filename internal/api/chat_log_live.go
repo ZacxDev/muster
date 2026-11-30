@@ -30,7 +30,7 @@ func chatLinesOf(msgs []agents.ChatMessage) []ui.ChatLine {
 	lines := make([]ui.ChatLine, 0, len(msgs))
 	for _, m := range msgs {
 		lines = append(lines, ui.ChatLine{Role: m.Role, Content: m.Content, Kind: m.Kind, ToolID: m.ToolID, ToolName: m.ToolName,
-			ToolOK: m.ToolOK, ID: m.ID, Typed: m.TypedBy > 0, TypedBy: m.TypedBy, Relay: relayOf(m)})
+			ToolOK: m.ToolOK, ID: m.ID, Typed: m.TypedBy > 0, TypedBy: m.TypedBy, Relay: relayOf(m), Terminal: m.TerminalTurn != ""})
 	}
 	return lines
 }
@@ -114,7 +114,7 @@ func (s *Server) ownerCardsFor(ctx context.Context, lines []ui.ChatLine) map[str
 	}
 	var out map[string]ui.OwnerCardState
 	for _, l := range lines {
-		if l.Kind != "tool_result" || l.ToolID == "" || (l.ToolName != askOwnerTool && l.ToolName != "mcp__muster__"+askOwnerTool && !isAgentDispatchCall(l.ToolName)) {
+		if l.Kind != "tool_result" || l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
 			continue
 		}
 		id, ok := ui.ReadOwnerCardResult(l.Content)
@@ -187,11 +187,9 @@ func (s *Server) dispatchCardsFor(ctx context.Context, lines []ui.ChatLine) map[
 	return out
 }
 
-// isAgentDispatchCall reports whether a stored call is agent_dispatch, as a
-// gateway chief names it or a claude-code chief does over MCP.
-func isAgentDispatchCall(name string) bool {
-	return name == agentDispatchTool || name == "mcp__muster__"+agentDispatchTool
-}
+// isAgentDispatchCall reports whether a stored call is agent_dispatch, in any
+// runtime's spelling (ui.MusterToolIs).
+func isAgentDispatchCall(name string) bool { return ui.MusterToolIs(name, agentDispatchTool) }
 
 // dispatchCardFor is agent id's card. The read is the caller's principal's: an
 // agent that is gone — or is not the viewer's — draws as removed, and names

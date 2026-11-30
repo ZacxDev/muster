@@ -83,6 +83,10 @@ var environCallSites = map[string]string{
 	"cmd/ccd/opencode.go": "hands an opencode lane's server an ALLOW-LIST of the environment (opencodeEnvAllowed: " +
 		"the shell basics and every MUSTER_ / GIT_ / LC_ variable, so no provider key or Claude token passes) plus its " +
 		"own XDG/TMPDIR/OPENCODE_* settings; it reads no variable by name from it",
+	"cmd/ccd/opencode_tui.go": "hands an opencode lane's Terminal TUI (`env -i`) an ALLOW-LIST of the environment " +
+		"(ocTUIEnvAllowed: PATH, USER, LOGNAME, SHELL, LANG, TZ and LC_ only — no MUSTER_ variable, no provider key, " +
+		"no Claude token) plus its own HOME/XDG/TERM/OPENCODE_* settings, the server password passed through its tmux " +
+		"session's environment by name; it reads no variable by name from it",
 }
 
 // TestEveryEnvVarTheCodeReadsIsDocumentedAndViceVersa is the gate.

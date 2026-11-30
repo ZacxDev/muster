@@ -22,7 +22,7 @@ import (
 // on either tier is covered without editing this file.
 
 // newMachineListenerTestServer is the principal-probe server in GOTRUE mode — the
-// only mode the refusal applies in — with both shared secrets armed.
+// mode a public deployment runs — with both shared secrets armed.
 func newMachineListenerTestServer(t *testing.T) (*Server, http.Handler, *[]authz.Principal, *bytes.Buffer) {
 	t.Helper()
 	s, h, seen := newPrincipalTestServerWith(t, AuthConfig{
@@ -218,9 +218,11 @@ func TestRequireServiceTokenRefusesOnTheBrowserListener(t *testing.T) {
 	}
 }
 
-// TestPasswordModeBrowserListenerIsUnchanged pins the gotrue-only scope: a
-// password-mode server serves the hook tier on a browser-marked request as before.
-func TestPasswordModeBrowserListenerIsUnchanged(t *testing.T) {
+// TestPasswordModeBrowserListenerRefusesTheSharedTokensToo: the refusal is no
+// longer gotrue-only. A password-mode server that has a browser listener refuses
+// the hook token there with the same before-the-compare answer (so it is no
+// oracle there either), and still admits it on the main listener.
+func TestPasswordModeBrowserListenerRefusesTheSharedTokensToo(t *testing.T) {
 	s, h, seen := newPrincipalTestServer(t)
 	browser := BrowserListener(h)
 	for _, pattern := range routeVias[authz.ViaHook] {
@@ -230,9 +232,14 @@ func TestPasswordModeBrowserListenerIsUnchanged(t *testing.T) {
 			req := httptest.NewRequest(method, path, strings.NewReader(""))
 			credential(s, req, authz.ViaHook)
 			rec, aborted := serveRec(t, browser, req)
+			assertSharedTokenRefusal(t, rec, aborted, *seen)
+			*seen = nil
+			req = httptest.NewRequest(method, path, strings.NewReader(""))
+			credential(s, req, authz.ViaHook)
+			rec, aborted = serveRec(t, h, req)
 			want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaHook}
 			if !aborted || len(*seen) != 1 || (*seen)[0] != want {
-				t.Fatalf("password mode, browser listener: status %d body %q saw %v; want %v",
+				t.Fatalf("password mode, main listener: status %d body %q saw %v; want %v",
 					rec.Code, rec.Body.String(), *seen, want)
 			}
 		})

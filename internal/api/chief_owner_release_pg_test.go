@@ -111,8 +111,9 @@ func (f *taskRouteFixture) fileGated(t *testing.T, title string) notes.Note {
 }
 
 // ownerTurn stores text as a user row in agent a's chat and marks it as the
-// turn in flight, typed by `by` — what markOwnerTurn does once the runtime
-// accepted an owner's text.
+// turn in flight, typed by `by` on a FRESH sign-in — what markOwnerTurn does
+// once the runtime accepted an owner's text (the marker, and the record that
+// the typer's sign-in was fresh, which an agent start needs: dispatchTurnFor).
 func (f *taskRouteFixture) ownerTurn(t *testing.T, a agents.Agent, by int64, text string) agents.ChatMessage {
 	t.Helper()
 	st := agents.NewPG(f.pool)
@@ -127,6 +128,7 @@ func (f *taskRouteFixture) ownerTurn(t *testing.T, a agents.Agent, by int64, tex
 	if err := st.SetOwnerTurn(f.asOwner, a.ID, by, m.ID, ownerLane, time.Minute); err != nil {
 		t.Fatal(err)
 	}
+	f.srv.freshTurns.note(m.ID, time.Now().Add(time.Minute))
 	return m
 }
 

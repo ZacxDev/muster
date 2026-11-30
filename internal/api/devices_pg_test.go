@@ -664,15 +664,21 @@ func TestARevokedSessionCannotPair(t *testing.T) {
 	}
 }
 
-// TestAPhonePairsFromAGoTrueSessionSignedInTwoHoursAgo: the operator decision
-// over the real gotrue session. A session whose sign-in (GoTrue's amr) is two
-// hours old gets a code, the app redeems it, the device row records THAT
-// sign-in as paired_signin_at, and the phone's credential is admitted. A
-// session whose token carries no amr at all is asked to sign in again
-// (reauth_required) and writes no code.
-func TestAPhonePairsFromAGoTrueSessionSignedInTwoHoursAgo(t *testing.T) {
+// TestAPhonePairsFromAGoTrueSessionAndRecordsItsSignIn: over the real gotrue
+// session. A session whose sign-in (GoTrue's amr) is ten minutes old — inside
+// the step-up window pairing needs (operator decision "Require step-up",
+// decisions.md; a stale one is TestOnlyAFreshSignInMayPair's) — gets a code,
+// the app redeems it, the device row records THAT sign-in as paired_signin_at,
+// and the phone's credential is admitted. A session whose token carries no amr
+// at all has no sign-in time, so at the edge the pairing gate refuses it first
+// (403 DevicePairStepUp, "Confirm it's you") and it writes no code; the
+// handler's own reauth_required answer is devices_test.go's, without the gate.
+//
+// It was "…SignedInTwoHoursAgo", under the superseded "no recent-sign-in
+// window" decision.
+func TestAPhonePairsFromAGoTrueSessionAndRecordsItsSignIn(t *testing.T) {
 	r := newDeviceRig(t)
-	signedIn := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	signedIn := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
 	session := func(amr gotrue.AMR) (string, string) {
 		_, rt, sid := r.fake.Mint(r.subject())
 		r.fake.SetSessionAMR(sid, amr)
@@ -696,13 +702,13 @@ func TestAPhonePairsFromAGoTrueSessionSignedInTwoHoursAgo(t *testing.T) {
 		t.Fatalf("paired_signin_at = %v; want the session's sign-in %v", paired, signedIn)
 	}
 	if c := r.config(tok); c != http.StatusOK {
-		t.Fatalf("the phone paired from a two-hour-old sign-in got %d on its first request", c)
+		t.Fatalf("the phone paired from a ten-minute-old sign-in got %d on its first request", c)
 	}
 
 	at, rt = session(nil)
 	w := do(r.edge, "POST", accountDevicesPairPath, nil, withCookies(at, rt))
-	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), PasskeyReauthRequired) {
-		t.Fatalf("a session with no amr: %d %s; want 401 %s", w.Code, w.Body.String(), PasskeyReauthRequired)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), DevicePairStepUp) {
+		t.Fatalf("a session with no amr: %d %s; want 403 %s", w.Code, w.Body.String(), DevicePairStepUp)
 	}
 	var n int
 	if err := r.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM device_pairing_codes WHERE owner_id = $1 AND used_at IS NULL`, r.uid).Scan(&n); err != nil || n != 0 {

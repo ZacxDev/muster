@@ -193,8 +193,10 @@ func docPost(w *isoWorld, path string, uid int64) *httptest.ResponseRecorder {
 // TestTheAgentPageOffersRotateCredentialsToThoseWhoMayRotate: a team agent's
 // page offers "Rotate credentials" — a form to the rotate route marked for the
 // step-up, with the "Confirm it's you" dialog on the page — to A, a manager of
-// the team, and to nobody below: B (operator) and V (viewer) see no such form
-// and no dialog. A person's own agent offers it to its owner. A's form submit
+// the team, and to nobody below: B (operator) and V (viewer) see nothing that
+// names the rotate route. (The dialog alone is no signal: the ⋯ menu's Start is
+// step-up gated too, so every agent page draws it.) A person's own agent offers
+// it to its owner. A's form submit
 // answers a page saying the old token no longer works, and neither the page
 // nor the answer ever carries the agent's token. The team page links the
 // team's chief page.
@@ -224,7 +226,7 @@ func TestTheAgentPageOffersRotateCredentialsToThoseWhoMayRotate(t *testing.T) {
 		t.Errorf("A (manager) on the team agent's page: offered %v, token drawn %v; want offered, never the token", offered(body), strings.Contains(body, token))
 	}
 	for _, who := range []isoUser{w.b, tw.v} {
-		if body := page(who.uid); strings.Contains(body, rotate) || strings.Contains(body, `id="term-confirm"`) {
+		if body := page(who.uid); strings.Contains(body, rotate) {
 			t.Errorf("%s on the team agent's page is offered Rotate credentials", who.name)
 		}
 	}

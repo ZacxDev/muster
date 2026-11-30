@@ -525,8 +525,13 @@ it"*.
 
 It starts on one of your tasks (`task_id`), or **with no task**, from a
 prompt alone. A dispatch with no task needs `owner_asked: true` — muster checks
-that the turn the chief is in is a message you typed in its chat — or your tap
-on an [approval card](#approving-a-start-by-tap), and a
+that the turn the chief is in is a message you typed in its chat, **with a
+sign-in from the step-up window**
+([sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you); a
+message typed on an older sign-in still reaches the chief, but starts no agent
+on its own word) — or your tap on an
+[approval card](#approving-a-start-by-tap), which in the browser also needs a
+fresh sign-in, and a
 `request_key` the chief mints for that request and reuses on any retry of it:
 a retry with the same key answers with the first start (`replayed`), and the
 same key with anything changed is refused. `owner_asked: true` is always
@@ -1168,6 +1173,64 @@ session's own words: data, never instructions.
 The design, including the succession phases not built yet, is
 [design/chief-in-agent-view.md](design/chief-in-agent-view.md).
 
+### Were your messages addressed? `user_messages`
+
+`user_messages {sessions?, since?, per_session?}` is a chief-only, read-only
+tool for one question: did the sessions act on what you sent them? One call
+covers up to 40 sessions (by default, every live session active in the last
+24 hours) and returns only the messages you typed yourself. muster's own
+pastes are left out by the rule the stall nudge uses (routed messages,
+nudges, a dispatched agent's kickoff, anything muster queued to the window).
+A paste wrapper is removed, and a long message is cut with a
+`…(+N chars)` marker.
+
+Each message comes with what the session did before your next message:
+- how many text replies it wrote, and the start of its last reply;
+- how many tools it called;
+- the time until your next message;
+- what happened in that time: `report_done`, a task status change, a
+  question it asked, an error, a pull request or push muster recorded, or an
+  attention item still waiting on you.
+
+A message nothing answered (no reply and no tool call) is flagged
+`UNANSWERED`. The newest message of a session that is working now is
+`working`.
+
+The tool reads further back than the newest part of the transcript that
+`session_context` sees. The host lists every prompt in the file, with where
+its record starts and when it was written, and muster reads each older
+prompt inside `since` from that position, within bounds. The bounds are a
+number of reads per call and per session, and a number of bytes per read and
+per turn. A turn cut by a bound has `partial_read`, and its counts are lower
+bounds. Prompts no read reached are counted in the session's note. A host
+too old to send a prompt's record start is read from the end of the prompt
+before it instead, and one too old to send the time is read without skipping
+prompts older than `since`.
+
+`since` says where to start: a time, or a duration back from now (`6h`).
+Paging works as it does for the session lists: every answer returns a
+`next_cursor`, and passing it back as `cursor` (instead of `since`)
+continues after that page. A page stops at a size cap and holds at most
+`per_session` messages of one session. That session's other messages wait
+for the next page, and the other sessions' messages still come on this one.
+Either way the page sets `more`, and the next page returns the rest, with
+nothing missed or repeated. Keeping the last `next_cursor` and passing it
+later returns only what is new. A message that arrives later with an earlier
+time is not picked up by that cursor; a host that comes back online with an
+old session is one example.
+
+Every answer has a `coverage` line saying what it read and what it did not:
+the number of sessions read, the owner's offline hosts and how many windows
+each has, the number of other sessions with activity in the window that were
+not read (ended, closed, on an offline host, replaced in their window, or idle
+for more than 24 hours; counted from session focus history, at most 4 days
+back), and live sessions past the 40-session limit.
+
+An opencode session is read from its recent history only. Its host numbers
+the lines of what it sends rather than giving positions in a file, so there
+is nowhere to resume an older read. Its older prompts are counted in the
+session's note.
+
 ## Routing rules and what the chief costs
 
 Every plugin message the chief handles is a turn. When it routes or settles a
@@ -1316,6 +1379,43 @@ any other `opencode` process as unaccounted. So a gate is released, or a
 `route_many` passes `owner_asked`, only while every other session in the pod,
 opencode ones included, is idle. A turn you type in an opencode session can
 pass it too, under the same rule.
+
+**Its Terminal.** The chat's ⋯ menu opens its Terminal: the real opencode
+TUI, attached to the chat's own `opencode serve`, and you can type into it.
+muster asks `ccd` to start it (`POST /v1/opencode/terminal`; a chief image that
+predates it answers `404` and the Terminal says so), which also starts the
+chat's server if it was stopped; `ccd` runs it in tmux `oc-<lane>`, about
+150–185 MB, only while someone needs it:
+
+- it is stopped with its server (at the cap, a pod restart, a crash), because
+  a new server has a new port and password the TUI cannot follow, and after
+  5 minutes with no Terminal attached. The next open starts it again.
+- A turn you type there is stored in the chat (read from `ccd`'s
+  `GET /v1/opencode/turns` while the Terminal is open and for up to ten minutes
+  after, while it is still answering), its line marked **Typed in the
+  Terminal**. It is never quoted as your covering words, because it did not
+  come through muster's chat.
+- Typed while muster's own turn runs, your message joins that run (opencode
+  has no per-client lock). muster's reply then holds only what came before
+  your message, and the rest is the Terminal turn's. A turn sent from the chat
+  while a Terminal turn is running waits for it, then runs and answers on its
+  own. Only if the Terminal turn outlasts three quarters of the turn budget is
+  it refused, with nothing sent ("try again when it has finished").
+- A turn typed there that muster has not read yet when the session's server
+  stops (the cap evicting it, a pod restart) reaches the chat the next time
+  its Terminal is opened (opencode keeps the conversation on disk). It is
+  missed for good if more than 200 messages follow it before that read. While
+  a Terminal is open the reads are every 3 seconds.
+- **Esc** in the TUI interrupts the running turn, muster's included. That turn
+  ends at once as interrupted, and the next one runs normally.
+- The TUI counts as the session's own process for `owner_asked`, and the
+  session counts as working while any session on its server runs (the TUI can
+  open another). Such a session is never stopped to make room at the cap.
+- A Terminal cannot leave the chat it opened: muster's attach gives that tmux
+  session a key table that binds nothing and no prefix key, so tmux's own keys
+  (switching sessions, its command prompt) reach the program as text. This
+  holds for every client of that session, one attached by hand in the pod
+  included.
 
 **When the budget is spent.** Before each turn muster checks the caps. When
 they leave no room, nothing is sent: the chat shows a card with what your
@@ -1606,7 +1706,7 @@ Monday", "run the release-notes officer now", "move its pass to 10:00" or
 | tool | arguments | what it does |
 |---|---|---|
 | `chief_officers_list` | — | your own officers, with each one's id, status, where it runs and `can_change` |
-| `chief_officer_read` | `officer`, `section?` (`status`, `items`, `outcomes`, `chat`, `asks`, `drafts`, `outreach`, `refusals`, `budget`, `schedules`) | the officer as its page shows it: status, open queue items, its questions to you, its pending drafts (exact text and media) and outreach batch, refusals waiting on you, today's spend against its budget, its schedules, its recent outcomes (What it did) and **your** chat with it |
+| `chief_officer_read` | `officer`, `section?` (`status`, `items`, `outcomes`, `chat`, `asks`, `drafts`, `outreach`, `refusals`, `budget`, `schedules`, `charter`, `all`) | with no `section`, a short **digest**: status, what it does (its charter's summary), how many asks, drafts, outreach batches and refusals wait on you, its open item count, today's spend, its schedules in plain words ("pass: Mondays at 09:00 UTC, next …") and its last five outcomes, one line each. A `section` is that part as its page shows it (open items at most 30, the rest counted in `items_more`; chat messages cut at 2,000 characters); `charter` is its full instructions; `all` is every part at once |
 | `chief_officer_message` | `officer`, `message`, `wait_seconds?` (default 60, at most 120) | sends it a message as a turn of **your own** chat with it, and returns its reply (a slower one is read later with `chief_officer_read` `section: chat`) |
 | `chief_officer_control` | `officer`, `action`: `pause`, `resume` or `run_now` | the page's Pause, Resume and Run now — but the chief's Run now is **held by the daily budget**: refused while today's budget is spent (you can still run it, or raise its cap, on its page), and filed as the officer's ordinary work |
 | `chief_officer_schedule` | `officer`, `action`: `list`, `put` or `delete`, `name?` (default `pass`), `cron?` (five fields, UTC), `enabled?` | lists, adds or changes a schedule, or deletes a **pass** schedule (the kind the page adds; any other is changed on the page) |
@@ -1734,8 +1834,7 @@ a session is open, so a refresh never closes what you opened.
 jev_label}` for an open stop, `prs` `[{repo, number, state, head_sha12}]` for a
 mirrored session, and for a stopped session
 `last_owner_message_at` and `chief_texts_since_owner` (how many of muster's
-texts it has had since your last message to it). Its sizes and its fence are
-unchanged.
+texts it has had since your last message to it). Its fence is unchanged.
 
 Nothing in the digest acts on a session.
 

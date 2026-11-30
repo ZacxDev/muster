@@ -60,6 +60,7 @@ func TestTheFeatureRegistryPinsItsIDs(t *testing.T) {
 // entry (as one that turns it on, or one of its settings).
 var featureLedgerExempt = map[string]string{
 	envDatabaseFile:           "a _FILE twin (secretfiles.go): where its variable's value is read from, so it belongs to whatever that variable belongs to, and gates nothing of its own",
+	envStateDir:               "where the boot keeps the secrets it generates (bootsecrets.go): the sign-in password, hook token and push keys each belong to their own variable's feature, and the directory gates nothing of its own",
 	envUIPasswordFile:         "a _FILE twin (secretfiles.go): where its variable's value is read from, so it belongs to whatever that variable belongs to, and gates nothing of its own",
 	envHookTokenFile:          "a _FILE twin (secretfiles.go): where its variable's value is read from, so it belongs to whatever that variable belongs to, and gates nothing of its own",
 	envVAPIDPublicKeyFile:     "a _FILE twin (secretfiles.go): where its variable's value is read from, so it belongs to whatever that variable belongs to, and gates nothing of its own",

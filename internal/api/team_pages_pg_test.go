@@ -502,8 +502,8 @@ func TestAMemberRespondsFromTheOwnerViewAsThemselves(t *testing.T) {
 }
 
 // TestEveryPageRouteHasATeamRule is teamPageRoutes' ledger: every route in
-// routes.golden whose pattern names a page ("pages/{id}") has a rule, and
-// every rule is a registered route.
+// routes.golden whose pattern names a page ("/pages/{id}", under any prefix)
+// has a rule, and every rule is a registered route.
 func TestEveryPageRouteHasATeamRule(t *testing.T) {
 	b, err := os.ReadFile("testdata/routes.golden")
 	if err != nil {
@@ -517,7 +517,9 @@ func TestEveryPageRouteHasATeamRule(t *testing.T) {
 			continue
 		}
 		registered[l] = true
-		if strings.Contains(l, " /pages/{id}") {
+		// Under ANY prefix: /api/pages/{id}/… and /mirror/pages/{id}/… name a
+		// page as much as /pages/{id}/… does.
+		if strings.Contains(l, "/pages/{id}") {
 			named = append(named, l)
 		}
 	}

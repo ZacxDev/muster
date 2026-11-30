@@ -21,11 +21,16 @@ const TerminalSizeTimeout = 3 * time.Second
 // that shows it exactly (agents.TerminalSizeCommand). Zero means unknown — no
 // session yet, a driver that cannot exec, a slow pod — and the attach then
 // proceeds exactly as it did before the no-shrink rule.
-func (a *Adapter) windowSize(ctx context.Context, ref provision.Ref) termsize.Size {
+func (a *Adapter) windowSize(ctx context.Context, ref provision.Ref, lane agents.TerminalLane) termsize.Size {
 	qctx, cancel := context.WithTimeout(ctx, TerminalSizeTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	if err := provision.Exec(qctx, a.driver, ref, agents.TerminalSizeCommand(termsize.TmuxWindowFormat), strings.NewReader(""), &out, io.Discard); err != nil {
+	cmd, err := agents.TerminalSizeCommand(termsize.TmuxWindowFormat, lane)
+	if err != nil {
+		a.log.Printf("agents: terminal %s: window size unknown (%v)", ref.Name, err)
+		return termsize.Size{}
+	}
+	if err := provision.Exec(qctx, a.driver, ref, cmd, strings.NewReader(""), &out, io.Discard); err != nil {
 		a.log.Printf("agents: terminal %s: window size unknown (%v); the browser's size is used as asked", ref.Name, err)
 		return termsize.Size{}
 	}

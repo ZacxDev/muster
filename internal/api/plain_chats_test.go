@@ -374,8 +374,8 @@ func TestARoutedBlockReadsBackWhatTheRendererWrote(t *testing.T) {
 	const id = "rt_8f51ffceb101b6c0faaf3b9b"
 	prReview := msg
 	prReview.PRHeadSHA = "0123456789abcdef0123456789abcdef01234567"
-	hqReview := prReview
-	hqReview.OneWay = true
+	noMailReview := prReview
+	noMailReview.OneWay = true
 	msgWant := func(via plugins.RoutedVia) plugins.RoutedBlock {
 		return plugins.RoutedBlock{Via: via, RouteID: id, Kind: plugins.RoutedKindMessage, Source: "Agent mail", Subject: "Retry policy", Body: "Could you log each retry?\nThanks"}
 	}
@@ -390,7 +390,7 @@ func TestARoutedBlockReadsBackWhatTheRendererWrote(t *testing.T) {
 		"message, rule":   {renderRoutedMessageBy(routedByRule, msg, p, m, nonce), msgWant(plugins.RoutedViaRule)},
 		"redraft":         {renderRedraftMessage(msg, p, m, "earlier", "too long", nonce), msgWant(plugins.RoutedViaRedraft)},
 		"PR review":       {renderRoutedMessageBy(routedByPR, prReview, p, m, nonce), msgWant(plugins.RoutedViaPR)},
-		"HQ review":       {renderRoutedMessageBy(routedByPR, hqReview, p, m, nonce), msgWant(plugins.RoutedViaPR)},
+		"no-mail review":       {renderRoutedMessageBy(routedByPR, noMailReview, p, m, nonce), msgWant(plugins.RoutedViaPR)},
 		"task":            {renderRoutedTask(routedByChief, task, n, nonce), plugins.RoutedBlock{Via: plugins.RoutedViaChief, RouteID: id, Kind: plugins.RoutedKindTask, TaskID: 7, Subject: "Log retries", Body: "Every retry should be logged."}},
 	} {
 		got, ok := plugins.ParseRoutedBlock(c.text)

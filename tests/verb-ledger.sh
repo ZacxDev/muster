@@ -70,6 +70,8 @@ asks log
 asks summary
 chief ask
 chief replace
+content-set media
+content-set put
 doctor
 flow cancel
 flow enqueue
@@ -139,7 +141,8 @@ whoami"
 # 52 -> 54: `asks log` and `asks summary` (reading the ask log, docs/asks.md).
 # 54 -> 57: `job list|runs|run` (scheduled host jobs, docs/host-jobs.md).
 # 57 -> 58: `job forget` (forget a job of a host that is gone).
-WANT_COUNT=58
+# 58 -> 60: `content-set put|media` (approved content sets, docs/plugins.md).
+WANT_COUNT=60
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.
