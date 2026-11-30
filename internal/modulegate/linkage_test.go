@@ -37,7 +37,7 @@ const modulePath = "github.com/ZacxDev/muster"
 // claim about the IMPORT GRAPH, and an import can be a blank `_` import that
 // executes nothing. What would this test still accept? A cmd/ package that
 // imports internal/api and never calls Handler; one that builds a Server and
-// never listens. TestTheServerListensAndServesHealth in cmd/muster-server is
+// never listens. TestTheServerListensAndServesHealth in internal/cmd/server is
 // the other half — it drives a real listener on a real port — and the two are
 // only meaningful together. Deleting either leaves a hole the other does not
 // cover.
@@ -54,7 +54,7 @@ const modulePath = "github.com/ZacxDev/muster"
 // lie a reader would trust.
 var notLinkedLedger = map[string]string{
 	"internal/plainscan": "the plain-UI guards' shared scans (top-layer text, setup and address " +
-		"jargon). Imported only by _test.go files in internal/api and cmd/muster-server, so one " +
+		"jargon). Imported only by _test.go files in internal/api and internal/cmd/server, so one " +
 		"definition serves both; no binary needs it.",
 	"internal/dbtest": "the Postgres test harness. It is imported only by _test.go files " +
 		"BY DESIGN — a test fixture that linked into the server binary would ship " +
@@ -75,7 +75,7 @@ var notLinkedLedger = map[string]string{
 		"server would be a way to mint sessions.",
 	"internal/opencodehost/opencodetest": "a fake opencode v2 server (pair tokens signed as upstream signs " +
 		"them, synthetic sessions and messages) for the opencode mirroring tests. Imported only by _test.go files " +
-		"and the browser suite's build-tagged fake host (cmd/muster-mirror's e2emirror build, never shipped): a " +
+		"and the browser suite's build-tagged fake host (internal/cmd/host's e2emirror build, never shipped): a " +
 		"server that mints opencode tokens has no place in muster-mirror.",
 	"internal/agentprovision/worktreetest": "the repository a machine job's worktree is made from in " +
 		"the job tests: an origin, a clone, and a commit carrying hostile agent configuration (hooks and an " +
@@ -167,7 +167,7 @@ var notLinkedLedger = map[string]string{
 	// so in their own text: agentspec's read "THIS ENTRY DISAPPEARING IS THE
 	// SIGNAL THAT 22b LANDED … Do not wire a fake consumer to clear it", and
 	// k8s's read "This entry disappearing is the signal that the seam CLOSED".
-	// What removed them is cmd/muster-server/provisioner.go — it CONSTRUCTS the
+	// What removed them is internal/cmd/server/provisioner.go — it CONSTRUCTS the
 	// Kubernetes driver from a real in-cluster client and hands it to
 	// internal/agentprovision, which builds specs with agentspec.Build. Neither
 	// arrived via a test fixture or a blank import; the deletion of these two
@@ -175,7 +175,7 @@ var notLinkedLedger = map[string]string{
 	//
 	// ⚠ THE LEDGER IS NOT WHERE THE REST OF THAT STEP IS CHECKED. Linkage says
 	// "reachable from a process", nothing more. internal/agentgateway implements the
-	// chat half now and links the same way — through cmd/muster-server. ⚠ THAT IS A
+	// chat half now and links the same way — through internal/cmd/server. ⚠ THAT IS A
 	// CLAIM ABOUT LINKAGE AND NOTHING ELSE, and the list of what it does not cover
 	// is SHORTER now without the point changing. It read: "a chat turn against an
 	// agent this binary PROVISIONED still resolves no address (agentspec declares no
@@ -188,7 +188,7 @@ var notLinkedLedger = map[string]string{
 	// it usable. The KICKOFF it also named ("nothing calls the gateway on the
 	// dispatch path") is closed by internal/agentkickoff; what remains open is a
 	// turn against an instance this binary created ON A CLUSTER, which no in-repo
-	// test can make. See cmd/muster-server/doc_seams.go entry 1. TestBuildingTheKubernetesProvisionerUsesTheRealDriver,
+	// test can make. See internal/cmd/server/doc_seams.go entry 1. TestBuildingTheKubernetesProvisionerUsesTheRealDriver,
 	// TestAnAgentThisBinaryProvisionsResolvesAnEndpoint, the gateway's own wiring
 	// tests and the boot banner's two-tier readback are the parts this gate cannot
 	// be.

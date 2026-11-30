@@ -101,7 +101,7 @@ type Config struct {
 	AllowHTTP bool
 	// NoPromptIndex makes this host behave as one that predates the prompt
 	// index (mirror.Msg.PromptIndex): a fresh view gets its backfill and no
-	// index, and no event names its prompt's place (Event.Line). FOR THE BROWSER SUITE'S OLDER-HOST CASE ONLY (cmd/muster-mirror's
+	// index, and no event names its prompt's place (Event.Line). FOR THE BROWSER SUITE'S OLDER-HOST CASE ONLY (internal/cmd/host's
 	// e2emirror build); no flag sets it.
 	NoPromptIndex bool
 	Logger        *log.Logger
@@ -114,21 +114,21 @@ type Config struct {
 	Catalog *CatalogScanner
 	// NoCatalog makes this host behave as one that predates the catalog
 	// (mirror.Msg.CatalogReport): it advertises none and answers no request.
-	// FOR THE BROWSER SUITE'S OLDER-HOST CASE ONLY (cmd/muster-mirror's
+	// FOR THE BROWSER SUITE'S OLDER-HOST CASE ONLY (internal/cmd/host's
 	// e2emirror build); no flag sets it.
 	NoCatalog bool
 	// NoSubagents makes this host behave as one that predates the subagent
 	// cards (mirror.Msg.SubagentReport): no summaries on a view's stream, none
 	// advertised, no tail request answered. FOR THE OLDER-HOST TESTS ONLY
-	// (cmd/muster-mirror's e2emirror build); no flag sets it.
+	// (internal/cmd/host's e2emirror build); no flag sets it.
 	NoSubagents bool
 	// NoWork makes this host behave as one that predates the live work counts
 	// and identity colours (mirror/work.go): it sends no work and no colors
-	// message. FOR THE OLDER-HOST TESTS ONLY (cmd/muster-mirror's e2emirror
+	// message. FOR THE OLDER-HOST TESTS ONLY (internal/cmd/host's e2emirror
 	// build); no flag sets it.
 	NoWork bool
 	// Previews reports, per tmux window id, what the host's preview side
-	// offers and has open now (mirror/previews.go): cmd/muster-mirror's
+	// offers and has open now (mirror/previews.go): internal/cmd/host's
 	// -preview hands in its previewhost.Host's summary. nil — no -preview, or
 	// previews not (yet) on — sends no previews message, so muster draws no
 	// Preview button. Called on every refresh; it must not block.
@@ -136,7 +136,7 @@ type Config struct {
 	// FakeSpawn, when set, REPLACES the agent spawn (agentspawn.go) with a
 	// fixture's: this host advertises FakeSpawnRuntimes and answers each
 	// agent-spawn with what FakeSpawn returns. FOR THE BROWSER SUITE ONLY
-	// (cmd/muster-mirror's e2emirror build); no flag sets it, and a shipped
+	// (internal/cmd/host's e2emirror build); no flag sets it, and a shipped
 	// build leaves it nil (TestTheShippedBuildSpawnsForReal).
 	FakeSpawn         func(ctx context.Context, dispatch int64, req mirror.AgentSpawnReq) (mirror.AgentSpawned, error)
 	FakeSpawnRuntimes []string

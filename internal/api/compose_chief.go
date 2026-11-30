@@ -23,7 +23,7 @@ import (
 //
 // On the docker compose install the chief runs in the Compose file's `chief`
 // container, which muster configures through a shared volume (the compose
-// provisioner driver; cmd/muster-server composechief.go). That provisioner
+// provisioner driver; internal/cmd/server composechief.go). That provisioner
 // runs ONE instance, the admin's chief, so:
 //
 //   - lifecycle is wired for the chief (the Account switch, Start/Stop, the

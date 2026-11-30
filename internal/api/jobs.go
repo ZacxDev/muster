@@ -1074,7 +1074,7 @@ const JobShutdownTimeout = 5 * time.Second
 // FailOwnJobs fails, with reason interrupted, every job this process accepted
 // and has not finished — queued ones (never sent to the agent) and running
 // ones (whose turn this process is about to abandon) — and returns how many it
-// failed. Called by cmd/muster-server on a graceful shutdown, AFTER the HTTP
+// failed. Called by internal/cmd/server on a graceful shutdown, AFTER the HTTP
 // drain, so no submission can arrive behind it; bounded by timeout overall.
 //
 // 🔴 ONLY THIS PROCESS'S OWN JOBS, NEVER A SWEEP. During a rolling update the
@@ -1190,7 +1190,7 @@ const JobReapInterval = time.Minute
 // RunJobReaper fails abandoned jobs — each past its own deadline
 // (jobs.Store.ReapOverdue) — and dispatches every agent's queued jobs
 // (dispatchQueuedJobs), once immediately, then every interval until ctx ends.
-// It does nothing with no job store. Started by cmd/muster-server.
+// It does nothing with no job store. Started by internal/cmd/server.
 //
 // 🔴 THE PASS AT BOOT IS WHAT RUNS A JOB A CRASH LEFT QUEUED. Its goroutine
 // died with the process; the row is the only thing left of it.

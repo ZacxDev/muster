@@ -10,7 +10,7 @@ import { revealBox } from '../lib/composer';
 // SENDING TO OPENCODE THROUGH ITS API (docs/design/opencode-first-class.md),
 // ON A REAL SERVER (the e2eterm binary, mirror plugin on, a 1 s send-queue
 // idle) AND REAL muster-mirror processes whose fakes are tmux and the opencode
-// server (cmd/muster-mirror/e2eopencode.go). The opted-in host runs with
+// server (internal/cmd/host/e2eopencode.go). The opted-in host runs with
 // -interactive and -opencode-send; its window @2 is LAUNCHER-BOUND (a real
 // launcher record, read by the real resolver), @3 is only title-matched. A
 // second host is -interactive WITHOUT -opencode-send. A message the fake

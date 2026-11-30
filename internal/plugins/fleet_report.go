@@ -17,7 +17,7 @@ import (
 //
 // 🔴 FAIL CLOSED. A session whose working directory is unknown is never
 // described, and a deployment that turns the requests on without naming any
-// prefix refuses to boot (cmd/muster-server) rather than replying with
+// prefix refuses to boot (internal/cmd/server) rather than replying with
 // nothing — or with everything.
 type FleetReportPaths []string
 

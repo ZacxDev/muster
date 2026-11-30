@@ -7,7 +7,7 @@
 // declared configuration (config.go), the reserved agent slugs (slug.go), the
 // HQ client (hq.go), the wake/scale decision and loop (wake.go), and the
 // first message and re-prompt an instance is given (kickoff.go, wake.go). internal/api binds it to agents, the provisioner and the MCP
-// tool registry; cmd/muster-server reads the environment and runs the loop.
+// tool registry; internal/cmd/server reads the environment and runs the loop.
 //
 // 🔴 THE OFFICER TOKEN NEVER LEAVES muster-server. It is read from the
 // server's own environment (MUSTER_OFFICER_TOKEN_<NAME>), held in [Officer]

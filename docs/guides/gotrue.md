@@ -33,7 +33,7 @@ security. [Teams](../features.md#teams) build on it. [auth.md](../auth.md).
 ## Turn it on
 
 1. In the hub's `.env`: `MUSTER_AUTH_MODE=gotrue`, `MUSTER_GOTRUE_URL`,
-   `MUSTER_GOTRUE_JWT_SECRET`, `MUSTER_BROWSER_PORT`, and the client topology:
+   `MUSTER_GOTRUE_JWT_SECRET`, and the client topology:
    `MUSTER_DIRECT_CLIENTS=1` when browsers reach the port directly, or
    `MUSTER_TRUSTED_PROXIES` with `MUSTER_CLIENT_IP_HEADER` for a proxy in front
    (muster refuses to start without one; [auth.md](../auth.md#gotrue)).
@@ -43,12 +43,11 @@ security. [Teams](../features.md#teams) build on it. [auth.md](../auth.md).
    ([features.md](../features.md#accounts) has the lines;
    [configuration.md](../configuration.md#muster-server-sign-in-and-machine-credentials)
    what each requires).
-2. Publish the browser port with a `docker-compose.override.yml` beside
-   `docker-compose.yml`, and point `tailscale serve` at that port instead of the
-   main one ([features.md](../features.md#accounts) shows the file).
-3. `mi_dc up -d --wait --quiet-pull` (INSTALL.md's helper, which reads the
-   override; a `docker compose -f docker-compose.yml` without it drops the
-   browser port).
+2. Point `tailscale serve` at the browser listener's host port instead of the
+   main one: the Compose stack publishes the browser listener already, on this
+   machine only ([features.md](../features.md#reaching-muster)).
+3. `mi_dc up -d --wait --quiet-pull` (INSTALL.md's helper, which also reads a
+   `docker-compose.override.yml` if you added one for GoTrue).
 4. Bind your GoTrue login to the admin:
    `docker compose exec muster /muster-server invite --claim-admin` prints a
    single-use link ([auth.md](../auth.md#setting-up-the-first-admin)). The

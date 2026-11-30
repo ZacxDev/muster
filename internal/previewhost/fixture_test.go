@@ -37,7 +37,7 @@ const fixtureTCP6 = `  sl  local_address                         remote_address 
 const fixtureUID = 1000
 
 // procFixture is a proc root: net/tcp{,6} and, per pid, fd symlinks to its
-// sockets and a stat line (for mirrorhost's reader, in cmd/muster-mirror's
+// sockets and a stat line (for mirrorhost's reader, in internal/cmd/host's
 // test of the seam).
 type procFixture struct {
 	t    *testing.T

@@ -35,8 +35,16 @@ var (
 // systemd units, launchd agents or tmux.
 func TestMain(m *testing.M) {
 	newDoctorSystem = func() doctorSystem { return healthySystem().sys() }
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, f := range afterAllTests {
+		f()
+	}
+	os.Exit(code)
 }
+
+// afterAllTests runs once the whole package has run: the cleanup of what is
+// shared across tests (roles_binary_test.go's built binaries).
+var afterAllTests []func()
 
 // fakeSystem is a scriptable machine.
 type fakeSystem struct {

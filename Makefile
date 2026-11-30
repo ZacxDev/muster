@@ -139,7 +139,7 @@ vet:
 	go vet ./...
 
 # Run the server. Every MUSTER_* name is spelled once, in
-# cmd/muster-server/config.go; DATABASE_URL is required and the binary says so.
+# internal/cmd/server/config.go; DATABASE_URL is required and the binary says so.
 # The server does not start without MUSTER_HOOK_TOKEN; unless the environment
 # sets one, scripts/dev-hook-token.sh makes one once into .dev.env (gitignored,
 # mode 600) and reuses it, refusing an empty or short value. Give the same

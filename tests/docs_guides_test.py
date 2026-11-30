@@ -34,7 +34,7 @@ Static. What it pins:
   a `(#anchor)` link in its Contents table: a section added without a row
   fails. (A row whose anchor is not a heading is a broken link, which
   tests/features_config_test.py's link check fails; the feature registry's
-  ids being headings at all is cmd/muster-server's
+  ids being headings at all is internal/cmd/server's
   TestEveryRegistryIDIsAFeaturesHeading, which reads them from the registry.)
 
 Each check also runs, through the same function, on planted input it must

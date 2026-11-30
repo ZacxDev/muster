@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -19,7 +20,10 @@ import (
 // deployment keeps on its own network.
 //
 // The rule is ONE predicate in two halves, because a request reaches a handler
-// in exactly one of two ways:
+// in exactly one of two ways — and in front of both, a route no browser door
+// opens is refused before any credential is read, so the refusal says nothing
+// about whether the credential was live (browserListenerMachinePrefixes,
+// below):
 //
 //   - THROUGH A DOOR. Every wrapper that authenticates a credential hands the
 //     request on through admit (principal.go), so the door is known there:
@@ -39,6 +43,8 @@ import (
 // with every credential kind on both listeners; TestTheDoorlessLedgerIsEveryRouteWithoutADoor
 // pins the doorless table to the routes that attach no principal, both ways, so a
 // new doorless route cannot be added without a decision here.
+// TestTheBrowserListenerIsNotALiveTokenOracle sends every credential kind, live
+// and dead, to every machine-only route and wants one answer and no lookup.
 //
 // ⚠ THE DOOR HALF FAILS CLOSED AT RUN TIME; THE DOORLESS HALF FAILS CLOSED IN
 // CI. Go cannot say whether a handler will reach admit before it runs, so a
@@ -137,7 +143,9 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 
 	// Machine-only: the mirror hub (it authenticates its own host token,
 	// internal/mirror), a deployment's probe, a plugin pairing itself, and the
-	// officer LLM proxy's catch-all (it serves nothing but a 404).
+	// officer LLM proxy's catch-all (it serves nothing but a 404). All but
+	// /readyz are under a machine prefix too, which refuses them first; the
+	// rows stay so this table decides every doorless route.
 	"GET /mirror/connect":              browserRefused,
 	"POST /mirror/ask":                 browserRefused,
 	"GET /readyz":                      browserRefused,
@@ -227,15 +235,94 @@ func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Requ
 	return true
 }
 
-// browserListenerGate puts the doorless half of the rule in front of mux: on
-// the browser listener, a request whose route has no door is served only when
-// browserListenerDoorlessRoutes grants it. It asks mux itself which pattern the
-// request matches, so the decision is about the exact route mux would run. A
-// route with a door passes through, and admit decides it.
+// --- machine-only routes: refused before any credential is read --------------
+//
+// 🔴 A MACHINE-ONLY ROUTE IS REFUSED ON THE BROWSER LISTENER BEFORE ITS DOOR
+// RUNS, OR THE REFUSAL IS A LIVE-TOKEN ORACLE. admit's door check runs after a
+// wrapper has looked its credential up, and the wrapper answers a credential it
+// cannot find itself: a live agent token on /agent/task met admit's 403, a dead
+// one requireAgentToken's 401 "invalid agent token" (and a server app's token
+// its own 403 naming what it is). Anyone on the public port could tell a live
+// leaked or guessed token from a dead one. So every route no browser door opens
+// is refused here, in front of the mux, with the one refusal, whatever was
+// presented: live, dead, absent or malformed get the same status, body and
+// headers, and no store is read (TestTheBrowserListenerIsNotALiveTokenOracle).
+//
+// admit's door check stays behind this as the run-time backstop for a machine
+// door added outside these prefixes; TestTheMachineRouteTableIsEveryMachineOnlyRoute
+// is what keeps such a route from shipping as an oracle.
+
+// browserListenerMachinePrefixes are the path prefixes every route under which
+// is machine-only: an agent's own token (/agent, /mcp, /connect, /llm), the
+// mirror hub and a mirror host's own routes, plugins and server apps
+// (/plugin/v1) and flow runners (/runner). A prefix matches the path itself and
+// anything below it at a "/" boundary, so /agent does not match /agents and
+// /mirror/ask does not match /mirror/ask-attachments. A route added under one
+// later is refused here by default.
+//
+// ⚠ NOT ALL OF /mirror: /mirror/view and /mirror/terminal (and
+// /mirror/confirm-send) are a signed-in browser's view of a mirrored session.
+var browserListenerMachinePrefixes = []string{
+	"/agent", "/connect", "/llm", "/mcp",
+	"/mirror/connect", "/mirror/ask", "/mirror/ask-attachments", "/mirror/mcp", "/mirror/host", "/mirror/pages",
+	"/plugin/v1", "/runner",
+}
+
+// browserListenerMachineRoutes are the machine-only routes under a prefix the
+// browser shares (/api/), by mux pattern: the service tier's job API, which
+// takes MUSTER_SERVICE_TOKEN and nothing else.
+//
+// ⚠ POST /api/agents IS NOT HERE: an agent-create personal (mst_) token opens
+// it (api_tokens.go, tokenScopeRoutes), and mst_ is a browser credential. Its
+// hook-secret half is refused before the compare (refuseSharedTokenOnBrowserListener).
+var browserListenerMachineRoutes = map[string]bool{
+	"POST /api/jobs":     true,
+	"GET /api/jobs/{id}": true,
+}
+
+// browserMachinePrefix is the machine prefix p is under, or "".
+func browserMachinePrefix(p string) string {
+	for _, pre := range browserListenerMachinePrefixes {
+		if p == pre || strings.HasPrefix(p, pre+"/") {
+			return pre
+		}
+	}
+	return ""
+}
+
+// patternPath is a mux pattern's path: "POST /agent/task" -> "/agent/task".
+func patternPath(pattern string) string {
+	if i := strings.IndexByte(pattern, ' '); i >= 0 {
+		return pattern[i+1:]
+	}
+	return pattern
+}
+
+// browserListenerGate puts the route half of the rule in front of mux: on the
+// browser listener a machine-only route is refused before anything reads a
+// credential (see above), and a request whose route has no door is served
+// only when browserListenerDoorlessRoutes grants it. It asks mux itself which
+// pattern the request matches, so the decision is about the exact route mux
+// would run; the machine prefixes are also matched on the request's own path,
+// so a path mux would redirect or 404 is refused the same way. A route with a
+// browser door passes through, and admit decides it.
 func (s *Server) browserListenerGate(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if viaBrowserListener(r) {
-			if _, pattern := mux.Handler(r); pattern != "" {
+			_, pattern := mux.Handler(r)
+			pre := browserMachinePrefix(r.URL.Path)
+			if pre == "" {
+				pre = browserMachinePrefix(patternPath(pattern))
+			}
+			if pre != "" {
+				s.refuseOnBrowserListener(w, r, "the machine prefix "+pre)
+				return
+			}
+			if browserListenerMachineRoutes[pattern] {
+				s.refuseOnBrowserListener(w, r, "the machine route "+pattern)
+				return
+			}
+			if pattern != "" {
 				if g, doorless := browserListenerDoorlessRoutes[pattern]; doorless && !s.browserServes(g) {
 					s.refuseOnBrowserListener(w, r, "the route "+pattern)
 					return

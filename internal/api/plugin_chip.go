@@ -3,9 +3,9 @@ package api
 import (
 	"context"
 	"html"
+	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
@@ -155,32 +155,27 @@ func windowPagesRef(h mirror.HostView, e mirror.SessionView) pages.SessionRef {
 }
 
 // sessionPages is the pages session x made that ctx's principal may read
-// (the store's row-level security: the viewer's own), newest first; nil with
-// pages off, for an x that names no session, or on a store error (logged).
+// (the store's row-level security: the viewer's own), newest made first; nil
+// with pages off, for an x that names no session, or on a store error
+// (logged). 🔴 IT IS BOTH THE OPEN BUTTON'S COUNT AND THE PAGES TAB'S LIST
+// (readPagesListing, under the session filter), so the badge and the list
+// cannot disagree.
 func (s *Server) sessionPages(ctx context.Context, x pages.SessionRef) []pages.Summary {
+	list, _ := s.readSessionPages(ctx, x)
+	return list
+}
+
+// readSessionPages is sessionPages with its store error (logged).
+func (s *Server) readSessionPages(ctx context.Context, x pages.SessionRef) ([]pages.Summary, error) {
 	if !s.pagesOn() || !x.Valid() {
-		return nil
+		return nil, nil
 	}
 	list, err := s.ext.Pages.SessionPages(ctx, x)
 	if err != nil {
 		s.logger.Printf("pages: a session's pages: %v", err)
-		return nil
+		return nil, err
 	}
-	return list
-}
-
-// sessionPagesView is list as the Pages tab draws it: each page's current
-// version, when it was made — its day in words (ui.PlainWhen, the Pages
-// screens' rule: no timestamp in the top layer) — and whether it is shared,
-// a live link of any kind (pages.Summary.LiveLinks), so someone without an
-// account can open it.
-func sessionPagesView(list []pages.Summary) []ui.SessionPage {
-	now := time.Now()
-	out := make([]ui.SessionPage, 0, len(list))
-	for _, p := range list {
-		out = append(out, ui.SessionPage{ID: p.ID, Title: p.Title, Version: p.CurrentVersion, Shared: p.LiveLinks > 0, Made: ui.PlainWhen(p.CreatedAt, now)})
-	}
-	return out
+	return list, nil
 }
 
 // handlePreviewButton serves GET ui.PreviewButtonPath: a mirrored window's
@@ -230,20 +225,69 @@ func (s *Server) handlePreviewButton(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSessionPages serves GET ui.SessionPagesPath: a mirrored window's
-// Pages tab (ui.SessionPagesList) — its session's pages, the viewer's own,
-// newest first. An unknown window, a team host's, and pages off each answer
-// the empty list.
+// Pages tab — the Pages screen's list (servePagesPanel) with the session
+// filter set to the window the request names. An unknown window, a team
+// host's, and pages off each answer the tab's empty line.
 func (s *Server) handleSessionPages(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
 	q := r.URL.Query()
-	var list []pages.Summary
-	if h, e, listed, _, ok := s.mirrorEntry(r, q.Get("host"), q.Get("session"), q.Get("window")); ok && listed {
-		list = s.sessionPages(r.Context(), windowPagesRef(h, e))
+	s.servePagesPanel(w, r, pagesScope{host: q.Get(pagesHostParam), session: q.Get(pagesSessionParam), window: q.Get(pagesWindowParam)}, ui.SessionPagesPath)
+}
+
+// handleAgentSessionPages serves GET ui.AgentSessionPagesPath: an agent
+// page's Pages tab, the Pages screen's list with the session filter set to
+// the agent; 404 for an agent the viewer does not see.
+func (s *Server) handleAgentSessionPages(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	s.servePagesPanel(w, r, pagesScope{agent: name}, ui.AgentSessionPagesPath(name))
+}
+
+// servePagesPanel answers a session's Pages tab: the Pages screen's list
+// (pagesBody — the same form, chips and rows) with the session filter sc,
+// drawn for the panel (pagesPanel at action, its route). The request's own
+// search, Waiting and maker narrow it; its session filter is sc — or none
+// with all=1, the chip's ✕, which widens the panel's list IN PLACE. A
+// live request (the form's) is answered with the region alone and, unlike
+// the screen's, no address: the page beside it is the chat's. An agent sc
+// that is not the viewer's is a 404.
+func (s *Server) servePagesPanel(w http.ResponseWriter, r *http.Request, sc pagesScope, action string) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if sc.agent != "" {
+		if _, ok := s.agentOfPath(r); !ok {
+			http.NotFound(w, r)
+			return
+		}
 	}
-	if err := ui.SessionPagesList(sessionPagesView(list)).Render(w); err != nil {
-		s.logger.Printf("session pages: render: %v", err)
+	flt := parsePagesFilter(r.URL.Query())
+	// The route's own session, unless its chip's ✕ widened it to every page
+	// (pagesAllParam): the panel then lists them all, as the Pages screen.
+	flt.scope = sc
+	panel := &pagesPanel{action: action, scope: sc, widened: sc.on() && r.URL.Query().Get(pagesAllParam) == "1"}
+	if panel.widened {
+		flt.scope = pagesScope{}
+		_, panel.name, _, _ = s.pagesScopeRef(r, sc)
 	}
+	var l pagesListing
+	if s.pagesOn() {
+		l = s.readPagesListing(r, flt)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	problem := ""
+	if l.listErr {
+		problem = "This session's pages could not be read."
+	} else if l.waitingErr && flt.waiting {
+		problem = "Which pages are waiting on you could not be read."
+	}
+	var out string
+	switch {
+	case pagesListLive(r):
+		region, _ := s.pagesRegion(r.Context(), l, panel)
+		out = problemNode(problem) + region
+	case len(l.list) == 0 && !panel.widened:
+		out = problemNode(problem) + ui.SessionPagesEmpty()
+	default:
+		out = `<div class="flex min-w-0 flex-col gap-2 px-3 py-3" data-session-pages>` + problemNode(problem) + s.pagesBody(r.Context(), l, panel) + `</div>`
+	}
+	_, _ = io.WriteString(w, out)
 }
 
 // agentOfPath is the id of the agent named by r's {name} — the viewer's own
@@ -257,16 +301,6 @@ func (s *Server) agentOfPath(r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	return a.ID, true
-}
-
-// agentPagesOf is the agent named by r's {name} (agentOfPath) and its pages;
-// ok false for none.
-func (s *Server) agentPagesOf(r *http.Request) ([]pages.Summary, bool) {
-	id, ok := s.agentOfPath(r)
-	if !ok {
-		return nil, false
-	}
-	return s.sessionPages(r.Context(), pages.SessionRef{AgentID: id}), true
 }
 
 // handleAgentOpenButton serves GET ui.AgentOpenButtonPath: an agent page's
@@ -285,22 +319,6 @@ func (s *Server) handleAgentOpenButton(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ui.RenderOpenButton(w, ui.OpenCounts{Pages: len(list), Asks: open, AsksListed: all}); err != nil {
 		s.logger.Printf("open button: render: %v", err)
-	}
-}
-
-// handleAgentSessionPages serves GET ui.AgentSessionPagesPath: an agent
-// page's Pages tab, the agent's pages newest first; 404 for an agent the
-// viewer does not see.
-func (s *Server) handleAgentSessionPages(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	list, ok := s.agentPagesOf(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := ui.SessionPagesList(sessionPagesView(list)).Render(w); err != nil {
-		s.logger.Printf("session pages: render: %v", err)
 	}
 }
 

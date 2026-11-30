@@ -37,7 +37,7 @@ import (
 // lifecycle adapter can implement the seven honestly and the two not at all. If
 // this adapter ever satisfied Gateway, the chat routes would stop refusing at
 // api.requireGatewayProvisioner and start answering 200 over a gateway that does
-// not exist — which is the observable cmd/muster-server/doc_seams.go entry 1
+// not exist — which is the observable internal/cmd/server/doc_seams.go entry 1
 // rejects, and nothing else would notice, because a satisfied interface is
 // silent.
 func TestTheLifecycleAdapterSatisfiesTheConsumerInterface(t *testing.T) {
@@ -65,7 +65,7 @@ func TestTheLifecycleAdapterSatisfiesTheConsumerInterface(t *testing.T) {
 			"assertion is SILENT: it becomes a no-op, so a model change never reaches " +
 			"the running instance and nothing anywhere says so.\n" +
 			"    If dropping it is deliberate, invert this assertion and say why here; do " +
-			"not delete it. See cmd/muster-server/doc_seams.go entry 3.")
+			"not delete it. See internal/cmd/server/doc_seams.go entry 3.")
 	}
 
 	// Credential rotation (team_admin.go) type-asserts for CredentialRotator in

@@ -16,7 +16,7 @@ import (
 //
 // 🔴 WHAT THIS EXISTS TO PREVENT IS A STALE `false`, NOT A MISSING FEATURE.
 // agentprovision.KickoffDeliveryWired is the second conjunct of the predicate
-// cmd/muster-server hands the lifecycle adapter: a kickoff is deliverable only if
+// internal/cmd/server hands the lifecycle adapter: a kickoff is deliverable only if
 // this process can reach a gateway AND something in this module CALLS one when a
 // dispatch asks for a first turn. The first conjunct is a runtime value
 // (`gw != nil`); the second is a fact about the module's own call graph, so it is
@@ -47,7 +47,7 @@ import (
 //
 // ⚠ WHAT THIS GATE CANNOT SEE: whether the deliverer is STARTED. A deliverer that is
 // built and never run, or never built, satisfies this ledger while every dispatch is
-// accepted and nothing is delivered. cmd/muster-server's
+// accepted and nothing is delivered. internal/cmd/server's
 // TestADeliverableAdapterAlwaysComesWithARunningDeliverer is the guard for that.
 //
 // ⚠ WHAT THIS CANNOT SEE, STATED SO A CLEAN VERDICT IS READ AT ITS REAL WIDTH: a
@@ -193,7 +193,7 @@ func (impl) RecordKickoffDelivery(id int64, pod string) error { return nil }
 		t.Errorf("SOMETHING IN THIS MODULE NOW DELIVERS A KICKOFF AND "+
 			"agentprovision.KickoffDeliveryWired IS STILL false.\n"+
 			"  call site(s): %s\n"+
-			"    Flip that constant to true. Until you do, cmd/muster-server tells the "+
+			"    Flip that constant to true. Until you do, internal/cmd/server tells the "+
 			"lifecycle adapter a kickoff is undeliverable, and every Dispatch asking for a "+
 			"first turn is REFUSED — including the ones your new call site would have "+
 			"delivered. Re-read agentprovision.KickoffRefusalReason while you are there: it "+
@@ -202,7 +202,7 @@ func (impl) RecordKickoffDelivery(id int64, pod string) error { return nil }
 	}
 	t.Errorf("agentprovision.KickoffDeliveryWired is true and NOTHING IN THIS MODULE CALLS " +
 		"a kickoff-delivery writer.\n" +
-		"    That constant is what lets cmd/muster-server tell the lifecycle adapter a " +
+		"    That constant is what lets internal/cmd/server tell the lifecycle adapter a " +
 		"kickoff is deliverable, which SKIPS agentprovision's pre-create refusal. With no " +
 		"deliverer behind it, a Dispatch click creates a Deployment, a ServiceAccount, a " +
 		"namespace and a Secret holding a freshly-minted token, clones the repository into " +

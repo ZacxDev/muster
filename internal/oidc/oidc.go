@@ -11,7 +11,7 @@
 // No trailing-slash forgiveness, no case folding: a provider that answers with
 // another issuer is a different provider (OIDC Discovery §4.3, OIDC Core
 // §3.1.3.7 step 2). Discover refuses the mismatch (ErrIssuerMismatch), and
-// cmd/muster-server refuses to boot on it.
+// the server (internal/cmd/server) refuses to boot on it.
 //
 // 🔴 ONLY ASYMMETRIC SIGNATURES, AND THE ALGORITHM IS CHOSEN BY MUSTER. The
 // id_token's `alg` must be one of SupportedAlgs (ES256, RS256) AND one the
@@ -147,7 +147,7 @@ func New(cfg Config) (*Provider, error) {
 }
 
 // checkIssuer: an https URL with a host and no query or fragment. A loopback
-// http issuer is allowed for tests (httptest); cmd/muster-server separately
+// http issuer is allowed for tests (httptest); internal/cmd/server separately
 // requires https.
 func checkIssuer(iss string) error {
 	u, err := url.Parse(iss)

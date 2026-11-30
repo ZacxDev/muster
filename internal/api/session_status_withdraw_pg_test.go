@@ -317,7 +317,7 @@ func TestAWaitingEpisodeIsNotTheStatusHooks(t *testing.T) {
 }
 
 // TestTheStatusHookStillRunsTheAskLog: the composed hook (MirrorStatusChanged,
-// what cmd/muster-server installs) still feeds the ask log — its two named
+// what internal/cmd/server installs) still feeds the ask log — its two named
 // opencode asks are logged through it, as through AskLogMirrorChanged.
 func TestTheStatusHookStillRunsTheAskLog(t *testing.T) {
 	pool := askLogPool(t)

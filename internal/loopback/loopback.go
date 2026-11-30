@@ -10,7 +10,7 @@
 // machine, and every caller keeps refusing it.
 //
 // One rule, one place: the mirror's URL checks (internal/mirrorhost,
-// cmd/muster-mirror), the CLI's doctor (cmd/muster) and the server's cookie
+// internal/cmd/host), the CLI's doctor (cmd/muster) and the server's cookie
 // policy (internal/api) all ask this package, so they cannot disagree about
 // which addresses count.
 //

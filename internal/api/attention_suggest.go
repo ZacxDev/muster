@@ -97,7 +97,7 @@ func (s *Server) startAskSuggestions(a attention.Ask) {
 }
 
 // WaitForAskSuggestions waits for every ask-suggestion generation this server
-// started: the tests, and cmd/muster-server's shutdown, which bounds it
+// started: the tests, and internal/cmd/server's shutdown, which bounds it
 // (askSuggestDrainTimeout) before the push drain.
 func (s *Server) WaitForAskSuggestions() { s.attention.suggesting.Wait() }
 

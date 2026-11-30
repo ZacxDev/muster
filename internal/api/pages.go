@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,11 +21,13 @@ import (
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/sessionname"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/theme"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 
+	"github.com/jackc/pgx/v5"
 	g "maragu.dev/gomponents"
 )
 
@@ -811,136 +814,332 @@ func (s *Server) handlePagesList(w http.ResponseWriter, r *http.Request) {
 // TestThePagesScreensArePlain holds both to it.
 
 func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code int, problem string) {
-	list, err := s.ext.Pages.Pages(r.Context())
-	if err != nil {
-		s.logger.Printf("pages: list: %v", err)
+	l := s.readPagesListing(r, parsePagesFilter(r.URL.Query()))
+	if l.listErr {
 		problem = "The pages could not be read."
 	}
-	shared, serr := s.ext.Pages.ShareLinks(r.Context())
-	if serr != nil {
-		s.logger.Printf("pages: list: share links: %v", serr)
+	if l.waitingErr && l.flt.waiting && problem == "" {
+		problem = "Which pages are waiting on you could not be read."
 	}
-	// The search and the filters (pages_search.go). candidates is what the
-	// filter chooses from: the list, and — for a number whose page the list's
-	// cut (pages.ListLimit) left out — that page, read by id under the same
-	// row-level security, so "its page first" holds for every page.
-	flt := parsePagesFilter(r.URL.Query())
-	candidates := list
-	if flt.id > 0 && len(list) > 0 && !slices.ContainsFunc(list, func(p pages.Summary) bool { return p.ID == flt.id }) {
-		if p, perr := s.ext.Pages.Summary(r.Context(), flt.id); perr == nil {
-			candidates = append(slices.Clone(list), p)
-		} else if !errors.Is(perr, pages.ErrNotFound) {
-			s.logger.Printf("pages: list: page %d: %v", flt.id, perr)
-		}
-	}
-	// Which of them wait on the reader: one query over their ids alone.
-	var waitingOn map[int64]bool
-	if len(candidates) > 0 {
-		ids := make([]int64, 0, len(candidates))
-		for _, p := range candidates {
-			ids = append(ids, p.ID)
-		}
-		var werr error
-		if waitingOn, werr = s.ext.Pages.Waiting(r.Context(), ids); werr != nil {
-			s.logger.Printf("pages: list: waiting: %v", werr)
-			if flt.waiting && problem == "" {
-				problem = "Which pages are waiting on you could not be read."
-			}
-		}
+	ctx := r.Context()
+	if pagesListLive(r) {
+		// The form's live request: the region alone, and the address the
+		// page now shows (htmx replaces the history entry: no new one).
+		region, _ := s.pagesRegion(ctx, l, nil)
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		// The rows' Share carries each page's live link.
+		h.Set("Cache-Control", "no-store")
+		h.Set("HX-Replace-Url", l.flt.href())
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, problemNode(problem)+region)
+		return
 	}
 	// The screen's one explanation, behind the ⓘ beside its heading: who can
 	// see a page, and the Account setting that lets agents share at once.
 	acct := `<a href="` + accountPath + "#" + pagesAgentShareID + `" class="text-accent underline">Account</a>`
 	how := "An agent asks you before a link goes live. You can let your agents share without asking, on " + acct + "."
-	if s.pageAgentShareOn(r.Context(), requestOwner(r.Context())) {
+	if s.pageAgentShareOn(ctx, requestOwner(ctx)) {
 		how = "You let your agents share without asking: an agent's link goes live at once; you are told, and can revoke it (" + acct + ")."
 	}
-	ctx := r.Context()
-	// A team's pages (0165) are in the list beside the person's own, each
-	// marked with its team's name.
-	var teamIDs []int64
-	seen := map[int64]bool{}
-	for _, p := range candidates {
-		if memberOnTeamPage(ctx, p.Page) && !seen[p.OwnerID] {
-			seen[p.OwnerID] = true
-			teamIDs = append(teamIDs, p.OwnerID)
-		}
-	}
-	teams := s.teamNames(ctx, teamIDs)
 	var b strings.Builder
 	b.WriteString(`<section class="flex flex-col gap-3" data-testid="pages-page">
 <div class="flex items-center gap-1"><h1 class="text-lg font-semibold text-fg">Pages</h1>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "pages-about", Label: "About pages", Heading: "Pages",
-			Lead:  "Pages your agents made. Only you can see a page until you share it; then anyone with its link can open it, without signing in. Share gives you the page's link to send." + teamPagesLead(len(teamIDs) > 0),
+			Lead:  "Pages your agents made. Only you can see a page until you share it; then anyone with its link can open it, without signing in. Share gives you the page's link to send." + teamPagesLead(len(l.teamIDs) > 0),
 			Extra: g.Raw(`<p class="text-sm text-fg2">` + how + `</p><p class="text-sm text-fg2" data-pages-waiting-about>` + pagesWaitingAbout + `</p>`)}) + `</div>
 `)
-	// The list region: the rows the filter keeps, and — while a filter is on
-	// — how many, or that none matches, with the way back to the whole list.
-	var rows strings.Builder
-	var keptPages []pages.Summary
-	// The chip's number counts PAGES waiting, over the list as drawn.
-	waiting := 0
-	for _, p := range list {
-		if waitingOn[p.ID] {
-			waiting++
-		}
-	}
-	for _, p := range candidates {
-		if flt.keep(p, pageMakerName(p.Creator.Label, p.Creator.MirrorHost), waitingOn[p.ID]) {
-			keptPages = append(keptPages, p)
-		}
-	}
-	// A number's own page first (pages_search.go).
-	keptPages = flt.ordered(keptPages)
-	kept := len(keptPages)
-	for _, p := range keptPages {
-		maker := pageMakerName(p.Creator.Label, p.Creator.MirrorHost)
-		v := ui.PageRowView{ID: p.ID, Title: p.Title, Maker: maker, Updated: p.UpdatedAt, Now: s.now(),
-			Versions: p.Versions, Current: p.CurrentVersion, Pending: p.Pending, Replies: p.Responses, Live: p.LiveLinks > 0, Reusable: s.ext.Pages.LinksReusable(),
-			NoRevoke: !pageRevocable(ctx, p.Page)}
-		if memberOnTeamPage(ctx, p.Page) {
-			v.TeamID, v.Team = p.OwnerID, teamPageLabel(teams[p.OwnerID])
-		}
-		if l := shared[p.ID]; l.Token != "" {
-			v.ShareURL = s.pageLinkURL(l)
-		}
-		_ = ui.PageRow(v).Render(&rows)
-		rows.WriteString("\n")
-	}
-	region := ""
-	if flt.on() && len(list) > 0 {
-		region = ui.PagesFilterStatusHTML(kept, pagesPath) + "\n"
-	}
-	if kept > 0 {
-		region += `<ul class="flex flex-col divide-y divide-line" data-testid="pages">
-` + rows.String() + `</ul>
-`
-	}
-	if pagesListLive(r) {
-		// The form's live request: the region alone, and the address the
-		// page now shows (htmx replaces the history entry: no new one).
-		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		// The rows' Share carries each page's live link.
-		h.Set("Cache-Control", "no-store")
-		h.Set("HX-Replace-Url", flt.href())
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, problemNode(problem)+region)
-		return
-	}
 	b.WriteString(problemNode(problem))
-	if len(list) == 0 && problem == "" {
+	// Scoped, the form is drawn even over an empty list: its chip is the
+	// way back to every page.
+	if len(l.list) == 0 && problem == "" && !l.flt.scope.on() {
 		b.WriteString(`<p class="text-sm text-fg2" data-pages-empty>No pages yet.</p>
 `)
 	}
-	if len(list) > 0 {
-		b.WriteString(ui.PagesFilterFormHTML(pagesPath, ui.PagesFilterView{Q: flt.q, Waiting: flt.waiting, WaitingCount: waiting, By: flt.by, Makers: pageMakers(list)}) + "\n" +
-			ui.PagesListRegionHTML(region) + "\n" + ui.PagesSearchScriptHTML())
+	if len(l.list) > 0 || l.flt.scope.on() {
+		b.WriteString(s.pagesBody(ctx, l, nil) + "\n" + ui.PagesSearchScriptHTML())
 	}
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: each row's Share carries its page's live link, a bearer
 	// capability, so the screen loads no telemetry (ui.NavDocumentView.Secret).
 	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String(), navWide)
+}
+
+// pagesPanel is the Pages list's mode in a session's Open panel (its Pages
+// tab, handleSessionPages): action is the panel's own route, where its form's
+// live requests go. nil is the Pages screen. It changes the CHROME — the
+// form's action and Enter, "See in Pages", no address change — and the rows
+// only by Embed (ui.PageRowEmbedAttrs): one list, one row, two places.
+//
+// scope is the route's session and name its name in words; widened: its
+// chip's ✕ has been followed, so the panel lists every page and draws the
+// way back (back).
+type pagesPanel struct {
+	action  string
+	scope   pagesScope
+	name    string
+	widened bool
+}
+
+// withScope is l's filter with the panel's session: the panel's routes read
+// it from their own address.
+func (p *pagesPanel) withScope(l pagesListing) pagesFilter {
+	f := l.flt
+	f.scope = p.scope
+	return f
+}
+
+// widen is the panel's chip's ✕ for l (ui PagesFilterView.ScopeWiden):
+// the panel's route for every page (all=1), the search, Waiting and maker
+// kept.
+func (p *pagesPanel) widen(l pagesListing) string {
+	return p.action + "?" + pagesAllParam + "=1&" + p.withScope(l).query()
+}
+
+// back is the widened panel's way back (ScopeBack): the panel's route, the
+// session's list, the other filters kept.
+func (p *pagesPanel) back(l pagesListing) string {
+	return p.action + "?" + p.withScope(l).query()
+}
+
+// pagesListing is what the Pages list draws, read once for a filter: the
+// screen and the Open panel both draw from it (pagesBody, pagesRegion).
+type pagesListing struct {
+	flt pagesFilter
+	// list is what the filters choose from: the viewer's pages (Store.Pages,
+	// cut at pages.ListLimit) or — under a session filter — that session's
+	// (sessionPages: the Open button's own count). candidates is list and,
+	// for a number whose page the cut left out, that page.
+	list, candidates []pages.Summary
+	// scopeFound: the session filter resolved to a session of the viewer's
+	// (false with none set); scopeName is that session's name in words, ""
+	// for none to call it by.
+	scopeFound bool
+	scopeName  string
+	waitingOn  map[int64]bool
+	shared     map[int64]pages.Link
+	teamIDs    []int64
+	teams      map[int64]string
+	// listErr and waitingErr: the list, or which pages wait, could not be
+	// read (logged).
+	listErr, waitingErr bool
+}
+
+// readPagesListing reads the Pages list for flt, as r's viewer.
+func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing {
+	ctx := r.Context()
+	l := pagesListing{flt: flt}
+	if flt.scope.on() {
+		// 🔴 THE SESSION'S OWN PAGES, NEVER Pages() FILTERED (pages_search.go):
+		// the very query the Open button counts. An unresolved filter reads
+		// nothing.
+		var ref pages.SessionRef
+		var serr error
+		ref, l.scopeName, l.scopeFound, serr = s.pagesScopeRef(r, flt.scope)
+		if serr != nil {
+			l.listErr = true
+		}
+		if l.scopeFound {
+			var err error
+			if l.list, err = s.readSessionPages(ctx, ref); err != nil {
+				l.listErr = true
+			}
+			// The Pages screen's order (newest activity first), so the rows'
+			// times read in order; SessionPages answers newest MADE first.
+			sortPagesByActivity(l.list)
+		}
+	} else {
+		var err error
+		if l.list, err = s.ext.Pages.Pages(ctx); err != nil {
+			s.logger.Printf("pages: list: %v", err)
+			l.listErr = true
+		}
+	}
+	shared, serr := s.ext.Pages.ShareLinks(ctx)
+	if serr != nil {
+		s.logger.Printf("pages: list: share links: %v", serr)
+	}
+	l.shared = shared
+	// candidates is what the filter chooses from: the list, and — for a
+	// number whose page the list's cut (pages.ListLimit) left out — that
+	// page, read by id under the same row-level security, so "its page
+	// first" holds for every page. Not under a session filter: a page the
+	// session's own list does not hold is not the session's.
+	l.candidates = l.list
+	if !flt.scope.on() && flt.id > 0 && len(l.list) > 0 && !slices.ContainsFunc(l.list, func(p pages.Summary) bool { return p.ID == flt.id }) {
+		if p, perr := s.ext.Pages.Summary(ctx, flt.id); perr == nil {
+			l.candidates = append(slices.Clone(l.list), p)
+		} else if !errors.Is(perr, pages.ErrNotFound) {
+			s.logger.Printf("pages: list: page %d: %v", flt.id, perr)
+		}
+	}
+	// Which of them wait on the reader: one query over their ids alone.
+	if len(l.candidates) > 0 {
+		ids := make([]int64, 0, len(l.candidates))
+		for _, p := range l.candidates {
+			ids = append(ids, p.ID)
+		}
+		var werr error
+		if l.waitingOn, werr = s.ext.Pages.Waiting(ctx, ids); werr != nil {
+			s.logger.Printf("pages: list: waiting: %v", werr)
+			l.waitingErr = true
+		}
+	}
+	// A team's pages (0165) are in the list beside the person's own, each
+	// marked with its team's name.
+	seen := map[int64]bool{}
+	for _, p := range l.candidates {
+		if memberOnTeamPage(ctx, p.Page) && !seen[p.OwnerID] {
+			seen[p.OwnerID] = true
+			l.teamIDs = append(l.teamIDs, p.OwnerID)
+		}
+	}
+	l.teams = s.teamNames(ctx, l.teamIDs)
+	return l
+}
+
+// pagesScopeRef resolves the session filter sc for r's viewer: the session
+// its pages are listed by and its name in words ("" for none — the chip then
+// says "this session"). found false when sc names no session the viewer has:
+// an agent that is not theirs (Agents.GetByName runs as them), a window none
+// of their hosts lists. The Open panel's routes and /pages resolve it HERE,
+// and only here.
+//
+// err is a read that failed (logged) — not an agent that is not there,
+// which is found false alone — so the list can say it could not be read.
+//
+// 🔴 A WINDOW IS ITS windowPagesRef — its window and the session keys it runs
+// now, never its host alone (pages.SessionRef) — and none on a team host's;
+// a filter that names a host and a session but no window names none.
+func (s *Server) pagesScopeRef(r *http.Request, sc pagesScope) (ref pages.SessionRef, name string, found bool, err error) {
+	if sc.agent != "" {
+		if s.ext.Agents == nil {
+			return pages.SessionRef{}, "", false, nil
+		}
+		a, gerr := s.ext.Agents.GetByName(r.Context(), sc.agent)
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return pages.SessionRef{}, "", false, nil
+		}
+		if gerr != nil {
+			s.logger.Printf("pages: list: the session filter's agent: %v", gerr)
+			return pages.SessionRef{}, "", false, gerr
+		}
+		return pages.SessionRef{AgentID: a.ID}, humanName(s.agentName(r.Context(), a)), true, nil
+	}
+	// The window is NAMED, never resolved from its session: mirrorEntry
+	// would take a session's active window, which changes under a link.
+	if sc.window == "" {
+		return pages.SessionRef{}, "", false, nil
+	}
+	h, e, listed, _, ok := s.mirrorEntry(r, sc.host, sc.session, sc.window)
+	if !ok || !listed || e.Window == "" {
+		return pages.SessionRef{}, "", false, nil
+	}
+	return windowPagesRef(h, e), humanName(s.mirrorNameUnlessTeamCtx(r.Context(), e)), true, nil
+}
+
+// sortPagesByActivity orders list as Store.Pages does: newest activity
+// (updated_at) first, then the higher id.
+func sortPagesByActivity(list []pages.Summary) {
+	slices.SortStableFunc(list, func(a, b pages.Summary) int {
+		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+}
+
+// humanName is n's text when it is a name a person would call the session by
+// (the session header's stable name, internal/sessionname), "" for a
+// technical fallback (a codename, a slug): the chip then says "this session".
+func humanName(n sessionname.Name) string {
+	if !n.Human() {
+		return ""
+	}
+	return n.Text
+}
+
+// pagesBody is the list's form (search, Waiting, Made by, the session chip)
+// and its region, for the Pages screen (panel nil) or a session's Open panel.
+func (s *Server) pagesBody(ctx context.Context, l pagesListing, panel *pagesPanel) string {
+	region, _ := s.pagesRegion(ctx, l, panel)
+	// The chip's number counts PAGES waiting, over the list as drawn.
+	waiting := 0
+	for _, p := range l.list {
+		if l.waitingOn[p.ID] {
+			waiting++
+		}
+	}
+	v := ui.PagesFilterView{Q: l.flt.q, Waiting: l.flt.waiting, WaitingCount: waiting, By: l.flt.by, Makers: pageMakers(l.list)}
+	if l.flt.scope.on() {
+		v.Scope, v.ScopeClear, v.ScopeFields = ui.PagesScopeLabel(l.scopeName), l.flt.withoutScope().href(), l.flt.scope.fields()
+	}
+	action := pagesPath
+	if panel != nil {
+		action, v.Panel, v.See = panel.action, true, l.flt.href()
+		switch {
+		case panel.widened:
+			// Widened (the ✕): the session's chip, off, is the way back.
+			// The form still names the session (its fields) and widens only
+			// its own live requests (hx-vals): a reload of the tab reads the
+			// fields, so it is the session's list again.
+			v.ScopeFields, v.Vals = panel.scope.fields(), `{"`+pagesAllParam+`":"1"}`
+			v.ScopeOff, v.ScopeBack = ui.PagesScopeLabel(panel.name), panel.back(l)
+		case l.flt.scope.on():
+			v.ScopeWiden = panel.widen(l)
+		}
+	}
+	return ui.PagesFilterFormHTML(action, v) + "\n" + ui.PagesListRegionHTML(region)
+}
+
+// pagesRegion is the list region's contents: the rows the filters keep and —
+// while a search, Waiting or a maker is on (or, on the Pages screen, the
+// session filter) — how many, or that none matches, with the way back. kept
+// is how many rows it draws.
+func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPanel) (region string, kept int) {
+	var keptPages []pages.Summary
+	for _, p := range l.candidates {
+		if l.flt.keep(p, pageMakerName(p.Creator.Label, p.Creator.MirrorHost), l.waitingOn[p.ID]) {
+			keptPages = append(keptPages, p)
+		}
+	}
+	// A number's own page first (pages_search.go).
+	keptPages = l.flt.ordered(keptPages)
+	var rows strings.Builder
+	for _, p := range keptPages {
+		_ = ui.PageRow(s.pageRowView(ctx, l, p, panel != nil)).Render(&rows)
+		rows.WriteString("\n")
+	}
+	// Clear filters: the whole list — in the panel, the session's whole list
+	// (its script loads it there).
+	clear, status := pagesPath, l.flt.on() || l.flt.scope.on()
+	if panel != nil {
+		clear, status = panel.action+"?"+(pagesFilter{scope: l.flt.scope}).query(), l.flt.on()
+	}
+	if status && (len(l.list) > 0 || l.flt.scope.on()) {
+		region = ui.PagesFilterStatusHTML(len(keptPages), clear) + "\n"
+	}
+	if len(keptPages) > 0 {
+		region += `<ul class="flex flex-col divide-y divide-line" data-testid="pages">
+` + rows.String() + `</ul>
+`
+	}
+	return region, len(keptPages)
+}
+
+// pageRowView is page p's row (ui.PageRow) — THE one row builder of the
+// Pages screen and of every session's Pages tab (embed).
+func (s *Server) pageRowView(ctx context.Context, l pagesListing, p pages.Summary, embed bool) ui.PageRowView {
+	v := ui.PageRowView{ID: p.ID, Title: p.Title, Maker: pageMakerName(p.Creator.Label, p.Creator.MirrorHost), Updated: p.UpdatedAt, Now: s.now(),
+		Versions: p.Versions, Current: p.CurrentVersion, Pending: p.Pending, Replies: p.Responses, Live: p.LiveLinks > 0, Reusable: s.ext.Pages.LinksReusable(),
+		NoRevoke: !pageRevocable(ctx, p.Page), Embed: embed}
+	if memberOnTeamPage(ctx, p.Page) {
+		v.TeamID, v.Team = p.OwnerID, teamPageLabel(l.teams[p.OwnerID])
+	}
+	if lk := l.shared[p.ID]; lk.Token != "" {
+		v.ShareURL = s.pageLinkURL(lk)
+	}
+	return v
 }
 
 // teamPageLabel is a team page's mark in the list and on its screen, in

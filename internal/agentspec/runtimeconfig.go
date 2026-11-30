@@ -54,7 +54,7 @@ import (
 //
 // The first is the one that was obvious from the outside: this module is PUBLIC
 // and the runtime's identifier is a denied token, which is why
-// cmd/muster-server's MUSTER_AGENT_GATEWAY_MODEL is configuration rather than a
+// internal/cmd/server's MUSTER_AGENT_GATEWAY_MODEL is configuration rather than a
 // constant ("the value belongs to the IMAGE"). A key path is the same kind of
 // value and belongs in the same place.
 //
@@ -81,7 +81,7 @@ import (
 //
 // ⚠ WHAT (B) COSTS, STATED RATHER THAN GLOSSED: an operator who has not created
 // the ConfigMap gets a BOOT REFUSAL instead of a working deployment, and the
-// refusal is the whole point — see cmd/muster-server's validateProvisioner. The
+// refusal is the whole point — see internal/cmd/server's validateProvisioner. The
 // alternative to a refusal is this defect: a provisioner that comes up healthy
 // and creates crashlooping pods.
 //
@@ -212,7 +212,7 @@ type RuntimeConfig struct {
 //
 // 🔴 IT IS AN AND OF ALL THREE AND NOT A CONVENIENCE. Every caller asks this
 // question once and emits every piece from that one branch, which is what makes a
-// partial install UNEXPRESSIBLE rather than merely discouraged. cmd/muster-server
+// partial install UNEXPRESSIBLE rather than merely discouraged. internal/cmd/server
 // refuses an incomplete bundle at boot, so a partial one should never reach here;
 // this is the second line of that defence, and it fails toward "install nothing",
 // which leaves the pre-existing behaviour rather than a half-written config.

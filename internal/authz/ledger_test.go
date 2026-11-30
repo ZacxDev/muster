@@ -85,11 +85,11 @@ var (
 		// 2b.2): a TEAM host token, minted from the server's shell — which can
 		// already do anything — with the team's audit row in the same
 		// transaction; it mints only for an id that names a team.
-		"cmd/muster-server.mirrorCreateTeamToken",
+		"internal/cmd/server.mirrorCreateTeamToken",
 		// The feature registry's one boolean, at boot (officers O-B round 0):
 		// is any live plugin bound to an officer, deployment-wide. It reads
 		// EXISTS and hands on nothing else.
-		"cmd/muster-server.pluginsBoundAtBoot",
+		"internal/cmd/server.pluginsBoundAtBoot",
 		"internal/agentkickoff.(*Deliverer).Run",
 		"internal/agentstatus.(*Promoter).Run",
 		"internal/api.(*Server).RunTaskReap",
@@ -421,7 +421,7 @@ var (
 	// (TestOnlyTestFilesImportDBTest).
 	operatorLedger = []string{
 		// `muster-server mirror token create|ls|revoke`: the operator's tokens.
-		"cmd/muster-server.runMirrorCLI",
+		"internal/cmd/server.runMirrorCLI",
 		"e2e/seed.run",
 		// The mirror-chat browser spec's own agent + chat (e2e/mkchat): fixture
 		// rows filed under the operator, as the seed's are.

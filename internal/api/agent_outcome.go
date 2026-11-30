@@ -782,7 +782,7 @@ func (s *Server) outcomeRestarted(ctx context.Context, id int64) {
 }
 
 // KickoffOutcomes is the tracker as internal/agentkickoff's OutcomeReporter
-// (cmd/muster-server wires it), and false when nothing is tracked.
+// (internal/cmd/server wires it), and false when nothing is tracked.
 func (s *Server) KickoffOutcomes() (*KickoffOutcomeReporter, bool) {
 	if s == nil || !s.outcomesOn() {
 		return nil, false

@@ -43,7 +43,7 @@ const tr = path.join(dir, sid + '.jsonl');
 // A second Claude Code session in the SAME window's other pane (a split).
 const splitSid = 'bbbbbbbb-' + stamp;
 const trSplit = path.join(dir, splitSid + '.jsonl');
-// The fake host's tmux server (cmd/muster-mirror/e2emirror.go's E2ETmuxSocket),
+// The fake host's tmux server (internal/cmd/host/e2emirror.go's E2ETmuxSocket),
 // as $TMUX names it inside one of its panes.
 const fakeTMUX = '/tmp/muster-e2e-fake-tmux/default,1,0';
 const mcpSecretFile = path.join(dir, 'mcp-secret');

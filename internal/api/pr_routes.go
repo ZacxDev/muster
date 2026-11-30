@@ -264,7 +264,7 @@ type prSessionRow struct {
 // --resume` handle — and the host it ran on.
 //
 // ⚠ IT IS SERVED ONLY WHERE PULL-REQUEST ROUTING IS CONFIGURED. The handler
-// checks only for the store, but cmd/muster-server wires ext.PRSessions only
+// checks only for the store, but internal/cmd/server wires ext.PRSessions only
 // with plugins, MUSTER_SESSION_ROUTING and a non-empty MUSTER_PR_MAIL_SENDERS;
 // anywhere else this answers the feature_disabled 404, as the report does.
 //

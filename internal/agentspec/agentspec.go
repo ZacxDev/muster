@@ -127,7 +127,7 @@ const DefaultImageTag = "latest"
 // the port declared here has to be the gateway's.
 //
 // 🔴 A DEFAULT *WITH* AN OVERRIDE, WHICH IS STRICTLY MORE THAN THE MODEL
-// SENTINEL BESIDE IT GETS, AND THE ASYMMETRY IS THE ARGUMENT. cmd/muster-server's
+// SENTINEL BESIDE IT GETS, AND THE ASYMMETRY IS THE ARGUMENT. internal/cmd/server's
 // config.AgentGatewayModel is configuration and NOT a constant because "the value
 // belongs to the IMAGE" and no default could be right for an image this project
 // has never seen. The port belongs to the image in exactly the same way — so it
@@ -184,7 +184,7 @@ const (
 	// — see internal/agentgateway/runtime.go, whose Bearer() is muster's half of
 	// exactly that formula. The deployment that implements the container half is
 	// not importable from here, so the agreement is held by a test rather than by
-	// the type system: cmd/muster-server's
+	// the type system: internal/cmd/server's
 	// TestTheProvisionedContainerCanDeriveTheBearerMusterSends reproduces the
 	// container's derivation over the built spec's own environment and compares
 	// the two bearers.
@@ -866,7 +866,7 @@ func buildEnv(cfg Config, opts Options) ([]provision.EnvVar, error) {
 // 🔴 IT IS EXPORTED BECAUSE THERE ARE TWO READERS AND THEY MUST NOT DISAGREE,
 // WHICH IS THE ARGUMENT agents.ResolveNamespacePrefix ALREADY WON IN THIS
 // REPOSITORY. buildPorts resolves it to put the number in the spec;
-// cmd/muster-server's boot banner resolves it to PRINT the number an operator
+// internal/cmd/server's boot banner resolves it to PRINT the number an operator
 // will compare against a `kubectl get svc`. Two `if n == 0` branches holding the
 // same literal is how one of them comes to hold a different one — and the
 // observable of that drift is a banner naming a port the cluster does not
@@ -874,7 +874,7 @@ func buildEnv(cfg Config, opts Options) ([]provision.EnvVar, error) {
 //
 // It does NOT range-check: a caller that wants the refusal wants it to name the
 // field it read, and this function does not know which field that was. buildPorts
-// and cmd/muster-server's loadConfig each refuse in their own words.
+// and internal/cmd/server's loadConfig each refuse in their own words.
 func ResolveGatewayPort(port int) int {
 	if port == 0 {
 		return DefaultGatewayPort
@@ -1153,7 +1153,7 @@ func resolvePrimaryModel(a agents.Agent, cfg Config) string {
 // chosen model beats an invisible success on the wrong one.
 //
 // ⚠ OBSERVATIONALLY INERT TODAY, WHICH IS WHY IT IS CHEAP TO STATE NOW: nothing
-// populates Config.ModelFallbacks (cmd/muster-server's agentSpecConfig maps
+// populates Config.ModelFallbacks (internal/cmd/server's agentSpecConfig maps
 // Model but no fallbacks), so production builds carry no fallbacks key either
 // way. The branch exists so that whenever a deployment-wide chain IS wired, it
 // does not quietly acquire authority over an agent whose model was chosen by

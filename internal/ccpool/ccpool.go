@@ -7,7 +7,7 @@
 // The operator has several INDIVIDUAL Pro/Max accounts and runs `claude
 // setup-token` once per account. Each token is one value in muster's own
 // environment (MUSTER_AGENT_CC_TOKEN_<NAME>, named by MUSTER_AGENT_CC_ACCOUNTS —
-// see cmd/muster-server/config.go). This package holds that map and answers
+// see internal/cmd/server/config.go). This package holds that map and answers
 // three questions:
 //
 //   - Select: which account should a NEW claude-code agent use?

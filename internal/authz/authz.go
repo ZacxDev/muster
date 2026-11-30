@@ -209,7 +209,7 @@ const (
 	// it.
 	ViaSystem Via = "system"
 	// ViaOperator is the operator acting OUTSIDE any request: a one-shot write
-	// the process makes on the operator's behalf (cmd/muster-server's boot-time
+	// the process makes on the operator's behalf (internal/cmd/server's boot-time
 	// GitHub connect) or a fixture (e2e/seed). Only Operator sets it.
 	ViaOperator Via = "operator"
 )

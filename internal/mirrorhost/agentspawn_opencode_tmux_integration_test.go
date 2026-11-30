@@ -190,6 +190,37 @@ func TestTmuxASpawnedOpenCodeRunsItsModelAndGetsThePromptAfterTheBind(t *testing
 	}
 }
 
+// TestTmuxAnOpenCodeSpawnInsideMusterRunsTheHostRole: when the host runs as
+// the muster binary's host role (`muster host`, or muster invoked as
+// muster-mirror), its own executable is muster, whose `opencode` is not the
+// launcher: the window must run `<muster> host opencode …`. The stub here
+// behaves as muster does: anything but `host …` is the client's unknown
+// command (exit 2, no bind, the spawn fails); `host opencode …` is the
+// launcher. With LauncherArgs ["host"] (what the role sets) the window gets
+// exactly that argv and the spawn binds.
+func TestTmuxAnOpenCodeSpawnInsideMusterRunsTheHostRole(t *testing.T) {
+	r := newOCRig(t)
+	muster := filepath.Join(r.bin, "muster")
+	writeExec(t, muster, "#!/bin/sh\nd=$(basename \"$PWD\")\n"+
+		"printf '%s\\0' \"$@\" > "+r.recs+"/muster-$d.tmp && mv "+r.recs+"/muster-$d.tmp "+r.recs+"/muster-$d\n"+
+		"[ \"$1\" = host ] || { echo \"muster: unknown command \\\"$1\\\" for \\\"muster\\\"\" >&2; exit 2; }\n"+
+		"shift\nexec "+filepath.Join(r.bin, "mm")+" \"$@\"\n")
+	r.c.cfg.AgentSpawn.MirrorBin = muster
+	r.c.cfg.AgentSpawn.LauncherArgs = []string{"host"}
+	const d = 250
+	w, e := r.spawn(t, d, ocWidgets(mirror.SpawnPreface+" inside muster"))
+	if e != nil {
+		t.Fatalf("a spawn from the muster binary's host role was refused: %+v", e)
+	}
+	argv := r.recOf(t, "muster-"+strconv.Itoa(d))
+	if want := []string{"host", "opencode", "--opencode-bin", filepath.Join(r.bin, "opencode"), "-s", w.AgentSession}; !slices.Equal(argv, want) {
+		t.Fatalf("the muster binary was run with %q; want %q", argv, want)
+	}
+	if ps := r.promptsTo(w.AgentSession); len(ps) != 1 {
+		t.Fatalf("the prompt was admitted %d times; want once (the launcher bound)", len(ps))
+	}
+}
+
 func (r *ocRig) readRec(t *testing.T, name string) []byte {
 	t.Helper()
 	p := filepath.Join(r.recs, name)

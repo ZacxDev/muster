@@ -14,7 +14,7 @@ import (
 // ---------------------------------------------------------------------------
 // THE BEHAVIOURAL HALF OF THE NAMESPACE PAIR.
 //
-// 🔴 cmd/muster-server's TestTheStoredNamespacePrefixIsWhatTheDriverIsConfiguredWith
+// 🔴 internal/cmd/server's TestTheStoredNamespacePrefixIsWhatTheDriverIsConfiguredWith
 // COMPARES A CONFIGURED PREFIX WITH WHERE THE DRIVER PUTS AN INSTANCE; THIS
 // WATCHES A ROW GET WRITTEN. A structural check type-checks past a handler that
 // computes the right namespace and then stores something else —
@@ -127,7 +127,7 @@ func TestTheCreatedAgentRowCarriesTheConfiguredNamespace(t *testing.T) {
 // 🔴 A DEFAULT THAT MAKES FIXTURES CONVENIENT IS ALSO WHAT LETS A PRODUCTION
 // WIRING DROP THE FIELD AND LOOK FINE. Extensions.AgentNamespace resolves an empty
 // prefix to agents.NamespacePrefix — which is the whole reason the ~20
-// struct-literal config fixtures in cmd/muster-server need no update — so an empty
+// struct-literal config fixtures in internal/cmd/server need no update — so an empty
 // prefix beside a wired Agents store and Provisioner is indistinguishable, from
 // the code, from the defect that shipped. defects() is where that becomes loud:
 // /readyz refuses and prints the reason, which is the loudest signal that is not

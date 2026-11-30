@@ -241,23 +241,21 @@ machine's own `http://localhost` address on the main port (a hub without
 Tailscale), the command writes the link on the browser listener's port instead
 and says to set `MUSTER_PUBLIC_URL` there: the main port refuses a browser.
 It assumes each port is published on the same number on the host as in the
-container (the Compose stack's mapping, and the override below); with another
-mapping, set `MUSTER_PUBLIC_URL` to the address the browser opens.
+container (the Compose stack's default mapping); with another mapping
+(`MUSTER_HTTP_PORT`, `MUSTER_BROWSER_HOST_PORT`), set `MUSTER_PUBLIC_URL` to the
+address the browser opens.
 
 ### A GoTrue server beside the Compose stack
 
 The Compose stack ships no GoTrue. This `docker-compose.override.yml`, beside
-`~/muster/docker-compose.yml`, adds one with its own Postgres and publishes the
-browser listener on this machine. It runs the GoTrue image the end-to-end
+`~/muster/docker-compose.yml`, adds one with its own Postgres (the compose file
+publishes the browser listener itself, on `MUSTER_BIND`). It runs the GoTrue image the end-to-end
 tests run (`e2e/gotrue/compose.yml`), and `tests/compose-check.sh` checks it
 parses with the release's compose file and issues the tokens muster accepts.
 
 ```yaml
 services:
   muster:
-    # The browser listener (MUSTER_BROWSER_PORT), on this machine only.
-    ports:
-      - "127.0.0.1:8107:8107"
     depends_on:
       gotrue:
         condition: service_healthy

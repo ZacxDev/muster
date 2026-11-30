@@ -46,6 +46,37 @@ type PageRowView struct {
 	// person's own page.
 	TeamID int64
 	Team   string
+	// Embed: the row is drawn in a session's Open panel (its Pages tab), where
+	// a tap shows the page IN the panel rather than leaving the chat. The row
+	// is otherwise the very same markup; Embed adds exactly the attributes
+	// PageRowEmbedAttrs names to its open link, which the panel's script reads.
+	Embed bool
+}
+
+// PageRowEmbedAttrs are the attributes an Embed row's open link carries and
+// a Pages screen row's does not — the ONLY difference between the two
+// (TestThePanelsPagesTabDrawsThePagesScreensRows strips exactly these and
+// compares the rest byte for byte):
+//   - data-session-page: the page's id, the panel script's click target;
+//   - data-page-embed: the page's owner's view framed in the panel
+//     (SessionPageEmbedPath);
+//   - data-page-version: its current version ("v3"), for the panel's header
+//     chip while the page is open there.
+//
+// The full view the panel's "Open full page" links is the link's own href.
+var PageRowEmbedAttrs = []string{"data-session-page", "data-page-embed", "data-page-version"}
+
+// pageRowEmbed is an Embed row's PageRowEmbedAttrs, in that order; nil for a
+// Pages screen row.
+func pageRowEmbed(v PageRowView) g.Node {
+	if !v.Embed {
+		return nil
+	}
+	return g.Group{
+		g.Attr(PageRowEmbedAttrs[0], strconv.FormatInt(v.ID, 10)),
+		g.Attr(PageRowEmbedAttrs[1], SessionPageEmbedPath(v.ID)),
+		g.Attr(PageRowEmbedAttrs[2], "v"+strconv.Itoa(v.Current)),
+	}
 }
 
 // pageBadges are a row's badges, in order: each only when it says something.
@@ -75,7 +106,8 @@ func pageBadge(text string) g.Node {
 }
 
 // PageRow is one row of the Pages list: the whole row opens the page's own
-// view; its ⋯ (pageRowMenu) holds Share, Details and the link actions.
+// view; its ⋯ (pageRowMenu) holds Share, Details and the link actions. It is
+// the ONE row of both the Pages screen and a session's Open panel (Embed).
 func PageRow(v PageRowView) g.Node {
 	t := pageCardTitle(v.Title)
 	var badges []g.Node
@@ -106,7 +138,7 @@ func PageRow(v PageRowView) g.Node {
 			g.If(len(meta) > 0, g.Text(" · "))}, meta...)
 	}
 	return Li(g.Attr("data-page-id", strconv.FormatInt(v.ID, 10)), Class("flex min-w-0 items-center gap-1 py-1"),
-		A(Href(PageViewPath(v.ID)), hx("hx-boost", "false"), g.Attr("data-page-row-open", ""),
+		A(Href(PageViewPath(v.ID)), hx("hx-boost", "false"), g.Attr("data-page-row-open", ""), pageRowEmbed(v),
 			Class("press flex min-h-[44px] min-w-0 flex-1 flex-col gap-1 rounded-lg px-3 py-2 transition hover:bg-s2"),
 			Span(g.Attr("data-page-title", ""), Class("truncate text-sm font-semibold text-fg"), g.Text(t)),
 			g.If(len(meta) > 0 || len(badges) > 0, Span(Class("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg2"),

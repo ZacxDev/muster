@@ -58,7 +58,7 @@ func (r *spawnRig) onTenant(name string) {
 // server — the one value that routes it to muster: the tenant mirror's MCP
 // endpoint FORWARDS a caller with that $TMUX, while the default mirror's
 // answers it as an outsider (no tools), and the AskUserQuestion hook picks the
-// record whose socket equals it (cmd/muster-mirror's
+// record whose socket equals it (internal/cmd/host's
 // TestTwoTenantsEachQuestionLandsOnItsOwnServer).
 func TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster(t *testing.T) {
 	r := newSpawnRig(t)

@@ -17,7 +17,7 @@ import { createAgent } from '../lib/seed';
 //
 // Against a REAL muster-server (the e2eterm build over the noop driver) with its
 // readiness HOLD armed: every instance reports not-ready until the test creates
-// a file named after it (cmd/muster-server/e2eterm.go). The agent is saved with
+// a file named after it (internal/cmd/server/e2eterm.go). The agent is saved with
 // no note, Started (the Start route the UI posts to), the page is opened while it
 // provisions, and only THEN is the instance released — so the provisioning →
 // running move is made by the shipped status promoter (internal/agentstatus) and

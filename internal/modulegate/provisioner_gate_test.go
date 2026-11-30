@@ -53,13 +53,13 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/agent_dispatch.go (*Server).startReserved dispatchServed()":                1, // agent_dispatch's and dispatch_approve's start
 	"internal/api/task_actions.go (*Server).chiefDispatchDeploymentRefusal dispatchServed()": 1, // agent_dispatch's refusal, the task actions' offer
 	"internal/api/officer_declared.go (*Server).podRuntimeRefusal dispatchServed()":          1, // can a DB-declared officer run in pods (its instances are dispatches)
-	"cmd/muster-server/features.go (*app).featureStatuses Provisioner!=nil":                  2, // Dispatch and Claude Code agents, each in the arm AFTER the ComposeChief one
-	"cmd/muster-server/features.go connectorsStatus Provisioner!=nil":                        1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
+	"internal/cmd/server/features.go (*app).featureStatuses Provisioner!=nil":                2, // Dispatch and Claude Code agents, each in the arm AFTER the ComposeChief one
+	"internal/cmd/server/features.go connectorsStatus Provisioner!=nil":                      1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
 
 	// --- LIFECYCLE: a provisioner is enough (the chief's own, or an agent that exists) ---
-	"cmd/muster-server/features.go (*app).featureStatuses Provisioner==nil":                  1, // the Chief entry: no runtime at all
-	"cmd/muster-server/features.go chiefMissing Provisioner==nil":                            1, // features that act through the chief
-	"cmd/muster-server/main.go (*app).logBanner Provisioner==nil":                            2, // the boot banner's provisioning lines
+	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":                1, // the Chief entry: no runtime at all
+	"internal/cmd/server/features.go chiefMissing Provisioner==nil":                          1, // features that act through the chief
+	"internal/cmd/server/main.go (*app).logBanner Provisioner==nil":                          2, // the boot banner's provisioning lines
 	"internal/api/agent_destroy_tool.go (*Server).toolAgentDestroy Provisioner==nil":         1, // destroy an existing agent (never the chief)
 	"internal/api/end_session.go (*Server).toolEndSessionPropose Provisioner==nil":           1, // propose ending an existing pod agent (never the chief)
 	"internal/api/end_session.go (*Server).acceptEndSession Provisioner==nil":                1, // end it on the owner's tap: destroy, never the chief
@@ -90,11 +90,11 @@ var provisionerGateLedger = map[string]int{
 
 // provisionerGateSites finds every `<x>.Provisioner == nil` / `!= nil` and
 // every call of dispatchServed / lifecycleServed in the non-test files of
-// internal/api and cmd/muster-server, keyed "<dir>/<file> <func> <form>".
+// internal/api and internal/cmd/server, keyed "<dir>/<file> <func> <form>".
 func provisionerGateSites(t *testing.T, root string) map[string]int {
 	t.Helper()
 	out := map[string]int{}
-	for _, dir := range []string{"internal/api", "cmd/muster-server"} {
+	for _, dir := range []string{"internal/api", "internal/cmd/server"} {
 		files, err := filepath.Glob(filepath.Join(root, dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)

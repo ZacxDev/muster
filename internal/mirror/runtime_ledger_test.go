@@ -22,7 +22,7 @@ func runtimeConst(name string) bool {
 // ledgerScope is the mirror surface the ledger reads: the server and host
 // halves, the API and UI that act on mirrored windows, focus keys, and the
 // host binary.
-var ledgerScope = []string{"internal/mirror/", "internal/mirrorhost/", "internal/api/", "internal/ui/", "internal/focus/", "cmd/muster-mirror/"}
+var ledgerScope = []string{"internal/mirror/", "internal/mirrorhost/", "internal/api/", "internal/ui/", "internal/focus/", "internal/cmd/host/"}
 
 // runtimeSites is every occurrence, in the non-test Go source of
 // ledgerScope, of a runtime constant (runtimeConst: mirror.X, or bare inside
@@ -129,7 +129,6 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		t.Fatalf("instrument check: parsed %d source files; is the test running in internal/mirror?", files)
 	}
 	want := []string{
-		"cmd/muster-mirror/opencode_list.go printOpenCode ×1",
 		// The chief's stall nudges judge opencode panes — and only those of the
 		// non-Claude runtimes — by the owner's choice (chief_nudge.go).
 		"internal/api/chief_nudge.go nudgeWindowKey ×1",
@@ -147,6 +146,7 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// here; every other runtime's name comes from its spec. It decides
 		// nothing — it is the turn header's and session_context's word.
 		"internal/api/view_chief.go Server.sessionSubject ×1",
+		"internal/cmd/host/opencode_list.go printOpenCode ×1",
 		"internal/mirror/agentstate.go Hub.AgentState ×1",
 		// The host view's opencode flags: OpenCodeAnswer and OpenCodeSend.
 		"internal/mirror/hub.go Hub.Hosts ×2",

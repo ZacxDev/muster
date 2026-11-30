@@ -206,7 +206,7 @@ type Extensions struct {
 	// the request's own Host.
 	PublicURL string
 	// DatabaseSource names the login the server reached Postgres with at boot
-	// (cmd/muster-server connectDatabase): "DATABASE_URL", or
+	// (internal/cmd/server connectDatabase): "DATABASE_URL", or
 	// "DATABASE_URL_FILE (fallback)" when Postgres refused DATABASE_URL's own
 	// login. GET /api/doctor reports it. "" with no database.
 	DatabaseSource string
@@ -883,7 +883,7 @@ func (e Extensions) defects() []string {
 	// what keeps ~20 struct-literal test fixtures from having to set it — and is
 	// therefore precisely what would let a production wiring omit it and look
 	// fine. The binary always resolves a non-empty prefix
-	// (agents.ResolveNamespacePrefix, from cmd/muster-server's config load), so
+	// (agents.ResolveNamespacePrefix, from internal/cmd/server's config load), so
 	// empty HERE, with agents creatable, can only mean the wiring was dropped.
 	//
 	// ⚠ IT IS GATED ON Provisioner AS WELL AS Agents ON PURPOSE. With no
@@ -901,7 +901,7 @@ func (e Extensions) defects() []string {
 			"nothing places anything with it — so `kubectl -n <what the row says>` returns "+
 			"nothing and reads as \"never provisioned\" while the instance runs one namespace "+
 			"over. That is a shipped defect, not a hypothetical. Set it from the same config "+
-			"value the driver gets: cmd/muster-server passes cfg.AgentNamespacePrefix, which "+
+			"value the driver gets: internal/cmd/server passes cfg.AgentNamespacePrefix, which "+
 			"agents.ResolveNamespacePrefix has already defaulted.")
 	}
 	return out
@@ -920,7 +920,7 @@ func (e Extensions) defects() []string {
 //
 // ⚠ IT IS EXPORTED FOR THE GUARD AS WELL AS THE HANDLER.
 // TestTheStoredNamespacePrefixIsWhatTheDriverIsConfiguredWith calls it from
-// cmd/muster-server and compares the result against the namespace the real
+// internal/cmd/server and compares the result against the namespace the real
 // driver is OBSERVED to create — which is only a claim about the production path
 // if the guard and the handler evaluate the same expression, rather than two
 // copies of it.
@@ -944,7 +944,7 @@ const ProvisionerUnwiredField = "provisionerUnwired"
 //
 // 🔴 THIS EXISTS BECAUSE "REGISTERED AND REFUSES" WAS NOT TRUE, AND THE BOOT
 // BANNER SAID IT ON EVERY START. Measured against the image this tree builds,
-// with Provisioner nil (the only state cmd/muster-server can be in today):
+// with Provisioner nil (the only state internal/cmd/server can be in today):
 // POST /agents answered 200 and rendered a card while the row sat
 // `provisioning` for ever; POST /agents/{id}/start answered 200 with 3,590
 // bytes of card HTML; POST /agents/{id}/stop answered 200; DELETE /agents/{id}
@@ -996,7 +996,7 @@ func (s *Server) requireLifecycleProvisioner(next http.HandlerFunc) http.Handler
 				"error": "this build has no agent provisioner wired, so it cannot " +
 					"provision, start, stop, destroy or stream logs from an agent. " +
 					"This is a declared seam, not an outage and not your credential: " +
-					"see cmd/muster-server/doc_seams.go entry 1.",
+					"see internal/cmd/server/doc_seams.go entry 1.",
 				ProvisionerUnwiredField: true,
 			})
 			return
@@ -1052,7 +1052,7 @@ func (s *Server) requireGatewayProvisioner(next http.HandlerFunc) http.HandlerFu
 				"error": "this build has no agent gateway wired, so it cannot chat " +
 					"with an agent. Provisioning may still work — the two are separate " +
 					"dependencies. This is a declared seam, not an outage and not your " +
-					"credential: see cmd/muster-server/doc_seams.go entry 1.",
+					"credential: see internal/cmd/server/doc_seams.go entry 1.",
 				ProvisionerUnwiredField: true,
 			})
 			return
@@ -1262,7 +1262,7 @@ type Gateway interface {
 	ChatWithTools(ctx context.Context, a agents.Agent, sessionKey, instructions, message string, tools []agents.ToolDef, dispatch agents.ToolDispatch, emit agents.StreamEmit) (string, error)
 }
 
-// AgentKinds is the dispatch side of agent kinds (cmd/muster-server implements it
+// AgentKinds is the dispatch side of agent kinds (internal/cmd/server implements it
 // over internal/ccpool and internal/credentials).
 //
 // 🔴 EVERY ACCOUNT QUESTION IS ASKED FOR AN OWNER. Members bring their own
@@ -1294,7 +1294,7 @@ type AgentKinds interface {
 // owner's Claude accounts can authenticate. "" means usable; a sentence says why
 // not. The chief replacement asks it before deleting anything
 // (chief_replace.go); dispatch does not, because a pin there is an override.
-// cmd/muster-server's kindSet implements it (asserted there).
+// internal/cmd/server's kindSet implements it (asserted there).
 type ClaudeAccountHealth interface {
 	ClaudeAccountAuthFailure(ctx context.Context, owner int64, account string) (string, error)
 }

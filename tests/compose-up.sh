@@ -165,7 +165,11 @@ case " $PHASES " in *" stt "*)
 esac
 
 PROJECT="muster-compose-test-$$-$RANDOM"
-PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+# PORT: the main port's host port; BPORT: the browser listener's.
+read -r PORT BPORT <<<"$(python3 -c 'import socket
+a, b = socket.socket(), socket.socket()
+a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0))
+print(a.getsockname()[1], b.getsockname()[1])')"
 tmp="$(mktemp -d)"
 # sha256 of an empty file: the lock file on the secrets volume.
 EMPTY_SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -174,6 +178,7 @@ cat > "$tmp/env" <<EOF
 MUSTER_IMAGE=$IMAGE
 MUSTER_VERSION=$TAG
 MUSTER_HTTP_PORT=$PORT
+MUSTER_BROWSER_HOST_PORT=$BPORT
 POSTGRES_PASSWORD=pg-$RANDOM$RANDOM
 MUSTER_UI_PASSWORD=$PASSWORD
 MUSTER_HOOK_TOKEN=hook-token-fixture-$RANDOM
@@ -191,7 +196,7 @@ trap 'zero_cleanup; cleanup' EXIT
 
 fail() { echo "FAIL: $1"; dc ps -a || true; dc logs --no-color --tail 40 muster || true; exit 1; }
 
-echo "compose-up: project $PROJECT, port $PORT, image $IMAGE:$TAG"
+echo "compose-up: project $PROJECT, port $PORT, browser port $BPORT, image $IMAGE:$TAG"
 
 # --- the zero-config stack: no .env at all -----------------------------------
 # dz: the compose file as a clone runs it. `env -i` so nothing of this shell
@@ -202,7 +207,7 @@ echo "compose-up: project $PROJECT, port $PORT, image $IMAGE:$TAG"
 # (ZENV names another, for the database-password phase).
 dz() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" DO_NOT_TRACK=1 \
+    MUSTER_IMAGE="$IMAGE" MUSTER_VERSION="$TAG" MUSTER_HTTP_PORT="$PORT" MUSTER_BROWSER_HOST_PORT="$BPORT" DO_NOT_TRACK=1 \
     docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "${ZENV:-/dev/null}" -p "$PROJECT-zero" "$@"
 }
 # Every file on the zero-config stack's secrets volume with its sha256, read
@@ -293,6 +298,25 @@ phase_zero() {
   [ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer not-$hook" "$base/api/doctor")" != 200 ] ||
     zfail "a WRONG hook token opens /api/doctor"
   echo "ok   [zero-config] the generated hook token opens /api/doctor (a wrong one does not)"
+  # The one binary (docs/design/three-components.md, PR 2): the image runs
+  # /muster, and /muster-server and /muster-migrate are symlinks that reach
+  # the same roles by argv[0]. Every path a deployment invokes must answer:
+  # the new spelling, the old one, the migrate init container's, and the
+  # client-only copy agents download, which must refuse the server role.
+  local pw_new roles_out
+  pw_new="$(dz exec -T muster /muster server show-secret ui-password)" || zfail "/muster server show-secret ui-password failed"
+  [ "$pw_new" = "$pw" ] || zfail "/muster server show-secret ui-password does not print what /muster-server show-secret ui-password does"
+  dz exec -T muster /muster-server healthcheck >/dev/null || zfail "/muster-server healthcheck did not answer 0 against the running server"
+  dz exec -T muster /muster server healthcheck >/dev/null || zfail "/muster server healthcheck did not answer 0 against the running server"
+  roles_out="$(dz exec -T muster /muster-migrate 2>&1)" || zfail "/muster-migrate (the migrate init container's command) failed: $roles_out"
+  grep -q 'nothing to apply' <<<"$roles_out" || zfail "/muster-migrate on a migrated database did not say it had nothing to apply: $roles_out"
+  roles_out="$(dz exec -T muster /agent-cli/muster --version 2>&1)" || zfail "/agent-cli/muster --version failed: $roles_out"
+  grep -q '^muster version ' <<<"$roles_out" || zfail "/agent-cli/muster --version printed: $roles_out"
+  if roles_out="$(dz exec -T muster /agent-cli/muster server healthcheck 2>&1)"; then
+    zfail "the client-only /agent-cli/muster ran the server role: $roles_out"
+  fi
+  grep -q 'not in this build' <<<"$roles_out" || zfail "the client-only /agent-cli/muster did not say the server role is absent: $roles_out"
+  echo "ok   [zero-config] /muster server and /muster-server show the same password and both healthchecks answer; /muster-migrate migrates; /agent-cli/muster is the client only"
   local boot cookie key
   boot="$(dz logs --no-color muster 2>&1)"
   grep -q 'web push: ENABLED .*(subject "mailto:muster@localhost")' <<<"$boot" ||
@@ -411,7 +435,7 @@ dprev() {
   local file="$1" repo="$2" tag="$3" over=(); shift 3
   [ "$file" = "$ROOT/deploy/docker-compose.yml" ] || over=(-f "$tmp/no-ping.yml")
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
-    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" DO_NOT_TRACK=1 \
+    MUSTER_IMAGE="$repo" MUSTER_VERSION="$tag" MUSTER_HTTP_PORT="$PORT" MUSTER_BROWSER_HOST_PORT="$BPORT" DO_NOT_TRACK=1 \
     docker compose -f "$file" "${over[@]}" --env-file /dev/null -p "$PROJECT-up" "$@"
 }
 printf 'services:\n  muster:\n    environment:\n      DO_NOT_TRACK: "1"\n' > "$tmp/no-ping.yml"
@@ -610,6 +634,16 @@ echo "ok   /readyz: 200"
 login="$(curl -fsS "$base/login")" || fail "/login did not answer 200"
 grep -q 'Sign in to muster' <<<"$login" || fail "/login is not the sign-in page"
 echo "ok   /login: sign-in page"
+
+# The browser listener, the one port the file publishes beyond loopback
+# (tests/compose_ports_test.py pins the ledger): it serves the sign-in page and
+# refuses a machine route with its marker, while the main port serves it.
+blogin="$(curl -fsS "http://127.0.0.1:$BPORT/login")" || fail "the browser listener's /login did not answer 200"
+grep -q 'Sign in to muster' <<<"$blogin" || fail "the browser listener's /login is not the sign-in page"
+bready="$(curl -sS -w '\n%{http_code}' "http://127.0.0.1:$BPORT/readyz")"
+[ "$(tail -n 1 <<<"$bready")" = 403 ] && grep -q '"browser_listener_refused":true' <<<"$bready" ||
+  fail "the browser listener's /readyz answered $(tr '\n' ' ' <<<"$bready"); want 403 with browser_listener_refused"
+echo "ok   browser listener (host port $BPORT): /login serves the sign-in page, /readyz is refused 403 (the main port served it 200)"
 
 # Sign in with the shared password; a wrong one is the negative control.
 signin() {

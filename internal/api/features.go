@@ -17,7 +17,7 @@ import (
 
 // THE FEATURE REGISTRY'S CONSUMERS (internal/features).
 //
-// cmd/muster-server evaluates the registry once, from what it wired, and hands
+// internal/cmd/server evaluates the registry once, from what it wired, and hands
 // it here with UseFeatures. What reads that Set, exactly:
 //
 //   - GET /account/features: the Features page, one row per feature with its
@@ -77,7 +77,7 @@ type FeatureView struct {
 // FeatureViews is set as the API serves it.
 //
 // 🔴 IT IS THE ONE SERIALISATION. The doctor and the leak test
-// (cmd/muster-server, TestTheFeatureRegistryLeaksNoConfiguredValue) both call
+// (internal/cmd/server, TestTheFeatureRegistryLeaksNoConfiguredValue) both call
 // it, so what the test scans is byte for byte what a client is sent.
 func FeatureViews(set features.Set) []FeatureView {
 	all := set.All()

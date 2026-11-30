@@ -154,7 +154,7 @@ type IdentityStore interface {
 	Audit(ctx context.Context, by users.Actor, action, object string, detail map[string]any) error
 }
 
-// OIDCWiring is single sign-on's wiring (cmd/muster-server: MUSTER_OIDC_*).
+// OIDCWiring is single sign-on's wiring (internal/cmd/server: MUSTER_OIDC_*).
 type OIDCWiring struct {
 	Provider *oidc.Provider
 	Store    IdentityStore
@@ -177,7 +177,7 @@ type oidcState struct {
 }
 
 // UseOIDC turns single sign-on on. Call before Handler; gotrue mode only
-// (cmd/muster-server refuses to boot it in password mode).
+// (internal/cmd/server refuses to boot it in password mode).
 func (s *Server) UseOIDC(w OIDCWiring) {
 	if w.RolesClaim == "" {
 		w.RolesClaim = "roles"

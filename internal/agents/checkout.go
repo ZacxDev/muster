@@ -52,7 +52,7 @@ type CheckoutStatus struct {
 const DefaultCheckoutWaitTimeout = 24 * time.Hour
 
 // CheckoutWaitTimeout is the bound in force: DefaultCheckoutWaitTimeout unless
-// cmd/muster-server set MUSTER_CHECKOUT_WAIT_TIMEOUT, which it applies with
+// internal/cmd/server set MUSTER_CHECKOUT_WAIT_TIMEOUT, which it applies with
 // SetCheckoutWaitTimeout once at boot, before any deliverer runs.
 //
 // ⚠ IT IS MEASURED FROM THE ROW'S updated_at — its last real transition — NOT

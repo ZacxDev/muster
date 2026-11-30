@@ -159,7 +159,7 @@ func (f *usableFetch) Probe(ctx context.Context, tok string) ccusage.Result { re
 // TestTheUsagePollerClearsTheMarksTheSelectionReads (round 0, item 1): the
 // usage poller reads the owner the selection files the pool's marks under —
 // ONE function, Plane.EnvPoolOwner, which the poller reads off its Source
-// (ccusage.PoolOwned) exactly as cmd/muster-server builds it: Source the
+// (ccusage.PoolOwned) exactly as internal/cmd/server builds it: Source the
 // plane, and an Owner of user 1 that is then NOT read. With user 1 demoted, a pass under the poller's
 // own scope (System, as Run) probes the POOL's tokens and never user 1's,
 // clears the second admin's mark on the pool's alpha (the team selects alpha
