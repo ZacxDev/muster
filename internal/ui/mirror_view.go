@@ -278,15 +278,17 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// column (nothing below moves), and an overlay at every width.
 				overlayNav(v.Nav, ""),
 				Header(
-					// 🔴 ONE ROW THAT NEVER WRAPS: ☰, the title (flex-1,
-					// truncating: it takes what the controls leave), the asks
-					// badge while the window has open asks, the Open button while
-					// there is something to open, the Rendered | Terminal switch
-					// and the message index ("Your messages and what it worked
-					// on", chatIndexButton). No ⋯ menu and no Home: the menu held
-					// only those two, and the ☰'s navigation reaches home
-					// (operator ask). Measured at 390×844 and 1280×800 by
-					// e2e/tests/session-open.spec.ts.
+					// 🔴 ONE ROW THAT NEVER WRAPS, THE SHAPE OF A CLAUDE-CODE
+					// AGENT'S (foldedHeader): ☰, the title with its status line
+					// (flex-1, truncating: it takes what the controls leave), the
+					// asks badge while the window has open asks, the Open button
+					// while there is something to open, and the ⋯ — whose entries
+					// are the row's tools (mirrorHeaderMenu, header_menu.go):
+					// Search this chat, the message index ("Your messages and what
+					// it worked on") and Terminal (the Rendered | Terminal
+					// switch's link). No Home: the ☰'s navigation reaches it.
+					// Measured at 390×844 and 1280×800 by
+					// e2e/tests/session-open.spec.ts and chat-search.spec.ts.
 					Class("flex flex-nowrap items-center gap-2 border-b border-line px-2 py-1.5"),
 					// Polled only without the asks badge, whose live refresh's
 					// asks:changed refreshes it (AttentionLiveScript).
@@ -314,9 +316,13 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// The session's Open button (previews and pages), while it has
 					// something to open (plugin_chip.go).
 					previewButtonSlot(v.Plugins),
-					viewToggle(true, ref.ViewPath(), ref.TerminalPath()),
-					chatIndexButton("mv-log"),
+					mirrorHeaderMenu("mv-log", ref.TerminalPath()),
+					// The Terminal entry is a view-swap link: the script that opens
+					// it in the kept frame travels with whatever draws one.
+					viewFrameScript(),
 				),
+				// The search bar the ⋯'s Search opens (chat_search.go), closed.
+				chatSearchBar("mv-log"),
 				liveCopyBanner("mv-live-copy", v.LiveCopy),
 				// The rename offer, when the conversation has moved on from its
 				// name (session_name.go).
@@ -389,6 +395,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				subagentCardScript(),
 				chatIndexSheet(v.FocusHistory, "mirror-view:"+ref.query()),
 				chatIndexScript(),
+				chatSearchScript(),
 				mirrorComposerScript(),
 				g.If(v.Chief || v.Succession != nil || v.Predecessor != nil || v.End != nil, successionScript()),
 				overlayNavScript(v.Nav),

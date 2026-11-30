@@ -351,12 +351,45 @@ bubble also opens it, but only **Show less** shortens it again. A message
 streaming in is never shortened. The agent chat page and the chief panel
 shorten bubbles the same way.
 
-The **Rendered | Terminal** switch in the header moves between the two. On a
-phone it is one icon button, for the view you are not on: a speech bubble opens
-the Rendered view, a `>_` prompt opens the Terminal view. The Rendered view is
-meant to be where you do everything; the Terminal view is the fallback for
-anything it does not show. A window that has no Rendered view says why at the top of
-its Terminal view ([below](#why-a-window-opens-in-the-terminal)).
+The Rendered view's header is one row: **☰**, the window's title and its
+status line, the asks count while it has open asks, the **Open** button while
+there is something to open, and **⋯**. Everything else is an entry of that ⋯
+menu, so the title keeps its room on a phone and more tools fit later:
+
+- **Search this chat** ([below](#searching-the-chat));
+- **Your messages and what it worked on**, the message index sheet;
+- **Terminal**, which opens the Terminal view over the chat. The Terminal
+  view's header has the **Rendered | Terminal** switch back (on a phone one
+  icon button: a speech bubble opens the Rendered view).
+
+A claude-code agent's page has the same row and the same kind of menu. The
+Rendered view is meant to be where you do everything; the Terminal view is the
+fallback for anything it does not show. A window that has no Rendered view says
+why at the top of its Terminal view ([below](#why-a-window-opens-in-the-terminal)).
+
+### Searching the chat
+
+**⋯ → Search this chat** opens a search bar under the header. Type, and a
+moment after you stop it jumps to the **newest** message that matches and
+highlights it, with every other match highlighted more faintly and a count
+("1 of 7", the newest being 1). **↑** or Enter goes to the next older match,
+**↓** or Shift+Enter to the next newer one. Escape or **✕** closes the bar and
+clears the highlights.
+
+- It searches every message on the page, yours and the agent's, without
+  minding capitals or accents, and finds the words you type in that order
+  even with other words between them. When nothing matches exactly, a word of
+  four letters or more may have one typo.
+- A shortened reply is opened before the jump, so the match is on screen.
+- Your earlier messages that the page did not load (the message index lists
+  them) are searched too: the ones that match are listed under the bar,
+  marked **earlier — not loaded**, since there is nothing on the page to jump
+  to. Where there is no such list (an agent's page), the bar says only the
+  messages on this page are searched.
+- New messages arriving while the bar is open are searched as they come, and
+  the match you are on stays put: the count grows around it.
+- The highlights do not change the messages themselves. A browser without the
+  highlight feature scrolls to the matching message and flashes it instead.
 
 muster measures how much conversation context each tool call and its result
 added, but **does not draw the number**: a token count means nothing to most

@@ -138,6 +138,10 @@ func agentActionsMenuWith(a AgentCardView, align string, extra g.Node) g.Node {
 			g.Attr("aria-label", "Agent actions"),
 			g.Attr("title", "Agent actions"),
 			g.Attr("aria-haspopup", "menu"),
+			// Kept in step with the menu by floatingMenuScript (it updates a
+			// trigger that declares it).
+			g.Attr("aria-expanded", "false"),
+			g.Attr("aria-controls", AgentMenuID),
 			g.Attr("popovertarget", AgentMenuID),
 			Class("press inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg2 transition hover:bg-s2"),
 			g.Raw(`<svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>`),

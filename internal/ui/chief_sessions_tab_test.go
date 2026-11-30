@@ -29,6 +29,9 @@ func chiefSurfaces(t *testing.T, on int64, sessions []SessionView) map[string]st
 		v := chiefChatView(ChatSurfacePage, bar, sessions)
 		v.Kind = kind
 		v.FocusHistory = "/ui/focus/history?subject=agent%3A42"
+		// A card, as every page the server draws has: a claude-code chief's
+		// list icon is an entry of its ⋯ menu, which needs one.
+		v.Card = AgentCardView{ID: v.ID, Name: v.Name, Kind: kind, IsChief: true}
 		out["page/"+kind] = renderString(t, AgentDetailPage(v, Features{}))
 	}
 	v := chiefChatView(ChatSurfaceChiefPanel, bar, sessions)
@@ -264,7 +267,8 @@ func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 }
 
 // TestTheListIconCarriesTheUnreadDotAndTheTabCountsThem: the list icon (the
-// page's header's #chat-index-open, the panel title bar's
+// page's header's #chat-index-open — on a claude-code chief's page an entry
+// of its ⋯ menu — the panel title bar's
 // #chief-panel-index-open) opens its own sheet and carries the unread dot — and
 // says so in its name — exactly when a chat OTHER than the one on screen has an
 // unread reply; the Sessions tab's label counts those chats (2 is not 1, so a

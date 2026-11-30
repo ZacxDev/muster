@@ -415,6 +415,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// and keeps that button's aria-expanded in step, and places the ⋯
 				// menu (agentActionsMenu).
 				floatingMenuScript(),
+				// The header's Search this chat (chat_search.go).
+				chatSearchScript(),
 				// Shows that "…" whenever the title is visibly clipped, not only
 				// when the server clamped it (agentTitle).
 				agentTitleFitScript(),
@@ -494,12 +496,14 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 			Div(
 				Class("flex items-center gap-2 pl-11 text-xs"+menuRowMin(v.Card)),
 				g.If(v.Card.ID != 0, agentStrip(v.Card)),
-				// The ⋯'s extra item: a chief's memory line (chiefMemorySlot).
-				// Chat history and What it worked on are the first row's
-				// (agentHeaderTools).
-				agentMenuSlotWith(v.Card, gatewayChiefMemory(v)),
+				// The ⋯'s extra items: a chief's memory line (chiefMemorySlot)
+				// and Search this chat (chat_search.go). Chat history and What
+				// it worked on are the first row's (agentHeaderTools).
+				agentMenuSlotWith(v.Card, g.Group{gatewayChiefMemory(v), chatSearchMenuItem()}),
 				agentModelControl(v),
 			),
+			// The search bar the ⋯'s Search opens, closed.
+			g.If(v.Card.ID != 0, chatSearchBar("chat-log")),
 		),
 		// A restore's "Updating…" (restore.go): hung just below the header (a
 		// sticky box, so it is the chip's containing block), over the top of
@@ -534,22 +538,7 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 // settled before any of them is parsed. The width is the controls' own — each
 // h-11 w-11 (2.75rem), gap-3 (0.75rem) between; below `sm` 2.25rem with none
 // — and a unit test pins it against the rendered children.
-func agentHeaderTools(v AgentDetailView) g.Node { return agentHeaderToolsWith(v, false) }
-
-// headerPhoneTools is the tools box's narrowing below `sm` (agentHeaderTools):
-// every tool in it — a direct child, or the button of newChatButton's
-// display:contents form — 2.25rem (36px) wide, and no gap between them.
-const headerPhoneTools = "max-sm:gap-0 max-sm:[&>*]:w-9 max-sm:[&>form>button]:w-9 "
-
-// agentHeaderToolsWith is agentHeaderTools; compact sets the controls 0.25rem
-// apart (gap-1) instead of 0.75rem, for a claude-code agent's one-row header (foldedHeader),
-// which also holds the status dot, the asks badge and the ⋯ beside them.
-func agentHeaderToolsWith(v AgentDetailView, compact bool) g.Node {
-	gap := "gap-3 "
-	if compact {
-		gap = "gap-1 "
-	}
-	phone := headerPhoneTools
+func agentHeaderTools(v AgentDetailView) g.Node {
 	// 🔴 A CHIEF'S CHAT HAS ONE CONTROL HERE: the list icon a mirrored session's
 	// header has (chiefIndexButton), opening the same sheet with the chief's
 	// Sessions as its first tab — then Your messages and Focus history. No ＋, no
@@ -557,10 +546,13 @@ func agentHeaderToolsWith(v AgentDetailView, compact bool) g.Node {
 	// has, and for the chats in that sheet ("just make it another tab"). The
 	// icon carries the dot that says another chat has an unread reply. Every
 	// other agent is unchanged.
+	//
+	// ⚠ ONLY A GATEWAY AGENT'S FIRST ROW DRAWS THESE: a claude-code agent's
+	// one-row header has them as entries of its ⋯ (foldedMenuItems).
 	if v.ChiefChat != nil {
 		return Div(
 			g.Attr("data-header-tools", ""),
-			Class("flex shrink-0 items-center "+gap+agentHeaderToolsWidth(1, compact)),
+			Class("flex shrink-0 items-center gap-3 "+agentHeaderToolsWidth(1)),
 			chiefIndexButton(chatIndexPageID, chiefUnreadElsewhere(v.Sessions) > 0),
 		)
 	}
@@ -570,12 +562,17 @@ func agentHeaderToolsWith(v AgentDetailView, compact bool) g.Node {
 	}
 	return Div(
 		g.Attr("data-header-tools", ""),
-		Class("flex shrink-0 items-center "+gap+phone+agentHeaderToolsWidth(n, compact)),
+		Class("flex shrink-0 items-center gap-3 "+headerPhoneTools+agentHeaderToolsWidth(n)),
 		newChatButton(v.ID),
 		chatHistoryButton(sessionDrawerID),
 		g.If(v.FocusHistory != "", focusHistoryButton()),
 	)
 }
+
+// headerPhoneTools is the tools box's narrowing below `sm` (agentHeaderTools):
+// every tool in it — a direct child, or the button of newChatButton's
+// display:contents form — 2.25rem (36px) wide, and no gap between them.
+const headerPhoneTools = "max-sm:gap-0 max-sm:[&>*]:w-9 max-sm:[&>form>button]:w-9 "
 
 // menuRowMin is the header second row's minimum height: the ⋯ trigger's own
 // (agentActionsMenu, h-11), when the row has one (agentMenuSlot) — so the row
@@ -588,20 +585,16 @@ func menuRowMin(a AgentCardView) string {
 }
 
 // agentHeaderToolsWidth is the width class of n 2.75rem controls with 0.75rem
-// gaps between them — 0.25rem when compact — and, for more than one control,
-// below `sm` n 2.25rem controls with none (headerPhoneTools), spelled as
-// literals so Tailwind's content scan sees them. One control (a chief's list
-// icon) is its own 44px at every width.
-func agentHeaderToolsWidth(n int, compact bool) string {
-	switch {
-	case n == 3 && compact:
-		return "w-[6.75rem] sm:w-[8.75rem]"
-	case n == 3:
+// gaps between them and, for more than one control, below `sm` n 2.25rem
+// controls with none (headerPhoneTools), spelled as literals so Tailwind's
+// content scan sees them. One control (a chief's list icon) is its own 44px
+// at every width.
+func agentHeaderToolsWidth(n int) string {
+	switch n {
+	case 3:
 		return "w-[6.75rem] sm:w-[9.75rem]"
-	case n == 1:
+	case 1:
 		return "w-11"
-	case compact:
-		return "w-[4.5rem] sm:w-[5.75rem]"
 	}
 	return "w-[4.5rem] sm:w-[6.25rem]"
 }

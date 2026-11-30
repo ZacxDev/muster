@@ -8,15 +8,19 @@ import (
 )
 
 // The Rendered | Terminal segments are px-1.5 (not px-2.5) and still 44px
-// targets, and both pages that draw the switch use the one class.
+// targets, both of them, as either view draws the switch. (Only the Terminal
+// page draws it now: the Rendered view's Terminal is its ⋯ menu's entry,
+// header_menu.go.)
 func TestViewToggleSegmentsArePaddedLess(t *testing.T) {
 	if !strings.Contains(" "+viewToggleSegClass, " px-1.5 ") || strings.Contains(viewToggleSegClass, "px-2.5") || !strings.Contains(viewToggleSegClass, "min-h-[44px]") {
 		t.Errorf("viewToggleSegClass = %q", viewToggleSegClass)
 	}
-	page := renderString(t, MirrorViewPage(MirrorViewView{Host: "host-a", Session: "main", Window: "@1", Interactive: true}))
-	for _, id := range []string{"view-rendered", "view-terminal"} {
-		if !regexp.MustCompile(`id="` + id + `"[^>]*class="` + regexp.QuoteMeta(viewToggleSegClass)).MatchString(page) {
-			t.Errorf("%s does not wear viewToggleSegClass", id)
+	for _, rendered := range []bool{true, false} {
+		page := renderString(t, viewToggle(rendered, "/mirror/view?host=host-a", "/mirror/terminal?host=host-a"))
+		for _, id := range []string{"view-rendered", "view-terminal"} {
+			if !regexp.MustCompile(`id="` + id + `"[^>]*class="` + regexp.QuoteMeta(viewToggleSegClass)).MatchString(page) {
+				t.Errorf("rendered %v: %s does not wear viewToggleSegClass", rendered, id)
+			}
 		}
 	}
 }

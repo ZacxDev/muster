@@ -650,6 +650,12 @@ jobs:
       - name: the app tab's page removes its frame once the app is revoked
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/app-page.test.mjs
+      # Search this chat's matcher (internal/ui chatSearchScriptSrc): case and
+      # accent folding, words in order with gaps, the one-typo bound, newest
+      # first, and an empty query finding nothing. Node only, < 1 s.
+      - name: the chat search matcher folds, orders and bounds its typos
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/chat-search.test.mjs
       # Every e2e port offset in e2e/lib/env.ts is its own. Node only, < 1 s.
       - name: e2e ports are unique
         if: ${{ !cancelled() && strategy.job-index == 0 }}

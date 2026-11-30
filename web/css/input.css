@@ -428,6 +428,19 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
 }
 
 /*
+ * Search this chat (internal/ui/chat_search.go): every match, and the current
+ * one more strongly. Custom Highlight API ranges over the bubbles' text, so
+ * the rendered messages are never changed.
+ */
+::highlight(chat-search) {
+  background-color: rgb(250 204 21 / 0.3);
+}
+::highlight(chat-search-current) {
+  background-color: rgb(250 204 21 / 0.85);
+  color: rgb(17 17 17);
+}
+
+/*
  * The composers grow with their text (internal/ui/composer_fit.go): as tall as
  * the content, capped at 40% of the visible viewport, scrolling inside past
  * that. --composer-max-h is set by the script from visualViewport (the part of

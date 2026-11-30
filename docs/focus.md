@@ -468,11 +468,11 @@ does not fill its history.
 
 You can scroll back through it:
 - on a mirrored session's rendered view, the "Your messages" sheet (the
-  header's list button, **Your messages and what it worked on**) has two tabs,
+  header's **⋯ → Your messages and what it worked on**) has two tabs,
   **Your messages** and **What it worked on**. The arrow keys move between
   them, and the tab you pick is remembered for that window in the browser;
-- on a dispatched agent's page, the header's **What it worked on** button
-  opens a dialog. That page has no "Your messages" sheet, so the history is a
+- on a dispatched agent's page, **What it worked on** (in the header's ⋯ menu,
+  or a gateway agent's header button) opens a dialog. That page has no "Your messages" sheet, so the history is a
   dialog of its own rather than a tab.
 
 Both list the newest first, 20 rows at a time, and load older pages as you

@@ -143,28 +143,36 @@ func TestAnAgentsAsksBadgeIsNotDrawnOnAPhoneWhileTheOpenButtonListsItsAsks(t *te
 	}
 }
 
-// TestTheMirroredViewsHeaderHasNoMenuAndNoHome: the Rendered view's header
-// draws the message index as its own button and no ⋯ menu, no Home. RED
-// before: the index was the ⋯ menu's item (role=menuitem) beside Home.
-func TestTheMirroredViewsHeaderHasNoMenuAndNoHome(t *testing.T) {
+// TestTheMirroredViewsHeaderHasOneMenuAndNoHome: the Rendered view's header
+// draws ONE ⋯ menu (operator ask: the row was out of room) whose entries hold
+// the message index — the same opener, now role="menuitem" — and no Home (the
+// ☰'s navigation reaches it). The row's whole set:
+// TestEachFoldedHeaderDrawsTheKeptRowAndMovesTheRest.
+func TestTheMirroredViewsHeaderHasOneMenuAndNoHome(t *testing.T) {
 	page := renderString(t, MirrorViewPage(MirrorViewView{Host: "ws", Session: "main", Window: "@1"}))
 	doc := parseFragment(t, page)
-	for _, id := range []string{"mv-menu", "mv-menu-open", "mv-back"} {
-		if byID(doc, id) != nil {
-			t.Errorf("the view draws #%s", id)
-		}
+	if byID(doc, "mv-back") != nil {
+		t.Error("the view draws Home (#mv-back)")
+	}
+	menu := byID(doc, MirrorMenuID)
+	if menu == nil || !insideTag(menu, "header") || byID(doc, MirrorMenuID+"-open") == nil {
+		t.Fatalf("the view's header has no ⋯ menu: %v", menu)
+	}
+	if n := strings.Count(page, `aria-haspopup="menu"`); n < 1 {
+		t.Errorf("%d menu triggers", n)
 	}
 	idx := byID(doc, "chat-index-open")
-	if idx == nil || !insideTag(idx, "header") || attrOf(idx, "role") == "menuitem" || attrOf(idx, "aria-label") != chatIndexLabel || attrOf(idx, "aria-controls") != "chat-index" {
-		t.Fatalf("the message index is not the header's own button: %v", idx)
+	if idx == nil || attrOf(idx, "role") != "menuitem" || attrOf(idx, "aria-label") != chatIndexLabel || attrOf(idx, "aria-controls") != "chat-index" {
+		t.Fatalf("the message index is not the ⋯ menu's entry: %v", idx)
 	}
+	inMenu := false
 	for p := idx.Parent; p != nil; p = p.Parent {
-		if hasAttr(p, "popover") {
-			t.Fatal("the message index is in a popover")
+		if p == menu {
+			inMenu = true
 		}
 	}
-	if strings.Contains(page, `aria-label="More actions"`) {
-		t.Error("the view still has a More actions control")
+	if !inMenu {
+		t.Error("the message index is not inside the ⋯ menu")
 	}
 }
 
