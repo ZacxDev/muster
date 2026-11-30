@@ -2418,6 +2418,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		direct = envDirectClients + "=1 (declared: clients connect straight to muster, no proxy in front)"
 	}
 	l.Printf("%s; %s", addrPolicy.Describe(), direct)
+	if w := a.cfg.directClientsWarning(); w != "" {
+		l.Printf("%s", w)
+	}
 
 	// The agent door to browser flows. The deployment's own names are
 	// configuration, and their ABSENCE is a state an operator must be told

@@ -23,27 +23,35 @@ import (
 // never reaches this file except for the claim, which works in both modes so
 // the admin can be bound BEFORE the mode is flipped (accounts plan §8 step 3).
 
-// Sign-in throttles for gotrue mode.
+// Sign-in throttles for gotrue mode (the mechanics: signinLimiter).
 //
-// 🔴 THE KEY IS THE ACCOUNT, NOT THE ADDRESS, AND THERE IS NO GLOBAL CEILING.
-// The client address (clientIP) is the TCP peer unless that peer is a trusted
-// proxy, so it is no longer client-typed — but one proxy can front every
-// client, and a trusted proxy can be misconfigured to pass a typed header
-// through — so an address-only limit can still be walked or shared, and a
-// process-wide ceiling (an earlier draft had one) is a lever any anonymous
-// caller pulls to lock EVERY user out. Failures are therefore counted per
-// ACCOUNT (the normalised email): after accountFreeFailures, each further
-// failure doubles the wait before that account may try again, from
-// accountBackoffBase up to accountBackoffMax. The per-address count
-// (loginFailureLimit per loginFailureWindow) counts FAILURES only and never
-// refuses before the credential is judged: past it, a wrong guess is answered
-// 429, a correct one is admitted (a shared address must not be a lockout
-// lever). GoTrue applies its own limits too.
+// 🔴 THE KEY IS (ACCOUNT, ADDRESS), WITH A CEILING PER ACCOUNT, AND THERE IS NO
+// GLOBAL CEILING. The client address (clientIP) is the TCP peer unless that
+// peer is a trusted proxy, so it is no longer client-typed — but one proxy can
+// front every client — so an address-only limit can be walked or shared, and
+// a process-wide ceiling (an earlier draft had one) is a lever any anonymous
+// caller pulls to lock EVERY user out. An account-only backoff (the design
+// before this one) was the same lever aimed at one person: anyone who knew an
+// email could keep its owner out of password sign-in indefinitely by failing
+// on purpose. So failures are counted per (account, client address): after
+// accountFreeFailures, each further failure from that address doubles ITS wait,
+// from accountBackoffBase up to accountBackoffMax, and the owner at their own
+// address is untouched. Failures spread over many addresses are bounded by the
+// per-account ceiling (accountCeilingFailures per accountCeilingWindow),
+// which a browser holding the account's device cookie passes. The per-address
+// count (loginFailureLimit per loginFailureWindow) counts FAILURES only and
+// never refuses before the credential is judged: past it, a wrong guess is
+// answered 429, a correct one is admitted (a shared address must not be a
+// lockout lever). GoTrue applies its own limits too.
 //
-// ⚠ THE ACCOUNT BACKOFF IS ITSELF A TARGETED LOCKOUT: someone who knows your
-// email can keep you waiting up to accountBackoffMax by failing on purpose. That
-// is the accepted trade (one account, bounded wait) against the alternative of
-// unbounded guessing of that account's password.
+// ⚠ WHAT IS LEFT: an attacker with three addresses (IPv6: /64s) at full speed
+// reaches the ceiling in a first hour, and five keep it there for as long as
+// they run. While they do, the owner signing in from a NEW browser (no device
+// cookie for the account) at an address that has not signed in to the account
+// in the last 30 days is refused. A browser that signed in before — even one
+// signed out since (signinDeviceCookieName) — and an address that signed in
+// recently pass it. That is the accepted trade against unbounded distributed
+// guessing.
 const (
 	accountFreeFailures = 3
 	accountBackoffBase  = 2 * time.Second
@@ -71,6 +79,79 @@ func (g *gotrueState) signinAccountFor(ctx context.Context, email string) (signi
 		return signinAccount{known: true, uid: uid}, nil
 	}
 	return signinAccount{email: key}, nil
+}
+
+// signinDeviceCookieName is gotrue mode's THROTTLE-ONLY device cookie: set on
+// every credential sign-in beside muster_device (setGoTrueKnownDevice), and
+// read by nothing but the sign-in limiter (withSigninDevice).
+//
+// 🔴 IT SURVIVES SIGN-OUT, AND THAT IS WHY IT EXISTS. muster_device also
+// vouches for approving an app sign-in, so a sign-out clears it
+// (clearGoTrueKnownDevice), and a person who signed out would then sign back
+// in as a stranger, held to the account's ceiling like any attacker. This
+// one vouches for nothing but "this browser signed in to this account
+// before": it admits nothing, a wrong password from it still counts (in its
+// own pair), and it only lets its browser past the account's ceiling. Password
+// mode's device cookie already survives sign-out for the same reason.
+// (TestTheOwnersBrowserPassesTheCeilingAfterSigningOut.)
+//
+// It is signed under the account: a key from MUSTER_GOTRUE_JWT_SECRET, the
+// user id and the user's session cutoff (users.sessions_not_before, which a
+// disable and a password reset move), so another account's cookie, a forged
+// one, or one from before a reset vouches for nothing.
+const signinDeviceCookieName = "muster_signin_device"
+
+func (s *Server) signinDeviceSecret(u users.User) []byte {
+	cut := "-"
+	if u.SessionsNotBefore != nil {
+		cut = strconv.FormatInt(u.SessionsNotBefore.UnixMicro(), 10)
+	}
+	sum := sha256.Sum256([]byte("muster-signin-device-v1\x00" + string(s.gt.Client.Secret) + "\x00" +
+		strconv.FormatInt(u.ID, 10) + "\x00" + cut))
+	return sum[:]
+}
+
+// setSigninDeviceCookie marks the browser that just signed in as u.
+func (s *Server) setSigninDeviceCookie(w http.ResponseWriter, u users.User) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.auth.cookieName(signinDeviceCookieName),
+		Value:    auth.SignSession(s.signinDeviceSecret(u), time.Now(), knownDeviceTTL),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   true,
+		MaxAge:   int(knownDeviceTTL / time.Second),
+	})
+}
+
+// withSigninDevice is acct with the key of the device cookie r carries for
+// acct's user: the throttle-only muster_signin_device, or else a muster_device
+// (knownDeviceFor) issued before it existed. Such a browser is its own
+// (account, device) pair and passes the account's ceiling: an attacker spread
+// over many addresses cannot make the owner's own browser wait
+// (signinLimiter). The cookie admits nothing on its own; the password is
+// still judged and a wrong one counts.
+func (s *Server) withSigninDevice(r *http.Request, acct signinAccount) signinAccount {
+	if !acct.known {
+		return acct
+	}
+	if ck, err := r.Cookie(s.auth.cookieName(signinDeviceCookieName)); err == nil && ck.Value != "" {
+		if u, err := s.gt.Users.ByID(r.Context(), acct.uid); err == nil && !u.Disabled() {
+			if _, err := auth.VerifySession(s.signinDeviceSecret(u), ck.Value, time.Now()); err == nil {
+				acct.device = signinDeviceKey(ck.Value)
+				return acct
+			}
+		}
+	}
+	if !s.knownDeviceFor(r, acct.uid) {
+		return acct
+	}
+	ck, err := r.Cookie(s.auth.cookieName(knownDeviceCookieName))
+	if err != nil || ck.Value == "" {
+		return acct
+	}
+	acct.device = signinDeviceKey(ck.Value)
+	return acct
 }
 
 // ClaimPath is the admin claim page. The token is NOT in the path: it rides
@@ -290,9 +371,11 @@ func (s *Server) handleGoTrueLoginSubmit(w http.ResponseWriter, r *http.Request)
 		s.renderGoTrueLogin(w, http.StatusServiceUnavailable, next, email, "Sign-in is unavailable right now. Try again shortly.")
 		return
 	}
+	acct = s.withSigninDevice(r, acct)
 	// Reserved BEFORE GoTrue is asked (see signinLimiter): the attempt counts
 	// as a failure until settle says otherwise, and a second attempt at the
-	// same account while this one is in flight is refused here.
+	// same account from the same address while this one is in flight is
+	// refused here.
 	ticket, ok := s.gt.signin.reserve(acct, ip, s.gt.now())
 	if !ok {
 		// 429, not 401: the credential was never judged.

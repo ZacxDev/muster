@@ -9,6 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -2429,6 +2430,47 @@ func (c config) validateAuthMode() error {
 			"main port serves machine tokens only. Route the public edge to it", envAuthMode, envBrowserPort)
 	}
 	return c.validateClientTopology()
+}
+
+// directClientsWarning is the boot warning for MUSTER_DIRECT_CLIENTS=1 with
+// an https MUSTER_PUBLIC_URL on a network host, or "" for any other shape.
+//
+// 🔴 A DECLARATION THAT CAN BE WRONG IN A WAY NOTHING ELSE SHOWS. muster serves
+// no TLS, so an https public address means something in front of it terminates
+// TLS. If that is a proxy (a TLS-terminating TCP proxy, `tailscale serve`, a
+// load balancer that does not keep the source address), every client has its
+// address and every per-address limit, muster's and GoTrue's, is one bucket
+// any client can empty for everyone, while the declaration says there is no
+// proxy. Warned, not refused: a terminator that keeps the client's address is
+// legitimate. Decided from the configuration alone, so it is the same on
+// every boot.
+func (c config) directClientsWarning() string {
+	if !c.DirectClients || c.ClientAddr.Header() != "" || !httpsPublicHost(c.PublicURL) {
+		return ""
+	}
+	return fmt.Sprintf("WARNING — client address: %s=1 is set but %s is https, and muster serves no TLS itself, so "+
+		"something in front of it terminates TLS. If that is a proxy, every client has its address, so every "+
+		"per-address limit (sign-in failures, GoTrue's own limits) is ONE bucket any client can empty for everyone. "+
+		"Declare the proxy in %s and %s and unset %s; if your TLS terminator keeps the client's address, this does "+
+		"not apply", envDirectClients, envPublicURL, envTrustedProxies, envClientIPHeader, envDirectClients)
+}
+
+// httpsPublicHost reports whether raw is an https URL whose host is not this
+// machine (localhost, a loopback address): the address of a deployment
+// reached over the network through something that terminates TLS.
+func httpsPublicHost(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
+		return false
+	}
+	h := u.Hostname()
+	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
+		return false
+	}
+	if a, err := netip.ParseAddr(h); err == nil && a.IsLoopback() {
+		return false
+	}
+	return true
 }
 
 // validateClientTopology: gotrue mode must declare how clients reach muster.

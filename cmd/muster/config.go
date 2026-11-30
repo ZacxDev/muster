@@ -175,11 +175,102 @@ func resolveConfig(envFilePath string, fileVals map[string]string, getenv func(s
 
 	if c.apiURL == "" {
 		return config{}, failf(exitUsage,
-			"no API URL: set %s in %s, export it, or pass --api-url (e.g. --api-url http://127.0.0.1:8080)",
-			envAPIURL, envFilePath)
+			"no API URL: set %s in %s, export it, or pass --api-url (e.g. --api-url %s, a default local install)",
+			envAPIURL, envFilePath, exampleAPIURL)
 	}
-	return checkAPIURL(c)
+	c, err := checkAPIURL(c)
+	if err != nil {
+		return config{}, err
+	}
+	return bindFileTokens(c, envFilePath, fileVals, getenv, flagURL, flagToken)
 }
+
+// fileTokenRefusal is the phrase every refusal of a file token sent to
+// another server carries; tests pin it.
+const fileTokenRefusal = "refused: a token from the env file is sent only to that file's own URL"
+
+// fileTokenElsewhereError is bindFileTokens' refusal (inside a cliError,
+// exit 2). It is a type so the one caller that does NOT refuse — `doctor`,
+// which then runs without the token, as on any joining machine — can tell it
+// from every other resolution failure.
+type fileTokenElsewhereError struct {
+	envFile, apiURL, msg string
+}
+
+func (e *fileTokenElsewhereError) Error() string { return e.msg }
+
+// fileTokenElsewhere: the env file holds a token, and rawURL's origin is not
+// the file's URL's (or the file names no URL), so that token must not be
+// sent to rawURL. bindFileTokens' rule, for a caller that merges a URL into
+// the file values itself (doctor's --deploy-env).
+func fileTokenElsewhere(fileVals map[string]string, rawURL string) bool {
+	if fileVals[envToken] == "" && fileVals[envTokenAlias] == "" {
+		return false
+	}
+	return !sameOrigin(rawURL, fileVals[envAPIURL])
+}
+
+// sameOrigin: both are valid http(s) URLs of one origin.
+func sameOrigin(a, b string) bool {
+	oa, errA := originOf(a)
+	ob, errB := originOf(b)
+	return errA == nil && errB == nil && oa == ob
+}
+
+// bindFileTokens binds the env FILE's tokens to the env file's URL.
+//
+// 🔴 A TOKEN FROM THE FILE GOES ONLY TO THE FILE'S SERVER. resolveConfig
+// mixes sources field by field, so `--api-url https://other` (or an exported
+// MUSTER_API_URL) beside a muster.env that holds this machine's token used to
+// send that token to the other server. Now, when the URL comes from a flag or
+// the environment and its origin is not the file's URL's origin, a token the
+// file supplied (nothing higher overrode it) is refused, exit 2, before any
+// request. A file with a token and NO URL is treated the same: it names no
+// server its token belongs to, so it pairs with none from outside. A token
+// given with the URL (--token, MUSTER_TOKEN, MUSTER_HOOK_TOKEN) is the
+// caller's own pairing and is sent. The file's agent-create token follows the
+// same rule, but like the pair rule's (resolvePaired) its refusal is recorded
+// and raised only by `agent create`, the one verb that sends it.
+func bindFileTokens(c config, envFilePath string, fileVals map[string]string, getenv func(string) string, flagURL, flagToken string) (config, error) {
+	urlFrom := firstOverride(pairOverride{"--api-url", flagURL}, pairOverride{envAPIURL, getenv(envAPIURL)})
+	if urlFrom.value == "" {
+		return c, nil // the URL is the file's own
+	}
+	fileURL := strings.TrimSpace(fileVals[envAPIURL])
+	if sameOrigin(c.apiURL, fileURL) {
+		return c, nil
+	}
+	belongs := "names no URL, so its token belongs to no server given from outside it"
+	if fileURL != "" {
+		belongs = "holds a token for " + fileURL
+	}
+	tokenFromFile := flagToken == "" && getenv(envToken) == "" && getenv(envTokenAlias) == "" &&
+		(fileVals[envToken] != "" || fileVals[envTokenAlias] != "")
+	if tokenFromFile {
+		return config{}, &cliError{code: exitUsage, err: &fileTokenElsewhereError{
+			envFile: envFilePath, apiURL: c.apiURL,
+			msg: fmt.Sprintf("%s comes from %s and is %s, but %s %s: %s, and no request was sent. "+
+				"For that server, export %s with its token (or pass --token), or add a tenant for it (`muster tenant add`); "+
+				"or drop %s to use the file's own server.",
+				urlFrom.name, urlFrom.sourceKind(), c.apiURL, envFilePath, belongs, fileTokenRefusal,
+				envToken, urlFrom.name),
+		}}
+	}
+	if getenv(envAgentCreateToken) == "" && fileVals[envAgentCreateToken] != "" {
+		c.createTok = ""
+		c.createTokRefusal = fmt.Sprintf(
+			"%s comes from %s and is %s, but %s's %s %s: %s, and no request was sent. "+
+				"Export %s for that server, or drop %s.",
+			urlFrom.name, urlFrom.sourceKind(), c.apiURL, envFilePath, envAgentCreateToken, belongs, fileTokenRefusal,
+			envAgentCreateToken, urlFrom.name)
+	}
+	return c, nil
+}
+
+// exampleAPIURL is the address a default local install answers on: the port
+// deploy/docker-compose.yml publishes (MUSTER_HTTP_PORT's default), which
+// tests/install_guide_test.py holds it to.
+const exampleAPIURL = "http://localhost:8105"
 
 // pairOverride is one URL or token override of a tenant file, with the name an
 // operator would recognise it by (a flag or a variable).
@@ -216,8 +307,10 @@ const pairRefusal = "refused: a URL and a token override are accepted only as a 
 // selected file is authoritative for the URL+token PAIR.
 //
 // 🔴 THIS IS WHAT STOPS ONE TENANT'S TOKEN REACHING ANOTHER TENANT'S ORIGIN.
-// resolveConfig mixes sources field by field, so an exported MUSTER_API_URL
-// for tenant A plus tenant B's file sends B's token to A. Here an override
+// resolveConfig mixes sources field by field (binding only the file's own
+// token to the file's URL, bindFileTokens), so an exported MUSTER_API_URL
+// plus an exported token for tenant A, beside tenant B's file, is accepted
+// there as a pair; here the selected file decides. Here an override
 // replaces the file only when BOTH halves are overridden FROM THE SAME KIND OF
 // SOURCE: both flags (--api-url + --token) or both environment variables. One
 // half alone is refused, exit 2, before any request — and so is a pair whose
