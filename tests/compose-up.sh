@@ -293,6 +293,25 @@ phase_zero() {
   [ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer not-$hook" "$base/api/doctor")" != 200 ] ||
     zfail "a WRONG hook token opens /api/doctor"
   echo "ok   [zero-config] the generated hook token opens /api/doctor (a wrong one does not)"
+  # The one binary (docs/design/three-components.md, PR 2): the image runs
+  # /muster, and /muster-server and /muster-migrate are symlinks that reach
+  # the same roles by argv[0]. Every path a deployment invokes must answer:
+  # the new spelling, the old one, the migrate init container's, and the
+  # client-only copy agents download, which must refuse the server role.
+  local pw_new roles_out
+  pw_new="$(dz exec -T muster /muster server show-secret ui-password)" || zfail "/muster server show-secret ui-password failed"
+  [ "$pw_new" = "$pw" ] || zfail "/muster server show-secret ui-password does not print what /muster-server show-secret ui-password does"
+  dz exec -T muster /muster-server healthcheck >/dev/null || zfail "/muster-server healthcheck did not answer 0 against the running server"
+  dz exec -T muster /muster server healthcheck >/dev/null || zfail "/muster server healthcheck did not answer 0 against the running server"
+  roles_out="$(dz exec -T muster /muster-migrate 2>&1)" || zfail "/muster-migrate (the migrate init container's command) failed: $roles_out"
+  grep -q 'nothing to apply' <<<"$roles_out" || zfail "/muster-migrate on a migrated database did not say it had nothing to apply: $roles_out"
+  roles_out="$(dz exec -T muster /agent-cli/muster --version 2>&1)" || zfail "/agent-cli/muster --version failed: $roles_out"
+  grep -q '^muster version ' <<<"$roles_out" || zfail "/agent-cli/muster --version printed: $roles_out"
+  if roles_out="$(dz exec -T muster /agent-cli/muster server healthcheck 2>&1)"; then
+    zfail "the client-only /agent-cli/muster ran the server role: $roles_out"
+  fi
+  grep -q 'not in this build' <<<"$roles_out" || zfail "the client-only /agent-cli/muster did not say the server role is absent: $roles_out"
+  echo "ok   [zero-config] /muster server and /muster-server show the same password and both healthchecks answer; /muster-migrate migrates; /agent-cli/muster is the client only"
   local boot cookie key
   boot="$(dz logs --no-color muster 2>&1)"
   grep -q 'web push: ENABLED .*(subject "mailto:muster@localhost")' <<<"$boot" ||

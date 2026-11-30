@@ -227,7 +227,7 @@ gave a blank image, because the Terminal view holds such a view at its bottom).
 ## What green does not prove
 
 - **`nix build` tests only the packages each derivation installs.** That is
-  `cmd/muster` and `internal/taskstatus` for the CLI, and `cmd/muster-migrate` and
+  `cmd/muster` and `internal/taskstatus` for the CLI, and `cmd/muster-migrate`, `internal/cmd/migrate` and
   `internal/db` for the migrator. A `go test ./...` inside the derivation would
   fail, not just be weaker. Several packages assert properties of the
   repository: they shell out to `git`, or read `Dockerfile`,

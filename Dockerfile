@@ -89,10 +89,20 @@ ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
 
-# The server.
+# The one binary (docs/design/three-components.md): the client, `muster
+# server` and `muster host`, from cmd/muster. The image runs its server role.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w -X github.com/ZacxDev/muster/internal/api.BuildVersion=${VERSION}" \
-    -o /muster-server ./cmd/muster-server
+    -o /muster ./cmd/muster
+
+# 🔴 THE OLD PATHS ARE SYMLINKS TO IT, AND LIVE DEPLOYMENTS USE BOTH. A binary
+# invoked as muster-server runs the server role and one invoked as
+# muster-migrate runs the migrator, arguments untouched (cmd/muster/roles.go,
+# argv[0] dispatch), so every `exec … /muster-server show-secret …` line, the
+# Compose file's healthcheck and the Kubernetes migrate init containers that
+# run `/muster-migrate` keep working. The runtime image is distroless (no
+# shell, no ln), so the links are made here; COPY of a directory keeps them.
+RUN mkdir -p /out/links && ln -s muster /out/links/muster-server && ln -s muster /out/links/muster-migrate
 
 # The agent-side CLI, served to dispatched agents over GET /agent/muster so they
 # can work their task with `muster agent task …` instead of hand-rolled curl.
@@ -115,13 +125,14 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpat
 #
 # CGO_ENABLED=0 is load-bearing: the target is the agent's own image, not this
 # Alpine builder, so the binary must carry no dynamic loader dependency.
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+#
+# 🔴 -tags muster_client_only: the CLIENT ALONE, without the server and host
+# roles (cmd/muster/roles_full.go is left out), so every dispatched agent
+# downloads about 8 MB rather than the one binary's ~100. `server` and `host`
+# answer that they are not in this build.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags muster_client_only \
     -ldflags="-s -w" \
-    -o /muster ./cmd/muster
-
-# The migrator, so a deployment can run the schema step without a second image.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath \
-    -ldflags="-s -w" -o /muster-migrate ./cmd/muster-migrate
+    -o /muster-client ./cmd/muster
 
 # The preview gateway (docs/configuration.md, "muster-preview"): a separate
 # process, run from this same image with the container command
@@ -155,15 +166,16 @@ RUN mkdir -p /out/pgsocket && chmod 1777 /out/pgsocket
 # --- Stage 3: minimal runtime ------------------------------------------------
 # distroless/static includes CA certificates, which the GitHub calls need.
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /muster-server /muster-server
-COPY --from=build /muster-migrate /muster-migrate
+COPY --from=build /muster /muster
+# /muster-server and /muster-migrate -> muster (see the build stage).
+COPY --from=build /out/links/ /
 COPY --from=build /muster-preview /muster-preview
 COPY --from=build /muster-ping-collector /muster-ping-collector
 # 🔴 THE PATH IS api.defaultAgentCLIPath, AND THE CONSTANT'S COMMENT SAYS THE
 # LAYOUT IS SET "IN THE SAME REPO AS THIS CONSTANT". This line is what makes
 # that sentence true. Read at request time by GET /agent/muster; never executed
 # in this image.
-COPY --from=build /muster /agent-cli/muster
+COPY --from=build /muster-client /agent-cli/muster
 COPY --from=build --chown=65532:65532 /out/state /run/muster-secrets
 COPY --from=build /out/pgsocket /run/postgresql
 # MUSTER_PORT's default. See internal/cmd/server/config.go.
@@ -173,5 +185,8 @@ USER nonroot:nonroot
 # `healthcheck` subcommand: exit 0 only when /readyz answers 200. See
 # internal/cmd/server/selfcmds.go.
 HEALTHCHECK --interval=10s --timeout=6s --start-period=20s --retries=6 \
-    CMD ["/muster-server", "healthcheck"]
-ENTRYPOINT ["/muster-server"]
+    CMD ["/muster", "server", "healthcheck"]
+# The server role. A container command (Compose's `command:`, Kubernetes'
+# `args:`) is appended as before: `compose-init`, `show-secret …`. One that
+# replaces the entrypoint with /muster-server reaches the same role.
+ENTRYPOINT ["/muster", "server"]
