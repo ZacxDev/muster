@@ -336,6 +336,7 @@ POST /api/officers/declared/{officer}/pause
 POST /api/officers/declared/{officer}/resume
 POST /api/officers/defs/{officer}/items
 POST /api/officers/defs/{officer}/items/{id}/resolve
+POST /api/pages/{id}/versions
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
 POST /api/plugins/{plugin}/content-sets

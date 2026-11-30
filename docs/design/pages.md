@@ -440,6 +440,17 @@ signed-in, same-origin request, like every other owner write.
 The limits are in [pages.md](../pages.md#limits). Uploads need attachments
 configured; without them an `upload` block renders disabled.
 
+The version cap is 100 a page (`pages.MaxVersionsPerPage`); a ROLLING page
+(a scheduled job's, or any page published to over the API) keeps its newest
+1000 (`pages.MaxRollingVersions`) instead of refusing. Each version is at most
+512 KiB (`MaxVersionBytes`): at worst 50 MiB of blocks a normal page, 500 MiB
+a rolling one, and `MaxPagesPerOwner` (200) times that an owner. Because a
+rolling page can hold 1000, no screen draws a page's versions unbounded:
+`Store.Versions` returns every version, the owner's screens draw the newest
+`VersionListLimit` (50) and the current one, and fold the rest under "Show N
+older versions" (opening in place, each with Make current), and `page_get`
+lists the newest 50 and the current one with the total.
+
 ## Telemetry
 
 The metrics and their label values are in [pages.md](../pages.md#telemetry).

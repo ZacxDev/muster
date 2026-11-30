@@ -45,6 +45,21 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   fails with a 403 from the API server, which looks like a driver bug rather than
   a missing Role.
 
+## Pages
+
+- **A page holds at most 100 versions** and then refuses the next; a
+  **rolling** page (a scheduled host job's, or any page published to over the
+  API, with no opt-out) keeps its newest **1000**, dropping its oldest
+  unreferenced version instead of filling. Each version is at most 512 KiB of
+  blocks, so a normal page's versions are at worst 100 × 512 KiB (50 MiB) and
+  a rolling page's 1000 × 512 KiB (500 MiB); an owner has at most 200 pages,
+  so 200 times the larger of those in all, apart from files and assets
+  ([pages.md](pages.md#limits)). A real version is a few KiB.
+- **A page's screens show its newest 50 versions** (and its current one,
+  always) and fold the rest under
+  *Show N older versions*, which opens in place; `page_get` lists the newest
+  50 (and the current one) with the page's total.
+
 ## Agents
 
 - **The Kubernetes driver has not run against a real cluster from this tree.**

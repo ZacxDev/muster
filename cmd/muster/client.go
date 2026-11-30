@@ -399,6 +399,11 @@ func classify(req request, resp *http.Response, body []byte, envFile string) ([]
 			req.method, req.path, cliVersion())
 
 	case resp.StatusCode == http.StatusConflict:
+		// A typed 409 the server marks page_full (a rolling page with no
+		// version to drop) is its own code: a retry does not cure it.
+		if serverErrorCode(body) == pageFullErrorCode {
+			return nil, failf(exitPageFull, "%s %s: the page is full — %s", req.method, req.path, serverError(body))
+		}
 		return nil, failf(exitConflict, "%s %s: conflict — %s", req.method, req.path, serverError(body))
 
 	case resp.StatusCode == http.StatusServiceUnavailable && unarmedHookSurface(body):
@@ -496,6 +501,19 @@ func unarmedHookSurface(body []byte) bool {
 
 // serverError pulls the server's {"error": "..."} message out of a JSON error
 // body, falling back to a truncated raw body.
+// pageFullErrorCode is the publish API's error_code for a rolling page that
+// can drop no version (internal/api page_publish_api.go).
+const pageFullErrorCode = "page_full"
+
+// serverErrorCode is a JSON error body's "error_code", or "".
+func serverErrorCode(body []byte) string {
+	var e struct {
+		Code string `json:"error_code"`
+	}
+	_ = json.Unmarshal(body, &e)
+	return e.Code
+}
+
 func serverError(body []byte) string {
 	var e struct {
 		Error string `json:"error"`

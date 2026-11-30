@@ -1159,6 +1159,8 @@ background:transparent;color:inherit;font:inherit;text-align:left;text-decoratio
 .pop a:hover,.pop button:hover,.pop a:focus-visible,.pop button:focus-visible{background:var(--s2)}
 .pop a[aria-current]{font-weight:600}.pop .w{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:400;color:var(--muted)}
 .pop hr{border:0;border-top:1px solid var(--line);margin:6px 4px}
+.pop summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;cursor:pointer;list-style:none;font-size:13px;color:var(--muted)}
+.pop summary::-webkit-details-marker{display:none}.pop summary:hover,.pop summary:focus-visible{background:var(--s2)}
 @media (min-width:640px){.pop.about{right:auto;left:8px}}
 .about .ft{margin:8px 12px 4px;font-weight:600;white-space:normal;overflow-wrap:anywhere}.about .meta{margin:0 12px 6px;font-size:13px;color:var(--muted)}
 #action-toasts{position:fixed;z-index:5;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;max-width:90vw}
@@ -1261,7 +1263,7 @@ func Shell(v ShellView) string {
 		b.WriteString(`<div class="scrim" data-versions-scrim hidden></div>
 <div class="pop" id="page-versions" role="dialog" aria-label="Versions of this page" data-versions hidden>
 <h2>Versions</h2><ul>`)
-		for _, x := range o.Versions {
+		item := func(x ShellVersion) {
 			xn := strconv.Itoa(x.Version)
 			cur, what := "", esc(x.Made)
 			if x.AtMS > 0 {
@@ -1275,6 +1277,36 @@ func Shell(v ShellView) string {
 				what = "current · " + what
 			}
 			b.WriteString(`<li><a href="` + esc(x.Href) + `" data-version-link="` + xn + `"` + cur + `>Version ` + xn + `<span class="w">` + what + `</span></a></li>`)
+		}
+		// The newest VersionListLimit; the older ones fold behind "Show N
+		// older versions", which opens in place (a page may hold
+		// MaxRollingVersions).
+		// The current version is always listed above the fold: older than
+		// the newest, it follows them in its own place in the order.
+		shown, older := o.Versions, []ShellVersion(nil)
+		if len(shown) > VersionListLimit {
+			shown = append([]ShellVersion(nil), o.Versions[:VersionListLimit]...)
+			for _, x := range o.Versions[VersionListLimit:] {
+				if x.Current {
+					shown = append(shown, x)
+				} else {
+					older = append(older, x)
+				}
+			}
+		}
+		for _, x := range shown {
+			item(x)
+		}
+		if len(older) > 0 {
+			label := "Show " + strconv.Itoa(len(older)) + " older versions"
+			if len(older) == 1 {
+				label = "Show 1 older version"
+			}
+			b.WriteString(`<li><details data-versions-older><summary data-versions-older-summary>` + label + `</summary><ul>`)
+			for _, x := range older {
+				item(x)
+			}
+			b.WriteString(`</ul></details></li>`)
 		}
 		made := ""
 		if o.SessionHref != "" {

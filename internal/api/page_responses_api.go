@@ -47,6 +47,13 @@ const pageResponsesNotFound = "no such page"
 // says nothing about whether it was a right one), and no bearer at all — a
 // session cookie or none — is 401.
 func (s *Server) requirePersonalTokenOnly(next http.HandlerFunc) http.HandlerFunc {
+	return s.requirePersonalTokenOnlySaying(PageResponsesNeedPersonalToken, next)
+}
+
+// requirePersonalTokenOnlySaying is requirePersonalTokenOnly's door with the
+// route's own refusal sentence (refusal): the same admissions and statuses
+// for every route behind it, only the words differ.
+func (s *Server) requirePersonalTokenOnlySaying(refusal string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if tok, ok := s.personalTokenFor(r); ok {
 			s.admitAPIToken(w, r, next, tok)
@@ -60,10 +67,10 @@ func (s *Server) requirePersonalTokenOnly(next http.HandlerFunc) http.HandlerFun
 		// hookTokenFromRequest is read ONLY to refuse: any other bearer (the
 		// shared hook token above all) never authenticates here.
 		if hookTokenFromRequest(r) != "" {
-			s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PageResponsesNeedPersonalToken})
+			s.writeJSON(w, http.StatusForbidden, map[string]any{"error": refusal})
 			return
 		}
-		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": PageResponsesNeedPersonalToken})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": refusal})
 	}
 }
 

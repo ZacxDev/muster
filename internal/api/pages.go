@@ -135,6 +135,9 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// A script of the owner's reads the responses (page_responses_api.go):
 	// the owner's personal token only, never the hook token or a session.
 	mux.HandleFunc("GET "+pageResponsesAPIPath, s.requirePersonalTokenOnly(s.handlePageResponsesAPI))
+	// A script of the owner's publishes the next version (page_publish_api.go):
+	// the same door.
+	mux.HandleFunc("POST "+pagePublishAPIPath, s.requirePersonalTokenToPublish(s.handlePagePublishAPI))
 	// The owner's own responses from their view: their session and muster's
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))
@@ -1345,13 +1348,16 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	}
 	// Versions: only when there is more than one, newest first, each row
 	// opening that version in the owner's view; an older one's ⋯ makes it the
-	// current one (what the page's links show).
+	// current one (what the page's links show). The newest
+	// pages.VersionListLimit are drawn; the older ones (a page may hold
+	// pages.MaxRollingVersions) fold behind "Show N older versions", which
+	// opens in place with every row's own Make current.
 	if len(versions) > 1 {
 		b.WriteString(`<section class="flex flex-col gap-1" data-page-versions>
 <h2 class="text-sm font-semibold text-fg">Versions</h2>
 <ul class="flex flex-col divide-y divide-line" data-testid="page-versions">
 `)
-		for _, v := range pageVersionsNewestFirst(versions) {
+		row := func(v pages.Version) {
 			vn := strconv.Itoa(v.Version)
 			cur := ""
 			if v.Version == p.CurrentVersion {
@@ -1367,8 +1373,25 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 			}
 			b.WriteString("</li>\n")
 		}
+		shown, older := pageVersionsFold(pageVersionsNewestFirst(versions), p.CurrentVersion)
+		for _, v := range shown {
+			row(v)
+		}
 		b.WriteString(`</ul>
-</section>
+`)
+		if len(older) > 0 {
+			b.WriteString(`<details data-page-versions-older><summary class="press flex min-h-[44px] cursor-pointer list-none items-center text-sm text-fg2 [&::-webkit-details-marker]:hidden" data-page-versions-older-summary>` +
+				pageVersionsOlderLabel(len(older)) + `</summary>
+<ul class="flex flex-col divide-y divide-line" data-testid="page-versions-older">
+`)
+			for _, v := range older {
+				row(v)
+			}
+			b.WriteString(`</ul>
+</details>
+`)
+		}
+		b.WriteString(`</section>
 `)
 	}
 	// Responses: only when there is one (or an older screen of them).
@@ -1438,6 +1461,33 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
 	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String(), navWide)
+}
+
+// pageVersionsFold splits versions (newest first) into the newest
+// pages.VersionListLimit, drawn, and the older rest, folded — but the
+// CURRENT version is always drawn: when it is older than the newest, it
+// follows them, in its own place in the order, and is not in the fold.
+func pageVersionsFold(versions []pages.Version, current int) (shown, older []pages.Version) {
+	if len(versions) <= pages.VersionListLimit {
+		return versions, nil
+	}
+	shown = append([]pages.Version(nil), versions[:pages.VersionListLimit]...)
+	for _, v := range versions[pages.VersionListLimit:] {
+		if v.Version == current {
+			shown = append(shown, v)
+		} else {
+			older = append(older, v)
+		}
+	}
+	return shown, older
+}
+
+// pageVersionsOlderLabel is the fold's control, in plain words.
+func pageVersionsOlderLabel(n int) string {
+	if n == 1 {
+		return "Show 1 older version"
+	}
+	return "Show " + strconv.Itoa(n) + " older versions"
 }
 
 // pageVersionsNewestFirst is versions, the highest version first (the store

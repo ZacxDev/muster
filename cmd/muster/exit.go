@@ -67,6 +67,14 @@ const (
 	// covers). Not 0: a script reading 0 as "queued" would be wrong. stdout
 	// carries the card. New in this binary; the upstream table has no 13.
 	exitAwaitingConfirmation = 13
+
+	// exitPageFull: a 409 whose body says "error_code": "page_full" — a
+	// rolling page none of whose older versions may be dropped (every one is
+	// current or has a response), so `page publish` wrote nothing and will
+	// not until a version is freed. Not 5 (exitConflict): a stale
+	// --if-version is retried after re-reading the page; this is not cured by
+	// retrying. New in this binary; the upstream table has no 14.
+	exitPageFull = 14
 )
 
 // cliError carries the exit code alongside the message. Every failure path in
@@ -152,6 +160,9 @@ const exitCodeHelp = `Exit codes:
  13  awaiting the owner's confirmation — ` + "`officer item enqueue`" + ` in a mirrored session on a
      machine the step-up gate covers made a card on the owner's phone instead: nothing is
      queued until they confirm it. stdout carries the card ({"status", "card"})
+ 14  page full — ` + "`page publish`" + `: every older version of the rolling page is current or
+     has a response, so none can be dropped and nothing was published. A retry does
+     not help (a stale --if-version is exit 5 instead)
 
 Output discipline: JSON goes to stdout and NOTHING else ever goes to stdout.
 Diagnostics, warnings and version-skew notices go to stderr, so piping stdout

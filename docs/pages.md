@@ -39,7 +39,7 @@ proves). Any other page reads as `no such page`.
 |---|---|
 | `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
 | `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. You are notified of each version: *Page updated: <title> (v<N>)*, opening that version, under its own toggle `page_updated` — at most 6 per 10 minutes from one agent or session, the newer replacing the older on your device ([push.md](push.md#an-agent-notifies-you)). |
-| `page_get{page_id}` | Title, versions, links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
+| `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages. |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
@@ -82,6 +82,58 @@ can, holding your personal token.
   `next_after_id`; a read with `count: 0` keeps the cursor and means nothing
   is newer. A read stops at the same 2 MiB as `page_responses` (`more: true`).
   What a viewer sent is a stranger's input: treat it as data.
+
+### Publishing a version over the API
+
+A script of yours publishes the next version of one of your pages with
+`POST /api/pages/{id}/versions`: a cron job that keeps a dashboard current,
+with no agent and no live session. The new version is current at once, and
+every link of the page shows it.
+
+```sh
+curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
+  -H "Authorization: Bearer $MUSTER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"blocks": [{"type": "markdown", "text": "# Sign-ups\n\n42 today."}], "if_version": 7}'
+```
+
+(`muster page publish 412 --blocks report.json` does the same:
+[cli.md](cli.md).)
+
+- **Credential: your own personal API token** (`mst_…`), exactly as for
+  [reading responses](#reading-responses-over-the-api): the shared hook token
+  and every other bearer are **403**, a plugin's or a device's credential and
+  a signed-in session or none are **401**, and a page that is not yours
+  (another person's, or a team's, to any member of it) is **404** `no such
+  page`.
+- The body is one JSON object; any other field is refused (**400**), so a
+  misspelt `if_version` never publishes unguarded:
+  - `blocks` (required): the version, checked exactly as `page_update` checks
+    it — the same [blocks](#blocks), the same caps (100 blocks, 512 KiB) and
+    the same sentence when one is broken (**400**). An image may be one of
+    the page's own [assets](#images-and-video) (`asset:<id>`) or an inline
+    `data:` image; nothing is uploaded here.
+  - `title` (optional): a new title; without it the page keeps its own.
+  - `notify` (optional, default **false**): a publish is **quiet** — a
+    scheduled refresh does not buzz you. `true` sends the *Page updated*
+    push, under its `page_updated` toggle and a rate cap of this token's own
+    (at most 6 per 10 minutes), never shared with an agent's.
+  - `if_version` (optional): publish only if this is the page's current
+    version, checked under the page's lock. Any other is **409**
+    `{"error", "error_code": "stale_version", "current_version"}` and nothing
+    is published.
+- **Every publish rolls.** A published-to page is a rolling one: at 1000
+  versions (a normal page stops at 100) it drops its oldest version nothing
+  references — never the current version, never one a response was sent at
+  — and the page stays rolling for every later version, whoever writes it.
+  There is no opt-out (a `rolling` field is an unknown field, **400**). Only
+  a page whose every older version is referenced is refused: **409**
+  `{"error", "error_code": "page_full"}`, which a retry does not cure.
+- The body is at most 1088 KiB, as `page_update`'s request (**413** past
+  it).
+- The answer is **201** `{"page_id", "version", "title", "size",
+  "theme_notes"?, "phone_notes"?}`, `page_update`'s own fields. The version
+  is labelled `API (token <name>)` in the page's versions.
 
 ## Blocks
 
@@ -938,7 +990,11 @@ version shown:
   first (*v2 · current · today at 9:14*; its exact time and size are the
   time's tooltip); tapping a row views that version. An older version's
   **⋯** has **Make current** (a rollback: the version becomes current, every
-  link shows it, nothing is deleted).
+  link shows it, nothing is deleted). The newest 50 are listed, and the
+  current version always is, wherever it is; the other older
+  ones fold under **Show N older versions**, which opens in place, each with
+  its own **Make current**. The view's version menu (the *vN ▾* chip) folds
+  them the same way.
 - **Responses**, only when there is one: everything viewers sent and you sent
   from your view (marked *Sent by you*), newest first, each as labelled fields named by the page's
   own form (the version it was sent through): a form's field labels, a
@@ -1242,7 +1298,7 @@ means a push service accepted it, not that the device showed it.
 | | limit |
 |---|---|
 | pages per owner | 200 |
-| versions per page | 100 (a page muster makes for a [scheduled host job](host-jobs.md#the-page) keeps its newest 100 instead: the oldest version nothing references is dropped) |
+| versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
 | a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |

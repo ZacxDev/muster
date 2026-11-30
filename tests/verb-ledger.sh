@@ -101,6 +101,7 @@ officer type get
 officer type ls
 officer type put
 officer usage
+page publish
 plugins deliver-to
 plugins retry
 pr-session
@@ -142,7 +143,8 @@ whoami"
 # 54 -> 57: `job list|runs|run` (scheduled host jobs, docs/host-jobs.md).
 # 57 -> 58: `job forget` (forget a job of a host that is gone).
 # 58 -> 60: `content-set put|media` (approved content sets, docs/plugins.md).
-WANT_COUNT=60
+# 60 -> 61: `page publish` (a page's next version from a script, docs/pages.md).
+WANT_COUNT=61
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

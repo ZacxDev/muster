@@ -87,8 +87,25 @@ const (
 const DefaultUploadBytesPerPage int64 = 500 << 20
 
 var (
-	// MaxVersionsPerPage bounds a page's versions.
+	// MaxVersionsPerPage bounds a NORMAL page's versions: 100, and its next
+	// is refused (ErrTooMany). At worst 100 × MaxVersionBytes (50 MiB of
+	// blocks) a page.
 	MaxVersionsPerPage = 100
+	// MaxRollingVersions is what a ROLLING page keeps (Creator.RollingVersions,
+	// or any page an owner published to over the API: Store
+	// .AddVersionAsOwner): its newest 1000, dropping the oldest version
+	// nothing references instead of refusing the next (rollingDrop). At worst
+	// 1000 × MaxVersionBytes (500 MiB of blocks) a page; MaxPagesPerOwner
+	// bounds an owner's pages of either kind. A real version is a few KiB.
+	// No screen draws them all at once: VersionListLimit.
+	MaxRollingVersions = 1000
+	// VersionListLimit is how many of a page's versions a list shows before
+	// the rest: the owner's screens draw the newest VersionListLimit and fold
+	// the older ones behind a "Show N older" control (every version stays
+	// reachable there, Make current included); page_get lists the newest
+	// VersionListLimit and the current one, with the page's total. Store
+	// .Versions itself returns every version.
+	VersionListLimit = 50
 	// MaxPagesPerOwner bounds an owner's pages.
 	MaxPagesPerOwner = 200
 	// MaxOpenLinksPerPage bounds a page's pending and live links together.
@@ -155,7 +172,34 @@ var (
 	// ErrResponseTooLarge is a response its stored form is too large to keep
 	// (the data column's CHECK), whatever its JSON text's size.
 	ErrResponseTooLarge = errors.New("pages: response too large")
+	// ErrStaleVersion is an owner's publish whose expected current version
+	// (OwnerPublish.IfVersion) is not the page's current one, read under the
+	// page row's lock: nothing was written. A *StaleVersionError carries the
+	// current version.
+	ErrStaleVersion = errors.New("pages: the page's current version is not the one expected")
 )
+
+// StaleVersionError is ErrStaleVersion with the page's current version.
+type StaleVersionError struct{ Current int }
+
+func (e *StaleVersionError) Error() string {
+	return ErrStaleVersion.Error() + ": it is version " + strconv.Itoa(e.Current)
+}
+
+// Is makes errors.Is(err, ErrStaleVersion) hold.
+func (e *StaleVersionError) Is(target error) bool { return target == ErrStaleVersion }
+
+// OwnerPublish is how an OWNER's script publishes a version
+// (Store.AddVersionAsOwner).
+type OwnerPublish struct {
+	// By is the version's created_by: where it came from, as the owner reads
+	// it ("API (token nightly-report)").
+	By string
+	// IfVersion, when set, is the version the caller expects to be current:
+	// any other refuses the publish with a *StaleVersionError, checked under
+	// the page row's lock.
+	IfVersion *int
+}
 
 // Creator is who made a page, and so who a tool may act on it as: a
 // dispatched agent (AgentID) or a mirrored session's HOST (MirrorHost — what a
@@ -188,12 +232,13 @@ type Creator struct {
 	// whose starter is not recorded. It identifies; it never scopes a tool.
 	ByUser int64
 	// RollingVersions, at Create, makes the page a ROLLING one
-	// (pages.rolling_versions, migration 0166): past MaxVersionsPerPage, a
+	// (pages.rolling_versions, migration 0166): past MaxRollingVersions, a
 	// new version drops the oldest version nothing references (RollingDrop)
 	// instead of being refused, so the page never fills and its id and links
-	// never change. Set only by the scheduled host job runner (internal/api
-	// hostjobs.go) for the page it makes for a job; every other page keeps
-	// the cap.
+	// never change. Set at Create only by the scheduled host job runner
+	// (internal/api hostjobs.go) for the page it makes for a job; an owner's
+	// publish over the API makes a page rolling later (AddVersionAsOwner).
+	// Every other page keeps the cap.
 	RollingVersions bool
 }
 
