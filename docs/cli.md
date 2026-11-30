@@ -212,6 +212,7 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `server` | `GET /health` answers muster's document, over **https** | the server |
 | `manifest` | `/manifest.webmanifest` is a standalone manifest with icons | the server |
 | `hook-token` | the server enforces a hook token and accepts this one | `GET /api/doctor` |
+| `database` | the server reached Postgres at boot, and says with which login: `DATABASE_URL`, or the fallback `DATABASE_URL_FILE` (Postgres refused `DATABASE_URL`'s own login: [configuration.md](configuration.md#muster-server-core)). Both pass; a server that does not say is a SKIP | `GET /api/doctor` |
 | `mirror-hosts` | every host holding a live mirror token is connected | `GET /api/doctor` (the tunnel hub) |
 | `this-host` | the server accepts THIS machine's mirror token and holds a connection from it | `GET /mirror/host`, with the token muster-mirror's settings file names |
 | `mirror-service` | the `muster-mirror` user service is active here. A Linux machine with no systemd (no `systemctl`, or systemd not booted: a container, WSL without systemd) is a SKIP whose fix is the `tmux` command that runs muster-mirror by hand; `this-host` is then the proof it runs. A booted systemd with the unit missing or inactive is a FAIL | `systemctl --user is-active` (Linux), `launchctl print` (macOS) |

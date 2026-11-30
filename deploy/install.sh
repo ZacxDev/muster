@@ -11,8 +11,10 @@
 #      muster-mirror settings);
 #   3. downloads the release's docker-compose.yml into ~/muster, checks it
 #      against the release's checksums.txt, and starts the stack with
-#      `docker compose up -d --wait` (muster-init generates the secrets,
-#      docs/quickstart-local.md; a fresh install's .env holds one line,
+#      `docker compose up -d --wait --remove-orphans` (muster generates its
+#      secrets itself, docs/quickstart-local.md; --remove-orphans drops the
+#      exited muster-init an older release's file left behind; a fresh
+#      install's .env holds one line,
 #      MUSTER_PUBLIC_URL=http://localhost:<port>, and an update never writes
 #      it); a Compose override beside it that this release and .env cannot
 #      run is refused before anything changes;
@@ -151,9 +153,11 @@ dc() {
     docker compose -f "$DIR/docker-compose.yml" -p "$PROJECT" "$@" </dev/null
   fi
 }
-# muster-init prints the generated sign-in password once, on a line carrying
-# this marker (cmd/muster-server/secretfiles.go, secretLineMarker): every log
-# this script shows drops it, so the password never reaches an agent's output.
+# The sign-in password is never in muster's log (it names show-secret
+# instead). The marker is the line an older release's muster-init printed it
+# on (cmd/muster-server/secretfiles.go, secretLineMarker): every log this
+# script shows still drops it, so a password can never reach an agent's
+# output.
 SECRET_MARK='[muster-secret]'
 
 # --- 2. refuse a muster this script did not make ------------------------------
@@ -208,9 +212,11 @@ printf 'installed-by: install.sh\nrelease: %s\n' "$RELEASE" > "$DIR/.muster-inst
 say "starting muster $RELEASE in $DIR (compose project $PROJECT)"
 # --quiet-pull: the image downloads' progress bars are hundreds of KB that
 # bury this script's report (onboarding round 3); a failed pull still says why.
-if ! dc up -d --wait --quiet-pull --wait-timeout 300; then
-  { dc logs --no-color --tail 15 muster-init muster 2>&1 || true; } | grep -vF "$SECRET_MARK" >&2 || true
-  die "the stack did not come up; the reason is in the lines above (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT logs muster-init muster | grep -vF '$SECRET_MARK'\`)"
+# --remove-orphans: only containers of THIS project whose service the file no
+# longer has (an older release's exited muster-init).
+if ! dc up -d --wait --quiet-pull --wait-timeout 300 --remove-orphans; then
+  { dc logs --no-color --tail 15 muster 2>&1 || true; } | grep -vF "$SECRET_MARK" >&2 || true
+  die "the stack did not come up; the reason is in the lines above (\`docker compose -f $DIR/docker-compose.yml -p $PROJECT logs muster | grep -vF '$SECRET_MARK'\`)"
 fi
 curl -fsS -m 5 -o /dev/null "$URL/readyz" || die "muster is up but $URL/readyz does not answer"
 fi

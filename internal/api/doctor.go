@@ -43,8 +43,12 @@ type DoctorReport struct {
 	// Dictation: a message box draws a microphone (MUSTER_STT_TOKEN set).
 	// Whether the service actually transcribes is the client's check: it
 	// sends a sample through POST /transcribe.
-	Dictation bool         `json:"dictation"`
-	Mirror    DoctorMirror `json:"mirror"`
+	Dictation bool `json:"dictation"`
+	// Database names the login the server reached Postgres with at boot
+	// (Extensions.DatabaseSource): "DATABASE_URL", or "DATABASE_URL_FILE
+	// (fallback)". Absent with no database, and from a server that predates it.
+	Database string       `json:"database,omitempty"`
+	Mirror   DoctorMirror `json:"mirror"`
 	// Features is every feature in the registry (features.go): its state, why,
 	// and how to turn it on — variable NAMES, never values. Empty, not null,
 	// when no registry is installed.
@@ -164,6 +168,7 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 		HookTokenArmed: s.auth.HookArmingRefusal() == "",
 		Push:           s.pushServed(),
 		Dictation:      s.dictatePath() != "",
+		Database:       s.ext.DatabaseSource,
 		Mirror:         DoctorMirror{Hosts: []DoctorHost{}},
 		Features:       FeatureViews(s.features),
 	}

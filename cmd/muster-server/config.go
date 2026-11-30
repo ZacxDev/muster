@@ -443,17 +443,25 @@ const (
 	envVAPIDSubject    = "MUSTER_VAPID_SUBJECT"
 
 	// The _FILE twins (secretfiles.go): the value is the named file's
-	// contents, read when the plain variable is empty. The Compose stack's
-	// muster-init one-shot writes these files (compose-init), so a stack with
-	// no .env has its secrets generated once and kept on a volume.
+	// contents, read when the plain variable is empty. The server writes the
+	// generated ones into MUSTER_STATE_DIR at boot (bootsecrets.go), so a stack
+	// with no .env has its secrets generated once and kept on a volume.
+	// DATABASE_URL_FILE is also the FALLBACK when DATABASE_URL is set too and
+	// Postgres refuses its login (dbconnect.go, connectDatabase).
 	envDatabaseFile        = "DATABASE_URL_FILE"
 	envUIPasswordFile      = "MUSTER_UI_PASSWORD_FILE"
 	envHookTokenFile       = "MUSTER_HOOK_TOKEN_FILE"
 	envVAPIDPublicKeyFile  = "MUSTER_VAPID_PUBLIC_KEY_FILE"
 	envVAPIDPrivateKeyFile = "MUSTER_VAPID_PRIVATE_KEY_FILE"
-	// The Compose stack's database password, read by compose-init ONLY (it is
-	// in the stack's old .env files): written to Postgres's password file and
-	// into muster's DATABASE_URL file.
+	// The directory the server generates its missing secrets into at boot
+	// (bootsecrets.go): the sign-in password, the hook token and the Web Push
+	// keys, each once. Unset (the default): nothing is generated. The Compose
+	// stack sets it to its secrets volume.
+	envStateDir = "MUSTER_STATE_DIR"
+	// The Compose stack's database password, from an .env written before
+	// generated secrets. Read by compose-init (the old stack's muster-init) and
+	// by the server's boot generation, where it only says "this install keeps
+	// its own push setting": with it set, no Web Push keys are generated.
 	envPostgresPassword = "POSTGRES_PASSWORD"
 	// The operator's own push hosts (exact names, https, default port), added to
 	// the browser push services an endpoint may be on — a self-hosted ntfy for
@@ -793,6 +801,10 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
 type config struct {
 	Port     int
 	Database string
+	// DatabaseFallback is DATABASE_URL_FILE's URL when DATABASE_URL is set as
+	// well (databaseFallback, main): tried with its credentials only when
+	// Postgres refuses Database's login (connectDatabase). "" for none.
+	DatabaseFallback string
 	// MetricsPort, when non-zero, binds the metrics listener: the only one that
 	// serves /metrics (api.MetricsHandler), and nothing else.
 	MetricsPort int

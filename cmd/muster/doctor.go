@@ -106,7 +106,7 @@ type doctorCheck struct {
 // doctorChecks is the checks, in the order they run and print. The names are
 // what --skip takes.
 var doctorChecks = []string{
-	"server", "manifest", "hook-token", "mirror-hosts", "this-host",
+	"server", "manifest", "hook-token", "database", "mirror-hosts", "this-host",
 	"mirror-service", "tmux", "sign-in", "push", "dictation", "features", "officers",
 	"mcp-endpoint", "mcp-registration", "ask-hook",
 }
@@ -194,7 +194,10 @@ type serverReport struct {
 	HookTokenArmed bool `json:"hook_token_armed"`
 	Push           bool `json:"push"`
 	Dictation      bool `json:"dictation"`
-	Mirror         struct {
+	// Database is the login the server reached Postgres with (absent from a
+	// server that predates it).
+	Database string `json:"database"`
+	Mirror   struct {
 		Enabled bool `json:"enabled"`
 		Hosts   []struct {
 			Host        string `json:"host"`
@@ -300,6 +303,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 	d.checkServer(ctx)
 	d.checkManifest(ctx)
 	d.checkHookToken(ctx)
+	d.checkDatabase()
 	d.checkMirrorHosts()
 	d.checkThisHost(ctx)
 	d.checkMirrorService(ctx)
@@ -660,6 +664,27 @@ func (d *doctorRun) needsReport(name string) bool {
 		return true
 	}
 	return false
+}
+
+// checkDatabase is the login the server reached Postgres with at boot. The
+// fallback is a PASS too (the server is up and serving), with a note: that
+// database refuses the Compose stack's password-less socket login, so it runs
+// on the password muster-init kept (docs/quickstart-local.md#the-database-password).
+func (d *doctorRun) checkDatabase() {
+	const name = "database"
+	if d.skipped(name) || d.needsReport(name) {
+		return
+	}
+	switch src := d.report.Database; {
+	case src == "":
+		d.add(name, statusSkip, "the server does not say how it reached its database (it predates this check)", "")
+	case strings.HasPrefix(src, "DATABASE_URL_FILE"):
+		d.add(name, statusPass, "connected with DATABASE_URL_FILE's user and password (the fallback): Postgres refused "+
+			"DATABASE_URL's own login, so this database has no local trust rule. It keeps working on the kept password",
+			"")
+	default:
+		d.add(name, statusPass, "connected with "+src, "")
+	}
 }
 
 func (d *doctorRun) checkMirrorHosts() {

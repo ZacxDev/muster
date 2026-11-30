@@ -27,18 +27,25 @@
 #   * s3: muster's endpoint, bucket and key pair are the store's own (the
 #     store's root credentials ARE muster's key pair), and the store is not
 #     published on the host;
-#   * muster-init (the secrets + boot-check one-shot) is in every profile: the
-#     same image as muster, no network, restart "no", awaited by BOTH postgres
-#     and muster; its environment IS muster's (the anchor) plus
-#     POSTGRES_PASSWORD; Postgres reads its password from the file it writes
-#     (POSTGRES_PASSWORD_FILE, never the variable), and muster its DATABASE_URL;
+#   * NO muster-init (the server generates its own secrets at boot): no
+#     service of that name, and nothing waits on one;
+#   * THE DATABASE HAS NO PASSWORD AND NO NETWORK: Postgres is given no
+#     password (neither POSTGRES_PASSWORD nor its _FILE), trusts the socket
+#     ONLY (initdb's host rules and the image's appended one are
+#     scram-sha-256: compose-up proves a wrong password over TCP is refused),
+#     listens on 127.0.0.1 only (its healthcheck's), publishes no port, and shares its
+#     Unix socket through the pgsocket volume with muster ALONE; muster's
+#     DATABASE_URL is that socket, password-less; DATABASE_URL_FILE (an older
+#     install's kept URL, the fallback) and MUSTER_STATE_DIR name the secrets
+#     volume, which muster mounts READ-WRITE and Postgres not at all; .env's
+#     POSTGRES_PASSWORD reaches muster (an old install keeps its push setting);
 #   * NO .env AT ALL (the zero-config contract): `config` succeeds with NO
 #     warning, runs ghcr.io/zacxdev/muster:<the file's default release>, and
 #     every optional variable
 #     muster is given resolves to EMPTY — the conditional defaults, the UI
-#     password and the hook token included (muster-init generates those) —
-#     except the three with fixed defaults (standalone, secure cookies, and
-#     session state, ON by default);
+#     password, the hook token and POSTGRES_PASSWORD included (muster
+#     generates the first two) — except the three with fixed defaults
+#     (standalone, secure cookies, and session state, ON by default);
 #   * MUSTER_SESSION_STATE set EMPTY or 0 in .env reaches muster as that value
 #     (both off), not as the default 1;
 #   * YOUR OWN S3 store (endpoint + secret, no S3_STORE_SECRET_KEY) is never
@@ -106,7 +113,7 @@ profile, path = sys.argv[1], sys.argv[2]
 cfg = json.load(open(path))
 svcs = cfg["services"]
 whisper = {"stt-whisper", "stt-whisper-init"}
-core = {"postgres", "muster", "muster-init"}
+core = {"postgres", "muster", "secrets-owner"}
 want = {"default": core,
         "stt": core | whisper,
         "stt+model": core | whisper,
@@ -138,7 +145,7 @@ for k, v in {"MUSTER_MIRROR": "1", "MUSTER_STANDALONE": "1"}.items():
 for k in ("MUSTER_UI_PASSWORD", "MUSTER_HOOK_TOKEN"):
     if env.get(k) != "fixture-secret":
         errs.append(f"muster {k}={env.get(k)!r}: the .env's value does not reach muster")
-# The secrets volume: muster-init writes it, Postgres and muster read it.
+# The secrets volume: muster generates into it (MUSTER_STATE_DIR) and reads it.
 SECRETS = "/run/muster-secrets"
 want_files = {"DATABASE_URL_FILE": "database_url", "MUSTER_UI_PASSWORD_FILE": "ui_password",
               "MUSTER_HOOK_TOKEN_FILE": "hook_token", "MUSTER_VAPID_PUBLIC_KEY_FILE": "vapid_public_key",
@@ -146,38 +153,58 @@ want_files = {"DATABASE_URL_FILE": "database_url", "MUSTER_UI_PASSWORD_FILE": "u
 for k, f in want_files.items():
     if env.get(k) != f"{SECRETS}/{f}":
         errs.append(f"muster {k}={env.get(k)!r}, want {SECRETS}/{f}")
-if "DATABASE_URL" in env:
-    errs.append("muster is given DATABASE_URL directly; it must read muster-init's DATABASE_URL_FILE")
-init = svcs.get("muster-init", {})
-if init.get("image") != m.get("image"):
-    errs.append(f"muster-init image {init.get('image')!r} is not muster's {m.get('image')!r}")
-if init.get("restart") != "no" or init.get("network_mode") != "none":
-    errs.append(f"muster-init restart {init.get('restart')!r} network_mode {init.get('network_mode')!r}: a one-shot with no network")
-if (init.get("command") or [None])[0] != "compose-init":
-    errs.append(f"muster-init command {init.get('command')!r} does not run compose-init")
-# It sees Postgres's data directory READ-ONLY, at the path it is told to check
-# (an existing database never gets a generated password: #707 round 2, F3).
-icmd = init.get("command") or []
-pgd = icmd[icmd.index("-postgres-data") + 1] if "-postgres-data" in icmd[:-1] else None
-pg_vol = [v for v in svcs.get("postgres", {}).get("volumes", []) if v.get("source") == "pgdata"]
-init_vol = [v for v in init.get("volumes", []) if v.get("source") == "pgdata"]
-if not (pgd and pg_vol and pg_vol[0].get("target") == pgd and len(init_vol) == 1
-        and init_vol[0].get("target") == pgd and init_vol[0].get("read_only") is True):
-    errs.append(f"muster-init -postgres-data {pgd!r} is not Postgres's data volume mounted read-only "
-                f"(postgres {pg_vol}, muster-init {init_vol})")
-ienv = dict(init.get("environment") or {})
-if ienv.pop("POSTGRES_PASSWORD", None) is None:
-    errs.append("muster-init is not given POSTGRES_PASSWORD")
-if ienv != env:
-    diff = sorted(set(ienv.items()) ^ set(env.items()))[:6]
-    errs.append(f"muster-init's environment is not muster's (it checks what muster gets): {diff}")
-for svc in ("muster", "postgres"):
-    if svcs.get(svc, {}).get("depends_on", {}).get("muster-init", {}).get("condition") != "service_completed_successfully":
-        errs.append(f"{svc} does not wait for muster-init to complete")
+if env.get("MUSTER_STATE_DIR") != SECRETS:
+    errs.append(f"muster MUSTER_STATE_DIR={env.get('MUSTER_STATE_DIR')!r}, want {SECRETS} (where it generates its secrets)")
+if env.get("POSTGRES_PASSWORD") != "fixture-secret":
+    errs.append(f"muster POSTGRES_PASSWORD={env.get('POSTGRES_PASSWORD')!r}: the .env's value does not reach muster "
+                "(an install from before generated secrets must keep its own push setting)")
+# No muster-init: nothing of it, and nothing waits on it.
+if "muster-init" in svcs or any("muster-init" in (s.get("depends_on") or {}) for s in svcs.values()):
+    errs.append("a muster-init service, or a wait on one, is back: the server generates its own secrets")
+# THE DATABASE: no password, no network, its socket shared with muster alone.
+from urllib.parse import urlparse, parse_qs
 pg = svcs.get("postgres", {})
 pge = pg.get("environment", {})
-if "POSTGRES_PASSWORD" in pge or pge.get("POSTGRES_PASSWORD_FILE") != f"{SECRETS}/postgres_password":
-    errs.append(f"postgres environment {sorted(pge)}: it must read POSTGRES_PASSWORD_FILE={SECRETS}/postgres_password only")
+if {"POSTGRES_PASSWORD", "POSTGRES_PASSWORD_FILE"} & set(pge) or pge.get("POSTGRES_HOST_AUTH_METHOD") != "trust":
+    errs.append(f"postgres environment {sorted(pge)}: want no password at all, POSTGRES_HOST_AUTH_METHOD=trust")
+# Trust on the socket ONLY: initdb's host rules and the image's appended one
+# are scram-sha-256 (the entrypoint's init script rewrites the appended line).
+if pge.get("POSTGRES_INITDB_ARGS") != "--auth-local=trust --auth-host=scram-sha-256":
+    errs.append(f"postgres POSTGRES_INITDB_ARGS={pge.get('POSTGRES_INITDB_ARGS')!r}: want trust on the socket only")
+pep = " ".join(pg.get("entrypoint") or [])
+if "s/^host all all all trust" not in pep or "host all all all scram-sha-256" not in pep or "exec docker-entrypoint.sh" not in pep:
+    errs.append(f"postgres entrypoint {pep!r} does not turn the image's `host all all all trust` into scram-sha-256")
+pcmd = pg.get("command") or []
+if "listen_addresses=127.0.0.1" not in pcmd:
+    errs.append(f"postgres command {pcmd!r} does not listen on 127.0.0.1 only: the trust rule would be reachable over the network")
+if pg.get("ports"):
+    errs.append(f"postgres is published on the host: {pg['ports']}")
+db = urlparse(env.get("DATABASE_URL", ""))
+dbq = parse_qs(db.query)
+sock = (dbq.get("host") or [""])[0]
+if db.scheme != "postgres" or db.netloc or db.password or not sock.startswith("/") or dbq.get("user") != ["muster"]:
+    errs.append(f"muster DATABASE_URL={env.get('DATABASE_URL')!r}: want Postgres's Unix socket, user muster, no password")
+socket_users = sorted(n for n, s in svcs.items() if any(v.get("source") == "pgsocket" for v in s.get("volumes", [])))
+if socket_users != ["muster", "postgres"]:
+    errs.append(f"the pgsocket volume is mounted by {socket_users}, want muster and postgres only")
+pg_sock = [v.get("target") for v in pg.get("volumes", []) if v.get("source") == "pgsocket"]
+m_sock = [v.get("target") for v in m.get("volumes", []) if v.get("source") == "pgsocket"]
+if pg_sock != ["/var/run/postgresql"] or m_sock != [sock]:
+    errs.append(f"the socket volume is at {pg_sock} in postgres (want its socket directory /var/run/postgresql) "
+                f"and {m_sock} in muster (want DATABASE_URL's host {sock!r})")
+if any(v.get("source") == "secrets" for v in pg.get("volumes", [])):
+    errs.append("postgres mounts the secrets volume: it has no secret there any more")
+# secrets-owner: hands the volume's directory (an older file's root-owned one)
+# to muster's uid before muster starts; a one-shot, no network, CHOWN only,
+# and the secrets volume is the only thing it mounts.
+so = svcs.get("secrets-owner", {})
+soe = " ".join(so.get("entrypoint") or [])
+if ("chown 65532:65532 /s " not in soe or so.get("restart") != "no" or so.get("network_mode") != "none"
+        or so.get("cap_drop") != ["ALL"] or so.get("cap_add") != ["CHOWN"]
+        or [(v.get("source"), v.get("target")) for v in so.get("volumes", [])] != [("secrets", "/s")]):
+    errs.append(f"secrets-owner is not a no-network CHOWN-only one-shot that chowns the secrets volume to 65532: {so}")
+if m.get("depends_on", {}).get("secrets-owner", {}).get("condition") != "service_completed_successfully":
+    errs.append("muster does not wait for secrets-owner to complete")
 if m.get("image") != "ghcr.io/zacxdev/muster:1.2.3":
     errs.append(f"muster image {m.get('image')!r}, want ghcr.io/zacxdev/muster:1.2.3")
 if m.get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
@@ -255,9 +282,8 @@ for name, sv in svcs.items():
     for mt in mounts(sv):
         if mt[4] is not None:
             errs.append(f"{name} mounts a volume subpath {mt}: Compose before 2.25 refuses the whole file")
-for svc, ro in (("muster", True), ("postgres", True), ("muster-init", False)):
-    if ("volume", "secrets", SECRETS, ro, None) not in mounts(svcs.get(svc, {})):
-        errs.append(f"{svc} does not mount the secrets volume at {SECRETS} {'read-only' if ro else 'read-write'}: {mounts(svcs.get(svc, {}))}")
+if ("volume", "secrets", SECRETS, False, None) not in mounts(m):
+    errs.append(f"muster does not mount the secrets volume at {SECRETS} read-write (it generates into it): {mounts(m)}")
 if sorted(str(g) for g in m.get("group_add", [])) != ["1000", "1001"]:
     errs.append(f"muster group_add {m.get('group_add')}, want 1000 and 1001 (it gives the spec and the files their groups)")
 for other in ("postgres", "s3", "stt-whisper", "stt-cohere"):
@@ -329,20 +355,17 @@ if bare -f "$COMPOSE" --env-file "$tmp/env-min" -p compose-check config --format
 import json, sys
 svcs = json.load(open(sys.argv[1]))["services"]
 env = svcs["muster"]["environment"]
-fixed = {"MUSTER_PORT", "MUSTER_MIRROR", "DATABASE_URL_FILE", "MUSTER_UI_PASSWORD_FILE", "MUSTER_HOOK_TOKEN_FILE",
-         "MUSTER_VAPID_PUBLIC_KEY_FILE", "MUSTER_VAPID_PRIVATE_KEY_FILE"}
+fixed = {"MUSTER_PORT", "MUSTER_MIRROR", "DATABASE_URL", "DATABASE_URL_FILE", "MUSTER_STATE_DIR", "MUSTER_UI_PASSWORD_FILE",
+         "MUSTER_HOOK_TOKEN_FILE", "MUSTER_VAPID_PUBLIC_KEY_FILE", "MUSTER_VAPID_PRIVATE_KEY_FILE"}
 defaults = {"MUSTER_STANDALONE": "1", "MUSTER_SECURE_COOKIES": "1", "MUSTER_SESSION_STATE": "1"}
 errs = [f"{k}={env.get(k)!r}, want {v!r}" for k, v in defaults.items() if env.get(k) != v]
 import os
 want_img = "ghcr.io/zacxdev/muster:" + os.environ["DEFAULT_VERSION"]
-for svc in ("muster", "muster-init"):
-    if svcs[svc]["image"] != want_img:
-        errs.append(f"with no .env, {svc} runs {svcs[svc]['image']!r}, want {want_img}")
-for k in ("MUSTER_UI_PASSWORD", "MUSTER_HOOK_TOKEN"):
+if svcs["muster"]["image"] != want_img:
+    errs.append(f"with no .env, muster runs {svcs['muster']['image']!r}, want {want_img}")
+for k in ("MUSTER_UI_PASSWORD", "MUSTER_HOOK_TOKEN", "POSTGRES_PASSWORD"):
     if env.get(k) != "":
-        errs.append(f"with no .env, {k}={env.get(k)!r}: muster-init's generated one must be read, not a default")
-if svcs["muster-init"]["environment"].get("POSTGRES_PASSWORD") != "":
-    errs.append("with no .env, muster-init is handed a POSTGRES_PASSWORD; it must generate one")
+        errs.append(f"with no .env, {k}={env.get(k)!r}: muster must generate its own (and push keys too), not get a default")
 set_ = sorted(k for k, v in env.items() if v and k not in fixed and k not in defaults)
 if set_:
     errs.append(f"optional variables that are NOT empty with nothing in .env: {set_}")
@@ -435,7 +458,7 @@ images_at() {
   python3 - "$tmp/ver.json" "$want" <<'PY'
 import json, sys
 svcs, want = json.load(open(sys.argv[1]))["services"], sys.argv[2]
-ours = {"muster": "ghcr.io/zacxdev/muster", "muster-init": "ghcr.io/zacxdev/muster",
+ours = {"muster": "ghcr.io/zacxdev/muster",
         "stt-cohere": "ghcr.io/zacxdev/muster-stt-cohere", "chief": "ghcr.io/zacxdev/claude-code-agent",
         "chief-init": "ghcr.io/zacxdev/claude-code-agent"}
 bad = [f"{k}={svcs[k]['image']!r}" for k, repo in ours.items() if svcs[k]["image"] != f"{repo}:{want}"]
@@ -578,12 +601,13 @@ PY
       echo "FAIL [compose $oldv, $profile]: $(cat "$tmp/old.err")"; fail=1
     fi
   done
-  # The zero-config stack on the old Compose: no .env, and muster-init's
-  # environment (a YAML merge of muster's anchor) resolves to muster's own.
+  # The zero-config stack on the old Compose: no .env, no warning, and muster
+  # gets the default image and the socket DATABASE_URL (its `&` and `?`
+  # survive this Compose's parser as they do the runner's).
   if env -i PATH="$PATH" HOME="$HOME" "$old" -f "$COMPOSE" --env-file "$tmp/env-min" -p compose-check config --format json \
       > "$tmp/old-min.json" 2>"$tmp/old.err" && [ ! -s "$tmp/old.err" ] &&
-     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["services"]; e=dict(s["muster-init"]["environment"]); e.pop("POSTGRES_PASSWORD"); sys.exit(0 if e == s["muster"]["environment"] and s["muster"]["image"].endswith(":"+sys.argv[2]) else 1)' "$tmp/old-min.json" "$DEFAULT_VERSION"; then
-    echo "ok   [compose $oldv, no .env]: the file parses, and muster-init's merged environment is muster's"
+     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["services"]; m=s["muster"]; sys.exit(0 if set(s) == {"postgres", "muster", "secrets-owner"} and m["environment"]["DATABASE_URL"] == "postgres:///muster?host=/run/postgresql&user=muster&sslmode=disable" and m["image"].endswith(":"+sys.argv[2]) else 1)' "$tmp/old-min.json" "$DEFAULT_VERSION"; then
+    echo "ok   [compose $oldv, no .env]: the file parses: postgres, muster and secrets-owner, the socket DATABASE_URL, the default image"
   else
     echo "FAIL [compose $oldv, no .env]: $(cat "$tmp/old.err")"; fail=1
   fi
