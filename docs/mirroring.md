@@ -168,7 +168,13 @@ What protects it (the phone sign-in's design,
 - **Once, and for 10 minutes.** A code is approved or denied once, its token
   handed over once, and after 10 minutes it names nothing. Ctrl-C ends it at
   once. With `-wait`, the command stops waiting and keeps the code; running
-  it again resumes the same code.
+  it again resumes the same code. An approved token is collected within 2
+  minutes past the code's 10; one nobody collects (the machine gave up, or
+  never came back) is revoked, never left live and unused.
+- **One key per name.** A newer connection under a host name replaces the
+  machine connected under it, so the approval refuses a name the owner
+  already has a live key for: name the machine differently, or revoke the old
+  key first.
 - **Throttled.** Starting a code is limited per address, waiting on an
   unknown secret per address, and typing codes that name nothing per owner.
   At most 100 codes wait at once.
@@ -186,8 +192,8 @@ listener refuses them), and the approval on the browser address
 (`MUSTER_PUBLIC_URL`, which the command prints). Pending codes are kept in the
 server's memory: a restart forgets them, and the command says to run it again.
 Revoking a joined machine's token is the same as any other
-(`muster server mirror token revoke <id>`; Account → Hosts lists each key's
-id).
+(`muster server mirror token revoke <id>`; the approval names the key's id,
+and `muster server mirror token ls` lists them).
 
 ## What you see
 

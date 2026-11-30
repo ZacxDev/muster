@@ -84,6 +84,8 @@ func (h *hubTokens) CreateToken(ctx context.Context, host string) (string, mirro
 	return tok, t, nil
 }
 
+func (h *hubTokens) RevokeToken(context.Context, int64) (bool, error) { return true, nil }
+
 func (h *hubTokens) ListTokens(context.Context) ([]mirror.Token, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -291,7 +293,7 @@ func fakeHub(t *testing.T, startStatus int, state string) *httptest.Server {
 }
 
 // TestJoinEndings: an older hub (404) exits 3, which install.sh falls back on;
-// an expired code exits 1; an existing token is kept unless -force; a plain
+// an expired code exits 1; an existing token is kept (delete it to join again); a plain
 // http URL to another machine is refused before anything is sent.
 func TestJoinEndings(t *testing.T) {
 	run := func(args []string, env map[string]string) joinRun {
@@ -317,7 +319,7 @@ func TestJoinEndings(t *testing.T) {
 	if err := os.WriteFile(tokFile, []byte("mmt_existing\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := run([]string{fakeHub(t, http.StatusOK, "approved").URL}, env); r.rc != 1 || !strings.Contains(r.stderr, "-force") {
+	if r := run([]string{fakeHub(t, http.StatusOK, "approved").URL}, env); r.rc != 1 || !strings.Contains(r.stderr, "delete the file") {
 		t.Fatalf("an existing token: %+v", r)
 	}
 	if b, _ := os.ReadFile(tokFile); string(b) != "mmt_existing\n" {

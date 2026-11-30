@@ -58,7 +58,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // joinUsage is the subcommand's help.
-const joinUsage = `usage: muster host join [-host NAME] [-token-file PATH] [-wait D] [-force] <muster URL>
+const joinUsage = `usage: muster host join [-host NAME] [-token-file PATH] [-wait D] <muster URL>
 
 Ask the muster at <muster URL> to let this machine join. It prints a code;
 an owner of that muster types it on Account → Hosts in a browser and approves.
@@ -133,7 +133,6 @@ func runJoin(args []string, getenv func(string) string, stdout, stderr io.Writer
 	host := fs.String("host", hostDefault, "the name to propose for this machine; the approving owner may change it ("+envHost+")")
 	tokenFile := fs.String("token-file", defaultTokenFile(getenv), "where to write the host token, mode 600 ("+envTokenFile+"; default "+mirrorpath.TokenFileName+" in muster-mirror's config directory)")
 	waitFor := fs.Duration("wait", 0, "stop waiting after this long and exit 4, keeping the code alive for the next run (0: wait until the code expires, about 10 minutes)")
-	force := fs.Bool("force", false, "replace a token already in the token file")
 	allowHTTP := fs.Bool("allow-http", envBool(envAllowHTTP), "TESTS ONLY: permit a plain http:// muster URL on ANOTHER machine ("+envAllowHTTP+")")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -160,8 +159,8 @@ func runJoin(args []string, getenv func(string) string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "muster host join: no token file: there is no user config directory here; pass -token-file")
 		return 2
 	}
-	if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" && !*force {
-		fmt.Fprintf(stderr, "muster host join: %s already holds a host token. Nothing was changed. To replace it, run again with -force (or delete the file).\n", path)
+	if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+		fmt.Fprintf(stderr, "muster host join: %s already holds a host token. Nothing was changed. To replace it, delete the file and run this again.\n", path)
 		return 1
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

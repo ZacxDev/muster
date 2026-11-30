@@ -32,9 +32,11 @@ type fakeHostTokens struct {
 }
 
 type mintRecord struct {
-	host  string
-	token string
-	by    authz.Principal
+	host      string
+	token     string
+	by        authz.Principal
+	revoked   bool
+	revokedBy authz.Principal
 }
 
 func (f *fakeHostTokens) Authenticate(context.Context, string) (mirror.Token, error) {
@@ -56,9 +58,26 @@ func (f *fakeHostTokens) ListTokens(ctx context.Context) ([]mirror.Token, error)
 	defer f.mu.Unlock()
 	var out []mirror.Token
 	for i, m := range f.minted {
-		out = append(out, mirror.Token{ID: int64(i + 1), OwnerID: m.by.UserID, Host: m.host})
+		t := mirror.Token{ID: int64(i + 1), OwnerID: m.by.UserID, Host: m.host}
+		if m.revoked {
+			now := time.Now()
+			t.RevokedAt = &now
+		}
+		out = append(out, t)
 	}
 	return out, nil
+}
+
+// RevokeToken records the revocation and the principal it ran under.
+func (f *fakeHostTokens) RevokeToken(ctx context.Context, id int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id < 1 || int(id) > len(f.minted) || f.minted[id-1].revoked {
+		return false, nil
+	}
+	p, _ := authz.From(ctx)
+	f.minted[id-1].revoked, f.minted[id-1].revokedBy = true, p
+	return true, nil
 }
 
 func (f *fakeHostTokens) mints() []mintRecord {
@@ -281,7 +300,8 @@ func TestAHostJoinCodeWorksOnceAndExpires(t *testing.T) {
 	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
 		t.Fatalf("approve: %d", w.Code)
 	}
-	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusConflict || !says(w.Body.String(), HostJoinNoCode) {
+	// Under another name, so the code (not the taken name) is what refuses it.
+	if w := j.approve(a.Code, "laptop-b", j.fresh()); w.Code != http.StatusConflict || !says(w.Body.String(), HostJoinNoCode) {
 		t.Fatalf("a second approval: %d; want 409 saying no machine waits", w.Code)
 	}
 	if n := len(j.toks.mints()); n != 1 {
@@ -350,9 +370,9 @@ func TestAnOwnerApprovesAMachine(t *testing.T) {
 			}
 		}
 	}
-	page := do(j.h, http.MethodGet, AccountHostsPath, nil, j.fresh(), asNavigation).Body.String()
-	if !strings.Contains(page, "build-box") || strings.Contains(page, "mmt_") {
-		t.Fatalf("Account → Hosts does not list build-box (or shows a token):\n%.600s", page)
+	page := do(j.h, http.MethodGet, AccountHostsPath, nil, j.fresh(), asNavigation)
+	if page.Code != http.StatusOK || strings.Contains(page.Body.String(), "mmt_") || !strings.Contains(page.Body.String(), `id="host-join-add"`) {
+		t.Fatalf("Account → Hosts: %d (or it shows a token):\n%.600s", page.Code, page.Body.String())
 	}
 
 	// Deny.
@@ -412,6 +432,74 @@ func TestHostJoinIsRateLimited(t *testing.T) {
 	}
 	if w := do(j.h, http.MethodPost, accountHostsAddPath, url.Values{"code": {"AAAA-AAAA-AAAA"}}, j.fresh()); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("typed misses past the limit: %d; want 429", w.Code)
+	}
+}
+
+// TestAStaleApprovalKeepsItsCardForAPastedCode: a stale sign-in's approval is
+// answered with the page (the step-up's plain-form path), and the card it came
+// from is drawn again — for a code pasted with a trailing line break too,
+// which every other handler trims.
+func TestAStaleApprovalKeepsItsCardForAPastedCode(t *testing.T) {
+	j := newJoinRig(t)
+	a := j.start(t, "laptop")
+	w := j.approve(a.Code+"\r\n", "laptop", passwordCookie(j.s, time.Now().Add(-stepup.Window()-time.Minute)), asNavigation)
+	if w.Code != http.StatusForbidden || !says(w.Body.String(), HostJoinStepUp) {
+		t.Fatalf("a stale approval: %d %.300s", w.Code, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), `id="host-join-card"`) || !strings.Contains(w.Body.String(), `value="`+a.Code+`"`) {
+		t.Fatalf("the refused approval lost its card:\n%.900s", w.Body)
+	}
+	if n := len(j.toks.mints()); n != 0 {
+		t.Fatalf("a stale approval minted %d", n)
+	}
+}
+
+// TestASecondKeyUnderATakenNameIsRefused: a newer connection for the same
+// (owner, host) replaces the live one, so approving a name the owner already
+// has a live key for would disconnect that machine. It is refused with the
+// card kept and nothing minted; another name, or a revoked old key, goes
+// through.
+func TestASecondKeyUnderATakenNameIsRefused(t *testing.T) {
+	j := newJoinRig(t)
+	first := j.start(t, "laptop")
+	if w := j.approve(first.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("first approval: %d", w.Code)
+	}
+	second := j.start(t, "laptop")
+	w := j.approve(second.Code, "laptop", j.fresh(), asNavigation)
+	if w.Code != http.StatusConflict || !says(w.Body.String(), HostJoinNameTaken("laptop", 1)) || !strings.Contains(w.Body.String(), `id="host-join-card"`) {
+		t.Fatalf("a second key for laptop: %d %.600s", w.Code, w.Body)
+	}
+	if n := len(j.toks.mints()); n != 1 {
+		t.Fatalf("%d mints; want only the first", n)
+	}
+	if w := j.approve(second.Code, "laptop-2", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("CONTROL: another name: %d %s", w.Code, w.Body)
+	}
+	if _, err := j.toks.RevokeToken(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	third := j.start(t, "laptop")
+	if w := j.approve(third.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("CONTROL: the name after its key was revoked: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestAnApprovedTokenTheMachineDropsIsRevoked: the machine gives up after the
+// approval (Ctrl-C: cancel); the minted token is revoked, as the approver, not
+// left live and unused.
+func TestAnApprovedTokenTheMachineDropsIsRevoked(t *testing.T) {
+	j := newJoinRig(t)
+	a := j.start(t, "laptop")
+	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("approve: %d", w.Code)
+	}
+	if w := j.jsonPost(HostJoinCancelPath, "", map[string]string{"binding": a.Binding}); w.Code != http.StatusOK {
+		t.Fatalf("cancel: %d", w.Code)
+	}
+	m := j.toks.mints()
+	if len(m) != 1 || !m[0].revoked || m[0].revokedBy.UserID != authz.OperatorUserID {
+		t.Fatalf("mints %+v; want the uncollected token revoked as its approver", m)
 	}
 }
 

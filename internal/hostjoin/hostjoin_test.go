@@ -31,11 +31,20 @@ func newStore() (*Store, *clock) {
 
 // mintAs is a Mint that hands out tok as token id.
 func mintAs(tok string, id int64, calls *int) Mint {
-	return func(string) (string, int64, error) {
+	return mintRevocable(tok, id, calls, nil)
+}
+
+// mintRevocable is mintAs whose token's revocation counts into revoked.
+func mintRevocable(tok string, id int64, calls, revoked *int) Mint {
+	return func(string) (Minted, error) {
 		if calls != nil {
 			*calls++
 		}
-		return tok, id, nil
+		return Minted{Token: tok, ID: id, Revoke: func() {
+			if revoked != nil {
+				*revoked++
+			}
+		}}, nil
 	}
 }
 
@@ -128,14 +137,67 @@ func TestAnAttemptExpires(t *testing.T) {
 		t.Fatalf("the wait on an expired attempt: %+v %v; want expired", r, err)
 	}
 
-	code2, _, _ := create(t, s)
-	if _, err := s.Approve(code2, 1, "laptop", mintAs("mmt_y", 9, nil)); err != nil {
+}
+
+// TestALateApprovalIsStillCollected: an approval that lands in the code's last
+// second is collected by its machine's wait a little past the TTL, within
+// CollectGrace — not dropped as expired.
+func TestALateApprovalIsStillCollected(t *testing.T) {
+	s, c := newStore()
+	code, binding, _ := create(t, s)
+	c.add(TTL - time.Second)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_late", 4, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	c.add(30 * time.Second)
+	r, _, err := s.Wait(context.Background(), binding, 0)
+	if err != nil || r.State != StateApproved || r.Token != "mmt_late" || revoked != 0 {
+		t.Fatalf("a wait %s past the TTL: %+v %v (revoked %d); want the token", 30*time.Second-time.Second, r, err, revoked)
+	}
+}
+
+// TestAnUncollectedTokenIsRevoked: an approved token nobody collects is
+// revoked — past TTL plus CollectGrace by the sweep (and the abandon hook is
+// told), and at once when the machine cancels — never left live and unused.
+func TestAnUncollectedTokenIsRevoked(t *testing.T) {
+	s, c := newStore()
+	var told []Attempt
+	s.SetOnAbandon(func(a Attempt) { told = append(told, a) })
+	code, _, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_y", 9, nil, &revoked)); err != nil {
 		t.Fatal(err)
 	}
 	c.add(TTL)
+	if ab := s.Sweep(); len(ab) != 0 || revoked != 0 {
+		t.Fatalf("CONTROL: within the grace the sweep took %+v and revoked %d", ab, revoked)
+	}
+	c.add(CollectGrace)
 	ab := s.Sweep()
-	if len(ab) != 1 || ab[0].TokenID != 9 || s.Live() != 0 {
-		t.Fatalf("sweep: %+v (%d live); want the approved, uncollected attempt reported", ab, s.Live())
+	if len(ab) != 1 || ab[0].TokenID != 9 || s.Live() != 0 || revoked != 1 || len(told) != 1 || told[0].TokenID != 9 {
+		t.Fatalf("sweep: %+v (%d live, revoked %d, told %+v); want the token revoked and reported", ab, s.Live(), revoked, told)
+	}
+
+	code2, binding2, _ := create(t, s)
+	if _, err := s.Approve(code2, 1, "laptop", mintRevocable("mmt_z", 10, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Cancel(binding2); err != nil || revoked != 2 {
+		t.Fatalf("cancel after the approval: %v, revoked %d; want the token revoked", err, revoked)
+	}
+	// A collected token is never revoked.
+	code3, binding3, _ := create(t, s)
+	if _, err := s.Approve(code3, 1, "laptop", mintRevocable("mmt_w", 11, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := s.Wait(context.Background(), binding3, 0); r.Token != "mmt_w" {
+		t.Fatalf("collect: %+v", r)
+	}
+	c.add(TTL + CollectGrace)
+	s.Sweep()
+	if revoked != 2 {
+		t.Fatalf("a collected token was revoked (%d revocations)", revoked)
 	}
 }
 
@@ -193,7 +255,7 @@ func TestAFailedMintLeavesTheAttemptPending(t *testing.T) {
 	s, _ := newStore()
 	code, _, _ := create(t, s)
 	boom := errors.New("boom")
-	if _, err := s.Approve(code, 1, "laptop", func(string) (string, int64, error) { return "", 0, boom }); !errors.Is(err, boom) {
+	if _, err := s.Approve(code, 1, "laptop", func(string) (Minted, error) { return Minted{}, boom }); !errors.Is(err, boom) {
 		t.Fatalf("approve: %v", err)
 	}
 	if _, err := s.Lookup(code); err != nil {
@@ -205,19 +267,20 @@ func TestAFailedMintLeavesTheAttemptPending(t *testing.T) {
 }
 
 // TestACancelDuringTheMintDropsTheToken: the machine gives up while the
-// approval's mint runs; the token is never handed over, and the approval
-// reports it (ErrNotFound with the token's id).
+// approval's mint runs; the token is never handed over, it is revoked, and the
+// approval reports it (ErrNotFound with the token's id).
 func TestACancelDuringTheMintDropsTheToken(t *testing.T) {
 	s, _ := newStore()
 	code, binding, _ := create(t, s)
-	a, err := s.Approve(code, 1, "laptop", func(string) (string, int64, error) {
+	revoked := 0
+	a, err := s.Approve(code, 1, "laptop", func(string) (Minted, error) {
 		if _, err := s.Cancel(binding); err != nil {
 			t.Errorf("cancel during the mint: %v", err)
 		}
-		return "mmt_orphan", 5, nil
+		return Minted{Token: "mmt_orphan", ID: 5, Revoke: func() { revoked++ }}, nil
 	})
-	if !errors.Is(err, ErrNotFound) || a.TokenID != 5 {
-		t.Fatalf("approve: %+v %v; want ErrNotFound naming token 5", a, err)
+	if !errors.Is(err, ErrNotFound) || a.TokenID != 5 || revoked != 1 {
+		t.Fatalf("approve: %+v %v (revoked %d); want ErrNotFound naming token 5, revoked", a, err, revoked)
 	}
 	if r, _, err := s.Wait(context.Background(), binding, 0); r.Token != "" || !errors.Is(err, ErrNotFound) {
 		t.Fatalf("wait: %+v %v", r, err)

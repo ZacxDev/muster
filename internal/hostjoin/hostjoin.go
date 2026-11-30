@@ -135,9 +135,23 @@ type Result struct {
 	Token string
 }
 
+// CollectGrace is how long past TTL an APPROVED attempt's token may still be
+// collected by its waiting machine: an approval landing in the code's last
+// seconds is not lost to a wait already on its way. Past it the token is
+// revoked (Minted.Revoke), never left live and unused.
+const CollectGrace = 2 * time.Minute
+
+// Minted is what an approval's mint produced: the token, its id, and how to
+// revoke it should the machine never collect it.
+type Minted struct {
+	Token  string
+	ID     int64
+	Revoke func()
+}
+
 // Mint mints the token an approval hands over, for host: the caller's, run
 // under the approver's own principal so the token is the approver's.
-type Mint func(host string) (token string, tokenID int64, err error)
+type Mint func(host string) (Minted, error)
 
 // Store holds the live attempts. The zero value is not ready: use New.
 type Store struct {
@@ -146,14 +160,24 @@ type Store struct {
 	mu   sync.Mutex
 	next int64
 	live map[int64]*entry
+	// onAbandon, when set, is told of each approved token revoked
+	// uncollected (SetOnAbandon).
+	onAbandon func(Attempt)
 }
+
+// SetOnAbandon sets what is told of an approved attempt whose token was
+// revoked because its machine never collected it (past CollectGrace, or
+// cancelled). Call it before the store is used.
+func (s *Store) SetOnAbandon(f func(Attempt)) { s.onAbandon = f }
 
 type entry struct {
 	a       Attempt
 	code    [32]byte
 	binding [32]byte
-	// token is the minted token between an approval and its collection.
-	token string
+	// token is the minted token between an approval and its collection, and
+	// revoke revokes it (nil once collected).
+	token  string
+	revoke func()
 	// changed is closed (and replaced) whenever the attempt changes state,
 	// waking its waiters.
 	changed chan struct{}
@@ -177,9 +201,9 @@ func (s *Store) Create(ip, agent, host string) (code, binding string, a Attempt,
 	}
 	bh := sha256.Sum256([]byte(binding))
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now()
-	s.sweepLocked(now)
+	_, revokes := s.sweepLocked(now)
+	defer func() { s.mu.Unlock(); s.abandon(revokes) }()
 	if len(s.live) >= MaxLive {
 		return "", "", Attempt{}, ErrFull
 	}
@@ -249,26 +273,34 @@ func (s *Store) Approve(code string, by int64, host string, mint Mint) (Attempt,
 	e.a.State = stateApproving
 	s.mu.Unlock()
 
-	tok, id, err := mint(host)
+	m, err := mint(host)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err != nil {
 		if s.live[e.a.ID] == e {
 			e.a.State = StatePending
 		}
+		s.mu.Unlock()
 		return Attempt{}, err
 	}
-	e.a.State, e.a.ApprovedHost, e.a.ApprovedBy, e.a.TokenID = StateApproved, host, by, id
-	e.token = tok
+	e.a.State, e.a.ApprovedHost, e.a.ApprovedBy, e.a.TokenID = StateApproved, host, by, m.ID
+	e.token, e.revoke = m.Token, m.Revoke
 	if s.live[e.a.ID] != e {
-		// Swept while the mint ran (it outlived the attempt): nobody can
-		// collect the token. The caller reports it.
-		e.token = ""
-		return e.a, ErrNotFound
+		// Cancelled or swept while the mint ran: nobody can collect the
+		// token, so it is revoked at once. The caller reports it.
+		a := e.a
+		e.token, e.revoke = "", nil
+		s.mu.Unlock()
+		s.abandon([]abandoned{{a, m.Revoke}})
+		return a, ErrNotFound
 	}
 	s.signalLocked(e)
-	return e.a, nil
+	a := e.a
+	s.mu.Unlock()
+	// Past the code's life and the grace an uncollected token is revoked, even
+	// if nothing else touches the store meanwhile.
+	time.AfterFunc(time.Until(a.Expires.Add(CollectGrace))+time.Second, func() { s.Sweep() })
+	return a, nil
 }
 
 // Deny decides the attempt code names as denied: its machine is told, and the
@@ -286,17 +318,19 @@ func (s *Store) Deny(code string) (Attempt, error) {
 }
 
 // Cancel forgets the attempt binding names, whatever its state: its machine
-// gave up. A token an approval minted and nobody collected is dropped with it
-// (the returned attempt's TokenID names it, for the caller to report).
+// gave up. A token an approval minted and nobody collected is revoked with it
+// (the returned attempt's TokenID names it).
 func (s *Store) Cancel(binding string) (Attempt, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e := s.byBindingLocked(binding)
 	if e == nil {
+		s.mu.Unlock()
 		return Attempt{}, ErrNotFound
 	}
 	a := e.a
-	s.dropLocked(e)
+	r := s.dropLocked(e)
+	s.mu.Unlock()
+	s.abandon(r)
 	return a, nil
 }
 
@@ -322,17 +356,18 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 			return Result{State: StateExpired}, Attempt{}, nil
 		}
 		now := s.now()
-		if !now.Before(e.a.Expires) {
+		if !now.Before(endOf(e)) {
 			a := e.a
-			s.dropLocked(e)
+			r := s.dropLocked(e)
 			s.mu.Unlock()
+			s.abandon(r)
 			return Result{State: StateExpired}, a, nil
 		}
 		switch e.a.State {
 		case StateApproved:
 			r := Result{State: StateApproved, Host: e.a.ApprovedHost, Token: e.token}
 			a := e.a
-			e.token = ""
+			e.token, e.revoke = "", nil
 			s.dropLocked(e)
 			s.mu.Unlock()
 			return r, a, nil
@@ -369,13 +404,15 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 	}
 }
 
-// Sweep forgets every attempt past its expiry and returns those that were
-// approved and never collected: each one's minted token is unused, and the
-// caller reports it.
+// Sweep forgets every attempt past its end (TTL; for an approved one, TTL plus
+// CollectGrace), revokes each approved token nobody collected, and returns
+// those attempts.
 func (s *Store) Sweep() []Attempt {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sweepLocked(s.now())
+	out, revokes := s.sweepLocked(s.now())
+	s.mu.Unlock()
+	s.abandon(revokes)
+	return out
 }
 
 // Known reports whether binding names a live attempt, changing nothing: what a
@@ -393,24 +430,60 @@ func (s *Store) Live() int {
 	return len(s.live)
 }
 
-func (s *Store) sweepLocked(now time.Time) []Attempt {
-	var abandoned []Attempt
+// endOf is when an attempt stops being collectable: its expiry, or for an
+// approved one its expiry plus CollectGrace.
+func endOf(e *entry) time.Time {
+	if e.a.State == StateApproved {
+		return e.a.Expires.Add(CollectGrace)
+	}
+	return e.a.Expires
+}
+
+func (s *Store) sweepLocked(now time.Time) ([]Attempt, []abandoned) {
+	var out []Attempt
+	var revokes []abandoned
 	for _, e := range s.live {
-		if now.Before(e.a.Expires) {
+		if now.Before(endOf(e)) {
 			continue
 		}
 		if e.a.State == StateApproved {
-			abandoned = append(abandoned, e.a)
+			out = append(out, e.a)
 		}
-		s.dropLocked(e)
+		revokes = append(revokes, s.dropLocked(e)...)
 	}
-	return abandoned
+	return out, revokes
 }
 
-func (s *Store) dropLocked(e *entry) {
-	e.token = ""
+// abandoned is an approved, uncollected token to revoke.
+type abandoned struct {
+	a      Attempt
+	revoke func()
+}
+
+// dropLocked forgets e and returns its token's revocation when an approval
+// minted one nobody collected: the caller runs it (abandon) after unlocking.
+func (s *Store) dropLocked(e *entry) []abandoned {
+	var out []abandoned
+	if e.token != "" && e.revoke != nil {
+		out = append(out, abandoned{e.a, e.revoke})
+	}
+	e.token, e.revoke = "", nil
 	delete(s.live, e.a.ID)
 	s.signalLocked(e)
+	return out
+}
+
+// abandon revokes each uncollected token and tells onAbandon. Outside the
+// lock: a revocation is a database write.
+func (s *Store) abandon(list []abandoned) {
+	for _, x := range list {
+		if x.revoke != nil {
+			x.revoke()
+		}
+		if s.onAbandon != nil {
+			s.onAbandon(x.a)
+		}
+	}
 }
 
 func (s *Store) signalLocked(e *entry) {

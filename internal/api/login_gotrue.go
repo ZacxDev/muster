@@ -557,7 +557,7 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 	// Account → Hosts (host_join.go): an owner's machines, and adding one by
 	// the code `muster host join` shows.
 	if p, ok := authz.From(r.Context()); ok && p.Role == authz.RoleAdmin && s.hostJoinServed() {
-		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts (your machines, and adding one)</a>`
+		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts (add a machine)</a>`
 	}
 	// Account → Apps (server-installed apps, account_apps.go): what each app
 	// installed for everyone may do, and Hide / Show.

@@ -125,7 +125,14 @@ type hostJoinState struct {
 }
 
 func (s *Server) hostJoins() *hostjoin.Store {
-	s.hostJoin.once.Do(func() { s.hostJoin.store = hostjoin.New(s.now) })
+	s.hostJoin.once.Do(func() {
+		st := hostjoin.New(s.now)
+		st.SetOnAbandon(func(a hostjoin.Attempt) {
+			s.logger.Printf("hosts: join attempt %d (code %s) was approved by user %d as %s, and its machine never collected mirror token %d: revoked it",
+				a.ID, a.Fingerprint, a.ApprovedBy, a.ApprovedHost, a.TokenID)
+		})
+		s.hostJoin.store = st
+	})
 	return s.hostJoin.store
 }
 
@@ -134,11 +141,7 @@ func (s *Server) hostJoins() *hostjoin.Store {
 type hostJoinTokens interface {
 	CreateToken(ctx context.Context, host string) (string, mirror.Token, error)
 	ListTokens(ctx context.Context) ([]mirror.Token, error)
-}
-
-// hostJoinHub is the mirror plugin's "is that host connected" read.
-type hostJoinHub interface {
-	HostToken(ctx context.Context, host string) (int64, bool)
+	RevokeToken(ctx context.Context, id int64) (bool, error)
 }
 
 // The words, named so the tests pin them whole.
@@ -160,6 +163,28 @@ const (
 	HostJoinBadName = "A machine's name is 1-63 lowercase letters, digits and dashes, not starting or ending with a dash."
 )
 
+// HostJoinNameTaken refuses a name the owner already has a live key for
+// (key id): a second key would disconnect that machine.
+func HostJoinNameTaken(host string, id int64) string {
+	return "You already have a machine named " + host + " (key " + strconv.FormatInt(id, 10) + "). A second key under that name would disconnect it: " +
+		"give this machine another name, or revoke the old key first (muster server mirror token revoke " + strconv.FormatInt(id, 10) + ")."
+}
+
+// liveHostToken is the id of the owner's live key for host, if any (the
+// owner's own tokens, under row-level security).
+func (s *Server) liveHostToken(ctx context.Context, toks hostJoinTokens, host string) (int64, bool, error) {
+	list, err := toks.ListTokens(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, t := range list {
+		if t.RevokedAt == nil && t.Host == host {
+			return t.ID, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 // HostJoinStepUpWhy is the confirm dialog's sentence on the page.
 func HostJoinStepUpWhy() string {
 	return "Adding a machine needs a sign-in from the last " + stepup.WindowText() + "."
@@ -170,8 +195,9 @@ func HostJoinStepUpWhy() string {
 var hostJoinApproveGate = freshGate{route: "POST " + accountHostsApprove, refusal: HostJoinStepUp, why: HostJoinStepUpWhy,
 	page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
 		v := hostsView{problem: msg}
-		if a, err := s.hostJoins().Lookup(r.FormValue("code")); err == nil {
-			v.attempt, v.code = &a, r.FormValue("code")
+		code := strings.TrimSpace(r.FormValue("code"))
+		if a, err := s.hostJoins().Lookup(code); err == nil {
+			v.attempt, v.code = &a, code
 		}
 		s.renderAccountHosts(w, r, http.StatusForbidden, v)
 	}}
@@ -263,10 +289,8 @@ func (s *Server) handleHostJoinStart(w http.ResponseWriter, r *http.Request) {
 		// refuse is dropped rather than refused.
 		host = ""
 	}
-	for _, a := range s.hostJoins().Sweep() {
-		s.logger.Printf("hosts: join attempt %d (code %s) was approved by user %d as %s, and its machine never collected mirror token %d; revoke it (`muster server mirror token revoke %d`)",
-			a.ID, a.Fingerprint, a.ApprovedBy, a.ApprovedHost, a.TokenID, a.TokenID)
-	}
+	// Revokes (and logs) any approved token nobody collected in time.
+	s.hostJoins().Sweep()
 	code, binding, a, err := s.hostJoins().Create(ip, r.UserAgent(), host)
 	if errors.Is(err, hostjoin.ErrFull) {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": HostJoinFull})
@@ -364,7 +388,7 @@ func (s *Server) handleHostJoinCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Printf("hosts: join attempt %d (code %s) was cancelled by its machine", a.ID, a.Fingerprint)
 	if a.TokenID != 0 {
-		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which nobody collected; revoke it (`muster server mirror token revoke %d`)", a.ID, a.TokenID, a.TokenID)
+		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which nobody collected: revoked it", a.ID, a.TokenID)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"state": "cancelled"})
 }
@@ -424,19 +448,47 @@ func (s *Server) handleHostJoinApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := authz.MustFrom(r.Context())
-	a, err := s.hostJoins().Approve(code, p.UserID, host, func(host string) (string, int64, error) {
+	// 🔴 ONE LIVE KEY PER NAME. A newer connection for the same (owner, host)
+	// replaces the live one (mirror.Service.ServeConnect, the personal rule),
+	// so a second key under a name the owner already uses would silently
+	// disconnect that machine. Refused, naming the way out.
+	if existing, ok, err := s.liveHostToken(r.Context(), toks, host); err != nil {
+		s.logger.Printf("hosts: user %d approving join attempt for %s: list host tokens: %v", p.UserID, host, err)
+		s.renderAccountHosts(w, r, http.StatusInternalServerError, hostsView{problem: "Your machines could not be read just now. Try again."})
+		return
+	} else if ok {
+		v := hostsView{problem: HostJoinNameTaken(host, existing)}
+		if a, lerr := s.hostJoins().Lookup(code); lerr == nil {
+			v.attempt, v.code = &a, code
+		}
+		s.renderAccountHosts(w, r, http.StatusConflict, v)
+		return
+	}
+	a, err := s.hostJoins().Approve(code, p.UserID, host, func(host string) (hostjoin.Minted, error) {
 		// 🔴 UNDER THE APPROVER'S OWN PRINCIPAL (the request's): owner_id is
 		// the column default, the acting user (migration 0008), so the host
 		// is the approver's and nobody else's.
 		tok, rec, err := toks.CreateToken(r.Context(), host)
-		return tok, rec.ID, err
+		if err != nil {
+			return hostjoin.Minted{}, err
+		}
+		// Revoked as the approver too, if the machine never collects it: the
+		// request has ended by then, so its values without its cancellation.
+		owner := context.WithoutCancel(r.Context())
+		return hostjoin.Minted{Token: tok, ID: rec.ID, Revoke: func() {
+			ctx, cancel := context.WithTimeout(owner, 10*time.Second)
+			defer cancel()
+			if _, err := toks.RevokeToken(ctx, rec.ID); err != nil {
+				s.logger.Printf("ERROR hosts: revoke uncollected mirror token %d: %v", rec.ID, err)
+			}
+		}}, nil
 	})
 	if errors.Is(err, hostjoin.ErrNotFound) && a.TokenID != 0 {
 		// The machine gave up while the token was minted: nobody can collect
-		// it. Said, and audited, so the owner can revoke it.
+		// it, so the store revoked it. Said, and audited.
 		s.auditHostJoin(r.Context(), p, "host.join.abandoned", a, nil)
-		s.renderAccountHosts(w, r, http.StatusConflict, hostsView{problem: "The machine stopped waiting while its key was made, so it did not get it. " +
-			"Run `muster host join` there again; the unused key (" + strconv.FormatInt(a.TokenID, 10) + ") can be revoked with `muster server mirror token revoke " + strconv.FormatInt(a.TokenID, 10) + "`."})
+		s.renderAccountHosts(w, r, http.StatusConflict, hostsView{problem: "The machine stopped waiting while its key was made, so it did not get it, and the key was revoked. " +
+			"Run `muster host join` there again."})
 		return
 	}
 	if errors.Is(err, hostjoin.ErrNotFound) {
@@ -450,7 +502,8 @@ func (s *Server) handleHostJoinApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditHostJoin(r.Context(), p, "host.join.approve", a, nil)
 	s.logger.Printf("hosts: user %d approved join attempt %d (code %s) from %s as host %s (mirror token %d)", p.UserID, a.ID, a.Fingerprint, a.IP, host, a.TokenID)
-	s.renderAccountHosts(w, r, http.StatusOK, hostsView{notice: "Approved. " + host + " receives its key now; once its host service runs, its tmux windows show in muster."})
+	s.renderAccountHosts(w, r, http.StatusOK, hostsView{notice: "Approved. " + host + " receives its key now (key " + strconv.FormatInt(a.TokenID, 10) +
+		"); once its host service runs, its tmux windows show in muster."})
 }
 
 // handleHostJoinDeny is POST /account/hosts/add/deny (code): tell the waiting
@@ -513,7 +566,7 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 		b.WriteString(`<p class="text-sm font-semibold text-fg" role="status" id="hosts-notice">` + html.EscapeString(v.notice) + `</p>`)
 	}
 	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Hosts</h1>
-<p class="text-sm text-fg2">The machines whose tmux windows show in muster as yours. Each has its own key; a machine joins with <code>` +
+<p class="text-sm text-fg2">Add a machine whose tmux windows should show in muster as yours. It gets its own key; it joins with <code>` +
 		html.EscapeString(joinCmd) + `</code>, which shows a code to type below.</p></section>`)
 	if v.attempt != nil {
 		a := v.attempt
@@ -546,46 +599,6 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 <label for="host-join-code" class="text-sm font-medium text-fg">The code the machine shows</label>
 <input id="host-join-code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" class="` + adminInput + `">
 <button type="submit" class="` + adminButton + `">Continue</button></form>`)
-	b.WriteString(s.accountHostsList(r))
 	b.WriteString(s.stepUpFormsHTML(r, HostJoinStepUpWhy()))
 	s.writeNavDocument(w, r, status, "Hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
-}
-
-// accountHostsList is the owner's live mirror tokens (their own, under
-// row-level security), each with whether its host is connected.
-func (s *Server) accountHostsList(r *http.Request) string {
-	toks := s.ext.MirrorTokens.(hostJoinTokens)
-	list, err := toks.ListTokens(r.Context())
-	if err != nil {
-		s.logger.Printf("hosts: list user %d's host tokens: %v", authz.MustFrom(r.Context()).UserID, err)
-		return `<section class="` + adminCard + `"><p class="text-sm text-fg2">Your machines could not be listed just now.</p></section>`
-	}
-	hub, _ := s.ext.Mirror.(hostJoinHub)
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Your machines</h2><ul class="flex flex-col gap-2" id="host-tokens">`)
-	live := 0
-	for _, t := range list {
-		if t.RevokedAt != nil {
-			continue
-		}
-		live++
-		used := "never used"
-		if t.LastUsed != nil {
-			used = "last used " + fmtTime(*t.LastUsed)
-		}
-		online := ""
-		if hub != nil {
-			online = " · not connected"
-			if cur, tracked := hub.HostToken(r.Context(), t.Host); tracked && cur == t.ID {
-				online = " · connected"
-			}
-		}
-		b.WriteString(`<li class="flex flex-wrap items-center gap-2" data-token-id="` + strconv.FormatInt(t.ID, 10) + `"><span class="text-sm text-fg">` + html.EscapeString(t.Host) +
-			`</span><span class="text-sm text-fg2">key ` + strconv.FormatInt(t.ID, 10) + ` · ` + used + online + `</span></li>`)
-	}
-	if live == 0 {
-		b.WriteString(`<li class="text-sm text-fg2" id="host-tokens-none">No machine has a key yet.</li>`)
-	}
-	b.WriteString(`</ul><p class="text-sm text-fg2">To take a machine's key away: <code>muster server mirror token revoke &lt;key&gt;</code> where the server runs.</p></section>`)
-	return b.String()
 }

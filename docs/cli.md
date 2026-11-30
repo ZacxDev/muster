@@ -377,7 +377,7 @@ and the token is written to the token file (mode 600). It prints the approved
 host name as `host=<name>` on stdout and everything else on stderr.
 [mirroring.md](mirroring.md#join-a-machine-from-the-browser) has the flow
 and what protects it; `muster host join -h` has its flags (`-host`,
-`-token-file`, `-wait`, `-force`). Exit codes: 0 joined; 1 denied, expired,
+`-token-file`, `-wait`). A token file that already holds a token is refused: delete it first. Exit codes: 0 joined; 1 denied, expired,
 cancelled or failed; 2 usage; 3 the hub cannot do it (older, or its mirror is
 off: mint the token with `muster server mirror token create` instead); 4 not
 approved within `-wait` (run it again: it resumes the same code).

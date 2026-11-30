@@ -12,7 +12,7 @@ import { signIn } from '../lib/signin';
 // join` asks the hub for a code and waits; the owner opens Account → Hosts,
 // types the code, sees what is asking (its address and program, the name it
 // proposes), renames it and approves; the waiting command receives the token
-// and writes it, and the machine is listed under the approved name. A denial
+// and writes it under the approved name. A denial
 // tells the command no. The words are the server's constants
 // (internal/api host_join.go), pinned whole.
 
@@ -86,7 +86,6 @@ test('an owner approves a machine by its code, and the machine receives its toke
     const token = fs.readFileSync(run.tokenFile, 'utf8').trim();
     expect(token).toMatch(/^mmt_[A-Za-z0-9_-]{43}$/);
     expect(fs.statSync(run.tokenFile).mode & 0o777).toBe(0o600);
-    await expect(page.locator('#host-tokens')).toContainText('approved-box');
     await expect(page.locator('body')).not.toContainText(token);
   } finally {
     run.proc.kill('SIGTERM');
