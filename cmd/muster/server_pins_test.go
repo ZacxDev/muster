@@ -11,12 +11,13 @@ import (
 // ---------------------------------------------------------------------------
 // THE CLIENT<->SERVER PINS.
 //
-// 🔴 EVERY IMPORT IN THIS FILE IS TEST-ONLY, AND THAT IS THE WHOLE ARRANGEMENT.
-// The shipped binary deliberately does not link internal/api or internal/agents
-// — a machine client that pulled the server and its store in would be a build
-// edge inviting the next reach for a symbol, and this project's central claim is
-// that the two halves are separable. So each value the client copies is pinned
-// here instead, from a file the compiler keeps honest but the linker never sees.
+// 🔴 THE CLIENT'S OWN CODE NEVER IMPORTS internal/api OR internal/agents. The
+// full muster binary does link them, but only through its server role
+// (roles_full.go, docs/design/three-components.md); the client-only build
+// (-tags muster_client_only, the copy agents download) links neither. Either
+// way no client file reaches for a server symbol: the two halves stay
+// separable. So each value the client copies is pinned here instead, from a
+// test file, so the client-only build stays free of the server.
 //
 // ⚠ EACH PIN IS BIDIRECTIONAL. A one-directional pin — "the client's value is in
 // the server's set" — is the shape that let an upstream status vocabulary drift:

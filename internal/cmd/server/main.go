@@ -158,6 +158,13 @@ const (
 // with the same arguments, so every subcommand and flag means the same thing
 // under each name. It returns the process's exit code.
 func Main(args []string) int {
+	// `muster server version`: the version this server reports on /health
+	// (internal/api.BuildVersion, stamped at build time). Needs no database
+	// and no configuration, so a build can check its own stamp.
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Fprintf(os.Stdout, "muster-server %s\n", api.BuildVersion)
+		return 0
+	}
 	// `muster-server compose-init` (secretfiles.go): the one-shot of the
 	// Compose files from before the server generated its own secrets. Kept, as
 	// it was, so an older docker-compose.yml runs a newer image.

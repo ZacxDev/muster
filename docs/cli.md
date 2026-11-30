@@ -377,7 +377,7 @@ keep working. Any other name runs the client.
 `mirror token create <host>` (also `host-token create <host>`),
 `mirror token create <host> --team <id>` (a team host token, audited in the
 team's log; [mirroring.md](mirroring.md#team-hosts)), `mirror token ls`,
-`mirror token revoke <id>`, `vapid generate`, `db rls-off`, `db rls-on` (the row-level-security rollback, [schema.md](schema.md)),
+`mirror token revoke <id>`, `vapid generate`, `version` (the version /health reports), `db rls-off`, `db rls-on` (the row-level-security rollback, [schema.md](schema.md)),
 `invite --claim-admin`, `user disable <id>`, `user enable <id>`,
 `user reset-factors <id|email> [--new-password-stdin]` (removes every passkey
 and paired phone of the account, cuts off its sessions, revokes its personal

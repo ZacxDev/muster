@@ -470,12 +470,16 @@
         # unstamped binary — which is the same observable as having no `ldflags`
         # at all. The `installCheckPhase` assertion is what tells those apart.
         #
-        # ⚠ `internal/api.BuildVersion` IS DELIBERATELY NOT STAMPED HERE. The CLI
-        # does not link internal/api (see cmd/muster/server_pins_test.go — that
-        # import is test-only, and keeping it so is the project's central claim),
-        # so a `-X` against it would be exactly the silently-ignored no-op the
-        # paragraph above warns about. The server's version travels with the
-        # server: `make image` passes VERSION, per the note on that target.
+        # ⚠ `internal/api.BuildVersion` IS DELIBERATELY NOT STAMPED HERE, AND
+        # `main.buildVersion` NEITHER. Since the one binary
+        # (docs/design/three-components.md, PR 2) `cmd/muster` does link
+        # internal/api, through its server role. But `version` here is a git
+        # revision, not a release: stamped as the server's version it would sit
+        # on /health beside this CLI's unstamped `dev`, and every client's skew
+        # note would compare the two. The supported server is the image, whose
+        # `make image` passes VERSION. The HOST role reports this revision, as
+        # this flake's muster-mirror does (cmd/muster/roles_full.go,
+        # hostRoleVersion: buildVersion `dev`, so buildRevision).
         # ---------------------------------------------------------------------
         ldflags = [ "-X main.buildRevision=${version}" ];
 

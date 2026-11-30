@@ -16,16 +16,45 @@ import (
 // than about 100 (docs/design/three-components.md, "Binary size"). Windows
 // leaves it out too, because the server and the host daemon do not build
 // there (the host's attachment reader opens files with O_NOFOLLOW).
+//
+// The server role's version is internal/api.BuildVersion, stamped with its
+// own -X by every build that ships a server (the Dockerfile, and
+// release-build.sh for the muster archives): internal/api forbids assigning
+// it at run time (TestNothingAssignsBuildVersion).
 func builtinRoles() map[string]roleMain {
 	return map[string]roleMain{
-		roleServer: server.Main,
-		roleHost: func(args []string) int {
-			// The host reports the binary's own release (`muster host
-			// -version`, its hello and its usage ping), as muster-mirror
-			// reported the one release-build.sh stamped into it.
-			host.SetBuildRevision(buildVersion)
-			return host.Main(args)
-		},
+		roleServer:  server.Main,
+		roleHost:    runHostRole,
 		roleMigrate: migrate.Main,
 	}
+}
+
+// runHostRole is `muster host`, and muster invoked as muster-mirror.
+func runHostRole(args []string) int {
+	prepareHostRole()
+	return host.Main(args)
+}
+
+// prepareHostRole tells the host role what binary it is running in:
+//
+//   - its version (`-version`, its hello, its usage ping): hostRoleVersion;
+//   - that a spawned opencode window must run this binary as `<muster> host
+//     opencode …`, because this binary's own `opencode` is not the launcher
+//     (mirrorhost.AgentSpawnConfig.LauncherArgs).
+func prepareHostRole() {
+	host.SetBuildRevision(hostRoleVersion())
+	host.SetLauncherArgs(roleHost)
+}
+
+// hostRoleVersion is the version the host role reports: the release this
+// binary was stamped with (release-build.sh stamps main.buildVersion), else the
+// revision (the flake stamps only main.buildRevision, the same value its
+// muster-mirror reports), else buildVersion's own default. muster-mirror
+// reported exactly what its build stamped, so each build's host role reports
+// what that build's muster-mirror did.
+func hostRoleVersion() string {
+	if buildVersion == "dev" && buildRevision != "" {
+		return buildRevision
+	}
+	return buildVersion
 }

@@ -57,11 +57,12 @@ func roleBinaries(t *testing.T) builtBins {
 			muster: filepath.Join(dir, "muster"), client: filepath.Join(dir, "client", "muster"),
 			mirror: filepath.Join(dir, "shim", "muster-mirror"), server: filepath.Join(dir, "shim", "muster-server")}
 		// Each stamped with a release, as release-build.sh stamps them
-		// (main.buildVersion on muster, main.buildRevision on muster-mirror),
+		// (main.buildVersion and internal/api.BuildVersion on muster,
+		// main.buildRevision on muster-mirror),
 		// and NOT the "dev" every unstamped build reports: a host role that
 		// lost its version would still say "dev" and match an unstamped shim.
 		for _, b := range [][]string{
-			{"-ldflags", "-X main.buildVersion=" + probeRelease, "-o", bins.muster, "."},
+			{"-ldflags", "-X main.buildVersion=" + probeRelease + " -X github.com/ZacxDev/muster/internal/api.BuildVersion=" + probeRelease, "-o", bins.muster, "."},
 			{"-tags", "muster_client_only", "-o", bins.client, "."},
 			{"-ldflags", "-X main.buildRevision=" + probeRelease, "-o", bins.mirror, "../muster-mirror"},
 			{"-o", bins.server, "../muster-server"},
@@ -237,6 +238,20 @@ func TestTheServerRoleAnswersTheSameUnderEveryName(t *testing.T) {
 	}
 	if got := same("show-secret", "ui-password"); got.code != 0 || strings.TrimSpace(got.stdout) != "probe-password-not-a-secret" {
 		t.Errorf("show-secret ui-password: %+v; want the password the environment set", got)
+	}
+	// The server role reports the release its build stamped (what /health
+	// says), under either name; the unstamped shim says dev.
+	for _, bin := range []string{b.muster, alias} {
+		args := []string{"version"}
+		if bin == b.muster {
+			args = []string{"server", "version"}
+		}
+		if got := execIn(t, env, bin, args...); got.code != 0 || got.stdout != "muster-server "+probeRelease+"\n" {
+			t.Errorf("%s %v: %+v; want muster-server %s", filepath.Base(bin), args, got, probeRelease)
+		}
+	}
+	if got := execIn(t, env, b.server, "version"); got.stdout != "muster-server dev\n" {
+		t.Errorf("control: the unstamped muster-server shim's version: %+v", got)
 	}
 	if got := same("healthcheck"); got.code == 0 || !strings.Contains(got.stderr, "readyz") {
 		t.Errorf("healthcheck with nothing listening: %+v; want a refusal naming /readyz", got)

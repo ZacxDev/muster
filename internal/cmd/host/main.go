@@ -121,6 +121,25 @@ var buildRevision = "dev"
 // SetBuildRevision sets the version this role reports. Call it before Main.
 func SetBuildRevision(v string) { buildRevision = v }
 
+// launcherArgs are the words between this binary and `opencode` when an
+// opencode spawn's window re-runs it as the launcher
+// (mirrorhost.AgentSpawnConfig.LauncherArgs): none for the muster-mirror
+// binary, whose own subcommand `opencode` is the launcher.
+var launcherArgs []string
+
+// SetLauncherArgs sets the words a spawned opencode window puts between this
+// binary and `opencode`. The muster binary's host role calls it with "host":
+// its executable is muster, where `opencode` alone would be the client's.
+// Call it before Main.
+func SetLauncherArgs(args ...string) { launcherArgs = args }
+
+// LauncherArgs reports what SetLauncherArgs set.
+func LauncherArgs() []string { return launcherArgs }
+
+// newMirrorClient is mirrorhost.New; a test swaps it to read the config the
+// daemon is built with.
+var newMirrorClient = mirrorhost.New
+
 const (
 	envURL         = "MUSTER_MIRROR_URL"
 	envToken       = "MUSTER_MIRROR_TOKEN"
@@ -513,7 +532,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	spawnCfg := mirrorhost.AgentSpawnConfig{Enabled: *agentSpawn, Roots: spawnRoots, Dir: expandHome(*agentSpawnDir),
 		Repos: spawnRepos, Rate: *agentSpawnRate, OfficerRate: *agentSpawnOfficerRate, ClaudeBin: expandHome(*claudePath),
 		Log: expandHome(*agentSpawnLog), Server: *url, RuntimeDir: getenv("XDG_RUNTIME_DIR"),
-		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, Geteuid: geteuid}
+		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, Geteuid: geteuid,
+		LauncherArgs: launcherArgs}
 	// The attempt code is this PROCESS's: drawn once, so every reconnect of
 	// this process presents the same one, and a restart a new one.
 	attemptCode := attemptcode.New()
@@ -525,7 +545,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 			defer removeAttemptCode(path, attemptCode)
 		}
 	}
-	c, err := mirrorhost.New(mirrorhost.Config{
+	c, err := newMirrorClient(mirrorhost.Config{
 		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames,
 		Interactive: *interactive, OpenCodeSend: *openCodeSend, AllowHTTP: *allowHTTP, Logger: logger,
 		ResumeSpawn: *resumeSpawn, ResumeSession: *resumeSession, ResumeClaude: *resumeClaude,
