@@ -266,7 +266,7 @@ func TestTheServerRoleAnswersTheSameUnderEveryName(t *testing.T) {
 	if unset.code != 1 || !strings.Contains(unset.stderr, "DATABASE_URL is unset") {
 		t.Fatalf("muster invoked as muster-migrate, no DATABASE_URL: %+v; want its refusal", unset)
 	}
-	for _, args := range [][]string{{"server", "db", "migrate"}, {"server", "db", "rls-off"}, {"server", "db", "rls-on"}} {
+	for _, args := range [][]string{{"server", "db", "rls-off"}, {"server", "db", "rls-on"}} {
 		if got := execIn(t, env, b.muster, args...); got != unset {
 			t.Errorf("muster %v = %+v, want what /muster-migrate answered: %+v", args, got, unset)
 		}
@@ -275,8 +275,10 @@ func TestTheServerRoleAnswersTheSameUnderEveryName(t *testing.T) {
 	if both.code != 1 || !strings.Contains(both.stderr, "mutually exclusive") {
 		t.Errorf("muster-migrate --rls-off --rls-on: %+v", both)
 	}
-	if got := execIn(t, env, b.muster, "server", "db", "nonsense"); got.code != 2 || !strings.Contains(got.stderr, "db rls-off") {
-		t.Errorf("muster server db nonsense: %+v; want the usage and exit 2", got)
+	for _, verb := range []string{"nonsense", "migrate"} {
+		if got := execIn(t, env, b.muster, "server", "db", verb); got.code != 2 || !strings.Contains(got.stderr, "db rls-off") {
+			t.Errorf("muster server db %s: %+v; want the usage and exit 2", verb, got)
+		}
 	}
 }
 

@@ -197,8 +197,8 @@ func Main(args []string) int {
 	if len(args) > 0 && args[0] == "host-token" {
 		return runMirrorCLI(context.Background(), append([]string{"token"}, args[1:]...), getenv, os.Stdout, os.Stderr)
 	}
-	// `muster server db migrate|rls-off|rls-on` (db_cmd.go): muster-migrate's
-	// three jobs, against the server's own DATABASE_URL.
+	// `muster server db rls-off|rls-on` (db_cmd.go): muster-migrate's
+	// row-level-security rollback, against the server's own DATABASE_URL.
 	if len(args) > 0 && args[0] == "db" {
 		return runDBCommand(args[1:], getenv, os.Stdout, os.Stderr)
 	}

@@ -377,8 +377,7 @@ keep working. Any other name runs the client.
 `mirror token create <host>` (also `host-token create <host>`),
 `mirror token create <host> --team <id>` (a team host token, audited in the
 team's log; [mirroring.md](mirroring.md#team-hosts)), `mirror token ls`,
-`mirror token revoke <id>`, `vapid generate`, `db migrate`, `db rls-off`,
-`db rls-on` (the row-level-security rollback, [schema.md](schema.md)),
+`mirror token revoke <id>`, `vapid generate`, `db rls-off`, `db rls-on` (the row-level-security rollback, [schema.md](schema.md)),
 `invite --claim-admin`, `user disable <id>`, `user enable <id>`,
 `user reset-factors <id|email> [--new-password-stdin]` (removes every passkey
 and paired phone of the account, cuts off its sessions, revokes its personal
@@ -399,7 +398,7 @@ say the role is not in the build.
 | binary | what it is |
 |---|---|
 | `muster-server`, `muster-mirror` | Kept for existing builds: each is a thin `main` over the same role `muster server` and `muster host` run (`cmd/muster-server`, `cmd/muster-mirror`). |
-| `muster-migrate` | Applies the schema to `DATABASE_URL`, as `muster server db migrate` does. The server also migrates itself at boot. `--rls-off` and `--rls-on` are the row-level-security rollback tools ([schema.md](schema.md)). A development fixture: CI and `make test-db` use it. |
+| `muster-migrate` | Applies the schema to `DATABASE_URL`. The server also migrates itself at boot. `--rls-off` and `--rls-on` are the row-level-security rollback tools, also `muster server db rls-off|rls-on` ([schema.md](schema.md)). The image keeps `/muster-migrate` as a symlink to `/muster`. A development fixture: CI and `make test-db` use it. |
 | `ccd` | The supervisor inside the `claude-code` agent image ([provisioner.md](provisioner.md)). |
 
 The container image (`Dockerfile`) runs `/muster server`

@@ -35,7 +35,7 @@ it runs that role, so the old names keep working.
 | binary or role | runs where | role |
 |---|---|---|
 | `muster server` (`muster-server`) | your deployment (the image's entry point) | The HTTP API, the htmx UI, the mirror hub and the background loops. It migrates the database at boot. |
-| `muster server db` (`muster-migrate`) | a deploy step or a dev machine | Applies the schema. It also holds the row-level-security rollback tools. |
+| `muster-migrate` (`muster server db rls-off\|rls-on`) | a deploy step or a dev machine | Applies the schema. It also holds the row-level-security rollback tools, which `muster server db` runs too. |
 | `muster` | anywhere | The CLI client for the JSON API ([cli.md](cli.md)). |
 | `muster host` (`muster-mirror`) | each host you want to see | Lists tmux windows and dials out to muster ([mirroring.md](mirroring.md)). |
 | `ccd` | inside `claude-code` agent pods | Runs Claude Code in tmux and serves the agent's chat gateway ([provisioner.md](provisioner.md)). |

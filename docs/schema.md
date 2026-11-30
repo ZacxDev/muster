@@ -2,9 +2,9 @@
 
 The schema is a series of numbered migrations in
 [`internal/db/migrations/`](../internal/db/migrations), applied in order.
-The server (`muster server`) applies them at boot. `muster server db migrate`
-applies them on demand, with `DATABASE_URL`; so do `muster-migrate` (the
-development fixture) and the image's `/muster-migrate`, which runs the same code.
+The server (`muster server`) applies them at boot. `muster-migrate` (the
+development fixture) and the image's `/muster-migrate` apply them on demand,
+with `DATABASE_URL`.
 
 The public tables they leave are pinned as a ledger by
 `tablesThisSchemaMustHave` in `internal/db/migrate_test.go`. That test fails if

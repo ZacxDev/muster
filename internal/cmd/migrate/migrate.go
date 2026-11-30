@@ -1,6 +1,6 @@
 // Package migrate is muster-migrate: it applies muster's migrations to the
 // database named by DATABASE_URL and exits. Three things run it: the
-// cmd/muster-migrate shim, `muster server db migrate|rls-off|rls-on`, and the
+// cmd/muster-migrate shim, `muster server db rls-off|rls-on`, and the
 // muster binary invoked as muster-migrate (the image's /muster-migrate
 // symlink, which deployments run as their migrate init container).
 //

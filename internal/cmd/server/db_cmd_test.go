@@ -2,21 +2,18 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/ZacxDev/muster/internal/db"
-	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
 // TestEachDBVerbRunsTheMigratorWithItsFlag pins `muster server db`'s verbs to
-// muster-migrate's flags, literally: migrate → none, rls-off → --rls-off,
-// rls-on → --rls-on (docs/schema.md's rollback runbook). A verb wired to the
-// other flag would answer the same refusal without a database, so the
-// end-to-end comparison in cmd/muster cannot see it; this can.
+// muster-migrate's flags, literally: rls-off → --rls-off, rls-on → --rls-on
+// (docs/schema.md's rollback runbook). A verb wired to the other flag would
+// answer the same refusal without a database, so the end-to-end comparison in
+// cmd/muster cannot see it; this can. There is no `db migrate`: the server
+// migrates at boot, and /muster-migrate is the on-demand path.
 func TestEachDBVerbRunsTheMigratorWithItsFlag(t *testing.T) {
 	var got [][]string
 	prev := migrateRun
@@ -30,7 +27,6 @@ func TestEachDBVerbRunsTheMigratorWithItsFlag(t *testing.T) {
 		verb string
 		want []string
 	}{
-		{"migrate", nil},
 		{"rls-off", []string{"--rls-off"}},
 		{"rls-on", []string{"--rls-on"}},
 	} {
@@ -44,8 +40,9 @@ func TestEachDBVerbRunsTheMigratorWithItsFlag(t *testing.T) {
 		}
 	}
 
-	// Anything else is the usage, exit 2, and runs nothing.
-	for _, args := range [][]string{nil, {"nonsense"}, {"rls-off", "extra"}, {"--rls-off"}} {
+	// Anything else is the usage, exit 2, and runs nothing — `migrate`
+	// included.
+	for _, args := range [][]string{nil, {"migrate"}, {"nonsense"}, {"rls-off", "extra"}, {"--rls-off"}} {
 		got = nil
 		var out, errb bytes.Buffer
 		if rc := runDBCommand(args, func(string) string { return "" }, &out, &errb); rc != 2 || len(got) != 0 ||
@@ -56,37 +53,5 @@ func TestEachDBVerbRunsTheMigratorWithItsFlag(t *testing.T) {
 	var out, errb bytes.Buffer
 	if rc := runDBCommand([]string{"--help"}, func(string) string { return "" }, &out, &errb); rc != 0 || !strings.Contains(out.String(), "db rls-on") {
 		t.Errorf("db --help: exit %d stdout %q", rc, out.String())
-	}
-}
-
-// TestDBMigrateMigratesTheServersDatabase: `muster server db migrate` against
-// a real database, through the real migrator, reaches the schema's current
-// version (the read-only half: the RLS verbs change the package's shared
-// database, and their SQL is internal/db's, tested there).
-func TestDBMigrateMigratesTheServersDatabase(t *testing.T) {
-	dsn := dbtest.DSN(t)
-	ctx := context.Background()
-	pool, err := db.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	getenv := func(k string) string {
-		if k == "DATABASE_URL" {
-			return dsn
-		}
-		return ""
-	}
-	var out, errb bytes.Buffer
-	if rc := runDBCommand([]string{"migrate"}, getenv, &out, &errb); rc != 0 {
-		t.Fatalf("db migrate: exit %d stdout %q stderr %q", rc, out.String(), errb.String())
-	}
-	if !strings.Contains(out.String(), "muster: schema is at version") && !strings.Contains(out.String(), "muster: applied migration") {
-		t.Fatalf("db migrate printed %q; want the migrator's report", out.String())
-	}
-	// Run again: nothing left to apply, which proves the first run finished.
-	out.Reset()
-	if rc := runDBCommand([]string{"migrate"}, getenv, &out, &errb); rc != 0 || !strings.Contains(out.String(), "nothing to apply") {
-		t.Fatalf("db migrate, second run: exit %d stdout %q stderr %q", rc, out.String(), errb.String())
 	}
 }
