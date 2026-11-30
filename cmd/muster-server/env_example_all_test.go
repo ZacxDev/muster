@@ -485,9 +485,9 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 // loadComposeExample is loadConfig and validate over the muster environment
 // deploy/docker-compose.yml builds from dotenv, its _FILE secrets resolved as
 // the server resolves them (withSecretFilesFrom). The secrets volume holds
-// only what muster-init writes there: the DATABASE_URL (a fixture here; the
-// stack's is written from Postgres's password) and nothing else, since every
-// other secret these tests need is filled in through .env, which wins.
+// only an older stack's DATABASE_URL (a fixture here: the compose file's own
+// socket DATABASE_URL wins over it) and nothing else, since every other
+// secret these tests need is filled in through .env, which wins.
 func loadComposeExample(t *testing.T, dotenv map[string]string) (config, error) {
 	t.Helper()
 	server := composeMusterEnv(t, dotenv)

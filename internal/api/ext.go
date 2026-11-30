@@ -205,6 +205,11 @@ type Extensions struct {
 	// (wsAllowedOrigins), for proxy setups that rewrite Host. "" accepts only
 	// the request's own Host.
 	PublicURL string
+	// DatabaseSource names the login the server reached Postgres with at boot
+	// (cmd/muster-server connectDatabase): "DATABASE_URL", or
+	// "DATABASE_URL_FILE (fallback)" when Postgres refused DATABASE_URL's own
+	// login. GET /api/doctor reports it. "" with no database.
+	DatabaseSource string
 	// PagesPublicURL is MUSTER_PAGES_PUBLIC_URL: the base of every share
 	// link's address (pageLinkURL) when the public pages listener is on
 	// (PagesPublicSurface). "" (the default): links are under PublicURL.

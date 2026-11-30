@@ -83,8 +83,9 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 ## Core
 
 Needs no optional variable and no extra service, and no `.env` at all: the
-Compose stack generates its secrets (`POSTGRES_PASSWORD`, `MUSTER_UI_PASSWORD`,
-`MUSTER_HOOK_TOKEN`; [docs/quickstart-local.md](quickstart-local.md)) and runs
+server generates its secrets at boot (`MUSTER_UI_PASSWORD`, `MUSTER_HOOK_TOKEN`
+and the push keys; the database has no password:
+[docs/quickstart-local.md](quickstart-local.md)) and the Compose stack runs
 the release its compose file names. `MUSTER_PUBLIC_URL` adds every machine
 beyond this one. You get:
 
