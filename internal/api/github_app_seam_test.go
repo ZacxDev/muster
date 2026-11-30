@@ -230,7 +230,7 @@ func fakeTestPolicy() connectors.Policy {
 
 // appServer is a Server over f's pool and connector store with the GitHub App
 // configured — the server as it is after a restart that set
-// MUSTER_GITHUB_APP_ID / _PRIVATE_KEY (cmd/muster-server's buildApp wiring).
+// MUSTER_GITHUB_APP_ID / _PRIVATE_KEY (internal/cmd/server's buildApp wiring).
 func appServer(t *testing.T, f *connFixture, up *fakeGitHubUpstream) (*Server, http.Handler, *githubapp.App) {
 	t.Helper()
 	return appServerAccess(t, f, up, "")

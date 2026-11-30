@@ -105,7 +105,7 @@ const (
 	// review's (PRRouteTimeout) and a person's conversation's
 	// (ConversationRouteTimeout); routeTimeout picks. A constant, not a setting: it must
 	// stay longer than the send queue's idle wait (MUSTER_SEND_QUEUE_IDLE),
-	// before which the message cannot even be pasted, so cmd/muster-server's
+	// before which the message cannot even be pasted, so internal/cmd/server's
 	// loadConfig refuses an idle wait that is not shorter when routing is on.
 	RouteTimeout = 30 * time.Minute
 	// PRRouteTimeout is RouteTimeout for a route muster makes for a
@@ -2622,7 +2622,7 @@ func (s *Server) routeChiefTools(ctx context.Context, r plugins.Route) plugins.C
 func routeHandbackClaimTTL(budget time.Duration) time.Duration { return budget + time.Minute }
 
 // RunRouteTimeouts runs RouteTimeoutPass every interval until ctx ends. It does
-// nothing with routing off. Started by cmd/muster-server.
+// nothing with routing off. Started by internal/cmd/server.
 func (s *Server) RunRouteTimeouts(ctx context.Context, interval time.Duration) {
 	if !routesOn(s.ext) {
 		return

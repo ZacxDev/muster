@@ -13,7 +13,7 @@ import (
 //     whatever its registration rank. No host picked by rank draws a glyph
 //     named here, so a named glyph means that host.
 //
-// It is configuration (MUSTER_HOST_ICONS, read in cmd/muster-server) rather
+// It is configuration (MUSTER_HOST_ICONS, read in internal/cmd/server) rather
 // than a list in this file because host names are the operator's own, and a
 // deployment's real ones must not be written into this repository.
 type HostPreferences struct {

@@ -29,7 +29,7 @@ func TestTheComposeContainerAsksForNoConfinementItCannotHave(t *testing.T) {
 	cfg := ccConfig()
 	cfg.ConnectURL, cfg.ConnectPort = llmConnectURL, 18191
 	cfg.ClaudeCode.Accounts["chief"] = "sk-ant-oat01-FAKE-compose-chief-77e1"
-	// The groups the install uses (cmd/muster-server composeSpecGroup /
+	// The groups the install uses (internal/cmd/server composeSpecGroup /
 	// composeFilesGroup); the group change itself is stubbed, as this process
 	// is in neither. With them the driver applies its whole file-mode rule
 	// (#468: a file the agent's group cannot read is refused), so the real

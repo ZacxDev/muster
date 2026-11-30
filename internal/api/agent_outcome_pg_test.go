@@ -193,7 +193,7 @@ func (o *outcomeFixture) kickoffWithin(t *testing.T, runtime *httptest.Server, b
 }
 
 // kickoffOnce runs ONE tick of the real kickoff deliverer — wired to srv as
-// cmd/muster-server's buildKickoffDeliverer wires it (the outcome tracker, and
+// internal/cmd/server's buildKickoffDeliverer wires it (the outcome tracker, and
 // srv.KickoffTurnTools for the first turn's tools) — for agents under prefix,
 // over the real gateway transport to runtime.
 func kickoffOnce(t *testing.T, srv *Server, pool *pgxpool.Pool, prefix string, runtime *httptest.Server, budget time.Duration, list ...agents.Agent) {

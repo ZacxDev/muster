@@ -47,7 +47,7 @@ const sessionTTL = 30 * 24 * time.Hour
 //
 // HookToken protects the machine-called surface via a bearer token. It is
 // FAIL-CLOSED: an empty HookToken admits nobody on those endpoints (every
-// compare against it fails), and cmd/muster-server refuses to boot without one.
+// compare against it fails), and internal/cmd/server refuses to boot without one.
 //
 // UIPassword is the HUMAN tier, and it is FAIL-CLOSED too. See
 // BrowserAuthRefusal.
@@ -68,7 +68,7 @@ type AuthConfig struct {
 	// NOT mean the surface is open. See BrowserAuthRefusal.
 	UIPassword string
 	// SecureCookies marks the session cookie Secure. It is the RESOLVED value:
-	// cmd/muster-server turns it on when MUSTER_SECURE_COOKIES says so, or when
+	// internal/cmd/server turns it on when MUSTER_SECURE_COOKIES says so, or when
 	// that is unset and MUSTER_PUBLIC_URL is https (an explicit 0 is the
 	// opt-out). Off is right only for a plain-HTTP LAN port, where a Secure
 	// cookie is never sent — which would present as "login succeeds and then
@@ -194,7 +194,7 @@ func (c AuthConfig) BrowserAuthRefusal() string {
 	switch {
 	case c.goTrueMode():
 		// gotrue mode does not use the operator password. Its own
-		// preconditions are refused at boot (cmd/muster-server's
+		// preconditions are refused at boot (internal/cmd/server's
 		// config.validate) and, failing that, by requireGoTrueSession.
 		return ""
 	case c.UIPassword == "":
@@ -454,7 +454,7 @@ func isDocumentNavigation(r *http.Request) bool {
 //
 // 🔴 WITH NO HookToken CONFIGURED IT ADMITS NOBODY. The hook token acts as user
 // 1, the admin, and the tier used to be "enforce-when-set": unset, it admitted
-// everyone who could reach the port. cmd/muster-server now refuses to boot
+// everyone who could reach the port. internal/cmd/server now refuses to boot
 // without one (validateListeners), and this wrapper fails closed on its own:
 // the compare below is against an empty secret, which auth.ConstantTimeEqual
 // never matches, so an unarmed server answers exactly the 401 an armed one
@@ -797,7 +797,7 @@ func (s *Server) requireServiceToken(next http.HandlerFunc) http.HandlerFunc {
 // 🔴 WITH NO HOOK TOKEN CONFIGURED IT ADMITS NO SHARED-SECRET CALLER, like
 // requireHookToken: the hook compare against an empty secret always fails, so
 // such a request falls through to the service branch and its refusals.
-// cmd/muster-server refuses to boot without the token in any case.
+// internal/cmd/server refuses to boot without the token in any case.
 //
 // 🔴 THE EMPTY-TOKEN GUARD IS LOAD-BEARING TWICE OVER. The store resolves
 // `WHERE hooks_token=$1` (agents/pgstore.go), so one row with an empty hooks_token

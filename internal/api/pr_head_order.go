@@ -28,7 +28,7 @@ type PRCommitsReader interface {
 	PullRequestCommits(ctx context.Context, repo string, n int64) ([]string, error)
 }
 
-// The production reader (cmd/muster-server wires *githubapp.App as
+// The production reader (internal/cmd/server wires *githubapp.App as
 // ClosedPRs.States) must also list commits, or the head order is never known.
 var _ PRCommitsReader = (*githubapp.App)(nil)
 

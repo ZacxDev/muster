@@ -663,7 +663,7 @@ func TestPasswordModeIgnoresGoTrueCookies(t *testing.T) {
 
 // TestGoTrueModeClosesAnUnarmedHookTier: with no hook token, the hook tier
 // admits nobody in EITHER mode — from this machine or any other — and answers
-// the armed server's 401. (cmd/muster-server refuses to boot that way; this is
+// the armed server's 401. (internal/cmd/server refuses to boot that way; this is
 // the second wall.) The control: armed, the same request with the token is
 // admitted.
 func TestGoTrueModeClosesAnUnarmedHookTier(t *testing.T) {

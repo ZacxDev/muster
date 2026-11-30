@@ -24,10 +24,10 @@ import (
 // CAN HOLD OPEN". It reads one package for one literal. A stream relayed through
 // the /connect/ reverse proxy (internal/connectors) sets no such literal and is
 // invisible here; it ends through connectors.Proxy.StreamsEnd, which this ledger
-// does not read — cmd/muster-server's TestShutdownEndsAProxiedEventStreamOnBothListeners
+// does not read — internal/cmd/server's TestShutdownEndsAProxiedEventStreamOnBothListeners
 // is what pins it.
 //
-// It is structural. The behavioural proof for /events is cmd/muster-server's
+// It is structural. The behavioural proof for /events is internal/cmd/server's
 // TestShutdownDoesNotWaitOutAnOpenEventStream; the agent log stream needs a
 // provisioner to reach and is covered by this ledger only.
 func TestEveryEventStreamHandlerEndsOnShutdown(t *testing.T) {

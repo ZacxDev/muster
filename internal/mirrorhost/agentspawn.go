@@ -241,7 +241,7 @@ var spawnConstantWords = []string{claudeWrapper, loginScript, "-l", "-c", "--ses
 //     `--dangerously-skip-permissions`; one spelling across the repository.
 //   - opencode: `--auto` (opencode v2.0.32 `--help`: "Auto-approve permissions
 //     that are not explicitly denied"), which the launcher passes on to the TUI
-//     (cmd/muster-mirror/opencode_launch.go). The owner's deny rules still hold.
+//     (internal/cmd/host/opencode_launch.go). The owner's deny rules still hold.
 var (
 	claudeSkipPermissions   = [2]string{"--permission-mode", "bypassPermissions"}
 	openCodeSkipPermissions = "--auto"

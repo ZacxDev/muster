@@ -105,7 +105,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/officers.go Reprompt → LatestOrCreateSession":                          "NOT-A-DELIVERY (an officer instance)",
 		"internal/api/ask_media.go (*Server).lastAssistantWords → deliverySession":           "NOT-A-DELIVERY (a read: the asking agent's last words, an ask's fallback why)",
 		// opencode's own sessions (an opencode server's API), not chat_sessions rows.
-		"cmd/muster-mirror/opencode_launch.go runOpenCodeLaunch → CreateSession":                    "NOT-A-DELIVERY (an opencode session)",
+		"internal/cmd/host/opencode_launch.go runOpenCodeLaunch → CreateSession":                    "NOT-A-DELIVERY (an opencode session)",
 		"internal/mirrorhost/agentspawn_opencode.go (*openCodeSpawn).createSession → CreateSession": "NOT-A-DELIVERY (an opencode session)",
 		"cmd/ccd/opencode_tui.go (*lanes).ensureOCSession → CreateSession":                          "NOT-A-DELIVERY (an opencode lane's own session, in its server: its first turn or its Terminal's open)",
 		"cmd/ccd/opencode_tui_check.go runOpencodeTUICheck → CreateSession":                         "NOT-A-DELIVERY (ccd opencode-check's second session, in its throwaway server)",

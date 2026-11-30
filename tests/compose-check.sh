@@ -291,7 +291,7 @@ for other in ("postgres", "s3", "stt-whisper", "stt-cohere"):
         errs.append(f"{other} is on the chief's network")
 chief_env = {k: env.get(k) for k in ("MUSTER_CHIEF_RUNTIME",)}
 want_env = {"MUSTER_CHIEF_RUNTIME": "compose"}
-# The runtime's own defaults (cmd/muster-server composechief.go) must match
+# The runtime's own defaults (internal/cmd/server composechief.go) must match
 # where this file mounts the spec volume and what muster listens on.
 if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m) or m.get("environment", {}).get("MUSTER_PORT") != "8105":
     errs.append("muster's spec mount or port no longer matches the Compose chief runtime's defaults (/run/muster-spec, 8105)")
@@ -533,7 +533,7 @@ if r.returncode == 0 or "required variable" not in r.stderr:
 gt, m = svcs.get("gotrue"), svcs.get("muster", {})
 if not gt or "gotrue-db" not in svcs:
     sys.exit(f"services {sorted(svcs)}: no gotrue / gotrue-db")
-src = (root / "cmd/muster-server/config.go").read_text()
+src = (root / "internal/cmd/server/config.go").read_text()
 iss = re.search(r'gotrueIssuer\s*=\s*"([^"]+)"', src).group(1)
 aud = re.search(r'gotrueAudience\s*=\s*"([^"]+)"', src).group(1)
 ge = gt["environment"]

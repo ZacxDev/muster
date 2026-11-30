@@ -93,11 +93,11 @@ var pgBackedPackages = []string{
 	// reports ready. Testing the refusal against a fake would be testing that
 	// the fake refuses.
 	//
-	// ⚠ THE REST of cmd/muster-server's suite needs no database on purpose. The
+	// ⚠ THE REST of internal/cmd/server's suite needs no database on purpose. The
 	// "it serves" guard binds a real port and drives /health, which is
 	// deliberately a database-free probe — so the one test that must never skip
 	// does not depend on infrastructure that can be absent.
-	"cmd/muster-server",
+	"internal/cmd/server",
 	// The mirror-chat spec's fixture maker, the third `package main` here. Its
 	// one claim is about a TRANSACTION: a message Postgres refuses leaves no
 	// agent behind, which only the real database can show.

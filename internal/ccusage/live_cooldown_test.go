@@ -20,7 +20,7 @@ import (
 // cleared — only while it is still the mark read before the reading.
 //
 // These run the REAL ccpool.Pool (its Cooldown and ClearRateLimit, wired the
-// way cmd/muster-server wires them) over an in-memory ccpool.Store.
+// way internal/cmd/server wires them) over an in-memory ccpool.Store.
 // ---------------------------------------------------------------------------
 
 const (

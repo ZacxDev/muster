@@ -47,7 +47,7 @@ const CLAUDE = {
   desktop: { session: 'e2e-endcc-desk-' + stamp, win: '@5' },
 };
 const rule = '─'.repeat(40);
-// The CLI at a permission prompt (the shape of cmd/muster-mirror's
+// The CLI at a permission prompt (the shape of internal/cmd/host's
 // e2ePromptScreen): Enter here takes "1. Yes".
 const permissionScreen = `● Bash(touch /tmp/x)\n\n${rule}\n Bash command\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n`;
 const rec = (o: object) => JSON.stringify(o) + '\n';

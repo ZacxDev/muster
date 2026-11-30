@@ -240,7 +240,7 @@ func (s *Server) dispatchQueuedJobs(ctx context.Context) {
 	}
 }
 
-// StopJobs is the FIRST step of a graceful shutdown (cmd/muster-server's
+// StopJobs is the FIRST step of a graceful shutdown (internal/cmd/server's
 // shutdown, before the HTTP drain): from now on this process takes no job from
 // the table — no drain starts, a running drain reads the queue no more, the
 // reaper's pass dispatches nothing, and a job not yet started is not started

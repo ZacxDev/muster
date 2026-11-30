@@ -139,7 +139,7 @@ func TestEveryGoTrueConfigurationDeclaresAClientTopology(t *testing.T) {
 	scanned, gotrueFiles := 0, 0
 	for _, rel := range strings.Split(string(out), "\x00") {
 		if rel == "" || strings.HasSuffix(rel, ".go") || !inTopologyScope(rel) {
-			continue // Go configurations are pinned by the boot tests (cmd/muster-server)
+			continue // Go configurations are pinned by the boot tests (internal/cmd/server)
 		}
 		ext := filepath.Ext(rel)
 		switch {

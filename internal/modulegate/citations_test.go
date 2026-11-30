@@ -39,7 +39,7 @@ import (
 // IT. testIdent (below) requires a capital after `Test`, which is what keeps
 // `Tests` and `Testing` out — and also what makes every lower-case guard name
 // invisible. The worked example, found by the round-1 audit of the very arc
-// that built this gate: cmd/muster-server/config.go carried "envNamesAreDocumented
+// that built this gate: internal/cmd/server/config.go carried "envNamesAreDocumented
 // asserts these constants against the documentation", and an enumerating grep
 // over the module returned exactly ONE occurrence of that identifier — the
 // sentence itself. A fabricated citation, written in the same arc as the gate

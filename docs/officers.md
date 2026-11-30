@@ -955,7 +955,7 @@ with the other in-flight deliveries, releases the instance's session claim,
 and is waited for before the process exits.
 
 **More than one muster pod.** The loop is not leader-gated (no background loop
-in muster is; see `cmd/muster-server`'s `startBackgroundLoops`). Two pods
+in muster is; see `internal/cmd/server`'s `startBackgroundLoops`). Two pods
 starting the same instance is one agent create winning on the unique name and
 one logged failure; two stopping one is idempotent.
 

@@ -192,7 +192,7 @@ type Config struct {
 	// what that agent's page shows: the stamp (the "kickoff owed" badge goes), a
 	// recorded post-stamp failure (the "kickoff failed" badge comes), a stuck
 	// verdict (the status goes red), and a delivered reply once the claim is
-	// released (the chief's card for the agent stops reading "working"). cmd/muster-server passes
+	// released (the chief's card for the agent stops reading "working"). internal/cmd/server passes
 	// api.Server.BroadcastAgentChanged, which the agent page's strip (ui's
 	// agentStripTrigger), the sidebar and the Tasks board re-fetch on. (The retired
 	// Agents list heard it only once its hx-trigger gained `sse:agent.changed`;
@@ -204,7 +204,7 @@ type Config struct {
 	OnChange func(name string)
 	// TurnContext, when set, derives the context a first turn is sent under
 	// from the agent being kicked off (the row read under the claim):
-	// cmd/muster-server passes api.Server.OfficerTurnContext, which routes an
+	// internal/cmd/server passes api.Server.OfficerTurnContext, which routes an
 	// officer instance of a fresh_session_per_item pool into a NEW
 	// conversation (agents.HeaderCCNewConversation). nil: the delivery's own
 	// context, unchanged.
@@ -212,7 +212,7 @@ type Config struct {
 	// Outcome, when set, hears how a first turn went (internal/agentoutcome):
 	// that it started, that its stream showed life, that it answered, or that it
 	// FAILED — and, for a first turn that was never delivered, the stuck verdict.
-	// cmd/muster-server passes api.Server's outcome tracker, which turns a
+	// internal/cmd/server passes api.Server's outcome tracker, which turns a
 	// failure into status `error`, one push and a note in the chief's chat.
 	//
 	// 🔴 A FIRST TURN CUT OFF BY THIS PROCESS SHUTTING DOWN IS NOT REPORTED AS
@@ -222,7 +222,7 @@ type Config struct {
 	// TurnTools, when set, gives a first turn the agent's muster tools: for an
 	// agent it answers ok for, the turn is sent through the gateway's
 	// SendWithTools with the returned context, system prompt, native function
-	// tools and in-process dispatch, exactly as a chat turn is. cmd/muster-server
+	// tools and in-process dispatch, exactly as a chat turn is. internal/cmd/server
 	// passes api.Server.KickoffTurnTools, which answers ok for a GATEWAY-kind
 	// agent only (a claude-code agent reaches its tools over MCP from inside its
 	// pod; ccd ignores a request's tools). nil, or not ok: the toolless turn.
@@ -397,7 +397,7 @@ func (d *Deliverer) Wait() { d.wg.Wait() }
 // failure is then written on a DETACHED budget (bookkeeping), but main used to
 // return straight into pool.Close and exit without waiting for Run's goroutine:
 // the stamp had landed, the record had not, and the row read as a delivered
-// kickoff with no error. cmd/muster-server's shutdown waits on this channel,
+// kickoff with no error. internal/cmd/server's shutdown waits on this channel,
 // bounded, before the pool closes.
 //
 // It is a channel rather than a second wg.Wait because a WaitGroup may not be

@@ -586,8 +586,8 @@ class Guide(unittest.TestCase):
     # --- Step 2: a failed start never shows the password ----------------------
 
     def secret_marker(self) -> str:
-        m = re.search(r'secretLineMarker = "([^"]+)"', (ROOT / "cmd/muster-server/secretfiles.go").read_text())
-        self.assertIsNotNone(m, "cmd/muster-server/secretfiles.go has no secretLineMarker")
+        m = re.search(r'secretLineMarker = "([^"]+)"', (ROOT / "internal/cmd/server/secretfiles.go").read_text())
+        self.assertIsNotNone(m, "internal/cmd/server/secretfiles.go has no secretLineMarker")
         return m.group(1)
 
     PW = "pw-generated-by-muster-init-0123456789"
@@ -921,9 +921,9 @@ class Guide(unittest.TestCase):
     def test_step2_names_the_opencode_line_muster_mirror_logs(self) -> None:
         # The seam: the guide quotes the daemon's start-up line as expected, so
         # the line it quotes must be the one the code logs.
-        src = (ROOT / "cmd/muster-mirror/opencode.go").read_text()
+        src = (ROOT / "internal/cmd/host/opencode.go").read_text()
         m = re.search(r'openCodeNotPairedWhy = "([^"]*)"', src)
-        self.assertIsNotNone(m, "cmd/muster-mirror/opencode.go no longer has openCodeNotPairedWhy")
+        self.assertIsNotNone(m, "internal/cmd/host/opencode.go no longer has openCodeNotPairedWhy")
         quoted = re.search(r"`opencode: ([^`…]*) …`", self.section("## Step 2:"))
         self.assertIsNotNone(quoted, "Step 2 does not quote the opencode line")
         self.assertTrue(m.group(1).startswith(quoted.group(1)),

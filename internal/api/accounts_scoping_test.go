@@ -160,7 +160,7 @@ func TestAnEventWithNoOwnerIsDroppedAndReported(t *testing.T) {
 }
 
 // TestAMirroredHostsNudgeReachesItsOwnerOnly: the mirror plugin names the
-// host's owner (cmd/muster-server wires BroadcastAgentsChangedFor); the nudge
+// host's owner (internal/cmd/server wires BroadcastAgentsChangedFor); the nudge
 // reaches that owner's streams and no one else's. #63 shipped it as
 // BroadcastAgentChanged("") — no agent, so no owner — which under the owner
 // filter would reach nobody at all.

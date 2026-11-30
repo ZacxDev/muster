@@ -4,7 +4,7 @@
 // (docs/features.md).
 //
 // 🔴 THIS PACKAGE HOLDS THE SHAPE AND THE IDS, NOT THE PREDICATES. Whether a
-// feature is on is decided by cmd/muster-server from the SAME wired extensions
+// feature is on is decided by internal/cmd/server from the SAME wired extensions
 // and the SAME parsed config the server itself runs on (its features.go), and
 // handed to internal/api once, at boot, as a Set.
 //
@@ -23,7 +23,7 @@
 // their own extension (each answers its own unwired case); the ones the CLI
 // and the composer reach answer the typed 404.
 //
-// The variable names are spelled in cmd/muster-server's config.go and nowhere
+// The variable names are spelled in internal/cmd/server's config.go and nowhere
 // else; this package never names a variable.
 package features
 
@@ -208,7 +208,7 @@ type Feature struct {
 
 // ShownName is the name the Features page shows: PlainName, or Name for an entry
 // that has none (a test's synthetic catalog; the real one gives every entry
-// one, cmd/muster-server's TestEveryFeatureHasAPlainNameAndOneLine).
+// one, internal/cmd/server's TestEveryFeatureHasAPlainNameAndOneLine).
 func (f Feature) ShownName() string {
 	if f.PlainName != "" {
 		return f.PlainName

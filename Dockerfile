@@ -137,7 +137,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpat
     -ldflags="-s -w" -o /muster-ping-collector ./cmd/muster-ping-collector
 
 # The server's state directory (MUSTER_STATE_DIR in the Compose stack: its
-# generated secrets, cmd/muster-server/bootsecrets.go). Made here because the
+# generated secrets, internal/cmd/server/bootsecrets.go). Made here because the
 # runtime image has no shell; copied below owned by nonroot.
 # 🔴 THE OWNER IS THE POINT. Docker initialises an EMPTY named volume from the
 # image's directory at its mount path, ownership and mode included, so a fresh
@@ -166,12 +166,12 @@ COPY --from=build /muster-ping-collector /muster-ping-collector
 COPY --from=build /muster /agent-cli/muster
 COPY --from=build --chown=65532:65532 /out/state /run/muster-secrets
 COPY --from=build /out/pgsocket /run/postgresql
-# MUSTER_PORT's default. See cmd/muster-server/config.go.
+# MUSTER_PORT's default. See internal/cmd/server/config.go.
 EXPOSE 8105
 USER nonroot:nonroot
 # The image is distroless (no shell, no curl), so the probe is the server's own
 # `healthcheck` subcommand: exit 0 only when /readyz answers 200. See
-# cmd/muster-server/selfcmds.go.
+# internal/cmd/server/selfcmds.go.
 HEALTHCHECK --interval=10s --timeout=6s --start-period=20s --retries=6 \
     CMD ["/muster-server", "healthcheck"]
 ENTRYPOINT ["/muster-server"]

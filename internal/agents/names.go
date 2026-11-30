@@ -166,7 +166,7 @@ const firstDiscriminator = 2
 // opCtx is never in this call path. BuildUniqueAgentName has exactly one caller,
 // internal/api's createAndDispatchAgent, reached from handleAPIAgentCreate,
 // handleChiefProvision and agent_dispatch — each hands it its request's context.
-// cmd/muster-server sets only ReadHeaderTimeout on its http.Server: no
+// internal/cmd/server sets only ReadHeaderTimeout on its http.Server: no
 // WriteTimeout, no http.TimeoutHandler, and no context.WithTimeout anywhere
 // between the handler and here. So `ctx` is done when the CLIENT DISCONNECTS,
 // and at no other moment.

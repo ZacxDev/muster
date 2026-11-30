@@ -1485,7 +1485,7 @@ func (s *Server) newSendQueueDispatcher() *sendqueue.Dispatcher {
 }
 
 // RunSendQueue runs the send queue's dispatcher until ctx ends. It does
-// nothing without a queue store. Started by cmd/muster-server beside the
+// nothing without a queue store. Started by internal/cmd/server beside the
 // other background loops.
 func (s *Server) RunSendQueue(ctx context.Context, interval time.Duration) {
 	if s.ext.SendQueue == nil {

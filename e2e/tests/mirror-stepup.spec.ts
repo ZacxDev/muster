@@ -62,7 +62,7 @@ const adminPW = 'e2e-stepup-password-not-a-real-one';
 let server: Running | undefined;
 let mirrorProc: ChildProcess | undefined;
 let mirrorLog = '';
-// `main` is played as a Claude Code pane (cmd/muster-mirror/e2emirror.go) whose
+// `main` is played as a Claude Code pane (internal/cmd/host/e2emirror.go) whose
 // transcript is this file, so the session also has a RENDERED view; a message
 // sent there is appended to <transcript>.pasted by the fake host.
 const transcriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muster-e2e-stepup-cc-'));

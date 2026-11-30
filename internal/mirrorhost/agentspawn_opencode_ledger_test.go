@@ -107,8 +107,8 @@ func TestOnlyTheLauncherAndTheSpawnCreateOrRemoveOpenCodeSessions(t *testing.T) 
 		{"CreateSession", []string{
 			"cmd/ccd/opencode_tui.go lanes.ensureOCSession",
 			"cmd/ccd/opencode_tui_check.go runOpencodeTUICheck",
-			"cmd/muster-mirror/opencode_launch.go runOpenCodeLaunch",
-			"cmd/muster-mirror/opencode_launch.go runOpenCodeLaunch",
+			"internal/cmd/host/opencode_launch.go runOpenCodeLaunch",
+			"internal/cmd/host/opencode_launch.go runOpenCodeLaunch",
 			"internal/mirrorhost/agentspawn_opencode.go openCodeSpawn.createSession",
 		}},
 		{"RemoveSession", []string{"internal/mirrorhost/agentspawn_opencode.go openCodeSpawn.removeSession"}},

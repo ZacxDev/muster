@@ -102,7 +102,7 @@ func (s *Server) agentPrincipal(ctx context.Context, a agents.Agent, via authz.V
 //
 // ⚠ WITH NO users STORE WIRED (unit tests over fakes) the operator — user 1 —
 // is admin and everyone else is a member: the seeded row, without a database.
-// cmd/muster-server always wires the store beside the database.
+// internal/cmd/server always wires the store beside the database.
 //
 // It IS principalFor's role: the fallback is written once, there.
 func (s *Server) roleOf(ctx context.Context, uid int64) authz.Role {

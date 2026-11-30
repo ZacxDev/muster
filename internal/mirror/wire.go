@@ -10,7 +10,7 @@
 // is not the chief). The only table is mirror_tokens (migration 0008).
 //
 // It is an OPTIONAL PLUGIN, off unless MUSTER_MIRROR=1. The other half is the
-// `muster-mirror` binary (cmd/muster-mirror, internal/mirrorhost), installed only
+// `muster-mirror` binary (internal/cmd/host, internal/mirrorhost), installed only
 // on the machines whose sessions should be mirrored.
 //
 // 🔴 THE HOST DIALS OUT; muster NEVER DIALS IN. muster holds no SSH key, no

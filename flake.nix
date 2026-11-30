@@ -149,7 +149,7 @@
           || rel == "cmd/muster/doctor_sample.wav"
           # 🔴 ONE FILE, NOT A SUFFIX: `internal/pages/render.go` embeds the
           # pages' generated stylesheet (`make css` writes it), and
-          # `cmd/muster-mirror` compiles `internal/pages` through
+          # `internal/cmd/host` compiles `internal/pages` through
           # `internal/mirror`. Without this row `nix build .#muster-mirror` dies
           # with `pattern content_theme.css: no matching files found`.
           || rel == "internal/pages/content_theme.css"
@@ -379,7 +379,7 @@
       # THE SAME WORD. `cmd/muster` compiles to a binary named `muster` and
       # `mainProgram` must say so or `lib.getExe` points at a path that does not
       # exist. The ATTRIBUTE is a different question: `packages.muster` would be
-      # the obvious name for this project's SERVICE (`cmd/muster-server`, which
+      # the obvious name for this project's SERVICE (`internal/cmd/server`, which
       # has no output yet and will want one), and reading `packages.muster` as
       # "the client" is a trap worth not setting. `muster-cli` names the thing.
       #
@@ -565,7 +565,7 @@
         # their own identity and no global config); at run time spawning uses
         # the host's own git, like tmux.
         nativeCheckInputs = [ pkgs.git ];
-        checkPhase = goCheckPhase "./cmd/muster-mirror/... ./internal/mirrorhost/...";
+        checkPhase = goCheckPhase "./internal/cmd/host/... ./internal/mirrorhost/...";
 
         meta = with pkgs.lib; {
           description = "Show this machine's tmux sessions in muster as mirrored sessions (dials out; no listener; read-only unless -interactive)";
