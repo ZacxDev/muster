@@ -325,19 +325,33 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	if err := e.waitRunning(ctx, true, 20*time.Second); err != nil {
 		return err
 	}
-	if err := e.waitScreen("esc", 10*time.Second); err != nil {
+	if err := e.waitScreen("esc interrupt", 10*time.Second); err != nil {
 		return fmt.Errorf("the TUI offers no interrupt while the ccd turn runs: %w", err)
 	}
+	// opencode asks for Esc twice: the first arms ("esc again to interrupt"),
+	// the second interrupts. 🔴 THE SECOND ESC IS SENT ONLY ONCE THE SCREEN SHOWS
+	// THE FIRST WAS TAKEN, never after a fixed sleep: two ESC bytes the TUI reads
+	// in one go parse as ONE key (meta+Esc), which only arms — so a TUI busy for
+	// longer than the sleep left the turn running, and the fake's SLOW gate
+	// (released below) ended it as completed, not interrupted.
 	start := time.Now()
-	for i := 0; i < 2; i++ { // opencode asks for Esc twice
-		_, _ = e.tmux("send-keys", "-t", e.tuiTarget(), "Escape")
-		time.Sleep(300 * time.Millisecond)
+	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Escape"); err != nil {
+		return fmt.Errorf("send-keys Escape: %v: %s", err, out)
+	}
+	if err := e.waitScreen("again to interrupt", 10*time.Second); err != nil {
+		e.fake.release()
+		<-done
+		return fmt.Errorf("the TUI did not arm its interrupt on the first Esc: %w", err)
+	}
+	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Escape"); err != nil {
+		return fmt.Errorf("send-keys Escape: %v: %s", err, out)
 	}
 	select {
 	case ccdReply = <-done:
 	case <-time.After(20 * time.Second):
+		screen := e.screen()
 		e.fake.release()
-		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s)", trimOut(<-done))
+		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s); the TUI showed:\n%s", trimOut(<-done), screen)
 	}
 	if strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "interrupted outside muster") {
 		return fmt.Errorf("a ccd turn interrupted in the TUI answered %s", trimOut(ccdReply))
