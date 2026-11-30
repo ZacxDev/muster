@@ -76,7 +76,7 @@ type pingKey struct{}
 // Ping checks the pool can hand out a connection AS THE APPLICATION ROLE, which
 // is a stronger readiness answer than a bare ping: it fails if migration 0007's
 // role is missing, which would fail every request. It is the readiness check
-// cmd/muster-server installs.
+// internal/cmd/server installs.
 func Ping(ctx context.Context, pool interface {
 	Ping(context.Context) error
 }) error {

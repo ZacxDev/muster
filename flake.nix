@@ -149,7 +149,7 @@
           || rel == "cmd/muster/doctor_sample.wav"
           # 🔴 ONE FILE, NOT A SUFFIX: `internal/pages/render.go` embeds the
           # pages' generated stylesheet (`make css` writes it), and
-          # `cmd/muster-mirror` compiles `internal/pages` through
+          # `internal/cmd/host` compiles `internal/pages` through
           # `internal/mirror`. Without this row `nix build .#muster-mirror` dies
           # with `pattern content_theme.css: no matching files found`.
           || rel == "internal/pages/content_theme.css"
@@ -338,10 +338,11 @@
         # make the same trade and two copies would be two chances to drift.
         #
         # `internal/db` is in scope and `cmd/muster-migrate` alone would not be:
-        # the binary is a thin main() over the migration loader, which is where
-        # every test that matters to it lives. Without `internal/db` this phase
-        # would be the vacuous zero the comment above describes.
-        checkPhase = goCheckPhase "./cmd/muster-migrate/... ./internal/db/...";
+        # the binary is a thin main() over internal/cmd/migrate and the
+        # migration loader, which is where every test that matters to it lives.
+        # Without `internal/db` this phase would be the vacuous zero the comment
+        # above describes.
+        checkPhase = goCheckPhase "./cmd/muster-migrate/... ./internal/cmd/migrate/... ./internal/db/...";
 
         meta = with pkgs.lib; {
           description = "Apply muster's schema migrations to a Postgres database";
@@ -379,7 +380,7 @@
       # THE SAME WORD. `cmd/muster` compiles to a binary named `muster` and
       # `mainProgram` must say so or `lib.getExe` points at a path that does not
       # exist. The ATTRIBUTE is a different question: `packages.muster` would be
-      # the obvious name for this project's SERVICE (`cmd/muster-server`, which
+      # the obvious name for this project's SERVICE (`internal/cmd/server`, which
       # has no output yet and will want one), and reading `packages.muster` as
       # "the client" is a trap worth not setting. `muster-cli` names the thing.
       #
@@ -469,12 +470,16 @@
         # unstamped binary — which is the same observable as having no `ldflags`
         # at all. The `installCheckPhase` assertion is what tells those apart.
         #
-        # ⚠ `internal/api.BuildVersion` IS DELIBERATELY NOT STAMPED HERE. The CLI
-        # does not link internal/api (see cmd/muster/server_pins_test.go — that
-        # import is test-only, and keeping it so is the project's central claim),
-        # so a `-X` against it would be exactly the silently-ignored no-op the
-        # paragraph above warns about. The server's version travels with the
-        # server: `make image` passes VERSION, per the note on that target.
+        # ⚠ `internal/api.BuildVersion` IS DELIBERATELY NOT STAMPED HERE, AND
+        # `main.buildVersion` NEITHER. Since the one binary
+        # (docs/design/three-components.md, PR 2) `cmd/muster` does link
+        # internal/api, through its server role. But `version` here is a git
+        # revision, not a release: stamped as the server's version it would sit
+        # on /health beside this CLI's unstamped `dev`, and every client's skew
+        # note would compare the two. The supported server is the image, whose
+        # `make image` passes VERSION. The HOST role reports this revision, as
+        # this flake's muster-mirror does (cmd/muster/roles_full.go,
+        # hostRoleVersion: buildVersion `dev`, so buildRevision).
         # ---------------------------------------------------------------------
         ldflags = [ "-X main.buildRevision=${version}" ];
 
@@ -565,7 +570,7 @@
         # their own identity and no global config); at run time spawning uses
         # the host's own git, like tmux.
         nativeCheckInputs = [ pkgs.git ];
-        checkPhase = goCheckPhase "./cmd/muster-mirror/... ./internal/mirrorhost/...";
+        checkPhase = goCheckPhase "./internal/cmd/host/... ./internal/mirrorhost/...";
 
         meta = with pkgs.lib; {
           description = "Show this machine's tmux sessions in muster as mirrored sessions (dials out; no listener; read-only unless -interactive)";

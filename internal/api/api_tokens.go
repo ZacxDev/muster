@@ -97,7 +97,7 @@ func apiTokenFromContext(ctx context.Context) (apitokens.Token, bool) {
 //
 // ⚠ AN `mst_` VALUE IS A PERSONAL TOKEN OR NOTHING. The shared secrets are
 // kept out of that namespace at BOOT (AuthConfig.SharedSecretPrefixRefusal):
-// cmd/muster-server refuses an `mst_`-prefixed MUSTER_HOOK_TOKEN or
+// internal/cmd/server refuses an `mst_`-prefixed MUSTER_HOOK_TOKEN or
 // MUSTER_SERVICE_TOKEN, which this door would otherwise answer 401.
 func (s *Server) personalTokenFor(r *http.Request) (string, bool) {
 	tok := hookTokenFromRequest(r)

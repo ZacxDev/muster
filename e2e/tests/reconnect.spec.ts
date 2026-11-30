@@ -14,7 +14,7 @@ import { cc, mkchat, MirrorRig } from '../lib/mirrorhost';
 // a silent socket is stale after about a second) and a REAL muster-mirror built
 // with `-tags e2emirror`, whose window work @1 runs Claude Code over a transcript
 // this spec appends to. An agent pod's terminal is the e2eterm fake
-// (cmd/muster-server/e2eterm.go), which clears the screen and prints
+// (internal/cmd/server/e2eterm.go), which clears the screen and prints
 // `FAKE-TUI mode=…` on every attach and `in=<HEX>` for every input.
 //
 // 🔴 "ASLEEP" IS BUILT FROM TWO THINGS A SLEEPING PHONE DOES, BOTH REAL TO THE

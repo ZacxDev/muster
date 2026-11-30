@@ -72,7 +72,7 @@ func (s *Server) charterSummaryOn() bool {
 
 // RunCharterSummaries writes due charter summaries at once, on every kick and
 // every interval (<= 0: charterSummaryInterval) until ctx ends. Nothing
-// without the officer store and a summarizer. Started by cmd/muster-server
+// without the officer store and a summarizer. Started by internal/cmd/server
 // beside the other background loops; unguarded at replicas > 1, since a pass
 // claims each version before it calls the model (ClaimCharterSummaries).
 func (s *Server) RunCharterSummaries(ctx context.Context, interval time.Duration) {

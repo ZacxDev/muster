@@ -42,7 +42,7 @@ import (
 // It is ONE value for the whole process, read through Window by every gate and
 // by every sentence that names it to a person (WindowText) — there is no second
 // copy to drift. DefaultWindow unless the deployment configures one
-// (MUSTER_STEPUP_WINDOW, read by cmd/muster-server's config → SetWindow).
+// (MUSTER_STEPUP_WINDOW, read by internal/cmd/server's config → SetWindow).
 const (
 	// DefaultWindow is the window when nothing configures one.
 	//

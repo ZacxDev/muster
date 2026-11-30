@@ -212,7 +212,7 @@ has to fit.
 | `muster doctor` FAILs a server URL that is not `https` | [cmd/muster/doctor.go:438-441](../../cmd/muster/doctor.go) |
 | The `muster` CLI, `muster doctor` included, presents one credential, `MUSTER_TOKEN`: a person's personal API token or the server's hook secret; doctor reads server-side facts from `GET /api/doctor` with it. Mirror tokens are minted by `muster-server mirror token create` on the server machine | [cmd/muster/config.go:43-56](../../cmd/muster/config.go), [cmd/muster/client.go:275](../../cmd/muster/client.go), [cmd/muster/doctor.go:363](../../cmd/muster/doctor.go), [cmd/muster/doctor.go:575](../../cmd/muster/doctor.go) |
 | Agent pods and desktop plugins have their own route families: `/connect/`, `/mcp`, `/llm/` and `/agent/…` on a per-agent token; `/plugin/v1/*` on a plugin token | [internal/api/connectors.go:60](../../internal/api/connectors.go), [internal/api/server.go:852](../../internal/api/server.go), [auth.md:424](../auth.md), [internal/api/testdata/routes.golden](../../internal/api/testdata/routes.golden) |
-| `muster-mirror` refuses a plain `http://` URL unless `-allow-http` ("tests and local development only") | [internal/mirrorhost/client.go:176-182](../../internal/mirrorhost/client.go), [cmd/muster-mirror/main.go:219](../../cmd/muster-mirror/main.go) |
+| `muster-mirror` refuses a plain `http://` URL unless `-allow-http` ("tests and local development only") | [internal/mirrorhost/client.go:176-182](../../internal/mirrorhost/client.go), [cmd/muster-mirror/main.go:219](../../internal/cmd/host/main.go) |
 | INSTALL sets `MUSTER_SECURE_COOKIES=1`; the cookie is Secure only when set (gotrue mode: always) | [INSTALL.md:454](../../INSTALL.md), [internal/api/auth.go:73-77](../../internal/api/auth.go), [internal/api/login.go:210](../../internal/api/login.go), [internal/api/push_routes.go:351](../../internal/api/push_routes.go) |
 | A host dials **out** over one WebSocket to `GET /mirror/connect`; muster never dials in | [internal/mirror/wire.go:16-22](../../internal/mirror/wire.go), [internal/mirror/wire.go:73](../../internal/mirror/wire.go) |
 | Tunnel protocol v2, accepts v1 hosts | [internal/mirror/wire.go:43-65](../../internal/mirror/wire.go) |
@@ -233,7 +233,7 @@ has to fit.
 | In gotrue mode the browser never talks to GoTrue, and browser sessions are served only on `MUSTER_BROWSER_PORT` | [auth.md:26-30](../auth.md) |
 | `MUSTER_HOOK_TOKEN` is required: muster does not boot without it | [configuration.md](../configuration.md#muster-server-sign-in-and-machine-credentials) |
 | `GET /metrics` is unauthenticated, and served only on `MUSTER_METRICS_PORT` | [architecture.md](../architecture.md#listeners) |
-| Absolute links are built from `MUSTER_PUBLIC_URL` in the background: uploads refuse to start without it, reset and invite links, the attention summary, Pages share links | [cmd/muster-server/uploads.go:69-70](../../cmd/muster-server/uploads.go), [internal/api/admin.go:398](../../internal/api/admin.go), [internal/api/admin.go:504](../../internal/api/admin.go), [internal/api/attention_summary.go:131](../../internal/api/attention_summary.go), [internal/api/pages.go:500](../../internal/api/pages.go) |
+| Absolute links are built from `MUSTER_PUBLIC_URL` in the background: uploads refuse to start without it, reset and invite links, the attention summary, Pages share links | [cmd/muster-server/uploads.go:69-70](../../internal/cmd/server/uploads.go), [internal/api/admin.go:398](../../internal/api/admin.go), [internal/api/admin.go:504](../../internal/api/admin.go), [internal/api/attention_summary.go:131](../../internal/api/attention_summary.go), [internal/api/pages.go:500](../../internal/api/pages.go) |
 | Pages share links are `<MUSTER_PUBLIC_URL>/s/<token>`, open to anyone with the link | [pages.md:93-97](../pages.md) |
 | Push: muster POSTs to the push services itself; browser subscriptions only on FCM, Mozilla, Apple, WNS | [push.md:5](../push.md), [push.md:158-170](../push.md) |
 | The service worker resolves a notification's URL against **its own origin** | [web/static/sw.js:370-386](../../web/static/sw.js) |
@@ -1517,7 +1517,7 @@ device forever is affordable and the paid tier is priced on value, not cost.
   ([web/static/sw.js:370-386](../../web/static/sw.js)) work as they do on a
   tailnet name. Web push needs HTTPS, which the network gives.
 - **`MUSTER_PUBLIC_URL` and background-built links.** Uploads refuse to start
-  without it ([cmd/muster-server/uploads.go:69-70](../../cmd/muster-server/uploads.go)),
+  without it ([cmd/muster-server/uploads.go:69-70](../../internal/cmd/server/uploads.go)),
   and reset links, invite links and the attention summary are built from it
   ([internal/api/admin.go:398](../../internal/api/admin.go),
   [internal/api/admin.go:504](../../internal/api/admin.go),

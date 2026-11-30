@@ -13,7 +13,7 @@ import { openAgentMenu } from '../lib/agent-menu';
 // REAL muster-server built with `-tags e2eterm`: the page, the socket, the
 // session door, the kind check and the capability gate are the shipped code;
 // only the pod is played, by a fake terminal that prints what reached it
-// (cmd/muster-server/e2eterm.go): `FAKE-TUI mode=ro|rw`, `size=CxR` per
+// (internal/cmd/server/e2eterm.go): `FAKE-TUI mode=ro|rw`, `size=CxR` per
 // resize and `in=<HEX>` per input chunk. The tokens below are obvious fakes and
 // nothing is provisioned (agents are created stopped through POST /api/agents,
 // lib/seed.ts, what "Save for later" made).

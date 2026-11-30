@@ -751,7 +751,7 @@ func (s *Server) logOfficerBackend(o officers.Officer) {
 //
 // 🔴 SUCH AN AGENT'S rate_limited / auth_failed MARKS NO ACCOUNT AND MOVES THE
 // AGENT NOWHERE: the proxy passes an upstream provider's 429 back as it is, so
-// it is not the account's. cmd/muster-server installs this on the agent
+// it is not the account's. internal/cmd/server installs this on the agent
 // gateway (agentgateway.Gateway.UseNoAccount), and failoverJob asks it, so a
 // turn's marks and a job's failover follow one rule.
 //
@@ -780,7 +780,7 @@ func (s *Server) NoClaudeAccount(ctx context.Context, a agents.Agent) bool {
 // which the wake loop stops and starts again (officers restartLimitParked,
 // fed by officerFleet.Instances, which asks this). The gateway asks the same
 // function (agentgateway.Gateway.UseLimitRestartable, wired by
-// cmd/muster-server) to decide whose stale menu refusal marks nothing, so a
+// internal/cmd/server) to decide whose stale menu refusal marks nothing, so a
 // refusal is silenced for exactly the agents that get restarted. A host
 // officer's instance (its fleet reports no park) and every other agent are
 // false: their refusals mark the account and fail them over, as before.
@@ -1186,7 +1186,7 @@ func (f officerFleet) start(ctx context.Context, o officers.Officer, n int, kick
 //
 // Both of the officer runtime's turns ask it: the wake loop's prompt
 // (Reprompt) and the kickoff deliverer's first turn (agentkickoff.Config.
-// TurnContext, wired by cmd/muster-server) — so a pod started for an item, a
+// TurnContext, wired by internal/cmd/server) — so a pod started for an item, a
 // pod restarted at the wall-time cap, and an idle instance prompted for its
 // next item all begin that item in a new conversation.
 //
@@ -1513,7 +1513,7 @@ func (f officerFleet) Stop(ctx context.Context, o officers.Officer, n int) error
 
 // OfficerPoolsReporter is the declared officers' pools push
 // (officers.PoolsReporter), nil before EnableOfficers. It is NOT started
-// here: cmd/muster-server runs it with the other background loops, and its
+// here: internal/cmd/server runs it with the other background loops, and its
 // first push is at once (boot).
 func (s *Server) OfficerPoolsReporter() *officers.PoolsReporter {
 	if s.officerRT == nil {

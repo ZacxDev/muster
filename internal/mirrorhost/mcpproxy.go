@@ -201,7 +201,7 @@ type MCPProxy struct {
 
 // SetPreview mounts h at PreviewMCPPath, behind the same guard as /mcp
 // (guarded). muster-mirror calls it once previews are on: -preview and a
-// valid previews.json (cmd/muster-mirror's startPreview). Until then — and
+// valid previews.json (internal/cmd/host's startPreview). Until then — and
 // for good when previews are off — that path is 404, like any other.
 //
 // 🔴 A SEPARATE SERVER, NOT AN APPEND TO MUSTER'S LIST: /mcp is forwarded

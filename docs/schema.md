@@ -2,7 +2,8 @@
 
 The schema is a series of numbered migrations in
 [`internal/db/migrations/`](../internal/db/migrations), applied in order.
-`muster-server` applies them at boot. `muster-migrate` applies them on demand,
+The server (`muster server`) applies them at boot. `muster-migrate` (the
+development fixture) and the image's `/muster-migrate` apply them on demand,
 with `DATABASE_URL`.
 
 The public tables they leave are pinned as a ledger by
@@ -242,12 +243,18 @@ Then boot: the migrator re-creates the role and its grants on every run
 `muster.uid`, so every insert it makes fails. Before you change the image, turn
 row-level security off **from the current binary**:
 
-- run `/muster-migrate --rls-off` in the current pod;
+- run `/muster server db rls-off` in the current pod (`kubectl exec … --
+  /muster server db rls-off`, or `docker compose exec muster /muster server db
+  rls-off`);
 - or apply `internal/db/rollback/rls_off.sql` with psql.
 
-The older image's `/muster-migrate` does not know the flag. It says "nothing to
-apply", exits 0, and leaves row-level security on. `--rls-off` and `--rls-on`
-each print the state of every owned table, and fail if any table is wrong.
+`muster server db rls-on` undoes it. `/muster-migrate --rls-off` and
+`--rls-on` still work, and do the same. An image from before `/muster server`
+existed has only `/muster-migrate`: use the flag there. A much older image's
+`/muster-migrate` does not know the flag. It says "nothing to apply",
+exits 0, and leaves row-level security on. Each of these prints the state of
+every owned table, and fails if any table is wrong: trust that table, not the
+exit code.
 
 
 ### Team access

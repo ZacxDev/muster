@@ -14,7 +14,7 @@ import { launchWithBfcache } from '../lib/bfcache';
 // its own process (internal/opencodehost/opencodetest) and holds a token it
 // issued; the REAL client, title match and tail read it over HTTP. The spec
 // writes the server's sessions and messages (ops.jsonl, applied on every
-// listing: cmd/muster-mirror/e2eopencode.go) and the panes' titles (the
+// listing: internal/cmd/host/e2eopencode.go) and the panes' titles (the
 // opencode windows file). Every value is invented fixture data.
 //
 // 🔴 REGRESSION TEST. On origin/main an opencode window has no rendered view:

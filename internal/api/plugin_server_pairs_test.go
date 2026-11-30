@@ -90,7 +90,7 @@ func TestThePairsTableIsReadOnlyUnderTheSystem(t *testing.T) {
 
 // TestOnlyTheCommandLineLinksAndUnlinks: the one site that sets
 // ServerAppIn.LinkTo and the one caller of UnlinkServerApp are both
-// cmd/muster-server's runAppCommand (`app install --link-to`, `app unlink`).
+// internal/cmd/server's runAppCommand (`app install --link-to`, `app unlink`).
 // /admin/apps, a bearer route or any other door wiring either in fails here,
 // whether the set grows or shrinks.
 func TestOnlyTheCommandLineLinksAndUnlinks(t *testing.T) {
@@ -113,11 +113,11 @@ func TestOnlyTheCommandLineLinksAndUnlinks(t *testing.T) {
 			}
 		}
 	})
-	if got := setOf(setters); strings.Join(got, ",") != "cmd/muster-server runAppCommand" {
-		t.Errorf("sites setting ServerAppIn.LinkTo: %v; want only cmd/muster-server runAppCommand", got)
+	if got := setOf(setters); strings.Join(got, ",") != "internal/cmd/server runAppCommand" {
+		t.Errorf("sites setting ServerAppIn.LinkTo: %v; want only internal/cmd/server runAppCommand", got)
 	}
-	if got := setOf(unlinkers); strings.Join(got, ",") != "cmd/muster-server runAppCommand" {
-		t.Errorf("callers of UnlinkServerApp: %v; want only cmd/muster-server runAppCommand", got)
+	if got := setOf(unlinkers); strings.Join(got, ",") != "internal/cmd/server runAppCommand" {
+		t.Errorf("callers of UnlinkServerApp: %v; want only internal/cmd/server runAppCommand", got)
 	}
 }
 

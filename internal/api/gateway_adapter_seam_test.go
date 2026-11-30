@@ -22,7 +22,7 @@ import (
 // 🔴 WHAT WOULD GO WRONG IF *Gateway SATISFIED api.Provisioner. Nine lifecycle
 // routes stop refusing at api.requireLifecycleProvisioner. A dispatch would then
 // answer 200, create nothing, and leave a row in `provisioning` for ever — which is
-// the exact observable cmd/muster-server/doc_seams.go entry 1 was written about, and
+// the exact observable internal/cmd/server/doc_seams.go entry 1 was written about, and
 // the one a satisfied interface reports in silence.
 // ---------------------------------------------------------------------------
 

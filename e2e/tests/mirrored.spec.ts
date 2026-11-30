@@ -13,7 +13,7 @@ import { writeFileAtomic } from '../lib/atomic';
 // MIRRORED sessions at a phone's width (412×915), against a REAL muster-server
 // with MUSTER_MIRROR=1 and a REAL muster-mirror binary dialling it over the
 // tunnel. Only tmux is played: the muster-mirror under test is built with
-// `-tags e2emirror` (cmd/muster-mirror/e2emirror.go), whose fake terminal prints
+// `-tags e2emirror` (internal/cmd/host/e2emirror.go), whose fake terminal prints
 // `FAKE-MIRROR session=<s> mode=ro|rw size=CxR` and `in=<HEX>` per input chunk.
 // The token is minted by the server binary's own `mirror token create` (as the
 // operator), the path an operator uses. The host name is unique per run.
@@ -31,7 +31,7 @@ const host = rig.host;
 // startMirror (re)starts the host binary; read-only unless interactive. The e2e
 // server is plain http on localhost, so the TEST-ONLY -allow-http is set (by the
 // rig). claude, when given, makes session main a Claude Code pane writing that
-// transcript (the rendered view; cmd/muster-mirror/e2emirror.go).
+// transcript (the rendered view; internal/cmd/host/e2emirror.go).
 async function startMirror(interactive: boolean, claude?: string, extra?: NodeJS.ProcessEnv): Promise<void> {
   const env: NodeJS.ProcessEnv = { MUSTER_MIRROR_E2E_SESSIONS: 'main,scratch' };
   if (interactive) env.MUSTER_MIRROR_INTERACTIVE = '1';

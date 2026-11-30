@@ -1439,7 +1439,7 @@ func (s *Server) askSettled(a attention.Ask) {
 const attentionRepushAfter = 2 * time.Minute
 
 // AttentionMirrorChanged is attentionMirrorChanged for the mirror hub's
-// waiting-set hook (mirror.Service.SetWaitingNotify; cmd/muster-server).
+// waiting-set hook (mirror.Service.SetWaitingNotify; internal/cmd/server).
 func (s *Server) AttentionMirrorChanged(owner int64) {
 	if s == nil {
 		return
@@ -1730,7 +1730,7 @@ func (s *Server) recheckOfflineHosts() {
 // (expireDraftNotes) and of a plugin pairing request that expired
 // (withdrawExpiredPairs), and puts in front of the owner every plugin message the
 // chief has not acted on (sweepUnroutedMessages, unrouted.go). Started by
-// cmd/muster-server beside the other background loops; it does nothing without
+// internal/cmd/server beside the other background loops; it does nothing without
 // a store.
 func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) {
 	if s.ext.Attention == nil {

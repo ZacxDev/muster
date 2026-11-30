@@ -304,7 +304,7 @@ func TestTheDoorlessLedgerIsEveryRouteWithoutADoor(t *testing.T) {
 }
 
 // TestTheServedHandlerAppliesTheBrowserListenerRule drives Handler — the one
-// cmd/muster-server serves, middleware included — rather than routedMux, so the
+// internal/cmd/server serves, middleware included — rather than routedMux, so the
 // seam between the two is pinned: a doorless machine route and a machine door
 // are refused on the browser listener and served on the main one, and a
 // browser route is served on both.

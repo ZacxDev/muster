@@ -733,7 +733,7 @@ func (s *Server) handleAccountSuggest(w http.ResponseWriter, r *http.Request) {
 }
 
 // RunSuggestSweep drops suggestion text past its TTL until ctx ends. Started
-// by cmd/muster-server; nothing without an engine.
+// by internal/cmd/server; nothing without an engine.
 func (s *Server) RunSuggestSweep(ctx context.Context) {
 	if s.ext.Suggest == nil {
 		return

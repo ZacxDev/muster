@@ -24,7 +24,7 @@ const DoctorPath = "/api/doctor"
 // ⚠ IT CARRIES NO SECRET AND NO PER-USER CONTENT: booleans and
 // the viewing principal's own host names. The route is still behind the armed
 // hook token (or a personal token). An unarmed server cannot boot
-// (cmd/muster-server), and one built without that check answers this route
+// (internal/cmd/server), and one built without that check answers this route
 // the armed server's 401, like every hook-tier route.
 type DoctorReport struct {
 	// AuthMode is "password" or "gotrue".

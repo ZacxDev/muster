@@ -174,7 +174,7 @@ func (s *Server) sessionRuntimesFor(ctx context.Context, a agents.Agent) []strin
 // with its key) and a is the admin's, the one owner the door serves
 // (ChiefLLMOwner). 🔴 THE SAME PREDICATES AS THE DOOR (serveChiefSessionLLM),
 // so the picker never offers a session whose every model call the door would
-// refuse. The boot banner names which one is missing (cmd/muster-server).
+// refuse. The boot banner names which one is missing (internal/cmd/server).
 func (s *Server) opencodeOffered(a agents.Agent) bool {
 	return s.chiefSessions != nil && ChiefLLMOwner(agentOwnerID(a))
 }

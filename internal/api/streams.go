@@ -8,7 +8,7 @@ import (
 // EndStreams ends every server-sent-event stream this server serves — its own
 // handlers' and any text/event-stream relayed by the /connect/ proxy — and any
 // opened after it. It is idempotent and safe to call concurrently.
-// cmd/muster-server calls it once at the top of its shutdown, before EITHER of
+// internal/cmd/server calls it once at the top of its shutdown, before EITHER of
 // its http.Servers (main and connect) begins to drain.
 //
 // 🔴 WITHOUT IT EVERY SHUTDOWN WITH A BROWSER OPEN COST THE WHOLE DRAIN BUDGET.
@@ -25,7 +25,7 @@ import (
 // turning the drain into an abort for the ordinary requests it exists to let
 // finish. A stream has no "finished" state to drain to, so ending it loses
 // nothing: the EventSource reconnects to whichever process answers next.
-// Pinned by cmd/muster-server's TestShutdownEndsStreamsButLetsAnOrdinaryRequestFinish.
+// Pinned by internal/cmd/server's TestShutdownEndsStreamsButLetsAnOrdinaryRequestFinish.
 //
 // 🔴 A STREAM PROXIED THROUGH /connect/ ENDS TOO — THIS WAS AN OPEN RESIDUAL.
 // connectors.Proxy.Serve relays the upstream on the request's own context, so
@@ -39,7 +39,7 @@ import (
 // fetch's pack, and a POST that streams one finite, unresumable answer as
 // text/event-stream (an LLM call, an MCP tool call). Why that pair is the test,
 // and what it still does not end, is on connectors.endsAtShutdown.
-// Pinned through buildApp + Run (not the built binary) by cmd/muster-server's
+// Pinned through buildApp + Run (not the built binary) by internal/cmd/server's
 // TestShutdownEndsAProxiedEventStreamOnBothListeners,
 // TestShutdownLetsAnOrdinaryProxiedRequestFinish and
 // TestShutdownLetsAProxiedPOSTEventStreamFinish.

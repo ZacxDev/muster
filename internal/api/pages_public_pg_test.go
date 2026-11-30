@@ -20,7 +20,7 @@ import (
 
 // THE PUBLIC PAGES LISTENER, END TO END (pages_public.go; docs/pages.md
 // "Sharing with people outside your network"): the real Server.Handler
-// behind PagesPublicSurface, as cmd/muster-server builds it, against a real
+// behind PagesPublicSurface, as internal/cmd/server builds it, against a real
 // database. Every name, address and token is invented.
 
 const pagesPublicBase = "https://pages.example.test"
