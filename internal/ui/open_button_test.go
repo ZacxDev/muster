@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -77,29 +78,69 @@ func TestThePanelHasPreviewsAndPagesTabsWithoutAPlugin(t *testing.T) {
 	}
 }
 
-// TestTheSessionPagesListIsPlainedAndDescribesEachPage: the Pages tab's list
-// keeps the order given, draws each page's current version and share state,
-// plains a title's markdown and escapes its markup, and says when there are
-// none.
-func TestTheSessionPagesListIsPlainedAndDescribesEachPage(t *testing.T) {
-	out := renderString(t, SessionPagesList([]SessionPage{
-		{ID: 31, Title: "**Launch** <plan>", Version: 3, Shared: true, Made: "2 hours ago"},
-		{ID: 12, Title: "Intake", Version: 1},
-	}))
-	if a, b := strings.Index(out, `data-session-page="31"`), strings.Index(out, `data-session-page="12"`); a < 0 || b < a {
-		t.Fatalf("order: %d %d\n%s", a, b, out)
+// TestAPanelRowIsThePagesRowWithItsEmbedAttrsOnly: a session's Pages tab
+// draws the Pages screen's row (PageRow) — Embed adds exactly
+// PageRowEmbedAttrs to its open link, with these literal values, and nothing
+// else: stripped of them it is the screen's row byte for byte. The screen's
+// row carries none of them. The title is plained and escaped once, by the
+// row (the old panel template did it by hand).
+func TestAPanelRowIsThePagesRowWithItsEmbedAttrsOnly(t *testing.T) {
+	v := PageRowView{ID: 31, Title: "**Launch** <plan>", Maker: "Fern", Versions: 3, Current: 2, Live: true, Replies: 1}
+	screen := renderString(t, PageRow(v))
+	v.Embed = true
+	panel := renderString(t, PageRow(v))
+	if want := `data-page-row-open="" data-session-page="31" data-page-embed="/pages/31/view?embed=1" data-page-version="v2" class=`; !strings.Contains(panel, want) {
+		t.Errorf("the panel's row lacks %s:\n%s", want, panel)
 	}
-	for _, want := range []string{`data-page-title="Launch &lt;plan&gt;"`, `data-page-version="v3"`, `data-page-share="true"`, `Shared · live link`,
-		`data-page-version="v1"`, `data-page-share="false"`, `Not shared`, `made 2 hours ago`,
-		`data-page-embed="/pages/31/view?embed=1"`, `data-page-view="/pages/31/view"`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the list lacks %s:\n%s", want, out)
+	for _, a := range PageRowEmbedAttrs {
+		if strings.Contains(screen, a+"=") {
+			t.Errorf("the screen's row carries the panel's %s:\n%s", a, screen)
+		}
+		if n := strings.Count(panel, " "+a+"="); n != 1 {
+			t.Errorf("the panel's row carries %s %d times, want once", a, n)
 		}
 	}
-	if strings.Contains(out, "<plan>") || strings.Contains(out, "**") {
-		t.Errorf("a title's markup or markdown reached the list:\n%s", out)
+	if got := stripEmbedAttrs(panel); got != screen {
+		t.Errorf("the panel's row, stripped of PageRowEmbedAttrs, is not the screen's:\n got %s\nwant %s", got, screen)
 	}
-	if none := renderString(t, SessionPagesList(nil)); !strings.Contains(none, SessionPagesNone) {
-		t.Errorf("no pages: %s", none)
+	if strings.Contains(panel, "<plan>") || strings.Contains(panel, "**") {
+		t.Errorf("a title's markup or markdown reached the row:\n%s", panel)
+	}
+}
+
+// stripEmbedAttrs is markup without any PageRowEmbedAttrs attribute.
+func stripEmbedAttrs(markup string) string {
+	for _, a := range PageRowEmbedAttrs {
+		markup = regexp.MustCompile(` `+regexp.QuoteMeta(a)+`="[^"]*"`).ReplaceAllString(markup, "")
+	}
+	return markup
+}
+
+// TestThePagesFormDrawsTheSessionChipAndThePanelsWayOut: with a session
+// filter the form draws its chip in plain words — the session's name, or
+// "this session" — whose ✕ is the address given, and carries the filter as
+// hidden fields; in the panel, Enter is a live request (submit in the
+// trigger) and "See in Pages" links the screen. Without either, none of it.
+func TestThePagesFormDrawsTheSessionChipAndThePanelsWayOut(t *testing.T) {
+	plain := PagesFilterFormHTML("/pages", PagesFilterView{})
+	for _, not := range []string{"data-pages-scope", `type="hidden"`, "data-pages-see-all", ", submit"} {
+		if strings.Contains(plain, not) {
+			t.Errorf("the plain form carries %s:\n%s", not, plain)
+		}
+	}
+	got := PagesFilterFormHTML("/ui/mirror/session-pages", PagesFilterView{Scope: PagesScopeLabel("Vendor invoice triage"), ScopeClear: "/pages?q=plan",
+		ScopeFields: [][2]string{{"host", "ws"}, {"session", "main"}, {"window", "@3"}}, Panel: true, See: "/pages?host=ws&q=plan"})
+	for _, want := range []string{
+		`hx-trigger="input delay:` + PagesSearchDebounce + `, submit"`,
+		`<input type="hidden" name="host" value="ws"><input type="hidden" name="session" value="main"><input type="hidden" name="window" value="@3">`,
+		`<a href="/pages?q=plan" hx-boost="false" class="` + PagesScopeClass + `" data-pages-scope aria-label="From Vendor invoice triage: show every page" title="Show every page"><span class="truncate">From Vendor invoice triage</span><span aria-hidden="true">✕</span></a>`,
+		`href="/pages?host=ws&amp;q=plan" hx-boost="false" class="` + AsksSearchClearClass + ` self-start" data-pages-see-all>See in Pages</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the panel's form lacks %s:\n%s", want, got)
+		}
+	}
+	if l := PagesScopeLabel(""); l != "From this session" {
+		t.Errorf("an unnamed session's chip = %q", l)
 	}
 }
