@@ -424,10 +424,6 @@ var (
 		// The Compose chief's boot re-apply: the admin's (user 1's) chief, the
 		// one the compose driver runs, re-applied on the current credential.
 		"internal/api.(*Server).reapplyComposeChief",
-		// The cairn memo relay: it presents the OPERATOR's cairn credential, so it
-		// serves the operator's agents and must be handed nobody else's. Running as
-		// the operator (not the system) is what makes row-level security say so.
-		"internal/memorelay.(*Relay).Run",
 		// The consumer usage collector (MUSTER_CC_CONSUMER_USAGE): it reads the
 		// instances on the OPERATOR's pool accounts and their failover history,
 		// so it acts as the operator and row-level security keeps every other

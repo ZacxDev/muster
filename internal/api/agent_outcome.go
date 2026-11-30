@@ -348,7 +348,7 @@ func (s *Server) outcomeAnswered(ctx context.Context, a agents.Agent, reply stri
 		return
 	}
 	// 🔴 A REPLY WHILE ANOTHER TURN IS OPEN IS PUT OFF, NOT DROPPED. A scheduled
-	// job's or a memo's turn (OutcomeHold) can be running when a chat reply
+	// job's or an officer chat turn (OutcomeHold) can be running when a chat reply
 	// ends; the agent is not waiting yet, but once that turn is released this
 	// reply is judged (OutcomeHold's release). A newer judgement supersedes it.
 	if s.agentOutcomes.busy(a.ID) {
@@ -825,8 +825,8 @@ func (k *KickoffOutcomeReporter) TurnFailed(ctx context.Context, a agents.Agent,
 
 // OutcomeHold holds a turn of a open for the outcome watchdog — the agent is
 // working, never "silent" — and judges NOTHING: a scheduled job's turn (its
-// reply is the job's result, not the agent waiting on its owner) and a memo
-// relay turn (internal/memorelay Config.TurnHold). It neither records activity
+// reply is the job's result, not the agent waiting on its owner) and an
+// officer chat lane's turn. It neither records activity
 // nor re-arms a waiting agent. release closes it, exactly once; a no-op when no
 // outcome is tracked.
 func (s *Server) OutcomeHold(a agents.Agent) (release func()) {
