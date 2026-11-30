@@ -338,10 +338,11 @@
         # make the same trade and two copies would be two chances to drift.
         #
         # `internal/db` is in scope and `cmd/muster-migrate` alone would not be:
-        # the binary is a thin main() over the migration loader, which is where
-        # every test that matters to it lives. Without `internal/db` this phase
-        # would be the vacuous zero the comment above describes.
-        checkPhase = goCheckPhase "./cmd/muster-migrate/... ./internal/db/...";
+        # the binary is a thin main() over internal/cmd/migrate and the
+        # migration loader, which is where every test that matters to it lives.
+        # Without `internal/db` this phase would be the vacuous zero the comment
+        # above describes.
+        checkPhase = goCheckPhase "./cmd/muster-migrate/... ./internal/cmd/migrate/... ./internal/db/...";
 
         meta = with pkgs.lib; {
           description = "Apply muster's schema migrations to a Postgres database";
