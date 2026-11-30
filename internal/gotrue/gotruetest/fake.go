@@ -121,6 +121,9 @@ type Fake struct {
 	deletePasskeyFailures int
 	// beforeRegister: run once before the next registration verify.
 	beforeRegister func()
+	// passkeyRate and passkeyBuckets: LimitPasskeyOptions (nil buckets: off).
+	passkeyRate    float64
+	passkeyBuckets map[string]*passkeyBucket
 }
 
 // Call is one request the fake served.

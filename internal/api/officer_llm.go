@@ -52,7 +52,12 @@ func (s *Server) registerLLMRoutes(mux Mux) {
 // handleLLMOtherPath refuses every /llm/ request but POST /llm/v1/messages.
 func (s *Server) handleLLMOtherPath(w http.ResponseWriter, r *http.Request) {
 	metrics.OfficerLLMRefused.WithLabelValues("none", "path").Inc()
-	s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s)", r.Method, LLMMessagesRoute)
+	// At most one line a minute: this answers before any authentication, so an
+	// unthrottled line per request let anyone write muster's log at line rate.
+	// The metric counts every one.
+	s.llmRefusedLog.do(time.Now(), func(suppressed int) {
+		s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s)%s", r.Method, LLMMessagesRoute, suppressedNote(suppressed))
+	})
 	llmproxy.Refuse(w, http.StatusNotFound, "not_found_error", "only POST /llm/v1/messages is served here")
 }
 

@@ -374,6 +374,23 @@ func (e *every) do(now time.Time, f func(suppressed int)) {
 	f(n)
 }
 
+// RateKey is the key a per-address LIMIT counts ip under: an IPv4 address as
+// it is, an IPv6 one as its /64. One host is routinely given a whole /64, so a
+// limit keyed on full IPv6 addresses lets one machine pose as 2^64 clients.
+// Anything that does not parse as an address (a non-address rate key such as a
+// user's) is returned as it is. Audit rows and logs keep the full address.
+func RateKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.WithZone("").Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a, 64).Masked().String()
+}
+
 // --- the request's address, resolved once ------------------------------------
 
 type ctxKey struct{}
