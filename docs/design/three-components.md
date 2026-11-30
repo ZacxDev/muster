@@ -1,9 +1,12 @@
 # Design: three components — server, host, client
 
-**Status: proposed. Nothing on this page is built.** The operator set the
-goal and four decisions ([below](#the-goal-and-the-decisions-already-made));
-the rest is the recommended design, with the questions still open listed at
-the end, each with a recommendation.
+**Status: in progress.** PRs 1 to 3 of [the plan](#sequenced-pull-requests)
+are built: the server initialises itself (PR 1, #1123), one binary with the
+`server` and `host` roles (PR 2, #1146), and releases and the host install use
+it (PR 3). The rest is proposed. The operator set the goal and four decisions
+([below](#the-goal-and-the-decisions-already-made)); the rest is the
+recommended design, with the questions still open listed at the end, each with
+a recommendation.
 
 Where this page says how muster works today, it cites files at commit
 `0e3971985`, and the code is the authority ([decisions.md](../decisions.md)).
@@ -380,8 +383,12 @@ and writes the unit with `ExecStart=<bin>/muster host`. With
 `MUSTER_PACKAGE=deb|rpm` it installs the one `muster` package, which ships
 `/usr/bin/muster` and the `/usr/bin/muster-mirror` symlink and declares
 `Provides: muster-mirror`, `Replaces: muster-mirror` and
-`Conflicts: muster-mirror (<< <first one-binary release>)`, so the package
-manager removes the old package. Homebrew's `muster` formula gains
+`Conflicts: muster-mirror` (an rpm: `Provides` and `Obsoletes`), so the
+package manager removes the old package. As built (PR 3) these are
+**unversioned**: no release after it builds a muster-mirror package, so every
+installed one is older, and a version bound would not match a real old package
+from the dry run's placeholder 0.0.0. install.sh installs an older release's two
+packages `muster` first, so going back to one from the one package works. Homebrew's `muster` formula gains
 `depends_on "tmux"` and installs the symlink. `muster-mirror.rb` becomes a
 formula that depends on `muster` and prints a deprecation caveat. Scoop and
 the Windows zip ship `muster.exe`. There, `muster host` refuses with the
