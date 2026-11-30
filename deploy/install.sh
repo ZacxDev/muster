@@ -18,11 +18,17 @@
 #      MUSTER_PUBLIC_URL=http://localhost:<port>, and an update never writes
 #      it); a Compose override beside it that this release and .env cannot
 #      run is refused before anything changes;
-#   4. installs muster-mirror and the muster CLI (checksum-verified) into
-#      ~/.local/bin — or, only when asked (MUSTER_PACKAGE=deb|rpm, Linux), as
-#      the release's system packages in /usr/bin, asking before it uses sudo;
-#      mints this machine's mirror token, and runs muster-mirror
-#      as a user service (systemd on Linux, launchd on macOS) against
+#   4. installs the one muster binary (checksum-verified) into ~/.local/bin,
+#      with a muster-mirror symlink to it (a binary invoked as muster-mirror
+#      runs `muster host`; hooks that run `muster-mirror ask` rely on it, so
+#      it is never removed) — or, only when asked (MUSTER_PACKAGE=deb|rpm,
+#      Linux), as the release's system package in /usr/bin, asking before it
+#      uses sudo (it replaces an older release's muster-mirror package); for a
+#      release from before the one binary (a hub that old, joined), its two
+#      binaries or packages as they were; mints this machine's mirror token,
+#      and runs `muster host` (an older release: muster-mirror) as a user
+#      service, muster-mirror.service (systemd on Linux, launchd on macOS),
+#      against
 #      http://localhost:<port>; on Linux it turns on linger for this user
 #      (`loginctl enable-linger`, asking before it uses sudo) so the mirror
 #      survives logout and reboot, and says plainly when it could not; with
@@ -240,33 +246,60 @@ fi
 curl -fsS -m 5 -o /dev/null "$URL/readyz" || die "muster is up but $URL/readyz does not answer"
 fi
 
-# --- 4. this machine: muster-mirror and the CLI -----------------------------------
+# --- 4. this machine: the muster binary (muster host, and the CLI) ---------------
+# LAYOUT: "one" — the one muster binary (docs/design/three-components.md,
+# PR 3): `muster host` is the daemon, and $BIN/muster-mirror is a symlink to
+# muster (a binary invoked as muster-mirror runs `muster host`, so Claude Code
+# hooks that run `muster-mirror ask` keep working: 🔴 that symlink is never
+# removed). "two" — an older release (a hub that old, joined): one whose
+# muster is the client only, or, for packages, one that still publishes a
+# muster-mirror package; muster-mirror is then its own program, as before.
 how=$(install_method "$tmp/checksums.txt") || exit 1
 case "$how" in
   deb|rpm)
-    # Every package is downloaded and verified, and the versions checked,
-    # before the first is installed.
-    for name in muster-mirror muster; do fetch "${name}_${OS}_${ARCH}.$how"; verify "${name}_${OS}_${ARCH}.$how"; done
-    pkg_downgrade_check "$how"
-    for name in muster-mirror muster; do
+    # A release that still publishes a muster-mirror package is the old
+    # layout: both packages, muster first (so going back to it from the one
+    # package, which conflicts with muster-mirror, replaces muster before
+    # muster-mirror arrives). Else the one package, which replaces an
+    # installed muster-mirror package. Every package is downloaded and
+    # verified, and the versions checked, before the first is installed.
+    if grep -q "  muster-mirror_${OS}_${ARCH}\.$how\$" "$tmp/checksums.txt"; then
+      layout=two; pkgs="muster muster-mirror"
+    else
+      layout=one; pkgs="muster"
+    fi
+    for name in $pkgs; do fetch "${name}_${OS}_${ARCH}.$how"; verify "${name}_${OS}_${ARCH}.$how"; done
+    pkg_downgrade_check "$how" $pkgs
+    for name in $pkgs; do
       asset="${name}_${OS}_${ARCH}.$how"
       pkg_install "$how" "$tmp/$asset" || die "could not install $asset; run again without MUSTER_PACKAGE to install into $BIN instead"
-      [ -x "$PKG_BIN/$name" ] || die "$asset is installed but $PKG_BIN/$name is not there"
+    done
+    for name in muster muster-mirror; do
+      [ -x "$PKG_BIN/$name" ] || die "the $how package is installed but $PKG_BIN/$name is not there"
     done
     for name in muster-mirror muster; do
-      [ ! -e "$BIN/$name" ] || say "note: an earlier $BIN/$name is still there and may come first on PATH: remove it (rm $BIN/$name)"
+      [ ! -e "$BIN/$name" ] && [ ! -L "$BIN/$name" ] || say "note: an earlier $BIN/$name is still there and may come first on PATH: remove it (rm $BIN/$name)"
     done
     BIN="$PKG_BIN"
-    say "installed muster-mirror and the muster CLI as $how packages ($BIN)" ;;
+    say "installed muster (and its muster-mirror) as $how packages ($BIN)" ;;
   *)
     mkdir -p "$BIN"
-    for name in muster-mirror muster; do
-      asset="${name}_${OS}_${ARCH}.tar.gz"
-      fetch "$asset"; verify "$asset"
-      mkdir -p "$tmp/x-$name" && tar -xzf "$tmp/$asset" -C "$tmp/x-$name" "$name" || die "$asset does not hold $name"
-      cp "$tmp/x-$name/$name" "$BIN/$name.new" && chmod 755 "$BIN/$name.new" && mv "$BIN/$name.new" "$BIN/$name"
-    done ;;
+    install_tarball muster
+    # Which layout this release is, asked of the binary itself: the one binary
+    # answers `muster host -version` as muster-mirror does; an older muster
+    # (the client only) refuses the unknown command.
+    if "$BIN/muster" host -version </dev/null 2>/dev/null | grep -q '^muster-mirror '; then
+      layout=one
+      rm -f "$BIN/muster-mirror.new"
+      ln -s muster "$BIN/muster-mirror.new" && mv -f "$BIN/muster-mirror.new" "$BIN/muster-mirror" ||
+        die "could not link $BIN/muster-mirror to muster"
+    else
+      layout=two
+      install_tarball muster-mirror
+    fi ;;
 esac
+# What the user service runs: `muster host`, or an older release's muster-mirror.
+if [ "$layout" = one ]; then daemon_bin="$BIN/muster"; daemon_arg=host; else daemon_bin="$BIN/muster-mirror"; daemon_arg=""; fi
 mkdir -p "$CFG" && chmod 700 "$CFG"
 host="${MUSTER_MIRROR_HOST:-$(hostname 2>/dev/null | cut -d. -f1)}"
 [ -n "$host" ] || host=this-machine
@@ -320,14 +353,17 @@ sd_booted=""
 [ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ] && sd_booted=1
 if [ "$OS" = linux ] && systemctl --user show-environment >/dev/null 2>&1; then
   mkdir -p "$HOME/.config/systemd/user"
+  # The unit keeps its NAME (muster-mirror.service: the doctor's check,
+  # journalctl lines and tenant setups name it); a re-run rewrites ExecStart,
+  # so an install from before the one binary moves to `muster host` here.
   cat > "$HOME/.config/systemd/user/muster-mirror.service" <<UNIT
 [Unit]
-Description=muster-mirror: show this machine's tmux sessions in muster
+Description=muster host (muster-mirror): show this machine's tmux sessions in muster
 After=network-online.target
 
 [Service]
 EnvironmentFile=$CFG/env
-ExecStart=$BIN/muster-mirror
+ExecStart=$daemon_bin${daemon_arg:+ $daemon_arg}
 Restart=always
 RestartSec=5
 
@@ -352,7 +388,7 @@ elif [ "$OS" = darwin ]; then
     echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
     echo '<plist version="1.0"><dict>'
     echo "<key>Label</key><string>$label</string>"
-    echo "<key>ProgramArguments</key><array><string>$BIN/muster-mirror</string></array>"
+    echo "<key>ProgramArguments</key><array><string>$daemon_bin</string>${daemon_arg:+<string>$daemon_arg</string>}</array>"
     echo '<key>EnvironmentVariables</key><dict>'
     grep -E '^[A-Z_]+=' "$CFG/env" | while IFS='=' read -r k v; do echo "<key>$k</key><string>$v</string>"; done
     echo '</dict>'
@@ -535,6 +571,16 @@ cli_env() {
   say "wrote $ce (mode 600): the muster CLI now talks to $1 with this hub's hook token, acting as the machine user. To act as yourself, put a personal token from $1/account/tokens in its MUSTER_TOKEN"
 }
 
+# install_tarball <name>: the release's <name>_<os>_<arch>.tar.gz, verified,
+# its program installed as $BIN/<name> (replacing a symlink there with the
+# file, atomically: a rename).
+install_tarball() {
+  asset="${1}_${OS}_${ARCH}.tar.gz"
+  fetch "$asset"; verify "$asset"
+  mkdir -p "$tmp/x-$1" && tar -xzf "$tmp/$asset" -C "$tmp/x-$1" "$1" || die "$asset does not hold $1"
+  cp "$tmp/x-$1/$1" "$BIN/$1.new" && chmod 755 "$BIN/$1.new" && mv -f "$BIN/$1.new" "$BIN/$1"
+}
+
 say() { printf 'muster-install: %s\n' "$*"; }
 # published_ports: the host ports in `docker compose config` output (stdin), one per line.
 published_ports() { sed -n 's/^ *published: "\{0,1\}\([0-9][0-9]*\)"\{0,1\}$/\1/p'; }
@@ -610,7 +656,7 @@ pkg_consent() {
   have sudo || { say "MUSTER_PACKAGE=$1 needs root or sudo, and there is no sudo: run as root, or without MUSTER_PACKAGE" >&2; return 1; }
   ans="${MUSTER_PACKAGE_SUDO:-}"; t="${MUSTER_TTY:-/dev/tty}"
   if [ -z "$ans" ] && (: <"$t") 2>/dev/null; then
-    say "MUSTER_PACKAGE=$1 installs the muster and muster-mirror .$1 packages in $PKG_BIN for every user of this machine. That takes sudo." >>"$t"
+    say "MUSTER_PACKAGE=$1 installs muster's .$1 package in $PKG_BIN for every user of this machine. That takes sudo." >>"$t"
     printf 'muster-install: use sudo to install them (sudo may ask for your password)? [y/N] ' >>"$t"
     read -r ans <"$t" || ans=
   fi
@@ -631,12 +677,13 @@ pkg_installed() {
   case "$v" in [0-9]*.[0-9]*.[0-9]*) echo "$v" ;; esac
 }
 
-# pkg_downgrade_check deb|rpm: refuse a package OLDER than the installed one
-# (one copy in /usr/bin serves every user of this machine, and each one's
-# muster-mirror service) unless MUSTER_PACKAGE_DOWNGRADE=1.
+# pkg_downgrade_check deb|rpm <name>...: refuse a package OLDER than the
+# installed one (one copy in /usr/bin serves every user of this machine, and
+# each one's muster-mirror service) unless MUSTER_PACKAGE_DOWNGRADE=1.
 pkg_downgrade_check() {
-  for n in muster-mirror muster; do
-    cur=$(pkg_installed "$1" "$n")
+  pdc_fmt="$1"; shift
+  for n in "$@"; do
+    cur=$(pkg_installed "$pdc_fmt" "$n")
     [ -n "$cur" ] && [ "$cur" != "$RELEASE" ] || continue
     [ "$(printf '%s\n%s\n' "$cur" "$RELEASE" | sort -V | tail -n 1)" = "$cur" ] || continue
     [ "${MUSTER_PACKAGE_DOWNGRADE:-}" = 1 ] ||
