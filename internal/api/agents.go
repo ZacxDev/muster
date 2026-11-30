@@ -2107,7 +2107,7 @@ func (s *Server) handleAgentTaskModal(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("agents: task modal: get note %d: %v", *a.NoteID, err)
 		return
 	}
-	view := ui.TaskModalView{ID: n.ID, Status: n.Status, Body: n.Body, Repo: n.Repo, Model: n.Model}
+	view := ui.TaskModalView{ID: n.ID, Status: n.Status, Body: n.Body, UpstreamBody: n.Ref != nil, Repo: n.Repo, Model: n.Model}
 	if comments, err := s.ext.Notes.ListComments(r.Context(), n.ID); err == nil {
 		for _, c := range comments {
 			view.Comments = append(view.Comments, ui.TaskModalComment{

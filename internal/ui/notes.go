@@ -1095,7 +1095,7 @@ func noteCard(v TaskCardView) g.Node {
 			Class("flex flex-col gap-3 px-4 pb-4"),
 			Div(
 				Class("markdown-body break-words text-sm leading-relaxed text-fg"),
-				renderMarkdown(n.Body),
+				taskBodyMarkdown(n.Body, n.Ref != nil),
 			),
 			g.If(len(n.Attachments) > 0, noteAttachments(n.Attachments)),
 			taskSessionsSection(n),

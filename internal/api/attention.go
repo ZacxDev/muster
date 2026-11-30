@@ -198,6 +198,10 @@ type attentionItem struct {
 	// showSession is an officer's ask's "Show session" button on its
 	// officer's page (officer_origin.go), "" everywhere else. Not serialised.
 	showSession string
+	// upstreamText: Text was written by or for another site (a plugin's
+	// inbound message, an outbound draft), drawn with ui.AskTextUpstreamHTML so
+	// a /path in it is not linked to muster's. Not serialised.
+	upstreamText bool
 	// Key is the item's stable id: its DOM id, its notification tag's suffix.
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
@@ -787,6 +791,23 @@ func draftInboundText(m plugins.Message) string {
 	return who + ": " + mirror.OneLine(body, draftInboundMax)
 }
 
+// draftAttentionItem is one pending draft's Attention item. Its Text — the
+// inbound message, or an outbound draft's line — is upstream text
+// (upstreamText): a /path in it names a page of the venue, not muster's.
+func draftAttentionItem(c plugins.DraftCard) attentionItem {
+	it := attentionItem{Key: draftKey(c.Draft.ID), Kind: attentionKindPlugin, Source: c.PluginLabel,
+		Text: draftInboundText(c.Message), Detail: "Draft reply: " + mirror.OneLine(c.Draft.Body, draftReplyMax),
+		Since: c.Draft.CreatedAt, Link: draftLink(c.Draft.ID), pushText: draftPushBody(c.Message, c.PluginLabel), upstreamText: true}
+	if c.Draft.IsOutbound() {
+		it.Text, it.Detail = outboundAttentionText(c), "Draft: "+mirror.OneLine(c.Draft.Body, draftReplyMax)
+	}
+	// The agent that drafted it (none once that agent is deleted).
+	if c.Draft.AgentID != nil {
+		it.card.agentID = *c.Draft.AgentID
+	}
+	return it
+}
+
 // pendingDraftItems is ctx's principal's reply drafts awaiting approval.
 func (s *Server) pendingDraftItems(ctx context.Context) ([]attentionItem, error) {
 	if s.ext.Plugins == nil {
@@ -816,17 +837,7 @@ func (s *Server) pendingDraftItems(ctx context.Context) ([]attentionItem, error)
 		if c.Draft.IsOutbound() && plugins.IsBatchKind(c.Draft.Target().Kind) {
 			continue
 		}
-		it := attentionItem{Key: draftKey(c.Draft.ID), Kind: attentionKindPlugin, Source: c.PluginLabel,
-			Text: draftInboundText(c.Message), Detail: "Draft reply: " + mirror.OneLine(c.Draft.Body, draftReplyMax),
-			Since: c.Draft.CreatedAt, Link: draftLink(c.Draft.ID), pushText: draftPushBody(c.Message, c.PluginLabel)}
-		if c.Draft.IsOutbound() {
-			it.Text, it.Detail = outboundAttentionText(c), "Draft: "+mirror.OneLine(c.Draft.Body, draftReplyMax)
-		}
-		// The agent that drafted it (none once that agent is deleted).
-		if c.Draft.AgentID != nil {
-			it.card.agentID = *c.Draft.AgentID
-		}
-		out = append(out, it)
+		out = append(out, draftAttentionItem(c))
 	}
 	return out, nil
 }

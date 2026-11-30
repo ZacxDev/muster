@@ -439,6 +439,37 @@ as written). An html block may use any `data:` URI the frame's policy allows.
 An inline image counts toward the 512 KiB a version may hold; a large one is
 an asset.
 
+### Links in a markdown block
+
+`[text](url)` is a link when `url` is an `http(s)` address or a **path that
+names one of this server's own screens**: one `/`, then a path whose first
+segment is a route muster serves to a browser, such as `/pages/12/view`
+(another of your pages), `/tasks?x=1` or `/attention`. The set of first
+segments is not written down anywhere: the server derives it from its own
+route list (every `GET` route, minus `/api` and the machine-only routes the
+browser listener refuses), so a path like `/usr/src/notes.md` or
+`/owner/repo/pull/3` is not a link. Every other address is shown as the text
+it was written as: `//host/…` and `/\host…` (a browser reads each as another
+host), `javascript:`, `data:`, `mailto:` and every other scheme, and a path
+without its leading `/`. A bare address in the text is linked only when it is
+`http(s)`; a bare `/path` stays text. Chat messages, asks, task bodies and
+comments are drawn by the same renderer and follow the same rules — except
+text that came from another site: a referenced task's body and its upstream
+comments, a reply queued to go upstream, and a plugin's message or draft on an
+ask card never link a `/path`, since it names a page of that site.
+
+A click on a link opens it in a **new tab**, in your own view, in a session's
+panel and through a share link alike (all three draw the page in the same
+frame). The page's frame cannot open a window itself: it hands the click to
+muster's page, which opens the address only if it is an `http(s)` URL or a
+path naming one of muster's screens, and drops anything else.
+
+A path names this server for everyone who reads the page, a link's viewer
+included — and `/pages/12/view` is **your** view of that page, behind
+sign-in. A link's viewer who is not signed in to this server (or may not see
+that page) cannot open it: to send them another page, share that page and
+link its share link instead.
+
 ### Written for a phone
 
 A page is read on a phone more often than not. A markdown block's text wraps
@@ -1166,7 +1197,11 @@ Cache-Control: no-store
 
 The `sandbox` is an HTTP header, so the page has an opaque origin even when
 it is opened directly: its script is never muster's, cannot read a muster
-cookie, and its requests carry `Origin: null`. It reaches muster only by
+cookie, and its requests carry `Origin: null`. The page cannot open a window
+or navigate the viewer's tab (no `allow-popups`, no `allow-top-navigation` of
+any kind). A click on a link in it is sent to the parent, which opens the
+address in a new tab only if it is an `http(s)` URL or a path naming one of
+muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only by
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the

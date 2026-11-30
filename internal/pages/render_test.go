@@ -42,6 +42,38 @@ func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	}
 }
 
+// TestThePageFrameHasNoWindowOfItsOwn pins the content's sandbox flags in
+// BOTH places a browser reads them (the frame's attribute and the header; it
+// applies their intersection): exactly scripts and forms. A link opens through
+// the shell (pageOpenJS), never by a popup flag; each forbidden flag is its
+// own check, so a mutant that adds one names it.
+func TestThePageFrameHasNoWindowOfItsOwn(t *testing.T) {
+	const want = "allow-scripts allow-forms"
+	m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
+		Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"}))
+	if m == nil {
+		t.Fatal("the shell draws no page frame with a sandbox attribute")
+	}
+	csp := ContentHeaders()["Content-Security-Policy"]
+	header := strings.TrimPrefix(strings.SplitN(csp, ";", 2)[0], "sandbox ")
+	for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
+		if strings.Contains(got, "allow-popups") {
+			t.Errorf("%s lets page script open windows (allow-popups*): links open through the shell (%q)", where, got)
+		}
+		if strings.Contains(got, "allow-top-navigation") {
+			t.Errorf("%s allows top navigation: page script could move the viewer's tab away (%q)", where, got)
+		}
+		for _, never := range []string{"allow-same-origin", "allow-modals", "allow-downloads"} {
+			if strings.Contains(" "+got+" ", " "+never+" ") {
+				t.Errorf("%s has %s (%q)", where, never, got)
+			}
+		}
+		if got != want {
+			t.Errorf("%s = %q, want exactly %q", where, got, want)
+		}
+	}
+}
+
 func TestTheShellHeaders(t *testing.T) {
 	h := http.Header{}
 	SetShellHeaders(h, "NONCE")
@@ -247,7 +279,9 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the SDK lacks %q", want)
 		}
 	}
-	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 3 {
+	// Four ways onto the port: send, scroll, viewer and a link's open
+	// (linkOpen, TestTheSDKSendsALinksClickToTheShell).
+	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 4 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")
 	}
 	for _, gone := range []string{"userActivation", "isActive", "act:", ".act", ".map(", "SLICE", "MAP"} {
@@ -273,7 +307,7 @@ func TestTheShellRelaysOnlyOnItsPort(t *testing.T) {
 	for _, want := range []string{
 		`if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;`,
-		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else relay(m);};`,
+		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else relay(m);};`,
 		`function reply(ok,x){port.postMessage(`,
 	} {
 		if !strings.Contains(js, want) {
