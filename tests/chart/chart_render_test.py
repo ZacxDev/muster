@@ -261,6 +261,25 @@ class AgentKubeQPS(unittest.TestCase):
         refused(self, "kubeQPS", sets=AGENTS + ["agents.kubeQPS=5000"])
 
 
+class UsagePing(unittest.TestCase):
+    """usagePing.enabled=false reaches the server as MUSTER_USAGE_PING=off; the
+    default (true) sets nothing, so the server's own default (on, unless
+    DO_NOT_TRACK) applies — and server.extraEnv may still add DO_NOT_TRACK."""
+
+    def test_off_reaches_the_server(self):
+        env = server_env(render(self, sets=["usagePing.enabled=false"]))
+        self.assertEqual(env.get("MUSTER_USAGE_PING", {}).get("value"), "off")
+
+    def test_default_sets_nothing(self):
+        env = server_env(render(self))
+        self.assertIn("MUSTER_SECURE_COOKIES", env, "instrument check: the server env rendered")
+        self.assertNotIn("MUSTER_USAGE_PING", env)
+
+    def test_do_not_track_through_extra_env(self):
+        env = server_env(render(self, sets=["server.extraEnv[0].name=DO_NOT_TRACK"], strings=["server.extraEnv[0].value=1"]))
+        self.assertEqual(env.get("DO_NOT_TRACK", {}).get("value"), "1")
+
+
 class ReleaseBuildUsageExit(unittest.TestCase):
     """scripts/release-build.sh exits 2 (usage/setup), not 1 (a check failed),
     when deploy/.env.example is missing — as for the compose file beside it."""
