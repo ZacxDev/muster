@@ -439,6 +439,23 @@ as written). An html block may use any `data:` URI the frame's policy allows.
 An inline image counts toward the 512 KiB a version may hold; a large one is
 an asset.
 
+### Links in a markdown block
+
+`[text](url)` is a link when `url` is an `http(s)` address or a **path on
+this server**: one `/` and then the path, such as `/pages/12/view` (another
+of your pages), `/tasks?x=1` or `/a#b`. Every other address is shown as the
+text it was written as: `//host/…` and `/\host…` (a browser reads each as
+another host), `javascript:`, `data:`, `mailto:` and every other scheme, and a
+path without its leading `/`. A bare address in the text is linked only when
+it is `http(s)`; a bare `/path` stays text. Chat messages, task bodies and
+comments are drawn by the same renderer and follow the same rules.
+
+A path names this server for everyone who reads the page, a link's viewer
+included — and `/pages/12/view` is **your** view of that page, behind
+sign-in. A link's viewer who is not signed in to this server (or may not see
+that page) cannot open it: to send them another page, share that page and
+link its share link instead.
+
 ### Written for a phone
 
 A page is read on a phone more often than not. A markdown block's text wraps

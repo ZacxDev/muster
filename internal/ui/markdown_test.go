@@ -147,7 +147,7 @@ func TestMarkdownLinks(t *testing.T) {
 		"[x](JavaScript:alert(1))",
 		"[x](data:text/html,<script>alert(1)</script>)",
 		"[x](vbscript:msgbox(1))",
-		"[x](/relative/path)",
+		"[x](//evil.example/path)",
 		"[x](mailto:a@b.com)",
 	} {
 		out := markdownHTML(bad)
