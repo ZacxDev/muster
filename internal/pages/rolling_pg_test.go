@@ -19,11 +19,15 @@ func markdownBlocks(t *testing.T, text string) ([]Block, int) {
 	return b, n
 }
 
-// TestARollingPageTakes105VersionsAndHoldsTheNewest100: 105 versions written
-// to a rolling page all succeed; it holds exactly the newest 100 (6..105),
-// its id never changes, and the current one is the last written. A plain page
-// of the same creator, at the real cap, refuses its 101st.
-func TestARollingPageTakes105VersionsAndHoldsTheNewest100(t *testing.T) {
+// TestARollingPageTakesPastItsCapAndHoldsTheNewest: with the cap lowered to
+// 20 (the real one is 1000: a test of it would write a thousand rows), 25
+// versions written to a rolling page all succeed; it holds exactly the newest
+// 20 (6..25), its id never changes, and the current one is the last written.
+// A plain page of the same creator, at that cap, refuses its 21st. The cap
+// is overshot by 5, never landed on, so a drop that is off by one shows.
+func TestARollingPageTakesPastItsCapAndHoldsTheNewest(t *testing.T) {
+	defer func(v int) { MaxVersionsPerPage = v }(MaxVersionsPerPage)
+	MaxVersionsPerPage = 20
 	s, _ := pgStore(t)
 	two := asUser(2)
 	job := Creator{MirrorHost: "workstation", Label: "job report on workstation", RollingVersions: true}
@@ -32,7 +36,7 @@ func TestARollingPageTakes105VersionsAndHoldsTheNewest100(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 2; i <= 105; i++ {
+	for i := 2; i <= 25; i++ {
 		b, n := markdownBlocks(t, "run "+strconv.Itoa(i))
 		got, v, err := s.AddVersion(two, job, p.ID, "Report", b, n)
 		if err != nil {
@@ -46,10 +50,10 @@ func TestARollingPageTakes105VersionsAndHoldsTheNewest100(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vs) != MaxVersionsPerPage || vs[0].Version != 105 || vs[len(vs)-1].Version != 6 {
-		t.Fatalf("a rolling page holds %d versions, %d..%d; want %d, 6..105", len(vs), vs[len(vs)-1].Version, vs[0].Version, MaxVersionsPerPage)
+	if len(vs) != 20 || vs[0].Version != 25 || vs[len(vs)-1].Version != 6 {
+		t.Fatalf("a rolling page holds %d versions, %d..%d; want 20, 6..25", len(vs), vs[len(vs)-1].Version, vs[0].Version)
 	}
-	if cur, _ := s.Version(two, p.ID, 0); cur.Version != 105 || cur.Blocks[0].Text != "run 105" {
+	if cur, _ := s.Version(two, p.ID, 0); cur.Version != 25 || cur.Blocks[0].Text != "run 25" {
 		t.Fatalf("current %d %q", cur.Version, cur.Blocks[0].Text)
 	}
 
@@ -57,16 +61,23 @@ func TestARollingPageTakes105VersionsAndHoldsTheNewest100(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 2; i <= MaxVersionsPerPage; i++ {
+	for i := 2; i <= 20; i++ {
 		if _, _, err := s.AddVersion(two, hostW, plain.ID, "Plain", b, n); err != nil {
 			t.Fatalf("version %d of a plain page: %v", i, err)
 		}
 	}
 	if _, _, err := s.AddVersion(two, hostW, plain.ID, "Plain", b, n); !errors.Is(err, ErrTooMany) {
-		t.Fatalf("a plain page's version %d: %v; want ErrTooMany", MaxVersionsPerPage+1, err)
+		t.Fatalf("a plain page's version 21: %v; want ErrTooMany", err)
 	}
-	if vs, _ := s.Versions(two, plain.ID); len(vs) != MaxVersionsPerPage {
-		t.Fatalf("the plain page holds %d versions; want %d, none dropped", len(vs), MaxVersionsPerPage)
+	if vs, _ := s.Versions(two, plain.ID); len(vs) != 20 {
+		t.Fatalf("the plain page holds %d versions; want 20, none dropped", len(vs))
+	}
+}
+
+// TestTheVersionCapIsAThousand pins the cap itself (the tests above lower it).
+func TestTheVersionCapIsAThousand(t *testing.T) {
+	if MaxVersionsPerPage != 1000 || VersionListLimit != 50 {
+		t.Fatalf("MaxVersionsPerPage %d, VersionListLimit %d; want 1000 and 50", MaxVersionsPerPage, VersionListLimit)
 	}
 }
 

@@ -551,20 +551,27 @@ func (s *Server) accountNotifyLog(r *http.Request) string {
 // an agent iterating on a page buzzes at most notifySenderBurst times per
 // notifySenderWindow — and each version replaces the last on the device
 // (one tag per page).
-func (s *Server) pageUpdated(c toolCaller, p pageUpdatedRef) {
+//
+// sender is the bucket's key: a tool caller's askerKey, or a script's
+// personal token (pagePublishSender) — each its own bucket, never shared.
+func (s *Server) pageUpdated(sender string, p pageUpdatedRef) {
 	tag := "page-" + strconv.FormatInt(p.id, 10) + "-updated"
 	// An officer's new version pushes nothing (officer_push.go): information.
 	if p.byOfficer && !s.officerPushSends(officerPushPageUpdated, p.owner, tag) {
 		return
 	}
-	if !s.notifySenders.allow(notifyBucketPageUpdate+c.askerKey(), s.now()) {
+	if !s.notifySenders.allow(notifyBucketPageUpdate+sender, s.now()) {
 		s.logPushDrop(tag, push.EventPageUpdated, p.owner, pushDropSenderCap)
 		return
+	}
+	from := p.from
+	if from == "" {
+		from = pageCreatorLine(p.creator)
 	}
 	s.pushTask(p.owner, push.EventPageUpdated, RouterNotification{
 		Type:  taskNotificationType,
 		Title: "Page updated: " + truncate(p.title, 70) + " (v" + strconv.Itoa(p.version) + ")",
-		Body:  "From " + pageCreatorLine(p.creator) + ". Tap to open this version.",
+		Body:  "From " + from + ". Tap to open this version.",
 		Tag:   tag,
 		Data:  map[string]string{"url": ui.PageViewPath(p.id) + "?v=" + strconv.Itoa(p.version)},
 	})
@@ -578,6 +585,9 @@ type pageUpdatedRef struct {
 	creator   pages.Creator
 	// byOfficer: an officer's instance published it (it pushes nothing).
 	byOfficer bool
+	// from, when set, names who published it in place of the page's creator
+	// (a script's token: the publish API).
+	from string
 }
 
 // notifyOwnerOn reports whether notify_owner is offered: muster's own push is

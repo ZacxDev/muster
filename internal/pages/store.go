@@ -39,6 +39,15 @@ type Store interface {
 	// AddVersion adds the next version of c's page id and makes it current.
 	// ErrTooMany past MaxVersionsPerPage.
 	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int) (Page, Version, error)
+	// AddVersionAsOwner adds the next version of page id, which the CALLER
+	// OWNS (owner_id is the principal's user: a team's page, or another
+	// person's, is ErrNotFound), and makes it current — a script of the
+	// owner's holding their personal token, which is no creator. A title of
+	// "" keeps the page's. Under the page row's lock it checks
+	// o.IfVersion (*StaleVersionError) and the cap: o.Rolling drops the
+	// oldest unreferenced version (rollingDrop) and makes the page rolling
+	// for good; without it a page at MaxVersionsPerPage is ErrTooMany.
+	AddVersionAsOwner(ctx context.Context, id int64, title string, blocks []Block, size int, o OwnerPublish) (Page, Version, error)
 	// PageFor is c's page id.
 	PageFor(ctx context.Context, c Creator, id int64) (Page, error)
 	// PagesFor is c's pages, newest activity first.
@@ -64,7 +73,8 @@ type Store interface {
 	// first (by when each was made). Nothing, and no query, for an s that
 	// names no session (SessionRef.Valid).
 	SessionPages(ctx context.Context, s SessionRef) ([]Summary, error)
-	// Versions is page id's versions, newest first, without their blocks.
+	// Versions is page id's newest VersionListLimit versions and its current
+	// one (wherever it is), newest first, without their blocks.
 	Versions(ctx context.Context, id int64) ([]Version, error)
 	// Version is version v of page id; v 0 is the current one.
 	Version(ctx context.Context, id int64, v int) (Version, error)
@@ -382,6 +392,55 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 	return p, v, nil
 }
 
+// AddVersionAsOwner adds the next version of the caller's own page under the
+// page row's lock (the interface says what it checks). 🔴 SCOPED BY OWNER,
+// NEVER BY CREATOR: creatorClause is a tool's scope and a personal token is
+// no creator; owner_id = muster.uid is what refuses a team's page, which
+// row-level security shows to a member whose principal carries the team
+// scope.
+func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string, blocks []Block, size int, o OwnerPublish) (Page, Version, error) {
+	var p Page
+	var v Version
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if p, err = scanPage(tx.QueryRow(ctx, `SELECT `+pageCols+` FROM pages p
+			WHERE p.id = $1 AND p.owner_id = nullif(current_setting('muster.uid', true), '')::bigint FOR UPDATE`, id)); err != nil {
+			return err
+		}
+		// Read under the lock, so no publish lands between this check and
+		// the write below.
+		if o.IfVersion != nil && *o.IfVersion != p.CurrentVersion {
+			return &StaleVersionError{Current: p.CurrentVersion}
+		}
+		var last, held int
+		if err := tx.QueryRow(ctx, `SELECT coalesce(max(v.version), 0), count(v.version) FROM page_versions v WHERE v.page_id = $1`, id).Scan(&last, &held); err != nil {
+			return err
+		}
+		if o.Rolling {
+			if err := rollingDrop(ctx, tx, id, held); err != nil {
+				return err
+			}
+		} else if held >= MaxVersionsPerPage {
+			// Counted as held, not by number: a page that rolled before
+			// holds fewer versions than its newest number.
+			return fmt.Errorf("%w: page %d holds %d versions, the most a page may", ErrTooMany, id, held)
+		}
+		if title == "" {
+			title = p.Title
+		}
+		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(o.By, 200)); err != nil {
+			return err
+		}
+		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
+			rolling_versions = (p.rolling_versions OR $4) WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title, o.Rolling))
+		return err
+	})
+	if err != nil {
+		return Page{}, Version{}, wrap("add version as owner", err)
+	}
+	return p, v, nil
+}
+
 // rollingDrop makes room for one more version on ROLLING page id, which holds
 // held versions, under the page row's lock (AddVersion): while it holds
 // MaxVersionsPerPage or more, its OLDEST version that nothing references is
@@ -607,8 +666,15 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at
-		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
+	// The newest VersionListLimit by number, and the current one (a
+	// rollback can make an old one current) — never all of a page's
+	// MaxVersionsPerPage.
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at FROM (
+		SELECT v.id, v.page_id, v.version, v.title, v.size_bytes, v.created_by, v.created_at,
+			row_number() OVER (ORDER BY v.version DESC) AS n,
+			v.version = (SELECT p.current_version FROM pages p WHERE p.id = v.page_id) AS cur
+		FROM page_versions v WHERE v.page_id = $1) x
+		WHERE x.n <= $2 OR x.cur ORDER BY x.version DESC`, id, VersionListLimit)
 	if err != nil {
 		return nil, wrap("versions", err)
 	}
@@ -1276,7 +1342,7 @@ func wrap(op string, err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, e := range []error{ErrNotFound, ErrLinkNotFound, ErrInvalid, ErrTooMany, ErrNotPending, ErrNoLinkKey, ErrLinkUnreadable, ErrClosing, ErrResponseTooLarge, ErrLinkDataFull, ErrAssetInUse, ErrAssetType} {
+	for _, e := range []error{ErrNotFound, ErrLinkNotFound, ErrInvalid, ErrTooMany, ErrNotPending, ErrNoLinkKey, ErrLinkUnreadable, ErrClosing, ErrResponseTooLarge, ErrLinkDataFull, ErrAssetInUse, ErrAssetType, ErrStaleVersion} {
 		if errors.Is(err, e) {
 			return err
 		}

@@ -132,6 +132,9 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// A script of the owner's reads the responses (page_responses_api.go):
 	// the owner's personal token only, never the hook token or a session.
 	mux.HandleFunc("GET "+pageResponsesAPIPath, s.requirePersonalTokenOnly(s.handlePageResponsesAPI))
+	// A script of the owner's publishes the next version (page_publish_api.go):
+	// the same door.
+	mux.HandleFunc("POST "+pagePublishAPIPath, s.requirePersonalTokenToPublish(s.handlePagePublishAPI))
 	// The owner's own responses from their view: their session and muster's
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))

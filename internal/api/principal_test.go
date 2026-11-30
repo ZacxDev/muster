@@ -668,6 +668,9 @@ var routeVias = map[authz.Via][]string{
 		// A page's responses for the owner's script (page_responses_api.go):
 		// this door only; the hook token is refused 403, a session 401.
 		"GET /api/pages/{id}/responses",
+		// And its next version, published by that script (page_publish_api.go):
+		// the same door.
+		"POST /api/pages/{id}/versions",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",

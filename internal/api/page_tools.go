@@ -415,21 +415,35 @@ func pageInput(arguments string, needTitle bool) (id int64, title string, blocks
 	if !hasBlocks(in.Blocks) {
 		return 0, "", nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
 	}
-	if in.Title != nil || needTitle {
-		t := ""
-		if in.Title != nil {
-			t = *in.Title
-		}
-		var err error
-		if title, err = pages.CleanTitle(t); err != nil {
-			return 0, "", nil, 0, toolErr("%s", strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": "))
-		}
-	}
-	blocks, size, err := pages.Parse(in.Blocks)
-	if err != nil {
-		return 0, "", nil, 0, toolErr("%s", strings.ReplaceAll(err.Error(), pages.ErrInvalid.Error()+": ", ""))
+	title, blocks, size, refusal := pageVersionInput(in.Title, needTitle, in.Blocks)
+	if refusal != "" {
+		return 0, "", nil, 0, toolErr("%s", refusal)
 	}
 	return in.PageID, title, blocks, size, ""
+}
+
+// pageVersionInput is THE check of a new version's title and blocks, shared
+// by page_create, page_update and the publish API (page_publish_api.go), so
+// the three refuse alike: the title cleaned (required when needTitle; ""
+// when none is given and none is needed), the blocks parsed and validated
+// with every cap (pages.Parse). refusal is the sentence a caller is told, ""
+// when both are good.
+func pageVersionInput(title *string, needTitle bool, raw json.RawMessage) (clean string, blocks []pages.Block, size int, refusal string) {
+	if title != nil || needTitle {
+		t := ""
+		if title != nil {
+			t = *title
+		}
+		var err error
+		if clean, err = pages.CleanTitle(t); err != nil {
+			return "", nil, 0, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")
+		}
+	}
+	blocks, size, err := pages.Parse(raw)
+	if err != nil {
+		return "", nil, 0, strings.ReplaceAll(err.Error(), pages.ErrInvalid.Error()+": ", "")
+	}
+	return clean, blocks, size, ""
 }
 
 // hasBlocks reports whether a call carried blocks (null is none).
@@ -533,7 +547,7 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 		}
 		return pageToolRefusal("updated", id, err)
 	}
-	s.pageUpdated(caller, pageUpdatedRef{id: p.ID, owner: p.OwnerID, version: v.Version, title: p.Title, creator: p.Creator,
+	s.pageUpdated(caller.askerKey(), pageUpdatedRef{id: p.ID, owner: p.OwnerID, version: v.Version, title: p.Title, creator: p.Creator,
 		byOfficer: s.agentIsOfficer(ctx, c.AgentID, p.OwnerID)})
 	return toolJSON(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
 		"size": pageSizeLine(size), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, blocks))
@@ -585,11 +599,15 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 	if err != nil {
 		return pageToolRefusal("read", id, err)
 	}
+	// The versions are a BOUNDED list (pages.VersionListLimit, newest first,
+	// and the current one), with the page's count beside it: a page holds up
+	// to pages.MaxVersionsPerPage.
 	versions, verr := s.ext.Pages.Versions(ctx, id)
+	sum, serr := s.ext.Pages.Summary(ctx, id)
 	links, lerr := s.ext.Pages.Links(ctx, id)
 	resps, rerr := s.ext.Pages.Responses(ctx, id, 0, 500)
 	assets, aerr := s.ext.Pages.Assets(ctx, id)
-	if err := errors.Join(verr, lerr, rerr, aerr); err != nil {
+	if err := errors.Join(verr, serr, lerr, rerr, aerr); err != nil {
 		s.logger.Printf("pages: get %d: %v", id, err)
 		return toolErr("page %d could not be read whole", id)
 	}
@@ -602,9 +620,20 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 		ls = append(ls, s.pageLinkView(l))
 	}
 	av, abytes := pageAssetsView(assets)
-	return toolJSON(map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion, "versions": vs, "links": ls,
+	out := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion, "versions": vs, "versions_total": sum.Versions, "links": ls,
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
-		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."})
+		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
+	if sum.Versions > len(vs) {
+		out["versions_note"] = pageVersionsCutNote(len(vs), sum.Versions)
+	}
+	return toolJSON(out)
+}
+
+// pageVersionsCutNote is page_get's word on a cut version list: listed of
+// total.
+func pageVersionsCutNote(listed, total int) string {
+	return "versions lists " + strconv.Itoa(listed) + " of the page's " + strconv.Itoa(total) + " versions: the newest " +
+		strconv.Itoa(pages.VersionListLimit) + " and the current one. Open an older one in the owner's view with ?v=<version>."
 }
 
 func (s *Server) toolPageList(ctx context.Context, c pages.Creator) string {
