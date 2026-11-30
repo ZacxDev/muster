@@ -12,8 +12,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/dbtest"
@@ -98,7 +101,7 @@ func TestBootSurvivesADatabaseThatStartsListeningLate(t *testing.T) {
 // so it must be refused at once, not after the whole budget.
 func TestAMalformedDatabaseURLIsNotRetried(t *testing.T) {
 	start := time.Now()
-	_, err := connectDB(context.Background(), "postgres://%zz", log.New(io.Discard, "", 0))
+	_, err := connectDB(context.Background(), "postgres://%zz", log.New(io.Discard, "", 0), false)
 	if err == nil || !strings.Contains(err.Error(), "parse database url") {
 		t.Fatalf("err = %v, want a parse error", err)
 	}
@@ -131,7 +134,7 @@ func TestBootFallsBackToTheKeptDatabaseURLOnARefusedLogin(t *testing.T) {
 	// Control: both are really refused, and quickly.
 	for _, dsn := range []string{refused.String(), wrong.String()} {
 		start := time.Now()
-		_, err = connectDB(context.Background(), dsn, log.New(io.Discard, "", 0))
+		_, err = connectDB(context.Background(), dsn, log.New(io.Discard, "", 0), true)
 		if err == nil || !isLoginRefused(err) {
 			t.Fatalf("control FAILED: %s gave %v, want a refused login", dsn, err)
 		}
@@ -144,11 +147,17 @@ func TestBootFallsBackToTheKeptDatabaseURLOnARefusedLogin(t *testing.T) {
 	cfg.Database = refused.String()
 	cfg.DatabaseFallback = real
 	var buf bytes.Buffer
+	booted := time.Now()
 	app, err := buildApp(context.Background(), cfg, log.New(&buf, "", 0))
 	if err != nil {
 		t.Fatalf("buildApp with a refused DATABASE_URL and the kept file: %v\nlog:\n%s", err, buf.String())
 	}
 	defer app.Close()
+	// With a fallback, the refused login ends the first try at once: the
+	// fallback does not wait out the retry window.
+	if d := time.Since(booted); d > 10*time.Second {
+		t.Fatalf("the fallback boot took %s: the refused DATABASE_URL login was retried first", d)
+	}
 	if !strings.Contains(buf.String(), "db: connected with DATABASE_URL_FILE's user and password") {
 		t.Fatalf("the boot does not log that it used the fallback:\n%s", buf.String())
 	}
@@ -164,9 +173,17 @@ func TestBootFallsBackToTheKeptDatabaseURLOnARefusedLogin(t *testing.T) {
 		t.Fatalf("/api/doctor: %d, database %q; want the fallback named: %s", w.Code, rep.Database, w.Body)
 	}
 
+	// With no fallback the refused login is retried for the whole window (as
+	// it always was; TestBootWithoutAFallbackRetriesARefusedLoginInTheWindow),
+	// then fails: a short window here, so the case costs seconds.
+	oldBudget, oldInterval := dbConnectBudget, dbConnectInterval
+	dbConnectBudget, dbConnectInterval = 2*time.Second, 200*time.Millisecond
+	t.Cleanup(func() { dbConnectBudget, dbConnectInterval = oldBudget, oldInterval })
 	cfg.DatabaseFallback = ""
 	if _, err := buildApp(context.Background(), cfg, log.New(io.Discard, "", 0)); err == nil {
 		t.Fatal("with no fallback, a refused DATABASE_URL booted")
+	} else if !strings.Contains(err.Error(), "gave up after") {
+		t.Fatalf("with no fallback, a refused login was not retried through the window: %v", err)
 	}
 }
 
@@ -236,5 +253,83 @@ func TestDatabaseFallbackIsTheFileOnlyBesideDatabaseURL(t *testing.T) {
 		if got != c.want || (err != nil) != c.wantErr {
 			t.Errorf("databaseFallback = %q, %v; want %q (error %v)", got, err, c.want, c.wantErr)
 		}
+	}
+}
+
+// TestBootWithoutAFallbackRetriesARefusedLoginInTheWindow: a deployment with
+// ONLY DATABASE_URL (the Helm chart, every Kubernetes install) keeps the retry
+// it always had for a REFUSED LOGIN, not just for an unreachable database. The
+// DSN's port answers every login with Postgres's own 28P01 for the first
+// ~1.5 s, then forwards to the test database: buildApp, with no fallback, must
+// retry through the refusals and boot. Stopping at the first refused login is
+// only for a deployment that has a fallback to try.
+func TestBootWithoutAFallbackRetriesARefusedLoginInTheWindow(t *testing.T) {
+	oldInterval := dbConnectInterval
+	dbConnectInterval = 200 * time.Millisecond
+	t.Cleanup(func() { dbConnectInterval = oldInterval })
+
+	real := dbtest.DSN(t)
+	u, err := url.Parse(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := u.Host
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	accept := time.Now().Add(1500 * time.Millisecond)
+	var refusals atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if time.Now().Before(accept) {
+					// Postgres refusing the login: the startup message, then
+					// a FATAL 28P01.
+					be := pgproto3.NewBackend(c, c)
+					if _, err := be.ReceiveStartupMessage(); err != nil {
+						return
+					}
+					be.Send(&pgproto3.ErrorResponse{Severity: "FATAL", SeverityUnlocalized: "FATAL", Code: "28P01",
+						Message: `password authentication failed for user "muster"`})
+					_ = be.Flush()
+					refusals.Add(1)
+					return
+				}
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				go func() { _, _ = io.Copy(up, c) }()
+				_, _ = io.Copy(c, up)
+			}(c)
+		}
+	}()
+
+	// Control: the port really refuses the login at first, as Postgres does.
+	probe := *u
+	probe.Host = l.Addr().String()
+	if _, err := connectDB(context.Background(), probe.String(), log.New(io.Discard, "", 0), true); err == nil || !isLoginRefused(err) {
+		t.Fatalf("control FAILED: the early port gave %v, want a refused login", err)
+	}
+
+	cfg := dbConfig(t)
+	cfg.Database = probe.String()
+	cfg.DatabaseFallback = ""
+	var buf bytes.Buffer
+	app, err := buildApp(context.Background(), cfg, log.New(&buf, "", 0))
+	if err != nil {
+		t.Fatalf("buildApp with no fallback, against a login refused for 1.5 s: %v\nlog:\n%s", err, buf.String())
+	}
+	defer app.Close()
+	if refusals.Load() < 2 || !strings.Contains(buf.String(), "SQLSTATE 28P01") || !strings.Contains(buf.String(), "db: connected with DATABASE_URL\n") {
+		t.Fatalf("want refused attempts retried and then DATABASE_URL connected (%d refusals); log:\n%s", refusals.Load(), buf.String())
 	}
 }

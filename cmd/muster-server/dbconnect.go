@@ -34,10 +34,17 @@ var (
 // now probes TCP too; this closes the same race for every other orchestrator.
 //
 // ⚠ A MALFORMED URL IS NOT RETRIED: it fails the same way forever, so it is
-// refused at once, before the first attempt. Nor is a REFUSED LOGIN (SQLSTATE
-// class 28: a wrong password, no pg_hba.conf rule): waiting does not change a
-// password, and connectDatabase's fallback must not wait out the budget first.
-func connectDB(ctx context.Context, dsn string, logger *log.Logger) (*pgxpool.Pool, error) {
+// refused at once, before the first attempt.
+//
+// 🔴 A REFUSED LOGIN (SQLSTATE class 28: a wrong password, no pg_hba.conf
+// rule) IS RETRIED LIKE ANY OTHER FAILURE, unless stopOnRefusedLogin. A
+// deployment with ONLY a DATABASE_URL (the Helm chart, every Kubernetes
+// install) may see a refused login that heals inside the window, for example
+// a password Secret rotated beside a database still starting, and it keeps
+// exactly the retry it always had. Only connectDatabase, when there IS a
+// fallback login to try, stops at once, so the fallback does not wait out the
+// whole budget first.
+func connectDB(ctx context.Context, dsn string, logger *log.Logger, stopOnRefusedLogin bool) (*pgxpool.Pool, error) {
 	if _, err := pgxpool.ParseConfig(dsn); err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
@@ -50,7 +57,7 @@ func connectDB(ctx context.Context, dsn string, logger *log.Logger) (*pgxpool.Po
 			}
 			return pool, nil
 		}
-		if isLoginRefused(err) {
+		if stopOnRefusedLogin && isLoginRefused(err) {
 			return nil, err
 		}
 		if time.Now().Add(dbConnectInterval).After(deadline) {
@@ -90,17 +97,20 @@ const (
 // question), the same connection is tried once more with that file's user and
 // password. Which one was used is logged and reported by the doctor.
 func connectDatabase(ctx context.Context, cfg config, logger *log.Logger) (*pgxpool.Pool, string, error) {
-	pool, err := connectDB(ctx, cfg.Database, logger)
+	// With no fallback, a refused login is retried for the whole window, as
+	// it always was (connectDB's note); with one, it ends the first try.
+	hasFallback := cfg.DatabaseFallback != ""
+	pool, err := connectDB(ctx, cfg.Database, logger, hasFallback)
 	if err == nil {
 		logger.Printf("db: connected with %s", databaseSourceURL)
 		return pool, databaseSourceURL, nil
 	}
-	if cfg.DatabaseFallback == "" || !isLoginRefused(err) {
+	if !hasFallback || !isLoginRefused(err) {
 		return nil, "", err
 	}
 	logger.Printf("db: Postgres refused the login of %s (%v); trying the user and password in %s",
 		envDatabase, err, envDatabaseFile)
-	pool, ferr := connectDB(ctx, fallbackDSN(cfg.Database, cfg.DatabaseFallback), logger)
+	pool, ferr := connectDB(ctx, fallbackDSN(cfg.Database, cfg.DatabaseFallback), logger, true)
 	if ferr != nil {
 		return nil, "", fmt.Errorf("%w; and with %s's user and password: %v", err, envDatabaseFile, ferr)
 	}
