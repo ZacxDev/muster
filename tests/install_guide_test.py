@@ -134,7 +134,8 @@ done
 case "$url" in
   *releases/latest) [ -n "${FAKE_LATEST_URL:-}" ] || exit 22; printf '%s' "$FAKE_LATEST_URL"; exit 0 ;;
   *api.github.com*) printf '%s\n' "${FAKE_API_BODY:-}"; exit 0 ;;
-  http://127.0.0.1:*/health) [ "${FAKE_PORT_TAKEN:-0}" = 1 ] && exit 0; exit 7 ;;
+  http://127.0.0.1:*/health) [ "${FAKE_PORT_TAKEN:-0}" = 1 ] && exit 0
+    [ "$url" = "http://127.0.0.1:${FAKE_TAKEN_PORT:-none}/health" ] && exit 0; exit 7 ;;
   */mirror/host)
     if [ "$w" = 1 ]; then printf '%s' "${FAKE_MIRROR_CODE:-200}"
     elif [ "${FAKE_MIRROR_OFFLINE:-0}" = 1 ]; then echo '{"online": false}'
@@ -835,6 +836,61 @@ class Guide(unittest.TestCase):
         self.assertNotIn("does not work with release", out)
         self.assertEqual((self.muster / "docker-compose.yml").read_text(), "name: muster\nservices: {}\n", out)
         self.assertTrue(self.ups(), out)
+
+    # --- a host port published twice is refused before anything changes ------
+
+    TWICE = '        published: "8107"\n        published: "8107"'
+
+    def test_install_sh_refuses_a_host_port_published_twice(self) -> None:
+        # An accounts-mode override from before the file published the browser
+        # listener itself: `config -q` passes it, Docker would refuse `up`.
+        self.hub()
+        (self.muster / "docker-compose.yml").write_text("# the old release's\n")
+        (self.muster / "docker-compose.override.yml").write_text("services: {}\n")
+        out = self.step2(FAKE_CONFIG_EXTRA=self.TWICE)
+        self.assertIn("muster-install: host port 8107 would be published twice", out)
+        self.assertIn("Nothing was changed.", out)
+        self.assertEqual((self.muster / "docker-compose.yml").read_text(), "# the old release's\n", "the new compose file went in")
+        self.assertEqual(self.ups(), [], "it started the stack anyway")
+        merged = [l for l in self.calls().splitlines() if f"--project-directory {self.muster} " in l and l.endswith(" config")]
+        self.assertTrue(merged and f"-f {self.muster}/docker-compose.override.yml" in merged[0], f"not counted on the merged file: {merged}")
+        # Control: each port once, the same update goes through.
+        out = self.step2(FAKE_CONFIG_EXTRA='        published: "8107"')
+        self.assertNotIn("published twice", out)
+        self.assertTrue(self.ups(), out)
+
+    def test_install_sh_checks_every_published_port_is_free(self) -> None:
+        # A fresh install: the second published port (the browser listener's)
+        # already answering is refused, as the first one is.
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        out = self.step2(FAKE_CONFIG_EXTRA='        published: "8107"', FAKE_TAKEN_PORT="8107")
+        self.assertIn("something already answers on 127.0.0.1:8107", out)
+        self.assertEqual(self.ups(), [], out)
+        out = self.step2(FAKE_CONFIG_EXTRA='        published: "8107"')  # control: both free
+        self.assertNotIn("already answers", out)
+        self.assertTrue(self.ups(), out)
+
+    # --- an .env written for the old file: what it loses, said -----------------
+
+    def test_install_sh_warns_what_an_old_env_loses(self) -> None:
+        cases = [
+            ("MUSTER_BIND=0.0.0.0\n", "sets MUSTER_BIND=0.0.0.0, which now publishes only the browser listener"),
+            ("MUSTER_PUBLIC_URL=http://muster.example.com:8105\n", "MUSTER_PUBLIC_URL=http://muster.example.com:8105 in"),
+        ]
+        quiet = ["MUSTER_BIND=0.0.0.0\nMUSTER_MACHINE_BIND=100.64.0.5\n", "MUSTER_BIND=127.0.0.1\n",
+                 "MUSTER_PUBLIC_URL=https://muster.example.ts.net\n", "MUSTER_PUBLIC_URL=http://localhost:8105\n"]
+        for env, want in cases + [(e, None) for e in quiet]:
+            with self.subTest(env=env):
+                self.tearDown()
+                self.setUp()
+                self.hub()
+                (self.muster / ".env").write_text(env)
+                out = self.step2()
+                if want:
+                    self.assertIn(want, out)
+                else:
+                    self.assertNotIn("WARNING: ", out)
+                self.assertTrue(self.ups(), out)
 
     # --- accounts mode: the address a browser can open (round 3) --------------
 

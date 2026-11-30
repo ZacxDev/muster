@@ -1,10 +1,10 @@
 {{- /*
-The public route to muster. In gotrue mode browsers must reach the browser
-listener (the only one that serves their sessions), so both routes target it
-there; otherwise the main listener. Long-lived WebSockets and server-sent
-events go through it: docs/kubernetes.md#ingress.
+The public route to muster: the browser listener, in every auth mode. It serves
+browser sessions, personal (mst_) and device tokens and share links, and refuses
+every machine credential and machine route before reading it; the main port is
+never routed here (docs/kubernetes.md#reaching-muster). Long-lived WebSockets
+and server-sent events go through it: docs/kubernetes.md#ingress.
 */ -}}
-{{- $port := ternary "browser" "http" (eq .Values.auth.mode "gotrue") }}
 {{- if .Values.ingress.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -35,7 +35,7 @@ spec:
               service:
                 name: {{ include "muster.fullname" . }}
                 port:
-                  name: {{ $port }}
+                  name: browser
 {{- end }}
 {{- if .Values.httpRoute.enabled }}
 ---
@@ -59,7 +59,7 @@ spec:
         - path: { type: PathPrefix, value: / }
       backendRefs:
         - name: {{ include "muster.fullname" . }}
-          port: {{ ternary .Values.service.browserPort .Values.service.port (eq .Values.auth.mode "gotrue") }}
+          port: {{ .Values.service.browserPort }}
       {{- with .Values.httpRoute.timeouts }}
       timeouts:
         {{- toYaml . | nindent 8 }}

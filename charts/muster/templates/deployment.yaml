@@ -71,10 +71,8 @@ spec:
             - name: connect
               containerPort: {{ .Values.service.connectPort }}
             {{- end }}
-            {{- if include "muster.gotrueOn" . }}
             - name: browser
               containerPort: {{ .Values.service.browserPort }}
-            {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: metrics
               containerPort: {{ .Values.service.metricsPort }}

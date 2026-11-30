@@ -243,12 +243,55 @@ name a host. On a plugin that cannot (no FQDN policies), `officers.egressCidrs`
 [officers.md](officers.md#on-a-cluster-without-fqdn-policies-muster_officer_egress_)
 states.
 
+## Reaching muster
+
+🔴 The chart publishes the browser listener (`service.browserPort`, 8107) and
+nothing else, in every auth mode. The browser listener serves browser sign-in
+and sessions, personal `mst_` tokens (an off-network `muster` CLI), device
+`mdv_` tokens (the Android app) and share links. It refuses every machine
+credential and machine route before reading it
+([architecture.md](architecture.md#the-browser-listener)). The main port
+(`service.port`, 8105) serves every machine door, so it stays inside the
+cluster:
+
+| what | publishes |
+|---|---|
+| `ingress.enabled`, `httpRoute.enabled` | the browser listener |
+| `service.type: NodePort` or `LoadBalancer` | a second Service, `<release>-muster-browser`, of that type, with the browser listener only |
+| the Service named after the release | always `ClusterIP`: the main, connect, browser and metrics ports, for the cluster itself |
+
+Machine clients inside the cluster (the agents muster provisions, an in-cluster
+`muster-mirror` or flow runner) dial `<release>-muster.<namespace>.svc:8105`.
+Machine clients outside it (a `muster-mirror` host on a laptop, hook scripts,
+the CLI with the hook token, `muster doctor`) reach the main port over a
+private path, never through the public edge:
+
+- a VPN or mesh into the cluster (Tailscale, WireGuard, the cluster's own
+  network), or a Service of your own on a private network that only those
+  clients can reach;
+- for a one-off, `kubectl port-forward svc/<release>-muster 18105:http`, as the
+  install notes print for `muster doctor`.
+
+An off-network person with the CLI needs none of that: a personal `mst_`
+token works through the public URL.
+
+⚠ Upgrading from a chart that published the main port: with
+`service.type: NodePort` or `LoadBalancer`, the Service named after the release
+becomes `ClusterIP` (its node port or load-balancer address goes) and
+`<release>-muster-browser` is the one to point DNS at; `service.annotations`
+go on `<release>-muster-browser` only then (move any annotation the old
+Service needed to keep, a load-balancer setting say). The install notes print
+this warning. In password mode the
+Ingress and HTTPRoute now route to the browser listener. Repoint any machine
+client that used the public address at the main port over a private path, as
+above.
+
 ## Ingress
 
 `ingress.enabled` renders an Ingress, `httpRoute.enabled` a Gateway API
-HTTPRoute; both route to the server's main listener, or, with
-`auth.mode: gotrue`, to the browser listener (the only one that serves browser
-sessions in that mode). Terminate TLS there and keep `secureCookies` on.
+HTTPRoute; both route to the browser listener, in every auth mode, and never to
+the main port ([Reaching muster](#reaching-muster)). Terminate TLS there and
+keep `secureCookies` on.
 
 muster holds connections open for as long as a page is: mirrored terminals and
 agent chat are WebSockets, and the live updates are server-sent events. Your
@@ -283,13 +326,12 @@ The ingress exposes every route of the listener it targets. `/metrics` is not
 one of them: it is served only on its own listener, which the chart opens with
 `metrics.enabled: true` as the Service port `metrics` (`service.metricsPort`,
 8108) for an in-cluster scraper, and which neither the ingress nor the
-HTTPRoute routes ([architecture.md](architecture.md#listeners)). In gotrue mode the ingress targets the
-browser listener, which refuses every machine credential (the shared hook and
-service tokens, agent, runner, plugin and mirror tokens) and every machine route
-([architecture.md](architecture.md#the-browser-listener)); a machine client
-must reach the main port (`service.port`), for example inside the cluster.
-A `muster-mirror` host outside the cluster reaches it over a private network
-(a VPN or mesh), not through the ingress.
+HTTPRoute routes ([architecture.md](architecture.md#listeners)). The ingress
+targets the browser listener, which refuses every machine credential (the shared
+hook and service tokens, agent, runner, plugin and mirror tokens) and every
+machine route ([architecture.md](architecture.md#the-browser-listener)); a
+machine client must reach the main port (`service.port`) inside the cluster or
+over a private path ([Reaching muster](#reaching-muster)).
 
 ## Postgres
 
@@ -327,6 +369,10 @@ Postgres and bundled store volumes, and the speech model cache (marked
   with kubeconform against the Kubernetes schemas;
 - the env ledger and the RBAC test above, and the real server accepting each
   value set's configuration;
+- what each auth mode publishes, for no exposure, an Ingress, an HTTPRoute, a
+  NodePort and a LoadBalancer Service (with the connect and metrics listeners
+  on): the browser listener's port and nothing else, followed from each route
+  to the container port it reaches (`tests/chart/chart_render_test.py`);
 - on a kind cluster, once per RBAC layout, with the admission policy on: the
   minimal install reaches `/readyz`, the generated password signs in, an
   upgrade turning the agent plane on keeps every generated secret, an agent
