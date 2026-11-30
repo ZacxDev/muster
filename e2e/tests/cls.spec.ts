@@ -46,6 +46,8 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // The shared server builds no connector store, so its /connectors falls back
   // to the board; the full server below builds it and draws the real tab.
   'GET /connectors': { where: 'full', url: '/connectors', ready: '#panel-connectors button' },
+  // Account → Hosts (join a machine by its code): the mirror is on there.
+  'GET /account/hosts': { where: 'full', url: '/account/hosts', ready: '#host-join-code' },
   'GET /attention': { where: 'shared', url: '/attention', ready: '[data-testid="attention-items"] li' },
   // An open ask's own page (ASK: one made for the measurement, removed after).
   'GET /attention/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
