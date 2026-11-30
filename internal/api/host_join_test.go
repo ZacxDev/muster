@@ -421,7 +421,7 @@ func TestHostJoinIsRateLimited(t *testing.T) {
 // another name — then that name.
 func TestTheApproveAddressIsOneThePersonCanOpen(t *testing.T) {
 	for _, c := range []struct{ public, host, want string }{
-		{"https://muster.example.com", "hub.internal:8105", "https://muster.example.com"},
+		{"https://muster.example.com", "hub.example.net:8105", "https://muster.example.com"},
 		{"http://localhost:8105", "hub.example-tailnet.ts.net", "http://hub.example-tailnet.ts.net"},
 		{"http://localhost:8105", "localhost:8105", "http://localhost:8105"},
 		{"", "hub.example:8105", "http://hub.example:8105"},
