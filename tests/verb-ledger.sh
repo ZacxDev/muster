@@ -201,8 +201,20 @@ walk() {
     walk "$@" "$s"
   done <<<"$subs"
 }
+# The two ROLES (cmd/muster/roles.go) are top-level commands that are not API
+# verbs: `server` and `host` hand their arguments, `--help` included, to the
+# server and the host daemon. They are not walked (their help is not cobra's)
+# and are pinned on their own below: exactly these two, no more, no less.
+ROLES="host
+server"
+roles_seen=""
 while IFS= read -r top; do
   [ -n "$top" ] || continue
+  if printf '%s\n' "$ROLES" | grep -qxF "$top"; then
+    roles_seen="${roles_seen}${top}
+"
+    continue
+  fi
   walk "$top"
 done <<<"$(subcommands_of)"
 
@@ -215,6 +227,13 @@ want_count="$(printf '%s\n' "$want" | sed '/^$/d' | wc -l | tr -d ' ')"
 echo "verb-ledger: $BIN exposes $have_count verbs; the ledger names $want_count; the split specifies $WANT_COUNT"
 
 rc=0
+
+roles_have="$(printf '%s' "$roles_seen" | sed '/^$/d' | LC_ALL=C sort)"
+if [ "$roles_have" != "$ROLES" ]; then
+  echo "🔴 verb-ledger: FAIL — the binary's roles are [$(printf '%s' "$roles_have" | tr '\n' ' ')] and the design names [$(printf '%s' "$ROLES" | tr '\n' ' ')]." >&2
+  echo "  (A client-only build hides them: run this against the full muster binary.)" >&2
+  rc=1
+fi
 
 # (1) and (2): both sides pinned to the SPECIFIED number, not to each other.
 if [ "$have_count" != "$WANT_COUNT" ]; then

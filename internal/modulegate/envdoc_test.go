@@ -104,7 +104,7 @@ func TestEveryEnvVarTheCodeReadsIsDocumentedAndViceVersa(t *testing.T) {
 	// would then call "undocumented rows" — or, if the doc lost the same rows,
 	// call clean. Each of these is read ONLY through the channel named.
 	for name, channel := range map[string]string{
-		"DATABASE_URL":               "os.Getenv with a literal (cmd/muster-migrate)",
+		"CCD_HOOK_DISABLED":          "os.Getenv with a literal (cmd/ccd)",
 		"MUSTER_PORT":                "a getenv parameter with a package constant (internal/cmd/server)",
 		"MUSTER_MIRROR_PANE_MAP_DIR": "a getenv parameter (internal/cmd/host)",
 		"MUSTER_MIRROR_INTERACTIVE":  "a closure helper (envBool, internal/cmd/host)",

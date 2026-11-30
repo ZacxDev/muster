@@ -227,7 +227,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	}
 	// `muster-mirror agent-spawn-log [-n N]`: the last entries of the host's
 	// spawn audit log, without knowing its path.
-	if len(args) > 0 && args[0] == "agent-spawn-log" {
+	// `muster host spawn-log` is the same command under the name the one
+	// binary gives it (docs/design/three-components.md).
+	if len(args) > 0 && (args[0] == "agent-spawn-log" || args[0] == "spawn-log") {
 		return runAgentSpawnLog(args[1:], getenv, stdout, stderr)
 	}
 	fs := flag.NewFlagSet("muster-mirror", flag.ContinueOnError)

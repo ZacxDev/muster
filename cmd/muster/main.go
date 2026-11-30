@@ -24,8 +24,20 @@ func main() {
 // run is main() with every external dependency injected — including argv[0] —
 // so the whole binary is testable end to end.
 func run(ctx context.Context, argv0 string, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, homeDir string) int {
+	return runWithRoles(ctx, builtinRoles(), argv0, args, stdin, stdout, stderr, getenv, homeDir)
+}
+
+// runWithRoles is run with the roles (roles.go) given, so a test can put a
+// recorder where the server or the host would run.
+func runWithRoles(ctx context.Context, roles map[string]roleMain, argv0 string, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, homeDir string) int {
 	name := progName(argv0)
+	// argv[0] dispatch (roles.go): invoked as muster-server, muster-mirror or
+	// muster-migrate, the binary is that program, arguments untouched.
+	if role, ok := argv0Roles[name]; ok {
+		return runRole(roles, role, name, args, stderr)
+	}
 	a := &app{
+		roles:     roles,
 		stdout:    stdout,
 		stderr:    stderr,
 		getenv:    getenv,
@@ -39,6 +51,11 @@ func run(ctx context.Context, argv0 string, args []string, stdin io.Reader, stdo
 	root.SetIn(stdin)
 
 	err := root.ExecuteContext(ctx)
+	// `muster server …` / `muster host …` ran a role: its exit code is the
+	// role's own, not this client's table (exit.go).
+	if a.roleExit != nil {
+		return *a.roleExit
+	}
 	if err != nil {
 		// 🔴 Errors go to stderr, never stdout: a caller piping stdout into jq
 		// must see either JSON or nothing.
