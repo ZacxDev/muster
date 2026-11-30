@@ -87,7 +87,8 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	// Not the caller's own page: the 404 of no such page, before the body
 	// is read. The store's own owner check, under the row lock, decides.
-	if _, ok := s.ownPage(ctx, p, id); !ok {
+	pre, ok := s.ownPage(ctx, p, id)
+	if !ok {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": pageResponsesNotFound})
 		return
 	}
@@ -105,10 +106,14 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
+	if in.IfVersion != nil && *in.IfVersion != pre.CurrentVersion {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "stale", "current_version": pre.CurrentVersion})
+		return
+	}
 	rolling := in.Rolling == nil || *in.Rolling
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: in.IfVersion})
+		By: pagePublishLabel(tok.Name), Rolling: rolling, IfVersion: nil})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
