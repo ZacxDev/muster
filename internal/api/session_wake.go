@@ -321,6 +321,23 @@ func pageResponseText(data []byte) string {
 // The one renderer.
 // ---------------------------------------------------------------------------
 
+// stepUpNoRefusalWhy is why a confirmed_failed step-up wake of tool carries
+// no refusal, by the tool's entry in stepUpRefusalRelay. A relayed tool's
+// refusal was not recorded (a wake filed before 0202); a tool that withholds
+// only its marked refusals (toolErrOutsideText) withheld this one, or it was
+// not recorded, and the sentence holds for both; any other tool's refusals
+// are never relayed.
+func stepUpNoRefusalWhy(tool string) string {
+	switch stepUpRefusalRelay[tool].mode {
+	case stepUpRelayAll:
+		return "muster did not record why it was refused"
+	case stepUpRelayUnmarked:
+		return "muster does not relay a refusal of this tool that quotes an outside party's words (a plugin's own reason), " +
+			"and recorded no other reason for this one"
+	}
+	return "muster does not relay this tool's refusal"
+}
+
 // renderWake is THE text a wake becomes — every line muster pastes into a
 // mirrored session for a decision. muster's own sentence (ids, decision
 // words, counts, and where a decision made from a mirrored session came from,
@@ -490,10 +507,12 @@ func renderWake(w sessionwake.Wake) string {
 		case sessionwake.DecisionConfirmedFailed:
 			pre := "you confirmed " + card + ": muster ran that call once, and the tool refused it."
 			if strings.TrimSpace(w.OperatorText) == "" {
-				// A tool whose refusals muster does not relay
-				// (stepUpRefusalRelay): no list tool shows why, so the line
-				// does not send the session to look.
-				return "muster: " + pre + " muster does not relay this tool's refusal; check the call against the tool's " +
+				// No refusal on the row: no list tool shows why, so the line
+				// never sends the session to look. Which sentence is the
+				// tool's ledger entry (stepUpRefusalRelay): a wake filed
+				// before muster recorded refusals (0202) has no text either,
+				// so a relayed tool's line never claims muster withheld it.
+				return "muster: " + pre + " " + stepUpNoRefusalWhy(w.Component) + "; check the call against the tool's " +
 					"description, and do not ask again unchanged."
 			}
 			// 🔴 THE TOOL'S WORDS, fenced as untrusted (stepUpToolRefusal):

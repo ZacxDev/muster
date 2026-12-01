@@ -126,15 +126,16 @@ func TestAStepUpRefusalIsOneCutLine(t *testing.T) {
 func TestAWithheldToolsRefusalIsNotRelayed(t *testing.T) {
 	withheld := ""
 	for _, tool := range slices.Sorted(maps.Keys(stepUpRefusalRelay)) {
-		if !stepUpRefusalRelay[tool].relay {
+		if !stepUpRefusalRelay[tool].relays() {
 			withheld = tool
 			break
 		}
 	}
-	// plugin_draft_decide relays a plugin's free-text check reason
-	// (draftDecisionRefusal): it must stay withheld.
-	if c, ok := stepUpRefusalRelay[pluginDraftDecideTool]; !ok || c.relay {
-		t.Fatalf("plugin_draft_decide is relayed (%+v): its refusal can carry a plugin's own words", c)
+	// plugin_draft_decide's check refusal quotes a plugin's free text
+	// (draftDecisionRefusalQuoting): the tool is relayed only per refusal,
+	// its marked one withheld.
+	if c, ok := stepUpRefusalRelay[pluginDraftDecideTool]; !ok || c.mode != stepUpRelayUnmarked {
+		t.Fatalf("plugin_draft_decide is %+v: its refusal that quotes a plugin's own words must be withheld per refusal", c)
 	}
 	if withheld == "" {
 		t.Fatal("no withheld tool")
@@ -151,5 +152,23 @@ func TestAWithheldToolsRefusalIsNotRelayed(t *testing.T) {
 		"and do not ask again unchanged."
 	if got := renderWake(w); got != want {
 		t.Fatalf("the withheld line:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestAMarkedRefusalIsWithheldForEveryTool: a refusal the tool marked as
+// quoting an outside party's free text (toolErrOutsideText) is withheld
+// whatever the tool's ledger entry — a relayed-whole tool's included — and the
+// same words unmarked are relayed (the control).
+func TestAMarkedRefusalIsWithheldForEveryTool(t *testing.T) {
+	for _, tool := range []string{routeReplyToolName, pluginDraftDecideTool} {
+		if !isToolErr(toolErrOutsideText("words-71")) {
+			t.Fatal("a marked refusal is not a tool error")
+		}
+		if got := stepUpToolRefusal(tool, toolErrOutsideText("words-71")); got != "" {
+			t.Errorf("%s: a marked refusal was relayed: %q", tool, got)
+		}
+		if got := stepUpToolRefusal(tool, toolErr("words-71")); got != "words-71" {
+			t.Errorf("control: %s's unmarked refusal relayed as %q", tool, got)
+		}
 	}
 }

@@ -333,25 +333,46 @@ func (s *Server) wakeStepUpRan(ctx context.Context, a attention.Ask, decision, t
 // (isToolErr), as one line (control characters as spaces, whitespace
 // collapsed) of at most sessionwake.MaxStepUpReasonRunes. "" for a result that
 // is not a refusal — 🔴 a call that ran never puts its output on the line —
-// and for a tool whose refusals muster does not relay (stepUpRefusalRelay).
+// for a tool whose refusals muster does not relay (stepUpRefusalRelay), and
+// for a refusal the tool MARKED as quoting an outside party's free text
+// (toolErrOutsideText: plugin_draft_decide's draft the plugin refused at its
+// check), whatever the tool's entry says.
 func stepUpToolRefusal(tool, out string) string {
-	if c, ok := stepUpRefusalRelay[tool]; !ok || !c.relay || !isToolErr(out) {
+	if c, ok := stepUpRefusalRelay[tool]; !ok || !c.relays() || !isToolErr(out) {
 		return ""
 	}
 	var r struct {
-		Error string `json:"error"`
+		Error       string `json:"error"`
+		OutsideText bool   `json:"outside_text"`
 	}
-	if json.Unmarshal([]byte(out), &r) != nil {
+	if json.Unmarshal([]byte(out), &r) != nil || r.OutsideText {
 		return ""
 	}
 	return strings.TrimSpace(mirror.OneLine(r.Error, sessionwake.MaxStepUpReasonRunes))
 }
 
+// stepUpRelayMode is whether a tool's refusals reach its session
+// (stepUpRefusalRelay).
+type stepUpRelayMode int
+
+const (
+	// stepUpRelayNone: no refusal of the tool is relayed.
+	stepUpRelayNone stepUpRelayMode = iota
+	// stepUpRelayAll: every refusal is muster's own words, and is relayed.
+	stepUpRelayAll
+	// stepUpRelayUnmarked: every refusal is relayed except the ones the tool
+	// marks as quoting an outside party's free text (toolErrOutsideText).
+	stepUpRelayUnmarked
+)
+
 // stepUpRelayClass is one owner-authority tool's entry in stepUpRefusalRelay.
 type stepUpRelayClass struct {
-	relay bool
-	why   string
+	mode stepUpRelayMode
+	why  string
 }
+
+// relays reports whether any refusal of the tool can reach its session.
+func (c stepUpRelayClass) relays() bool { return c.mode != stepUpRelayNone }
 
 // stepUpRefusalRelay is THE LEDGER of whether a confirmed step-up call's
 // refusal reaches its session (stepUpToolRefusal), for every tool in
@@ -361,27 +382,37 @@ type stepUpRelayClass struct {
 // 🔴 THE RULE: a tool is relayed only when every "error" it can return is
 // muster's own words — fixed text, ids, status words, the calling session's
 // own arguments — plus at most a NAME an outside party chose that a pattern
-// holds to a slug (an identifier, never prose), and that the session already
+// holds to a slug of bounded length (an identifier, never prose), and that the session already
 // read from the list tools it decides through. A tool any of whose refusals
 // can carry an outside party's FREE TEXT is withheld: its session is told the
-// tool refused, and that muster does not relay why. The relayed text is fenced
-// as untrusted on the line whatever this says (renderWake).
+// tool refused, and that muster does not relay why — unless the tool marks
+// exactly those refusals (toolErrOutsideText), when it is relayed and only the
+// marked refusals are withheld, per refusal (plugin_draft_decide). The relayed
+// text is fenced as untrusted on the line whatever this says (renderWake).
+//
+// 🔴 THE LEDGER TEST CHECKS WHICH TOOLS ARE LISTED, NOT WHAT THEIR ERRORS SAY
+// (TestStepUpRefusalRelayIsALedger). A relayed tool that later wraps outside
+// text in an error without toolErrOutsideText is caught by nothing here: it
+// then relies on the fence and the MaxStepUpReasonRunes cut alone. Re-read a
+// relayed tool's refusals when you change them.
 var stepUpRefusalRelay = map[string]stepUpRelayClass{
-	attentionAnswerTool: {true, "fixed text, the ask's id and status, the caller's own host"},
-	connectorRequestDecideTool: {true, "muster's text plus the requested connector's name, which another agent typed but " +
+	attentionAnswerTool: {stepUpRelayAll, "fixed text, the ask's id and status, the caller's own host"},
+	connectorRequestDecideTool: {stepUpRelayAll, "muster's text plus the requested connector's name, which another agent typed but " +
 		"ValidateName holds to [a-z0-9-]{1,63}, and the agent, pool and officer names muster or the owner set"},
-	pluginDraftDecideTool: {false, "a draft the plugin refused at its check is refused saying the PLUGIN's own reason " +
-		"(draftDecisionRefusal: plugins.RefusalText(d.Detail)), an outside party's free text"},
-	agentDestroyTool:    {true, "fixed text, the session's own agent label or dispatch id, and muster's own end reasons"},
-	dispatchApproveTool: {false, "a refusal can carry a plugin task's upstream claimant names and model ids from a remote model catalogue"},
-	routeReplyToolName: {true, "muster's text (the outbound screen names what it found, never the body's words); a review whose " +
+	pluginDraftDecideTool: {stepUpRelayUnmarked, "muster's text (hash mismatch, expired, not checked, ...), except a draft the plugin refused " +
+		"at its check, refused saying the PLUGIN's own reason (plugins.RefusalText(d.Detail)): that one is marked " +
+		"(draftDecisionRefusalQuoting → toolErrOutsideText) and withheld"},
+	agentDestroyTool:    {stepUpRelayAll, "fixed text, the session's own agent label or dispatch id, and muster's own end reasons"},
+	dispatchApproveTool: {stepUpRelayNone, "a refusal can carry a plugin task's upstream claimant names and model ids from a remote model catalogue"},
+	routeReplyToolName: {stepUpRelayAll, "muster's text (the outbound screen names what it found, never the body's words); a review whose " +
 		"reviewer takes no mail names its pull request as owner/repo#n parsed from the routed message, held to " +
-		"prroute.RepoPattern and an integer, which the routed paste already showed the session"},
-	pluginMessageRouteTool:        {true, "fixed text, ids and status words; session labels go under candidates, never error"},
-	pluginRequestDecideTool:       {true, "muster's text plus a pairing requester's plugin name, held to [a-z0-9-]{1,40} (plugins.ValidName), which plugin_requests_list already showed the session"},
-	pluginOutboundBatchDecideTool: {true, "fixed text, the session's own batch id and muster's own block reasons"},
-	officerItemEnqueueTool:        {true, "fixed text and the session's own arguments (a store refusal echoes the values it sent)"},
-	pluginContentSetDecideTool:    {true, "fixed text, ids, and the session's own arguments' decode error"},
+		"prroute.RepoPattern, GitHub's 39/100-character owner/name bounds (noMailReviewPR) and an integer, which the routed " +
+		"paste already showed the session"},
+	pluginMessageRouteTool:        {stepUpRelayAll, "fixed text, ids and status words; session labels go under candidates, never error"},
+	pluginRequestDecideTool:       {stepUpRelayAll, "muster's text plus a pairing requester's plugin name, held to [a-z0-9-]{1,40} (plugins.ValidName), which plugin_requests_list already showed the session"},
+	pluginOutboundBatchDecideTool: {stepUpRelayAll, "fixed text, the session's own batch id and muster's own block reasons"},
+	officerItemEnqueueTool:        {stepUpRelayAll, "fixed text and the session's own arguments (a store refusal echoes the values it sent)"},
+	pluginContentSetDecideTool:    {stepUpRelayAll, "fixed text, ids, and the session's own arguments' decode error"},
 }
 
 // wakeStepUpsSettledBy files, for every step-up card about draft d that its
