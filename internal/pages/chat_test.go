@@ -84,7 +84,9 @@ func TestParseAcceptsAChat(t *testing.T) {
 // TestParseRefusesABadChat: each refusal names its mistake.
 func TestParseRefusesABadChat(t *testing.T) {
 	msg := func(m string) string { return `[{"type":"chat","id":"c","messages":[` + m + `]}]` }
-	langs := func(m string) string { return `[{"type":"chat","id":"c","variants":["EN","ES"],"messages":[` + m + `]}]` }
+	langs := func(m string) string {
+		return `[{"type":"chat","id":"c","variants":["EN","ES"],"messages":[` + m + `]}]`
+	}
 	many := make([]string, MaxChatMessages+1)
 	for i := range many {
 		many[i] = `{"from":"them","text":"m` + fmt.Sprint(i) + `"}`
@@ -100,7 +102,9 @@ func TestParseRefusesABadChat(t *testing.T) {
 		{"a text too long", msg(`{"from":"them","text":"` + strings.Repeat("a", MaxChatTextRunes+1) + `"}`), "message 1 is 4001 characters; a message holds at most 4000"},
 		{"a control character", msg(`{"from":"them","text":"a\u0007b"}`), "message 1 holds a control character (U+0007)"},
 		{"a direction override", msg(`{"from":"them","text":"a‮b"}`), "message 1 holds a text-direction control (U+202E)"},
-		{"an asset reference", msg(`{"from":"them","text":"see asset:abc"}`), "message 1 holds an asset reference (asset:abc)"},
+		{"an asset reference", msg(`{"from":"them","text":"see ` + galRef(7) + `"}`), "message 1 holds an asset reference (" + galRef(7) + ")"},
+		{"a run longer than an id", msg(`{"from":"them","text":"see ` + galRef(7) + `xyz"}`), "message 1 holds an asset reference"},
+		{"a reference in a variant", langs(`{"from":"them","text":"hi","variants":{"ES":"` + galRef(7) + `"}}`), "message 1 (ES) holds an asset reference"},
 		{"a two-line time", msg(`{"from":"them","text":"hi","time":"14:30\n15:00"}`), "message 1: the time is one line"},
 		{"a time too long", msg(`{"from":"them","text":"hi","time":"` + strings.Repeat("t", 41) + `"}`), "message 1: the time is longer than 40 characters"},
 		{"variants without the chat's", msg(`{"from":"them","text":"hi","variants":{"EN":"hi"}}`), "message 1 has variants, but the chat has none"},
@@ -369,5 +373,129 @@ func TestAChatsHeaderRefersToThePagesAssets(t *testing.T) {
 	b := []Block{{Type: BlockChat, ID: "c", Header: "![logo](" + galRef(5) + ")", Draft: &ChatDraft{Text: "x"}}}
 	if got := strings.Join(AssetRefs(b), ","); got != assetID(5) {
 		t.Errorf("AssetRefs = %s, want %s", got, assetID(5))
+	}
+}
+
+// TestAChatTakesWordsThatAreNotAnAssetReference: only "asset:" and a run of
+// an upload id's length (22) or more is a reference; "asset:abc", a word
+// like "asset:logo" and a run one short of an id are text, kept as written.
+func TestAChatTakesWordsThatAreNotAnAssetReference(t *testing.T) {
+	short := "asset:" + strings.Repeat("a", 21)
+	for _, text := range []string{"see asset:abc", "the asset:logo file", short, "asset: and more"} {
+		b, _, err := Parse([]byte(`[{"type":"chat","id":"c","messages":[{"from":"them","text":"` + text + `"}],"draft":{"text":"` + text + `"}}]`))
+		if err != nil {
+			t.Errorf("%q was refused: %v", text, err)
+			continue
+		}
+		if got := b[0].Messages[0].Text; got != text {
+			t.Errorf("%q was kept as %q", text, got)
+		}
+	}
+	// Control: a run of exactly 22 is refused, in the draft too.
+	if _, _, err := Parse([]byte(`[{"type":"chat","id":"c","draft":{"text":"` + "asset:" + strings.Repeat("a", 22) + `"}}]`)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "the draft holds an asset reference") {
+		t.Errorf("control: a 22-letter reference in the draft: %v", err)
+	}
+}
+
+// chatsWithVariants is a page of one chat per variant list, each a message
+// with a text per variant.
+func chatsWithVariants(lists ...[]string) string {
+	var bs []string
+	for i, vs := range lists {
+		q := make([]string, len(vs))
+		tv := make([]string, len(vs))
+		for j, v := range vs {
+			q[j] = `"` + v + `"`
+			tv[j] = `"` + v + `":"t ` + v + `"`
+		}
+		bs = append(bs, fmt.Sprintf(`{"type":"chat","id":"c%d","variants":[%s],"messages":[{"from":"them","text":"t","variants":{%s}}]}`, i, strings.Join(q, ","), strings.Join(tv, ",")))
+	}
+	return "[" + strings.Join(bs, ",") + "]"
+}
+
+// TestAPageBoundsItsChatLanguages: every chat draws each text with variants
+// once per PAGE language, so the union of the page's chat (and review)
+// variants is at most MaxReviewVariants. Two chats of four disjoint variants
+// are refused, naming the count; two of four sharing two (six in all) are
+// taken; a review's variants count with the chats'.
+func TestAPageBoundsItsChatLanguages(t *testing.T) {
+	_, _, err := Parse([]byte(chatsWithVariants([]string{"A", "B", "C", "D"}, []string{"E", "F", "G", "H"})))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "the page's chats and reviews name 8 different variants (A, B, C, D, E, F, G, …); a page with a chat has at most 6") {
+		t.Errorf("two chats of four disjoint variants: %v", err)
+	}
+	b, _, err := Parse([]byte(chatsWithVariants([]string{"A", "B", "C", "D"}, []string{"C", "D", "E", "F"})))
+	if err != nil {
+		t.Fatalf("two chats of four sharing two (six in all) were refused: %v", err)
+	}
+	if got := strings.Join(ChatVariants(b), ","); got != "A,B,C,D,E,F" {
+		t.Errorf("ChatVariants = %s", got)
+	}
+	review := `{"type":"review","id":"r","variants":["X","Y"],"items":[{"id":"a","title":"T","body":"x"}]}`
+	withReview := strings.TrimSuffix(chatsWithVariants([]string{"A", "B", "C", "D"}, []string{"C", "D", "E", "F"}), "]") + "," + review + "]"
+	if _, _, err := Parse([]byte(withReview)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "name 8 different variants") {
+		t.Errorf("six chat variants and a review's two more: %v", err)
+	}
+	// A page whose chats have no variants keeps each review's own bound:
+	// two reviews of different languages beside a plain chat are taken.
+	plain := `[{"type":"chat","id":"c","draft":{"text":"x"}},` + review + `,{"type":"review","id":"r2","variants":["P","Q","S","U","V"],"items":[{"id":"a","title":"T","body":"x"}]}]`
+	if _, _, err := Parse([]byte(plain)); err != nil {
+		t.Errorf("reviews of seven languages beside a chat with none were refused: %v", err)
+	}
+}
+
+// TestAChatPageRendersWithinABoundOfItsSize: whatever a version a page takes,
+// its content is at most chatRenderFactor times its stored blocks (plus the
+// page's fixed styles and script). Two cases: the largest page the bound
+// allows (100 chats of the same six languages, each of many short messages
+// with one variant: every text drawn six times, the worst ratio), which must
+// be taken; and 40 chats of six DIFFERENT languages each, which must be
+// refused or bounded (before the page bound it drew each text 240 times).
+func TestAChatPageRendersWithinABoundOfItsSize(t *testing.T) {
+	const chatRenderFactor = 20
+	base := len(Content(Version{Title: "x", Version: 1, Blocks: []Block{{Type: BlockChat, ID: "c", Draft: &ChatDraft{Text: "x"}}}}, RenderOptions{}))
+	page := func(chats, msgs int, langs func(i int) []string) []Block {
+		out := make([]Block, chats)
+		for i := range out {
+			vs := langs(i)
+			ms := make([]ChatMessage, msgs)
+			for j := range ms {
+				ms[j] = ChatMessage{From: ChatThem, Text: "m", Variants: map[string]string{vs[0]: "v"}}
+			}
+			out[i] = Block{Type: BlockChat, ID: fmt.Sprintf("c%d", i), Variants: vs, Messages: ms}
+		}
+		return out
+	}
+	same := func(int) []string { return []string{"A", "B", "C", "D", "E", "F"} }
+	distinct := func(i int) []string {
+		vs := make([]string, 6)
+		for j := range vs {
+			vs[j] = fmt.Sprintf("L%d", i*6+j)
+		}
+		return vs
+	}
+	for _, c := range []struct {
+		name     string
+		blocks   []Block
+		mustTake bool
+	}{
+		{"100 chats of the same six languages", page(MaxBlocks, 100, same), true},
+		{"40 chats of six different languages each", page(40, 10, distinct), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			blocks, size, err := Validate(c.blocks)
+			if err != nil {
+				if c.mustTake {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			got := len(Content(Version{Title: "x", Version: 1, Blocks: blocks}, RenderOptions{}))
+			if got-base > chatRenderFactor*size {
+				t.Errorf("%d bytes stored render as %d (%.0fx); the bound is %dx", size, got-base, float64(got-base)/float64(size), chatRenderFactor)
+			}
+			if c.mustTake && size < 256<<10 {
+				t.Errorf("control: the page is only %d KiB stored; it should be a large one", size>>10)
+			}
+		})
 	}
 }

@@ -297,6 +297,9 @@ func Validate(blocks []Block) ([]Block, int, error) {
 			ids[strings.ToLower(b.ID)] = true
 		}
 	}
+	if err := validatePageVariants(blocks); err != nil {
+		return nil, 0, err
+	}
 	enc, err := json.Marshal(blocks)
 	if err != nil {
 		return nil, 0, err
@@ -305,6 +308,39 @@ func Validate(blocks []Block) ([]Block, int, error) {
 		return nil, 0, invalid("the blocks are %d KiB; a version holds at most %d KiB (images inline as data: URIs count; attach a large image or a video with page_asset_upload and use its asset: ref)", len(enc)>>10, MaxVersionBytes>>10)
 	}
 	return blocks, len(enc), nil
+}
+
+// validatePageVariants bounds the languages of a page with a chat that has
+// variants: every chat draws each text with variants once per page language
+// (ChatVariants, chat.go's one switch), so the union of the chats' variants —
+// with the reviews', which the switch flips too — is at most
+// MaxReviewVariants, as one block's are. Uncapped, 40 chats of 6 different
+// variants each drew every such text 240 times. A page whose chats have no
+// variants is not checked here (each review's own bound holds).
+func validatePageVariants(blocks []Block) error {
+	all := ChatVariants(blocks)
+	if len(all) == 0 {
+		return nil
+	}
+	for _, b := range blocks {
+		if b.Type != BlockReview {
+			continue
+		}
+		for _, v := range b.Variants {
+			if !contains(all, v) {
+				all = append(all, v)
+			}
+		}
+	}
+	if len(all) <= MaxReviewVariants {
+		return nil
+	}
+	named := all
+	if len(named) > MaxReviewVariants+1 {
+		named = append(append([]string(nil), named[:MaxReviewVariants+1]...), "…")
+	}
+	return invalid("the page's chats and reviews name %d different variants (%s); a page with a chat has at most %d: give its chats and reviews the same languages",
+		len(all), strings.Join(named, ", "), MaxReviewVariants)
 }
 
 // component reports whether a block of type t is a component (has an id).

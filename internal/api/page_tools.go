@@ -119,9 +119,9 @@ func pageBlocksSchema() map[string]any {
 			" messages; text is plain words with its line breaks (never markdown, at most " + strconv.Itoa(pages.MaxChatTextRunes) + " characters), time a short line as you write it (\"14:32\"), " +
 			"media a chip naming an attachment (audio, image, video, document or sticker; a message with media may have no text); draft is the reply awaiting the decision, drawn as a dashed bubble on our side; " +
 			"header is markdown (what we know), folded above the messages. With variants such as [\"EN\",\"ES\"] a message's and the draft's variants give their text per language " +
-			"(one left out shows text), and the page draws ONE language switch for every chat. decisions is a subset of approve, feedback and dont_reply (default all three), " +
+			"(one left out shows text), and the page draws ONE language switch for every chat (its chats and reviews together name at most " + strconv.Itoa(pages.MaxReviewVariants) + " different variants). decisions is a subset of approve, feedback and dont_reply (default all three), " +
 			"decision_labels their button words ({\"approve\":\"Approve & send\",\"feedback\":\"Feedback / question\",\"dont_reply\":\"Don't reply\"}); Approve and Don't reply send on ONE press, " +
-			"Feedback opens a note with its own Send (submit_label); page_responses then has {decision, feedback?}, one response per press. " +
+			"Feedback opens a note with its own Send (submit_label); page_responses then has {decision, feedback?}, one response per press (a later press adds another: take the newest per component). " +
 			"{type:\"html\", html} — your own HTML and <script>, run in a locked-down frame (no network requests, and it is shown only inside muster's share page); it saves data with " +
 			"muster.submit(data) and files with muster.upload(file) (each returns a Promise), and reads muster.page {title, version}. " +
 			"The page is drawn full width in the server's dark theme; style html with its CSS variables, never colour literals for backgrounds or text: " +

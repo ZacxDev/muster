@@ -340,8 +340,9 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
   `sticker`) draws a small chip naming what was attached; the attachment
   itself is not shown, and a message with `media` may have no text. A text
   holding a control character (other than a line break or a tab), a
-  text-direction control or anything shaped like an asset reference refuses
-  the version, naming the message.
+  text-direction control or an asset reference (`asset:` and an upload's
+  22-letter id) refuses the version, naming the message; other words after
+  `asset:` (*asset:logo*) are text.
 - `draft` is the reply waiting for your decision: a **dashed** bubble on our
   side, after the messages, headed *Draft reply*. A chat needs messages, a
   draft or both.
@@ -354,7 +355,10 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
   language switch above its blocks — **EN | ES** — that flips every chat on
   the page at once, and only one language is ever shown. The choice is kept
   for the page in this browser tab, with a [review](#review)'s variant: the
-  same key, so a review on the page follows it.
+  same key. Pressing the chats' switch flips the page's reviews too; a
+  review's own switch flips only the reviews, and the chats follow it the
+  next time the page is opened. The page's chats and reviews together name
+  at most 6 different variants: give them the same languages.
 - `decisions` is a subset of `approve`, `feedback` and `dont_reply` (all
   three when left out); the buttons are drawn in that order, the first in
   the accent. `decision_labels` gives a decision its own words (at most 60
@@ -370,7 +374,11 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
 - Each press is its own response: `{"decision": "approve"}`,
   `{"decision": "dont_reply"}` or `{"decision": "feedback", "feedback":
   "Say the price first."}`, recorded as yours (`by_owner`) from your own view.
-  Pressing again later records another; the newest is your current word.
+  Pressing again later (after the half second, or on another visit)
+  records **another** response for the same chat, never replacing the first:
+  a reader of `page_responses` takes the newest per `component` as the
+  current word and drops the older ones, or it acts on one conversation
+  twice.
   On the page's screen it reads as the decision in the chat's own words,
   then the feedback.
 - It is muster's own component, not an `html` block: a page of chats and

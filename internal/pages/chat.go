@@ -140,9 +140,10 @@ func isBidiControl(r rune) bool {
 // chatText checks and cleans one text of a chat (a message's, the draft's or
 // a variant of either): "\r\n" read as "\n", trimmed, at most
 // MaxChatTextRunes, no control character but a line break or a tab, no
-// text-direction control, and nothing shaped like an asset reference (the
-// SDK swaps the page's references in the markup: a message is words). where
-// names it in a refusal.
+// text-direction control, and no asset reference — "asset:" and a run of
+// assetIDLen or more of an id's letters (the SDK swaps the page's references
+// in the markup: a message is words); "asset:abc" is text. where names it in
+// a refusal.
 func chatText(where, s string) (string, error) {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
 	if n := utf8.RuneCountInString(s); n > MaxChatTextRunes {
@@ -157,11 +158,20 @@ func chatText(where, s string) (string, error) {
 			return "", invalid("%s holds a text-direction control (U+%04X); remove it", where, r)
 		}
 	}
-	if m := assetRefPattern.FindString(s); m != "" {
-		return "", invalid("%s holds an asset reference (%s); a message is words — put an image in the header", where, cutRunes(m, 40))
+	for _, m := range assetRefPattern.FindAllStringSubmatch(s, -1) {
+		if len(m[1]) >= assetIDLen {
+			return "", invalid("%s holds an asset reference (%s); a message is words — put an image in the header", where, cutRunes(m[0], 40))
+		}
 	}
 	return s, nil
 }
+
+// assetIDLen is an upload's public id's length: "asset:" and a run of it is a
+// reference (assetRefPattern). chatText refuses a run of at least that many,
+// not exactly that many: the SDK swaps "asset:"+id for every id the page
+// refers to wherever it occurs in the markup, so a longer run whose first 22
+// are a referenced id would be swapped too. "asset:abc" is words.
+const assetIDLen = 22
 
 // chatTextVariants checks and cleans a message's or the draft's variants
 // against b's: none, or an object whose keys are variants of the chat's,
