@@ -313,7 +313,11 @@ done
 [ -n "$code" ] || { cat /tmp/install-10.log; fail "the joining install.sh printed no code"; }
 grep -qF 'http://localhost:8105/account/hosts' /tmp/install-10.log || { cat /tmp/install-10.log; fail "the joining install.sh did not say where to approve"; }
 secrets="$(mktemp -d)"; chmod 700 "$secrets"
-as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret ui-password' > "$secrets/pw"
+# No trailing newline: curl's --data-urlencode name@file sends the file's
+# bytes as they are, so show-secret's newline would be sent as %0A and the
+# sign-in refused (401) as a wrong password.
+as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret ui-password' | tr -d '\n' > "$secrets/pw"
+[ -s "$secrets/pw" ] || fail "could not read the operator's sign-in password"
 as "$U" 'docker compose -f ~/muster/docker-compose.yml -p muster exec -T muster /muster-server show-secret hook-token' |
   sed 's/^/Authorization: Bearer /' > "$secrets/hook"
 approve() { curl -s -o "$secrets/approve.html" -w '%{http_code}' -H 'Origin: http://localhost:8105' "$@" \
