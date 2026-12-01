@@ -2128,13 +2128,16 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// the person: its confirm cards are decisions too. How it runs
 	// (officer_how_it_runs.go) comes first, and says the chat wakes it too.
 	chat := s.officerChatHTML(r, sc, v)
+	contentDecides := false
 	if builtinBackend {
 		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chat != ""))
 		// Its approved content sets (content_sets_ui.go).
-		b.WriteString(s.officerContentHTML(ctx, sc, v.ID))
+		var content string
+		content, contentDecides = s.officerContentHTML(ctx, sc, v.ID)
+		b.WriteString(content)
 	}
 	b.WriteString(chat)
-	if len(needs.drafts) > 0 || officerChatHasOpenCard(chat) {
+	if len(needs.drafts) > 0 || contentDecides || officerChatHasOpenCard(chat) {
 		// The Approve's "Confirm it's you" dialog and form script — the Asks
 		// page's own (draftStepUpHTML); the server checks it either way.
 		b.WriteString(s.draftStepUpHTML(r))

@@ -1988,7 +1988,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	}
 	contentPending, contentReview := s.readContentCards(r.Context())
 	content := contentCardsHTML(contentPending, contentReview, time.Now(), cardPlace{})
-	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, nudges, logPanel, tab))
+	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, len(contentPending), nudges, logPanel, tab))
 	empty := ui.AsksAllClearHTML
 	if flt.on() {
 		empty = asksFilterEmptyHTML("")
