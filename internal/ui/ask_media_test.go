@@ -15,7 +15,7 @@ func TestAnAskImageIsAThumbnailThatOpensFullSizeAndAnyOtherFileIsAChip(t *testin
 		{Name: "report.pdf", Type: "application/pdf", Size: "1.2 MB", URL: "/attention/asks/7/attachments/BBBBBBBBBBBBBBBBBBBBBB"},
 	})
 	thumb := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" target="_blank" rel="noopener noreferrer" class="` + AskThumbClass +
-		`" title="shot.png (12 KB)" data-ask-media-image><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="h-full w-full object-cover"></a>`
+		`" title="shot.png (12 KB)" data-ask-media-image data-image-viewer><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="h-full w-full object-cover"></a>`
 	if !strings.Contains(got, thumb) {
 		t.Fatalf("the image is not a thumbnail linking to itself full-size:\n%s", got)
 	}
@@ -95,7 +95,7 @@ func TestTheAskPagesImagesAreLarge(t *testing.T) {
 		{Name: "x.svg", Type: "image/svg+xml", Size: "1 KB", URL: "/attention/asks/7/attachments/CCCCCCCCCCCCCCCCCCCCCC"},
 	})
 	big := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" target="_blank" rel="noopener noreferrer" class="press block max-w-full overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"` +
-		` title="shot.png (12 KB)" data-ask-media-image><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="max-h-80 w-auto max-w-full object-contain"></a>`
+		` title="shot.png (12 KB)" data-ask-media-image data-image-viewer><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="max-h-80 w-auto max-w-full object-contain"></a>`
 	if !strings.Contains(got, big) {
 		t.Fatalf("the image is not drawn large:\n%s", got)
 	}

@@ -1085,7 +1085,7 @@ and 404 to everyone else, for a missing ask and an upload the ask does not name
 alike. The upload's own row is read on every request too: one revoked or past
 its expiry answers 404 even while its bytes are still in the store. An ask's
 upload lives 7 days (the longest an ask can stay open). There is no public link to it. Only the four raster images are served
-inline (the card's thumbnail, which opens full size in a new tab); an SVG, a
+inline (the card's thumbnail, which opens full size in the shared image viewer — swipe or arrows through the card's images, pinch to zoom, Back closes it); an SVG, a
 PDF and everything else is a download chip with its name and size, served with
 [the inert headers](uploads.md#serving-uploaded-files), so nothing in a file
 runs.

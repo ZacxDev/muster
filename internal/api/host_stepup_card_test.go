@@ -87,7 +87,7 @@ func TestAStepUpCardsPageShowsThePostAndFoldsTheDetails(t *testing.T) {
 		`data-stepup-venue>X</span>`,
 		`data-stepup-post-kind>New post</span>`,
 		`data-stepup-preview-text><p class="whitespace-pre-wrap break-words">Big news: acme is now acme-two.</p></div>`,
-		`src="/plugins/drafts/41/media/0" data-stepup-medium data-stepup-image>`,
+		`src="/plugins/drafts/41/media/0" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0">`,
 		`<details class="rounded-lg bg-s1 px-3 py-2 ring-1 ring-inset ring-line" data-stepup-details>`,
 	} {
 		if !strings.Contains(page, want) {

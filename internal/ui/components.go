@@ -1267,10 +1267,15 @@ const appNavJS = `  var APP_TAG = document.currentScript;
 func panelID(key string) string { return "panel-" + key }
 
 func appScript(feat Features) g.Node {
-	return staticScript(appScriptSrc,
-		g.Attr(appNavAttr, navRegistryJS(feat)),
-		g.Attr(appBuildAttr, feat.SnapBuild),
-		g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10)))
+	// The image viewer (image_viewer.go) rides with the app script: every
+	// document that draws a thumbnail carries both.
+	return g.Group([]g.Node{
+		staticScript(appScriptSrc,
+			g.Attr(appNavAttr, navRegistryJS(feat)),
+			g.Attr(appBuildAttr, feat.SnapBuild),
+			g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10))),
+		imageViewerScript(),
+	})
 }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js

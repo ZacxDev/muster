@@ -114,7 +114,7 @@ for (const vp of [
 ]) {
   test.describe(vp.name, () => {
     test.use(vp.use);
-    test('an ask with an image shows its thumbnail on its feed card and its page; a tap opens it full size and leaves the card as it was', async ({ page, context }) => {
+    test('an ask with an image shows its thumbnail on its feed card and its page; a tap opens it full size and leaves the card as it was', async ({ page }) => {
       test.setTimeout(90_000);
       const { id, fileURL, why } = await fileAsk(vp.name);
       await signIn(page, origin);
@@ -127,17 +127,29 @@ for (const vp of [
       await expect(card.locator('[data-ask-why="agent"]')).toContainText(why);
       await expect(card.locator('[data-ask-media-image]')).toHaveCount(1);
 
-      // A tap on the thumbnail opens the full-size image in a new tab, and
-      // the card is not toggled by it.
+      // A tap on the thumbnail opens the full-size image in the shared
+      // viewer (not a new tab), and the card is not toggled by it.
       const before = await card.getAttribute('data-expanded');
-      const [full] = await Promise.all([context.waitForEvent('page'), card.locator('[data-ask-media-image]').click()]);
-      await full.waitForLoadState();
-      expect(new URL(full.url()).pathname).toBe(fileURL);
-      const served = await full.request.get(origin + fileURL);
+      const url0 = page.url();
+      await card.locator('[data-ask-media-image]').click();
+      const viewer = page.locator('[data-image-viewer-dialog]');
+      await expect(viewer).toBeVisible();
+      await expect(viewer.locator('img').first()).toHaveAttribute('src', fileURL);
+      await expect.poll(() => viewer.locator('img').first().evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth), { timeout: 10_000 }).toBe(2);
+      const served = await page.request.get(origin + fileURL);
       expect(served.status()).toBe(200);
       expect(served.headers()['content-type']).toBe('image/png');
       expect(Buffer.compare(await served.body(), PNG)).toBe(0);
-      await full.close();
+      // Back closes the viewer and stays on the Asks page.
+      await page.goBack();
+      await expect(viewer).toBeHidden();
+      expect(page.url(), 'Back left the page').toBe(url0);
+      // So does Esc, and the entry it pushed is popped (one Back is not spent).
+      await card.locator('[data-ask-media-image]').click();
+      await expect(viewer).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(viewer).toBeHidden();
+      expect(page.url()).toBe(url0);
       await page.waitForTimeout(300);
       expect(await card.getAttribute('data-expanded'), 'a tap on the thumbnail toggled the card').toBe(before);
 

@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/taskstatus"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // AgentBrief is the minimal linked-agent info a task card renders: enough to
@@ -1879,9 +1880,23 @@ func taskAttachForm(id int64) g.Node {
 func noteAttachments(atts []notes.Attachment) g.Node {
 	return Div(
 		Class("flex flex-wrap gap-2 pt-1"),
+		g.Attr(ImageViewerGroupAttr, ""),
 		g.Map(atts, func(a notes.Attachment) g.Node {
+			href := "/tasks/" + strconv.FormatInt(a.NoteID, 10) + "/attachments/" + strconv.FormatInt(a.ID, 10)
+			if uploads.InlineImage(strings.ToLower(strings.TrimSpace(strings.SplitN(a.ContentType, ";", 2)[0]))) {
+				// A raster image is a thumbnail that opens full size in the shared
+				// viewer (image_viewer.go); the link stays for a tap without script.
+				return A(
+					Href(href), g.Attr("target", "_blank"), g.Attr("rel", "noopener"),
+					hx("hx-boost", "false"),
+					g.Attr(ImageViewerAttr, ""), g.Attr("data-task-attachment-image", ""),
+					g.Attr("title", a.Filename),
+					Class("press block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"),
+					Img(Src(href), Alt(a.Filename), g.Attr("loading", "lazy"), g.Attr("decoding", "async"), Class("h-full w-full object-cover")),
+				)
+			}
 			return A(
-				Href("/tasks/"+strconv.FormatInt(a.NoteID, 10)+"/attachments/"+strconv.FormatInt(a.ID, 10)),
+				Href(href),
 				g.Attr("target", "_blank"),
 				// Real load (boost off): this opens the raw attachment file in a new tab
 				// (target=_blank). It is a binary download, not an SPA partial — boosting
