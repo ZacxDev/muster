@@ -239,6 +239,12 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 	// The typed message is queued in the run before the model call is let go.
 	time.Sleep(1500 * time.Millisecond)
+	// A release before the model call reaches the fake closes a gate it never
+	// waits on: wait for the call first (as step 10 does).
+	if _, err := e.fake.waitSlowCall("ccd-with-a-second-writer", 10*time.Second); err != nil {
+		e.fake.release()
+		return err
+	}
 	e.fake.release()
 	var ccdReply string
 	select {
@@ -284,6 +290,10 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 	if strings.Contains(e.screen(), "sent-while-the-terminal-runs") {
 		return fmt.Errorf("🔴 the ccd turn was posted into the Terminal's run:\n%s", e.screen())
+	}
+	if _, err := e.fake.waitSlowCall("typed-and-slow", 10*time.Second); err != nil {
+		e.fake.release()
+		return err
 	}
 	e.fake.release()
 	select {
@@ -338,6 +348,20 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 		<-done
 		return fmt.Errorf("🔴 opencode's \"Getting started\" sidebar panel is on the TUI before the interrupt step, though ensureTUI marked it dismissed (%s): the seed no longer reaches it:\n%s", ocTUIGettingStartedFile, s)
 	}
+	// The Escs go only once the turn's model call has reached the fake and is
+	// held on the SLOW gate. Neither wait above shows that: "running" is
+	// opencode's execution existing, and the bar is the TUI seeing it start —
+	// both hold before opencode has promoted the prompt and called the model.
+	// A run failed with the TUI taking both Escs (the bar disarmed at once)
+	// and the turn then completing on the gate's release. An interrupt landing
+	// in that pre-call window is one explanation, NOT a proven one; this wait
+	// removes the window, and the failure below reports when the call arrived
+	// and how it ended, which tells the window apart from an abort that missed
+	// a call already in flight.
+	if _, err := e.fake.waitSlowCall("to-be-interrupted", 10*time.Second); err != nil {
+		e.fake.release()
+		return fmt.Errorf("the ccd turn to interrupt: %w", err)
+	}
 	// opencode asks for Esc twice: the first arms ("esc again to interrupt"),
 	// the second interrupts. 🔴 THE SECOND ESC IS SENT ONLY ONCE THE SCREEN SHOWS
 	// THE FIRST WAS TAKEN, never after a fixed sleep: two ESC bytes the TUI reads
@@ -365,9 +389,12 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 		bar.stop()
 	case <-time.After(20 * time.Second):
 		screen, timeline := e.screen(), bar.stop()
+		// Read before the release, so it says whether opencode ever let go of
+		// the held call (cancelled) or left it waiting.
+		calls := e.fake.slowCallReport("to-be-interrupted", start)
 		e.fake.release()
-		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s)\nthe TUI's interrupt bar: %s\n%s\nthe TUI showed:\n%s",
-			trimOut(<-done), timeline, e.opencodeLogTails(ln.id), screen)
+		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s)\nthe TUI's interrupt bar: %s\nits model call, from the first Esc: %s\n%s\nthe TUI showed:\n%s",
+			trimOut(<-done), timeline, calls, e.opencodeLogTails(ln.id), screen)
 	}
 	if strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "interrupted outside muster") {
 		return fmt.Errorf("a ccd turn interrupted in the TUI answered %s", trimOut(ccdReply))
@@ -376,7 +403,8 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	if code, out := e.turn(ctx, "ECHO after-the-interrupt"); code != http.StatusOK || !strings.Contains(out, "fake-reply-to[ECHO after-the-interrupt]") {
 		return fmt.Errorf("the turn after an interrupt: HTTP %d %s", code, trimOut(out))
 	}
-	logf("ok: Esc in the TUI ends a ccd turn as interrupted in %s, and the next turn runs", time.Since(start).Round(time.Millisecond))
+	logf("ok: Esc in the TUI ends a ccd turn as interrupted in %s, and the next turn runs (its model call, from the first Esc: %s)",
+		time.Since(start).Round(time.Millisecond), e.fake.slowCallReport("to-be-interrupted", start))
 
 	// 11. Busy while ANOTHER session on the lane's server runs.
 	other := opencodehost.NewSessionID(time.Now())
