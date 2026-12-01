@@ -44,7 +44,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
  ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();rev();chat();toc();keyHints();
+ gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
 }
@@ -52,6 +52,7 @@ function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -268,6 +269,56 @@ function chatSent(sec,sub){
  var bt=sec.querySelectorAll("button");for(var j=0;j<bt.length;j++)bt[j].disabled=true;
  R(ST,W,[function(){for(var k=0;k<bt.length;k++)bt[k].disabled=false;},500]);
 }
+
+// FIELD DICTATION (field_dictate.go): the owner's microphone on each text box.
+var dOn=false,dCur=null,MICS="\u003csvg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" data-mic-idle\u003e\u003crect x=\"9\" y=\"2\" width=\"6\" height=\"12\" rx=\"3\"/\u003e\u003cpath d=\"M5 10v1a7 7 0 0 0 14 0v-1\"/\u003e\u003cpath d=\"M12 18v4\"/\u003e\u003c/svg\u003e\u003csvg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" data-mic-check\u003e\u003cpath d=\"M5 12.5l4.5 4.5L19 7.5\"/\u003e\u003c/svg\u003e";
+function mics(){
+ if(!dOn||!shown)return;
+ var l=D.querySelectorAll("section[data-muster-component] textarea");
+ for(var i=0;i<l.length;i++){var ta=l[i];if(!ta.id||ta.hasAttribute("data-muster-mic-on"))continue;ta.setAttribute("data-muster-mic-on","");
+  var row=D.createElement("div");row.className="mp-dictate";
+  var b=D.createElement("button");b.type="button";b.className="mp-mic";b.setAttribute("data-muster-mic",ta.id);b.title="Dictate";b.innerHTML=MICS;
+  var n=D.createElement("span");n.className="mp-mic-note";n.setAttribute("role","status");n.setAttribute("aria-live","polite");n.setAttribute("data-muster-mic-note","");
+  row.appendChild(b);row.appendChild(n);ta.parentNode.insertBefore(row,ta.nextSibling);micState({b:b,n:n},"idle","");
+ }
+}
+function micState(c,s,note){
+ c.b.setAttribute("data-state",s);c.b.setAttribute("aria-pressed",s==="recording"?"true":"false");
+ c.b.setAttribute("aria-label",s==="recording"?"Stop and insert the transcript":s==="busy"?"Transcribing…":s==="opening"?"Opening the microphone…":"Dictate into this box");
+ c.n.textContent=note||"";
+}
+function micLock(on){var l=D.querySelectorAll("[data-muster-mic]");for(var i=0;i<l.length;i++)if(!dCur||l[i]!==dCur.b)l[i].disabled=on;}
+function micClock(s){s=Math.max(0,Math.floor(s));return Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);}
+function micTick(){if(dCur&&dCur.t0)dCur.n.textContent="● Recording "+micClock((Date.now()-dCur.t0)/1000)+" — tap the mic again to insert the text";}
+function micInsert(ta,text){
+ var v=ta.value,a=ta.selectionStart,b=ta.selectionEnd;if(typeof a!=="number"||typeof b!=="number"){a=b=v.length;}
+ var before=v.slice(0,a),after=v.slice(b);
+ if(before&&!/\s$/.test(before))text=" "+text;if(after&&!/^\s/.test(after))text=text+" ";
+ var max=Number(ta.getAttribute("maxlength"))||0;if(max&&before.length+text.length+after.length>max)text=text.slice(0,Math.max(0,max-before.length-after.length));
+ ta.value=before+text+after;var at=before.length+text.length;
+ try{ta.focus({preventScroll:true});}catch(e){}try{ta.setSelectionRange(at,at);}catch(e){}
+ ta.dispatchEvent(new Event("input",{bubbles:true}));
+}
+function dictate(d){
+ if(d.on===true){dOn=true;mics();return;}
+ var c=dCur;if(!c)return;
+ if(typeof d.text==="string"&&d.text){if(c.ta.isConnected)micInsert(c.ta,d.text.slice(0,8000));return;}
+ if(typeof d.state!=="string")return;
+ if(d.state==="idle"){dCur=null;if(c.tick)clearInterval(c.tick);micState(c,"idle",typeof d.note==="string"?d.note.slice(0,400):"");c.b.disabled=false;micLock(false);return;}
+ if(d.state==="recording"){if(!c.t0){c.t0=Date.now();c.tick=setInterval(micTick,250);}micState(c,"recording","");c.b.disabled=false;micTick();return;}
+ if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?"Transcribing…":"");c.b.disabled=true;}
+}
+R(AEL,D,["mousedown",function(ev){var t=R(gTarget,ev,[]);if(t&&t.closest&&t.closest("[data-muster-mic]"))ev.preventDefault();}]);
+R(AEL,D,["click",function(ev){
+ var t=R(gTarget,ev,[]),b=t&&t.closest?t.closest("[data-muster-mic]"):null;if(!b)return;
+ ev.preventDefault();if(ev.isTrusted!==true||!port||!dOn||b.disabled)return;
+ if(dCur&&dCur.b!==b)return;
+ if(!dCur){var ta=D.getElementById(b.getAttribute("data-muster-mic"));if(!ta)return;
+  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");b.disabled=true;}
+ else if(b.getAttribute("data-state")!=="recording")return;
+ R(PM,port,[{muster:1,op:"dictate",toggle:true}]);
+}]);
+
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a
 // review's group headings — gets a list of them at the top of its content,

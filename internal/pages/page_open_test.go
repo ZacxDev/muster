@@ -38,7 +38,7 @@ window.__musterPageHref=pageHref;`
 	if !strings.Contains(shell, want) {
 		t.Error("the shell's script does not carry the open check")
 	}
-	if !strings.Contains(shell, `else if(m.op==="open")pageOpen(m.href);else relay(m);`) {
+	if !strings.Contains(shell, `else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);`) {
 		t.Error(`the shell's port listener does not send "open" to pageOpen`)
 	}
 }

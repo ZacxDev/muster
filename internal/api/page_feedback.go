@@ -245,6 +245,12 @@ func (s *Server) pageFeedbackChrome(ctx context.Context, p pages.Page) *pages.Fe
 		fc.Mic = ui.DictateControlHTML(path, pages.FeedbackInputID, pages.FeedbackNoteID, pages.FeedbackMicID)
 		fc.MicNote = ui.DictateNoteHTML(path, pages.FeedbackNoteID, "fbn")
 		fc.MicScript = ui.DictateScriptJS(path)
+		// The page's own text boxes' microphone (internal/pages
+		// field_dictate.go): the same recorder, on a hidden control the
+		// shell drives for the frame — drawn only for a version with no html
+		// block (pages.Shell decides, from OwnerChrome.ScriptFree).
+		fc.FieldMic = ui.DictateControlHTML(path, pages.FieldDictateInputID, pages.FieldDictateNoteID, pages.FieldDictateMicID) +
+			ui.DictateNoteHTML(path, pages.FieldDictateNoteID, "")
 	}
 	return fc
 }

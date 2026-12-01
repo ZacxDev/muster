@@ -4,7 +4,10 @@ Every message box can carry a microphone: a mirrored window's Rendered and
 Terminal views, a dispatched agent's chat and Terminal views, and the chief
 panel. So does every answer box of the [Asks](attention.md) queue: the
 question's own page (`/attention/asks/<id>`), each question on the Asks list,
-and the questions shown on a session's page.
+and the questions shown on a session's page. In your own view of a
+[page](pages.md#dictating-an-answer) with no `html` block, so does every text
+box of the page's own components (a chat's feedback note, a form's textarea,
+an approval's comment), and the page's Feedback panel on every page.
 
 To use it, tap the mic and speak. While it records, the box is replaced by a
 **live waveform** of your microphone, the time recorded so far, and a **×**.

@@ -206,6 +206,11 @@ func Content(v Version, o RenderOptions) string {
 	if HasChat(v.Blocks) {
 		b.WriteString("\n" + chatCSS)
 	}
+	if !HasHTML(v.Blocks) {
+		// The owner's field microphones (field_dictate.go): never on a
+		// version with an html block.
+		b.WriteString("\n" + fieldDictateCSS)
+	}
 	b.WriteString("</style>\n<script>")
 	var blocks strings.Builder
 	// The chats' one language switch, above every block (chat.go).
@@ -685,7 +690,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
  ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();rev();chat();toc();keyHints();
+ gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
 }
@@ -693,6 +698,7 @@ function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -875,6 +881,7 @@ R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))
 ` + galleryJS(v) + `
 ` + reviewJS(v) + `
 ` + chatJS(v) + `
+` + fieldMicJS(v) + `
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a
 // review's group headings — gets a list of them at the top of its content,
@@ -1307,6 +1314,12 @@ func Shell(v ShellView) string {
 		if v.Feedback.MicScript != "" {
 			script += "\n" + v.Feedback.MicScript
 		}
+		// The page's own text boxes' microphones (field_dictate.go): the
+		// owner's view of a version with no html block only.
+		if fieldDictation(v) {
+			b.WriteString(fieldDictateHTML(v.Feedback))
+			script += "\n" + fieldDictateShellJS()
+		}
 	}
 	if o != nil {
 		b.WriteString(`<div class="scrim" data-versions-scrim hidden></div>
@@ -1711,8 +1724,12 @@ window.addEventListener("message",function(ev){
  if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;
  var ch=new MessageChannel();port=ch.port1;
- port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else relay(m);};
+ // "dictate" is the field microphone's (field_dictate.go): taken only where
+ // the shell drew it (window.__musterFieldMic), ignored everywhere else.
+ var fm=window.__musterFieldMic;
+ port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
+ if(fm)fm.attach(port);
 });
 })();`
 }

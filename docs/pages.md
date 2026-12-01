@@ -883,6 +883,36 @@ while the bar is open, is refused (*Another send is waiting for your
 answer.*). A viewer through a link sees no bar: what they send is recorded
 as before, turned into JSON the same way.
 
+### Dictating an answer
+
+In your own view of a page with **no `html` block**, on a server with
+[dictation](dictation.md), every text box of muster's own components has a
+**microphone** under it: a chat's feedback note, a form's `textarea` field,
+an approval's comment, a multi-line question's answer and a review's *What
+should change?* note. Tap it and speak;
+while it records it shows a ✓ and the time recorded so far. Tap it again and
+the transcript is **inserted into the box at the cursor** (with a space either
+side where the text needs one). **Nothing is sent**: read it, edit it, then
+press the component's own **Send** or **Approve**, which records it at once,
+as every press on such a page does. One box records at a time; while it does,
+the other microphones are disabled. If nothing was heard, the recording could
+not be made or the transcription failed, the box is left as it was and the
+reason shows beside the microphone.
+
+The recording is made by muster's own frame around the page (the shell), with
+the same recorder, limits and `POST /transcribe` as every other microphone
+([Dictation](dictation.md)): the page itself is still denied the microphone
+and the network. The microphone is in the page's boxes only for that reason:
+on a page with no `html` block no script but muster's own runs there. So:
+
+- a page **with an `html` block** has no microphone in its boxes (its own
+  script could otherwise press one);
+- a **share link's viewer** has none: `/transcribe` is yours alone;
+- a [team's page](#a-teams-pages) has none in a member's view.
+
+The [Feedback](#feedback) panel's microphone is unchanged and works on every
+page in your view.
+
 ### Answering by keyboard
 
 muster's own components can be answered without the mouse, on any page:
