@@ -98,6 +98,43 @@ class Titles(unittest.TestCase):
         # an unknown type keeps its prefix: it is the reader's only context
         self.assertEqual(rn.display_title("compose: default to v1"), "compose: default to v1")
 
+    def test_link_and_image_syntax_in_a_title_is_shown_as_code(self):
+        # #1163's real title: a live `[text](/path)` link in CHANGELOG.md failed
+        # the docs link check (`/path does not exist`).
+        cases = {
+            "markdown: draw site-relative [text](/path) links as anchors":
+                "markdown: draw site-relative `[text](/path)` links as anchors",
+            # already a code span: left alone, never double-wrapped
+            "markdown: draw site-relative `[text](/path)` links as anchors":
+                "markdown: draw site-relative `[text](/path)` links as anchors",
+            "docs: an image ![a](b) inline":
+                "an image `![a](b)` inline",
+            "feat(md): [x](y) and ![p](q) (#7)":
+                "**md:** `[x](y)` and `![p](q)`",
+            # a code span elsewhere does not shield a link after it
+            "fix: `--flag` then [k](/v)":
+                "`--flag` then `[k](/v)`",
+            # a backtick inside the link: a longer fence
+            "chore: [`a`](/b)":
+                "``[`a`](/b)``",
+            "chore: [a](/b``c)":
+                "```[a](/b``c)```",
+            # brackets that are not a link are left as they are
+            "officers: list [a] (b) and [c]":
+                "officers: list [a] (b) and [c]",
+        }
+        for title, want in cases.items():
+            with self.subTest(title=title):
+                self.assertEqual(rn.display_title(title), want)
+
+    def test_a_link_title_renders_as_code_in_notes_and_changelog(self):
+        p = pr(1163, "markdown: draw site-relative [text](/path) links as anchors")
+        want = ("- markdown: draw site-relative `[text](/path)` links as anchors "
+                "([#1163](https://github.com/Example/proj/pull/1163))")
+        rel = {"tag": "v1.0.1", "prev": "v1.0.0", "prs": [p]}
+        self.assertIn(want + "\n", rn.render_notes({"repo": REPO, "releases": [rel]}, ""))
+        self.assertIn(want + "\n", rn.render_changelog({"repo": REPO, "releases": [rel]}))
+
 
 NOTES_FIXTURE = {
     "repo": REPO,
