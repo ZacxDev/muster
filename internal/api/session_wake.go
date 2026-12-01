@@ -493,6 +493,10 @@ func renderWake(w sessionwake.Wake) string {
 		case sessionwake.DecisionSettledRejected:
 			return "muster: " + card + ", was settled when you rejected the draft it is about on another door; " +
 				"the call itself was not run. Read the draft with the list tools."
+		case sessionwake.DecisionRouteClosed:
+			return "muster: " + card + ", was closed before it could run: route " + w.RouteID + " is no longer waiting for an answer " +
+				"(its deadline passed and it went back to the chief, or it failed, or it was answered or settled another way). " +
+				"The call did not run, and nothing was sent. Do not call route_reply for that route again."
 		}
 	}
 	return ""

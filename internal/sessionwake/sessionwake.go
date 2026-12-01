@@ -79,8 +79,9 @@ const (
 	KindOfficerDraftOutcome Kind = "officer_draft_outcome"
 	// KindStepUpDecided: the owner settled a step-up card the session's MCP
 	// call raised (confirmed or refused on their phone, decided its draft on
-	// another door, or dismissed it). Component is the tool's name, AskID the
-	// card.
+	// another door, or dismissed it), or muster closed a route_reply card
+	// whose route stopped waiting (DecisionRouteClosed). Component is the
+	// tool's name, AskID the card.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
 	// from the viewer's Feedback pill (migration 0191): one wake per message,
@@ -123,6 +124,12 @@ const (
 	DecisionDismissed       = "dismissed"
 	DecisionSettledApproved = "settled_approved"
 	DecisionSettledRejected = "settled_rejected"
+	// DecisionRouteClosed: a route_reply card closed, its call never run,
+	// because the route it answers stopped waiting for an answer (timed out,
+	// failed, answered or settled another way) before it could run
+	// (migration 0202). The one step-up decision that names a route
+	// (Wake.RouteID).
+	DecisionRouteClosed = "route_closed"
 )
 
 // MaxOperatorTextBytes bounds Wake.OperatorText (0177's CHECK).
@@ -141,7 +148,8 @@ type Wake struct {
 	DraftID    int64
 	PageID     int64
 	ResponseID int64
-	// RouteID is a draft wake's route (muster's own id, rt_…), "" otherwise.
+	// RouteID is a draft wake's route (muster's own id, rt_…), and a
+	// DecisionRouteClosed step-up wake's; "" otherwise.
 	RouteID string
 	// OfficerItemID is an officer wake's item: the one the session enqueued.
 	OfficerItemID int64
@@ -335,12 +343,16 @@ func (n New) Valid() error {
 		}
 	case KindStepUpDecided:
 		switch n.Decision {
-		case DecisionConfirmed, DecisionConfirmedFailed, DecisionRefused, DecisionDismissed, DecisionSettledApproved, DecisionSettledRejected:
+		case DecisionConfirmed, DecisionConfirmedFailed, DecisionRefused, DecisionDismissed, DecisionSettledApproved, DecisionSettledRejected,
+			DecisionRouteClosed:
 		default:
 			return fmt.Errorf("%w: a step-up card's wake says how it was settled", ErrInvalid)
 		}
 		if n.AskID <= 0 || n.Component == "" || n.OperatorText != "" {
 			return fmt.Errorf("%w: a step-up card's wake names its card and tool, and carries no text", ErrInvalid)
+		}
+		if (n.Decision == DecisionRouteClosed) != (n.RouteID != "") {
+			return fmt.Errorf("%w: only a step-up card closed with its route names the route, and it always does", ErrInvalid)
 		}
 	default:
 		// KindPageResponses is AddPageResponses' alone: its count folds.
