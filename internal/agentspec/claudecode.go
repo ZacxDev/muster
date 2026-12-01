@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/provision"
 )
 
@@ -472,10 +473,18 @@ func JobBypassListed(a agents.Agent, cfg Config) bool {
 // unlocked session bypass ([ClaudeCodeSession.TaskBypass]): the deployment
 // turned it on (ClaudeCodeConfig.BypassTasks, MUSTER_AGENT_CC_BYPASS_TASKS),
 // the instance is a pod this binary confines (not the Compose container), the
-// agent is in NO worker pool and is not a chief. An officer instance is the
-// remaining exclusion, and a row cannot say whether it is one: its session
-// source answers for it (agentprovision), and Build refuses TaskBypass beside
-// the officer's BypassPermissions.
+// agent is in NO worker pool, is not a chief, and its name does not carry the
+// officer-instance prefix (officers.InstanceNamePrefix, reserved by that
+// package for officer instances).
+//
+// 🔴 THE NAME CHECK IS THE FAIL-CLOSED HALF OF "NOT AN OFFICER". The provisioner
+// also skips any agent its officer session source answers for, but that source
+// reads an in-memory roster: an orphaned instance row, a roster a few seconds
+// stale, an officer dropped from the database or an owner mismatch would make
+// an officer instance look like a task agent — and give it the UNLOCKED bypass
+// instead of its locked one. The reserved prefix is on the row, so it holds
+// whatever the roster says. Build also refuses TaskBypass beside the officer's
+// BypassPermissions.
 //
 // 🔴 A GITHUB GRANT DOES NOT EXCLUDE AN AGENT HERE, unlike the job-lane bypass
 // (Options.JobBypassVeto). Operator decision: an agent holding a connector
@@ -490,7 +499,7 @@ func TaskBypassEligible(a agents.Agent, cfg Config) bool {
 	if cc == nil || !cc.BypassTasks || cfg.ComposeContainer {
 		return false
 	}
-	return a.WorkerPool == "" && !agents.IsChiefName(a.Name)
+	return a.WorkerPool == "" && !agents.IsChiefName(a.Name) && !strings.HasPrefix(a.Name, officers.InstanceNamePrefix)
 }
 
 // ccImage is the image a claude-code pod runs: the session's own (an officer's

@@ -23,6 +23,7 @@ func TestTaskBypassEligibleIsExactlyTheOptedInUnpooledNonChief(t *testing.T) {
 		{"on, chief", agents.ChiefName, "", true, false, false, false},
 		{"on, another owner's chief", agents.ChiefNameFor(9), "", true, false, false, false},
 		{"on, Compose container", "task-agent-d", "", true, true, false, false},
+		{"on, officer-instance name", "officer-x-1", "", true, false, false, false},
 		{"kind not enabled", "task-agent-e", "", true, false, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

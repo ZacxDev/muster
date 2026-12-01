@@ -2674,7 +2674,12 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 				}
 				// The task agents' session bypass, in both states, as
 				// CONFIGURATION (applied when a spec is applied).
-				if a.cfg.AgentCCBypassTasks {
+				if a.cfg.AgentCCBypassTasks && a.cfg.chiefCompose() {
+					// agentspec.TaskBypassEligible is false in the Compose
+					// container, so the setting changes nothing there.
+					line += fmt.Sprintf(" Task agent bypass: INERT — %s=1 has no effect in the Compose container "+
+						"(its agents keep their pre-allowed tools).", envAgentCCBypassTasks)
+				} else if a.cfg.AgentCCBypassTasks {
 					line += fmt.Sprintf(" Task agent bypass: ON (%s=1) — every unpooled, non-chief, non-officer agent "+
 						"runs every tool with no permission prompt and keeps public egress, GitHub grant or not; an "+
 						"injected command could send its Claude token, %s or a connector token to any public host. "+

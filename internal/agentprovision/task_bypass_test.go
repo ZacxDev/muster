@@ -24,11 +24,11 @@ func specUnlocked(spec provision.Spec) bool {
 	return slices.Equal(spec.Network.PublicEgressTCPPorts, []int{443}) && !spec.Network.NoClusterDNS
 }
 
-// officerSession answers for the officer instance named name only, with the
-// officer runtime's shape (BypassPermissions).
-func officerSession(name string) func(agents.Agent) (agentspec.ClaudeCodeSession, bool) {
+// officerSession answers for the officer instances named in names only, with
+// the officer runtime's shape (BypassPermissions).
+func officerSession(names ...string) func(agents.Agent) (agentspec.ClaudeCodeSession, bool) {
 	return func(ag agents.Agent) (agentspec.ClaudeCodeSession, bool) {
-		if ag.Name == name {
+		if slices.Contains(names, ag.Name) {
 			return agentspec.ClaudeCodeSession{AllowMCPTools: []string{"officer_brief"}, BypassPermissions: true,
 				DisableAutoMemory: true}, true
 		}
@@ -57,6 +57,10 @@ func githubGrantFor(id int64) func(context.Context, int64) (string, error) {
 // alter it.
 func TestTaskAgentBypassAtSpecBuild(t *testing.T) {
 	const officerName = "officer-triage-example-web-3"
+	// unprefixedOfficer: a row the session source answers for although its name
+	// lacks the reserved prefix, so only the provisioner's own "a session
+	// source answered" exclusion keeps it off the task bypass.
+	const unprefixedOfficer = "legacy-reviewer-2"
 	for _, c := range []struct {
 		name, agent, pool string
 		on, grant         bool
@@ -74,6 +78,10 @@ func TestTaskAgentBypassAtSpecBuild(t *testing.T) {
 			bypassPools: []string{"pr-review"}, wantJob: true},
 		{name: "on: officer instance", agent: officerName, on: true, wantSession: true, wantLocked: true},
 		{name: "off: officer instance", agent: officerName, on: false, wantSession: true, wantLocked: true},
+		// An officer instance's row the roster does not answer for (orphaned,
+		// stale roster, dropped officer): the reserved name keeps it out.
+		{name: "on: officer-named row with no session answer", agent: "officer-x-1", on: true},
+		{name: "on: session-source officer without the prefix", agent: unprefixedOfficer, on: true, wantSession: true, wantLocked: true},
 		{name: "INVARIANT on: chief", agent: agents.ChiefName, on: true, wantSession: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -83,7 +91,7 @@ func TestTaskAgentBypassAtSpecBuild(t *testing.T) {
 			row := ccRow(c.agent)
 			row.WorkerPool = c.pool
 			a := adapterWith(t, cfg, row)
-			a.UseClaudeCodeSession(officerSession(officerName))
+			a.UseClaudeCodeSession(officerSession(officerName, unprefixedOfficer))
 			if c.grant {
 				a.UseGitHubGrants(githubGrantFor(row.ID))
 			} else {

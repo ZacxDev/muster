@@ -53,7 +53,7 @@ func TestTheTaskBypassIsRefusedWithoutTheKind(t *testing.T) {
 // The claude-code arm of the `agent kinds:` line says which state the task
 // bypass is in, both ways, and the two lines differ.
 func TestTheKindsBannerLineAnnouncesTheTaskBypassBothWays(t *testing.T) {
-	render := func(on bool) string {
+	renderAs := func(on, compose bool) string {
 		logger := log.New(&strings.Builder{}, "", 0)
 		cc := ccTestConfig()
 		cc.AgentCCBypassTasks = on
@@ -65,9 +65,19 @@ func TestTheKindsBannerLineAnnouncesTheTaskBypassBothWays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if compose {
+			// Only the banner's view: the line reads the runtime from the config.
+			cc.ChiefRuntime = chiefRuntimeCompose
+		}
 		return lineNaming(renderBanner(t, cc, api.Extensions{Provisioner: prov}), envAgentKinds)
 	}
+	render := func(on bool) string { return renderAs(on, false) }
 	on, off := render(true), render(false)
+	inert := renderAs(true, true)
+	if !strings.Contains(inert, "Task agent bypass: INERT — MUSTER_AGENT_CC_BYPASS_TASKS=1 has no effect in the Compose container") ||
+		strings.Contains(inert, "Task agent bypass: ON") {
+		t.Fatalf("task bypass on, Compose: %q", inert)
+	}
 	if !strings.Contains(on, "Task agent bypass: ON (MUSTER_AGENT_CC_BYPASS_TASKS=1) — every unpooled, non-chief, "+
 		"non-officer agent runs every tool with no permission prompt and keeps public egress, GitHub grant or not; an "+
 		"injected command could send its Claude token, MUSTER_HOOK_TOKEN or a connector token to any public host.") ||
