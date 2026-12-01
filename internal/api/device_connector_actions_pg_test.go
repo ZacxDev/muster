@@ -462,3 +462,84 @@ func TestAConnectorChallengeNeverCarriesACardsText(t *testing.T) {
 		t.Fatalf("a connector challenge for request %d: present %v %q; want the request's text, not the card's", g.ID, present, got)
 	}
 }
+
+// TestARequestNoDecisionCouldApproveOffersThePhoneDenyAlone: the push offers
+// Approve only where the decision behind it could approve
+// (connectorApprovalRefusal). A request for a connector that does not exist,
+// and a worker-pool member's request for a GitHub-reaching connector, carry
+// Deny alone — and the Approve the push no longer offers is, when signed
+// anyway, refused not_approvable, so the push and the decision agree. The
+// controls: an ordinary request, and a pool worker's request for a connector
+// that does not reach GitHub, carry both. The Deny offered alone works.
+func TestARequestNoDecisionCouldApproveOffersThePhoneDenyAlone(t *testing.T) {
+	r := newConnectorActionRig(t)
+	gh := unique("gh-")
+	if _, err := r.conns.CreateConnector(asUser(r.uid), connectors.NewConnector{Name: gh, Hosts: []string{"api.github.com"},
+		Scheme: connectors.SchemeBearer, Secret: connTestSecret}); err != nil {
+		t.Fatal(err)
+	}
+	absent := unique("absent-")
+	t.Cleanup(func() {
+		sys := authz.System(context.Background())
+		for _, name := range []string{gh, absent} {
+			_, _ = r.pool.Exec(sys, `DELETE FROM connector_grants WHERE connector = $1`, name)
+			_, _ = r.pool.Exec(sys, `DELETE FROM connectors WHERE name = $1`, name)
+		}
+	})
+	// requestBy files a pending request for conn by a new agent of the owner's
+	// (pool its worker pool, "" for none) and sends its push, as request does.
+	requestBy := func(pool, conn string) connectors.Grant {
+		t.Helper()
+		name := unique("worker-")
+		ag, err := agents.NewPG(r.pool).Create(asUser(r.uid), agents.Agent{Name: name, Namespace: "devpod-" + name,
+			Status: agents.StatusRunning, HooksToken: unique("hooks-"), Kind: agents.KindClaudeCode, CCAccount: "acct-a", WorkerPool: pool})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = r.pool.Exec(authz.System(context.Background()), `DELETE FROM agents WHERE id = $1`, ag.ID)
+		})
+		g, created, err := r.conns.RequestGrant(asUser(r.uid), ag.ID, conn, "work")
+		if err != nil || !created || g.Status != connectors.StatusPending {
+			t.Fatalf("request %s by pool %q: %+v created=%v err=%v", conn, pool, g, created, err)
+		}
+		r.s.onConnectorRequested(asUser(r.uid), g)
+		r.s.WaitForPushes()
+		return g
+	}
+	for _, c := range []struct {
+		name       string
+		pool, conn string
+		approvable bool
+	}{
+		{"an ordinary request (control)", "", r.conn, true},
+		{"a pool worker's request off GitHub (control)", "render-pool", r.conn, true},
+		{"a connector that does not exist", "", absent, false},
+		{"a pool worker's request for a GitHub-reaching connector", "render-pool", gh, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := requestBy(c.pool, c.conn)
+			target := strconv.FormatInt(g.ID, 10)
+			want := `[{"id":"connector_deny","label":"Deny","target":"` + target + `"}]`
+			if c.approvable {
+				want = `[{"id":"connector_approve","label":"Approve","target":"` + target + `"},` + want[1:]
+			}
+			ps := r.pushes(g.ID)
+			if len(ps) != 1 {
+				t.Fatalf("the request's pushes: %+v; want one", ps)
+			}
+			if got, _ := json.Marshal(ps[0].Actions); string(got) != want {
+				t.Fatalf("the push's actions: %s; want %s", got, want)
+			}
+			if c.approvable {
+				return
+			}
+			if st, rc, out := r.signedDecide(t, r.tok, r.key, "approve", g.ID); st != http.StatusConflict || rc != actionCodeNotApprovable {
+				t.Fatalf("a signed approve of a request the push offered no Approve: %d %s %v; want 409 %s", st, rc, out, actionCodeNotApprovable)
+			}
+			if st, rc, out := r.signedDecide(t, r.tok, r.key, "deny", g.ID); st != http.StatusOK || out["status"] != "denied" {
+				t.Fatalf("the Deny offered alone: %d %s %v", st, rc, out)
+			}
+		})
+	}
+}

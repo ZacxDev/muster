@@ -48,7 +48,7 @@ func TestEveryDeviceActionIsARouteAndARow(t *testing.T) {
 	// suggestions, and every button of a connector request's push.
 	offers := []push.Payload{
 		{Type: "attention", Title: "x", AskActions: true, Ask: &push.V2Ask{ID: 7, Options: []string{"a"}, Suggestions: []string{"s"}}},
-		{Type: "connector", Title: "x", Actions: push.ConnectorActions(7)},
+		{Type: "connector", Title: "x", Actions: push.ConnectorActions(7, true)},
 	}
 	seen := map[string]bool{}
 	for _, p := range offers {

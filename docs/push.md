@@ -452,8 +452,11 @@ as **payload v2**:
   ([design/android.md](design/android.md#the-signed-connector-actions-as-built)).
   Only a person's request carries them: a team agent's goes to the team's
   managers with none, since a manager decides it as the team, on the team's
-  page. An app that does not know the ids draws no buttons for them, and the
-  notification still opens the request's card.
+  page. A request no decision could approve (its connector has no credential
+  yet, a pool worker asking for a GitHub-reaching connector, anything else the
+  tab's Approve would refuse) carries **Deny** alone. An app that does not
+  know the ids draws no buttons for them, and the notification still opens
+  the request's card.
 - A [notice](attention.md#notices) (a live chief nudge) is an `attention` push
   with **no** `ask` and **no** `actions`: its title names where the session is
   (`<where> may be waiting on you`, [attention.md](attention.md#how-a-window-is-named)), its body the session's

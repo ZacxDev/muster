@@ -887,6 +887,12 @@ prompt. It is the Connectors tab's own decision.
 - Only a **person's** request carries them. A team agent's request goes to
   the team's managers and carries none: a manager decides it as the team, on
   the team's page, and a phone acts only as its own owner.
+- A request no decision could approve carries `connector_deny` alone: its
+  connector has no credential yet, it is a pool worker's request for a
+  GitHub-reaching connector, or the tab's Approve would refuse it for another
+  reason. The push asks the decision's own question (connectorApprovalRefusal)
+  when it is sent; a request that changes after that is still answered by the
+  decision at the tap.
 - A `resolved` push with the same tag withdraws it once the request is
   decided anywhere (the tab, a session, a shared approval, the phone).
 - An app that does not know these ids draws no buttons for them: the

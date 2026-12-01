@@ -11,22 +11,26 @@ import (
 
 // TestAConnectorRequestsPushOffersApproveAndDenyToAPersonsPhoneOnly: a
 // person's connector request's push carries Approve and Deny (exact wire ids,
-// labels and target) in payload v2; a TEAM's carries none (a manager decides
+// labels and target) in payload v2, or Deny alone where no decision could
+// approve it (connectorApprovalRefusal); a TEAM's carries none (a manager decides
 // it as the team, and a phone acts only as its own owner); and the browser's
 // payload never carries either, whatever the request.
 func TestAConnectorRequestsPushOffersApproveAndDenyToAPersonsPhoneOnly(t *testing.T) {
 	g := connectors.Grant{ID: 4021, AgentName: "worker-7", Connector: "svc"}
 	const want = `[{"id":"connector_approve","label":"Approve","target":"4021"},{"id":"connector_deny","label":"Deny","target":"4021"}]`
 	for _, c := range []struct {
-		name    string
-		team    bool
-		actions string
+		name       string
+		team       bool
+		approvable bool
+		actions    string
 	}{
-		{"a person's request", false, want},
-		{"a team's request", true, "null"},
+		{"a person's request", false, true, want},
+		{"a person's request no decision could approve", false, false, `[{"id":"connector_deny","label":"Deny","target":"4021"}]`},
+		{"a team's request", true, true, "null"},
+		{"a team's request no decision could approve", true, false, "null"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			n := connectorRequestNotification(g, "svc — work", "/connectors#connector-request-4021", c.team)
+			n := connectorRequestNotification(g, "svc — work", "/connectors#connector-request-4021", c.team, c.approvable)
 			if n.ID != "4021" || n.Tag != "connector-4021" || n.managersOnly != c.team {
 				t.Fatalf("the notification: id %q tag %q managersOnly %v", n.ID, n.Tag, n.managersOnly)
 			}

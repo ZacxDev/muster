@@ -120,10 +120,15 @@ const (
 // Deny, each a signed action whose target is the request's id (the route's
 // {id}, and the push's own `id`). They carry no text: the challenge binds the
 // action and the request, and the phone's prompt shows the request muster
-// hands back with the challenge.
-func ConnectorActions(id int64) []V2Action {
+// hands back with the challenge. A request that cannot be approved
+// (approvable false) gets Deny alone.
+func ConnectorActions(id int64, approvable bool) []V2Action {
 	t := strconv.FormatInt(id, 10)
-	return []V2Action{{ID: ActionConnectorApprove, Label: "Approve", Target: t}, {ID: ActionConnectorDeny, Label: "Deny", Target: t}}
+	deny := V2Action{ID: ActionConnectorDeny, Label: "Deny", Target: t}
+	if !approvable {
+		return []V2Action{deny}
+	}
+	return []V2Action{{ID: ActionConnectorApprove, Label: "Approve", Target: t}, deny}
 }
 
 // V2Action is one notification button. ID is a wire id; Target the ask's id
