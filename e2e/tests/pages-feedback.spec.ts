@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
 import { dsn, pagesFeedbackConnectPort, pagesFeedbackPort, pagesFeedbackSttPort, repoRoot, sttToken, versionA } from '../lib/env';
@@ -28,19 +28,34 @@ import { startServer, Running } from '../lib/server';
 //     Send, told the session is not reachable; the owner's response is theirs
 //     (by_owner).
 //
+// And the page's OWN text boxes' microphone (internal/pages field_dictate.go;
+// docs/pages.md "Dictating an answer"), on the dictation pages (e2e/pagesfix
+// dictate): in the owner's view of the page with no html block, a mic under
+// the chat's feedback note, the form's textarea and the approval's comment —
+// tap, speak, tap: the transcript lands AT THE CARET, is edited, and ONE tap
+// of the component's own Send / Approve records it (no Send as you? bar).
+// A share link's viewer, and the owner's view of the page with an html
+// block, have no mic at all.
+//
 // ⚠ WHAT THIS CANNOT SHOW: a real phone's safe-area insets (Chromium's are
-// 0), a real microphone, or the session's wake.
+// 0), a real microphone, Safari's recorder (audio/mp4), or the session's
+// wake.
 //
 // Every value below is an obvious fake.
 
 const origin = `http://localhost:${pagesFeedbackPort}`;
 const KEY = Buffer.alloc(32, 0x5d).toString('base64');
 const FAKE_TEXT = 'feedback from the fake mic';
+// TAKEN is ui.DictateTakenOver: a mic whose recording another mic took.
+const TAKEN = 'Stopped: another mic started, so this recording was not transcribed.';
 const NEUTRAL = 'Sent. Thanks for the feedback.';
 const UNREACHABLE = "Saved with this page's responses, but the session that made this page isn't reachable, so it was not sent to it.";
 let server: Running | undefined;
 let token = '';
 let pageID = 0;
+let dictateID = 0;
+let dictateHTMLID = 0;
+let dictateToken = '';
 
 const sttCalls: string[] = [];
 const stt = http.createServer((req, res) => {
@@ -55,7 +70,7 @@ const stt = http.createServer((req, res) => {
   });
 });
 
-const fix = (cmd: 'feedback' | 'feedback-clear') =>
+const fix = (cmd: 'feedback' | 'feedback-clear' | 'dictate' | 'dictate-clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_CONNECTOR_ENCRYPTION_KEY: KEY },
@@ -84,10 +99,18 @@ test.beforeAll(async () => {
   token = out.token;
   pageID = out.page;
   expect(token.length, 'the fixture made a live link').toBeGreaterThan(20);
+  const d = JSON.parse(fix('dictate')) as { page: number; html: number; token: string };
+  dictateID = d.page;
+  dictateHTMLID = d.html;
+  dictateToken = d.token;
+  expect(dictateToken.length, 'the dictation fixture made a live link').toBeGreaterThan(20);
 });
 
 test.afterAll(async () => {
-  if (server) fix('feedback-clear');
+  if (server) {
+    fix('feedback-clear');
+    fix('dictate-clear');
+  }
   await server?.stop();
   await new Promise<void>((r) => stt.close(() => r()));
 });
@@ -150,14 +173,33 @@ async function send(page: Page, said: string): Promise<number> {
   return body.id;
 }
 
-// ownerReads is the stored response, read through the owner's own responses
-// route (the raw download, JSON).
-async function ownerReads(browser: Browser, id: number): Promise<Record<string, unknown>> {
+const isSubmit = (r: { url(): string; request(): { method(): string } }) =>
+  r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit');
+
+// dictate records into the box whose mic is mic: tap, about a second of the
+// fake microphone, tap again; the transcription answers and the mic is idle.
+async function dictate(page: Page, mic: Locator, touch: boolean) {
+  const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+  const calls = sttCalls.length;
+  await (touch ? mic.tap() : mic.click());
+  await expect(mic).toHaveAttribute('data-state', 'recording');
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1300);
+  await (touch ? mic.tap() : mic.click());
+  expect((await posted).status(), 'the transcription answered').toBe(200);
+  await expect(mic).toHaveAttribute('data-state', 'idle');
+  expect(sttCalls.length, 'the fake service was called once').toBe(calls + 1);
+}
+
+// ownerReads is the stored response id of page pid (the feedback page's by
+// default), read through the owner's own responses route (the raw download,
+// JSON).
+async function ownerReads(browser: Browser, id: number, pid = pageID): Promise<Record<string, unknown>> {
   const ctx = await browser.newContext();
   try {
     const p = await ctx.newPage();
     await signIn(p, origin);
-    const r = await p.request.get(`${origin}/pages/${pageID}/responses/${id}/raw`);
+    const r = await p.request.get(`${origin}/pages/${pid}/responses/${id}/raw`);
     expect(r.status(), 'the owner reads the response').toBe(200);
     return (await r.json()) as Record<string, unknown>;
   } finally {
@@ -233,6 +275,160 @@ for (const vp of [
       expect(stored.kind).toBe('feedback');
       expect(stored.by_owner).toBe(true);
       expect((stored.data as { text: string }).text).toBe(typed);
+    });
+
+    test("the owner dictates into a page's own boxes, edits, and one tap sends", async ({ page, browser }) => {
+      await signIn(page, origin);
+      const submits: string[] = [];
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/submit')) submits.push(r.postData() ?? '');
+      });
+      const resp = await page.goto(`${origin}/pages/${dictateID}/view`);
+      expect(resp?.headers()['permissions-policy'], "the owner's shell grants its own origin the microphone").toContain('microphone=(self)');
+      const f = page.frameLocator('iframe#page');
+      const sec = (id: string) => f.locator(`section[data-muster-component="${id}"]`);
+      await expect(f.locator('main h1')).toHaveText('Dictation check');
+      // A mic under each of the three boxes (the chat's is folded with its note).
+      await expect(f.locator('[data-muster-mic]'), 'one mic per text box').toHaveCount(3);
+      const why = sec('notes').locator('textarea[name="why"]');
+      const whyMic = sec('notes').locator('[data-muster-mic]');
+      await expect(whyMic).toBeVisible();
+      const mb = await whyMic.boundingBox();
+      const tb = await why.boundingBox();
+      expect(mb && tb && mb.y >= tb.y + tb.height, 'the mic is under its box').toBe(true);
+      expect(mb!.width, 'a 44px target').toBeGreaterThanOrEqual(44);
+      expect(mb!.height, 'a 44px target').toBeGreaterThanOrEqual(44);
+
+      // 1. The form's textarea: the transcript lands AT THE CARET.
+      await why.fill('first last');
+      await why.evaluate((el: HTMLTextAreaElement) => {
+        el.focus();
+        el.setSelectionRange(5, 5);
+      });
+      await dictate(page, whyMic, vp.touch);
+      await expect(why).toHaveValue(`first ${FAKE_TEXT} last`);
+      await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
+      // Nothing was sent by the dictation itself.
+      expect(submits, 'dictating sends nothing').toEqual([]);
+      await why.fill(`first ${FAKE_TEXT} last, edited`);
+      let answered = page.waitForResponse(isSubmit);
+      await sec('notes').locator('button[type="submit"]').click();
+      let r = await answered;
+      expect(r.status(), 'one tap is recorded').toBe(200);
+      let stored = await ownerReads(browser, ((await r.json()) as { id: number }).id, dictateID);
+      expect(stored.by_owner).toBe(true);
+      expect(stored.data).toEqual({ fields: { why: `first ${FAKE_TEXT} last, edited` } });
+
+      // 2. The chat's feedback note, then its own Send.
+      await page.waitForTimeout(700);
+      const ana = sec('ana');
+      await ana.locator('[data-muster-chat-feedback]').click();
+      const note = ana.locator('textarea[name="feedback"]');
+      await expect(note).toBeVisible();
+      await note.fill('Ask her:');
+      await dictate(page, ana.locator('[data-muster-mic]'), vp.touch);
+      await expect(note).toHaveValue(`Ask her: ${FAKE_TEXT}`);
+      await note.press('End');
+      await note.pressSequentially(' please');
+      answered = page.waitForResponse(isSubmit);
+      await ana.locator('button[name="decision"][value="feedback"]').click();
+      r = await answered;
+      expect(r.status(), 'one tap is recorded').toBe(200);
+      stored = await ownerReads(browser, ((await r.json()) as { id: number }).id, dictateID);
+      expect(stored.data).toEqual({ decision: 'feedback', feedback: `Ask her: ${FAKE_TEXT} please` });
+
+      // 3. The approval's comment, then one tap of Approve.
+      await page.waitForTimeout(700);
+      const ship = sec('ship');
+      await dictate(page, ship.locator('[data-muster-mic]'), vp.touch);
+      await expect(ship.locator('textarea[name="comment"]')).toHaveValue(FAKE_TEXT);
+      answered = page.waitForResponse(isSubmit);
+      await ship.locator('button[value="approve"]').click();
+      r = await answered;
+      expect(r.status(), 'one tap is recorded').toBe(200);
+      stored = await ownerReads(browser, ((await r.json()) as { id: number }).id, dictateID);
+      expect(stored.data).toEqual({ decision: 'approve', comment: FAKE_TEXT });
+      await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
+      expect(submits.length, 'one submit per tap').toBe(3);
+    });
+
+    test("a script's click on a field mic records nothing; another mic taking the recorder says so", async ({ page }) => {
+      await signIn(page, origin);
+      const transcribes: string[] = [];
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname === '/transcribe') transcribes.push(r.method());
+      });
+      await page.goto(`${origin}/pages/${dictateID}/view`);
+      const f = page.frameLocator('iframe#page');
+      const mic = f.locator('section[data-muster-component="ship"] [data-muster-mic]');
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      // Every state the SHELL's hidden recorder control passes through.
+      await page.evaluate((id) => {
+        const w = window as unknown as { __seen: string[] };
+        w.__seen = [];
+        const b = document.getElementById(id)!;
+        new MutationObserver(() => w.__seen.push(String(b.getAttribute('data-state')))).observe(b, { attributes: true, attributeFilter: ['data-state'] });
+      }, 'page-field-dictate-mic');
+      const seen = () => page.evaluate(() => (window as unknown as { __seen: string[] }).__seen.slice());
+
+      // A synthetic click (isTrusted false) from the page's own realm: the
+      // frame posts nothing, so the shell's recorder never moves.
+      await mic.evaluate((el: HTMLElement) => el.click());
+      await page.waitForTimeout(800);
+      expect(await seen(), 'a synthetic click reached the recorder').toEqual([]);
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      expect(transcribes, 'nothing was transcribed').toEqual([]);
+      // CONTROL: the person's own tap does move it.
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      expect(await seen(), 'a real tap reaches the recorder').toContain('recording');
+
+      // The Feedback panel's mic takes the recorder: the page mic stops,
+      // says why, and nothing of its audio is transcribed.
+      await page.locator('[data-feedback-pill]').click();
+      const fbMic = page.locator('#page-feedback-mic');
+      await (vp.touch ? fbMic.tap() : fbMic.click());
+      await expect(fbMic).toHaveAttribute('data-state', 'recording');
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      await expect(f.locator('section[data-muster-component="ship"] [data-muster-mic-note]')).toHaveText(TAKEN);
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toHaveValue('');
+      // And the reverse: the page mic takes it back from the Feedback mic.
+      // The panel is set aside by hand, NOT closed: closing it stops its
+      // recording and transcribes it (feedbackScript's shut), and on a phone
+      // the open panel covers the page's bottom.
+      await page.evaluate(() => {
+        document.getElementById('page-feedback')!.hidden = true;
+      });
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      await expect(fbMic).toHaveAttribute('data-state', 'idle');
+      await expect(page.locator('#page-feedback-note')).toHaveText(TAKEN);
+      expect(transcribes, 'no abandoned recording was transcribed').toEqual([]);
+      // Stop it: this one is transcribed, into its own box.
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await page.waitForTimeout(1000);
+      await (vp.touch ? mic.tap() : mic.click());
+      expect((await posted).status()).toBe(200);
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toHaveValue(FAKE_TEXT);
+    });
+
+    test("a link's viewer, and the owner's view of a page with an html block, have no field mic", async ({ page }) => {
+      await page.goto(`${origin}/s/${dictateToken}`);
+      let f = page.frameLocator('iframe#page');
+      await expect(f.locator('main h1')).toHaveText('Dictation check');
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toBeVisible();
+      await expect(f.locator('[data-muster-mic]'), "a link's viewer has no mic").toHaveCount(0);
+      await expect(page.locator('[data-field-dictate]')).toHaveCount(0);
+
+      await signIn(page, origin);
+      await page.goto(`${origin}/pages/${dictateHTMLID}/view`);
+      f = page.frameLocator('iframe#page');
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toBeVisible();
+      await expect(f.locator('[data-muster-mic]'), 'a page with an html block has no field mic').toHaveCount(0);
+      await expect(page.locator('[data-field-dictate]')).toHaveCount(0);
+      // CONTROL: the same owner on the script-free page has them.
+      await page.goto(`${origin}/pages/${dictateID}/view`);
+      await expect(page.frameLocator('iframe#page').locator('[data-muster-mic]')).toHaveCount(3);
     });
   });
 }

@@ -15,6 +15,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix themed-clear <owner>
 //	  go run ./e2e/pagesfix feedback <owner>    the feedback page (pages-feedback.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix feedback-clear <owner>
+//	  go run ./e2e/pagesfix dictate <owner>    the dictation pages (pages-feedback.spec.ts), {page, html, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix dictate-clear <owner>
 //	  go run ./e2e/pagesfix review <owner>    the review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
 //	  go run ./e2e/pagesfix rank <owner>    the ranking review page (pages-review.spec.ts), {page, token}
@@ -28,7 +30,8 @@
 //
 // phone and phone-clear touch only the page titled PhoneTitle; themed and
 // themed-clear only the page titled ThemedTitle; feedback and
-// feedback-clear only the one titled FeedbackTitle; review and review-clear
+// feedback-clear only the one titled FeedbackTitle; dictate and
+// dictate-clear only the two titled DictateTitle; review and review-clear
 // only the one titled ReviewTitle; rank and rank-clear only the one titled
 // RankTitle; chat and chat-clear only the one titled ChatTitle; titled and
 // titled-clear only the pages titled <title>.
@@ -84,9 +87,9 @@ func run(args []string) error {
 	}
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
-		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "search" && args[0] != "search-clear" &&
+		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
 		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -120,8 +123,9 @@ func run(args []string) error {
 		return titledPage(as, pages.NewPG(pool), args[2])
 	}
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
+		strings.HasPrefix(args[0], "dictate") ||
 		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") {
-		// Only the phone, theme, feedback, review, ranking or chat page:
+		// Only the phone, theme, feedback, dictation, review, ranking or chat page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
 		switch {
@@ -129,6 +133,8 @@ func run(args []string) error {
 			title = ThemedTitle
 		case strings.HasPrefix(args[0], "feedback"):
 			title = FeedbackTitle
+		case strings.HasPrefix(args[0], "dictate"):
+			title = DictateTitle
 		case strings.HasPrefix(args[0], "review"):
 			title = ReviewTitle
 		case strings.HasPrefix(args[0], "rank"):
@@ -159,6 +165,9 @@ func run(args []string) error {
 	}
 	if args[0] == "feedback" {
 		return feedbackPage(as, st)
+	}
+	if args[0] == "dictate" {
+		return dictatePages(as, st)
 	}
 	if args[0] == "review" {
 		return linkedPage(as, st, ReviewTitle, reviewBlocks())
@@ -473,6 +482,46 @@ func feedbackPage(ctx context.Context, st *pages.PGStore) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "token": l.Token})
+}
+
+// DictateTitle is the dictation pages' title (e2e/tests/pages-feedback.spec.ts).
+const DictateTitle = "Dictation check"
+
+// dictatePages publishes the two dictation pages, both titled DictateTitle:
+// "page", with no html block — a chat with a feedback note, a form with a
+// textarea field, an approval with a comment, every box a field mic dictates
+// into — with a live link; and "html", the same approval beside an html
+// block (no field mic is drawn there). Prints {page, html, token}.
+func dictatePages(ctx context.Context, st *pages.PGStore) error {
+	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-dictate", Label: "Release helper"}
+	approval := pages.Block{Type: pages.BlockApproval, ID: "ship", Label: "Ship the reply?", Comment: true}
+	create := func(in []pages.Block) (pages.Page, error) {
+		blocks, size, err := pages.Validate(in)
+		if err != nil {
+			return pages.Page{}, err
+		}
+		p, _, err := st.Create(ctx, cr, DictateTitle, blocks, size)
+		return p, err
+	}
+	p, err := create([]pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Dictation check"},
+		{Type: pages.BlockChat, ID: "ana", Label: "Ana (WhatsApp)", Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Hola"}},
+			Draft: &pages.ChatDraft{Text: "Hola Ana"}},
+		{Type: pages.BlockForm, ID: "notes", Fields: []pages.Field{{Name: "why", Type: pages.FieldTextarea, Label: "Why"}}},
+		approval,
+	})
+	if err != nil {
+		return err
+	}
+	h, err := create([]pages.Block{{Type: pages.BlockHTML, HTML: "<h1>Dictation check</h1>"}, approval})
+	if err != nil {
+		return err
+	}
+	l, _, err := st.ShareLink(ctx, p.ID, "you", false)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "html": h.ID, "token": l.Token})
 }
 
 // searchPages is the Pages list's search fixture (pages-search.spec.ts): four

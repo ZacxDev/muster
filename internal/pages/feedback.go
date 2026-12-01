@@ -103,6 +103,12 @@ type FeedbackChrome struct {
 	Mic       string
 	MicNote   string
 	MicScript string
+	// FieldMic is the same recorder's control and note for the page's OWN
+	// text boxes (field_dictate.go): ui's dictate control for
+	// FieldDictateInputID and its note FieldDictateNoteID, drawn hidden in
+	// the shell and driven by the frame's mics. Set exactly when Mic is; the
+	// shell draws it only for a version with no html block (fieldDictation).
+	FieldMic string
 }
 
 // feedbackBarPx is the height of the shell's bottom strip the pill sits in
