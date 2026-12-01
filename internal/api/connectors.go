@@ -606,15 +606,39 @@ func (s *Server) onConnectorRequested(ctx context.Context, g connectors.Grant) {
 		link = officerDecisionCard(officerPushConnectorRequest, ref)
 	}
 	// In order with its withdrawal (push_order.go).
-	s.goNotifyOrdered(requestOwner(ctx), push.EventConnector, RouterNotification{
+	// A request no decision could approve (connectorApprovalRefusal) offers
+	// the phone its Deny alone: an Approve there could only be refused
+	// not_approvable after the unlock and the signature.
+	approvable := !team && s.connectorApprovalRefusal(ctx, g) == nil
+	s.goNotifyOrdered(requestOwner(ctx), push.EventConnector, connectorRequestNotification(g, body, link, team, approvable))
+}
+
+// connectorRequestNotification is pending request g's push: its body and the
+// link its tap opens, sent to the team's managers alone for a team's request.
+//
+// 🔴 A PERSON'S REQUEST CARRIES APPROVE AND DENY for a paired phone
+// (push.ConnectorActions; device_connector_actions.go): the Connectors tab's
+// two buttons, each a signed action. A TEAM's carries none: a manager decides
+// it AS THE TEAM, on the team's page, while a phone acts only as its own
+// owner (its route would answer not_found), so a button could only fail. The
+// browser never sees the actions (push.Payload.Actions is payload v2 only).
+// A person's request that cannot be approved (approvable false:
+// connectorApprovalRefusal refused it) carries Deny alone.
+func connectorRequestNotification(g connectors.Grant, body, link string, team, approvable bool) RouterNotification {
+	var actions []push.V2Action
+	if !team {
+		actions = push.ConnectorActions(g.ID, approvable)
+	}
+	return RouterNotification{
 		Type:         "connector",
 		ID:           strconv.FormatInt(g.ID, 10),
 		Title:        "Connector request: " + g.AgentName,
 		Body:         body,
 		Tag:          connectorTag(g.ID),
 		Data:         map[string]string{"url": link},
+		Actions:      actions,
 		managersOnly: team,
-	})
+	}
 }
 
 // connectorTag is connector request id's notification tag.
@@ -1144,6 +1168,29 @@ func (e errConnectorMissing) Error() string {
 	return "connector " + e.name + " does not exist; enter a credential for it instead"
 }
 
+// errNoApprovalStores is connectorApprovalRefusal's answer on a server that
+// serves no connector or agent store: nothing there could approve.
+var errNoApprovalStores = errors.New("this server cannot approve connector requests")
+
+// connectorApprovalRefusal is why the owner may not approve grant g under ctx,
+// or nil: its connector does not exist (errConnectorMissing), or
+// refuseGrantApproval refuses it. decideConnectorGrant asks it before an
+// approval, and the request's push asks it to decide whether to offer a
+// phone's Approve (connectorRequestNotification), so the push offers Approve
+// only when, as it is sent, the decision behind it could approve (the tap is
+// still decided at the tap). It FAILS CLOSED: an unreadable agent is a
+// refusal, and so is a server with no connector or agent store to ask (the
+// push then offers Deny alone, and never dereferences a store it lacks).
+func (s *Server) connectorApprovalRefusal(ctx context.Context, g connectors.Grant) error {
+	if s.ext.Connectors == nil || s.ext.Agents == nil {
+		return errNoApprovalStores
+	}
+	if _, err := s.ext.Connectors.GetConnector(ctx, g.Connector); err != nil {
+		return errConnectorMissing{name: g.Connector}
+	}
+	return s.refuseGrantApproval(ctx, g)
+}
+
 // decideConnectorGrant is THE operator decision on pending connector request
 // id: the Connectors tab's Approve / Deny (decideConnectorRequest) and a
 // mirrored session's connector_request_decide (connector_decide_tools.go) both
@@ -1182,10 +1229,7 @@ func (s *Server) decideConnectorGrant(ctx context.Context, id int64, approve boo
 		if err != nil {
 			return connectors.Grant{}, sharedApproval{}, fmt.Errorf("%w: %w", errGrantUnreadable, err)
 		}
-		if _, err := s.ext.Connectors.GetConnector(ctx, g.Connector); err != nil {
-			return g, sharedApproval{}, errConnectorMissing{name: g.Connector}
-		}
-		if err := s.refuseGrantApproval(ctx, g); err != nil {
+		if err := s.connectorApprovalRefusal(ctx, g); err != nil {
 			return g, sharedApproval{}, err
 		}
 		src = connectors.SourceFor(ctx, s.ext.Connectors, g.Connector)
@@ -1207,7 +1251,7 @@ func (s *Server) decideConnectorGrant(ctx context.Context, id int64, approve boo
 	if err != nil {
 		return g, sharedApproval{}, err
 	}
-	s.auditGrant(ctx, g, decisionDetail(approve, via))
+	s.auditGrant(ctx, g, decisionDetail(approve, via)+deviceDecisionNote(ctx))
 	var shared sharedApproval
 	if approve {
 		shared = s.shareApproval(ctx, g, via)

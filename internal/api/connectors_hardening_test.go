@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/connectors"
 )
 
@@ -38,6 +39,17 @@ var connectorOperatorWrites = []string{
 	"POST /ui/connector-grants/{id}/rerun",
 	"POST /ui/connector-requests/{id}/approve",
 	"POST /ui/connector-requests/{id}/deny",
+}
+
+// connectorDeviceWrites is the LEDGER of connector write routes on the DEVICE
+// tier: a paired phone's signed Approve and Deny (device_connector_actions.go).
+// They take a device credential and no cookie, so there is no cross-origin
+// request to refuse; what refuses a session cookie there is the device tier
+// itself (TestTheDeviceTierRefusesEveryOtherCredential walks every
+// routeVias[authz.ViaDevice] route with one), so each must be in that set.
+var connectorDeviceWrites = []string{
+	"POST /api/device/actions/connectors/requests/{id}/approve",
+	"POST /api/device/actions/connectors/requests/{id}/deny",
 }
 
 func registeredConnectorWrites(t *testing.T) []string {
@@ -71,9 +83,22 @@ func concrete(route string) (string, string) {
 // refused on every connector write route, and changes nothing. Muster's own
 // origin (Origin, or Referer when Origin is absent) is admitted.
 func TestConnectorOperatorWritesRefuseCrossOrigin(t *testing.T) {
-	if got := registeredConnectorWrites(t); strings.Join(got, "\n") != strings.Join(connectorOperatorWrites, "\n") {
-		t.Fatalf("the connector write routes changed; update the ledger AND check each is requireOperatorWrite.\n"+
-			"registered:\n%s\nledger:\n%s", strings.Join(got, "\n"), strings.Join(connectorOperatorWrites, "\n"))
+	ledger := append(append([]string{}, connectorOperatorWrites...), connectorDeviceWrites...)
+	sort.Strings(ledger)
+	if got := registeredConnectorWrites(t); strings.Join(got, "\n") != strings.Join(ledger, "\n") {
+		t.Fatalf("the connector write routes changed; update the ledger AND check each is requireOperatorWrite "+
+			"(or, on the device tier, requireDeviceToken).\nregistered:\n%s\nledger:\n%s",
+			strings.Join(got, "\n"), strings.Join(ledger, "\n"))
+	}
+	device := map[string]bool{}
+	for _, r := range routeVias[authz.ViaDevice] {
+		device[r] = true
+	}
+	for _, r := range connectorDeviceWrites {
+		if !device[r] {
+			t.Fatalf("%s is in the device-tier connector ledger but not routeVias[authz.ViaDevice], "+
+				"so no test drives it with a session cookie", r)
+		}
 	}
 	f := newConnFixture(t)
 	id := f.seedAgent(t, "csrf-agent", "csrf-agent-token-0123456789")

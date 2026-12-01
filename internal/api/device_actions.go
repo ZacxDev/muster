@@ -29,6 +29,9 @@ import (
 //       challenge.go). The app signs `message` with its step-up key.
 //   POST /api/device/actions/attention/asks/{id}/answer  {nonce, signature, answer}
 //   POST /api/device/actions/attention/asks/{id}/cancel  {nonce, signature}
+//   POST /api/device/actions/connectors/requests/{id}/approve  {nonce, signature}
+//   POST /api/device/actions/connectors/requests/{id}/deny     {nonce, signature}
+//     (a connector request's Approve and Deny: device_connector_actions.go)
 //
 // 🔴 ONE CORE, TWO DOORS. A verified answer is answerAskFrom — the SAME call
 // the Attention view's form and a session's attention_answer make, under the
@@ -44,8 +47,10 @@ import (
 // The action wire ids this server serves, each naming exactly one route — the
 // app's table (docs/design/android.md, "Action ids"), exact strings.
 const (
-	actionAskAnswer  = push.ActionAskAnswer
-	actionAskDismiss = push.ActionAskDismiss
+	actionAskAnswer        = push.ActionAskAnswer
+	actionAskDismiss       = push.ActionAskDismiss
+	actionConnectorApprove = push.ActionConnectorApprove
+	actionConnectorDeny    = push.ActionConnectorDeny
 )
 
 const (
@@ -53,15 +58,22 @@ const (
 	deviceActionsPrefix  = deviceAPIPrefix + "/actions"
 	deviceAskAnswerRoute = "POST " + deviceActionsPrefix + "/attention/asks/{id}/answer"
 	deviceAskCancelRoute = "POST " + deviceActionsPrefix + "/attention/asks/{id}/cancel"
+	// A connector request's Approve and Deny (device_connector_actions.go).
+	deviceConnectorApproveRoute = "POST " + deviceActionsPrefix + "/connectors/requests/{id}/approve"
+	deviceConnectorDenyRoute    = "POST " + deviceActionsPrefix + "/connectors/requests/{id}/deny"
 )
 
 // deviceActionRoutes is THE LEDGER of signed action routes: wire id → the one
-// route it names. Payload v2 offers only these ids (attentionActions), the mux
+// route it names. Payload v2 offers only these ids (an ask's: attentionNotification;
+// a connector request's: onConnectorRequested), the mux
 // registers exactly these routes, and TestEveryDeviceActionIsARouteAndARow
 // holds both to the design doc's table.
 var deviceActionRoutes = map[string]string{
 	actionAskAnswer:  deviceAskAnswerRoute,
 	actionAskDismiss: deviceAskCancelRoute,
+	// A connector request's Approve and Deny.
+	actionConnectorApprove: deviceConnectorApproveRoute,
+	actionConnectorDeny:    deviceConnectorDenyRoute,
 }
 
 // The machine-readable refusal codes of the signed routes (the `code` of the
@@ -81,12 +93,18 @@ const (
 	// actionCodeNotOperator: a TEAM's question, and the device's owner is not
 	// an operator or a manager of the team now (team sharing 2b.4).
 	actionCodeNotOperator = "not_operator"
+	// actionCodeNotApprovable: a connector request muster will not approve as
+	// it stands (its connector has no credential yet, an officer's or a pool
+	// worker's request the Connectors tab refuses too); the sentence says why.
+	actionCodeNotApprovable = "not_approvable"
 )
 
 func (s *Server) registerDeviceActionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+deviceChallengePath, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceChallenge), "challenge"))
 	mux.HandleFunc(deviceAskAnswerRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceAskAnswer), "signed action"))
 	mux.HandleFunc(deviceAskCancelRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceAskCancel), "signed action"))
+	mux.HandleFunc(deviceConnectorApproveRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorApprove), "signed action"))
+	mux.HandleFunc(deviceConnectorDenyRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorDeny), "signed action"))
 }
 
 // actionRefuse answers a refused signed request: {error, code}.
@@ -104,7 +122,10 @@ func (s *Server) actionRefuse(w http.ResponseWriter, status int, code, msg strin
 // that never arrived is the absence of its line.
 //
 //	devices: challenge outcome=ok action=ask_answer ask=41 device=3 owner=7 status=200 in=12ms
+//	devices: signed action outcome=ok action=connector_approve request=17 device=3 owner=7 status=200 in=40ms
 //
+// The target is named for what it is: `ask=` for an ask's action (and for a
+// line whose action is not known yet), `request=` for a connector request's.
 // outcome is the route's refusal code (the actionCode* values the app
 // branches on), "ok", "bad_token" for a credential requireDeviceToken
 // refused, or "status_<n>" for any other answer. 🔴 NOTHING THE REQUEST
@@ -189,8 +210,12 @@ func (s *Server) logDeviceRoute(next http.HandlerFunc, route string) http.Handle
 		if action == "" {
 			action = "-"
 		}
-		s.logger.Printf("devices: %s outcome=%s action=%s ask=%d device=%d owner=%d status=%d in=%dms",
-			route, outcome, action, lw.note.ask, lw.note.device, lw.note.owner, status, time.Since(start).Milliseconds())
+		key := "ask"
+		if isConnectorAction(action) {
+			key = "request"
+		}
+		s.logger.Printf("devices: %s outcome=%s action=%s %s=%d device=%d owner=%d status=%d in=%dms",
+			route, outcome, action, key, lw.note.ask, lw.note.device, lw.note.owner, status, time.Since(start).Milliseconds())
 	}
 }
 
@@ -244,7 +269,7 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 	noteDeviceRequest(w, r, body.Action, 0)
 	target, err := strconv.ParseInt(body.Target, 10, 64)
 	if err != nil || target <= 0 || strconv.FormatInt(target, 10) != body.Target {
-		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target is an ask's id")
+		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target is an id: an ask's, or a connector request's")
 		return
 	}
 	noteDeviceRequest(w, r, "", target)
@@ -280,9 +305,18 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 	// A step-up confirmation card (host_stepup.go): the card's own text, so
 	// the phone's prompt shows what a Confirm (or Refuse) of it decides —
 	// the one-tap confirm from its notification. Display only: the challenge
-	// and the action are the same as for any ask.
-	if q := s.stepUpCardConfirms(r.Context(), body.Target); q != "" {
-		out["confirms"] = q
+	// and the action are the same as for any ask. 🔴 AN ASK'S ACTION ONLY: a
+	// connector request's id is another sequence, and the same number may
+	// name a card. A connector request's challenge carries the request
+	// instead (connectorRequestConfirms), display only too.
+	confirms := ""
+	if isConnectorAction(body.Action) {
+		confirms = s.connectorRequestConfirms(r.Context(), target)
+	} else {
+		confirms = s.stepUpCardConfirms(r.Context(), body.Target)
+	}
+	if confirms != "" {
+		out["confirms"] = confirms
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -299,6 +333,14 @@ const maxDeviceActionBody = attention.MaxAnswerRunes*12 + 4<<10
 // with text (nil for none). It reports false, the request answered, on any
 // refusal; on success, the challenge it verified (for RecordAction).
 func (s *Server) deviceAskAction(w http.ResponseWriter, r *http.Request, action string, body any, nonce, sig *string, text func() []byte) (int64, devices.Challenge, bool) {
+	return s.deviceSignedAction(w, r, action, "question", body, nonce, sig, text)
+}
+
+// deviceSignedAction is every signed action's common half (deviceAskAction is
+// an ask's): the body, the target's id from the path ({id}), the challenge
+// spent and the signature verified for action with text. noun names the
+// target in the refusal of an id that is not one ("no such question").
+func (s *Server) deviceSignedAction(w http.ResponseWriter, r *http.Request, action, noun string, body any, nonce, sig *string, text func() []byte) (int64, devices.Challenge, bool) {
 	pathID, _ := askIDParam(r)
 	noteDeviceRequest(w, r, action, pathID)
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxDeviceActionBody)).Decode(body); err != nil {
@@ -307,7 +349,7 @@ func (s *Server) deviceAskAction(w http.ResponseWriter, r *http.Request, action 
 	}
 	id, ok := askIDParam(r)
 	if !ok {
-		s.actionRefuse(w, http.StatusNotFound, actionCodeNotFound, "no such question")
+		s.actionRefuse(w, http.StatusNotFound, actionCodeNotFound, "no such "+noun)
 		return 0, devices.Challenge{}, false
 	}
 	sigBytes, err := devices.DecodeSignature(*sig)
@@ -320,11 +362,11 @@ func (s *Server) deviceAskAction(w http.ResponseWriter, r *http.Request, action 
 	if err := s.ext.Devices.SpendChallenge(r.Context(), *nonce, c, sigBytes, s.ext.AllowPINKeys); err != nil {
 		if s.challengeRefusal(w, err) {
 			if !errors.Is(err, devices.ErrBadToken) {
-				s.logger.Printf("devices: device %d %s on ask %d refused: %v", d.ID, action, id, err)
+				s.logger.Printf("devices: device %d %s on %s %d refused: %v", d.ID, action, noun, id, err)
 			}
 			return 0, devices.Challenge{}, false
 		}
-		s.logger.Printf("devices: device %d %s on ask %d: %v", d.ID, action, id, err)
+		s.logger.Printf("devices: device %d %s on %s %d: %v", d.ID, action, noun, id, err)
 		s.actionRefuse(w, http.StatusInternalServerError, actionCodeFailed, "the action could not be checked")
 		return 0, devices.Challenge{}, false
 	}

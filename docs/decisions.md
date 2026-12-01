@@ -278,6 +278,29 @@ The web service worker still offers no buttons.
   (`answerAskFrom`), under the device owner's principal; the only difference
   is the `device.action` audit row, written after the action with its outcome.
 
+## A phone approves or denies a connector request with a signed action
+
+A connector request's notification on a paired phone carries **Approve** and
+**Deny** (operator request: "swipe down on the notification and confirm it in
+one tap"). One tap, then the phone's step-up prompt, decides it.
+
+- **Same rule as the asks.** Both are signed by the step-up key over a
+  challenge bound to the action and the request, single use, two minutes;
+  Deny too, though the web's Deny needs no fresh sign-in
+  ([design/android.md](design/android.md#which-actions-are-gated)).
+- **The first gated web route with a phone twin.** The web's Approve needs a
+  sign-in from the last 12 hours. On the phone the verified signature is that
+  one action's fresh proof, made at the moment it verified: a new freshness
+  source, scoped to the single action it was signed for. It makes no sign-in
+  fresh and opens nothing else.
+- **One core.** The tap is the Connectors tab's own decision
+  (`decideConnectorGrant`), under the device owner's principal, shared approval
+  included. The connector audit line names the phone, and the `device.action`
+  row records the outcome.
+- **A person's requests only.** A team agent's request goes to the team's
+  managers without buttons: a manager decides it as the team, on the team's
+  page, and a phone acts only as its own owner.
+
 ## The message box must not fail silently, or deliver twice
 
 On a phone behind an auth proxy, a script's `fetch` can get a sign-in redirect
