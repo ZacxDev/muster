@@ -2679,10 +2679,11 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 						"runs every tool with no permission prompt and keeps public egress, GitHub grant or not; an "+
 						"injected command could send its Claude token, %s or a connector token to any public host. "+
 						"Applied when an agent's spec is applied (dispatch, Start, reapply); running agents keep the "+
-						"mode they were started with until then.", envAgentCCBypassTasks, agentspec.EnvToken)
+						"mode they were started with until then, and leaving the bypass means destroying and "+
+						"recreating the agent.", envAgentCCBypassTasks, agentspec.EnvToken)
 				} else {
-					line += fmt.Sprintf(" Task agent bypass: OFF (%s unset): task agents keep permission prompts; "+
-						"leaving the bypass means destroying and recreating the agent.", envAgentCCBypassTasks)
+					line += fmt.Sprintf(" Task agent bypass: OFF (%s unset): task agents keep permission prompts.",
+						envAgentCCBypassTasks)
 				}
 				// Private-repository pools, in both states: which pools clone and fetch
 				// with a deploy key (names of the pool, repository and Secret only —

@@ -614,10 +614,9 @@ const (
 	// the chief's posture. 🔴 Operator decision, the same accepted risk as the
 	// chief's: text the agent reads could inject a command that sends its
 	// Claude setup-token, MUSTER_HOOK_TOKEN or a connector token to any public
-	// HTTPS host; a GitHub grant does NOT exclude an agent. Read by
-	// parseStrictFlag: 1/true/yes/on or 0/false/no/off (any case), unset is
-	// off, anything else refuses to boot. Refused at boot without the
-	// claude-code kind.
+	// HTTPS host; a GitHub grant does NOT exclude an agent. Read by envFlag:
+	// only 1/true/yes/on (any case) turns it on; anything else is off.
+	// Refused at boot on without the claude-code kind.
 	envAgentCCBypassTasks = "MUSTER_AGENT_CC_BYPASS_TASKS"
 
 	// envAgentCCPoolDeployKeys gives worker pools a PRIVATE repository: a comma
@@ -1379,11 +1378,9 @@ type config struct {
 	// trimmed, in order, LOWER-CASED (pool names are lower-case only, so
 	// "Pr-Review" names the pool "pr-review"). Empty is none.
 	AgentCCBypassPools []string
-	// AgentCCBypassTasks is MUSTER_AGENT_CC_BYPASS_TASKS read by
-	// parseStrictFlag; AgentCCBypassTasksErr is its refusal of a value that is
-	// not a boolean, reported by validateClaudeCodeKind.
-	AgentCCBypassTasks    bool
-	AgentCCBypassTasksErr error
+	// AgentCCBypassTasks is MUSTER_AGENT_CC_BYPASS_TASKS read by envFlag
+	// (fail-closed: only an explicit affirmative turns it on).
+	AgentCCBypassTasks bool
 	// AgentCCPoolDeployKeys is MUSTER_AGENT_CC_POOL_DEPLOY_KEYS parsed
 	// (parsePoolDeployKeys): pool -> its repository and deploy-key Secret. nil is
 	// none. AgentCCPoolDeployKeysErr is the parse's refusal, reported by
@@ -1760,20 +1757,6 @@ func parseOwnerIDs(v string) (map[int64]bool, error) {
 	return out, nil
 }
 
-// parseStrictFlag is envFlag for a setting where a misspelling must not read as
-// OFF (or ON) silently: 1/true/yes/on is true, unset and 0/false/no/off are
-// false (any case, trimmed), and anything else is an error naming the variable.
-func parseStrictFlag(getenv func(string) string, name string) (bool, error) {
-	switch v := strings.ToLower(strings.TrimSpace(getenv(name))); v {
-	case "1", "true", "yes", "on":
-		return true, nil
-	case "", "0", "false", "no", "off":
-		return false, nil
-	default:
-		return false, fmt.Errorf("invalid %s %q: want 1/true/yes/on or 0/false/no/off (unset is off)", name, v)
-	}
-}
-
 // envFlag reads a boolean env switch. Anything other than an explicit
 // affirmative is FALSE — an unset, empty or misspelled value must never arm
 // something, and a permissive parse is how a typo turns into an armed surface.
@@ -1888,7 +1871,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		AgentNetpolFromLabels:     strings.TrimSpace(getenv(envAgentNetpolFromLabels)),
 	}
 	c.AgentCCPoolDeployKeys, c.AgentCCPoolDeployKeysErr = parsePoolDeployKeys(getenv(envAgentCCPoolDeployKeys))
-	c.AgentCCBypassTasks, c.AgentCCBypassTasksErr = parseStrictFlag(getenv, envAgentCCBypassTasks)
+	c.AgentCCBypassTasks = envFlag(getenv, envAgentCCBypassTasks)
 	c.AgentCCEgressLockedPools = splitList(getenv(envAgentCCEgressLockedPools))
 	if len(c.AgentCCAccountNames) > 0 {
 		c.AgentCCTokens = make(map[string]string, len(c.AgentCCAccountNames))
@@ -3631,9 +3614,6 @@ func (c config) ccPoolLimits() ccpool.Limits {
 // validateClaudeCodeKind checks the claude-code kind's own settings: refused
 // while the kind is off (an armed switch), required while it is on.
 func (c config) validateClaudeCodeKind() error {
-	if c.AgentCCBypassTasksErr != nil {
-		return c.AgentCCBypassTasksErr
-	}
 	if !c.claudeCodeEnabled() {
 		if c.AgentCCBypassTasks {
 			return fmt.Errorf("%s is on but %s does not include %s: there are no Claude Code task agents for it to "+
