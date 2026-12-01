@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/provision"
 )
 
@@ -302,6 +303,10 @@ type ClaudeCodeConfig struct {
 	// permissions bypassed (MUSTER_AGENT_CC_BYPASS_POOLS): see [JobBypassListed].
 	// Empty is none, the default.
 	BypassPools []string
+	// BypassTasks gives every ordinary task agent the unlocked session bypass
+	// (MUSTER_AGENT_CC_BYPASS_TASKS): see [TaskBypassEligible] and
+	// [ClaudeCodeSession.TaskBypass]. False, the default, gives it to none.
+	BypassTasks bool
 	// PoolDeployKeys maps a worker pool's name to the read-only deploy key its
 	// workers clone and fetch their PRIVATE repository with
 	// (MUSTER_AGENT_CC_POOL_DEPLOY_KEYS): see [PoolDeployKeyFor]. A pool with no
@@ -462,6 +467,39 @@ func JobBypassListed(a agents.Agent, cfg Config) bool {
 		return false
 	}
 	return slices.Contains(cc.BypassPools, a.WorkerPool)
+}
+
+// TaskBypassEligible reports whether agent a may run with the task agents'
+// unlocked session bypass ([ClaudeCodeSession.TaskBypass]): the deployment
+// turned it on (ClaudeCodeConfig.BypassTasks, MUSTER_AGENT_CC_BYPASS_TASKS),
+// the instance is a pod this binary confines (not the Compose container), the
+// agent is in NO worker pool, is not a chief, and its name does not carry the
+// officer-instance prefix (officers.InstanceNamePrefix, reserved by that
+// package for officer instances).
+//
+// 🔴 THE NAME CHECK IS THE FAIL-CLOSED HALF OF "NOT AN OFFICER". The provisioner
+// also skips any agent its officer session source answers for, but that source
+// reads an in-memory roster: an orphaned instance row, a roster a few seconds
+// stale, an officer dropped from the database or an owner mismatch would make
+// an officer instance look like a task agent — and give it the UNLOCKED bypass
+// instead of its locked one. The reserved prefix is on the row, so it holds
+// whatever the roster says. Build also refuses TaskBypass beside the officer's
+// BypassPermissions.
+//
+// 🔴 A GITHUB GRANT DOES NOT EXCLUDE AN AGENT HERE, unlike the job-lane bypass
+// (Options.JobBypassVeto). Operator decision: an agent holding a connector
+// grant that reaches GitHub gets the bypass too, and the risk that an injected
+// command sends the pod's credentials out is accepted, as for the chief.
+//
+// Like [JobBypassListed] it is read when the spec is built (dispatch, Start,
+// reapply): a change to the setting reaches a running agent at its next
+// Stop -> Start.
+func TaskBypassEligible(a agents.Agent, cfg Config) bool {
+	cc := cfg.ClaudeCode
+	if cc == nil || !cc.BypassTasks || cfg.ComposeContainer {
+		return false
+	}
+	return a.WorkerPool == "" && !agents.IsChiefName(a.Name) && !strings.HasPrefix(a.Name, officers.InstanceNamePrefix)
 }
 
 // ccImage is the image a claude-code pod runs: the session's own (an officer's
@@ -653,6 +691,16 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 				"tools are ComposeChiefAllowedMCPTools alone: the chief's bypass is not offered there", a.Name)
 		}
 	}
+	// The task agents' unlocked bypass (ClaudeCodeSession.TaskBypass): only an
+	// agent TaskBypassEligible names, and never beside another bypass — an
+	// officer's BypassPermissions must keep its lock, and the chief has its own.
+	if opts.ClaudeCodeSession.TaskBypass {
+		if !TaskBypassEligible(a, cfg) || opts.ClaudeCodeSession.BypassPermissions || opts.ClaudeCodeSession.ChiefBypass {
+			return provision.Spec{}, fmt.Errorf("agentspec: agent %q asks for the task agents' bypass (every tool, no "+
+				"prompt, public egress kept), which only an unpooled, non-chief, non-officer agent may have, and only "+
+				"with ClaudeCodeConfig.BypassTasks on (MUSTER_AGENT_CC_BYPASS_TASKS)", a.Name)
+		}
+	}
 	// The agent's own session settings (podagent/session.go), only when set:
 	// an agent without them keeps the spec — and so the fingerprint — it had.
 	// The Compose chief: exactly its read and route tools pre-allowed
@@ -683,9 +731,9 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		}
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvModel, Value: m})
 	}
-	// The officer's bypass (locked) or the chief's (not): the same pod
-	// variable either way; only EgressLocked differs.
-	if opts.ClaudeCodeSession.BypassPermissions || opts.ClaudeCodeSession.ChiefBypass {
+	// The officer's bypass (locked), the chief's or a task agent's (not): the
+	// same pod variable every way; only EgressLocked differs.
+	if opts.ClaudeCodeSession.BypassPermissions || opts.ClaudeCodeSession.ChiefBypass || opts.ClaudeCodeSession.TaskBypass {
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvPermissionMode, Value: podagent.PermissionModeBypass})
 	}
 	if opts.ClaudeCodeSession.HQMCP {

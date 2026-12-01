@@ -458,7 +458,8 @@ func (a *Adapter) lockAgent(agentID int64) func() {
 // session settings (agentspec.ClaudeCodeSession). internal/api's officer
 // runtime is the one caller: an officer instance's own tools pre-allowed, its
 // configured model and every tool allowed (BypassPermissions); every other
-// agent answers ok=false.
+// agent answers ok=false. An agent it answers for is never given the task
+// agents' bypass (agentspec.ClaudeCodeSession.TaskBypass).
 func (a *Adapter) UseClaudeCodeSession(f func(agents.Agent) (agentspec.ClaudeCodeSession, bool)) {
 	a.ccSession = f
 }
@@ -1491,10 +1492,19 @@ func (a *Adapter) buildSpec(ctx context.Context, ag agents.Agent) (provision.Spe
 func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, jobBypassVeto string, route bool, team string, sections []agentspec.PluginSection) (provision.Spec, error) {
 	if !agents.IsChiefName(ag.Name) {
 		opts := agentspec.Options{JobBypassVeto: jobBypassVeto}
+		officer := false
 		if a.ccSession != nil {
 			if sess, ok := a.ccSession(ag); ok {
-				opts.ClaudeCodeSession = sess
+				opts.ClaudeCodeSession, officer = sess, true
 			}
+		}
+		// TaskBypass: an ordinary task agent (no session source answered for
+		// it, so not an officer instance; unpooled; not a chief) runs every tool
+		// with no permission prompt and public egress kept, when the deployment
+		// opted in (MUSTER_AGENT_CC_BYPASS_TASKS; operator decision, the same
+		// accepted risk as the chief's). A GitHub grant does not veto it.
+		if !officer && agentspec.TaskBypassEligible(ag, cfg) {
+			opts.ClaudeCodeSession.TaskBypass = true
 		}
 		return agentspec.Build(ag, cfg, opts)
 	}

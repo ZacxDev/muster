@@ -13,8 +13,9 @@ import (
 
 // THE CHIEF'S BYPASS, AT THE SEAM (operator decision, PR #626): the
 // claude-code chief runs every tool with no permission prompt and KEEPS public
-// egress — the one exception to "no bypass without the egress lock"
-// (agentspec.ClaudeCodeSession.EgressLocked). Read from BUILT specs; the
+// egress — one of the two exceptions to "no bypass without the egress lock"
+// (agentspec.ClaudeCodeSession.EgressLocked); the other is an ordinary task
+// agent with MUSTER_AGENT_CC_BYPASS_TASKS on (task_bypass_test.go). Read from BUILT specs; the
 // variable and its value are spelled literally, so a mutant renaming either
 // constant fails here.
 
@@ -34,64 +35,76 @@ func specLocked(spec provision.Spec) bool {
 	return len(spec.Network.PublicEgressTCPPorts) == 0 && spec.Network.NoClusterDNS
 }
 
-// TestBypassWithoutTheLockIsExactlyTheClaudeCodeChief asserts the three sets
-// over the four agent shapes — the claude-code chief, a dispatched worker, an
-// officer instance (a session source answering with the officer runtime's
-// shape) and the Compose chief:
+// TestBypassWithoutTheLockIsExactlyTheChiefAndOptedInTaskAgents asserts the
+// three sets over the five agent shapes — the claude-code chief, a dispatched
+// (unpooled) task agent, a pooled worker, an officer instance (a session
+// source answering with the officer runtime's shape) and the Compose chief —
+// with MUSTER_AGENT_CC_BYPASS_TASKS off and on:
 //
-//   - bypassed (CCD_PERMISSION_MODE=bypassPermissions) = {chief, officer};
-//   - egress-locked = {officer};
-//   - so bypassed WITHOUT the lock = {chief}, exactly.
+//   - off: bypassed (CCD_PERMISSION_MODE=bypassPermissions) = {chief, officer};
+//     egress-locked = {officer}; bypassed WITHOUT the lock = {chief};
+//   - on: bypassed = {chief, task, officer}; egress-locked = {officer};
+//     bypassed WITHOUT the lock = {chief, task}.
 //
-// The worker and the Compose chief are in neither. Each set fails if it GROWS
-// or SHRINKS.
-func TestBypassWithoutTheLockIsExactlyTheClaudeCodeChief(t *testing.T) {
+// The pooled worker and the Compose chief are in neither, in both states.
+// Each set fails if it GROWS or SHRINKS.
+func TestBypassWithoutTheLockIsExactlyTheChiefAndOptedInTaskAgents(t *testing.T) {
 	officer := ccRow("officer-triage-example-web-1")
-	var bypassed, locked, unlockedBypass []string
-	for _, shape := range []string{"chief", "worker", "officer", "compose-chief"} {
-		cfg := ccSpecConfig()
-		row := ccRow(agents.ChiefName)
-		switch shape {
-		case "worker":
-			row = ccRow("plain-worker")
-		case "officer":
-			row = officer
-		case "compose-chief":
-			cfg.ComposeContainer = true
-		}
-		a := adapterWith(t, cfg, row)
-		a.UseClaudeCodeSession(func(ag agents.Agent) (agentspec.ClaudeCodeSession, bool) {
-			if ag.Name == officer.Name {
-				return agentspec.ClaudeCodeSession{AllowMCPTools: []string{"officer_brief"}, BypassPermissions: true,
-					DisableAutoMemory: true}, true
+	for _, tasks := range []bool{false, true} {
+		var bypassed, locked, unlockedBypass []string
+		for _, shape := range []string{"chief", "task", "pooled", "officer", "compose-chief"} {
+			cfg := ccSpecConfig()
+			cfg.ClaudeCode.BypassTasks = tasks
+			row := ccRow(agents.ChiefName)
+			switch shape {
+			case "task":
+				row = ccRow("plain-worker")
+			case "pooled":
+				row = ccRow("pool-worker-2")
+				row.WorkerPool = "builds"
+			case "officer":
+				row = officer
+			case "compose-chief":
+				cfg.ComposeContainer = true
 			}
-			return agentspec.ClaudeCodeSession{}, false
-		})
-		spec, err := a.buildSpec(context.Background(), row)
-		if err != nil {
-			t.Fatalf("%s: %v", shape, err)
+			a := adapterWith(t, cfg, row)
+			a.UseClaudeCodeSession(func(ag agents.Agent) (agentspec.ClaudeCodeSession, bool) {
+				if ag.Name == officer.Name {
+					return agentspec.ClaudeCodeSession{AllowMCPTools: []string{"officer_brief"}, BypassPermissions: true,
+						DisableAutoMemory: true}, true
+				}
+				return agentspec.ClaudeCodeSession{}, false
+			})
+			spec, err := a.buildSpec(context.Background(), row)
+			if err != nil {
+				t.Fatalf("tasks=%v %s: %v", tasks, shape, err)
+			}
+			b, l := specBypassed(t, spec), specLocked(spec)
+			if b {
+				bypassed = append(bypassed, shape)
+			}
+			if l {
+				locked = append(locked, shape)
+			}
+			if b && !l {
+				unlockedBypass = append(unlockedBypass, shape)
+			}
 		}
-		b, l := specBypassed(t, spec), specLocked(spec)
-		if b {
-			bypassed = append(bypassed, shape)
+		wantBypassed, wantUnlocked := []string{"chief", "officer"}, []string{"chief"}
+		if tasks {
+			wantBypassed, wantUnlocked = []string{"chief", "task", "officer"}, []string{"chief", "task"}
 		}
-		if l {
-			locked = append(locked, shape)
-		}
-		if b && !l {
-			unlockedBypass = append(unlockedBypass, shape)
-		}
-	}
-	for _, c := range []struct {
-		name      string
-		got, want []string
-	}{
-		{"bypassed", bypassed, []string{"chief", "officer"}},
-		{"egress-locked", locked, []string{"officer"}},
-		{"bypassed without the lock", unlockedBypass, []string{"chief"}},
-	} {
-		if !slices.Equal(c.got, c.want) {
-			t.Errorf("%s specs = %v, want exactly %v", c.name, c.got, c.want)
+		for _, c := range []struct {
+			name      string
+			got, want []string
+		}{
+			{"bypassed", bypassed, wantBypassed},
+			{"egress-locked", locked, []string{"officer"}},
+			{"bypassed without the lock", unlockedBypass, wantUnlocked},
+		} {
+			if !slices.Equal(c.got, c.want) {
+				t.Errorf("MUSTER_AGENT_CC_BYPASS_TASKS=%v: %s specs = %v, want exactly %v", tasks, c.name, c.got, c.want)
+			}
 		}
 	}
 }

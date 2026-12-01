@@ -35,7 +35,9 @@ import (
 // watches, and reads its repository with git/curl through the proxy — and for
 // the claude-code chief (agentspec.ClaudeCodeSession.ChiefBypass, operator
 // decision, PR #626), whose unanswered prompt would hang it at a terminal
-// nobody watches. The officer's pod is egress-locked; the chief's is not.
+// nobody watches — and, with MUSTER_AGENT_CC_BYPASS_TASKS on, for an ordinary
+// task agent (agentspec.ClaudeCodeSession.TaskBypass), for the same reason.
+// The officer's pod is egress-locked; the chief's and a task agent's are not.
 // ---------------------------------------------------------------------------
 
 const (
