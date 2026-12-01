@@ -1968,7 +1968,11 @@ challenge route and to each signed action route, whatever its outcome:
 ```
 devices: challenge outcome=ok action=ask_answer ask=41 device=3 owner=7 status=200 in=12ms
 devices: signed action outcome=not_open action=ask_answer ask=41 device=3 owner=7 status=409 in=30ms
+devices: signed action outcome=ok action=connector_approve request=17 device=3 owner=7 status=200 in=40ms
 ```
+
+A connector request's Approve or Deny names its target `request=`, an ask's
+action `ask=`.
 
 `outcome` is the route's refusal code (`challenge_expired`, `bad_signature`,
 `not_open`, `not_operator` …), `ok`, `bad_token` for a credential the route

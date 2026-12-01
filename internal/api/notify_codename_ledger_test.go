@@ -40,7 +40,7 @@ var noCodenameFirst = map[string]string{
 	"chief_owner_release.go Server.applyGateRelease":         "a task's gate: names a task, not a session",
 	"chief_reply_push.go Server.chiefReplied":                "the chief's reply: the chief's chat has no tmux window",
 	"team_dispatch.go Server.pushTeamDispatch":               "a team's agent start: names a person, a team and an agent; an agent has no tmux window",
-	"connectors.go Server.onConnectorRequested":              "a connector request: names a connector",
+	"connectors.go connectorRequestNotification":             "a connector request: names a connector",
 	"officer_cap_hold.go Server.officerCapHoldNotice":        "an officer's pool: names an officer",
 	"officer_autorestart.go Server.officerAutoRestartNotice": "an officer's instance held in error: names an officer and its instance",
 	"officer_cap_hold.go Server.officerBudgetNotice":         "an officer's daily budget: names an officer",

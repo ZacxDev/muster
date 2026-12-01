@@ -438,7 +438,10 @@ same line goes to muster-server's log. The row is the officer owner's.
     ([above](#the-llm-proxy))
 - **For you:** `/connectors`, plus the request cards at
   `/ui/connector-requests/*`. A pending request also sends a `connector` push
-  notification ([push.md](push.md)).
+  notification ([push.md](push.md)). On a paired phone it carries **Approve**
+  and **Deny**: one tap, then the phone's step-up prompt, makes the same
+  decision as the card (`/api/device/actions/connectors/requests/{id}/approve`
+  and `/deny`, [design/android.md](design/android.md#the-signed-connector-actions-as-built)).
 - **For you, from your own mirrored Claude Code sessions** (`POST
   /mirror/mcp`, [below](#deciding-a-request-from-your-own-session)): the
   `connector_requests_list` and `connector_request_decide` tools.

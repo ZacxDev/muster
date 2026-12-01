@@ -606,15 +606,33 @@ func (s *Server) onConnectorRequested(ctx context.Context, g connectors.Grant) {
 		link = officerDecisionCard(officerPushConnectorRequest, ref)
 	}
 	// In order with its withdrawal (push_order.go).
-	s.goNotifyOrdered(requestOwner(ctx), push.EventConnector, RouterNotification{
+	s.goNotifyOrdered(requestOwner(ctx), push.EventConnector, connectorRequestNotification(g, body, link, team))
+}
+
+// connectorRequestNotification is pending request g's push: its body and the
+// link its tap opens, sent to the team's managers alone for a team's request.
+//
+// 🔴 A PERSON'S REQUEST CARRIES APPROVE AND DENY for a paired phone
+// (push.ConnectorActions; device_connector_actions.go): the Connectors tab's
+// two buttons, each a signed action. A TEAM's carries none: a manager decides
+// it AS THE TEAM, on the team's page, while a phone acts only as its own
+// owner (its route would answer not_found), so a button could only fail. The
+// browser never sees the actions (push.Payload.Actions is payload v2 only).
+func connectorRequestNotification(g connectors.Grant, body, link string, team bool) RouterNotification {
+	var actions []push.V2Action
+	if !team {
+		actions = push.ConnectorActions(g.ID)
+	}
+	return RouterNotification{
 		Type:         "connector",
 		ID:           strconv.FormatInt(g.ID, 10),
 		Title:        "Connector request: " + g.AgentName,
 		Body:         body,
 		Tag:          connectorTag(g.ID),
 		Data:         map[string]string{"url": link},
+		Actions:      actions,
 		managersOnly: team,
-	})
+	}
 }
 
 // connectorTag is connector request id's notification tag.
@@ -1207,7 +1225,7 @@ func (s *Server) decideConnectorGrant(ctx context.Context, id int64, approve boo
 	if err != nil {
 		return g, sharedApproval{}, err
 	}
-	s.auditGrant(ctx, g, decisionDetail(approve, via))
+	s.auditGrant(ctx, g, decisionDetail(approve, via)+deviceDecisionNote(ctx))
 	var shared sharedApproval
 	if approve {
 		shared = s.shareApproval(ctx, g, via)

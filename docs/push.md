@@ -444,6 +444,16 @@ as **payload v2**:
   ([what a card shows](mirroring.md#what-a-card-shows)). A
   browser's notification of it has no buttons that decide anything: a tap
   opens muster.
+- A **connector request** (`connector`, an agent asking for a connector) carries
+  `actions` too: `connector_approve` (**Approve**) and `connector_deny`
+  (**Deny**), each with its `label` and the request's id as `target`. A tap
+  asks for the step-up prompt, which shows who asks for which connector, and
+  the signed action is the Connectors tab's own Approve or Deny
+  ([design/android.md](design/android.md#the-signed-connector-actions-as-built)).
+  Only a person's request carries them: a team agent's goes to the team's
+  managers with none, since a manager decides it as the team, on the team's
+  page. An app that does not know the ids draws no buttons for them, and the
+  notification still opens the request's card.
 - A [notice](attention.md#notices) (a live chief nudge) is an `attention` push
   with **no** `ask` and **no** `actions`: its title names where the session is
   (`<where> may be waiting on you`, [attention.md](attention.md#how-a-window-is-named)), its body the session's
@@ -465,8 +475,9 @@ as **payload v2**:
   nothing. Phones always get it; Safari browsers are still spared it.
 - Which payload a device gets depends on the kind recorded with its
   subscription, not on its push host.
-- There are no `actions`, `conv` or `state` fields yet. They come with the
-  phases that add the routes and the widgets that use them.
+- `actions` are sent only for an ask and a connector request (above). There
+  are no `conv` or `state` fields yet: they come with the phases that add the
+  widgets that use them.
 - ⚠ **ntfy does not check VAPID** on UnifiedPush (`up*`) topics, so anyone who
   learns a phone's endpoint can publish to it. The app's rule of dropping every
   message it cannot decrypt is the **only** check that a message came from

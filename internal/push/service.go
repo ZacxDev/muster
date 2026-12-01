@@ -38,6 +38,10 @@ type Payload struct {
 	// AskActions: the server routes the signed ask actions, so payload v2
 	// offers them (PayloadV2.Actions). Payload v2 only.
 	AskActions bool `json:"-"`
+	// Actions are signed actions that are not an ask's (a connector request's
+	// Approve and Deny, ConnectorActions): payload v2 carries them as they
+	// are. Payload v2 only; never set together with Ask.
+	Actions []V2Action `json:"-"`
 	// Icon is the notification's icon URL: the instance logo's 192 px icon
 	// when one is set, muster's own otherwise (internal/api sendPush stamps
 	// it; docs/branding.md). The service worker draws it, falling back to
@@ -95,7 +99,8 @@ type PayloadV2 struct {
 	// Update: replace the notification shown under Tag without alerting again
 	// (NotificationCompat's setOnlyAlertOnce); absent for a new one.
 	Update bool `json:"update,omitempty"`
-	// Actions are the ask's signed actions (see above); none otherwise.
+	// Actions are the ask's signed actions (see above), or a connector
+	// request's Approve and Deny (ConnectorActions); none otherwise.
 	Actions []V2Action `json:"actions,omitempty"`
 }
 
@@ -105,7 +110,21 @@ type PayloadV2 struct {
 const (
 	ActionAskAnswer  = "ask_answer"
 	ActionAskDismiss = "ask_dismiss"
+	// ActionConnectorApprove and ActionConnectorDeny are a pending connector
+	// request's Approve and Deny (the Connectors tab's two buttons).
+	ActionConnectorApprove = "connector_approve"
+	ActionConnectorDeny    = "connector_deny"
 )
+
+// ConnectorActions is pending connector request id's buttons: Approve, then
+// Deny, each a signed action whose target is the request's id (the route's
+// {id}, and the push's own `id`). They carry no text: the challenge binds the
+// action and the request, and the phone's prompt shows the request muster
+// hands back with the challenge.
+func ConnectorActions(id int64) []V2Action {
+	t := strconv.FormatInt(id, 10)
+	return []V2Action{{ID: ActionConnectorApprove, Label: "Approve", Target: t}, {ID: ActionConnectorDeny, Label: "Deny", Target: t}}
+}
 
 // V2Action is one notification button. ID is a wire id; Target the ask's id
 // (the route's {id}). An ask_answer button that sends a chip names it BY INDEX
@@ -247,6 +266,8 @@ func (p Payload) V2() PayloadV2 {
 		if p.AskActions {
 			v.Actions = askActions(v.Ask)
 		}
+	} else if len(p.Actions) > 0 {
+		v.Actions = append([]V2Action(nil), p.Actions...)
 	}
 	return v
 }

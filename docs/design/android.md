@@ -707,6 +707,8 @@ confirmed.
 | Dismiss an ask | `POST /attention/asks/{id}/cancel` | none | biometric signature |
 | Message an agent | `POST /agents/{name}/send` | none | biometric signature |
 | Queue into a mirrored window | `POST /send-queue` | fresh sign-in (12 h) | biometric signature |
+| Approve a connector request | `POST /ui/connector-requests/{id}/approve` | fresh sign-in (12 h) | biometric signature |
+| Deny a connector request | `POST /ui/connector-requests/{id}/deny` | none | biometric signature |
 
 **Decided by the operator: one rule. Every action that changes server state
 is signed.** The operator chose biometric gating for the phone's actions, and
@@ -734,14 +736,18 @@ cannot clash. The app refuses the bare verbs (`cancel`, `answer`, `approve`)
 | `draft_approve` | `/api/device/actions/plugins/drafts/{id}/approve` |
 | `draft_reject` | `/api/device/actions/plugins/drafts/{id}/reject` |
 | `agent_send` | `/api/device/actions/agents/{name}/send` |
+| `connector_approve` | `/api/device/actions/connectors/requests/{id}/approve` |
+| `connector_deny` | `/api/device/actions/connectors/requests/{id}/deny` |
 
 ### The signed ask actions, as built
 
 The first signed actions muster serves are an ask's: `ask_answer` and
-`ask_dismiss` (Phase 2, asks only; the other ids in the table above are not
-routed yet; `GET /api/device/config`'s `features.actions` is true where these
-two are, and a push offers only ids that are). This is the whole contract the
-app builds against.
+`ask_dismiss` (Phase 2). A connector request's `connector_approve` and
+`connector_deny` follow the same contract
+([below](#the-signed-connector-actions-as-built)); the other ids in the table
+above are not routed yet. `GET /api/device/config`'s `features.actions` is
+true where the asks are served, and a push offers only ids that are routed.
+This is the whole contract the app builds against.
 
 **1. The notification (payload v2 for an `attention` ask).**
 
@@ -856,6 +862,96 @@ The step-up time is not handed on: answering and dismissing an ask need no fresh
 sign-in on the web either, so no decisions.md "freshness source" entry is owed
 yet; it is when the first gated web route (Send now, Approve) gets its device
 twin.
+
+### The signed connector actions, as built
+
+An agent's connector request (an agent asking for a connector such as
+`github`, [connectors.md](../connectors.md)) is decided from its notification
+the same way: one tap on **Approve** or **Deny**, then the phone's step-up
+prompt. It is the Connectors tab's own decision.
+
+**1. The notification (payload v2 for a `connector` request).**
+
+```json
+{"v": 2, "type": "connector", "id": "17", "tag": "connector-17",
+ "title": "Connector request: worker-7",
+ "body": "github — to open the release PR",
+ "url": "/connectors#connector-request-17",
+ "actions": [
+   {"id": "connector_approve", "label": "Approve", "target": "17"},
+   {"id": "connector_deny", "label": "Deny", "target": "17"}]}
+```
+
+- `target` is the request's id, the push's own `id` and the route's `{id}`.
+  Both buttons carry a `label` and no text.
+- Only a **person's** request carries them. A team agent's request goes to
+  the team's managers and carries none: a manager decides it as the team, on
+  the team's page, and a phone acts only as its own owner.
+- A `resolved` push with the same tag withdraws it once the request is
+  decided anywhere (the tab, a session, a shared approval, the phone).
+- An app that does not know these ids draws no buttons for them: the
+  notification shows as before, and a tap opens the request's card.
+
+**2. The challenge** is the ask's, with no text:
+
+```
+POST /api/device/challenge
+{"action": "connector_approve", "target": "17"}
+→ 200 {"nonce": "mdc_…", "expires_at": "…Z", "expires_in": 120,
+       "message": "muster-device-action-v1\nmdc_…\nconnector_approve\n17\n",
+       "confirms": "worker-7 asks for connector github: to open the release PR"}
+```
+
+`text_sha256` must be absent (a challenge that carries one is `bad_request`).
+`confirms` is who asks for which connector and why, read from the **pending**
+request under the phone's owner (absent for one that is not theirs or no
+longer pending). The prompt shows it, titled "Approve this connector
+request?" or "Deny this connector request?". It is display only: the
+signature binds the action and the request, never this text.
+
+**3. The signature** is the ask's (step 3 above): the message's last line is
+empty.
+
+**4. The action.**
+
+```
+POST /api/device/actions/connectors/requests/17/approve
+{"nonce": "mdc_…", "signature": "<base64>"}
+→ 200 {"ok": true, "id": 17, "status": "approved", "shared": 1}
+
+POST /api/device/actions/connectors/requests/17/deny
+{"nonce": "mdc_…", "signature": "<base64>"}
+→ 200 {"ok": true, "id": 17, "status": "denied", "shared": 0}
+```
+
+The decision is the Connectors tab's Approve or Deny (`decideConnectorGrant`),
+under the device owner's principal: the grant and its credential source, the
+**shared approval** (an approval becomes the owner's standing grant for the
+connector and approves the requests already waiting that it covers; `shared`
+counts them; a denial is never shared), the withdrawal of every settled
+request's notification, and the audit line. The audit line names the phone:
+"approved from paired phone device:3, signed by its step-up key". The
+`device.action` audit row records the outcome: `approved`, `denied`, or the
+refusal's code.
+
+**5. Refusals** are the ask's table (step 5 above), with these meanings for a
+request:
+
+| code | status | meaning | the app |
+|---|---|---|---|
+| `not_found` | 404 | no such request among the owner's (another owner's and a team's read the same) | drop the notification |
+| `not_open` | 409 | decided already | drop the notification, say so |
+| `not_approvable` | 409 | muster will not approve it as it stands (its connector has no credential yet, or an officer's or a pool worker's request the tab refuses too); the error says why | drop the buttons, say why |
+| `failed` | 500, 503 | muster could not record it (503: the owner's role could not be read just now) | keep the notification; retry later |
+
+The challenge refusals (`bad_signature`, `challenge_*`, `no_stepup_key`,
+`key_not_allowed`, `bad_request`) are the ask's, and run nothing.
+
+🔴 **Approve is a gated web route, and the signature is its fresh proof.** On
+the web, Approve needs a sign-in from the last 12 hours (Deny needs none).
+From the phone both need the step-up key's signature over a challenge for that
+one action on that one request, single use, two minutes
+([decisions.md](../decisions.md#a-phone-approves-or-denies-a-connector-request-with-a-signed-action)).
 
 ### Native passkeys are not on the path
 
@@ -1076,6 +1172,8 @@ signed action) and its own [decisions.md](../decisions.md) entry (item 25).
   | event | actions |
   |---|---|
   | `attention` (agent question) | the asker's options and the suggested replies (as `actions`; the app shows up to three as buttons), **Answer** (inline reply) and **Dismiss** — built ([the signed ask actions](#the-signed-ask-actions-as-built)) |
+  | `attention` (a step-up confirmation card) | **Confirm**, **Refuse** and **Dismiss**: the card's two options as `ask_answer` buttons — built ([mirroring.md](../mirroring.md#confirming-a-card-from-its-notification)) |
+  | `connector` (a person's request) | **Approve**, **Deny** — built ([the signed connector actions](#the-signed-connector-actions-as-built)) |
   | `attention` (mirrored Claude Code question) | Open only. A session's `AskUserQuestion` has no `/attention/asks/{id}/answer` route; it is answered in the session's rendered view |
   | `attention` (session waiting) | Open |
   | `plugin` | **Approve and send**, **Reject** |

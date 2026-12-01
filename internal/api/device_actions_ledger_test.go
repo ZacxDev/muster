@@ -45,13 +45,18 @@ func TestEveryDeviceActionIsARouteAndARow(t *testing.T) {
 	}
 
 	// What payload v2 can offer: every button of an ask with options and
-	// suggestions.
-	p := push.Payload{Type: "attention", Title: "x", AskActions: true, Ask: &push.V2Ask{ID: 7, Options: []string{"a"}, Suggestions: []string{"s"}}}
+	// suggestions, and every button of a connector request's push.
+	offers := []push.Payload{
+		{Type: "attention", Title: "x", AskActions: true, Ask: &push.V2Ask{ID: 7, Options: []string{"a"}, Suggestions: []string{"s"}}},
+		{Type: "connector", Title: "x", Actions: push.ConnectorActions(7)},
+	}
 	seen := map[string]bool{}
-	for _, a := range p.V2().Actions {
-		seen[a.ID] = true
-		if _, ok := deviceActionRoutes[a.ID]; !ok {
-			t.Errorf("payload v2 offers %q, which no route serves", a.ID)
+	for _, p := range offers {
+		for _, a := range p.V2().Actions {
+			seen[a.ID] = true
+			if _, ok := deviceActionRoutes[a.ID]; !ok {
+				t.Errorf("payload v2 offers %q, which no route serves", a.ID)
+			}
 		}
 	}
 	if len(seen) != len(deviceActionRoutes) {
