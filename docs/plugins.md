@@ -3182,6 +3182,11 @@ Until then, what bounds an auto-started agent is:
 - a cluster NetworkPolicy of your own selecting task agents (each claude-code
   pod carries `muster.agent/name` and `muster.agent/kind`) can narrow it further.
 
+🔴 With `MUSTER_AGENT_CC_BYPASS_TASKS` on, an auto-started agent is a task
+agent like any other and runs **every tool with no permission prompt**, public
+egress kept: a prompt no longer stops an injected command, so the list above is
+all that bounds it ([configuration.md](configuration.md#muster-server-agent-provisioning)).
+
 ### What it does not do
 
 - Auto-start acts on **new copy tasks** only (`create`). It does not act on a

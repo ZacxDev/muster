@@ -2672,6 +2672,18 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 						"a running agent keeps its mode until its spec is re-applied (Start or reapply), and leaving "+
 						"bypass means destroying and recreating the agent.", envAgentCCBypassPools)
 				}
+				// The task agents' session bypass, in both states, as
+				// CONFIGURATION (applied when a spec is applied).
+				if a.cfg.AgentCCBypassTasks {
+					line += fmt.Sprintf(" Task agent bypass: ON (%s=1) — every unpooled, non-chief, non-officer agent "+
+						"runs every tool with no permission prompt and keeps public egress, GitHub grant or not; an "+
+						"injected command could send its Claude token, %s or a connector token to any public host. "+
+						"Applied when an agent's spec is applied (dispatch, Start, reapply); running agents keep the "+
+						"mode they were started with until then.", envAgentCCBypassTasks, agentspec.EnvToken)
+				} else {
+					line += fmt.Sprintf(" Task agent bypass: OFF (%s unset): task agents keep permission prompts; "+
+						"leaving the bypass means destroying and recreating the agent.", envAgentCCBypassTasks)
+				}
 				// Private-repository pools, in both states: which pools clone and fetch
 				// with a deploy key (names of the pool, repository and Secret only —
 				// the key is never read by this process).

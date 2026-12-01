@@ -805,6 +805,6 @@ func claudeCodeSpecConfig(cfg config) *agentspec.ClaudeCodeConfig {
 		accounts[k] = v
 	}
 	return &agentspec.ClaudeCodeConfig{Image: cfg.AgentCCImage, Accounts: accounts, StorageSize: cfg.AgentCCStorage,
-		BypassPools: slices.Clone(cfg.AgentCCBypassPools), PoolDeployKeys: maps.Clone(cfg.AgentCCPoolDeployKeys),
+		BypassPools: slices.Clone(cfg.AgentCCBypassPools), BypassTasks: cfg.AgentCCBypassTasks, PoolDeployKeys: maps.Clone(cfg.AgentCCPoolDeployKeys),
 		EgressLockedPools: slices.Clone(cfg.AgentCCEgressLockedPools)}
 }
