@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -335,23 +337,29 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	// longer than the sleep left the turn running, and the fake's SLOW gate
 	// (released below) ended it as completed, not interrupted.
 	start := time.Now()
+	bar := e.watchInterruptBar(start)
 	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Escape"); err != nil {
+		bar.stop()
 		return fmt.Errorf("send-keys Escape: %v: %s", err, out)
 	}
 	if err := e.waitScreen("again to interrupt", 10*time.Second); err != nil {
 		e.fake.release()
 		<-done
-		return fmt.Errorf("the TUI did not arm its interrupt on the first Esc: %w", err)
+		return fmt.Errorf("the TUI did not arm its interrupt on the first Esc: %w; its bar: %s", err, bar.stop())
 	}
+	bar.mark("second Esc")
 	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Escape"); err != nil {
+		bar.stop()
 		return fmt.Errorf("send-keys Escape: %v: %s", err, out)
 	}
 	select {
 	case ccdReply = <-done:
+		bar.stop()
 	case <-time.After(20 * time.Second):
-		screen := e.screen()
+		screen, timeline := e.screen(), bar.stop()
 		e.fake.release()
-		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s); the TUI showed:\n%s", trimOut(<-done), screen)
+		return fmt.Errorf("🔴 a ccd turn interrupted in the TUI did not end within 20s (it ended: %s)\nthe TUI's interrupt bar: %s\n%s\nthe TUI showed:\n%s",
+			trimOut(<-done), timeline, e.opencodeLogTails(ln.id), screen)
 	}
 	if strings.HasPrefix(ccdReply, "200 ") || !strings.Contains(ccdReply, "interrupted outside muster") {
 		return fmt.Errorf("a ccd turn interrupted in the TUI answered %s", trimOut(ccdReply))
@@ -410,6 +418,97 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 	logf("ok: stopping the lane kills its TUI")
 	return nil
+}
+
+// interruptBar samples the TUI's interrupt bar while step 10 presses Esc,
+// and records each change of state with its offset from the first Esc. A
+// failed interrupt then says which of three things happened after the
+// second Esc: the bar stayed armed until opencode's 5s reset (the key never
+// reached the prompt), it armed AGAIN (the prompt's press count had been
+// reset, so the second press counted as a first), or it went straight back
+// to unarmed with the turn still running (the TUI asked opencode to
+// interrupt and the turn went on).
+type interruptBar struct {
+	e     *ocCheckEnv
+	start time.Time
+	mu    sync.Mutex
+	log   []string
+	quit  chan struct{}
+	done  chan struct{}
+}
+
+func (e *ocCheckEnv) watchInterruptBar(start time.Time) *interruptBar {
+	b := &interruptBar{e: e, start: start, quit: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(b.done)
+		last := ""
+		for {
+			st := interruptBarState(e.screen())
+			if st != last {
+				b.mark(st)
+				last = st
+			}
+			select {
+			case <-b.quit:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	return b
+}
+
+// interruptBarState is what the bar shows: armed, unarmed, or neither (the
+// turn is not running in the TUI's eyes).
+func interruptBarState(screen string) string {
+	switch {
+	case strings.Contains(screen, "again to interrupt"):
+		return "armed"
+	case strings.Contains(screen, "esc interrupt"):
+		return "unarmed"
+	}
+	return "no interrupt offered"
+}
+
+func (b *interruptBar) mark(what string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.log = append(b.log, fmt.Sprintf("+%s %s", time.Since(b.start).Round(time.Millisecond), what))
+}
+
+// stop ends the sampling and answers the timeline. Idempotent.
+func (b *interruptBar) stop() string {
+	select {
+	case <-b.quit:
+	default:
+		close(b.quit)
+	}
+	<-b.done
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.Join(b.log, ", ")
+}
+
+// opencodeLogTails is the end of the lane's opencode logs, the server's and
+// the TUI's (each runs with its own data dir under the lane's).
+func (e *ocCheckEnv) opencodeLogTails(laneDir string) string {
+	var sb strings.Builder
+	for _, l := range []struct{ name, path string }{
+		{"opencode server log", filepath.Join(e.srv.lanes.ocCfg.dataDir, laneDir, "data", "opencode", "log", "opencode.log")},
+		{"opencode TUI log", filepath.Join(e.srv.lanes.ocCfg.dataDir, laneDir, "tui", "data", "opencode", "log", "opencode.log")},
+	} {
+		b, err := os.ReadFile(l.path)
+		if err != nil {
+			fmt.Fprintf(&sb, "%s: %v\n", l.name, err)
+			continue
+		}
+		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		if len(lines) > 25 {
+			lines = lines[len(lines)-25:]
+		}
+		fmt.Fprintf(&sb, "%s (last %d lines):\n%s\n", l.name, len(lines), strings.Join(lines, "\n"))
+	}
+	return sb.String()
 }
 
 // lane is the check's running opencode lane.
