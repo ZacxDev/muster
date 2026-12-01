@@ -232,7 +232,9 @@ type Server struct {
 
 	// pushInFlight registers every outstanding notification fan-out so a
 	// graceful shutdown can wait for them. Add happens on the CALLER's
-	// goroutine; see goNotify.
+	// goroutine; see goNotify. An open task-push debounce window counts too,
+	// from the moment the handler opens it (ownerBuffer), because its push is
+	// sent later from the timer's goroutine.
 	pushInFlight sync.WaitGroup
 	// contentReviewPushed is each content set's last pushed review key
 	// (content_sets_ui.go notifyContentReview), by set id.
@@ -1989,7 +1991,15 @@ func (s *Server) agentChangedFor(owner int64, agentName string) {
 
 // WaitForPushes blocks until every in-flight notification fan-out has finished.
 // Call during graceful shutdown.
-func (s *Server) WaitForPushes() { s.pushInFlight.Wait() }
+//
+// It first sends the task pushes still in an open debounce window
+// (flushTaskPushWindows): each window holds a count on pushInFlight from the
+// moment it opens (ownerBuffer), so without the flush a wait would sit out the
+// rest of the window, and a shutdown bounded below it would drop the push.
+func (s *Server) WaitForPushes() {
+	s.flushTaskPushWindows()
+	s.pushInFlight.Wait()
+}
 
 // --- small helpers ----------------------------------------------------------
 

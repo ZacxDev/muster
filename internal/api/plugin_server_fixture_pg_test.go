@@ -108,8 +108,12 @@ func newSrvFix(t *testing.T) *srvFix {
 	// real time.AfterFunc, a created or commented task's coalesced push fired
 	// on its own goroutine and called goNotify (pushInFlight.Add) while the
 	// test goroutine sat in WaitForPushes (pushInFlight.Wait) — an Add at zero
-	// concurrent with a Wait, which the race detector reports. Injected at
-	// construction, as push_task_ref_pg_test.go does; nothing here fires them.
+	// concurrent with a Wait, which the race detector reports. That race is now
+	// closed in ownerBuffer itself (an open window holds a count on
+	// pushInFlight; TestAnOpenDebounceWindowIsAnInFlightPush), and
+	// WaitForPushes sends any open window. The timers stay manual so no push
+	// arrives on a clock of its own. Injected at construction, as
+	// push_task_ref_pg_test.go does; nothing here fires them.
 	f.srv.taskCreateAfter, f.srv.taskCommentAfter = f.timers.after, f.timers.after
 	f.h = f.srv.Handler()
 	// The admin's id must be neither 1 nor the app's id. The users and plugins
