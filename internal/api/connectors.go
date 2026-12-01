@@ -1168,6 +1168,10 @@ func (e errConnectorMissing) Error() string {
 	return "connector " + e.name + " does not exist; enter a credential for it instead"
 }
 
+// errNoApprovalStores is connectorApprovalRefusal's answer on a server that
+// serves no connector or agent store: nothing there could approve.
+var errNoApprovalStores = errors.New("this server cannot approve connector requests")
+
 // connectorApprovalRefusal is why the owner may not approve grant g under ctx,
 // or nil: its connector does not exist (errConnectorMissing), or
 // refuseGrantApproval refuses it. decideConnectorGrant asks it before an
@@ -1175,8 +1179,12 @@ func (e errConnectorMissing) Error() string {
 // phone's Approve (connectorRequestNotification), so the push offers Approve
 // only when, as it is sent, the decision behind it could approve (the tap is
 // still decided at the tap). It FAILS CLOSED: an unreadable agent is a
-// refusal.
+// refusal, and so is a server with no connector or agent store to ask (the
+// push then offers Deny alone, and never dereferences a store it lacks).
 func (s *Server) connectorApprovalRefusal(ctx context.Context, g connectors.Grant) error {
+	if s.ext.Connectors == nil || s.ext.Agents == nil {
+		return errNoApprovalStores
+	}
 	if _, err := s.ext.Connectors.GetConnector(ctx, g.Connector); err != nil {
 		return errConnectorMissing{name: g.Connector}
 	}
