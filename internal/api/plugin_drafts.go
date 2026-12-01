@@ -690,27 +690,37 @@ type draftRefusal struct {
 // leaves the attention queue with its notification withdrawn on the owner's
 // devices.
 func (s *Server) decideDraftAs(ctx context.Context, id int64, dec plugins.DraftDecision) (plugins.Draft, *draftRefusal) {
+	d, refused, _ := s.decideDraftQuoting(ctx, id, dec)
+	return d, refused
+}
+
+// decideDraftQuoting is decideDraftAs, also reporting whether its refusal is
+// the one that QUOTES THE PLUGIN's own words (draftDecisionRefusalQuoting): a
+// draft the plugin refused at its check. Every other refusal is muster's own
+// text. plugin_draft_decide marks that one (toolErrOutsideText) so a
+// confirmed step-up call's wake withholds it (stepUpToolRefusal).
+func (s *Server) decideDraftQuoting(ctx context.Context, id int64, dec plugins.DraftDecision) (plugins.Draft, *draftRefusal, bool) {
 	// 🔴 WHO MAY DECIDE A TEAM'S DRAFT (team sharing phase 3), before the
 	// store: read as the decider, so a draft they cannot see is the store's
 	// "No such draft." below, as before.
 	if cur, err := s.ext.Plugins.Draft(ctx, id); err == nil {
 		if msg := draftDeciderRefusal(authz.MustFrom(ctx), cur, dec.Approve); msg != "" {
-			return cur, &draftRefusal{http.StatusForbidden, msg, asksTabDrafts}
+			return cur, &draftRefusal{http.StatusForbidden, msg, asksTabDrafts}, false
 		}
 	}
 	// 🔴 AN OFFICER NEVER DECIDES ITS OWN WORK (officer_own_state.go): before
 	// the store, whatever the draft (a team's refusal above names the team
 	// rule first; this one covers every other officer caller).
 	if msg := officerDeciderRefusal(ctx); msg != "" {
-		return plugins.Draft{}, &draftRefusal{http.StatusForbidden, msg, asksTabDrafts}
+		return plugins.Draft{}, &draftRefusal{http.StatusForbidden, msg, asksTabDrafts}, false
 	}
 	d, err := s.ext.Plugins.DecideDraftFrom(ctx, id, dec)
 	if err != nil {
-		r := draftDecisionRefusal(d, err, dec.Approve)
+		r, quotesPlugin := draftDecisionRefusalQuoting(d, err, dec.Approve)
 		if r.code == http.StatusInternalServerError {
 			s.logger.Printf("plugins: draft %d decide (approve %v, via %s): %v", id, dec.Approve, dec.Via, err)
 		}
-		return d, &r
+		return d, &r, quotesPlugin
 	}
 	if d.Status == plugins.DraftApproved {
 		s.draftWake.signal()
@@ -752,7 +762,7 @@ func (s *Server) decideDraftAs(ctx context.Context, id int64, dec plugins.DraftD
 			s.outboundSettledTo(ctx, d.OwnerID, d, settledByOwner, nil, toRequester)
 		}
 	}
-	return d, nil
+	return d, nil, false
 }
 
 // The refusals draftDeciderRefusal answers (team sharing phase 3).
@@ -799,51 +809,60 @@ func draftDeciderRefusal(p authz.Principal, d plugins.Draft, approve bool) strin
 // refusal is drawn on the pending view, except one about a draft that already
 // left it.
 func draftDecisionRefusal(d plugins.Draft, err error, approve bool) draftRefusal {
+	r, _ := draftDecisionRefusalQuoting(d, err, approve)
+	return r
+}
+
+// draftDecisionRefusalQuoting is draftDecisionRefusal, also reporting whether
+// the refusal QUOTES THE PLUGIN's own words: true for exactly one case, a
+// draft the plugin refused at its check (plugins.RefusalText(d.Detail), an
+// outside party's free text). Every other case is muster's own text.
+func draftDecisionRefusalQuoting(d plugins.Draft, err error, approve bool) (draftRefusal, bool) {
 	switch {
 	case pgHint(err) == draftApproverHint:
 		// 0130's draft_approver: the database refused what
 		// draftDeciderRefusal refuses first (a race past it, or a caller that
 		// skipped it).
-		return draftRefusal{http.StatusForbidden, DraftTeamOwnRequest, asksTabDrafts}
+		return draftRefusal{http.StatusForbidden, DraftTeamOwnRequest, asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrNotFound):
-		return draftRefusal{http.StatusNotFound, "No such draft.", asksTabDrafts}
+		return draftRefusal{http.StatusNotFound, "No such draft.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrDraftBodyMismatch):
 		return draftRefusal{http.StatusConflict, "body_sha256 is not the SHA-256 of that draft's text: " +
-			"read the draft again and decide on the text it holds.", asksTabDrafts}
+			"read the draft again and decide on the text it holds.", asksTabDrafts}, false
 	case !approve && errors.Is(err, plugins.ErrDraftState) && d.Status == plugins.DraftApproved && d.ClaimedAt != nil:
-		return draftRefusal{http.StatusConflict, "A plugin has already collected that draft, so it can no longer be withdrawn.", asksTabArchived}
+		return draftRefusal{http.StatusConflict, "A plugin has already collected that draft, so it can no longer be withdrawn.", asksTabArchived}, false
 	case errors.Is(err, plugins.ErrDraftState) && (d.Status == plugins.DraftPending || d.Status == plugins.DraftApproved) &&
 		d.ClaimedAt == nil && !d.ExpiresAt.After(time.Now()):
-		return draftRefusal{http.StatusConflict, "That draft has expired: it was not sent within 7 days of being written.", asksTabDrafts}
+		return draftRefusal{http.StatusConflict, "That draft has expired: it was not sent within 7 days of being written.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrDraftUnchecked):
-		return draftRefusal{http.StatusConflict, DraftUncheckedRefusal, asksTabDrafts}
+		return draftRefusal{http.StatusConflict, DraftUncheckedRefusal, asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrMediaMissing):
-		return draftRefusal{http.StatusConflict, "Not every image or video of that draft has been uploaded yet, so it cannot be approved.", asksTabDrafts}
+		return draftRefusal{http.StatusConflict, "Not every image or video of that draft has been uploaded yet, so it cannot be approved.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrDraftMediaMismatch):
 		return draftRefusal{http.StatusConflict, "media_sha256 is not the SHA-256 of that draft's media, in order: " +
-			"look at the draft again and decide on the media it holds.", asksTabDrafts}
+			"look at the draft again and decide on the media it holds.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrDraftState) && d.RefusedByCheck():
 		return draftRefusal{http.StatusConflict, "The plugin refused that draft before it could be approved, saying «" +
-			plugins.RefusalText(d.Detail) + "». It can never be sent; it went back to whoever wrote it for a new one.", asksTabArchived}
+			plugins.RefusalText(d.Detail) + "». It can never be sent; it went back to whoever wrote it for a new one.", asksTabArchived}, true
 	case errors.Is(err, plugins.ErrDraftState):
-		return draftRefusal{http.StatusConflict, "That draft is no longer awaiting this decision (it is " + string(d.Status) + ").", asksTabArchived}
+		return draftRefusal{http.StatusConflict, "That draft is no longer awaiting this decision (it is " + string(d.Status) + ").", asksTabArchived}, false
 	case errors.Is(err, plugins.ErrReplyInFlight):
 		return draftRefusal{http.StatusConflict, "Another reply to that message is already approved and not yet sent. " +
-			"Wait for its result before approving a second one.", asksTabDrafts}
+			"Wait for its result before approving a second one.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrBatchOnly):
 		return draftRefusal{http.StatusConflict, "A follow or a like is approved in its outreach batch: tick it on the batch's card " +
-			"(or plugin_outbound_batch_decide). It can still be rejected on its own.", asksTabDrafts}
+			"(or plugin_outbound_batch_decide). It can still be rejected on its own.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrContactBlocked):
 		var cb plugins.ContactBlockedError
 		why := ""
 		if errors.As(err, &cb) {
 			why = plugins.BlockedText(cb.Why)
 		}
-		return draftRefusal{http.StatusConflict, "That draft's person is now " + why + ": it can never be approved. Reject it.", asksTabDrafts}
+		return draftRefusal{http.StatusConflict, "That draft's person is now " + why + ": it can never be approved. Reject it.", asksTabDrafts}, false
 	case errors.Is(err, plugins.ErrInvalid):
-		return draftRefusal{http.StatusBadRequest, strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "), asksTabDrafts}
+		return draftRefusal{http.StatusBadRequest, strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "), asksTabDrafts}, false
 	}
-	return draftRefusal{http.StatusInternalServerError, "The decision could not be recorded.", asksTabDrafts}
+	return draftRefusal{http.StatusInternalServerError, "The decision could not be recorded.", asksTabDrafts}, false
 }
 
 // draftApproverHint is the HINT 0130's draft_approver trigger refuses with.
