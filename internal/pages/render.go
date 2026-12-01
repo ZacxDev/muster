@@ -170,6 +170,9 @@ type RenderOptions struct {
 	// contentThemeCSS, so the tenant's palette is the page's: its rules are
 	// on `:root:root`, which out-rank the embedded palette's.
 	ThemeCSS string
+	// chatLangs are the page's chat languages (ChatVariants), set by Content:
+	// each chat draws one text per language, and the page one switch.
+	chatLangs []string
 }
 
 // TeamUploadsOff is what an upload block says in a team member's own view of
@@ -200,8 +203,15 @@ func Content(v Version, o RenderOptions) string {
 	if HasReview(v.Blocks) {
 		b.WriteString("\n" + reviewCSS)
 	}
+	if HasChat(v.Blocks) {
+		b.WriteString("\n" + chatCSS)
+	}
 	b.WriteString("</style>\n<script>")
 	var blocks strings.Builder
+	// The chats' one language switch, above every block (chat.go).
+	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
+		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
+	}
 	for _, blk := range v.Blocks {
 		blocks.WriteString(renderBlock(blk, o))
 		blocks.WriteString("\n")
@@ -307,6 +317,8 @@ func renderBlock(b Block, o RenderOptions) string {
 		return renderGallery(b)
 	case BlockReview:
 		return renderReview(b, o)
+	case BlockChat:
+		return renderChat(b, o)
 	}
 	return ""
 }
@@ -673,7 +685,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
  ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();rev();toc();keyHints();
+ gal();rev();chat();toc();keyHints();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
 }
@@ -738,6 +750,7 @@ function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};
  if(kind==="choice"){var c=[];form.querySelectorAll("input[name=choice]").forEach(function(i){if(i.checked)c.push(i.value);});return {choices:c};}
  if(kind==="approval"){var d={decision:submitter&&submitter.value||""};if(form.elements.comment&&form.elements.comment.value)d.comment=form.elements.comment.value;return d;}
+ if(kind==="chat"){var cd={decision:submitter&&submitter.value||""};if(cd.decision==="feedback")cd.feedback=form.elements.feedback?form.elements.feedback.value:"";return cd;}
  var f={};form.querySelectorAll("[data-muster-field]").forEach(function(el){
   var t=el.getAttribute("data-muster-field");
   if(t==="checkbox")f[el.name]=el.checked;else if(el.value!=="")f[el.name]=el.value;
@@ -758,12 +771,15 @@ R(AEL,D,["submit",function(ev){
   if(!files.length){say("Choose a file first.",true);return;}
   value=files;
  }else value=collect(kind,form,ev.submitter);
+ // A chat's Feedback needs its note (chat.go): nothing is sent without one.
+ if(kind==="chat"&&value.decision==="feedback"&&!String(value.feedback||"").trim()){say("Write your feedback first.",true);if(form.elements.feedback)form.elements.feedback.focus();return;}
+ var sub=ev.submitter;
  btns.forEach(function(b){b.disabled=true;});say("Sending…");
  // Every file goes in one send (the owner confirms them together; the shell
  // sends them in turn and stops at the first refusal).
  send(kind==="upload"?"upload":"submit",id,value,function(ok,x){
   btns.forEach(function(b){b.disabled=false;});
-  if(ok){say("Sent. Thank you.");form.reset();next(sec);}else say(x||"It could not be sent.",true);
+  if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}else say(x||"It could not be sent.",true);
  });
 }]);
 // THE KEYBOARD (docs/pages.md "Answering by keyboard"). Tab walks every
@@ -785,9 +801,12 @@ R(AEL,D,["keydown",function(ev){
  var kind=sec.getAttribute("data-muster-kind");
  if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
- var sub=kind==="approval"?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
+ // An approval and a chat have no one submit: the decision that has the
+ // keyboard, or in a chat's note its Send (never Approve).
+ var pick=kind==="approval"||kind==="chat",sub=pick?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
+ if(!sub&&kind==="chat"&&t.getAttribute("name")==="feedback")sub=form.querySelector('button[name="decision"][value="feedback"]');
  if(!sub){
-  if(kind==="approval"){var st=form.querySelector("[data-muster-status]");if(st){st.textContent="Choose Approve or Decline.";st.className="mp-status mp-bad";}}
+  if(pick){var st=form.querySelector("[data-muster-status]");if(st){st.textContent=kind==="chat"?"Choose a decision.":"Choose Approve or Decline.";st.className="mp-status mp-bad";}}
   return;
  }
  if(!sub.disabled)form.requestSubmit(sub);
@@ -855,6 +874,7 @@ R(AEL,W,["click",function(ev){if(landing(R(gTarget,ev,[]))){ev.preventDefault();
 R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))){ev.preventDefault();R(SIP,ev,[]);}},true]);
 ` + galleryJS(v) + `
 ` + reviewJS(v) + `
+` + chatJS(v) + `
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a
 // review's group headings — gets a list of them at the top of its content,

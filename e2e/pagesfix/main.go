@@ -19,6 +19,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
 //	  go run ./e2e/pagesfix rank <owner>    the ranking review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
+//	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled <owner> <title>   one plain page (palette-everything.spec.ts); prints its id
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled-clear <owner> <title>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search <owner>   the search pages (pages-search.spec.ts), {venue, budget, notes, room, ledger, number}
@@ -28,7 +30,7 @@
 // themed-clear only the page titled ThemedTitle; feedback and
 // feedback-clear only the one titled FeedbackTitle; review and review-clear
 // only the one titled ReviewTitle; rank and rank-clear only the one titled
-// RankTitle; titled and
+// RankTitle; chat and chat-clear only the one titled ChatTitle; titled and
 // titled-clear only the pages titled <title>.
 //
 // The pages (all synthetic), each made by a mirrored session ("Release
@@ -83,8 +85,8 @@ func run(args []string) error {
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "search" && args[0] != "search-clear" &&
-		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -118,9 +120,9 @@ func run(args []string) error {
 		return titledPage(as, pages.NewPG(pool), args[2])
 	}
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
-		strings.HasPrefix(args[0], "rank") {
-		// Only the phone, theme, feedback, review or ranking page: every
-		// other page of the owner's is left alone.
+		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") {
+		// Only the phone, theme, feedback, review, ranking or chat page:
+		// every other page of the owner's is left alone.
 		title := PhoneTitle
 		switch {
 		case strings.HasPrefix(args[0], "themed"):
@@ -131,6 +133,8 @@ func run(args []string) error {
 			title = ReviewTitle
 		case strings.HasPrefix(args[0], "rank"):
 			title = RankTitle
+		case strings.HasPrefix(args[0], "chat"):
+			title = ChatTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
@@ -161,6 +165,9 @@ func run(args []string) error {
 	}
 	if args[0] == "rank" {
 		return linkedPage(as, st, RankTitle, rankBlocks())
+	}
+	if args[0] == "chat" {
+		return linkedPage(as, st, ChatTitle, chatBlocks())
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -414,6 +421,33 @@ func rankBlocks() []pages.Block {
 		}
 	}
 	return []pages.Block{{Type: pages.BlockReview, ID: "ranked", Label: "7 posts to rank", Rank: true, Items: items}}
+}
+
+// ChatTitle is the chat page's title (e2e/tests/pages-chat.spec.ts).
+const ChatTitle = "Chat check"
+
+// chatBlocks is the chat page: a markdown block, then two chats with EN and
+// ES variants — "ana" (a header, two messages from them with an EN variant,
+// one from us, a voice note, and a draft in both languages; its approve and
+// feedback relabelled) and "ben" (one message and a draft, approve and
+// dont_reply only). Every text names its chat and its language ("Ana EN 1",
+// "Ana ES 1").
+func chatBlocks() []pages.Block {
+	return []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "## Replies\n\nDecide each reply below."},
+		{Type: pages.BlockChat, ID: "ana", Label: "Ana (WhatsApp)", Header: "**What we know:** runs a bakery; asked about prices.", Variants: []string{"EN", "ES"},
+			Messages: []pages.ChatMessage{
+				{From: pages.ChatThem, Text: "Ana ES 1", Time: "9:14", Variants: map[string]string{"EN": "Ana EN 1"}},
+				{From: pages.ChatThem, Media: "audio", Time: "9:15"},
+				{From: pages.ChatUs, Text: "Ana us 1", Time: "9:20"},
+				{From: pages.ChatThem, Text: "Ana ES 2\nsegunda línea", Time: "9:31", Variants: map[string]string{"EN": "Ana EN 2\nsecond line"}},
+			},
+			Draft:          &pages.ChatDraft{Text: "Ana draft ES", Variants: map[string]string{"EN": "Ana draft EN"}},
+			DecisionLabels: map[string]string{pages.DecisionApprove: "Approve & send", pages.DecisionFeedback: "Feedback / question"}},
+		{Type: pages.BlockChat, ID: "ben", Label: "Ben (WhatsApp)", Variants: []string{"EN", "ES"}, Decisions: []string{pages.DecisionApprove, pages.DecisionDontReply},
+			Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Ben ES 1", Variants: map[string]string{"EN": "Ben EN 1"}}},
+			Draft:    &pages.ChatDraft{Text: "Ben draft ES", Variants: map[string]string{"EN": "Ben draft EN"}}},
+	}
 }
 
 // FeedbackTitle is the feedback page's title (e2e/tests/pages-feedback.spec.ts).

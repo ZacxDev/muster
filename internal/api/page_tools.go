@@ -114,6 +114,14 @@ func pageBlocksSchema() map[string]any {
 			"With rank: true the viewer also ranks each group's approved and changed items by tapping them in order (1, 2, 3…; a tap again takes the number away and the rest close the gap; " +
 			"ranking is optional, and a group's items must be together); a ranked decision then has rank, its place in its group from 1 (each group's ranks 1 to k, no gap, never on a drop). " +
 			"A long review belongs on the page: use a review block for many items; never move content off the page because it is long; " +
+			"{type:\"chat\", id, label?, header?, messages:[{from, text, time?, media?, variants?}], draft?:{text, variants?}, variants?, decisions?, decision_labels?, submit_label?} — " +
+			"one conversation (a WhatsApp thread) to decide on, drawn as chat bubbles: from \"them\" on the left, \"us\" on the right, oldest first, up to " + strconv.Itoa(pages.MaxChatMessages) +
+			" messages; text is plain words with its line breaks (never markdown, at most " + strconv.Itoa(pages.MaxChatTextRunes) + " characters), time a short line as you write it (\"14:32\"), " +
+			"media a chip naming an attachment (audio, image, video, document or sticker; a message with media may have no text); draft is the reply awaiting the decision, drawn as a dashed bubble on our side; " +
+			"header is markdown (what we know), folded above the messages. With variants such as [\"EN\",\"ES\"] a message's and the draft's variants give their text per language " +
+			"(one left out shows text), and the page draws ONE language switch for every chat. decisions is a subset of approve, feedback and dont_reply (default all three), " +
+			"decision_labels their button words ({\"approve\":\"Approve & send\",\"feedback\":\"Feedback / question\",\"dont_reply\":\"Don't reply\"}); Approve and Don't reply send on ONE press, " +
+			"Feedback opens a note with its own Send (submit_label); page_responses then has {decision, feedback?}, one response per press. " +
 			"{type:\"html\", html} — your own HTML and <script>, run in a locked-down frame (no network requests, and it is shown only inside muster's share page); it saves data with " +
 			"muster.submit(data) and files with muster.upload(file) (each returns a Promise), and reads muster.page {title, version}. " +
 			"The page is drawn full width in the server's dark theme; style html with its CSS variables, never colour literals for backgrounds or text: " +
@@ -127,12 +135,12 @@ func pageBlocksSchema() map[string]any {
 			"A share link's viewer who is not signed in cannot open a /pages/N/view path: to send them another page, link that page's share link. " +
 			"Limits: the whole page " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB as JSON, " + strconv.Itoa(pages.MaxBlocks) + " blocks, a markdown block " +
 			strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) + " KiB, a review " + strconv.Itoa(pages.MaxReviewItems) +
-			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items. " +
+			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items, a chat " + strconv.Itoa(pages.MaxChatMessages) + " messages. " +
 			"Write it for a phone: a heading per section, tables of " + strconv.Itoa(ui.PhoneMaxTableColumns) + " columns or fewer, short inline code, " +
 			"and a long URL linked once rather than repeated (the result's phone_notes names a block to change).",
 		"items": map[string]any{"type": "object", "required": []string{"type"},
 			"properties": map[string]any{
-				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview}},
+				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
 				"id":           strProp("A component's id (every type but markdown and html)."),
 				"label":        strProp("The component's label or question."),
 				"text":         strProp("A markdown block's text."),
@@ -158,9 +166,26 @@ func pageBlocksSchema() map[string]any {
 							"meta": strProp("A review's: an optional one-line markdown note under the body (e.g. a source)."),
 						}}},
 				"variants": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": pages.MaxReviewVariants,
-					"description": "A review's body variants (e.g. [\"ES\",\"EN\"]): its switch's labels, 2 to " + strconv.Itoa(pages.MaxReviewVariants) + "."},
-				"decisions": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{pages.DecisionApprove, pages.DecisionChange, pages.DecisionDrop}},
-					"description": "A review's decisions (default all three)."},
+					"description": "A review's body variants or a chat's languages (e.g. [\"ES\",\"EN\"]): its switch's labels, 2 to " + strconv.Itoa(pages.MaxReviewVariants) + "."},
+				"decisions": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{pages.DecisionApprove, pages.DecisionChange, pages.DecisionDrop, pages.DecisionFeedback, pages.DecisionDontReply}},
+					"description": "A review's decisions (approve, change, drop; default all three), or a chat's (approve, feedback, dont_reply; default all three)."},
+				"decision_labels": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
+					"description": "A chat's button words by decision (at most 60 characters each), e.g. {\"approve\":\"Approve & send\"}; a decision left out keeps its own word."},
+				"header": strProp("A chat's markdown header (what we know about the conversation), drawn folded above its messages."),
+				"messages": map[string]any{"type": "array", "maxItems": pages.MaxChatMessages, "description": "A chat's messages, oldest first.",
+					"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"from"},
+						"properties": map[string]any{
+							"from":     map[string]any{"type": "string", "enum": []string{pages.ChatThem, pages.ChatUs}, "description": "them (the other person, left) or us (right)."},
+							"text":     strProp("The message's words, with its line breaks (plain text, never markdown; at most " + strconv.Itoa(pages.MaxChatTextRunes) + " characters)."),
+							"time":     strProp("When it was sent, as you write it (\"14:32\", \"Mon 9:14\"; one line, at most 40 characters)."),
+							"media":    map[string]any{"type": "string", "enum": []string{"audio", "image", "video", "document", "sticker"}, "description": "A chip naming what was attached (the file itself is not shown)."},
+							"variants": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "The text per language of the chat's variants ({\"EN\": \"…\"}); one left out shows text."},
+						}}},
+				"draft": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"text"}, "description": "A chat's reply awaiting the decision: a dashed bubble on our side.",
+					"properties": map[string]any{
+						"text":     strProp("The draft's words (plain text, line breaks kept)."),
+						"variants": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "The draft per language of the chat's variants."},
+					}},
 				"rank": map[string]any{"type": "boolean", "description": "A review's: the viewer may rank each group's approved and changed items in the order they tap them; " +
 					"each ranked decision then carries rank (1 first, per group)."},
 				"pick": map[string]any{"type": "object", "additionalProperties": false, "description": "A gallery's picking: omit it for a gallery to look at only.",

@@ -122,26 +122,8 @@ func validateReview(b *Block) error {
 	case len(b.Items) > MaxReviewItems:
 		return invalid("a review has at most %d items (this one has %d)", MaxReviewItems, len(b.Items))
 	}
-	if len(b.Variants) > 0 {
-		if len(b.Variants) < 2 || len(b.Variants) > MaxReviewVariants {
-			return invalid("a review has 2 to %d variants, or none", MaxReviewVariants)
-		}
-		seen := map[string]bool{}
-		for i, v := range b.Variants {
-			v = strings.TrimSpace(v)
-			b.Variants[i] = v
-			switch {
-			case v == "":
-				return invalid("variant %d is empty", i+1)
-			case utf8.RuneCountInString(v) > maxVariantRunes:
-				return invalid("variant %q is longer than %d characters", cutRunes(v, 40), maxVariantRunes)
-			case !plainLine(v):
-				return invalid("variant %d holds a control or text-direction character", i+1)
-			case seen[v]:
-				return invalid("variant %q is listed twice", v)
-			}
-			seen[v] = true
-		}
+	if err := validateVariants(b); err != nil {
+		return err
 	}
 	if len(b.Decisions) > 0 {
 		seen := map[string]bool{}
@@ -209,6 +191,35 @@ func validateReview(b *Block) error {
 		if err := validateReviewBody(b, i, it); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateVariants checks a review's or a chat's variants (trimming each):
+// 2 to MaxReviewVariants one-line labels of at most maxVariantRunes, none
+// twice — or none at all.
+func validateVariants(b *Block) error {
+	if len(b.Variants) == 0 {
+		return nil
+	}
+	if len(b.Variants) < 2 || len(b.Variants) > MaxReviewVariants {
+		return invalid("a %s has 2 to %d variants, or none", b.Type, MaxReviewVariants)
+	}
+	seen := map[string]bool{}
+	for i, v := range b.Variants {
+		v = strings.TrimSpace(v)
+		b.Variants[i] = v
+		switch {
+		case v == "":
+			return invalid("variant %d is empty", i+1)
+		case utf8.RuneCountInString(v) > maxVariantRunes:
+			return invalid("variant %q is longer than %d characters", cutRunes(v, 40), maxVariantRunes)
+		case !plainLine(v):
+			return invalid("variant %d holds a control or text-direction character", i+1)
+		case seen[v]:
+			return invalid("variant %q is listed twice", v)
+		}
+		seen[v] = true
 	}
 	return nil
 }

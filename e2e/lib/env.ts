@@ -633,6 +633,11 @@ export const pagesSearchPort = port + 625;
 // and +631: clear of the blocks above.
 export const pagesReviewPort = port + 630;
 export const pagesReviewConnectPort = port + 631;
+// tests/pages-chat.spec.ts: the chat block — its own server (pages on, a
+// link key and so its connect listener). +632 and +633: clear of the blocks
+// above.
+export const pagesChatPort = port + 632;
+export const pagesChatConnectPort = port + 633;
 // tests/session-place-name.spec.ts: the Rendered view header's ⓘ is headed by
 // the session's stable name — its own mirror server (+645: clear of the
 // blocks above and of in-flight branches' ports).
