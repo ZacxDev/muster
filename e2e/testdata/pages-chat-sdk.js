@@ -284,7 +284,7 @@ function mics(){
 }
 function micState(c,s,note){
  c.b.setAttribute("data-state",s);c.b.setAttribute("aria-pressed",s==="recording"?"true":"false");
- c.b.setAttribute("aria-label",s==="recording"?"Stop and insert the transcript":s==="busy"?"Transcribing…":s==="opening"?"Opening the microphone…":"Dictate into this box");
+ c.b.setAttribute("aria-label",s==="recording"?"Stop and insert the transcript":s==="busy"?"Transcribing…":s==="opening"?"Opening the microphone… tap again to cancel":"Dictate into this box");
  c.n.textContent=note||"";
 }
 function micLock(on){var l=D.querySelectorAll("[data-muster-mic]");for(var i=0;i<l.length;i++)if(!dCur||l[i]!==dCur.b)l[i].disabled=on;}
@@ -306,7 +306,7 @@ function dictate(d){
  if(typeof d.state!=="string")return;
  if(d.state==="idle"){dCur=null;if(c.tick)clearInterval(c.tick);micState(c,"idle",typeof d.note==="string"?d.note.slice(0,400):"");c.b.disabled=false;micLock(false);return;}
  if(d.state==="recording"){if(!c.t0){c.t0=Date.now();c.tick=setInterval(micTick,250);}micState(c,"recording","");c.b.disabled=false;micTick();return;}
- if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?"Transcribing…":"");c.b.disabled=true;}
+ if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?"Transcribing…":"");c.b.disabled=d.state==="busy";}
 }
 R(AEL,D,["mousedown",function(ev){var t=R(gTarget,ev,[]);if(t&&t.closest&&t.closest("[data-muster-mic]"))ev.preventDefault();}]);
 R(AEL,D,["click",function(ev){
@@ -314,8 +314,8 @@ R(AEL,D,["click",function(ev){
  ev.preventDefault();if(ev.isTrusted!==true||!port||!dOn||b.disabled)return;
  if(dCur&&dCur.b!==b)return;
  if(!dCur){var ta=D.getElementById(b.getAttribute("data-muster-mic"));if(!ta)return;
-  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");b.disabled=true;}
- else if(b.getAttribute("data-state")!=="recording")return;
+  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");}
+ else{var cs=b.getAttribute("data-state");if(cs!=="recording"&&cs!=="opening")return;}
  R(PM,port,[{muster:1,op:"dictate",toggle:true}]);
 }]);
 

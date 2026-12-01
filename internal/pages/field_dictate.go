@@ -50,7 +50,7 @@ const (
 const (
 	FieldMicIdleLabel = "Dictate into this box"
 	FieldMicStopLabel = "Stop and insert the transcript"
-	FieldMicOpening   = "Opening the microphone…"
+	FieldMicOpening   = "Opening the microphone… tap again to cancel"
 	FieldMicBusy      = "Transcribing…"
 	// FieldMicRecording is the note while recording, after "● Recording m:ss".
 	FieldMicRecording = " — tap the mic again to insert the text"
@@ -124,7 +124,8 @@ border:1px solid var(--edge);background:var(--s2);color:var(--fg2);align-self:ce
 // R, PM, AEL, shown). Nothing is drawn until the shell says {on:true}; then
 // every textarea of a built-in component gets a mic row after it (mics, run
 // again once the blocks are in the page). One box records at a time: the
-// other mics are disabled until it is idle again. A tap is taken only when it
+// other mics are disabled until it is idle again; a second tap stops it (or,
+// while the microphone is still opening, cancels it). A tap is taken only when it
 // is the person's own (isTrusted). The mic's press never takes the focus from
 // the box, so its caret is where the transcript goes.
 func fieldDictateFrameJS() string {
@@ -165,7 +166,7 @@ function dictate(d){
  if(typeof d.state!=="string")return;
  if(d.state==="idle"){dCur=null;if(c.tick)clearInterval(c.tick);micState(c,"idle",typeof d.note==="string"?d.note.slice(0,400):"");c.b.disabled=false;micLock(false);return;}
  if(d.state==="recording"){if(!c.t0){c.t0=Date.now();c.tick=setInterval(micTick,250);}micState(c,"recording","");c.b.disabled=false;micTick();return;}
- if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?` + jsString(FieldMicBusy) + `:"");c.b.disabled=true;}
+ if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?` + jsString(FieldMicBusy) + `:"");c.b.disabled=d.state==="busy";}
 }
 R(AEL,D,["mousedown",function(ev){var t=R(gTarget,ev,[]);if(t&&t.closest&&t.closest("[data-muster-mic]"))ev.preventDefault();}]);
 R(AEL,D,["click",function(ev){
@@ -173,8 +174,8 @@ R(AEL,D,["click",function(ev){
  ev.preventDefault();if(ev.isTrusted!==true||!port||!dOn||b.disabled)return;
  if(dCur&&dCur.b!==b)return;
  if(!dCur){var ta=D.getElementById(b.getAttribute("data-muster-mic"));if(!ta)return;
-  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");b.disabled=true;}
- else if(b.getAttribute("data-state")!=="recording")return;
+  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");}
+ else{var cs=b.getAttribute("data-state");if(cs!=="recording"&&cs!=="opening")return;}
  R(PM,port,[{muster:1,op:"dictate",toggle:true}]);
 }]);
 `

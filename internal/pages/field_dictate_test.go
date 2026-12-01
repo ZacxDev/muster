@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -112,5 +114,30 @@ func TestTheContentCarriesTheFrameMicOnlyWithoutAnHTMLBlock(t *testing.T) {
 		if strings.Contains(withHTML, not) {
 			t.Errorf("the html-block content carries %q", not)
 		}
+	}
+}
+
+// TestTheFieldMicShellFixtureIsCurrent keeps e2e/testdata/pages-field-mic-shell.js
+// — the shell's field-mic script (fieldDictateShellJS) — the one Shell writes,
+// so the node test that runs it (e2e/pages-field-mic-shell.test.mjs: the
+// port's message allowlist, the toggle, the state and transcript it hands
+// back) runs the real script. After a change to it:
+//
+//	MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run TestTheFieldMicShellFixtureIsCurrent
+func TestTheFieldMicShellFixtureIsCurrent(t *testing.T) {
+	got := fieldDictateShellJS() + "\n"
+	if on := fieldShell(true, true, micChrome()); !strings.Contains(on, fieldDictateShellJS()) {
+		t.Fatal("CONTROL: the owner's script-free shell does not carry fieldDictateShellJS")
+	}
+	path := filepath.Join("..", "..", "e2e", "testdata", "pages-field-mic-shell.js")
+	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Errorf("%s is not the current field-mic shell script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run TestTheFieldMicShellFixtureIsCurrent", path, err)
 	}
 }

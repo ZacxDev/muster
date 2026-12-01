@@ -46,6 +46,8 @@ import { startServer, Running } from '../lib/server';
 const origin = `http://localhost:${pagesFeedbackPort}`;
 const KEY = Buffer.alloc(32, 0x5d).toString('base64');
 const FAKE_TEXT = 'feedback from the fake mic';
+// TAKEN is ui.DictateTakenOver: a mic whose recording another mic took.
+const TAKEN = 'Stopped: another mic started, so this recording was not transcribed.';
 const NEUTRAL = 'Sent. Thanks for the feedback.';
 const UNREACHABLE = "Saved with this page's responses, but the session that made this page isn't reachable, so it was not sent to it.";
 let server: Running | undefined;
@@ -348,6 +350,66 @@ for (const vp of [
       expect(stored.data).toEqual({ decision: 'approve', comment: FAKE_TEXT });
       await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
       expect(submits.length, 'one submit per tap').toBe(3);
+    });
+
+    test("a script's click on a field mic records nothing; another mic taking the recorder says so", async ({ page }) => {
+      await signIn(page, origin);
+      const transcribes: string[] = [];
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname === '/transcribe') transcribes.push(r.method());
+      });
+      await page.goto(`${origin}/pages/${dictateID}/view`);
+      const f = page.frameLocator('iframe#page');
+      const mic = f.locator('section[data-muster-component="ship"] [data-muster-mic]');
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      // Every state the SHELL's hidden recorder control passes through.
+      await page.evaluate((id) => {
+        const w = window as unknown as { __seen: string[] };
+        w.__seen = [];
+        const b = document.getElementById(id)!;
+        new MutationObserver(() => w.__seen.push(String(b.getAttribute('data-state')))).observe(b, { attributes: true, attributeFilter: ['data-state'] });
+      }, 'page-field-dictate-mic');
+      const seen = () => page.evaluate(() => (window as unknown as { __seen: string[] }).__seen.slice());
+
+      // A synthetic click (isTrusted false) from the page's own realm: the
+      // frame posts nothing, so the shell's recorder never moves.
+      await mic.evaluate((el: HTMLElement) => el.click());
+      await page.waitForTimeout(800);
+      expect(await seen(), 'a synthetic click reached the recorder').toEqual([]);
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      expect(transcribes, 'nothing was transcribed').toEqual([]);
+      // CONTROL: the person's own tap does move it.
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      expect(await seen(), 'a real tap reaches the recorder').toContain('recording');
+
+      // The Feedback panel's mic takes the recorder: the page mic stops,
+      // says why, and nothing of its audio is transcribed.
+      await page.locator('[data-feedback-pill]').click();
+      const fbMic = page.locator('#page-feedback-mic');
+      await (vp.touch ? fbMic.tap() : fbMic.click());
+      await expect(fbMic).toHaveAttribute('data-state', 'recording');
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      await expect(f.locator('section[data-muster-component="ship"] [data-muster-mic-note]')).toHaveText(TAKEN);
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toHaveValue('');
+      // And the reverse: the page mic takes it back from the Feedback mic.
+      // The panel is set aside by hand, NOT closed: closing it stops its
+      // recording and transcribes it (feedbackScript's shut), and on a phone
+      // the open panel covers the page's bottom.
+      await page.evaluate(() => {
+        document.getElementById('page-feedback')!.hidden = true;
+      });
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      await expect(fbMic).toHaveAttribute('data-state', 'idle');
+      await expect(page.locator('#page-feedback-note')).toHaveText(TAKEN);
+      expect(transcribes, 'no abandoned recording was transcribed').toEqual([]);
+      // Stop it: this one is transcribed, into its own box.
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await page.waitForTimeout(1000);
+      await (vp.touch ? mic.tap() : mic.click());
+      expect((await posted).status()).toBe(200);
+      await expect(f.locator('section[data-muster-component="ship"] textarea[name="comment"]')).toHaveValue(FAKE_TEXT);
     });
 
     test("a link's viewer, and the owner's view of a page with an html block, have no field mic", async ({ page }) => {

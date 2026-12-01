@@ -35,7 +35,11 @@ The mic turns into a **✓** and Send into a **↑**. Then:
 - **× (Discard recording)**: the recording is thrown away. Nothing is
   transcribed and the box is left as it was.
 
-A recording also stops by itself after two minutes, and is then transcribed
+One microphone records at a time. Tapping another mic on the same screen
+while one records stops the first and throws its recording away, and the
+first one says so (*Stopped: another mic started, so this recording was not
+transcribed.*). A second tap on a mic while the browser is still opening the
+microphone cancels it. A recording also stops by itself after two minutes, and is then transcribed
 and inserted as with ✓. Every way a recording ends releases the microphone.
 With your system's "reduce motion" setting, the waveform is a calm level
 meter instead.

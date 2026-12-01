@@ -895,7 +895,9 @@ the transcript is **inserted into the box at the cursor** (with a space either
 side where the text needs one). **Nothing is sent**: read it, edit it, then
 press the component's own **Send** or **Approve**, which records it at once,
 as every press on such a page does. One box records at a time; while it does,
-the other microphones are disabled. If nothing was heard, the recording could
+the other microphones are disabled, and a tap on the [Feedback](#feedback)
+panel's microphone stops it, saying so beside it (its audio is not
+transcribed). A second tap while the microphone is still opening cancels. If nothing was heard, the recording could
 not be made or the transcription failed, the box is left as it was and the
 reason shows beside the microphone.
 
