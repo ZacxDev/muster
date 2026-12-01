@@ -533,7 +533,8 @@ type ClaudeCodeSession struct {
 	// BypassPermissions starts every session in the pod with every tool
 	// allowed (podagent.EnvPermissionMode=bypassPermissions): no permission
 	// prompt at all. Set for an officer instance only. It also egress-locks
-	// the pod (EgressLocked); the chief's unlocked bypass is ChiefBypass.
+	// the pod (EgressLocked); the unlocked bypasses are ChiefBypass and
+	// TaskBypass.
 	BypassPermissions bool
 	// ChiefBypass is the claude-code CHIEF's bypass: the same
 	// podagent.EnvPermissionMode=bypassPermissions as BypassPermissions (every
@@ -546,6 +547,19 @@ type ClaudeCodeSession struct {
 	// prompt falls back to a terminal nobody watches and hangs the chief; the
 	// token-exfiltration risk of untrusted text it reads is accepted).
 	ChiefBypass bool
+	// TaskBypass is an ordinary TASK agent's bypass: the same unlocked
+	// bypass as ChiefBypass (podagent.EnvPermissionMode=bypassPermissions,
+	// public 443 and cluster DNS kept), for an agent [TaskBypassEligible]
+	// names — the deployment turned MUSTER_AGENT_CC_BYPASS_TASKS on, and the
+	// agent is unpooled, not a chief and not an officer instance. The SECOND
+	// enumerated exception to "no bypass without the lock" (see
+	// EgressLocked); Build refuses it for any other agent and beside
+	// BypassPermissions or ChiefBypass. Set by internal/agentprovision
+	// (operator decision: a dispatched task agent sat at a permission prompt
+	// nobody saw until its first turn timed out; the token-exfiltration risk
+	// is accepted, as for the chief, including for an agent holding a GitHub
+	// grant).
+	TaskBypass bool
 	// HQMCP offers the HQ MCP server and allows every one of its tools
 	// (podagent.EnvHQMCP, internal/podagent/hqmcp.go). Set for the chief only.
 	HQMCP bool
@@ -586,16 +600,19 @@ type ClaudeCodeSession struct {
 // officer reads public PRs) while its pod holds CLAUDE_CODE_OAUTH_TOKEN and
 // MUSTER_HOOK_TOKEN; "public internet on 443" lets one injected `curl` send them
 // anywhere. Deriving the lock from the bypass means no configuration can have
-// the bypass without the lock — WITH ONE ENUMERATED EXCEPTION: the claude-code
-// chief (ChiefBypass), which runs bypassed with public egress kept, an accepted
-// risk (operator decision, PR #626): a message it reads could try to make it
-// send CLAUDE_CODE_OAUTH_TOKEN or its muster token out. Build refuses
-// ChiefBypass for every other agent, and
-// TestBypassWithoutTheLockIsExactlyTheClaudeCodeChief (internal/agentprovision)
-// pins the set. Today only an officer instance sets BypassPermissions
-// (internal/api OfficerClaudeCodeSession), so only officers are locked; task
-// agents, the chief and bypass JOB lanes (MUSTER_AGENT_CC_BYPASS_POOLS, a
-// different mechanism) keep the public rule.
+// the bypass without the lock — WITH TWO ENUMERATED EXCEPTIONS, each an
+// accepted risk: the claude-code chief (ChiefBypass, operator decision, PR
+// #626), and, only while MUSTER_AGENT_CC_BYPASS_TASKS is on, an ordinary task
+// agent (TaskBypass: unpooled, not a chief, not an officer — GitHub grant or
+// not). Each runs bypassed with public egress kept: text it reads could try
+// to make it send CLAUDE_CODE_OAUTH_TOKEN, its muster token or a connector
+// token out. Build refuses ChiefBypass for every agent but the chief and
+// TaskBypass for every agent TaskBypassEligible does not name, and
+// TestBypassWithoutTheLockIsExactlyTheChiefAndOptedInTaskAgents
+// (internal/agentprovision) pins the set. Today only an officer instance sets
+// BypassPermissions (internal/api OfficerClaudeCodeSession), so only officers
+// are locked; task agents, the chief and bypass JOB lanes
+// (MUSTER_AGENT_CC_BYPASS_POOLS, a different mechanism) keep the public rule.
 func (s ClaudeCodeSession) EgressLocked() bool { return s.BypassPermissions }
 
 // Build assembles the spec for one agent.

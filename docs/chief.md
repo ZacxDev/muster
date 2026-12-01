@@ -779,7 +779,9 @@ at "Do you want to proceed?" for days.
 
 🔴 **Accepted risk: the chief keeps public internet access.** Officers run
 bypassed too, but their pods are egress-locked. The chief's is not (operator
-decision): it can still reach any public HTTPS host. The chief reads untrusted
+decision): it can still reach any public HTTPS host. Bypassed without the lock
+are the chief, and task agents when `MUSTER_AGENT_CC_BYPASS_TASKS` is on
+([configuration.md](configuration.md#muster-server-agent-provisioning)). The chief reads untrusted
 text — plugin messages, task notes, mail — so a message could try to make it
 send `CLAUDE_CODE_OAUTH_TOKEN` or its muster token out, and no prompt would stop
 it. The scope of the HQ token you store, and of every connector grant you give
