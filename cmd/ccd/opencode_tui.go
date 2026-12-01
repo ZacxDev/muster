@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -218,6 +219,44 @@ func (l *lanes) touchOC(ln *ocLane) {
 	l.mu.Unlock()
 }
 
+// opencode's "Getting started" sidebar panel (2.3.2: SidebarOnboarding in
+// packages/tui/src/feature-plugins/sidebar/footer.tsx) offers "Connect
+// provider" while the session has no connected provider — which is ALWAYS
+// the case on a lane: muster gives the server its model through muster's
+// proxy, so connecting one in the TUI does not apply. It shows unless its
+// plugin storage entry says dismissed: a JSON file in the TUI's state dir,
+// $XDG_STATE_HOME/opencode/<channel>/tui/<key>.json, the key
+// "plugin.<plugin id>.getting-started" and the channel the binary's ("latest"
+// on the pinned release). `ccd opencode-check` asserts the panel is absent
+// from a TUI started here, so a release that moves the entry fails there.
+const (
+	ocTUIGettingStartedFile = "state/opencode/latest/tui/plugin.opencode.sidebar.footer.getting-started.json"
+	ocTUIGettingStartedText = "Getting started"
+)
+
+// seedOCTUIGettingStartedDismissed marks the panel dismissed in the TUI's
+// state under laneDir, before a TUI start. A file already there is left as
+// it is: it is the TUI's own (written when the panel's ✕ is clicked, or by an
+// earlier start).
+func seedOCTUIGettingStartedDismissed(laneDir string) error {
+	p := filepath.Join(ocTUIDir(laneDir), filepath.FromSlash(ocTUIGettingStartedFile))
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	fh, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := fh.WriteString(`{"dismissed":true}` + "\n"); err != nil {
+		fh.Close()
+		return err
+	}
+	return fh.Close()
+}
+
 // ensureTUI starts ln's TUI unless it is running; started reports a start.
 func (l *lanes) ensureTUI(ctx context.Context, ln *ocLane) (started bool, f *failure) {
 	ln.tuiMu.Lock()
@@ -243,6 +282,9 @@ func (l *lanes) ensureTUI(ctx context.Context, ln *ocLane) (started bool, f *fai
 		}
 	}
 	if err := markOCTUISince(laneDir, l.now()); err != nil {
+		return false, &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode Terminal: " + err.Error()}
+	}
+	if err := seedOCTUIGettingStartedDismissed(laneDir); err != nil {
 		return false, &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode Terminal: " + err.Error()}
 	}
 	env, argv := ocTUIArgv(l.ocCfg.bin, laneDir, l.workspace, ln.base, ln.password, ocSessionID(ln.key), os.Environ())

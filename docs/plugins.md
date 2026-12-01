@@ -3158,8 +3158,11 @@ change:
 
 - the lock is not a setting. `agentspec.ClaudeCodeSession.EgressLocked()` **is**
   `BypassPermissions` (internal/agentspec/agentspec.go), by an operator decision
-  ("no bypass without the lock", and no second knob). A locked task agent that
-  is not bypassed would be a new, persisted per-agent property: a column on
+  (no second knob). The rule is "no bypass without the lock" with two
+  enumerated exceptions — the chief, and task agents while
+  `MUSTER_AGENT_CC_BYPASS_TASKS` is on (bypassed, public egress kept; see
+  below) — so the bypass gives a task agent no lock either. A locked task
+  agent would be a new, persisted per-agent property: a column on
   `agents`, read by the spec builder on every apply (dispatch, Stop → Start,
   reapply), so the lock is never lost on a restart;
 - it only works where the operator ships the DNS and Anthropic allow policy
@@ -3181,6 +3184,12 @@ Until then, what bounds an auto-started agent is:
   That is prose, not enforcement;
 - a cluster NetworkPolicy of your own selecting task agents (each claude-code
   pod carries `muster.agent/name` and `muster.agent/kind`) can narrow it further.
+
+🔴 With `MUSTER_AGENT_CC_BYPASS_TASKS` on, an auto-started agent is a task
+agent like any other, one of the exceptions above: it runs **every tool with no
+permission prompt**, public egress kept, so a prompt no longer stops an
+injected command and the list above is all that bounds it
+([configuration.md](configuration.md#muster-server-agent-provisioning)).
 
 ### What it does not do
 

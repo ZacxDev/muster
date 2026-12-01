@@ -144,6 +144,10 @@ func AssetRefs(blocks []Block) []string {
 				all.WriteString("\n" + it.Meta + "\n")
 			}
 			s = all.String()
+		case BlockChat:
+			// Its header is the page's markdown (a message is words, and
+			// holds no reference: chatText).
+			s = b.Header
 		case BlockGallery:
 			for _, it := range b.Items {
 				if id := strings.TrimPrefix(it.Asset, AssetScheme); len(id) == 22 && !seen[id] {

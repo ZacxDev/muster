@@ -152,6 +152,7 @@ naming it.
 | `html` | `html` (≤ 256 KiB) | anything its script sends |
 | `gallery` | `id`, `label`, `items` (1 to 200: `asset`, `caption`, `group`), `pick` (`multiple`, `required`, `submit_label`), `layout` | with `pick`: `{picks: [{index, asset, caption}]}` ([below](#gallery)) |
 | `review` | `id`, `label`, `items` (1 to 200: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `rank`, `required`, `submit_label` | `{decisions: [{id, decision, note?, rank?}]}`, the decided items only ([below](#review)) |
+| `chat` | `id`, `label`, `header`, `messages` (≤ 200: `from`, `text`, `time`, `media`, `variants`), `draft` (`text`, `variants`), `variants` (2 to 6), `decisions`, `decision_labels`, `submit_label` | `{decision: approve\|feedback\|dont_reply, feedback?}`, one per press ([below](#chat)) |
 
 A component's `id` is a letter followed by up to 63 letters, digits, `_` or
 `-`, unique on the page; `custom` is reserved. muster checks every submit
@@ -312,6 +313,76 @@ dragging:
 variants (a real page's density) are about 250 KiB, half of a version's
 512 KiB: put them in a review block rather than moving them off the page
 because it is long.
+
+### Chat
+
+One conversation to read and decide on — a WhatsApp thread and the reply
+your agent drafted — drawn as chat bubbles, with the decision under it:
+
+```json
+{"type": "chat", "id": "maria", "label": "María · salon owner",
+ "header": "**What we know:** runs a salon; found us through the ad.",
+ "variants": ["EN", "ES"],
+ "messages": [{"from": "them", "text": "Hola, ¿cuánto cuesta?", "time": "9:14",
+               "variants": {"EN": "Hi, how much is it?"}},
+              {"from": "them", "media": "audio", "time": "9:15"},
+              {"from": "us", "text": "Hi María! It is free to start.", "time": "9:20"}],
+ "draft": {"text": "Te preparo una página.", "variants": {"EN": "I'll set up a page for you."}},
+ "decisions": ["approve", "feedback", "dont_reply"],
+ "decision_labels": {"approve": "Approve & send", "feedback": "Feedback / question"}}
+```
+
+- `messages` is up to 200, oldest first. `from` is `them` (a bubble on the
+  left) or `us` (on the right, in the accent colour). `text` is plain words,
+  at most 4000 characters, drawn with its line breaks — never markdown, and
+  every character escaped. `time` is one short line, shown as written
+  (*9:14*, *Mon 9:14*). `media` (`audio`, `image`, `video`, `document` or
+  `sticker`) draws a small chip naming what was attached; the attachment
+  itself is not shown, and a message with `media` may have no text. A text
+  holding a control character (other than a line break or a tab), a
+  text-direction control or an asset reference (`asset:` and an upload's
+  22-letter id) refuses the version, naming the message; other words after
+  `asset:` (*asset:logo*) are text.
+- `draft` is the reply waiting for your decision: a **dashed** bubble on our
+  side, after the messages, headed *Draft reply*. A chat needs messages, a
+  draft or both.
+- `header` is markdown (the page's [images](#images-and-video) included), at
+  most 64 KiB: what the agent knows about the person. It is drawn folded,
+  *What we know*, above the messages; a tap unfolds it.
+- With `variants` (2 to 6 labels, each at most 24 characters), each
+  message and the draft may give their text per variant (`"variants":
+  {"EN": "…"}`); one left out shows `text`. The page then draws **one**
+  language switch above its blocks — **EN | ES** — that flips every chat on
+  the page at once, and only one language is ever shown. The choice is kept
+  for the page in this browser tab, with a [review](#review)'s variant: the
+  same key. Pressing the chats' switch flips the page's reviews too; a
+  review's own switch flips only the reviews, and the chats follow it the
+  next time the page is opened. The page's chats and reviews together name
+  at most 6 different variants: give them the same languages.
+- `decisions` is a subset of `approve`, `feedback` and `dont_reply` (all
+  three when left out); the buttons are drawn in that order, the first in
+  the accent. `decision_labels` gives a decision its own words (at most 60
+  characters), as above; one left out reads **Approve**, **Feedback** or
+  **Don't reply**.
+- **Approve** and **Don't reply** record on **one press** — no Save. On a
+  page without an `html` block your own view sends without
+  [*Send as you?*](#the-owners-view), so one tap is one response. After a
+  press the chat says *Sent: Approve & send.* and its buttons ignore another
+  press for half a second, so a double tap records once. **Feedback**
+  unfolds a note, *Your feedback or question* (at most 2000 characters),
+  with its own **Send** (`submit_label`); an empty note is not sent.
+- Each press is its own response: `{"decision": "approve"}`,
+  `{"decision": "dont_reply"}` or `{"decision": "feedback", "feedback":
+  "Say the price first."}`, recorded as yours (`by_owner`) from your own view.
+  Pressing again later (after the half second, or on another visit)
+  records **another** response for the same chat, never replacing the first:
+  a reader of `page_responses` takes the newest per `component` as the
+  current word and drops the older ones, or it acts on one conversation
+  twice.
+  On the page's screen it reads as the decision in the chat's own words,
+  then the feedback.
+- It is muster's own component, not an `html` block: a page of chats and
+  other built-in blocks runs no script of its own.
 
 ### Blocks from a file
 
@@ -836,6 +907,9 @@ muster's own components can be answered without the mouse, on any page:
   `html` block that is the whole loop: Space, Ctrl+Enter, the next ask. On a
   page with one, Ctrl+Enter opens **Send as you?**, and a fresh **Enter**
   after its half second sends.
+- In a [chat](#chat), Ctrl+Enter on **Approve** or **Don't reply** sends
+  that decision, and in the feedback note it sends the feedback (never
+  Approve); anywhere else in the chat it asks you to choose.
 - In a [review](#review), Ctrl+Enter anywhere in it is **Save**. After
   **Approve** or **Drop** on an item (Space or Enter on the button), that row
   folds and the keyboard moves to the **next undecided item**, unfolded, on
@@ -1334,7 +1408,7 @@ means a push service accepted it, not that the device showed it.
 |---|---|
 | pages per owner | 200 |
 | versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
-| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters |
+| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |
 | responses' data per link | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |

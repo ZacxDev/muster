@@ -680,3 +680,43 @@ func TestALaneWhoseServerRunsASessionIsNotEvicted(t *testing.T) {
 		}
 	})
 }
+
+// TestATUIStartsWithGettingStartedDismissed: every TUI start (ensureTUI, the
+// users' Terminal and `ccd opencode-check` alike) writes opencode's
+// "Getting started" panel's storage entry as dismissed — the panel offers to
+// connect a provider, which muster's lanes never need — and a start that
+// finds the entry already there leaves it as it is.
+func TestATUIStartsWithGettingStartedDismissed(t *testing.T) {
+	const entry = "tui/state/opencode/latest/tui/plugin.opencode.sidebar.footer.getting-started.json"
+	open := func(srv *server) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.gatewayHandler().ServeHTTP(rec, ocTerminalReq(srv, ocTestKey, ocTestModel))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the Terminal route: %d %s", rec.Code, rec.Body)
+		}
+	}
+
+	srv, _, _ := ocTUITestServer(t)
+	p := filepath.Join(srv.lanes.ocCfg.dataDir, laneID(ocTestKey), filepath.FromSlash(entry))
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CONTROL: the entry exists before any TUI start: %v", err)
+	}
+	open(srv)
+	if b, err := os.ReadFile(p); err != nil || string(b) != "{\"dismissed\":true}\n" {
+		t.Fatalf("after a TUI start the entry reads %q, %v; want {\"dismissed\":true}", b, err)
+	}
+
+	srv2, _, _ := ocTUITestServer(t)
+	p2 := filepath.Join(srv2.lanes.ocCfg.dataDir, laneID(ocTestKey), filepath.FromSlash(entry))
+	if err := os.MkdirAll(filepath.Dir(p2), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, []byte(`{"dismissed":false,"kept":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open(srv2)
+	if b, _ := os.ReadFile(p2); string(b) != `{"dismissed":false,"kept":1}` {
+		t.Fatalf("a TUI start overwrote the TUI's own entry: %q", b)
+	}
+}
