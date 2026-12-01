@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,13 +92,31 @@ func newPageFixture(t *testing.T) *pageFixture {
 		ext.Push = f.pushes
 	})
 	f.owner, f.other = f.member(t, "owner"), f.member(t, "other")
-	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	// 🔴 No digit in a maker's name: a number search (?q=23) also matches a
+	// page whose maker's name holds the digits, so a suffix that happened to
+	// hold a page's id listed an extra page (lettersSuffix).
+	suffix := lettersSuffix()
 	f.agent = f.newAgent(t, f.owner, "pgw-"+suffix)
-	f.agent2 = f.newAgent(t, f.owner, "pgw2-"+suffix)
+	f.agent2 = f.newAgent(t, f.owner, "pgx-"+suffix)
 	f.otherAgent = f.newAgent(t, f.other, "pgo-"+suffix)
+	if n := f.agent.Name + f.agent2.Name + f.otherAgent.Name; strings.ContainsAny(n, "0123456789") {
+		t.Fatalf("CONTROL: a fixture agent's name holds a digit, which a number search matches: %q", n)
+	}
 	f.session = f.owner
 	f.srv.sessionUserOverride = func(*http.Request) int64 { return f.session }
 	return f
+}
+
+// lettersSuffix is a unique name suffix with no digit in it: the clock's
+// nanoseconds written in base 26, a to z.
+func lettersSuffix() string {
+	n := time.Now().UnixNano()
+	var b []byte
+	for ; n > 0; n /= 26 {
+		b = append(b, byte('a'+n%26))
+	}
+	slices.Reverse(b)
+	return string(b)
 }
 
 // askFlow turns the owner's "Let my agents share pages without asking" OFF —
@@ -115,7 +134,7 @@ func (f *pageFixture) member(t *testing.T, name string) int64 {
 	t.Helper()
 	var id int64
 	if err := f.pool.QueryRow(authz.System(f.ctx), `INSERT INTO users (role, display_name) VALUES ('member', $1) RETURNING id`,
-		"pages-"+name+"-"+strconv.FormatInt(time.Now().UnixNano(), 36)).Scan(&id); err != nil {
+		"pages-"+name+"-"+lettersSuffix()).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
