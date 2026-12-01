@@ -12,7 +12,7 @@
 --       the decision is confirmed_failed: the TOOL's refusal (the "error" of
 --       its JSON result), one line of at most 300 characters, written only
 --       for a tool whose refusals are muster's own words
---       (internal/api stepUpRefusalRelayed). Never the tool's output on
+--       (internal/api stepUpRefusalRelay). Never the tool's output on
 --       success, never the call's arguments. Fenced as untrusted on the line
 --       and never treated as the owner's words (no sign-in is asked for it).
 --

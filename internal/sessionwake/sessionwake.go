@@ -85,7 +85,7 @@ const (
 	// card. A confirmed_failed one may carry the TOOL's refusal in
 	// OperatorText (migration 0202): one line of at most MaxStepUpReasonRunes,
 	// for a tool whose refusals muster relays (internal/api
-	// stepUpRefusalRelayed), fenced as untrusted on the line.
+	// stepUpRefusalRelay), fenced as untrusted on the line.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
 	// from the viewer's Feedback pill (migration 0191): one wake per message,
