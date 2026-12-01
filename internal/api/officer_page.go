@@ -10,6 +10,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -128,7 +129,7 @@ func (s *Server) officerPageHTML(ctx context.Context, sc officerScope, v declare
 <div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Its page</h2>` +
 		`<a href="` + esc(ui.PageViewPath(p.ID)) + `" class="` + adminQuiet + ` inline-flex items-center" id="officer-page-open">Open full page</a></div>
 <p class="text-xs text-fg2" data-officer-page-updated>What it last published, ` + esc(ui.PlainWhen(p.UpdatedAt, s.now())) + `. Earlier versions are on the full page.</p>
-<iframe src="` + esc(ui.SessionPageEmbedPath(p.ID)) + `" sandbox="` + ui.SessionPageSandbox + `" title="` + esc(p.Title) + `" loading="lazy" ` +
+<iframe src="` + esc(ui.SessionPageEmbedPath(p.ID)) + `" sandbox="` + ui.SessionPageSandbox + `" title="` + esc(textplain.Title(p.Title)) + `" loading="lazy" ` +
 		`class="h-[70vh] min-h-[320px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>
 </section>`
 }
