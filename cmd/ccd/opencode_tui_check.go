@@ -172,9 +172,6 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 
 	// 5. The Terminal starts once, and shows the session.
-	if err := seedOCGettingStartedDismissed(filepath.Join(e.srv.lanes.ocCfg.dataDir, ln.id)); err != nil {
-		return err
-	}
 	code, term, body := e.terminal(ctx)
 	if code != http.StatusOK || term.Tmux != ocTUITarget(laneID(e.key)) || !term.Started {
 		return fmt.Errorf("the Terminal route: HTTP %d %s", code, trimOut(body))
@@ -333,10 +330,13 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	if err := e.waitScreen("esc interrupt", 10*time.Second); err != nil {
 		return fmt.Errorf("the TUI offers no interrupt while the ccd turn runs: %w", err)
 	}
-	if s := e.screen(); strings.Contains(s, ocGettingStartedText) {
+	// 🔴 The guard on ensureTUI's seed (seedOCTUIGettingStartedDismissed):
+	// every TUI start marks opencode's "Getting started" panel dismissed, so it
+	// never appears and never changes the screen mid-step.
+	if s := e.screen(); strings.Contains(s, ocTUIGettingStartedText) {
 		e.fake.release()
 		<-done
-		return fmt.Errorf("🔴 opencode's \"Getting started\" sidebar panel is on the TUI before the interrupt step, though the check marked it dismissed (%s): the seed no longer reaches it:\n%s", ocGettingStartedFile, s)
+		return fmt.Errorf("🔴 opencode's \"Getting started\" sidebar panel is on the TUI before the interrupt step, though ensureTUI marked it dismissed (%s): the seed no longer reaches it:\n%s", ocTUIGettingStartedFile, s)
 	}
 	// opencode asks for Esc twice: the first arms ("esc again to interrupt"),
 	// the second interrupts. 🔴 THE SECOND ESC IS SENT ONLY ONCE THE SCREEN SHOWS
@@ -353,7 +353,7 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	if err := e.waitScreen("again to interrupt", 10*time.Second); err != nil {
 		e.fake.release()
 		<-done
-		return fmt.Errorf("the TUI did not arm its interrupt on the first Esc: %w; its bar: %s", err, bar.stop())
+		return fmt.Errorf("the TUI did not arm its interrupt on the first Esc: %w; its bar: %s\n%s", err, bar.stop(), e.opencodeLogTails(ln.id))
 	}
 	bar.mark("second Esc")
 	if out, err := e.tmux("send-keys", "-t", e.tuiTarget(), "Escape"); err != nil {
@@ -426,31 +426,6 @@ func runOpencodeTUICheck(ctx context.Context, e *ocCheckEnv, logf func(string, .
 	}
 	logf("ok: stopping the lane kills its TUI")
 	return nil
-}
-
-// opencode's "Getting started" sidebar panel (2.3.2: SidebarOnboarding in
-// packages/tui/src/feature-plugins/sidebar/footer.tsx) shows while the
-// session has no connected provider — always, in the check — unless its
-// plugin storage entry says dismissed. That entry is a JSON file in the TUI's
-// state dir: $XDG_STATE_HOME/opencode/<channel>/tui/<key>.json, the key
-// "plugin.<plugin id>.getting-started" and the channel the binary's ("latest"
-// on the pinned release). The check writes it before the TUI first starts,
-// so the panel never appears and never changes the screen mid-step; the
-// interrupt step asserts it is absent, so a release that moves the entry
-// fails loudly instead of bringing the panel back.
-const (
-	ocGettingStartedFile = "state/opencode/latest/tui/plugin.opencode.sidebar.footer.getting-started.json"
-	ocGettingStartedText = "Getting started"
-)
-
-// seedOCGettingStartedDismissed marks the panel dismissed in the TUI's state
-// under laneDir (ocTUIDir, which a TUI start keeps).
-func seedOCGettingStartedDismissed(laneDir string) error {
-	p := filepath.Join(ocTUIDir(laneDir), filepath.FromSlash(ocGettingStartedFile))
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(p, []byte(`{"dismissed":true}`+"\n"), 0o600)
 }
 
 // interruptBar samples the TUI's interrupt bar while step 10 presses Esc,
