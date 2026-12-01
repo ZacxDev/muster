@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -146,12 +147,25 @@ func TestTheDeviceTierRefusesEveryOtherCredential(t *testing.T) {
 	s, h, seen := newPrincipalTestServer(t)
 	others := []authz.Via{authz.ViaSession, authz.ViaHook, authz.ViaService, authz.ViaToken, authz.ViaPlugin,
 		authz.ViaMirrorHost, authz.ViaRunner, authz.ViaAgent}
+	// 🔴 EACH ROUTE IS DRIVEN FROM ITS OWN CLIENT ADDRESS. Every request here is
+	// a refusal, and refusals are charged to their address
+	// (deviceRefusalsPerAddr): one shared address answers 429, not 401, once
+	// routes × credentials × listeners passes that budget — which the tier's
+	// ninth route did. A per-route address keeps the walk a check of the
+	// refusal, however many routes the tier grows to.
+	if per := len(others) * 2; per > deviceRefusalsPerAddr {
+		t.Fatalf("one route's walk is %d refusals, over the %d an address may make", per, deviceRefusalsPerAddr)
+	}
+	n := 0
 	for pattern := range deviceRoutes() {
+		n++
+		addr := fmt.Sprintf("198.51.100.%d:40000", n)
 		method, path := concretePath(pattern)
 		for _, via := range others {
 			for _, edge := range []bool{false, true} {
 				*seen = nil
 				req := httptest.NewRequest(method, path, nil)
+				req.RemoteAddr = addr
 				credential(s, req, via)
 				hh := h
 				if edge {
