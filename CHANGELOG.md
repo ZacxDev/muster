@@ -13,7 +13,7 @@ notes, by the release flow's post-release pull request
 
 ### Other changes
 
-- markdown: draw site-relative [text](/path) links as anchors ([#1163](https://github.com/ZacxDev/muster/pull/1163))
+- markdown: draw site-relative `[text](/path)` links as anchors ([#1163](https://github.com/ZacxDev/muster/pull/1163))
 - ccd opencode-check: send the TUI's second Esc only after the first is shown taken ([#1164](https://github.com/ZacxDev/muster/pull/1164))
 - compose: default to v0.313.0 ([#1165](https://github.com/ZacxDev/muster/pull/1165))
 - compose: default to v0.314.0 ([#1166](https://github.com/ZacxDev/muster/pull/1166))
