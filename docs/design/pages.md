@@ -20,7 +20,7 @@ questions, upload things, fill out a form etc."*
 
 | | Decision |
 |---|---|
-| What a page is | A row the owner owns, with **versions** (immutable) and a current-version pointer. A version is a list of **blocks**: markdown, built-in components (question, choice, form, upload, approval, gallery) and raw `html` (custom HTML and JavaScript) |
+| What a page is | A row the owner owns, with **versions** (immutable) and a current-version pointer. A version is a list of **blocks**: markdown, built-in components (question, choice, form, upload, approval, gallery, review, chat) and raw `html` (custom HTML and JavaScript) |
 | Who makes one | An agent, with MCP tools on both agent doors (`POST /mcp` and `POST /mirror/mcp`): `page_create`, `page_update`, `page_get`, `page_list`, `page_share_request`, `page_responses`, `page_link_revoke`. **As built:** a mirrored *opencode* session's narrower set (attention and task tools only, #595) does not include them |
 | Who sees it | Its owner, signed in, at any time (their own view, `/pages/{id}/view`, where what they send is recorded as theirs). Anyone else only through a **share link**: `/s/<token>`, 256 random bits, revocable |
 | Making a link | An agent **asks**; the owner **approves** it on the Asks page or their phone (an attention ask, owner's door only). The owner can also mint and revoke links on the Pages screen |

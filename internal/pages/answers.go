@@ -150,6 +150,9 @@ func describeAnswer(blocks []Block, component string, data []byte) Answer {
 		a, _ := describeReview(b, data, false)
 		return a
 	}
+	if b.Type == BlockChat {
+		return describeChat(b, data)
+	}
 	var v any
 	_ = json.Unmarshal(data, &v)
 	return Answer{Heading: orHeading(heading, "A part of the page"), Lines: DescribeData(v)}

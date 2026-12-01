@@ -677,6 +677,14 @@ jobs:
       - name: the chat search matcher folds, orders and bounds its typos
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/chat-search.test.mjs
+      # A page's chat block in the content document's SDK (the rendered
+      # script, e2e/testdata/pages-chat-sdk.js, kept current by internal/pages
+      # TestTheChatSDKFixtureIsCurrent): Ctrl+Enter in its feedback note sends
+      # the feedback, never Approve, and its buttons hold for the landing
+      # window after a send is answered. Node only, < 1 s.
+      - name: a page's chat sends the note's feedback and holds after a send
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/pages-chat-sdk.test.mjs
       # Every e2e port offset in e2e/lib/env.ts is its own. Node only, < 1 s.
       - name: e2e ports are unique
         if: ${{ !cancelled() && strategy.job-index == 0 }}
