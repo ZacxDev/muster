@@ -1552,6 +1552,9 @@ func (s *Server) RouteTimeoutPass(ctx context.Context) (int, error) {
 	}
 	due, err := s.ext.Routes.ExpiredRoutes(ctx)
 	if err != nil {
+		// The card sweep reads no list of expired routes (each card's route is
+		// read itself), so a failed list does not hold it back.
+		s.closeStaleRouteReplyCards(ctx, s.routePrincipal)
 		return 0, err
 	}
 	ctx = withPRReadBudget(ctx, prReadsPerPass) // a hand-back's closed-PR check (settleClosedPRRoute), this pass
@@ -1626,6 +1629,9 @@ func (s *Server) RouteTimeoutPass(ctx context.Context) (int, error) {
 		s.deliverHandBack(octx, r.RouteID)
 	}
 	s.routedPastePass(ctx)
+	// Last, so a route this pass timed out or failed is seen: a route_reply
+	// card whose route stopped waiting is closed (stepup_route_cards.go).
+	s.closeStaleRouteReplyCards(ctx, s.routePrincipal)
 	return n, nil
 }
 

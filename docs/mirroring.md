@@ -2051,6 +2051,15 @@ Reject there decides the draft, closes the card and tells the session that
 asked. The phone's Confirm still works until then, and is refused as not open
 after.
 
+A `route_reply` card is closed the same way when **its route stops waiting for
+an answer** before you confirm it: its deadline passes and the message goes
+back to the chief, it fails, or it is answered or settled another way. The
+route sweep closes it (each pass), answered with why ("Closed: route rt_… is
+no longer waiting for an answer (it is timed_out): …"), and tells the session
+that asked ([the line it gets](attention.md#waking-a-mirrored-session)). A Confirm that arrives
+before the sweep has seen the route reads it again first: the call does not
+run, the card is closed the same way, and the phone is told why (`not_open`).
+
 Separately, every owner-authority tool — the decisions **and the reads above**,
 whose answers carry outside parties' messages — refuses a session muster
 started for the chief outright ("a session muster started for the chief

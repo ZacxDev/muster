@@ -8,7 +8,9 @@
 // (migration 0191) someone sent feedback on a page it made, from the viewer's
 // Feedback pill: the owner's words, or a link viewer's, fenced as untrusted —
 // and (migration 0202) a confirmed step-up call the TOOL refused carries the
-// tool's one-line refusal, fenced as untrusted, so the session learns why.
+// tool's one-line refusal, fenced as untrusted, so the session learns why —
+// and (migration 0203) a route_reply card muster closed because its route
+// stopped waiting names that route.
 //
 // The delivery itself — resolving the session's window, queueing the line in
 // the window's send queue, the paste's gate and outcome — lives in
@@ -81,11 +83,13 @@ const (
 	KindOfficerDraftOutcome Kind = "officer_draft_outcome"
 	// KindStepUpDecided: the owner settled a step-up card the session's MCP
 	// call raised (confirmed or refused on their phone, decided its draft on
-	// another door, or dismissed it). Component is the tool's name, AskID the
-	// card. A confirmed_failed one may carry the TOOL's refusal in
-	// OperatorText (migration 0202): one line of at most MaxStepUpReasonRunes,
-	// for a tool whose refusals muster relays (internal/api
-	// stepUpRefusalRelay), fenced as untrusted on the line.
+	// another door, or dismissed it), or muster closed a route_reply card
+	// whose route stopped waiting (DecisionRouteClosed, migration 0203).
+	// Component is the tool's name, AskID the card. A confirmed_failed one may
+	// carry the TOOL's refusal in OperatorText (migration 0202): one line of at
+	// most MaxStepUpReasonRunes, for a tool whose refusals muster relays
+	// (internal/api stepUpRefusalRelay), fenced as untrusted on the line. No
+	// other step-up decision, route_closed included, carries text.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
 	// from the viewer's Feedback pill (migration 0191): one wake per message,
@@ -129,6 +133,13 @@ const (
 	DecisionDismissed       = "dismissed"
 	DecisionSettledApproved = "settled_approved"
 	DecisionSettledRejected = "settled_rejected"
+	// DecisionRouteClosed: a route_reply card closed, its call never run,
+	// because the route it answers stopped waiting for an answer (timed out,
+	// failed, answered or settled another way) before it could run
+	// (migration 0203). The one step-up decision that names a route
+	// (Wake.RouteID); it carries no text (the call never ran, so there is no
+	// tool refusal to relay).
+	DecisionRouteClosed = "route_closed"
 )
 
 // MaxOperatorTextBytes bounds Wake.OperatorText (0177's CHECK).
@@ -151,7 +162,8 @@ type Wake struct {
 	DraftID    int64
 	PageID     int64
 	ResponseID int64
-	// RouteID is a draft wake's route (muster's own id, rt_…), "" otherwise.
+	// RouteID is a draft wake's route (muster's own id, rt_…), and a
+	// DecisionRouteClosed step-up wake's; "" otherwise.
 	RouteID string
 	// OfficerItemID is an officer wake's item: the one the session enqueued.
 	OfficerItemID int64
@@ -349,7 +361,8 @@ func (n New) Valid() error {
 		}
 	case KindStepUpDecided:
 		switch n.Decision {
-		case DecisionConfirmed, DecisionConfirmedFailed, DecisionRefused, DecisionDismissed, DecisionSettledApproved, DecisionSettledRejected:
+		case DecisionConfirmed, DecisionConfirmedFailed, DecisionRefused, DecisionDismissed, DecisionSettledApproved, DecisionSettledRejected,
+			DecisionRouteClosed:
 		default:
 			return fmt.Errorf("%w: a step-up card's wake says how it was settled", ErrInvalid)
 		}
@@ -362,6 +375,9 @@ func (n New) Valid() error {
 			utf8.RuneCountInString(n.OperatorText) > MaxStepUpReasonRunes) {
 			return fmt.Errorf("%w: a step-up card's wake carries text only as the tool's one-line refusal of a confirmed call, at most %d characters",
 				ErrInvalid, MaxStepUpReasonRunes)
+		}
+		if (n.Decision == DecisionRouteClosed) != (n.RouteID != "") {
+			return fmt.Errorf("%w: only a step-up card closed with its route names the route, and it always does", ErrInvalid)
 		}
 	default:
 		// KindPageResponses is AddPageResponses' alone: its count folds.
