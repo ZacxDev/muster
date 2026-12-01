@@ -250,6 +250,18 @@ func toolErr(format string, args ...any) string {
 	return toolJSON(map[string]string{"error": fmt.Sprintf(format, args...)})
 }
 
+// toolErrOutsideTextKey marks a tool refusal whose "error" QUOTES AN OUTSIDE
+// PARTY's free text (a plugin's own refusal reason): toolErrOutsideText's.
+// 🔴 A confirmed step-up call's wake never relays a refusal carrying it
+// (stepUpToolRefusal), whatever its tool's entry in stepUpRefusalRelay says.
+const toolErrOutsideTextKey = "outside_text"
+
+// toolErrOutsideText is toolErr for a refusal that quotes an outside party's
+// free text: the same {error}, plus toolErrOutsideTextKey: true.
+func toolErrOutsideText(format string, args ...any) string {
+	return toolJSON(map[string]any{"error": fmt.Sprintf(format, args...), toolErrOutsideTextKey: true})
+}
+
 // orEmptyJSON returns "{}" for empty/blank args so json.Unmarshal never fails on
 // a no-argument tool call.
 func orEmptyJSON(s string) string {

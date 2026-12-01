@@ -32,7 +32,8 @@ Highlights. Within a group: by pull-request number, ascending.
 
 Each line links its pull request. A conventional type is dropped from the
 line (the group says it) and a scope is kept in bold: `feat(ntfy): x` reads
-`**ntfy:** x`.
+`**ntfy:** x`. A title is text: a `[text](url)` or `![alt](src)` in it is shown
+as code, never as a live link or image.
 
 Exit 0 ok; 1 a git/gh lookup failed; 2 usage or unusable input.
 """
@@ -118,9 +119,28 @@ def group_of(pr: dict) -> str | None:
     return "Other changes"
 
 
+# A title is TEXT, not Markdown: a `[text](/path)` or `![alt](src)` in it would
+# render as a live link or image (and a site-relative one fails the docs link
+# check on CHANGELOG.md). Scanning left to right, a code span is consumed whole
+# (left as it is), and a link or image span outside one is put in a code span.
+CODE_OR_LINK_RE = re.compile(r"(?P<code>(?P<fence>`+).*?(?<!`)(?P=fence)(?!`))|(?P<link>!?\[[^\]\n]*\]\([^)\n]*\))")
+
+
+def code_span(s: str) -> str:
+    """`s` as one inline code span: a fence longer than any backtick run inside
+    it. (A link span starts with `[`/`!` and ends with `)`, so no padding.)"""
+    fence = "`" * (max((len(r) for r in re.findall(r"`+", s)), default=0) + 1)
+    return f"{fence}{s}{fence}"
+
+
+def literal_links(t: str) -> str:
+    return CODE_OR_LINK_RE.sub(lambda m: m.group("code") or code_span(m.group("link")), t)
+
+
 def display_title(title: str) -> str:
-    """The title as a line shows it: no trailing (#N), no conventional type."""
-    t = SQUASH_RE.sub("", title).strip()
+    """The title as a line shows it: no trailing (#N), no conventional type,
+    and no link or image syntax left live (literal_links)."""
+    t = literal_links(SQUASH_RE.sub("", title).strip())
     m = PREFIX_RE.match(t)
     if m and m.group("type").lower() in PREFIX_GROUPS:
         rest = m.group("rest").strip()
