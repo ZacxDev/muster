@@ -15,6 +15,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/officers"
 )
 
 // ---------------------------------------------------------------------------
@@ -437,7 +438,14 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	// binds it to the spawn muster recorded for the caller's session and
 	// window, and refuses any other session.
 	if s.hostOfficersOn() && !s.featureOff(features.Officers) {
-		out = append(out, hostOfficerToolDefs()...)
+		for _, d := range hostOfficerToolDefs() {
+			// officer_page_publish only while pages are on, as on the
+			// agent door (toolsFor)
+			if d.Name == officers.ToolPagePublish && !s.pagesOn() {
+				continue
+			}
+			out = append(out, d)
+		}
 		// And the agent connector tools, for a host officer that declares a
 		// connector: served to its instances only (hostOfficerMirrorTool).
 		if s.hostConnectorToolsOn() && !s.featureOff(features.Connectors) {

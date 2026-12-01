@@ -2113,6 +2113,10 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// Its Instructions: the full charter, collapsed, with the editor — what
 	// it was told, which version it read (officer_page_charter.go).
 	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
+	// Its page: the newest version of the one page it publishes
+	// (officer_page.go), right below what it was told — nothing when it has
+	// published none.
+	b.WriteString(s.officerPageHTML(ctx, sc, v))
 
 	// Needs you (officer_needs_you.go), then How it runs, its chat and its
 	// Recent activity.

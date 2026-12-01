@@ -485,6 +485,14 @@ const (
 	ToolConfirmCard   = "officer_confirm_card"
 	ToolRefusalRefile = "officer_refusal_refile"
 	ToolRefusalDrop   = "officer_refusal_drop"
+	// ToolPagePublish publishes the officer's ONE page — its dashboard — a
+	// new version each call (internal/api officer_page.go, migration 0203):
+	// made on the first call, found by the OFFICER on every later one, so a
+	// replacement instance (a new agent row, a restart, a pod or a host
+	// officer) publishes to the same page. Rolling and quiet (no push).
+	// Offered to EVERY officer (ToolOffered), host officers included; muster
+	// serves it (its pages store), never the backend.
+	ToolPagePublish = "officer_page_publish"
 )
 
 // ContactTools are the three contact tools (ToolContactGet …).
@@ -513,6 +521,9 @@ var hostTools = map[string]bool{
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
 	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true,
+	// officer_page_publish: the officer's own page, in muster's pages store,
+	// found by the officer whatever instance calls.
+	ToolPagePublish: true,
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -531,8 +542,9 @@ func (o Officer) Type() string {
 // for a judgement pool whose officer declares a readable cluster.
 // internal/api's listing and dispatch both ask it.
 func ToolOffered(o Officer, tool string) bool {
-	// 🔴 A HOST OFFICER IS OFFERED THE QUEUE TOOLS, officer_ask_person AND
-	// officer_post_draft ONLY (docs/design/officers-on-hosts.md): every other
+	// 🔴 A HOST OFFICER IS OFFERED THE QUEUE TOOLS, officer_ask_person,
+	// officer_post_draft (and its content and contact tools) AND
+	// officer_page_publish ONLY (docs/design/officers-on-hosts.md): every other
 	// officer tool needs tiers, a ship gate or an HQ, none of which a host
 	// officer may have.
 	if o.OnHost() && !hostTools[tool] {
@@ -540,6 +552,11 @@ func ToolOffered(o Officer, tool string) bool {
 	}
 	switch tool {
 	case ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, ToolAskPerson, ToolObsQueries, ToolObsQuery:
+		return true
+	case ToolPagePublish:
+		// every officer's, HQ or builtin, pod or host: its page is in
+		// muster's pages store (internal/api refuses it at call time when
+		// pages are off)
 		return true
 	case ToolReleaseEvaluation:
 		return o.Type() == ReleaseOfficerType

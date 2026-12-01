@@ -7,8 +7,8 @@ import (
 
 // TestTheMCPRequestBoundFitsTheDocumentedPage pins the bound as literals: a
 // page's 512 KiB of blocks, twice over for a caller's encoder, plus the 64
-// KiB every other request had. Only the two page writers' tools/call may use
-// it; every other tool and method keeps 64 KiB.
+// KiB every other request had. Only the page writers' tools/call (page_create, page_update,
+// officer_page_publish) may use it; every other tool and method keeps 64 KiB.
 func TestTheMCPRequestBoundFitsTheDocumentedPage(t *testing.T) {
 	if MaxMCPRequestBytes != 1114112 || MCPToolInputBytes != 65536 {
 		t.Fatalf("MaxMCPRequestBytes %d, MCPToolInputBytes %d", MaxMCPRequestBytes, MCPToolInputBytes)
@@ -19,6 +19,8 @@ func TestTheMCPRequestBoundFitsTheDocumentedPage(t *testing.T) {
 	}{
 		{"tools/call", "page_create", 1114112},
 		{"tools/call", "page_update", 1114112},
+		{"tools/call", "officer_page_publish", 1114112},
+		{"tools/list", "officer_page_publish", 65536},
 		{"tools/call", "page_get", 65536},
 		{"tools/call", "task_comment", 65536},
 		{"tools/call", "", 65536},
