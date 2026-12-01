@@ -668,13 +668,19 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	} else {
 		out = s.runStepUpTool(s.stepUpPrincipal(ctx, d.owner), d.host, d.caller, d.tool, d.args)
 	}
-	outcome, woke := "ran", sessionwake.DecisionConfirmed
+	outcome, woke, why := "ran", sessionwake.DecisionConfirmed, ""
 	if isToolErr(out) {
 		outcome, woke = "ran and was refused: "+mirror.OneLine(out, 200), sessionwake.DecisionConfirmedFailed
+		why = stepUpToolRefusal(d.tool, out)
 	}
-	// The session whose call raised the card is told it ran (or was refused
-	// by the tool) — the word only, never the tool's output.
-	s.wakeStepUpDecided(ctx, rec, woke)
+	// The session whose call raised the card is told it ran, or was refused
+	// by the tool. 🔴 A CALL THAT RAN carries the word only, NEVER the tool's
+	// output (what it did is read with the list tools). A call THE TOOL
+	// REFUSED carries the refusal's "error" text, one line, cut — and only
+	// for a tool whose refusals are muster's own words (stepUpRefusalRelay);
+	// the line fences it as untrusted (renderWake). Without it the session
+	// could only retry blind, each retry another phone confirmation.
+	s.wakeStepUpRan(ctx, rec, woke, why)
 	s.logger.Printf("step-up: card %d confirmed %s: %s from %s/%s %s", id, stepUpDoorWords(door), d.tool, d.host, d.caller.asker.MirrorSession, outcome)
 	return true, rec, nil
 }

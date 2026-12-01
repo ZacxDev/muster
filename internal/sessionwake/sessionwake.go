@@ -6,7 +6,9 @@
 // work it ASKED for: an officer's draft for an item it enqueued was decided and
 // later sent or not, or a step-up card its call raised was settled — and
 // (migration 0191) someone sent feedback on a page it made, from the viewer's
-// Feedback pill: the owner's words, or a link viewer's, fenced as untrusted.
+// Feedback pill: the owner's words, or a link viewer's, fenced as untrusted —
+// and (migration 0202) a confirmed step-up call the TOOL refused carries the
+// tool's one-line refusal, fenced as untrusted, so the session learns why.
 //
 // The delivery itself — resolving the session's window, queueing the line in
 // the window's send queue, the paste's gate and outcome — lives in
@@ -80,7 +82,10 @@ const (
 	// KindStepUpDecided: the owner settled a step-up card the session's MCP
 	// call raised (confirmed or refused on their phone, decided its draft on
 	// another door, or dismissed it). Component is the tool's name, AskID the
-	// card.
+	// card. A confirmed_failed one may carry the TOOL's refusal in
+	// OperatorText (migration 0202): one line of at most MaxStepUpReasonRunes,
+	// for a tool whose refusals muster relays (internal/api
+	// stepUpRefusalRelayed), fenced as untrusted on the line.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
 	// from the viewer's Feedback pill (migration 0191): one wake per message,
@@ -114,7 +119,8 @@ const (
 	// PLUGIN's reason, never the owner's words.
 	DecisionPluginRefused = "plugin_refused"
 	// A step-up card's (KindStepUpDecided): confirmed and its call ran;
-	// confirmed and its call ran but the tool refused it; refused on the
+	// confirmed and its call ran but the tool refused it (OperatorText may
+	// then carry the tool's refusal, 0202); refused on the
 	// phone; dismissed; settled by the owner approving or rejecting the
 	// card's draft on another door (the web UI, another session's request).
 	DecisionConfirmed       = "confirmed"
@@ -130,6 +136,10 @@ const MaxOperatorTextBytes = 40960
 
 // MaxDetailRunes bounds Wake.Detail (0177's CHECK).
 const MaxDetailRunes = 300
+
+// MaxStepUpReasonRunes bounds a confirmed_failed step-up wake's OperatorText,
+// the tool's refusal (0202's CHECK): one line, cut by the writer.
+const MaxStepUpReasonRunes = 300
 
 // Wake is one row.
 type Wake struct {
@@ -161,7 +171,11 @@ type Wake struct {
 	Component string
 	// OperatorText is the OWNER'S OWN WORDS the line carries, fenced: an
 	// ask's answer, the reason given with a rejection, a response sent from
-	// their own view. "" for every other line.
+	// their own view. "" for every other line. Three kinds carry words that
+	// are NOT the owner's, each fenced as untrusted on the line: a plugin's
+	// refusal reason (plugin_refused), a share link viewer's feedback
+	// (page_feedback with a link) and a tool's refusal of a confirmed
+	// step-up call (stepup_decided, confirmed_failed).
 	OperatorText string
 	// Host and Session are the mirrored session it goes to: its host and its
 	// Claude Code session id.
@@ -339,8 +353,15 @@ func (n New) Valid() error {
 		default:
 			return fmt.Errorf("%w: a step-up card's wake says how it was settled", ErrInvalid)
 		}
-		if n.AskID <= 0 || n.Component == "" || n.OperatorText != "" {
-			return fmt.Errorf("%w: a step-up card's wake names its card and tool, and carries no text", ErrInvalid)
+		if n.AskID <= 0 || n.Component == "" {
+			return fmt.Errorf("%w: a step-up card's wake names its card and tool", ErrInvalid)
+		}
+		// Only a call the tool refused carries text: the tool's refusal, one
+		// line of at most MaxStepUpReasonRunes (0202's CHECK).
+		if n.OperatorText != "" && (n.Decision != DecisionConfirmedFailed || strings.ContainsAny(n.OperatorText, "\r\n") ||
+			utf8.RuneCountInString(n.OperatorText) > MaxStepUpReasonRunes) {
+			return fmt.Errorf("%w: a step-up card's wake carries text only as the tool's one-line refusal of a confirmed call, at most %d characters",
+				ErrInvalid, MaxStepUpReasonRunes)
 		}
 	default:
 		// KindPageResponses is AddPageResponses' alone: its count folds.
