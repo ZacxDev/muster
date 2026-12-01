@@ -1569,7 +1569,9 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 	}
 	var allow []string
 	for _, d := range officerToolDefs() {
-		if s.officerToolServed(o, d.Name) {
+		// officer_page_publish only while pages are on, as it is listed
+		// (toolsFor)
+		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) {
 			allow = append(allow, d.Name)
 		}
 	}
@@ -1717,7 +1719,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
 	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
-	return append(defs, ownStateToolDefs()...)
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -2080,6 +2082,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
 	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:
 		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
+	case officers.ToolPagePublish:
+		return s.officerPagePublish(ctx, a, o, arguments), true // officer_page.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is

@@ -188,6 +188,14 @@ error: migration `0194`).
 Right under the head, **Instructions** holds the full charter, collapsed (see
 below).
 
+**Its page** — right after the Instructions, when the officer keeps one: the
+newest version of the one page it publishes with `officer_page_publish`
+(a dashboard, a weekly summary, whatever its instructions ask for), shown in
+place, with **Open full page** for the whole view and its earlier versions.
+An officer that has published no page shows nothing here. A team officer's
+page is the team's, so everyone on the team sees it here
+([An officer's page](pages.md#an-officers-page)).
+
 **Needs you** — everything from this officer that waits on you, each one
 decided right there:
 

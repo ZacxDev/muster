@@ -618,6 +618,11 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if isContactTool(t.def.Name) && !s.officerContactsGranted(ctx, o) {
 				continue
 			}
+			// officer_page_publish: only while pages are on (its page is in
+			// the pages store; officer_page.go refuses it otherwise)
+			if t.def.Name == officers.ToolPagePublish && !s.pagesOn() {
+				continue
+			}
 			// the definition as o's pool is offered it (officer_complete's
 			// outcomes and investigation differ per pool)
 			t.def = officerToolDefFor(o, t.def)

@@ -273,6 +273,10 @@ func ToolCapability(tool string) (capability string, known bool) {
 		// backend: ToolOffered gives them to builtin officers only, and
 		// internal/api checks the type's contacts grant at call time.
 		return "", true
+	case ToolPagePublish:
+		// muster serves it (its pages store), never the backend: every
+		// officer's, HQ or builtin.
+		return "", true
 	case ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop:
 		// muster serves them (its own store, plugin drafts, the budget):
 		// ToolOffered gives them to builtin officers only.

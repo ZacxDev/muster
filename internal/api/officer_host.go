@@ -502,10 +502,13 @@ func (s *Server) officerHostCaller(ctx context.Context, host, sid, window string
 
 // hostInstanceTool reports whether name is one a host officer instance may run
 // on the mirror door: the officer tools, the agent connector tools, and the
-// attention tools an agent has. Nothing else — no operator power.
+// attention tools an agent has. Nothing else — no operator power, and none of
+// the session page tools (page_create and the rest act on the HOST's pages).
+// Its one page tool is officer_page_publish, an officer tool: its officer's
+// own page, found by the officer (officer_page.go), never the host's.
 func hostInstanceTool(name string) bool {
 	switch name {
-	case attentionAskTool, attentionWaitTool, attentionCancelTool:
+	case attentionAskTool, attentionWaitTool, attentionCancelTool, officers.ToolPagePublish:
 		return true
 	}
 	return isOfficerTool(name) || isAgentConnectorTool(name)

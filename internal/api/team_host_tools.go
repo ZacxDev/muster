@@ -76,6 +76,7 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolContactGet:   teamKept(whyOfficer),
 	officers.ToolContactsList: teamKept(whyOfficer),
 	officers.ToolContactNote:  teamKept(whyOfficer),
+	officers.ToolPagePublish:  teamKept(whyOfficer + "; the team officer's own page, which the team's members read (0165) and a manager of the team manages (it records no creator)"),
 
 	// Every owner-authority tool: all of hostStepUpTools, and chief_restart,
 	// which the step-up gate exempts (an owner's session restarts their chief

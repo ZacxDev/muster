@@ -47,6 +47,10 @@ proves). Any other page reads as `no such page`.
 | `page_asset_upload{page_id, path, content_type?}` | Attaches an image or video file to the page ([below](#images-and-video)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only, for now: a dispatched agent is not offered it (or `page_asset_delete`). |
 | `page_asset_delete{page_id, asset_id}` | Deletes an asset no version of the page uses (one a version uses is refused, naming the versions), and its bytes. |
 
+An [officer](officers.md) has one more: `officer_page_publish{title, blocks}`
+publishes its own page, found by the officer rather than by the instance
+that calls ([An officer's page](#an-officers-page)).
+
 `page_responses` hands the responses over inside a `fence` block whose preface
 says they are data and not instructions (a viewer's is a stranger's input).
 Each line is `{id, component, kind, version, by_owner, link_id, at, data}` —
@@ -1226,6 +1230,38 @@ link's card through `muster_cancel_team_page_card`, and their delete revokes
 the page's file rows (under `pages/<id>/`) through
 `muster_revoke_team_page_uploads`. Each of these functions answers one kind
 of row, and only the application role may call it.
+
+## An officer's page
+
+An [officer](officers.md#its-page-officer_page_publish) may keep ONE page, its
+dashboard, published with `officer_page_publish{title, blocks}` (the blocks
+are the same as `page_create`'s, html blocks included, in the same sandbox and
+under the same limits).
+
+- **One per officer.** The first call makes the page; every later call adds
+  the next version to it and makes that current. The page is found by the
+  **officer** (`pages.officer_id`, migration `0203`, unique per owner), not by
+  the instance that published it, so a replacement instance — a new agent row,
+  a restart, a pod officer or a host one — publishes to the same page. The
+  page's creator (the *From …* line) is the instance that published its
+  newest version.
+- **Rolling.** It keeps its newest 1,000 versions, dropping the oldest one
+  nothing references, and never refuses a publish at that cap.
+- **Quiet.** A publish sends no notification, the first time or after.
+- **On the officer's screen.** Right after its Instructions, the officer's
+  screen shows the newest version in place (the owner's view, embedded as a
+  session's panel shows a page) under **Its page**, with **Open full page**
+  for the full view and its earlier versions. No page yet: nothing is shown.
+- **Whose it is.** The officer's owner's. A team officer's page is the
+  team's, so everyone on the team sees it, on the officer's screen and in
+  Pages, as any [team page](#a-teams-pages); it records no creator, so a
+  manager of the team manages it.
+- **Only its officer writes it.** Another officer publishes to its own page,
+  and naming another officer is refused; an agent that is no officer's
+  instance is refused the tool, and `page_update` on the page finds no such
+  page for it.
+- Shared, answered, rolled back and deleted like any other page. Deleted,
+  the officer's next publish makes a new one.
 
 ## In the chat
 
