@@ -483,17 +483,20 @@ const officerContentID = "officer-content"
 
 // officerContentHTML is the officer page's Content section: every entry of
 // the officer's sets (its owner's) with its state, and Suspend on an
-// approved set. Nothing when it has no set.
-func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, officer string) string {
+// approved set. Nothing when it has no set. A PENDING set the viewer may
+// manage is drawn with its Approve all and Reject card (contentSetCardHTML), so
+// the decision is made where the set is read; decide is whether the page then
+// needs the confirm dialog's script (draftStepUpHTML).
+func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, officer string) (out string, decide bool) {
 	ps, ok := s.contentStore()
 	if !ok {
-		return ""
+		return "", false
 	}
 	sets, err := ps.ContentSets(ctx, officer, nil, 20)
 	if err != nil {
 		s.logger.Printf("officers: read %s's content sets: %v", officer, err)
 		return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` +
-			`<p class="text-sm text-fg2">Its content sets could not be read just now.</p></section>`
+			`<p class="text-sm text-fg2">Its content sets could not be read just now.</p></section>`, false
 	}
 	esc := html.EscapeString
 	back := officerHref(sc, officer, "")
@@ -525,12 +528,17 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 			}
 			b.WriteString(`</li>`)
 		}
-		b.WriteString(`</ul></div>`)
+		b.WriteString(`</ul>`)
+		if cs.Status == plugins.ContentSetPending && sc.Manage && now.Before(cs.ExpiresAt) {
+			b.WriteString(`<ul class="flex flex-col gap-2">` + contentSetCardHTML(cs, cardPlace{back: back}) + `</ul>`)
+			decide = true
+		}
+		b.WriteString(`</div>`)
 	}
 	if n == 0 {
-		return ""
+		return "", false
 	}
-	return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` + b.String() + `</section>`
+	return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` + b.String() + `</section>`, decide
 }
 
 // contentStateWords is an entry state as the page says it.

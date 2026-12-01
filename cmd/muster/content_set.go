@@ -56,7 +56,7 @@ func newContentSetPutCmd(a *app) *cobra.Command {
                 "media_sha256": ["…"]}]}
 
 Leave media_sha256 out of an entry for media bound later (content-set media).
-The set is PENDING: nothing is posted until you approve it on the Asks page.
+The set is PENDING: nothing is posted until you approve it on the Asks page, Drafts tab (or the officer's page).
 MUSTER_TOKEN must be your own personal API token (mst_…); the shared hook
 token is refused.`,
 		Args: cobra.ExactArgs(1),

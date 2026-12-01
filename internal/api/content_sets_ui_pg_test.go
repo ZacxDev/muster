@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // contentWorld is an outbound world with one pending content set of two
@@ -287,5 +288,38 @@ func TestTheContentSetFormsConfirmInPlace(t *testing.T) {
 	body := contentSetCardHTML(cs, cardPlace{})
 	if n := strings.Count(body, `action="`+contentSetsDecidePath+`/9/decide" data-step-up-form`); n != 2 {
 		t.Fatalf("%d of the card's 2 decision forms are marked data-step-up-form:\n%s", n, body)
+	}
+}
+
+// TestThePendingSetIsDecidedOnTheOfficersPage: a PENDING set is listed on its
+// officer's page WITH its Approve all and Reject card bound to the set as it
+// is, returning to that page, and the page draws the confirm dialog's script.
+func TestThePendingSetIsDecidedOnTheOfficersPage(t *testing.T) {
+	w := newContentSetsWorld(t)
+	rec := w.do("GET", officersPagePath+"/"+builtinOfficerID, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
+	body := rec.Body.String()
+	for _, want := range []string{`data-content-status="` + plugins.ContentSetPending + `"`, "data-content-approve", "data-content-reject",
+		`name="set_sha256" value="` + plugins.ContentSetSHA256(w.set) + `"`,
+		`name="return" value="` + officersPagePath + `/` + builtinOfficerID + `"`, "data-step-up-form"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the officer page (%d) lacks %q", rec.Code, want)
+		}
+	}
+	if !strings.Contains(body, ui.StepUpFormScript) {
+		t.Errorf("the officer page draws no confirm dialog for the pending set's forms")
+	}
+}
+
+// TestThePendingSetCountsOnTheDraftsTab: with no reply draft, one pending set
+// reads "Drafts (1)", on the page and in the live refresh's label.
+func TestThePendingSetCountsOnTheDraftsTab(t *testing.T) {
+	w := newContentSetsWorld(t)
+	rec := w.do("GET", attentionPath, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
+	if !strings.Contains(rec.Body.String(), "Drafts (1)") {
+		t.Errorf("the Asks page (%d) does not read Drafts (1) for one pending set", rec.Code)
+	}
+	rec = w.do("GET", "/attention/drafts", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
+	if !strings.Contains(rec.Body.String(), `"label":"Drafts (1)"`) {
+		t.Errorf("the live refresh (%d) does not label the tab Drafts (1): %s", rec.Code, rec.Body.String())
 	}
 }

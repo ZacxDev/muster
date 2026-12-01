@@ -598,12 +598,13 @@ const (
 // the shared tab swipe's area over #asks-tabs): a sideways swipe there moves
 // one tab (ui/tab_swipe.go).
 func (s *Server) asksTabsHTML(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, nudges, logPanel, tab string) string {
-	return s.asksTabsHTMLWith(askList, answered, drafts, pending, archived, "", nudges, logPanel, tab)
+	return s.asksTabsHTMLWith(askList, answered, drafts, pending, archived, "", 0, nudges, logPanel, tab)
 }
 
 // asksTabsHTMLWith is asksTabsHTML with content, the content-set cards
-// (content_sets_ui.go), drawn at the top of the Drafts tab.
-func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, content, nudges, logPanel, tab string) string {
+// (content_sets_ui.go), drawn at the top of the Drafts tab, and sets, how many
+// of them are pending sets: the tab's count holds them too.
+func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, content string, sets int, nudges, logPanel, tab string) string {
 	top := asksTabOpen
 	switch {
 	case tab == asksTabDone, tab == asksTabLog && logPanel != "":
@@ -619,7 +620,7 @@ func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending
 		{ID: asksTabDone, Label: "Done", Panel: panel(answered)},
 	}
 	if drafts {
-		tabs = append(tabs, ui.Tab{ID: asksTabDrafts, Label: draftsTabLabel(len(pending)), Panel: draftsPanelWith(content, pending, archived, tab, s.withDictation(cardPlace{}))})
+		tabs = append(tabs, ui.Tab{ID: asksTabDrafts, Label: draftsTabLabel(len(pending) + sets), Panel: draftsPanelWith(content, pending, archived, tab, s.withDictation(cardPlace{}))})
 	}
 	if nudges != "" {
 		tabs = append(tabs, ui.Tab{ID: asksTabNudges, Label: "Nudges",
@@ -658,12 +659,14 @@ func (s *Server) handleAsksDrafts(w http.ResponseWriter, r *http.Request) {
 		x := s.readAskSources(r.Context(), append(append([]plugins.DraftCard{}, pending...), archived...))
 		pending, archived = flt.draftCards(x, pending), flt.draftCards(x, archived)
 	}
+	// The tab's count holds the pending content sets too (asksTabsHTMLWith).
+	sets, _ := s.readContentCards(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"pending":     draftListHTMLIn(pending, draftsPendingEmpty, s.withDictation(cardPlace{})),
 		"pending_ids": draftIDs(pending),
 		"archived":    draftListHTMLIn(archived, draftsArchivedEmpty, s.withDictation(cardPlace{})),
-		"label":       draftsTabLabel(len(pending)),
+		"label":       draftsTabLabel(len(pending) + len(sets)),
 	})
 }
 
