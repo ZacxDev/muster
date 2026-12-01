@@ -89,32 +89,43 @@ func errStepUpRouteClosed(r plugins.Route) error {
 // closeRouteReplyCard closes card id, owner's pending route_reply decision,
 // because route r stopped waiting: the card is claimed as a Confirm claims it
 // (a door deciding it right now keeps it), answered with why, and the session
-// whose call raised it is told. ok false when the card was not closed here
-// (another door has it, or it is no longer open).
-func (s *Server) closeRouteReplyCard(ctx context.Context, owner, id int64, r plugins.Route) (rec attention.Ask, ok bool) {
+// whose call raised it is told. err nil when the card was closed here;
+// otherwise it was not, and err says why — the Confirm backstop
+// (hostDecisionForAnswer) answers the phone by it:
+//
+//   - errHostDecisionBusy: another door is deciding it right now.
+//   - the store's attention.ErrNotOpen / ErrNotFound: it is no longer open
+//     (another door decided or closed it first).
+//   - any other: the store failed to record the close. 🔴 The decision is
+//     put back, pending (as a Confirm's failed write puts it back), so the
+//     next pass of the sweep, or the owner's next Confirm, closes it then —
+//     never dropped with the card left open and nothing said.
+func (s *Server) closeRouteReplyCard(ctx context.Context, owner, id int64, r plugins.Route) (rec attention.Ask, err error) {
 	if s.ext.Attention == nil {
-		return rec, false
+		return rec, errHostDecisionLost
 	}
-	_, claimed := s.hostDecisions.claim(id)
+	d, claimed := s.hostDecisions.claim(id)
 	if !claimed && s.hostDecisions.isDeciding(id) {
-		return rec, false
+		return rec, errHostDecisionBusy
 	}
 	actx := s.attentionPrincipal(context.WithoutCancel(ctx), owner)
-	rec, err := func() (attention.Ask, error) {
+	rec, err = func() (attention.Ask, error) {
 		if claimed {
 			defer s.hostDecisions.settled(id)
 		}
-		return s.ext.Attention.Answer(actx, id, stepUpRouteClosedAnswer(r))
+		rec, err := s.ext.Attention.Answer(actx, id, stepUpRouteClosedAnswer(r))
+		if err != nil && claimed && !errors.Is(err, attention.ErrNotOpen) && !errors.Is(err, attention.ErrNotFound) {
+			// Put before the mark clears, so no door sees the card as lost.
+			s.hostDecisions.put(id, d)
+		}
+		return rec, err
 	}()
 	switch {
 	case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):
-		return rec, false
+		return rec, err
 	case err != nil:
-		// Not recorded: the decision is dropped all the same (its route can no
-		// longer be answered), and a Confirm then finds the card open with no
-		// decision and withdraws it (errHostDecisionLost).
 		s.logger.Printf("step-up: route %s stopped waiting: close card %d: %v", r.RouteID, id, err)
-		return rec, false
+		return rec, fmt.Errorf("step-up: close card %d, whose route %s stopped waiting: %w", id, r.RouteID, err)
 	}
 	s.logger.Printf("step-up: card %d closed: its route %s is %s", id, r.RouteID, r.State)
 	s.askSettled(rec)
@@ -122,7 +133,7 @@ func (s *Server) closeRouteReplyCard(ctx context.Context, owner, id int64, r plu
 		n.RouteID = r.RouteID
 		s.fileWake(actx, owner, n)
 	}
-	return rec, true
+	return rec, nil
 }
 
 // closeStaleRouteReplyCards closes every pending route_reply card whose route
@@ -134,7 +145,10 @@ func (s *Server) closeStaleRouteReplyCards(ctx context.Context, asOwner func(con
 			continue
 		}
 		if r, closed := s.routeReplyRouteClosed(asOwner(ctx, d.owner), d.args); closed {
-			s.closeRouteReplyCard(ctx, d.owner, id, r)
+			// Not closed here: another door has it, or it is closed already,
+			// or the store failed (logged; the decision is pending again, so
+			// the next pass retries).
+			_, _ = s.closeRouteReplyCard(ctx, d.owner, id, r)
 		}
 	}
 }

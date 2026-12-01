@@ -140,6 +140,79 @@ func TestAConfirmOfARouteReplyWhoseRouteStoppedWaitingRunsNothing(t *testing.T) 
 	}
 }
 
+// TestABackstopCloseTheStoreFailedLeavesTheConfirmRetryable: 🔴 the
+// Confirm's backstop finds the route stopped waiting, and the store fails to
+// record the card's close (a transient error). The phone is told THAT error —
+// never that the card was closed — the card stays open, its decision pending,
+// and the session is told nothing; the owner's next Confirm closes it then,
+// and the session is told once.
+func TestABackstopCloseTheStoreFailedLeavesTheConfirmRetryable(t *testing.T) {
+	w := newRouteCardWorld(t, "route-card-close-blip")
+	flaky := &flakyAttention{Store: w.f.srv.ext.Attention, answerErr: errors.New("close-blip-58")}
+	w.f.srv.ext.Attention = flaky
+	w.expire(t)
+	if _, timedOut, err := w.f.plugins.TimeOutRoute(w.f.asOwner, w.route); err != nil || !timedOut {
+		t.Fatalf("fixture: time the route out: %v %v", timedOut, err)
+	}
+	_, err := w.f.srv.answerAskFrom(asDevice(w.f.owner), w.card, hostDecisionConfirm, attention.AnswerSource{})
+	if err == nil || errors.Is(err, attention.ErrNotOpen) || !strings.Contains(err.Error(), "close-blip-58") {
+		t.Fatalf("the Confirm whose close failed: %v; want the store's error, not a closed card", err)
+	}
+	if got, gerr := w.att.Get(probeOwner(w.f), w.card); gerr != nil || got.Status != attention.Open {
+		t.Fatalf("the card after a failed close: %s %v; want still open", got.Status, gerr)
+	}
+	if _, pending := w.f.srv.hostDecisions.peek(w.card); !pending {
+		t.Fatal("a failed close dropped the card's decision: the owner's retry would find it lost")
+	}
+	probeTick(t, w.f)
+	if got := w.stepUpLines(); len(got) != 0 {
+		t.Fatalf("the session took %q after a close that was not recorded; want none", got)
+	}
+	// The retry closes it.
+	_, err = w.f.srv.answerAskFrom(asDevice(w.f.owner), w.card, hostDecisionConfirm, attention.AnswerSource{})
+	if !errors.Is(err, attention.ErrNotOpen) || !strings.Contains(err.Error(), "route "+w.route+" is no longer waiting for an answer (it is timed_out)") {
+		t.Fatalf("the retried Confirm: %v; want refused, naming the route", err)
+	}
+	if got, gerr := w.att.Get(probeOwner(w.f), w.card); gerr != nil || got.Status != attention.Answered || got.Answer != w.closedAnswer() {
+		t.Fatalf("the card after the retry: %s %q %v; want answered %q", got.Status, got.Answer, gerr, w.closedAnswer())
+	}
+	probeTick(t, w.f)
+	if got := w.stepUpLines(); len(got) != 1 || got[0] != w.closedLine() {
+		t.Fatalf("the session took %q; want exactly %q", got, w.closedLine())
+	}
+}
+
+// TestABackstopCloseThatLosesToAnotherDoorSaysSo: 🔴 between the backstop's
+// read of the route and its close, another door decides the card (here: its
+// Confirm recorded straight in the store). The phone is told the card was
+// already decided — not that muster closed it — and the session is told no
+// route_closed line.
+func TestABackstopCloseThatLosesToAnotherDoorSaysSo(t *testing.T) {
+	w := newRouteCardWorld(t, "route-card-close-race")
+	inner := w.f.srv.ext.Attention
+	flaky := &flakyAttention{Store: inner}
+	flaky.beforeAnswer = func() {
+		if _, err := inner.Answer(probeOwner(w.f), w.card, hostDecisionConfirm); err != nil {
+			t.Errorf("fixture: the other door's answer: %v", err)
+		}
+	}
+	w.f.srv.ext.Attention = flaky
+	w.expire(t)
+	if _, timedOut, err := w.f.plugins.TimeOutRoute(w.f.asOwner, w.route); err != nil || !timedOut {
+		t.Fatalf("fixture: time the route out: %v %v", timedOut, err)
+	}
+	_, err := w.f.srv.answerAskFrom(asDevice(w.f.owner), w.card, hostDecisionConfirm, attention.AnswerSource{})
+	if !errors.Is(err, errHostDecisionDecided) {
+		t.Fatalf("the Confirm that lost the close to another door: %v; want %v", err, errHostDecisionDecided)
+	}
+	probeTick(t, w.f)
+	for _, l := range w.stepUpLines() {
+		if l == w.closedLine() {
+			t.Fatalf("the session was told the card was closed, though another door decided it: %q", l)
+		}
+	}
+}
+
 // TestARouteReplyCardWhoseRouteStillWaitsIsUntouched: the sweep leaves a card
 // whose route is still routed open, its decision pending, and the owner's
 // Confirm then runs the call as before.

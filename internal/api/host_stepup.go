@@ -510,15 +510,28 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 // stepUpOutcomeWhere is where the "next" line of a card's tool answer says
 // the session learns how the card was settled: the line muster pastes into
 // the session whose call raised it (session_wake_requests.go), when the card
-// names one and session wakes are on. route_reply has no list tool that shows
-// a route's outcome, so without that line it says so rather than send the
-// session looking for one.
+// names one and session wakes are on.
+//
+// 🔴 THAT LINE IS NOT FILED FOR EVERY ENDING, so the answer never promises
+// it is. A card that EXPIRES (expireAsks: ExpireDue files no wake), and one
+// whose pending decision a RESTART lost (hostDecisionForAnswer withdraws it
+// as errHostDecisionLost, filing no wake; a lost route_reply card is not in
+// the pending set the route sweep reads, so its route's ending closes nothing
+// either), lapse unannounced. Every other tool is pointed at the list tools
+// for that case; route_reply has no list tool that shows a route's outcome,
+// so it is told so rather than sent looking for one.
 func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) string {
+	route := name == routeReplyToolName
 	if card != nil && card.RaisedBySession != "" && s.wakesOn() {
-		return "muster pastes the outcome into this session when your owner decides it, or when muster closes it " +
-			"(for a route_reply, because its route stopped waiting for an answer)."
+		if route {
+			return "muster pastes the outcome into this session when your owner decides it, or when muster closes it " +
+				"because its route stopped waiting for an answer. A card can also lapse unannounced, if it expires undecided " +
+				"or muster restarts before it is decided; no list tool shows a route's outcome."
+		}
+		return "muster pastes the outcome into this session when your owner decides it. A card can also lapse unannounced, " +
+			"if it expires undecided or muster restarts before it is decided; if no line comes, read the outcome with the list tools."
 	}
-	if name == routeReplyToolName {
+	if route {
 		return "no list tool shows a route's outcome, so this session is not told how it was settled."
 	}
 	return "read the outcome with the list tools later."
@@ -651,11 +664,24 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	// saying why, instead of running a call route_reply can only refuse.
 	if answer == hostDecisionConfirm && pending.tool == routeReplyToolName && pending.confirm == nil {
 		if r, closed := s.routeReplyRouteClosed(s.stepUpPrincipal(ctx, pending.owner), pending.args); closed {
-			if s.hostDecisions.isDeciding(id) {
+			// 🔴 THE PHONE IS TOLD WHAT HAPPENED TO THE CARD, not what was
+			// meant to: closed here, or another door has it (deciding it now:
+			// retry; decided or closed it first: say so), or the store failed
+			// to record the close (returned as it is, the decision pending
+			// again: the owner's next Confirm closes it).
+			switch _, cerr := s.closeRouteReplyCard(ctx, pending.owner, id, r); {
+			case cerr == nil:
+				return true, rec, errStepUpRouteClosed(r)
+			case errors.Is(cerr, errHostDecisionBusy):
 				return true, rec, errHostDecisionBusy
+			case errors.Is(cerr, attention.ErrNotOpen), errors.Is(cerr, attention.ErrNotFound):
+				if cur, gerr := s.ext.Attention.Get(ctx, id); gerr == nil && stepUpCardDecided(cur) {
+					return true, rec, errHostDecisionDecided
+				}
+				return true, rec, errHostDecisionClosed
+			default:
+				return true, rec, cerr
 			}
-			s.closeRouteReplyCard(ctx, pending.owner, id, r)
-			return true, rec, errStepUpRouteClosed(r)
 		}
 	}
 	// 🔴 THE SINGLE-EXECUTION GUARD: one door claims the decision; any other
