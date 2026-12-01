@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -62,7 +61,7 @@ func sortedIDs(ids ...int64) []int64 {
 func TestThePagesListSearchesAndFilters(t *testing.T) {
 	f := newPageFixture(t)
 	// Two agents of the owner's whose names hold no digit.
-	letters := strings.NewReplacer("0", "a", "1", "b", "2", "c", "3", "d", "4", "e", "5", "f", "6", "g", "7", "h", "8", "i", "9", "j").Replace(strconv.FormatInt(time.Now().UnixNano(), 36))
+	letters := lettersSuffix()
 	a1, a2 := f.newAgent(t, f.owner, "search-one-"+letters), f.newAgent(t, f.owner, "search-two-"+letters)
 	if strings.ContainsAny(a1.Name+a2.Name, "0123456789") {
 		t.Fatalf("CONTROL: an agent's name holds a digit: %q %q", a1.Name, a2.Name)
