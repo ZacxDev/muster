@@ -1,4 +1,4 @@
--- muster 0202 — A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED, AND
+-- muster 0203 — A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED, AND
 -- ITS SESSION TOLD (internal/api stepup_route_cards.go, session_wake.go;
 -- docs/attention.md "Delivery").
 --
@@ -13,13 +13,17 @@
 --       the card was closed, its call never run, because its route is no
 --       longer waiting. It is the ONE step-up wake that names its route
 --       (route_id, never '' on it); every other step-up wake keeps route_id ''.
+--       It carries no text: the call never ran, so there is no tool refusal.
 --
--- Widens 0183's session_wakes_decision_check and 0191's session_wakes_subject
--- in place (same names). Every statement is idempotent. --rls-on re-applies
--- 0177's body (db.RLSOn), whose CHECKs are inline in CREATE TABLE IF NOT
--- EXISTS, so it never narrows these again.
+-- Widens 0183's session_wakes_decision_check and 0202's session_wakes_subject
+-- in place (same names). 🔴 The subject CHECK is 0202's, restated whole with
+-- route_closed added: 0202's step-up refusal-text clause (text on a
+-- confirmed_failed wake only, one line, at most 300 characters) is kept as
+-- is. Every statement is idempotent. --rls-on re-applies 0177's body
+-- (db.RLSOn), whose CHECKs are inline in CREATE TABLE IF NOT EXISTS, so it
+-- never narrows these again.
 --
--- Must apply after its predecessor, 0201 (the contiguity test refuses a gap).
+-- Must apply after its predecessor, 0202 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK. 🔴 SETTLE THE NEW WAKES FIRST: an older image's renderWake has no
@@ -30,9 +34,10 @@
 --     WHERE state = 'queued' AND session_wake_id IN (SELECT id FROM public.session_wakes WHERE decision = 'route_closed');
 --   DELETE FROM public.session_wakes WHERE decision = 'route_closed';
 -- Then restore 0183's decision CHECK (its session_wakes_decision_check
--- statements) and 0191's subject CHECK (its session_wakes_subject
--- statements), and
---   DELETE FROM schema_migrations WHERE version = 202;
+-- statements) and 0202's subject CHECK (re-run
+-- 0202_session_wakes_stepup_refusal.sql whole: it is that one statement, and
+-- idempotent; NOT 0191's, which would drop 0202's refusal-text clause), and
+--   DELETE FROM schema_migrations WHERE version = 203;
 -- The cards themselves are attention asks answered with a line of their own
 -- ("Closed: route … is no longer waiting …"), which an older image reads and
 -- draws like any answered step-up card.
@@ -60,12 +65,17 @@ ALTER TABLE public.session_wakes ADD CONSTRAINT session_wakes_subject CHECK (
     OR (kind = 'officer_draft_outcome' AND draft_id IS NOT NULL AND officer_item_id IS NOT NULL AND ask_id IS NULL
         AND page_id IS NULL AND response_id IS NULL AND decision IN ('sent', 'failed', 'unconfirmed') AND route_id = ''
         AND component = '' AND operator_text = '' AND response_count >= 1)
-    -- A step-up card: a route_reply card closed with its route (0202) names
-    -- that route, and no other step-up wake names one.
+    -- A step-up card: the card, the tool's name, and — only for a confirmed
+    -- call the tool refused (0202) — the tool's one-line refusal. A
+    -- route_reply card closed with its route (0203) names that route, and no
+    -- other step-up wake names one; it carries no text (0202's clause below,
+    -- unchanged, allows text on confirmed_failed only).
     OR (kind = 'stepup_decided' AND ask_id IS NOT NULL AND draft_id IS NULL AND page_id IS NULL AND response_id IS NULL
         AND officer_item_id IS NULL
         AND decision IN ('confirmed', 'confirmed_failed', 'refused', 'dismissed', 'settled_approved', 'settled_rejected', 'route_closed')
-        AND component <> '' AND (route_id = '') = (decision <> 'route_closed') AND operator_text = '')
+        AND component <> '' AND (route_id = '') = (decision <> 'route_closed')
+        AND (operator_text = '' OR (decision = 'confirmed_failed' AND char_length(operator_text) <= 300
+            AND strpos(operator_text, chr(10)) = 0 AND strpos(operator_text, chr(13)) = 0)))
     OR (kind = 'page_feedback' AND page_id IS NOT NULL AND response_id IS NOT NULL AND ask_id IS NULL AND draft_id IS NULL
         AND officer_item_id IS NULL AND decision = '' AND component = '' AND route_id = '' AND response_count >= 1
         AND operator_text <> ''));

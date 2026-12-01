@@ -1603,16 +1603,19 @@ The device routes:
 | route | what it does |
 |---|---|
 | `GET /api/device/web` | **Open: no credential.** The [sign-in origins](#sign-in-origins-for-a-single-sign-on-proxy), as `{"sso_origins": ["https://…", …]}` (`[]` when none are set), with `Cache-Control: no-store`. |
-| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it; `bubbles` and `state`, false until their phases ship). |
+| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it (the connector request actions are served wherever connectors are); `bubbles` and `state`, false until their phases ship). |
 | `POST /api/device/challenge` | A one-time challenge (2 minutes) for one signed action, bound to the action, its target and the sha256 of the exact text it carries. The phone's step-up key signs the returned `message`. Refused to a phone with no step-up key. |
 | `POST /api/device/actions/attention/asks/{id}/answer` | Answers an ask with `{nonce, signature, answer}` — the same answer as the Attention page's, recorded only when the signature verifies over the challenge. Audited as `device.action` once it has run, with its outcome (the ask's new status, or the refusal's code). |
 | `POST /api/device/actions/attention/asks/{id}/cancel` | Dismisses an ask with `{nonce, signature}`, signed the same way. |
+| `POST /api/device/actions/connectors/requests/{id}/approve` | Approves the owner's pending connector request with `{nonce, signature}`, signed the same way (a challenge with no text) — the Connectors tab's own Approve, shared approval included. Its audit line names the phone; `device.action` records the outcome. |
+| `POST /api/device/actions/connectors/requests/{id}/deny` | Denies it, signed the same way — the tab's own Deny. |
 | `PUT /api/device/push` | Registers the phone's UnifiedPush endpoint `{endpoint, p256dh, auth}`. The endpoint must be on an allowed push host ([push.md](push.md#which-push-services)), and muster keeps it only after a test push to it succeeds. A phone holds one registration; a new one replaces it. |
 | `DELETE /api/device/push` | Removes the phone's push registration. |
 | `DELETE /api/device` | Unpairs the phone. |
 
 The signed actions' wire contract (the message format, the signature, the
-refusal codes) is in [design/android.md](design/android.md#the-signed-ask-actions-as-built).
+refusal codes) is in [design/android.md](design/android.md#the-signed-ask-actions-as-built),
+and a connector request's in [design/android.md](design/android.md#the-signed-connector-actions-as-built).
 
 ### Sign-in origins for a single sign-on proxy
 

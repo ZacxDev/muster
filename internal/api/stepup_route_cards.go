@@ -12,7 +12,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED (migration 0202).
+// A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED (migration 0203).
 //
 // A route_reply call on a machine the step-up gate covers files a card and
 // runs nothing until the owner confirms it (hostStepUpGate). The route it
@@ -118,7 +118,7 @@ func (s *Server) closeRouteReplyCard(ctx context.Context, owner, id int64, r plu
 	}
 	s.logger.Printf("step-up: card %d closed: its route %s is %s", id, r.RouteID, r.State)
 	s.askSettled(rec)
-	if n, ok := wakeForStepUp(rec, sessionwake.DecisionRouteClosed); ok {
+	if n, ok := wakeForStepUp(rec, sessionwake.DecisionRouteClosed, ""); ok {
 		n.RouteID = r.RouteID
 		s.fileWake(actx, owner, n)
 	}

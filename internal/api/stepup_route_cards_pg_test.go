@@ -13,7 +13,7 @@ import (
 )
 
 // A route_reply card whose route stopped waiting for an answer is closed
-// (stepup_route_cards.go, migration 0202): by the route sweep once the route
+// (stepup_route_cards.go, migration 0203): by the route sweep once the route
 // times out, and by the Confirm itself as a backstop — never run — and the
 // session whose call raised it is told why. A card whose route is still
 // waiting is left alone and runs on Confirm as before.

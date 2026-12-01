@@ -798,6 +798,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/device/challenge",
 		"POST /api/device/actions/attention/asks/{id}/answer",
 		"POST /api/device/actions/attention/asks/{id}/cancel",
+		"POST /api/device/actions/connectors/requests/{id}/approve",
+		"POST /api/device/actions/connectors/requests/{id}/deny",
 	},
 	// A PLUGIN token (0015) opens exactly the plugin door.
 	authz.ViaPlugin: {

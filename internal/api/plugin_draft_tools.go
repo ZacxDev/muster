@@ -381,9 +381,14 @@ func (s *Server) toolPluginDraftDecide(ctx context.Context, c toolCaller, argume
 	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
-	d, refused := s.decideDraftAs(ctx, in.ID, plugins.DraftDecision{Approve: approve, Via: via, BodySHA256: in.BodySHA256,
+	d, refused, quotesPlugin := s.decideDraftQuoting(ctx, in.ID, plugins.DraftDecision{Approve: approve, Via: via, BodySHA256: in.BodySHA256,
 		MediaSHA256: in.MediaSHA256, Reason: in.Reason})
 	if refused != nil {
+		if quotesPlugin {
+			// The plugin's own words (a draft it refused at its check): marked,
+			// so a confirmed step-up call's wake withholds it (stepUpToolRefusal).
+			return toolErrOutsideText("draft %d: %s", in.ID, refused.msg)
+		}
 		return toolErr("draft %d: %s", in.ID, refused.msg)
 	}
 	s.logger.Printf("plugins: draft %d %s by the owner via %s", d.ID, d.Status, via)

@@ -1943,6 +1943,15 @@ and one tap decides it without opening muster:
    Confirm that muster could not read or record for another reason (a
    database error) runs nothing and leaves the request pending, so the next
    Confirm runs it.
+5. The session whose call raised the card is told how it ended
+   ([Waking a mirrored session](attention.md#waking-a-mirrored-session)): it
+   ran, or it was refused, dismissed or settled. A call that ran is told so
+   in a word, never the tool's output. A call **the tool refused** after you
+   confirmed it is told the tool's refusal, one line, fenced as the tool's
+   words, so the session can fix it rather than ask you to confirm the same
+   refused call again; a tool whose refusals can carry words that are not
+   muster's own relays none, and `plugin_draft_decide` withholds only its
+   refusal that quotes the plugin's own reason.
 
 🔴 **The tap does not weaken the gate.** It is the same signed ask action as
 any other ([design/android.md](design/android.md#the-signed-ask-actions-as-built)):
@@ -1968,7 +1977,11 @@ challenge route and to each signed action route, whatever its outcome:
 ```
 devices: challenge outcome=ok action=ask_answer ask=41 device=3 owner=7 status=200 in=12ms
 devices: signed action outcome=not_open action=ask_answer ask=41 device=3 owner=7 status=409 in=30ms
+devices: signed action outcome=ok action=connector_approve request=17 device=3 owner=7 status=200 in=40ms
 ```
+
+A connector request's Approve or Deny names its target `request=`, an ask's
+action `ask=`.
 
 `outcome` is the route's refusal code (`challenge_expired`, `bad_signature`,
 `not_open`, `not_operator` …), `ok`, `bad_token` for a credential the route
