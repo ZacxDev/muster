@@ -193,8 +193,10 @@ test('a reply is pushed only once its chat is off screen, and the chat says when
     // Presence is per chat, and a page that unloaded without its "hidden"
     // still counts as showing for 2*ping+5s: this page must be the only one
     // that has shown the chief's chat, or the push below can be held back by
-    // another's stale report (see beforeAll).
-    expect(chiefChatLoads(), 'this page is the only document that has shown the chief chat').toBe(1);
+    // another's stale report (see beforeAll). Polled: the access-log line
+    // reaches this process through a pipe and can land after the form renders;
+    // a second load keeps the count at 2, so polling cannot pass it.
+    await expect.poll(chiefChatLoads, { message: 'this page is the only document that has shown the chief chat' }).toBe(1);
     const sid = (await form.getAttribute('data-session')) || '';
     expect(sid, 'the chat names its session').toMatch(/^\d+$/);
     await expect(form).toHaveAttribute('data-chat-presence', `/ui/agents/${chiefName}/chat-presence?session=${sid}`);
