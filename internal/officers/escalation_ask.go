@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/askref"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -50,6 +52,46 @@ type EscalationAsk struct {
 	Why      string       `json:"why"`
 	Options  []string     `json:"options,omitempty"`
 	Refs     []askref.Ref `json:"refs,omitempty"`
+	// Multi: the options are checkboxes (an expired multi-select ask's
+	// escalation keeps it).
+	Multi bool `json:"multi,omitempty"`
+	// DropOn are the options whose answer FINISHES the item (done,
+	// no_action) instead of sending it back to the officer: muster's own
+	// escalations only (OverrunEscalation's "Drop it"), never an officer's
+	// (CheckEscalationAsk never sets it). Matched to the answer exactly — an
+	// option's button sends its label — never by reading free text.
+	DropOn []string `json:"drop_on,omitempty"`
+}
+
+// FallbackEscalationQuestion is the question of an escalation that carries
+// none of its own (an item escalated before migration 0205): its ask asks it,
+// and the answer reaches the officer under it.
+const FallbackEscalationQuestion = "Your officer handed this item to you. What should it do next?"
+
+// QuestionOrFallback is e's question, or FallbackEscalationQuestion for an
+// escalation without one (nil included).
+func (e *EscalationAsk) QuestionOrFallback() string {
+	if e != nil {
+		if q := strings.TrimSpace(e.Question); q != "" {
+			return q
+		}
+	}
+	return FallbackEscalationQuestion
+}
+
+// Drops reports whether answer is one of e's DropOn options: exactly, after
+// trimming white space.
+func (e *EscalationAsk) Drops(answer string) bool {
+	if e == nil {
+		return false
+	}
+	a := strings.TrimSpace(answer)
+	for _, d := range e.DropOn {
+		if a != "" && a == strings.TrimSpace(d) {
+			return true
+		}
+	}
+	return false
 }
 
 // EscalationNeedsQuestion is THE refusal of an escalating officer_complete
@@ -120,3 +162,54 @@ func CheckEscalationAsk(question, why string, options []string, refs json.RawMes
 // oneLineText is s on one line: runs of white space (line breaks included)
 // folded to one space, trimmed.
 func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// ItemKindWords is an item's kind as a person reads it: "A reply to one of
+// your posts"; "A piece of work" for a kind with no words of its own. THE one
+// table (internal/api itemKindWords reads it).
+func ItemKindWords(kind string) string {
+	switch kind {
+	case "manual.run":
+		return "A run you asked for"
+	case "scheduled.pass":
+		return "Its scheduled pass"
+	case "draft.refused":
+		return "A refused draft"
+	case "plugin.reply":
+		return "A reply to one of your posts"
+	case "plugin.engagement":
+		return "Someone engaged with your posts"
+	case "plugin.note", "plugin.snapshot", "plugin.plan":
+		return "A note from its plugin"
+	case "session.stalled":
+		return "A stopped session"
+	}
+	return "A piece of work"
+}
+
+// The answers of the wall-time cap's escalation (OverrunEscalation), each
+// with its one effect: OverrunTryAgain sends the item back to the officer
+// (the answer path's default: SettleEscalation re-opens it), OverrunDropIt
+// finishes it with nothing done (EscalationAsk.DropOn).
+const (
+	OverrunTryAgain = "Try again"
+	OverrunDropIt   = "Drop it"
+)
+
+// OverrunEscalation is the question a builtin officer's item stopped at the
+// wall-time cap asks its owner (Completion.Escalation): what should happen to
+// the work, with answers muster can honour — try again (the item goes back to
+// the officer) or drop it (the item is finished, nothing done). The instance
+// and the cap's numbers are in the summary.
+func OverrunEscalation(o Officer, it Item) *EscalationAsk {
+	what := strings.ToLower(ItemKindWords(it.Kind)[:1]) + ItemKindWords(it.Kind)[1:]
+	q := ui.OfficerSourceName(o.ID) + " ran out of time on " + what + ". What should happen?"
+	if utf8.RuneCountInString(q) > MaxEscalationQuestionRunes {
+		q = "Your officer ran out of time on " + what + ". What should happen?"
+	}
+	return &EscalationAsk{
+		Question: q,
+		Why:      fmt.Sprintf("muster stopped it after %d minutes, before it finished. Try again sends the work back to it; Drop it closes it with nothing done.", int(o.ItemCap()/time.Minute)),
+		Options:  []string{OverrunTryAgain, OverrunDropIt},
+		DropOn:   []string{OverrunDropIt},
+	}
+}

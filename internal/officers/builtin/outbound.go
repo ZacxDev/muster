@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -70,18 +68,22 @@ func (s *Store) WaitOnDraftTx(ctx context.Context, tx pgx.Tx, owner int64, offic
 // unconfirmed end asks its owner (officers.EscalationAsk): whether the post
 // went out, with the draft as its live reference card — which shows the
 // draft's state NOW, so a late "sent" answers it on sight.
+//
+// The why is FIXED (DraftUnconfirmedWhy), never e.Ended: Ended is the item's
+// summary — the record, with the draft's id — and the only escalating end
+// (an unconfirmed draft) words it at over 200 characters, so a branch reading
+// it could never run. The detail stays in the summary, folded under the card.
 func draftEndEscalation(e DraftEnd) officers.EscalationAsk {
-	why := strings.TrimSpace(e.Ended)
-	if why == "" || utf8.RuneCountInString(why) > officers.MaxEscalationWhyRunes {
-		why = "muster could not confirm whether the post went out."
-	}
 	return officers.EscalationAsk{
 		Question: "Did this post go out? Check the venue and tell your officer.",
-		Why:      why,
+		Why:      DraftUnconfirmedWhy,
 		Options:  []string{"It went out", "It did not go out"},
 		Refs:     []askref.Ref{{Kind: askref.KindDraft, ID: e.Draft}},
 	}
 }
+
+// DraftUnconfirmedWhy is the why of an unconfirmed draft's escalation.
+const DraftUnconfirmedWhy = "Its plugin picked the post up but never said whether it went out, so muster cannot tell if it is live."
 
 // DraftEnd is how the outbound draft filed for an item ended UNSENT — a
 // refusal, a rejection, an expiry, a lapsed lease, a broken binding — and

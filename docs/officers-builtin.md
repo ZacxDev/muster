@@ -597,8 +597,11 @@ the CLI or `MUSTER_OFFICERS` declared it.
   ([Who an escalation can ask](#who-an-escalation-can-ask))
   as an Attention **ask** — the officer asking a human to act — exactly once,
   even with two replicas. **An answer flows back to the officer**: the item
-  re-opens as a judgement item with the answer on its `asks[]`, the next
-  instance claims it, and the other recipients' asks are withdrawn.
+  re-opens as a judgement item with the answer on its `asks[]` — under the
+  escalation's own question, so the officer reads what was asked beside the
+  answer — the next instance claims it, and the other recipients' asks are
+  withdrawn. The wall-time cap's **Drop it** is the one answer that does not
+  send it back: it closes the item with nothing done.
   Dismissing it (or letting it expire) leaves the item escalated. A
   **Shadow** officer records its escalations and asks nobody; its
   `officer_ask_person` questions are raised either way.
@@ -625,10 +628,13 @@ delivers, with its own `choices`). They are kept on the item
 (`officer_items.escalation`, migration 0205) until the sweep raises the ask.
 
 The escalations muster makes itself ask a question too: an **expired ask**
-re-asks its own question with its own options (its why says the deadline
-passed); a draft whose end muster could not confirm asks whether the post
-went out, with the draft as a reference card; the wall-time cap asks whether
-the owner will pick the item up. An item escalated before migration 0205
+re-asks its own question with its own options, multi-select kept (its why
+says the deadline passed); a draft whose end muster could not confirm asks
+"Did this post go out?", with the draft as a reference card; the wall-time cap
+asks "<officer> ran out of time on <the item, in words>. What should
+happen?" with two answers, each wired to its effect by its label (never by
+reading free text): **Try again** sends the item back to the officer, **Drop
+it** closes it with nothing done (outcome `no_action`). An item escalated before migration 0205
 carries no question: its ask asks "Your officer handed this item to you. What
 should it do next?", with its summary's first line as the why.
 

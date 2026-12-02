@@ -61,3 +61,48 @@ func TestCheckEscalationAskBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestOverrunEscalationAsksWhatShouldHappen: the wall-time cap's escalation
+// names the officer and the item in words (no ids, no kinds) and offers the
+// two answers muster can honour, "Drop it" being the one wired to finish the
+// item (DropOn) — pinned as literals, never read from the constants.
+func TestOverrunEscalationAsksWhatShouldHappen(t *testing.T) {
+	o := Officer{ID: "marketing:example", Backend: BackendBuiltin, Tier: TierJudgement, Tiers: &Tiers{Judgement: TierPool{MaxItemMinutes: 45}}}
+	got := OverrunEscalation(o, Item{ID: "740", Kind: "plugin.reply", SubjectKey: "x:1865"})
+	want := &EscalationAsk{
+		Question: "Marketing officer (Example) ran out of time on a reply to one of your posts. What should happen?",
+		Why:      "muster stopped it after 45 minutes, before it finished. Try again sends the work back to it; Drop it closes it with nothing done.",
+		Options:  []string{"Try again", "Drop it"},
+		DropOn:   []string{"Drop it"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("OverrunEscalation = %+v\nwant %+v", got, want)
+	}
+	if other := OverrunEscalation(o, Item{Kind: "pr.review"}); other.Question != "Marketing officer (Example) ran out of time on a piece of work. What should happen?" {
+		t.Fatalf("an item kind with no words: %q", other.Question)
+	}
+	for answer, drops := range map[string]bool{"Drop it": true, " Drop it ": true, "Try again": false, "drop it": false, "Drop it, then retry": false, "": false} {
+		if got.Drops(answer) != drops {
+			t.Errorf("Drops(%q) = %v, want %v", answer, !drops, drops)
+		}
+	}
+	var none *EscalationAsk
+	if none.Drops("Drop it") || (&EscalationAsk{Options: []string{"Drop it"}}).Drops("Drop it") {
+		t.Fatal("an escalation without DropOn (an officer's own) dropped an item")
+	}
+}
+
+// TestQuestionOrFallback: an escalation with no question of its own (an item
+// escalated before 0205: no stored escalation) asks the one fallback.
+func TestQuestionOrFallback(t *testing.T) {
+	const fallback = "Your officer handed this item to you. What should it do next?"
+	var none *EscalationAsk
+	for name, e := range map[string]*EscalationAsk{"nil": none, "blank": {Question: "  "}} {
+		if got := e.QuestionOrFallback(); got != fallback {
+			t.Errorf("%s: %q, want the fallback", name, got)
+		}
+	}
+	if got := (&EscalationAsk{Question: "Post it?"}).QuestionOrFallback(); got != "Post it?" {
+		t.Errorf("its own question: %q", got)
+	}
+}

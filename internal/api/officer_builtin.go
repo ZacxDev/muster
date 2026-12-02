@@ -245,14 +245,17 @@ func (s *Server) settleOfficerEscalation(ctx, sys context.Context, e builtin.Ope
 	case a.Status == attention.Open:
 		return
 	}
-	reopened, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
+	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
 	if err != nil {
 		s.logger.Printf("officers: %s: item %d: record escalation ask %d: %v", e.Officer, e.Item, e.AttentionID, err)
 		return
 	}
-	if reopened {
+	switch {
+	case got == builtin.EscalationReopened:
 		s.logger.Printf("officers: %s: item %d sent back to the officer: user %d answered its escalation", e.Officer, e.Item, e.Recipient)
-	} else if answered {
+	case got == builtin.EscalationDropped:
+		s.logger.Printf("officers: %s: item %d closed with nothing done: user %d chose to drop it", e.Officer, e.Item, e.Recipient)
+	case answered:
 		s.logger.Printf("officers: %s: item %d: user %d answered its escalation, but the item could not be re-opened (no longer escalated, or another live item holds its subject); the answer is recorded on the escalation only", e.Officer, e.Item, e.Recipient)
 	}
 	for _, w := range withdraw {
@@ -346,17 +349,19 @@ func (s *Server) recordAskOrigin(ctx context.Context, owner, askID int64, o item
 // officer's summary is folded under "More from <officer>" (c.More).
 //
 // An item escalated before 0205 carries no question (n.Escalation nil): its
-// ask asks officerFallbackQuestion, with the summary's first line as its why.
+// ask asks officers.FallbackEscalationQuestion, with the summary's first
+// line as its why.
 func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.New {
 	nw := attention.New{Asker: attention.Asker{System: true, Label: officerAskLabel(n.Officer)}}
 	sum := strings.TrimSpace(n.Summary)
 	if e := n.Escalation; e != nil {
 		nw.Question, nw.Options, nw.Refs = e.Question, e.Options, e.Refs
+		nw.Multi = e.Multi && len(e.Options) > 0
 		if w := strings.TrimSpace(e.Why); w != "" {
 			nw.Why = &attention.AskWhy{Text: cutRunes(w, attention.MaxWhyRunes)}
 		}
 	} else {
-		nw.Question = officerFallbackQuestion
+		nw.Question = officers.FallbackEscalationQuestion
 		if first, _, _ := strings.Cut(sum, "\n"); strings.TrimSpace(first) != "" {
 			nw.Why = &attention.AskWhy{Text: cutRunes(strings.TrimSpace(first), officers.MaxEscalationWhyRunes)}
 		}
@@ -368,10 +373,6 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 	}
 	return nw
 }
-
-// officerFallbackQuestion is the question of an escalation that carries none
-// of its own (an item escalated before migration 0205).
-const officerFallbackQuestion = "Your officer handed this item to you. What should it do next?"
 
 // officerNow is the officer runtime's clock, or time.Now without one.
 func (s *Server) officerNow() time.Time {

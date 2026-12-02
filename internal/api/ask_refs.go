@@ -28,7 +28,8 @@ import (
 //   - a draft: where it goes and what it does, its text's start, and its
 //     state in words ("Sent — posted Dec 1"), with the post's link when muster
 //     can build one and the draft's own card one tap away;
-//   - an item: what kind of work it is, its subject, its state;
+//   - an item: what kind of work it is, whose, its state (its subject key
+//     behind the ⓘ);
 //   - a post: its venue and its link;
 //   - a content entry: its venue, its day, its state.
 //
@@ -108,7 +109,7 @@ func (s *Server) draftRefCard(ctx context.Context, id int64) (askRefCard, bool) 
 	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" && d.Status == plugins.DraftSent {
 		c.Href, c.HrefLabel, c.External = u, "See the post", true
 	}
-	c.Code = "draft " + strconv.FormatInt(d.ID, 10)
+	c.Code = "draft " + strconv.FormatInt(d.ID, 10) + " · status " + string(d.Status)
 	if d.OfficerItemID != nil {
 		c.Code = "item " + strconv.FormatInt(*d.OfficerItemID, 10) + " · " + c.Code
 	}
@@ -138,7 +139,8 @@ func draftRefTitle(d plugins.Draft) string {
 }
 
 // draftRefState is where draft d stands now, in words, and whether that is
-// final.
+// final. A status with no words of its own reads as draftRefStateUnknown —
+// never the raw enum, which the card's ⓘ carries (draftRefCard's Code).
 func draftRefState(d plugins.Draft) (string, bool) {
 	switch d.Status {
 	case plugins.DraftPending:
@@ -161,8 +163,11 @@ func draftRefState(d plugins.Draft) (string, bool) {
 	case plugins.DraftExpired:
 		return "Expired — not sent", true
 	}
-	return string(d.Status), false
+	return draftRefStateUnknown, false
 }
+
+// draftRefStateUnknown is a draft's state when muster has no words for it.
+const draftRefStateUnknown = "State not known"
 
 // itemRefCard is officer item id's card, read as ctx's principal.
 func (s *Server) itemRefCard(ctx context.Context, id int64) (askRefCard, bool) {
@@ -176,7 +181,9 @@ func (s *Server) itemRefCard(ctx context.Context, id int64) (askRefCard, bool) {
 		}
 		return askRefCard{}, false
 	}
-	c := askRefCard{Title: itemKindWords(it.Kind), Excerpt: excerptOf(it.SubjectKey)}
+	// 🔴 PLAIN WORDS ON TOP: what kind of work it is and whose; the subject
+	// key is an id (a pr number, a plugin's own key) and stays in the ⓘ.
+	c := askRefCard{Title: itemKindWords(it.Kind), Excerpt: "For " + ui.OfficerSourceName(it.Officer)}
 	switch it.Status {
 	case officers.StatusDone, officers.StatusEscalated:
 		c.State, c.Final = "Finished — "+itemOutcomeWords(it.Status, it.Outcome), it.Status == officers.StatusDone

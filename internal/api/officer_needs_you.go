@@ -848,26 +848,10 @@ func navUSDWords(v float64) string {
 
 // --- what it did: the words the Recent activity feed draws (officer_activity.go) ---
 
-// itemKindWords is an item's kind as a person reads it.
-func itemKindWords(kind string) string {
-	switch kind {
-	case runNowKind:
-		return "A run you asked for"
-	case "scheduled.pass":
-		return "Its scheduled pass"
-	case builtin.DraftRefusedKind:
-		return "A refused draft"
-	case "plugin.reply":
-		return "A reply to one of your posts"
-	case "plugin.engagement":
-		return "Someone engaged with your posts"
-	case "plugin.note", "plugin.snapshot", "plugin.plan":
-		return "A note from its plugin"
-	case "session.stalled":
-		return "A stopped session"
-	}
-	return "A piece of work"
-}
+// itemKindWords is an item's kind as a person reads it
+// (officers.ItemKindWords, the one table: the wall-time cap's question names
+// the item with it too).
+func itemKindWords(kind string) string { return officers.ItemKindWords(kind) }
 
 // itemOutcomeWords is how an item ended (its status and outcome), in words.
 func itemOutcomeWords(status, outcome string) string {
