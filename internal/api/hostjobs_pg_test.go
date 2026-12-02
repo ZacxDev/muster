@@ -446,7 +446,7 @@ func TestBlockOutputIsValidatedAndAnInvalidOneFailsTheRun(t *testing.T) {
 	if len(ns) != 1 {
 		t.Fatalf("%d Attention items for one invalid run; want exactly 1", len(ns))
 	}
-	want := "It ran, but what it produced is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, question, choice, form, upload, approval, html, gallery, review or chat).\n\n" +
+	want := "It ran, but what it produced is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, callout, stats, sections, question, choice, form, upload, approval, html, gallery, review or chat).\n\n" +
 		"What it is: Block report\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\nLast worked: 24 hours ago\n" +
 		"This is: the first failure after 1 good run\nNext run: in 24 hours\n\nDetails: it printed no error output."
 	if normDuration(ns[0].Question) != want || ns[0].Kind != attention.KindNotice || ns[0].Status != attention.Open {

@@ -674,6 +674,11 @@ export const chiefReplyFakePort = port + 511;
 // claude-code agent's page — its own mirror server (+650: clear of the blocks
 // above and of in-flight branches' ports).
 export const chatSearchPort = port + 650;
+// tests/pages-display-blocks.spec.ts: the callout, stats and sections blocks
+// on a phone — its own server (pages on, a link key, so +676 its connect
+// listener). +675: clear of the blocks above.
+export const pagesDisplayPort = port + 675;
+export const pagesDisplayConnectPort = port + 676;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;
