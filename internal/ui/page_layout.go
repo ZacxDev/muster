@@ -30,8 +30,8 @@ const (
 	// LayoutWallWords is the most words a markdown block has with no heading,
 	// list, table or quote before the check calls it a wall.
 	LayoutWallWords = 250
-	// LayoutPageWords is the most words a page of markdown blocks alone has
-	// before the check suggests a callout, stats or sections.
+	// LayoutPageWords is the most words a page of unstructured markdown
+	// blocks alone has before the check suggests a callout, stats or sections.
 	LayoutPageWords = 400
 	// LayoutParagraphWords is the most words one paragraph has before the
 	// check says to split it.
@@ -45,7 +45,8 @@ const (
 // is nothing to say. The rules:
 //
 //   - a page whose blocks are all markdown, over LayoutPageWords words in
-//     all: one note for the page, first;
+//     all, with no heading, list, table or quote anywhere: one note for the
+//     page, first (a structured markdown page gets none);
 //   - a markdown block over LayoutWallWords words with no heading, list,
 //     table or quote: a wall;
 //   - otherwise, a markdown block whose longest paragraph is over
@@ -64,7 +65,7 @@ func PageLayoutNotes(blocks []pages.Block) []string {
 		}
 		notes = append(notes, n)
 	}
-	total, allMarkdown := 0, len(blocks) > 0
+	total, allMarkdown, anyStructure := 0, len(blocks) > 0, false
 	type blockScan struct {
 		i              int
 		words, longest int
@@ -78,9 +79,10 @@ func PageLayoutNotes(blocks []pages.Block) []string {
 		}
 		words, longest, structured := layoutScan(b.Text)
 		total += words
+		anyStructure = anyStructure || structured
 		scans = append(scans, blockScan{i, words, longest, structured})
 	}
-	if allMarkdown && total > LayoutPageWords {
+	if allMarkdown && !anyStructure && total > LayoutPageWords {
 		add("the page is " + strconv.Itoa(total) + " words of markdown alone: lead with a callout or stats block for the takeaway, " +
 			"and move long detail into a sections block.")
 	}

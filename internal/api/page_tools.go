@@ -214,10 +214,6 @@ func pageBlocksSchema() map[string]any {
 			}}}
 }
 
-// pageScannableLine is the two writers' one line on a page's shape; the
-// blocks' description has the whole guide.
-const pageScannableLine = "Make it scannable, never a wall of text: the takeaway first in a callout or stats block, then headings, short paragraphs, lists and tables, with long detail in sections. "
-
 // pageCapsLine is every limit a page writer meets, said once for the two
 // writers' descriptions.
 func pageCapsLine() string {
@@ -269,13 +265,13 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				"your owner is shown it at once (a card in your chat and a notification) and opens it at preview_url, the owner's view, signed in. Every send from there — your page's own script's included — " +
 				"first shows them muster's \"Send as you?\" bar with what will be sent, and is recorded as theirs (by_owner in " +
 				"page_responses) only if they tap Send; Cancel answers your page \"Not sent\". " +
-				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageScannableLine + pageCapsLine() + fromFile,
+				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageCapsLine() + fromFile,
 			Parameters: objSchema(createProps, createReq...)},
 		{Type: "function", Name: pageUpdateTool,
 			Description: "Publish a new version of one of your pages. Its links keep working and show the new version; earlier versions are " +
 				"kept, and your owner can switch back to one. Your owner is notified of each new version (at most " + strconv.Itoa(notifySenderBurst) +
 				" such notifications per " + strconv.Itoa(int(notifySenderWindow/time.Minute)) + " minutes from you; each replaces the last), so publish when a version is worth a look. " +
-				pageScannableLine + pageCapsLine() + fromFile,
+				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
 			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has.",

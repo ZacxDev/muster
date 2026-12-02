@@ -127,9 +127,11 @@ func TestStatsAreADescriptionListOfTiles(t *testing.T) {
 		`{"value":"3.1%","label":"Churn","change":"+0.4","tone":"bad"},`+
 		`{"value":"7","label":"Flat","change":"0","tone":"neutral"},`+
 		`{"value":"42","label":"Open"}]}]`)
+	const svg = `<svg class="mp-stat-arrow" viewBox="0 0 12 12" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">`
+	up, down := svg+`<path d="M6 10V2M2.5 5.5 6 2l3.5 3.5"/></svg>`, svg+`<path d="M6 2v8M2.5 6.5 6 10l3.5-3.5"/></svg>`
 	want := `<section class="mp-block mp-stats mp-stats-grid"><p class="mp-label">&lt;b&gt;Week&lt;/b&gt;</p><dl class="mp-stats-tiles">` +
-		`<div class="mp-stat"><dt>Sign&lt;ups&gt;</dt><dd class="mp-stat-value">&lt;script&gt;x&lt;/script&gt;</dd><dd class="mp-stat-change mp-stat-good">+12% <span class="mp-sr">(good)</span></dd></div>` +
-		`<div class="mp-stat"><dt>Churn</dt><dd class="mp-stat-value">3.1%</dd><dd class="mp-stat-change mp-stat-bad">+0.4 <span class="mp-sr">(bad)</span></dd></div>` +
+		`<div class="mp-stat"><dt>Sign&lt;ups&gt;</dt><dd class="mp-stat-value">&lt;script&gt;x&lt;/script&gt;</dd><dd class="mp-stat-change mp-stat-good">` + up + `+12% <span class="mp-sr">(good)</span></dd></div>` +
+		`<div class="mp-stat"><dt>Churn</dt><dd class="mp-stat-value">3.1%</dd><dd class="mp-stat-change mp-stat-bad">` + down + `+0.4 <span class="mp-sr">(bad)</span></dd></div>` +
 		`<div class="mp-stat"><dt>Flat</dt><dd class="mp-stat-value">7</dd><dd class="mp-stat-change">0</dd></div>` +
 		`<div class="mp-stat"><dt>Open</dt><dd class="mp-stat-value">42</dd></div>` +
 		`</dl></section>` + "\n"

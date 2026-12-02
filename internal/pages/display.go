@@ -16,7 +16,8 @@ import (
 //     never colour alone: the icon differs per tone and a visually-hidden
 //     word ("Warning:") is read before the rest.
 //   - stats: 1 to MaxStatsItems tiles, each a big value, a small label and
-//     an optional change line (tinted by its tone: good, bad or neutral),
+//     an optional change line (its tone good or bad tints it and draws an
+//     arrow up or down, never colour alone; neutral neither),
 //     drawn as a <dl>. layout "list" draws them as key/value rows instead.
 //   - sections: collapsible sections, each a native <details>: its title the
 //     <summary> (a keyboard control of its own), its text markdown. Closed
@@ -267,6 +268,14 @@ func renderCallout(b Block, o RenderOptions) string {
 // statWords is a change tone's word for a screen reader, after the change.
 var statWords = map[string]string{StatGood: "good", StatBad: "bad"}
 
+// statArrows is a change tone's mark for a sighted reader, before the change:
+// an arrow up for good, down for bad (neutral has none), so the tone is not
+// told by colour alone. Decorative: statWords says it to a screen reader.
+var statArrows = map[string]string{
+	StatGood: `<svg class="mp-stat-arrow" viewBox="0 0 12 12" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V2M2.5 5.5 6 2l3.5 3.5"/></svg>`,
+	StatBad:  `<svg class="mp-stat-arrow" viewBox="0 0 12 12" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v8M2.5 6.5 6 10l3.5-3.5"/></svg>`,
+}
+
 // renderStats is a stats block: its label, then one <dl> of tiles, each a
 // <div> of its label (<dt>) and its value and change (<dd>s). The tile draws
 // the value first and big (CSS order); the document order keeps a screen
@@ -286,12 +295,13 @@ func renderStats(b Block) string {
 	for _, it := range b.Items {
 		out.WriteString(`<div class="mp-stat"><dt>` + esc(it.Label) + `</dt><dd class="mp-stat-value">` + esc(it.Value) + `</dd>`)
 		if it.Change != "" {
-			tone, sr := "", ""
+			tone, arrow, sr := "", "", ""
 			if it.Tone == StatGood || it.Tone == StatBad {
 				tone = ` mp-stat-` + it.Tone
+				arrow = statArrows[it.Tone]
 				sr = ` <span class="mp-sr">(` + statWords[it.Tone] + `)</span>`
 			}
-			out.WriteString(`<dd class="mp-stat-change` + tone + `">` + esc(it.Change) + sr + `</dd>`)
+			out.WriteString(`<dd class="mp-stat-change` + tone + `">` + arrow + esc(it.Change) + sr + `</dd>`)
 		}
 		out.WriteString(`</div>`)
 	}
@@ -336,6 +346,7 @@ const displayCSS = `.mp-sr{position:absolute;width:1px;height:1px;padding:0;marg
 .mp-stat dt{order:2;font-size:14px;color:var(--fg2);overflow-wrap:anywhere}.mp-stat dd{margin:0}
 .mp-stat-value{order:1;font-size:1.75em;font-weight:700;line-height:1.15;overflow-wrap:anywhere}
 .mp-stat-change{order:3;font-size:14px;color:var(--fg2)}.mp-stat-good{color:var(--good)}.mp-stat-bad{color:var(--bad)}
+.mp-stat-arrow{width:.9em;height:.9em;margin-right:3px;vertical-align:-.1em}
 .mp-stats-list .mp-stats-tiles{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:12px;background:var(--s1)}
 .mp-stats-list .mp-stat{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 12px;border:0;border-radius:0;background:none}
 .mp-stats-list .mp-stat+.mp-stat{border-top:1px solid var(--line)}

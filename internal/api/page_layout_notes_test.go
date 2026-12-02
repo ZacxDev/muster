@@ -33,8 +33,8 @@ func TestThePageNotesCarryTheLayoutNotes(t *testing.T) {
 
 // TestThePageToolsOfferTheDisplayBlocks: the blocks schema every page writer
 // (page_create, page_update, officer_page_publish) takes names the three
-// display blocks and their fields, and both writers' descriptions say how to
-// make a page scannable.
+// display blocks and their fields, and its description says how to make a
+// page scannable (the guide is said there once, for every writer).
 func TestThePageToolsOfferTheDisplayBlocks(t *testing.T) {
 	s := pageBlocksSchema()
 	props := s["items"].(map[string]any)["properties"].(map[string]any)
@@ -67,10 +67,8 @@ func TestThePageToolsOfferTheDisplayBlocks(t *testing.T) {
 		}
 	}
 	for _, d := range pageToolDefs() {
-		if d.Name == pageCreateTool || d.Name == pageUpdateTool {
-			if !strings.Contains(d.Description, pageScannableLine) {
-				t.Errorf("%s's description lacks the scannable line", d.Name)
-			}
+		if (d.Name == pageCreateTool || d.Name == pageUpdateTool) && strings.Contains(d.Description, "scannable") {
+			t.Errorf("%s's description repeats the blocks' scannable guide", d.Name)
 		}
 	}
 	if !strings.Contains(officerPageToolDef().Description, "callout, stats, sections") {

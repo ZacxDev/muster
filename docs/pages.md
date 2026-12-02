@@ -497,7 +497,8 @@ and a word a screen reader reads first ("Warning:"). The box is a
 
 1 to 6 tiles in a `<dl>`: each a big `value` (at most 24 characters), a small
 `label` (80) and an optional `change` line (24) that `tone` colours — `good`,
-`bad` or `neutral` — with the tone's word for a screen reader. A `tone`
+`bad` or `neutral` — with an arrow (up for `good`, down for `bad`) so the
+tone is not told by colour alone, and the tone's word for a screen reader. A `tone`
 without a `change` is refused. The tiles wrap: several in a row on a wide
 screen, two (or one) on a phone. `layout: "list"` draws compact key/value
 rows instead of tiles (`"grid"`, the default, is the tiles). `label` is an
@@ -525,8 +526,9 @@ answer a version that reads as a wall of text with `layout_notes`, beside
 `phone_notes`. The notes are advice, never a refusal, and name the block as
 `phone_notes` does (`blocks[i]`):
 
-- a page whose blocks are all markdown, over 400 words in all: one note
-  suggesting a callout or stats for the takeaway and sections for detail;
+- a page whose blocks are all markdown, over 400 words in all, with no
+  heading, list, table or quote anywhere: one note suggesting a callout or
+  stats for the takeaway and sections for detail;
 - a markdown block over 250 words with no heading, list, table or quote:
   `blocks[2] (markdown): a 310-word wall: break it up with headings or lists,
   lead with a callout or stats, or move detail into sections.`;

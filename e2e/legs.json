@@ -146,7 +146,7 @@
     "tests/chat-queued-preview.spec.ts": 15.0,
     "tests/chat-search.spec.ts": 30.0,
     "tests/pages-chat.spec.ts": 25.0,
-    "tests/pages-display-blocks.spec.ts": 10.0
+    "tests/pages-display-blocks.spec.ts": 25.0
   },
   "legs": {
     "1": [

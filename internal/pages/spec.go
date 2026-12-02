@@ -155,7 +155,8 @@ type Block struct {
 	Items []GalleryItem `json:"items,omitempty"`
 	// Pick, when set, lets a gallery's viewer pick items and save the picks.
 	Pick *GalleryPick `json:"pick,omitempty"`
-	// Layout is a gallery's layout: GalleryGrid ("" too) or GalleryRows.
+	// Layout is a gallery's layout (GalleryGrid, "" too, or GalleryRows) or a
+	// stats block's (StatsGrid, "" too, or StatsList).
 	Layout string `json:"layout,omitempty"`
 	// Variants are a review's body variants or a chat's text variants (e.g.
 	// two languages), in the order its switch draws them; none: one text.

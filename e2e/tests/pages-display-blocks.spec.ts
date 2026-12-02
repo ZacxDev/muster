@@ -12,8 +12,11 @@ import { startServer, Running } from '../lib/server';
 //     hidden from sight but in the accessible text, and an icon beside it;
 //   - the stats tiles wrap to two per row at 390px wide, and nothing is wider
 //     than the phone;
+//   - a stat's change shows its tone by an arrow (up good, down bad, none
+//     neutral), not by colour alone;
 //   - a section opens and closes from the keyboard (Tab to its title, Enter,
-//     then Space), with a visible focus ring, and starts as the page said.
+//     then Space) and starts as the page said; its title keeps a visible focus
+//     ring (an invariant check: the page's global ring already covers it).
 //
 // ⚠ WHAT THIS CANNOT SHOW: a real screen reader's speech.
 
@@ -68,6 +71,17 @@ test('a callout says its tone in words, stats wrap on a phone, sections toggle f
   await expect(tiles).toHaveCount(4);
   await expect(tiles.first().locator('dt')).toHaveText('Signups');
   await expect(tiles.first().locator('dd.mp-stat-value')).toHaveText('1,284');
+  // A change's tone is not colour alone: an arrow, up for good, down for bad,
+  // none for neutral (and the hidden word for a screen reader).
+  const arrow = (i: number) => tiles.nth(i).locator('dd.mp-stat-change svg.mp-stat-arrow[aria-hidden="true"]');
+  await expect(arrow(0), 'a good change has an arrow').toHaveCount(1);
+  await expect(arrow(0).locator('path')).toHaveAttribute('d', 'M6 10V2M2.5 5.5 6 2l3.5 3.5');
+  await expect(arrow(1), 'a bad change has an arrow').toHaveCount(1);
+  await expect(arrow(1).locator('path')).toHaveAttribute('d', 'M6 2v8M2.5 6.5 6 10l3.5-3.5');
+  await expect(arrow(3), 'a neutral change has none').toHaveCount(0);
+  const arrowBox = await arrow(0).boundingBox();
+  expect(arrowBox && arrowBox.width > 4, 'the arrow is drawn, not hidden').toBe(true);
+  await expect(tiles.nth(0).locator('dd.mp-stat-change .mp-sr')).toHaveText('(good)');
   const tops = await tiles.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
   const perRow = new Map<number, number>();
   for (const t of tops) perRow.set(t, (perRow.get(t) ?? 0) + 1);
@@ -91,6 +105,10 @@ test('a callout says its tone in words, stats wrap on a phone, sections toggle f
     reached = await summary.evaluate((s) => s.ownerDocument.activeElement === s);
   }
   expect(reached, "Tab reaches the closed section's title").toBe(true);
+  // ⚠ INVARIANT CHECK, NOT COVERAGE of displayCSS's summary focus rule: the
+  // content document's global :focus-visible rule (contentCSS) already draws
+  // this ring, so this cannot fail if display.go's own rule is removed. It
+  // pins that a section's title keeps a visible ring at all.
   const ring = await summary.evaluate((s) => {
     const cs = getComputedStyle(s);
     return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) };

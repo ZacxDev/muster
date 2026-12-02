@@ -67,16 +67,16 @@ func TestTheLayoutCheckFindsALongParagraph(t *testing.T) {
 	}
 }
 
-// TestTheLayoutCheckFindsAMarkdownOnlyPage: a page of markdown blocks alone
-// over LayoutPageWords words gets one page note, first; under it, or with a
-// callout, stats or sections block beside it, none.
+// TestTheLayoutCheckFindsAMarkdownOnlyPage: a page of unstructured markdown
+// blocks alone over LayoutPageWords words gets one page note, first; under
+// it, or with a callout, stats or sections block beside it, none. Each block
+// is under the wall and paragraph bounds, so only the page rule can speak.
 func TestTheLayoutCheckFindsAMarkdownOnlyPage(t *testing.T) {
-	list := func(n int) string { return "- " + lw(n) } // a list: no wall, no paragraph
 	page := "the page is 401 words of markdown alone: lead with a callout or stats block for the takeaway, and move long detail into a sections block."
-	if got, want := PageLayoutNotes([]pages.Block{lmd(list(200)), lmd(list(201))}), []string{page}; !reflect.DeepEqual(got, want) {
+	if got, want := PageLayoutNotes([]pages.Block{lmd(paras(100, 100)), lmd(paras(100, 101))}), []string{page}; !reflect.DeepEqual(got, want) {
 		t.Errorf("401 words:\n got  %q\n want %q", got, want)
 	}
-	if got := PageLayoutNotes([]pages.Block{lmd(list(200)), lmd(list(199))}); got != nil {
+	if got := PageLayoutNotes([]pages.Block{lmd(paras(100, 100)), lmd(paras(100, 99))}); got != nil {
 		t.Errorf("399 words: %q", got)
 	}
 	for _, other := range []pages.Block{
@@ -84,8 +84,23 @@ func TestTheLayoutCheckFindsAMarkdownOnlyPage(t *testing.T) {
 		{Type: pages.BlockStats, Items: []pages.GalleryItem{{Value: "1", Label: "L"}}},
 		{Type: pages.BlockSections, Items: []pages.GalleryItem{{Title: "T", Text: "x"}}},
 	} {
-		if got := PageLayoutNotes([]pages.Block{other, lmd(list(200)), lmd(list(201))}); got != nil {
+		if got := PageLayoutNotes([]pages.Block{other, lmd(paras(100, 100)), lmd(paras(100, 101))}); got != nil {
 			t.Errorf("401 words with a %s: %q", other.Type, got)
+		}
+	}
+}
+
+// TestAStructuredMarkdownPageHasNoPageNote: the same 401-odd words of
+// markdown alone get no page note once a heading, a list or a table is
+// anywhere on the page, in either block; the unstructured page (the control,
+// TestTheLayoutCheckFindsAMarkdownOnlyPage) does.
+func TestAStructuredMarkdownPageHasNoPageNote(t *testing.T) {
+	for _, structure := range []string{"## Heading", "- a list item", "| a | b |\n|---|---|\n| 1 | 2 |"} {
+		if got := PageLayoutNotes([]pages.Block{lmd(paras(100, 100)), lmd(structure + "\n\n" + paras(100, 101))}); got != nil {
+			t.Errorf("401 words and %q in the second block: %q", structure, got)
+		}
+		if got := PageLayoutNotes([]pages.Block{lmd(structure + "\n\n" + paras(100, 100)), lmd(paras(100, 101))}); got != nil {
+			t.Errorf("401 words and %q in the first block: %q", structure, got)
 		}
 	}
 }
