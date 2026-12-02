@@ -176,8 +176,9 @@ func officerUsesHTML(sc officerScope, v declaredOfficerView) string {
 
 // officerModelWords is an officer's model in a person's words: the account's
 // default, an alias by its name ("Opus"), a full Claude model id by its
-// family ("Opus, a fixed version": the id is behind the ⓘ), and a host
-// officer's machine default.
+// family ("Opus, a fixed version": the id is behind the ⓘ), any other as "A
+// custom model" (its id behind the ⓘ too), and a host officer's machine
+// default.
 func officerModelWords(v declaredOfficerView) string {
 	if officerOnHost(v) {
 		return "That machine's own default"
@@ -206,7 +207,9 @@ func modelWords(m string) string {
 			words = "A fixed Claude model"
 		}
 	default:
-		words = m
+		// A model muster does not name: its id is behind the head's ⓘ
+		// (officerModelSheetCode), never in the top layer.
+		words = "A custom model"
 	}
 	if long {
 		words += ", with the long context"
