@@ -180,6 +180,7 @@ GET /pages/{id}
 GET /pages/{id}/card
 GET /pages/{id}/preview
 GET /pages/{id}/responses/{rid}/raw
+GET /pages/{id}/switcher
 GET /pages/{id}/versions/{v}/assets/{asset}
 GET /pages/{id}/versions/{v}/content
 GET /pages/{id}/view

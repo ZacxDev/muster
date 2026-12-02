@@ -253,7 +253,8 @@ func TestATeamPagesViewHasTheTeamsCrumbAndOnlyTheCreatorsShare(t *testing.T) {
 	id := f.teamPage(t, "Offsite agenda")
 	sid := strconv.FormatInt(id, 10)
 	name := f.srv.teamNames(context.Background(), []int64{f.teamA})[f.teamA]
-	crumbs := `<a class="cr" href="/pages" data-page-crumb>Pages</a><span class="sep" aria-hidden="true">›</span>` +
+	// The page switcher's ▾ sits right after "Pages" (page_switcher.go).
+	crumbs := `<a class="cr" href="/pages" data-page-crumb>Pages</a>` + `<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` + `<span class="sep" aria-hidden="true">›</span>` +
 		`<span class="cr team" title="` + name + `" data-page-crumb>` + name + `</span><span class="sep" aria-hidden="true">›</span></nav>`
 	share := `action="/pages/` + sid + `/share"`
 	for who, c := range map[string]struct {

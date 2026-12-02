@@ -942,6 +942,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/schedules":               classParam,
 	"POST /officers/{officer}/schedules/{name}/delete": classParam,
 	"GET /pages/{id}/view":                             classParam,
+	"GET /pages/{id}/switcher":                         classParam,
 	"GET /pages/{id}/preview":                          classParam,
 	"GET /pages/{id}/versions/{v}/content":             classParam,
 	"GET /pages/{id}/responses/{rid}/raw":              classParam,

@@ -297,9 +297,9 @@ func TestAGallerysScriptIsTheSDKsOwn(t *testing.T) {
 		t.Error("the SDK with a gallery posts to its parent something other than hello")
 	}
 	// Still exactly the SDK's own ways onto the port (send, scroll, viewer,
-	// a link's open, a field mic's toggle), and show() and load() from their
-	// own places only.
-	if strings.Count(sdk, "R(PM,port,") != 5 || strings.Count(sdk, "show();") != 2 || strings.Count(sdk, "load();") != 1 {
+	// a link's open, a field mic's toggle, the page switcher's shortcut), and
+	// show() and load() from their own places only.
+	if strings.Count(sdk, "R(PM,port,") != 6 || strings.Count(sdk, "show();") != 2 || strings.Count(sdk, "load();") != 1 {
 		t.Errorf("the gallery posts on its own, or calls show/load: %d posts, %d show, %d load",
 			strings.Count(sdk, "R(PM,port,"), strings.Count(sdk, "show();"), strings.Count(sdk, "load();"))
 	}

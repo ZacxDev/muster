@@ -1142,8 +1142,9 @@ Which session made a page:
 **Pages** is in the sidebar (under More). `/pages` lists your pages, newest
 activity first. Each row is the page's title, its number (**#12**, small and
 muted: what an agent's tools call its `page_id`, and what the search box
-takes), who made it and when it last
-changed (*today at 9:14*, in your own time zone), and a badge only for what
+takes), who made it and how long ago it last
+changed (*Updated just now*, *Updated 5 min ago*, *Updated 3 h ago*, *Updated
+2 days ago*; from a week back the day, *Updated on Nov 11*), and a badge only for what
 is there: the version (**v3**, when there is more than
 one), **Live** (it has a live link), **2 waiting** (links waiting for your
 approval) and **3 replies** (responses). Tapping a row opens [your own
@@ -1204,6 +1205,46 @@ does the same as a plain form submit. Without a script, Enter searches and
 match.** with **Clear filters** beside it. **/** puts the cursor in the search
 box whenever you are not already typing in a field — on this screen it does
 that instead of opening the search palette.
+
+### Relative times
+
+A row's time (and a card's in the [page switcher](#switching-pages)) says how
+long ago, against your own clock, and redraws itself about once a minute while
+the screen is open: *Updated 5 min ago* becomes *Updated 6 min ago* without a
+reload. Hover over it for the exact date and time in your own time zone; on a
+touch screen, press and hold it. Other screens keep their day words (*today
+at 9:14*).
+
+### Switching pages
+
+In [your own view](#the-owners-view) of a page, the **▾** right after
+**Pages** in the header opens the page switcher: your pages as cards, each
+with its title, its number, who made it and how long ago it changed. **Pages**
+itself is still the link to the list. The switcher is the Pages list in
+another shape:
+
+- **The same pages, in the same order**: every page the list shows you (your
+  own and your teams'), newest activity first.
+- **It opens where you are.** The page you are on is marked and scrolled to
+  the middle, so the pages changed just before and after it sit right above
+  and below. The list scrolls.
+- **Search** at its top is the list's own search (a number such as `12` or
+  `#12`, a title's words, a maker's name), asked for as you type.
+- **A card opens that page's view.** In a session's Open panel, where the
+  view is framed and the panel's header names the page it opened, a card opens
+  the page's full view in a new tab instead, as the view's other links to
+  muster's screens do there.
+
+**Ctrl+K** (**⌘K** on a Mac) opens it with the cursor in its search box — also
+while the keyboard is in the page itself, unless you are typing in one of its
+fields or the page uses Ctrl+K itself. On a Mac, in a text box of the header's
+own (the switcher's search, Feedback), only **⌘K** opens it: there Ctrl+K
+deletes to the end of the line. **↑** and **↓** move through the cards, **Enter** opens the highlighted
+one, and **Escape** closes it and puts the focus back on **▾**. On a phone it
+opens as a bottom sheet the width of the screen.
+
+Its cards are fetched when you open it, never with the page. A link's viewer
+has no switcher: it is only in your own view.
 
 A page's screen (`/pages/{id}`) has, under the title, who made it and the
 version shown:

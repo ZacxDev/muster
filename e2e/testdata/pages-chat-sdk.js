@@ -11,6 +11,8 @@ var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
+// swKey: the shell has a page switcher, so Ctrl+K (⌘K) is handed on to it.
+var swKey=false;
 function later(){R(ST,W,[show,0]);}
 // RENDER FIRST, FILL IN (asset.go). The page goes in at once, each asset:<id>
 // in its markup a placeholder (PH+id: a 1x1 transparent image, drawn as a
@@ -52,6 +54,7 @@ function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}
  if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
@@ -170,6 +173,17 @@ R(AEL,D,["keydown",function(ev){
   return;
  }
  if(!sub.disabled)form.requestSubmit(sub);
+}]);
+// THE PAGE SWITCHER'S SHORTCUT (the owner's view: pages.SwitcherShortcut).
+// While the keyboard is in the page, a trusted Ctrl+K (⌘K) — not a repeat,
+// not in a text box, a select or editable text, and not one the page's own
+// script already took (defaultPrevented), where it is the page's — is handed
+// to the shell, which opens its switcher; only once the shell said it has one
+// (swKey), so a link's viewer keeps the browser's own Ctrl+K.
+R(AEL,W,["keydown",function(ev){
+ if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
+ var t=R(gTarget,ev,[]);if(t&&(t.isContentEditable||t.tagName==="SELECT"||texty(t)))return;
+ ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);
 }]);
 // keyHints writes the submit hints as a Mac spells the shortcut.
 function keyHints(){

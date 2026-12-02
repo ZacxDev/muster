@@ -214,6 +214,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages",
 		"GET /pages/{id}",
 		"GET /pages/{id}/view",
+		"GET /pages/{id}/switcher",
 		"GET /pages/{id}/preview",
 		// notify_owner's tap target (notify_owner.go).
 		"GET /notify/open",

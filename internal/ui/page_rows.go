@@ -13,7 +13,7 @@ import (
 // the Pages list, a ⋯ menu, a time.
 //
 // The top layer is plain (the operator rule): a row is the page's title, its
-// number ("#12", what the list's search takes), who made it and when (PlainWhen's words: "today at 9:14"), and a badge for each
+// number ("#12", what the list's search takes), who made it and when (RelativeWhen's words: "Updated 5 min ago"), and a badge for each
 // thing worth a look — only when there is one. No "0 …", no "(s)": a count that is zero is not drawn at all, and one
 // that is drawn is said in words that agree with it ("1 reply", "3 replies").
 
@@ -25,7 +25,8 @@ type PageRowView struct {
 	// Maker names who made the page; "" draws no "by".
 	Maker   string
 	Updated time.Time
-	// Now is what Updated is told against (PlainWhen).
+	// Now is what Updated is told against (RelativeWhen: the server's
+	// fallback words; the script redraws them against the reader's clock).
 	Now time.Time
 	// Versions, Pending (links waiting for the owner's approval) and Replies
 	// (responses) are counts; Current is the version shown (what its links
@@ -52,6 +53,10 @@ type PageRowView struct {
 	// PageRowEmbedAttrs names to its open link, which the panel's script reads.
 	Embed bool
 }
+
+// PageUpdatedPrefix is the words before a page's relative time, on a Pages
+// row and a page switcher card: "Updated 5 min ago".
+const PageUpdatedPrefix = "Updated "
 
 // PageRowEmbedAttrs are the attributes an Embed row's open link carries and
 // a Pages screen row's does not — the ONLY difference between the two
@@ -131,7 +136,7 @@ func PageRow(v PageRowView) g.Node {
 		if len(meta) > 0 {
 			meta = append(meta, g.Text(" · "))
 		}
-		meta = append(meta, g.Raw(PlainWhenHTML("", v.Updated, v.Now)))
+		meta = append(meta, g.Raw(RelativeWhenHTML(PageUpdatedPrefix, v.Updated, v.Now)))
 	}
 	if v.TeamID > 0 {
 		meta = append([]g.Node{Span(Class("font-semibold text-fg"), g.Attr("data-page-team", strconv.FormatInt(v.TeamID, 10)), g.Text(v.Team)),

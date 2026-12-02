@@ -127,6 +127,9 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/view", s.requireSession(s.handlePageView))
+	// The view's page switcher (page_switcher.go): the Pages list's cards,
+	// fetched when the switcher is opened.
+	mux.HandleFunc("GET "+pagesPath+"/{id}/switcher", s.requireSession(s.handlePageSwitcher))
 	// The view's former address, still in older notifications and cards.
 	mux.HandleFunc("GET "+pagesPath+"/{id}/preview", s.requireSession(s.handlePagePreview))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/versions/{v}/content", s.requireSession(s.handlePageVersionContent))
@@ -813,7 +816,8 @@ func (s *Server) handlePagesList(w http.ResponseWriter, r *http.Request) {
 // screen says only what the owner acts on: a section with nothing in it is not
 // drawn (no "No links."), a count that is zero is not drawn (no "0
 // responses"), and every explanation is behind an ⓘ (ui.InfoSheet). Times are
-// in words ("today at 9:14", ui.PlainWhenHTML), the exact one in a tooltip.
+// in words ("today at 9:14", ui.PlainWhenHTML; a list row's how long ago,
+// "Updated 5 min ago", ui.RelativeWhenHTML), the exact one in a tooltip.
 // TestThePagesScreensArePlain holds both to it.
 
 func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code int, problem string) {
@@ -930,6 +934,14 @@ type pagesListing struct {
 
 // readPagesListing reads the Pages list for flt, as r's viewer.
 func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing {
+	return s.readPagesListingRows(r, flt, false)
+}
+
+// readPagesListingRows is readPagesListing; rowsOnly reads only what the
+// filter's keep needs (the page switcher, page_switcher.go): no share links,
+// and which pages wait only when the filter is Waiting. The pages, their order
+// and the filter are the same read either way.
+func (s *Server) readPagesListingRows(r *http.Request, flt pagesFilter, rowsOnly bool) pagesListing {
 	ctx := r.Context()
 	l := pagesListing{flt: flt}
 	if flt.scope.on() {
@@ -958,11 +970,13 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 			l.listErr = true
 		}
 	}
-	shared, serr := s.ext.Pages.ShareLinks(ctx)
-	if serr != nil {
-		s.logger.Printf("pages: list: share links: %v", serr)
+	if !rowsOnly {
+		shared, serr := s.ext.Pages.ShareLinks(ctx)
+		if serr != nil {
+			s.logger.Printf("pages: list: share links: %v", serr)
+		}
+		l.shared = shared
 	}
-	l.shared = shared
 	// candidates is what the filter chooses from: the list, and — for a
 	// number whose page the list's cut (pages.ListLimit) left out — that
 	// page, read by id under the same row-level security, so "its page
@@ -977,7 +991,7 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 		}
 	}
 	// Which of them wait on the reader: one query over their ids alone.
-	if len(l.candidates) > 0 {
+	if len(l.candidates) > 0 && (!rowsOnly || flt.waiting) {
 		ids := make([]int64, 0, len(l.candidates))
 		for _, p := range l.candidates {
 			ids = append(ids, p.ID)
@@ -1100,14 +1114,7 @@ func (s *Server) pagesBody(ctx context.Context, l pagesListing, panel *pagesPane
 // session filter) — how many, or that none matches, with the way back. kept
 // is how many rows it draws.
 func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPanel) (region string, kept int) {
-	var keptPages []pages.Summary
-	for _, p := range l.candidates {
-		if l.flt.keep(p, pageMakerName(p.Creator.Label, p.Creator.MirrorHost), l.waitingOn[p.ID]) {
-			keptPages = append(keptPages, p)
-		}
-	}
-	// A number's own page first (pages_search.go).
-	keptPages = l.flt.ordered(keptPages)
+	keptPages := l.kept()
 	var rows strings.Builder
 	for _, p := range keptPages {
 		_ = ui.PageRow(s.pageRowView(ctx, l, p, panel != nil)).Render(&rows)
@@ -1128,6 +1135,19 @@ func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPa
 `
 	}
 	return region, len(keptPages)
+}
+
+// kept is the pages l's filter keeps, in the list's order with a number's own
+// page first (pages_search.go): THE rows of the Pages list, and the cards of
+// the page switcher (page_switcher.go), so the two can never disagree.
+func (l pagesListing) kept() []pages.Summary {
+	var out []pages.Summary
+	for _, p := range l.candidates {
+		if l.flt.keep(p, pageMakerName(p.Creator.Label, p.Creator.MirrorHost), l.waitingOn[p.ID]) {
+			out = append(out, p)
+		}
+	}
+	return l.flt.ordered(out)
 }
 
 // pageRowView is page p's row (ui.PageRow) — THE one row builder of the
@@ -1929,7 +1949,10 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 			SessionHref: sessHref, SessionLabel: sessLabel,
 			ShareButton: share.String(), ShareScript: ui.PageShareScript(),
 			// The version shown, by its own blocks: no html block, no bar.
-			ScriptFree: !pages.HasHTML(v.Blocks)}}))
+			ScriptFree: !pages.HasHTML(v.Blocks),
+			// The page switcher (page_switcher.go): its cards are fetched
+			// when it is opened, never here.
+			Switcher: pageSwitcherChrome(id, embed)}}))
 }
 
 // handlePagePreview is GET /pages/{id}/preview[?v=N], the view's former

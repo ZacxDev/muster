@@ -628,6 +628,9 @@ export const chiefAskTermFakePort = port + 542;
 // tests/pages-search.spec.ts: the Pages list's search and filters — its own
 // server (pages on). +625: clear of the blocks above.
 export const pagesSearchPort = port + 625;
+// tests/pages-switcher.spec.ts: the page view's switcher and the relative
+// times — its own server (pages on). +626: clear of the blocks above.
+export const pagesSwitcherPort = port + 626;
 // tests/pages-review.spec.ts: the review block and the page's jump list —
 // its own server (pages on, a link key and so its connect listener). +630
 // and +631: clear of the blocks above.
