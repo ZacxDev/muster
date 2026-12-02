@@ -57,6 +57,7 @@ GET /account/apps
 GET /account/credentials
 GET /account/devices/live
 GET /account/features
+GET /account/hosts
 GET /account/passkeys
 GET /account/passkeys/proof/status
 GET /account/teams
@@ -264,6 +265,9 @@ POST /account/credentials/openrouter
 POST /account/credentials/openrouter/delete
 POST /account/devices/pair
 POST /account/devices/{id}/remove
+POST /account/hosts/add
+POST /account/hosts/add/approve
+POST /account/hosts/add/deny
 POST /account/notifications/codename
 POST /account/notifications/tmux
 POST /account/oidc/confirm
@@ -383,6 +387,9 @@ POST /mcp
 POST /mirror/ask
 POST /mirror/ask-attachments
 POST /mirror/confirm-send
+POST /mirror/join
+POST /mirror/join/cancel
+POST /mirror/join/wait
 POST /mirror/mcp
 POST /mirror/pages/{id}/assets
 POST /mirror/terminal/scroll

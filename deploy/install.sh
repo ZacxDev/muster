@@ -1,5 +1,5 @@
 #!/bin/sh
-# capabilities: join adopt
+# capabilities: join adopt approve
 # muster on this machine, in one line:
 #
 #   curl -fsSL https://github.com/ZacxDev/muster/releases/latest/download/install.sh | sh
@@ -42,9 +42,11 @@
 #
 # JOINING ANOTHER MACHINE'S muster (MUSTER_JOIN_URL=https://<hub>): 2's
 # stack checks and 3 above are skipped (no Docker needed); 4 installs the
-# binaries of the release the hub runs, uses the mirror token already in
-# ~/.config/muster-mirror/token (minted on the hub:
-# INSTALL.md, "Another machine"), and points muster-mirror at the hub; 5's
+# binaries of the release the hub runs and uses the mirror token in
+# ~/.config/muster-mirror/token — or, with none there, runs `muster host
+# join`: it prints a code, an owner approves it on the hub's Account → Hosts
+# in a browser, and the token arrives (a hub older than that: minted on the
+# hub, INSTALL.md "Another machine") — and points muster host at the hub; 5's
 # doctor checks the hub from here.
 #
 # The mirror token never goes on a command line (other users can read argv in
@@ -69,7 +71,10 @@
 # unless MUSTER_PACKAGE_DOWNGRADE=1),
 # MUSTER_MIRROR_HOST (default this machine's short hostname), MUSTER_LINGER
 # (yes/no: answer the linger question without asking), MUSTER_JOIN_URL (join
-# that hub instead of starting a server here), MUSTER_MIRROR_INTERACTIVE (0/1:
+# that hub instead of starting a server here; with no token here, an owner
+# approves this machine's code in the browser), MUSTER_JOIN_WAIT (seconds:
+# stop waiting for that approval after this long, exit non-zero with "JOIN
+# PENDING", and resume the same code on the next run), MUSTER_MIRROR_INTERACTIVE (0/1:
 # write it into muster-mirror's settings; unset keeps what is there),
 # MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
 # write, keeping every line it does not own), MUSTER_PRINT_PASSWORD=no (print
@@ -80,7 +85,8 @@
 # (the terminal the sudo question for a package is asked on, default /dev/tty).
 #
 # The capabilities line at the top names the settings above a guide may rely
-# on (join: MUSTER_JOIN_URL; adopt: MUSTER_MIRROR_ADOPT): INSTALL.md's
+# on (join: MUSTER_JOIN_URL; adopt: MUSTER_MIRROR_ADOPT; approve: a join with
+# no token asks for an owner's approval, MUSTER_JOIN_WAIT): INSTALL.md's
 # "Install muster on this machine" reads it, without running this file, and
 # refuses an installer without them.
 set -eu
@@ -308,15 +314,47 @@ tok="$CFG/token"
 # never in curl's argv, which every user of this machine can read in `ps`.
 auth="$tmp/auth-header"
 authfile() { (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$tok")" > "$auth"); }
+# Joining from the browser (docs/design/three-components.md, PR 4): the
+# installed binary is the hub's own release, so when it has `muster host
+# join`, so does the hub. An older release's binary refuses the unknown
+# command (or, in the two-binary layout, has no host role at all).
+can_join=""
+if [ -n "$JOIN" ] && [ "$layout" = one ] && "$BIN/muster" host join -h </dev/null >/dev/null 2>&1; then can_join=1; fi
+mint_by_hand="On the hub, mint one for this machine: docker compose -f ~/muster/docker-compose.yml exec -T muster /muster-server mirror token create $host; write it to $tok (mode 600) and run this again"
 # A kept token must still be live (a `down -v` starts a new database).
 [ -s "$tok" ] && authfile
 if [ -s "$tok" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H @"$auth" "$URL/mirror/host")" = 401 ]; then
-  [ -z "$JOIN" ] || die "$URL refused this machine's mirror token ($tok): mint a new one on the hub for host $host (INSTALL.md), write it there, and run this again"
-  say "this machine's mirror token is not known to this server any more; minting a new one"
+  if [ -n "$JOIN" ] && [ -z "$can_join" ]; then
+    die "$URL refused this machine's mirror token ($tok): mint a new one on the hub for host $host (INSTALL.md), write it there, and run this again"
+  fi
+  if [ -n "$JOIN" ]; then
+    say "$URL refused this machine's mirror token ($tok); asking the hub for a new one"
+  else
+    say "this machine's mirror token is not known to this server any more; minting a new one"
+  fi
   rm -f "$tok"
 fi
 if [ ! -s "$tok" ] && [ -n "$JOIN" ]; then
-  die "no mirror token in $tok. On the hub, mint one for this machine: docker compose -f ~/muster/docker-compose.yml exec -T muster /muster-server mirror token create $host; write it to $tok (mode 600) and run this again"
+  [ -n "$can_join" ] || die "no mirror token in $tok. $mint_by_hand"
+  # `muster host join` prints the code and where to approve it on stderr
+  # (shown as it runs), waits for an owner's approval in the browser, writes
+  # the token, and prints the approved name as `host=<name>` on stdout. With
+  # MUSTER_JOIN_WAIT (seconds; INSTALL.md sets it, so an agent's block
+  # returns and it can pass the code on) it stops waiting after that long and
+  # keeps the code: running this again resumes the same one.
+  case "${MUSTER_JOIN_WAIT:-}" in ""|*[!0-9]*) jwait="" ;; *) jwait="${MUSTER_JOIN_WAIT}s" ;; esac
+  say "this machine needs an owner's approval in the browser: open the address below, signed in to muster, and enter the code"
+  jrc=0
+  jout=$("$BIN/muster" host join -host "$host" -token-file "$tok" ${jwait:+-wait "$jwait"} "$URL" </dev/null) || jrc=$?
+  case "$jrc" in
+    0) ;;
+    3) die "$URL cannot add machines from the browser. $mint_by_hand" ;;
+    4) die "JOIN PENDING: nobody has approved the code above yet. Once an owner has entered it at the address above and approved it, run this again: it resumes the same code" ;;
+    *) die "this machine did not join (the reason is above); nothing was changed. Run this again for a new code" ;;
+  esac
+  approved=$(printf '%s\n' "$jout" | sed -n 's/^host=//p' | tail -n 1)
+  [ -z "$approved" ] || host="$approved"
+  say "joined muster at $URL as $host"
 fi
 if [ ! -s "$tok" ]; then
   (umask 077; dc exec -T muster /muster-server mirror token create "$host" > "$tok.tmp") && [ -s "$tok.tmp" ] && mv "$tok.tmp" "$tok" ||

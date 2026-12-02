@@ -674,6 +674,9 @@ export const chiefReplyFakePort = port + 511;
 // claude-code agent's page — its own mirror server (+650: clear of the blocks
 // above and of in-flight branches' ports).
 export const chatSearchPort = port + 650;
+// tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
+// its own mirror server (+660: clear of the blocks above).
+export const hostJoinPort = port + 660;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

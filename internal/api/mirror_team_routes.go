@@ -73,6 +73,12 @@ var mirrorTeamRoutes = map[string]mirrorTeamRule{
 	"DELETE /mirror/ask-attachments/{id}": mirrorTeamHostDoor,
 	// A page's image or video, sent by the host's MCP proxy (page_assets.go).
 	"POST /mirror/pages/{id}/assets": mirrorTeamHostDoor,
+	// `muster host join` (host_join.go): a machine with no token yet. No door
+	// and no owner= at all; the approving owner's session decides whose host
+	// it becomes.
+	"POST /mirror/join":        mirrorTeamHostDoor,
+	"POST /mirror/join/wait":   mirrorTeamHostDoor,
+	"POST /mirror/join/cancel": mirrorTeamHostDoor,
 
 	"GET /mirror/terminal":         mirrorTeamView,
 	"GET /mirror/terminal/ws":      mirrorTeamViewOrKeys, // read-only at viewer; live keys (mode=interactive) at operator

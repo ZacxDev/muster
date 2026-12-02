@@ -146,8 +146,13 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	// officer LLM proxy's catch-all (it serves nothing but a 404). All but
 	// /readyz are under a machine prefix too, which refuses them first; the
 	// rows stay so this table decides every doorless route.
-	"GET /mirror/connect":              browserRefused,
-	"POST /mirror/ask":                 browserRefused,
+	"GET /mirror/connect": browserRefused,
+	"POST /mirror/ask":    browserRefused,
+	// `muster host join` (host_join.go): a joining machine dials the main
+	// port, as muster-mirror does; its owner approves on the browser port.
+	"POST /mirror/join":                browserRefused,
+	"POST /mirror/join/wait":           browserRefused,
+	"POST /mirror/join/cancel":         browserRefused,
 	"GET /readyz":                      browserRefused,
 	"POST /plugin/v1/pair":             browserRefused,
 	"GET /plugin/v1/pair/{request_id}": browserRefused,
@@ -265,6 +270,7 @@ func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Requ
 var browserListenerMachinePrefixes = []string{
 	"/agent", "/connect", "/llm", "/mcp",
 	"/mirror/connect", "/mirror/ask", "/mirror/ask-attachments", "/mirror/mcp", "/mirror/host", "/mirror/pages",
+	"/mirror/join",
 	"/plugin/v1", "/runner",
 }
 

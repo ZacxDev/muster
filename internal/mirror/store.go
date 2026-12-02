@@ -177,6 +177,63 @@ func (s *PGStore) CreateToken(ctx context.Context, host string) (string, Token, 
 	return tok, t, nil
 }
 
+// HostTakenError: CreateTokenIfFree found a live token of the acting owner's
+// already named host (ID is that token's).
+type HostTakenError struct{ ID int64 }
+
+func (e *HostTakenError) Error() string {
+	return fmt.Sprintf("mirror: a live token (%d) already names this host", e.ID)
+}
+
+// HostLockSQL takes the transaction-scoped advisory lock that serialises
+// minting for one (acting owner, host): CreateTokenIfFree holds it across its
+// check and its insert. Exported for the test that holds it from outside.
+const HostLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('muster mirror host:' || current_setting('muster.uid', true) || ':' || $1, 0))`
+
+// CreateTokenIfFree is CreateToken unless the acting owner already has a LIVE
+// token for host, which it refuses with *HostTakenError: a newer connection
+// for one (owner, host) replaces the live one (ServeConnect), so a second key
+// under a used name would disconnect that machine. The check and the insert
+// are one transaction under HostLockSQL, so two concurrent approvals of one
+// name cannot both mint. (The terminal mint, CreateToken, still allows a
+// second key: rotating a host's key mints the new one before revoking the
+// old.)
+func (s *PGStore) CreateTokenIfFree(ctx context.Context, host string) (string, Token, error) {
+	if err := ValidHost(host); err != nil {
+		return "", Token{}, err
+	}
+	tok, err := NewToken()
+	if err != nil {
+		return "", Token{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", Token{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, HostLockSQL, host); err != nil {
+		return "", Token{}, err
+	}
+	var live int64
+	err = tx.QueryRow(ctx, `SELECT id FROM mirror_tokens WHERE host = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1`, host).Scan(&live)
+	if err == nil {
+		return "", Token{}, &HostTakenError{ID: live}
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", Token{}, err
+	}
+	t, err := scanToken(tx.QueryRow(ctx, `
+		INSERT INTO mirror_tokens (host, token_hash) VALUES ($1, $2) RETURNING `+tokenCols,
+		host, HashToken(tok)))
+	if err != nil {
+		return "", Token{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", Token{}, err
+	}
+	return tok, t, nil
+}
+
 // ErrNotATeam: CreateTeamToken was handed an id that names no team.
 var ErrNotATeam = errors.New("mirror: no such team")
 

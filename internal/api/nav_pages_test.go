@@ -35,6 +35,7 @@ var apiNavWriters = []string{
 	"handleAccountApps",            // /account/apps (the server's apps, Hide and Show)
 	"handleAppSignInDecide",        // POST /auth/qr signed in (sign in with the muster app: approve or deny)
 	"renderAccountTokens",          // /account/tokens
+	"renderAccountHosts",           // /account/hosts (add a machine by its join code)
 	"renderCredentials",            // /account/credentials
 	"renderAccountPasskeys",        // /account/passkeys
 	"renderAsksPage",               // /attention (the Asks page)
@@ -395,6 +396,7 @@ var apiNavSecret = map[string]bool{
 	"renderPluginsPage":            true,  // shows a minted plugin token once
 	"renderFlowsPage":              true,  // shows a minted runner token once
 	"renderTeamHosts":              true,  // shows a minted team host token once
+	"renderAccountHosts":           true,  // takes a join code, which with its machine's binding collects a host token
 	"renderTeamPlugins":            true,  // shows a minted team viewer plugin token once
 	"writeAdminDocument":           true,  // shows reset and invite links once
 	"renderCredentials":            true,  // takes a Claude OAuth token / an OpenRouter key

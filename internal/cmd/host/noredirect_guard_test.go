@@ -72,6 +72,7 @@ const (
 // by file (relative to the module root): the ledger.
 var wantNoRedirectSites = map[string]int{
 	"internal/cmd/host/ask.go":          1, // the AskUserQuestion hook → muster /mirror/ask (mirror token)
+	"internal/cmd/host/join.go":         1, // `muster host join` → muster /mirror/join (its binding; the answer carries the token)
 	"internal/askq/hook.go":             1, // the hook's request, whatever client it was given
 	"internal/askattach/askattach.go":   1, // an ask's file → muster /mirror/ask-attachments (mirror token)
 	"internal/askattach/pageasset.go":   1, // a page's image or video → muster /mirror/pages/{id}/assets (mirror token)
