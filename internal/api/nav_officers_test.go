@@ -66,7 +66,7 @@ type navCountingReads struct {
 	countErr, spendErr, unreadErr   error
 	queued                          map[builtin.OfficerRef]int
 	spent                           map[builtin.OfficerRef]float64
-	raised                          map[builtin.OfficerRef]float64
+	caps                            map[builtin.OfficerRef]officers.DailyCap
 	unread                          map[builtin.OfficerRef]int
 	countOwners                     [][]int64
 }
@@ -96,9 +96,9 @@ func (c *navCountingReads) SpentOn(context.Context, []int64, time.Time) (map[bui
 	return c.spent, nil
 }
 
-func (c *navCountingReads) RaisedCapsOn(context.Context, []int64, time.Time) (map[builtin.OfficerRef]float64, error) {
+func (c *navCountingReads) DailyCapsOn(context.Context, []int64, time.Time) (map[builtin.OfficerRef]officers.DailyCap, error) {
 	c.raises++
-	return c.raised, nil
+	return c.caps, nil
 }
 
 const navTeam int64 = 900
@@ -115,13 +115,13 @@ func navRosterServer(t *testing.T, n int) *Server {
 	for i := 0; i < n; i++ {
 		o := officers.Officer{ID: "scout:area" + string(rune('a'+i)), Owner: 1, MaxInstances: 1, Backend: officers.BackendBuiltin}
 		if i%2 == 0 {
-			o.Budget.DailyUSD = 7.5 + float64(i)
+			o.Budget.DeclaredUSD = 7.5 + float64(i)
 		}
 		env = append(env, o)
 	}
 	env = append(env,
-		officers.Officer{ID: "ops:watch", Owner: navTeam, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DailyUSD: 9}},
-		officers.Officer{ID: "hidden:other", Owner: 77, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DailyUSD: 3}},
+		officers.Officer{ID: "ops:watch", Owner: navTeam, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DeclaredUSD: 9}},
+		officers.Officer{ID: "hidden:other", Owner: 77, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DeclaredUSD: 3}},
 	)
 	s.officerRT = &officerRuntime{reg: officers.NewRegistry(env), env: env, now: func() time.Time { return time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC) },
 		loaded: true, declared: map[string]declaredState{

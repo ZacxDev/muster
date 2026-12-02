@@ -23,18 +23,20 @@ import (
 //     every declared row, a misconfigured one included) — no query;
 //   - the queued counts are ONE query for every officer (builtin.Store.
 //     ItemCounts), and only when an officer is builtin;
+//   - what owners stored over the declared budgets (the limit set on an
+//     officer's page, today's raise) is ONE query for every officer
+//     (builtin.Store.DailyCapsOn), and only when an officer is builtin; the
+//     cap is officers.Officer.DailyBudget over it, THE accessor;
 //   - the day's spend is ONE query for every officer (builtin.Store.SpentOn,
 //     the budget's own sum), and only when an officer has a daily budget;
-//     "held" is officers.Officer.OverBudget over it, the cap's own predicate,
-//     with today's raise applied (officers.Officer.WithRaisedCap) — the
-//     raises are ONE more query (builtin.Store.RaisedCapsOn), only then too;
+//     "held" is officers.Officer.OverBudget over it, the cap's own predicate;
 //   - the "N new" counts (its finished items since the viewer last opened its
 //     page) are ONE query for every officer (builtin.Store.UnreadCounts), and
 //     only when an officer is builtin;
 //   - the teams' names are one read (teamNames), only when a team's officer
 //     is listed.
 //
-// So a sidebar load adds at most five reads, however many officers there are
+// So a sidebar load adds at most six reads, however many officers there are
 // (TestTheOfficerRosterReadsInBatches). Whether an officer runs is read from
 // the agent rows the list already holds (AgentCardView.Officer), never here.
 
@@ -43,7 +45,7 @@ import (
 type navOfficerReads interface {
 	ItemCounts(ctx context.Context, owners []int64, statuses []string) (map[builtin.OfficerRef]int, error)
 	SpentOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]float64, error)
-	RaisedCapsOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]float64, error)
+	DailyCapsOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]officers.DailyCap, error)
 	UnreadCounts(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]int, error)
 }
 
@@ -107,7 +109,7 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		}
 		if o != nil {
 			v.OnHost = o.OnHost()
-			v.Budget = o.Budget.DailyUSD
+			v.Budget = o.DailyBudget(officers.DailyCap{})
 		}
 		entries = append(entries, navRosterEntry{view: v, officer: o, owner: owner, builtin: builtinBackend})
 	}
@@ -143,16 +145,12 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 	whole := true
 
 	// The batched reads.
-	var queueOwners, spendOwners, teams []int64
-	seenQ, seenS, seenT := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	var queueOwners, teams []int64
+	seenQ, seenT := map[int64]bool{}, map[int64]bool{}
 	for _, e := range entries {
 		if e.builtin && !seenQ[e.owner] {
 			seenQ[e.owner] = true
 			queueOwners = append(queueOwners, e.owner)
-		}
-		if e.officer != nil && e.officer.Budget.DailyUSD > 0 && !seenS[e.owner] {
-			seenS[e.owner] = true
-			spendOwners = append(spendOwners, e.owner)
 		}
 		if e.view.TeamOwner != 0 && !seenT[e.owner] {
 			seenT[e.owner] = true
@@ -170,7 +168,28 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 			queueOK = true
 		}
 	}
-	var spent, raised map[builtin.OfficerRef]float64
+	// What owners stored over the declared budgets: an unreadable read is
+	// drawn at the declared budgets (the wake loop holds them, fail closed).
+	var caps map[builtin.OfficerRef]officers.DailyCap
+	if len(queueOwners) > 0 && reads != nil {
+		var err error
+		if caps, err = reads.DailyCapsOn(ctx, queueOwners, rt.clock()); err != nil {
+			s.logger.Printf("officers: the sidebar's daily-limit read: %v (drawn at the declared budgets)", err)
+			whole = false
+		}
+	}
+	budgetOf := func(e navRosterEntry) float64 {
+		return e.officer.DailyBudget(caps[builtin.OfficerRef{Owner: e.owner, Officer: e.view.ID}])
+	}
+	var spendOwners []int64
+	seenS := map[int64]bool{}
+	for _, e := range entries {
+		if e.officer != nil && budgetOf(e) > 0 && !seenS[e.owner] {
+			seenS[e.owner] = true
+			spendOwners = append(spendOwners, e.owner)
+		}
+	}
+	var spent map[builtin.OfficerRef]float64
 	spendOK := false
 	if len(spendOwners) > 0 && reads != nil {
 		var err error
@@ -179,12 +198,6 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 			whole = false
 		} else {
 			spendOK = true
-		}
-		// Today's raises: an unreadable one is the declared budget, as the
-		// wake loop reads it.
-		if raised, err = reads.RaisedCapsOn(ctx, spendOwners, rt.clock()); err != nil {
-			s.logger.Printf("officers: the sidebar's raised-cap read: %v (drawn at the declared budgets)", err)
-			whole = false
 		}
 	}
 	// The "new" counts: the same owners as the queue's (builtin officers).
@@ -215,12 +228,13 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		if e.builtin && unreadOK {
 			v.Unread = unread[ref]
 		}
-		if e.officer != nil && e.officer.Budget.DailyUSD > 0 && spendOK {
+		if e.officer != nil {
+			v.Budget = budgetOf(e)
+		}
+		if e.officer != nil && v.Budget > 0 && spendOK {
 			x := spent[ref]
-			o := e.officer.WithRaisedCap(raised[ref])
 			v.Spent = &x
-			v.Budget = o.Budget.DailyUSD
-			v.Held = o.OverBudget(x)
+			v.Held = e.officer.OverBudget(caps[ref], x)
 		}
 		if v.TeamOwner != 0 {
 			v.Team = names[v.TeamOwner]

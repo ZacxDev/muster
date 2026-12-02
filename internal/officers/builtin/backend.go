@@ -204,7 +204,7 @@ func (b *Backend) Claim(ctx context.Context, item officers.ItemID, instance stri
 	if tier != "" && !validTier(tier) {
 		return nil, refuse(http.StatusBadRequest, "bad_request", "tier must be routine or judgement", nil)
 	}
-	held, unreadable, spent := b.budgetGate(ctx, b.now())
+	hold := b.budgetGate(ctx, b.now())
 	return b.tx(ctx, "claim", func(tx pgx.Tx) ([]byte, error) {
 		it, err := b.lockItem(ctx, tx, item)
 		if err != nil {
@@ -228,8 +228,8 @@ func (b *Backend) Claim(ctx context.Context, item officers.ItemID, instance stri
 		case it.Status == "waiting":
 			return nil, refuse(http.StatusConflict, "waiting", waitingWhy(it), nil)
 		}
-		if held && !b.officer.BypassesBudget(it.asItem()) {
-			return nil, overBudgetRefusal(b.officer, unreadable, spent, now)
+		if hold.held && !b.officer.BypassesBudget(it.asItem()) {
+			return nil, overBudgetRefusal(hold, now)
 		}
 		exp := now.Add(time.Duration(officers.ClampLease(leaseSeconds)) * time.Second)
 		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'claimed', claimed_by = $2, claimed_at = $3, lease_expires_at = $4,
@@ -266,7 +266,7 @@ func (b *Backend) ClaimNext(ctx context.Context, instance string, leaseSeconds i
 	// outage, never hands over an item without its person.
 	// Over its daily budget, or with its spend unreadable, claim-next takes
 	// only an item that bypasses the budget (overBudgetClaimable).
-	held, _, _ := b.budgetGate(ctx, now)
+	held := b.budgetGate(ctx, now).held
 	return b.tx(ctx, "claim-next", func(tx pgx.Tx) ([]byte, error) {
 		where, args := claimable, []any{b.officer.Owner, b.officer.ID, now, tier, instance, exp}
 		if held {

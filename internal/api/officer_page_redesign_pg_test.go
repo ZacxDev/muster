@@ -296,11 +296,11 @@ func TestRaiseIsOfferedFrom80PercentAndRaisesTodayOnly(t *testing.T) {
 	}
 	sys := authz.System(context.Background())
 	now := r.s.officerNow()
-	today, err := r.store.RaisedCapsOn(sys, []int64{1}, now)
-	if err != nil || today[builtin.OfficerRef{Owner: 1, Officer: rdA}] != 20 {
+	today, err := r.store.DailyCapsOn(sys, []int64{1}, now)
+	if err != nil || today[builtin.OfficerRef{Owner: 1, Officer: rdA}].Raise != 20 {
 		t.Fatalf("today's raise: %v (%v); want $20", today, err)
 	}
-	tomorrow, err := r.store.RaisedCapsOn(sys, []int64{1}, now.Add(24*time.Hour))
+	tomorrow, err := r.store.DailyCapsOn(sys, []int64{1}, now.Add(24*time.Hour))
 	if err != nil || len(tomorrow) != 0 {
 		t.Fatalf("tomorrow's raises: %v (%v); want none (today only)", tomorrow, err)
 	}

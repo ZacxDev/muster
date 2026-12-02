@@ -2,9 +2,12 @@ package builtin_test
 
 import (
 	"context"
+	"errors"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 )
@@ -79,5 +82,54 @@ func TestTheClaimHoldsAnOfficerToItsPageLimit(t *testing.T) {
 	next()
 	if claim() {
 		t.Fatal("with the page's limit cleared, $12.40 of the declared $10 claimed")
+	}
+}
+
+// TestSetDailyLimitIsBoundedAuditedAndTheOwnersOwn: the owner's $6.75 is
+// stored with its audit row; another user's principal reaches no def
+// (ErrNotFound) and writes nothing; a value outside 0-1000 is ErrInvalid; nil
+// clears it.
+func TestSetDailyLimitIsBoundedAuditedAndTheOwnersOwn(t *testing.T) {
+	s := budgetStore(t)
+	dsn := dbtest.DSN(t)
+	wipe := func() {
+		dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action = '`+builtin.DailyLimitAuditAction+`'`)
+	}
+	wipe()
+	t.Cleanup(wipe)
+	now := time.Date(2000, 3, 4, 12, 0, 0, 0, time.UTC)
+	limitOf := func() *float64 {
+		t.Helper()
+		c, err := s.DailyCapOf(ctxOp(), 1, budgetOfficer, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Limit
+	}
+	other := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 987311, Role: authz.RoleMember, Via: authz.ViaSession})
+	v := 6.75
+	if err := s.SetDailyLimit(other, 1, budgetOfficer, &v, "session", true); !errors.Is(err, builtin.ErrNotFound) {
+		t.Fatalf("another user's principal: %v, want ErrNotFound", err)
+	}
+	if l := limitOf(); l != nil {
+		t.Fatalf("another user's refused write stored %v", *l)
+	}
+	for _, bad := range []float64{-0.01, 1000.01, math.NaN(), math.Inf(1)} {
+		if err := s.SetDailyLimit(ctxOp(), 1, budgetOfficer, &bad, "session", true); !errors.Is(err, builtin.ErrInvalid) {
+			t.Errorf("$%v: %v, want ErrInvalid", bad, err)
+		}
+	}
+	if err := s.SetDailyLimit(ctxOp(), 1, budgetOfficer, &v, "session", true); err != nil {
+		t.Fatal(err)
+	}
+	if l := limitOf(); l == nil || *l != 6.75 {
+		t.Fatalf("stored %v, want 6.75", l)
+	}
+	var audits int
+	if err := s.Pool().QueryRow(ctxOp(), `SELECT count(*) FROM audit_log WHERE action = $1`, builtin.DailyLimitAuditAction).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("%d audit row(s) (%v), want 1", audits, err)
+	}
+	if err := s.SetDailyLimit(ctxOp(), 1, budgetOfficer, nil, "session", true); err != nil || limitOf() != nil {
+		t.Fatalf("clear: %v, limit %v", err, limitOf())
 	}
 }

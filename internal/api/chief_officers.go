@@ -617,7 +617,7 @@ func (s *Server) toolChiefOfficerControl(ctx context.Context, a agents.Agent, in
 		// cap holds it even if the budget is spent while it waits — and the
 		// owner's page Run now keeps getting past the cap.
 		now := s.officerNow()
-		if budget, _ := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now); budget > 0 {
+		if budget := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now).today; budget > 0 {
 			if spent, read := s.officerSpentToday(t.octx, t.sc.Owner, t.view.ID, now); !read || spent >= budget {
 				return toolErr("its daily budget is spent ($%.2f of $%.2f), so you cannot run it now: your owner can, or can raise its cap for today, on the officer's page", spent, budget)
 			}
