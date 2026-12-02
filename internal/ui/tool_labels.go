@@ -138,6 +138,7 @@ var musterToolLabels = map[string]string{
 	"officer_contacts_list":           "Looked at people who engaged",
 	"officer_contact_get":             "Looked up a person",
 	"officer_contact_note":            "Made a note about a person",
+	"officer_engagement_by_post":      "Looked at engagement per post",
 	"officer_post_draft":              "Asked to post something",
 	"officer_content_due":             "Looked at its scheduled posts",
 	"officer_item_enqueue":            "Queued work for an officer",

@@ -51,7 +51,7 @@ func TestEveryMirrorToolIsClassifiedForATeamHost(t *testing.T) {
 	slices.Sort(kept)
 	want := []string{agentReportDoneTool, attentionAskTool, attentionCancelTool, attentionWaitTool,
 		officers.ToolAskPerson, officers.ToolBrief, officers.ToolClaim, officers.ToolComplete, officers.ToolContactGet,
-		officers.ToolContactNote, officers.ToolContactsList, officers.ToolHeartbeat, officers.ToolItems,
+		officers.ToolContactNote, officers.ToolContactsList, officers.ToolEngagementByPost, officers.ToolHeartbeat, officers.ToolItems,
 		officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPagePublish, officers.ToolRelease, taskCommentTool, taskGetTool, taskSetStatusTool, tasksListTool,
 		trackTaskTool}
 	slices.Sort(want)

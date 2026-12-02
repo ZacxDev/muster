@@ -2078,7 +2078,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerPostDraft(ctx, a, o, c, arguments), true // plugin_outbound.go
 	case officers.ToolContentDue:
 		return s.officerContentDue(ctx, o), true // content_sets.go
-	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote:
+	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolEngagementByPost:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
 	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:
 		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
