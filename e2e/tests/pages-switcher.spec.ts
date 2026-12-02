@@ -112,8 +112,9 @@ test('the ▾ opens the Pages list as cards, in its order, at the current page',
     await expect(sw(page).locator(`[data-page-switcher-page="${id}"]`), `page ${id} in view`).toBeInViewport();
   }
   // "Pages" still goes to the list, at its very right edge too (the ▾'s tap
-  // area does not cover it).
-  await swBtn(page).click();
+  // area does not cover it). (Open, its scrim covers the header, as the other
+  // popovers' do: Escape closes it.)
+  await page.keyboard.press('Escape');
   await expect(sw(page)).toBeHidden();
   const crumb = page.locator('a[data-page-crumb]').first();
   const cb = (await crumb.boundingBox())!;
@@ -174,12 +175,11 @@ test('the keyboard: Ctrl+K, ↑/↓, Enter, and Escape back to the ▾', async (
   await page.keyboard.press('Escape');
   await expect(sw(page)).toBeHidden();
   // A page whose own script takes Ctrl+K keeps it: the switcher stays shut.
-  const content = page.frames().find((f) => f !== page.mainFrame())!;
-  await content.evaluate(() =>
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'k' && e.ctrlKey) {
+  await page.frameLocator('iframe#page').locator('body').evaluate((body) =>
+    body.ownerDocument.addEventListener('keydown', (e) => {
+      if ((e.key === 'k' || e.key === 'K') && e.ctrlKey) {
         e.preventDefault();
-        document.body.setAttribute('data-own-ctrl-k', '1');
+        body.setAttribute('data-own-ctrl-k', '1');
       }
     }),
   );
