@@ -119,6 +119,19 @@ func TabsChosen(id, key, label, selected string, pinned bool, tabs ...Tab) TabSe
 	return TabSet{List: Div(list...), Panels: g.Group(panels)}
 }
 
+// TabsInFlowAttr marks the element whose direct children are a tab set's
+// panels (TabSet.Panels) when those panels sit in DOCUMENT FLOW: the document
+// scrolls them, not a fixed-height box. A panel is drawn as its own scroller
+// (overflow-y:auto, overscroll-behavior:contain: the layout for tabs in a
+// fixed-height box, the session panel's), and on a page in flow it never
+// overflows — yet Chromium still treats it as a scroll container whose
+// overscroll is contained, so a vertical touch drag that begins on it scrolls
+// NOTHING. web/css/input.css undoes both for [TabsInFlowAttr] >
+// [role=tabpanel]. Carried by the Asks page's and an officer's page's swipe
+// areas (internal/api asks_drafts.go, officer_page_tabs.go); NOT by the session
+// panel's (plugin_chip.go), whose panels must scroll inside the panel.
+const TabsInFlowAttr = "data-tabs-in-flow"
+
 // TabsScript is tabsScript for a page drawn outside this package's shell (the
 // Asks page, internal/api): the same once-per-document script.
 func TabsScript() g.Node { return tabsScript() }
