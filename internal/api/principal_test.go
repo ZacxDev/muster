@@ -449,6 +449,9 @@ var routeVias = map[authz.Via][]string{
 		// the session tier.
 		"POST /account/notifications/codename",
 		"POST /account/pages/agent-share",
+		// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): the
+		// session's own job by id.
+		"POST /account/jobs/{id}",
 		"GET /mirror/view/subagent",
 		"POST /mirror/view/send",
 		"POST /mirror/terminal/send",
@@ -663,6 +666,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",
 		"POST /api/host-jobs/{name}/run",
+		"POST /api/host-jobs/{name}/pause",
+		"POST /api/host-jobs/{name}/resume",
 		"DELETE /api/host-jobs/{name}",
 		"GET /api/officers/defs/{officer}/contacts",
 		"GET /api/officers/defs/{officer}/contacts/{venue}/{handle}",
@@ -749,6 +754,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",
 		"POST /api/host-jobs/{name}/run",
+		"POST /api/host-jobs/{name}/pause",
+		"POST /api/host-jobs/{name}/resume",
 		"DELETE /api/host-jobs/{name}",
 		"GET /api/officers/defs/{officer}/contacts",
 		"GET /api/officers/defs/{officer}/contacts/{venue}/{handle}",

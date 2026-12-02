@@ -401,7 +401,11 @@ func (s *Server) HostJobResult(owner int64, host string, res mirror.JobResult) {
 	}
 	// why is a failure's own words, for the item's headline when the job
 	// gave no reason line (hostJobHeadline); a refusal keeps its own item.
+	// ownExit: the run failed by the job's OWN non-zero exit — the one
+	// failure expectFailure silences. muster's own failures (no page to
+	// write, its stdout too large, a page that could not be read) are not.
 	var why, refusedText string
+	var ownExit bool
 	switch {
 	case res.Refusal != "":
 		fin.Status, fin.Detail = hostjobs.StatusRefused, res.Refusal+": "+res.Error
@@ -415,6 +419,7 @@ func (s *Server) HostJobResult(owner int64, host string, res mirror.JobResult) {
 		fin.Status, fin.Detail = hostjobs.StatusWaiting, "waiting on setup (exited with status "+strconv.Itoa(res.ExitCode)+")"
 	case res.ExitCode != 0:
 		fin.Status, fin.Detail = hostjobs.StatusFailed, "exited with status "+strconv.Itoa(res.ExitCode)
+		ownExit = true
 	default:
 		page, version, status, detail := s.writeHostJobPage(octx, j, res.Stdout)
 		fin.Status, fin.PageID, fin.PageVersion, fin.Detail, why = status, page, version, detail, detail
@@ -437,8 +442,9 @@ func (s *Server) HostJobResult(owner int64, host string, res mirror.JobResult) {
 		s.raiseHostJobNotice(octx, done, refusedText)
 	case done.Status == hostjobs.StatusWaiting && s.hostJobWasWaiting(octx, done):
 		// Still waiting on setup: its first waiting run said so.
-	case done.Status == hostjobs.StatusFailed && j.ExpectFailure:
-		// A job that fails on purpose: recorded, never raised.
+	case done.Status == hostjobs.StatusFailed && ownExit && j.ExpectFailure:
+		// A job that fails on purpose: its own non-zero exit is recorded,
+		// never raised. Anything else that failed its run still is.
 	default:
 		s.raiseHostJobNotice(octx, done, s.hostJobResultText(octx, j, done, why, now))
 	}
@@ -597,11 +603,17 @@ func (s *Server) registerHostJobRoutes(mux Mux) {
 	mux.HandleFunc("GET /api/host-jobs", h(s.handleHostJobs))
 	mux.HandleFunc("GET /api/host-jobs/{name}/runs", h(s.handleHostJobRuns))
 	mux.HandleFunc("POST /api/host-jobs/{name}/run", h(s.handleHostJobRun))
+	mux.HandleFunc("POST /api/host-jobs/{name}/pause", h(s.handleHostJobPause))
+	mux.HandleFunc("POST /api/host-jobs/{name}/resume", h(s.handleHostJobResume))
 	mux.HandleFunc("DELETE /api/host-jobs/{name}", h(s.handleHostJobForget))
 	// A job notice's buttons (hostjobs_notice.go): Run again, Pause this
 	// job, Resume — the browser's, behind its session and the same-origin
 	// check.
 	mux.HandleFunc("POST "+hostJobNoticeActionPath, s.requireOperatorWrite(s.handleHostJobNoticeAction))
+	// Account → Scheduled jobs (hostjobs_account.go): Pause / Resume that do
+	// not depend on a notice — the browser's, behind its session and the
+	// same-origin check.
+	mux.HandleFunc("POST "+accountJobsPath+"/{id}", s.requireOperatorWrite(s.handleAccountJob))
 }
 
 // handleHostJobForget is DELETE /api/host-jobs/{name}?host= (`muster job
@@ -781,4 +793,35 @@ func (s *Server) handleHostJobRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"host": j.Host, "job": j.Name, "run": run})
+}
+
+// handleHostJobPause is POST /api/host-jobs/{name}/pause (`muster job pause
+// <name> [--host]`): the scheduler never fires the job until it is resumed; a
+// run by hand still runs. It answers the job's name, host, whether it is
+// paused and its next fire.
+func (s *Server) handleHostJobPause(w http.ResponseWriter, r *http.Request) {
+	s.setHostJobPaused(w, r, true)
+}
+
+// handleHostJobResume is POST /api/host-jobs/{name}/resume (`muster job
+// resume <name> [--host]`): the job's next fire is its cron's next time after
+// now, never at once for the time it was paused. It answers as
+// handleHostJobPause.
+func (s *Server) handleHostJobResume(w http.ResponseWriter, r *http.Request) {
+	s.setHostJobPaused(w, r, false)
+}
+
+func (s *Server) setHostJobPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	j, ok := s.hostJobByName(w, r)
+	if !ok {
+		return
+	}
+	got, err := s.hostJobs.SetPaused(r.Context(), j.ID, paused, s.hostJobClock())
+	if err != nil {
+		s.logger.Printf("host jobs: pause %s on %s (%v): %v", j.Name, j.Host, paused, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "that could not be recorded"})
+		return
+	}
+	s.logger.Printf("host jobs: %s on %s paused=%v by its owner (%d), from the API", j.Name, j.Host, paused, j.Owner)
+	s.writeJSON(w, http.StatusOK, map[string]any{"host": got.Host, "job": got.Name, "paused": got.Paused, "next_fire_at": got.NextFireAt})
 }

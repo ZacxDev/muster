@@ -430,3 +430,167 @@ func TestASuccessWithdrawsTheJobsOpenItems(t *testing.T) {
 		t.Fatalf("a failure after the success: %s; want open", ns[2].Status)
 	}
 }
+
+// accountJobAction posts the Account page's Pause / Resume for job id as the
+// session's user, from origin.
+func (f *jobsFixture) accountJobAction(t *testing.T, id int64, do, origin string) int {
+	t.Helper()
+	body, hdr := form(url.Values{"do": {do}})
+	hdr["Cookie"] = sessionCookieFor(f.srv)
+	hdr["Origin"] = origin
+	return f.call(t, http.MethodPost, accountJobsPath+"/"+strconv.FormatInt(id, 10), body, hdr).Code
+}
+
+// accountPage is the Account page as the session's user sees it.
+func (f *jobsFixture) accountPage(t *testing.T) string {
+	t.Helper()
+	w := f.call(t, http.MethodGet, accountPath, nil, map[string]string{"Cookie": sessionCookieFor(f.srv)})
+	if w.Code != http.StatusOK {
+		t.Fatalf("account page: %d", w.Code)
+	}
+	return w.Body.String()
+}
+
+// accountJobRow is job id's row on the Account page, "" when it has none.
+func accountJobRow(page string, id int64) string {
+	open := `data-account-job="` + strconv.FormatInt(id, 10) + `"`
+	i := strings.Index(page, open)
+	if i < 0 {
+		return ""
+	}
+	rest := page[i:]
+	if end := strings.Index(rest, "</li>"); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
+// TestAPausedJobCanBeResumedAfterItsNoticeIsGone (Y1): Pause and Resume do
+// not live only on a failure's notice. A job paused from its notice whose
+// notice is then withdrawn (a run by hand succeeds) is still listed on the
+// Account page as Paused with a Resume button, and Resume there resumes it;
+// the same pair is on the API (`muster job pause|resume`). Account's buttons
+// are the owner's only and same-origin.
+func TestAPausedJobCanBeResumedAfterItsNoticeIsGone(t *testing.T) {
+	f := newJobsFixture(t)
+	seq := &outcomeSeq{}
+	seq.add(exited(3, "boom\n"))
+	f.connect(t, f.owner, f.host, []mirrorhost.JobSpec{declared("stranded", "0 6 * * *", "/usr/bin/env", "true")}, seq.exec)
+	j := f.waitJobs(t, f.host, 1)[0]
+	f.tick(due(0))
+	f.settled(t, j, 1)
+	ask := f.noticesSettled(t, "stranded", f.host, 1)[0].ID
+	f.asUser(f.owner)
+	if code := f.noticeAction(t, ask, "pause", "http://example.com"); code != http.StatusSeeOther {
+		t.Fatalf("pause: %d; want 303", code)
+	}
+	// A run by hand succeeds: the job's notice is withdrawn, the job stays
+	// paused.
+	if code := f.noticeAction(t, ask, "run", "http://example.com"); code != http.StatusSeeOther {
+		t.Fatalf("run again: %d; want 303", code)
+	}
+	f.settled(t, j, 2)
+	jobsEventually(t, "the notice is withdrawn", func() bool { return f.notices(t, "stranded", f.host)[0].Status == attention.Cancelled })
+	if m := f.listed(t, "stranded"); m["paused"] != true {
+		t.Fatalf("the job after its success: %v; want still paused", m)
+	}
+
+	row := accountJobRow(f.accountPage(t), j.ID)
+	if row == "" || !strings.Contains(row, ">stranded<") || !strings.Contains(row, ">"+f.host+"<") ||
+		!strings.Contains(row, "Paused: it will not run on its schedule until you resume it.") ||
+		!strings.Contains(row, ">"+hostJobResumeLabel+"<") || strings.Contains(row, ">"+hostJobPauseLabel+"<") {
+		t.Fatalf("the paused job on the Account page: %q", row)
+	}
+
+	// Refused: another origin (CSRF), another user (not theirs).
+	if code := f.accountJobAction(t, j.ID, "resume", "https://evil.example"); code != http.StatusForbidden {
+		t.Fatalf("resume from another origin: %d; want 403", code)
+	}
+	f.asUser(f.otherMember(t))
+	if code := f.accountJobAction(t, j.ID, "resume", "http://example.com"); code != http.StatusNotFound {
+		t.Fatalf("resume by another user: %d; want 404", code)
+	}
+	if row := accountJobRow(f.accountPage(t), j.ID); row != "" {
+		t.Fatalf("another user's Account page lists the job: %q", row)
+	}
+	if m := f.listed(t, "stranded"); m["paused"] != true {
+		t.Fatalf("a refused Resume resumed it: %v", m)
+	}
+
+	f.asUser(f.owner)
+	if code := f.accountJobAction(t, j.ID, "explode", "http://example.com"); code != http.StatusBadRequest {
+		t.Fatalf("an unknown action: %d; want 400", code)
+	}
+	if code := f.accountJobAction(t, j.ID, "resume", "http://example.com"); code != http.StatusSeeOther {
+		t.Fatalf("resume from Account: %d; want 303", code)
+	}
+	if m := f.listed(t, "stranded"); m["paused"] != false {
+		t.Fatalf("the job after Resume on Account: %v; want not paused", m)
+	}
+	row = accountJobRow(f.accountPage(t), j.ID)
+	if !strings.Contains(row, ">"+hostJobPauseLabel+"<") || strings.Contains(row, ">"+hostJobResumeLabel+"<") || !strings.Contains(row, "Next run: in ") {
+		t.Fatalf("the resumed job on the Account page: %q", row)
+	}
+	if code := f.accountJobAction(t, j.ID, "pause", "http://example.com"); code != http.StatusSeeOther {
+		t.Fatalf("pause from Account: %d; want 303", code)
+	}
+	if m := f.listed(t, "stranded"); m["paused"] != true {
+		t.Fatalf("the job after Pause on Account: %v; want paused", m)
+	}
+
+	// The API pair (`muster job resume|pause <name> --host`).
+	for _, c := range []struct {
+		verb string
+		want bool
+	}{{"resume", false}, {"pause", true}, {"resume", false}} {
+		code, out := f.api(t, http.MethodPost, "/api/host-jobs/stranded/"+c.verb+"?host="+url.QueryEscape(f.host))
+		if code != http.StatusOK || out["paused"] != c.want || out["job"] != "stranded" || out["host"] != f.host {
+			t.Fatalf("POST %s: %d %v", c.verb, code, out)
+		}
+		if m := f.listed(t, "stranded"); m["paused"] != c.want {
+			t.Fatalf("after the API's %s: %v", c.verb, m)
+		}
+	}
+	if code, _ := f.api(t, http.MethodPost, "/api/host-jobs/nobody/pause"); code != http.StatusNotFound {
+		t.Fatalf("pause of no such job: %d; want 404", code)
+	}
+}
+
+// TestAnExpectedFailureStillNotifiesMustersOwnFailures (G1): expectFailure
+// silences only the job's OWN non-zero exit. A run that exited 0 but that
+// muster could not use — its stdout too large, or no page to write because
+// pages are off — still raises its item.
+func TestAnExpectedFailureStillNotifiesMustersOwnFailures(t *testing.T) {
+	f := newJobsFixture(t)
+	f.srv.ext.Pages = nil // pages off: an exit-0 run has no page to write
+	spec := declared("canary", "0 6 * * *", "/usr/bin/env", "false")
+	spec.ExpectFailure = true
+	seq := &outcomeSeq{}
+	seq.add(mirrorhost.JobOutcome{Overflow: true}, mirrorhost.JobOutcome{Stdout: []byte("# fine")}, exited(1, "failing on purpose\n"))
+	f.connect(t, f.owner, f.host, []mirrorhost.JobSpec{spec}, seq.exec)
+	j := f.waitJobs(t, f.host, 1)[0]
+	for i := 0; i < 3; i++ {
+		f.tick(due(i))
+		f.settled(t, j, i+1)
+	}
+	rs := f.runs(t, j) // newest first
+	for i, r := range rs {
+		if r.Status != hostjobs.StatusFailed {
+			t.Fatalf("run %d: %+v; want failed", i, r)
+		}
+	}
+	if !strings.Contains(rs[2].Detail, "larger than") || !strings.Contains(rs[1].Detail, "pages are not on") {
+		t.Fatalf("the exit-0 runs failed for %q and %q; want its stdout too large, then no page to write", rs[2].Detail, rs[1].Detail)
+	}
+	if rs[0].NoticeID != 0 {
+		t.Fatalf("the job's own non-zero exit raised item %d; want none", rs[0].NoticeID)
+	}
+	for _, r := range rs[1:] {
+		if f.noticeID(t, r.ID) == 0 {
+			t.Fatalf("muster's own failure on an exit-0 run (%s) raised no item", r.Detail)
+		}
+	}
+	if ns := f.notices(t, "canary", f.host); len(ns) != 2 {
+		t.Fatalf("%d item(s); want 2 (the two exit-0 failures)", len(ns))
+	}
+}

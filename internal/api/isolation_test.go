@@ -489,6 +489,8 @@ var isolationClasses = map[string]routeClass{
 	"GET /api/host-jobs":                                               classAdmin,
 	"GET /api/host-jobs/{name}/runs":                                   classAdmin,
 	"POST /api/host-jobs/{name}/run":                                   classAdmin,
+	"POST /api/host-jobs/{name}/pause":                                 classAdmin,
+	"POST /api/host-jobs/{name}/resume":                                classAdmin,
 	"DELETE /api/host-jobs/{name}":                                     classAdmin,
 	"GET /api/officers/defs/{officer}/usage":                           classAdmin,
 	"PUT /api/officers/defs/{officer}/schedules/{name}":                classAdmin,
@@ -857,6 +859,9 @@ var isolationClasses = map[string]routeClass{
 	// caller's items by id, its job found through the run that recorded it —
 	// both under row-level security, and the item's owner checked.
 	"POST /attention/asks/{id}/job": classParam,
+	// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): one of
+	// the caller's jobs by id, under row-level security, its owner checked.
+	"POST /account/jobs/{id}": classParam,
 	// A session wake's Retry delivery (migration 0177): one of the caller's
 	// wakes by id, under row-level security.
 	"POST /attention/wakes/{id}/retry": classParam,
@@ -1517,7 +1522,12 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	aHostJob := "isojob-" + w.suffix
 	must(hostjobs.NewPG(pool).Report(ua, w.canary+"-host", []mirror.HostJob{{Name: aHostJob, Cron: "0 6 * * *",
 		Command: []string{"/usr/bin/env", w.canary}}}, time.Now()), "a host job")
-	w.objA = isoObjs{hostJob: aHostJob, ccAccount: w.objA.ccAccount, user: w.a.uid, invite: w.opInvite.ID, task: w.a.task.ID, agent: w.a.agent.ID, grant: w.aGrantID, comment: w.aComment.ID,
+	aHostJobs, err := hostjobs.NewPG(pool).JobsNamed(ua, aHostJob, w.canary+"-host")
+	must(err, "a host job's id")
+	if len(aHostJobs) != 1 {
+		t.Fatalf("A's host job: %d rows", len(aHostJobs))
+	}
+	w.objA = isoObjs{hostJob: aHostJob, hostJobID: aHostJobs[0].ID, ccAccount: w.objA.ccAccount, user: w.a.uid, invite: w.opInvite.ID, task: w.a.task.ID, agent: w.a.agent.ID, grant: w.aGrantID, comment: w.aComment.ID,
 		attach: w.aAttachment.ID, chat: w.aChatSession.ID, agentName: w.a.agent.Name, connName: w.aConnName,
 		tag: w.aTag, link: w.aSessionLink, mirrorHost: w.canary + "-host", mirrorSession: "main", token: w.aToken2.ID,
 		pushDevice: w.objA.pushDevice, flowJob: w.aJob.ID, runnerTok: w.aRunner2.ID, flowReq: w.aFlowReq.ID,
@@ -1528,7 +1538,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	// The ghost: ids and names that exist for NOBODY. A refusal of A's object
 	// must be indistinguishable from the answer about the ghost.
 	const ghostID = 9_000_000_000
-	w.ghost = isoObjs{hostJob: "ghostjob", team: ghostID, spawn: ghostID, user: ghostID, invite: ghostID, task: ghostID, agent: ghostID, grant: ghostID, comment: ghostID, attach: ghostID, chat: ghostID,
+	w.ghost = isoObjs{hostJob: "ghostjob", hostJobID: ghostID, team: ghostID, spawn: ghostID, user: ghostID, invite: ghostID, task: ghostID, agent: ghostID, grant: ghostID, comment: ghostID, attach: ghostID, chat: ghostID,
 		agentName: "ghost-agent" + w.suffix, connName: "ghostconn" + w.suffix, tag: "ghosttag", link: "ghost-sess-" + w.suffix,
 		mirrorHost: "ghost-host", mirrorSession: "main", ccAccount: "ghostacct", token: ghostID, pushDevice: ghostID,
 		flowJob: ghostID, runnerTok: ghostID, flowReq: ghostID, plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
@@ -1917,6 +1927,8 @@ type isoObjs struct {
 	spawn int64
 	// hostJob is the name of A's scheduled host job (0166).
 	hostJob string
+	// hostJobID is that job's id (Account's Pause / Resume).
+	hostJobID int64
 }
 
 // fill turns a route pattern into a concrete request naming objects o, with a
@@ -2025,6 +2037,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.pluginMsg, 10)
 	case strings.HasPrefix(path, "/uploads/{id}") || strings.HasPrefix(path, "/f/{id}"):
 		id = o.upload
+	case strings.HasPrefix(path, "/account/jobs/{id}"):
+		id = strconv.FormatInt(o.hostJobID, 10)
 	case strings.HasPrefix(path, "/attention/asks/{id}"):
 		id = strconv.FormatInt(o.ask, 10)
 	case path == "/pages/{id}/delete":

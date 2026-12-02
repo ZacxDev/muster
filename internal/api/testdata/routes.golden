@@ -268,6 +268,7 @@ POST /account/devices/{id}/remove
 POST /account/hosts/add
 POST /account/hosts/add/approve
 POST /account/hosts/add/deny
+POST /account/jobs/{id}
 POST /account/notifications/codename
 POST /account/notifications/tmux
 POST /account/oidc/confirm
@@ -335,6 +336,8 @@ POST /api/device/challenge
 POST /api/device/pair
 POST /api/flows/jobs
 POST /api/flows/jobs/{id}/cancel
+POST /api/host-jobs/{name}/pause
+POST /api/host-jobs/{name}/resume
 POST /api/host-jobs/{name}/run
 POST /api/jobs
 POST /api/officers/declared

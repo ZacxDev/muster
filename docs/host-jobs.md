@@ -180,12 +180,16 @@ words:
 3. **Details**: `Details — the end of its error output:` and up to 2 KiB of
    its stderr as the host sent it, or `Details: it printed no error output.`
 
-On the item's card (the Asks page and the item's own page) the summary is drawn
-**as it is now** (its next run and last success move), the error output is
-folded under **Details**, and three buttons follow:
+On the item's card (the Asks page, the item's own page, and every other list
+that draws Attention cards: a session's, an officer's, the morning report) the
+card is drawn **in place of** the stored text — the headline once, then the
+summary **as it is now** (its next run and last success move), the error output is
+folded under **Details** (the raw stderr is nowhere else on the card), and
+three buttons follow:
 
 - **Run again**: runs the job now, as `muster job run` does (a run by hand).
-- **Pause this job** / **Resume** ([below](#pausing-a-job)).
+- **Pause this job** / **Resume** ([below](#pausing-a-job); also on the
+  Account page, which does not depend on the item).
 - **Open the last good output**: the version of the job's page its newest
   successful run wrote, when there is one.
 
@@ -206,7 +210,10 @@ Its card draws the same summary and buttons.
 **A run that succeeds raises nothing, and withdraws the job's open items**:
 every item a run of that job raised since its previous success (its failures,
 its waiting item, its offline item) is withdrawn, so a fixed job stops sitting
-in Attention. A skipped run raises nothing.
+in Attention. A skipped run raises nothing. Withdrawing a paused job's item
+does not resume it, and does not strand it: it is still listed, paused, with
+**Resume** under **Account → Scheduled jobs** ([Pausing a
+job](#pausing-a-job)).
 
 If muster cannot **record** a host's jobs message (the database refuses it),
 the jobs as last recorded stand, `muster job list` shows the reason as the
@@ -217,7 +224,20 @@ version sends no notification either: the item for a failure is the push
 
 ### Pausing a job
 
-**Pause this job** on a job's item stops muster's scheduler firing it: its due
+Pause and Resume are in three places, and none depends on the others:
+
+- **Account → Scheduled jobs**: every job your machines declare, its machine,
+  its next run (or `Paused: it will not run on its schedule until you resume
+  it.`), and **Pause this job** or **Resume**. This is the place to resume a
+  job whose item is gone — withdrawn by a later success, or dismissed.
+- **A job's item**: the same two buttons, while the item is there.
+- **`muster job pause <name>`** / **`muster job resume <name>`** (`--host` when
+  the name is declared on several hosts).
+
+Each acts on your own jobs only; the two pages' buttons are muster's own (a
+session and the same-origin check).
+
+**Pause** stops muster's scheduler firing the job: its due
 times pass with no run (not even an `offline` one), and `muster job list`
 shows it as `Paused` (`paused: true`). A paused job still runs **by hand**
 (Run again, `muster job run`). **Resume** starts its schedule again from the
@@ -279,7 +299,10 @@ A job declared with `"expectFailure": true` (a test job, a canary that is
 meant to fail) records its failed runs as `failed` — they are in `muster job
 runs` — and raises **no** item and sends no push for them. Its timeouts,
 refusals, offline fires and lost runs are still raised, and exit 75 is still
-waiting on setup. `muster job list` shows it as `fails on purpose (test)`
+waiting on setup. Only the job's **own non-zero exit** is silenced: a run that
+exited 0 but that muster could not use (its stdout over 512 KiB, no page to
+write because pages are off, a page it could not read or update) raises its
+item like any other job's. `muster job list` shows it as `fails on purpose (test)`
 (`expect_failure: true`).
 
 🔴 **Unknown fields are refused by muster-mirror**: a muster-mirror older than
@@ -294,6 +317,8 @@ muster job list                  # your hosts' declared jobs, per host, as each 
 muster job runs smoke            # a job's runs, newest first
 muster job runs smoke --host x   # when the name is declared on several hosts
 muster job run smoke             # run it now, as its cron would
+muster job pause smoke           # its schedule stops running it (by hand still runs)
+muster job resume smoke          # its schedule runs it again, from its next due time
 muster job forget old-box smoke  # a host that is gone: delete the job, its runs and its schedule
 ```
 
@@ -313,8 +338,12 @@ trigger (`cron` or `manual`), status (`running`, `ok`, `failed`, `timeout`,
 ended, its exit code, duration, the page version it wrote (none when the
 output was unchanged), the stderr tail, and its Attention item. `job run`
 answers the run as recorded: `running` (sent; `job runs` shows how it ends),
-`skipped`, `offline` or `refused`. The API is `GET /api/host-jobs`,
-`GET /api/host-jobs/{name}/runs`, `POST /api/host-jobs/{name}/run` and `DELETE /api/host-jobs/{name}?host=`, as the
+`skipped`, `offline` or `refused`. `job pause` and `job resume` answer the
+job's `host`, `job`, `paused` and `next_fire_at`. The API is `GET
+/api/host-jobs`, `GET /api/host-jobs/{name}/runs`, `POST
+/api/host-jobs/{name}/run`, `POST /api/host-jobs/{name}/pause`, `POST
+/api/host-jobs/{name}/resume` (each with `?host=` when the name is on several
+hosts) and `DELETE /api/host-jobs/{name}?host=`, as the
 CLI's credential: a personal API token, or the hook token acting as the admin
 ([cli.md](cli.md)).
 

@@ -374,15 +374,14 @@ const (
 	hostJobLastGoodLabel = "Open the last good output"
 )
 
-// hostJobCardHTML is a job notice's card body: its headline (when head),
-// its summary, its stderr folded under Details, and its buttons. Every
-// string is escaped here; the headline is the stored item's first part.
-func hostJobCardHTML(c *hostJobCard, head bool) string {
+// hostJobCardHTML is a job notice's card body, drawn IN PLACE of its stored
+// text wherever the item is a card: its headline, its summary, its stderr
+// folded under Details, and its buttons. Every string is escaped here; the
+// headline is the stored item's first part.
+func hostJobCardHTML(c *hostJobCard) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	if head {
-		b.WriteString(`<div class="` + `whitespace-pre-wrap break-words text-base font-semibold leading-snug text-fg` + `" data-attention-text data-hostjob-headline>` + esc(c.headline) + "</div>\n")
-	}
+	b.WriteString(`<div class="` + `whitespace-pre-wrap break-words text-base font-semibold leading-snug text-fg` + `" data-attention-text data-hostjob-headline>` + esc(c.headline) + "</div>\n")
 	b.WriteString(`<div class="flex min-w-0 flex-col gap-0.5 text-sm" data-hostjob-summary>`)
 	for _, l := range c.lines {
 		b.WriteString(`<div class="flex min-w-0 flex-wrap gap-x-2"><span class="shrink-0 text-fg2">` + esc(l.name) + `</span><span class="min-w-0 break-words text-fg">` + esc(l.value) + `</span></div>`)

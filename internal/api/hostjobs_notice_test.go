@@ -91,3 +91,45 @@ func TestAJobNoticesWordsArePlain(t *testing.T) {
 		t.Errorf("a long reason: %d runes", len(r))
 	}
 }
+
+// TestTheAttentionCardDrawsAJobNoticesCardNotItsStoredText (Y2): where an
+// item is drawn as an Attention card with controls (a session's, an
+// officer's or the morning report's list: attentionItemHTML with a return),
+// a job's notice is its live card — the headline once, the summary, the raw
+// stderr only inside the folded Details — never its stored text (headline,
+// summary and stderr as one block) above that card. The Asks feed's card is
+// the control: it already draws only the job's card.
+func TestTheAttentionCardDrawsAJobNoticesCardNotItsStoredText(t *testing.T) {
+	const head, stderr = "the vault is locked", "raw-stderr-marker-77"
+	lines := []hostJobLine{{"What it is", "vaulted"}, {"Computer", "build-07"}, {"Next run", "in 3 hours"}}
+	stored := hostJobNoticeText(head, lines, stderr)
+	it := attentionItem{Key: attentionAskKey(41), Kind: attentionKindNotice, AskID: 41, Source: "job vaulted on build-07", Text: stored,
+		hostJob: &hostJobCard{ask: 41, headline: head, lines: lines, tail: stderr, declared: true}}
+	now := time.Date(2030, 5, 6, 7, 8, 0, 0, time.UTC)
+	for place, card := range map[string]string{
+		"a list with a return (morning report)": attentionItemHTML(it, now, "/morning/2030-05-06"),
+		"the Asks feed (control)":               attentionItemHTML(it, now, ""),
+	} {
+		det := strings.Index(card, "data-hostjob-details")
+		if det < 0 {
+			t.Errorf("%s: no folded Details", place)
+			continue
+		}
+		before := card[:det]
+		for what, n := range map[string]int{
+			head:                    1,
+			stderr:                  0,
+			"Computer: build-07":    0, // the stored text's summary line
+			hostJobDetailsHeading:   0, // the stored text's Details heading
+			"data-hostjob-headline": 1,
+			"data-hostjob-summary":  1,
+		} {
+			if got := strings.Count(before, what); got != n {
+				t.Errorf("%s: %q appears %d time(s) above the Details; want %d", place, what, got, n)
+			}
+		}
+		if !strings.Contains(card[det:], stderr) {
+			t.Errorf("%s: the raw stderr is not inside the Details", place)
+		}
+	}
+}

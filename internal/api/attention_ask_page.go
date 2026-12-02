@@ -321,7 +321,7 @@ func askQuestionHTML(a attention.Ask) string {
 // draws its job's card (hostJobCardHTML), every other ask its question.
 func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
 	if it.hostJob != nil {
-		return hostJobCardHTML(it.hostJob, true)
+		return hostJobCardHTML(it.hostJob)
 	}
 	return askQuestionHTML(a)
 }

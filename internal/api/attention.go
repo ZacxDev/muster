@@ -2248,8 +2248,16 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	b.WriteString(attentionHeadHTML(it, now, href) + "\n")
 	b.WriteString(focus)
 	b.WriteString(officerNoteLabelHTML(it.Context))
-	b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
+	if it.hostJob != nil {
+		// A scheduled job's notice: its card IN PLACE of its stored text
+		// (headline, summary and raw stderr as one block), as the Asks feed
+		// and the item's page draw it — the raw stderr only under its
+		// folded Details.
+		b.WriteString(hostJobCardHTML(it.hostJob))
+	} else {
+		b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
 `)
+	}
 	if it.Detail != "" {
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
@@ -2258,9 +2266,6 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	b.WriteString(officerContextHTML(it.Context))
 	b.WriteString(it.showSession)
 	b.WriteString(pageAskOpenHTML(it.pageOpen))
-	if it.hostJob != nil {
-		b.WriteString(hostJobCardHTML(it.hostJob, false))
-	}
 	switch {
 	case it.Kind == attentionKindNotice:
 		// 🔴 NO ANSWER BOX: a notice points at a session; it is looked at or

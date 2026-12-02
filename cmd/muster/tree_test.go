@@ -82,7 +82,11 @@ import (
 //
 // 60 → 61: `page publish` (page.go), POST /api/pages/{id}/versions — publish
 // the next version of one of your pages from a script.
-const wantVerbCount = 61
+//
+// 61 → 63: `job pause` and `job resume` (job.go), POST
+// /api/host-jobs/{name}/pause|resume — pause or resume a job's schedule
+// without its failure notice (docs/host-jobs.md).
+const wantVerbCount = 63
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -190,6 +194,8 @@ var wiring = []struct {
 	{"job list", []string{"job", "list"}, "GET /api/host-jobs"},
 	{"job runs", []string{"job", "runs", "smoke", "--host", "alpha"}, "GET /api/host-jobs/smoke/runs"},
 	{"job run", []string{"job", "run", "smoke"}, "POST /api/host-jobs/smoke/run"},
+	{"job pause", []string{"job", "pause", "smoke"}, "POST /api/host-jobs/smoke/pause"},
+	{"job resume", []string{"job", "resume", "smoke", "--host", "alpha"}, "POST /api/host-jobs/smoke/resume"},
 	{"job forget", []string{"job", "forget", "alpha", "smoke"}, "DELETE /api/host-jobs/smoke"},
 }
 
@@ -383,6 +389,8 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)
 			h.json("GET /api/host-jobs/smoke/runs", http.StatusOK, `{"host":"alpha","job":"smoke","runs":[]}`)
 			h.json("POST /api/host-jobs/smoke/run", http.StatusOK, `{"host":"alpha","job":"smoke","run":{"id":4,"status":"running"}}`)
+			h.json("POST /api/host-jobs/smoke/pause", http.StatusOK, `{"host":"alpha","job":"smoke","paused":true}`)
+			h.json("POST /api/host-jobs/smoke/resume", http.StatusOK, `{"host":"alpha","job":"smoke","paused":false}`)
 			h.json("DELETE /api/host-jobs/smoke", http.StatusOK, `{"forgot":"smoke","host":"alpha"}`)
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[`+
 				`{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)

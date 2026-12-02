@@ -408,7 +408,7 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		// A scheduled job's notice: its headline, its summary, its stderr
 		// folded under Details and its buttons (hostJobCardHTML), never its
 		// stored text as one block.
-		return hostJobCardHTML(it.hostJob, true)
+		return hostJobCardHTML(it.hostJob)
 	}
 	// A builtin officer's context (the item, the outside message it is
 	// about) is the substance of its ask: drawn with the question, never
