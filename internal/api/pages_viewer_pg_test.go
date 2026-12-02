@@ -395,7 +395,9 @@ func TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare(t *testing.T) {
 	sid := strconv.FormatInt(id, 10)
 	view := f.get(t, "/pages/"+sid+"/view", f.ownerHdr()).Body.String()
 	for _, want := range []string{
-		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a><span class="sep" aria-hidden="true">›</span></nav>` +
+		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a>` +
+			`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` +
+			`<span class="sep" aria-hidden="true">›</span></nav>` +
 			`<button type="button" class="t" data-page-title title="` + title + `" aria-haspopup="dialog" aria-expanded="false" aria-controls="page-about">` + title + `</button>`,
 		`<p class="ft" data-page-about-title>` + title + `</p><p class="meta" data-page-about-meta>Page #` + sid + ` · v1 · updated <time data-plain-when="`,
 		`<button type="button" data-copy-page-id="` + sid + `">Copy ID</button>`,

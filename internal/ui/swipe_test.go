@@ -170,7 +170,9 @@ func callEnd(t *testing.T, js string, open int) int {
 // shrinks: the sidebar's two on document, the dock's three on its list (the
 // tabpanel inside the modal dialog, marked data-own-swipe), and the scroll
 // restore's stop-on-operator-input on window (touchstart and pointerdown, from
-// a forEach, components.go: it stops a restore, it is no swipe). None of them names
+// a forEach, components.go: it stops a restore, it is no swipe), and the
+// relative times' press and hold on document (relative_when.go: a finger held
+// on a time shows its exact time; it is no swipe either). None of them names
 // the page's tab router. A swipe bound anywhere else — a tabpanel, the
 // document, the recents strip — is a new key here, and red.
 //
@@ -195,8 +197,8 @@ func TestNoTabSwitchSwipe(t *testing.T) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		if got, want := strings.Join(keys, " "), "document.pointerdown document.touchend document.touchstart list.touchcancel list.touchend list.touchstart window.pointerdown window.touchstart"; got != want {
-			t.Errorf("%s: appScript's touch listeners = %q\nwant %q (the sidebar's on document, the page Share button's address fetch on document's pointerdown (page_card.go, pageShareJS: no gesture, it only fetches), the dock's on its list, the scroll restore's stop-on-input on window, nothing else)", shape, got, want)
+		if got, want := strings.Join(keys, " "), "document.pointercancel document.pointerdown document.pointermove document.pointerup document.touchend document.touchstart list.touchcancel list.touchend list.touchstart window.pointerdown window.touchstart"; got != want {
+			t.Errorf("%s: appScript's touch listeners = %q\nwant %q (the sidebar's on document, the page Share button's address fetch on document's pointerdown (page_card.go, pageShareJS: no gesture, it only fetches), the relative times' press and hold on document's pointerdown, pointermove, pointerup and pointercancel (relative_when.go: a finger held on a time shows its exact time; no swipe, no navigation), the dock's on its list, the scroll restore's stop-on-input on window, nothing else)", shape, got, want)
 		}
 		for k, body := range all {
 			if strings.HasPrefix(k, "list.") && strings.Contains(body, "document.") {
