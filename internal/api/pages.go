@@ -934,6 +934,14 @@ type pagesListing struct {
 
 // readPagesListing reads the Pages list for flt, as r's viewer.
 func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing {
+	return s.readPagesListingRows(r, flt, false)
+}
+
+// readPagesListingRows is readPagesListing; rowsOnly reads only what the
+// filter's keep needs (the page switcher, page_switcher.go): no share links,
+// and which pages wait only when the filter is Waiting. The pages, their order
+// and the filter are the same read either way.
+func (s *Server) readPagesListingRows(r *http.Request, flt pagesFilter, rowsOnly bool) pagesListing {
 	ctx := r.Context()
 	l := pagesListing{flt: flt}
 	if flt.scope.on() {
@@ -962,11 +970,13 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 			l.listErr = true
 		}
 	}
-	shared, serr := s.ext.Pages.ShareLinks(ctx)
-	if serr != nil {
-		s.logger.Printf("pages: list: share links: %v", serr)
+	if !rowsOnly {
+		shared, serr := s.ext.Pages.ShareLinks(ctx)
+		if serr != nil {
+			s.logger.Printf("pages: list: share links: %v", serr)
+		}
+		l.shared = shared
 	}
-	l.shared = shared
 	// candidates is what the filter chooses from: the list, and — for a
 	// number whose page the list's cut (pages.ListLimit) left out — that
 	// page, read by id under the same row-level security, so "its page
@@ -981,7 +991,7 @@ func (s *Server) readPagesListing(r *http.Request, flt pagesFilter) pagesListing
 		}
 	}
 	// Which of them wait on the reader: one query over their ids alone.
-	if len(l.candidates) > 0 {
+	if len(l.candidates) > 0 && (!rowsOnly || flt.waiting) {
 		ids := make([]int64, 0, len(l.candidates))
 		for _, p := range l.candidates {
 			ids = append(ids, p.ID)

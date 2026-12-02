@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"html"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +36,6 @@ func (f *sfPagesStore) Page(_ context.Context, id int64) (pages.Page, error) {
 
 var (
 	pswOptionRE  = regexp.MustCompile(`<a role="option" id="page-switcher-opt-(\d+)"[^>]*>`)
-	pswSentinel  = regexp.MustCompile(`data-page-switcher-more="(before|after)" data-src="([^"]*)"`)
 	pswCurrentRE = regexp.MustCompile(`<a role="option" id="page-switcher-opt-(\d+)"[^>]* aria-current="page">`)
 )
 
@@ -57,15 +55,6 @@ func pswCurrent(markup string) []int64 {
 	for _, m := range pswCurrentRE.FindAllStringSubmatch(markup, -1) {
 		id, _ := strconv.ParseInt(m[1], 10, 64)
 		out = append(out, id)
-	}
-	return out
-}
-
-// pswSentinels is an answer's sentinels, by side.
-func pswSentinels(markup string) map[string]string {
-	out := map[string]string{}
-	for _, m := range pswSentinel.FindAllStringSubmatch(markup, -1) {
-		out[m[1]] = html.UnescapeString(m[2])
 	}
 	return out
 }
@@ -192,58 +181,60 @@ func TestThePageSwitcherIsTheViewersOnly(t *testing.T) {
 	}
 }
 
-// TestThePageSwitcherOpensOnTheCurrentPagesNeighbours: with more pages than
-// one answer holds, the first answer is the current page with its neighbours
-// above and below, and sentinels naming the parts beyond; each part continues
-// the list exactly, on its own side only, until the whole list is read in the
-// Pages list's order. Embedded, every card and part keeps embed.
-func TestThePageSwitcherOpensOnTheCurrentPagesNeighbours(t *testing.T) {
-	s, h := pswServer(t, pswPages(120))
-	body := pswCall(t, s, h, "/pages/60/switcher?embed=1", true).Body.String()
-	first := pswIDs(body)
-	if len(first) != 40 || !slices.Contains(first, 61) || !slices.Contains(first, 60) || !slices.Contains(first, 59) {
-		t.Fatalf("the first answer (%d cards) lacks page 60 and its neighbours: %v", len(first), first)
+// countingStore is the fake store counting the reads the switcher never
+// needs: the share links and which pages wait.
+type countingStore struct {
+	*sfPagesStore
+	shares, waits int
+}
+
+func (c *countingStore) ShareLinks(ctx context.Context) (map[int64]pages.Link, error) {
+	c.shares++
+	return c.sfPagesStore.ShareLinks(ctx)
+}
+
+func (c *countingStore) Waiting(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	c.waits++
+	return c.sfPagesStore.Waiting(ctx, ids)
+}
+
+// TestThePageSwitcherAnswersTheWholeListInOneAnswer: with many pages, one
+// answer holds every card the list keeps, in the list's (activity) order, with
+// the current page — deep in the middle — marked; embedded, every card opens a
+// new tab. The switcher reads no share links and no waiting state (the Pages
+// screen, on the same store, reads both: the control).
+func TestThePageSwitcherAnswersTheWholeListInOneAnswer(t *testing.T) {
+	st := &countingStore{sfPagesStore: &sfPagesStore{all: pswPages(120), wait: map[int64]bool{}, links: map[int64]pages.Link{}}}
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(&strings.Builder{}, "", 0))
+	s.UseExtensions(Extensions{Pages: st})
+	s.now = func() time.Time { return pswBase.Add(1000 * time.Hour) }
+	h := s.Handler()
+	w := pswCall(t, s, h, "/pages/60/switcher?embed=1", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the switcher: %d %s", w.Code, w.Body.String())
 	}
-	// 120 pages newest first: page 60 is at index 60; a third of 40 above.
-	if first[0] != 73 || first[39] != 34 {
-		t.Errorf("the first answer is %d..%d, want 73..34", first[0], first[39])
-	}
-	if got := pswCurrent(body); !slices.Equal(got, []int64{60}) {
-		t.Errorf("marked current: %v", got)
-	}
-	if strings.Count(body, `target="_blank"`) != 40 {
-		t.Errorf("embedded, %d of 40 cards open a new tab", strings.Count(body, `target="_blank"`))
-	}
-	all := slices.Clone(first)
-	sent := pswSentinels(body)
-	for side := range map[string]bool{"before": true, "after": true} {
-		for href := sent[side]; href != ""; {
-			if !strings.Contains(href, "embed=1") || !strings.HasPrefix(href, "/pages/60/switcher?") {
-				t.Fatalf("a %s part's address: %s", side, href)
-			}
-			part := pswCall(t, s, h, href, true).Body.String()
-			if strings.Contains(part, `role="listbox"`) {
-				t.Errorf("a part carries its own listbox")
-			}
-			ids, next := pswIDs(part), pswSentinels(part)
-			if side == "before" {
-				all = append(ids, all...)
-			} else {
-				all = append(all, ids...)
-			}
-			other := map[string]string{"before": "after", "after": "before"}[side]
-			if next[other] != "" {
-				t.Errorf("a %s part draws a sentinel on the %s side", side, other)
-			}
-			href = next[side]
-		}
-	}
+	body := w.Body.String()
 	want := make([]int64, 0, 120)
 	for i := int64(120); i >= 1; i-- {
 		want = append(want, i)
 	}
-	if !slices.Equal(all, want) {
-		t.Errorf("the parts read together are not the whole list in order:\n%v", all)
+	if got := pswIDs(body); !slices.Equal(got, want) {
+		t.Errorf("one answer is not the whole list in its order: %d cards %v", len(got), got)
+	}
+	if got := pswCurrent(body); !slices.Equal(got, []int64{60}) {
+		t.Errorf("marked current: %v, want [60]", got)
+	}
+	if n := strings.Count(body, `target="_blank"`); n != 120 {
+		t.Errorf("embedded, %d of 120 cards open a new tab", n)
+	}
+	if strings.Contains(body, "data-page-switcher-more") || strings.Contains(body, "dir=") {
+		t.Errorf("the answer still names further parts")
+	}
+	if st.shares != 0 || st.waits != 0 {
+		t.Errorf("the switcher read %d share-link and %d waiting reads, want none", st.shares, st.waits)
+	}
+	if pswCall(t, s, h, "/pages", true).Code != http.StatusOK || st.shares == 0 || st.waits == 0 {
+		t.Errorf("CONTROL: the Pages screen read %d share-link and %d waiting reads", st.shares, st.waits)
 	}
 }
 

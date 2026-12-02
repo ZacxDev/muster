@@ -822,11 +822,12 @@ R(AEL,D,["keydown",function(ev){
 }]);
 // THE PAGE SWITCHER'S SHORTCUT (the owner's view: pages.SwitcherShortcut).
 // While the keyboard is in the page, a trusted Ctrl+K (⌘K) — not a repeat,
-// not in a text box, a select or editable text, where it is the page's — is
-// handed to the shell, which opens its switcher; only once the shell said it
-// has one (swKey), so a link's viewer keeps the browser's own Ctrl+K.
+// not in a text box, a select or editable text, and not one the page's own
+// script already took (defaultPrevented), where it is the page's — is handed
+// to the shell, which opens its switcher; only once the shell said it has one
+// (swKey), so a link's viewer keeps the browser's own Ctrl+K.
 R(AEL,W,["keydown",function(ev){
- if(ev.isTrusted!==true||!swKey||!port||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
+ if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
  var t=R(gTarget,ev,[]);if(t&&(t.isContentEditable||t.tagName==="SELECT"||texty(t)))return;
  ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);
 }]);
@@ -1171,8 +1172,10 @@ type SwitcherChrome struct {
 
 // SwitcherShortcut is the page switcher's keyboard shortcut, as
 // aria-keyshortcuts spells it: Ctrl+K, or ⌘K on a Mac. The shell takes it
-// while the keyboard is in the shell; the SDK hands it on from the frame
-// (sdkScript), outside a text box.
+// while the keyboard is in the shell (on a Mac only ⌘K in a text field of
+// the shell's own, where Ctrl+K deletes to the end of the line); the SDK hands
+// it on from the frame (sdkScript), outside a text box and unless the page's
+// own script took it.
 const SwitcherShortcut = "Control+K Meta+K"
 
 // SwitcherListID is the element id of the listbox the switcher's route
@@ -1261,8 +1264,8 @@ background:transparent;color:inherit;font:inherit;text-align:left;text-decoratio
 .pop summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;cursor:pointer;list-style:none;font-size:13px;color:var(--muted)}
 .pop summary::-webkit-details-marker{display:none}.pop summary:hover,.pop summary:focus-visible{background:var(--s2)}
 @media (min-width:640px){.pop.about{right:auto;left:8px}}
-header .psw-btn{position:relative;flex:none;box-sizing:border-box;height:` + shellHeaderPx + `px;min-width:28px;margin:0 -4px 0 -2px;padding:0 6px;border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
-header .psw-btn::after{content:"";position:absolute;left:-8px;right:-8px;top:0;bottom:-4px}
+header .psw-btn{position:relative;flex:none;box-sizing:border-box;height:` + shellHeaderPx + `px;min-width:32px;margin:0 -4px 0 0;padding:0 6px;border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
+header .psw-btn::after{content:"";position:absolute;left:0;right:-12px;top:0;bottom:-4px}
 header .psw-btn:hover,header .psw-btn:focus-visible,header .psw-btn[aria-expanded=true]{color:var(--fg)}
 .pop.psw:not([hidden]){display:flex;flex-direction:column;overflow:hidden;padding:0 0 env(safe-area-inset-bottom)}
 @media (min-width:640px){.pop.psw{right:auto;left:8px;width:26rem;max-height:min(70vh,36rem)}}
@@ -1272,7 +1275,7 @@ header .psw-btn:hover,header .psw-btn:focus-visible,header .psw-btn[aria-expande
 .pop a.psw-opt[aria-selected=true]{background:var(--s2)}.pop a.psw-opt[aria-current]{box-shadow:inset 3px 0 0 var(--accent);font-weight:400}
 .psw-t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .psw-m{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted)}
-.psw-empty{margin:8px 12px 12px;font-size:14px;color:var(--muted)}.psw-more{height:1px}
+.psw-empty{margin:8px 12px 12px;font-size:14px;color:var(--muted)}
 .about .ft{margin:8px 12px 4px;font-weight:600;white-space:normal;overflow-wrap:anywhere}.about .meta{margin:0 12px 6px;font-size:13px;color:var(--muted)}
 #action-toasts{position:fixed;z-index:5;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;max-width:90vw}
 .confirm{position:fixed;z-index:6;left:0;right:0;bottom:0;box-sizing:border-box;max-height:60vh;overflow:auto;background:var(--s1);
@@ -1860,14 +1863,13 @@ window.__musterPageHref=pageHref;`
 // THE PAGE SWITCHER (OwnerChrome.Switcher), the third popover, opens the same
 // way — its ▾, or its shortcut (SwitcherShortcut: here, or handed on from
 // the frame through the shell's port, window.__musterSwitcher) — and on open
-// fetches its cards (the route's first answer: the current page's
-// neighbours), scrolls the current page to the middle of the list and puts
+// fetches its cards (the route's one answer: the whole Pages list), scrolls
+// the current page to the middle of the list and puts
 // focus in its search box: a combobox whose ↑/↓ move the highlighted card
 // (aria-activedescendant), Enter opens it, and Escape closes the switcher
 // and returns focus to the ▾. A search is the route's own (?q=, the Pages
 // list's), asked for after the list form's debounce; only the newest answer
-// is drawn. As the list is scrolled near its top or bottom, the next cards
-// that way are fetched and put in place (the scroll position kept).
+// is drawn; Enter before the first answer is drawn does nothing.
 const ownerScript = `(function(){"use strict";
 var pairs=[];
 function set(p,open,back){
@@ -1889,7 +1891,8 @@ document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;pairs
 var sw=document.getElementById("page-switcher");
 if(sw)(function(){
  var q=sw.querySelector("[data-page-switcher-search]"),box=sw.querySelector("[data-page-switcher-list]"),SRC=sw.getAttribute("data-src")||"",
-  WAIT=parseInt(sw.getAttribute("data-debounce"),10)||300,seq=0,timer=0,busy=false,go=false,act=null,io=null;
+  WAIT=parseInt(sw.getAttribute("data-debounce"),10)||300,seq=0,timer=0,busy=false,go=false,act=null,asked="",
+  MAC=/Mac|iPhone|iPad|iPod/.test(navigator.platform||"");
  var p=wire(document.querySelector("[data-page-switcher-open]"),sw,document.querySelector("[data-page-switcher-scrim]"),function(){
   q.value="";clearTimeout(timer);timer=0;go=false;pick(null);load("");q.focus();
  });
@@ -1907,36 +1910,18 @@ if(sw)(function(){
   act.setAttribute("aria-selected","true");q.setAttribute("aria-activedescendant",act.id);if(scroll)into(act,false);
  }
  function load(text){
-  var n=++seq;busy=true;box.setAttribute("aria-busy","true");
+  var n=++seq;busy=true;asked=text;box.setAttribute("aria-busy","true");
   get(SRC+(SRC.indexOf("?")<0?"?":"&")+"q="+encodeURIComponent(text)).then(function(h){
    if(n!==seq)return;busy=false;box.removeAttribute("aria-busy");box.innerHTML=h;
    var cur=text===""?box.querySelector('[role="option"][aria-current]'):null;
    pick(cur||opts()[0]||null,false);
    if(cur)into(cur,true);else box.scrollTop=0;
-   fresh();
+   if(window.__musterRelWhen)window.__musterRelWhen();
    if(go){go=false;if(act)act.click();}
   },function(){
    if(n!==seq)return;busy=false;go=false;box.removeAttribute("aria-busy");pick(null);
    box.innerHTML='<p class="psw-empty" role="status" data-page-switcher-error>The pages could not be loaded. Close this and try again.</p>';
   });
- }
- function fresh(){
-  if(window.__musterRelWhen)window.__musterRelWhen();
-  if(!window.IntersectionObserver)return;
-  if(!io)io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);more(e.target);}});},{root:box,rootMargin:"200px 0px"});
-  box.querySelectorAll("[data-page-switcher-more]").forEach(function(m){io.observe(m);});
- }
- function more(m){
-  var n=seq,up=m.getAttribute("data-page-switcher-more")==="before";
-  get(m.getAttribute("data-src")).then(function(h){
-   if(n!==seq||!m.parentNode)return;
-   var t=document.createElement("template");t.innerHTML=h;
-   t.content.querySelectorAll('[role="option"]').forEach(function(o){if(document.getElementById(o.id))o.remove();});
-   var sh=box.scrollHeight,st=box.scrollTop;
-   m.replaceWith(t.content);
-   if(up)box.scrollTop=st+(box.scrollHeight-sh);
-   fresh();
-  },function(){});
  }
  q.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(function(){timer=0;load(q.value.trim());},WAIT);});
  q.addEventListener("keydown",function(e){
@@ -1948,8 +1933,12 @@ if(sw)(function(){
    pick(l[i],true);
   }else if(e.key==="Enter"){
    e.preventDefault();
-   // A search still on its way: open its first card once it comes.
-   if(timer||busy){go=true;if(timer){clearTimeout(timer);timer=0;load(q.value.trim());}return;}
+   // A search still on its way: open its first card once it comes. The
+   // first load (no search) is not one: Enter does nothing until it is drawn.
+   if(timer||busy){
+    var text=timer?q.value.trim():asked;if(text==="")return;
+    go=true;if(timer){clearTimeout(timer);timer=0;load(text);}return;
+   }
    if(act)act.click();
   }
  });
@@ -1959,7 +1948,11 @@ if(sw)(function(){
  function openSw(){if(document.querySelector("[data-send-confirm]:not([hidden])"))return;if(sw.hidden)set(p,true,false);else q.focus();}
  window.__musterSwitcher=openSw;
  document.addEventListener("keydown",function(e){
-  if((e.key!=="k"&&e.key!=="K")||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.repeat||!e.isTrusted)return;
+  if((e.key!=="k"&&e.key!=="K")||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.repeat||!e.isTrusted||e.defaultPrevented)return;
+  // On a Mac, Ctrl+K in a text field is "delete to the end of the line": there
+  // only ⌘K opens the switcher.
+  var t=e.target;
+  if(MAC&&!e.metaKey&&t&&(t.isContentEditable||t.tagName==="TEXTAREA"||(t.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|reset|file|image|range|color)$/.test(t.type))))return;
   e.preventDefault();openSw();
  });
 })();

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/pages"
@@ -34,27 +33,20 @@ import (
 // the page it is opened from must be one the viewer reads: another person's
 // page is the one 404 of no such page, as its view is.
 //
-// THE CURRENT PAGE'S NEIGHBOURS ARE IN THE FIRST ANSWER. Unsearched, the
-// first answer is pageSwitcherChunk cards around the current page (marked
-// Current), and the shell scrolls it to the middle; the cards above and below
-// come in further parts (?from=&to=&dir=) as the list is scrolled near a
-// sentinel. A current page the list's cut (pages.ListLimit) left out is read
-// by id, under the same row-level security, and put in its place in the
-// order, so it is never missing from its own switcher.
+// ONE ANSWER, THE WHOLE LIST. The route answers every card the list keeps
+// (at most pages.ListLimit, the Pages screen's own count, which that screen
+// draws whole too), with the current page marked; the shell scrolls it to the
+// middle of the list on open, so its neighbours sit right above and below. A
+// current page the list's cut left out is read by id, under the same
+// row-level security, and put in its place in the order, so it is never
+// missing from its own switcher. It reads only what the cards need
+// (readPagesListingRows: no share links, no waiting state).
 // ---------------------------------------------------------------------------
 
-// pageSwitcherChunk is how many cards one answer holds at most.
-const pageSwitcherChunk = 40
+// pageSwitcherEmbedParam=1: the view is framed in a session's panel.
+const pageSwitcherEmbedParam = "embed"
 
-// The switcher's own query parameters (beside the list's ?q=).
-const (
-	pageSwitcherEmbedParam = "embed"
-	pageSwitcherFromParam  = "from"
-	pageSwitcherToParam    = "to"
-	pageSwitcherDirParam   = "dir"
-)
-
-// handlePageSwitcher is GET /pages/{id}/switcher[?q=][&embed=1][&from=&to=&dir=].
+// handlePageSwitcher is GET /pages/{id}/switcher[?q=][&embed=1].
 func (s *Server) handlePageSwitcher(w http.ResponseWriter, r *http.Request) {
 	if !s.pagesOn() {
 		http.NotFound(w, r)
@@ -79,51 +71,28 @@ func (s *Server) handlePageSwitcher(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	// The list's search, and only it (pages_search.go).
 	flt := parsePagesFilter(url.Values{pagesSearchParam: {q.Get(pagesSearchParam)}})
-	l := s.readPagesListing(r, flt)
+	l := s.readPagesListingRows(r, flt, true)
 	if l.listErr {
 		http.Error(w, "The pages could not be read.", http.StatusInternalServerError)
 		return
 	}
 	list := l.kept()
-	cur := slices.IndexFunc(list, func(p pages.Summary) bool { return p.ID == id })
-	if cur < 0 && flt.q == "" {
+	if flt.q == "" && !slices.ContainsFunc(list, func(p pages.Summary) bool { return p.ID == id }) {
 		// Past the list's cut: read by id (row-level security as ever) and
 		// put in its place in the list's order.
 		if p, err := s.ext.Pages.Summary(ctx, id); err == nil {
 			list = append(slices.Clone(list), p)
 			sortPagesByActivity(list)
-			cur = slices.IndexFunc(list, func(p pages.Summary) bool { return p.ID == id })
 		} else if !errors.Is(err, pages.ErrNotFound) {
 			s.logger.Printf("pages: switcher %d: the current page: %v", id, err)
 		}
 	}
-	from, to, dir := pageSwitcherRange(q, len(list), cur, flt.q != "")
 	embed := q.Get(pageSwitcherEmbedParam) == "1"
-	part := func(f, t int, d string) string {
-		v := url.Values{}
-		if flt.q != "" {
-			v.Set(pagesSearchParam, flt.q)
-		}
-		if embed {
-			v.Set(pageSwitcherEmbedParam, "1")
-		}
-		v.Set(pageSwitcherFromParam, strconv.Itoa(f))
-		v.Set(pageSwitcherToParam, strconv.Itoa(t))
-		v.Set(pageSwitcherDirParam, d)
-		return ui.PageSwitcherPath(id) + "?" + v.Encode()
-	}
-	v := ui.PageSwitcherView{Embed: embed, Part: dir != "", Searched: flt.q != ""}
+	v := ui.PageSwitcherView{Embed: embed, Searched: flt.q != ""}
 	now := s.now()
-	for _, p := range list[from:to] {
+	for _, p := range list {
 		v.Cards = append(v.Cards, ui.PageSwitcherCard{ID: p.ID, Title: p.Title, Maker: pageMakerName(p.Creator.Label, p.Creator.MirrorHost),
 			Updated: p.UpdatedAt, Now: now, Current: p.ID == id})
-	}
-	// A part extends the list on its own side only.
-	if from > 0 && dir != "after" {
-		v.Before = part(max(0, from-pageSwitcherChunk), from, "before")
-	}
-	if to < len(list) && dir != "before" {
-		v.After = part(to, min(len(list), to+pageSwitcherChunk), "after")
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -146,28 +115,4 @@ func pageSwitcherChrome(id int64, embed bool) *pages.SwitcherChrome {
 		wait = 300 * time.Millisecond
 	}
 	return &pages.SwitcherChrome{Src: src, DebounceMS: int(wait / time.Millisecond), Script: ui.RelativeWhenScript()}
-}
-
-// pageSwitcherRange is the cards [from, to) of a list of n one answer holds,
-// and its part's side ("" for a first answer). A first answer is the first
-// pageSwitcherChunk of a search's results, or — unsearched — the chunk around
-// cur (the current page's index, -1 for none), a third of it above. A part
-// names its own range (?from=&to=&dir=before|after), clamped to the list and
-// to pageSwitcherChunk.
-func pageSwitcherRange(q url.Values, n, cur int, searched bool) (from, to int, dir string) {
-	switch d := q.Get(pageSwitcherDirParam); d {
-	case "before", "after":
-		from, _ = strconv.Atoi(q.Get(pageSwitcherFromParam))
-		to, _ = strconv.Atoi(q.Get(pageSwitcherToParam))
-		from = min(max(from, 0), n)
-		to = min(max(to, from), n, from+pageSwitcherChunk)
-		return from, to, d
-	}
-	if !searched && cur > 0 {
-		from = max(0, cur-pageSwitcherChunk/3)
-	}
-	to = min(n, from+pageSwitcherChunk)
-	// Near the end: the chunk still full, reaching further up.
-	from = max(0, min(from, to-pageSwitcherChunk))
-	return from, to, ""
 }

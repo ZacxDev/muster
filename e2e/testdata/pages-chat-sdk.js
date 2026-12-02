@@ -176,11 +176,12 @@ R(AEL,D,["keydown",function(ev){
 }]);
 // THE PAGE SWITCHER'S SHORTCUT (the owner's view: pages.SwitcherShortcut).
 // While the keyboard is in the page, a trusted Ctrl+K (⌘K) — not a repeat,
-// not in a text box, a select or editable text, where it is the page's — is
-// handed to the shell, which opens its switcher; only once the shell said it
-// has one (swKey), so a link's viewer keeps the browser's own Ctrl+K.
+// not in a text box, a select or editable text, and not one the page's own
+// script already took (defaultPrevented), where it is the page's — is handed
+// to the shell, which opens its switcher; only once the shell said it has one
+// (swKey), so a link's viewer keeps the browser's own Ctrl+K.
 R(AEL,W,["keydown",function(ev){
- if(ev.isTrusted!==true||!swKey||!port||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
+ if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
  var t=R(gTarget,ev,[]);if(t&&(t.isContentEditable||t.tagName==="SELECT"||texty(t)))return;
  ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);
 }]);

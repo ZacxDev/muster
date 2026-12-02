@@ -284,9 +284,16 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 	// toggle (field_dictate.go: a version with no html block only) and the
 	// page switcher's shortcut (only once the shell said it has a switcher).
 	if !strings.Contains(sdk, `ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);`) ||
-		!strings.Contains(sdk, `if(ev.isTrusted!==true||!swKey||!port||ev.repeat||`) ||
+		!strings.Contains(sdk, `if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||`) ||
 		!strings.Contains(sdk, `if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}`) {
 		t.Error("the SDK hands on the switcher's shortcut other than as a trusted key, once the shell asked for it")
+	}
+	// The shell's own: a page's taken key is not reopened, and on a Mac only
+	// ⌘K opens it from a text field of the shell's.
+	for _, want := range []string{`||!e.isTrusted||e.defaultPrevented)return;`, `if(MAC&&!e.metaKey&&t&&(t.isContentEditable||t.tagName==="TEXTAREA"||`} {
+		if !strings.Contains(ownerScript, want) {
+			t.Errorf("the owner script lacks %q", want)
+		}
 	}
 	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 6 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")

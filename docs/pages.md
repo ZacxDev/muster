@@ -1136,7 +1136,7 @@ another shape:
   own and your teams'), newest activity first.
 - **It opens where you are.** The page you are on is marked and scrolled to
   the middle, so the pages changed just before and after it sit right above
-  and below. The list scrolls, and fetches more as you near its top or bottom.
+  and below. The list scrolls.
 - **Search** at its top is the list's own search (a number such as `12` or
   `#12`, a title's words, a maker's name), asked for as you type.
 - **A card opens that page's view.** In a session's Open panel, where the
@@ -1146,7 +1146,9 @@ another shape:
 
 **Ctrl+K** (**⌘K** on a Mac) opens it with the cursor in its search box — also
 while the keyboard is in the page itself, unless you are typing in one of its
-fields. **↑** and **↓** move through the cards, **Enter** opens the highlighted
+fields or the page uses Ctrl+K itself. On a Mac, in a text box of the header's
+own (the switcher's search, Feedback), only **⌘K** opens it: there Ctrl+K
+deletes to the end of the line. **↑** and **↓** move through the cards, **Enter** opens the highlighted
 one, and **Escape** closes it and puts the focus back on **▾**. On a phone it
 opens as a bottom sheet the width of the screen.
 

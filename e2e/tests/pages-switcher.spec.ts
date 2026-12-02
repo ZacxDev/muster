@@ -11,14 +11,17 @@ import { startServer, Running } from '../lib/server';
 // a real browser against a real muster-server with pages on, over the five
 // pages e2e/pagesfix search writes through the real store:
 //
-//   - the ▾ after "Pages" opens the switcher: its cards are the Pages list's,
-//     in the list's order, the page it was opened from marked current and its
-//     neighbours in view;
+//   - the ▾ after "Pages" opens the switcher: its cards are the whole Pages
+//     list in one answer, in the list's order, the page it was opened from
+//     marked current and its neighbours in view; "Pages" itself, to its very
+//     right edge, still goes to the list;
 //   - typing searches with the list's own rule, and a card opens its page's
 //     view in the same tab;
 //   - Ctrl+K opens it with the cursor in its search box (from the shell, and
 //     from inside the page's frame), ↑/↓ move the highlight, Enter opens the
 //     highlighted page, Escape closes it and gives the ▾ the focus back;
+//     Enter before the first answer is drawn opens nothing; a page whose own
+//     script takes Ctrl+K keeps it;
 //   - in the session panel's frame (?embed=1) a card opens a new tab;
 //   - on a phone it is a bottom sheet the width of the screen;
 //   - the Pages list's rows, and the cards, say how long ago ("Updated 3 min
@@ -108,6 +111,16 @@ test('the ▾ opens the Pages list as cards, in its order, at the current page',
   for (const id of [order[1], mid, order[3]]) {
     await expect(sw(page).locator(`[data-page-switcher-page="${id}"]`), `page ${id} in view`).toBeInViewport();
   }
+  // "Pages" still goes to the list, at its very right edge too (the ▾'s tap
+  // area does not cover it).
+  await swBtn(page).click();
+  await expect(sw(page)).toBeHidden();
+  const crumb = page.locator('a[data-page-crumb]').first();
+  const cb = (await crumb.boundingBox())!;
+  await Promise.all([page.waitForURL(`${origin}/pages`), page.mouse.click(cb.x + cb.width - 1, cb.y + cb.height / 2)]);
+  await view(page, mid);
+  await swBtn(page).click();
+  await expect.poll(() => cards(page)).toEqual(order);
   // Each card: title, number, maker, how long ago.
   const card = sw(page).locator(`[data-page-switcher-page="${ids.budget}"]`);
   await expect(card.locator('[data-page-switcher-title]')).toHaveText('Budget review');
@@ -158,6 +171,42 @@ test('the keyboard: Ctrl+K, ↑/↓, Enter, and Escape back to the ▾', async (
   await page.keyboard.press('Control+K');
   await expect(sw(page)).toBeVisible();
   await expect(swBox(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sw(page)).toBeHidden();
+  // A page whose own script takes Ctrl+K keeps it: the switcher stays shut.
+  const content = page.frames().find((f) => f !== page.mainFrame())!;
+  await content.evaluate(() =>
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'k' && e.ctrlKey) {
+        e.preventDefault();
+        document.body.setAttribute('data-own-ctrl-k', '1');
+      }
+    }),
+  );
+  await page.frameLocator('iframe#page').locator('main h1').first().click();
+  await page.keyboard.press('Control+K');
+  await expect(page.frameLocator('iframe#page').locator('body')).toHaveAttribute('data-own-ctrl-k', '1');
+  await expect(sw(page)).toBeHidden();
+});
+
+test('Enter before the first answer is drawn opens nothing', async ({ browser }) => {
+  const page = await signedIn(browser, DESKTOP);
+  await view(page, ids.venue);
+  // Hold the switcher's answer until Enter has been pressed.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/switcher*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.keyboard.press('Control+K');
+  await expect(swBox(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  release();
+  await expect.poll(() => cards(page)).toHaveLength(5);
+  await page.waitForTimeout(500);
+  expect(page.url(), 'Enter before the answer opened a page').toBe(`${origin}/pages/${ids.venue}/view`);
+  await expect(sw(page)).toBeVisible();
 });
 
 test('in the session panel\'s frame (?embed=1) a card opens a new tab', async ({ browser }) => {
