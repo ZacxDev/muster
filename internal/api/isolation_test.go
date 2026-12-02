@@ -730,6 +730,9 @@ var isolationClasses = map[string]routeClass{
 	"POST /plugins/content-sets/{id}/suspend":     classParam,
 	"POST /plugins/content-entries/{id}/veto":     classParam,
 	"GET /plugins/content-entries/{id}/media/{n}": classParam,
+	// An entry's detail (content_entry_detail.go): A's entry by id; B's
+	// session reads it as the ghost's 404.
+	"GET /plugins/content-entries/{id}": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
 	// own plugin's one section (TestAnotherOwnersChiefSectionNeverRenders).
 	"PUT /plugin/v1/chief/instructions": classPlugin,
@@ -937,6 +940,8 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/mode":                    classParam,
 	"POST /officers/{officer}/run":                     classParam,
 	"POST /officers/{officer}/raise-cap":               classParam,
+	"POST /officers/{officer}/daily-limit":             classParam,
+	"GET /officers/{officer}/chat-log":                 classParam,
 	"POST /officers/{officer}/charter":                 classParam,
 	"POST /officers/{officer}/delete":                  classParam,
 	"POST /officers/{officer}/schedules":               classParam,
@@ -2492,6 +2497,11 @@ var sideEffectControlled = map[string]string{
 	// owner's is served byte for byte is TestTheContentMediaServeIsTheOwners
 	// (content_sets_ui_pg_test.go).
 	"GET /plugins/content-entries/{id}/media/{n}": "controlled in TestTheContentMediaServeIsTheOwners (content_sets_ui_pg_test.go)",
+	// An entry's detail: this world has no content entry, so A's own answer
+	// is the ghost's 404. That another owner's entry is that same 404 and the
+	// owner's is drawn whole (its text and media) is
+	// TestTheContentEntryDetailIsTheOwnersAndShowsAll (content_entry_detail_pg_test.go).
+	"GET /plugins/content-entries/{id}": "controlled in TestTheContentEntryDetailIsTheOwnersAndShowsAll (content_entry_detail_pg_test.go)",
 	// An app tab needs MUSTER_PLUGIN_ORIGINS and an app plugin, which this
 	// world's servers have not got, so A's own answer is the ghost's 404.
 	// Their owner isolation — B's session gets the one 404 for A's app plugin,

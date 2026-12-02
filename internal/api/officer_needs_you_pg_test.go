@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // AN OFFICER'S PAGE AS THE PLACE ITS OWNER DEALS WITH IT (officer_needs_you.go),
@@ -647,8 +648,8 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 		strings.Index(page, `id="officer-technical"`) < strings.Index(page, `id="officer-schedules"`) {
 		t.Errorf("the queue is not in a closed Technical details after Schedules")
 	}
-	if !strings.Contains(page, "md:max-w-2xl") {
-		t.Errorf("the officer's page does not take the wide column")
+	if !strings.Contains(page, ui.NavDocumentFullClass) {
+		t.Errorf("the officer's page does not take the full content width")
 	}
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
 	row := section(list, "officers-mine", `id="officers-runtimes"`)

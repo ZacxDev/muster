@@ -342,13 +342,13 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-timeline-empty">` + esc(words) + `</p></section>`)
 		return b.String()
 	}
-	b.WriteString(`<ol class="flex flex-col divide-y divide-line" data-timeline>`)
+	b.WriteString(`<ol class="` + ui.OfficerCardGridClass + `" data-timeline>`)
 	for _, e := range page.entries {
 		b.WriteString(e.html)
 	}
 	if !page.next.IsZero() {
 		more := feedQuery{kind: q.kind, before: page.next}.href(sc, v.ID)
-		b.WriteString(`<li class="flex justify-center py-3" data-feed-more><a href="` + esc(more) + `" hx-get="` + esc(more) +
+		b.WriteString(`<li class="` + ui.OfficerFeedMoreClass + `" data-feed-more><a href="` + esc(more) + `" hx-get="` + esc(more) +
 			`" hx-select="[data-timeline] > li" hx-target="closest li" hx-swap="outerHTML" class="` + adminQuiet + ` inline-flex min-h-[44px] items-center" data-feed-more-link>Show more</a></li>`)
 	}
 	b.WriteString(`</ol></section>`)
@@ -379,37 +379,65 @@ func feedChipsHTML(sc officerScope, id, current string) string {
 // newMark is a feed entry's "new" mark.
 const newMark = `<span class="rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent" data-timeline-new>new</span>`
 
-// entryHead is a feed entry's first line: its title, when, and new.
-func entryHead(title string, at time.Time, fresh bool) string {
-	n := ""
-	if fresh {
-		n = newMark
-	}
-	return `<div class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 break-words text-sm font-semibold text-fg" data-timeline-title>` +
-		html.EscapeString(title) + `</span><time class="text-xs text-fg2" datetime="` + at.UTC().Format(time.RFC3339) + `">` + html.EscapeString(fmtTime(at)) + `</time>` + n + `</div>`
+// activityCard is one feed entry as the Activity tab draws it: a CARD (its kind,
+// when, a one-line title and its first lines) that opens its DETAIL (the
+// whole text or summary, its links — See the post, Show session — and its
+// ids behind an ⓘ) as a sheet (ui.OfficerCardSheetHTML).
+type activityCard struct {
+	// id is the entry's id in the page ("draft-12"); attrs the <li>'s data
+	// attributes.
+	id, attrs string
+	// kind is its badge's words; title its line; at when; fresh its "new".
+	kind, title string
+	at          time.Time
+	fresh       bool
+	// summary is the card's first lines (plain text, "" for none); detail
+	// the sheet's body (HTML, escaped by the caller); foot its links (HTML),
+	// drawn beside the ⓘ (sheet).
+	summary, detail, foot string
+	sheet                 ui.InfoSheet
 }
 
-// entryFoot is an entry's last line: its Show session (when it has one) and
-// its ⓘ.
-func entryFoot(link string, sheet ui.InfoSheet) string {
-	return `<div class="flex flex-wrap items-center justify-end gap-2">` + link + ui.InfoSheetHTML(sheet) + `</div>`
+// activityCardHTML is c as a card <li> and its detail sheet.
+func activityCardHTML(c activityCard) string {
+	esc := html.EscapeString
+	sheetID := "timeline-" + c.id + "-detail"
+	n := ""
+	if c.fresh {
+		n = newMark
+	}
+	var b strings.Builder
+	b.WriteString(`<li class="min-w-0" ` + c.attrs + `>`)
+	b.WriteString(`<button type="button" popovertarget="` + sheetID + `" aria-haspopup="dialog" class="` + ui.OfficerCardClass + `" data-timeline-card>` +
+		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `" data-timeline-kind-label>` + esc(c.kind) + `</span>` +
+		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time>` + n + `</span>` +
+		`<span class="break-words text-sm font-semibold text-fg" data-timeline-title>` + esc(c.title) + `</span>`)
+	if c.summary != "" {
+		b.WriteString(`<span class="` + ui.OfficerCardTextClass + `" data-timeline-line>` + esc(c.summary) + `</span>`)
+	}
+	b.WriteString(`</button>`)
+	body := `<p class="text-xs text-fg2"><time datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time></p>` + c.detail +
+		`<div class="flex flex-wrap items-center justify-end gap-2">` + c.foot + ui.InfoSheetHTML(c.sheet) + `</div>`
+	b.WriteString(ui.OfficerCardSheetHTML(sheetID, c.title, body) + `</li>`)
+	return b.String()
 }
 
 // sentEntryHTML is a sent draft's entry: what it did and where, the text it
-// sent (cut), a link to the post where muster can build one, the session it
-// was filed from (link: showSessionHTML), and its ids behind an ⓘ.
+// sent, a link to the post where muster can build one, the session it was
+// filed from (link: showSessionHTML), and its ids behind an ⓘ.
 func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	esc := html.EscapeString
-	at := sentAt(d)
 	id := "draft-" + strconv.FormatInt(d.ID, 10)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `">` + entryHead(sentWords(d), at, fresh))
+	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Sent",
+		title: sentWords(d), at: sentAt(d), fresh: fresh}
 	if body := strings.TrimSpace(d.Body); body != "" {
-		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(truncateRunes(textscreen.VisibleEscape(body), 280)) + `</p>`)
+		c.summary = textscreen.VisibleEscape(body)
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(textscreen.VisibleEscape(body)) + `</p>`
 	}
 	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
 		link = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="text-sm text-fg underline underline-offset-2" data-timeline-post-link>See the post</a>` + link
 	}
+	c.foot = link
 	code := "draft " + strconv.FormatInt(d.ID, 10)
 	if d.OfficerItemID != nil {
 		code = "item " + strconv.FormatInt(*d.OfficerItemID, 10) + " · " + code
@@ -417,8 +445,8 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	if d.ExternalRef != "" {
 		code += " · reference " + d.ExternalRef
 	}
-	b.WriteString(entryFoot(link, ui.InfoSheet{ID: "timeline-" + id + "-info", Label: "Details of this post", Heading: "Details", Lead: "What muster records for it:", Code: code}) + `</li>`)
-	return b.String()
+	c.sheet = ui.InfoSheet{ID: "timeline-" + id + "-info", Label: "Details of this post", Heading: "Details", Lead: "What muster records for it:", Code: code}
+	return activityCardHTML(c)
 }
 
 // itemEntryHTML is a finished item's entry: its kind and how it ended in
@@ -426,15 +454,14 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(it.ID, 10)
-	title := itemKindWords(it.Kind) + ": " + itemOutcomeWords(it.Status, it.Outcome)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) + `">` + entryHead(title, it.At, fresh))
-	b.WriteString(fromScheduleHTML(it))
+	c := activityCard{id: "item-" + id, attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) + `"`, kind: feedKindWords(it),
+		title: itemKindWords(it.Kind) + ": " + itemOutcomeWords(it.Status, it.Outcome), at: it.At, fresh: fresh, summary: it.Summary}
+	c.detail = fromScheduleHTML(it)
 	if it.Summary != "" {
-		b.WriteString(`<p class="break-words text-sm text-fg2" data-timeline-summary>` + esc(truncateRunes(it.Summary, 400)) + `</p>`)
+		c.detail += `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-summary>` + esc(it.Summary) + `</p>`
 	}
-	b.WriteString(entryFoot("", itemSheet("timeline-item-"+id+"-info", it)) + `</li>`)
-	return b.String()
+	c.sheet = itemSheet("timeline-item-"+id+"-info", it)
+	return activityCardHTML(c)
 }
 
 // workingEntryHTML is an item it is on now: picked up, or waiting on an
@@ -445,8 +472,17 @@ func workingEntryHTML(it builtin.ActivityItem, link string) string {
 	if it.Status == officers.StatusWaiting {
 		title = "Waiting on an answer: " + lowerFirstWord(itemKindWords(it.Kind))
 	}
-	return `<li class="flex flex-col gap-1 py-3" data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) + `">` +
-		entryHead(title, it.At, false) + fromScheduleHTML(it) + entryFoot(link, itemSheet("timeline-working-"+id+"-info", it)) + `</li>`
+	return activityCardHTML(activityCard{id: "working-" + id, attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) + `"`,
+		kind: "Now", title: title, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
+}
+
+// feedKindWords is a finished item's badge: Schedule for an item a schedule
+// queued, else Work.
+func feedKindWords(it builtin.ActivityItem) string {
+	if it.Schedule != "" {
+		return "Schedule"
+	}
+	return "Work"
 }
 
 // fromScheduleHTML is an item entry's "From schedule <name>" line, "" for an
@@ -464,8 +500,10 @@ func charterEditEntryHTML(e builtin.CharterEdit) string {
 	if e.Version <= 1 {
 		title = "Its instructions were written"
 	}
-	return `<li class="flex flex-col gap-1 py-3" data-timeline-entry="instructions" data-timeline-version="` + strconv.Itoa(e.Version) + `">` +
-		entryHead(title, e.At, false) + `</li>`
+	v := strconv.Itoa(e.Version)
+	return activityCardHTML(activityCard{id: "charter-" + v, attrs: `data-timeline-entry="instructions" data-timeline-version="` + v + `"`, kind: "Instructions",
+		title: title, at: e.At, sheet: ui.InfoSheet{ID: "timeline-charter-" + v + "-info", Label: "Details of this entry", Heading: "Details",
+			Lead: "What muster records for it:", Code: "charter_version " + v}})
 }
 
 // itemSheet is an item entry's ⓘ: its ids in the store's own terms.

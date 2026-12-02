@@ -603,12 +603,14 @@ func TestAChiefMessageIsItsOwnersChatTurnCountedNeverHeld(t *testing.T) {
 		t.Fatalf("the turn: %+v; want one turn of user 1's chat (%s), marked as the chief's", sent, tOperatorLane)
 	}
 	chat := chatSection(w.officerPage())
-	for _, want := range []string{`data-chat-message="chief"`, ">Your chief</span>", ">" + msg + "</p>", ">One draft waits on your owner."} {
+	// The Chat tab's standard log (officer_chat_tab.go): the chief's turn is a
+	// bubble labelled "Your chief", never the person's unlabelled one.
+	for _, want := range []string{`data-bubble="user"`, `data-typed-by="" class="mb-1 text-xs font-medium text-fg2">Your chief</div>`, msg, "One draft waits on your owner."} {
 		if !strings.Contains(chat, want) {
 			t.Errorf("the chat lacks %q\n%.1500s", want, chat)
 		}
 	}
-	if strings.Contains(chat, `data-chat-message="user"`) || strings.Contains(chat, "[muster] Your owner's chief") {
+	if strings.Count(chat, `data-bubble="user"`) != strings.Count(chat, ">Your chief</div>") || strings.Contains(chat, "[muster] Your owner's chief") {
 		t.Errorf("the chat draws the chief's message as the person's, or its mark:\n%.1500s", chat)
 	}
 	var reqs int64

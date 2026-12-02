@@ -268,7 +268,7 @@ func TestAnEntryWhoseDraftDidNotGoShowsIt(t *testing.T) {
 		t.Fatalf("after its draft failed the entry is %s; want %s", st, plugins.ContentStateFailed)
 	}
 	page := w.do("GET", officersPagePath+"/"+builtinOfficerID, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
-	if !strings.Contains(page, `data-content-state="`+plugins.ContentStateFailed+`"`) || !strings.Contains(page, "approved, then failed: not sent") {
+	if !strings.Contains(page, `data-content-state="`+plugins.ContentStateFailed+`"`) || !strings.Contains(page, "Approved, then failed: not sent") {
 		t.Error("the officer's Content section does not say the entry's draft failed")
 	}
 }

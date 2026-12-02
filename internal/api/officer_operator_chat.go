@@ -384,88 +384,7 @@ func (s *Server) operatorChatInstance(ctx context.Context, lanes officerChatLane
 	return n, nil
 }
 
-// --- the page ----------------------------------------------------------------------
-
-// chatEntry is one line of the chat as the page draws it: a message or a card.
-type chatEntry struct {
-	at   time.Time
-	html string
-}
-
-// officerChatHTML is the chat section of officer v's page for the viewer, ""
-// when they cannot chat with it (not a manager of it, or it is not a builtin
-// pod officer).
-func (s *Server) officerChatHTML(r *http.Request, sc officerScope, v declaredOfficerView) string {
-	esc := html.EscapeString
-	ctx := r.Context()
-	if !sc.Manage || v.Backend != officers.BackendBuiltin || s.officerRT == nil {
-		return ""
-	}
-	name := v.Name
-	if name == "" {
-		name = v.ID
-	}
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>`)
-	o, why, ok := s.operatorChatOfficer(sc.Owner, v.ID)
-	if !ok {
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-unavailable>` + esc(why) + `</p></section>`)
-		return b.String()
-	}
-	uid := authz.MustFrom(ctx).UserID
-	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
-	entries := s.chatMessageEntries(ctx, o, chatID, name)
-	cards, err := s.officerStore.ChatCards(ctx, sc.Owner, v.ID, operatorChatCardsShown)
-	if err != nil {
-		s.logger.Printf("officers: read user %d's confirm cards with %s: %v", uid, v.ID, err)
-	}
-	for _, c := range cards {
-		entries = append(entries, chatEntry{at: c.CreatedAt, html: s.chatCardHTML(ctx, sc, c)})
-	}
-	sortChatEntries(entries)
-	if len(entries) == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-empty>Ask it what it is doing, what waits on you, or to get something ready for you to approve. It answers here, and it can read and act on its own work.</p>`)
-	} else {
-		b.WriteString(`<ol class="flex flex-col gap-2" data-chat-log>`)
-		for _, e := range entries {
-			b.WriteString(e.html)
-		}
-		b.WriteString(`</ol>`)
-	}
-	if t, ok := s.officerChats.get(operatorChatKey(o, chatID)); ok {
-		switch {
-		case t.running:
-			b.WriteString(`<p class="text-sm text-fg2" role="status" data-chat-working>Answering… (reload to see its reply)</p>`)
-		case t.failed != "":
-			b.WriteString(`<p class="text-sm text-st-error-fg" role="status" data-chat-failed>` + esc(t.failed) + `</p>`)
-		}
-	}
-	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/chat") + `" class="flex flex-col gap-2" data-chat-form>` + sc.ownerField() + `
-<label for="officer-chat-message" class="sr-only">Message to ` + esc(name) + `</label>
-<textarea id="officer-chat-message" name="message" rows="3" maxlength="` + strconv.Itoa(operatorChatMaxRunes) + `" class="` + adminInput + `" placeholder="Message ` + esc(name) + `"></textarea>
-<button type="submit" class="` + adminButton + `">Send</button></form></section>`)
-	return b.String()
-}
-
-// chatMessageEntries is the chat's newest messages as entries: the person's
-// words (the first turn's header cut off) and the officer's replies.
-func (s *Server) chatMessageEntries(ctx context.Context, o officers.Officer, chatID, name string) []chatEntry {
-	esc := html.EscapeString
-	var out []chatEntry
-	for _, m := range s.operatorChatMessages(ctx, o, chatID, operatorChatShown) {
-		who, cls, mark := name, "self-start bg-s2", "assistant"
-		switch {
-		case m.FromChief:
-			who, cls, mark = "Your chief", "self-end bg-accent/15", "chief"
-		case m.Role == "user":
-			who, cls, mark = "You", "self-end bg-accent/15", "user"
-		}
-		out = append(out, chatEntry{at: m.At, html: `<li class="flex max-w-[90%] flex-col gap-1 rounded-xl px-3 py-2 ` + cls + `" data-chat-message="` + mark + `">` +
-			`<span class="text-xs font-semibold text-fg2">` + esc(who) + `</span>` +
-			`<p class="whitespace-pre-wrap break-words text-sm text-fg">` + esc(textscreen.VisibleEscape(m.Text)) + `</p></li>`})
-	}
-	return out
-}
+// --- the page: its Chat tab is officer_chat_tab.go ------------------------------
 
 // chiefChatMark heads a turn the chief sent into its owner's chat with an
 // officer (chief_officer_message): the officer reads who wrote it, and the
@@ -483,29 +402,41 @@ type operatorChatMessage struct {
 	At        time.Time `json:"at"`
 }
 
-// operatorChatMessages is the newest messages (at most limit) of chat chatID
-// with o, oldest first; none when it has no session on one of o's own
-// instances.
-func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, chatID string, limit int) []operatorChatMessage {
+// operatorChatSession is chat chatID with o: its session, which must be on
+// one of o's OWN instances, that instance's agent, and the context to read
+// it in (o's owner's officer principal). ok false when it has none (logged
+// when it could not be read).
+func (s *Server) operatorChatSession(ctx context.Context, o officers.Officer, chatID string) (agents.ChatSession, agents.Agent, context.Context, bool) {
 	st, ok := s.ext.Agents.(agents.OfficerChatStore)
 	if !ok {
-		return nil
+		return agents.ChatSession{}, agents.Agent{}, nil, false
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)
 	sess, err := st.SessionByKeyAnyAgent(octx, officers.ChatSessionKey(chatID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return agents.ChatSession{}, agents.Agent{}, nil, false
 	}
 	if err != nil {
 		s.logger.Printf("officers: %s: read chat %s: %v", o.ID, chatID, err)
-		return nil
+		return agents.ChatSession{}, agents.Agent{}, nil, false
 	}
 	// 🔴 ONLY A SESSION ON ONE OF o's OWN INSTANCES IS ITS CHAT.
 	a, err := s.ext.Agents.Get(octx, sess.AgentID)
 	if err != nil {
-		return nil
+		return agents.ChatSession{}, agents.Agent{}, nil, false
 	}
 	if oo, _, ok := s.officerOf(a); !ok || oo.Owner != o.Owner || oo.ID != o.ID {
+		return agents.ChatSession{}, agents.Agent{}, nil, false
+	}
+	return sess, a, octx, true
+}
+
+// operatorChatMessages is the newest messages (at most limit) of chat chatID
+// with o, oldest first; none when it has no session on one of o's own
+// instances.
+func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, chatID string, limit int) []operatorChatMessage {
+	sess, _, octx, ok := s.operatorChatSession(ctx, o, chatID)
+	if !ok {
 		return nil
 	}
 	msgs, err := s.ext.Agents.ListRecentChatMessages(octx, sess.ID, limit)
@@ -534,16 +465,6 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		out = append(out, msg)
 	}
 	return out
-}
-
-// sortChatEntries orders entries oldest first (stable: a message and a card
-// of the same instant keep their order).
-func sortChatEntries(es []chatEntry) {
-	for i := 1; i < len(es); i++ {
-		for j := i; j > 0 && es[j].at.Before(es[j-1].at); j-- {
-			es[j], es[j-1] = es[j-1], es[j]
-		}
-	}
 }
 
 // chatCardHTML draws confirm card c: what it is for, the exact text and media
@@ -660,12 +581,6 @@ func (s *Server) chatCardHTML(ctx context.Context, sc officerScope, c builtin.Ch
 	}
 	b.WriteString(`</li>`)
 	return b.String()
-}
-
-// officerChatHasOpenCard reports whether the chat section draws an Approve
-// (the page then carries the step-up dialog).
-func officerChatHasOpenCard(section string) bool {
-	return strings.Contains(section, "data-chat-card-approve")
 }
 
 // --- the card's decision ---------------------------------------------------------

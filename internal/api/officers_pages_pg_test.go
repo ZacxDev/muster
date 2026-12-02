@@ -217,6 +217,9 @@ func TestAnotherOwnerCannotReadOrChangeAnOfficer(t *testing.T) {
 		// The Instructions section's Save and Save and refresh.
 		{http.MethodPost, "/charter", url.Values{"charter": {"another owner's words"}}},
 		{http.MethodPost, "/charter", url.Values{"charter": {"another owner's words"}, "refresh": {"1"}}},
+		// Its daily limit and its Chat tab's log (the officer page's tabs).
+		{http.MethodPost, "/daily-limit", url.Values{"daily_usd": {"3"}}},
+		{http.MethodGet, "/chat-log", nil},
 	}
 	for _, c := range routes {
 		for _, q := range []string{"", "?owner=1"} {

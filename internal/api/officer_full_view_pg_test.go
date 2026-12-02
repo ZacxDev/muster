@@ -108,7 +108,7 @@ func TestTheHeadShowsItsTitleAndItsCharterSummary(t *testing.T) {
 
 	// The charter block: collapsed, editable, and says who shares it.
 	sec := charterSection(t, get())
-	for _, want := range []string{`<details class="flex flex-col gap-3" data-charter-body>`, `data-charter-input>`, `data-charter-shared="2"`} {
+	for _, want := range []string{`<details class="group flex min-w-0 flex-col gap-3" data-charter-body>`, `data-charter-input>`, `data-charter-shared="2"`} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the Instructions block lacks %q", want)
 		}
@@ -153,7 +153,7 @@ func TestHowItRunsSaysEachScheduleInWordsAndWhatElseWokeIt(t *testing.T) {
 	}
 	sec := section(r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String(), "officer-schedules", "</section>")
 	top := visibleText(sec)
-	for _, want := range []string{"How it runs", "Weekdays at 09:00 UTC", "Every 15 minutes", "has not run yet", "Only its schedules wake it: nothing else has in the last 30 days."} {
+	for _, want := range []string{"How it runs", "Weekdays at 09:00 UTC", "Every 15 minutes", "Has not run yet", "Only its schedules wake it: nothing else has in the last 30 days."} {
 		if !strings.Contains(top, want) {
 			t.Errorf("How it runs does not say %q:\n%s", want, top)
 		}

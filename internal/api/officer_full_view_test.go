@@ -1,12 +1,14 @@
 package api
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // The officer full view's pure rules: what the head says of a summary, where
@@ -130,23 +132,50 @@ func TestCutFeedPage(t *testing.T) {
 	}
 }
 
-// TestScheduleRowSaysItInWords: a schedule's row is its words, next and last
-// fire; its cron only behind the ⓘ; a switched-off one says so.
+// TestScheduleRowSaysItInWords: a schedule's time line is its words and next
+// fire, and under it what the schedule does and its last run; its cron only
+// behind the ⓘ; a switched-off one says so.
 func TestScheduleRowSaysItInWords(t *testing.T) {
 	next := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 	last := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	row := scheduleRowHTML(officerScope{Owner: 1}, "scout:alpha", builtin.Schedule{Name: "morning", Cron: "0 9 * * 1-5", Kind: "scheduled.pass",
-		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}, false)
+	row := scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "morning", Cron: "0 9 * * 1-5", Kind: "scheduled.pass",
+		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}}, false)
 	top := visibleText(row)
-	if !strings.Contains(top, "Weekdays at 09:00 UTC") || !strings.Contains(top, "Next 2026-11-23 09:00 UTC · last ran 2026-11-20 09:00 UTC") || strings.Contains(top, "1-5") {
-		t.Fatalf("the row's top layer: %s", top)
+	for _, want := range []string{"Weekdays at 09:00 UTC", "Next 2026-11-23 09:00 UTC", "Its morning run", "Last ran 2026-11-20 09:00 UTC"} {
+		if !strings.Contains(top, want) {
+			t.Errorf("the row's top layer lacks %q: %s", want, top)
+		}
+	}
+	if strings.Contains(top, "1-5") {
+		t.Fatalf("the cron is in the top layer: %s", top)
 	}
 	if !strings.Contains(row, "cron 0 9 * * 1-5 (UTC)") || strings.Contains(row, "/delete") {
 		t.Fatalf("the row's ⓘ lacks the cron, or a read-only row draws Delete")
 	}
-	off := visibleText(scheduleRowHTML(officerScope{Owner: 1}, "scout:alpha", builtin.Schedule{Name: "x", Cron: "*/7 * * * *", Enabled: false}, true))
+	off := visibleText(scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "x", Cron: "*/7 * * * *", Enabled: false}}, true))
 	if !strings.Contains(off, "On a custom timetable (UTC)") || !strings.Contains(off, "Switched off · has not run yet") || !strings.Contains(off, "Delete") {
 		t.Fatalf("a switched-off custom schedule: %s", off)
+	}
+}
+
+// TestScheduleDoesWords pins what a schedule is said to do, with names no
+// constant of the code spells: a venue its name or payload names, the
+// wizard's own "pass", else its name as words.
+func TestScheduleDoesWords(t *testing.T) {
+	for _, c := range []struct {
+		sch  builtin.Schedule
+		want string
+	}{
+		{builtin.Schedule{Name: "pass-instagram"}, "Posts to Instagram"},
+		{builtin.Schedule{Name: "evening_facebook_slot"}, "Posts to Facebook"},
+		{builtin.Schedule{Name: "nightly", Payload: []byte(`{"venue":"reddit"}`)}, "Posts to Reddit"},
+		{builtin.Schedule{Name: "pass"}, "Its regular work"},
+		{builtin.Schedule{Name: "weekly-digest"}, "Its weekly digest run"},
+		{builtin.Schedule{Name: "xenial-sweep"}, "Its xenial sweep run"},
+	} {
+		if got := scheduleDoesWords(c.sch); got != c.want {
+			t.Errorf("%q: %q, want %q", c.sch.Name, got, c.want)
+		}
 	}
 }
 
@@ -166,6 +195,45 @@ func TestSchedulePresetsReadAsTheirScheduleWill(t *testing.T) {
 	for _, p := range schedulePresets {
 		if got := presetLabel(p.Cron); got != want[p.Key] {
 			t.Errorf("preset %s (%s) reads %q, want %q", p.Key, p.Cron, got, want[p.Key])
+		}
+	}
+}
+
+// TestAnActivityRowIsACardThatOpensItsDetail (f): a finished item is a card
+// (its kind, its title, its first lines) that opens a sheet holding the WHOLE
+// summary, where it came from and its ids behind the ⓘ; a sent post's sheet
+// holds the whole text and See the post. Texts are long enough that a card
+// could not hold them whole.
+func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
+	long := strings.Repeat("It read the queue and labelled one more item. ", 20) + "The last sentence only the detail shows."
+	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
+	row := itemEntryHTML(builtin.ActivityItem{ID: 4242, Kind: "scheduled.pass", SubjectKey: "scheduled-morning", Status: "done", Outcome: "done",
+		Summary: long, Schedule: "morning", At: at, Event: builtin.EventFinished}, true)
+	card := regexp.MustCompile(`(?s)<button type="button" popovertarget="([^"]+)"[^>]*data-timeline-card>(.*?)</button>`).FindStringSubmatch(row)
+	if card == nil {
+		t.Fatalf("no card:\n%s", row)
+	}
+	sheet := regexp.MustCompile(`(?s)<div id="` + regexp.QuoteMeta(card[1]) + `" popover="auto".*</div>`).FindString(row)
+	if sheet == "" {
+		t.Fatalf("the card's popovertarget %q names no sheet:\n%s", card[1], row)
+	}
+	for _, want := range []string{"Schedule", "data-timeline-new", "data-timeline-title", "line-clamp-3"} {
+		if !strings.Contains(card[2], want) {
+			t.Errorf("the card lacks %q:\n%s", want, card[2])
+		}
+	}
+	if !strings.Contains(sheet, "The last sentence only the detail shows.</p>") || !strings.Contains(sheet, "From schedule morning") ||
+		!strings.Contains(sheet, "item 4242 · scheduled.pass · scheduled-morning") {
+		t.Errorf("the detail lacks the whole summary, its schedule or its ids:\n%s", sheet)
+	}
+	// A sent post: the whole text and See the post in its detail.
+	text := strings.Repeat("A long post about the spring sale. ", 12) + "Its closing line."
+	venue, kind := plugins.VenueX, plugins.TargetPost
+	sent := sentEntryHTML(plugins.Draft{ID: 77, Venue: &venue, TargetKind: &kind, Body: text, ExternalRef: "1234567890123", Status: plugins.DraftSent,
+		CreatedAt: at}, false, "")
+	for _, want := range []string{`data-timeline-card`, "Its closing line.</p>", "data-timeline-post-link", "See the post", "draft 77"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("the sent row lacks %q:\n%s", want, sent)
 		}
 	}
 }

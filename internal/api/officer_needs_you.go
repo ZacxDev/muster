@@ -380,6 +380,10 @@ func venueWords(v string) string {
 		return "X"
 	case plugins.VenueReddit:
 		return "Reddit"
+	case plugins.VenueInstagram:
+		return "Instagram"
+	case plugins.VenueFacebook:
+		return "Facebook"
 	}
 	return v
 }
@@ -809,6 +813,7 @@ func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declared
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-3 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="officer-run">`)
 	b.WriteString(officerSpendHTML(sp))
+	b.WriteString(dailyLimitHTML(ctx, sc, v, bud))
 	if controllable {
 		form := func(suffix, label, cls string) string {
 			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `">` + sc.ownerField() +

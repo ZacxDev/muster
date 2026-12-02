@@ -502,7 +502,8 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // page a notification opens).
 //
 // opts lay the page out: a *ui.NavApp (a phone app screen), navWide (the wide
-// column: a page of cards, the Asks page).
+// column: a page of cards, the Asks page), navFull (the full content width:
+// an officer's page).
 func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code int, title, entry string, secret bool, inner string, opts ...any) {
 	v := ui.NavDocumentView{Title: title, Entry: entry, Feat: s.navFeatures(r), Main: inner, Secret: secret}
 	for _, o := range opts {
@@ -511,6 +512,7 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 			v.App = o
 		case navLayout:
 			v.Wide = o == navWide
+			v.Full = o == navFull
 		}
 	}
 	writeDocumentHeaders(w, code)
@@ -520,10 +522,14 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 }
 
 // navLayout is a writeNavDocument option: navWide gives the page the wide
-// column on a desktop (ui.NavDocumentView.Wide).
+// column on a desktop (ui.NavDocumentView.Wide), navFull the full content
+// width (ui.NavDocumentView.Full: an officer's page).
 type navLayout int
 
-const navWide navLayout = 1
+const (
+	navWide navLayout = 1
+	navFull navLayout = 2
+)
 
 // writeDocumentHeaders is the header set both document writers send, then the
 // status.

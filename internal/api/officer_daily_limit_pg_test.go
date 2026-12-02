@@ -68,7 +68,7 @@ func TestTheDailyLimitIsSavedValidatedAndTheOwnersOwn(t *testing.T) {
 		}
 	}
 	// Another user: the officer-not-found answer, nothing written.
-	if rec := r.page(t, 2, http.MethodPost, path, url.Values{"daily_usd": {"9"}}); rec.Code != http.StatusNotFound {
+	if rec := r.page(t, declOther, http.MethodPost, path, url.Values{"daily_usd": {"9"}}); rec.Code != http.StatusNotFound {
 		t.Errorf("another user's POST: %d, want 404", rec.Code)
 	}
 	if got := storedLimit(t, r, rdA); got != "4.25" {
