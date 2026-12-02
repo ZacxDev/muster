@@ -2275,11 +2275,16 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	page.WriteString(top.String())
 	page.WriteString(officerTabsHTML(r, map[string]string{officerTabOverview: b.String(), officerTabContent: content,
 		officerTabActivity: activity, officerTabChat: chat}))
-	if len(needs.drafts) > 0 || chatOn {
+	switch {
+	case len(needs.drafts) > 0 || chatOn:
 		// The Approve's "Confirm it's you" dialog and form script — the Asks
 		// page's own (draftStepUpHTML), for a draft in Needs you and a confirm
-		// card in the chat; the server checks it either way.
+		// card in the chat; the server checks it either way. The daily
+		// limit's forms carry their own sentence (data-step-up-why).
 		page.WriteString(s.draftStepUpHTML(r))
+	case dailyLimitEditable(ctx, sc, v):
+		// The same dialog for a raise of the daily limit alone.
+		page.WriteString(s.stepUpFormsHTML(r, DailyLimitStepUpWhy()))
 	}
 	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`, navFull)
 }

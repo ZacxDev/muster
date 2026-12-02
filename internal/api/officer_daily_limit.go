@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -33,6 +34,10 @@ import (
 // origin, CSRF) and again here by Via, exactly as Raise for today. A team's
 // change is in its audit log (auditTeam); a person's, in audit_log in the same
 // transaction as the change (builtin.Store.SetDailyLimit).
+//
+// 🔴 A RAISE, OR NO LIMIT, NEEDS A FRESH SIGN-IN (dailyLimitRaises): the
+// step-up every approval needs (stepup.Fresh; the page's "Confirm it's you"
+// dialog, stepUpFormsHTML). Lowering it does not.
 //
 // 🔴 NOT ON A HOST OFFICER: its spend is not booked (no pod), so a limit
 // would never be reached, and the declaration refuses daily_budget_usd there
@@ -56,6 +61,15 @@ const DailyLimitHostRefusal = "It runs on one of your machines, where its spendi
 
 // DailyLimitEditorsOnly is the refusal of anyone who may not change it.
 const DailyLimitEditorsOnly = "Only its owner, or a manager of its team, changes its daily limit."
+
+// DailyLimitStepUp refuses, on a stale sign-in, a change that lets an officer
+// spend more (dailyLimitRaises), and DailyLimitStepUpWhy is the confirm
+// dialog's sentence.
+const DailyLimitStepUp = "Raising its daily limit, or removing it, needs a recent sign-in. Confirm it's you, then save it again."
+
+func DailyLimitStepUpWhy() string {
+	return "Raising an officer's daily limit, or removing it, needs a sign-in from the last " + stepup.WindowText() + "."
+}
 
 // dailyLimitAllowed reports whether ctx's principal may change the daily limit
 // of an officer in scope sc: its owner, or a manager of its team, signed in
@@ -83,6 +97,25 @@ func parseDailyLimit(raw string) (float64, string, bool) {
 		return 0, "A daily limit is between $0 and " + navUSDWords(officers.MaxLLMDailyBudgetUSD) + " (0 is no limit).", false
 	}
 	return math.Round(v*100) / 100, "", true
+}
+
+// dailyLimitRaises reports whether setting the page's limit to next (nil:
+// clear it, back to the declared one) lets the officer spend more than bud,
+// what holds it now: its standing limit (without today's raise) goes up, or
+// becomes none (0) — a raise of the standing limit is the only way the
+// effective one (officers.Officer.DailyBudget, today's raise over it) can go
+// up. 0 needs it even when there is no limit already (nothing changes; the
+// simple rule). An unreadable stored limit is a raise (fail closed: the
+// limit it would replace is not known).
+func dailyLimitRaises(bud officerBudget, next *float64) bool {
+	if bud.unreadable {
+		return true
+	}
+	after := bud.declared
+	if next != nil {
+		after = *next
+	}
+	return after == 0 || (bud.limit > 0 && after > bud.limit)
 }
 
 // handleOfficerDailyLimit is POST /officers/{officer}/daily-limit.
@@ -121,6 +154,18 @@ func (s *Server) handleOfficerDailyLimit(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		usd, notice = &val, "limit-saved"
+	}
+	// 🔴 A CHANGE THAT LETS IT SPEND MORE NEEDS A FRESH SIGN-IN (the same
+	// step-up as a draft's Approve: stepup.Fresh, 403 + X-Muster-Step-Up, the
+	// page's "Confirm it's you" dialog); lowering it does not.
+	if dailyLimitRaises(s.officerBudgetOf(ctx, sc.Owner, id, s.officerNow()), usd) && !stepup.Fresh(ctx, s.stepUpNow()) {
+		if isDocumentNavigation(r) {
+			w.Header().Set("X-Muster-Step-Up", "required")
+			s.renderOfficerDetail(w, r, sc, id, http.StatusForbidden, DailyLimitStepUp)
+			return
+		}
+		refuseStale(w)
+		return
 	}
 	p := authz.MustFrom(ctx)
 	if err := s.officerStore.SetDailyLimit(ctx, sc.Owner, id, usd, string(p.Via), !sc.Team); err != nil {
@@ -164,9 +209,6 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 		return `<p class="text-sm text-fg2" id="officer-daily-limit" data-daily-limit="host">` + esc(DailyLimitHostRefusal) + `</p>`
 	}
 	limit := bud.limit
-	if !bud.known && bud.set != nil {
-		limit = *bud.set
-	}
 	words := "No daily limit"
 	if limit > 0 {
 		words = "Daily limit: " + navUSDWords(limit)
@@ -193,8 +235,18 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 	if limit > 0 {
 		value = strconv.FormatFloat(limit, 'f', -1, 64)
 	}
+	// A raise, or no limit, asks "Confirm it's you" on a stale sign-in
+	// (dailyLimitRaises): the amount form is marked a step-up form only when
+	// the typed amount is one (dailyLimitScript); Clear is, when going back
+	// to the declared limit is.
+	why := ` data-step-up-why="` + esc(DailyLimitStepUpWhy()) + `"`
+	clearGate := ""
+	if dailyLimitRaises(bud, nil) {
+		clearGate = ` data-step-up-form` + why
+	}
 	b.WriteString(`<details data-daily-limit-edit><summary class="` + ui.OfficerDisclosureClass + `">Edit</summary>` +
-		`<form method="POST" action="` + action + `" class="flex flex-col gap-2 pb-1" data-daily-limit-form>` + sc.ownerField() +
+		`<form method="POST" action="` + action + `" class="flex flex-col gap-2 pb-1" data-daily-limit-form data-daily-limit-now="` +
+		strconv.FormatFloat(limit, 'f', -1, 64) + `"` + why + `>` + sc.ownerField() +
 		`<label for="officer-daily-limit-input" class="text-sm text-fg">Most it may spend in a day, in dollars <span class="text-fg2">(0 is no limit)</span></label>` +
 		`<div class="flex flex-wrap items-center gap-2"><input id="officer-daily-limit-input" name="` + dailyLimitField + `" type="number" inputmode="decimal" min="0" max="` +
 		strconv.FormatFloat(officers.MaxLLMDailyBudgetUSD, 'f', -1, 64) + `" step="0.01" required value="` + esc(value) + `" class="` + ui.OfficerLimitInputClass + `">` +
@@ -205,9 +257,37 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 		if bud.declared > 0 {
 			label = "Go back to the declared " + navUSDWords(bud.declared)
 		}
-		b.WriteString(`<form method="POST" action="` + action + `" data-daily-limit-clear>` + sc.ownerField() +
+		b.WriteString(`<form method="POST" action="` + action + `" data-daily-limit-clear` + clearGate + `>` + sc.ownerField() +
 			`<input type="hidden" name="` + dailyLimitClear + `" value="1"><button type="submit" class="` + adminQuiet + ` ` + ui.OfficerRowButtonClass + `">` + esc(label) + `</button></form>`)
 	}
-	b.WriteString(`</details></div>`)
+	b.WriteString(`</details></div>` + dailyLimitScript)
 	return b.String()
 }
+
+// dailyLimitEditable reports whether v's page draws the daily limit's Edit
+// for ctx's principal (dailyLimitHTML), and so its "Confirm it's you" dialog.
+func dailyLimitEditable(ctx context.Context, sc officerScope, v declaredOfficerView) bool {
+	return v.Backend == officers.BackendBuiltin && !officerOnHost(v) && dailyLimitAllowed(ctx, sc)
+}
+
+// dailyLimitScript marks the amount form a step-up form (ui.StepUpFormScript
+// asks "Confirm it's you" before it submits on a stale sign-in) only while the
+// typed amount is a raise over today's standing limit (data-daily-limit-now)
+// or 0 — dailyLimitRaises' rule, which the server checks either way. It runs
+// on the form's own submit, before the document's listener reads the mark.
+const dailyLimitScript = `<script>
+(function () {
+  var f = document.querySelector('form[data-daily-limit-form]');
+  if (!f || f.musterLimitGate) return;
+  f.musterLimitGate = true;
+  function mark() {
+    var now = parseFloat(f.getAttribute('data-daily-limit-now'));
+    var v = parseFloat(String(f.elements['` + dailyLimitField + `'].value).replace('$', ''));
+    var up = !isNaN(v) && (v === 0 || (now > 0 && v > now));
+    if (up) f.setAttribute('data-step-up-form', ''); else f.removeAttribute('data-step-up-form');
+  }
+  f.addEventListener('input', mark);
+  f.addEventListener('submit', mark);
+  mark();
+})();
+</script>`

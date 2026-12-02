@@ -48,6 +48,7 @@ var stepUpChannels = map[string]stepUpChannel{
 	"plugin_drafts.go:decideDraft":                        {how: "form", proof: "e2e/tests/plugins.spec.ts"},
 	"session_wake.go:wakeRetryStale":                      {how: "form", proof: "TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn"},
 	"officer_operator_chat.go:handleOfficerChatCard":      {how: "form", proof: "TestAConfirmCardApprovalNeedsARecentSignIn"}, // the officer page draws draftStepUpHTML with an open card
+	"officer_daily_limit.go:handleOfficerDailyLimit":      {how: "form", proof: "TestRaisingTheDailyLimitNeedsAFreshSignIn"},  // a raise or no limit only; the officer page draws the dialog with the limit's Edit
 	"signin_app.go:handleAppSignInDecide":                 {how: "form", proof: "TestAppSignInApprovalNeedsAFreshSignIn"},
 	"plugin_pairing.go:decidePairForm":                    {how: "form", proof: "TestThePluginsPagePairingApproveConfirmsInPlace"},
 	"team_admin.go:handleAgentRotateCredentials":          {how: "form", proof: "TestTheAgentPageOffersRotateCredentialsToThoseWhoMayRotate"},

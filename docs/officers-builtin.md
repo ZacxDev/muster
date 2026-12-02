@@ -253,7 +253,13 @@ decided right there:
   daily limit. Under the bar, **Daily limit: $Y** with **Edit**: its owner,
   or a manager of its team, sets the most it may spend in a UTC day, from
   $0 (no limit) to $1,000, and it applies from its next check, within a
-  minute. A limit set here **takes precedence over the declared
+  minute. **Raising it, or setting 0 (no limit), needs a recent sign-in**:
+  any change that lets it spend more than its current limit — a higher
+  amount, 0, or going back to a higher declared one — asks "Confirm it's
+  you" (the same step-up as approving a draft) when the sign-in is older
+  than the step-up window, and a stale save is refused on the officer's
+  page and stores nothing. Lowering it needs no fresh sign-in. A limit
+  that cannot be read counts as a raise. A limit set here **takes precedence over the declared
   `daily_budget_usd`** ([Daily budget and routine
   batching](#daily-budget-and-routine-batching)), lower or higher, until
   you choose **Go back to the declared $Y** (or **Remove the limit you
@@ -1303,7 +1309,11 @@ enqueues as the owner):
   (`officer_items.origin = 'owner'`). Items from plugins, schedules and
   muster's own follow-ups wait for the next day. The owner is told once per
   UTC day, on the attention channel, when the cap is reached, and likewise
-  when the spend cannot be read (treated as spent for that pass).
+  when the spend cannot be read (treated as spent for that pass). When the
+  limit stored on its page cannot be read, an officer declared with a budget
+  is held for that pass (a lower limit may be stored); one declared with none
+  is not held, so a limit set on the page of such an officer is not enforced
+  for the passes that read fails.
 - The cap stops **wakes**; it does not end a turn. An instance holding a claim
   when the cap is reached finishes it, and the spend is only as fresh as the
   usage collector's last push (every 10 minutes), so the day's total can end up

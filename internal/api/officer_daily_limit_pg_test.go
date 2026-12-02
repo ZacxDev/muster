@@ -3,13 +3,17 @@ package api
 import (
 	"context"
 	"database/sql"
+	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -105,5 +109,90 @@ func TestAHostOfficerHasNoDailyLimitToSet(t *testing.T) {
 	}
 	if got := storedLimit(t, r, declID); got != "NULL" {
 		t.Fatalf("the refused limit was stored: %s", got)
+	}
+}
+
+// stalePage is declRig.page on a STALE sign-in (older than stepup.Window).
+func (r *declRig) stalePage(t *testing.T, uid int64, method, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+	req.Host = "muster.test"
+	req.Header.Set("Cookie", staleCookieFor(r.s))
+	req.Header.Set("Origin", "http://muster.test")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set(pageUserHeader, strconv.FormatInt(uid, 10))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestRaisingTheDailyLimitNeedsAFreshSignIn: declared $10, set to $4.25. On a
+// STALE sign-in, lowering it to $3.10 is saved; raising it to $7.60, setting
+// 0 (no limit) and clearing it (back to the declared $10) are each refused
+// 403 with the step-up header, on the officer's own page, in plain words,
+// and store nothing. On a fresh sign-in the raise to $7.60 is saved. The page
+// draws the confirm dialog, marks Clear (a raise from $7.60 to $10) as a
+// step-up form, and gives the amount form today's limit to compare against.
+func TestRaisingTheDailyLimitNeedsAFreshSignIn(t *testing.T) {
+	r := rdRig(t)
+	path := "/officers/" + rdA + "/daily-limit"
+	if rec := r.page(t, 1, http.MethodPost, path, url.Values{"daily_usd": {"4.25"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("seed $4.25: %d", rec.Code)
+	}
+	if rec := r.stalePage(t, 1, http.MethodPost, path, url.Values{"daily_usd": {"3.10"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("a stale LOWER to $3.10: %d, want 303 (lowering needs no fresh sign-in)\n%.1500s", rec.Code, rec.Body.String())
+	}
+	if got := storedLimit(t, r, rdA); got != "3.1" {
+		t.Fatalf("the stale lower stored %s, want 3.1", got)
+	}
+	for name, form := range map[string]url.Values{
+		"raise to $7.60": {"daily_usd": {"7.60"}},
+		"no limit (0)":   {"daily_usd": {"0"}},
+		"clear to $10":   {"clear": {"1"}},
+	} {
+		rec := r.stalePage(t, 1, http.MethodPost, path, form)
+		body := rec.Body.String()
+		if rec.Code != http.StatusForbidden || rec.Header().Get("X-Muster-Step-Up") != "required" {
+			t.Errorf("a stale %s: %d (step-up header %q), want 403 asking for a fresh sign-in", name, rec.Code, rec.Header().Get("X-Muster-Step-Up"))
+		}
+		if !strings.Contains(body, html.EscapeString(DailyLimitStepUp)) || !strings.Contains(body, `id="officer-daily-limit"`) {
+			t.Errorf("a stale %s is not refused on the officer's page in plain words:\n%.1500s", name, body)
+		}
+		if got := storedLimit(t, r, rdA); got != "3.1" {
+			t.Fatalf("a refused stale %s stored %s", name, got)
+		}
+	}
+	if rec := r.page(t, 1, http.MethodPost, path, url.Values{"daily_usd": {"7.60"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("a fresh raise to $7.60: %d", rec.Code)
+	}
+	if got := storedLimit(t, r, rdA); got != "7.6" {
+		t.Fatalf("the fresh raise stored %s, want 7.6", got)
+	}
+	page := r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String()
+	clear := regexp.MustCompile(`<form[^>]*data-daily-limit-clear[^>]*>`).FindString(page)
+	amount := regexp.MustCompile(`<form[^>]*data-daily-limit-form[^>]*>`).FindString(page)
+	if !strings.Contains(page, "musterStepUp") || !strings.Contains(clear, "data-step-up-form") || !strings.Contains(amount, `data-daily-limit-now="7.6"`) {
+		t.Errorf("the page lacks the dialog, a step-up Clear or the amount form's current limit:\nclear %q\namount %q", clear, amount)
+	}
+}
+
+// TestAStoppedOfficerShowsItsStoredLimit: an officer that is not running
+// (a pod officer on a server with no pods) still says the limit stored on
+// its page — never "No daily limit" because nothing runs.
+func TestAStoppedOfficerShowsItsStoredLimit(t *testing.T) {
+	r := newPageRig(t, declRigOpts{})
+	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"`+declID+`","charter":"c","runtime":"pod","mode":"shadow"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
+	}
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE officer_defs SET daily_limit_usd = 6.40 WHERE owner_id = 1 AND officer = $1`, declID)
+	page := r.page(t, 1, http.MethodGet, "/officers/"+declID, nil).Body.String()
+	if !strings.Contains(page, `id="officer-reason"`) {
+		t.Fatalf("control: the officer runs (no Not running line)")
+	}
+	sec := regexp.MustCompile(`(?s)<div[^>]*id="officer-daily-limit".*?</p>`).FindString(page)
+	if !strings.Contains(sec, `data-daily-limit="6.4"`) || !strings.Contains(sec, "Daily limit: $6.40") {
+		t.Fatalf("a stopped officer's limit line does not say its stored $6.40:\n%s", sec)
 	}
 }

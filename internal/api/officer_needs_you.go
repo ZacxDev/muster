@@ -615,14 +615,16 @@ func (s *Server) runningOfficer(owner int64, id string) (officers.Officer, bool)
 // officerBudgetOf is the daily budget owner's officer id is held to on now's
 // UTC day — officers.Officer.DailyBudget over what its owner stored (the
 // limit set on its page, today's raise), THE accessor the wake loop and the
-// claim read too — with what it was made of (officerBudget). Not known when
-// it does not run. An unreadable stored cap is drawn at the declared budget
-// (logged): the page only SAYS it, the claim holds it (fail closed).
+// claim read too — with what it was made of (officerBudget). An officer that
+// does not run is read too (what is stored over no declared budget), so its
+// page says the limit it will be held to; known says whether it runs. An
+// unreadable stored cap is drawn at the declared budget (logged, unreadable
+// set): the page only SAYS it, the claim holds it (fail closed).
 func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, now time.Time) officerBudget {
-	o, ok := s.runningOfficer(owner, id)
-	if !ok {
-		return officerBudget{}
-	}
+	// One that does not run is a page-declared officer (a MUSTER_OFFICERS one
+	// always runs), and a page declaration has no daily_budget_usd: its
+	// declared budget is none, and only what is stored can hold it.
+	o, running := s.runningOfficer(owner, id)
 	c, err := s.officerStore.DailyCapOf(ctx, owner, id, now)
 	if err != nil {
 		s.logger.Printf("officers: read %s's daily limit and raise for its page: %v", id, err)
@@ -630,20 +632,26 @@ func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, no
 	}
 	limit := o.RaiseStep(c)
 	today := o.DailyBudget(c)
-	return officerBudget{known: true, today: today, limit: limit, declared: o.DailyBudget(officers.DailyCap{}), set: c.Limit, raised: today > limit}
+	return officerBudget{known: running, today: today, limit: limit, declared: o.DailyBudget(officers.DailyCap{}), set: c.Limit,
+		raised: today > limit, raise: c.Raise, unreadable: err != nil}
 }
 
 // officerBudget is an officer's daily budget as its page says it.
 type officerBudget struct {
-	// known: it runs, so its budget is known.
+	// known: it runs (its budget is then the running declaration's; one that
+	// does not run is read from its stored declaration).
 	known bool
 	// today is the cap today (officers.Officer.DailyBudget); limit the same
 	// without today's raise; declared its daily_budget_usd as declared; set
 	// the limit set on its page (nil: none).
 	today, limit, declared float64
 	set                    *float64
-	// raised: today's cap is its owner's raise.
+	// raised: today's cap is its owner's raise; raise today's raise as stored.
 	raised bool
+	raise  float64
+	// unreadable: what its owner stored could not be read (the rest is then
+	// the declared budget alone).
+	unreadable bool
 }
 
 // officerSpentToday is owner's officer id's spend on now's UTC day (the
