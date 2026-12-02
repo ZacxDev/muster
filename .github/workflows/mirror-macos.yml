@@ -3,7 +3,8 @@ name: mirror-macos (advisory)
 # 🔴 ADVISORY: NOTHING WAITS ON THIS WORKFLOW. It is its own workflow, not a
 # job of ci.yml, so a macOS runner GitHub cannot supply (a capacity cancel) or
 # a red result here never makes ci's run, its publish-gate, main-red or the
-# release red: the release tool reads ci's runs only. The result still shows
+# release red: the release tool (devrc muster-ops) skips this workflow by
+# name, CI_ADVISORY_WORKFLOWS. The result still shows
 # on every pull request and every push to main.
 #
 # Local (on a Mac): go test -race ./internal/mirrorhost/... ./internal/cmd/host/...
