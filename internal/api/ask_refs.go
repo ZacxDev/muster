@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -290,7 +291,7 @@ func askRefsHTML(key string, cards []askRefCard) string {
 			state = `<strong>` + esc(askRefFinalLead) + `</strong>` + state
 		}
 		b.WriteString(`<li class="flex min-w-0 flex-col gap-1 rounded-xl bg-s1 px-3 py-2 ring-1 ring-line" data-ask-ref="` + esc(c.Kind) + `"` + final + `>`)
-		b.WriteString(`<span class="break-words text-sm font-semibold text-fg" data-ask-ref-title>` + esc(c.Title) + `</span>`)
+		b.WriteString(`<span class="break-words text-sm font-semibold text-fg" data-ask-ref-title>` + esc(textplain.Title(c.Title)) + `</span>`)
 		if c.Excerpt != "" {
 			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + esc(c.Excerpt) + `</span>`)
 		}
