@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -225,6 +226,73 @@ func TestTwoOwnersBurstsCoalesceSeparately(t *testing.T) {
 	}
 	if got := pusher.to(ep("eight")); len(got) != 1 || got[0].Title != "2 new comments" {
 		t.Fatalf("owner 8's comments: %+v", got)
+	}
+}
+
+// TestAnOpenDebounceWindowIsAnInFlightPush pins ownerBuffer's accounting: a
+// created or commented task's window holds a count on pushInFlight from the
+// moment it opens, so a wait that starts before its timer fires cannot return
+// early (the race: goNotify's Add on the timer's goroutine, at zero, while
+// WaitForPushes sat in Wait). WaitForPushes sends the open windows itself
+// instead of sitting them out, and a timer firing after that sends nothing.
+//
+// The timers here never fire on their own, so before the fix WaitForPushes
+// returned at once with nothing sent, and a bare pushInFlight.Wait returned
+// with both windows still open.
+func TestAnOpenDebounceWindowIsAnInFlightPush(t *testing.T) {
+	store := &memPush{}
+	claim(t, store, 7, ep("seven"))
+	pusher := &payloadPusher{}
+	s := eventServer(store, pusher)
+	timers := &manualTimers{}
+	s.taskCreateAfter, s.taskCommentAfter = timers.after, timers.after
+
+	s.notifyTaskCreated(notes.Note{ID: 31, OwnerID: 7, Body: "seven-created"})
+	s.notifyTaskCommented(notes.Note{ID: 32, OwnerID: 7}, notes.Comment{Author: "bot", Body: "seven-commented"})
+
+	// The bare wait: what a waiter that does not flush sees.
+	waited := make(chan struct{})
+	go func() {
+		s.pushInFlight.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("pushInFlight.Wait returned while two debounce windows were open: the windows are not counted as in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	done := make(chan struct{})
+	go func() {
+		s.WaitForPushes()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("WaitForPushes did not return with two debounce windows open: it sits them out instead of sending them")
+	}
+	<-waited
+	titles := func() []string {
+		var out []string
+		for _, p := range pusher.to(ep("seven")) {
+			out = append(out, p.Title)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if got, want := titles(), []string{"New comment on task #32", "New task"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after WaitForPushes owner 7 got %q; want %q", got, want)
+	}
+
+	// The windows' own timers fire late: they find nothing, send nothing and
+	// release nothing (a second Done would panic on a negative counter).
+	if n := timers.fireAll(); n != 2 {
+		t.Fatalf("%d debounce timers armed, want 2", n)
+	}
+	s.WaitForPushes()
+	if got := titles(); len(got) != 2 {
+		t.Fatalf("a timer firing after its window was sent pushed again: %q", got)
 	}
 }
 

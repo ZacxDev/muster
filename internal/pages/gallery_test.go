@@ -296,9 +296,10 @@ func TestAGallerysScriptIsTheSDKsOwn(t *testing.T) {
 	if strings.Count(sdk, "PARENT.postMessage(") != 1 {
 		t.Error("the SDK with a gallery posts to its parent something other than hello")
 	}
-	// Still exactly the SDK's own ways onto the port (send, scroll, viewer),
-	// and show() and load() from their own places only.
-	if strings.Count(sdk, "R(PM,port,") != 3 || strings.Count(sdk, "show();") != 2 || strings.Count(sdk, "load();") != 1 {
+	// Still exactly the SDK's own ways onto the port (send, scroll, viewer,
+	// a link's open, a field mic's toggle), and show() and load() from their
+	// own places only.
+	if strings.Count(sdk, "R(PM,port,") != 5 || strings.Count(sdk, "show();") != 2 || strings.Count(sdk, "load();") != 1 {
 		t.Errorf("the gallery posts on its own, or calls show/load: %d posts, %d show, %d load",
 			strings.Count(sdk, "R(PM,port,"), strings.Count(sdk, "show();"), strings.Count(sdk, "load();"))
 	}
@@ -334,7 +335,7 @@ func TestAGallerysScriptIsTheSDKsOwn(t *testing.T) {
 func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 	js := ShellScript("/s/TOKEN", false, false, "v3:logo", "v3:pick2")
 	for _, want := range []string{
-		`if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else relay(m);`,
+		`if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);`,
 		`function vMine(){var s=vState();return !!s&&s.musterViewer===1&&s.t===vTok&&vTok!=="";}`,
 		`if(vOpen)return;if(vClosing){vWant=true;return;}
   vTok=vId+":"+(++vN);var st={musterViewer:1,t:vTok};

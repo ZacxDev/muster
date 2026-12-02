@@ -256,10 +256,13 @@ whole session runs with permissions bypassed while it reads untrusted text
 public IPv4 address, so one injected `curl` could send either token anywhere.
 So the lock is derived from the bypass (`agentspec.ClaudeCodeSession.EgressLocked`):
 there is no setting that gives an officer the bypass without it, and no other
-agent gets it. The one agent that runs bypassed **without** the lock is the
-`claude-code` chief, by an explicit, enumerated exception
+agent gets it. Two kinds of agent run bypassed **without** the lock, each by an
+explicit, enumerated exception: the `claude-code` chief
 (`agentspec.ClaudeCodeSession.ChiefBypass`, refused for every other agent;
-[chief.md](chief.md#the-chief-runs-without-permission-prompts)).
+[chief.md](chief.md#the-chief-runs-without-permission-prompts)), and — only
+with `MUSTER_AGENT_CC_BYPASS_TASKS` on — an ordinary task agent
+(`agentspec.ClaudeCodeSession.TaskBypass`: unpooled, not the chief, not an
+officer instance; [configuration.md](configuration.md#muster-server-agent-provisioning)).
 
 On the Kubernetes driver, an officer instance's NetworkPolicy is the usual one
 **without the public rule and without the DNS rule**:
@@ -1561,8 +1564,41 @@ listing and again at dispatch):
 | `officer_pr_context` `{item_id, pr}` | **the judgement pool of `web-performance:*` officers only**: `GET /officers/{id}/prs/{pr}/context?item={item}` — what HQ holds about one PR of a compare range the item names (its release row, the release captain's notes, its review rounds and its why entries), as **attribution evidence only**, never a review verdict. HQ refuses a type without `pr_context_read` (403 `pr_context_read_off`) and a PR in no range of the officer's live items (404 `pr_not_visible`); a 404 with any other code is `pr_context_route_unavailable` (an HQ older than the route), never "not in range". Read-only; not a read of the item's read budget |
 | `officer_merge_pr` `{pr}`, `officer_tag_release` `{item_id?}`, `officer_rollout_status`, `officer_mark_ready` `{pr}` | **shipping officers only** (a `ship` block): GitHub and HQ reads, then a squash merge, a release tag or a draft → ready conversion made by muster — see [Shipping officers](#shipping-officers) |
 | `officer_post_draft` `{plugin, venue, target, body, media?, item_id?, context?, project?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer): no HQ call. Files an outbound draft for its owner to approve — see [Outbound drafts](#outbound-drafts-officer_post_draft) |
+| `officer_engagement_by_post` `{since?, venue?, limit?}` | **builtin officers whose type grants `contacts` only** (never an HQ officer), with `officer_contact_get`, `officer_contacts_list` and `officer_contact_note`: no HQ call. The engagement with each of its owner's posts, from its own contacts only: counts by kind, first and last event, the five most active handles; events not tied to a post in one row apart. Handles and counts only — see [People and outreach](officers-builtin.md#people-and-outreach) |
 | `officer_my_state` `{section?}`, `officer_confirm_card` `{draft_id \| batch_id}`, `officer_refusal_refile` `{item_id, when, at?}`, `officer_refusal_drop` `{item_id}` | **builtin pod officers only**: no HQ call. Its own state, and — in a chat with its owner on its page only — a confirm card for its owner to decide (a draft, a batch, or its page's Re-file or Drop of a refusal: the tools only propose) — see [Chat with it](officers-builtin.md#chat-with-it) |
+| `officer_page_publish` `{title, blocks}` | **every officer** (HQ or builtin, pod or host, either pool): no HQ call. Publishes the officer's ONE page — made on the first call, a new version on every later one, whichever of its instances calls — shown on its screen in muster. Rolling and quiet: no notification. See [Its page](#its-page-officer_page_publish) |
 | `officer_ci_logs` `{pr}` | **shipping officers with a `ci_logs` block only**: no HQ call. GitHub and Kubernetes reads by muster-server; the failed CI tasks of the officer's OWN pull request, with log excerpts — see [`officer_ci_logs {pr}`](#officer_ci_logs-pr) |
+
+### Its page (`officer_page_publish`)
+
+An officer may keep **one page**, its dashboard, and publish a new version of
+it each run. It is a [shareable page](pages.md#an-officers-page) like any an
+agent makes (the same blocks, html blocks included, in the same sandbox), but
+it belongs to the **officer**, not to the instance that published it: the
+first `officer_page_publish{title, blocks}` makes it, and every later call —
+from any of the officer's instances, a new one, a restarted one, a pod
+instance or a host one — adds the next version to the same page. Its screen
+in muster shows the newest version, right after its Instructions
+([An officer's page](officers-builtin.md#an-officers-page)).
+
+- **Asked for by the charter.** The tool is offered to every officer, and an
+  officer uses it when its instructions say so. A line such as *"At the end
+  of each run, publish your dashboard with officer_page_publish: open items
+  by priority, what you finished today, anything waiting on me."* is enough;
+  publish the whole page each time, never a change to it.
+- **Rolling.** It keeps its newest 1,000 versions and never refuses a
+  publish at that cap (a version someone answered stays).
+- **Quiet.** Publishing notifies nobody, the first time or after: the owner
+  reads it when they look.
+- **Only its own.** The page is found by the officer the calling instance
+  belongs to, never by an argument: naming another officer is refused, and an
+  agent that is no officer's instance is refused the tool. The other page
+  tools (`page_update` and the rest) still act only on pages their caller
+  made.
+- **Whose it is.** The officer's owner's: a person's, or a team's for a team
+  officer, which everyone on the team then reads.
+- Off with pages: on a server without [pages](pages.md#turning-it-on), the
+  tool is not listed and refuses.
 
 **Claiming the next item.** `officer_claim` with no `item_id` asks HQ for the
 next item (HQ's claim-next: the highest priority first, then the earliest due,

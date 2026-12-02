@@ -634,6 +634,10 @@ var bannerExempt = map[string]string{
 		"\"no worker pool bypasses\"), which bannerBothDirections' fixture cannot render; refused at boot without the " +
 		"kind (validateClaudeCodeKind), so outside that arm there is no state to announce. " +
 		"TestTheKindsBannerLineAnnouncesTheJobLaneBypassBothWays pins both",
+	envAgentCCBypassTasks: "printed on the claude-code arm of the `agent kinds:` line in both states (`Task agent " +
+		"bypass: ON` / `OFF`), which bannerBothDirections' fixture cannot render; refused at boot on without the kind " +
+		"(validateClaudeCodeKind), so outside that arm there is no state to announce. " +
+		"TestTheKindsBannerLineAnnouncesTheTaskBypassBothWays pins both",
 	envAgentCCPoolDeployKeys: "printed on the claude-code arm of the `agent kinds:` line in both states (the pools, " +
 		"repositories and Secrets listed, or \"no worker pool has a deploy key\"), which bannerBothDirections' fixture " +
 		"cannot render; refused at boot without the kind, so outside that arm there is no state to announce. " +

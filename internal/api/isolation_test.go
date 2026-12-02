@@ -262,12 +262,17 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/device/challenge":                          classDevice,
 	"POST /api/device/actions/attention/asks/{id}/answer": classDevice,
 	"POST /api/device/actions/attention/asks/{id}/cancel": classDevice,
-	"GET /api/push/vapid-public-key":                      classList,
-	"POST /api/push/subscribe":                            classList,
-	"POST /api/push/unsubscribe":                          classList,
-	"POST /account/push/test":                             classList,
-	"POST /account/push/{id}/remove":                      classParam,
-	"POST /account/push/preferences":                      classList,
+	// A connector request's signed Approve and Deny
+	// (device_connector_actions.go): {id} names a request, decided under the
+	// device owner's principal (row-level security), signed as the asks are.
+	"POST /api/device/actions/connectors/requests/{id}/approve": classDevice,
+	"POST /api/device/actions/connectors/requests/{id}/deny":    classDevice,
+	"GET /api/push/vapid-public-key":                            classList,
+	"POST /api/push/subscribe":                                  classList,
+	"POST /api/push/unsubscribe":                                classList,
+	"POST /account/push/test":                                   classList,
+	"POST /account/push/{id}/remove":                            classParam,
+	"POST /account/push/preferences":                            classList,
 	// accounts PR 5: invite redemption and the password reset (tokens in form
 	// fields, like the claim), and the admin pages.
 	"GET /invite":      classPublic,
@@ -2390,6 +2395,12 @@ var sideEffectControlled = map[string]string{
 	// ask; B's device signing for A's ask is not_found and A's ask stays open.
 	"POST /api/device/actions/attention/asks/{id}/answer": "a signed action: controlled in device_actions_pg_test.go",
 	"POST /api/device/actions/attention/asks/{id}/cancel": "a signed action: controlled in device_actions_pg_test.go",
+	// The same for a connector request's: its control is
+	// device_connector_actions_pg_test.go (A's device signing decides A's
+	// request; B's device signing for A's request is not_found, A's stays
+	// pending).
+	"POST /api/device/actions/connectors/requests/{id}/approve": "a signed action: controlled in device_connector_actions_pg_test.go",
+	"POST /api/device/actions/connectors/requests/{id}/deny":    "a signed action: controlled in device_connector_actions_pg_test.go",
 	// 🔴 A BEARER CAPABILITY, NOT A SIDE EFFECT: the signed link's credential is
 	// the HMAC in its query, which no walker holds — the walk sends the bare
 	// path, so A's own answer is the ghost's 404, as it must be. Its control is

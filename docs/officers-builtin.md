@@ -188,6 +188,14 @@ error: migration `0194`).
 Right under the head, **Instructions** holds the full charter, collapsed (see
 below).
 
+**Its page** — right after the Instructions, when the officer keeps one: the
+newest version of the one page it publishes with `officer_page_publish`
+(a dashboard, a weekly summary, whatever its instructions ask for), shown in
+place, with **Open full page** for the whole view and its earlier versions.
+An officer that has published no page shows nothing here. A team officer's
+page is the team's, so everyone on the team sees it here
+([An officer's page](pages.md#an-officers-page)).
+
 **Needs you** — everything from this officer that waits on you, each one
 decided right there:
 
@@ -661,7 +669,7 @@ never in a repository. A [team](auth.md#teams) officer's people are its team's: 
   errs on the side of setting it. A person who is do-not-contact, a bot or
   hostile gets no item; their events are still recorded.
 
-Grant the type the `contacts` capability to give the officer its three tools
+Grant the type the `contacts` capability to give the officer its four tools
 (read at call time, as `outbound_drafts` is):
 
 ```sh
@@ -674,6 +682,7 @@ muster officer type put marketing --name "Marketing" --charter-file ./charter.md
 | `officer_contact_get` | `{venue, handle, events?}` | the person, their marks, labels and notes, and their newest events (at most 50) |
 | `officer_contacts_list` | `{filter?: {venue?, label?, flag?, handle_prefix?, engaged_since?, limit?}}` | people, the most recently engaged first, at most 100; `flag` is `dnc`, `bot`, `hostile` or `contactable` |
 | `officer_contact_note` | `{venue, handle, labels?, notes?, flags?: {bot?, hostile?}}` | replaces labels (lower-case words, at most 20) and notes (at most 2 KiB); marks a bot or hostile |
+| `officer_engagement_by_post` | `{since?, venue?, limit?}` | the engagement with each of the owner's posts, one row per `our_post_ref`, the newest last event first: counts by kind (`reply`, `nested_reply`, `quote`, `mention`, `like`, `repost`, `follow`, `dm_in`) and a total, the first and last event's time, and up to 5 handles, the most active first. `since` is RFC 3339 (default 14 days back); `limit` defaults to 50, at most 200. Events not tied to a post are one row apart, `not_tied_to_a_post`. A block and the officer's own outreach are not counted. Handles and counts only, never a person's words |
 
 🔴 **An officer sets a mark and never clears one, and never touches
 do-not-contact.** Only the owner does, over the admin door below. Every answer

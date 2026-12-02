@@ -81,8 +81,9 @@ func taskRefSection(n notes.Note, writes []notes.RefWrite) g.Node {
 						Span(Class("flex-1")),
 						cardTime(c.CreatedAt),
 					),
-					// Upstream text is DATA: renderMarkdown escapes first.
-					Div(Class("markdown-body break-words text-xs leading-relaxed text-fg2"), renderMarkdown(c.Body)),
+					// Upstream text is DATA: the renderer escapes first, and its
+					// /paths are the upstream's, never linked (renderUpstreamMarkdown).
+					Div(Class("markdown-body break-words text-xs leading-relaxed text-fg2"), renderUpstreamMarkdown(c.Body)),
 				)
 			}),
 		)),
@@ -115,7 +116,7 @@ func refWriteRow(w notes.RefWrite) g.Node {
 			g.If(w.State == notes.RefWriteFailed, Span(Class("text-xs text-st-error-fg"), g.Text(state))),
 			g.If(w.State != notes.RefWriteFailed, Span(Class("text-xs italic text-muted"), g.Text(state))),
 		),
-		Div(Class("markdown-body break-words text-xs leading-relaxed text-fg2"), renderMarkdown(what)),
+		Div(Class("markdown-body break-words text-xs leading-relaxed text-fg2"), renderUpstreamMarkdown(what)),
 		g.If(w.State == notes.RefWriteFailed, Div(
 			g.Attr("data-ref-write-actions", ""),
 			Class("mt-1 flex items-center gap-2"),

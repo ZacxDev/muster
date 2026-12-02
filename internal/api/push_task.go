@@ -116,6 +116,17 @@ type commentedTaskRef struct {
 // focusOrOpen(data.url), so nothing in sw.js changes.
 // ownerBuffer is a debounce buffer PER OWNER: each owner's burst collapses into
 // that owner's one notification, on that owner's own timer.
+//
+// 🔴 AN OPEN WINDOW IS AN IN-FLIGHT NOTIFICATION. Its push is sent by goNotify
+// from the TIMER's goroutine, seconds after the handler that buffered it
+// returned, so goNotify's own pushInFlight.Add cannot be ordered before a
+// WaitForPushes that is already waiting: an Add at zero concurrent with a Wait,
+// which the race detector reports, and a shutdown that waited for nothing and
+// dropped the window. So the window itself holds one count on pending, taken
+// by add on the CALLER's goroutine when the window opens and released by
+// whoever takes the buffer (take), after the push it carries has been handed
+// to goNotify. One Add per window, one Done per window: a timer that fires
+// after its window was already taken finds no window and releases nothing.
 type ownerBuffer[T any] struct {
 	mu     sync.Mutex
 	bufs   map[int64][]T
@@ -123,8 +134,8 @@ type ownerBuffer[T any] struct {
 }
 
 // add buffers v for owner and (re)arms owner's debounce timer, which calls
-// flush(owner) once the burst settles.
-func (b *ownerBuffer[T]) add(owner int64, v T, after afterFunc, d time.Duration, flush func(int64)) {
+// flush(owner) once the burst settles. Opening a window adds one to pending.
+func (b *ownerBuffer[T]) add(owner int64, v T, after afterFunc, d time.Duration, flush func(int64), pending *sync.WaitGroup) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.bufs == nil {
@@ -135,17 +146,49 @@ func (b *ownerBuffer[T]) add(owner int64, v T, after afterFunc, d time.Duration,
 		t.Reset(d)
 		return
 	}
+	pending.Add(1)
 	b.timers[owner] = after(d, func() { flush(owner) })
 }
 
-// take empties owner's buffer and forgets its timer.
-func (b *ownerBuffer[T]) take(owner int64) []T {
+// take empties owner's buffer, stops and forgets its timer, and returns the
+// release for the window's count on pending: the caller runs it once the
+// buffered push has been handed to goNotify. When owner has no open window
+// (its timer fired after the window was taken) release does nothing.
+func (b *ownerBuffer[T]) take(owner int64, pending *sync.WaitGroup) (v []T, release func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	v := b.bufs[owner]
+	v = b.bufs[owner]
 	delete(b.bufs, owner)
+	t, open := b.timers[owner]
+	if !open {
+		return v, func() {}
+	}
+	t.Stop()
 	delete(b.timers, owner)
-	return v
+	return v, pending.Done
+}
+
+// open lists the owners with an open window.
+func (b *ownerBuffer[T]) open() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	owners := make([]int64, 0, len(b.timers))
+	for o := range b.timers {
+		owners = append(owners, o)
+	}
+	return owners
+}
+
+// flushTaskPushWindows sends every open debounce window's push now, rather
+// than when its timer would have fired. WaitForPushes calls it, so a wait
+// covers what was buffered before it without sleeping out the window.
+func (s *Server) flushTaskPushWindows() {
+	for _, o := range s.createdBuf.open() {
+		s.flushCreatedTasks(o)
+	}
+	for _, o := range s.commentBuf.open() {
+		s.flushCommentedTasks(o)
+	}
 }
 
 // routerServes reports whether an event owned by owner may reach the router —
@@ -203,7 +246,7 @@ func (s *Server) notifyTaskCreated(n notes.Note) {
 		return
 	}
 	s.createdBuf.add(n.OwnerID, createdTaskRef{id: n.ID, title: taskTitle(n), ref: taskRefFragment(n)}, s.taskCreateAfter,
-		taskCreateDebounce, s.flushCreatedTasks)
+		taskCreateDebounce, s.flushCreatedTasks, &s.pushInFlight)
 }
 
 // flushCreatedTasks fires owner's single coalesced push for the tasks buffered
@@ -211,7 +254,8 @@ func (s *Server) notifyTaskCreated(n notes.Note) {
 // callback (and is invoked directly by tests via the injected timer). A single
 // buffered task → "New task" + its title; N>1 → "N new tasks" + a brief summary.
 func (s *Server) flushCreatedTasks(owner int64) {
-	buf := s.createdBuf.take(owner)
+	buf, release := s.createdBuf.take(owner, &s.pushInFlight)
+	defer release() // after pushTask's goNotify has taken its own count
 
 	if len(buf) == 0 {
 		return
@@ -476,7 +520,7 @@ func (s *Server) notifyTaskCommented(n notes.Note, c notes.Comment) {
 		// literal `**`/backticks (the 0.7.60 bug class).
 		text: commentNotificationText(c.Body),
 		ref:  taskRefFragment(n),
-	}, s.taskCommentAfter, taskCommentDebounce, s.flushCommentedTasks)
+	}, s.taskCommentAfter, taskCommentDebounce, s.flushCommentedTasks, &s.pushInFlight)
 }
 
 // flushCommentedTasks fires the single coalesced push for the comments buffered
@@ -485,7 +529,8 @@ func (s *Server) notifyTaskCommented(n notes.Note, c notes.Comment) {
 // summary. Tagged per-task when it's a single task (so a later comment REPLACES
 // rather than stacks) and generically for a mixed burst.
 func (s *Server) flushCommentedTasks(owner int64) {
-	buf := s.commentBuf.take(owner)
+	buf, release := s.commentBuf.take(owner, &s.pushInFlight)
+	defer release() // after pushTask's goNotify has taken its own count
 
 	if len(buf) == 0 {
 		return

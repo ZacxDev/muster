@@ -55,8 +55,10 @@ func HasGallery(blocks []Block) bool {
 // page's script cannot add keys by forging gallery sections.
 //
 // A review's decisions are kept under the same "v<version>:<id>" (reviewJS),
-// and a version with a review that has variants adds ReviewVariantKey, the
-// variant shown (one key for the page, not per version).
+// and a version with a review or a chat that has variants adds
+// ReviewVariantKey, the variant shown (one key for the page, not per
+// version; chat.go's language switch keeps it too). A chat keeps nothing of
+// its own: each of its decisions is sent at once.
 func KeepKeys(v Version) []string {
 	out := []string{}
 	variants := false
@@ -64,7 +66,7 @@ func KeepKeys(v Version) []string {
 		if (b.Type == BlockGallery && b.Pick != nil) || b.Type == BlockReview {
 			out = append(out, "v"+strconv.Itoa(v.Version)+":"+b.ID)
 		}
-		if b.Type == BlockReview && len(b.Variants) > 0 {
+		if (b.Type == BlockReview || b.Type == BlockChat) && len(b.Variants) > 0 {
 			variants = true
 		}
 	}

@@ -50,9 +50,17 @@ import (
 
 // AskTextHTML is ask text t as HTML (the block above): markdown, safe to embed
 // in a whitespace-pre-wrap box that is a <div> (a list or a quote is a block).
-func AskTextHTML(t string) string {
+func AskTextHTML(t string) string { return askTextHTML(t, false) }
+
+// AskTextUpstreamHTML is AskTextHTML for ask text written for or by ANOTHER
+// site — a plugin's inbound message, an outbound draft for a venue
+// (mdOpts.upstream): a /path in it names a page of that site, so it is not
+// linked to muster's.
+func AskTextUpstreamHTML(t string) string { return askTextHTML(t, true) }
+
+func askTextHTML(t string, upstream bool) string {
 	t = strings.ReplaceAll(t, "\t", " ")
-	out := markdownRenderOpts(t, mdOpts{ask: true})
+	out := markdownRenderOpts(t, mdOpts{ask: true, upstream: upstream})
 	return askHiddenTokenRe.ReplaceAllStringFunc(out, func(tok string) string {
 		r, err := strconv.ParseUint(tok[len(askHiddenSep)+2:len(tok)-len(askHiddenSep)], 16, 32)
 		if err != nil {

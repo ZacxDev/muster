@@ -97,9 +97,11 @@ func TestAHostOfficerIsOfferedTheQueueToolsAndAskOnly(t *testing.T) {
 	host.Runtime, host.Host, host.Repo = officers.RuntimeHost, "host-alpha", "example-org/example-site"
 	want := map[string]bool{officers.ToolBrief: true, officers.ToolItems: true, officers.ToolClaim: true, officers.ToolHeartbeat: true,
 		officers.ToolComplete: true, officers.ToolRelease: true, officers.ToolAskPerson: true, officers.ToolPostDraft: true,
-		officers.ToolContentDue: true, officers.ToolContactGet: true, officers.ToolContactsList: true, officers.ToolContactNote: true}
+		officers.ToolContentDue: true, officers.ToolContactGet: true, officers.ToolContactsList: true, officers.ToolContactNote: true,
+		officers.ToolEngagementByPost: true, officers.ToolPagePublish: true}
 	all := []string{officers.ToolBrief, officers.ToolItems, officers.ToolClaim, officers.ToolHeartbeat, officers.ToolComplete, officers.ToolRelease,
-		officers.ToolAskPerson, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolObsQueries, officers.ToolObsQuery, officers.ToolObsRaw, officers.ToolKubeRead,
+		officers.ToolAskPerson, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote,
+		officers.ToolEngagementByPost, officers.ToolPagePublish, officers.ToolObsQueries, officers.ToolObsQuery, officers.ToolObsRaw, officers.ToolKubeRead,
 		officers.ToolMergePR, officers.ToolTaskList, officers.ToolGapTask, officers.ToolRolloutEvidenceAttach, officers.ToolReleaseEvaluation}
 	for _, tool := range all {
 		if got := officers.ToolOffered(host, tool); got != want[tool] {
@@ -333,5 +335,29 @@ func TestTheDatabaseHostSpawnStoreKeepsTheContract(t *testing.T) {
 	}
 	if h.ID != seq+1 {
 		t.Fatalf("spawn id %d after host_dispatches' sequence gave %d: not drawn from it", h.ID, seq)
+	}
+}
+
+// TestEveryOfficerIsOfferedItsPage: officer_page_publish is the one rule's
+// for EVERY officer — HQ or builtin, pod or host, either pool — and served by
+// muster whatever the backend serves (ToolCapability ""), so no backend
+// capability can withhold it.
+func TestEveryOfficerIsOfferedItsPage(t *testing.T) {
+	for _, o := range []officers.Officer{
+		{ID: "release:example"},
+		{ID: "marketing:example", Backend: officers.BackendBuiltin},
+		{ID: "marketing:example", Backend: officers.BackendBuiltin, Runtime: officers.RuntimeHost, Host: "host-alpha"},
+		{ID: "web-performance:example", Tier: officers.TierRoutine},
+		{ID: "web-performance:example", Tier: officers.TierJudgement},
+	} {
+		if !officers.ToolOffered(o, officers.ToolPagePublish) {
+			t.Errorf("%s (%s, %s, tier %q) is not offered %s", o.ID, o.BackendKind(), o.RuntimeKind(), o.Tier, officers.ToolPagePublish)
+		}
+		if !officers.ToolServed(o, officers.NewCapabilities(), officers.ToolPagePublish) {
+			t.Errorf("%s with a backend serving nothing is not served %s", o.ID, officers.ToolPagePublish)
+		}
+	}
+	if need, known := officers.ToolCapability(officers.ToolPagePublish); !known || need != "" {
+		t.Fatalf("ToolCapability(%s) = %q, %v; want muster's own (\"\", true)", officers.ToolPagePublish, need, known)
 	}
 }

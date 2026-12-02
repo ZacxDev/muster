@@ -949,11 +949,33 @@ func prReviewPreface(how string) string {
 // a placeholder when it names none. Nothing else of the block is restated
 // outside the fence: the session reads the review itself, and the reviewer's
 // own grammar (ids, findings) is the plugin's to describe (noMailReviewNote).
+//
+// 🔴 A SLUG, NOT PROSE, AND BOUNDED HERE: the reviewer chose the repo, and
+// prroute.RepoPattern holds it to [A-Za-z0-9_.-] on each side of one "/" but
+// caps neither side, so underscore-joined words of any length would match.
+// This is where it enters route_reply's refusal (noMailReviewRefusal), which a
+// confirmed step-up call relays to its session (stepUpRefusalRelay), so a repo
+// whose owner or name is longer than GitHub allows (maxGitHubOwnerLen,
+// maxGitHubRepoLen) — no real pull request's — is named by the placeholder.
 func noMailReviewPR(body string) string {
-	if ref, ok := prroute.ParseMail(body); ok {
+	if ref, ok := prroute.ParseMail(body); ok && githubSlugFits(ref.Repo) {
 		return prName(ref)
 	}
 	return "<owner>/<repo>#<n>"
+}
+
+// GitHub's own bounds on a repository's owner (a user or organisation login)
+// and its name.
+const (
+	maxGitHubOwnerLen = 39
+	maxGitHubRepoLen  = 100
+)
+
+// githubSlugFits reports whether repo ("<owner>/<repo>", prroute.RepoPattern's
+// ASCII, so bytes are characters) is within GitHub's bounds on each side.
+func githubSlugFits(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	return ok && owner != "" && name != "" && len(owner) <= maxGitHubOwnerLen && len(name) <= maxGitHubRepoLen
 }
 
 // noMailReviewNote is how the paste of a review whose reviewer takes no mail

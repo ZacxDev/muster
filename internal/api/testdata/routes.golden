@@ -329,6 +329,8 @@ POST /api/chief/replace
 POST /api/content-entries/{id}/media
 POST /api/device/actions/attention/asks/{id}/answer
 POST /api/device/actions/attention/asks/{id}/cancel
+POST /api/device/actions/connectors/requests/{id}/approve
+POST /api/device/actions/connectors/requests/{id}/deny
 POST /api/device/challenge
 POST /api/device/pair
 POST /api/flows/jobs

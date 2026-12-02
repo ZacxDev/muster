@@ -23,6 +23,7 @@ const (
 	BlockHTML     = "html"
 	BlockGallery  = "gallery"
 	BlockReview   = "review"
+	BlockChat     = "chat"
 )
 
 // A review's decisions (Block.Decisions; review.go), in the order its
@@ -36,6 +37,17 @@ const (
 // reviewDecisions is every decision a review may offer, in the order its
 // buttons are drawn: the set a review without decisions offers.
 var reviewDecisions = []string{DecisionApprove, DecisionChange, DecisionDrop}
+
+// A chat's decisions (Block.Decisions; chat.go) beside DecisionApprove: a
+// note back to the agent, or no reply at all.
+const (
+	DecisionFeedback  = "feedback"
+	DecisionDontReply = "dont_reply"
+)
+
+// chatDecisions is every decision a chat may offer, in the order its buttons
+// are drawn: the set a chat without decisions offers.
+var chatDecisions = []string{DecisionApprove, DecisionFeedback, DecisionDontReply}
 
 // A gallery's layouts (Block.Layout): a grid of thumbnails (the default), or
 // one image per row.
@@ -84,6 +96,14 @@ const (
 	MaxReviewNoteRunes  = 2000
 	MaxReviewVariants   = 6
 	maxVariantRunes     = 24
+	// MaxChatMessages bounds a chat's messages (chat.go); MaxChatTextRunes a
+	// message's text, the draft's and each of their variants;
+	// maxChatTimeRunes a message's time; MaxChatFeedbackRunes the note a
+	// chat's Feedback sends.
+	MaxChatMessages      = 200
+	MaxChatTextRunes     = 4000
+	maxChatTimeRunes     = 40
+	MaxChatFeedbackRunes = 2000
 )
 
 // Block is one block of a version. Which fields a block reads depends on its
@@ -120,12 +140,24 @@ type Block struct {
 	Pick *GalleryPick `json:"pick,omitempty"`
 	// Layout is a gallery's layout: GalleryGrid ("" too) or GalleryRows.
 	Layout string `json:"layout,omitempty"`
-	// Variants are a review's body variants (e.g. two languages), in the
-	// order its switch draws them; none: one body per item.
+	// Variants are a review's body variants or a chat's text variants (e.g.
+	// two languages), in the order its switch draws them; none: one text.
 	Variants []string `json:"variants,omitempty"`
 	// Decisions are what a review's viewer may decide of each item, a subset
-	// of reviewDecisions; none offers all three.
+	// of reviewDecisions, or what a chat's viewer may decide of the
+	// conversation, a subset of chatDecisions; none offers all three.
 	Decisions []string `json:"decisions,omitempty"`
+	// DecisionLabels are a chat's button words, keyed by decision (chat.go);
+	// a decision left out keeps its own word.
+	DecisionLabels map[string]string `json:"decision_labels,omitempty"`
+	// Header is a chat's markdown "what we know", drawn folded above its
+	// messages.
+	Header string `json:"header,omitempty"`
+	// Messages are a chat's messages, oldest first.
+	Messages []ChatMessage `json:"messages,omitempty"`
+	// Draft is a chat's reply waiting for a decision, drawn after its
+	// messages on our side.
+	Draft *ChatDraft `json:"draft,omitempty"`
 	// Rank lets a review's viewer rank the approved and changed items of each
 	// group, in the order they tap them (review.go); a decision then carries
 	// its rank.
@@ -265,6 +297,9 @@ func Validate(blocks []Block) ([]Block, int, error) {
 			ids[strings.ToLower(b.ID)] = true
 		}
 	}
+	if err := validatePageVariants(blocks); err != nil {
+		return nil, 0, err
+	}
 	enc, err := json.Marshal(blocks)
 	if err != nil {
 		return nil, 0, err
@@ -275,10 +310,43 @@ func Validate(blocks []Block) ([]Block, int, error) {
 	return blocks, len(enc), nil
 }
 
+// validatePageVariants bounds the languages of a page with a chat that has
+// variants: every chat draws each text with variants once per page language
+// (ChatVariants, chat.go's one switch), so the union of the chats' variants —
+// with the reviews', which the switch flips too — is at most
+// MaxReviewVariants, as one block's are. Uncapped, 40 chats of 6 different
+// variants each drew every such text 240 times. A page whose chats have no
+// variants is not checked here (each review's own bound holds).
+func validatePageVariants(blocks []Block) error {
+	all := ChatVariants(blocks)
+	if len(all) == 0 {
+		return nil
+	}
+	for _, b := range blocks {
+		if b.Type != BlockReview {
+			continue
+		}
+		for _, v := range b.Variants {
+			if !contains(all, v) {
+				all = append(all, v)
+			}
+		}
+	}
+	if len(all) <= MaxReviewVariants {
+		return nil
+	}
+	named := all
+	if len(named) > MaxReviewVariants+1 {
+		named = append(append([]string(nil), named[:MaxReviewVariants+1]...), "…")
+	}
+	return invalid("the page's chats and reviews name %d different variants (%s); a page with a chat has at most %d: give its chats and reviews the same languages",
+		len(all), strings.Join(named, ", "), MaxReviewVariants)
+}
+
 // component reports whether a block of type t is a component (has an id).
 func component(t string) bool {
 	switch t {
-	case BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockGallery, BlockReview:
+	case BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockGallery, BlockReview, BlockChat:
 		return true
 	}
 	return false
@@ -290,7 +358,7 @@ func component(t string) bool {
 // (Store.Waiting). A markdown block answers nothing, and an html block's
 // script may send anything or nothing (CustomComponent), so neither can be
 // said to be waiting.
-var answerableTypes = []string{BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockReview}
+var answerableTypes = []string{BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockReview, BlockChat}
 
 func validateBlock(b *Block) error {
 	b.Label = strings.TrimSpace(b.Label)
@@ -302,9 +370,9 @@ func validateBlock(b *Block) error {
 		return invalid("submit_label is longer than %d characters", maxSubmitLabel)
 	}
 	switch b.Type {
-	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview:
+	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat:
 	default:
-		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html, gallery or review)", b.Type)
+		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -327,22 +395,26 @@ func validateBlock(b *Block) error {
 		return nil
 	}
 	checks := map[string]bool{
-		"text":         b.Text != "",
-		"html":         b.HTML != "",
-		"required":     b.Required,
-		"multiline":    b.Multiline,
-		"options":      len(b.Options) > 0,
-		"multiple":     b.Multiple,
-		"fields":       len(b.Fields) > 0,
-		"submit_label": b.SubmitLabel != "",
-		"comment":      b.Comment,
-		"label":        b.Label != "",
-		"items":        len(b.Items) > 0,
-		"pick":         b.Pick != nil,
-		"layout":       b.Layout != "",
-		"variants":     len(b.Variants) > 0,
-		"decisions":    len(b.Decisions) > 0,
-		"rank":         b.Rank,
+		"text":            b.Text != "",
+		"html":            b.HTML != "",
+		"required":        b.Required,
+		"multiline":       b.Multiline,
+		"options":         len(b.Options) > 0,
+		"multiple":        b.Multiple,
+		"fields":          len(b.Fields) > 0,
+		"submit_label":    b.SubmitLabel != "",
+		"comment":         b.Comment,
+		"label":           b.Label != "",
+		"items":           len(b.Items) > 0,
+		"pick":            b.Pick != nil,
+		"layout":          b.Layout != "",
+		"variants":        len(b.Variants) > 0,
+		"decisions":       len(b.Decisions) > 0,
+		"rank":            b.Rank,
+		"decision_labels": len(b.DecisionLabels) > 0,
+		"header":          b.Header != "",
+		"messages":        len(b.Messages) > 0,
+		"draft":           b.Draft != nil,
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -354,8 +426,10 @@ func validateBlock(b *Block) error {
 		BlockApproval: {"label", "comment"},
 		BlockGallery:  {"label", "items", "pick", "layout"},
 		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions", "rank"},
+		BlockChat:     {"label", "header", "messages", "draft", "variants", "decisions", "decision_labels", "submit_label"},
 	}[b.Type]
-	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank"} {
+	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank",
+		"decision_labels", "header", "messages", "draft"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -394,6 +468,8 @@ func validateBlock(b *Block) error {
 		return validateGallery(b)
 	case BlockReview:
 		return validateReview(b)
+	case BlockChat:
+		return validateChat(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")
@@ -684,6 +760,8 @@ func CheckSubmit(blocks []Block, component string, data json.RawMessage) (json.R
 		return checkGalleryPicks(b, dec)
 	case BlockReview:
 		return checkReviewDecisions(b, dec)
+	case BlockChat:
+		return checkChatDecision(b, dec)
 	}
 	return nil, invalid("%q takes no submit", component)
 }

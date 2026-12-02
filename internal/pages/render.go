@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/siteroutes"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,8 +29,18 @@ import (
 // it reaches muster only through the shell's relay (ShellScript), which calls
 // the two capability routes itself with credentials omitted.
 //
-// No allow-top-navigation, allow-popups, allow-modals or allow-downloads: page
-// script cannot move the viewer's tab or open a window. frame-ancestors 'self'
+// The flags are ContentSandbox, and the frame's attribute and this header use
+// the SAME constant: a browser applies the intersection of the two, so a flag
+// in only one of them is a flag the page does not have.
+//
+// No allow-top-navigation (of any kind), allow-popups, allow-modals or
+// allow-downloads: page script cannot move the viewer's tab, open a window,
+// show a dialog or download a file. A LINK in the page still opens: the SDK
+// sends a click on one to the shell ({op:"open", href}, over its private
+// port), and the SHELL checks the address (an http(s) URL, or a path naming
+// one of muster's routes: internal/siteroutes) and opens it in a new tab,
+// noopener — the page itself gains no window of its own (pageOpenJS).
+// frame-ancestors 'self'
 // lets only muster's shell frame it: 'self' is the origin of the response's
 // URL, not the sandboxed document's opaque one, so the shell on muster's own
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
@@ -39,8 +51,12 @@ import (
 // comment.
 // ---------------------------------------------------------------------------
 
+// ContentSandbox is the content document's sandbox flags: the frame's
+// sandbox attribute (Shell) and the sandbox directive of ContentCSP.
+const ContentSandbox = "allow-scripts allow-forms"
+
 // ContentCSP is the content document's Content-Security-Policy.
-const ContentCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
 	"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 // ContentPermissionsPolicy denies the content document every powerful
@@ -154,6 +170,9 @@ type RenderOptions struct {
 	// contentThemeCSS, so the tenant's palette is the page's: its rules are
 	// on `:root:root`, which out-rank the embedded palette's.
 	ThemeCSS string
+	// chatLangs are the page's chat languages (ChatVariants), set by Content:
+	// each chat draws one text per language, and the page one switch.
+	chatLangs []string
 }
 
 // TeamUploadsOff is what an upload block says in a team member's own view of
@@ -184,8 +203,20 @@ func Content(v Version, o RenderOptions) string {
 	if HasReview(v.Blocks) {
 		b.WriteString("\n" + reviewCSS)
 	}
+	if HasChat(v.Blocks) {
+		b.WriteString("\n" + chatCSS)
+	}
+	if !HasHTML(v.Blocks) {
+		// The owner's field microphones (field_dictate.go): never on a
+		// version with an html block.
+		b.WriteString("\n" + fieldDictateCSS)
+	}
 	b.WriteString("</style>\n<script>")
 	var blocks strings.Builder
+	// The chats' one language switch, above every block (chat.go).
+	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
+		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
+	}
 	for _, blk := range v.Blocks {
 		blocks.WriteString(renderBlock(blk, o))
 		blocks.WriteString("\n")
@@ -291,6 +322,8 @@ func renderBlock(b Block, o RenderOptions) string {
 		return renderGallery(b)
 	case BlockReview:
 		return renderReview(b, o)
+	case BlockChat:
+		return renderChat(b, o)
 	}
 	return ""
 }
@@ -615,7 +648,7 @@ func sdkScript(v Version, blocks string, assets []string) string {
 var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p&&Object.getOwnPropertyDescriptor(p,k);return x&&x.get;},
  PM=MessagePort.prototype.postMessage,RAF=W.requestAnimationFrame,AEL=EventTarget.prototype.addEventListener,SIP=Event.prototype.stopImmediatePropagation,
  DE=EventTarget.prototype.dispatchEvent,EV=W.Event,P=W.Promise,ST=W.setTimeout,BL=W.Blob,COU=URL.createObjectURL,
- QSA=Document.prototype.querySelectorAll,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
+ QSA=Document.prototype.querySelectorAll,CLO=Element.prototype.closest,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
  gTag=gd(Element.prototype,"tagName"),gPar=gd(Node.prototype,"parentNode"),
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
  gTarget=gd(Event.prototype,"target"),gFocus=gd(Document.prototype,"activeElement"),gTop=gd(Element.prototype,"scrollTop"),gRS=gd(Document.prototype,"readyState"),
@@ -657,7 +690,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
  ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();rev();toc();keyHints();
+ gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
 }
@@ -665,6 +698,7 @@ function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -683,6 +717,19 @@ function hello(){
  PARENT.postMessage({muster:1,op:"hello"},"*");R(ST,W,[hello,200]);
 }
 if(PARENT===W)show();else hello();
+// A LINK'S CLICK GOES TO THE SHELL (pageOpenJS): the sandbox gives this
+// document no window of its own, so a trusted click (any button but the
+// context menu's; a modified one too) on an anchor whose href is http(s) or a
+// /path is held back here and sent; the shell decides whether to open it.
+// Anything else (an in-page #link, a relative name) is the browser's, as ever.
+function linkOpen(ev){
+ if(ev.isTrusted!==true||!port||ev.defaultPrevented)return;
+ if(ev.type==="auxclick"&&ev.button!==1)return;
+ var a=null;try{a=R(CLO,R(gTarget,ev,[]),["a[href]"]);}catch(x){}if(!a)return;
+ var h=R(GA,a,["href"]);if(typeof h!=="string"||!/^(https?:\/\/|\/)/i.test(h))return;
+ ev.preventDefault();R(PM,port,[{muster:1,op:"open",href:h}]);
+}
+R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
 // send posts one message, an object literal with its own op, and calls
 // done(ok, x) with the shell's answer.
 function send(op,component,value,done){
@@ -709,6 +756,7 @@ function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};
  if(kind==="choice"){var c=[];form.querySelectorAll("input[name=choice]").forEach(function(i){if(i.checked)c.push(i.value);});return {choices:c};}
  if(kind==="approval"){var d={decision:submitter&&submitter.value||""};if(form.elements.comment&&form.elements.comment.value)d.comment=form.elements.comment.value;return d;}
+ if(kind==="chat"){var cd={decision:submitter&&submitter.value||""};if(cd.decision==="feedback")cd.feedback=form.elements.feedback?form.elements.feedback.value:"";return cd;}
  var f={};form.querySelectorAll("[data-muster-field]").forEach(function(el){
   var t=el.getAttribute("data-muster-field");
   if(t==="checkbox")f[el.name]=el.checked;else if(el.value!=="")f[el.name]=el.value;
@@ -729,12 +777,15 @@ R(AEL,D,["submit",function(ev){
   if(!files.length){say("Choose a file first.",true);return;}
   value=files;
  }else value=collect(kind,form,ev.submitter);
+ // A chat's Feedback needs its note (chat.go): nothing is sent without one.
+ if(kind==="chat"&&value.decision==="feedback"&&!String(value.feedback||"").trim()){say("Write your feedback first.",true);if(form.elements.feedback)form.elements.feedback.focus();return;}
+ var sub=ev.submitter;
  btns.forEach(function(b){b.disabled=true;});say("Sending…");
  // Every file goes in one send (the owner confirms them together; the shell
  // sends them in turn and stops at the first refusal).
  send(kind==="upload"?"upload":"submit",id,value,function(ok,x){
   btns.forEach(function(b){b.disabled=false;});
-  if(ok){say("Sent. Thank you.");form.reset();next(sec);}else say(x||"It could not be sent.",true);
+  if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}else say(x||"It could not be sent.",true);
  });
 }]);
 // THE KEYBOARD (docs/pages.md "Answering by keyboard"). Tab walks every
@@ -756,9 +807,12 @@ R(AEL,D,["keydown",function(ev){
  var kind=sec.getAttribute("data-muster-kind");
  if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
- var sub=kind==="approval"?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
+ // An approval and a chat have no one submit: the decision that has the
+ // keyboard, or in a chat's note its Send (never Approve).
+ var pick=kind==="approval"||kind==="chat",sub=pick?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
+ if(!sub&&kind==="chat"&&t.getAttribute("name")==="feedback")sub=form.querySelector('button[name="decision"][value="feedback"]');
  if(!sub){
-  if(kind==="approval"){var st=form.querySelector("[data-muster-status]");if(st){st.textContent="Choose Approve or Decline.";st.className="mp-status mp-bad";}}
+  if(pick){var st=form.querySelector("[data-muster-status]");if(st){st.textContent=kind==="chat"?"Choose a decision.":"Choose Approve or Decline.";st.className="mp-status mp-bad";}}
   return;
  }
  if(!sub.disabled)form.requestSubmit(sub);
@@ -826,6 +880,8 @@ R(AEL,W,["click",function(ev){if(landing(R(gTarget,ev,[]))){ev.preventDefault();
 R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))){ev.preventDefault();R(SIP,ev,[]);}},true]);
 ` + galleryJS(v) + `
 ` + reviewJS(v) + `
+` + chatJS(v) + `
+` + fieldMicJS(v) + `
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a
 // review's group headings — gets a list of them at the top of its content,
@@ -1244,7 +1300,7 @@ func Shell(v ShellView) string {
 			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
 	}
 	b.WriteString(`</header>
-<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + ContentSandbox + `" referrerpolicy="no-referrer"></iframe>
 `)
 	// The bar is kept for every owner's view but one whose version the
 	// server said holds no html block (OwnerChrome.ScriptFree).
@@ -1257,6 +1313,12 @@ func Shell(v ShellView) string {
 		script += "\n" + feedbackScript(v.Base+FeedbackPathSuffix, o != nil)
 		if v.Feedback.MicScript != "" {
 			script += "\n" + v.Feedback.MicScript
+		}
+		// The page's own text boxes' microphones (field_dictate.go): the
+		// owner's view of a version with no html block only.
+		if fieldDictation(v) {
+			b.WriteString(fieldDictateHTML(v.Feedback))
+			script += "\n" + fieldDictateShellJS()
 		}
 	}
 	if o != nil {
@@ -1439,6 +1501,7 @@ func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	return `(function(){"use strict";
 var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
 var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
+` + pageOpenJS() + `
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}
 function setHidden(h){
  if(!hdr||h===hidden())return;
@@ -1661,10 +1724,48 @@ window.addEventListener("message",function(ev){
  if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;
  var ch=new MessageChannel();port=ch.port1;
- port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else relay(m);};
+ // "dictate" is the field microphone's (field_dictate.go): taken only where
+ // the shell drew it (window.__musterFieldMic), ignored everywhere else.
+ var fm=window.__musterFieldMic;
+ port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
+ if(fm)fm.attach(port);
 });
 })();`
+}
+
+// pageOpenJS is the shell's half of a link's click in the page (the SDK's
+// linkOpen sends {op:"open", href} on the frame's private port): pageOpen
+// opens href in a new tab, noopener and noreferrer, when it is
+//   - an absolute http: or https: URL (as the URL parser reads it), or
+//   - a path naming one of muster's routes — siteroutes.IsPath, spelled here
+//     over the same set (ROUTES, siteroutes.Segments, which the server derives
+//     from its own route registration): exactly one "/", then neither "/" nor
+//     "\", no control character or space, and a first segment in ROUTES —
+//     resolved against THIS origin, and opened only if it stays on it;
+//
+// and drops anything else (javascript:, data:, //host, /\host, a path muster
+// serves no route for). The browser opens a tab only from the viewer's click
+// (its popup blocking), so a message page script forges opens nothing.
+// TestTheShellOpensOnlyHTTPAndMustersRoutes pins its text; pageHref is on
+// window.__musterPageHref (it only reads its argument) so the browser suite
+// (e2e pages.spec.ts) runs its table in a real browser.
+func pageOpenJS() string {
+	routes, _ := json.Marshal(siteroutes.Segments())
+	if string(routes) == "null" {
+		routes = []byte("[]")
+	}
+	return `var ROUTES=` + string(routes) + `;
+function pageHref(h){
+ if(typeof h!=="string"||h.length>4096||/[\u0000-\u0020\u007f]/.test(h))return null;
+ if(/^https?:\/\//i.test(h)){var u;try{u=new URL(h);}catch(e){return null;}return u.protocol==="http:"||u.protocol==="https:"?u.href:null;}
+ if(h.charAt(0)!=="/"||h.length<2||h.charAt(1)==="/"||h.charAt(1)==="\\")return null;
+ if(ROUTES.indexOf(h.slice(1).split(/[\/?#]/)[0])<0)return null;
+ var v;try{v=new URL(h,location.origin);}catch(e){return null;}
+ return v.origin===location.origin?v.href:null;
+}
+function pageOpen(h){var u=pageHref(h);if(u)window.open(u,"_blank","noopener,noreferrer");}
+window.__musterPageHref=pageHref;`
 }
 
 // ownerScript is the owner's header's two popovers — the version chip's and

@@ -1141,7 +1141,15 @@ cannot change where the provider sends the browser back.
   with the access token, must name the same `sub`, and its roles claim
   (`MUSTER_OIDC_ROLES_CLAIM`, default `roles`: an array of strings) must hold
   `MUSTER_OIDC_REQUIRED_ROLE` exactly. The token response must carry a refresh
-  token (`offline_access`), which the re-check below needs.
+  token (`offline_access`), which the re-check below needs. Without one the
+  sign-in is refused (502). The usual cause is the person: some providers'
+  consent pages make offline access an opt-in checkbox, unticked by default,
+  and issue no refresh token when it is left off. So the page asks them to try again and allow muster to stay
+  connected, with a **Try again** link: back to the start for a sign-in, or to
+  Account for a Link or a Confirm. The log line says either cause (the person
+  did not allow it, or the client is not granted `offline_access`). muster does
+  not send `prompt=consent`, so a provider that remembers an earlier consent
+  without offline access may not ask again.
 - **Who a provider account is.** Only its link: `user_identities`, one row per
   (issuer, subject) ([schema.md](schema.md)). 🔴 **muster never matches a
   provider account to a muster user by email.**
@@ -1595,16 +1603,19 @@ The device routes:
 | route | what it does |
 |---|---|
 | `GET /api/device/web` | **Open: no credential.** The [sign-in origins](#sign-in-origins-for-a-single-sign-on-proxy), as `{"sso_origins": ["https://…", …]}` (`[]` when none are set), with `Cache-Control: no-store`. |
-| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it; `bubbles` and `state`, false until their phases ship). |
+| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it (the connector request actions are served wherever connectors are); `bubbles` and `state`, false until their phases ship). |
 | `POST /api/device/challenge` | A one-time challenge (2 minutes) for one signed action, bound to the action, its target and the sha256 of the exact text it carries. The phone's step-up key signs the returned `message`. Refused to a phone with no step-up key. |
 | `POST /api/device/actions/attention/asks/{id}/answer` | Answers an ask with `{nonce, signature, answer}` — the same answer as the Attention page's, recorded only when the signature verifies over the challenge. Audited as `device.action` once it has run, with its outcome (the ask's new status, or the refusal's code). |
 | `POST /api/device/actions/attention/asks/{id}/cancel` | Dismisses an ask with `{nonce, signature}`, signed the same way. |
+| `POST /api/device/actions/connectors/requests/{id}/approve` | Approves the owner's pending connector request with `{nonce, signature}`, signed the same way (a challenge with no text) — the Connectors tab's own Approve, shared approval included. Its audit line names the phone; `device.action` records the outcome. |
+| `POST /api/device/actions/connectors/requests/{id}/deny` | Denies it, signed the same way — the tab's own Deny. |
 | `PUT /api/device/push` | Registers the phone's UnifiedPush endpoint `{endpoint, p256dh, auth}`. The endpoint must be on an allowed push host ([push.md](push.md#which-push-services)), and muster keeps it only after a test push to it succeeds. A phone holds one registration; a new one replaces it. |
 | `DELETE /api/device/push` | Removes the phone's push registration. |
 | `DELETE /api/device` | Unpairs the phone. |
 
 The signed actions' wire contract (the message format, the signature, the
-refusal codes) is in [design/android.md](design/android.md#the-signed-ask-actions-as-built).
+refusal codes) is in [design/android.md](design/android.md#the-signed-ask-actions-as-built),
+and a connector request's in [design/android.md](design/android.md#the-signed-connector-actions-as-built).
 
 ### Sign-in origins for a single sign-on proxy
 

@@ -234,7 +234,9 @@ type Server struct {
 
 	// pushInFlight registers every outstanding notification fan-out so a
 	// graceful shutdown can wait for them. Add happens on the CALLER's
-	// goroutine; see goNotify.
+	// goroutine; see goNotify. An open task-push debounce window counts too,
+	// from the moment the handler opens it (ownerBuffer), because its push is
+	// sent later from the timer's goroutine.
 	pushInFlight sync.WaitGroup
 	// contentReviewPushed is each content set's last pushed review key
 	// (content_sets_ui.go notifyContentReview), by set id.
@@ -674,6 +676,9 @@ type RouterNotification struct {
 	Update bool
 	// AskActions: payload v2 offers Ask's signed actions (device_actions.go).
 	AskActions bool
+	// Actions: signed actions that are not an ask's (a connector request's
+	// Approve and Deny, push.ConnectorActions), for payload v2 only.
+	Actions []push.V2Action
 	// TitleKeep is a part of Title the title rule keeps verbatim
 	// (textplain.TitleKeeping): a mirrored window's tmux target. "" for none.
 	TitleKeep string
@@ -1870,7 +1875,7 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			if s.pushServed() {
 				if drop = s.pushAllowed(ctx, to, event); drop == "" {
 					rep := s.sendPush(ctx, to, push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
-						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, Silent: m.Silent})
+						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, Actions: m.Actions, Silent: m.Silent})
 					n.outcome.addDelivered(rep.Devices, rep.Delivered)
 					switch {
 					case event == push.EventResolved:
@@ -1991,7 +1996,15 @@ func (s *Server) agentChangedFor(owner int64, agentName string) {
 
 // WaitForPushes blocks until every in-flight notification fan-out has finished.
 // Call during graceful shutdown.
-func (s *Server) WaitForPushes() { s.pushInFlight.Wait() }
+//
+// It first sends the task pushes still in an open debounce window
+// (flushTaskPushWindows): each window holds a count on pushInFlight from the
+// moment it opens (ownerBuffer), so without the flush a wait would sit out the
+// rest of the window, and a shutdown bounded below it would drop the push.
+func (s *Server) WaitForPushes() {
+	s.flushTaskPushWindows()
+	s.pushInFlight.Wait()
+}
 
 // --- small helpers ----------------------------------------------------------
 

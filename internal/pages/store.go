@@ -49,6 +49,14 @@ type Store interface {
 	// MaxRollingVersions (rollingDrop) — ErrTooMany only when every older
 	// version is referenced.
 	AddVersionAsOwner(ctx context.Context, id int64, title string, blocks []Block, size int, o OwnerPublish) (Page, Version, error)
+	// PublishOfficerPage publishes OFFICER officer's one page as its
+	// instance c, run as the officer's owner (officer.go): created on the
+	// first call, a new version on every later one, whichever instance
+	// calls. Rolling: never ErrTooMany at the version cap unless every older
+	// version is referenced.
+	PublishOfficerPage(ctx context.Context, c Creator, officer, title string, blocks []Block, size int) (Page, Version, bool, error)
+	// OfficerPage is officer's page of owner, as the caller reads it.
+	OfficerPage(ctx context.Context, owner int64, officer string) (Page, error)
 	// PageFor is c's page id.
 	PageFor(ctx context.Context, c Creator, id int64) (Page, error)
 	// PagesFor is c's pages, newest activity first.

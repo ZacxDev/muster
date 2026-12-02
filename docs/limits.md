@@ -102,7 +102,9 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   or does not, and muster cannot tell which.
 
   🔴 **The `claude-code` chief runs every tool without a prompt AND keeps public
-  egress** — the one agent with the bypass and without the officers' lock
+  egress** — with the bypass and without the officers' lock are the chief, and
+  task agents when `MUSTER_AGENT_CC_BYPASS_TASKS` is on
+  ([configuration.md](configuration.md#muster-server-agent-provisioning))
   (operator decision, an accepted risk). It reads untrusted text (plugin
   messages, task notes, mail), so a message could try to make it send
   `CLAUDE_CODE_OAUTH_TOKEN` or its muster token to any public HTTPS host, and no

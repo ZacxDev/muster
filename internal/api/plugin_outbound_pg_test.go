@@ -24,6 +24,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/officers/usage"
+	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/uploads"
@@ -145,6 +146,9 @@ type outboundFixture struct {
 	// starts: UseExtensions after the officer fleet started races its
 	// goroutines' reads of s.ext (production calls it once, before serving).
 	pushes bool
+	// pages, when set, gives the server the pages store (officer_page_pg_test:
+	// an officer's own page).
+	pages bool
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -196,6 +200,9 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	ext := Extensions{Agents: agents.NewPG(f.pool), Connectors: f.store, Provisioner: stubProvisioner{}, Kinds: stubKinds{pick: "acct-one"},
 		Attention: attention.NewPG(f.pool), Plugins: ps, Users: users.NewPG(f.pool),
 		Uploads: &uploads.Service{Objects: objs}, APITokens: apitokens.NewPG(f.pool)}
+	if fx.pages {
+		ext.Pages = pages.NewPG(f.pool)
+	}
 	if fx.provisioner != nil {
 		ext.Provisioner = fx.provisioner
 	}

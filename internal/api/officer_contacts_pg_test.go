@@ -145,3 +145,56 @@ func TestTheContactToolsNeedTheContactsGrant(t *testing.T) {
 		t.Fatalf("the owner's flags: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestEngagementByPostNeedsTheContactsGrant: officer_engagement_by_post is
+// neither listed nor served without the type's contacts capability; with it,
+// it counts the officer's engagement per post — handles and counts, never the
+// person's words.
+func TestEngagementByPostNeedsTheContactsGrant(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	w.engagement("cy", "reply", "r1", "how does it scale?")
+	w.engagement("cy", "quote", "q1", "a fine quote")
+	w.engagement("di", "like", "l1", "")
+	listed := func() bool {
+		for _, tl := range w.srv.toolsFor(w.ctx, w.agent) {
+			if tl.def.Name == officers.ToolEngagementByPost {
+				return true
+			}
+		}
+		return false
+	}
+	if out := w.call(officers.ToolEngagementByPost, `{}`); !isToolErr(out) || !strings.Contains(out, "does not grant contacts") {
+		t.Fatalf("without the grant: %s", out)
+	}
+	if !w.onHost && listed() {
+		t.Fatal("officer_engagement_by_post is listed without the grant")
+	}
+	w.grantCaps("outbound_drafts", "contacts")
+	if !w.onHost && !listed() {
+		t.Fatal("officer_engagement_by_post is not listed with the grant")
+	}
+	out := w.call(officers.ToolEngagementByPost, `{"venue":"example.social"}`)
+	var got struct {
+		Posts []struct {
+			Venue      string         `json:"venue"`
+			OurPostRef string         `json:"our_post_ref"`
+			Counts     map[string]int `json:"counts"`
+			Total      int            `json:"total"`
+			Handles    []string       `json:"handles"`
+		} `json:"posts"`
+	}
+	if isToolErr(out) || json.Unmarshal([]byte(out), &got) != nil || len(got.Posts) != 1 {
+		t.Fatalf("officer_engagement_by_post: %s", out)
+	}
+	p := got.Posts[0]
+	if p.Venue != "example.social" || p.OurPostRef != "post-1" || p.Total != 3 || p.Counts["reply"] != 1 || p.Counts["quote"] != 1 ||
+		p.Counts["like"] != 1 || strings.Join(p.Handles, ",") != "cy,di" {
+		t.Fatalf("officer_engagement_by_post's row: %+v", p)
+	}
+	if strings.Contains(out, "how does it scale?") || strings.Contains(out, "a fine quote") || strings.Contains(out, "Display ") {
+		t.Fatalf("officer_engagement_by_post returned a person's words: %s", out)
+	}
+	if out := w.call(officers.ToolEngagementByPost, `{"since":"yesterday"}`); !isToolErr(out) || !strings.Contains(out, "RFC 3339") {
+		t.Fatalf("a bad since: %s", out)
+	}
+}

@@ -34,6 +34,8 @@ bearer-only POST /api/chief/replace
 bearer-only POST /api/content-entries/{id}/media
 bearer-only POST /api/device/actions/attention/asks/{id}/answer
 bearer-only POST /api/device/actions/attention/asks/{id}/cancel
+bearer-only POST /api/device/actions/connectors/requests/{id}/approve
+bearer-only POST /api/device/actions/connectors/requests/{id}/deny
 bearer-only POST /api/device/challenge
 bearer-only POST /api/flows/jobs
 bearer-only POST /api/flows/jobs/{id}/cancel

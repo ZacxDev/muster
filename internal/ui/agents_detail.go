@@ -760,12 +760,16 @@ func agentDocTitle(v AgentDetailView) string {
 // TaskModalView is the data the task-detail modal renders (opened from the chat
 // header title). It is a read-only view of the agent's linked task.
 type TaskModalView struct {
-	ID       int64
-	Status   string
-	Body     string // markdown
-	Repo     string
-	Model    string
-	Comments []TaskModalComment
+	ID     int64
+	Status string
+	Body   string // markdown
+	// UpstreamBody: Body is a referenced task's, the upstream's own text
+	// (notes.Note.Ref): its /paths are that site's and are not linked
+	// (renderUpstreamMarkdown).
+	UpstreamBody bool
+	Repo         string
+	Model        string
+	Comments     []TaskModalComment
 }
 
 // TaskModalComment is one comment in the task-detail modal, oldest-first.
@@ -836,7 +840,7 @@ func taskModal(v TaskModalView) g.Node {
 			Div(
 				Class("flex-1 overflow-auto px-4 py-3"),
 				g.If(len(meta) > 0, Div(Class("mb-3 flex flex-wrap gap-1.5"), g.Group(meta))),
-				Div(Class("text-sm text-fg [overflow-wrap:anywhere]"), renderMarkdown(v.Body)),
+				Div(Class("text-sm text-fg [overflow-wrap:anywhere]"), taskBodyMarkdown(v.Body, v.UpstreamBody)),
 				g.If(len(comments) > 0, Div(
 					Class("mt-4 flex flex-col gap-2 border-t border-line pt-3"),
 					Span(Class("text-[11px] font-medium uppercase tracking-wide text-muted"), g.Text("Comments")),

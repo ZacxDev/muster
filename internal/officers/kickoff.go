@@ -470,6 +470,10 @@ const (
 	ToolContactGet   = "officer_contact_get"
 	ToolContactsList = "officer_contacts_list"
 	ToolContactNote  = "officer_contact_note"
+	// ToolEngagementByPost counts the same people's engagement per post of
+	// the owner's (reply, quote, like …, and the most active handles): one
+	// aggregate, under the same contacts grant. Handles and counts only.
+	ToolEngagementByPost = "officer_engagement_by_post"
 	// The OWN-STATE tools (officers UX PR 2/4; internal/api
 	// officer_own_state.go): what a builtin officer reads and does about its
 	// OWN state when its owner chats with it on its page. ToolMyState reads
@@ -485,10 +489,18 @@ const (
 	ToolConfirmCard   = "officer_confirm_card"
 	ToolRefusalRefile = "officer_refusal_refile"
 	ToolRefusalDrop   = "officer_refusal_drop"
+	// ToolPagePublish publishes the officer's ONE page — its dashboard — a
+	// new version each call (internal/api officer_page.go, migration 0203):
+	// made on the first call, found by the OFFICER on every later one, so a
+	// replacement instance (a new agent row, a restart, a pod or a host
+	// officer) publishes to the same page. Rolling and quiet (no push).
+	// Offered to EVERY officer (ToolOffered), host officers included; muster
+	// serves it (its pages store), never the backend.
+	ToolPagePublish = "officer_page_publish"
 )
 
-// ContactTools are the three contact tools (ToolContactGet …).
-var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote}
+// ContactTools are the four contact tools (ToolContactGet …).
+var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost}
 
 // OwnStateTools are the four own-state tools (ToolMyState …).
 var OwnStateTools = []string{ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop}
@@ -512,7 +524,10 @@ var hostTools = map[string]bool{
 	ToolPostDraft: true, ToolContentDue: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
-	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true,
+	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true, ToolEngagementByPost: true,
+	// officer_page_publish: the officer's own page, in muster's pages store,
+	// found by the officer whatever instance calls.
+	ToolPagePublish: true,
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -531,8 +546,9 @@ func (o Officer) Type() string {
 // for a judgement pool whose officer declares a readable cluster.
 // internal/api's listing and dispatch both ask it.
 func ToolOffered(o Officer, tool string) bool {
-	// 🔴 A HOST OFFICER IS OFFERED THE QUEUE TOOLS, officer_ask_person AND
-	// officer_post_draft ONLY (docs/design/officers-on-hosts.md): every other
+	// 🔴 A HOST OFFICER IS OFFERED THE QUEUE TOOLS, officer_ask_person,
+	// officer_post_draft (and its content and contact tools) AND
+	// officer_page_publish ONLY (docs/design/officers-on-hosts.md): every other
 	// officer tool needs tiers, a ship gate or an HQ, none of which a host
 	// officer may have.
 	if o.OnHost() && !hostTools[tool] {
@@ -540,6 +556,11 @@ func ToolOffered(o Officer, tool string) bool {
 	}
 	switch tool {
 	case ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, ToolAskPerson, ToolObsQueries, ToolObsQuery:
+		return true
+	case ToolPagePublish:
+		// every officer's, HQ or builtin, pod or host: its page is in
+		// muster's pages store (internal/api refuses it at call time when
+		// pages are off)
 		return true
 	case ToolReleaseEvaluation:
 		return o.Type() == ReleaseOfficerType
@@ -593,7 +614,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()
-	case ToolContactGet, ToolContactsList, ToolContactNote:
+	case ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost:
 		// 🔴 A BUILTIN OFFICER'S ONLY: the people are in muster's store; the
 		// type grant (contacts) is read at call time.
 		return o.IsBuiltin()

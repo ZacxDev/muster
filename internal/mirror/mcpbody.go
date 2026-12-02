@@ -42,12 +42,17 @@ const (
 	// page's blocks (internal/api's page tools name themselves by these).
 	MCPPageCreateTool = "page_create"
 	MCPPageUpdateTool = "page_update"
+	// MCPOfficerPagePublishTool is the third: an officer's one page
+	// (internal/officers ToolPagePublish, the same name; internal/api
+	// officer_page.go), whose blocks are a page's like the two above.
+	MCPOfficerPagePublishTool = "officer_page_publish"
 )
 
 // MCPRequestLimit is the most one MCP request of method (and, for a
-// tools/call, tool) may carry.
+// tools/call, tool) may carry: the read bound for the tools that take a
+// page's blocks (page_create, page_update, officer_page_publish).
 func MCPRequestLimit(method, tool string) int {
-	if method == "tools/call" && (tool == MCPPageCreateTool || tool == MCPPageUpdateTool) {
+	if method == "tools/call" && (tool == MCPPageCreateTool || tool == MCPPageUpdateTool || tool == MCPOfficerPagePublishTool) {
 		return MaxMCPRequestBytes
 	}
 	return MCPToolInputBytes

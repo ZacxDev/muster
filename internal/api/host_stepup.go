@@ -142,31 +142,33 @@ var hostStepUpExempt = map[string]string{
 	// bound to (no subject argument), which every reader treats as untrusted
 	// data; on a host-officer machine a header-named caller can therefore only
 	// mislabel that one session's tasks, never act as the owner.
-	trackTaskTool:             "the session's own declared tasks (untrusted data; no owner authority)",
-	pageShareRequestTool:      "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
-	pageResponsesTool:         "a read of the session's own page",
-	pageLinkRevokeTool:        "revokes a link of the session's own page",
-	pageAssetUploadTool:       "an image or video for the session's own page (shown once a version of it uses it)",
-	pageAssetDeleteTool:       "deletes an asset of the session's own page that no version uses",
-	notifyOwnerTool:           "tells the owner something, labelled as the session; it decides nothing",
-	"connectors_list":         "a host instance's own (hostOfficerMirrorTool)",
-	"connector_request":       "a host instance's own (hostOfficerMirrorTool)",
-	"connector_status":        "a host instance's own (hostOfficerMirrorTool)",
-	postgresQueryToolName:     "a host instance's own (hostOfficerMirrorTool)",
-	internalHTTPToolName:      "a host instance's own (hostOfficerMirrorTool)",
-	pluginRequestsListTool:    "a read",
-	officers.ToolBrief:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolItems:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolClaim:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolHeartbeat:    "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolComplete:     "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolRelease:      "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolAskPerson:    "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolPostDraft:    "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
-	officers.ToolContentDue:   "a host instance's own (hostOfficerMirrorTool); a read",
-	officers.ToolContactGet:   "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolContactsList: "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolContactNote:  "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
+	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
+	pageShareRequestTool:          "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageResponsesTool:             "a read of the session's own page",
+	pageLinkRevokeTool:            "revokes a link of the session's own page",
+	pageAssetUploadTool:           "an image or video for the session's own page (shown once a version of it uses it)",
+	pageAssetDeleteTool:           "deletes an asset of the session's own page that no version uses",
+	notifyOwnerTool:               "tells the owner something, labelled as the session; it decides nothing",
+	"connectors_list":             "a host instance's own (hostOfficerMirrorTool)",
+	"connector_request":           "a host instance's own (hostOfficerMirrorTool)",
+	"connector_status":            "a host instance's own (hostOfficerMirrorTool)",
+	postgresQueryToolName:         "a host instance's own (hostOfficerMirrorTool)",
+	internalHTTPToolName:          "a host instance's own (hostOfficerMirrorTool)",
+	pluginRequestsListTool:        "a read",
+	officers.ToolBrief:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolItems:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolClaim:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolHeartbeat:        "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolComplete:         "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolRelease:          "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolAskPerson:        "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolPostDraft:        "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
+	officers.ToolContentDue:       "a host instance's own (hostOfficerMirrorTool); a read",
+	officers.ToolContactGet:       "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolContactsList:     "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolContactNote:      "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
+	officers.ToolEngagementByPost: "a host instance's own (hostOfficerMirrorTool); a read of counts",
+	officers.ToolPagePublish:      "a host instance's own (hostOfficerMirrorTool); its officer's own page, which notifies nobody and shares nothing",
 }
 
 // hostDecisionLabel is the confirmation card's asker label: how a card whose
@@ -668,13 +670,19 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	} else {
 		out = s.runStepUpTool(s.stepUpPrincipal(ctx, d.owner), d.host, d.caller, d.tool, d.args)
 	}
-	outcome, woke := "ran", sessionwake.DecisionConfirmed
+	outcome, woke, why := "ran", sessionwake.DecisionConfirmed, ""
 	if isToolErr(out) {
 		outcome, woke = "ran and was refused: "+mirror.OneLine(out, 200), sessionwake.DecisionConfirmedFailed
+		why = stepUpToolRefusal(d.tool, out)
 	}
-	// The session whose call raised the card is told it ran (or was refused
-	// by the tool) — the word only, never the tool's output.
-	s.wakeStepUpDecided(ctx, rec, woke)
+	// The session whose call raised the card is told it ran, or was refused
+	// by the tool. 🔴 A CALL THAT RAN carries the word only, NEVER the tool's
+	// output (what it did is read with the list tools). A call THE TOOL
+	// REFUSED carries the refusal's "error" text, one line, cut — and only
+	// for a tool whose refusals are muster's own words (stepUpRefusalRelay);
+	// the line fences it as untrusted (renderWake). Without it the session
+	// could only retry blind, each retry another phone confirmation.
+	s.wakeStepUpRan(ctx, rec, woke, why)
 	s.logger.Printf("step-up: card %d confirmed %s: %s from %s/%s %s", id, stepUpDoorWords(door), d.tool, d.host, d.caller.asker.MirrorSession, outcome)
 	return true, rec, nil
 }

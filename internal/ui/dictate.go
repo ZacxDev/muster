@@ -192,6 +192,10 @@ const (
 	// DictateNotSent: the ↑'s transcript is in the box, but the box's Send
 	// could not be pressed when it came back (disabled, or gone).
 	DictateNotSent = "Inserted, not sent: Send is unavailable right now."
+	// DictateTakenOver is said by a mic whose recording another mic on the
+	// same page took the microphone from (one recording at a time): its
+	// audio was thrown away, never silently.
+	DictateTakenOver = "Stopped: another mic started, so this recording was not transcribed."
 )
 
 // dictateButtonClass is the mic's look: a 40px square target
@@ -395,11 +399,11 @@ func dictateScriptJS(path string) string {
 		"nomic": DictateNoMic, "micbusy": DictateMicBusy, "nothing": DictateNothing,
 		"unavailable": DictateUnavailable, "signedout": DictateSignedOut, "empty": DictateEmpty,
 		"idle": dictateIdleLabel, "stop": DictateStopLabel, "busy": dictateBusyLabel,
-		"failed": DictateFailed, "send": DictateSendLabel, "sending": DictateSendingLabel, "notsent": DictateNotSent,
+		"failed": DictateFailed, "send": DictateSendLabel, "sending": DictateSendingLabel, "notsent": DictateNotSent, "taken": DictateTakenOver,
 	}
 	js := "{"
 	first := true
-	for _, k := range []string{"insecure", "unsupported", "denied", "deniedapp", "nomic", "micbusy", "nothing", "unavailable", "signedout", "empty", "idle", "stop", "busy", "failed", "send", "sending", "notsent"} {
+	for _, k := range []string{"insecure", "unsupported", "denied", "deniedapp", "nomic", "micbusy", "nothing", "unavailable", "signedout", "empty", "idle", "stop", "busy", "failed", "send", "sending", "notsent", "taken"} {
 		if !first {
 			js += ","
 		}
@@ -841,8 +845,12 @@ func dictateScriptJS(path string) string {
     e.preventDefault();
     var p = parts(btn);
     if (active) {
-      if (active.p.btn !== btn) { abandon(); start(p); return; }
-      if (active.opening) return;
+      // Another mic takes the microphone: the recording it held is thrown
+      // away, and that mic says so (DictateTakenOver).
+      if (active.p.btn !== btn) { abandon(M.taken); start(p); return; }
+      // A second tap while the browser is still opening the microphone
+      // cancels it: nothing was recorded yet.
+      if (active.opening) { abandon(); return; }
       // ✓ : stop and insert.
       try { active.rec.stop(); } catch (err) { abandon(); }
       return;
