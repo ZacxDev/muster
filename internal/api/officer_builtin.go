@@ -369,6 +369,9 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 	if c != nil {
 		cc := *c
 		cc.Escalated, cc.More = true, sum
+		if e := n.Escalation; e != nil {
+			cc.Closes = append([]string(nil), e.DropOn...)
+		}
 		nw.Context = &cc
 	}
 	return nw

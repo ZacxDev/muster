@@ -49,12 +49,21 @@ type ItemContext struct {
 	// Escalated: the ask is the item's ESCALATION (migration 0205): its card
 	// says what answering and dismissing do, under its answer buttons.
 	Escalated bool `json:"escalated,omitempty"`
+	// Closes are an escalation's answers that CLOSE the item instead of
+	// going to its officer (officers.EscalationAsk.DropOn: muster's own
+	// time-cap escalation's "Drop it"); the line under the buttons names
+	// them. Empty for an officer's own escalation.
+	Closes []string `json:"closes,omitempty"`
 	// More is the officer's own longer account of the item — an escalation's
 	// summary — drawn folded under "More from <officer>"; MoreCut reports it
 	// was cut to MaxMoreRunes / MaxMoreLines. "" for none.
 	More    string `json:"more,omitempty"`
 	MoreCut bool   `json:"more_cut,omitempty"`
 }
+
+// maxCloses bounds ItemContext.Closes (an escalation has at most a few
+// answers; muster's own closes on one).
+const maxCloses = 4
 
 // MaxMoreRunes and MaxMoreLines bound ItemContext.More.
 const (
@@ -122,6 +131,11 @@ func (c *ItemContext) clean() (*ItemContext, error) {
 		return nil, nil
 	}
 	out := ItemContext{Officer: oneLine(c.Officer), ItemID: c.ItemID, Kind: oneLine(c.Kind), Subject: oneLine(c.Subject), Escalated: c.Escalated}
+	for _, l := range c.Closes {
+		if l = oneLine(l); l != "" && len(out.Closes) < maxCloses {
+			out.Closes = append(out.Closes, l)
+		}
+	}
 	out.More, out.MoreCut = boundedBody(c.More, MaxMoreLines, MaxMoreRunes)
 	out.MoreCut = out.MoreCut || c.MoreCut && out.More != ""
 	if out.Officer == "" || out.ItemID <= 0 {

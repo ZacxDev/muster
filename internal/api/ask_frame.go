@@ -111,9 +111,13 @@ func askMoreHTML(c *attention.ItemContext) string {
 }
 
 // askEscalationLine is what answering and dismissing an officer's escalation
-// do, in plain words, for officer (its shown name).
-func askEscalationLine(officer string) string {
-	return "Answering sends your reply to " + officer + ". Dismissing leaves it waiting."
+// do, in plain words, for officer (its shown name); closes are the answers
+// that close the item instead (attention.ItemContext.Closes).
+func askEscalationLine(officer string, closes []string) string {
+	if len(closes) == 0 {
+		return "Answering sends your reply to " + officer + ". Dismissing leaves it waiting."
+	}
+	return "“" + strings.Join(closes, "” or “") + "” closes it with nothing done; any other answer goes back to " + officer + ". Dismissing leaves it waiting."
 }
 
 // askEscalationLineHTML is the line under an officer's escalation's answer
@@ -126,7 +130,7 @@ func askEscalationLineHTML(key string, c *attention.ItemContext) string {
 	info := ui.InfoSheetHTML(ui.InfoSheet{ID: key + "-escalation-info", Label: "Details of this item", Heading: "Details",
 		Lead: "What muster records for the item:", Code: officerItemCode(c)})
 	return `<div class="flex min-w-0 items-center gap-1" data-ask-escalation-line><p class="min-w-0 flex-1 break-words text-xs text-fg2">` +
-		html.EscapeString(askEscalationLine(ui.OfficerSourceName(c.Officer))) + `</p>` + info + "</div>\n"
+		html.EscapeString(askEscalationLine(ui.OfficerSourceName(c.Officer), c.Closes)) + `</p>` + info + "</div>\n"
 }
 
 // officerItemCode is an officer ask's ids, as its ⓘ shows them.

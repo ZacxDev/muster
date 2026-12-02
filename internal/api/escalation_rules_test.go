@@ -3,13 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // TestCompleteEscalationRefusesTheFieldsOnAnHQOfficer: HQ delivers an HQ
@@ -103,8 +106,34 @@ func TestCompleteEscalationFieldsOnlyEscalated(t *testing.T) {
 // TestAskEscalationLine: what answering and dismissing an escalation do, in
 // plain words, naming the officer as the card does.
 func TestAskEscalationLine(t *testing.T) {
-	if got := askEscalationLine("Marketing officer (Example)"); got != "Answering sends your reply to Marketing officer (Example). Dismissing leaves it waiting." {
+	if got := askEscalationLine("Marketing officer (Example)", nil); got != "Answering sends your reply to Marketing officer (Example). Dismissing leaves it waiting." {
 		t.Fatalf("askEscalationLine = %q", got)
+	}
+}
+
+// TestTheTimeCapAsksLineSaysDropItCloses: the wall-time cap's escalation
+// (officers.OverrunEscalation) answers "Try again" (back to the officer) or
+// "Drop it" (the item closes, nothing done). Its card's line under the
+// buttons must say which closes it, from the escalation's DropOn as
+// officerNoticeAsk carries it, never "Answering sends your reply" for both.
+func TestTheTimeCapAsksLineSaysDropItCloses(t *testing.T) {
+	ctx := &attention.ItemContext{Officer: "marketing:example", ItemID: 7, Kind: "manual.run", Subject: "s"}
+	n := builtin.DueNotice{Officer: "marketing:example", Item: 7, Summary: "stopped",
+		Escalation: &officers.EscalationAsk{Question: "q", Why: "w",
+			Options: []string{officers.OverrunTryAgain, officers.OverrunDropIt}, DropOn: []string{officers.OverrunDropIt}}}
+	nw := officerNoticeAsk(n, ctx)
+	h := askEscalationLineHTML("k", nw.Context)
+	want := "“Drop it” closes it with nothing done; any other answer goes back to " + ui.OfficerSourceName("marketing:example") + ". Dismissing leaves it waiting."
+	if !strings.Contains(h, html.EscapeString(want)) {
+		t.Fatalf("time-cap line = %q, want it to contain %q", h, want)
+	}
+	if strings.Contains(h, "Answering sends your reply") {
+		t.Fatalf("time-cap line still says every answer goes to the officer: %q", h)
+	}
+	// An officer's own escalation (no DropOn) keeps the plain line.
+	n.Escalation.DropOn = nil
+	if h := askEscalationLineHTML("k", officerNoticeAsk(n, ctx).Context); !strings.Contains(h, "Answering sends your reply to") {
+		t.Fatalf("officer escalation line = %q", h)
 	}
 }
 
