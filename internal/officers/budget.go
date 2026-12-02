@@ -183,6 +183,17 @@ func (o Officer) RaiseStep(c DailyCap) float64 {
 	return o.DailyBudget(DailyCap{Limit: c.Limit})
 }
 
+// UnreadableCapHolds reports whether o is held back when what its owner
+// stored over its declared budget (DailyCap: the page's limit, today's raise)
+// cannot be read: only when it is declared with a budget. The failed read
+// cannot say whether a limit is stored, so the declared budget decides — a
+// lower stored limit may be in force (hold, fail closed); an officer declared
+// with none is not held for a budget it may never have been given. THE one
+// rule the wake loop and the claim (builtin budgetGate) both read.
+func (o Officer) UnreadableCapHolds() bool {
+	return o.DailyBudget(DailyCap{}) > 0
+}
+
 // OverBudget reports whether spent has reached o's daily budget under c
 // (DailyBudget). An officer with no budget is never over it.
 func (o Officer) OverBudget(c DailyCap, spent float64) bool {

@@ -204,3 +204,46 @@ func TestTheWakeLoopWakesARaisedOfficerOnItsDayOnly(t *testing.T) {
 		t.Fatalf("the alerts: %+v, want the unreadable one, then the next day's naming $10", alerts)
 	}
 }
+
+// TestAnUnreadableLimitDoesNotHoldAnOfficerWithNoBudget: an officer declared
+// with no budget (0), whose stored limit and raise cannot be read, is still
+// woken for a plugin's item, and nobody is told its spend is unreadable — the
+// read failing says nothing about a budget that was never declared. Control:
+// the same failure on the declared $10 officer holds it (fail closed).
+func TestAnUnreadableLimitDoesNotHoldAnOfficerWithNoBudget(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		declared float64
+		held     bool
+	}{{"no budget", 0, false}, {"control: declared $10", 10, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			o := parseBudgetOfficer(t, budgetDecl)
+			o.Budget.DeclaredUSD = c.declared
+			hq := &raisingHQ{budgetHQ: &budgetHQ{spent: map[string]float64{}}, raised: map[string]float64{}}
+			clk := &clock{t: time.Date(2000, 3, 4, 12, 0, 0, 0, time.UTC)}
+			var alerts []officers.BudgetAlert
+			rec, err := officers.NewReconciler(officers.Config{Registry: officers.NewRegistry([]officers.Officer{o}), HQ: hq, Fleet: newFleet(),
+				Logger: log.New(&bytes.Buffer{}, "", 0), Now: clk.Now, BudgetAlert: func(_ officers.Officer, a officers.BudgetAlert) { alerts = append(alerts, a) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hq.setSpent(clk.Now(), 3.10)
+			hq.add("1", "plugin.reply", "")
+			hq.set(clk.Now(), 0, errors.New("fixture: the cap read failed"))
+			res := rec.Check(context.Background(), budgetID, true)
+			if res.Err != nil {
+				t.Fatalf("pass: %v", res.Err)
+			}
+			d := res.Decision
+			if c.held {
+				if len(d.Start) != 0 || d.BudgetWaiting != 1 || len(alerts) != 1 || !alerts[0].Unreadable || alerts[0].Budget != 10 {
+					t.Fatalf("declared $10, an unreadable cap: %+v, alerts %+v (want held, one unreadable alert naming $10)", d, alerts)
+				}
+				return
+			}
+			if len(d.Start) != 1 || d.BudgetWaiting != 0 || len(alerts) != 0 {
+				t.Fatalf("no budget, an unreadable cap held it: %+v, alerts %+v (want woken, no alert)", d, alerts)
+			}
+		})
+	}
+}

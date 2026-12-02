@@ -85,6 +85,40 @@ func TestTheClaimHoldsAnOfficerToItsPageLimit(t *testing.T) {
 	}
 }
 
+// TestAnUnreadableLimitDoesNotHoldTheClaimOfAnOfficerWithNoBudget: the stored
+// limit and raise read fails (FaultCapRead). An officer declared with no
+// budget, and no limit stored, claims a plugin item at $40 spent — the failed
+// read cannot make a budget it never had. Control: the declared $10 officer
+// under the same fault holds the plugin item back (fail closed).
+func TestAnUnreadableLimitDoesNotHoldTheClaimOfAnOfficerWithNoBudget(t *testing.T) {
+	s := budgetStore(t)
+	now := time.Date(2000, 3, 4, 12, 0, 0, 0, time.UTC)
+	none := budgetOfficerDecl(t)
+	none.Budget.DeclaredUSD = 0
+	bookSpend(t, s, "2000-03-04", "judgement", 1, 40)
+	b := builtin.NewBackend(s, none, func() time.Time { return now }, dbtest.AsOperator)
+	b.FaultCapRead()
+	want := enqueueAs(t, s, "plugin.reply", "pa", "", now)
+	raw, err := b.ClaimNext(context.Background(), "officer-budgetdemo-main-1", 300, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claimedID(t, raw); got != want {
+		t.Fatalf("no budget, the cap unreadable: claim-next took %q, want the plugin item %q", got, want)
+	}
+
+	ctl := builtin.NewBackend(s, budgetOfficerDecl(t), func() time.Time { return now }, dbtest.AsOperator)
+	ctl.FaultCapRead()
+	enqueueAs(t, s, "plugin.reply", "pb", "", now)
+	raw, err = ctl.ClaimNext(context.Background(), "officer-budgetdemo-main-2", 300, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claimedID(t, raw); got != "" {
+		t.Fatalf("control: declared $10, the cap unreadable, claim-next took %q (want held)", got)
+	}
+}
+
 // TestSetDailyLimitIsBoundedAuditedAndTheOwnersOwn: the owner's $6.75 is
 // stored with its audit row; another user's principal reaches no def
 // (ErrNotFound) and writes nothing; a value outside 0-1000 is ErrInvalid; nil

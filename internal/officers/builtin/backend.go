@@ -35,6 +35,9 @@ type Backend struct {
 	// faultSpendRead is a test fault (export_test.go): the daily budget's
 	// spend read fails.
 	faultSpendRead bool
+	// faultCapRead is a test fault (export_test.go): the stored daily limit
+	// and raise read fails.
+	faultCapRead bool
 }
 
 // NewBackend is officer o's backend over store. now is the clock every lease

@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -105,7 +106,8 @@ func (b *Backend) SpentToday(ctx context.Context, now time.Time) (float64, error
 // non-routine) is claimable, so an instance woken for its owner's item can
 // still take it while nothing else is handed out (fail closed for everything
 // the cap holds back, never for the owner). An officer with no budget reads
-// no spend and holds nothing.
+// no spend and holds nothing — and an unreadable stored cap holds only an
+// officer DECLARED with a budget (officers.Officer.UnreadableCapHolds).
 //
 // 🔴 THE CAP IS officers.Officer.DailyBudget over what is stored (dailyCap),
 // never the declared daily_budget_usd read alone: a limit set on the page
@@ -117,7 +119,15 @@ func (b *Backend) SpentToday(ctx context.Context, now time.Time) (float64, error
 func (b *Backend) budgetGate(ctx context.Context, now time.Time) budgetHold {
 	o := b.officer
 	c, err := dailyCap(b.scope(ctx), b.store.pool, o.Owner, o.ID, now)
+	if err == nil && b.faultCapRead {
+		err = errors.New("fault: the stored cap read failed")
+	}
 	if err != nil {
+		// Held only when it is declared with a budget
+		// (officers.Officer.UnreadableCapHolds, the wake loop's rule too).
+		if !o.UnreadableCapHolds() {
+			return budgetHold{}
+		}
 		return budgetHold{held: true, unreadable: true, budget: o.DailyBudget(officers.DailyCap{})}
 	}
 	budget := o.DailyBudget(c)
