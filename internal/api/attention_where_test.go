@@ -159,7 +159,7 @@ func TestAMirroredSessionsAskNamesTheWindowRunningItNow(t *testing.T) {
 		if want := whereAskSources[it.AskID]; it.Source != want {
 			t.Errorf("ask %d: source %q, want %q", it.AskID, it.Source, want)
 		}
-		if want := whereAskSources[it.AskID] + " is asking"; attentionPushTitle(it) != want {
+		if want := whereAskSources[it.AskID] + " asks"; attentionPushTitle(it) != want {
 			t.Errorf("ask %d: push title %q, want %q", it.AskID, attentionPushTitle(it), want)
 		}
 	}
@@ -168,10 +168,10 @@ func TestAMirroredSessionsAskNamesTheWindowRunningItNow(t *testing.T) {
 	}
 }
 
-// askPageHeading is an ask page's heading, "<who> is asking" (the top bar's
+// askPageHeading is an ask page's heading, "<who> asks" (the top bar's
 // h1); askPagePlace its badge row's where, before the age.
 var (
-	askPageHeading = regexp.MustCompile(`<h1 class="[^"]*">([^<]*) is asking</h1>`)
+	askPageHeading = regexp.MustCompile(`<h1 class="[^"]*">([^<]*) asks</h1>`)
 	askPagePlace   = regexp.MustCompile(`data-asks-badge="question">Question</span><span class="[^"]*"><span class="[^"]*" data-ask-place>([^<]*)</span>`)
 )
 
@@ -189,7 +189,7 @@ var askPageWho = map[int64][2]string{
 }
 
 // TestTheAskPageHeaderNamesTheSessionAndItsInfoTheExactTmuxTarget: "<name>
-// is asking" heads an ask's own page, "on <host>" in its badge row, and the
+// asks" heads an ask's own page, "on <host>" in its badge row, and the
 // card's ⓘ holds the exact tmux target (whereAskSources' target) for the
 // windows it names.
 //
@@ -255,7 +255,7 @@ func TestAFiledAsksNotificationNamesTheExactTmuxTarget(t *testing.T) {
 	s.WaitForPushes()
 	var b push.Payload
 	pusher.one(t, ep("where-filed"), &b)
-	if want := "tmux main:2 @ ws is asking"; b.Title != want {
+	if want := "tmux main:2 @ ws asks"; b.Title != want {
 		t.Fatalf("title %q, want %q", b.Title, want)
 	}
 }

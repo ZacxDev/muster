@@ -115,7 +115,9 @@ func TestAnAskEndsTheLeaseAndTheAnswerReopensTheItem(t *testing.T) {
 	if status != officers.StatusWaiting || len(asks) != 1 || asks[0]["status"] != builtin.AskOpen || asker.count() != 1 {
 		t.Fatalf("after the ask: %s %v (raised %d), want waiting with one open ask", status, asks, asker.count())
 	}
-	if got := asker.raised[0]; got != "Officer "+backendtest.OfficerA+" asks about item "+string(id)+" (release.post v1):\n\nPost the v1 announcement as drafted?" {
+	// The question alone: who asks is the ask's asker, the item its context
+	// (no preamble: the card's headline and the push are the question).
+	if got := asker.raised[0]; got != "Post the v1 announcement as drafted?" {
 		t.Fatalf("the Attention question is %q", got)
 	}
 	if _, err := b.Heartbeat(ctx, id, "i1", 300); !isStatus(err, http.StatusConflict) {

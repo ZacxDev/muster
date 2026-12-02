@@ -138,7 +138,7 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 		if len(asks) >= MaxAsksPerItem {
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
 		}
-		text := askQuestion(b.officer.ID, it, q)
+		text := askQuestion(q)
 		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Options, a.Multi, timeout)
 		if err != nil {
 			raised = 0
@@ -158,16 +158,17 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 	return out, err
 }
 
-// askQuestion is the Attention ask's text: who asks about which item, then
-// the instance's question as it gave it (bounded by Attention's own limit).
-func askQuestion(officer string, it itemRow, q string) string {
-	head := fmt.Sprintf("Officer %s asks about item %d (%s %s):\n\n", officer, it.ID, it.Kind, it.SubjectKey)
+// askQuestion is the Attention ask's text: the instance's question as it gave
+// it (bounded by Attention's own limit). 🔴 NO PREAMBLE: which officer asks
+// is the card's "who" (its asker), and the item's id, kind and subject are
+// the ask's context (internal/api officerItemContext), shown behind its ⓘ —
+// the question is the card's headline and the phone's notification text.
+func askQuestion(q string) string {
 	const max = 4000
-	if utf8.RuneCountInString(head)+utf8.RuneCountInString(q) > max {
-		r := []rune(q)
-		q = string(r[:max-utf8.RuneCountInString(head)-1]) + "…"
+	if utf8.RuneCountInString(q) > max {
+		q = string([]rune(q)[:max-1]) + "…"
 	}
-	return head + q
+	return q
 }
 
 // UploadAskImage implements officers.AsksBackend: the built-in backend keeps
@@ -262,9 +263,15 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 		if err != nil {
 			return "", err
 		}
+		// 🔴 THE EXPIRED ASK HEADS ITS ESCALATION (officers.EscalationAsk):
+		// its own question and options, read from the item's asks[] in this
+		// statement, so the escalation's card asks what the owner left
+		// unanswered — never a summary of muster's.
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $3,
-			summary = 'An ask to the officer''s owner expired unanswered, so the item is escalated to them.', updated_at = $4
-			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now); err != nil {
+			summary = 'An ask to the officer''s owner expired unanswered, so the item is escalated to them.', updated_at = $4,
+			escalation = (SELECT jsonb_build_object('question', e->>'question', 'why', $6::text, 'options', coalesce(e->'options', '[]'::jsonb))
+				FROM jsonb_array_elements(asks) e WHERE (e->>'ask_id')::bigint = $5 LIMIT 1)
+			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now, askID, ExpiredAskWhy); err != nil {
 			return "", err
 		}
 		out = Escalated
@@ -283,6 +290,10 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 	}
 	return out, nil
 }
+
+// ExpiredAskWhy is the why of an escalation an expired ask raised: the
+// owner's own question came back to them.
+const ExpiredAskWhy = "Your officer asked you this and the deadline passed without an answer, so the item is waiting on you."
 
 // --- escalation notices ------------------------------------------------------
 
@@ -349,6 +360,10 @@ type DueNotice struct {
 	// Origin is where the escalating call was made, on the owner's own
 	// notice only (noticeEntry.Origin*); zero for none.
 	Origin itemorigin.Origin
+	// Escalation is the question, why, options and refs the escalation asks
+	// (officer_items.escalation, migration 0205); nil for an item escalated
+	// before it, whose ask falls back to its summary.
+	Escalation *officers.EscalationAsk
 }
 
 // About is n's item as an AskAbout.
@@ -362,7 +377,8 @@ func (n DueNotice) About() AskAbout {
 // owner (the system scope).
 func (s *Store) DueNotices(ctx context.Context, after int64, limit int) ([]DueNotice, error) {
 	rows, err := s.pool.Query(ctx, `SELECT i.owner_id, i.id, (n->>'recipient')::bigint, i.officer, i.kind, i.subject_key, coalesce(i.summary, ''), i.payload,
-			coalesce((n->>'origin_agent')::bigint, 0), coalesce((n->>'origin_session')::bigint, 0), coalesce((n->>'origin_message')::bigint, 0)
+			coalesce((n->>'origin_agent')::bigint, 0), coalesce((n->>'origin_session')::bigint, 0), coalesce((n->>'origin_message')::bigint, 0),
+			i.escalation
 		FROM officer_items i, jsonb_array_elements(i.notices) n
 		WHERE i.id IN (SELECT id FROM officer_items WHERE notices @> '[{"attention_id": null, "suppressed": false}]' AND status = 'escalated'
 				AND id > $2 ORDER BY id LIMIT $1)
@@ -373,8 +389,17 @@ func (s *Store) DueNotices(ctx context.Context, after int64, limit int) ([]DueNo
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DueNotice, error) {
 		var d DueNotice
+		var esc []byte
 		err := r.Scan(&d.Owner, &d.Item, &d.Recipient, &d.Officer, &d.Kind, &d.SubjectKey, &d.Summary, &d.Payload,
-			&d.Origin.AgentID, &d.Origin.SessionID, &d.Origin.MessageID)
+			&d.Origin.AgentID, &d.Origin.SessionID, &d.Origin.MessageID, &esc)
+		if err == nil && len(esc) > 0 {
+			var e officers.EscalationAsk
+			// A stored escalation that does not read is dropped: its ask
+			// falls back to the summary rather than holding the queue.
+			if json.Unmarshal(esc, &e) == nil && strings.TrimSpace(e.Question) != "" {
+				d.Escalation = &e
+			}
+		}
 		return d, err
 	})
 }

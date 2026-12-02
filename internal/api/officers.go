@@ -1923,6 +1923,30 @@ func completeToolDef(o officers.Officer) agents.ToolDef {
 // while dropping them.
 func completeTakesHQFields(o officers.Officer) bool { return !o.IsBuiltin() }
 
+// completeEscalation checks officer_complete's question, why, options and
+// refs: on a BUILTIN officer's escalation they are required (question and
+// why) and become its ask (officers.CheckEscalationAsk; the refusal of a
+// missing one is always officers.EscalationNeedsQuestion); on any other
+// outcome, and on an HQ officer — whose escalation HQ delivers, with its own
+// choices — they are refused, never dropped.
+func completeEscalation(o officers.Officer, outcome, question, why string, options []string, refs json.RawMessage) (*officers.EscalationAsk, string) {
+	given := strings.TrimSpace(question) != "" || strings.TrimSpace(why) != "" || len(options) > 0 ||
+		len(bytes.TrimSpace(refs)) > 0 && string(bytes.TrimSpace(refs)) != "null"
+	switch {
+	case !o.IsBuiltin():
+		if given {
+			return nil, "question, why, options and refs are not served by officer " + o.ID + "'s HQ backend: put the question in the summary, and offer options as choices"
+		}
+		return nil, ""
+	case outcome != officers.StatusEscalated:
+		if given {
+			return nil, officers.EscalationFieldsOnlyEscalated
+		}
+		return nil, ""
+	}
+	return officers.CheckEscalationAsk(question, why, options, refs)
+}
+
 // completeHandoff checks officer_complete's `handoff` (raw as sent; absent or
 // null is none): {"head_sha": <40 lower-case hex>}, plus — a shepherd's only
 // (shepherd) — "to": "author"; and only on outcome done (HQ refuses it on any
@@ -2165,6 +2189,11 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		Choices json.RawMessage `json:"choices"`
 		// officer_complete's hand-off, checked by completeHandoff.
 		Handoff json.RawMessage `json:"handoff"`
+		// officer_complete's escalation ask on a builtin officer: its why and
+		// refs (with Question and Options below), checked by
+		// officers.CheckEscalationAsk.
+		Why  string          `json:"why"`
+		Refs json.RawMessage `json:"refs"`
 		// officer_ask_person's.
 		To              string          `json:"to"`
 		Question        string          `json:"question"`
@@ -2326,6 +2355,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := officers.CheckChoices(in.Choices, in.Outcome); bad != "" {
 			return toolErr("%s", bad), true
 		}
+		escalation, bad := completeEscalation(o, in.Outcome, in.Question, in.Why, in.Options, in.Refs)
+		if bad != "" {
+			return toolErr("%s", bad), true
+		}
 		if strings.TrimSpace(in.Summary) == "" || utf8.RuneCountInString(in.Summary) > officers.MaxSummaryChars {
 			return toolErr("summary is required and at most %d characters", officers.MaxSummaryChars), true
 		}
@@ -2355,7 +2388,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// a shepherd's writes refused in shadow, under this item; cut to
 		// HQ's bound, never the instance's own text.
 		summary := s.officerRT.shadowSummary(o.ID, in.ItemID, in.Summary, officers.MaxSummaryChars)
-		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff,
+		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff, Escalation: escalation,
 			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices}
 		var refused *officers.HQError
 		body, refused, err = officers.CompleteDroppingCost(ctx, c, in.ItemID, instance, done)

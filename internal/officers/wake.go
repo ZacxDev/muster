@@ -1750,6 +1750,11 @@ func (r *Reconciler) stopOverrun(ctx context.Context, o Officer, ov Overrun, wai
 	}
 	inv := OverrunInvestigation(o)
 	done := Completion{Outcome: StatusEscalated, Summary: OverrunSummary(o, ov), Investigation: &inv}
+	if o.IsBuiltin() {
+		// muster's own escalation asks its question too (EscalationAsk):
+		// the item's card is headed by it, never by the summary.
+		done.Escalation = OverrunEscalation(o)
+	}
 	err := r.hq.Complete(ctx, o, ov.Item.ID, ov.Item.ClaimedBy, done)
 	if hqStatus(err) == http.StatusBadRequest {
 		done.Investigation = nil
@@ -1865,6 +1870,16 @@ func OverrunSummary(o Officer, ov Overrun) string {
 		"(tiers.judgement.max_item_minutes = %d). The work did not finish and nothing was concluded; a human should pick it up. "+
 		"The instance's transcript, if forwarded, shows where it stopped.",
 		ov.Item.ClaimedBy, ov.Held.Round(time.Minute), int(o.ItemCap()/time.Minute))
+}
+
+// OverrunEscalation is the question a builtin officer's item stopped at the
+// wall-time cap asks its owner (Completion.Escalation): muster's words, with
+// the instance and the cap in the summary.
+func OverrunEscalation(o Officer) *EscalationAsk {
+	return &EscalationAsk{
+		Question: "Will you pick up this item yourself? Your officer ran out of time on it.",
+		Why:      fmt.Sprintf("muster stopped the officer after %d minutes on it, before it finished.", int(o.ItemCap()/time.Minute)),
+	}
 }
 
 // backendWord names o's backend in a log line: HQ, or the built-in backend.

@@ -72,7 +72,7 @@ func escalateOne(t *testing.T, srv *Server, store *builtin.Store, inst agents.Ag
 	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolClaim, `{}`); isToolErr(out) || !strings.Contains(out, `"id":`+strconv.FormatInt(id, 10)) {
 		t.Fatalf("claim %s: %s", subject, out)
 	}
-	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(id, 10)+`","outcome":"escalated","summary":"`+summary+`"}`); isToolErr(out) {
+	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(id, 10)+`","outcome":"escalated","summary":"`+summary+`","question":"Decide `+subject+`?","why":"The officer cannot."}`); isToolErr(out) {
 		t.Fatalf("complete %s: %s", subject, out)
 	}
 	return id
@@ -153,7 +153,7 @@ func TestAMemberRemovedAfterSaveStopsReceivingEscalations(t *testing.T) {
 	srv.SweepOfficerAttention(context.Background())
 	got := officerAsksOf(t, srv, declOther)
 	for _, g := range got {
-		if strings.Contains(g.Question, "escalated item "+strconv.FormatInt(after, 10)) {
+		if (g.Context != nil && g.Context.ItemID == after) {
 			t.Fatalf("declOther, removed from the team after the officer was saved, was still asked about item %d", after)
 		}
 	}
@@ -192,13 +192,13 @@ func TestAMemberRemovedAfterSaveStopsReceivingEscalations(t *testing.T) {
 		t.Fatalf("control: the team officer's escalation to the team raised %d team asks, want 1", teamAsks)
 	}
 	for _, g := range officerAsksOf(t, srv, declOther) {
-		if strings.Contains(g.Question, "escalated item "+strconv.FormatInt(titem, 10)) {
+		if (g.Context != nil && g.Context.ItemID == titem) {
 			t.Fatalf("a former member was asked about the team officer's item %d", titem)
 		}
 	}
 	member := false
 	for _, g := range officerAsksOf(t, srv, 1) {
-		member = member || strings.Contains(g.Question, "escalated item "+strconv.FormatInt(titem, 10))
+		member = member || (g.Context != nil && g.Context.ItemID == titem)
 	}
 	if !member {
 		t.Fatalf("control: user 1, a CURRENT member (manager) of the team, was not asked about the team officer's item %d: the team officer's reach is not its members", titem)
@@ -234,7 +234,7 @@ func TestAnEscalationWhoseEveryStoredRecipientIsOutOfReachStillReachesTheOwner(t
 	srv.SweepOfficerAttention(context.Background())
 	srv.SweepOfficerAttention(context.Background())
 	owner := officerAsksOf(t, srv, 1)
-	if len(owner) != 1 || !strings.Contains(owner[0].Question, "escalated item "+strconv.FormatInt(item, 10)) {
+	if len(owner) != 1 || !(owner[0].Context != nil && owner[0].Context.ItemID == item) {
 		t.Fatalf("the owner's asks: %+v, want exactly the one escalation", owner)
 	}
 	if n := len(officerAsksOf(t, srv, reachOutsider)); n != 0 {

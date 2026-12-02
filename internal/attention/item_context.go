@@ -46,7 +46,21 @@ type ItemContext struct {
 	// Source is the plugin message the item is, nil for an item no plugin
 	// message became.
 	Source *SourceMessage `json:"source,omitempty"`
+	// Escalated: the ask is the item's ESCALATION (migration 0205): its card
+	// says what answering and dismissing do, under its answer buttons.
+	Escalated bool `json:"escalated,omitempty"`
+	// More is the officer's own longer account of the item — an escalation's
+	// summary — drawn folded under "More from <officer>"; MoreCut reports it
+	// was cut to MaxMoreRunes / MaxMoreLines. "" for none.
+	More    string `json:"more,omitempty"`
+	MoreCut bool   `json:"more_cut,omitempty"`
 }
+
+// MaxMoreRunes and MaxMoreLines bound ItemContext.More.
+const (
+	MaxMoreRunes = 6000
+	MaxMoreLines = 120
+)
 
 // SourceMessage is the plugin message an officer item is: UNTRUSTED, an
 // outside sender's words.
@@ -81,16 +95,22 @@ func oneLine(s string) string {
 // trimmed, then cut to MaxSourceBodyLines lines and MaxSourceBodyRunes runes;
 // cut reports whether anything was dropped.
 func SourceBody(body string) (out string, cut bool) {
+	return boundedBody(body, MaxSourceBodyLines, MaxSourceBodyRunes)
+}
+
+// boundedBody is SourceBody's rule with its own bounds: maxLines lines and
+// maxRunes runes.
+func boundedBody(body string, maxLines, maxRunes int) (out string, cut bool) {
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(fence.Sanitize(l), " ")
 	}
 	out = strings.Trim(strings.Join(lines, "\n"), "\n ")
-	if lines = strings.Split(out, "\n"); len(lines) > MaxSourceBodyLines {
-		out, cut = strings.Join(lines[:MaxSourceBodyLines], "\n"), true
+	if lines = strings.Split(out, "\n"); len(lines) > maxLines {
+		out, cut = strings.Join(lines[:maxLines], "\n"), true
 	}
-	if utf8.RuneCountInString(out) > MaxSourceBodyRunes {
-		out, cut = fence.Cut(out, MaxSourceBodyRunes), true
+	if utf8.RuneCountInString(out) > maxRunes {
+		out, cut = fence.Cut(out, maxRunes), true
 	}
 	return out, cut
 }
@@ -101,7 +121,9 @@ func (c *ItemContext) clean() (*ItemContext, error) {
 	if c == nil {
 		return nil, nil
 	}
-	out := ItemContext{Officer: oneLine(c.Officer), ItemID: c.ItemID, Kind: oneLine(c.Kind), Subject: oneLine(c.Subject)}
+	out := ItemContext{Officer: oneLine(c.Officer), ItemID: c.ItemID, Kind: oneLine(c.Kind), Subject: oneLine(c.Subject), Escalated: c.Escalated}
+	out.More, out.MoreCut = boundedBody(c.More, MaxMoreLines, MaxMoreRunes)
+	out.MoreCut = out.MoreCut || c.MoreCut && out.More != ""
 	if out.Officer == "" || out.ItemID <= 0 {
 		return nil, fmt.Errorf("%w: an item context names its officer and item", ErrInvalid)
 	}

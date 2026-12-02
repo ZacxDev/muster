@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -61,6 +64,23 @@ func (s *Store) WaitOnDraftTx(ctx context.Context, tx pgx.Tx, owner int64, offic
 	_, err = tx.Exec(ctx, `UPDATE officer_items SET status = 'waiting', claimed_by = NULL, lease_expires_at = NULL, updated_at = $2
 		WHERE id = $1`, it.ID, now)
 	return err
+}
+
+// draftEndEscalation is the question an item escalated by its draft's
+// unconfirmed end asks its owner (officers.EscalationAsk): whether the post
+// went out, with the draft as its live reference card — which shows the
+// draft's state NOW, so a late "sent" answers it on sight.
+func draftEndEscalation(e DraftEnd) officers.EscalationAsk {
+	why := strings.TrimSpace(e.Ended)
+	if why == "" || utf8.RuneCountInString(why) > officers.MaxEscalationWhyRunes {
+		why = "muster could not confirm whether the post went out."
+	}
+	return officers.EscalationAsk{
+		Question: "Did this post go out? Check the venue and tell your officer.",
+		Why:      why,
+		Options:  []string{"It went out", "It did not go out"},
+		Refs:     []askref.Ref{{Kind: askref.KindDraft, ID: e.Draft}},
+	}
 }
 
 // DraftEnd is how the outbound draft filed for an item ended UNSENT — a
@@ -283,8 +303,12 @@ func (s *Store) DraftEndedTx(ctx context.Context, tx pgx.Tx, owner int64, e Draf
 		if err != nil {
 			return out, err
 		}
+		esc, err := json.Marshal(draftEndEscalation(e))
+		if err != nil {
+			return out, err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $2, summary = $3,
-			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4 WHERE id = $1`, it.ID, notices, summary, now); err != nil {
+			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4, escalation = $5::jsonb WHERE id = $1`, it.ID, notices, summary, now, esc); err != nil {
 			return out, err
 		}
 		out.Item = officers.StatusEscalated

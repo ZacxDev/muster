@@ -503,7 +503,7 @@ func closedCardHTML(c closedCard, key string, at closedPlace, now time.Time) str
 	b.WriteString(`<li id="` + esc(key) + `" class="` + cls + `" data-asks-card data-asks-closed` + attrs + ` data-kind="` + esc(it.Kind) + `" data-status="` + esc(string(a.Status)) +
 		`" data-expanded="false" tabindex="-1" data-ask-id="` + id + `" data-delivery="` + esc(delivery) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{ID: key, Badge: badge, Who: `<span class="` + ui.AsksTitleClass + `"` + titleAttrs + `>` + esc(who) + `</span>` + age, Toggle: true, More: moreID, Chip: ui.AskIDChipHTML(a.ID), Href: it.page}) + `
-` + askCardQuestionHTML(it, askTextHTML(a.Question)) + closedOutcomeHTML(c))
+` + askCardQuestionHTML(it, askTextHTML(a.Question)) + closedOutcomeHTML(c) + askMoreHTML(it.Context) + askContextDetailsHTML(it.Context))
 	if pill != "" {
 		b.WriteString(answeredDeliveryRowHTML(it, key, `<div class="`+ui.AsksPillsClass+`"><span class="`+ui.AsksPillClass+`" data-attention-delivery-pill>`+esc(pill)+`</span></div>`) + "\n")
 	}

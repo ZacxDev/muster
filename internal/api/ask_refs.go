@@ -1,0 +1,310 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"html"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/askref"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/textscreen"
+	"github.com/ZacxDev/muster/internal/ui"
+)
+
+// ---------------------------------------------------------------------------
+// AN ASK'S LIVE REFERENCE CARDS (migration 0205; internal/askref;
+// docs/attention.md "Reference cards").
+//
+// An ask stores pointers — a draft, an officer item, a post, a content entry
+// — and every surface draws what they name AS IT IS NOW, read at render time
+// under the VIEWER's principal (row-level security decides whose):
+//
+//   - a draft: where it goes and what it does, its text's start, and its
+//     state in words ("Sent — posted Dec 1"), with the post's link when muster
+//     can build one and the draft's own card one tap away;
+//   - an item: what kind of work it is, its subject, its state;
+//   - a post: its venue and its link;
+//   - a content entry: its venue, its day, its state.
+//
+// 🔴 A REFERENCE THAT HAS REACHED A FINAL STATE SAYS SO, PLAINLY: a draft sent,
+// rejected or expired, an item done, an entry posted or vetoed — marked
+// data-ask-ref-final, with "This has already happened" before its state. An ask raised
+// about a draft that was already sent then reads as moot on sight.
+//
+// 🔴 A REFERENCE THAT CANNOT BE READ IS DRAWN AS NOTHING: another owner's, a
+// deleted one, an outage. Never an error on the card, never a placeholder
+// that says one exists.
+// ---------------------------------------------------------------------------
+
+// askRefCard is one reference as its card draws it: muster's words and the
+// referenced row's own (untrusted: escaped where drawn).
+type askRefCard struct {
+	Kind string
+	// Title is what it is ("Post on X", "A reply to one of your posts").
+	Title string
+	// Excerpt is the start of its text, "" for none.
+	Excerpt string
+	// State is where it stands now, in words; Final: it will not change.
+	State string
+	Final bool
+	// Href is the link to it (the post itself, muster's page for it), "" for
+	// none; HrefLabel the link's words; External: it leaves muster.
+	Href, HrefLabel string
+	External        bool
+	// Code is its ids, for the card's ⓘ.
+	Code string
+}
+
+// askRefExcerptRunes bounds a reference card's excerpt.
+const askRefExcerptRunes = 140
+
+// askRefCards is refs as ctx's principal may read them now, in order; the
+// ones that cannot be read are left out.
+func (s *Server) askRefCards(ctx context.Context, refs []askref.Ref) []askRefCard {
+	var out []askRefCard
+	for _, r := range refs {
+		var (
+			c  askRefCard
+			ok bool
+		)
+		switch r.Kind {
+		case askref.KindDraft:
+			c, ok = s.draftRefCard(ctx, r.ID)
+		case askref.KindItem:
+			c, ok = s.itemRefCard(ctx, r.ID)
+		case askref.KindPost:
+			c, ok = postRefCard(r.URL)
+		case askref.KindContentEntry:
+			c, ok = s.contentEntryRefCard(ctx, r.ID)
+		}
+		if ok {
+			c.Kind = r.Kind
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// draftRefCard is draft id's card, read as ctx's principal.
+func (s *Server) draftRefCard(ctx context.Context, id int64) (askRefCard, bool) {
+	if s.ext.Plugins == nil || id <= 0 {
+		return askRefCard{}, false
+	}
+	d, err := s.ext.Plugins.Draft(ctx, id)
+	if err != nil {
+		if !errors.Is(err, plugins.ErrNotFound) {
+			s.logger.Printf("asks: reference card: draft %d: %v", id, err)
+		}
+		return askRefCard{}, false
+	}
+	c := askRefCard{Title: draftRefTitle(d), Excerpt: excerptOf(d.Body), Href: draftLink(d.ID), HrefLabel: "Open the draft"}
+	c.State, c.Final = draftRefState(d)
+	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" && d.Status == plugins.DraftSent {
+		c.Href, c.HrefLabel, c.External = u, "See the post", true
+	}
+	c.Code = "draft " + strconv.FormatInt(d.ID, 10)
+	if d.OfficerItemID != nil {
+		c.Code = "item " + strconv.FormatInt(*d.OfficerItemID, 10) + " · " + c.Code
+	}
+	if d.ExternalRef != "" {
+		c.Code += " · reference " + d.ExternalRef
+	}
+	return c, true
+}
+
+// draftRefTitle is what a draft is, in words.
+func draftRefTitle(d plugins.Draft) string {
+	if !d.IsOutbound() {
+		return "Reply draft"
+	}
+	where := venueWords(d.VenueText())
+	switch d.Target().Kind {
+	case plugins.TargetReply:
+		return "Reply on " + where
+	case plugins.TargetDM:
+		return "Message on " + where
+	case plugins.TargetFollow:
+		return "Follow on " + where
+	case plugins.TargetLike:
+		return "Like on " + where
+	}
+	return "Post on " + where
+}
+
+// draftRefState is where draft d stands now, in words, and whether that is
+// final.
+func draftRefState(d plugins.Draft) (string, bool) {
+	switch d.Status {
+	case plugins.DraftPending:
+		return "Waiting for your decision", false
+	case plugins.DraftApproved:
+		return "Approved — not sent yet", false
+	case plugins.DraftSent:
+		if d.FinishedAt != nil {
+			return "Sent — posted " + refDay(*d.FinishedAt), true
+		}
+		return "Sent", true
+	case plugins.DraftFailed:
+		return "Failed — not sent", true
+	case plugins.DraftUnconfirmed:
+		return "Unconfirmed — it may have gone out", false
+	case plugins.DraftRejected:
+		return "Rejected — not sent", true
+	case plugins.DraftSuperseded:
+		return "Replaced by a newer draft — not sent", true
+	case plugins.DraftExpired:
+		return "Expired — not sent", true
+	}
+	return string(d.Status), false
+}
+
+// itemRefCard is officer item id's card, read as ctx's principal.
+func (s *Server) itemRefCard(ctx context.Context, id int64) (askRefCard, bool) {
+	if s.officerStore == nil || id <= 0 {
+		return askRefCard{}, false
+	}
+	it, err := s.officerStore.ItemRefOf(ctx, id)
+	if err != nil {
+		if !errors.Is(err, builtin.ErrNotFound) {
+			s.logger.Printf("asks: reference card: item %d: %v", id, err)
+		}
+		return askRefCard{}, false
+	}
+	c := askRefCard{Title: itemKindWords(it.Kind), Excerpt: excerptOf(it.SubjectKey)}
+	switch it.Status {
+	case officers.StatusDone, officers.StatusEscalated:
+		c.State, c.Final = "Finished — "+itemOutcomeWords(it.Status, it.Outcome), it.Status == officers.StatusDone
+		if it.Status == officers.StatusEscalated {
+			c.State = "Handed to you"
+		}
+	case officers.StatusWaiting:
+		c.State = "Waiting on an answer"
+	case officers.StatusClaimed:
+		c.State = "Being worked on"
+	default:
+		c.State = "In the queue"
+	}
+	c.Code = "officer " + it.Officer + " · item " + strconv.FormatInt(it.ID, 10) + " · " + it.Kind + " · " + it.SubjectKey
+	return c, true
+}
+
+// postRefCard is a post's card: its venue (from its address) and its link.
+func postRefCard(raw string) (askRefCard, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return askRefCard{}, false
+	}
+	return askRefCard{Title: "Post on " + postVenueWords(u.Hostname()), State: "Posted", Final: true,
+		Href: u.String(), HrefLabel: "See the post", External: true, Code: u.String()}, true
+}
+
+// postVenueWords is the venue a post's host is, in words.
+func postVenueWords(host string) string {
+	host = strings.TrimPrefix(strings.ToLower(host), "www.")
+	switch host {
+	case "x.com", "twitter.com", "mobile.twitter.com":
+		return "X"
+	case "reddit.com", "old.reddit.com":
+		return "Reddit"
+	}
+	return host
+}
+
+// contentEntryRefCard is content entry id's card, read as ctx's principal.
+func (s *Server) contentEntryRefCard(ctx context.Context, id int64) (askRefCard, bool) {
+	ps, ok := s.contentStore()
+	if !ok || id <= 0 {
+		return askRefCard{}, false
+	}
+	e, _, err := ps.ContentEntry(ctx, id)
+	if err != nil {
+		if !errors.Is(err, plugins.ErrNotFound) {
+			s.logger.Printf("asks: reference card: content entry %d: %v", id, err)
+		}
+		return askRefCard{}, false
+	}
+	c := askRefCard{Title: "Scheduled post on " + venueWords(e.Venue) + " for " + refDay(e.PostOn), Excerpt: excerptOf(e.Body)}
+	switch {
+	case e.VetoedAt != nil:
+		c.State, c.Final = "Vetoed — it will not go out", true
+	case e.ExternalRef != nil:
+		c.State, c.Final = "Posted", true
+		if u := postURL(e.Venue, e.TargetKind, *e.ExternalRef); u != "" {
+			c.Href, c.HrefLabel, c.External = u, "See the post", true
+		}
+	case e.ConsumedDraftID != nil:
+		c.State = "Drafted — on its way"
+		c.Href, c.HrefLabel = draftLink(*e.ConsumedDraftID), "Open the draft"
+	default:
+		c.State = "Scheduled"
+	}
+	c.Code = "content entry " + strconv.FormatInt(e.ID, 10) + " · set " + strconv.FormatInt(e.SetID, 10) + " · " + e.Key
+	return c, true
+}
+
+// refDay is t as a reference card's day: "Dec 1", with the year when it is
+// not this one.
+func refDay(t time.Time) string {
+	if t.Year() != time.Now().Year() {
+		return t.Format("Jan 2, 2006")
+	}
+	return t.Format("Jan 2")
+}
+
+// excerptOf is text's start on one line, its hidden code points made visible
+// (textscreen.VisibleEscape): what a reference card quotes.
+func excerptOf(text string) string {
+	return cutRunes(oneLineText(textscreen.VisibleEscape(text)), askRefExcerptRunes)
+}
+
+// askRefFinalLead starts a final reference card's state line.
+const askRefFinalLead = "This has already happened: "
+
+// askRefsHTML is an ask's reference cards (the frame's refs part), "" for
+// none. key makes each card's ⓘ id unique in the document.
+func askRefsHTML(key string, cards []askRefCard) string {
+	if len(cards) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<ul class="flex min-w-0 flex-col gap-2" ` + askPartAttr(askPartRefs) + ` data-ask-refs>`)
+	for i, c := range cards {
+		final := ""
+		state := esc(c.State)
+		if c.Final {
+			final = ` data-ask-ref-final`
+			state = `<strong>` + esc(askRefFinalLead) + `</strong>` + state
+		}
+		b.WriteString(`<li class="flex min-w-0 flex-col gap-1 rounded-xl bg-s1 px-3 py-2 ring-1 ring-line" data-ask-ref="` + esc(c.Kind) + `"` + final + `>`)
+		b.WriteString(`<span class="break-words text-sm font-semibold text-fg" data-ask-ref-title>` + esc(c.Title) + `</span>`)
+		if c.Excerpt != "" {
+			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + esc(c.Excerpt) + `</span>`)
+		}
+		b.WriteString(`<span class="break-words text-sm text-fg" data-ask-ref-state>` + state + `</span>`)
+		var foot []string
+		if c.Href != "" {
+			ext := ""
+			if c.External {
+				ext = ` target="_blank" rel="noopener noreferrer"`
+			}
+			foot = append(foot, `<a href="`+esc(c.Href)+`"`+ext+` class="`+ui.AsksCardLinkClass+`" data-ask-ref-link>`+esc(c.HrefLabel)+`</a>`)
+		}
+		if c.Code != "" {
+			foot = append(foot, ui.InfoSheetHTML(ui.InfoSheet{ID: key + "-ref-" + strconv.Itoa(i) + "-info", Label: "Details of this reference",
+				Heading: "Details", Lead: "What muster records for it:", Code: c.Code}))
+		}
+		if len(foot) > 0 {
+			b.WriteString(`<span class="flex min-w-0 items-center justify-between gap-2">` + strings.Join(foot, "") + `</span>`)
+		}
+		b.WriteString(`</li>`)
+	}
+	b.WriteString("</ul>\n")
+	return b.String()
+}

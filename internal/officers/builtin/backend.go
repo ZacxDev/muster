@@ -362,6 +362,17 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 	if links == nil {
 		links = []string{}
 	}
+	// An escalation's question, why, options and refs (officers.
+	// CheckEscalationAsk, checked by the tool's dispatcher): kept on the item
+	// for the ask its notices raise (DueNotices). Only on outcome escalated.
+	var escalation any
+	if done.Escalation != nil && done.Outcome == "escalated" {
+		raw, err := json.Marshal(done.Escalation)
+		if err != nil {
+			return nil, err
+		}
+		escalation = raw
+	}
 	return b.tx(ctx, "complete", func(tx pgx.Tx) ([]byte, error) {
 		it, err := b.lockItem(ctx, tx, item)
 		if err != nil {
@@ -400,8 +411,9 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, links = $5, claimed_by = NULL,
 			lease_expires_at = NULL, investigation = coalesce($6, investigation), cost_usd = coalesce($7, cost_usd),
 			cost_from = coalesce($8, cost_from), updated_at = $9,
-			notices = CASE WHEN $2 = 'escalated' THEN $10::jsonb ELSE notices END
-			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices))
+			notices = CASE WHEN $2 = 'escalated' THEN $10::jsonb ELSE notices END,
+			escalation = CASE WHEN $2 = 'escalated' THEN $11::jsonb ELSE NULL END
+			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices, escalation))
 		if err != nil {
 			return nil, err
 		}

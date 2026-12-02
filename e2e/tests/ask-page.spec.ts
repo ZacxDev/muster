@@ -157,7 +157,7 @@ for (const vp of [
       // The notification's own tap URL.
       await page.goto(origin + `/attention/open/ask-${id}`);
       await page.waitForURL(origin + `/attention/asks/${id}`);
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${agentName} is asking`);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${agentName} asks`);
       await expect(page.locator('[data-ask-question]')).toHaveText(question(vp.name));
       await expect(page.getByRole('link', { name: 'Back to Asks' })).toHaveAttribute('href', '/attention');
       await expect(page.locator('[data-ask-context]')).toHaveAttribute('href', `/agents/${agentName}`);

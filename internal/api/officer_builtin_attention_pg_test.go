@@ -121,7 +121,8 @@ func TestABuiltinEscalationNotifiesEachRecipientOnceAndNobodyInShadow(t *testing
 			t.Fatalf("%s: claim: %s", mode, out)
 		}
 		item := strconv.FormatInt(id, 10)
-		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"the draft names an unreleased feature"}`); isToolErr(out) {
+		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"the draft names an unreleased feature",`+
+			`"question":"Post the draft that names an unreleased feature?","why":"The feature is not out yet."}`); isToolErr(out) {
 			t.Fatalf("%s: complete: %s", mode, out)
 		}
 		srv.SweepOfficerAttention(context.Background())
@@ -133,9 +134,9 @@ func TestABuiltinEscalationNotifiesEachRecipientOnceAndNobodyInShadow(t *testing
 			}
 			continue
 		}
-		if len(got) != 1 || got[0].Kind == attention.KindNotice || !strings.Contains(got[0].Question, "the draft names an unreleased feature") ||
-			!strings.Contains(got[0].Question, "escalated item "+item) || !strings.HasSuffix(got[0].Question, officerEscalationTail) {
-			t.Fatalf("live: Attention after two sweeps: %+v, want exactly one answerable ask carrying the summary", got)
+		if len(got) != 1 || got[0].Kind == attention.KindNotice || got[0].Question != "Post the draft that names an unreleased feature?" ||
+			got[0].Context == nil || got[0].Context.More != "the draft names an unreleased feature" || !got[0].Context.Escalated {
+			t.Fatalf("live: Attention after two sweeps: %+v, want exactly one answerable ask headed by the question, the summary kept", got)
 		}
 		// The owner's answer flows back: the item re-opens for the officer
 		// with the answer on it, and the next claim reads it.
@@ -293,7 +294,7 @@ func TestAnEscalationNobodyCanReceiveDoesNotHoldTheQueue(t *testing.T) {
 	if !strings.Contains(badN, `"suppressed": true`) {
 		t.Fatalf("the unreceivable escalation after a sweep: %s, want it given up", badN)
 	}
-	if got := officerAsks(t, srv); len(got) != 1 || !strings.Contains(got[0].Question, "escalated item "+strconv.FormatInt(good, 10)) {
+	if got := officerAsks(t, srv); len(got) != 1 || got[0].Context == nil || got[0].Context.ItemID != good {
 		t.Fatalf("the owner's escalation behind it: %+v, want it raised in the same sweep", got)
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
-	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -35,6 +34,9 @@ const (
 	ctxLine1  = "Does the queued message still go out"
 	ctxLine2  = "if the session stops to ask a question?"
 	ctxNote   = "The sender asks about queued messages; I hold no facts on it."
+	// An escalation's question and why (officers.EscalationAsk).
+	ctxQuestion = "Should I tell the sender that queued messages still go out?"
+	ctxWhy      = "I hold no facts on how queued messages behave."
 )
 
 // postFixtureMessage posts the fixture reply through the bound plugin and
@@ -93,8 +95,10 @@ func checkContextShown(t *testing.T, w *outboundWorld, a attention.Ask, item int
 		}
 	}
 	push := attentionPushBody(askItem(a))
-	if want := "Officer " + builtinOfficerID + " · item " + strconv.FormatInt(item, 10) + " · "; !strings.HasPrefix(push, want) {
-		t.Errorf("push body %q, want it to start %q", push, want)
+	// 🔴 No preamble on the lock screen: the push is the question (and its
+	// options), never the officer's id or the item's.
+	if strings.Contains(push, builtinOfficerID) || strings.Contains(push, "item "+strconv.FormatInt(item, 10)) {
+		t.Errorf("push body %q carries a preamble naming the officer or the item", push)
 	}
 	for _, s := range []string{ctxLine1, ctxLine2, ctxSender, ctxURL} {
 		if strings.Contains(push, s) {
@@ -113,17 +117,17 @@ func TestAnOfficerEscalationOfAPluginItemShowsItsSourceMessage(t *testing.T) {
 		t.Fatalf("claim: %s", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete,
-		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`"}`); isToolErr(out) {
+		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())
 	asks := officerAsks(t, w.srv)
-	if len(asks) != 1 || !strings.Contains(asks[0].Question, ctxNote) {
-		t.Fatalf("after the escalation: %+v, want one ask carrying the officer's note", asks)
+	if len(asks) != 1 || asks[0].Question != ctxQuestion || asks[0].Context == nil || asks[0].Context.More != ctxNote {
+		t.Fatalf("after the escalation: %+v, want one ask headed by the officer's question, its note kept as More", asks)
 	}
 	checkContextShown(t, w, asks[0], item)
-	if push := attentionPushBody(askItem(asks[0])); !strings.HasSuffix(push, " · "+ctxNote) {
-		t.Errorf("push body %q, want the note's first line after officer and item", push)
+	if push := attentionPushBody(askItem(asks[0])); push != ctxQuestion {
+		t.Errorf("push body %q, want the question alone %q", push, ctxQuestion)
 	}
 }
 
@@ -146,11 +150,11 @@ func TestAnOfficerAskAboutAPluginItemShowsItsSourceMessage(t *testing.T) {
 	checkContextShown(t, w, asks[0], item)
 }
 
-// TestAnOfficerEscalationOfAnyOtherItemIsUnchanged (an INVARIANT guard: the
-// code before the context never drew one, so it passes there too): an item no plugin message
-// became gets the ask it always did — the question alone, the push its one
-// line, nothing drawn beside it.
-func TestAnOfficerEscalationOfAnyOtherItemIsUnchanged(t *testing.T) {
+// TestAnOfficerEscalationOfAnyOtherItemShowsNoSource: an item no plugin
+// message became carries the item line (its ids, behind the card's closed
+// Details) and NO source message — and its ask is headed by the officer's
+// question alone, which is also its whole push.
+func TestAnOfficerEscalationOfAnyOtherItemShowsNoSource(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	code, out := adminCall(t, w.h, "POST", "/api/officers/defs/"+builtinOfficerID+"/items",
 		`{"kind":"release.post","subject_key":"ctx-v1","payload":{"message_id":41,"plugin_id":`+strconv.FormatInt(w.plugin.ID, 10)+`}}`)
@@ -161,7 +165,8 @@ func TestAnOfficerEscalationOfAnyOtherItemIsUnchanged(t *testing.T) {
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolClaim, `{}`); isToolErr(out) {
 		t.Fatalf("claim: %s", out)
 	}
-	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"`+ctxNote+`"}`); isToolErr(out) {
+	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"`+ctxNote+
+		`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())
@@ -170,16 +175,16 @@ func TestAnOfficerEscalationOfAnyOtherItemIsUnchanged(t *testing.T) {
 		t.Fatalf("after the escalation: %+v, want one ask", asks)
 	}
 	a := asks[0]
-	wantQ := "Officer " + builtinOfficerID + " escalated item " + item + " (release.post ctx-v1) to you:\n\n" + ctxNote + officerEscalationTail
-	if a.Question != wantQ {
-		t.Fatalf("question %q, want %q", a.Question, wantQ)
+	if a.Question != ctxQuestion {
+		t.Fatalf("question %q, want %q", a.Question, ctxQuestion)
 	}
-	if push, want := attentionPushBody(askItem(a)), push.CutClusters(pushLine(wantQ), attentionPushBodyMax); push != want {
-		t.Fatalf("push body %q, want the question's one line %q", push, want)
+	if push := attentionPushBody(askItem(a)); push != ctxQuestion {
+		t.Fatalf("push body %q, want the question alone", push)
 	}
 	page := operatorGet(w, askPagePath(a.ID))
-	if strings.Contains(page, "data-officer-") || strings.Contains(w.srv.toolAttentionList(w.ctx), `"context"`) {
-		t.Fatal("an ask about an item no plugin message became draws or lists a context")
+	if strings.Contains(page, "data-officer-source") || !strings.Contains(page, "data-officer-context-item") ||
+		strings.Contains(w.srv.toolAttentionList(w.ctx), `"source":{`) {
+		t.Fatal("an ask about an item no plugin message became draws or lists a source message, or no item line")
 	}
 }
 
@@ -264,7 +269,7 @@ func TestAnEscalateToRecipientDoesNotGetTheOwnersMessage(t *testing.T) {
 		t.Fatalf("claim: %s", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete,
-		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`"}`); isToolErr(out) {
+		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())

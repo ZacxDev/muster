@@ -590,7 +590,8 @@ the CLI or `MUSTER_OFFICERS` declared it.
   default) escalates the item to the owner. `to` is not a routing input here
   and images are not served.
 - **An escalation** — `officer_complete{outcome: "escalated"}`, an expired ask,
-  or the wall-time cap — writes, in the same transaction, one entry per
+  an outbound draft whose end muster could not confirm, or the wall-time cap —
+  writes, in the same transaction, one entry per
   recipient (the owner and each `--escalate-to` user). The sweep raises each
   one still inside the officer's reach when it sends
   ([Who an escalation can ask](#who-an-escalation-can-ask))
@@ -602,22 +603,69 @@ the CLI or `MUSTER_OFFICERS` declared it.
   **Shadow** officer records its escalations and asks nobody; its
   `officer_ask_person` questions are raised either way.
 
+#### Escalating: one question, a why, options and refs
+
+An escalation reaches its owner as ONE question on their phone, so
+`officer_complete` with outcome `escalated` takes, besides its summary:
+
+| field | | |
+|---|---|---|
+| `question` | **required** | one plain-language question the owner answers, at most 200 characters. It is the card's headline and the notification's text, so it carries no ids or item kinds. |
+| `why` | **required** | one line, at most 200 characters: why the officer cannot decide it itself. |
+| `options` | optional | 2-4 short answer labels (at most 60 characters each) when the answer is a choice. Each is a button; the owner can still answer in their own words. A pick comes back as the answer text. |
+| `refs` | optional | every draft, item, post or content entry the question or summary mentions, at most 5: `{"kind": "draft" \| "item" \| "content_entry", "id": <n>}` or `{"kind": "post", "url": "https://…"}`. |
+
+Without `question` or `why` the call is **refused**, with one fixed message
+naming what to send (`officers.EscalationNeedsQuestion`), and nothing is
+escalated: the instance retries with them. A bad `refs` element (an unknown
+kind, an id that is not a positive whole number, a post url that is not
+`https://`, more than 5) is refused with a sentence naming it. The fields are
+refused on any other outcome, and on an HQ officer (whose escalations HQ
+delivers, with its own `choices`). They are kept on the item
+(`officer_items.escalation`, migration 0205) until the sweep raises the ask.
+
+The escalations muster makes itself ask a question too: an **expired ask**
+re-asks its own question with its own options (its why says the deadline
+passed); a draft whose end muster could not confirm asks whether the post
+went out, with the draft as a reference card; the wall-time cap asks whether
+the owner will pick the item up. An item escalated before migration 0205
+carries no question: its ask asks "Your officer handed this item to you. What
+should it do next?", with its summary's first line as the why.
+
+The kickoff and the tool's description say all of this, and tell the
+instance to check a referenced draft's current state before escalating about
+it.
+
 #### What the owner is shown
 
-The ask's question is the officer's own words, under muster's line naming the
-officer and the item, and the card labels it **The officer's note**. For an
-item a plugin message became (`plugin.*`), muster attaches the item's context
-itself, read from the item and the stored message when it raises the ask —
-never from the officer's prose (`attention_asks.item_context`, migration
-0129): the officer, item id, kind and subject, and the source message in its own
-box, marked untrusted: plugin and message id, venue and thread, the sender
+The ask is drawn in the [one ask card](attention.md#the-ask-card): who asks
+(the officer's plain name), the officer's **question** as the headline, its
+**why**, its **reference cards** — each referenced draft, item, post or
+content entry read *when the card is drawn*, under the reader's row-level
+security, showing its state **now** ("This has already happened: Sent —
+posted Dec 1", with the post's link), so an escalation about a draft that was
+already sent reads as moot on sight — then its answer buttons, and one plain
+line under them: "Answering sends your reply to <officer>. Dismissing leaves
+it waiting." The item's ids are behind that line's ⓘ. The officer's summary
+is folded under **More from <officer>**. The push is titled "<officer> asks"
+and says the question, then `Options: a · b` — never a preamble.
+
+An `officer_ask_person` question is drawn the same way: the question alone
+(no preamble naming the officer and the item), the item's ids in its Details.
+
+Every officer ask carries the item it is about (`attention_asks.item_context`,
+migration 0129): the officer, item id, kind and subject. For an item a plugin
+message became (`plugin.*`), muster also attaches the source message itself,
+read from the item and the stored message when it raises the ask — never from
+the officer's prose: plugin and message id, venue and thread, the sender
 (UNVERIFIED unless the plugin verified it), the body (sanitised; cut at 1500
 characters or 30 lines with a visible "Cut here"), and its `url` as text,
-never a link. A message muster cannot read is shown as unread. Only the
-owner sees the message: an escalation's other recipients get the officer and
-item line (row-level security). `attention_list` returns it as the item's
-`context`; the push stays `Officer <id> · item <n> · <the note's first
-line>` — no outside sender's words on a lock screen.
+never a link. A message muster cannot read is shown as unread. All of it is
+drawn in the card's **Details**, closed by default. Only the owner sees the
+message: an escalation's other recipients get the officer and item line
+(row-level security). `attention_list` returns it as the item's `context`
+(with `escalated` and the summary as `more` on an escalation). No outside
+sender's words reach a lock screen.
 
 #### Who an escalation can ask
 

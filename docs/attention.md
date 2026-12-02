@@ -199,6 +199,52 @@ An ask's own page, `/attention/asks/<id>` (where its notification lands), is
 the same card, always expanded, with the answer box pinned to the bottom of the
 screen.
 
+### The ask card
+
+Every ask — an officer's escalation or question, the chief's, an app's or a
+plugin's, a step-up confirmation, a scheduled job's notice — is drawn in ONE
+frame, on the Asks feed's card, the session page's card and the ask's own
+page alike, its parts in this order (each marked `data-ask-part`):
+
+1. **who** is asking, by its plain name (the card's head);
+2. the **headline**: the question — or the kind's own body in its place (a
+   step-up card's post preview, a scheduled job's card);
+3. **why**: one line of why it is here;
+4. **reference cards** (below);
+5. the **answer** buttons and box, where the ask takes one — and, on an
+   officer's escalation, one plain line under them: "Answering sends your
+   reply to <officer>. Dismissing leaves it waiting.";
+6. **More from <officer>**: an officer's longer account, folded;
+7. **Details**: the long context, folded and closed by default — an officer's
+   item line and the outside message it is about.
+
+A kind keeps what it already draws (a step-up card's confirm flow, a job's
+live card, a chief proposal's body, a draft's decision controls): the frame
+orders the parts, it does not flatten them. The top layer carries no ids: an
+officer's and an item's ids are behind an ⓘ or inside the closed Details.
+
+#### Reference cards
+
+An ask may carry up to five **references** (`attention_asks.refs`, migration
+0205): `{"kind": "draft" | "item" | "content_entry", "id": <n>}` or
+`{"kind": "post", "url": "https://…"}`. Only the pointer is stored. Every
+surface reads what it names **when it draws the card**, under the viewer's
+own row-level security, and shows its **current** state:
+
+| kind | the card shows |
+|---|---|
+| `draft` | where it goes and what it does ("Post on X"), the start of its text, its state in words ("Sent — posted Dec 1", "Waiting for your decision", "Expired — not sent"), and the post's link once it is sent (else the draft's own card) |
+| `item` | the kind of work in plain words, its subject, its state |
+| `post` | its venue and its link |
+| `content_entry` | its venue and day, and whether it is scheduled, drafted, posted or vetoed |
+
+A reference that has reached a final state since the ask was raised says so
+plainly ("This has already happened: …"), so an ask about a draft that was
+already sent reads as moot on sight. A reference the viewer cannot read —
+another user's, a deleted one — is drawn as nothing, never as an error.
+Builtin officers' escalations carry them (`officer_complete`'s `refs`:
+[officers-builtin.md](officers-builtin.md#escalating-one-question-a-why-options-and-refs)).
+
 ### Ids on the cards
 
 Agents name asks by id ("I asked in ask 859"), so every card shows its id,
@@ -571,7 +617,7 @@ command, path or URL, never what Claude said.
 
 | item | title | body |
 |---|---|---|
-| a question (an agent's, the chief's, muster's own) | `<asker> is asking` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question) |
+| a question (an agent's, the chief's, an officer's, muster's own) | `<asker> asks` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question) |
 | a held question (a session's `AskUserQuestion`) | `<where> is asking` | the question (each one's first line, numbered, when it asks several), then one question's choices (in the push only: `attention_list` carries no `options` for it, as it is answered on its question card, not with `attention_answer`) |
 | a session's stop, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state)) | `<where> needs you` / `<where> is stalled` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
 | a waiting session | `A session is waiting on you` | `Waiting: <tool name> · <where>`, or `Waiting: <where>` when its host names no tool |
@@ -579,7 +625,7 @@ command, path or URL, never what Claude said.
 
 `<where>` is the window's exact tmux target — see [How a window is named](#how-a-window-is-named).
 A **title** names the session by its [stable name](focus.md#a-sessions-name)
-instead, whenever it has a human one (`Billing migration is asking`,
+instead, whenever it has a human one (`Billing migration asks`,
 `Billing migration needs you`); the body keeps `<where>`. On the Asks list the
 same name leads the row, with `<where>` as its tooltip, and `attention_list`
 carries it as each item's `name` (absent when the session has no human name).

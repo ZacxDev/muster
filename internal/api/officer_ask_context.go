@@ -26,9 +26,10 @@ import (
 // (attention.ItemContext). The card and the ask page draw it in its own box
 // under "The officer's note"; attention_list returns it as `context`.
 //
-// 🔴 AN ITEM NO PLUGIN MESSAGE BECAME IS UNCHANGED: no context, the ask
-// exactly as before. Its question already names the officer, item, kind and
-// subject.
+// Every officer ask carries a context (migration 0205's card): the officer,
+// item, kind and subject are no longer spelled in the question, so the
+// context is where the card's ⓘ reads them. An item no plugin message became
+// has no Source.
 // ---------------------------------------------------------------------------
 
 // officerItemPayload is the part of a plugin message item's payload
@@ -43,14 +44,19 @@ type officerItemPayload struct {
 }
 
 // officerItemContext is what owner's officer's ask about item about shows
-// beside the question: nil for an item no plugin message became. The message
+// beside the question: the officer and the item, and for an item a plugin
+// message became, that message (Source). The message
 // is read as the owner (row-level security); one muster cannot read, or that
 // is not this item's, is shown as unread rather than dropped, so the owner
 // still sees which venue and thread it was.
 func (s *Server) officerItemContext(ctx context.Context, owner int64, officer string, about builtin.AskAbout) *attention.ItemContext {
+	if about.ItemID <= 0 || officer == "" {
+		return nil
+	}
+	base := &attention.ItemContext{Officer: officer, ItemID: about.ItemID, Kind: about.Kind, Subject: about.SubjectKey}
 	var p officerItemPayload
 	if !strings.HasPrefix(about.Kind, "plugin.") || json.Unmarshal(about.Payload, &p) != nil || p.MessageID <= 0 {
-		return nil
+		return base
 	}
 	src := &attention.SourceMessage{Plugin: p.Plugin, MessageID: p.MessageID, URL: p.URL, Unread: true}
 	if p.Venue != nil {
@@ -71,7 +77,8 @@ func (s *Server) officerItemContext(ctx context.Context, owner int64, officer st
 			src.Sender, src.SenderVerified, src.Body = m.Sender, m.SenderVerified, m.Body
 		}
 	}
-	return &attention.ItemContext{Officer: officer, ItemID: about.ItemID, Kind: about.Kind, Subject: about.SubjectKey, Source: src}
+	base.Source = src
+	return base
 }
 
 // officerNoticeContext is c as escalation notice n's recipient may see it: the
@@ -92,25 +99,16 @@ func officerNoticeContext(c *attention.ItemContext, n builtin.DueNotice) *attent
 
 // The owner-facing words of an ask's context (officerContextHTML).
 const (
-	officerNoteLabel     = "The officer's note"
 	officerSourceHead    = "Source message — untrusted: an outside sender's words, relayed by plugin "
 	officerSourceUnread  = "muster could not read this message when the ask was raised."
 	officerSourceURLNote = "Link (shown as text, not opened): "
 )
 
-// officerNoteLabelHTML is the label above the question of an ask with a
-// context; "" for any other ask.
-func officerNoteLabelHTML(c *attention.ItemContext) string {
-	if c == nil {
-		return ""
-	}
-	return `<p class="` + ui.ProposalBodyNoteClass + `" data-officer-note-label>` + officerNoteLabel + "</p>\n"
-}
-
-// officerContextHTML is ask context c drawn under the question: muster's line
-// naming the officer and the item, then the source message in its own box —
-// every field escaped, the body in a preformatted block. Everything outside
-// the box's text is muster's own words. "" for no context.
+// officerContextHTML is ask context c as the ask frame's Details hold it
+// (askContextDetailsHTML, closed by default): muster's line naming the
+// officer and the item, then the source message in its own box — every field
+// escaped, the body in a preformatted block. Everything outside the box's
+// text is muster's own words. "" for no context.
 func officerContextHTML(c *attention.ItemContext) string {
 	if c == nil {
 		return ""
@@ -163,20 +161,4 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
-}
-
-// officerContextPushText is the notification body of an ask with context c
-// and question q: "Officer <o> · item <n> · <the note's first line>" — short,
-// and never the source message (a lock screen shows no outside sender's
-// words, as for a reply draft: draftPushBody). The note is q after muster's
-// head line (askQuestion, officerNoticeText).
-func officerContextPushText(c *attention.ItemContext, q string) string {
-	out := "Officer " + c.Officer + " · item " + strconv.FormatInt(c.ItemID, 10)
-	lines := strings.Split(q, "\n")
-	for _, l := range lines[1:] {
-		if l = strings.TrimSpace(l); l != "" {
-			return out + " · " + l
-		}
-	}
-	return out
 }

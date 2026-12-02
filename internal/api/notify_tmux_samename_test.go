@@ -96,7 +96,7 @@ func TestANameThatIsTheCodenameGetsNoCodenameAgain(t *testing.T) {
 	if it.Name != "mango:1" {
 		t.Errorf("a name that is the codename: the ask is named %q, want %q", it.Name, "mango:1")
 	}
-	if got := attentionNotification(it, false).Title; got != "mango:1 is asking" {
-		t.Errorf("a name that is the codename: push title %q, want %q", got, "mango:1 is asking")
+	if got := attentionNotification(it, false).Title; got != "mango:1 asks" {
+		t.Errorf("a name that is the codename: push title %q, want %q", got, "mango:1 asks")
 	}
 }
