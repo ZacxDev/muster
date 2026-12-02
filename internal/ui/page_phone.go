@@ -34,9 +34,10 @@ const (
 var mdImageSyntax = regexp.MustCompile(`!\[[^\]\n]*\]\([^)\n]*\)`)
 
 // PagePhoneNotes is the phone check of a version's blocks: one note per
-// markdown block and rule it breaks, in block order, each naming the block
+// markdown text and rule it breaks, in block order, each naming the block
 // (blocks[i], 0-based, as the call's blocks array) and what to change. nil
-// when there is nothing to say.
+// when there is nothing to say. The markdown read is a markdown block's, a
+// callout's and each section's (phoneMarkdown).
 //
 // The rules: a table with more than PhoneMaxTableColumns columns; an inline
 // code span longer than PhoneMaxCodeSpan characters; a markdown image the
@@ -47,24 +48,50 @@ var mdImageSyntax = regexp.MustCompile(`!\[[^\]\n]*\]\([^)\n]*\)`)
 func PagePhoneNotes(blocks []pages.Block) []string {
 	var notes []string
 	for i, b := range blocks {
-		if b.Type != pages.BlockMarkdown {
-			continue
+		for _, md := range phoneMarkdown(i, b) {
+			notes = append(notes, phoneTextNotes(md.at, md.text)...)
 		}
-		at := "blocks[" + strconv.Itoa(i) + "] (markdown): "
-		tables, spans, images := phoneScan(b.Text)
-		for _, n := range tables {
-			notes = append(notes, at+"a table with "+strconv.Itoa(n)+" columns is cramped on a phone (it scrolls sideways). "+
-				"Keep a table to "+strconv.Itoa(PhoneMaxTableColumns)+" columns or fewer: split it, or make the extra columns a list under a heading per row.")
+	}
+	return notes
+}
+
+// phoneSource is one markdown text of a block, and how a note names it.
+type phoneSource struct{ at, text string }
+
+// phoneMarkdown is the markdown of block i the phone check reads: a markdown
+// block's text, a callout's text, each section's text (named by its item,
+// from 1). Every other block holds no markdown it checks.
+func phoneMarkdown(i int, b pages.Block) []phoneSource {
+	at := "blocks[" + strconv.Itoa(i) + "] (" + b.Type + ")"
+	switch b.Type {
+	case pages.BlockMarkdown, pages.BlockCallout:
+		return []phoneSource{{at + ": ", b.Text}}
+	case pages.BlockSections:
+		out := make([]phoneSource, 0, len(b.Items))
+		for k, it := range b.Items {
+			out = append(out, phoneSource{at + " item " + strconv.Itoa(k+1) + ": ", it.Text})
 		}
-		for _, n := range spans {
-			notes = append(notes, at+"an inline code span of "+strconv.Itoa(n)+" characters is hard to read on a phone. "+
-				"Keep inline code to "+strconv.Itoa(PhoneMaxCodeSpan)+" characters or fewer: put a long command or URL in a fenced code block, or link it once.")
-		}
-		for _, img := range images {
-			notes = append(notes, at+"the image "+phoneQuote(img)+" is shown as text, not drawn. "+
-				"In markdown write ![what it shows](asset:<id>) (page_asset_upload) or a small data:image/png, jpeg, webp or gif base64 URI; "+
-				"an http(s) address or an SVG is never drawn.")
-		}
+		return out
+	}
+	return nil
+}
+
+// phoneTextNotes is one markdown text's notes, each prefixed with at.
+func phoneTextNotes(at, text string) []string {
+	var notes []string
+	tables, spans, images := phoneScan(text)
+	for _, n := range tables {
+		notes = append(notes, at+"a table with "+strconv.Itoa(n)+" columns is cramped on a phone (it scrolls sideways). "+
+			"Keep a table to "+strconv.Itoa(PhoneMaxTableColumns)+" columns or fewer: split it, or make the extra columns a list under a heading per row.")
+	}
+	for _, n := range spans {
+		notes = append(notes, at+"an inline code span of "+strconv.Itoa(n)+" characters is hard to read on a phone. "+
+			"Keep inline code to "+strconv.Itoa(PhoneMaxCodeSpan)+" characters or fewer: put a long command or URL in a fenced code block, or link it once.")
+	}
+	for _, img := range images {
+		notes = append(notes, at+"the image "+phoneQuote(img)+" is shown as text, not drawn. "+
+			"In markdown write ![what it shows](asset:<id>) (page_asset_upload) or a small data:image/png, jpeg, webp or gif base64 URI; "+
+			"an http(s) address or an SVG is never drawn.")
 	}
 	return notes
 }

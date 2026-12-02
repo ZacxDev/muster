@@ -68,7 +68,7 @@ type pagePublishBody struct {
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
-// theme_notes?, phone_notes?}.
+// theme_notes?, phone_notes?, layout_notes?} (withPageNotes).
 func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, ok := authz.From(ctx)

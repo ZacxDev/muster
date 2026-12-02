@@ -206,6 +206,9 @@ func Content(v Version, o RenderOptions) string {
 	if HasChat(v.Blocks) {
 		b.WriteString("\n" + chatCSS)
 	}
+	if HasDisplay(v.Blocks) {
+		b.WriteString("\n" + displayCSS)
+	}
 	if !HasHTML(v.Blocks) {
 		// The owner's field microphones (field_dictate.go): never on a
 		// version with an html block.
@@ -324,6 +327,12 @@ func renderBlock(b Block, o RenderOptions) string {
 		return renderReview(b, o)
 	case BlockChat:
 		return renderChat(b, o)
+	case BlockCallout:
+		return renderCallout(b, o)
+	case BlockStats:
+		return renderStats(b)
+	case BlockSections:
+		return renderSections(b, o)
 	}
 	return ""
 }
