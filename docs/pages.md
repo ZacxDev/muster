@@ -136,7 +136,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
 - The answer is **201** `{"page_id", "version", "title", "size",
-  "theme_notes"?, "phone_notes"?}`, `page_update`'s own fields. The version
+  "theme_notes"?, "phone_notes"?, "layout_notes"?}`, `page_update`'s own fields. The version
   is labelled `API (token <name>)` in the page's versions.
 
 ## Blocks
@@ -148,6 +148,9 @@ naming it.
 | block | fields | a viewer sends |
 |---|---|---|
 | `markdown` | `text` | — |
+| `callout` | `tone`, `title`, `text` ([below](#callout)) | — |
+| `stats` | `label`, `items` (1 to 6: `value`, `label`, `change`, `tone`), `layout` ([below](#stats)) | — |
+| `sections` | `items` (1 to 30: `title`, `text`, `open`) ([below](#sections)) | — |
 | `question` | `id`, `label`, `required`, `multiline`, `submit_label` | `{answer}`, at most 4000 characters |
 | `choice` | `id`, `label`, `options` (≤ 20), `multiple`, `required`, `submit_label` | `{choices}`, each one of the options |
 | `form` | `id`, `label`, `fields` (≤ 30: `name`, `label`, `type` — `text`, `textarea`, `email`, `number`, `date`, `select`, `checkbox` — `required`, `options` for a select), `submit_label` | `{fields}`: known names only, checked by type |
@@ -451,6 +454,89 @@ content is served only into a frame: a browser opening `/s/<token>/content`
 on its own (`Sec-Fetch-Dest: document`) gets the link's 404, and only muster's
 shell may frame it (`frame-ancestors 'self'`).
 
+## Showing information
+
+Three read-only blocks show information in a shape a reader scans rather than
+reads: a **callout** for the takeaway or a caution, **stats** for the numbers,
+and **sections** for detail a reader opens only if they need it. They take no
+`id`, send nothing and run no script, so a page of them (and markdown) is
+script-free like a markdown page: your own view sends without the "Send as
+you?" bar. They are drawn in the theme's tokens, so they follow the server's
+theme. Titles, labels and values are plain text, escaped; a callout's and a
+section's `text` is markdown, drawn as a markdown block's is (its links,
+images and assets included).
+
+A page reads best when it leads with the takeaway (a callout or stats first),
+then uses headings and short paragraphs, a list or table for anything list-
+or grid-shaped, and sections for long detail: one idea per block, and a
+built-in block rather than `html` where one fits.
+
+### Callout
+
+```json
+{"type": "callout", "tone": "warning", "title": "Deploy is paused",
+ "text": "The nightly job failed twice. **Nothing was lost**; see the log below."}
+```
+
+`tone` is `info`, `success`, `warning` or `danger` (required): a tinted box
+with an icon of its own per tone, so the tone is never told by colour alone,
+and a word a screen reader reads first ("Warning:"). The box is a
+`role="note"`. `title` is optional, one line of at most 120 characters;
+`text` is required markdown, at most 8 KiB.
+
+### Stats
+
+```json
+{"type": "stats", "label": "This week",
+ "items": [
+   {"value": "1,284", "label": "Signups", "change": "+12%", "tone": "good"},
+   {"value": "3.1%", "label": "Churn", "change": "+0.4 pt", "tone": "bad"},
+   {"value": "42", "label": "Open tickets"}
+ ]}
+```
+
+1 to 6 tiles in a `<dl>`: each a big `value` (at most 24 characters), a small
+`label` (80) and an optional `change` line (24) that `tone` colours — `good`,
+`bad` or `neutral` — with the tone's word for a screen reader. A `tone`
+without a `change` is refused. The tiles wrap: several in a row on a wide
+screen, two (or one) on a phone. `layout: "list"` draws compact key/value
+rows instead of tiles (`"grid"`, the default, is the tiles). `label` is an
+optional heading, at most 120 characters.
+
+### Sections
+
+```json
+{"type": "sections",
+ "items": [
+   {"title": "What changed", "text": "- the importer\n- the retry policy", "open": true},
+   {"title": "Full log", "text": "```\n...\n```"}
+ ]}
+```
+
+1 to 30 collapsible sections, each a native `<details>`: its `title` (one
+line, at most 120 characters) is the row a reader taps — or tabs to and opens
+with Enter or Space — and its `text` (markdown, at most 64 KiB) shows under
+it. Closed unless `open`.
+
+### Layout notes
+
+`page_create`, `page_update`, `officer_page_publish` and the publish API
+answer a version that reads as a wall of text with `layout_notes`, beside
+`phone_notes`. The notes are advice, never a refusal, and name the block as
+`phone_notes` does (`blocks[i]`):
+
+- a page whose blocks are all markdown, over 400 words in all: one note
+  suggesting a callout or stats for the takeaway and sections for detail;
+- a markdown block over 250 words with no heading, list, table or quote:
+  `blocks[2] (markdown): a 310-word wall: break it up with headings or lists,
+  lead with a callout or stats, or move detail into sections.`;
+- otherwise a markdown block with a paragraph over 120 words:
+  `blocks[2] (markdown): a 140-word paragraph: split it.`
+
+Words are counted on the markdown source, leaving out fenced code. A block
+gets one note at most, and a version at most 4, then one line saying how many
+more. A version with nothing to say has no `layout_notes`.
+
 ## Images and video
 
 The page's author attaches an image or a video **once**, and its blocks refer
@@ -558,6 +644,9 @@ table of more than 5 columns, an inline code span of more than 60
 characters, or an image the block cannot draw. Each note names the block
 (`blocks[i]`, as the call's array) and what to change. The version is
 published either way; a version with nothing to say has no `phone_notes`.
+A callout's text and each section's text are checked too (`blocks[i]
+(sections) item k`). Beside them, `layout_notes` names a wall of text
+([Layout notes](#layout-notes)).
 
 **How it is shown.** The frame's policy is not widened: the page still has no
 network. Muster's own shell — on muster's origin, outside the frame — fetches
@@ -1476,7 +1565,7 @@ means a push service accepted it, not that the device showed it.
 |---|---|
 | pages per owner | 200 |
 | versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
-| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters |
+| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters; a `callout` title 120 characters and text 8 KiB; a `stats` 6 items, its label 120 characters, each value 24, label 80 and change 24 characters; a `sections` 30 items, each title 120 characters and text 64 KiB |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |
 | responses' data per link | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |

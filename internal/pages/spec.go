@@ -24,6 +24,10 @@ const (
 	BlockGallery  = "gallery"
 	BlockReview   = "review"
 	BlockChat     = "chat"
+	// The display blocks (display.go): read-only, no id, no script.
+	BlockCallout  = "callout"
+	BlockStats    = "stats"
+	BlockSections = "sections"
 )
 
 // A review's decisions (Block.Decisions; review.go), in the order its
@@ -104,6 +108,19 @@ const (
 	MaxChatTextRunes     = 4000
 	maxChatTimeRunes     = 40
 	MaxChatFeedbackRunes = 2000
+	// The display blocks' bounds (display.go): MaxDisplayTitleRunes a
+	// callout's title, a stats block's label and a section's title;
+	// MaxCalloutBytes a callout's markdown; MaxStatsItems a stats block's
+	// tiles, MaxStatValueRunes, MaxStatLabelRunes and MaxStatChangeRunes a
+	// tile's lines; MaxSectionItems a sections block's sections (each one's
+	// markdown at most MaxMarkdownBytes).
+	MaxDisplayTitleRunes = 120
+	MaxCalloutBytes      = 8 << 10
+	MaxStatsItems        = 6
+	MaxStatValueRunes    = 24
+	MaxStatLabelRunes    = 80
+	MaxStatChangeRunes   = 24
+	MaxSectionItems      = 30
 )
 
 // Block is one block of a version. Which fields a block reads depends on its
@@ -162,6 +179,11 @@ type Block struct {
 	// group, in the order they tap them (review.go); a decision then carries
 	// its rank.
 	Rank bool `json:"rank,omitempty"`
+	// Tone is a callout's tone: CalloutInfo, CalloutSuccess, CalloutWarning
+	// or CalloutDanger (display.go).
+	Tone string `json:"tone,omitempty"`
+	// Title is a callout's optional one-line title (plain text).
+	Title string `json:"title,omitempty"`
 }
 
 // GalleryItem is one item of a gallery or a review (Block.Items): a block's
@@ -182,6 +204,16 @@ type GalleryItem struct {
 	Title string      `json:"title,omitempty"`
 	Body  *ReviewBody `json:"body,omitempty"`
 	Meta  string      `json:"meta,omitempty"`
+	// A stats tile's fields (display.go): its value, its label, an optional
+	// change line and that line's tone.
+	Value  string `json:"value,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Change string `json:"change,omitempty"`
+	Tone   string `json:"tone,omitempty"`
+	// A section's fields (display.go; its title is Title): its markdown, and
+	// whether it is drawn open.
+	Text string `json:"text,omitempty"`
+	Open bool   `json:"open,omitempty"`
 }
 
 // ReviewItem is a review's item: a GalleryItem's review fields.
@@ -370,9 +402,10 @@ func validateBlock(b *Block) error {
 		return invalid("submit_label is longer than %d characters", maxSubmitLabel)
 	}
 	switch b.Type {
-	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat:
+	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat,
+		BlockCallout, BlockStats, BlockSections:
 	default:
-		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
+		return invalid("unknown block type %q (want markdown, callout, stats, sections, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -415,6 +448,8 @@ func validateBlock(b *Block) error {
 		"header":          b.Header != "",
 		"messages":        len(b.Messages) > 0,
 		"draft":           b.Draft != nil,
+		"tone":            b.Tone != "",
+		"title":           b.Title != "",
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -427,9 +462,12 @@ func validateBlock(b *Block) error {
 		BlockGallery:  {"label", "items", "pick", "layout"},
 		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions", "rank"},
 		BlockChat:     {"label", "header", "messages", "draft", "variants", "decisions", "decision_labels", "submit_label"},
+		BlockCallout:  {"tone", "title", "text"},
+		BlockStats:    {"label", "items", "layout"},
+		BlockSections: {"items"},
 	}[b.Type]
 	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank",
-		"decision_labels", "header", "messages", "draft"} {
+		"decision_labels", "header", "messages", "draft", "tone", "title"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -470,6 +508,12 @@ func validateBlock(b *Block) error {
 		return validateReview(b)
 	case BlockChat:
 		return validateChat(b)
+	case BlockCallout:
+		return validateCallout(b)
+	case BlockStats:
+		return validateStats(b)
+	case BlockSections:
+		return validateSections(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")
@@ -516,6 +560,8 @@ func validateGallery(b *Block) error {
 		switch {
 		case it.ID != "" || it.Title != "" || it.Body != nil || it.Meta != "":
 			return invalid("item %d: a gallery's item takes asset, caption and group only (id, title, body and meta are a review's)", i+1)
+		case displayItemField(*it) != "":
+			return invalid("item %d: a gallery's item takes asset, caption and group only (%s is a stats or sections item's)", i+1, displayItemField(*it))
 		case !galleryAssetPattern.MatchString(it.Asset):
 			return invalid("item %d: asset %q is not an asset reference (asset:<id>, as page_asset_upload returned it)", i+1, cutRunes(it.Asset, 40))
 		case utf8.RuneCountInString(it.Caption) > maxCaptionRunes:
@@ -606,7 +652,9 @@ func contains(list []string, s string) bool {
 }
 
 // HasHTML reports whether blocks hold an html block (so custom script may
-// submit as CustomComponent).
+// submit as CustomComponent). Only an html block carries an author's script:
+// a markdown block and the display blocks (callout, stats, sections) do not,
+// so a version of them alone is script-free (ShellView ScriptFree).
 func HasHTML(blocks []Block) bool {
 	for _, b := range blocks {
 		if b.Type == BlockHTML {

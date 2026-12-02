@@ -145,7 +145,8 @@
     "tests/session-place-name.spec.ts": 20.0,
     "tests/chat-queued-preview.spec.ts": 15.0,
     "tests/chat-search.spec.ts": 30.0,
-    "tests/pages-chat.spec.ts": 25.0
+    "tests/pages-chat.spec.ts": 25.0,
+    "tests/pages-display-blocks.spec.ts": 10.0
   },
   "legs": {
     "1": [
@@ -265,6 +266,7 @@
       "tests/onboarding.spec.ts",
       "tests/opencode-send.spec.ts",
       "tests/pages-chat.spec.ts",
+      "tests/pages-display-blocks.spec.ts",
       "tests/pages-feedback.spec.ts",
       "tests/pages-phone.spec.ts",
       "tests/passkeys.spec.ts",

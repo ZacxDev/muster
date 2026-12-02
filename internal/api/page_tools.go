@@ -96,6 +96,10 @@ func pageBlocksSchema() map[string]any {
 	return map[string]any{"type": "array", "minItems": 1, "maxItems": pages.MaxBlocks,
 		"description": "The page, top to bottom. Each block is one of: " +
 			"{type:\"markdown\", text} — prose (markdown); " +
+			"{type:\"callout\", tone, title?, text} — a tinted box for the takeaway or a caution: tone info, success, warning or danger; title one plain line; text markdown; " +
+			"{type:\"stats\", label?, items:[{value, label, change?, tone?}], layout?} — 1 to " + strconv.Itoa(pages.MaxStatsItems) + " number tiles: value big (\"42\", \"$1.2k\"), " +
+			"label what it counts, change a short line (\"+12%\") that tone good, bad or neutral colours; layout \"list\" draws key/value rows instead; " +
+			"{type:\"sections\", items:[{title, text, open?}]} — collapsible sections, closed unless open: title a plain line, text markdown; " +
 			"{type:\"question\", id, label, required?, multiline?, submit_label?} — a short or long answer; " +
 			"{type:\"choice\", id, label, options, multiple?, required?, submit_label?} — pick one (or several); " +
 			"{type:\"form\", id, label?, fields:[{name, label?, type, required?, options?}], submit_label?} — typed fields; " +
@@ -136,14 +140,18 @@ func pageBlocksSchema() map[string]any {
 			"Limits: the whole page " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB as JSON, " + strconv.Itoa(pages.MaxBlocks) + " blocks, a markdown block " +
 			strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) + " KiB, a review " + strconv.Itoa(pages.MaxReviewItems) +
 			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items, a chat " + strconv.Itoa(pages.MaxChatMessages) + " messages. " +
-			"Write it for a phone: a heading per section, tables of " + strconv.Itoa(ui.PhoneMaxTableColumns) + " columns or fewer, short inline code, " +
+			"Make it scannable: lead with the takeaway (a callout or stats first); headings and short paragraphs; a list or table for anything list- or grid-shaped; " +
+			"long detail in sections; one idea per block; a built-in block over html (the result's layout_notes names a wall of text). " +
+			"Write it for a phone: tables of " + strconv.Itoa(ui.PhoneMaxTableColumns) + " columns or fewer, short inline code, " +
 			"and a long URL linked once rather than repeated (the result's phone_notes names a block to change).",
 		"items": map[string]any{"type": "object", "required": []string{"type"},
 			"properties": map[string]any{
-				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
+				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockCallout, pages.BlockStats, pages.BlockSections, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
 				"id":           strProp("A component's id (every type but markdown and html)."),
-				"label":        strProp("The component's label or question."),
-				"text":         strProp("A markdown block's text."),
+				"label":        strProp("The component's label or question, or a stats block's heading."),
+				"text":         strProp("A markdown block's or a callout's text (markdown)."),
+				"tone":         map[string]any{"type": "string", "enum": []string{pages.CalloutInfo, pages.CalloutSuccess, pages.CalloutWarning, pages.CalloutDanger}, "description": "A callout's tone."},
+				"title":        strProp("A callout's optional title: one plain line, at most " + strconv.Itoa(pages.MaxDisplayTitleRunes) + " characters."),
 				"html":         strProp("An html block's markup and script."),
 				"required":     map[string]any{"type": "boolean"},
 				"multiline":    map[string]any{"type": "boolean"},
@@ -153,17 +161,25 @@ func pageBlocksSchema() map[string]any {
 				"submit_label": strProp("The component's button text."),
 				"comment":      map[string]any{"type": "boolean"},
 				"items": map[string]any{"type": "array", "maxItems": pages.MaxReviewItems, "description": "A gallery's images (asset, caption?, group?; at most " +
-					strconv.Itoa(pages.MaxGalleryItems) + "), or a review's items (id, title, body, group?, meta?; at most " + strconv.Itoa(pages.MaxReviewItems) + "), in order.",
+					strconv.Itoa(pages.MaxGalleryItems) + "), a review's items (id, title, body, group?, meta?; at most " + strconv.Itoa(pages.MaxReviewItems) + "), " +
+					"a stats block's tiles (value, label, change?, tone?; at most " + strconv.Itoa(pages.MaxStatsItems) + ") or a sections block's sections (title, text, open?; at most " +
+					strconv.Itoa(pages.MaxSectionItems) + "), in order.",
 					"items": map[string]any{"type": "object", "additionalProperties": false,
 						"properties": map[string]any{
 							"asset":   strProp("A gallery's: the image, its asset:<id> ref, as page_asset_upload returned it for this page."),
 							"caption": strProp("A gallery's: its one-line caption (at most 120 characters): its alt text and its name."),
 							"group":   strProp("The heading it is shown under."),
 							"id":      strProp("A review's: the item's id in a decision (a letter then letters, digits, _ or -; unique in the review)."),
-							"title":   strProp("A review's: the item's one-line title, at most " + strconv.Itoa(pages.MaxReviewTitleRunes) + " characters."),
+							"title":   strProp("A review's: the item's one-line title, at most " + strconv.Itoa(pages.MaxReviewTitleRunes) + " characters. A section's: its one-line title, at most " + strconv.Itoa(pages.MaxDisplayTitleRunes) + "."),
 							"body": map[string]any{"description": "A review's: the item's markdown, or with the block's variants an object of one markdown per variant ({\"ES\": \"…\", \"EN\": \"…\"}).",
 								"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}},
-							"meta": strProp("A review's: an optional one-line markdown note under the body (e.g. a source)."),
+							"meta":   strProp("A review's: an optional one-line markdown note under the body (e.g. a source)."),
+							"value":  strProp("A stats tile's: the number, drawn big (plain text, at most " + strconv.Itoa(pages.MaxStatValueRunes) + " characters)."),
+							"label":  strProp("A stats tile's: what the value counts (plain text, at most " + strconv.Itoa(pages.MaxStatLabelRunes) + " characters)."),
+							"change": strProp("A stats tile's: an optional change line such as \"+12%\" (at most " + strconv.Itoa(pages.MaxStatChangeRunes) + " characters)."),
+							"tone":   map[string]any{"type": "string", "enum": []string{pages.StatGood, pages.StatBad, pages.StatNeutral}, "description": "A stats tile's: colours its change line."},
+							"text":   strProp("A section's: its markdown."),
+							"open":   map[string]any{"type": "boolean", "description": "A section's: drawn open (default closed)."},
 						}}},
 				"variants": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": pages.MaxReviewVariants,
 					"description": "A review's body variants or a chat's languages (e.g. [\"ES\",\"EN\"]): its switch's labels, 2 to " + strconv.Itoa(pages.MaxReviewVariants) + "."},
@@ -194,9 +210,13 @@ func pageBlocksSchema() map[string]any {
 						"required":     map[string]any{"type": "boolean", "description": "At least one pick to save."},
 						"submit_label": strProp("The save button's text (\"Save\")."),
 					}},
-				"layout": map[string]any{"type": "string", "enum": []string{pages.GalleryGrid, pages.GalleryRows}, "description": "A gallery's layout."},
+				"layout": map[string]any{"type": "string", "enum": []string{pages.GalleryGrid, pages.GalleryRows, pages.StatsList}, "description": "A gallery's layout (grid or rows) or a stats block's (grid or list)."},
 			}}}
 }
+
+// pageScannableLine is the two writers' one line on a page's shape; the
+// blocks' description has the whole guide.
+const pageScannableLine = "Make it scannable, never a wall of text: the takeaway first in a callout or stats block, then headings, short paragraphs, lists and tables, with long detail in sections. "
 
 // pageCapsLine is every limit a page writer meets, said once for the two
 // writers' descriptions.
@@ -249,13 +269,13 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				"your owner is shown it at once (a card in your chat and a notification) and opens it at preview_url, the owner's view, signed in. Every send from there — your page's own script's included — " +
 				"first shows them muster's \"Send as you?\" bar with what will be sent, and is recorded as theirs (by_owner in " +
 				"page_responses) only if they tap Send; Cancel answers your page \"Not sent\". " +
-				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageCapsLine() + fromFile,
+				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageScannableLine + pageCapsLine() + fromFile,
 			Parameters: objSchema(createProps, createReq...)},
 		{Type: "function", Name: pageUpdateTool,
 			Description: "Publish a new version of one of your pages. Its links keep working and show the new version; earlier versions are " +
 				"kept, and your owner can switch back to one. Your owner is notified of each new version (at most " + strconv.Itoa(notifySenderBurst) +
 				" such notifications per " + strconv.Itoa(int(notifySenderWindow/time.Minute)) + " minutes from you; each replaces the last), so publish when a version is worth a look. " +
-				pageCapsLine() + fromFile,
+				pageScannableLine + pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
 			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has.",
@@ -539,13 +559,16 @@ func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.
 }
 
 // withPageNotes adds a published version's checks to a create or update's
-// result, each when it has anything to say: phone_notes (ui.PagePhoneNotes)
-// and theme_notes (pages.ThemeNotes: an html block's literal light
-// background or dark text). Advice for the next version, never a refusal
-// (the version is published).
+// result, each when it has anything to say: phone_notes (ui.PagePhoneNotes),
+// layout_notes (ui.PageLayoutNotes: a wall of text) and theme_notes
+// (pages.ThemeNotes: an html block's literal light background or dark text).
+// Advice for the next version, never a refusal (the version is published).
 func withPageNotes(out map[string]any, blocks []pages.Block) map[string]any {
 	if notes := ui.PagePhoneNotes(blocks); len(notes) > 0 {
 		out["phone_notes"] = notes
+	}
+	if notes := ui.PageLayoutNotes(blocks); len(notes) > 0 {
+		out["layout_notes"] = notes
 	}
 	if notes := pages.ThemeNotes(blocks); len(notes) > 0 {
 		out["theme_notes"] = notes

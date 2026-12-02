@@ -23,6 +23,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
+//	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled <owner> <title>   one plain page (palette-everything.spec.ts); prints its id
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled-clear <owner> <title>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search <owner>   the search pages (pages-search.spec.ts), {venue, budget, notes, room, ledger, number}
@@ -88,8 +90,9 @@ func run(args []string) error {
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
-		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
+		args[0] != "display" && args[0] != "display-clear")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -124,7 +127,7 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
 		strings.HasPrefix(args[0], "dictate") ||
-		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") {
+		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") {
 		// Only the phone, theme, feedback, dictation, review, ranking or chat page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
@@ -141,6 +144,8 @@ func run(args []string) error {
 			title = RankTitle
 		case strings.HasPrefix(args[0], "chat"):
 			title = ChatTitle
+		case strings.HasPrefix(args[0], "display"):
+			title = DisplayTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
@@ -177,6 +182,9 @@ func run(args []string) error {
 	}
 	if args[0] == "chat" {
 		return linkedPage(as, st, ChatTitle, chatBlocks())
+	}
+	if args[0] == "display" {
+		return linkedPage(as, st, DisplayTitle, displayBlocks())
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -456,6 +464,28 @@ func chatBlocks() []pages.Block {
 		{Type: pages.BlockChat, ID: "ben", Label: "Ben (WhatsApp)", Variants: []string{"EN", "ES"}, Decisions: []string{pages.DecisionApprove, pages.DecisionDontReply},
 			Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Ben ES 1", Variants: map[string]string{"EN": "Ben EN 1"}}},
 			Draft:    &pages.ChatDraft{Text: "Ben draft ES", Variants: map[string]string{"EN": "Ben draft EN"}}},
+	}
+}
+
+// DisplayTitle is the display blocks' page's title
+// (e2e/tests/pages-display-blocks.spec.ts).
+const DisplayTitle = "Display check"
+
+// displayBlocks is the display blocks' page: a warning callout, four stats
+// tiles, and two sections ("Open one", open; "Closed one", closed).
+func displayBlocks() []pages.Block {
+	return []pages.Block{
+		{Type: pages.BlockCallout, Tone: pages.CalloutWarning, Title: "Deploy paused", Text: "The nightly job failed twice. **Nothing was lost.**"},
+		{Type: pages.BlockStats, Label: "This week", Items: []pages.GalleryItem{
+			{Value: "1,284", Label: "Signups", Change: "+12%", Tone: pages.StatGood},
+			{Value: "3.1%", Label: "Churn", Change: "+0.4 pt", Tone: pages.StatBad},
+			{Value: "42", Label: "Open tickets"},
+			{Value: "7", Label: "Deploys", Change: "0", Tone: pages.StatNeutral},
+		}},
+		{Type: pages.BlockSections, Items: []pages.GalleryItem{
+			{Title: "Open one", Text: "Shown at once.", Open: true},
+			{Title: "Closed one", Text: "Hidden until opened."},
+		}},
 	}
 }
 
