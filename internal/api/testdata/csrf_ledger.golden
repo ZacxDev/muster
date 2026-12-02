@@ -39,6 +39,8 @@ bearer-only POST /api/device/actions/connectors/requests/{id}/deny
 bearer-only POST /api/device/challenge
 bearer-only POST /api/flows/jobs
 bearer-only POST /api/flows/jobs/{id}/cancel
+bearer-only POST /api/host-jobs/{name}/pause
+bearer-only POST /api/host-jobs/{name}/resume
 bearer-only POST /api/host-jobs/{name}/run
 bearer-only POST /api/jobs
 bearer-only POST /api/officers/declared
@@ -108,6 +110,7 @@ cookie POST /account/devices/{id}/remove
 cookie POST /account/hosts/add
 cookie POST /account/hosts/add/approve
 cookie POST /account/hosts/add/deny
+cookie POST /account/jobs/{id}
 cookie POST /account/notifications/codename
 cookie POST /account/notifications/tmux
 cookie POST /account/oidc/confirm
@@ -160,6 +163,7 @@ cookie POST /api/push/subscribe
 cookie POST /api/push/unsubscribe
 cookie POST /attention/asks/{id}/answer
 cookie POST /attention/asks/{id}/cancel
+cookie POST /attention/asks/{id}/job
 cookie POST /attention/asks/{id}/redeliver
 cookie POST /attention/asks/{id}/stepup/passkey/options
 cookie POST /attention/asks/{id}/stepup/passkey/verify

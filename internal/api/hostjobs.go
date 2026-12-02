@@ -42,8 +42,13 @@ import (
 // 🔴 ONE ATTENTION ITEM PER FAILED RUN: a non-zero exit, a timeout, an output
 // that is not a valid page, a refusal, the host offline at fire time or a
 // result that never came (lost) raises one notice, recorded on the run by a
-// compare-and-set (hostjobs.Store.SetNotice), with the stderr tail where
-// there is one. A run that succeeded raises none, and neither does a skip.
+// compare-and-set (hostjobs.Store.SetNotice). A finished run's item leads
+// with the job's own reason line, then a plain summary, then the stderr tail
+// (hostjobs_notice.go), and its card offers Run again / Pause. A run that
+// succeeded raises none and WITHDRAWS the job's items since its last
+// success; a skip raises none. Exit 75 is WAITING ON SETUP, not a failure:
+// one item when the job starts waiting, none for its next waiting runs. A
+// job declared expectFailure raises none for a failed run.
 //
 // 🔴 PAGES: a job writes its OWN page — one of its owner's pages, made by
 // muster as its HOST (pages.Creator MirrorHost) on the job's first output; a
@@ -394,30 +399,30 @@ func (s *Server) HostJobResult(owner int64, host string, res mirror.JobResult) {
 		code := res.ExitCode
 		fin.ExitCode = &code
 	}
-	tail := hostjobs.CleanTail(string(res.Stderr))
-	var text string
+	// why is a failure's own words, for the item's headline when the job
+	// gave no reason line (hostJobHeadline); a refusal keeps its own item.
+	// ownExit: the run failed by the job's OWN non-zero exit — the one
+	// failure expectFailure silences. muster's own failures (no page to
+	// write, its stdout too large, a page that could not be read) are not.
+	var why, refusedText string
+	var ownExit bool
 	switch {
 	case res.Refusal != "":
 		fin.Status, fin.Detail = hostjobs.StatusRefused, res.Refusal+": "+res.Error
-		text = hostJobRefusedText(r.Job, r.Host, res.Refusal+": "+res.Error)
+		refusedText = hostJobRefusedText(r.Job, r.Host, res.Refusal+": "+res.Error)
 	case res.TimedOut:
 		fin.Status, fin.Detail = hostjobs.StatusTimeout, "stopped at its timeout"
-		text = hostJobTimeoutText(r.Job, r.Host, time.Duration(r.TimeoutS)*time.Second, tail)
 	case res.Error != "":
-		fin.Status, fin.Detail = hostjobs.StatusFailed, res.Error
-		text = hostJobFailedText(r.Job, r.Host, res.Error, tail)
+		fin.Status, fin.Detail, why = hostjobs.StatusFailed, res.Error, res.Error
+	case res.ExitCode == hostjobs.ExitWaiting:
+		// EX_TEMPFAIL: waiting on setup, not a failure.
+		fin.Status, fin.Detail = hostjobs.StatusWaiting, "waiting on setup (exited with status "+strconv.Itoa(res.ExitCode)+")"
 	case res.ExitCode != 0:
 		fin.Status, fin.Detail = hostjobs.StatusFailed, "exited with status "+strconv.Itoa(res.ExitCode)
-		text = hostJobExitText(r.Job, r.Host, res.ExitCode, tail)
+		ownExit = true
 	default:
 		page, version, status, detail := s.writeHostJobPage(octx, j, res.Stdout)
-		fin.Status, fin.PageID, fin.PageVersion, fin.Detail = status, page, version, detail
-		switch status {
-		case hostjobs.StatusInvalid:
-			text = hostJobInvalidText(r.Job, r.Host, detail, tail)
-		case hostjobs.StatusFailed:
-			text = hostJobFailedText(r.Job, r.Host, detail, tail)
-		}
+		fin.Status, fin.PageID, fin.PageVersion, fin.Detail, why = status, page, version, detail, detail
 	}
 	done, won, err := s.hostJobs.FinishRun(octx, r.ID, fin)
 	if err != nil {
@@ -428,13 +433,20 @@ func (s *Server) HostJobResult(owner int64, host string, res mirror.JobResult) {
 		return
 	}
 	s.logger.Printf("host jobs: %s on %s (owner %d): run %d %s (%s)", r.Job, r.Host, owner, r.ID, done.Status, done.Detail)
-	if text != "" {
-		s.raiseHostJobNotice(octx, done, text)
-		return
-	}
-	if done.Status == hostjobs.StatusOK {
-		// A run that succeeded settles the job's open offline item.
-		s.withdrawHostJobOffline(octx, r.Host, r.JobID)
+	switch {
+	case done.Status == hostjobs.StatusOK:
+		// A run that succeeded settles the job's open items: its failures',
+		// its waiting one's and its offline one's since its last success.
+		s.withdrawHostJobNotices(octx, done)
+	case refusedText != "":
+		s.raiseHostJobNotice(octx, done, refusedText)
+	case done.Status == hostjobs.StatusWaiting && s.hostJobWasWaiting(octx, done):
+		// Still waiting on setup: its first waiting run said so.
+	case done.Status == hostjobs.StatusFailed && ownExit && j.ExpectFailure:
+		// A job that fails on purpose: its own non-zero exit is recorded,
+		// never raised. Anything else that failed its run still is.
+	default:
+		s.raiseHostJobNotice(octx, done, s.hostJobResultText(octx, j, done, why, now))
 	}
 }
 
@@ -547,26 +559,13 @@ func (s *Server) raiseHostJobNotice(octx context.Context, run hostjobs.Run, text
 }
 
 // --- the Attention items' words (each pinned literally by a test) -----------
-
-// hostJobTail is the stderr part of a failure's item.
-func hostJobTail(tail string) string {
-	tail = strings.TrimRight(tail, " \t\r\n")
-	if tail == "" {
-		return "\n\nIts stderr was empty."
-	}
-	return "\n\nThe end of its stderr:\n" + tail
-}
+//
+// A finished run's item (a non-zero exit, a timeout, an output that is not a
+// page, waiting on setup) is hostjobs_notice.go's: a headline, a summary and
+// the stderr tail. These are the items of a run that never ran.
 
 func hostJobOfflineText(job, host string, due time.Time) string {
 	return fmt.Sprintf("Job %s on %s did not run at %s: %s was not connected to muster.", job, host, due.UTC().Format("2006-01-02 15:04 UTC"), host)
-}
-
-func hostJobExitText(job, host string, code int, tail string) string {
-	return fmt.Sprintf("Job %s on %s failed: it exited with status %d.", job, host, code) + hostJobTail(tail)
-}
-
-func hostJobTimeoutText(job, host string, timeout time.Duration, tail string) string {
-	return fmt.Sprintf("Job %s on %s timed out: the host stopped it after its %s limit.", job, host, timeout) + hostJobTail(tail)
 }
 
 // maxHostJobWhyRunes bounds the reason an item quotes (a pages.Parse error
@@ -587,16 +586,6 @@ func hostJobReportText(host, why string) string {
 	return fmt.Sprintf("The jobs %s declares were not recorded: %s. Its jobs as muster last recorded them stand; `muster job list` shows this until its next connection records them.", host, why)
 }
 
-func hostJobInvalidText(job, host, why, tail string) string {
-	why = hostJobWhy(why)
-	return fmt.Sprintf("Job %s on %s ran, but its output is not a valid page, so the page was not changed: %s.", job, host, why) + hostJobTail(tail)
-}
-
-func hostJobFailedText(job, host, why, tail string) string {
-	why = hostJobWhy(why)
-	return fmt.Sprintf("Job %s on %s failed: %s.", job, host, why) + hostJobTail(tail)
-}
-
 func hostJobRefusedText(job, host, why string) string {
 	why = hostJobWhy(why)
 	return fmt.Sprintf("Job %s on %s did not run: %s refused it (%s).", job, host, host, why)
@@ -614,7 +603,17 @@ func (s *Server) registerHostJobRoutes(mux Mux) {
 	mux.HandleFunc("GET /api/host-jobs", h(s.handleHostJobs))
 	mux.HandleFunc("GET /api/host-jobs/{name}/runs", h(s.handleHostJobRuns))
 	mux.HandleFunc("POST /api/host-jobs/{name}/run", h(s.handleHostJobRun))
+	mux.HandleFunc("POST /api/host-jobs/{name}/pause", h(s.handleHostJobPause))
+	mux.HandleFunc("POST /api/host-jobs/{name}/resume", h(s.handleHostJobResume))
 	mux.HandleFunc("DELETE /api/host-jobs/{name}", h(s.handleHostJobForget))
+	// A job notice's buttons (hostjobs_notice.go): Run again, Pause this
+	// job, Resume — the browser's, behind its session and the same-origin
+	// check.
+	mux.HandleFunc("POST "+hostJobNoticeActionPath, s.requireOperatorWrite(s.handleHostJobNoticeAction))
+	// Account → Scheduled jobs (hostjobs_account.go): Pause / Resume that do
+	// not depend on a notice — the browser's, behind its session and the
+	// same-origin check.
+	mux.HandleFunc("POST "+accountJobsPath+"/{id}", s.requireOperatorWrite(s.handleAccountJob))
 }
 
 // handleHostJobForget is DELETE /api/host-jobs/{name}?host= (`muster job
@@ -794,4 +793,35 @@ func (s *Server) handleHostJobRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"host": j.Host, "job": j.Name, "run": run})
+}
+
+// handleHostJobPause is POST /api/host-jobs/{name}/pause (`muster job pause
+// <name> [--host]`): the scheduler never fires the job until it is resumed; a
+// run by hand still runs. It answers the job's name, host, whether it is
+// paused and its next fire.
+func (s *Server) handleHostJobPause(w http.ResponseWriter, r *http.Request) {
+	s.setHostJobPaused(w, r, true)
+}
+
+// handleHostJobResume is POST /api/host-jobs/{name}/resume (`muster job
+// resume <name> [--host]`): the job's next fire is its cron's next time after
+// now, never at once for the time it was paused. It answers as
+// handleHostJobPause.
+func (s *Server) handleHostJobResume(w http.ResponseWriter, r *http.Request) {
+	s.setHostJobPaused(w, r, false)
+}
+
+func (s *Server) setHostJobPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	j, ok := s.hostJobByName(w, r)
+	if !ok {
+		return
+	}
+	got, err := s.hostJobs.SetPaused(r.Context(), j.ID, paused, s.hostJobClock())
+	if err != nil {
+		s.logger.Printf("host jobs: pause %s on %s (%v): %v", j.Name, j.Host, paused, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "that could not be recorded"})
+		return
+	}
+	s.logger.Printf("host jobs: %s on %s paused=%v by its owner (%d), from the API", j.Name, j.Host, paused, j.Owner)
+	s.writeJSON(w, http.StatusOK, map[string]any{"host": got.Host, "job": got.Name, "paused": got.Paused, "next_fire_at": got.NextFireAt})
 }

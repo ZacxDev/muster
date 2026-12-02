@@ -133,6 +133,15 @@ type HostJob struct {
 	// TimeoutSeconds is how long a run may take before the host stops it
 	// (0 = DefaultJobTimeout).
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// ExpectFailure declares a job that fails ON PURPOSE (a test job): muster
+	// records its failed runs as failed and raises no Attention item and no
+	// push for them. Its timeouts, refusals and lost runs are still raised.
+	// 🔴 A muster-mirror older than this field REFUSES a jobs file that names
+	// it (mirrorhost.LoadJobs decodes with DisallowUnknownFields): declare it
+	// only on a host whose muster-mirror is this release or newer. An older
+	// muster ignores it in the jobs message (the message is not decoded
+	// strictly) and raises the item as for any job.
+	ExpectFailure bool `json:"expectFailure,omitempty"`
 }
 
 // Timeout is j's timeout: its declared one, or DefaultJobTimeout.

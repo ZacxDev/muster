@@ -622,6 +622,7 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 `+s.accountDevicesSection(r)+`
 `+s.accountNotificationsSection(r)+`
 `+s.accountPagesSection(r)+`
+`+s.accountJobsSection(r)+`
 `+s.accountChiefSection(r)+`
 `+s.accountSuggestSection(r)+`
 `+s.accountBrandingSection(r)+`

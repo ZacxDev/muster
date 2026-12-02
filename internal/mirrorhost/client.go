@@ -169,6 +169,10 @@ type Config struct {
 	// JobExec replaces the real command runner (runJobCommand). FOR TESTS
 	// ONLY; no flag sets it.
 	JobExec JobExec
+	// jobResultSending is called as a run's result is handed to
+	// sendJobResult, before it is sent or kept. FOR TESTS ONLY (it sees the
+	// host's job state at that instant); nil everywhere else.
+	jobResultSending func(c *Client, r mirror.JobResult)
 }
 
 // ErrUnauthorized: muster refused the token (unknown, revoked, or not a mirror

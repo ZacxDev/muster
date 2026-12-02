@@ -363,6 +363,11 @@ type attentionItem struct {
 	// page" button, so its question needs no address. Set by withAskBoxes and
 	// the ask page, for the pages that draw cards; not serialised.
 	pageOpen string
+	// hostJob is a scheduled host job's notice's card (hostJobCardFor): its
+	// summary as it is now, its stderr folded, and its buttons; nil for
+	// every other item. Set by withAskBoxes and the ask page; not
+	// serialised.
+	hostJob *hostJobCard
 	// dictateOff: the server has no dictation, so the box draws the muted mic
 	// linking to its Features ⓘ sheet (answerMic). Set with dictate.
 	dictateOff bool
@@ -1059,9 +1064,15 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
 	for i := range items {
-		if items[i].Kind == attentionKindNotice && links && owner > 0 {
-			// A notice has no answer box (so no mic): only its session.
-			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
+		if items[i].Kind == attentionKindNotice && owner > 0 {
+			// A notice has no answer box (so no mic): only its session — and,
+			// for a scheduled job's, the job's card (hostjobs_notice.go).
+			if s.hostJobs != nil && strings.HasPrefix(items[i].Source, hostJobNoticeLabelPrefix) {
+				items[i].hostJob = s.hostJobCardByID(ctx, items[i].AskID)
+			}
+			if links {
+				items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
+			}
 			continue
 		}
 		if items[i].Kind != attentionKindAsk {
@@ -2237,8 +2248,16 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	b.WriteString(attentionHeadHTML(it, now, href) + "\n")
 	b.WriteString(focus)
 	b.WriteString(officerNoteLabelHTML(it.Context))
-	b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
+	if it.hostJob != nil {
+		// A scheduled job's notice: its card IN PLACE of its stored text
+		// (headline, summary and raw stderr as one block), as the Asks feed
+		// and the item's page draw it — the raw stderr only under its
+		// folded Details.
+		b.WriteString(hostJobCardHTML(it.hostJob))
+	} else {
+		b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
 `)
+	}
 	if it.Detail != "" {
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
