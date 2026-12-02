@@ -260,8 +260,14 @@ func TestAnExpectedFailureRaisesNoItemAndNoPush(t *testing.T) {
 	f.connect(t, f.owner, f.host, []mirrorhost.JobSpec{spec, declared("plain", "0 6 * * *", "/usr/bin/env", "true")}, byName)
 	f.waitJobs(t, f.host, 2)
 	j := f.job(t, f.host, "canary")
+	plain := f.job(t, f.host, "plain")
 	f.tick(due(0))
 	f.settled(t, j, 1)
+	// "plain" fired on the same tick: let ITS run settle before the clock
+	// jumps a day. Otherwise a slow host leaves it running at due(1), where
+	// the scheduler rightly calls it lost and raises a lost-run item and
+	// push — one the test would count as the expected failure's.
+	f.settled(t, plain, 1)
 	f.tick(due(1))
 	rs := f.settled(t, j, 2)
 	for _, r := range rs {
@@ -270,7 +276,7 @@ func TestAnExpectedFailureRaisesNoItemAndNoPush(t *testing.T) {
 		}
 	}
 	// The other job (ok) settles too, so a late item would have landed.
-	f.settled(t, f.job(t, f.host, "plain"), 2)
+	f.settled(t, plain, 2)
 	if ns := f.notices(t, "canary", f.host); len(ns) != 0 {
 		t.Fatalf("an expected failure raised %d item(s)", len(ns))
 	}
