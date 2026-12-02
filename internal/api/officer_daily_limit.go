@@ -22,7 +22,7 @@ import (
 //
 //	POST /officers/{officer}/daily-limit {daily_usd} | {clear=1}
 //
-// The limit is stored on its def (officer_defs.daily_limit_usd, 0205) and
+// The limit is stored on its def (an officer_defs column, migration 0205) and
 // takes precedence over the declared daily_budget_usd (MUSTER_OFFICERS);
 // Clear goes back to the declared one. Every reader of a budget — the wake
 // loop, the claim, a raise, this page — reads it through
@@ -182,11 +182,11 @@ func (s *Server) handleOfficerDailyLimit(w http.ResponseWriter, r *http.Request)
 		s.renderOfficerDetail(w, r, sc, id, code, msg)
 		return
 	}
-	detail := map[string]any{"daily_limit_usd": nil}
+	detail := map[string]any{"limit_usd": nil}
 	if usd != nil {
-		detail["daily_limit_usd"] = *usd
+		detail["limit_usd"] = *usd
 	}
-	s.logger.Printf("officers: user %d set officer %s's daily limit (owner %d): %v", p.UserID, id, sc.Owner, detail["daily_limit_usd"])
+	s.logger.Printf("officers: user %d set officer %s's daily limit (owner %d): %v", p.UserID, id, sc.Owner, detail["limit_usd"])
 	if sc.Team {
 		s.auditTeam(ctx, actorOf(r), sc.Owner, builtin.DailyLimitAuditAction, "officer_def:"+id, detail)
 	}
