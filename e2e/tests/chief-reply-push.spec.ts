@@ -53,7 +53,7 @@ const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\nda
 const fix = (...args: string[]) =>
   execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
   runtime = http.createServer((req, res) => {
     let body = '';
@@ -100,6 +100,21 @@ test.beforeAll(async () => {
     MUSTER_E2E_AGENT_ENDPOINT: `http://127.0.0.1:${chiefReplyFakePort}`,
     MUSTER_E2E_OPENROUTER_MODELS: `http://127.0.0.1:${chiefReplyFakePort}/models`,
   });
+  // 🔴 THE FORM SIGN-IN HAPPENS HERE, BEFORE THE CHIEF EXISTS, AND THAT IS THE
+  // POINT. lib/signin.ts drives the form once per server and lands on home,
+  // which opens the chief's chat — and a chat page says "showing" to the
+  // server (chat-presence) until it says "hidden" or 2*ping+5s lapse. Signing
+  // in inside a test left that landing page on the very chat the last test
+  // judges; when its "hidden" beacon (sent as the page unloads, best effort)
+  // was lost, its stale "showing" held the push back for the whole window and
+  // the reply was never pushed. With the session already cached, no test
+  // loads the chief's chat but the one that judges it.
+  const signer = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    await signIn(await signer.newPage(), origin);
+  } finally {
+    await signer.close();
+  }
   fix('chief', '1', chiefName, chiefToken);
   chiefMade = true;
 });
@@ -121,6 +136,10 @@ test.afterEach(async ({}, info) => {
 // replyPushes counts the "your chief replied" pushes muster sent for chat sid.
 const replyPushes = (sid: string) =>
   (server!.log().match(new RegExp(`push: delivered tag=chief-reply-${sid} owner=\\d+ to \\d+/1 device`, 'g')) ?? []).length;
+
+// chiefChatLoads counts the documents of the chief's chat page this server has
+// served (the page's access-log line; the 303 that precedes it is not one).
+const chiefChatLoads = () => (server!.log().match(new RegExp(`GET /agents/${chiefName} 200 `, 'g')) ?? []).length;
 
 // withDevice runs body with the owner's push device subscribed, and removes it
 // after, pass or fail: the e2e database is shared, and a device left behind is
@@ -171,6 +190,11 @@ test('a reply is pushed only once its chat is off screen, and the chat says when
     await page.goto(origin + '/agents/' + chiefName);
     const form = page.locator('#chat-form');
     await expect(form).toBeVisible();
+    // Presence is per chat, and a page that unloaded without its "hidden"
+    // still counts as showing for 2*ping+5s: this page must be the only one
+    // that has shown the chief's chat, or the push below can be held back by
+    // another's stale report (see beforeAll).
+    expect(chiefChatLoads(), 'this page is the only document that has shown the chief chat').toBe(1);
     const sid = (await form.getAttribute('data-session')) || '';
     expect(sid, 'the chat names its session').toMatch(/^\d+$/);
     await expect(form).toHaveAttribute('data-chat-presence', `/ui/agents/${chiefName}/chat-presence?session=${sid}`);
