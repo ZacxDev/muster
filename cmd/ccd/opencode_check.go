@@ -49,13 +49,90 @@ type ocFakeMuster struct {
 	// slow holds a "SLOW" turn's model call until release closes it (guarded
 	// by mu: each release arms a new one).
 	slow chan struct{}
+	// slowCalls is every SLOW model call, in arrival order (guarded by mu).
+	slowCalls []*ocSlowCall
 }
 
-// slowGate is the gate a SLOW model call waits on now.
-func (f *ocFakeMuster) slowGate() chan struct{} {
+// ocSlowCall is one SLOW model call: when it arrived with its gate fixed, and
+// how and when it ended ("" while it waits on the gate).
+type ocSlowCall struct {
+	text  string
+	at    time.Time
+	end   string
+	endAt time.Time
+}
+
+// slowArrived records a SLOW call and answers the gate it waits on, under one
+// lock: once waitSlowCall sees the call, a release closes the gate it holds.
+func (f *ocFakeMuster) slowArrived(text string) (*ocSlowCall, chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.slow
+	c := &ocSlowCall{text: text, at: time.Now()}
+	f.slowCalls = append(f.slowCalls, c)
+	return c, f.slow
+}
+
+func (f *ocFakeMuster) slowEnded(c *ocSlowCall, how string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c.end, c.endAt = how, time.Now()
+}
+
+// waitSlowCall waits until a SLOW model call whose prompt contains sub has
+// reached the fake and is held on the gate, and answers when it arrived.
+func (f *ocFakeMuster) waitSlowCall(sub string, d time.Duration) (time.Time, error) {
+	deadline := time.Now().Add(d)
+	for {
+		f.mu.Lock()
+		for _, c := range f.slowCalls {
+			if strings.Contains(c.text, sub) && c.end == "" {
+				at := c.at
+				f.mu.Unlock()
+				return at, nil
+			}
+		}
+		f.mu.Unlock()
+		if time.Now().After(deadline) {
+			return time.Time{}, fmt.Errorf("opencode made no model call for %q that is held on the SLOW gate within %s (SLOW calls: %s)",
+				sub, d, f.slowCallReport("", time.Time{}))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// slowCallReport describes the SLOW calls whose prompt contains sub: when
+// each arrived and ended, as offsets from ref (absolute times when ref is
+// zero) — "-310ms" is before ref.
+func (f *ocFakeMuster) slowCallReport(sub string, ref time.Time) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	when := func(t time.Time) string {
+		if ref.IsZero() {
+			return t.Format("15:04:05.000")
+		}
+		d := t.Sub(ref).Round(time.Millisecond)
+		if d >= 0 {
+			return "+" + d.String()
+		}
+		return d.String()
+	}
+	var out []string
+	for _, c := range f.slowCalls {
+		if !strings.Contains(c.text, sub) {
+			continue
+		}
+		s := fmt.Sprintf("%q received %s", c.text, when(c.at))
+		if c.end == "" {
+			s += ", still held on the gate"
+		} else {
+			s += fmt.Sprintf(", %s %s", c.end, when(c.endAt))
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, "; ")
 }
 
 // release lets every SLOW model call waiting now go on, and arms a new gate
@@ -173,11 +250,15 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 		return
 	}
 	if strings.Contains(text, "SLOW") {
+		call, gate := f.slowArrived(text)
 		select {
-		case <-f.slowGate():
+		case <-gate:
+			f.slowEnded(call, "released")
 		case <-r.Context().Done():
+			f.slowEnded(call, "cancelled by its client")
 			return
 		case <-time.After(60 * time.Second):
+			f.slowEnded(call, "gate timed out (60s)")
 		}
 	}
 	var tool string
