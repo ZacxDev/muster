@@ -115,7 +115,7 @@ func TestAnAsksPushTitleKeepsItsTargetVerbatim(t *testing.T) {
 	s.WaitForPushes()
 	var b push.Payload
 	pusher.one(t, ep("verbatim-ask"), &b)
-	if want := "tmux *dev*:3 @ ws is asking"; b.Title != want {
+	if want := "tmux *dev*:3 @ ws asks"; b.Title != want {
 		t.Fatalf("title %q, want %q", b.Title, want)
 	}
 }

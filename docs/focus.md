@@ -127,7 +127,7 @@ holds its only callers; `TestTheSessionNameCallerLedger` lists every surface):
   its age), the switcher's pills and dock, the search palette, the agent page,
   the Rendered view and the terminal page (header and `<title>`), the
   notifications panel, a dispatch card in the chief's chat, and the Asks list;
-- **pushes and attention**: an ask's title (`<name> is asking`), a chief
+- **pushes and attention**: an ask's title (`<name> asks`), a chief
   notice's, a stalled or waiting session's, the Asks row, `attention_list`'s
   `name` and the attention summary's `title`;
 - **the chief's tools**: `fleet_list` and `sessions_overview` rows (`name`),

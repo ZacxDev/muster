@@ -115,7 +115,9 @@ func TestAnAskEndsTheLeaseAndTheAnswerReopensTheItem(t *testing.T) {
 	if status != officers.StatusWaiting || len(asks) != 1 || asks[0]["status"] != builtin.AskOpen || asker.count() != 1 {
 		t.Fatalf("after the ask: %s %v (raised %d), want waiting with one open ask", status, asks, asker.count())
 	}
-	if got := asker.raised[0]; got != "Officer "+backendtest.OfficerA+" asks about item "+string(id)+" (release.post v1):\n\nPost the v1 announcement as drafted?" {
+	// The question alone: who asks is the ask's asker, the item its context
+	// (no preamble: the card's headline and the push are the question).
+	if got := asker.raised[0]; got != "Post the v1 announcement as drafted?" {
 		t.Fatalf("the Attention question is %q", got)
 	}
 	if _, err := b.Heartbeat(ctx, id, "i1", 300); !isStatus(err, http.StatusConflict) {
@@ -321,7 +323,7 @@ func TestAnAnsweredEscalationSendsTheItemBack(t *testing.T) {
 		t.Fatalf("open escalation asks: %+v (%v), want two", open, err)
 	}
 	reopened, withdraw, err := w.store.SettleEscalation(sys, 1, item, 1, 5001, true, "keep it dry", w.clock())
-	if err != nil || !reopened || len(withdraw) != 1 || withdraw[0].Recipient != 2 || withdraw[0].AttentionID != 5002 {
+	if err != nil || reopened != builtin.EscalationReopened || len(withdraw) != 1 || withdraw[0].Recipient != 2 || withdraw[0].AttentionID != 5002 {
 		t.Fatalf("the owner's answer: reopened %v withdraw %+v (%v); want re-opened and user 2's ask withdrawn", reopened, withdraw, err)
 	}
 	var status, tier string
@@ -333,7 +335,7 @@ func TestAnAnsweredEscalationSendsTheItemBack(t *testing.T) {
 	if status != officers.StatusOpen || tier != officers.TierJudgement || outcome != nil || len(asks) != 1 || asks[0]["answer"] != "keep it dry" {
 		t.Fatalf("after the answer: %s/%s outcome %v asks %v; want open judgement, no outcome, the answer on it", status, tier, outcome, asks)
 	}
-	if again, _, err := w.store.SettleEscalation(sys, 1, item, 2, 5002, true, "late", w.clock()); err != nil || again {
+	if again, _, err := w.store.SettleEscalation(sys, 1, item, 2, 5002, true, "late", w.clock()); err != nil || again != builtin.EscalationRecorded {
 		t.Fatalf("a second recipient's later answer: %v %v, want nothing", again, err)
 	}
 	if open, _ := w.store.OpenEscalations(sys, 0, 10); len(open) != 0 {
@@ -344,7 +346,7 @@ func TestAnAnsweredEscalationSendsTheItemBack(t *testing.T) {
 	if _, err := w.store.NoticeRaised(sys, 1, dismissed, 1, 6001); err != nil {
 		t.Fatal(err)
 	}
-	if re, _, err := w.store.SettleEscalation(sys, 1, dismissed, 1, 6001, false, "", w.clock()); err != nil || re {
+	if re, _, err := w.store.SettleEscalation(sys, 1, dismissed, 1, 6001, false, "", w.clock()); err != nil || re != builtin.EscalationRecorded {
 		t.Fatalf("a dismissed escalation: reopened %v (%v), want not", re, err)
 	}
 	if status, _, _ := w.item(officers.ItemID(strconv.FormatInt(dismissed, 10))); status != officers.StatusEscalated {
@@ -455,7 +457,7 @@ func TestEscalationPagingAndTheFullItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, _, err := w.store.SettleEscalation(sys, 1, ids[0], 1, 7000, true, "go", w.clock())
-	if err != nil || reopened {
+	if err != nil || reopened != builtin.EscalationRecorded {
 		t.Fatalf("an answer to an item with 20 asks: reopened %v, %v; want settled without re-opening", reopened, err)
 	}
 	if open, _ := w.store.OpenEscalations(sys, 0, 10); len(open) != 1 || open[0].Item != ids[2] {

@@ -91,7 +91,7 @@ func TestAnAttentionItemAndItsPushCallTheSessionByItsName(t *testing.T) {
 		t.Fatalf("item name %q, want the stable name", it.Name)
 	}
 	n := attentionNotification(it, false)
-	if n.Title != "Billing migration is asking" || n.TitleKeep != "Billing migration" {
+	if n.Title != "Billing migration asks" || n.TitleKeep != "Billing migration" {
 		t.Fatalf("push title %q keep %q", n.Title, n.TitleKeep)
 	}
 	// The Asks card's head: the name as its title, where it runs in words
@@ -105,7 +105,7 @@ func TestAnAttentionItemAndItsPushCallTheSessionByItsName(t *testing.T) {
 		t.Fatalf("summary title %q, want the push's who", got)
 	}
 	it.Name = ""
-	if got := attentionNotification(it, false).Title; got != "mango:1 · tmux main:1 @ ws is asking" {
+	if got := attentionNotification(it, false).Title; got != "mango:1 · tmux main:1 @ ws asks" {
 		t.Fatalf("unnamed push title %q, want its place", got)
 	}
 }

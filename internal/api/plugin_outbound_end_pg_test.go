@@ -170,7 +170,8 @@ func TestAnUnconfirmedDraftIsEscalatedAndNeverRedrafted(t *testing.T) {
 	w.srv.SweepOfficerAttention(w.ctx)
 	var asked int
 	_ = w.f.pool.QueryRow(authz.System(w.ctx), `SELECT count(*) FROM attention_asks WHERE owner_id = 1 AND asker_label = $1
-		AND question LIKE $2`, "officer "+builtinOfficerID, "%item "+strconv.FormatInt(item, 10)+"%may have been posted%").Scan(&asked)
+		AND (item_context->>'item_id')::bigint = $2 AND question = $3`, "officer "+builtinOfficerID, item,
+		"Did this post go out? Check the venue and tell your officer.").Scan(&asked)
 	if asked != 1 {
 		t.Fatalf("%d Attention asks to the owner about the unconfirmed draft; want 1", asked)
 	}

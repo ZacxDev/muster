@@ -170,7 +170,7 @@ func TestShowTmuxSessionNamesAnAttentionItemByItsNameAndAddress(t *testing.T) {
 		t.Helper()
 		it := named()
 		n := attentionNotification(it, false)
-		if it.Name != "Billing migration" || n.Title != "Billing migration is asking" || n.TitleKeep != "Billing migration" {
+		if it.Name != "Billing migration" || n.Title != "Billing migration asks" || n.TitleKeep != "Billing migration" {
 			t.Fatalf("%s: name %q, push %q keep %q — want today's text", what, it.Name, n.Title, n.TitleKeep)
 		}
 		if head := attentionHeadLines(it, time.Now()); !strings.Contains(head, `data-attention-name>Billing migration</span>`) ||
@@ -194,7 +194,7 @@ func TestShowTmuxSessionNamesAnAttentionItemByItsNameAndAddress(t *testing.T) {
 		t.Fatalf("on: item name %q, want %q", it.Name, want)
 	}
 	n := attentionNotification(it, false)
-	if n.Title != want+" is asking" || n.TitleKeep != want {
+	if n.Title != want+" asks" || n.TitleKeep != want {
 		t.Fatalf("on: push title %q keep %q", n.Title, n.TitleKeep)
 	}
 	if head := attentionHeadLines(it, time.Now()); !strings.Contains(head, `data-attention-name>`+want+`</span>`) ||
@@ -208,7 +208,7 @@ func TestShowTmuxSessionNamesAnAttentionItemByItsNameAndAddress(t *testing.T) {
 	unnamed := []attentionItem{{Key: "ask-2", Kind: attentionKindAsk, Source: "kiwi:2 · tmux side:2 @ ws", target: "tmux side:2 @ ws", at: mirror.Place{Code: "kiwi:2", Host: "ws"},
 		subject: focus.MirrorSubject("sid-unnamed"), claudeSession: "sid-unnamed"}}
 	s.withFocus(operatorCtx(), unnamed)
-	if got := attentionNotification(unnamed[0], false).Title; got != "kiwi:2 · tmux side:2 @ ws is asking" {
+	if got := attentionNotification(unnamed[0], false).Title; got != "kiwi:2 · tmux side:2 @ ws asks" {
 		t.Fatalf("on, unnamed: push title %q, want its place once", got)
 	}
 
@@ -243,7 +243,7 @@ func TestAnAgentsAskIsNeverGivenATmuxAddress(t *testing.T) {
 	if got := items[0].Name; got != "Deploy importer" {
 		t.Fatalf("an agent's ask is named %q, want %q (no tmux window, no address)", got, "Deploy importer")
 	}
-	if got := attentionNotification(items[0], false).Title; got != "Deploy importer is asking" {
+	if got := attentionNotification(items[0], false).Title; got != "Deploy importer asks" {
 		t.Fatalf("an agent's ask's push title %q", got)
 	}
 }

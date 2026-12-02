@@ -268,9 +268,9 @@ func TestAFiledAsksPushStartsWithTheCodenameWhileTheAsksRowKeepsItsOwn(t *testin
 				}
 			}
 			name := map[bool]string{false: "Ledger cleanup", true: "Ledger cleanup · Gold:1 @ ws"}[c.tmux]
-			want := name + " is asking"
+			want := name + " asks"
 			if c.first {
-				want = "Gold:1@ws · Ledger cleanup is asking"
+				want = "Gold:1@ws · Ledger cleanup asks"
 			}
 			if len(titles) != 1 || titles[0] != want {
 				t.Fatalf("the ask's push titles %q, want one %q", titles, want)

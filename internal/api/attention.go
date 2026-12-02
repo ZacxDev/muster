@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/askq"
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -177,6 +178,12 @@ func (st *attentionState) wakeFor(owner int64) *draftSignal {
 
 // attentionItem is one entry of the unified read model.
 type attentionItem struct {
+	// refs are an ask's references (attention.Ask.Refs, migration 0206);
+	// refCards what they name NOW, as the reader may read them
+	// (Server.askRefCards: set by withAskBoxes and the ask page, nil
+	// everywhere else — a push, attention_list). Not serialised.
+	refs     []askref.Ref
+	refCards []askRefCard
 	// ownerCard: a chief's owner card (attention.Ask.OwnerCard), which may be
 	// a proposal's card (withAskBoxes looks).
 	ownerCard bool
@@ -565,7 +572,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments}
+		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs}
 	if a.Asker.System {
 		it.systemAsk = true
 		it.officerAsk = officerSystemAsk(a)
@@ -573,11 +580,11 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 		if t, ok := unroutedPushText(a.Question); ok {
 			it.pushText = t
 		}
-		// A builtin officer's ask about an item a plugin message became:
-		// officer, item, the note's first line (officerContextPushText).
+		// A builtin officer's ask: what it is about (its ⓘ, its folded
+		// details). 🔴 Its push says the question alone (decision 4: never a
+		// preamble naming the officer or the item).
 		if a.Context != nil {
 			it.Context = a.Context
-			it.pushText = officerContextPushText(a.Context, a.Question)
 		}
 		// A step-up card: its title, why and preview (host_stepup_card.go).
 		if a.StepUp != nil {
@@ -1064,6 +1071,10 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
 	for i := range items {
+		if len(items[i].refs) > 0 && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
+			// Its reference cards, read NOW as the reader (ask_refs.go).
+			items[i].refCards = s.askRefCards(ctx, items[i].refs)
+		}
 		if items[i].Kind == attentionKindNotice && owner > 0 {
 			// A notice has no answer box (so no mic): only its session — and,
 			// for a scheduled job's, the job's card (hostjobs_notice.go).
@@ -1229,9 +1240,10 @@ func cleanChips(chips []string) []string {
 // in its body (attentionPushBody).
 const sessionPushTitle = "A session is waiting on you"
 
-// attentionPushTitle names WHO: "<asker> is asking" for an ask and a held
-// question (the source is a title, plained once at the sink, goNotify); a
-// waiting session's fixed sessionPushTitle.
+// attentionPushTitle names WHO: "<asker> asks" for an ask (the frame's who:
+// ask_frame.go), "<where> is asking" for a held question (the source is a
+// title, plained once at the sink, goNotify); a waiting session's fixed
+// sessionPushTitle.
 func attentionPushTitle(it attentionItem) string {
 	if it.stepUp != nil && it.Kind == attentionKindAsk {
 		// A step-up card names what it asks to do ("Post to X?").
@@ -1244,6 +1256,8 @@ func attentionPushTitle(it attentionItem) string {
 		// A notice asks nothing: it names the session (its stable name when
 		// it has one, else where to look: sessionKeyWhere).
 		return itemWho(it) + noticePushTitleSuffix
+	case attentionKindQuestion:
+		return itemWho(it) + heldPushTitleSuffix
 	}
 	return itemWho(it) + askPushTitleSuffix
 }
@@ -1265,9 +1279,13 @@ func stepUpPushText(c *attention.StepUpCard) string {
 	return strings.Join(parts, " · ")
 }
 
-// askPushTitleSuffix follows the asker in an ask's or a held question's
-// notification title.
-const askPushTitleSuffix = " is asking"
+// askPushTitleSuffix follows the asker in an ask's notification title
+// ("Product officer (Acme) asks"), and heldPushTitleSuffix a held question's
+// (a session's own AskUserQuestion: "fern is asking").
+const (
+	askPushTitleSuffix  = " asks"
+	heldPushTitleSuffix = " is asking"
+)
 
 // attentionCodenameTitle is item it's push title with its window's codename
 // first (names.go codenameTitle), for an owner who turned on "Start
@@ -1287,6 +1305,8 @@ func attentionCodenameTitle(it attentionItem) (title, keep string) {
 		return codenameLed(sessionPushTitle, it.at)
 	case attentionKindNotice:
 		return codenameTitle(it.human, noticePushTitleSuffix, it.at)
+	case attentionKindQuestion:
+		return codenameTitle(it.human, heldPushTitleSuffix, it.at)
 	}
 	return codenameTitle(it.human, askPushTitleSuffix, it.at)
 }
@@ -2245,9 +2265,10 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	default:
 		href = it.Link
 	}
+	// THE ASK FRAME (ask_frame.go): who (the head), headline, why, refs, the
+	// answer, then the escalation line, the officer's account and Details.
 	b.WriteString(attentionHeadHTML(it, now, href) + "\n")
 	b.WriteString(focus)
-	b.WriteString(officerNoteLabelHTML(it.Context))
 	if it.hostJob != nil {
 		// A scheduled job's notice: its card IN PLACE of its stored text
 		// (headline, summary and raw stderr as one block), as the Asks feed
@@ -2262,8 +2283,11 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
 	}
+	if w := askCardWhy(it); w != (ui.AskWhy{}) {
+		b.WriteString(asksCardContextRow(ui.AskContextInline(w), ""))
+	}
+	b.WriteString(askRefsHTML(it.Key, it.refCards))
 	b.WriteString(proposalBodyHTML(it.proposal))
-	b.WriteString(officerContextHTML(it.Context))
 	b.WriteString(it.showSession)
 	b.WriteString(pageAskOpenHTML(it.pageOpen))
 	switch {
@@ -2298,6 +2322,7 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		// answered here.
 		b.WriteString(openCodeAskHTML(it))
 	}
+	b.WriteString(askTailHTML(it))
 	b.WriteString("</li>\n")
 	return b.String()
 }

@@ -1750,6 +1750,11 @@ func (r *Reconciler) stopOverrun(ctx context.Context, o Officer, ov Overrun, wai
 	}
 	inv := OverrunInvestigation(o)
 	done := Completion{Outcome: StatusEscalated, Summary: OverrunSummary(o, ov), Investigation: &inv}
+	if o.IsBuiltin() {
+		// muster's own escalation asks its question too (EscalationAsk):
+		// the item's card is headed by it, never by the summary.
+		done.Escalation = OverrunEscalation(o, ov.Item)
+	}
 	err := r.hq.Complete(ctx, o, ov.Item.ID, ov.Item.ClaimedBy, done)
 	if hqStatus(err) == http.StatusBadRequest {
 		done.Investigation = nil

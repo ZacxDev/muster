@@ -137,7 +137,7 @@ func asksCardMediaSlot(it attentionItem) string {
 // value for any other item and for one with none.
 func askCardWhy(it attentionItem) ui.AskWhy {
 	switch it.Kind {
-	case attentionKindAsk:
+	case attentionKindAsk, attentionKindNotice:
 		return askWhyView(it.Why)
 	case attentionKindQuestion:
 		return heldWhy(it)
@@ -279,6 +279,8 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	}
 	b.WriteString(asksCardContextRow(inner, info))
 	b.WriteString(asksCardMediaSlot(it))
+	// THE REFERENCE CARDS (ask_refs.go): what the ask names, as it is now.
+	b.WriteString(askRefsHTML(it.Key, it.refCards))
 	// THE CONTROLS.
 	id := strconv.FormatInt(it.AskID, 10)
 	dismissForm := "ask-" + id + "-dismiss"
@@ -345,6 +347,9 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		// A HELD QUESTION is answered in its session, never here.
 		b.WriteString(attentionHeldCueHTML + "\n")
 	}
+	// THE FRAME'S TAIL (ask_frame.go): an escalation's line under its
+	// buttons, the officer's account and Details, folded.
+	b.WriteString(askTailHTML(it))
 	// THE MORE REGION: shown only expanded, drawn only with something in it.
 	// (Its old first line, "Waiting since <UTC>", said the head's age again.)
 	// The card's error slot is not drawn here: the feed's script adds it when
@@ -410,11 +415,11 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		// stored text as one block.
 		return hostJobCardHTML(it.hostJob)
 	}
-	// A builtin officer's context (the item, the outside message it is
-	// about) is the substance of its ask: drawn with the question, never
-	// behind the expand.
-	return officerNoteLabelHTML(it.Context) + `<div class="` + ui.AsksCardQuestionClass + `" data-attention-text>` + text + `</div>
-` + officerContextHTML(it.Context)
+	// The question, the frame's headline. A builtin officer's context (the
+	// item, the outside message it is about) is NOT drawn here: it is the
+	// frame's Details (askTailHTML), folded and closed.
+	return `<div class="` + ui.AsksCardQuestionClass + `" data-attention-text>` + text + `</div>
+`
 }
 
 // asksCardFormAttrs are a card form's htmx attributes: posted by htmx to its

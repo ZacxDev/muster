@@ -165,7 +165,7 @@ func TestAnOldStepUpCardStillRenders(t *testing.T) {
 		strings.Contains(page, "data-stepup-card") {
 		t.Fatalf("an old card's page:\n%s", page)
 	}
-	if n := attentionNotification(askItem(old), false); n.Title != "step-up is asking" {
+	if n := attentionNotification(askItem(old), false); n.Title != "step-up asks" {
 		t.Fatalf("an old card's push title %q", n.Title)
 	}
 }

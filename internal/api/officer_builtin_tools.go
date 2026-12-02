@@ -3,6 +3,8 @@ package api
 import (
 	"slices"
 
+	"github.com/ZacxDev/muster/internal/askref"
+
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/officers"
 )
@@ -61,23 +63,45 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 	return d
 }
 
+// builtinEscalateHowTo is how a builtin officer's officer_complete
+// description tells it to escalate (officers.CheckEscalationAsk; the kickoff
+// says the same: officers.EscalationAskInstruction).
+const builtinEscalateHowTo = "An escalated item becomes a question on your officer's owner's Attention view and phone (and whoever it names to escalate to): " +
+	"escalate with question (one plain question they answer, at most 200 characters — the headline and the notification), why (one line), " +
+	"options (2-4 short answer labels when the answer is a choice) and refs (every draft, item, post or content entry you mention). " +
+	"Without question and why it is refused. Before escalating about a draft, check its current state: do not escalate about one already sent. " +
+	"Their answer comes back to you on the item."
+
 // builtinCompleteToolDef is officer_complete for builtin officer o's pool: its
 // outcomes (needs_judgement for a routine pool only), the optional
 // investigation block (every pool but a routine one, as the built-in backend
 // takes it), and no hand-off — that is an HQ review loop's.
 func builtinCompleteToolDef(o officers.Officer) agents.ToolDef {
-	desc := "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action"
+	desc := "Finish an item you hold: outcome done, escalated (your owner must decide or act) or no_action"
 	if slices.Contains(officers.CompleteOutcomes(o), officers.OutcomeNeedsJudgement) {
 		desc += ", or " + officers.OutcomeNeedsJudgement + " (hand a routine item to the judgement pool: muster makes it a judgement item, open again with your summary kept " +
 			"for the judgement instance that takes it, and your hold ends; its links are not kept — put them in the summary)"
 	}
-	desc += ", with a summary (at most 24,576 characters) and optional links. " +
-		"An escalated item goes to your officer's owner (and whoever it names to escalate to) on muster's Attention view."
+	desc += ", with a summary (at most 24,576 characters) and optional links. " + builtinEscalateHowTo
 	props := map[string]any{
 		"item_id": strProp("The item's id, as officer_items or officer_brief returned it."),
 		"outcome": map[string]any{"type": "string", "enum": officers.CompleteOutcomes(o)},
 		"summary": strProp("What you found and did, at most 24,576 characters."),
 		"links":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": officers.MaxLinks, "description": "Optional http(s) URLs (a PR, a dashboard, a report), at most 10."},
+		"question": map[string]any{"type": "string", "maxLength": officers.MaxEscalationQuestionRunes,
+			"description": "Outcome escalated only, and REQUIRED for it: ONE plain-language question your owner answers, at most 200 characters. It is the card's headline and the phone notification: write it for a person who has not read the item (no ids, no item kinds)."},
+		"why": map[string]any{"type": "string", "maxLength": officers.MaxEscalationWhyRunes,
+			"description": "Outcome escalated only, and REQUIRED for it: one line, at most 200 characters, on why you cannot decide it yourself."},
+		"options": map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": officers.MaxEscalationOptionRunes},
+			"minItems": officers.MinEscalationOptions, "maxItems": officers.MaxEscalationOptions,
+			"description": "Outcome escalated only, optional: 2-4 short answer labels when the answer is a choice (each a button; your owner can still answer in their own words). The answer comes back to you on the item's asks[]."},
+		"refs": map[string]any{"type": "array", "maxItems": askref.MaxRefs,
+			"items": map[string]any{"type": "object", "properties": map[string]any{
+				"kind": map[string]any{"type": "string", "enum": askref.Kinds},
+				"id":   map[string]any{"type": "integer", "minimum": 1, "description": "The draft's, item's or content entry's id."},
+				"url":  map[string]any{"type": "string", "description": "A post's https:// address (kind post only)."},
+			}, "required": []string{"kind"}, "additionalProperties": false},
+			"description": "Outcome escalated only, optional: EVERY draft, item, post or content entry your question or summary mentions, at most 5 — e.g. [{\"kind\":\"draft\",\"id\":576},{\"kind\":\"post\",\"url\":\"https://…\"}]. Your owner sees each as a live card with its CURRENT state."},
 	}
 	if officers.CompleteTakesInvestigation(o) {
 		props["investigation"] = map[string]any{"type": "object", "additionalProperties": true,

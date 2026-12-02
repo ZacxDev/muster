@@ -76,6 +76,7 @@ type askEntry struct {
 	AskID      int64      `json:"ask_id"`
 	Question   string     `json:"question"`
 	Options    []string   `json:"options,omitempty"`
+	Multi      bool       `json:"multi,omitempty"`
 	AskedBy    string     `json:"asked_by"`
 	AskedAt    time.Time  `json:"asked_at"`
 	Status     string     `json:"status"`
@@ -138,13 +139,13 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 		if len(asks) >= MaxAsksPerItem {
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
 		}
-		text := askQuestion(b.officer.ID, it, q)
+		text := askQuestion(q)
 		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Options, a.Multi, timeout)
 		if err != nil {
 			raised = 0
 			return nil, err
 		}
-		entry, _ := json.Marshal([]askEntry{{AskID: raised, Question: q, Options: a.Options, AskedBy: instance, AskedAt: now, Status: AskOpen}})
+		entry, _ := json.Marshal([]askEntry{{AskID: raised, Question: q, Options: a.Options, Multi: a.Multi, AskedBy: instance, AskedAt: now, Status: AskOpen}})
 		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'waiting', claimed_by = NULL, lease_expires_at = NULL,
 			asks = asks || $2::jsonb, updated_at = $3 WHERE id = $1 RETURNING `+itemCols, it.ID, entry, now))
 		if err != nil {
@@ -158,16 +159,17 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 	return out, err
 }
 
-// askQuestion is the Attention ask's text: who asks about which item, then
-// the instance's question as it gave it (bounded by Attention's own limit).
-func askQuestion(officer string, it itemRow, q string) string {
-	head := fmt.Sprintf("Officer %s asks about item %d (%s %s):\n\n", officer, it.ID, it.Kind, it.SubjectKey)
+// askQuestion is the Attention ask's text: the instance's question as it gave
+// it (bounded by Attention's own limit). 🔴 NO PREAMBLE: which officer asks
+// is the card's "who" (its asker), and the item's id, kind and subject are
+// the ask's context (internal/api officerItemContext), shown behind its ⓘ —
+// the question is the card's headline and the phone's notification text.
+func askQuestion(q string) string {
 	const max = 4000
-	if utf8.RuneCountInString(head)+utf8.RuneCountInString(q) > max {
-		r := []rune(q)
-		q = string(r[:max-utf8.RuneCountInString(head)-1]) + "…"
+	if utf8.RuneCountInString(q) > max {
+		q = string([]rune(q)[:max-1]) + "…"
 	}
-	return head + q
+	return q
 }
 
 // UploadAskImage implements officers.AsksBackend: the built-in backend keeps
@@ -262,9 +264,17 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 		if err != nil {
 			return "", err
 		}
+		// 🔴 THE EXPIRED ASK HEADS ITS ESCALATION (officers.EscalationAsk):
+		// its own question and options, read from the item's asks[] in this
+		// statement, so the escalation's card asks what the owner left
+		// unanswered — never a summary of muster's — and a multi-select ask
+		// stays multi-select.
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $3,
-			summary = 'An ask to the officer''s owner expired unanswered, so the item is escalated to them.', updated_at = $4
-			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now); err != nil {
+			summary = 'An ask to the officer''s owner expired unanswered, so the item is escalated to them.', updated_at = $4,
+			escalation = (SELECT jsonb_build_object('question', e->>'question', 'why', $6::text, 'options', coalesce(e->'options', '[]'::jsonb),
+					'multi', coalesce(e->'multi', 'false'::jsonb))
+				FROM jsonb_array_elements(asks) e WHERE (e->>'ask_id')::bigint = $5 LIMIT 1)
+			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now, askID, ExpiredAskWhy); err != nil {
 			return "", err
 		}
 		out = Escalated
@@ -283,6 +293,10 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 	}
 	return out, nil
 }
+
+// ExpiredAskWhy is the why of an escalation an expired ask raised: the
+// owner's own question came back to them.
+const ExpiredAskWhy = "Your officer asked you this and the deadline passed without an answer, so the item is waiting on you."
 
 // --- escalation notices ------------------------------------------------------
 
@@ -349,6 +363,10 @@ type DueNotice struct {
 	// Origin is where the escalating call was made, on the owner's own
 	// notice only (noticeEntry.Origin*); zero for none.
 	Origin itemorigin.Origin
+	// Escalation is the question, why, options and refs the escalation asks
+	// (officer_items.escalation, migration 0206); nil for an item escalated
+	// before it, whose ask falls back to its summary.
+	Escalation *officers.EscalationAsk
 }
 
 // About is n's item as an AskAbout.
@@ -362,7 +380,8 @@ func (n DueNotice) About() AskAbout {
 // owner (the system scope).
 func (s *Store) DueNotices(ctx context.Context, after int64, limit int) ([]DueNotice, error) {
 	rows, err := s.pool.Query(ctx, `SELECT i.owner_id, i.id, (n->>'recipient')::bigint, i.officer, i.kind, i.subject_key, coalesce(i.summary, ''), i.payload,
-			coalesce((n->>'origin_agent')::bigint, 0), coalesce((n->>'origin_session')::bigint, 0), coalesce((n->>'origin_message')::bigint, 0)
+			coalesce((n->>'origin_agent')::bigint, 0), coalesce((n->>'origin_session')::bigint, 0), coalesce((n->>'origin_message')::bigint, 0),
+			i.escalation
 		FROM officer_items i, jsonb_array_elements(i.notices) n
 		WHERE i.id IN (SELECT id FROM officer_items WHERE notices @> '[{"attention_id": null, "suppressed": false}]' AND status = 'escalated'
 				AND id > $2 ORDER BY id LIMIT $1)
@@ -373,8 +392,17 @@ func (s *Store) DueNotices(ctx context.Context, after int64, limit int) ([]DueNo
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DueNotice, error) {
 		var d DueNotice
+		var esc []byte
 		err := r.Scan(&d.Owner, &d.Item, &d.Recipient, &d.Officer, &d.Kind, &d.SubjectKey, &d.Summary, &d.Payload,
-			&d.Origin.AgentID, &d.Origin.SessionID, &d.Origin.MessageID)
+			&d.Origin.AgentID, &d.Origin.SessionID, &d.Origin.MessageID, &esc)
+		if err == nil && len(esc) > 0 {
+			var e officers.EscalationAsk
+			// A stored escalation that does not read is dropped: its ask
+			// falls back to the summary rather than holding the queue.
+			if json.Unmarshal(esc, &e) == nil && strings.TrimSpace(e.Question) != "" {
+				d.Escalation = &e
+			}
+		}
 		return d, err
 	})
 }
@@ -433,67 +461,114 @@ func (s *Store) OpenEscalations(ctx context.Context, after int64, limit int) ([]
 	})
 }
 
+// EscalationSettled is what SettleEscalation did with an escalation's
+// answer.
+type EscalationSettled string
+
+const (
+	// EscalationRecorded: the recipient is marked settled and the item left
+	// as it is (a dismissal, an expiry, a late answer, or a re-open that
+	// could not land).
+	EscalationRecorded EscalationSettled = ""
+	// EscalationReopened: the answer sent the item back to the officer.
+	EscalationReopened EscalationSettled = "reopened"
+	// EscalationDropped: the answer was one of the escalation's DropOn
+	// options, so the item is finished with nothing done.
+	EscalationDropped EscalationSettled = "dropped"
+)
+
 // SettleEscalation records how recipient's escalation ask attentionID of
 // owner's item settled. answered (with answerText) re-opens the item for the
 // officer — status open, judgement tier, no outcome, the answer appended to
-// its asks[] — ONLY while it is still escalated and no other live item holds
-// its subject; withdraw then names the other recipients' still-open asks to
-// withdraw. Any other settlement (dismissed, expired) only marks the
-// recipient settled. One transaction, conditional on the entry being
-// unsettled, so two replicas settle it once. ctx must act for every owner
-// (the recipient need not be the owner).
-func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, attentionID int64, answered bool, answerText string, now time.Time) (reopened bool, withdraw []OpenEscalation, err error) {
+// its asks[] UNDER THE ESCALATION'S OWN QUESTION (officer_items.escalation:
+// the officer's, or muster's own — an expired ask's, an unconfirmed draft's,
+// the wall-time cap's; FallbackEscalationQuestion for an item escalated
+// without one), so the officer reads what was asked beside the answer — ONLY
+// while it is still escalated and no other live item holds its subject. An
+// answer that is one of the escalation's DropOn options instead FINISHES the
+// item (done, no_action), deterministically: matched to the option's label,
+// never read from free text. Either way withdraw then names the other
+// recipients' still-open asks to withdraw. Any other settlement (dismissed,
+// expired) only marks the recipient settled. One transaction, conditional on
+// the entry being unsettled, so two replicas settle it once. ctx must act for
+// every owner (the recipient need not be the owner).
+func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, attentionID int64, answered bool, answerText string, now time.Time) (out EscalationSettled, withdraw []OpenEscalation, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, nil, err
+		return "", nil, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var officer, status string
+	var escRaw []byte
 	err = tx.QueryRow(ctx, `UPDATE officer_items SET notices = (
 			SELECT jsonb_agg(CASE WHEN (n->>'recipient')::bigint = $3 AND (n->>'attention_id')::bigint = $4
 				THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord)
 			FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord))
 		WHERE owner_id = $1 AND id = $2
 			AND notices @> jsonb_build_array(jsonb_build_object('recipient', $3::bigint, 'attention_id', $4::bigint, 'settled', false))
-		RETURNING officer, status`, owner, item, recipient, attentionID).Scan(&officer, &status)
+		RETURNING officer, status, escalation`, owner, item, recipient, attentionID).Scan(&officer, &status, &escRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil, nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return false, nil, err
+		return "", nil, err
 	}
 	if answered && status == officers.StatusEscalated {
-		entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: "escalation", AskedBy: fmt.Sprintf("user %d", recipient),
-			AskedAt: now, Status: AskAnswered, Answer: answerText, ResolvedAt: &now}})
+		var esc *officers.EscalationAsk
+		if len(escRaw) > 0 {
+			var e officers.EscalationAsk
+			if json.Unmarshal(escRaw, &e) == nil {
+				esc = &e
+			}
+		}
 		// A savepoint: re-opening fails on the live-subject index when another
 		// live item now holds this subject, and that must not undo the
 		// settlement above.
 		if _, err := tx.Exec(ctx, `SAVEPOINT reopen`); err != nil {
-			return false, nil, err
+			return "", nil, err
 		}
-		_, rerr := tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
-			notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb
-				THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord) FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)),
-			updated_at = $4 WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
+		var rerr error
+		if esc.Drops(answerText) {
+			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
+				summary = $3, updated_at = $4 WHERE owner_id = $1 AND id = $2 AND status = 'escalated'`,
+				owner, item, fmt.Sprintf("Closed with nothing done: %q was the answer to %q.", strings.TrimSpace(answerText), esc.QuestionOrFallback()), now)
+			if rerr == nil {
+				out = EscalationDropped
+			}
+		} else {
+			var opts []string
+			var multi bool
+			if esc != nil {
+				opts, multi = esc.Options, esc.Multi
+			}
+			entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: esc.QuestionOrFallback(), Options: opts, Multi: multi,
+				AskedBy: fmt.Sprintf("user %d", recipient), AskedAt: now, Status: AskAnswered, Answer: answerText, ResolvedAt: &now}})
+			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
+				notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb
+					THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord) FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)),
+				updated_at = $4 WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
+			if rerr == nil {
+				out = EscalationReopened
+			}
+		}
 		var pg *pgconn.PgError
 		switch {
 		case rerr == nil:
-			reopened = true
 		case errors.As(rerr, &pg) && (pg.Code == "23505" || pg.Code == "23514"):
 			// 23505: another live item now holds the subject; 23514: the item
 			// already carries its 20 asks. Either way the re-open cannot land,
 			// and the settlement above must still commit.
 			if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT reopen`); err != nil {
-				return false, nil, err
+				return "", nil, err
 			}
 		default:
-			return false, nil, rerr
+			return "", nil, rerr
 		}
-		if reopened {
+		if out != EscalationRecorded {
 			rows, err := tx.Query(ctx, `SELECT (n->>'recipient')::bigint, (n->>'attention_id')::bigint FROM officer_items i, jsonb_array_elements(i.notices) n
 				WHERE i.owner_id = $1 AND i.id = $2 AND n->'settled' = 'false'::jsonb AND n->'attention_id' <> 'null'::jsonb`, owner, item)
 			if err != nil {
-				return false, nil, err
+				return "", nil, err
 			}
 			withdraw, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (OpenEscalation, error) {
 				e := OpenEscalation{Owner: owner, Item: item, Officer: officer}
@@ -501,18 +576,18 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 				return e, err
 			})
 			if err != nil {
-				return false, nil, err
+				return "", nil, err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE officer_items SET notices = (SELECT jsonb_agg(n || '{"settled": true}'::jsonb ORDER BY ord)
 				FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)) WHERE owner_id = $1 AND id = $2`, owner, item); err != nil {
-				return false, nil, err
+				return "", nil, err
 			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, nil, err
+		return "", nil, err
 	}
-	return reopened, withdraw, nil
+	return out, withdraw, nil
 }
 
 // NoticeAbandoned gives up recipient's unraised escalation entry on owner's

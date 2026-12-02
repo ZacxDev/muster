@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -246,14 +245,17 @@ func (s *Server) settleOfficerEscalation(ctx, sys context.Context, e builtin.Ope
 	case a.Status == attention.Open:
 		return
 	}
-	reopened, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
+	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
 	if err != nil {
 		s.logger.Printf("officers: %s: item %d: record escalation ask %d: %v", e.Officer, e.Item, e.AttentionID, err)
 		return
 	}
-	if reopened {
+	switch {
+	case got == builtin.EscalationReopened:
 		s.logger.Printf("officers: %s: item %d sent back to the officer: user %d answered its escalation", e.Officer, e.Item, e.Recipient)
-	} else if answered {
+	case got == builtin.EscalationDropped:
+		s.logger.Printf("officers: %s: item %d closed with nothing done: user %d chose to drop it", e.Officer, e.Item, e.Recipient)
+	case answered:
 		s.logger.Printf("officers: %s: item %d: user %d answered its escalation, but the item could not be re-opened (no longer escalated, or another live item holds its subject); the answer is recorded on the escalation only", e.Officer, e.Item, e.Recipient)
 	}
 	for _, w := range withdraw {
@@ -289,11 +291,7 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 		return
 	}
 	rctx := s.attentionPrincipal(ctx, n.Recipient)
-	a, err := s.ext.Attention.Create(rctx, attention.New{
-		Asker:    attention.Asker{System: true, Label: officerAskLabel(n.Officer)},
-		Question: officerNoticeText(n),
-		Context:  officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n),
-	})
+	a, err := s.ext.Attention.Create(rctx, officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n)))
 	var pg *pgconn.PgError
 	switch {
 	case errors.Is(err, attention.ErrInvalid) || errors.As(err, &pg) && pg.Code == "23503":
@@ -339,22 +337,44 @@ func (s *Server) recordAskOrigin(ctx context.Context, owner, askID int64, o item
 	}
 }
 
-// officerEscalationTail ends every escalation ask: what answering does.
-const officerEscalationTail = "\n\nAnswer to send the item back to the officer with your answer; dismiss it to leave the item escalated."
-
-// officerNoticeText is an escalation's Attention ask: which officer escalated
-// which item, its summary (bounded to Attention's question limit), and what
-// an answer does.
-func officerNoticeText(n builtin.DueNotice) string {
-	head := fmt.Sprintf("Officer %s escalated item %d (%s %s) to you:\n\n", n.Officer, n.Item, n.Kind, n.SubjectKey)
+// officerNoticeAsk is escalation notice n's Attention ask, with c (what it
+// is about: officerItemContext, as its recipient may see it).
+//
+// 🔴 THE QUESTION IS THE OFFICER'S OWN (officers.EscalationAsk, required on
+// officer_complete): the card's headline and the push text, with its why, its
+// answer labels and its references as the ask's own parts. Which officer and
+// item it is, and what answering does, are NOT in it: the asker names the
+// officer, the item's ids are the context's (behind the card's ⓘ), the
+// mechanics are the card's line under its buttons (c.Escalated), and the
+// officer's summary is folded under "More from <officer>" (c.More).
+//
+// An item escalated before 0206 carries no question (n.Escalation nil): its
+// ask asks officers.FallbackEscalationQuestion, with the summary's first
+// line as its why.
+func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.New {
+	nw := attention.New{Asker: attention.Asker{System: true, Label: officerAskLabel(n.Officer)}}
 	sum := strings.TrimSpace(n.Summary)
-	if sum == "" {
-		sum = "(no summary)"
+	if e := n.Escalation; e != nil {
+		nw.Question, nw.Options, nw.Refs = e.Question, e.Options, e.Refs
+		nw.Multi = e.Multi && len(e.Options) > 0
+		if w := strings.TrimSpace(e.Why); w != "" {
+			nw.Why = &attention.AskWhy{Text: cutRunes(w, attention.MaxWhyRunes)}
+		}
+	} else {
+		nw.Question = officers.FallbackEscalationQuestion
+		if first, _, _ := strings.Cut(sum, "\n"); strings.TrimSpace(first) != "" {
+			nw.Why = &attention.AskWhy{Text: cutRunes(strings.TrimSpace(first), officers.MaxEscalationWhyRunes)}
+		}
 	}
-	if room := attention.MaxQuestionRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(officerEscalationTail); utf8.RuneCountInString(sum) > room {
-		sum = string([]rune(sum)[:room-1]) + "…"
+	if c != nil {
+		cc := *c
+		cc.Escalated, cc.More = true, sum
+		if e := n.Escalation; e != nil {
+			cc.Closes = append([]string(nil), e.DropOn...)
+		}
+		nw.Context = &cc
 	}
-	return head + sum + officerEscalationTail
+	return nw
 }
 
 // officerNow is the officer runtime's clock, or time.Now without one.

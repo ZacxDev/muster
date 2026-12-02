@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/users"
@@ -319,6 +320,8 @@ type Ask struct {
 	// StepUp is a step-up confirmation card's parts (New.StepUp, migration
 	// 0171), nil for every other ask and for a card filed before 0171.
 	StepUp *StepUpCard `json:"-"`
+	// Refs are the ask's references (New.Refs, migration 0206), nil for none.
+	Refs []askref.Ref `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -414,6 +417,10 @@ type New struct {
 	// ask. When set, Clean REPLACES Question with StepUp.Text() — the one
 	// text the card's push, page and phone prompt read.
 	StepUp *StepUpCard
+	// Refs are the drafts, officer items, posts and content entries the ask
+	// is about (migration 0206; internal/askref): pointers only, drawn as
+	// live cards of what they name NOW. Clean checks each (askref.CleanAll).
+	Refs []askref.Ref
 	// With is an audit row written in Create's OWN transaction, as the
 	// caller's principal, naming the new ask (Detail is called with its id):
 	// nil for none. Set ONLY by internal/api's agent_dispatch, for a held
@@ -491,6 +498,9 @@ func Clean(n New) (New, error) {
 	}
 	if n.Why, err = CleanWhy(n.Why); err != nil {
 		return n, err
+	}
+	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
+		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if n.Notice {
 		switch {
@@ -736,18 +746,18 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(task_id, 0),
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
-	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi`
+	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp []byte
+	var opts, sugg, ictx, files, why, stepUp, refs []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
 		&a.Question, &opts, &status, &a.Answer, &a.AnsweredBy, &a.CreatedAt, &a.ExpiresAt, &resolved,
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
-		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi); err != nil {
+		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -788,6 +798,11 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(stepUp) > 0 {
 		if err := json.Unmarshal(stepUp, &a.StepUp); err != nil {
 			return Ask{}, fmt.Errorf("attention: step-up card of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(refs) > 0 {
+		if err := json.Unmarshal(refs, &a.Refs); err != nil {
+			return Ask{}, fmt.Errorf("attention: references of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -902,11 +917,19 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		stepUp = raw
 	}
+	var refs any
+	if len(n.Refs) > 0 {
+		raw, err := json.Marshal(n.Refs)
+		if err != nil {
+			return Ask{}, err
+		}
+		refs = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs))
 	if err != nil {
 		return Ask{}, err
 	}

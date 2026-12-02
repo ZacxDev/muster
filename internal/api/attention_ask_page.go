@@ -120,6 +120,8 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	}
 	// A scheduled job's notice draws the job's card (hostjobs_notice.go).
 	it.hostJob = s.hostJobCardFor(r.Context(), a)
+	// Its reference cards, read NOW as the viewer (ask_refs.go).
+	it.refCards = s.askRefCards(r.Context(), a.Refs)
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
 	}
@@ -161,7 +163,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// A notice (attention.KindNotice) is drawn as one: no options, no answer
 	// box, only its session and Dismiss.
 	notice := a.Kind == attention.KindNotice
-	heading, dismiss := source+" is asking", "Dismiss without answering"
+	heading, dismiss := source+askPushTitleSuffix, "Dismiss without answering"
 	switch {
 	case a.Status != attention.Open:
 		// A settled ask is not asking any more: its state is the heading.
@@ -177,7 +179,8 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	}
 	// The badge row: the badge, where (when it is not the heading's name) and
 	// how long ago — and, on a settled page only, who asked: an open ask's
-	// heading says who is asking, a settled one's says only its state.
+	// heading says who asks (the frame's who, ask_frame.go), a settled one's
+	// says only its state.
 	where := ""
 	if place != "" && place != source {
 		where = esc(place) + " · "
@@ -211,11 +214,11 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + officerNoteLabelHTML(a.Context) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+	// The reference cards: what the ask names, as it is now (ask_refs.go).
+	b.WriteString(askRefsHTML("ask-page", it.refCards))
 	// The proposal body, which the ask's question never holds.
 	b.WriteString(proposalBodyHTML(it.proposal))
-	// What a builtin officer's ask is about, apart from its note.
-	b.WriteString(officerContextHTML(a.Context))
 	// A closed ask — and a step-up card — has no answer box, where the notices
 	// show: an answer or a dismissal refused because the ask closed meanwhile
 	// (?notice=ask-closed), or a step-up card's answer refused
@@ -248,6 +251,9 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	} else {
 		b.WriteString(liveRegion)
 	}
+	// The frame's tail (ask_frame.go): an escalation's line, the officer's
+	// account and Details — what a builtin officer's ask is about — folded.
+	b.WriteString(askTailHTML(it))
 	// The footer: the way to the session and the task, then Dismiss.
 	if len(links) > 0 {
 		b.WriteString(`<div class="` + ui.AsksCardFooterClass + ` gap-x-4 border-t border-line pt-2" data-asks-footer>` + strings.Join(links, "") + "</div>\n")

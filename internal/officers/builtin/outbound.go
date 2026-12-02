@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -62,6 +63,27 @@ func (s *Store) WaitOnDraftTx(ctx context.Context, tx pgx.Tx, owner int64, offic
 		WHERE id = $1`, it.ID, now)
 	return err
 }
+
+// draftEndEscalation is the question an item escalated by its draft's
+// unconfirmed end asks its owner (officers.EscalationAsk): whether the post
+// went out, with the draft as its live reference card — which shows the
+// draft's state NOW, so a late "sent" answers it on sight.
+//
+// The why is FIXED (DraftUnconfirmedWhy), never e.Ended: Ended is the item's
+// summary — the record, with the draft's id — and the only escalating end
+// (an unconfirmed draft) words it at over 200 characters, so a branch reading
+// it could never run. The detail stays in the summary, folded under the card.
+func draftEndEscalation(e DraftEnd) officers.EscalationAsk {
+	return officers.EscalationAsk{
+		Question: "Did this post go out? Check the venue and tell your officer.",
+		Why:      DraftUnconfirmedWhy,
+		Options:  []string{"It went out", "It did not go out"},
+		Refs:     []askref.Ref{{Kind: askref.KindDraft, ID: e.Draft}},
+	}
+}
+
+// DraftUnconfirmedWhy is the why of an unconfirmed draft's escalation.
+const DraftUnconfirmedWhy = "Its plugin picked the post up but never said whether it went out, so muster cannot tell if it is live."
 
 // DraftEnd is how the outbound draft filed for an item ended UNSENT — a
 // refusal, a rejection, an expiry, a lapsed lease, a broken binding — and
@@ -283,8 +305,12 @@ func (s *Store) DraftEndedTx(ctx context.Context, tx pgx.Tx, owner int64, e Draf
 		if err != nil {
 			return out, err
 		}
+		esc, err := json.Marshal(draftEndEscalation(e))
+		if err != nil {
+			return out, err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $2, summary = $3,
-			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4 WHERE id = $1`, it.ID, notices, summary, now); err != nil {
+			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4, escalation = $5::jsonb WHERE id = $1`, it.ID, notices, summary, now, esc); err != nil {
 			return out, err
 		}
 		out.Item = officers.StatusEscalated

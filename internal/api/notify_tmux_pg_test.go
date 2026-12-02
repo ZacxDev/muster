@@ -229,8 +229,8 @@ func TestAMirroredAsksPushAndRowAreTitledByTheSessionsName(t *testing.T) {
 					titles = append(titles, p.Title)
 				}
 			}
-			if len(titles) != 1 || titles[0] != c.want+" is asking" {
-				t.Fatalf("the ask's push titles %q, want one %q", titles, c.want+" is asking")
+			if len(titles) != 1 || titles[0] != c.want+" asks" {
+				t.Fatalf("the ask's push titles %q, want one %q", titles, c.want+" asks")
 			}
 			page := f.page(t, "/attention")
 			row := `data-attention-title data-attention-name>` + c.want + `</span>`

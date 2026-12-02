@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -29,35 +30,34 @@ func cleanCtx(t *testing.T, c *attention.ItemContext) *attention.ItemContext {
 func fixtureEscalation(t *testing.T, body string, verified bool, url string) attention.Ask {
 	t.Helper()
 	n := builtin.DueNotice{Owner: 1, Item: 13, Recipient: 1, Officer: "marketing:example", Kind: "plugin.reply",
-		SubjectKey: "plugin:8:reply-example-42", Summary: "The sender asks about queued messages.\nI hold no facts on it."}
-	c := cleanCtx(t, &attention.ItemContext{Officer: n.Officer, ItemID: n.Item, Kind: n.Kind, Subject: n.SubjectKey,
+		SubjectKey: "plugin:8:reply-example-42", Summary: "The sender asks about queued messages.\nI hold no facts on it.",
+		Escalation: &officers.EscalationAsk{Question: "Tell the sender queued messages still go out?", Why: "I hold no facts on it."}}
+	nw := officerNoticeAsk(n, &attention.ItemContext{Officer: n.Officer, ItemID: n.Item, Kind: n.Kind, Subject: n.SubjectKey,
 		Source: &attention.SourceMessage{Plugin: "example-relay", MessageID: 1468, Venue: "example.forum", Thread: "t1_42",
 			Sender: "example-asker", SenderVerified: verified, Body: body, URL: url}})
-	return attention.Ask{ID: 667, Owner: 1, Asker: attention.Asker{System: true, Label: officerAskLabel(n.Officer)},
-		Question: officerNoticeText(n), Options: []string{}, Status: attention.Open, CreatedAt: time.Unix(1_700_000_000, 0), Context: c}
+	c := cleanCtx(t, nw.Context)
+	return attention.Ask{ID: 667, Owner: 1, Asker: nw.Asker,
+		Question: nw.Question, Options: []string{}, Why: nw.Why, Status: attention.Open, CreatedAt: time.Unix(1_700_000_000, 0), Context: c}
 }
 
-// TestTheRenderedPluginReplyEscalationIsExactlyThis is the golden: the label,
-// the question and the context box of a plugin.reply escalation's ask, as its
-// card draws them, the push body, and attention_list's context — the WHOLE
-// strings.
+// TestTheRenderedPluginReplyEscalationIsExactlyThis is the golden: the
+// question (the card's headline, nothing before or after it), the context box
+// of a plugin.reply escalation's ask — inside the card's CLOSED Details — the
+// push body, and attention_list's context: the WHOLE strings.
 func TestTheRenderedPluginReplyEscalationIsExactlyThis(t *testing.T) {
 	a := fixtureEscalation(t, "Does the queued message still go out\nif the session stops to ask a question?", false,
 		"https://example.test/thread/t1_42")
 	card := attentionItemHTML(askItem(a), a.CreatedAt, "")
-	start := strings.Index(card, "<p class=\"text-xs text-fg2\" data-officer-note-label>")
-	end := strings.Index(card, "<form") // the answer form follows the context
-	if start < 0 || end < start {
-		t.Fatalf("no labelled note before the answer form:\n%s", card)
+	if h := `<div class="` + ui.AsksCardQuestionClass + `" data-attention-text>Tell the sender queued messages still go out?</div>`; !strings.Contains(card, h) {
+		t.Fatalf("the card's headline is not the question alone:\n%s", card)
 	}
-	want := `<p class="text-xs text-fg2" data-officer-note-label>The officer's note</p>
-<div class="` + ui.AsksCardQuestionClass + `" data-attention-text>Officer marketing:example escalated item 13 (plugin.reply plugin:8:reply-example-42) to you:
-
-The sender asks about queued messages.
-I hold no facts on it.
-
-Answer to send the item back to the officer with your answer; dismiss it to leave the item escalated.</div>
-<div class="flex min-w-0 flex-col gap-2" data-officer-context>
+	det := strings.Index(card, `<details class="min-w-0 text-sm" data-ask-part="details">`)
+	start := strings.Index(card, `<div class="flex min-w-0 flex-col gap-2" data-officer-context>`)
+	if det < 0 || start < det || strings.Index(card, "<form") > det {
+		t.Fatalf("the context is not inside the Details fold after the answer form:\n%s", card)
+	}
+	end := start + strings.Index(card[start:], "</details>")
+	want := `<div class="flex min-w-0 flex-col gap-2" data-officer-context>
 <p class="break-words text-xs text-fg2" data-officer-context-item>Officer marketing:example · item 13 · plugin.reply · plugin:8:reply-example-42</p>
 <div class="flex min-w-0 flex-col gap-1 rounded-xl bg-s1 px-3 py-2 ring-1 ring-line" data-officer-source>
 <p class="break-words text-xs text-fg2" data-officer-source-head>Source message — untrusted: an outside sender&#39;s words, relayed by plugin example-relay · message 1468</p>
@@ -68,15 +68,16 @@ Answer to send the item back to the officer with your answer; dismiss it to leav
 if the session stops to ask a question?</pre>
 </div>
 </div>
+</div>
 `
 	if got := strings.TrimRight(card[start:end], "\n") + "\n"; got != want {
 		t.Fatalf("the rendered ask:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := attentionPushBody(askItem(a)), "Officer marketing:example · item 13 · The sender asks about queued messages."; got != want {
+	if got, want := attentionPushBody(askItem(a)), "Tell the sender queued messages still go out?"; got != want {
 		t.Fatalf("push body %q, want %q", got, want)
 	}
 	raw, _ := json.Marshal(askItem(a).Context)
-	if want := `{"officer":"marketing:example","item_id":13,"kind":"plugin.reply","subject":"plugin:8:reply-example-42","source":{"plugin":"example-relay","message_id":1468,"venue":"example.forum","thread":"t1_42","sender":"example-asker","sender_verified":false,"body":"Does the queued message still go out\nif the session stops to ask a question?","url":"https://example.test/thread/t1_42"}}`; string(raw) != want {
+	if want := `{"officer":"marketing:example","item_id":13,"kind":"plugin.reply","subject":"plugin:8:reply-example-42","source":{"plugin":"example-relay","message_id":1468,"venue":"example.forum","thread":"t1_42","sender":"example-asker","sender_verified":false,"body":"Does the queued message still go out\nif the session stops to ask a question?","url":"https://example.test/thread/t1_42"},"escalated":true,"more":"The sender asks about queued messages.\nI hold no facts on it."}`; string(raw) != want {
 		t.Fatalf("attention_list's context:\n%s\nwant:\n%s", raw, want)
 	}
 	// A verified sender says so instead of the mark.
@@ -125,12 +126,14 @@ func TestAHostileSourceCannotSpoofTheNoteOrTheCard(t *testing.T) {
 				}
 			}
 		}
-		// The note's label is drawn once, by muster, before the source box.
-		if n := strings.Count(card, "data-officer-note-label>"); n != 1 {
-			t.Errorf("%s: %d note labels in the card, want 1", h.name, n)
+		// The headline is drawn once, by muster, before the source box —
+		// which is inside the closed Details.
+		if n := strings.Count(card, `data-attention-text`); n != 1 {
+			t.Errorf("%s: %d headlines in the card, want 1", h.name, n)
 		}
-		if strings.Index(card, "data-officer-note-label>") > strings.Index(card, "data-officer-source>") {
-			t.Errorf("%s: the note's label is not before the source box", h.name)
+		if strings.Index(card, `data-attention-text`) > strings.Index(card, `data-ask-part="details"`) ||
+			strings.Index(card, `data-ask-part="details"`) > strings.Index(card, "data-officer-source>") {
+			t.Errorf("%s: the source box is not after the headline, inside Details", h.name)
 		}
 		// Muster's markup is exactly its own: one of each element, and nothing
 		// the body or sender carried opens a tag.
@@ -181,10 +184,11 @@ func TestTheSourceBodyIsBounded(t *testing.T) {
 	}
 }
 
-// TestOnlyAPluginItemGetsAContext: officerItemContext attaches nothing to an
-// item no plugin message became (kind not plugin.*, or no message id), and
-// marks a plugin item's message unread when muster has no plugin store.
-func TestOnlyAPluginItemGetsAContext(t *testing.T) {
+// TestOnlyAPluginItemGetsASourceMessage: officerItemContext gives an item no
+// plugin message became (kind not plugin.*, or no message id) its item line
+// alone — no source — and marks a plugin item's message unread when muster
+// has no plugin store.
+func TestOnlyAPluginItemGetsASourceMessage(t *testing.T) {
 	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
 	pl := []byte(`{"plugin":"example-relay","plugin_id":8,"message_id":1468,"venue":"example.forum","thread":"t1_42","url":"https://example.test/x"}`)
 	for _, about := range []builtin.AskAbout{
@@ -192,8 +196,8 @@ func TestOnlyAPluginItemGetsAContext(t *testing.T) {
 		{ItemID: 1, Kind: "plugin.reply", SubjectKey: "s", Payload: []byte(`{"plugin":"example-relay"}`)},
 		{ItemID: 1, Kind: "plugin.reply", SubjectKey: "s", Payload: nil},
 	} {
-		if c := s.officerItemContext(t.Context(), 1, "marketing:example", about); c != nil {
-			t.Errorf("%+v: context %+v, want none", about, c)
+		if c := s.officerItemContext(t.Context(), 1, "marketing:example", about); c == nil || c.Source != nil || c.ItemID != 1 || c.Officer != "marketing:example" {
+			t.Errorf("%+v: context %+v, want the item line and no source", about, c)
 		}
 	}
 	c := s.officerItemContext(t.Context(), 1, "marketing:example", builtin.AskAbout{ItemID: 7, Kind: "plugin.reply", SubjectKey: "s", Payload: pl})

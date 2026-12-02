@@ -97,7 +97,7 @@ func TestEveryAttentionPushDeclaresItsCodenameTitle(t *testing.T) {
 		off, tmux, first, keep string
 	}{
 		{attentionKindAsk, "an agent question from a mirrored session",
-			"Billing migration is asking", "Billing migration · mango:1 @ ws is asking", "mango:1@ws · Billing migration is asking", "mango:1@ws · Billing migration"},
+			"Billing migration asks", "Billing migration · mango:1 @ ws asks", "mango:1@ws · Billing migration asks", "mango:1@ws · Billing migration"},
 		{attentionKindQuestion, "a held question",
 			"Billing migration is asking", "Billing migration · mango:1 @ ws is asking", "mango:1@ws · Billing migration is asking", "mango:1@ws · Billing migration"},
 		{attentionKindNotice, "a chief notice",
@@ -149,13 +149,13 @@ func TestAnUnnamedSessionsPushGetsTheFrontAndKeepsItsTmuxTarget(t *testing.T) {
 	items := []attentionItem{unnamed, unlabelled, offline, same, agent, waitingAgentless, namedAskItem()}
 	s.withFocus(operatorCtx(), items)
 	for i, c := range []struct{ title, first, keep string }{
-		{"kiwi:2 · tmux side:2 @ ws is asking", "kiwi:2@ws · tmux side:2 is asking", "kiwi:2@ws · tmux side:2"},
-		{"tmux main:2 @ ws is asking", "main:2@ws is asking", "main:2@ws"},
-		{"kiwi:2 · tmux side:2 @ ws (host offline) is asking", "kiwi:2@ws · tmux side:2 (host offline) is asking", "kiwi:2@ws · tmux side:2 (host offline)"},
-		{"kiwi:2 is asking", "kiwi:2@ws is asking", "kiwi:2@ws"},
-		{"Deploy importer is asking", "", ""},
+		{"kiwi:2 · tmux side:2 @ ws asks", "kiwi:2@ws · tmux side:2 asks", "kiwi:2@ws · tmux side:2"},
+		{"tmux main:2 @ ws asks", "main:2@ws asks", "main:2@ws"},
+		{"kiwi:2 · tmux side:2 @ ws (host offline) asks", "kiwi:2@ws · tmux side:2 (host offline) asks", "kiwi:2@ws · tmux side:2 (host offline)"},
+		{"kiwi:2 asks", "kiwi:2@ws asks", "kiwi:2@ws"},
+		{"Deploy importer asks", "", ""},
 		{"A session is waiting on you", "", ""},
-		{"Billing migration · mango:1 @ ws is asking", "mango:1@ws · Billing migration is asking", "mango:1@ws · Billing migration"},
+		{"Billing migration · mango:1 @ ws asks", "mango:1@ws · Billing migration asks", "mango:1@ws · Billing migration"},
 	} {
 		n := attentionNotification(items[i], false)
 		if n.Title != c.title || n.CodenameTitle != c.first || n.CodenameKeep != c.keep {

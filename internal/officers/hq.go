@@ -482,6 +482,10 @@ type Completion struct {
 	// Handoff is HQ's `handoff` (the review loop's next step, e.g. the next
 	// audit round of a pull request at HeadSHA). nil: not sent.
 	Handoff *Handoff `json:"-"`
+	// Escalation is a BUILTIN officer's escalating complete's question, why,
+	// options and refs (CheckEscalationAsk), kept on the item for the ask its
+	// notices raise. Never sent to HQ; nil on every other complete.
+	Escalation *EscalationAsk `json:"-"`
 }
 
 // Handoff is a completion's `handoff`: {"head_sha": <40 lower-case hex>},

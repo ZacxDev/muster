@@ -127,7 +127,7 @@ func TestAnAskIsPushedAtOnceThenAgainWithItsSuggestions(t *testing.T) {
 		first[0].Ask.ID != id || strings.Join(first[0].Ask.Options, "|") != "ship it|wait for Monday" || len(first[0].Ask.Suggestions) != 0 {
 		t.Fatalf("the first push (the model still held): %+v", first)
 	}
-	if first[0].Body != sugQuestion+"\nOptions: ship it · wait for Monday" || first[0].Title != sf.op.Name+" is asking" {
+	if first[0].Body != sugQuestion+"\nOptions: ship it · wait for Monday" || first[0].Title != sf.op.Name+" asks" {
 		t.Fatalf("the first push's lines: %q / %q", first[0].Title, first[0].Body)
 	}
 	close(gen.release)

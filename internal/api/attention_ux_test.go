@@ -144,8 +144,8 @@ func TestTheAskPushTitleNamesTheAsker(t *testing.T) {
 		it   attentionItem
 		want string
 	}{
-		{attentionItem{Kind: attentionKindAsk, Source: "chief"}, "chief is asking"},
-		{attentionItem{Kind: attentionKindAsk, Source: "muster"}, "muster is asking"},
+		{attentionItem{Kind: attentionKindAsk, Source: "chief"}, "chief asks"},
+		{attentionItem{Kind: attentionKindAsk, Source: "muster"}, "muster asks"},
 		{attentionItem{Kind: attentionKindQuestion, Source: "main:1 @ ws"}, "main:1 @ ws is asking"},
 		{attentionItem{Kind: attentionKindSession, Source: "main:1 @ ws"}, "A session is waiting on you"},
 	} {

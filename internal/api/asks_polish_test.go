@@ -168,7 +168,7 @@ func TestTheAskPageAnswerIsDisabledWhileBlank(t *testing.T) {
 	if strings.Contains(body, `f.querySelector('input[name="option"]:checked')`) {
 		t.Errorf("gatePick walks the form's DOM descendants, so it cannot see the form-associated multi-select boxes:\n%s", body)
 	}
-	if got := askPageH1(body); got != "Worker Seven is asking" {
+	if got := askPageH1(body); got != "Worker Seven asks" {
 		t.Errorf("the heading %q", got)
 	}
 	if strings.Contains(body, "data-ask-source") || strings.Contains(body, "Worker Seven</span> asks") {
@@ -329,7 +329,7 @@ func TestASettledAskPageNamesWhoAsked(t *testing.T) {
 	a := attention.Ask{ID: 34, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: "Worker Seven"}, Question: "Ship it?", Status: attention.Open, CreatedAt: now}
 	s := whereServer(t, a)
 	const who = `<span class="font-semibold text-fg" data-ask-source>Worker Seven</span> asked · `
-	if body := askPageBody(t, s, a, askPagePath(a.ID)); strings.Contains(body, "data-ask-source") || askPageH1(body) != "Worker Seven is asking" {
+	if body := askPageBody(t, s, a, askPagePath(a.ID)); strings.Contains(body, "data-ask-source") || askPageH1(body) != "Worker Seven asks" {
 		t.Errorf("the open page: heading %q, or its badge row names the asker again:\n%s", askPageH1(body), body)
 	}
 	for _, st := range []attention.Status{attention.Answered, attention.Cancelled, attention.Expired} {

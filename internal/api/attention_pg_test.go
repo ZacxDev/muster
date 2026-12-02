@@ -193,7 +193,7 @@ func TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt(t *testing.T
 	// Who is asking (the title) and what — the question and its options, in
 	// full (operator decision "Full text always"); a tap opens the tap route,
 	// which resolves it then (attention_push_target.go).
-	if p := f.pusher.to(ep("attn-operator"))[0]; p.Data["url"] != "/attention/open/"+key || p.Title != f.op.Name+" is asking" ||
+	if p := f.pusher.to(ep("attn-operator"))[0]; p.Data["url"] != "/attention/open/"+key || p.Title != f.op.Name+" asks" ||
 		p.Body != "Ship the migration tonight?\nOptions: ship it · wait for Monday" {
 		t.Fatalf("payload %+v", p)
 	}

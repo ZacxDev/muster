@@ -138,13 +138,13 @@ func TestAnOfficersAskDraftRefusalAndEscalationRecordWhereTheyWereMade(t *testin
 	}
 
 	esc := w.claimedPlan("origin:escalate", `{}`)
-	if out := w.call(officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(esc, 10)+`","outcome":"escalated","summary":"This needs the owner."}`); isToolErr(out) {
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(esc, 10)+`","outcome":"escalated","summary":"This needs the owner.","question":"Will you handle this?","why":"It needs the owner."}`); isToolErr(out) {
 		t.Fatalf("escalate: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())
 	var notice *attention.Ask
 	for _, a := range w.ownerAsks() {
-		if strings.Contains(a.Question, "This needs the owner.") {
+		if a.Question == "Will you handle this?" {
 			a := a
 			notice = &a
 		}

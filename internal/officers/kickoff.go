@@ -123,9 +123,10 @@ Your repository is %[1]s: your working directory is a worktree of it, cut from t
 // rebrief ends step 1: how the instance learns its charter changed while it
 // runs ("" for HQ, which does not gate on it: officers.CharterGated).
 //
-// choices ends step 3: how an escalation offers its options as decision
-// buttons (officer_complete's `choices`, an HQ officer's only: "" for a
-// builtin officer, whose backend has no buttons).
+// choices ends step 3: how an escalation offers its options — an HQ
+// officer's as decision buttons (officer_complete's `choices`), a builtin
+// officer's as its ask's question, why, options and refs
+// (EscalationAskInstruction).
 type kickoffWording struct {
 	produces, credential, backendNote, source, escalated, newWork, ask, rebrief, choices string
 }
@@ -156,7 +157,8 @@ var builtinKickoffWording = kickoffWording{
 	rebrief: " Your charter can change while you run (its version is charter_version): when " + ToolClaim + " or " + ToolComplete +
 		" answers charter_changed, call " + ToolBrief + " again, follow the charter it returns from then on, and retry the call. " +
 		"An item you already hold stays yours: check it against that charter before you complete it.",
-	ask: "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", question, options?, deadline_seconds?} (the question always goes to the officer's owner, on muster's Attention view and their phone, whatever `to` says; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]), and wakes an instance to take it up again; an ask left unanswered past its deadline escalates the item to the owner.\n",
+	choices: " " + EscalationAskInstruction,
+	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", question, options?, deadline_seconds?} (the question always goes to the officer's owner, on muster's Attention view and their phone, whatever `to` says; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]), and wakes an instance to take it up again; an ask left unanswered past its deadline escalates the item to the owner.\n",
 }
 
 func kickoffWordingFor(o Officer) kickoffWording {
