@@ -58,14 +58,48 @@ var wantTestExitChecks = []string{
 	`while read -r rc; do [ "$rc" = 0 ] || exit "$rc"; done < "$RUNNER_TEMP/go-test.rcs"`,
 }
 
-// TestCIGoSuitesPipeIntoTheVerdictUnderPipefail pins every verdict step.
-func TestCIGoSuitesPipeIntoTheVerdictUnderPipefail(t *testing.T) {
+// advisoryJobs are the verdict jobs in a workflow of their own, which nothing
+// waits on (no publish-gate, main-red or release reads it): the file each is
+// in. Every other verdict job is ci.yml's.
+var advisoryJobs = map[string]string{
+	"mirror-macos": "mirror-macos.yml", // GitHub's macOS runners can be out of capacity for hours
+}
+
+// verdictWorkflow is the workflow file job is in.
+func verdictWorkflow(job string) string {
+	if f, ok := advisoryJobs[job]; ok {
+		return f
+	}
+	return "ci.yml"
+}
+
+// TestCIAdvisoryJobsStayOutOfCI pins that an advisory job is NOT a ci.yml
+// job: one moved back would sit in ci's run, where a cancel or a failure makes
+// the run (and so the release tool's verdict on main) red again.
+func TestCIAdvisoryJobsStayOutOfCI(t *testing.T) {
 	path := filepath.Join(moduleRoot(t), ".github", "workflows", "ci.yml")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
+	if len(jobLines(string(b), "test")) == 0 {
+		t.Fatalf("positive control FAILED: no `test:` job read from %s", path)
+	}
+	for job, file := range advisoryJobs {
+		if len(jobLines(string(b), job)) != 0 || strings.Contains(string(b), " "+job+",") || strings.Contains(string(b), " "+job+"]") {
+			t.Errorf("ci.yml names the advisory job %q (it belongs in %s alone, needed by nothing)", job, file)
+		}
+	}
+}
+
+// TestCIGoSuitesPipeIntoTheVerdictUnderPipefail pins every verdict step.
+func TestCIGoSuitesPipeIntoTheVerdictUnderPipefail(t *testing.T) {
 	for job, want := range wantVerdictPipes {
+		path := filepath.Join(moduleRoot(t), ".github", "workflows", verdictWorkflow(job))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
 		lines := jobLines(string(b), job)
 		// Positive control: the extractor must find the job, or "no pipe found"
 		// below would say nothing about the step.
