@@ -364,7 +364,7 @@ type DueNotice struct {
 	// notice only (noticeEntry.Origin*); zero for none.
 	Origin itemorigin.Origin
 	// Escalation is the question, why, options and refs the escalation asks
-	// (officer_items.escalation, migration 0205); nil for an item escalated
+	// (officer_items.escalation, migration 0206); nil for an item escalated
 	// before it, whose ask falls back to its summary.
 	Escalation *officers.EscalationAsk
 }

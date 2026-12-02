@@ -625,7 +625,7 @@ kind, an id that is not a positive whole number, a post url that is not
 `https://`, more than 5) is refused with a sentence naming it. The fields are
 refused on any other outcome, and on an HQ officer (whose escalations HQ
 delivers, with its own `choices`). They are kept on the item
-(`officer_items.escalation`, migration 0205) until the sweep raises the ask.
+(`officer_items.escalation`, migration 0206) until the sweep raises the ask.
 
 The escalations muster makes itself ask a question too: an **expired ask**
 re-asks its own question with its own options, multi-select kept (its why
@@ -634,7 +634,7 @@ says the deadline passed); a draft whose end muster could not confirm asks
 asks "<officer> ran out of time on <the item, in words>. What should
 happen?" with two answers, each wired to its effect by its label (never by
 reading free text): **Try again** sends the item back to the officer, **Drop
-it** closes it with nothing done (outcome `no_action`). An item escalated before migration 0205
+it** closes it with nothing done (outcome `no_action`). An item escalated before migration 0206
 carries no question: its ask asks "Your officer handed this item to you. What
 should it do next?", with its summary's first line as the why.
 

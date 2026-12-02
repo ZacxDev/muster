@@ -320,7 +320,7 @@ type Ask struct {
 	// StepUp is a step-up confirmation card's parts (New.StepUp, migration
 	// 0171), nil for every other ask and for a card filed before 0171.
 	StepUp *StepUpCard `json:"-"`
-	// Refs are the ask's references (New.Refs, migration 0205), nil for none.
+	// Refs are the ask's references (New.Refs, migration 0206), nil for none.
 	Refs []askref.Ref `json:"-"`
 }
 
@@ -418,7 +418,7 @@ type New struct {
 	// text the card's push, page and phone prompt read.
 	StepUp *StepUpCard
 	// Refs are the drafts, officer items, posts and content entries the ask
-	// is about (migration 0205; internal/askref): pointers only, drawn as
+	// is about (migration 0206; internal/askref): pointers only, drawn as
 	// live cards of what they name NOW. Clean checks each (askref.CleanAll).
 	Refs []askref.Ref
 	// With is an audit row written in Create's OWN transaction, as the

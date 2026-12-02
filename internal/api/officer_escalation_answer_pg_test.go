@@ -18,7 +18,7 @@ import (
 // ---------------------------------------------------------------------------
 // AN ESCALATION'S ANSWER, END TO END (builtin.SettleEscalation): the officer
 // reads the question beside the answer; the wall-time cap's "Drop it" closes
-// the item; an item escalated before 0205 asks the fallback; an expired
+// the item; an item escalated before 0206 asks the fallback; an expired
 // multi-select ask stays multi-select; and the reference cards render on the
 // Asks feed and the officer's page, under the viewer's row-level security.
 // ---------------------------------------------------------------------------
@@ -73,7 +73,7 @@ func TestTheOfficerReadsTheEscalationsQuestionBesideItsAnswer(t *testing.T) {
 	}
 }
 
-// Y4: an item escalated before 0205 (no stored question) asks the fallback,
+// Y4: an item escalated before 0206 (no stored question) asks the fallback,
 // with its summary's first line as the why; its answer reaches the officer
 // under that question.
 func TestAnItemEscalatedBeforeTheQuestionAsksTheFallback(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAnItemEscalatedBeforeTheQuestionAsksTheFallback(t *testing.T) {
 		`"question":"Q?","why":"W."}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
-	// As an item escalated before migration 0205 reads: no escalation.
+	// As an item escalated before migration 0206 reads: no escalation.
 	if _, err := w.f.pool.Exec(authz.System(context.Background()), `UPDATE officer_items SET escalation = NULL WHERE id = $1`, item); err != nil {
 		t.Fatal(err)
 	}

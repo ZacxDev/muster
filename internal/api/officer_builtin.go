@@ -348,7 +348,7 @@ func (s *Server) recordAskOrigin(ctx context.Context, owner, askID int64, o item
 // mechanics are the card's line under its buttons (c.Escalated), and the
 // officer's summary is folded under "More from <officer>" (c.More).
 //
-// An item escalated before 0205 carries no question (n.Escalation nil): its
+// An item escalated before 0206 carries no question (n.Escalation nil): its
 // ask asks officers.FallbackEscalationQuestion, with the summary's first
 // line as its why.
 func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.New {

@@ -19,7 +19,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// AN ASK'S LIVE REFERENCE CARDS (migration 0205; internal/askref;
+// AN ASK'S LIVE REFERENCE CARDS (migration 0206; internal/askref;
 // docs/attention.md "Reference cards").
 //
 // An ask stores pointers — a draft, an officer item, a post, a content entry

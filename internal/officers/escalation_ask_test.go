@@ -93,7 +93,7 @@ func TestOverrunEscalationAsksWhatShouldHappen(t *testing.T) {
 }
 
 // TestQuestionOrFallback: an escalation with no question of its own (an item
-// escalated before 0205: no stored escalation) asks the one fallback.
+// escalated before 0206: no stored escalation) asks the one fallback.
 func TestQuestionOrFallback(t *testing.T) {
 	const fallback = "Your officer handed this item to you. What should it do next?"
 	var none *EscalationAsk

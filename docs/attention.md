@@ -226,7 +226,7 @@ officer's and an item's ids are behind an ⓘ or inside the closed Details.
 #### Reference cards
 
 An ask may carry up to five **references** (`attention_asks.refs`, migration
-0205): `{"kind": "draft" | "item" | "content_entry", "id": <n>}` or
+0206): `{"kind": "draft" | "item" | "content_entry", "id": <n>}` or
 `{"kind": "post", "url": "https://…"}`. Only the pointer is stored. Every
 surface reads what it names **when it draws the card**, under the viewer's
 own row-level security, and shows its **current** state:

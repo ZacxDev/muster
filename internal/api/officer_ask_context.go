@@ -26,7 +26,7 @@ import (
 // (attention.ItemContext). The card and the ask page draw it in its own box
 // under "The officer's note"; attention_list returns it as `context`.
 //
-// Every officer ask carries a context (migration 0205's card): the officer,
+// Every officer ask carries a context (migration 0206's card): the officer,
 // item, kind and subject are no longer spelled in the question, so the
 // context is where the card's ⓘ reads them. An item no plugin message became
 // has no Source.

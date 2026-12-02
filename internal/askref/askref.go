@@ -1,5 +1,5 @@
 // Package askref is an ask's REFERENCES: the drafts, officer items, posts and
-// content entries an ask is about, as typed pointers (migration 0205,
+// content entries an ask is about, as typed pointers (migration 0206,
 // attention_asks.refs; docs/attention.md "Reference cards").
 //
 // An ask stores only the pointer — {kind, id} or, for a post, {kind, url} —
@@ -41,7 +41,7 @@ const (
 // Kinds is every kind, in the order a refusal lists them.
 var Kinds = []string{KindDraft, KindItem, KindPost, KindContentEntry}
 
-// MaxRefs is how many references one ask may carry (0205's CHECK holds it).
+// MaxRefs is how many references one ask may carry (0206's CHECK holds it).
 const MaxRefs = 5
 
 // MaxURLRunes bounds a post's URL.

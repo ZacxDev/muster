@@ -178,7 +178,7 @@ func (st *attentionState) wakeFor(owner int64) *draftSignal {
 
 // attentionItem is one entry of the unified read model.
 type attentionItem struct {
-	// refs are an ask's references (attention.Ask.Refs, migration 0205);
+	// refs are an ask's references (attention.Ask.Refs, migration 0206);
 	// refCards what they name NOW, as the reader may read them
 	// (Server.askRefCards: set by withAskBoxes and the ask page, nil
 	// everywhere else — a push, attention_list). Not serialised.

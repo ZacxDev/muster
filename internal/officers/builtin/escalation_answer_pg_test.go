@@ -19,7 +19,7 @@ import (
 // item's asks[] under the fixed question "escalation", so the officer read
 // "escalation / Leave it" — the answer without what was asked. Every
 // escalation's own question is pinned here: an officer's, an item escalated
-// before 0205 (the fallback), and muster's own (an expired ask, an
+// before 0206 (the fallback), and muster's own (an expired ask, an
 // unconfirmed draft).
 // ---------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ func TestAnAnsweredEscalationReachesTheOfficerUnderItsQuestion(t *testing.T) {
 		t.Fatalf("the answered escalation's options: %s, want the officer's", opts)
 	}
 
-	// An item escalated before 0205 (no stored question): the fallback, the
+	// An item escalated before 0206 (no stored question): the fallback, the
 	// question its ask asked.
 	old := escalate("old", nil)
 	answerEscalation(t, w, old, 8002, "Do it next week")

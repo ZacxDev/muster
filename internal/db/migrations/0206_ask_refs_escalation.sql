@@ -1,4 +1,4 @@
--- muster 0205 — AN ASK'S REFERENCE CARDS, AND AN ESCALATION'S QUESTION
+-- muster 0206 — AN ASK'S REFERENCE CARDS, AND AN ESCALATION'S QUESTION
 -- (internal/askref; internal/attention Ask.Refs; internal/officers
 -- EscalationAsk; internal/api ask_refs.go, officer_builtin.go;
 -- docs/attention.md "Reference cards", docs/officers-builtin.md
@@ -28,8 +28,8 @@
 -- 0118/0130's policies), so a reference is readable by exactly who can read
 -- its ask, and an escalation by exactly who can read its item.
 --
--- Every statement is idempotent. Must apply after its predecessor, 0204 (the
--- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
+-- Every statement is idempotent. Must apply after its predecessor, 0205 (the
+-- contiguity test refuses a gap).
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
 -- columns — its asks show the question alone, and an escalation is raised

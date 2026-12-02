@@ -46,7 +46,7 @@ type ItemContext struct {
 	// Source is the plugin message the item is, nil for an item no plugin
 	// message became.
 	Source *SourceMessage `json:"source,omitempty"`
-	// Escalated: the ask is the item's ESCALATION (migration 0205): its card
+	// Escalated: the ask is the item's ESCALATION (migration 0206): its card
 	// says what answering and dismissing do, under its answer buttons.
 	Escalated bool `json:"escalated,omitempty"`
 	// Closes are an escalation's answers that CLOSE the item instead of

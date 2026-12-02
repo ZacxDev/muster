@@ -45,7 +45,7 @@ const (
 
 // EscalationAsk is what an escalated item's ask is headed by: the officer's
 // question, its why, its answer labels and its references. Stored on the
-// item (officer_items.escalation, migration 0205) until its notices are
+// item (officer_items.escalation, migration 0206) until its notices are
 // raised.
 type EscalationAsk struct {
 	Question string       `json:"question"`
@@ -64,7 +64,7 @@ type EscalationAsk struct {
 }
 
 // FallbackEscalationQuestion is the question of an escalation that carries
-// none of its own (an item escalated before migration 0205): its ask asks it,
+// none of its own (an item escalated before migration 0206): its ask asks it,
 // and the answer reaches the officer under it.
 const FallbackEscalationQuestion = "Your officer handed this item to you. What should it do next?"
 
