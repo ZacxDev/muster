@@ -133,6 +133,7 @@ var noStoreLiterals = map[string]string{
 	"handlePageShare":           "the Share button's answer: a page's live link, a bearer capability",
 	"handlePageShareRotate":     "New link's answer: a page's new live link, a bearer capability",
 	"handlePageCard":            "a page card: its page's title and share state, the owner's",
+	"handlePageSwitcher":        "the page view's switcher: the viewer's own pages, read as the switcher opens",
 	"handlePageResponseRaw":     "one response's stored form, as a download: a stranger's words, the owner's",
 	"renderPagesList":           "the Pages list's search results as you type: its rows' Share carries each page's live link",
 	"handlePasskeyProofStatus":  "whether this session may add a passkey or remove a phone now: changes the moment a phone confirms",

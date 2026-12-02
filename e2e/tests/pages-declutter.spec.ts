@@ -64,6 +64,10 @@ const CAPS = { list: 64, detail: 72, versions: 34, link: 2 } as const;
 // 1 to 24 hours old, so the day is today or yesterday.
 const WHEN = String.raw`(today|yesterday) at \d{1,2}:\d{2}\s[AP]M`;
 const when = (before: string, after = '') => new RegExp('^' + before + WHEN + after + '$');
+// AGO is a Pages row's time (internal/ui relative_when.go): how long ago, in
+// words ("Updated 3 h ago"); the fixture's times are 1 to 24 hours old.
+const AGO = String.raw`Updated (\d+ h ago|1 day ago)`;
+const ago = (before: string) => new RegExp('^' + before + AGO + '$');
 
 const fix = (cmd: 'seed' | 'clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
@@ -166,10 +170,10 @@ for (const [size, viewport] of sizes) {
       expect(await badges(seeded.survey), 'Venue survey').toEqual(['Live', '2 waiting']);
       expect(await badges(seeded.budget), 'Budget review').toEqual(['v2', 'Live', '1 waiting', '1 reply']);
       expect(await badges(seeded.long), 'the long-titled page').toEqual([]);
-      // Its number, who made it and when, in words in the reader's own zone.
+      // Its number, who made it and how long ago, in words.
       const meta = page.locator(`li[data-page-id="${seeded.plan}"] [data-page-meta]`);
-      await expect(meta).toHaveText(when(`#${seeded.plan} · by Release helper · `));
-      await expect(page.locator(`li[data-page-id="${seeded.budget}"] [data-page-meta]`)).toHaveText(when(`#${seeded.budget} · by Release helper · `));
+      await expect(meta).toHaveText(ago(`#${seeded.plan} · by Release helper · `));
+      await expect(page.locator(`li[data-page-id="${seeded.budget}"] [data-page-meta]`)).toHaveText(ago(`#${seeded.budget} · by Release helper · `));
       await layout(page, 'main', 'the list');
       if (size === 'desktop') {
         const w = (await page.locator('[data-testid="pages"]').boundingBox())!.width;

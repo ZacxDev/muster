@@ -279,10 +279,16 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the SDK lacks %q", want)
 		}
 	}
-	// Five ways onto the port: send, scroll, viewer, a link's open
-	// (linkOpen, TestTheSDKSendsALinksClickToTheShell) and a field mic's
-	// toggle (field_dictate.go: a version with no html block only).
-	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 5 {
+	// Six ways onto the port: send, scroll, viewer, a link's open
+	// (linkOpen, TestTheSDKSendsALinksClickToTheShell), a field mic's
+	// toggle (field_dictate.go: a version with no html block only) and the
+	// page switcher's shortcut (only once the shell said it has a switcher).
+	if !strings.Contains(sdk, `ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);`) ||
+		!strings.Contains(sdk, `if(ev.isTrusted!==true||!swKey||!port||ev.repeat||`) ||
+		!strings.Contains(sdk, `if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}`) {
+		t.Error("the SDK hands on the switcher's shortcut other than as a trusted key, once the shell asked for it")
+	}
+	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 6 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")
 	}
 	for _, gone := range []string{"userActivation", "isActive", "act:", ".act", ".map(", "SLICE", "MAP"} {
@@ -700,5 +706,58 @@ func TestOneHeaderPopoverIsOpenAtATime(t *testing.T) {
 	}
 	if want := `function popOpen(){return !!document.querySelector('header [aria-haspopup="dialog"][aria-expanded="true"]');}`; !strings.Contains(ShellScript("/b", true, true), want) {
 		t.Errorf("the shell's popOpen does not read every header popover: lacks %q", want)
+	}
+}
+
+// TestTheOwnersHeaderDrawsThePageSwitcher: given a switcher, the owner's
+// header draws its ▾ right after the "Pages" crumb (Pages stays the link to
+// the list) and its dropdown — the search box over the cards' listbox and an
+// empty list, filled by the route only when it is opened — with the route and
+// the debounce it was given, and its script. An owner's view given none, and a
+// link's viewer (no Owner at all), draw neither the ▾ nor the dropdown, nor
+// say the shortcut. Literal values throughout.
+func TestTheOwnersHeaderDrawsThePageSwitcher(t *testing.T) {
+	sw := &SwitcherChrome{Src: "/pages/37/switcher?embed=1", DebounceMS: 300, Script: "/*switcher-times*/"}
+	owner := func(sw *SwitcherChrome) string {
+		return Shell(ShellView{Title: "Plan", FrameSrc: "/c", Base: "/pages/37/versions/2", Nonce: "N",
+			Owner: &OwnerChrome{PageID: 37, Crumbs: []Crumb{{Label: "Pages", Href: "/pages"}, {Label: "Alpha"}}, Version: 2, DetailHref: "/pages/37", Switcher: sw}})
+	}
+	with := owner(sw)
+	for _, want := range []string{
+		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a>` +
+			`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
+			`aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` +
+			`<span class="sep" aria-hidden="true">›</span><span class="cr team"`,
+		`<div class="scrim" data-page-switcher-scrim hidden></div>` + "\n" +
+			`<div class="pop psw" id="page-switcher" role="dialog" aria-label="Switch to another page" data-page-switcher data-src="/pages/37/switcher?embed=1" data-debounce="300" hidden>` + "\n" +
+			`<input type="search" class="psw-q" role="combobox" aria-expanded="true" aria-controls="page-switcher-options" aria-autocomplete="list" aria-label="Search pages" ` +
+			`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` +
+			`<div class="psw-list" data-page-switcher-list></div></div>`,
+		"/*switcher-times*/",
+	} {
+		if !strings.Contains(with, want) {
+			t.Errorf("the owner's shell lacks %q", want)
+		}
+	}
+	// body is a shell's markup: past its styles, before its script.
+	body := func(doc string) string { return doc[strings.Index(doc, "<body>"):strings.Index(doc, "<script nonce=")] }
+	if !strings.Contains(body(with), `class="psw-btn" data-page-switcher-open`) {
+		t.Fatal("CONTROL: body() does not see the owner's ▾")
+	}
+	// Opened, never rendered: no card is in the document.
+	if b := body(with); strings.Contains(b, `role="option"`) || strings.Contains(b, "data-page-switcher-page") {
+		t.Error("the shell draws the switcher's cards before it is opened")
+	}
+	link := Shell(ShellView{Title: "Plan", BrandName: "Acme", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N"})
+	for name, doc := range map[string]string{"an owner's view given no switcher": owner(nil), "a link's": link} {
+		markup := body(doc)
+		for _, banned := range []string{"data-page-switcher", "page-switcher", "psw-", "Control+K", "/switcher"} {
+			if strings.Contains(markup, banned) {
+				t.Errorf("%s shell draws %q", name, banned)
+			}
+		}
+		if strings.Contains(doc, "/*switcher-times*/") {
+			t.Errorf("%s shell carries the switcher's script", name)
+		}
 	}
 }

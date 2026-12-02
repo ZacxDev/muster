@@ -657,6 +657,8 @@ var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
+// swKey: the shell has a page switcher, so Ctrl+K (⌘K) is handed on to it.
+var swKey=false;
 function later(){R(ST,W,[show,0]);}
 // RENDER FIRST, FILL IN (asset.go). The page goes in at once, each asset:<id>
 // in its markup a placeholder (PH+id: a 1x1 transparent image, drawn as a
@@ -698,6 +700,7 @@ function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}
  if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
@@ -816,6 +819,16 @@ R(AEL,D,["keydown",function(ev){
   return;
  }
  if(!sub.disabled)form.requestSubmit(sub);
+}]);
+// THE PAGE SWITCHER'S SHORTCUT (the owner's view: pages.SwitcherShortcut).
+// While the keyboard is in the page, a trusted Ctrl+K (⌘K) — not a repeat,
+// not in a text box, a select or editable text, where it is the page's — is
+// handed to the shell, which opens its switcher; only once the shell said it
+// has one (swKey), so a link's viewer keeps the browser's own Ctrl+K.
+R(AEL,W,["keydown",function(ev){
+ if(ev.isTrusted!==true||!swKey||!port||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
+ var t=R(gTarget,ev,[]);if(t&&(t.isContentEditable||t.tagName==="SELECT"||texty(t)))return;
+ ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);
 }]);
 // keyHints writes the submit hints as a Mac spells the shortcut.
 function keyHints(){
@@ -1134,7 +1147,37 @@ type OwnerChrome struct {
 	// 🔴 ITS ZERO VALUE KEEPS THE BAR, and nothing the frame says sets it:
 	// only the route that knows the version's blocks may.
 	ScriptFree bool
+	// Switcher draws the page switcher: the ▾ right after the "Pages" crumb,
+	// its dropdown (a bottom sheet on a phone) and its shortcut. nil draws
+	// none. Only the owner's view has an OwnerChrome, so a link's viewer is
+	// never drawn one.
+	Switcher *SwitcherChrome
 }
+
+// SwitcherChrome is the owner's header's page switcher (internal/api
+// page_switcher.go answers its cards).
+type SwitcherChrome struct {
+	// Src is the switcher's route (ui.PageSwitcherPath, with embed=1 in a
+	// session's panel), fetched when the switcher is OPENED and for each
+	// search, never when the view is rendered.
+	Src string
+	// DebounceMS is how long the search waits after the last keystroke (the
+	// Pages list form's own: ui.PagesSearchDebounce).
+	DebounceMS int
+	// Script redraws the cards' relative times (ui.RelativeWhenScript).
+	// 🔴 TRUSTED SCRIPT, written as it is: muster's own, never a page's.
+	Script string
+}
+
+// SwitcherShortcut is the page switcher's keyboard shortcut, as
+// aria-keyshortcuts spells it: Ctrl+K, or ⌘K on a Mac. The shell takes it
+// while the keyboard is in the shell; the SDK hands it on from the frame
+// (sdkScript), outside a text box.
+const SwitcherShortcut = "Control+K Meta+K"
+
+// SwitcherListID is the element id of the listbox the switcher's route
+// answers (ui.PageSwitcherHTML): the search box's aria-controls.
+const SwitcherListID = "page-switcher-options"
 
 // Crumb is one breadcrumb of the owner's header: its words, and where a tap
 // goes ("" draws it as words alone).
@@ -1218,6 +1261,18 @@ background:transparent;color:inherit;font:inherit;text-align:left;text-decoratio
 .pop summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;cursor:pointer;list-style:none;font-size:13px;color:var(--muted)}
 .pop summary::-webkit-details-marker{display:none}.pop summary:hover,.pop summary:focus-visible{background:var(--s2)}
 @media (min-width:640px){.pop.about{right:auto;left:8px}}
+header .psw-btn{position:relative;flex:none;box-sizing:border-box;height:` + shellHeaderPx + `px;min-width:28px;margin:0 -4px 0 -2px;padding:0 6px;border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
+header .psw-btn::after{content:"";position:absolute;left:-8px;right:-8px;top:0;bottom:-4px}
+header .psw-btn:hover,header .psw-btn:focus-visible,header .psw-btn[aria-expanded=true]{color:var(--fg)}
+.pop.psw:not([hidden]){display:flex;flex-direction:column;overflow:hidden;padding:0 0 env(safe-area-inset-bottom)}
+@media (min-width:640px){.pop.psw{right:auto;left:8px;width:26rem;max-height:min(70vh,36rem)}}
+.psw-q{flex:none;box-sizing:border-box;margin:8px;width:calc(100% - 16px);min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit;font-size:16px}
+.psw-list{position:relative;flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 8px}
+.pop a.psw-opt{flex-direction:column;align-items:stretch;justify-content:center;gap:2px;padding:8px 12px;white-space:normal;font-weight:400}
+.pop a.psw-opt[aria-selected=true]{background:var(--s2)}.pop a.psw-opt[aria-current]{box-shadow:inset 3px 0 0 var(--accent);font-weight:400}
+.psw-t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.psw-m{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted)}
+.psw-empty{margin:8px 12px 12px;font-size:14px;color:var(--muted)}.psw-more{height:1px}
 .about .ft{margin:8px 12px 4px;font-weight:600;white-space:normal;overflow-wrap:anywhere}.about .meta{margin:0 12px 6px;font-size:13px;color:var(--muted)}
 #action-toasts{position:fixed;z-index:5;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;max-width:90vw}
 .confirm{position:fixed;z-index:6;left:0;right:0;bottom:0;box-sizing:border-box;max-height:60vh;overflow:auto;background:var(--s1);
@@ -1278,6 +1333,12 @@ func Shell(v ShellView) string {
 			} else {
 				b.WriteString(`<span class="` + cls + `" title="` + esc(c.Label) + `" data-page-crumb>` + esc(c.Label) + `</span>`)
 			}
+			// The page switcher's ▾, right after "Pages" (which stays the
+			// link to the list).
+			if i == 0 && o.Switcher != nil {
+				b.WriteString(`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
+					`aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="` + SwitcherShortcut + `"><span aria-hidden="true">▾</span></button>`)
+			}
 			b.WriteString(`<span class="sep" aria-hidden="true">›</span>`)
 		}
 		b.WriteString(`</nav>`)
@@ -1322,6 +1383,17 @@ func Shell(v ShellView) string {
 		}
 	}
 	if o != nil {
+		if o.Switcher != nil {
+			// The page switcher's dropdown: a search box (a combobox over the
+			// listbox the route answers) and the cards, fetched on open.
+			b.WriteString(`<div class="scrim" data-page-switcher-scrim hidden></div>
+<div class="pop psw" id="page-switcher" role="dialog" aria-label="Switch to another page" data-page-switcher data-src="` + esc(o.Switcher.Src) +
+				`" data-debounce="` + strconv.Itoa(o.Switcher.DebounceMS) + `" hidden>
+<input type="search" class="psw-q" role="combobox" aria-expanded="true" aria-controls="` + SwitcherListID + `" aria-autocomplete="list" aria-label="Search pages" ` +
+				`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` +
+				`<div class="psw-list" data-page-switcher-list></div></div>
+`)
+		}
 		b.WriteString(`<div class="scrim" data-versions-scrim hidden></div>
 <div class="pop" id="page-versions" role="dialog" aria-label="Versions of this page" data-versions hidden>
 <h2>Versions</h2><ul>`)
@@ -1397,6 +1469,9 @@ func Shell(v ShellView) string {
 `)
 		}
 		script += "\n" + ownerScript + "\n" + o.ShareScript
+		if o.Switcher != nil {
+			script += "\n" + o.Switcher.Script
+		}
 	}
 	b.WriteString(`<script nonce="` + esc(v.Nonce) + `">` + script + `</script>
 </body></html>
@@ -1730,6 +1805,12 @@ window.addEventListener("message",function(ev){
  port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
  if(fm)fm.attach(port);
+ // The page switcher's shortcut from the frame (sdkScript): wanted, and
+ // taken, only where the owner's script drew a switcher.
+ if(window.__musterSwitcher){
+  port.postMessage({muster:1,op:"keys",switcher:true});
+  port.addEventListener("message",function(e){var m=e.data;if(m&&typeof m==="object"&&m.muster===1&&m.op==="switcher"&&window.__musterSwitcher)window.__musterSwitcher();});
+ }
 });
 })();`
 }
@@ -1775,23 +1856,113 @@ window.__musterPageHref=pageHref;`
 // (its scrim) or its button again closes it, and focus returns to the
 // button. Copy ID puts the page's id on the clipboard (cgCopyText, from
 // ShareScript) and says so in a toast.
+//
+// THE PAGE SWITCHER (OwnerChrome.Switcher), the third popover, opens the same
+// way — its ▾, or its shortcut (SwitcherShortcut: here, or handed on from
+// the frame through the shell's port, window.__musterSwitcher) — and on open
+// fetches its cards (the route's first answer: the current page's
+// neighbours), scrolls the current page to the middle of the list and puts
+// focus in its search box: a combobox whose ↑/↓ move the highlighted card
+// (aria-activedescendant), Enter opens it, and Escape closes the switcher
+// and returns focus to the ▾. A search is the route's own (?q=, the Pages
+// list's), asked for after the list form's debounce; only the newest answer
+// is drawn. As the list is scrolled near its top or bottom, the next cards
+// that way are fetched and put in place (the scroll position kept).
 const ownerScript = `(function(){"use strict";
 var pairs=[];
 function set(p,open,back){
  if(open)pairs.forEach(function(q){if(q!==p&&!q.pop.hidden)set(q,false,false);});
  p.btn.setAttribute("aria-expanded",open?"true":"false");p.pop.hidden=!open;p.scrim.hidden=!open;
- if(open){window.__musterHeader&&window.__musterHeader(true);var c=p.pop.querySelector("a[aria-current]")||p.pop.querySelector("a,button");if(c)c.focus();}
+ if(open){window.__musterHeader&&window.__musterHeader(true);if(p.onOpen){p.onOpen();return;}var c=p.pop.querySelector("a[aria-current]")||p.pop.querySelector("a,button");if(c)c.focus();}
  else if(back)p.btn.focus();
 }
-function wire(btn,pop,scrim){
- if(!btn||!pop||!scrim)return;
- var p={btn:btn,pop:pop,scrim:scrim};pairs.push(p);
+function wire(btn,pop,scrim,onOpen){
+ if(!btn||!pop||!scrim)return null;
+ var p={btn:btn,pop:pop,scrim:scrim,onOpen:onOpen};pairs.push(p);
  btn.addEventListener("click",function(){set(p,pop.hidden,true);});
  scrim.addEventListener("click",function(){set(p,false,false);});
+ return p;
 }
 wire(document.querySelector("[data-version-chip]"),document.getElementById("page-versions"),document.querySelector("[data-versions-scrim]"));
 wire(document.querySelector("button[data-page-title]"),document.getElementById("page-about"),document.querySelector("[data-about-scrim]"));
 document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;pairs.forEach(function(p){if(!p.pop.hidden){e.preventDefault();set(p,false,true);}});});
+var sw=document.getElementById("page-switcher");
+if(sw)(function(){
+ var q=sw.querySelector("[data-page-switcher-search]"),box=sw.querySelector("[data-page-switcher-list]"),SRC=sw.getAttribute("data-src")||"",
+  WAIT=parseInt(sw.getAttribute("data-debounce"),10)||300,seq=0,timer=0,busy=false,go=false,act=null,io=null;
+ var p=wire(document.querySelector("[data-page-switcher-open]"),sw,document.querySelector("[data-page-switcher-scrim]"),function(){
+  q.value="";clearTimeout(timer);timer=0;go=false;pick(null);load("");q.focus();
+ });
+ if(!p||!q||!box)return;
+ function get(u){return fetch(u,{credentials:"same-origin",cache:"no-store",headers:{"Accept":"text/html"}}).then(function(r){if(!r.ok)throw new Error(String(r.status));return r.text();});}
+ function opts(){return box.querySelectorAll('[role="option"]');}
+ function into(o,center){
+  var top=o.offsetTop,h=o.offsetHeight,v=box.clientHeight;
+  if(center)box.scrollTop=Math.max(0,top-(v-h)/2);
+  else if(top<box.scrollTop)box.scrollTop=top;else if(top+h>box.scrollTop+v)box.scrollTop=top+h-v;
+ }
+ function pick(o,scroll){
+  if(act)act.setAttribute("aria-selected","false");act=o||null;
+  if(!act){q.removeAttribute("aria-activedescendant");return;}
+  act.setAttribute("aria-selected","true");q.setAttribute("aria-activedescendant",act.id);if(scroll)into(act,false);
+ }
+ function load(text){
+  var n=++seq;busy=true;box.setAttribute("aria-busy","true");
+  get(SRC+(SRC.indexOf("?")<0?"?":"&")+"q="+encodeURIComponent(text)).then(function(h){
+   if(n!==seq)return;busy=false;box.removeAttribute("aria-busy");box.innerHTML=h;
+   var cur=text===""?box.querySelector('[role="option"][aria-current]'):null;
+   pick(cur||opts()[0]||null,false);
+   if(cur)into(cur,true);else box.scrollTop=0;
+   fresh();
+   if(go){go=false;if(act)act.click();}
+  },function(){
+   if(n!==seq)return;busy=false;go=false;box.removeAttribute("aria-busy");pick(null);
+   box.innerHTML='<p class="psw-empty" role="status" data-page-switcher-error>The pages could not be loaded. Close this and try again.</p>';
+  });
+ }
+ function fresh(){
+  if(window.__musterRelWhen)window.__musterRelWhen();
+  if(!window.IntersectionObserver)return;
+  if(!io)io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);more(e.target);}});},{root:box,rootMargin:"200px 0px"});
+  box.querySelectorAll("[data-page-switcher-more]").forEach(function(m){io.observe(m);});
+ }
+ function more(m){
+  var n=seq,up=m.getAttribute("data-page-switcher-more")==="before";
+  get(m.getAttribute("data-src")).then(function(h){
+   if(n!==seq||!m.parentNode)return;
+   var t=document.createElement("template");t.innerHTML=h;
+   t.content.querySelectorAll('[role="option"]').forEach(function(o){if(document.getElementById(o.id))o.remove();});
+   var sh=box.scrollHeight,st=box.scrollTop;
+   m.replaceWith(t.content);
+   if(up)box.scrollTop=st+(box.scrollHeight-sh);
+   fresh();
+  },function(){});
+ }
+ q.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(function(){timer=0;load(q.value.trim());},WAIT);});
+ q.addEventListener("keydown",function(e){
+  if(e.isComposing)return;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+   e.preventDefault();var l=opts();if(!l.length)return;
+   var i=Array.prototype.indexOf.call(l,act);
+   i=e.key==="ArrowDown"?Math.min(l.length-1,i+1):Math.max(0,i-1);
+   pick(l[i],true);
+  }else if(e.key==="Enter"){
+   e.preventDefault();
+   // A search still on its way: open its first card once it comes.
+   if(timer||busy){go=true;if(timer){clearTimeout(timer);timer=0;load(q.value.trim());}return;}
+   if(act)act.click();
+  }
+ });
+ box.addEventListener("mousemove",function(e){var o=e.target.closest&&e.target.closest('[role="option"]');if(o&&o!==act)pick(o,false);});
+ // A card that opens a new tab (the panel's frame) leaves the switcher shut.
+ box.addEventListener("click",function(e){var o=e.target.closest&&e.target.closest('[role="option"]');if(o&&o.target==="_blank")set(p,false,false);});
+ function openSw(){if(document.querySelector("[data-send-confirm]:not([hidden])"))return;if(sw.hidden)set(p,true,false);else q.focus();}
+ window.__musterSwitcher=openSw;
+ document.addEventListener("keydown",function(e){
+  if((e.key!=="k"&&e.key!=="K")||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.repeat||!e.isTrusted)return;
+  e.preventDefault();openSw();
+ });
+})();
 function toast(msg){
  var host=document.getElementById("action-toasts");if(!host)return;
  var t=document.createElement("div");t.setAttribute("role","status");t.setAttribute("data-page-toast","");t.textContent=msg;host.appendChild(t);

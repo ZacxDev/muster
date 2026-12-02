@@ -83,6 +83,7 @@ var teamPageRoutes = map[string]teamPageRule{
 	// images and video the version they view shows.
 	"GET /pages/{id}/versions/{v}/assets/{asset}": teamPageRead,
 	"GET /pages/{id}/view":                        teamPageRead,
+	"GET /pages/{id}/switcher":                    teamPageRead,
 	"POST /pages/{id}/versions/{v}/submit":        teamPageRespond,
 	"POST /pages/{id}/versions/{v}/feedback":      teamPageNoFeedback,
 	"POST /pages/{id}/share":                      teamPageShare,
