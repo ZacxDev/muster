@@ -38,7 +38,7 @@
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS refs;
 --   ALTER TABLE public.officer_items DROP CONSTRAINT IF EXISTS officer_items_escalation_shape;
 --   ALTER TABLE public.officer_items DROP COLUMN IF EXISTS escalation;
---   DELETE FROM schema_migrations WHERE version = 205;
+--   DELETE FROM schema_migrations WHERE version = 206;
 
 SET LOCAL lock_timeout = '3s';
 
