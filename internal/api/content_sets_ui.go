@@ -592,9 +592,12 @@ func timeIn(t time.Time, tz string) string {
 }
 
 // contentWhenWords is when entry e posts, in its own zone: when it was posted,
-// for a posted one; else its day and, when a schedule of the officer's that
-// posts there (scheduleVenue; any, if none names its venue) fires that day or
-// after, the time of that first fire ("around": it posts on that pass).
+// for a posted one; else its day and, when a schedule of the officer's
+// matched to its venue (scheduleVenue) fires ON that day (in its zone, from
+// now when the day has begun), the time of that day's first fire ("around":
+// it posts on that pass). 🔴 A schedule of another venue, or a fire after the
+// day, is never said: either is a time it does not post at, so the entry then
+// says its day alone.
 func contentWhenWords(cs plugins.ContentSet, e plugins.ContentEntry, scheds []builtin.Schedule, now time.Time) string {
 	st := plugins.EntryState(cs, e, now)
 	if st == plugins.ContentStatePosted && e.ConsumedAt != nil {
@@ -609,29 +612,24 @@ func contentWhenWords(cs plugins.ContentSet, e plugins.ContentEntry, scheds []bu
 	if err != nil || e.TZ == "" {
 		loc = time.UTC
 	}
-	from := time.Date(e.PostOn.Year(), e.PostOn.Month(), e.PostOn.Day(), 0, 0, 0, 0, loc)
+	start := time.Date(e.PostOn.Year(), e.PostOn.Month(), e.PostOn.Day(), 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	from := start
 	if now.After(from) {
 		from = now
 	}
-	pick := func(match bool) *time.Time {
-		var best *time.Time
-		for _, sch := range scheds {
-			if !sch.Enabled || (match && scheduleVenue(sch) != e.Venue) {
-				continue
-			}
-			c, err := builtin.ParseCron(sch.Cron)
-			if err != nil {
-				continue
-			}
-			if t, ok := c.Next(from.Add(-time.Second)); ok && (best == nil || t.Before(*best)) {
-				best = &t
-			}
+	var at *time.Time
+	for _, sch := range scheds {
+		if !sch.Enabled || scheduleVenue(sch) != e.Venue {
+			continue
 		}
-		return best
-	}
-	at := pick(true)
-	if at == nil {
-		at = pick(false)
+		c, err := builtin.ParseCron(sch.Cron)
+		if err != nil {
+			continue
+		}
+		if t, ok := c.Next(from.Add(-time.Second)); ok && t.Before(end) && (at == nil || t.Before(*at)) {
+			at = &t
+		}
 	}
 	if at == nil {
 		return "Posts on " + day
