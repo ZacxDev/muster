@@ -853,6 +853,10 @@ var isolationClasses = map[string]routeClass{
 	// An unconfirmed answer delivery's Retry (migration 0031): one of the
 	// caller's asks by id, under row-level security.
 	"POST /attention/asks/{id}/redeliver": classParam,
+	// A scheduled job's notice's buttons (hostjobs_notice.go): one of the
+	// caller's items by id, its job found through the run that recorded it —
+	// both under row-level security, and the item's owner checked.
+	"POST /attention/asks/{id}/job": classParam,
 	// A session wake's Retry delivery (migration 0177): one of the caller's
 	// wakes by id, under row-level security.
 	"POST /attention/wakes/{id}/retry": classParam,

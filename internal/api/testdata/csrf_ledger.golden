@@ -160,6 +160,7 @@ cookie POST /api/push/subscribe
 cookie POST /api/push/unsubscribe
 cookie POST /attention/asks/{id}/answer
 cookie POST /attention/asks/{id}/cancel
+cookie POST /attention/asks/{id}/job
 cookie POST /attention/asks/{id}/redeliver
 cookie POST /attention/asks/{id}/stepup/passkey/options
 cookie POST /attention/asks/{id}/stepup/passkey/verify

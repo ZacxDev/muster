@@ -404,6 +404,11 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		// A step-up card: its title, why and a compact mock of the post
 		// (stepUpFeedHTML), never its question as one block of text.
 		return stepUpFeedHTML(it.stepUp)
+	case it.hostJob != nil:
+		// A scheduled job's notice: its headline, its summary, its stderr
+		// folded under Details and its buttons (hostJobCardHTML), never its
+		// stored text as one block.
+		return hostJobCardHTML(it.hostJob, true)
 	}
 	// A builtin officer's context (the item, the outside message it is
 	// about) is the substance of its ask: drawn with the question, never

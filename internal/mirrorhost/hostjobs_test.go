@@ -426,3 +426,24 @@ func TestLoadJobsValidatesTheWholeFile(t *testing.T) {
 		t.Errorf("%d jobs: %v; want refused", mirror.MaxJobs+1, err)
 	}
 }
+
+// TestLoadJobsReadsExpectFailureAndReportsIt: "expectFailure" is a declared
+// field of a job (a test job that fails on purpose), read from the file and
+// carried in the jobs message as muster reads it. A muster-mirror without the
+// field refuses a file naming it (DisallowUnknownFields, the "shell" case
+// above): a host declares it only with a muster-mirror that knows it.
+func TestLoadJobsReadsExpectFailureAndReportsIt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "jobs.json")
+	if err := os.WriteFile(p, []byte(`{"jobs":[{"name":"canary","command":["/bin/false"],"cron":"0 1 * * *","expectFailure":true},{"name":"plain","command":["/bin/true"],"cron":"0 1 * * *"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := LoadJobs(p)
+	if err != nil || len(jobs) != 2 || !jobs[0].ExpectFailure || jobs[1].ExpectFailure {
+		t.Fatalf("got %+v, %v; want canary expecting failure and plain not", jobs, err)
+	}
+	b, _ := json.Marshal(jobs[0].HostJob)
+	c, _ := json.Marshal(jobs[1].HostJob)
+	if !strings.Contains(string(b), `"expectFailure":true`) || strings.Contains(string(c), "expectFailure") {
+		t.Fatalf("as reported: %s / %s", b, c)
+	}
+}

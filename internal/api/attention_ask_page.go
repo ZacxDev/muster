@@ -118,6 +118,8 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 			it.stepUpWhy = s.cardStepUpWhy(r.Context(), a)
 		}
 	}
+	// A scheduled job's notice draws the job's card (hostjobs_notice.go).
+	it.hostJob = s.hostJobCardFor(r.Context(), a)
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
 	}
@@ -209,7 +211,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + officerNoteLabelHTML(a.Context) + askQuestionHTML(a) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + officerNoteLabelHTML(a.Context) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
 	// The proposal body, which the ask's question never holds.
 	b.WriteString(proposalBodyHTML(it.proposal))
 	// What a builtin officer's ask is about, apart from its note.
@@ -313,6 +315,15 @@ func askQuestionHTML(a attention.Ask) string {
 		return stepUpCardHTML(a.StepUp)
 	}
 	return `<div class="whitespace-pre-wrap break-words text-lg leading-relaxed text-fg" data-ask-question>` + askTextHTML(a.Question) + "</div>\n"
+}
+
+// askPageQuestionHTML is the ask page's question: a scheduled job's notice
+// draws its job's card (hostJobCardHTML), every other ask its question.
+func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
+	if it.hostJob != nil {
+		return hostJobCardHTML(it.hostJob, true)
+	}
+	return askQuestionHTML(a)
 }
 
 // The ask page's own words and classes.

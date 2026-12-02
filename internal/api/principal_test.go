@@ -265,6 +265,9 @@ var routeVias = map[authz.Via][]string{
 		"POST /attention/asks/{id}/stepup/passkey/options",
 		"POST /attention/asks/{id}/stepup/passkey/verify",
 		"POST /attention/asks/{id}/redeliver",
+		// A scheduled job's notice's buttons (hostjobs_notice.go): Run again,
+		// Pause, Resume, on the job the session's own item names.
+		"POST /attention/asks/{id}/job",
 		"POST /attention/wakes/{id}/retry",
 		"POST /attention/opencode/answer",
 		"GET /account",
