@@ -1,0 +1,48 @@
+name: mirror-macos (advisory)
+
+# 🔴 ADVISORY: NOTHING WAITS ON THIS WORKFLOW. It is its own workflow, not a
+# job of ci.yml, so a macOS runner GitHub cannot supply (a capacity cancel) or
+# a red result here never makes ci's run, its publish-gate, main-red or the
+# release red: the release tool reads ci's runs only. The result still shows
+# on every pull request and every push to main.
+#
+# Local (on a Mac): go test -race ./internal/mirrorhost/... ./internal/cmd/host/...
+#
+# THE ONLY PLACE THE macOS PROCESS LOOKUP RUNS FOR REAL. Linux CI tests its
+# parsers against synthetic fixtures; this job runs the same packages on a
+# GitHub macOS runner, where procsrc_darwin_test.go reads the runner's own
+# processes through the real `ps`, kern.procargs2 sysctl and `lsof`.
+# TestDarwinSourceReadsThisHostsOwnProcesses is --require'd, so a build tag or
+# rename that stops it running fails the job instead of passing it. No tmux
+# and no database: neither package needs one outside its tmuxit tests.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: mirror-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  mirror-macos:
+    name: muster-mirror (macOS, real ps/sysctl/lsof)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: go test (darwin), and assert the real-process test ran
+        run: |
+          set -o pipefail
+          go test -race -json ./internal/mirrorhost/... ./internal/cmd/host/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses

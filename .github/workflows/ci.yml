@@ -1056,33 +1056,6 @@ jobs:
           set -o pipefail
           go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
 
-  # Local (on a Mac): go test -race ./internal/mirrorhost/... ./internal/cmd/host/...
-  #
-  # 🔴 THE ONLY PLACE THE macOS PROCESS LOOKUP RUNS FOR REAL. Linux CI tests its
-  # parsers against synthetic fixtures; this job runs the same packages on a
-  # GitHub macOS runner, where procsrc_darwin_test.go reads the runner's own
-  # processes through the real `ps`, kern.procargs2 sysctl and `lsof`.
-  # TestDarwinSourceReadsThisHostsOwnProcesses is --require'd, so a build tag or
-  # rename that stops it running fails the job instead of passing it. No tmux
-  # and no database: neither package needs one outside its tmuxit tests.
-  mirror-macos:
-    name: muster-mirror (macOS, real ps/sysctl/lsof)
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
-      - name: go test (darwin), and assert the real-process test ran
-        run: |
-          set -o pipefail
-          go test -race -json ./internal/mirrorhost/... ./internal/cmd/host/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses
-
   # Local: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent . \
   #          && docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent cc-smoke
   #
@@ -1206,7 +1179,7 @@ jobs:
   # skipped on a draft as the legs are: `release-dry-run`, `chart-kind`,
   # `ccd-image`, `docshots` and `image-pr`. A draft keeps the fast feedback:
   # build + vet, the Go suite, the leak gate, nix, the stylesheet, the
-  # real-tmux and macOS suites, and the chart's lint and ledgers. Marking the
+  # real-tmux suites, and the chart's lint and ledgers. Marking the
   # PR ready runs all of them (`ready_for_review`), and so does every push to
   # `main` and every tag.
   #
@@ -1916,7 +1889,7 @@ jobs:
   # images/claude-code-agent/Dockerfile . Pushing is CI's.
   publish-gate:
     name: publish gate (every test job green)
-    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, mirror-macos, ccd-image, e2e, release-dry-run, chart, chart-kind]
+    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind]
     # 🔴 `!cancelled()`, AND THE VERDICT IS THE STEP BELOW, NOT `success()`: a
     # test job SKIPPED because main-verdict answered retest=false must not skip
     # this gate (and every publish behind it). tag_gate.py gate passes a job
@@ -1966,7 +1939,7 @@ jobs:
   # The ONLY job that can write issues, and it can do nothing else.
   main-red:
     name: main red? (open or close the main-red issue)
-    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, mirror-macos, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
+    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
