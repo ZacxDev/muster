@@ -64,6 +64,16 @@ func Tabs(id, key, label string, tabs ...Tab) TabSet {
 // URL (the Asks page's ?tab=) draws that tab without a script: a stored choice
 // (key) still wins on load, so such a page passes key "".
 func TabsSelected(id, key, label, selected string, tabs ...Tab) TabSet {
+	return TabsChosen(id, key, label, selected, false, tabs...)
+}
+
+// TabsChosen is TabsSelected that keeps a stored choice (key) AND a choice
+// the page's URL made: pinned marks the list data-tabs-pinned, so the stored
+// choice is NOT restored over the tab drawn selected (the URL named it: a
+// deep link, or a redirect back after a form). A click, an arrow key or a
+// swipe still stores the new choice, which the next unpinned load restores.
+// An officer's page draws its tabs so.
+func TabsChosen(id, key, label, selected string, pinned bool, tabs ...Tab) TabSet {
 	sel := 0
 	for i, t := range tabs {
 		if t.ID == selected {
@@ -73,6 +83,7 @@ func TabsSelected(id, key, label, selected string, tabs ...Tab) TabSet {
 	list := []g.Node{
 		ID(id), g.Attr("role", "tablist"), g.Attr("aria-label", label), g.Attr("data-tabs", ""),
 		g.If(key != "", g.Attr("data-tabs-key", key)),
+		g.If(pinned, g.Attr("data-tabs-pinned", "")),
 		Class("flex min-w-0 flex-1 items-end gap-1"),
 	}
 	var panels []g.Node
@@ -138,7 +149,7 @@ func tabsScript() g.Node {
     if (key && opts.persist) save(key, tab.getAttribute('data-tab'));
   }
   function restore(root) {
-    var lists = (root || document).querySelectorAll('[data-tabs][data-tabs-key]');
+    var lists = (root || document).querySelectorAll('[data-tabs][data-tabs-key]:not([data-tabs-pinned])');
     for (var i = 0; i < lists.length; i++) {
       var list = lists[i], v = load(list.getAttribute('data-tabs-key'));
       if (!v) continue;

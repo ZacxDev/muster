@@ -141,13 +141,18 @@ for (const vp of vps) {
       await noSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`officer-full-view-${vp.key}.png`), fullPage: true });
 
-      // How it runs: the schedule in words, its cron only behind the ⓘ.
-      const sched = page.locator('#officer-schedules [data-schedule="morning"]');
-      await expect(sched.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');
-      await expect(sched.locator('[data-schedule-when]')).toContainText('has not run yet');
+      // How it runs: the schedule's time in words, what it does under it,
+      // its cron only behind the ⓘ.
+      const at = page.locator('#officer-schedules [data-schedule-time="0 9 * * 1-5"]');
+      await expect(at.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');
+      const sched = at.locator('[data-schedule="morning"]');
+      await expect(sched.locator('[data-schedule-does]')).toHaveText('Its morning run');
+      await expect(sched.locator('[data-schedule-when]')).toContainText('Has not run yet');
       await expect(page.locator('#officer-wakes')).toBeVisible();
 
-      // Recent activity: 20 entries, then Show more appends the rest in place.
+      // Activity (its own tab): 20 entries, then Show more appends the rest
+      // in place.
+      await page.locator('#officer-tabs-tab-activity').click();
       const tl = page.locator('#officer-timeline');
       const entries = tl.locator('[data-timeline] > li[data-timeline-entry]');
       await expect(entries).toHaveCount(20);
@@ -175,8 +180,11 @@ for (const vp of vps) {
       await expect(page.locator(`#officer-timeline [data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveCount(1);
       await noSidewaysScroll(page);
 
-      // The charter: collapsed, opened, edited, saved.
-      await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
+      // The charter: a preview on the Overview's head card, opened, edited,
+      // saved. (The Activity tab was the last chosen: the link names the
+      // Overview, which wins over the remembered choice.)
+      await page.goto(`${origin}/officers/${encodeURIComponent(id)}?tab=overview`);
+      await expect(page.locator('#officer-charter [data-charter-preview]')).toBeVisible();
       const charter = page.locator('#officer-charter');
       const input = charter.locator('[data-charter-input]');
       await expect(input).toBeHidden();
@@ -190,7 +198,8 @@ for (const vp of vps) {
       await expect(page.locator('#officer-charter [data-charter-version-chip]')).toHaveText('Version 2');
       // The head follows the new charter.
       await summaryShows(page, SUMMARY_2);
-      // …and the change is in Recent activity.
+      // …and the change is in its Activity.
+      await page.locator('#officer-tabs-tab-activity').click();
       await expect(page.locator('#officer-timeline [data-timeline-entry="instructions"][data-timeline-version="2"]')).toBeVisible();
       expect(summaryCalls, 'the model was called for each version').toBeGreaterThanOrEqual(2);
     });

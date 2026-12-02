@@ -223,7 +223,7 @@ func TestOnlyTheOwnerRaisesTheCap(t *testing.T) {
 	if rows, audits := c.raises(t); rows != 1 || audits != 1 {
 		t.Fatalf("control: the owner's raise wrote %d raise row(s) and %d audit row(s), want 1 and 1", rows, audits)
 	}
-	if got, _ := c.s.officerBudgetOf(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}), 1, capOfficer, *c.now); got != 20 {
+	if got := c.s.officerBudgetOf(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}), 1, capOfficer, *c.now).today; got != 20 {
 		t.Fatalf("control: the owner's budget after the raise is $%v, want $20", got)
 	}
 }

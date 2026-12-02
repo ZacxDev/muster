@@ -302,9 +302,10 @@ type Observation struct {
 	BudgetRead bool
 	// Spent is the officer's spend today in USD, when BudgetRead.
 	Spent float64
-	// Budget is the daily budget the pass held it to, in USD: the declared
-	// daily_budget_usd, or its owner's raise for today
-	// (Officer.WithRaisedCap). 0 with no budget.
+	// Budget is the daily budget the pass held it to, in USD
+	// (Officer.DailyBudget: the limit set on its page, else the declared
+	// daily_budget_usd, raised by its owner's raise for today). 0 with no
+	// budget.
 	Budget float64
 	// SpendUnreadable: the officer has a daily budget and its spend could not
 	// be read this pass (then OverBudget, fail closed).
@@ -1340,7 +1341,7 @@ func (r *Reconciler) Check(ctx context.Context, key string, force bool) PassResu
 		for _, d := range ds {
 			waiting += d.BudgetWaiting
 		}
-		alert = &BudgetAlert{Unreadable: true, Budget: o.Budget.DailyUSD, Waiting: waiting}
+		alert = &BudgetAlert{Unreadable: true, Budget: obs[0].Budget, Waiting: waiting}
 	}
 	if obs[0].BudgetRead && obs[0].OverBudget {
 		if day := utcDay(now); s.budgetAlertDay != day {
@@ -1579,32 +1580,44 @@ func (r *Reconciler) observe(ctx context.Context, pools []Officer) ([]Observatio
 		return nil, err
 	}
 	// The daily budget is the OFFICER's, every pool's spend together: read
-	// once. An unreadable spend holds new work back for the pass (fail
-	// closed), as an unreadable session ledger does.
+	// once. Its cap is Officer.DailyBudget over what its owner stored (the
+	// limit set on its page, today's raise: DailyCapToday) — THE accessor, so
+	// a limit set on the page is the one this pass holds it to. An unreadable
+	// spend holds new work back for the pass (fail closed), as an unreadable
+	// session ledger does.
+	//
+	// 🔴 AN UNREADABLE STORED CAP HOLDS ONLY AN OFFICER DECLARED WITH A BUDGET
+	// (unreadableCapHolds, the claim's rule too): a limit lower than the
+	// declared one may be in it, so that officer is held (fail closed). An
+	// officer declared with NO budget is not: holding every officer whenever
+	// the read fails would stop work no budget was ever set for. The cost,
+	// accepted: a limit set on the page of an officer declared with none is
+	// not enforced for the passes its read fails.
 	var over, read, unreadable bool
 	var spent float64
-	budget := o.Budget.DailyUSD
-	if o.Budget.DailyUSD > 0 {
+	var stored DailyCap
+	if cr, ok := r.hq.(dailyCapReader); ok {
+		c, err := cr.DailyCapToday(ctx, o, r.now())
+		switch {
+		case err != nil && o.UnreadableCapHolds():
+			r.log.Printf("officers: %s: reading its daily limit and today's raise: %v — not waking it for new work this pass", o.ID, err)
+			over, unreadable = true, true
+		case err != nil:
+			r.log.Printf("officers: %s: reading its daily limit and today's raise: %v — it is declared with no budget, so it is not held", o.ID, err)
+		default:
+			stored = c
+		}
+	}
+	budget := o.DailyBudget(stored)
+	if budget > 0 && !unreadable {
 		if sr, ok := r.hq.(spendReader); ok {
 			v, served, err := sr.SpentToday(ctx, o, r.now())
 			switch {
 			case err != nil:
-				r.log.Printf("officers: %s: reading its spend for daily_budget_usd: %v — not waking it for new work this pass", o.ID, err)
+				r.log.Printf("officers: %s: reading its spend for its daily budget: %v — not waking it for new work this pass", o.ID, err)
 				over, unreadable = true, true
 			case served:
-				// The owner's raise for today, when there is one
-				// (Officer.WithRaisedCap). An unreadable raise is the
-				// declared budget: the lower cap, so fail closed.
-				ob := o
-				if rr, ok := r.hq.(raisedCapReader); ok {
-					if c, err := rr.RaisedCapToday(ctx, o, r.now()); err != nil {
-						r.log.Printf("officers: %s: reading today's raised cap: %v — holding it to its declared daily_budget_usd this pass", o.ID, err)
-					} else {
-						ob = o.WithRaisedCap(c)
-					}
-				}
-				budget = ob.Budget.DailyUSD
-				spent, read, over = v, true, ob.OverBudget(v)
+				spent, read, over = v, true, o.OverBudget(stored, v)
 			}
 		}
 	}

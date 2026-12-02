@@ -152,17 +152,23 @@ for (const vp of [
       await expect(page.locator('#officer-needs-you')).toHaveAttribute('data-needs-count', '0');
       await expect(page.locator('#officer-needs-none')).toBeVisible();
 
-      // 4. What it did: the sent post, with a link to it, and the finished
-      // item's summary — newest first, ids behind the ⓘ only.
+      // 4. What it did, on the Activity tab: the sent post, with a link to
+      // it, and the finished item's summary — newest first, each a card whose
+      // detail holds the whole text and the link, ids behind the ⓘ only.
+      await page.locator('#officer-tabs-tab-activity').click();
+      await expect(page).toHaveURL(/[?&]tab=activity/);
       const tl = page.locator('#officer-timeline');
       const sent = tl.locator(`[data-timeline-draft="${ids.sent}"]`);
       await expect(sent.locator('[data-timeline-title]')).toHaveText('Posted on X');
-      await expect(sent.locator('[data-timeline-body]')).toHaveText(SENT_BODY);
-      await expect(sent.locator('[data-timeline-post-link]')).toHaveAttribute('href', `https://x.com/i/web/status/${SENT_REF}`);
-      await expect(tl.locator('[data-timeline-summary]', { hasText: DONE_SUMMARY })).toBeVisible();
+      await expect(tl.locator('[data-timeline-line]', { hasText: DONE_SUMMARY })).toBeVisible();
       await expect(tl).not.toContainText(SENT_REF, { useInnerText: true });
-      await sent.getByRole('button', { name: 'Details of this post' }).click();
+      await sent.locator('[data-timeline-card]').click();
+      const detail = page.locator('[data-officer-card-sheet]:popover-open');
+      await expect(detail.locator('[data-timeline-body]')).toHaveText(SENT_BODY);
+      await expect(detail.locator('[data-timeline-post-link]')).toHaveAttribute('href', `https://x.com/i/web/status/${SENT_REF}`);
+      await detail.getByRole('button', { name: 'Details of this post' }).click();
       await expect(page.locator(`[data-info-sheet]:popover-open [data-info-code]`)).toContainText(SENT_REF);
+      await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await noSidewaysScroll(page);
       await shoot(page, testInfo, `officer-needs-you-${vp.key}-after.png`);

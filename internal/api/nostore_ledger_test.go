@@ -87,6 +87,8 @@ var noStoreLiterals = map[string]string{
 	"staticHandler":             "a missing /static/ file (an edge must not keep a script's 404)",
 	"handleAgentChatLog":        "the chat-log partial",
 	"handleChiefChatContext":    "the chief chat's context chip",
+	"handleOfficerChatLog":      "an officer's chat-log partial (its Chat tab polls it)",
+	"handleContentEntryDetail":  "a content entry's detail sheet (its state and veto window move)",
 	"handleAsksDrafts":          "an ask's draft answers",
 	"handleAttentionAsker":      "a page's open asks",
 	"handleAttentionBadge":      "the Asks badge",

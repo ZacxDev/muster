@@ -159,9 +159,28 @@ repository, a connector or a host.
 
 ### An officer's page
 
-An officer's page is where you deal with it. From the top:
+An officer's page is where you deal with it. It uses the full width of the
+screen, as an agent's page does (on a phone, the screen less a 16px margin
+each side, and nothing scrolls the page sideways), and it has four tabs:
 
-**Its head** — its title, whether it is running and where, and **What it
+- **Overview** — its head card, then **Needs you**, **How it runs**, **Its
+  page**, its instances, **Technical details** and **Delete**.
+- **Content** — its content sets, each entry a card ([below](#content)).
+- **Activity** — everything it did, each row a card ([below](#activity)).
+- **Chat** — your chat with it ([Chat with it](#chat-with-it)).
+
+The tabs work as the Asks page's: tap one, use the arrow keys (Home and End
+too) or swipe sideways over the panel. The page remembers the tab you chose
+last, and the address carries it (`?tab=overview`, `content`, `activity` or
+`chat`), so a link or a reload opens that tab. A link that names a tab, a
+link into the activity feed (its filters and **Show more**), and the page
+you land on after a form all open their own tab whatever you chose last:
+after sending a chat message, deciding a chat card, the Chat tab; after a
+veto or a suspend, the Content tab; after anything else (instructions, the
+daily limit, Run now, a decision in Needs you), the Overview. A form the
+server refuses is drawn on the tab it was sent from, with the reason.
+
+**Its head card** — one card with its title and status; **What it
 does**: two or three sentences in plain words about what its instructions
 ask of it, written by the same small model as a session's focus
 (`scaledown/summarize`, or `MUSTER_FOCUS_MODEL`) on the owner's own
@@ -185,10 +204,19 @@ is kept to one paragraph of at most 600 characters (`officer_types.
 charter_summary`, the version it was written from, and the last attempt's
 error: migration `0194`).
 
-Right under the head, **Instructions** holds the full charter, collapsed (see
-below).
+What it **uses**, in plain words: where it runs (*On muster's own servers*,
+*On example-laptop*), the program its copies run (*Claude Code*: every
+officer is a Claude Code session) and its **model** (*Your account's
+default*, *Opus*, *Sonnet*, *Haiku*; a fixed model version reads as its
+family, *Opus, a fixed version*; an officer on one of your machines uses
+that machine's own default). Its id, the exact model and the technical
+where-it-runs line are behind the head's ⓘ.
 
-**Its page** — right after the Instructions, when the officer keeps one: the
+The same card shows its **Instructions**: the first lines of its charter.
+Tap them to open the whole text in place, with the editor (see below); a
+long text gets most of a phone's screen to read and change it in.
+
+**Its page** — after How it runs, when the officer keeps one: the
 newest version of the one page it publishes with `officer_page_publish`
 (a dashboard, a weekly summary, whatever its instructions ask for), shown in
 place, with **Open full page** for the whole view and its earlier versions.
@@ -222,10 +250,32 @@ decided right there:
   redrafts it. A refusal you rejected yourself is not listed (that was your
   decision), nor one older than 7 days.
 - **Its spend and run controls**: one bar, **$X of $Y today**, against its
-  daily budget. It turns **amber from 80%** and **red once held** (the budget
+  daily limit. Under the bar, **Daily limit: $Y** with **Edit**: its owner,
+  or a manager of its team, sets the most it may spend in a UTC day, from
+  $0 (no limit) to $1,000, and it applies from its next check, within a
+  minute. **Raising it, or setting 0 (no limit), needs a recent sign-in**:
+  any change that lets it spend more than its current limit — a higher
+  amount, 0, or going back to a higher declared one — asks "Confirm it's
+  you" (the same step-up as approving a draft) when the sign-in is older
+  than the step-up window, and a stale save is refused on the officer's
+  page and stores nothing. Lowering it needs no fresh sign-in. A limit
+  that cannot be read counts as a raise. A limit set here **takes precedence over the declared
+  `daily_budget_usd`** ([Daily budget and routine
+  batching](#daily-budget-and-routine-batching)), lower or higher, until
+  you choose **Go back to the declared $Y** (or **Remove the limit you
+  set**, for an officer that declares none). It is stored on the officer
+  (`officer_defs.daily_limit_usd`, migration `0205`), so it holds an officer
+  `MUSTER_OFFICERS` declares too, and a database-declared officer, which
+  declares no budget, gets one only here. The wake loop, the claim, a raise
+  and every page read the same limit (one rule, `Officer.DailyBudget`). A
+  change is in the audit log (`officer.daily_limit`; a team officer's in the
+  team's). An officer on one of your machines has none: its spend is not
+  counted there, so a limit would never be reached, and the page says so.
+  The bar It turns **amber from 80%** and **red once held** (the budget
   has stopped it, until the next UTC midnight). From 80% its **owner** also
-  sees **Raise today's limit to $M** — one more day's worth of its
-  `daily_budget_usd`, for the current UTC day only: it goes back at the next
+  sees **Raise today's limit to $M** — one more day's worth of its daily
+  limit (the one set here, else its `daily_budget_usd`), for the current
+  UTC day only: it goes back at the next
   00:00 UTC by itself (the raise is stored against that day,
   `officer_cap_raises`, so nothing has to clean it up). The next wake pass
   reads it, and a held officer resumes the work the budget held back. At
@@ -311,9 +361,9 @@ Every decision there is made only by your own signed-in browser: an
 officer's instance (or its machine's window) holds a token, never your
 sign-in, so nothing the officer does can approve its own work.
 
-**Chat with it** — talk to the officer like any agent: ask what it is
+**Chat** (its own tab) — talk to the officer like any agent: ask what it is
 doing, what waits on you, or to get something ready for you. It answers in
-the chat (reload to see a reply that is still coming). Each person has
+the chat, which updates by itself. Each person has
 their own chat with each officer (it follows the officer to whichever of its
 instances is running); a team's managers never read each
 other's. Details in [Chat with it](#chat-with-it).
@@ -321,9 +371,14 @@ other's. Details in [Chat with it](#chat-with-it).
 **How it runs** — what wakes it, in words, so you can see how it works
 without reading its settings:
 
-- **Its schedules**, each in plain words — *Weekdays at 09:00 UTC*, *Every
-  15 minutes*, *On the 1st of every month at 06:00 UTC* — with when it next
-  runs and when it last ran. A timetable the words cannot say exactly (a
+- **Its schedules**, by time: each time in plain words once — *Weekdays at
+  09:00 UTC*, *Every 15 minutes*, *On the 1st of every month at 06:00 UTC* —
+  with when it next runs, and under it what each schedule at that time does
+  and when it last ran. Two schedules that fire together are one time line,
+  not two rows that look the same. What a schedule does is said from its
+  own record: *Posts to Instagram* for one whose name or payload names a
+  venue (`pass-instagram`, `{"venue": "facebook"}`), *Its regular work* for
+  the wizard's `pass`, else its name as words (*Its weekly digest run*). A timetable the words cannot say exactly (a
   step that does not divide the hour evenly, a month restriction) reads *On
   a custom timetable (UTC)*. The raw cron is behind each one's ⓘ. Add and
   delete them here, as before. How many times its schedules woke it in the
@@ -338,6 +393,23 @@ without reading its settings:
   *Only its schedules wake it*. It also says when its chat on the page
   wakes it. Nothing here adds a trigger.
 
+#### Content
+
+The **Content** tab holds its [content sets](plugins.md), each a group with
+its title, its state and, when approved, **Suspend**. Each entry is a card:
+where it posts, when (the day, and the time of the officer's first schedule
+that posts there on or after that day, in the entry's own time zone: *Posts
+around Tue 15 Jan 2030, 17:30 CET*; a posted one, when it was posted), its
+state, the first lines of its text and its images. Tap a card for the
+whole entry: the full text, every image (each video as a link), its history
+(planned, the set approved, its images added, vetoed and why, approved for
+posting, posted, with **See the post** where muster can build the address)
+and **Veto** while it can still be stopped. It opens over the page; without
+JavaScript the card is a link to the same view as a page of its own
+(`GET /plugins/content-entries/{id}`). Only the entry's owner, or a manager
+of its team, can open it; anyone else gets the same "not found" as an entry
+that does not exist.
+
   Where an item came from is read from the item itself: an item one of its
   schedules queued records that schedule's name (`officer_items.
   schedule_name`, written by the schedule's fire alone, 0194 — kept when the
@@ -347,7 +419,9 @@ without reading its settings:
   you queued from the command line or a session carries origin owner; a
   plugin's message is a `plugin.*` kind.
 
-**Recent activity** — one feed, newest first, of everything it did and
+#### Activity
+
+**Activity** — one feed, newest first, of everything it did and
 everything that happened to it: work it finished (each item's kind and how
 it ended, with the officer's own summary) and work it is on now; what it
 sent (*Posted on X*, the text, and **See the post** where muster can build
@@ -365,7 +439,11 @@ conversation of the copy that did it. Work finished, sent, or done by your
 chief since your last visit is marked **new**; reading further back with Show
 more does not count as a visit. The ids muster keeps for an entry (item,
 draft, schedule, the post's reference) are behind its ⓘ. A type keeps its
-newest 50 instruction changes.
+newest 50 instruction changes. Each entry is a card — its kind (*Work*,
+*Schedule*, *Sent*, *Chief*, *Instructions*, or *Now* for work it is on), when,
+one line and its first lines of text — and tapping it opens its detail: the
+whole text or summary, where it came from, **See the post** and **Show
+session**, and the ⓘ.
 
 Below those: its instances (a machine instance's window opens its mirrored
 view) and its raw queue. The page does not
@@ -381,7 +459,13 @@ shared record of passes exists. Its other actions:
   whatever its queue holds.
 - **Edit settings** — the wizard's steps 2, 3, 5 and 6 on one form (schedules are on
   the page). It keeps a machine officer on its machine when that machine is
-  not connected right now (drawn selected, marked offline).
+  not connected right now (drawn selected, marked offline). Its **Model**
+  picker offers your account's default and the models a Claude Code session
+  offers anywhere in muster (Opus, Sonnet, Haiku), plus the officer's
+  current model if it is another (set through the admin API), so a save
+  never drops it; nothing else is accepted. The officer switches to it the
+  next time it starts. An officer on one of your machines uses that
+  machine's own default, so the save stores no model for it.
 - **Delete** — type its id to confirm. It goes with its queue, schedules and
   people, and its instances are stopped.
 
@@ -401,8 +485,12 @@ team's audit.
 
 ### Chat with it
 
-The **Chat with it** section of an officer's page is there for its owner
-(and a manager of its team) when it runs in pods. Your message goes to one
+The **Chat** tab of an officer's page is there for its owner
+(and a manager of its team) when it runs in pods. It draws the chat as
+every agent's chat is drawn (the same bubbles, a tool call as a chip you can
+open), and keeps it up to date with no reload: every few seconds while it is
+answering, and every 20 seconds while the tab is on screen. With no chat yet,
+it says what you can ask and shows the message box. Your message goes to one
 of its instances as a turn of **your** chat: a Claude Code session of its
 own beside the instance's queue work (the same kind of lane an HQ chat runs
 in), so the chat never waits for an item and an item never waits for the
@@ -455,7 +543,7 @@ the chief never approves anything ([chief.md](chief.md#your-officers)).
 ⚠ Limits: an officer that runs in a window on one of your machines
 (`"runtime": "host"`) is chatted with in that window, not here; a reply
 still coming shows as "Answering…" only on the replica that took the
-message.
+message (the reply itself appears on any replica once it is stored).
 
 ## ⚠ Before you declare one on a real deployment
 
@@ -1207,7 +1295,10 @@ enqueues as the owner):
 ```
 
 - **`daily_budget_usd`** (0–1000, 0 = no cap): the cap on what the officer
-  spends per UTC day, measured against its own `officer_llm_usage` rows for the
+  spends per UTC day — unless its owner (or a manager of its team) set a
+  **daily limit on its page**, which takes precedence until it is cleared
+  ([An officer's page](#an-officers-page)); that is also how a
+  database-declared officer gets one — measured against its own `officer_llm_usage` rows for the
   day, every pool and instance summed (what `muster officer usage` shows). Once
   the day's spend reaches it, the wake loop stops waking the officer and the
   claim refuses it new work (409 `over_budget`; claim-next skips such items)
@@ -1218,7 +1309,11 @@ enqueues as the owner):
   (`officer_items.origin = 'owner'`). Items from plugins, schedules and
   muster's own follow-ups wait for the next day. The owner is told once per
   UTC day, on the attention channel, when the cap is reached, and likewise
-  when the spend cannot be read (treated as spent for that pass).
+  when the spend cannot be read (treated as spent for that pass). When the
+  limit stored on its page cannot be read, an officer declared with a budget
+  is held for that pass (a lower limit may be stored); one declared with none
+  is not held, so a limit set on the page of such an officer is not enforced
+  for the passes that read fails.
 - The cap stops **wakes**; it does not end a turn. An instance holding a claim
   when the cap is reached finishes it, and the spend is only as fresh as the
   usage collector's last push (every 10 minutes), so the day's total can end up

@@ -337,7 +337,8 @@ func (s *Server) officerStateOf(ctx context.Context, o officers.Officer, want fu
 	}
 	if want("budget") {
 		now := s.officerNow()
-		budget, raised := s.officerBudgetOf(octx, o.Owner, o.ID, now)
+		bud := s.officerBudgetOf(octx, o.Owner, o.ID, now)
+		budget, raised := bud.today, bud.raised
 		spent, read := s.officerSpentToday(octx, o.Owner, o.ID, now)
 		b := map[string]any{"daily_budget_usd": budget, "raised_for_today": raised, "spent_today_usd": spent, "readable": read,
 			"note": "A chat with your owner never stops on the budget: it is counted, never held back."}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/cronspec"
@@ -40,6 +41,8 @@ import (
 //	POST /officers/{officer}/schedules          add or replace a schedule
 //	POST /officers/{officer}/schedules/{name}/delete
 //	POST /officers/{officer}/refusals/{item}/refile|drop   a refusal waiting on its owner (officer_needs_you.go)
+//	POST /officers/{officer}/daily-limit                   its daily spending limit (officer_daily_limit.go)
+//	GET  /officers/{officer}/chat-log                      its Chat tab's log, live (officer_chat_tab.go)
 //	POST /officers/{officer}/chat                          chat with it (officer_operator_chat.go)
 //	POST /officers/{officer}/chat/cards/{card}/approve|reject   a confirm card it asked for in the chat
 //
@@ -83,6 +86,8 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/mode", s.requireOperatorWrite(s.handleOfficerMode))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/run", s.requireOperatorWrite(s.handleOfficerRunNow))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/raise-cap", s.requireOperatorWrite(s.handleOfficerRaiseCap))
+	// Its daily spending limit, set on the page (officer_daily_limit.go).
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/daily-limit", s.requireOperatorWrite(s.handleOfficerDailyLimit))
 	// Its Instructions section's Save and Save and refresh (officer_page_charter.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter", s.requireOperatorWrite(s.handleOfficerCharter))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/delete", s.requireOperatorWrite(s.handleOfficerDeletePage))
@@ -92,6 +97,7 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/refusals/{item}/drop", s.requireOperatorWrite(s.handleOfficerRefusalDrop))
 	// Chat with it, and its confirm cards (officer_operator_chat.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat", s.requireOperatorWrite(s.handleOfficerChat))
+	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-log", s.requireSession(s.handleOfficerChatLog))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/approve", s.requireOperatorWrite(s.handleOfficerChatCardApprove))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/reject", s.requireOperatorWrite(s.handleOfficerChatCardReject))
 }
@@ -363,7 +369,7 @@ func plainNotRunning(v declaredOfficerView) string {
 // officerHeadSheet is the officer head's ⓘ: its id, the technical
 // where-it-runs line and, when it does not run, the server's own reason.
 func officerHeadSheet(v declaredOfficerView) ui.InfoSheet {
-	code := "officer " + v.ID + " · runs " + whereItRuns(v)
+	code := "officer " + v.ID + " · runs " + whereItRuns(v) + officerModelSheetCode(v)
 	if v.Repo != "" {
 		code += " · in " + v.Repo
 	} else if v.ManagedBy != managedByDef {
@@ -750,9 +756,30 @@ type formValues struct {
 	// capabilities.
 	Policy json.RawMessage
 	// Kept is the stored declaration (edit only): the fields the form does
-	// not show — max instances, idle, poll, model — are replaced with their
-	// stored values, never reset to the defaults by a save.
+	// not show — max instances, idle, poll — are replaced with their stored
+	// values, never reset to the defaults by a save.
 	Kept *officers.Declaration
+	// Model is the model picked (edit only: officerModelChoices); ModelShown
+	// that the form drew the picker, so a form without it keeps the stored
+	// model.
+	Model      string
+	ModelShown bool
+}
+
+// editModelShownField marks an edit form that drew the model picker.
+const editModelShownField = "model_shown"
+
+// officerModelChoices are the models the edit form offers an officer, in
+// order: the account's default (""), then THE list a Claude Code session's
+// picker offers (agents.ClaudeCodeModels: aliases, so a model release needs
+// no muster release) — and the officer's stored model when it is none of
+// those (a full id set through the API), so a save never drops it.
+func officerModelChoices(stored string) []string {
+	out := append([]string{""}, agents.ClaudeCodeModels...)
+	if stored != "" && !slices.Contains(out, stored) {
+		out = append(out, stored)
+	}
+	return out
 }
 
 // schedulePresets are the wizard's named schedules (cron, UTC). Their words
@@ -825,7 +852,7 @@ func readForm(r *http.Request) formValues {
 		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), Repo: strings.TrimSpace(r.FormValue("repo")),
 		Wake: r.FormValue("wake"), Preset: r.FormValue("schedule_preset"), Cron: strings.TrimSpace(r.FormValue("cron")),
 		Caps: r.Form["cap"], Connectors: r.FormValue("connectors"), ReadRepos: r.FormValue("read_repos"), Mode: r.FormValue("mode"),
-		ModeWas: r.FormValue(editModeWasField)}
+		ModeWas: r.FormValue(editModeWasField), Model: strings.TrimSpace(r.FormValue("model")), ModelShown: r.FormValue(editModelShownField) == "1"}
 	for _, v := range r.Form["escalate_to"] {
 		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
 			f.Escalate = append(f.Escalate, id)
@@ -951,6 +978,23 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 			in.PollInterval = k.PollInterval.String()
 		}
 	}
+	// The model: what the picker chose, only among the models it offers
+	// (officerModelChoices); a machine of yours runs its own default, so a
+	// host officer takes none.
+	if edit && f.ModelShown {
+		stored := ""
+		if f.Kept != nil {
+			stored = f.Kept.Model
+		}
+		switch {
+		case runtime == officers.RuntimeHost:
+			in.Model = ""
+		case !slices.Contains(officerModelChoices(stored), f.Model):
+			errs["model"] = "Choose one of the models offered."
+		default:
+			in.Model = f.Model
+		}
+	}
 	pol, err := policyWith(f.Policy, f.Caps)
 	if err != nil {
 		errs["cap"] = "Its stored policy is not JSON this form can keep; change it with `muster officer type put`."
@@ -993,7 +1037,7 @@ func officerFieldErrs(err error) (fieldErrs, string) {
 		case field == "escalate_to":
 		case field == "policy":
 			field = "cap" // the policy is the permissions step's boxes
-		case field == "idle_scale_to_zero_after", field == "poll_interval", field == "max_instances", field == "model":
+		case field == "idle_scale_to_zero_after", field == "poll_interval", field == "max_instances":
 			top = f.Err.Error()
 			continue
 		}
@@ -1138,7 +1182,7 @@ func stepOfField(field string) int {
 	switch field {
 	case "name", "id", "charter", "owner":
 		return 2
-	case "runtime", "host", "repo":
+	case "runtime", "host", "repo", "model":
 		return 3
 	case "wake", "cron":
 		return 4
@@ -1286,6 +1330,9 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	// 3. where
 	section(3, wizardSteps[2])
 	b.WriteString(s.runtimeChoices(fp))
+	if fp.edit {
+		b.WriteString(officerModelPickerHTML(f, errs))
+	}
 	b.WriteString(`<label for="officer-repo" class="text-sm font-medium text-fg">Repository <span class="font-normal text-fg2">(optional)</span></label>
 <p class="text-xs text-fg2">owner/name of a repository it works in. Without one, each instance starts in an empty scratch directory of its own.</p>
 <input id="officer-repo" name="repo" value="` + esc(f.Repo) + `" class="` + adminInput + `" placeholder="example-org/example-repo"` + describedBy(errs, "repo") + `>` + fieldErrNode(errs, "repo"))
@@ -1666,7 +1713,7 @@ func joinQuery(sc officerScope, q string) string {
 func (s *Server) declaredFormOf(ctx context.Context, owner int64, row builtin.DeclaredRow) (formValues, error) {
 	f := formValues{Name: row.TypeName, Runtime: row.Fields.Runtime, Host: row.Fields.Host, Repo: row.Fields.Repo,
 		Connectors: strings.Join(row.Fields.Connectors, ", "), ReadRepos: strings.Join(row.Fields.ReadRepos, ", "),
-		Escalate: row.EscalateTo, Mode: row.Mode, ModeWas: row.Mode, Paused: !row.Enabled, Kept: &row.Fields}
+		Escalate: row.EscalateTo, Mode: row.Mode, ModeWas: row.Mode, Paused: !row.Enabled, Kept: &row.Fields, Model: row.Fields.Model}
 	t, err := s.officerStore.GetType(ctx, owner, row.TypeKey)
 	if err != nil {
 		return formValues{}, fmt.Errorf("officers: read officer %s's type %s: %w", row.Officer, row.TypeKey, err)
@@ -2036,6 +2083,9 @@ func officerPageNotice(code string) (string, bool) {
 	if n, ok := charterNotices[code]; ok {
 		return n, true
 	}
+	if n, ok := dailyLimitNotices[code]; ok {
+		return n, true
+	}
 	if n, ok := composerNotices[code]; ok && strings.HasPrefix(code, "ask-") {
 		return n.text, true
 	}
@@ -2059,29 +2109,27 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	name := ui.OfficerPlainName(v.Name, v.ID)
 	writable := sc.Manage && v.ManagedBy == officers.ManagedByDB
 	builtinBackend := v.Backend == officers.BackendBuiltin
-	var b strings.Builder
-	b.WriteString(problemNode(problem))
+	var top strings.Builder
+	top.WriteString(problemNode(problem))
 	if n, ok := officerPageNotice(r.URL.Query().Get("notice")); ok && problem == "" {
-		b.WriteString(`<p role="status" class="rounded-lg bg-s2 px-3 py-2 text-sm text-fg" id="officer-notice">` + esc(n) + `</p>`)
+		top.WriteString(`<p role="status" class="rounded-lg bg-s2 px-3 py-2 text-sm text-fg" id="officer-notice">` + esc(n) + `</p>`)
 	}
-	// The head: who, where, how it is.
-	b.WriteString(`<section class="` + adminCard + `" id="officer-head" data-officer="` + esc(v.ID) + `" data-managed-by="` + v.ManagedBy + `">
+
+	// ---- Overview ----
+	var b strings.Builder
+	b.WriteString(`<div class="` + ui.OfficerOverviewGridClass + `">`)
+	// THE HEAD CARD: who, how it is, what it does, its instructions (a
+	// preview that opens the editor) and what it uses — one card.
+	b.WriteString(`<section class="` + adminCard + ` ` + ui.OfficerSpanClass + `" id="officer-head" data-officer="` + esc(v.ID) + `" data-managed-by="` + v.ManagedBy + `">
 <p class="text-xs"><a href="` + officersPagePath + `" class="text-fg2 underline-offset-2 hover:underline">← Officers</a></p>
-<div class="flex flex-wrap items-center gap-2"><h1 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(name) + `</h1>` + statusChip(status) + `</div>
+<div class="flex flex-wrap items-center gap-2"><h1 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(name) + `</h1>` + statusChip(status) +
+		ui.InfoSheetHTML(officerHeadSheet(v)) + `</div>
 `)
-	// 🔴 THE TOP LAYER IS PLAIN WORDS (the operator rule): where it runs and,
-	// when it does not, why — in a sentence. Its id, the technical
-	// where-it-runs line and the server's own reason (which names settings)
-	// are behind the ⓘ (officerHeadSheet).
-	plain := ""
-	if sc.Team {
-		plain = sc.Name + "'s · "
-	}
-	plain += "runs " + plainWhere(v)
-	b.WriteString(`<div class="flex items-center gap-1"><p class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>` + esc(plain) + `</p>` +
-		ui.InfoSheetHTML(officerHeadSheet(v)) + `</div>`)
-	// What it does: its charter's summary in plain words (charter_summary.go),
-	// its full charter in the Instructions block right below the head.
+	// 🔴 THE TOP LAYER IS PLAIN WORDS (the operator rule): where it runs, its
+	// harness and its model in a sentence each; its id, the technical
+	// where-it-runs line, its model id and the server's own reason (which
+	// names settings) are behind the ⓘ (officerHeadSheet).
+	// What it does: its charter's summary in plain words (charter_summary.go).
 	charter, charterOK := s.officerCharterOf(ctx, sc, v)
 	if charterOK {
 		b.WriteString(charterHeadHTML(charter, charterSummaryState(charter, s.canSummarizeFor(ctx, sc.Owner))))
@@ -2089,16 +2137,15 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	if !v.Running && v.Reason != "" {
 		b.WriteString(`<p class="text-sm text-st-error-fg" id="officer-reason">Not running: ` + esc(plainNotRunning(v)) + `</p>`)
 	}
+	b.WriteString(officerUsesHTML(sc, v))
 	switch v.ManagedBy {
 	case officers.ManagedByEnv:
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">Its setup comes from this server's own settings, so it is changed there, not here. Its decisions, Run now and Pause still work here.</p>`)
 	case managedByDef:
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">It has instructions but nowhere to run yet, so muster does not start it.</p>`)
 	}
-	// 🔴 NO MACHINE-USER WARNING HERE, AND NO SHADOW / LIVE BUTTON (the operator:
-	// "we can drop the alert that's saying on one of your
-	// machines it runs as the machines user … We can also remove the switch
-	// to shadow button"). The warning stays where the choice is made — the
+	// 🔴 NO MACHINE-USER WARNING HERE, AND NO SHADOW / LIVE BUTTON (the
+	// operator's decision): the warning stays where the choice is made — the
 	// setup wizard's host step (officerFormPage, hostRiskLine) — and Shadow
 	// stays a setting of the API, the edit form and MUSTER_OFFICERS
 	// (POST /officers/{id}/mode still answers). Run now and Pause / Resume
@@ -2109,17 +2156,13 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	} else if v.ManagedBy == officers.ManagedByDB {
 		b.WriteString(`<p class="text-sm text-fg2">` + esc(TeamOfficerManagerOnly) + `</p>`)
 	}
-	b.WriteString(`</section>`)
-	// Its Instructions: the full charter, collapsed, with the editor — what
-	// it was told, which version it read (officer_page_charter.go).
+	// Its Instructions: a preview that opens to the full charter and its
+	// editor — what it was told, which version it read
+	// (officer_page_charter.go).
 	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
-	// Its page: the newest version of the one page it publishes
-	// (officer_page.go), right below what it was told — nothing when it has
-	// published none.
-	b.WriteString(s.officerPageHTML(ctx, sc, v))
+	b.WriteString(`</section>`)
 
-	// Needs you (officer_needs_you.go), then How it runs, its chat and its
-	// Recent activity.
+	// Needs you (officer_needs_you.go), then How it runs and its page.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
 	needs := s.officerNeedsOf(ctx, s.readNeeds(ctx), sc.Owner, v.ID, builtinBackend)
 	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
@@ -2128,50 +2171,19 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		// answer box — once, after them (ui/dictate.go).
 		b.WriteString(ui.DictateScriptHTML(s.dictatePath()))
 	}
-	// Chat with it (officer_operator_chat.go), right below what waits on
-	// the person: its confirm cards are decisions too. How it runs
-	// (officer_how_it_runs.go) comes first, and says the chat wakes it too.
-	chat := s.officerChatHTML(r, sc, v)
+	chatOn := s.officerChatAvailable(sc, v) && s.officerRT != nil
 	if builtinBackend {
-		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chat != ""))
-		// Its approved content sets (content_sets_ui.go).
-		b.WriteString(s.officerContentHTML(ctx, sc, v.ID))
+		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
+		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn))
 	}
-	b.WriteString(chat)
-	if len(needs.drafts) > 0 || officerChatHasOpenCard(chat) {
-		// The Approve's "Confirm it's you" dialog and form script — the Asks
-		// page's own (draftStepUpHTML); the server checks it either way.
-		b.WriteString(s.draftStepUpHTML(r))
-	}
-	// 🔴 THE LOOK IS RECORDED ONLY WHEN THE PAGE IS DRAWN FOR A GET: a refusal
-	// re-drawn after a POST is not the person reading what it did.
-	// …nor is a Show more of its feed (?activity_before=): the person is
-	// reading further back, not looking again.
-	// It still READS the last look (LastSeen), so an older entry is not
-	// marked new: only an unknown look (nil) marks everything new.
-	feed := feedQueryOf(r)
-	var seen *time.Time
-	switch {
-	case builtinBackend && r.Method == http.MethodGet && code == http.StatusOK && feed.before.IsZero():
-		prev, err := s.officerStore.MarkSeen(ctx, sc.Owner, v.ID, s.officerNow())
-		if err != nil {
-			s.logger.Printf("officers: record user %d's look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
-		}
-		seen = prev
-	case builtinBackend && !feed.before.IsZero():
-		last, err := s.officerStore.LastSeen(ctx, sc.Owner, v.ID)
-		if err != nil {
-			s.logger.Printf("officers: read user %d's last look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
-		}
-		seen = last
-	}
-	b.WriteString(s.timelineHTML(ctx, sc, v, seen, feed))
-
+	// Its page: the newest version of the one page it publishes
+	// (officer_page.go) — nothing when it has published none.
+	b.WriteString(s.officerPageHTML(ctx, sc, v))
 	// The instances.
 	b.WriteString(s.officerInstances(ctx, sc, v))
 
-	// The raw queue: what What it did says in words, in the store's own terms
-	// — behind a closed Technical details, never in the top layer.
+	// The raw queue: what the Activity tab says in words, in the store's own
+	// terms — behind a closed Technical details, never in the top layer.
 	b.WriteString(`<details class="` + adminCard + `" id="officer-technical"><summary class="cursor-pointer text-base font-semibold text-fg">Technical details</summary>`)
 	if builtinBackend {
 		items, err := s.officerItems(ctx, sc.Owner, v.ID, 50)
@@ -2220,7 +2232,61 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 <input id="officer-delete-confirm" name="confirm" autocomplete="off" class="` + adminInput + `">
 <button type="submit" class="press min-h-[44px] rounded-md bg-danger px-3 py-2 text-base font-semibold text-on-danger">Delete officer</button></form></section>`)
 	}
-	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`, navWide)
+	b.WriteString(`</div>`)
+
+	// ---- Content ----
+	content := ""
+	switch {
+	case builtinBackend:
+		content = s.officerContentHTML(ctx, sc, v.ID)
+	default:
+		content = `<p class="text-sm text-fg2" id="officer-content-none">Its content is kept in its HQ.</p>`
+	}
+
+	// ---- Activity ----
+	// 🔴 THE LOOK IS RECORDED ONLY WHEN THE PAGE IS DRAWN FOR A GET: a refusal
+	// re-drawn after a POST is not the person reading what it did.
+	// …nor is a Show more of its feed (?activity_before=): the person is
+	// reading further back, not looking again.
+	// It still READS the last look (LastSeen), so an older entry is not
+	// marked new: only an unknown look (nil) marks everything new.
+	feed := feedQueryOf(r)
+	var seen *time.Time
+	switch {
+	case builtinBackend && r.Method == http.MethodGet && code == http.StatusOK && feed.before.IsZero():
+		prev, err := s.officerStore.MarkSeen(ctx, sc.Owner, v.ID, s.officerNow())
+		if err != nil {
+			s.logger.Printf("officers: record user %d's look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
+		}
+		seen = prev
+	case builtinBackend && !feed.before.IsZero():
+		last, err := s.officerStore.LastSeen(ctx, sc.Owner, v.ID)
+		if err != nil {
+			s.logger.Printf("officers: read user %d's last look at %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
+		}
+		seen = last
+	}
+	activity := s.timelineHTML(ctx, sc, v, seen, feed)
+
+	// ---- Chat ----
+	chat := s.officerChatTabHTML(r, sc, v)
+
+	var page strings.Builder
+	page.WriteString(top.String())
+	page.WriteString(officerTabsHTML(r, map[string]string{officerTabOverview: b.String(), officerTabContent: content,
+		officerTabActivity: activity, officerTabChat: chat}))
+	switch {
+	case len(needs.drafts) > 0 || chatOn:
+		// The Approve's "Confirm it's you" dialog and form script — the Asks
+		// page's own (draftStepUpHTML), for a draft in Needs you and a confirm
+		// card in the chat; the server checks it either way. The daily
+		// limit's forms carry their own sentence (data-step-up-why).
+		page.WriteString(s.draftStepUpHTML(r))
+	case dailyLimitEditable(ctx, sc, v):
+		// The same dialog for a raise of the daily limit alone.
+		page.WriteString(s.stepUpFormsHTML(r, DailyLimitStepUpWhy()))
+	}
+	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`, navFull)
 }
 
 // truncateRunes is v cut to n runes, with an ellipsis when cut.

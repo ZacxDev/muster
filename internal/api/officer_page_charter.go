@@ -97,21 +97,69 @@ func charterDraftFrom(ctx context.Context) (charterDraft, bool) {
 	return d, ok
 }
 
-// charterSectionHTML is the Instructions section for officer v, whose
-// charter is c; editable draws the editor (a person who may change it), and
-// draft, when set, is a refused Save: its text in the editor, its problem
-// beside it, and the editor open.
+// charterPreviewLines and charterPreviewRunes bound the instructions'
+// preview on the head card: its first lines, also clamped by CSS
+// (ui.OfficerPreviewClass), so a long first line cannot fill the card.
+const (
+	charterPreviewLines = 4
+	charterPreviewRunes = 360
+)
+
+// charterPreview is text's first charterPreviewLines lines, at most
+// charterPreviewRunes runes, with an ellipsis when cut.
+func charterPreview(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	cut := len(lines) > charterPreviewLines
+	if cut {
+		lines = lines[:charterPreviewLines]
+	}
+	out := strings.Join(lines, "\n")
+	if r := []rune(out); len(r) > charterPreviewRunes {
+		return string(r[:charterPreviewRunes]) + "…"
+	}
+	if cut {
+		return out + "…"
+	}
+	return out
+}
+
+// charterSectionHTML is the Instructions block of officer v's head card,
+// whose charter is c: a PREVIEW (its first lines, clamped) that opens — in
+// place, so a long text has the whole column — to the full instructions:
+// which version it read and who shares them, and for a person who may change
+// them (editable) the editor with Save and Save and refresh; read-only text
+// for anyone else. draft, when set, is a refused Save: its text in the
+// editor, its problem beside it, and the block open. A stale officer opens
+// it too (the line that says so is inside).
 func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft) string {
 	esc := html.EscapeString
 	read := charterReadOf(c, v.Instances)
 	stale := read.any && read.min < c.Version
 	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
+	b.WriteString(`<section class="flex min-w-0 flex-col gap-2 border-t border-line pt-3" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
 		`" data-charter-read="` + strconv.Itoa(read.min) + `" data-charter-stale="` + strconv.FormatBool(stale) + `">
-<div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Instructions</h2>` +
-		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span>` +
-		ui.InfoSheetHTML(charterSheet(v, c)) + `</div>
 `)
+	open := ""
+	text, problem := c.Text, ""
+	if stale {
+		open = " open"
+	}
+	if draft != nil && editable {
+		open, text, problem = " open", draft.text, draft.problem
+	}
+	cue := "Read or change them"
+	if !editable {
+		cue = "Read them"
+	}
+	// The summary IS the preview: a tap anywhere on it opens the whole.
+	b.WriteString(`<details class="group flex min-w-0 flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerCharterSummaryClass + `" data-charter-open>` +
+		`<span class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
+		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span></span>` +
+		`<span class="` + ui.OfficerPreviewClass + ` ` + ui.OfficerOpenHiddenClass + `" data-charter-preview>` + esc(charterPreview(c.Text)) + `</span>` +
+		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
+		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenShownClass + `">Close</span></summary>
+`)
+	b.WriteString(`<div class="flex items-start gap-1"><div class="flex min-w-0 flex-1 flex-col gap-2">`)
 	switch {
 	case stale:
 		b.WriteString(`<p class="` + ui.OfficerStaleClass + `" data-charter-stale-line>It is still working from version ` + strconv.Itoa(read.min) +
@@ -127,25 +175,14 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	} else {
 		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="1">Every copy of this officer works from these instructions.</p>`)
 	}
+	b.WriteString(`</div>` + ui.InfoSheetHTML(charterSheet(v, c)) + `</div>`)
 	if !editable {
-		// 🔴 COLLAPSED FOR A READER TOO: a charter is up to 32768 characters,
-		// and the head's summary says what it does.
-		b.WriteString(`<details class="flex flex-col gap-3" data-charter-body><summary class="` + ui.OfficerDisclosureClass + `">Read them</summary>` +
-			`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
+		b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
 		return b.String()
 	}
-	open := ""
-	text, problem := c.Text, ""
-	if stale {
-		open = " open"
-	}
-	if draft != nil {
-		open, text, problem = " open", draft.text, draft.problem
-	}
-	b.WriteString(`<details class="flex flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerDisclosureClass + `">Read or change them</summary>
-<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/charter") + `" class="flex flex-col gap-3" data-charter-form>` + sc.ownerField() + `
+	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/charter") + `" class="flex flex-col gap-3" data-charter-form>` + sc.ownerField() + `
 <label for="officer-charter-text" class="text-sm font-medium text-fg">Its standing instructions</label>` + charterProblemHTML(problem) + `
-<textarea id="officer-charter-text" name="charter" rows="8" required maxlength="` + strconv.Itoa(builtin.MaxCharterRunes) + `" class="` + ui.OfficerCharterInputClass + `" data-charter-input>` + esc(text) + `</textarea>
+<textarea id="officer-charter-text" name="charter" rows="16" required maxlength="` + strconv.Itoa(builtin.MaxCharterRunes) + `" class="` + ui.OfficerCharterEditorClass + `" data-charter-input>` + esc(text) + `</textarea>
 <div class="` + ui.OfficerButtonRowClass + `">` +
 		`<button type="submit" name="refresh" value="1" class="` + adminButton + ` ` + ui.OfficerRowButtonClass + `" data-charter-save-refresh>Save and refresh</button>` +
 		`<button type="submit" class="` + adminQuiet + ` ` + ui.OfficerRowButtonClass + `" data-charter-save>Save</button></div>

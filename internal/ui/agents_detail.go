@@ -115,7 +115,15 @@ const (
 	// view (view_chief.go): the chief's chat about that session, log only — no
 	// form, no drawer — served by internal/api handleViewChiefLog.
 	ChatSurfaceViewStrip ChatSurface = "view-strip"
+	// ChatSurfaceOfficer is an officer page's Chat tab (internal/api
+	// officer_chat_tab.go): a person's chat with the officer, log only — its
+	// composer is the page's own form, which posts through the officer's chat
+	// lane — with its own empty line (OfficerChatEmpty).
+	ChatSurfaceOfficer ChatSurface = "officer"
 )
+
+// OfficerChatEmpty is an officer's empty chat (ChatSurfaceOfficer).
+const OfficerChatEmpty = "Ask it what it is doing, what waits on you, or to get something ready for you to approve. It answers here, and it can read and act on its own work."
 
 // AgentDetailView is the data the agent detail page renders.
 type AgentDetailView struct {
@@ -1744,8 +1752,11 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// The chief panel keeps chiefIntro() (its own, richer copy) and the
 		// provisioning row below owns the still-coming-up case, so neither is
 		// doubled up.
-		g.If(v.Surface != ChatSurfaceChiefPanel && v.Surface != ChatSurfaceViewStrip && len(msgs) == 0 && !chatIsProvisioning(v.Status),
+		g.If(v.Surface != ChatSurfaceChiefPanel && v.Surface != ChatSurfaceViewStrip && v.Surface != ChatSurfaceOfficer && len(msgs) == 0 && !chatIsProvisioning(v.Status),
 			chatEmptyState()),
+		// An officer's chat with nothing in it yet: what to ask it.
+		g.If(v.Surface == ChatSurfaceOfficer && len(msgs) == 0,
+			P(g.Attr("data-chat-empty", ""), Class("text-sm text-fg2"), g.Text(OfficerChatEmpty))),
 		// The view's chief strip with nothing in it yet: one line, not the
 		// page's tall empty state.
 		g.If(v.Surface == ChatSurfaceViewStrip && len(msgs) == 0,

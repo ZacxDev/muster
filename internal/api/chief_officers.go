@@ -617,7 +617,7 @@ func (s *Server) toolChiefOfficerControl(ctx context.Context, a agents.Agent, in
 		// cap holds it even if the budget is spent while it waits — and the
 		// owner's page Run now keeps getting past the cap.
 		now := s.officerNow()
-		if budget, _ := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now); budget > 0 {
+		if budget := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now).today; budget > 0 {
 			if spent, read := s.officerSpentToday(t.octx, t.sc.Owner, t.view.ID, now); !read || spent >= budget {
 				return toolErr("its daily budget is spent ($%.2f of $%.2f), so you cannot run it now: your owner can, or can raise its cap for today, on the officer's page", spent, budget)
 			}
@@ -889,14 +889,14 @@ func chiefActionWords(e users.AuditEntry) string {
 func chiefActionEntryHTML(e users.AuditEntry, fresh bool) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(e.ID, 10)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="chief" data-timeline-chief="` + esc(strings.TrimPrefix(e.Action, users.ChiefOfficerActionPrefix)) + `">` +
-		entryHead(chiefActionWords(e), e.At, fresh))
+	c := activityCard{id: "chief-" + id, attrs: `data-timeline-entry="chief" data-timeline-chief="` + esc(strings.TrimPrefix(e.Action, users.ChiefOfficerActionPrefix)) + `"`,
+		kind: "Chief", title: chiefActionWords(e), at: e.At, fresh: fresh}
 	if text, _ := e.Detail["text"].(string); text != "" {
-		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(text) + `</p>`)
+		c.summary = text
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(text) + `</p>`
 	}
 	agent, _ := e.Detail["chief_agent"].(string)
-	b.WriteString(`<div class="flex justify-end">` + ui.InfoSheetHTML(ui.InfoSheet{ID: "timeline-chief-" + id + "-info", Label: "Details of this entry", Heading: "Details",
-		Lead: "What muster records for it:", Code: e.Action + " · audit " + id + " · agent " + agent + " · via " + e.Via}) + `</div></li>`)
-	return b.String()
+	c.sheet = ui.InfoSheet{ID: "timeline-chief-" + id + "-info", Label: "Details of this entry", Heading: "Details",
+		Lead: "What muster records for it:", Code: e.Action + " · audit " + id + " · agent " + agent + " · via " + e.Via}
+	return activityCardHTML(c)
 }

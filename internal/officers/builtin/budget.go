@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -99,34 +100,52 @@ func (b *Backend) SpentToday(ctx context.Context, now time.Time) (float64, error
 }
 
 // budgetGate is what a claim at now may take under the officer's daily
-// budget: held is true when the budget is spent OR the spend cannot be read
-// (unreadable) — then only an item that bypasses the budget (its owner's,
+// budget: held is true when the budget is spent OR the spend — or the cap
+// stored over the declared one (the page's limit, today's raise) — cannot be
+// read (unreadable); then only an item that bypasses the budget (its owner's,
 // non-routine) is claimable, so an instance woken for its owner's item can
 // still take it while nothing else is handed out (fail closed for everything
 // the cap holds back, never for the owner). An officer with no budget reads
-// nothing and holds nothing.
+// no spend and holds nothing — and an unreadable stored cap holds only an
+// officer DECLARED with a budget (officers.Officer.UnreadableCapHolds).
+//
+// 🔴 THE CAP IS officers.Officer.DailyBudget over what is stored (dailyCap),
+// never the declared daily_budget_usd read alone: a limit set on the page
+// lower than the declared one is the one the claim holds it to.
 //
 // 🔴 READ BEFORE THE CLAIM'S TRANSACTION, NEVER IN IT: a failed statement
 // aborts a Postgres transaction, so a spend read that failed inside it would
 // fail the claim itself instead of narrowing it.
-func (b *Backend) budgetGate(ctx context.Context, now time.Time) (held, unreadable bool, spent float64) {
-	if b.officer.Budget.DailyUSD <= 0 {
-		return false, false, 0
+func (b *Backend) budgetGate(ctx context.Context, now time.Time) budgetHold {
+	o := b.officer
+	c, err := dailyCap(b.scope(ctx), b.store.pool, o.Owner, o.ID, now)
+	if err == nil && b.faultCapRead {
+		err = errors.New("fault: the stored cap read failed")
 	}
-	if b.faultSpendRead {
-		return true, true, 0
+	if err != nil {
+		// Held only when it is declared with a budget
+		// (officers.Officer.UnreadableCapHolds, the wake loop's rule too).
+		if !o.UnreadableCapHolds() {
+			return budgetHold{}
+		}
+		return budgetHold{held: true, unreadable: true, budget: o.DailyBudget(officers.DailyCap{})}
+	}
+	budget := o.DailyBudget(c)
+	if budget <= 0 {
+		return budgetHold{}
 	}
 	spent, err := b.spentToday(b.scope(ctx), b.store.pool, now)
-	if err != nil {
-		return true, true, 0
+	if err != nil || b.faultSpendRead {
+		return budgetHold{held: true, unreadable: true, budget: budget}
 	}
-	// The owner's raise for today (cap_raise.go); an unreadable raise is the
-	// declared budget, the lower cap (fail closed).
-	o := b.officer
-	if c, err := raisedCap(b.scope(ctx), b.store.pool, o.Owner, o.ID, now); err == nil {
-		o = o.WithRaisedCap(c)
-	}
-	return o.OverBudget(spent), false, spent
+	return budgetHold{held: o.OverBudget(c, spent), spent: spent, budget: budget}
+}
+
+// budgetHold is budgetGate's answer: whether the claim is held, whether
+// because something could not be read, the spend read and the cap.
+type budgetHold struct {
+	held, unreadable bool
+	spent, budget    float64
 }
 
 // overBudgetClaimable narrows claim-next's `claimable` for an officer over
@@ -136,13 +155,13 @@ const overBudgetClaimable = ` AND origin = '` + officers.OriginOwner + `' AND NO
 
 // overBudgetRefusal is the claim's 409 for an item a spent (or unreadable)
 // budget holds back.
-func overBudgetRefusal(o officers.Officer, unreadable bool, spent float64, now time.Time) error {
-	if unreadable {
+func overBudgetRefusal(h budgetHold, now time.Time) error {
+	if h.unreadable {
 		return refuse(409, "over_budget", "the officer's spend for its daily budget cannot be read: only its owner's own non-routine items are claimable until it can",
-			map[string]any{"daily_budget_usd": o.Budget.DailyUSD, "spend_unreadable": true})
+			map[string]any{"daily_budget_usd": h.budget, "spend_unreadable": true})
 	}
 	return refuse(409, "over_budget", "the officer's daily budget is spent: only its owner's own non-routine items are claimable until it resets",
-		map[string]any{"spent_usd": spent, "daily_budget_usd": o.Budget.DailyUSD, "resets_at": officers.CapResetAt(now)})
+		map[string]any{"spent_usd": h.spent, "daily_budget_usd": h.budget, "resets_at": officers.CapResetAt(now)})
 }
 
 // asItem is the part of it the budget rules read.

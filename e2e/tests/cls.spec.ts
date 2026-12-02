@@ -111,6 +111,10 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /officers/new': { where: 'signed-in', url: '/officers/new', ready: '#officer-form input[name=template][value=blank]' },
   'GET /officers/{officer}': { where: 'signed-in', url: 'OFFICER', ready: '#officer-head h1' },
   'GET /officers/{officer}/edit': { where: 'signed-in', url: 'OFFICER_EDIT', ready: '#officer-form #officer-charter' },
+  // One content entry's page (content_entry_detail.go: what a Content tab card
+  // opens; its own page without htmx). CONTENT_ENTRY: one seeded under that
+  // officer by pluginfix contententry for the measurement.
+  'GET /plugins/content-entries/{id}': { where: 'signed-in', url: 'CONTENT_ENTRY', ready: '[data-content-detail]' },
   // Account → Teams (account_teams.go, team sharing phase 2b.1): the admin's
   // teams and each one's notify switch, or the empty state when it has none.
   'GET /account/teams': { where: 'signed-in', url: '/account/teams', ready: ':is(#account-teams li, #account-teams-none)' },
@@ -207,6 +211,7 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /pages/{id}/versions/{v}/assets/{asset}': 'a file download (an author\'s image or video the owner\'s view hands its frame)',
   'GET /pages/{id}/card': 'a page card fragment the chat\'s live stream fetches and inserts (no document of its own)',
   'GET /pages/{id}/switcher': 'the page view\'s switcher cards, a fragment its shell fetches and inserts (no document of its own)',
+  'GET /officers/{officer}/chat-log': 'an HTML fragment (an officer\'s Chat tab log, polled into the tab; no document of its own)',
   'GET /pages/{id}/responses/{rid}/raw': 'a file download (one response\'s stored form, an admin\'s raw ⓘ)',
   'GET /s/{token}': 'measured in pages.spec.ts (a stranger\'s shell)',
   'GET /s/{token}/content': 'the sandboxed content document the shell frames',
@@ -841,6 +846,8 @@ const signedComposeEnv = {
   MUSTER_E2E_GOTRUE_SITE: signedURL,
   MUSTER_E2E_GOTRUE_PASSKEYS: 'true',
 };
+// The plugin the signed-in measurement's content entry sits under (pluginfix contententry).
+const clsContentPlugin = 'cls-content';
 test.describe('signed-in pages in gotrue mode', () => {
   let sserver: Running | undefined;
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -865,6 +872,11 @@ test.describe('signed-in pages in gotrue mode', () => {
   });
   test.afterAll(async () => {
     await sserver?.stop();
+    try {
+      pluginfix('rmplugin', '1', clsContentPlugin);
+    } catch (e) {
+      console.log(`[cls] removing the content fixture: ${e}`);
+    }
     execFileSync('docker', ['compose', '-f', signedCompose, 'down', '-v'], { env: signedComposeEnv, stdio: 'inherit' });
     // The claim bound user 1 to this spec's GoTrue user: unbind it again, or the
     // next spec that claims the admin (gotrue-login does, without a reset of its
@@ -906,6 +918,11 @@ test.describe('signed-in pages in gotrue mode', () => {
     });
     expect(made.status(), 'the officer was made').toBe(303);
     await first.close();
+    // A content entry of that officer's (the CONTENT_ENTRY url): no route makes
+    // one without an officer run, so the fixture does. The admin is user 1 (the
+    // claim bound it); rmplugin in afterAll removes it.
+    const entryID = pluginfix('contententry', '1', 'cls-officer:main', clsContentPlugin, 'example.social', 'A post measured for layout shift.');
+    expect(entryID, 'the content entry was made').toMatch(/^\d+$/);
 
     const bad: string[] = [];
     for (const vp of viewports) {
@@ -925,7 +942,8 @@ test.describe('signed-in pages in gotrue mode', () => {
             : p.url === 'TEAM_CHIEF' ? `/teams/${teamID}/chief`
             : p.url === 'TEAM_CONNECTORS' ? `/teams/${teamID}/connectors` : p.url === 'TEAM_HOSTS' ? `/teams/${teamID}/hosts`
             : p.url === 'TEAM_PLUGINS' ? `/teams/${teamID}/plugins`
-            : p.url === 'OFFICER' ? '/officers/cls-officer:main' : p.url === 'OFFICER_EDIT' ? '/officers/cls-officer:main/edit' : p.url;
+            : p.url === 'OFFICER' ? '/officers/cls-officer:main' : p.url === 'OFFICER_EDIT' ? '/officers/cls-officer:main/edit'
+            : p.url === 'CONTENT_ENTRY' ? `/plugins/content-entries/${entryID}` : p.url;
           const r = await measure(page, signedURL + url, p.ready);
           console.log(`[cls ${vp.name}] ${route} ${r.total}`);
           if (r.total >= BAR) bad.push(report(`${vp.name} ${route}`, r));

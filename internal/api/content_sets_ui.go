@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
@@ -481,19 +481,25 @@ func contentReviewKey(id int64, es []plugins.ContentEntry) string {
 
 const officerContentID = "officer-content"
 
-// officerContentHTML is the officer page's Content section: every entry of
-// the officer's sets (its owner's) with its state, and Suspend on an
-// approved set. Nothing when it has no set.
+// officerContentHTML is the officer page's Content tab: each of the
+// officer's sets (its owner's) as a group — its title, its state and Suspend
+// on an approved set — of its entries as CARDS (contentEntryCardHTML), each
+// opening its detail (GET /plugins/content-entries/{id}). Its empty state when
+// it has no set.
 func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, officer string) string {
 	ps, ok := s.contentStore()
 	if !ok {
-		return ""
+		return `<p class="text-sm text-fg2" id="officer-content-none">Content sets need plugins, which this server does not run.</p>`
 	}
 	sets, err := ps.ContentSets(ctx, officer, nil, 20)
 	if err != nil {
 		s.logger.Printf("officers: read %s's content sets: %v", officer, err)
 		return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` +
 			`<p class="text-sm text-fg2">Its content sets could not be read just now.</p></section>`
+	}
+	scheds, err := s.officerStore.ListSchedules(ctx, sc.Owner, officer)
+	if err != nil {
+		s.logger.Printf("officers: read %s's schedules for its content: %v", officer, err)
 	}
 	esc := html.EscapeString
 	back := officerHref(sc, officer, "")
@@ -506,31 +512,144 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 		}
 		n++
 		id := strconv.FormatInt(cs.ID, 10)
-		b.WriteString(`<div class="flex flex-col gap-2" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
-<div class="flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</span><span class="` + ui.AsksPillClass + `">` + esc(cs.Status) + `</span>`)
+		b.WriteString(`<section class="` + adminCard + `" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
+<div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</h2><span class="` + ui.AsksPillClass + `">` + esc(contentSetStatusWords(cs.Status)) + `</span>`)
 		if cs.Status == plugins.ContentSetApproved && sc.Manage {
 			b.WriteString(`<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/suspend"><input type="hidden" name="return" value="` + esc(back) + `">` +
 				`<button type="submit" class="` + adminQuiet + `" data-content-suspend>Suspend</button></form>`)
 		}
-		b.WriteString(`</div><ul class="flex flex-col gap-1">`)
+		b.WriteString(`</div><ul class="` + ui.OfficerCardGridClass + `">`)
 		for _, e := range cs.Entries {
-			st := plugins.EntryState(cs, e, now)
-			b.WriteString(`<li class="text-sm text-fg2" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `" data-content-state="` + esc(st) + `">` +
-				esc(e.PostOnText()) + ` · ` + esc(e.Venue) + ` · ` + esc(e.Key) + ` — ` + esc(contentStateWords(st)))
-			if st == plugins.ContentStatePosted && e.ExternalRef != nil {
-				b.WriteString(` (` + esc(textscreen.VisibleEscape(*e.ExternalRef)) + `)`)
-			}
-			if st == plugins.ContentStateInVeto {
-				b.WriteString(` until ` + esc(plugins.VetoEndsAt(cs, e).UTC().Format("2006-01-02 15:04 UTC")))
-			}
-			b.WriteString(`</li>`)
+			b.WriteString(contentEntryCardHTML(cs, e, scheds, now))
 		}
-		b.WriteString(`</ul></div>`)
+		b.WriteString(`</ul></section>`)
 	}
 	if n == 0 {
-		return ""
+		return `<p class="text-sm text-fg2" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
 	}
-	return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` + b.String() + `</section>`
+	return `<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">` + b.String() + `</div>`
+}
+
+// contentEntryHref is entry id's detail (its page; the card loads it into the
+// officer page's sheet).
+func contentEntryHref(id int64) string {
+	return contentEntriesPath + "/" + strconv.FormatInt(id, 10)
+}
+
+// contentEntryCardHTML is one entry as a card: its venue, when it posts (day
+// and time in its own zone: contentWhenWords), its state, its first lines and
+// its images. The whole card opens its detail — in a sheet with script
+// (hx-get into ui.OfficerSheetMountID), its page without.
+func contentEntryCardHTML(cs plugins.ContentSet, e plugins.ContentEntry, scheds []builtin.Schedule, now time.Time) string {
+	esc := html.EscapeString
+	st := plugins.EntryState(cs, e, now)
+	href := esc(contentEntryHref(e.ID))
+	stateWords := contentStateWords(st)
+	if st == plugins.ContentStateInVeto {
+		stateWords += " until " + timeIn(*plugins.VetoEndsAt(cs, e), e.TZ)
+	}
+	var b strings.Builder
+	b.WriteString(`<li class="min-w-0" data-content-entry="` + strconv.FormatInt(e.ID, 10) + `" data-content-state="` + esc(st) + `">` +
+		`<a href="` + href + `" hx-get="` + href + `" hx-target="#` + ui.OfficerSheetMountID + `" hx-swap="innerHTML" hx-push-url="false" class="` + ui.OfficerCardClass + `" data-content-card>` +
+		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `">` + esc(venueWords(e.Venue)) + `</span>` +
+		`<span class="min-w-0 flex-1 text-xs text-fg2" data-content-when>` + esc(contentWhenWords(cs, e, scheds, now)) + `</span></span>` +
+		`<span class="text-xs font-medium text-fg" data-content-state-words>` + esc(capFirst(stateWords)) + `</span>` +
+		`<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + esc(e.Body) + `</span>` + contentCardThumbsHTML(e) + `</a></li>`)
+	return b.String()
+}
+
+// contentCardThumbsHTML is a card's images (no link: the card is one), or
+// "media later" / how many videos.
+func contentCardThumbsHTML(e plugins.ContentEntry) string {
+	if len(e.Media) == 0 {
+		return `<span class="text-xs text-fg2" data-content-media-later>media later</span>`
+	}
+	var b strings.Builder
+	videos := 0
+	b.WriteString(`<span class="flex flex-wrap gap-1" data-content-thumbs>`)
+	for i, m := range e.Media {
+		if strings.HasPrefix(m.ContentType, "image/") {
+			b.WriteString(`<img src="` + contentMediaLink(e.ID, i) + `" alt="" loading="lazy" class="h-14 w-14 rounded object-cover ring-1 ring-line" data-content-thumb>`)
+		} else {
+			videos++
+		}
+	}
+	if videos > 0 {
+		b.WriteString(`<span class="text-xs text-fg2">` + strconv.Itoa(videos) + ` video` + map[bool]string{true: "s", false: ""}[videos > 1] + `</span>`)
+	}
+	b.WriteString(`</span>`)
+	return b.String()
+}
+
+// timeIn is t in the zone tz names (UTC when it names none muster knows), as
+// the page says a moment: "Tue 15 Jan 2030, 17:30 CET".
+func timeIn(t time.Time, tz string) string {
+	loc, err := time.LoadLocation(tz)
+	if err != nil || tz == "" {
+		loc = time.UTC
+	}
+	return t.In(loc).Format("Mon 2 Jan 2006, 15:04 MST")
+}
+
+// contentWhenWords is when entry e posts, in its own zone: when it was posted,
+// for a posted one; else its day and, when a schedule of the officer's
+// matched to its venue (scheduleVenue) fires ON that day (in its zone, from
+// now when the day has begun), the time of that day's first fire ("around":
+// it posts on that pass). 🔴 A schedule of another venue, or a fire after the
+// day, is never said: either is a time it does not post at, so the entry then
+// says its day alone.
+func contentWhenWords(cs plugins.ContentSet, e plugins.ContentEntry, scheds []builtin.Schedule, now time.Time) string {
+	st := plugins.EntryState(cs, e, now)
+	if st == plugins.ContentStatePosted && e.ConsumedAt != nil {
+		return "Posted " + timeIn(*e.ConsumedAt, e.TZ)
+	}
+	day := e.PostOn.Format("Mon 2 Jan 2006")
+	switch st {
+	case plugins.ContentStateVetoed, plugins.ContentStateMissed, plugins.ContentStateFailed, plugins.ContentStateWithdrawn, plugins.ContentStateExpired:
+		return "Was for " + day
+	}
+	loc, err := time.LoadLocation(e.TZ)
+	if err != nil || e.TZ == "" {
+		loc = time.UTC
+	}
+	start := time.Date(e.PostOn.Year(), e.PostOn.Month(), e.PostOn.Day(), 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	from := start
+	if now.After(from) {
+		from = now
+	}
+	var at *time.Time
+	for _, sch := range scheds {
+		if !sch.Enabled || scheduleVenue(sch) != e.Venue {
+			continue
+		}
+		c, err := builtin.ParseCron(sch.Cron)
+		if err != nil {
+			continue
+		}
+		if t, ok := c.Next(from.Add(-time.Second)); ok && t.Before(end) && (at == nil || t.Before(*at)) {
+			at = &t
+		}
+	}
+	if at == nil {
+		return "Posts on " + day
+	}
+	return "Posts around " + timeIn(*at, e.TZ)
+}
+
+// contentSetStatusWords is a set's status as the page says it.
+func contentSetStatusWords(status string) string {
+	switch status {
+	case plugins.ContentSetPending:
+		return "Waiting for your approval"
+	case plugins.ContentSetApproved:
+		return "Approved"
+	case plugins.ContentSetRejected:
+		return "Rejected"
+	case plugins.ContentSetSuspended:
+		return "Suspended"
+	}
+	return capFirst(status)
 }
 
 // contentStateWords is an entry state as the page says it.

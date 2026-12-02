@@ -380,6 +380,10 @@ func venueWords(v string) string {
 		return "X"
 	case plugins.VenueReddit:
 		return "Reddit"
+	case plugins.VenueInstagram:
+		return "Instagram"
+	case plugins.VenueFacebook:
+		return "Facebook"
 	}
 	return v
 }
@@ -609,24 +613,45 @@ func (s *Server) runningOfficer(owner int64, id string) (officers.Officer, bool)
 }
 
 // officerBudgetOf is the daily budget owner's officer id is held to on now's
-// UTC day: as it runs, with its owner's raise for today applied
-// (officers.Officer.WithRaisedCap, the cap's own rule), and whether today's is
-// a raise. 0: none, or not known (it does not run). An unreadable raise is the
-// declared budget, as the wake loop reads it.
-func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, now time.Time) (budget float64, raised bool) {
-	o, ok := s.runningOfficer(owner, id)
-	if !ok {
-		return 0, false
+// UTC day — officers.Officer.DailyBudget over what its owner stored (the
+// limit set on its page, today's raise), THE accessor the wake loop and the
+// claim read too — with what it was made of (officerBudget). An officer that
+// does not run is read too (what is stored over no declared budget), so its
+// page says the limit it will be held to; known says whether it runs. An
+// unreadable stored cap is drawn at the declared budget (logged, unreadable
+// set): the page only SAYS it, the claim holds it (fail closed).
+func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, now time.Time) officerBudget {
+	// One that does not run is a page-declared officer (a MUSTER_OFFICERS one
+	// always runs), and a page declaration has no daily_budget_usd: its
+	// declared budget is none, and only what is stored can hold it.
+	o, running := s.runningOfficer(owner, id)
+	c, err := s.officerStore.DailyCapOf(ctx, owner, id, now)
+	if err != nil {
+		s.logger.Printf("officers: read %s's daily limit and raise for its page: %v", id, err)
+		c = officers.DailyCap{}
 	}
-	declared := o.Budget.DailyUSD
-	if declared > 0 {
-		if m, err := s.officerStore.RaisedCapsOn(ctx, []int64{owner}, now); err != nil {
-			s.logger.Printf("officers: read %s's raised cap for its page: %v", id, err)
-		} else {
-			o = o.WithRaisedCap(m[builtin.OfficerRef{Owner: owner, Officer: id}])
-		}
-	}
-	return o.Budget.DailyUSD, o.Budget.DailyUSD > declared
+	limit := o.RaiseStep(c)
+	today := o.DailyBudget(c)
+	return officerBudget{known: running, today: today, limit: limit, declared: o.DailyBudget(officers.DailyCap{}), set: c.Limit,
+		raised: today > limit, raise: c.Raise, unreadable: err != nil}
+}
+
+// officerBudget is an officer's daily budget as its page says it.
+type officerBudget struct {
+	// known: it runs (its budget is then the running declaration's; one that
+	// does not run is read from its stored declaration).
+	known bool
+	// today is the cap today (officers.Officer.DailyBudget); limit the same
+	// without today's raise; declared its daily_budget_usd as declared; set
+	// the limit set on its page (nil: none).
+	today, limit, declared float64
+	set                    *float64
+	// raised: today's cap is its owner's raise; raise today's raise as stored.
+	raised bool
+	raise  float64
+	// unreadable: what its owner stored could not be read (the rest is then
+	// the declared budget alone).
+	unreadable bool
 }
 
 // officerSpentToday is owner's officer id's spend on now's UTC day (the
@@ -663,7 +688,7 @@ func spendLevelOf(spent, budget float64) spendLevel {
 	switch {
 	case budget <= 0:
 		return spendUnder
-	case (officers.Officer{Budget: officers.Budget{DailyUSD: budget}}).OverBudget(spent):
+	case (officers.Officer{}).OverBudget(officers.DailyCap{Limit: &budget}, spent):
 		return spendHeld
 	case spent >= spendNearShare*budget:
 		return spendNear
@@ -787,15 +812,16 @@ func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declared
 		return ""
 	}
 	now := s.officerNow()
-	budget, raised := s.officerBudgetOf(ctx, sc.Owner, v.ID, now)
+	bud := s.officerBudgetOf(ctx, sc.Owner, v.ID, now)
 	spent, read := s.officerSpentToday(ctx, sc.Owner, v.ID, now)
-	sp := officerSpend{read: read, spent: spent, budget: budget, raised: raised, reset: capResetWords(now), week: s.officerUsageWeek(ctx, sc.Owner, v.ID)}
-	if read && spendLevelOf(spent, budget) != spendUnder {
+	sp := officerSpend{read: read, spent: spent, budget: bud.today, raised: bud.raised, reset: capResetWords(now), week: s.officerUsageWeek(ctx, sc.Owner, v.ID)}
+	if read && spendLevelOf(spent, bud.today) != spendUnder {
 		sp.raise = s.capRaiseFormHTML(ctx, sc, v.ID)
 	}
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-3 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="officer-run">`)
 	b.WriteString(officerSpendHTML(sp))
+	b.WriteString(dailyLimitHTML(ctx, sc, v, bud))
 	if controllable {
 		form := func(suffix, label, cls string) string {
 			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `">` + sc.ownerField() +

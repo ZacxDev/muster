@@ -109,14 +109,25 @@ type NavDocumentView struct {
 	// Wide gives the column room on a desktop (NavDocumentWideClass): a page
 	// of cards (the Asks page), not a form. A phone's column is the same.
 	Wide bool
+	// Full gives the column the FULL content width (NavDocumentFullClass),
+	// the agent page's (contentWidth): a page of panels and grids of cards
+	// (an officer's page). Wins over Wide. A phone's column is the same as
+	// every other page's: the screen's width less its 16px gutters.
+	Full bool
 }
 
 // NavDocumentColumnClass is the bare pages' column; NavDocumentWideClass a
 // Wide page's — the same on a phone, two-thirds of a laptop's content area
 // from md up (the design review: the Asks page was a 384px strip in 1440px).
+//
+// NavDocumentFullClass is a Full page's: the agent page's ladder
+// (contentWidth), so the two read as one app, with the bare pages' bottom
+// room. min-w-0 keeps a wide child (a code line, a grid) from widening the
+// page past the screen: it scrolls inside its own box instead.
 const (
 	NavDocumentColumnClass = "mx-auto w-full max-w-sm px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-6"
 	NavDocumentWideClass   = "mx-auto w-full max-w-sm md:max-w-2xl px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
+	NavDocumentFullClass   = "mx-auto w-full min-w-0 max-w-xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-[110rem] min-[2560px]:max-w-[150rem] px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
 )
 
 // NavApp is a NavDocument laid out as a PHONE APP SCREEN — the page a
@@ -236,7 +247,7 @@ func navColumnBody(v NavDocumentView) g.Node {
 			header(false, v.Feat.Brand),
 			Main(
 				g.Attr("data-nav-document", ""),
-				Class(navColumnClass(v.Wide)),
+				Class(navColumnClass(v)),
 				g.Raw(v.Main),
 			),
 		),
@@ -250,9 +261,12 @@ func navColumnBody(v NavDocumentView) g.Node {
 	)
 }
 
-// navColumnClass is the column's class: Wide or not.
-func navColumnClass(wide bool) string {
-	if wide {
+// navColumnClass is the column's class: Full, Wide or neither.
+func navColumnClass(v NavDocumentView) string {
+	switch {
+	case v.Full:
+		return NavDocumentFullClass
+	case v.Wide:
 		return NavDocumentWideClass
 	}
 	return NavDocumentColumnClass

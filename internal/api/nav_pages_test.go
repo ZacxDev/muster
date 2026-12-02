@@ -58,6 +58,7 @@ var apiNavWriters = []string{
 	"renderTeamPlugins",            // /teams/{id}/plugins (a team's viewer plugins, 2b.3b)
 	"handleAgentRotateCredentials", // a rotation's outcome page (team_admin.go)
 	"renderOfficerSpawns",          // /officers/spawns (host officer spawns and their team lend)
+	"handleContentEntryDetail",     // /plugins/content-entries/{id} (one content entry, from an officer's Content tab)
 	"handleOfficersPage",           // /officers (the person's and their teams' officers, O-C)
 	"renderOfficerForm",            // /officers/new and /officers/{officer}/edit (the wizard, the edit form)
 	"renderOfficerDetail",          // /officers/{officer} (one officer)
@@ -418,6 +419,7 @@ var apiNavSecret = map[string]bool{
 	"handleAccountTeams":           false, // your teams, roles and notify switches; no secret shown or taken
 	"handleAccountApps":            false, // the server's apps and your own state under each; no secret shown or taken
 	"handleAppSignInDecide":        true,  // carries a sign-in code in its Approve / Deny forms
+	"handleContentEntryDetail":     false, // a post's text, venue, state and schedule; no secret shown or taken
 	"renderTeamOfficers":           false, // officer types, charters and definitions; no secret shown or taken (a charter holds none: officers-builtin.md)
 	"renderTeamChief":              false, // the team chief's status and account name; no secret shown or taken
 	"renderTeamConnectors":         false, // agent names, connector names, repositories; the App's token is never shown or taken

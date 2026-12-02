@@ -21,11 +21,11 @@ import (
 // On an officer's page, once today's spend reaches spendNearShare (80%) of
 // its daily budget — and while that budget holds it — its OWNER sees one
 // button (operator decision: "From 80%, for today") that raises
-// that budget by one more day's worth (its declared
-// daily_budget_usd) for the current UTC day only (builtin.Store.RaiseCapToday:
+// that budget by one more day's worth (its daily limit: the one set on its
+// page, else its declared daily_budget_usd) for the current UTC day only (builtin.Store.RaiseCapToday:
 // a row keyed by the UTC day, so the raise ends at the next UTC midnight with
 // no cleanup job). The wake loop reads the raise on its next pass
-// (officers.Reconciler.observe, officers.Officer.WithRaisedCap), and the
+// (officers.Reconciler.observe, officers.Officer.DailyBudget), and the
 // handler marks the officer due so that pass is now: the held officer resumes.
 //
 // 🔴 OWNER-ONLY. The officer's owner, signed in through their own browser
@@ -56,13 +56,12 @@ func (s *Server) capRaiseFormHTML(ctx context.Context, sc officerScope, id strin
 	if !capRaiseAllowed(ctx, sc) {
 		return ""
 	}
-	o, ok := s.runningOfficer(sc.Owner, id)
-	step := o.Budget.DailyUSD
-	if !ok || step <= 0 {
+	now := s.officerNow()
+	bud := s.officerBudgetOf(ctx, sc.Owner, id, now)
+	step, current := bud.limit, bud.today
+	if !bud.known || step <= 0 {
 		return ""
 	}
-	now := s.officerNow()
-	current, _ := s.officerBudgetOf(ctx, sc.Owner, id, now)
 	if current >= step*float64(1+builtin.MaxCapRaisesPerDay)-1e-9 {
 		return `<p class="text-xs text-fg2" data-cap-raise-spent>Today's budget was already raised as far as it goes; it goes back at ` +
 			html.EscapeString(capResetWords(now)) + `.</p>`
@@ -112,7 +111,7 @@ func (s *Server) handleOfficerRaiseCap(w http.ResponseWriter, r *http.Request) {
 		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, "It is not running, so it has no budget to raise.")
 		return
 	}
-	if !o.IsBuiltin() || o.Budget.DailyUSD <= 0 {
+	if !o.IsBuiltin() || s.officerBudgetOf(ctx, sc.Owner, id, s.officerNow()).limit <= 0 {
 		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, "It has no daily budget, so there is nothing to raise.")
 		return
 	}

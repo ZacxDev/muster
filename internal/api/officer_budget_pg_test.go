@@ -138,11 +138,16 @@ func TestTheBudgetNoticeSaysWhatWasSpentAndWhenItResets(t *testing.T) {
 	}
 }
 
+// TestTheUnreadableSpendNoticeSaysOnlyTheOwnersItemsWakeIt: the notice says
+// plainly that its limit or spend could not be read, and names no amount —
+// a $0 budget (none declared, the stored one unreadable) never reads as a
+// "$0.00 daily budget".
 func TestTheUnreadableSpendNoticeSaysOnlyTheOwnersItemsWakeIt(t *testing.T) {
-	got := budgetBody(officers.BudgetAlert{Unreadable: true, Budget: 10, Waiting: 2})
-	want := "muster cannot read its spend for the $10.00 daily budget, so only items you enqueue yourself (and not of a routine kind) wake it until it can. " +
+	want := "muster cannot read its spending limit or today's spend, so only items you enqueue yourself (and not of a routine kind) wake it until it can. " +
 		"2 item(s) are held back meanwhile; muster's log says why the read fails."
-	if got != want {
-		t.Fatalf("unreadable notice body:\n got %q\nwant %q", got, want)
+	for _, budget := range []float64{10, 0} {
+		if got := budgetBody(officers.BudgetAlert{Unreadable: true, Budget: budget, Waiting: 2}); got != want {
+			t.Fatalf("unreadable notice body, budget $%v:\n got %q\nwant %q", budget, got, want)
+		}
 	}
 }

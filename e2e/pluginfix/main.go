@@ -21,6 +21,7 @@
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix rmask <owner-id> <ask-id>
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix draft <owner-id> <agent-name> <plugin-name> [body] → prints the draft id
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix rmplugin <owner-id> <plugin-name>
+//		DATABASE_URL=…_e2e go run ./e2e/pluginfix contententry <owner-id> <officer> <plugin-name> <venue> <body>   → prints the entry id
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix chiefpref <owner-id> clear
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix notifypref <owner-id> clear
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix branding clear
@@ -586,6 +587,31 @@ func run(args []string) error {
 			return fmt.Errorf("outbound draft: %w", err)
 		}
 		fmt.Println(draftID)
+	case "contententry":
+		// contententry <owner-id> <officer> <plugin-name> <venue> <body>: a
+		// plugin, a content set of officer's under it (a day to expire), and
+		// one entry, posting today, no media — what an officer's Content tab
+		// card opens (/plugins/content-entries/{id}). rmplugin removes all
+		// three (the set and its entries cascade).
+		owner, err := num(1)
+		if err != nil || len(args) != 6 {
+			return fmt.Errorf("usage: contententry <owner-id> <officer> <plugin-name> <venue> <body>")
+		}
+		var pluginID, setID, entryID int64
+		if err := conn.QueryRow(ctx, `INSERT INTO plugins (owner_id, name, label, token_hash, data_scope)
+			VALUES ($1, $2, $2, 'e2e-fixture-' || $2 || '-' || gen_random_uuid()::text, $2) RETURNING id`, owner, args[3]).Scan(&pluginID); err != nil {
+			return fmt.Errorf("plugin: %w", err)
+		}
+		if err := conn.QueryRow(ctx, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256, expires_at)
+			VALUES ($1, $2, $3, 'e2e content', repeat('a', 64), now() + interval '1 day') RETURNING id`, owner, pluginID, args[2]).Scan(&setID); err != nil {
+			return fmt.Errorf("content set: %w", err)
+		}
+		if err := conn.QueryRow(ctx, `INSERT INTO plugin_content_entries (owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz)
+			VALUES ($1, $2, 'e2e-1', $3, 'post', $4, encode(sha256(convert_to($4, 'UTF8')), 'hex'), current_date, 'UTC') RETURNING id`,
+			owner, setID, args[4], args[5]).Scan(&entryID); err != nil {
+			return fmt.Errorf("content entry: %w", err)
+		}
+		fmt.Println(entryID)
 	case "rmplugin":
 		owner, err := num(1)
 		if err != nil || len(args) != 3 {

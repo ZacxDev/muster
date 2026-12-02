@@ -544,7 +544,7 @@ var agentReadCallers = map[string]string{
 	"Get focusSessions.Visible":               "visible: whether a focus subject is readable (read)",
 	"Get officerFleet.Reprompt":               "machine: an officer's door",
 	"Get officerChatLanes.Home":               "machine: an officer's door (a chat lane's instance)",
-	"Get Server.operatorChatMessages":         "machine: the officer's own instance holding a person's chat, read as the officer's owner on the officer door (officerPrincipal: ViaOfficer carries no team memberships) and kept only when it is that officer's (officerOf); only its messages are returned — to the page and to the owner's own chief (chief_officer_read)",
+	"Get Server.operatorChatSession":          "machine: the officer's own instance holding a person's chat, read as the officer's owner on the officer door (officerPrincipal: ViaOfficer carries no team memberships) and kept only when it is that officer's (officerOf); only its messages are returned — to the page's Chat tab (officer_chat_tab.go, a manager of the officer only) and to the owner's own chief (chief_officer_read)",
 
 	"GetByName Server.pagesScopeRef":             "visible: the Pages list's session filter (?agent=, an agent's Pages tab) on an agent the member sees; its pages are read as the member (SessionPages, owner-only rows), so a team agent's are never listed",
 	"GetByName Server.agentOfPath":               "visible: the Open button and the Pages and Asks tabs of an agent the member sees; its pages and asks are read as the member (owner-only rows; the asks store names the owner), so a team agent's are never listed",

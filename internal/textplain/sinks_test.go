@@ -200,7 +200,7 @@ var uiExempt = map[string]exemption{
 	"notes.go editTitleBodyFields n.Title":              {1, whyForm},
 	"notes.go statusFilterRow taskstatus.Label":         {1, whyStatic},
 	"notes.go TaskTitle n.Title":                        {1, whyAccessor},
-	"tabs.go TabsSelected t.Label":                      {1, whyStatic},
+	"tabs.go TabsChosen t.Label":                        {1, whyStatic},
 	// The index sheet's accessible name: chatIndexLabel or chiefIndexLabel,
 	// muster's own constants (chatIndexSheet, chiefIndexSheet), never a title.
 	"chat_index.go chatIndexSheetOf sp.Label":     {1, whyStatic},

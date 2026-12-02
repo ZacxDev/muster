@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"html"
 	"net/url"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/cronspec"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -21,9 +23,11 @@ import (
 // triggers it. Does it trigger on a cron? Does it get triggered by some
 // event?"). It EXPLAINS; it adds no trigger:
 //
-//   - each schedule in plain words (cronspec.Describe: "Weekdays at 09:00
-//     UTC"), its next and last fire, its raw cron behind an ⓘ — with the
-//     add and delete it always had;
+//   - its schedules by TIME (scheduleGroups): each time in plain words once
+//     (cronspec.Describe: "Weekdays at 09:00 UTC") with its next fire, and
+//     under it what each schedule at that time does ("Posts to Instagram":
+//     scheduleDoesWords) and its last run, its name and raw cron behind an
+//     ⓘ — with the add and delete it always had;
 //   - "What else wakes it": where its items ACTUALLY came from in the last
 //     wakeWindow, counted (builtin.Store.TriggerGroups, classified by
 //     itemWakeSource), plus the messages its chief sent it. Nothing is
@@ -179,9 +183,9 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 	case len(list) == 0:
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-schedules-none">None: it works only when you give it work (Run now) or something sends it some.</p>`)
 	default:
-		b.WriteString(`<ul class="flex flex-col divide-y divide-line">`)
-		for _, sch := range list {
-			b.WriteString(scheduleRowHTML(sc, v.ID, sch, writable))
+		b.WriteString(`<ul class="flex flex-col divide-y divide-line" data-schedule-groups>`)
+		for _, g := range scheduleGroups(list) {
+			b.WriteString(scheduleGroupHTML(sc, v.ID, g, writable))
 		}
 		b.WriteString(`</ul>`)
 	}
@@ -219,33 +223,103 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 	return b.String()
 }
 
-// scheduleRowHTML is one schedule's row: what it does in words, when it next
-// and last fired, its cron behind an ⓘ, and Delete when writable.
-func scheduleRowHTML(sc officerScope, officer string, sch builtin.Schedule, writable bool) string {
-	esc := html.EscapeString
-	words := cronspec.Describe(sch.Cron)
-	when := []string{}
-	if !sch.Enabled {
-		when = append(when, "Switched off")
-	} else if sch.NextFireAt != nil {
-		when = append(when, "Next "+fmtTime(*sch.NextFireAt))
+// scheduleGroups is list grouped by their cron, in the order each cron first
+// appears: schedules that fire at the same time are ONE time line on the page
+// (two posting passes at 17:30 read as duplicates when each drew "Every day at
+// 17:30 UTC" on its own).
+func scheduleGroups(list []builtin.Schedule) [][]builtin.Schedule {
+	var out [][]builtin.Schedule
+	at := map[string]int{}
+	for _, sch := range list {
+		i, ok := at[sch.Cron]
+		if !ok {
+			i = len(out)
+			at[sch.Cron] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], sch)
 	}
-	if sch.LastFiredAt != nil {
-		when = append(when, "last ran "+fmtTime(*sch.LastFiredAt))
-	} else {
-		when = append(when, "has not run yet")
+	return out
+}
+
+// scheduleVenue is the venue a schedule posts to, "" for none it names: its
+// payload's "venue", else a known venue named by a word of its name
+// ("pass-instagram"). Never inferred from anything else.
+func scheduleVenue(sch builtin.Schedule) string {
+	var p struct {
+		Venue string `json:"venue"`
+	}
+	if len(sch.Payload) > 0 && json.Unmarshal(sch.Payload, &p) == nil && strings.TrimSpace(p.Venue) != "" {
+		return strings.ToLower(strings.TrimSpace(p.Venue))
+	}
+	for _, w := range strings.FieldsFunc(strings.ToLower(sch.Name), func(c rune) bool { return c == '-' || c == '_' || c == '.' || c == ':' || c == ' ' }) {
+		switch w {
+		case plugins.VenueInstagram, plugins.VenueFacebook, plugins.VenueReddit, plugins.VenueX:
+			return w
+		}
+	}
+	return ""
+}
+
+// scheduleDoesWords is what a schedule does, in a person's words: posting to
+// the venue it names (scheduleVenue), the wizard's own "pass" (its regular
+// work), else its name read as words ("weekly-digest": "Its weekly digest
+// run"). Never a kind or a subject.
+func scheduleDoesWords(sch builtin.Schedule) string {
+	if v := scheduleVenue(sch); v != "" {
+		return "Posts to " + venueWords(v)
+	}
+	if sch.Name == "pass" {
+		return "Its regular work"
+	}
+	words := strings.Join(strings.FieldsFunc(sch.Name, func(c rune) bool { return c == '-' || c == '_' || c == '.' || c == ':' }), " ")
+	if words == "" {
+		return "A run on its schedule"
+	}
+	return "Its " + words + " run"
+}
+
+// scheduleGroupHTML is one time line of How it runs: the schedules of group
+// (one cron), the time in words (cronspec.Describe) once, its next fire, and
+// each schedule as what it does, its last run, its ⓘ (its name and cron) and
+// Delete when writable.
+func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule, writable bool) string {
+	esc := html.EscapeString
+	cron := group[0].Cron
+	var next *time.Time
+	for _, sch := range group {
+		if sch.Enabled && sch.NextFireAt != nil && (next == nil || sch.NextFireAt.Before(*next)) {
+			next = sch.NextFireAt
+		}
+	}
+	when := "Switched off"
+	if next != nil {
+		when = "Next " + fmtTime(*next)
 	}
 	var b strings.Builder
-	b.WriteString(`<li class="flex flex-wrap items-center gap-2 py-2" data-schedule="` + esc(sch.Name) + `"><span class="flex min-w-0 flex-1 flex-col">` +
-		`<span class="text-sm text-fg" data-schedule-words>` + esc(words) + `</span>` +
-		`<span class="text-xs text-fg2" data-schedule-when>` + esc(strings.Join(when, " · ")) + `</span></span>` +
-		ui.InfoSheetHTML(ui.InfoSheet{ID: "schedule-" + sch.Name + "-info", Label: "Details of this schedule", Heading: "Details",
-			Lead: "What muster records for it:", Code: "schedule " + sch.Name + " · cron " + sch.Cron + " (UTC) · item " + sch.Kind + " · " + sch.SubjectKey}))
-	if writable {
-		b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(officer)+"/schedules/"+url.PathEscape(sch.Name)+"/delete") + `">` + sc.ownerField() +
-			`<button type="submit" class="` + adminQuiet + `">Delete</button></form>`)
+	b.WriteString(`<li class="flex flex-col gap-1 py-2" data-schedule-time="` + esc(cron) + `">` +
+		`<span class="text-sm font-medium text-fg" data-schedule-words>` + esc(cronspec.Describe(cron)) + `</span>` +
+		`<span class="text-xs text-fg2" data-schedule-next>` + esc(when) + `</span><ul class="flex flex-col gap-1">`)
+	for _, sch := range group {
+		last := "has not run yet"
+		if sch.LastFiredAt != nil {
+			last = "last ran " + fmtTime(*sch.LastFiredAt)
+		}
+		if !sch.Enabled {
+			last = "Switched off · " + last
+		}
+		b.WriteString(`<li class="flex flex-wrap items-center gap-2" data-schedule="` + esc(sch.Name) + `"><span class="flex min-w-0 flex-1 flex-col">` +
+			`<span class="text-sm text-fg" data-schedule-does>` + esc(scheduleDoesWords(sch)) + `</span>` +
+			`<span class="text-xs text-fg2" data-schedule-when>` + esc(capFirst(last)) + `</span></span>` +
+			ui.InfoSheetHTML(ui.InfoSheet{ID: "schedule-" + sch.Name + "-info", Label: "Details of this schedule", Heading: "Details",
+				Lead: "What muster records for it:", Code: "schedule " + sch.Name + " · cron " + sch.Cron + " (UTC) · item " + sch.Kind + " · " + sch.SubjectKey}))
+		if writable {
+			b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(officer)+"/schedules/"+url.PathEscape(sch.Name)+"/delete") + `">` + sc.ownerField() +
+				`<button type="submit" class="` + adminQuiet + `">Delete</button></form>`)
+		}
+		b.WriteString(`</li>`)
 	}
-	b.WriteString(`</li>`)
+	b.WriteString(`</ul></li>`)
 	return b.String()
 }
 

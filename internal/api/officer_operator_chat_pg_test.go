@@ -551,7 +551,9 @@ func TestAChatAnswersPastItsBudgetAndItsSpendIsCounted(t *testing.T) {
 		t.Fatalf("the turn: %+v", turn)
 	}
 	chat := chatSection(w.officerPage())
-	for _, want := range []string{`data-chat-message="user"`, ">" + msg + "</p>", `data-chat-message="assistant"`, ">Two drafts wait on you.</p>"} {
+	// The Chat tab's standard log (officer_chat_tab.go): the person's bubble
+	// and the officer's.
+	for _, want := range []string{`data-bubble="user"`, msg, `data-bubble="assistant"`, "Two drafts wait on you."} {
 		if !strings.Contains(chat, want) {
 			t.Errorf("the chat lacks %q\n%.1500s", want, chat)
 		}

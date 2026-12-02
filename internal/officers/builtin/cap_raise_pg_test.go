@@ -48,8 +48,8 @@ func TestARaiseLetsTheClaimTakeWorkOnItsDayOnly(t *testing.T) {
 	if err != nil || r.Old != 10 || r.New != 20 || !r.Until.Equal(time.Date(2000, 3, 5, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("the raise: %+v, %v; want $10 -> $20 until 2000-03-05 00:00 UTC", r, err)
 	}
-	if v, err := b.RaisedCapToday(context.Background(), now); err != nil || v != 20 {
-		t.Fatalf("RaisedCapToday = %v, %v; want 20", v, err)
+	if c, err := b.DailyCapToday(context.Background(), now); err != nil || c.Raise != 20 || c.Limit != nil {
+		t.Fatalf("DailyCapToday = %+v, %v; want a $20 raise and no limit", c, err)
 	}
 	raw, err := b.ClaimNext(context.Background(), "officer-budgetdemo-main-1", 300, "")
 	if err != nil || claimedID(t, raw) != plugin {
@@ -60,8 +60,8 @@ func TestARaiseLetsTheClaimTakeWorkOnItsDayOnly(t *testing.T) {
 	bn := builtin.NewBackend(s, o, func() time.Time { return next }, dbtest.AsOperator)
 	enqueueAs(t, s, "plugin.reply", "p2", "", next)
 	bookSpend(t, s, "2000-03-05", "judgement", 1, 10.49)
-	if v, err := bn.RaisedCapToday(context.Background(), next); err != nil || v != 0 {
-		t.Fatalf("the next day's RaisedCapToday = %v, %v; want 0", v, err)
+	if c, err := bn.DailyCapToday(context.Background(), next); err != nil || c.Raise != 0 {
+		t.Fatalf("the next day's DailyCapToday = %+v, %v; want no raise", c, err)
 	}
 	if raw, err := bn.ClaimNext(context.Background(), "officer-budgetdemo-main-1", 300, ""); err != nil || claimedID(t, raw) != "" {
 		t.Fatalf("the next UTC day over $10, claim-next took %s (%v); want nothing (the raise was yesterday's)", raw, err)
@@ -110,11 +110,11 @@ func TestARaiseIsBoundedAuditedAndTheOwnersOwn(t *testing.T) {
 	if _, err := s.RaiseCapToday(ctxOp(), uncapped, "session", now); !errors.Is(err, builtin.ErrNoBudget) {
 		t.Fatalf("a raise of an officer with no budget: %v, want ErrNoBudget", err)
 	}
-	many, err := s.RaisedCapsOn(ctxOp(), []int64{1}, now)
-	if err != nil || many[builtin.OfficerRef{Owner: 1, Officer: budgetOfficer}] != 40 {
-		t.Fatalf("RaisedCapsOn = %v, %v; want $40 for %s", many, err, budgetOfficer)
+	many, err := s.DailyCapsOn(ctxOp(), []int64{1}, now)
+	if err != nil || many[builtin.OfficerRef{Owner: 1, Officer: budgetOfficer}].Raise != 40 {
+		t.Fatalf("DailyCapsOn = %v, %v; want a $40 raise for %s", many, err, budgetOfficer)
 	}
-	if got, err := s.RaisedCapsOn(other, []int64{1}, now); err != nil || len(got) != 0 {
-		t.Fatalf("another user's RaisedCapsOn of user 1 = %v, %v; want nothing (row-level security)", got, err)
+	if got, err := s.DailyCapsOn(other, []int64{1}, now); err != nil || len(got) != 0 {
+		t.Fatalf("another user's DailyCapsOn of user 1 = %v, %v; want nothing (row-level security)", got, err)
 	}
 }
