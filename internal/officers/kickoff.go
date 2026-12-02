@@ -470,6 +470,10 @@ const (
 	ToolContactGet   = "officer_contact_get"
 	ToolContactsList = "officer_contacts_list"
 	ToolContactNote  = "officer_contact_note"
+	// ToolEngagementByPost counts the same people's engagement per post of
+	// the owner's (reply, quote, like …, and the most active handles): one
+	// aggregate, under the same contacts grant. Handles and counts only.
+	ToolEngagementByPost = "officer_engagement_by_post"
 	// The OWN-STATE tools (officers UX PR 2/4; internal/api
 	// officer_own_state.go): what a builtin officer reads and does about its
 	// OWN state when its owner chats with it on its page. ToolMyState reads
@@ -495,8 +499,8 @@ const (
 	ToolPagePublish = "officer_page_publish"
 )
 
-// ContactTools are the three contact tools (ToolContactGet …).
-var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote}
+// ContactTools are the four contact tools (ToolContactGet …).
+var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost}
 
 // OwnStateTools are the four own-state tools (ToolMyState …).
 var OwnStateTools = []string{ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop}
@@ -520,7 +524,7 @@ var hostTools = map[string]bool{
 	ToolPostDraft: true, ToolContentDue: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
-	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true,
+	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true, ToolEngagementByPost: true,
 	// officer_page_publish: the officer's own page, in muster's pages store,
 	// found by the officer whatever instance calls.
 	ToolPagePublish: true,
@@ -610,7 +614,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()
-	case ToolContactGet, ToolContactsList, ToolContactNote:
+	case ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost:
 		// 🔴 A BUILTIN OFFICER'S ONLY: the people are in muster's store; the
 		// type grant (contacts) is read at call time.
 		return o.IsBuiltin()

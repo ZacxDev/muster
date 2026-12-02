@@ -222,7 +222,7 @@ const CapOutboundDrafts = "outbound_drafts"
 
 // CapContacts is the type capability that offers a builtin officer the
 // contact tools (officer_contact_get, officer_contacts_list,
-// officer_contact_note): "capabilities": ["contacts"] in its type's policy.
+// officer_contact_note, officer_engagement_by_post): "capabilities": ["contacts"] in its type's policy.
 // The outreach guards (OutreachGuardTx) hold whether or not it is granted.
 const CapContacts = "contacts"
 

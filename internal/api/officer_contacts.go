@@ -23,9 +23,10 @@ import (
 // contacts.go holds the rules; docs/officers-builtin.md "People and outreach"):
 //
 //   - an engagement message's record (officerPluginLink.EngagementTx);
-//   - the officer's three contact tools, offered while its type grants the
+//   - the officer's four contact tools, offered while its type grants the
 //     `contacts` capability (read at call time, as outbound_drafts is):
-//     officer_contact_get, officer_contacts_list, officer_contact_note;
+//     officer_contact_get, officer_contacts_list, officer_contact_note,
+//     officer_engagement_by_post;
 //   - the owner's admin door: list, read and set a contact's marks — the
 //     ONLY way do-not-contact is set by hand, or a mark cleared.
 // ---------------------------------------------------------------------------
@@ -157,6 +158,16 @@ func contactToolDefs() []agents.ToolDef {
 					"hostile": map[string]any{"type": "boolean", "enum": []bool{true}, "description": "true: they are hostile."},
 				}),
 			}, "venue", "handle")},
+		{Type: "function", Name: officers.ToolEngagementByPost,
+			Description: fmt.Sprintf("Count the engagement with each of your owner's posts, from the people your plugin reported: per post (venue and our_post_ref), "+
+				"how many replies, nested replies, quotes, mentions, likes, reposts, follows and inbound DMs, the total, the first and last event's time, "+
+				"and up to %d handles of the most active people. The newest last event first. Events not tied to a post (a follow, a DM) are counted "+
+				"apart, in not_tied_to_a_post. Counts and handles only: read a person's words with %s.", builtin.MaxPostHandles, officers.ToolContactGet),
+			Parameters: objSchema(map[string]any{
+				"since": strProp("Only events at or after this time (RFC 3339; default 14 days ago)."),
+				"venue": strProp("Only this venue."),
+				"limit": intProp(fmt.Sprintf("At most this many posts (default %d, at most %d).", builtin.DefaultPostsListed, builtin.MaxPostsListed), 1, builtin.MaxPostsListed),
+			})},
 	}
 }
 
@@ -240,6 +251,29 @@ func (s *Server) officerContactTool(ctx context.Context, a agents.Agent, o offic
 			return contactToolErr(name, in.Venue, in.Handle, err, s, a)
 		}
 		return toolJSON(map[string]any{"contact": contactViewOf(c), "note": contactsUntrustedNote})
+	case officers.ToolEngagementByPost:
+		var in struct {
+			Since string `json:"since"`
+			Venue string `json:"venue"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
+			return toolErr("arguments are {since?, venue?, limit?}: %v", err)
+		}
+		f := builtin.PostEngagementFilter{Venue: in.Venue, Limit: in.Limit}
+		if in.Since != "" {
+			t, err := time.Parse(time.RFC3339, in.Since)
+			if err != nil {
+				return toolErr("since is an RFC 3339 time")
+			}
+			f.Since = t
+		}
+		posts, untied, err := s.officerStore.EngagementByPost(pctx, o.Owner, o.ID, f, time.Now())
+		if err != nil {
+			return contactToolErr(name, "", "", err, s, a)
+		}
+		// Handles and counts only: no person's words, so no fenced block.
+		return toolJSON(map[string]any{"posts": posts, "not_tied_to_a_post": untied})
 	}
 	return toolErr("unknown tool %q", name)
 }
