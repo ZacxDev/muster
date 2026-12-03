@@ -27,6 +27,12 @@ import (
 // TabSwipeAttr marks a swipe area; its value is its tablist's id.
 const TabSwipeAttr = "data-tab-swipe"
 
+// TabSwipeTakesJS is the window function the swipe publishes: (target, x) →
+// the swipe area it would take a touch landing there for, or null when it
+// stands down (the conditions in the header). The sidebar's close swipe asks
+// it (components.go), so the two never disagree about whose a touch is.
+const TabSwipeTakesJS = "musterTabSwipeTakes"
+
 // The swipe's thresholds.
 const (
 	// TabSwipeMinPx is the least horizontal travel that switches a tab (the
@@ -66,22 +72,33 @@ var tabSwipeScriptSrc = staticJS("tab-swipe", `(function () {
     return l ? Array.prototype.slice.call(l.querySelectorAll('[role="tab"]')) : [];
   }
   function selIndex(ts) { for (var i = 0; i < ts.length; i++) if (ts[i].getAttribute('aria-selected') === 'true') return i; return -1; }
+  // takes: the swipe area a touch landing on t at x would be the tab swipe's,
+  // or null when the swipe stands down for it. 🔴 THE ONE RULE for "this
+  // touch is a tab swipe": the sidebar's close swipe asks it too
+  // (window.`+TabSwipeTakesJS+`, components.go's sbTabSwipe), so a touch the
+  // tab swipe declines is never also kept from closing the drawer.
+  function takes(t, x) {
+    var area = t && t.closest && t.closest('[`+TabSwipeAttr+`]');
+    if (!area) return null;
+    if (x <= `+strconv.Itoa(TabSwipeEdgePx)+`) return null;
+    // Pinch-zoomed in: a sideways drag pans the zoomed page (touch-action is
+    // left to the browser), never a tab swipe. Checked when the finger lands:
+    // a pinch DURING a drag is two touches, which already ends the swipe.
+    if (zoomed()) return null;
+    if (t.closest('input,textarea,select,[contenteditable],[data-asks-media],[data-asks-answer-row],[data-own-swipe]')) return null;
+    if (ownsSideways(t)) return null;
+    var s = window.getSelection && String(window.getSelection());
+    if (s) return null;
+    return area;
+  }
+  window.`+TabSwipeTakesJS+` = takes;
   document.addEventListener('touchstart', function (e) {
     unbind(sw);
     sw = null;
     if (!e.touches || e.touches.length !== 1) return;
-    var t = e.target, area = t && t.closest && t.closest('[`+TabSwipeAttr+`]');
+    var t = e.target, x = e.touches[0].clientX, y = e.touches[0].clientY;
+    var area = takes(t, x);
     if (!area) return;
-    var x = e.touches[0].clientX, y = e.touches[0].clientY;
-    if (x <= `+strconv.Itoa(TabSwipeEdgePx)+`) return;
-    // Pinch-zoomed in: a sideways drag pans the zoomed page (touch-action is
-    // left to the browser), never a tab swipe. Checked when the finger lands:
-    // a pinch DURING a drag is two touches, which already ends the swipe.
-    if (zoomed()) return;
-    if (t.closest('input,textarea,select,[contenteditable],[data-asks-media],[data-asks-answer-row],[data-own-swipe]')) return;
-    if (ownsSideways(t)) return;
-    var s = window.getSelection && String(window.getSelection());
-    if (s) return;
     sw = { x: x, y: y, lock: '', area: area, t: t };
     // 🔴 THE GESTURE IS FOLLOWED ON ITS TARGET TOO. A touch's later events go
     // to the element it started on even once that element has left the

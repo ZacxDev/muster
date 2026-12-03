@@ -405,15 +405,16 @@ for (const vp of [
 
     // ONE OPEN COUNT, AS THE PAGE KEEPS IT (asks_count.go; the Go test
     // TestEverySurfaceShowsTheSameOpenCount pins the server's): the header's
-    // "N open", the sidebar's More badge and the ☰ badge agree on load and
+    // "N open", the sidebar's Asks tab badge (on More's header before Asks
+    // became a tab) and the ☰ badge agree on load and
     // again after a card leaves. RED at origin/main d1ff2dbe: the header left
     // the fixture's reply draft out and the ☰ counted sidebar rows.
-    test('the header, the More badge and the menu badge show one count', async ({ page }) => {
+    test('the header, the Asks tab badge and the menu badge show one count', async ({ page }) => {
       await openFeed(page);
       const more = page.locator('#attention-badge');
       const menu = page.locator('#nav-waiting-badge');
       // The ☰ is the phone's (beside the desktop rail it is hidden and never
-      // loads its count): there the third surface is the More badge again.
+      // loads its count): there the third surface is the Asks tab badge again.
       const phone = !!vp.use.isMobile;
       const three = async () => [await openN(page), Number(await more.getAttribute('data-count')), Number(await (phone ? menu : more).getAttribute('data-count'))];
       await expect.poll(async () => { const [a, b, c] = await three(); return a === b && b === c ? a : `${a}/${b}/${c}`; }, { timeout: 10_000 }).toBeGreaterThanOrEqual(5);

@@ -9,7 +9,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-// THE SIDEBAR'S OFFICERS GROUP (nav_officers.go).
+// THE SIDEBAR'S OFFICERS TAB (nav_officers.go, nav_tabs.go). The rows are
+// read off the Agents list's partial as a tabbed sidebar receives it: the
+// Agents tab's rows, then — out of band — the Officers tab's list
+// (NavOfficersListID) and the two counts.
 //
 // Fixture values are pairwise distinct so no hardcoded literal can pass: the
 // queued counts (3, 5, 1) are none of the spends or budgets; the budgets
@@ -58,11 +61,15 @@ func navOfficerFixture() ([]AgentCardView, []NavOfficer) {
 func navOfficersRender(t *testing.T, list []AgentCardView, offs []NavOfficer, current string) (*html.Node, string) {
 	t.Helper()
 	var b strings.Builder
-	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, current, navNow); err != nil {
+	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, []string{NavTabAgents, NavTabOfficers, NavTabAsks}, current, navNow); err != nil {
 		t.Fatal(err)
 	}
 	return ccParse(t, b.String()), b.String()
 }
+
+// navInOfficersTab reports whether n is inside the Officers tab's list (the
+// partial's out-of-band part for it).
+func navInOfficersTab(n *html.Node) bool { return navInGroup(n, NavOfficersListID) }
 
 // navOfficerRows is the Officers group's rows, by data-nav-officer, in order.
 func navOfficerRows(root *html.Node) ([]string, map[string]*html.Node) {
@@ -96,20 +103,21 @@ func navInGroup(n *html.Node, id string) bool {
 	return false
 }
 
-// TestTheOfficersGroupHoldsOneRowPerOfficerInAStableOrder: one row per
-// officer, in the group, the viewer's own first by name, then the team's —
-// whatever order the roster arrives in; the group sits after the list and
-// before Idle.
-func TestTheOfficersGroupHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
+// TestTheOfficersTabHoldsOneRowPerOfficerInAStableOrder: one row per officer,
+// in the Officers tab's list, the viewer's own first by name, then the team's
+// — whatever order the roster arrives in — and none in the Agents tab's rows.
+// (It REPLACES the test that put the group between the list and Idle: the
+// officers moved to a tab of their own, nav_officers.go's header.)
+func TestTheOfficersTabHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
 	list, offs := navOfficerFixture()
-	root, markup := navOfficersRender(t, list, offs, "")
+	root, _ := navOfficersRender(t, list, offs, "")
 	keys, by := navOfficerRows(root)
 	if want := []string{navOffAudit, navOffDocs, navOffWeb, navOffOps}; !slices.Equal(keys, want) {
 		t.Fatalf("the officer rows are %v, want %v", keys, want)
 	}
 	for k, a := range by {
-		if !navInGroup(a, NavOfficersGroupID) {
-			t.Errorf("officer %s's row is not in the Officers group", k)
+		if !navInOfficersTab(a) || !navInGroup(a, NavOfficersGroupID) {
+			t.Errorf("officer %s's row is not in the Officers tab's list", k)
 		}
 	}
 	// Reversed input, same order.
@@ -118,16 +126,13 @@ func TestTheOfficersGroupHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
 	if keys2, _ := navOfficerRows(root2); !slices.Equal(keys2, keys) {
 		t.Errorf("reversed roster drew %v, want %v", keys2, keys)
 	}
-	g, idle := strings.Index(markup, `id="`+NavOfficersGroupID+`"`), strings.Index(markup, `id="`+NavIdleID+`"`)
-	own := strings.Index(markup, `aria-labelledby="`+navAgentsLabelID+`"`)
-	if g < 0 || idle < 0 || own < 0 || !(own < g && g < idle) {
-		t.Errorf("the group is not between the list and Idle (list %d, group %d, idle %d)", own, g, idle)
-	}
-	if h := ccWithAttr(root, "id", navOfficersLabelID); len(h) != 1 || ccText(h[0]) != "Officers" {
-		t.Errorf("the group's heading is not one \"Officers\"")
+	// The Agents tab's rows alone draw no officer row and no group.
+	agents := ccParse(t, renderString(t, NavAgentsWithOfficers(list, nil, offs, "", navNow)))
+	if n := len(ccWithAttr(agents, "data-nav-officer", "")) + len(ccWithAttr(agents, "data-nav-officers", "")); n != 0 {
+		t.Errorf("the Agents tab's rows hold %d officer rows or groups, want none", n)
 	}
 	if len(ccWithAttr(root, "data-nav-officers", "")) != 1 {
-		t.Errorf("want exactly one Officers group")
+		t.Errorf("want exactly one Officers list")
 	}
 }
 
@@ -149,7 +154,7 @@ func TestAnOfficersInstanceIsNeverInIdleOrTheList(t *testing.T) {
 	if _, ok := ids["nav-agent-52"]; ok {
 		t.Error("the web triage's stopped instance has a session row of its own")
 	}
-	if a, ok := ids["nav-agent-44"]; !ok || navInGroup(a, NavOfficersGroupID) || navInGroup(a, NavIdleID) {
+	if a, ok := ids["nav-agent-44"]; !ok || navInOfficersTab(a) || navInGroup(a, NavIdleID) {
 		t.Error("the agent named like an instance is not an ordinary row of the list")
 	}
 	idleRows := 0
@@ -190,11 +195,15 @@ func TestAnAsleepOfficerOpensItsPage(t *testing.T) {
 	}
 }
 
-// TestAWaitingOfficerInstanceIsLiftedAndItsRowMarked: the audit desk's
-// instance waits — it is drawn once, as a session row right under the chief,
-// and its officer's row stays in the group, marked "↑ waiting". No other
-// officer's row is marked.
-func TestAWaitingOfficerInstanceIsLiftedAndItsRowMarked(t *testing.T) {
+// TestAWaitingOfficerInstanceMarksItsRowOnly: the audit desk's instance
+// waits. 🔴 THIS REPLACES THE OLD PLACEMENT, where it was lifted into the
+// Agents list right under the chief and its officer's row said "↑ waiting":
+// with the officers in a tab of their own the instance has NO session row (the
+// Agents list is the chief and then the rest by recency), and its officer's
+// row is marked "waiting" — no arrow, nothing above or below to point at — and
+// carries the row's waiting flag. No other officer's row is marked, and the
+// two tabs' counts say one waiting officer and nothing waiting in Agents.
+func TestAWaitingOfficerInstanceMarksItsRowOnly(t *testing.T) {
 	list, offs := navOfficerFixture()
 	root, _ := navOfficersRender(t, list, offs, "")
 	var own []string
@@ -205,18 +214,28 @@ func TestAWaitingOfficerInstanceIsLiftedAndItsRowMarked(t *testing.T) {
 		id, _ := ccAttr(a, "id")
 		own = append(own, id)
 	}
-	if want := []string{"nav-agent-7", "nav-agent-53", "nav-agent-42", "nav-agent-44"}; !slices.Equal(own, want) {
-		t.Errorf("the list is %v, want %v (chief, the waiting instance, then by recency)", own, want)
+	if want := []string{"nav-agent-7", "nav-agent-42", "nav-agent-44"}; !slices.Equal(own, want) {
+		t.Errorf("the Agents list is %v, want %v (chief, then by recency; no officer instance)", own, want)
 	}
 	_, by := navOfficerRows(root)
 	for k, a := range by {
 		marked := len(ccWithAttr(a, "data-nav-officer-waiting", "")) == 1
-		if marked != (k == navOffAudit) {
-			t.Errorf("%s waiting mark = %v", k, marked)
+		_, flagged := ccAttr(a, "data-nav-wait")
+		if marked != (k == navOffAudit) || flagged != (k == navOffAudit) {
+			t.Errorf("%s waiting mark = %v, flag = %v", k, marked, flagged)
 		}
 	}
-	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) == 1 && ccText(w[0]) != "↑ waiting" {
-		t.Errorf("the mark reads %q", ccText(w[0]))
+	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+		t.Errorf("the audit desk's row is not marked \"waiting\"")
+	}
+	for key, want := range map[string]string{NavTabAgents: "0", NavTabOfficers: "1"} {
+		c := ccWithAttr(root, "data-nav-tab-count", key)
+		if len(c) != 1 {
+			t.Fatalf("%d %s counts in the partial, want 1", len(c), key)
+		}
+		if n, _ := ccAttr(c[0], "data-count"); n != want {
+			t.Errorf("the %s tab counts %s, want %s", key, n, want)
+		}
 	}
 }
 
@@ -340,12 +359,14 @@ func TestOfficersWithNoAgentsStillDrawTheGroup(t *testing.T) {
 	}
 }
 
-// TestATeamOfficersWaitingInstanceIsInItsTeamsGroup: a team officer's
-// instance that waits is drawn where any waiting team session is — in its
-// team's group, first after the team's chief — never in the viewer's own list
-// or the Officers group; its officer's row is marked "↓ waiting" (the team's
-// group is below the Officers group).
-func TestATeamOfficersWaitingInstanceIsInItsTeamsGroup(t *testing.T) {
+// TestATeamOfficersWaitingInstanceIsMarkedInOfficers: a team officer's
+// instance that waits. 🔴 THIS REPLACES THE OLD PLACEMENT (drawn in its
+// team's group, its officer's row marked "↓ waiting"): a team's officer
+// follows the own officers' rule (nav_officers.go's header) — the instance
+// has no row in its team's group or anywhere in the Agents tab, its officer's
+// row in the Officers tab is marked "waiting", and it counts in the Officers
+// tab's count, never in the Agents tab's.
+func TestATeamOfficersWaitingInstanceIsMarkedInOfficers(t *testing.T) {
 	list, offs := navOfficerFixture()
 	ago := func(d time.Duration) time.Time { return navNow.Add(-d) }
 	list = append(list,
@@ -364,21 +385,29 @@ func TestATeamOfficersWaitingInstanceIsInItsTeamsGroup(t *testing.T) {
 				inTeam = true
 			}
 		}
-		if id == "nav-agent-63" && (!inTeam || navInGroup(a, NavOfficersGroupID)) {
-			t.Errorf("the team officer's waiting instance is not in its team's group")
+		if id == "nav-agent-63" {
+			t.Errorf("the team officer's waiting instance has a session row (in its team's group: %v)", inTeam)
 		}
 		if inTeam {
 			team = append(team, id)
 		}
 	}
-	if want := []string{"nav-agent-61", "nav-agent-63", "nav-agent-62"}; !slices.Equal(team, want) {
-		t.Errorf("the team's rows are %v, want %v (its chief, the waiting instance, the rest)", team, want)
+	if want := []string{"nav-agent-61", "nav-agent-62"}; !slices.Equal(team, want) {
+		t.Errorf("the team's rows are %v, want %v (its chief, the rest; no officer instance)", team, want)
 	}
 	_, by := navOfficerRows(root)
 	ops := navOfficerRowOf(t, by, navOffOps)
-	// Its team's group is BELOW the Officers group, so the marker points down.
-	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "↓ waiting" {
-		t.Errorf("the team officer's row is not marked \"↓ waiting\"")
+	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+		t.Errorf("the team officer's row is not marked \"waiting\"")
+	}
+	// Two officers wait now (the own audit desk and the team's ops watch);
+	// nothing in the Agents tab does.
+	for key, want := range map[string]string{NavTabAgents: "0", NavTabOfficers: "2"} {
+		if c := ccWithAttr(root, "data-nav-tab-count", key); len(c) != 1 {
+			t.Fatalf("%d %s counts, want 1", len(c), key)
+		} else if n, _ := ccAttr(c[0], "data-count"); n != want {
+			t.Errorf("the %s tab counts %s, want %s", key, n, want)
+		}
 	}
 	if s, _ := ccAttr(ops, "data-nav-officer-state"); s != "running" {
 		t.Errorf("the team officer reads %q, want running", s)
@@ -415,16 +444,18 @@ func TestAnOfficerRowIsFoundByThePalette(t *testing.T) {
 	if v, _ := ccAttr(a, "data-switcher-words"); v != "triage:web" {
 		t.Errorf("data-switcher-words %q", v)
 	}
-	if !strings.Contains(paletteJS, NavAgentsListID+` a[data-nav-officer]:not([data-nav-current])`) {
-		t.Error("the palette's sidebar fallback does not collect the Officers rows")
+	if !strings.Contains(paletteJS, NavOfficersListID+` a[data-nav-officer]:not([data-nav-current])`) {
+		t.Error("the palette's sidebar fallback does not collect the Officers tab's rows")
 	}
 }
 
 // TestHomePassesOverAnInstanceItsOfficersRowStandsFor: with no chief and no
-// recent session, home opens the sidebar's first SESSION row — not a
-// non-waiting officer instance (drawn only through its officer's row) that is
-// the most recently active entry; a WAITING instance is a session row and is
-// opened.
+// recent session, home opens the sidebar's first SESSION row — not an officer
+// instance (drawn only through its officer's row) that is the most recently
+// active entry. 🔴 A WAITING INSTANCE NOW TOO: it used to be lifted into the
+// Agents list's waiting rows, and so was opened; with the tabs it is drawn
+// only through its officer's row (nav_officers.go's header), so home passes
+// over it like any other instance.
 func TestHomePassesOverAnInstanceItsOfficersRowStandsFor(t *testing.T) {
 	ago := func(d time.Duration) time.Time { return navNow.Add(-d) }
 	inst := AgentCardView{ID: 81, Name: "officer-scout-k1-1", Status: "running", Officer: navOffDocs, SessionID: 810, LastActiveAt: ago(time.Minute)}
@@ -433,8 +464,8 @@ func TestHomePassesOverAnInstanceItsOfficersRowStandsFor(t *testing.T) {
 		t.Errorf("home = %q, want the first session row %q", got, want)
 	}
 	inst.AwaitingApproval = true
-	if got, want := HomeHref([]AgentCardView{inst, plain}, nil, nil), inst.PageHref(); got != want {
-		t.Errorf("home = %q, want the waiting instance %q", got, want)
+	if got, want := HomeHref([]AgentCardView{inst, plain}, nil, nil), plain.PageHref(); got != want {
+		t.Errorf("home = %q, want the first session row %q over the waiting instance", got, want)
 	}
 	// CONTROL: the same instance with no Officer (the group off) is a row.
 	inst.AwaitingApproval, inst.Officer = false, ""

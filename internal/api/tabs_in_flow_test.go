@@ -136,6 +136,7 @@ func TestEveryTabSetIsClassifiedInFlowOrBoxed(t *testing.T) {
 		"internal/api/officer_page_tabs.go": true,
 		"internal/ui/plugin_chip.go":        false, // the session panel
 		"internal/ui/chat_index.go":         false, // the session index sheet
+		"internal/ui/nav_tabs.go":           false, // the sidebar's lists, in its fixed full-height panel
 	}
 	call := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])Tabs(?:Selected|Chosen)?\(`)
 	comment := regexp.MustCompile(`(?m)^\s*//.*$`)

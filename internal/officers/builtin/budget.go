@@ -66,7 +66,7 @@ type OfficerRef struct {
 // SpentOn is, in ONE query, the spend on now's UTC day of every officer of
 // owners that booked any (spendSum, the budget's own sum); an officer absent
 // from the map spent nothing that day. Read under ctx's principal (row-level
-// security), as the sidebar's Officers group reads it. An error is the read
+// security), as the sidebar's Officers tab reads it. An error is the read
 // failing — the caller draws no figure, never a zero.
 func (s *Store) SpentOn(ctx context.Context, owners []int64, now time.Time) (map[OfficerRef]float64, error) {
 	out := map[OfficerRef]float64{}

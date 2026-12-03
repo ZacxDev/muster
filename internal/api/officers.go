@@ -1661,7 +1661,7 @@ func (s *Server) isDeclaredInstanceRow(a agents.Agent) bool {
 // officerOfRow is the declared officer a is a CURRENT instance row of
 // (isDeclaredInstanceRow's rule: officerOf, and the row is its officer's
 // current runtime's), ok false for every other agent. The delete protection
-// and the sidebar's Officers group (AgentCardView.Officer, officerKeyOf) read
+// and the sidebar's Officers tab (AgentCardView.Officer, officerKeyOf) read
 // it, so the group never claims a row the server would let be deleted as an
 // ordinary agent, nor the reverse.
 func (s *Server) officerOfRow(a agents.Agent) (officers.Officer, bool) {

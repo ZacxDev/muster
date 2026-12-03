@@ -202,7 +202,7 @@ func navBefore(a, b listEntry) bool {
 // operator, then the most recently active; an officer instance its officer's
 // row stands in for is not a session row, navOfficerRowStandsIn), else "" —
 // nothing to open, and home draws the onboarding page. The caller blanks
-// AgentCardView.Officer when the server draws no Officers group.
+// AgentCardView.Officer when the server draws no Officers rows.
 //
 // 🔴 A CONVERSATION, NOT A PAGE OF CONVERSATIONS (operator decision: "make the
 // default view open to the chief"). Without a chief, an empty page whose only

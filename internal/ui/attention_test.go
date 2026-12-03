@@ -34,7 +34,7 @@ func TestTheBadgeFragmentCannotRetriggerItself(t *testing.T) {
 			t.Fatalf("the fragment carries htmx wiring: %s", b)
 		}
 	}
-	slot := renderString(t, attentionBadgeSlot())
+	slot := renderString(t, attentionBadgeSlotIn("ml-1"))
 	for _, want := range []string{`hx-get="` + AttentionBadgePath + `"`, `hx-trigger="` + attentionBadgeTrigger + `"`, `hx-swap="innerHTML"`, `id="attention-badge-slot"`} {
 		if !strings.Contains(slot, want) {
 			t.Fatalf("the slot lacks %s: %s", want, slot)

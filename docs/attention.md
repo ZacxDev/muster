@@ -5,14 +5,23 @@ to ask you something and wait for the answer instead of stopping.
 
 ## What is in it
 
-`/attention` — the **Asks** page (the **Asks** link in the menu) — is a
+`/attention` — the **Asks** page (**All asks** at the foot of the sidebar's
+**Asks** tab) — is a
 **feed of cards** ([below](#the-card-feed)) in up to five tabs: **Open ·
 Done · Drafts · Nudges · Log** (Drafts with plugins on, Nudges with nudges
 on, Log with the ask log on). Its heading carries **N open**.
 
+**The sidebar's Asks tab.** The sidebar has an **Asks** tab beside **Agents**
+and **Officers** (only with the queue on). It lists what waits on you, one
+row each: who asks, the question on one line and how long ago. A tap opens
+the ask where this page links it (an ask's own page; a waiting session's
+session), and **All asks** at its foot opens this page. It lists exactly what
+the open count below counts, so the tab's count and its rows always agree: a
+team's question you only watch is on this page, not in the tab. The tab's list
+is read only once you open the tab.
+
 **One open count.** The heading's *N open*, the count on the sidebar's
-**More** (beside the Asks link) and the badge on the ☰ menu button are the
-same number: everything the Open tab lists that waits on you (a team's
+**Asks** tab and the badge on the ☰ menu button are the same number: everything the Open tab lists that waits on you (a team's
 question you only watch is listed, not counted), its stalled rows, an agent
 of yours blocked on a permission prompt (listed as a waiting card that opens
 the agent; with session state on, that card replaces its stalled row, so one
