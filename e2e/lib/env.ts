@@ -694,6 +694,10 @@ export const officerPageScrollPort = port + 680;
 // officerPageScrollPort's +680.
 export const sidebarTabsPort = port + 685;
 export const sidebarTabsConnectPort = port + 686;
+// tests/ask-source.spec.ts: an ask's source row and its officer work chips'
+// popovers, on the ask page and the Asks feed — its own server (an officer
+// declared): +695, clear of the blocks above.
+export const askSourcePort = port + 695;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

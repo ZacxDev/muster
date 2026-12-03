@@ -19,6 +19,11 @@ import (
 // (askFrameMarkers):
 //
 //	who       who is asking, by its plain name (the card's head);
+//	source    where the ask came from, as chips that are links — the session
+//	          or agent, the task, the officer's page, the session a chief's
+//	          proposal is about, the earlier ask it follows — and one small
+//	          chip per piece of officer work it is about, whose popover says
+//	          what that work is (ask_source.go);
 //	headline  the question (or the kind's own body in its place: a step-up
 //	          card's post preview, a job's card);
 //	why       one line of why it is here;
@@ -28,7 +33,8 @@ import (
 //	          answering and dismissing do (askEscalationLineHTML);
 //	more      the officer's own longer account, folded ("More from …");
 //	details   the long context, folded and CLOSED by default ("Details"):
-//	          an officer's item line and the outside message it is about.
+//	          an officer's item line — unless that item is already a chip in
+//	          the source row — and the outside message it is about.
 //
 // A kind keeps what it already draws (a step-up card's confirm flow, a job's
 // live card, a chief proposal's body): the frame orders the parts, it does not
@@ -40,6 +46,7 @@ import (
 // The frame's parts.
 const (
 	askPartWho      = "who"
+	askPartSource   = "source"
 	askPartHeadline = "headline"
 	askPartWhy      = "why"
 	askPartRefs     = "refs"
@@ -50,7 +57,7 @@ const (
 
 // askFrameOrder is the frame's parts, in the one order every surface draws
 // them.
-var askFrameOrder = []string{askPartWho, askPartHeadline, askPartWhy, askPartRefs, askPartAnswer, askPartMore, askPartDetails}
+var askFrameOrder = []string{askPartWho, askPartSource, askPartHeadline, askPartWhy, askPartRefs, askPartAnswer, askPartMore, askPartDetails}
 
 // askFrameMarkers is how each part is found in a drawn card: the attribute
 // its element carries. The parts the frame added carry data-ask-part; the
@@ -59,6 +66,7 @@ var askFrameOrder = []string{askPartWho, askPartHeadline, askPartWhy, askPartRef
 // names them without re-marking — one ledger, read by the structure tests.
 var askFrameMarkers = map[string][]string{
 	askPartWho:      {"data-attention-title", "data-ask-source"},
+	askPartSource:   {`data-ask-part="source"`},
 	askPartHeadline: {"data-attention-text", "data-ask-question", "data-stepup-title"},
 	askPartWhy:      {"data-asks-context", "data-stepup-why"},
 	askPartRefs:     {`data-ask-part="refs"`},
@@ -85,9 +93,24 @@ func askDetailsHTML(inner string) string {
 
 // askContextDetailsHTML is what an ask's Details fold holds: an officer's
 // item line and the outside message it is about (officerContextHTML). ""
-// for an ask with none.
-func askContextDetailsHTML(c *attention.ItemContext) string {
-	return askDetailsHTML(officerContextHTML(c))
+// for an ask with none. chips are the reference cards drawn as chips in the
+// source row (askWorkChips): an item among them is not named a second time
+// here — only the message it is about stays.
+func askContextDetailsHTML(c *attention.ItemContext, chips []askRefCard) string {
+	return askDetailsHTML(officerContextBodyHTML(c, !itemIsChip(c, chips)))
+}
+
+// itemIsChip reports whether c's item is one of chips (askWorkChips).
+func itemIsChip(c *attention.ItemContext, chips []askRefCard) bool {
+	if c == nil {
+		return false
+	}
+	for _, k := range askWorkChips(chips) {
+		if k.ItemID == c.ItemID {
+			return true
+		}
+	}
+	return false
 }
 
 // askMoreLabel heads the officer's longer account.
@@ -141,5 +164,5 @@ func officerItemCode(c *attention.ItemContext) string {
 // askTailHTML is the frame's parts after the answer, the same on every
 // surface: the escalation line, the officer's longer account, and Details.
 func askTailHTML(it attentionItem) string {
-	return askEscalationLineHTML(it.Key, it.Context) + askMoreHTML(it.Context) + askContextDetailsHTML(it.Context)
+	return askEscalationLineHTML(it.Key, it.Context) + askMoreHTML(it.Context) + askContextDetailsHTML(it.Context, it.refCards)
 }

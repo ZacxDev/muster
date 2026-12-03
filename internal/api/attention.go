@@ -406,8 +406,15 @@ type attentionItem struct {
 	// answer form is drawn data-step-up-form. Set by withAskBoxes.
 	stepUpWhy string
 	// taskID is the task an ask is about (attention.Ask.TaskID), 0 for none:
-	// its card's footer links to it (askFeedCardHTML). Set by askItem.
+	// its card's source row links to it (askSourceChips). Set by askItem.
 	taskID int64
+	// officerPage, aboutSession and followsAsk are what an ask's or a
+	// notice's source row links to besides its session and task
+	// (ask_source.go): the officer's page, the session a chief's proposal is
+	// about, and the earlier ask it follows (0 for none). Set by
+	// withAskSources; not serialised.
+	officerPage, aboutSession string
+	followsAsk                int64
 	// settledHTML, when set, is this ask closed by a decision just made,
 	// drawn settled in its old spot on the Open feed (asks_done.go
 	// settledFeedItem) in place of its open card, and not counted.
@@ -1065,6 +1072,7 @@ func attentionFocusHTML(title string, age ui.FocusAge) string {
 // asks are that very session's, and a link to the page already open is noise.
 func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links bool) {
 	withAskPages(ctx, items)
+	defer s.withAskSources(ctx, items, links)
 	owner := requestOwner(ctx)
 	dict := s.dictatePath()
 	// The step-up cards whose draft the reader may decide here: their drafts
@@ -1155,10 +1163,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	}
 }
 
-// askViewInSession is the label of the ask page's link to the session an ask
-// is about (attention_ask_page.go), for a mirrored session and an agent alike.
-// The Asks list says no words for it: its card's head IS that link
-// (attentionHeadHTML).
+// askViewInSession is the label of the link to the session an ask is about,
+// for a mirrored session and an agent alike: the first chip of an ask's
+// source row (askSourceChips), and a waiting session's footer link.
 const askViewInSession = "View in session"
 
 // --- changes: SSE, push, waiters ---------------------------------------------
@@ -2268,6 +2275,11 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	// THE ASK FRAME (ask_frame.go): who (the head), headline, why, refs, the
 	// answer, then the escalation line, the officer's account and Details.
 	b.WriteString(attentionHeadHTML(it, now, href) + "\n")
+	if it.Kind == attentionKindAsk || it.Kind == attentionKindNotice {
+		// THE SOURCE ROW (ask_source.go): where it came from — less "View in
+		// session", which this card's head already is (href).
+		b.WriteString(askSourceRowHTML(askSourceChips(it, "", askCardSourceAttrs)))
+	}
 	b.WriteString(focus)
 	if it.hostJob != nil {
 		// A scheduled job's notice: its card IN PLACE of its stored text

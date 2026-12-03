@@ -95,10 +95,11 @@ func asksCardContextInner(it attentionItem, now time.Time) string {
 // and a button cannot sit inside it. "" for neither.
 //
 // With no words the ⓘ is a row of its own: a 44px line holding one icon.
-// The Asks feed's cards and the ask page draw that ⓘ in their footer instead,
-// beside "View in session", when they have one (askFeedCardHTML,
-// handleAskPage; the v0.250.0 phone check,
-// F4: the lone ⓘ's empty line read as stray whitespace).
+// The Asks feed's cards and the ask page draw that ⓘ after an ask's source
+// chips ("View in session" first: ask_source.go), or in another card's
+// footer beside its links, when they have them (askFeedCardHTML,
+// renderAskPage; the v0.250.0 phone check, F4: the lone ⓘ's empty line read
+// as stray whitespace).
 func asksCardContextRow(inner, info string) string {
 	switch {
 	case inner == "" && info == "":
@@ -172,8 +173,10 @@ func taskCardParts(text string) (title, rest string) {
 // askFeedCardHTML is ONE item's card on the Asks page's Open feed (the
 // component: ui/asks_card.go). An ask's or a notice's head is the link to its
 // page (attentionItem.page, askHasPage), its chevron the expand; any other card's head is the
-// expand. The way to the session is the footer's "View in session", at the
-// card's bottom whether it is expanded or not.
+// expand. The way to the session is "View in session": an ask's or a
+// notice's first source chip, right under its head (ask_source.go), any
+// other card's footer link, at the card's bottom whether it is expanded or
+// not.
 func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// A session's request to decide a draft: its draft's own card, in its
 	// place (asks_drafts.go, ONE DRAFT, ONE CARD).
@@ -253,11 +256,15 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		chip = ui.AskIDChipHTML(it.AskID)
 	}
 	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page}) + "\n")
-	// THE QUESTION (what a waiting session waits on: its pending call).
-	b.WriteString(askCardQuestionHTML(it, text))
-	// THE FOOTER's links: View in session, the task.
-	var links []string
-	if href := askFeedSessionHref(it); href != "" {
+	// AN ASK'S OR A NOTICE'S SOURCE ROW (ask_source.go), right under who:
+	// View in session, the task, the officer, the earlier ask, its officer
+	// work — in place of the footer's links. Any other card keeps its
+	// footer's links: View in session, Review on Plugins, the task.
+	frame := it.Kind == attentionKindAsk || it.Kind == attentionKindNotice
+	var links, sources []string
+	if frame {
+		sources = askSourceChips(it, askFeedSessionHref(it), askCardSourceAttrs)
+	} else if href := askFeedSessionHref(it); href != "" {
 		links = append(links, `<a href="`+esc(href)+`" class="`+ui.AsksCardLinkClass+`" data-asks-view-session>`+askViewInSession+`</a>`)
 	}
 	switch {
@@ -265,18 +272,27 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		links = append(links, `<a href="`+esc(it.Link)+`" class="`+ui.AsksCardLinkClass+`" data-asks-pairing>Review on Plugins</a>`)
 	case it.Kind == attentionKindTask && it.Link != "":
 		links = append(links, `<a href="`+esc(it.Link)+`" class="`+ui.AsksCardLinkClass+`" data-asks-task>Open task</a>`)
-	case it.taskID > 0:
+	case it.taskID > 0 && !frame:
 		n := strconv.FormatInt(it.taskID, 10)
 		links = append(links, `<a href="`+esc(canonicalTaskPath(it.taskID))+`" class="`+ui.AsksCardLinkClass+`" data-asks-task>Open task #`+n+`</a>`)
 	}
 	// THE CONTEXT LINE and the card's ⓘ (asksCardContextRow). An ⓘ with no
-	// words beside it goes in the footer, after its links, when there is one:
-	// on a line of its own it was one icon in an empty 44px row.
+	// words beside it goes after the source row's chips, or in the footer
+	// after its links, when there are any: on a line of its own it was one
+	// icon in an empty 44px row.
 	inner, info := asksCardContextInner(it, now), attentionPlaceSheetHTML(it, it.Key)
-	if inner == "" && info != "" && len(links) > 0 {
+	switch {
+	case inner != "" || info == "":
+	case len(sources) > 0:
+		sources = append(sources, info)
+		info = ""
+	case len(links) > 0:
 		links = append(links, info)
 		info = ""
 	}
+	b.WriteString(askSourceRowHTML(sources))
+	// THE QUESTION (what a waiting session waits on: its pending call).
+	b.WriteString(askCardQuestionHTML(it, text))
 	b.WriteString(asksCardContextRow(inner, info))
 	b.WriteString(asksCardMediaSlot(it))
 	// THE REFERENCE CARDS (ask_refs.go): what the ask names, as it is now.

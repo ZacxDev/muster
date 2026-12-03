@@ -25,9 +25,9 @@ import (
 // asker's options (buttons that answer at once, or a multi-select ask's ticks
 // and its note) and the box with the microphone (dictate.go) beside Answer;
 // under it the suggested replies (attention_suggest.go) as chips that FILL the
-// answer box — nothing is sent until Answer; then a "View in session" link to
-// the asking session or agent (for a chief nudge's ask, the session the nudge
-// is about), and Dismiss.
+// answer box — nothing is sent until Answer; then Dismiss. The way to the
+// asking session or agent (for a chief nudge's ask, the session the nudge is
+// about) and the task is the source row under who (ask_source.go).
 //
 // 🔴 THE QUEUE'S OWN ROUTES. Its forms post to the queue's answer and dismiss
 // routes (handleAttentionAnswerForm, handleAttentionCancelForm) with `return`
@@ -122,6 +122,13 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	it.hostJob = s.hostJobCardFor(r.Context(), a)
 	// Its reference cards, read NOW as the viewer (ask_refs.go).
 	it.refCards = s.askRefCards(r.Context(), a.Refs)
+	// Its source row (ask_source.go): the asking session or agent
+	// (attentionSessionPath, the rule the tap used to follow), the officer,
+	// the proposal's session and the earlier ask it follows.
+	it.sessionLink, it.taskID = s.attentionSessionPath(r.Context(), a.Owner, it), a.TaskID
+	src := []attentionItem{it}
+	s.withAskSources(r.Context(), src, true)
+	it = src[0]
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
 	}
@@ -150,9 +157,10 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	}
 	esc := html.EscapeString
 	// THE SAME CARD AS THE FEED'S, EXPANDED (asks_feed.go, ui/asks_card.go):
-	// its badge and who, the question, the context and media slots, the
-	// controls, and its footer — View in session, the task, Dismiss — at its
-	// bottom. data-asks-fixed: it is always open, so a tap toggles nothing.
+	// its badge and who, its source row (View in session, the task: the
+	// frame's source, ask_source.go), the question, the context and media
+	// slots, the controls, and Dismiss at its bottom. data-asks-fixed: it is
+	// always open, so a tap toggles nothing.
 	slot := []attentionItem{it}
 	s.withFocus(r.Context(), slot)
 	kind, label := askFeedBadge(slot[0])
@@ -199,13 +207,13 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	if optioned {
 		dismissClass = askDismissLinkClass
 	}
-	// The footer's links (askContextLinkList), known now: a lone ⓘ (no context
-	// words beside it) goes there, after them, as on the feed's card
+	// The source chips (askSourceChips), known now: a lone ⓘ (no context
+	// words beside it) goes after them, as on the feed's card
 	// (asksCardContextRow), instead of on an empty row of its own.
-	links := s.askContextLinkList(r.Context(), a, it)
+	sources := askSourceChips(slot[0], it.sessionLink, askPageSourceAttrs)
 	inner, info := asksCardContextInner(slot[0], now), attentionPlaceSheetHTML(slot[0], slot[0].Key)
-	if inner == "" && info != "" && len(links) > 0 {
-		links = append(links, info)
+	if inner == "" && info != "" && len(sources) > 0 {
+		sources = append(sources, info)
 		info = ""
 	}
 	var b strings.Builder
@@ -214,7 +222,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + askSourceRowHTML(sources) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
 	// The reference cards: what the ask names, as it is now (ask_refs.go).
 	b.WriteString(askRefsHTML("ask-page", it.refCards))
 	// The proposal body, which the ask's question never holds.
@@ -254,10 +262,8 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// The frame's tail (ask_frame.go): an escalation's line, the officer's
 	// account and Details — what a builtin officer's ask is about — folded.
 	b.WriteString(askTailHTML(it))
-	// The footer: the way to the session and the task, then Dismiss.
-	if len(links) > 0 {
-		b.WriteString(`<div class="` + ui.AsksCardFooterClass + ` gap-x-4 border-t border-line pt-2" data-asks-footer>` + strings.Join(links, "") + "</div>\n")
-	}
+	// Dismiss, at the card's end (the way to the session and the task is
+	// the source row, under who).
 	if a.Status == attention.Open {
 		b.WriteString(`<form method="POST" action="` + attentionPath + `/asks/` + strconv.FormatInt(a.ID, 10) + `/cancel" hx-boost="false" data-ask-dismiss-form>
 <input type="hidden" name="return" value="` + esc(askPagePath(a.ID)) + `">
@@ -379,24 +385,6 @@ func askPageMediaSlot(it attentionItem) string {
 		return asksCardMediaSlot(it)
 	}
 	return ui.AskMediaStripLarge(askMediaView(it.AskID, it.Attachments)) + "\n" + pageAskOpenHTML(it.pageOpen)
-}
-
-// askContextLinkList is the ask's way to its context, the ask page's footer
-// links: the asking session's or agent's page (attentionSessionPath, the rule
-// the tap used to follow), and the task it is about; none for neither.
-func (s *Server) askContextLinkList(ctx context.Context, a attention.Ask, it attentionItem) []string {
-	esc := html.EscapeString
-	cls := ui.AsksCardLinkClass
-	var links []string
-	if p := s.attentionSessionPath(ctx, a.Owner, it); p != "" {
-		// "View in session" for a mirrored session and an agent alike (the
-		// operator's words); the Asks list's cards say the same (withAskBoxes).
-		links = append(links, `<a href="`+esc(p)+`" class="`+cls+`" data-ask-context>`+askViewInSession+`</a>`)
-	}
-	if a.TaskID > 0 {
-		links = append(links, `<a href="/tasks/`+strconv.FormatInt(a.TaskID, 10)+`" class="`+cls+`" data-ask-task>Open task #`+strconv.FormatInt(a.TaskID, 10)+`</a>`)
-	}
-	return links
 }
 
 // askLiveHTML is the ask page's live region: an open ask's suggested replies

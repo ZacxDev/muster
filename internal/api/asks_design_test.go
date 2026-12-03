@@ -186,8 +186,8 @@ func TestEachCardDrawsTheActionsItsKindHas(t *testing.T) {
 	}
 	// The links go where they say.
 	for key, want := range map[string]string{
-		"ask-1":                    `<a href="/agents/deploy-bot" class="` + ui.AsksCardLinkClass + `" data-asks-view-session>`,
-		"ask-5":                    `<a href="/mirror/view?host=atlas&amp;session=fern&amp;window=%403" class="` + ui.AsksCardLinkClass + `" data-asks-view-session>`,
+		"ask-1":                    `<a href="/agents/deploy-bot" class="` + ui.AskSourceChipClass + `" data-asks-view-session>`,
+		"ask-5":                    `<a href="/mirror/view?host=atlas&amp;session=fern&amp;window=%403" class="` + ui.AskSourceChipClass + `" data-asks-view-session>`,
 		"session-bbbbbbbbbbbbbbbb": `<a href="/mirror/view?host=atlas&amp;session=fern&amp;window=%401" class="` + ui.AsksCardLinkClass + `" data-asks-view-session>`,
 		"task-3":                   `<a href="/tasks/3" class="` + ui.AsksCardLinkClass + `" data-asks-task>Open task</a>`,
 	} {
@@ -195,7 +195,7 @@ func TestEachCardDrawsTheActionsItsKindHas(t *testing.T) {
 			t.Errorf("%s lacks %q:\n%s", key, want, li)
 		}
 	}
-	if li := itemLi(t, out, "ask-1"); !strings.Contains(li, `<a href="/tasks/42" class="`+ui.AsksCardLinkClass+`" data-asks-task>Open task #42</a>`) {
+	if li := itemLi(t, out, "ask-1"); !strings.Contains(li, `<a href="/tasks/42" class="`+ui.AskSourceChipClass+`" data-asks-task>Open task #42</a>`) {
 		t.Errorf("the ask's task link:\n%s", li)
 	}
 	// A task card names the task, says why it is here, and reads the rest.
@@ -244,15 +244,20 @@ func TestTheAnswerFormIsQuietBesideOptions(t *testing.T) {
 	}
 }
 
-// TestDismissIsASmallIconButtonWithAnAccessibleName: an ask's Dismiss and a
-// notice's are icon buttons (the close glyph, no words) named by aria-label
-// AND title, each joined by form= to its own /cancel form.
+// TestDismissIsASmallIconButtonWithAnAccessibleName: an ask's Dismiss is an
+// icon button (the close glyph, no words) named by aria-label AND title; a
+// notice's, with no footer links beside it (its View in session is a source
+// chip, ask_source.go), is the footer's worded Dismiss — each joined by form=
+// to its own /cancel form.
 func TestDismissIsASmallIconButtonWithAnAccessibleName(t *testing.T) {
 	out := attentionItemsHTML(designItems(), designNow)
 	for key, name := range map[string]string{"ask-1": "Dismiss without answering", "ask-5": "Dismiss"} {
 		li := itemLi(t, out, key)
 		id := strings.TrimPrefix(key, "ask-")
 		want := `<button type="submit" form="ask-` + id + `-dismiss" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss>` + ui.AsksDismissIcon + `</button>`
+		if key == "ask-5" {
+			want = `<button type="submit" form="ask-5-dismiss" class="` + ui.AsksSecondaryButtonClass + `" data-attention-dismiss>Dismiss</button>`
+		}
 		if !strings.Contains(li, want) {
 			t.Errorf("%s: no icon Dismiss named %q:\n%s", key, name, li)
 		}
@@ -265,10 +270,10 @@ func TestDismissIsASmallIconButtonWithAnAccessibleName(t *testing.T) {
 // TestDismissIsInTheCardsFooterNeverItsHead (Round 0 of #620): the ✕ never
 // sits in the head — a thumb aimed at the head (now: expand) must not cancel
 // the ask. It is after the question: at the footer's end when the footer has
-// links (ask-1: View in session), else at the answer row's end (ask-2: no
-// footer of a lone ✕, the design review). The list drawn with a return (an
-// officer's page) keeps the
-// same rule.
+// links, else at the answer row's end (ask-1, whose View in session is now a
+// source chip, and ask-2: no footer of a lone ✕, the design review); a
+// notice with no footer links (ask-5) has the footer's worded Dismiss. The
+// list drawn with a return (an officer's page) keeps the same rule.
 func TestDismissIsInTheCardsFooterNeverItsHead(t *testing.T) {
 	out := attentionItemsHTML(designItems(), designNow)
 	for _, key := range []string{"ask-1", "ask-2", "ask-5"} {
@@ -284,6 +289,8 @@ func TestDismissIsInTheCardsFooterNeverItsHead(t *testing.T) {
 			if !strings.HasSuffix(footer[1], `</svg></button>`) || !strings.Contains(footer[1], "data-attention-dismiss") {
 				t.Errorf("%s: Dismiss does not end the footer:\n%s", key, li)
 			}
+		case footer != nil && strings.Contains(footer[1], `data-attention-dismiss>Dismiss</button>`):
+			// A notice's worded Dismiss: a footer of its own words, not a lone ✕.
 		case footer != nil:
 			t.Errorf("%s: a footer with no links (a lone ✕):\n%s", key, li)
 		case row == nil || !strings.HasSuffix(row[1], `</svg></button>`) || !strings.Contains(row[1], "data-attention-dismiss"):
