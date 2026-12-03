@@ -395,10 +395,19 @@ const holdCostTimeout = 10 * time.Second
 // is dropped with a log line, never queued or retried.
 const holdCostMaxSends = 64
 
+// holdCostInFlightWait bounds how long a hold that ended with a request still
+// in flight waits, in the background, for that request to be booked before
+// its cost is reported (llmHoldsEnded). A request is booked when the provider
+// closes its stream, which is usually within moments of the instance acting
+// on the response; past this the hold is omitted, as before.
+const holdCostInFlightWait = 5 * time.Second
+
 // holdCostSenders is the hold-cost reports being sent (llmHoldsEnded).
 type holdCostSenders struct {
 	wg sync.WaitGroup
 	n  atomic.Int32
+	// wait is holdCostInFlightWait, or the tests' shorter one when set.
+	wait time.Duration
 }
 
 // flushHoldCosts waits until every hold-cost report handed to a send so far
@@ -423,46 +432,96 @@ func (s *Server) flushHoldCosts() { s.holdCostSends.wg.Wait() }
 // without the verb (the builtin one), an HQ without the route (404), any
 // other failure, or one past the bound — is one log line, never retried.
 // HQ adds the holds up in any order, so the sends need none.
+//
+// A hold that ended with a request still in flight (reason inflight: the
+// instance acted on a response before the provider closed its stream, and a
+// request is booked only then) waits for it in the background, up to
+// holdCostInFlightWait, and is then reported whole, the late request
+// included (llmproxy.Proxy.SettleHold). Not booked by then, or past
+// holdCostMaxSends, it is omitted as any unknown cost is: one line.
 func (s *Server) llmHoldsEnded(o officers.Officer, ended []llmproxy.HoldCost) {
 	if len(ended) == 0 || s.officerRT == nil || s.officerRT.hq == nil {
 		return
 	}
 	for _, h := range ended {
 		instance := o.Pool(h.Pool).InstanceName(h.Instance)
-		cost, why := (*officers.ItemCost)(nil), h.Why
-		if why == "" {
-			cost, why = proxyCost(h.USD)
+		if px := s.officerRT.llm; h.Why == llmproxy.CostInFlight && px != nil {
+			wait := s.holdCostSends.inFlightWait()
+			if s.goHoldCost(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), wait)
+				settled := px.SettleHold(ctx, h)
+				cancel()
+				if send := s.holdReport(o, instance, settled); send != nil {
+					send()
+				}
+			}) {
+				continue
+			}
 		}
-		if cost == nil {
-			// One line per hold ended without a known cost, with why: the
-			// known-vs-unknown ratio is measured from these. No item content.
-			s.logger.Printf("officers: hold cost omitted officer=%s instance=%s item=%s attempt=%d reason=%s",
-				o.ID, instance, h.Item, h.Attempt, why)
+		send := s.holdReport(o, instance, h)
+		if send == nil {
 			continue
 		}
-		hb, err := officers.Serves[officers.HoldCostBackend](s.officerRT.hq.Backend(o), officers.CapHoldCost)
-		if err != nil {
-			s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %v", o.ID, instance, h.Item, h.Attempt, err)
-			continue
-		}
-		w := &s.holdCostSends
-		if w.n.Add(1) > holdCostMaxSends {
-			w.n.Add(-1)
+		if !s.goHoldCost(send) {
 			s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %d reports already running",
 				o.ID, instance, h.Item, h.Attempt, holdCostMaxSends)
-			continue
 		}
-		w.wg.Add(1)
-		officer, item, attempt, c := o.ID, h.Item, h.Attempt, *cost
-		safeGoDone(s.logger, "officers: send a hold cost", &w.wg, func() {
-			defer w.n.Add(-1)
-			ctx, cancel := context.WithTimeout(context.Background(), holdCostTimeout)
-			defer cancel()
-			if _, err := hb.HoldCost(ctx, officers.ItemID(item), instance, attempt, c); err != nil {
-				s.logger.Printf("officers: hold cost not recorded officer=%s instance=%s item=%s attempt=%d cost_usd=%.6f: %v",
-					officer, instance, item, attempt, c.USD, err)
-			}
-		})
+	}
+}
+
+// inFlightWait is how long a hold ended in flight waits for its requests.
+func (w *holdCostSenders) inFlightWait() time.Duration {
+	if w.wait > 0 {
+		return w.wait
+	}
+	return holdCostInFlightWait
+}
+
+// goHoldCost runs fn in the background as one of the hold-cost reports
+// (holdCostSenders), or answers false, running nothing, when
+// holdCostMaxSends are already running.
+func (s *Server) goHoldCost(fn func()) bool {
+	w := &s.holdCostSends
+	if w.n.Add(1) > holdCostMaxSends {
+		w.n.Add(-1)
+		return false
+	}
+	w.wg.Add(1)
+	safeGoDone(s.logger, "officers: send a hold cost", &w.wg, func() {
+		defer w.n.Add(-1)
+		fn()
+	})
+	return true
+}
+
+// holdReport is the send of h's cost to HQ, run on the caller's goroutine;
+// nil, after its one log line, when there is nothing to send: a cost not
+// known whole (the omitted line, with why) or a backend without the verb.
+func (s *Server) holdReport(o officers.Officer, instance string, h llmproxy.HoldCost) func() {
+	cost, why := (*officers.ItemCost)(nil), h.Why
+	if why == "" {
+		cost, why = proxyCost(h.USD)
+	}
+	if cost == nil {
+		// One line per hold ended without a known cost, with why: the
+		// known-vs-unknown ratio is measured from these. No item content.
+		s.logger.Printf("officers: hold cost omitted officer=%s instance=%s item=%s attempt=%d reason=%s",
+			o.ID, instance, h.Item, h.Attempt, why)
+		return nil
+	}
+	hb, err := officers.Serves[officers.HoldCostBackend](s.officerRT.hq.Backend(o), officers.CapHoldCost)
+	if err != nil {
+		s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %v", o.ID, instance, h.Item, h.Attempt, err)
+		return nil
+	}
+	officer, item, attempt, c := o.ID, h.Item, h.Attempt, *cost
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), holdCostTimeout)
+		defer cancel()
+		if _, err := hb.HoldCost(ctx, officers.ItemID(item), instance, attempt, c); err != nil {
+			s.logger.Printf("officers: hold cost not recorded officer=%s instance=%s item=%s attempt=%d cost_usd=%.6f: %v",
+				officer, instance, item, attempt, c.USD, err)
+		}
 	}
 }
 

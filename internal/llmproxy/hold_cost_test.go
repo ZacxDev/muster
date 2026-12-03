@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"reflect"
@@ -218,5 +219,82 @@ func TestAHoldsCostIsUnknownUnlessThisHoldMeteredAllOfIt(t *testing.T) {
 	post(4)
 	if h := oneHold(t, "the positive control", r.p.Ended(officer, pool, 4, "item-known")); h.Why != "" || !near(h.USD, 0.0367) || h.Attempt != 1 {
 		t.Errorf("the positive control: hold %+v, want 0.0367 known, attempt 1", h)
+	}
+}
+
+// TestAHoldEndedInFlightSettlesOnceItsRequestBooks: request 1 (0.0107) is
+// booked; request 2 (0.4993) is still streaming when the hold ends, which
+// hands back "inflight". SettleHold, started then, returns once the
+// provider closes request 2's stream: the hold's whole 0.51, known — the
+// late request is charged to the ENDED hold, not lost with it. A second
+// hold whose request is still streaming when SettleHold's context runs out
+// is still "inflight" (0.0107 booked), and is not waited on further.
+func TestAHoldEndedInFlightSettlesOnceItsRequestBooks(t *testing.T) {
+	const officer = "items:hold-settle"
+	const pool = "routine"
+	// start is a rig whose instance 1 holds item-late (claim 1) with request
+	// 1 booked and request 2 admitted and held mid-stream until release.
+	start := func() (p *Proxy, release chan struct{}, done chan struct{}) {
+		midStream := make(chan struct{})
+		release, done = make(chan struct{}), make(chan struct{})
+		r := newRig(t, officer, func(w http.ResponseWriter, _ *http.Request, n int) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			cost := 0.0107
+			if n == 2 {
+				cost = 0.4993
+			}
+			for i, e := range streamEvents(cost) {
+				_, _ = io.WriteString(w, e)
+				w.(http.Flusher).Flush()
+				if n == 2 && i == 0 {
+					close(midStream)
+					<-release
+				}
+			}
+		})
+		r.p.ClaimedAttempt(officer, pool, 1, "item-late", 1)
+		if resp, body := r.post(t); resp.StatusCode != http.StatusOK {
+			t.Fatalf("request 1: %d %s", resp.StatusCode, body)
+		}
+		go func() {
+			defer close(done)
+			r.post(t)
+		}()
+		<-midStream
+		return r.p, release, done
+	}
+
+	p, release, done := start()
+	ended := oneHold(t, "ended mid-stream", p.Ended(officer, pool, 1, "item-late"))
+	if ended.Why != CostInFlight {
+		t.Fatalf("ended mid-stream: hold %+v, want reason %q", ended, CostInFlight)
+	}
+	settled := make(chan HoldCost, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		settled <- p.SettleHold(ctx, ended)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	<-done
+	var h HoldCost
+	select {
+	case h = <-settled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SettleHold did not return within 2s of the late booking: it must end when the request books, not at its 5s deadline")
+	}
+	wantHold(t, "settled after the late booking", h,
+		HoldCost{Pool: pool, Instance: 1, Item: "item-late", Attempt: 1, USD: 0.51})
+
+	p2, release2, done2 := start()
+	ended2 := oneHold(t, "ended mid-stream", p2.Ended(officer, pool, 1, "item-late"))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	got := p2.SettleHold(ctx, ended2)
+	cancel()
+	close(release2)
+	<-done2
+	if got.Why != CostInFlight || !near(got.USD, 0.0107) {
+		t.Errorf("past the deadline, request still streaming: hold %+v, want reason %q at 0.0107", got, CostInFlight)
 	}
 }

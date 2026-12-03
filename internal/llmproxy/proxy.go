@@ -416,6 +416,18 @@ func (p *Proxy) Ended(officer, pool string, instance int, item string) []HoldCos
 	return p.items.ended(instanceKey{officer, pool, instance}, item, p.now())
 }
 
+// SettleHold is hc, a hold Ended, ClaimedAttempt or Sync handed back, read
+// again once the requests still in flight on it as it ended have left flight
+// — each is booked into it as the provider closes its stream — or ctx is
+// done, whichever is first. A hold ended with a request in flight hands back
+// Why CostInFlight (its USD then misses that request); settled, its USD
+// includes the late request and Why is "" unless something else is unknown.
+// Past ctx it is still CostInFlight. Any other hc is returned at once, as it
+// is.
+func (p *Proxy) SettleHold(ctx context.Context, hc HoldCost) HoldCost {
+	return p.items.settle(ctx, hc)
+}
+
 // Sync is a wake-loop pass's view of officer pool's claims, read at at:
 // holding maps an instance number of that pool to the items HQ shows it
 // claiming. It answers every hold HQ no longer shows (each has ended).
@@ -897,7 +909,7 @@ func (p *Proxy) book(ctx context.Context, c Caller, k instanceKey, item string, 
 		// audit record (Record.Detail), which is where it is read.
 		return
 	}
-	p.items.add(k, item, u.tokens(), cost, estimated, p.now())
+	p.items.add(k, item, fl, u.tokens(), cost, estimated, p.now())
 	p.items.done(fl) // charged: no longer in flight (ItemCost)
 	err := p.store.Book(context.WithoutCancel(ctx), Usage{Officer: c.Officer, Pool: c.Pool, Instance: c.Instance, Day: day,
 		Input: rec.Input, Output: rec.Output, CacheRead: rec.CacheRead, CacheWrite: rec.CacheWrite, CostUSD: cost, Estimated: estimated})

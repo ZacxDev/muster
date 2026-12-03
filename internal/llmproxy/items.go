@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -39,7 +40,9 @@ import (
 // proxy's pessimistic estimate is not a measured cost), and no request
 // admitted under the hold still in flight, i.e. not yet charged to it (its
 // cost would be missing from the sum). A request leaves flight the moment
-// book charges it.
+// book charges it — to the hold that admitted it, also once that hold has
+// ended, so a hold ended "inflight" can be read again when its requests are
+// booked (Proxy.SettleHold).
 //
 // Two readings of it:
 //   - THE HOLD'S cost (HoldCost), handed back by whatever ENDS the hold —
@@ -129,6 +132,11 @@ type held struct {
 	// way or done (claimEscalation), so a concurrent or later refused request
 	// of the same hold does not escalate it again.
 	escalating bool
+	// drained is closed when the last of inflight leaves flight after the
+	// hold ENDED with requests still in flight (end makes it; nil otherwise):
+	// what SettleHold waits on. An ended hold admits no new request, so its
+	// inflight only falls.
+	drained chan struct{}
 }
 
 // Why an item's cost is not known (Proxy.ItemCostWhy), each a short id for
@@ -155,6 +163,9 @@ type HoldCost struct {
 	Attempt  int
 	USD      float64
 	Why      string
+	// h is the ended hold, kept only when Why is CostInFlight: SettleHold
+	// reads it again once its requests are booked.
+	h *held
 }
 
 // holdWhy is why h's booked USD is NOT the hold's whole proxy spend, ""
@@ -175,12 +186,48 @@ func (h *held) holdWhy() string {
 	return ""
 }
 
-// end is h's HoldCost as the hold ends (nil when k held no item).
+// end is h's HoldCost as the hold ends (nil when k held no item). Called
+// under items.mu. A hold ended with requests still in flight keeps a handle
+// on h (and a drained channel) so SettleHold can wait for them to book.
 func (h *held) end(k instanceKey) []HoldCost {
 	if h.item == "" {
 		return nil
 	}
-	return []HoldCost{{Pool: k.pool, Instance: k.instance, Item: h.item, Attempt: h.attempt, USD: h.usd, Why: h.holdWhy()}}
+	hc := HoldCost{Pool: k.pool, Instance: k.instance, Item: h.item, Attempt: h.attempt, USD: h.usd, Why: h.holdWhy()}
+	if hc.Why == CostInFlight {
+		if h.drained == nil {
+			h.drained = make(chan struct{})
+		}
+		hc.h = h
+	}
+	return []HoldCost{hc}
+}
+
+// settle is hc, an ended hold's cost, read again once every request still
+// in flight on it as it ended has left flight (booked into it, or its
+// handler returned unbooked) or ctx is done, whichever is first. A hold
+// that ended with nothing in flight is hc as it is.
+func (t *items) settle(ctx context.Context, hc HoldCost) HoldCost {
+	h := hc.h
+	if h == nil {
+		return hc
+	}
+	t.mu.Lock()
+	ch := h.drained
+	t.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	hc.USD, hc.Why = h.usd, h.holdWhy()
+	if hc.Why != CostInFlight {
+		hc.h = nil
+	}
+	return hc
 }
 
 // flight is one admitted request's count on its hold: released once (done),
@@ -428,14 +475,23 @@ func (t *items) done(f *flight) {
 	}
 	f.released = true
 	f.h.inflight--
+	if f.h.inflight == 0 && f.h.drained != nil {
+		close(f.h.drained) // an ended hold's last request: SettleHold may read it
+		f.h.drained = nil
+	}
 }
 
-// add charges n tokens and usd (estimated: booked from the proxy's estimate)
-// to the instance's held item, if it still holds item (the one the request
-// was admitted under), and usd to the item's pool-wide count (itemUSD)
-// whatever the instance holds now: the request was the item's work. A
-// request admitted holding no item is charged to nothing.
-func (t *items) add(k instanceKey, item string, n int64, usd float64, estimated bool, now time.Time) {
+// add charges usd to the item's pool-wide count (itemUSD) whatever the
+// instance holds now (the request was the item's work), n tokens to the
+// instance's hold on item (the one the request was admitted under), if it
+// still holds it — also when it has since claimed another item (parked) —
+// and usd (estimated: booked from the proxy's estimate) to the hold f
+// counted the request on: the same hold, or one that has since ENDED (a
+// request booked after its hold's end, which SettleHold waits for) or been
+// replaced by HQ's new claim of the same item (the cost is the hold's that
+// admitted it; the token cap is per item). A request admitted holding no
+// item is charged to nothing.
+func (t *items) add(k instanceKey, item string, f *flight, n int64, usd float64, estimated bool, now time.Time) {
 	if item == "" {
 		return
 	}
@@ -450,10 +506,15 @@ func (t *items) add(k instanceKey, item string, n int64, usd float64, estimated 
 	}
 	s.usd += usd
 	s.touched = now
-	// the hold the request was admitted under, also when the instance has
-	// since claimed another item (parked): its cost is that hold's
-	if h := t.find(k, item); h != nil {
-		h.tokens += n
+	cur := t.find(k, item)
+	if cur != nil {
+		cur.tokens += n
+	}
+	h := cur
+	if f != nil {
+		h = f.h
+	}
+	if h != nil {
 		h.usd += usd
 		h.requests++
 		h.estimated = h.estimated || estimated
