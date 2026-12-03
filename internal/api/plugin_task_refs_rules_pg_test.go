@@ -429,14 +429,14 @@ func TestAReferenceIsDispatchableInProgressAndTheAdvanceFollowsTheSnapshot(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, n); err != nil || r != "" {
+	if r, err := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, n, false); err != nil || r != "" {
 		t.Fatalf("an in-progress reference with no agent is refused: %q (%v)", r, err)
 	}
 	f.dispatch(t, n)
 	if got := f.queued(t, n.ID); len(got) != 0 {
 		t.Fatalf("the dispatch advance on an in-progress snapshot queued %v", got)
 	}
-	if r, err := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, n); err != nil || r == "" {
+	if r, err := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, n, false); err != nil || r == "" {
 		t.Fatalf("a reference with a live agent on it is dispatchable again (%v)", err)
 	}
 	review := f.mustUpsert(t, f.key(t), refSnap("ready_for_review", "in review", time.Now(), nil))
@@ -444,7 +444,7 @@ func TestAReferenceIsDispatchableInProgressAndTheAdvanceFollowsTheSnapshot(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, rn); r == "" {
+	if r, _ := f.srv.chiefDispatchTaskRefusal(f.asOwner, f.owner, rn, false); r == "" {
 		t.Fatalf("a reference in review is dispatchable")
 	}
 

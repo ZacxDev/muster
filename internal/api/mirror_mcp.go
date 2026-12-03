@@ -358,6 +358,9 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	var out []agents.ToolDef
 	if s.attentionToolsOn() {
 		out = append(append(append(append(out, attentionToolDefs(s.askUploadsOff() == "")...), taskToolDefs()...), attentionAnswerToolDef()), agentDestroyToolDef())
+		// task_attach (task_attach.go): a host-dispatched session's files onto
+		// its dispatch's task; the host uploads the paths it names.
+		out = append(out, taskAttachToolDef(s.askUploadsOff() == ""))
 		// chief_ask — a session's question to the owner's chief
 		// (chief_ask_tool.go) — when there are agents to find the chief among.
 		if s.chiefAskOn() {
@@ -447,6 +450,11 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 			// officer_page_publish only while pages are on, as on the
 			// agent door (toolsFor)
 			if d.Name == officers.ToolPagePublish && !s.pagesOn() {
+				continue
+			}
+			// officer_task_create and its hand-off only while the tasks
+			// store is on
+			if isOfficerTaskTool(d.Name) && !s.officerTasksOn() {
 				continue
 			}
 			out = append(out, d)

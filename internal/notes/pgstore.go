@@ -1296,6 +1296,52 @@ func (s *PGStore) AddAttachment(ctx context.Context, noteID int64, a Attachment)
 	return a, err
 }
 
+// ErrTooManyAttachments is AddAttachmentCapped's refusal: the task already
+// holds its cap of attachments.
+var ErrTooManyAttachments = errors.New("notes: the task holds the most attachments allowed")
+
+// AddAttachmentCapped is AddAttachment refused with ErrTooManyAttachments when
+// task noteID already holds max attachments: the count and the insert run in
+// one transaction under the task row's lock (FOR UPDATE), so two concurrent
+// adds can never pass the cap. A dismissed or unknown task is pgx.ErrNoRows.
+func (s *PGStore) AddAttachmentCapped(ctx context.Context, noteID int64, a Attachment, max int) (Attachment, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Attachment{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// 🔴 THE LOCK, THEN THE COUNT, IN TWO STATEMENTS. A count in the locking
+	// statement itself reads that statement's snapshot, taken BEFORE the wait
+	// for the lock, so a waiter counted without its predecessor's insert and
+	// the cap was passed (measured: 22 of 20). Read committed gives the
+	// second statement a fresh snapshot, after the lock is held.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM notes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, noteID); err != nil {
+		return Attachment{}, err
+	}
+	var have, live int
+	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM note_attachments WHERE note_id = $1),
+		(SELECT count(*) FROM notes WHERE id = $1 AND deleted_at IS NULL)`, noteID).Scan(&have, &live); err != nil {
+		return Attachment{}, err
+	}
+	if live == 0 {
+		return Attachment{}, pgx.ErrNoRows
+	}
+	if have >= max {
+		return Attachment{}, ErrTooManyAttachments
+	}
+	a.NoteID = noteID
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO note_attachments (note_id, owner_id, filename, content_type, size_bytes, data)
+		VALUES ($1, `+ownerOfNote+`, $2, $3, $4, $5)
+		RETURNING id, note_id, filename, content_type, size_bytes, created_at`,
+		noteID, a.Filename, a.ContentType, a.SizeBytes, a.Data).
+		Scan(&a.ID, &a.NoteID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.CreatedAt); err != nil {
+		return Attachment{}, err
+	}
+	a.Data = nil
+	return a, tx.Commit(ctx)
+}
+
 // GetAttachment returns a single attachment including its blob data.
 func (s *PGStore) GetAttachment(ctx context.Context, id int64) (Attachment, error) {
 	var a Attachment
@@ -1360,7 +1406,8 @@ func (s *PGStore) MoveToTeam(ctx context.Context, id, from, team int64) error {
 	defer func() { _ = tx.Rollback(context.WithoutCancel(sys)) }()
 	var owner int64
 	var plugin *int64
-	err = tx.QueryRow(sys, `SELECT owner_id, ext_plugin_id FROM notes WHERE id = $1 AND `+liveOnly+` FOR UPDATE`, id).Scan(&owner, &plugin)
+	var createdBy *string
+	err = tx.QueryRow(sys, `SELECT owner_id, ext_plugin_id, created_by FROM notes WHERE id = $1 AND `+liveOnly+` FOR UPDATE`, id).Scan(&owner, &plugin, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != from) {
 		return ErrMoveNotYours
 	}
@@ -1370,6 +1417,13 @@ func (s *PGStore) MoveToTeam(ctx context.Context, id, from, team int64) error {
 	var links []string
 	if plugin != nil {
 		links = append(links, "it is a plugin task reference (its plugin is yours)")
+	}
+	// 🔴 AN OFFICER FILED IT (created_by officer:<id>): the officer's task
+	// scope and its task.done item are keyed on the task's owner being the
+	// officer's, so moved it would drop out of its officer's reach — or fall
+	// into a same-named officer's of the team.
+	if OfficerOf(createdBy) != "" {
+		links = append(links, OfficerTaskMoveRefusal)
 	}
 	keys := make([]string, 0, len(MoveRefusals))
 	for k := range MoveRefusals {

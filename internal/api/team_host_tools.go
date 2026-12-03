@@ -59,6 +59,8 @@ var teamHostTools = map[string]teamHostRule{
 	taskGetTool:       teamKept("the tasks this session created"),
 	taskCommentTool:   teamKept("the tasks this session created"),
 	taskSetStatusTool: teamKept("the tasks this session created"),
+	// Files onto the session's own running dispatch's task (task_attach.go).
+	taskAttachTool: teamKept("the session's own dispatch's task"),
 	// The session's own declared tasks (track_task_tool.go).
 	trackTaskTool: teamKept("the session's own declared tasks, on its own focus row"),
 	// The session's own host dispatch.
@@ -78,6 +80,8 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolContactNote:      teamKept(whyOfficer),
 	officers.ToolEngagementByPost: teamKept(whyOfficer + "; counts of its own contacts' engagement"),
 	officers.ToolPagePublish:      teamKept(whyOfficer + "; the team officer's own page, which the team's members read (0165) and a manager of the team manages (it records no creator)"),
+	officers.ToolTaskCreate:       teamKept(whyOfficer + "; a task on the team's board, marked as the officer's, which a member of the team finishes"),
+	officers.ToolTaskHandoff:      teamKept(whyOfficer + "; hands its own task to the team's chief, which starts nothing without a person's tap"),
 
 	// Every owner-authority tool: all of hostStepUpTools, and chief_restart,
 	// which the step-up gate exempts (an owner's session restarts their chief

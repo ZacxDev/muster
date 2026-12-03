@@ -777,6 +777,115 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    the set holds, and otherwise it waits for the owner like any draft. The
    officer never chooses or changes the content.
 
+### When it needs a person or a shell (`officer_task_create`)
+
+A built-in officer has no shell, no host and no browser. When its work needs
+something only a person can do — or only a machine with a shell, such as a
+terminal capture or a command run on a host — it **files a task** on its
+owner's board instead of escalating, again and again, that it cannot:
+
+- `officer_task_create{item_id, title, body}` files an ordinary task on the
+  officer's owner's board (a team's board for a team officer). `item_id` is
+  the item it is working; `title` (at most 120 characters, one line) and
+  `body` (at most 8 KiB) are the officer's own plain words. muster appends a
+  line naming the officer, the item and a link to its page, tags the task
+  `officer`, marks it as the officer's (`notes.created_by` =
+  `officer:<id>`), notifies the owner as for any new task, and writes an
+  audit row (`officer.task.filed`, naming the instance that filed it).
+- **Bounded per officer:** at most 5 tasks filed in any 24 hours and 10 still
+  open (not complete, not dismissed); a filing past either is refused. An
+  identical task (the same title and words) the officer filed that is still
+  open is answered instead of a second one. Every filing of one officer is
+  serialised, so neither cap can be raced past.
+- **Its own tasks only:** an officer's `tasks_list`, `task_get`,
+  `task_comment` and `task_set_status` reach exactly the tasks it filed —
+  never another task of its owner's, nor another officer's (each answers
+  "no such task", as for a task that does not exist). Like every agent, it
+  can never set a task complete, nor change one that is: its owner does.
+  `task_get` also reads a task of its own that the owner **dismissed**
+  (read only, marked as dismissed), and filing that same task again is
+  refused: the owner did not want it.
+- **It stays on its owner's board:** a task an officer filed is not moved
+  into a team (the move is refused, saying an officer filed it), so it never
+  leaves its officer's reach or lands in another officer's.
+- **Woken when it is finished:** when one of its tasks is marked
+  **complete** (by anyone, from any door) or **dismissed** from the board
+  (the board's Dismiss or the API's `DELETE`), muster queues the officer
+  a `task.done` item ("A task it asked for is finished") carrying the
+  task's id, the outcome (`complete`, `dismissed`, or `merged` when a
+  merge into another task retired it), the item it was filed
+  for, and its files (id, name, type and size — no task text: the officer
+  reads the task with `task_get`). One per **finish**: the same finish seen
+  twice queues one item, and a task re-opened and finished again wakes the
+  officer again; dismissing a task that is already complete is no new
+  finish. *Ready for review* does not count:
+  that is an agent saying its work is done, which the owner may still send
+  back.
+
+Every built-in officer is offered the tool and told, in its first message,
+to use it for such work; its charter says what to do with a `task.done` item.
+
+- **Its tasks' images are post media:** an officer whose type grants
+  `outbound_drafts` may name an image or video attached to a task **it
+  filed** in `officer_post_draft`'s `media` as `task-<task id>/<attachment
+  id>` (its `task.done` item lists each file's id). Another officer's task,
+  the owner's own, a dismissed task, a removed attachment and a file that is
+  not a PNG, JPEG, WebP or MP4 are refused when the draft is filed. The
+  draft's plugin reads the bytes from muster
+  ([the contract](plugins.md#a-tasks-images-as-media-task-task-idattachment-id))
+  and the owner approves the draft as always.
+
+#### Handing a task to the chief (`officer_task_handoff`)
+
+When a task the officer filed needs an agent with a shell or a host, the
+officer may hand it to its owner's **chief**:
+
+- `officer_task_handoff{task_id, why}` (why: one line) takes only a task
+  **this officer filed** that is live and not complete — any other task
+  answers "no such task". A task is handed off **at most once**, and an
+  officer hands off **at most 3 a day**. Each hand-off is audited
+  (`officer.task.handoff`, naming the instance). It needs the owner's chief
+  to be running; with none, the task simply stays on the board.
+- muster puts the hand-off to the chief **once**, as a turn in its default
+  session: muster's own words (which officer, which task, what to do), then,
+  fenced as data, the task's title and the officer's why. While the chief is
+  busy or stopped it stays due, and the attention sweep puts it once the
+  chief can take a turn (for up to 7 days). The sweep pages fairly — at most
+  3 of one owner's hand-offs a pass, every owner's first before any second —
+  and gives up (retires) one whose task is no longer open or that is older
+  than 7 days, so stuck hand-offs never hold up another owner's.
+- The chief is told that **a person must approve** any agent it starts: when
+  the task needs a shell or a host it proposes a dispatch with
+  `agent_dispatch` on the task, which — outside a turn the owner typed —
+  raises the owner's existing [approval card](chief.md) ("Approve and start"
+  / "Don't start", with everything that would start). **Nothing starts until
+  the owner taps it**; "Don't start" leaves the task on the board. When the
+  task is unclear it puts it to the owner instead (`task_route_attention`).
+  Every limit on the chief's starts (the owner's opt-in, the caps) applies
+  unchanged.
+- **A task an officer filed always goes to the card.** `agent_dispatch` on
+  it raises the approval card even in a message the owner typed: neither
+  `owner_asked` nor the owner's own answer on the task starts it, and
+  without a `request_key` it is refused. The rule is decided from the task
+  muster reads under the start's lock, so a failed earlier read cannot skip
+  it. Every door with no card — a session's `dispatch_request` and its
+  approval, a plugin's autostart — is refused on an officer's task, and the
+  task cannot be merged away into another (it is never the loser).
+  ⚠ The limit: this binds starts **on the task** made by the chief or a
+  session. Three doors are a person's own and are outside it: an agent the
+  owner starts with no task and a free-form instruction they typed
+  (`owner_asked`, no `task_id`); an agent the owner creates with their own
+  token (`POST /api/agents`); and **Start** on an agent's page
+  (`POST /agents/{id}/start`), which brings a stopped agent back up — on an
+  officer's task too, if that is the task it was working. Start needs a
+  browser session and a fresh sign-in, so only the agent's owner (for a
+  team's agent, a manager of the team) can use it, never the chief, a
+  session or an officer.
+  Nor does the rule see a request that is not linked to the task: a
+  session's `dispatch_request` with **no** `task_id`, approved with
+  `dispatch_approve`, whose prompt merely points at an officer's task, is a
+  task-less start and is not refused.
+
 ### People and outreach
 
 A plugin bound to the officer can report **engagement** with its owner's

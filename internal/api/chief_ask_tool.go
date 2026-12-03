@@ -256,47 +256,76 @@ func (s *Server) retryQuestion(parent context.Context, owner, id int64) string {
 // waits for it) and ended by EndStreams. A turn the runtime provably did not
 // take (agentgateway.Unsent) gives the question back to the sweep.
 func (s *Server) startChiefQuestionTurn(ctx context.Context, chief agents.Agent, sess agents.ChatSession, q attention.Ask, text string) bool {
+	return s.startChiefTurnOnce(ctx, chief, sess, chiefTurnOnce{
+		by: "chief-question/" + strconv.FormatInt(q.ID, 10), owner: q.Owner, what: "chief_ask: question " + strconv.FormatInt(q.ID, 10),
+		trigger: chiefusage.TriggerSessionQuestion,
+		mark:    func(ctx context.Context) (bool, error) { return s.ext.Attention.MarkQuestionTurn(ctx, q.ID) },
+		unmark:  func(ctx context.Context) error { return s.ext.Attention.UnmarkQuestionTurn(ctx, q.ID) },
+	}, text)
+}
+
+// chiefTurnOnce is one turn muster puts to the chief at most once: who holds
+// the chief's claim for it (by), whose it is, how it is named in the log, the
+// turn's trigger, and the record's own once-only stamp (mark: true when this
+// call took it) and its give-back (unmark).
+type chiefTurnOnce struct {
+	by, what string
+	owner    int64
+	trigger  string
+	mark     func(context.Context) (bool, error)
+	unmark   func(context.Context) error
+}
+
+// startChiefTurnOnce starts turn t's text in the chief's session sess in the
+// background, holding the chief's session claim and turn gate, or reports
+// false with nothing started. 🔴 EXACTLY ONCE: after the claim and the gate,
+// the turn is taken by its record's one conditional UPDATE (t.mark) — a turn
+// already put (by another pass, another process) is not put again. The turn
+// is registered with the answer deliveries' wait group (a shutdown, or a
+// test, waits for it) and ended by EndStreams. A turn the runtime provably did
+// not take (agentgateway.Unsent) is given back (t.unmark) for the sweep. A
+// session's question to the chief (startChiefQuestionTurn) and an officer's
+// task hand-off (officer_task_handoff.go) are put through it.
+func (s *Server) startChiefTurnOnce(ctx context.Context, chief agents.Agent, sess agents.ChatSession, t chiefTurnOnce, text string) bool {
 	if s.answerTurn == nil || !agentCanBeSent(chief.Status) || agents.KickoffOwed(chief) {
 		return false
 	}
-	by := "chief-question/" + strconv.FormatInt(q.ID, 10)
 	budget := agentTurnBudget(chief.Kind)
-	won, err := s.ext.Agents.ClaimKickoffForDelivery(ctx, chief.ID, by, budget+time.Minute)
+	won, err := s.ext.Agents.ClaimKickoffForDelivery(ctx, chief.ID, t.by, budget+time.Minute)
 	if err != nil || !won {
 		return false
 	}
 	release := func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, by); err != nil {
-			s.logger.Printf("chief_ask: question %d: release the chief's claim: %v", q.ID, err)
+		if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, t.by); err != nil {
+			s.logger.Printf("%s: release the chief's claim: %v", t.what, err)
 		}
 	}
 	if ok, _ := s.turns.enterIdle(chief.ID); !ok {
 		release()
 		return false
 	}
-	if marked, err := s.ext.Attention.MarkQuestionTurn(ctx, q.ID); err != nil || !marked {
+	if marked, err := t.mark(ctx); err != nil || !marked {
 		s.turns.leave(chief.ID)
 		release()
 		return false
 	}
 	sctx, scancel := s.streamContext(context.Background())
-	tctx, cancel := context.WithTimeout(s.attentionPrincipal(sctx, q.Owner), budget)
+	tctx, cancel := context.WithTimeout(s.attentionPrincipal(sctx, t.owner), budget)
 	s.attention.deliveries.Add(1)
-	safeGoDone(s.logger, "chief question turn", &s.attention.deliveries, func() {
+	safeGoDone(s.logger, "chief turn ("+t.what+")", &s.attention.deliveries, func() {
 		defer scancel()
 		defer cancel()
 		defer release()
 		defer s.turns.leave(chief.ID)
-		// A session's question to the chief (chief_usage.go): the turn's trigger.
-		parts, err := s.answerTurn(chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerSessionQuestion}), chief, sess, text, nil)
+		parts, err := s.answerTurn(chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: t.trigger}), chief, sess, text, nil)
 		bctx, bcancel := context.WithTimeout(context.WithoutCancel(tctx), 15*time.Second)
 		defer bcancel()
 		if reason := agentgateway.Unsent(err); reason != "" {
-			s.logger.Printf("chief_ask: question %d: the chief's runtime took nothing (%s); left for the sweep", q.ID, reason)
-			if err := s.ext.Attention.UnmarkQuestionTurn(bctx, q.ID); err != nil {
-				s.logger.Printf("chief_ask: question %d: give its turn back: %v", q.ID, err)
+			s.logger.Printf("%s: the chief's runtime took nothing (%s); left for the sweep", t.what, reason)
+			if err := t.unmark(bctx); err != nil {
+				s.logger.Printf("%s: give its turn back: %v", t.what, err)
 			}
 			return
 		}

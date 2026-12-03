@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/officers/usage"
@@ -149,6 +150,9 @@ type outboundFixture struct {
 	// pages, when set, gives the server the pages store (officer_page_pg_test:
 	// an officer's own page).
 	pages bool
+	// notes, when set, gives the server the tasks store
+	// (officer_task_create_pg_test: an officer's own tasks).
+	notes bool
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -202,6 +206,9 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		Uploads: &uploads.Service{Objects: objs}, APITokens: apitokens.NewPG(f.pool)}
 	if fx.pages {
 		ext.Pages = pages.NewPG(f.pool)
+	}
+	if fx.notes {
+		ext.Notes = notes.NewPG(f.pool)
 	}
 	if fx.provisioner != nil {
 		ext.Provisioner = fx.provisioner

@@ -118,6 +118,47 @@ const (
 	approvalCardsPerHour = 6
 )
 
+// agentDispatchOfficerTaskKey refuses a dispatch on an officer's task with no
+// request_key: it starts only from the owner's approval card.
+const agentDispatchOfficerTaskKey = "task %d was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed. " +
+	"Call again with a request_key, and muster asks them on the card"
+
+// officerTaskCard reports whether task id, one of a's owner's, is one a
+// built-in officer filed (notes.CreatedByOfficer): agent_dispatch on it
+// ALWAYS raises the owner's approval card (operator decision B, on #1217) —
+// owner_asked and a typed turn never start it, nor does the owner's verbatim
+// answer. False for no task, or one a cannot read.
+//
+// 🔴 IT IS ONLY THE EARLY READ: a read that fails answers false, and the start
+// then goes on to its reservation, whose check re-reads the task under the
+// lock and applies officerStartRule to THAT read — so a failed early read
+// can never let an officer's task start without the card.
+func (s *Server) officerTaskCard(ctx context.Context, a agents.Agent, id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	n, ok := s.ownersTask(ctx, a, id)
+	return ok && isOfficerTask(n)
+}
+
+// officerStartRule is the officer rule under a start's reservation lock, on
+// the task n that check just read: an officer's task starts only from the
+// owner's tap on its approval card (byTap). Otherwise it is the card
+// (errApprovalNeeded) — or, with no request_key to file one under, refused.
+// nil for every other task.
+func officerStartRule(n notes.Note, byTap bool, key string) error {
+	if !isOfficerTask(n) || byTap {
+		return nil
+	}
+	if notes.IsGated(n.Tags) {
+		return errTaskDispatch(fmt.Sprintf(agentDispatchApproveGated, n.ID))
+	}
+	if key == "" {
+		return errTaskDispatch(fmt.Sprintf(agentDispatchOfficerTaskKey, n.ID))
+	}
+	return errApprovalNeeded
+}
+
 // errApprovalNeeded is a reservation check's answer for a request the owner
 // must approve on a card: every other check passed, nothing is reserved, and
 // the caller files the card. 🔴 THE CARD COMES AFTER THE RESERVATION'S OWN

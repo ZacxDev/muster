@@ -988,6 +988,10 @@ type CheckMedia struct {
 	SHA256      string `json:"sha256,omitempty"`
 	ContentType string `json:"content_type,omitempty"`
 	Size        int64  `json:"size,omitempty"`
+	// Path, for a task media ref only (task_media.go), is the plugin route
+	// its bytes are read from (TaskMediaPath): the plugin fetches them from
+	// muster instead of resolving the ref on its own machine.
+	Path string `json:"path,omitempty"`
 }
 
 // checkMediaOf is d's refs with what has been uploaded for each.
@@ -995,6 +999,9 @@ func checkMediaOf(d Draft) []CheckMedia {
 	out := []CheckMedia{}
 	for _, r := range d.MediaRefs {
 		c := CheckMedia{Ref: r}
+		if task, att, ok := ParseTaskMediaRef(r); ok {
+			c.Path = TaskMediaPath(d.ID, task, att)
+		}
 		if m, ok := d.MediaFor(r); ok {
 			c.Uploaded, c.SHA256, c.ContentType, c.Size = true, m.SHA256, m.ContentType, m.Size
 		}

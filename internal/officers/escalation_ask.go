@@ -182,6 +182,8 @@ func ItemKindWords(kind string) string {
 		return "A note from its plugin"
 	case "session.stalled":
 		return "A stopped session"
+	case TaskDoneKind:
+		return "A task it asked for is finished"
 	}
 	return "A piece of work"
 }
