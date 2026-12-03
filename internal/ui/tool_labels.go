@@ -146,6 +146,7 @@ var musterToolLabels = map[string]string{
 	"officer_my_state":                "Looked at its own work",
 	"officer_page_publish":            "Updated its page",
 	"officer_task_create":             "Asked for a task",
+	"officer_task_handoff":            "Handed a task to the chief",
 	"officer_confirm_card":            "Asked you to approve something",
 	"officer_refusal_refile":          "Filed a refused post again",
 	"officer_refusal_drop":            "Dropped a refused post",

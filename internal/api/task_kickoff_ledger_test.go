@@ -105,6 +105,7 @@ var expectedTaskTextReaders = map[string]string{
 	"officerTaskCreate":     "files the officer's OWN words as a task (its title is the dedupe key); answers the officer only the task's id and status",
 	"auditOfficerTask":      "the officer task's title in the owner's audit_log row; never sent to an agent",
 	"officerTaskFinished":   "reads only muster's own footer for the item number (officerTaskItem); the task.done item carries ids and file metadata, no task text",
+	"renderHandoffTurn":     "an officer's task hand-off to the chief: the task's title is fenced in the turn (fence.Block), as a routed task's is",
 }
 
 // expectedKickoffBuilders is every unit that calls a kickoff helper: the

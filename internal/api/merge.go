@@ -132,6 +132,9 @@ func withoutSupersedeStamps(tags []string) []string {
 // at process time and closes over it, so writing `hx-get` moves the ATTRIBUTE
 // and not the request. `tasks:changed` is a trigger-driven refetch like any
 // other. See internal/ui/components.go for the listener.
+// mergeOfficerLoser refuses merging away a task an officer filed.
+const mergeOfficerLoser = "an officer filed that task and follows it up — keep it and merge the other into it"
+
 func (s *Server) handleTaskMerge(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
@@ -215,6 +218,13 @@ func (s *Server) handleTaskMerge(w http.ResponseWriter, r *http.Request) {
 	// effect of tidying this board. Keep the reference; merge the other in.
 	if loser.IsReference() {
 		http.Error(w, "that task follows its upstream and cannot be merged away — keep it and merge the other into it", http.StatusConflict)
+		return
+	}
+	// 🔴 AN OFFICER'S TASK IS NEVER THE LOSER (as it never moves:
+	// notes.OfficerTaskMoveRefusal). Merged away, it would be retired into a
+	// task its officer cannot see, and its officer woken as if it were done.
+	if isOfficerTask(loser) {
+		http.Error(w, mergeOfficerLoser, http.StatusConflict)
 		return
 	}
 

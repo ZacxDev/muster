@@ -626,9 +626,9 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if t.def.Name == officers.ToolPagePublish && !s.pagesOn() {
 				continue
 			}
-			// officer_task_create: only while muster's tasks store is on
-			// (officer_task_create.go refuses it otherwise)
-			if t.def.Name == officers.ToolTaskCreate && !s.officerTasksOn() {
+			// officer_task_create and officer_task_handoff: only while
+			// muster's tasks store is on (each refuses otherwise)
+			if isOfficerTaskTool(t.def.Name) && !s.officerTasksOn() {
 				continue
 			}
 			// the definition as o's pool is offered it (officer_complete's

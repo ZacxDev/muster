@@ -452,8 +452,9 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 			if d.Name == officers.ToolPagePublish && !s.pagesOn() {
 				continue
 			}
-			// officer_task_create only while the tasks store is on
-			if d.Name == officers.ToolTaskCreate && !s.officerTasksOn() {
+			// officer_task_create and its hand-off only while the tasks
+			// store is on
+			if isOfficerTaskTool(d.Name) && !s.officerTasksOn() {
 				continue
 			}
 			out = append(out, d)

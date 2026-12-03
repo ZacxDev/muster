@@ -187,6 +187,7 @@ GET /pages/{id}/versions/{v}/content
 GET /pages/{id}/view
 GET /plugin/v1/content-entries/{id}/media/{n}
 GET /plugin/v1/drafts/checks
+GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}
 GET /plugin/v1/pair/{request_id}
 GET /plugin/v1/self
 GET /plugin/v1/tasks

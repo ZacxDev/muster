@@ -114,10 +114,26 @@ func (s *Server) chiefDispatchDeploymentRefusal(owner int64) string {
 // chiefTaskActions offers dispatch only when it is "". The tool's ARGUMENT
 // checks (kind, repo, instructions) come on top and are not part of the offer:
 // the chief picks those.
-func (s *Server) chiefDispatchTaskRefusal(ctx context.Context, owner int64, n notes.Note) (string, error) {
-	r, err := s.chiefDispatchTaskBlock(ctx, owner, n)
+//
+// viaCard is whether the caller's start of an OFFICER's task can only happen
+// through the owner's approval card (agent_dispatch, pod or host, which apply
+// officerStartRule under the same lock): only then is an officer's task not
+// refused here. Every other door — a session's dispatch_request and its
+// approval, a plugin's autostart — passes false, and is refused.
+func (s *Server) chiefDispatchTaskRefusal(ctx context.Context, owner int64, n notes.Note, viaCard bool) (string, error) {
+	r, err := s.chiefDispatchTaskBlock(ctx, owner, n, viaCard)
 	return r.refusal, err
 }
+
+// chiefDispatchOfficerTask is the refusal of a start on an officer's task by
+// a door with no approval card.
+const chiefDispatchOfficerTask = "was filed by an officer: an agent starts on it only from your owner's approval card, which your chief's " +
+	"agent_dispatch raises — ask the chief to start it"
+
+// isOfficerTask is THE officer-task predicate every start door asks (through
+// chiefDispatchTaskBlock, officerStartRule and officerTaskCard): a built-in
+// officer filed task n (notes.CreatedByOfficer).
+func isOfficerTask(n notes.Note) bool { return notes.OfficerOf(n.CreatedBy) != "" }
 
 // taskBlock is why agent_dispatch refuses a task itself: the chief's refusal
 // sentence, and the same reason in the OWNER's words for the ask
@@ -146,8 +162,15 @@ const chiefDispatchClaimed = "is already claimed: a session is working it, so no
 // chiefDispatchTaskBlock is THE task predicate behind chiefDispatchTaskRefusal
 // (the tool's refusal) and chiefTaskActions (the ask's reason): one check,
 // two wordings.
-func (s *Server) chiefDispatchTaskBlock(ctx context.Context, owner int64, n notes.Note) (taskBlock, error) {
+func (s *Server) chiefDispatchTaskBlock(ctx context.Context, owner int64, n notes.Note, viaCard bool) (taskBlock, error) {
 	id := strconv.FormatInt(n.ID, 10)
+	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE OWNER'S CARD (operator
+	// decision B): every door that has no card is refused here, under its
+	// reservation lock, from the task it just read.
+	if !viaCard && isOfficerTask(n) {
+		return taskBlock{"task " + id + " " + chiefDispatchOfficerTask,
+			"an officer filed this task, so an agent starts on it only from your chief's approval card: ask your chief to start it"}, nil
+	}
 	if reason, gated := notes.GateReason(n.Tags); gated {
 		return taskBlock{"task " + id + " (" + reason + ") " + chiefDispatchGatedText,
 			"this task is gated (" + reason + "), so only you can release it"}, nil
@@ -218,7 +241,8 @@ func (s *Server) chiefTaskActions(ctx context.Context, chief agents.Agent, n not
 	case s.chiefDispatchDeploymentRefusal(owner) != "":
 		withheld = withheldDeployment
 	default:
-		blk, err := s.chiefDispatchTaskBlock(ctx, owner, judged)
+		// the chief's agent_dispatch raises the card for an officer's task
+		blk, err := s.chiefDispatchTaskBlock(ctx, owner, judged, true)
 		if err != nil {
 			return nil, nil, "", err
 		}
