@@ -685,11 +685,15 @@ export const pagesDisplayConnectPort = port + 676;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;
+// tests/officer-page-scroll.spec.ts: a touch drag scrolls an officer's page
+// on every tab — its own server, plugins on (+680: clear of the blocks above).
+export const officerPageScrollPort = port + 680;
 // tests/sidebar-tabs.spec.ts: the sidebar's Agents, Officers and Asks tabs —
 // its own server (an officer declared, so all three are drawn, and the connect
-// listener a pod officer needs): +680 and +681, clear of the blocks above.
-export const sidebarTabsPort = port + 680;
-export const sidebarTabsConnectPort = port + 681;
+// listener a pod officer needs): +685 and +686, clear of the blocks above and of
+// officerPageScrollPort's +680.
+export const sidebarTabsPort = port + 685;
+export const sidebarTabsConnectPort = port + 686;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

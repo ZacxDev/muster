@@ -634,7 +634,7 @@ func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending
 	t := ui.TabsSelected("asks-tabs", "", "Asks", top, tabs...)
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col" data-asks-tabs><div class="flex overflow-x-auto border-b border-line">`)
-	nodes := g.Group{t.List, g.Raw(`</div><div class="` + ui.AsksSwipeAreaClass + `" data-asks-swipe ` + ui.TabSwipeAttr + `="asks-tabs">`), t.Panels, g.Raw(`</div></div>`), ui.TabsScript()}
+	nodes := g.Group{t.List, g.Raw(`</div><div class="` + ui.AsksSwipeAreaClass + `" data-asks-swipe ` + ui.TabSwipeAttr + `="asks-tabs" ` + ui.TabsInFlowAttr + `>`), t.Panels, g.Raw(`</div></div>`), ui.TabsScript()}
 	if err := nodes.Render(&b); err != nil {
 		s.logger.Printf("asks: render the tabs: %v", err)
 	}

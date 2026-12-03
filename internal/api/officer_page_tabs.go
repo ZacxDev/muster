@@ -119,7 +119,8 @@ func officerTabsHTML(r *http.Request, panels map[string]string) string {
 	var b strings.Builder
 	b.WriteString(`<div class="flex min-w-0 flex-col" data-officer-tabs><div class="` + ui.OfficerTabsBarClass + `">`)
 	_ = set.List.Render(&b)
-	b.WriteString(`</div><div class="flex min-w-0 flex-col" ` + ui.TabSwipeAttr + `="` + officerTabsID + `">`)
+	// The panels in document flow (ui.TabsInFlowAttr): the page scrolls them.
+	b.WriteString(`</div><div class="flex min-w-0 flex-col" ` + ui.TabSwipeAttr + `="` + officerTabsID + `" ` + ui.TabsInFlowAttr + `>`)
 	_ = set.Panels.Render(&b)
 	b.WriteString(`</div></div>`)
 	_ = ui.TabsScript().Render(&b)
