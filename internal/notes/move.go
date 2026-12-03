@@ -55,7 +55,7 @@ var MoveRefusals = map[string]MoveRefusal{
 	// A server app filed it for this person (migration 0172): moved to a
 	// team, the app's ledger would name a task every member reads.
 	"plugin_server_tasks.task_id": {Reason: "an app this server offers filed it for you"},
-	// An officer handed it to its owner's chief (migration 0207). Every such
+	// An officer handed it to its owner's chief (migration 0208). Every such
 	// task is an officer's, which never moves (OfficerTaskMoveRefusal); the
 	// row refuses as well, so the ledger classifies the key the same way.
 	"officer_task_handoffs.task_id": {Reason: "an officer handed it to your chief"},

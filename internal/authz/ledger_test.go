@@ -267,7 +267,7 @@ var (
 		// ids and owners only), each handed back with its owner and delivered
 		// under THAT owner's principal (internal/api session_wake.go).
 		"internal/sessionwake.(*PGStore).Due",
-		// An officer's task hand-offs (migration 0207): the attention sweep
+		// An officer's task hand-offs (migration 0208): the attention sweep
 		// retires every owner's undeliverable ones and reads a FAIR page of
 		// every owner's due ones (ids, owners, tasks; the why is the
 		// officer's own line), each then put to THAT owner's chief as that
