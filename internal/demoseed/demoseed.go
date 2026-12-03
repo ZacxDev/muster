@@ -199,8 +199,10 @@ type person struct {
 // Ensure seeds every enabled person who has no demo content (no anchor
 // agent). It returns how many it seeded.
 func (s *Seeder) Ensure(ctx context.Context) (int, error) {
+	// Enabled persons only (the EnabledPersonIDs filter): a team owns no demo
+	// board, and a disabled account is not seeded.
 	rows, err := s.Pool.Query(sys(ctx), `SELECT u.id, u.role FROM users u
-		WHERE u.kind = 'person' AND u.disabled_at IS NULL
+		WHERE u.id IN (`+users.EnabledPersonIDs+`)
 		  AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.owner_id = u.id AND a.name = $1 || '-' || u.id::text)
 		ORDER BY u.id`, anchorBase)
 	if err != nil {
@@ -347,8 +349,9 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 		return 0, errors.New("ask needs the server's tool dispatch, and none was given")
 	}
 	_, ensureErr := s.Ensure(ctx)
+	// Enabled persons only, as ensure.
 	rows, err := s.Pool.Query(sys(ctx), `SELECT u.id, u.role, a.name FROM users u JOIN agents a ON a.owner_id = u.id
-		WHERE u.kind = 'person' AND u.disabled_at IS NULL AND a.status = 'running'
+		WHERE u.id IN (`+users.EnabledPersonIDs+`) AND a.status = 'running'
 		  AND a.name IN (SELECT b || '-' || u.id::text FROM unnest($1::text[]) b)
 		  AND NOT EXISTS (SELECT 1 FROM attention_asks q
 		                  WHERE q.owner_id = u.id AND q.agent_id IS NOT NULL
@@ -444,7 +447,7 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 func (s *Seeder) watch(ctx context.Context) {
 	rows, err := s.Pool.Query(sys(ctx), `SELECT q.id, q.owner_id, u.role, a.name, q.expires_at
 		FROM attention_asks q JOIN agents a ON a.id = q.agent_id JOIN users u ON u.id = q.owner_id
-		WHERE q.status = 'open' AND q.expires_at > now()
+		WHERE q.status = 'open' AND q.expires_at > now() AND u.id IN (`+users.EnabledPersonIDs+`)
 		  AND a.name IN (SELECT b || '-' || q.owner_id::text FROM unnest($1::text[]) b)
 		ORDER BY q.id`, askerBases())
 	if err != nil {

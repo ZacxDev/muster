@@ -98,6 +98,14 @@ var usersReads = map[string]string{
 	// function names) holds u.id IN (users.EnabledPersonIDs), and the redeem's
 	// re-check of the code's person does the same in its own SQL. A team row
 	// (no redeem can make one) is "revoked" / refused.
+	// The public demo's seed (internal/demoseed, `muster server demo-seed`):
+	// which persons get a board, which are asked a question, and whose open
+	// questions are watched. Each acts as the person it yields, so enabled
+	// persons only: a team owns no demo board and a disabled account is
+	// skipped.
+	"internal/demoseed Seeder.Ensure":              readEnabledPerson,
+	"internal/demoseed Seeder.Ask":                 readEnabledPerson,
+	"internal/demoseed Seeder.watch":               readEnabledPerson,
 	"internal/plugins PGStore.LiveServerGrants":    readEnabledPerson,
 	"internal/plugins PGStore.RedeemServerHandoff": readEnabledPerson,
 }
