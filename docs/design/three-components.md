@@ -794,6 +794,19 @@ Where this section left a choice open, these are the ones made:
   stays due. A paste the host may have taken
   (`mirror.ErrPasteUnconfirmed`) is never sent again, the rule every
   unsolicited turn follows.
+- **Every turn fits the paste** (round 1, F1, F6). A paste takes at most
+  `mirror.MaxPaste` (16 KiB), and rendering grows text (each line break is
+  " ⏎ "). So a plugin message (`plugins.RenderMessageWithin`, the
+  deliverer's `HostTurnLimit`) and a question (`renderChiefQuestionWithin`)
+  are rendered within it: the body (then the subject, or the routed body
+  then the question) is cut, measured on the RENDERED turn
+  (`fence.FitPrefix`), and ends with "[truncated, N bytes; open the message
+  in muster]". A turn the paste still refuses (`mirror.ErrBadPaste`) is
+  refused FOR GOOD, never as busy: the message settles `unconfirmed` (its
+  Retry is the owner's), the question is not put again. And a queued run
+  (`plugins.Deliverer.DeliverQueued`) stops only at a reason about the chief
+  (busy, not running), never at one message's, so nothing behind a stuck
+  message waits for it.
 - **Which paths deliver a turn:** plugin messages (the plugin deliverer's new
   `HostTurn`; the deliverer now exists with the setting even without an
   agent gateway) and a session's `chief_ask`. They ask `turnChief`.
@@ -818,6 +831,8 @@ Where this section left a choice open, these are the ones made:
   `MarkQuestionTurn`, and given back while the chief is busy, for the
   attention sweep's retry), and while its machine is not connected `chief_ask`
   answers "ask your owner with `attention_ask`" and files nothing (point 6).
+  The chief's own window asking it is told there is no chief to ask (round
+  1, F4): its question is never pasted back into itself.
 - **No synchronous contract changes.** `chief_ask` was already async, and
   `muster chief ask` (synchronous, with the reply) is unchanged for the
   Compose and Kubernetes chiefs and does not reach a host chief at all.
@@ -841,13 +856,20 @@ Where this section left a choice open, these are the ones made:
   its machine is offline (nothing is decided on a machine that cannot be
   seen), the machine cannot start it, or its row runs elsewhere. The host's
   own `-agent-spawn-rate` still applies; its refusal is recorded and waited
-  out the same way.
+  out the same way. With the chief off nothing queued is retried (round 1,
+  F5). A spawn replaced while it was still awaited (by the reconciler past
+  the countdown, or `chief_restart` with `force`) is closed when its late
+  reply arrives (round 1, F2): this process remembers which chief spawn ids
+  it sent to which host, and the window a replaced one reports is closed
+  with `agent-close`, never left beside the new one. (A server restarted in
+  between forgets them; such a window is then the listing reconciler's
+  orphan.)
 - **`chief_restart`** (listed now with the setting and no provisioner):
   closes the chief's recorded window with `agent-close`, naming its
   conversation, and starts it again at once, past the reconciler's delay (the
-  owner asked). Refused while the chief is mid-turn unless `force`, when its
-  machine is not connected, and when its muster-mirror does not close
-  windows. The chief's own window cannot call it (the dispatch tag).
+  owner asked). Refused while the chief is mid-turn or still starting (its
+  spawn awaited, inside the countdown) unless `force`, when its machine is
+  not connected, and when its muster-mirror does not close windows. The chief's own window cannot call it (the dispatch tag).
 - **Not in 5b, and why:**
   - *The instructions file of point 3.* It needs a new host frame (write
     `CLAUDE.md` into the scratch directory, and rewrite it when the plugin or

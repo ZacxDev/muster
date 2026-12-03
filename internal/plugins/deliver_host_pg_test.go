@@ -36,10 +36,12 @@ func (g *noResolveGateway) Turn(context.Context, agents.Agent, string, string, a
 
 // hostTurns records each HostTurn and answers err.
 type hostTurns struct {
-	mu   sync.Mutex
-	err  error
-	sent []string
-	to   []int64
+	mu  sync.Mutex
+	err error
+	// errFor, when set, answers per message instead of err.
+	errFor func(message string) error
+	sent   []string
+	to     []int64
 }
 
 func (h *hostTurns) turn(_ context.Context, chief agents.Agent, message string) error {
@@ -47,10 +49,20 @@ func (h *hostTurns) turn(_ context.Context, chief agents.Agent, message string) 
 	defer h.mu.Unlock()
 	h.sent = append(h.sent, message)
 	h.to = append(h.to, chief.ID)
+	if h.errFor != nil {
+		return h.errFor(message)
+	}
 	return h.err
 }
 
 func hostDeliverFixture(t *testing.T, host *hostTurns) (*PGStore, agents.Store, *noResolveGateway, *Deliverer, Plugin, agents.Agent) {
+	t.Helper()
+	return hostDeliverFixtureWithin(t, host, 0)
+}
+
+// hostDeliverFixtureWithin is hostDeliverFixture whose deliverer renders a
+// host turn within limit bytes (DelivererConfig.HostTurnLimit).
+func hostDeliverFixtureWithin(t *testing.T, host *hostTurns, limit int) (*PGStore, agents.Store, *noResolveGateway, *Deliverer, Plugin, agents.Agent) {
 	t.Helper()
 	s, _, dsn := pgStore(t)
 	pool, err := db.Connect(context.Background(), dsn)
@@ -60,7 +72,7 @@ func hostDeliverFixture(t *testing.T, host *hostTurns) (*PGStore, agents.Store, 
 	t.Cleanup(pool.Close)
 	ag := agents.NewPG(pool)
 	gw := &noResolveGateway{}
-	cfg := DelivererConfig{Store: s, Agents: ag, Gateway: gw, Turn: gw.Turn}
+	cfg := DelivererConfig{Store: s, Agents: ag, Gateway: gw, Turn: gw.Turn, HostTurnLimit: limit}
 	if host != nil {
 		cfg.HostTurn = host.turn
 	}

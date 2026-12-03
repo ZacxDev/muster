@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -106,6 +107,11 @@ func (s *Server) toolChiefAsk(ctx context.Context, c toolCaller, arguments strin
 	timeout := DefaultChiefAskTimeout
 	if in.TimeoutSeconds > 0 {
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
+	}
+	// The chief on a host's own window has no chief above it (as before PR
+	// 5b, when it read as no chief): never its own question pasted back.
+	if _, self := s.hostChiefCaller(ctx, c.asker.MirrorHost, c); self {
+		return toolErr("your owner has no chief agent to ask; ask your owner with attention_ask")
 	}
 	// A chief on a host too (turnChief): its question is pasted into its
 	// window (putQuestionToHostChief).
@@ -201,10 +207,12 @@ const (
 // is busy, nothing is sent: the question stays due (chief_turn_at NULL) and
 // the attention sweep retries it (putDueQuestions). It says which.
 func (s *Server) putQuestionToChief(ctx context.Context, chief agents.Agent, q attention.Ask, about *routedAbout) string {
-	text := renderChiefQuestion(q, askSource(q, s.askHosts(ctx, q)), about, fence.NewNonce())
+	where, nonce := askSource(q, s.askHosts(ctx, q)), fence.NewNonce()
 	if !chief.Provisioned() {
-		return s.putQuestionToHostChief(ctx, chief, q, text)
+		// A paste has a limit: the question is rendered within it.
+		return s.putQuestionToHostChief(ctx, chief, q, renderChiefQuestionWithin(q, where, about, nonce, mirror.MaxPaste))
 	}
+	text := renderChiefQuestion(q, where, about, nonce)
 	sess, err := s.primarySession(ctx, chief)
 	if err != nil {
 		s.logger.Printf("chief_ask: question %d: open the chief's session: %v", q.ID, err)

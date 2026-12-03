@@ -94,9 +94,13 @@ type DelivererConfig struct {
 	// components PR 5b): the message pasted into its window. It returns nil
 	// once pasted, an agentgateway.Unsent error when nothing was typed (the
 	// window not idle, the host not connected), anything else when it may have
-	// been. Nil: a chief on a host is never delivered to (chief_on_host), as
-	// before.
+	// been, or was refused for good (a turn the paste can never take). Nil: a
+	// chief on a host is never delivered to (chief_on_host), as before.
 	HostTurn func(ctx context.Context, chief agents.Agent, message string) error
+	// HostTurnLimit is the most bytes a HostTurn takes (mirror.MaxPaste): a
+	// turn to a chief on a host is rendered within it (RenderMessageWithin),
+	// so a long message is cut, never refused for ever. 0: no limit.
+	HostTurnLimit int
 }
 
 // Deliverer hands one stored message to the owner's chief as a fenced turn: the
@@ -124,6 +128,8 @@ type Deliverer struct {
 	primary func(ctx context.Context, chief agents.Agent) (agents.ChatSession, error)
 	// hostTurn: DelivererConfig.HostTurn.
 	hostTurn func(ctx context.Context, chief agents.Agent, message string) error
+	// hostLimit: DelivererConfig.HostTurnLimit.
+	hostLimit int
 	// owner names this process in an agent's session claim.
 	owner string
 }
@@ -141,7 +147,7 @@ func NewDeliverer(cfg DelivererConfig) (*Deliverer, error) {
 		return nil, errors.New("plugins: DelivererConfig.Turn is required (the tool-capable chat turn a message is delivered as)")
 	}
 	d := &Deliverer{store: cfg.Store, agents: cfg.Agents, gw: cfg.Gateway, run: cfg.Turn, log: cfg.Logger, turn: DefaultTurnTimeout,
-		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary, hostTurn: cfg.HostTurn}
+		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary, hostTurn: cfg.HostTurn, hostLimit: cfg.HostTurnLimit}
 	if d.log == nil {
 		d.log = log.New(io.Discard, "", 0)
 	}
@@ -287,7 +293,13 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		return Result{Outcome: OutcomeSettled}
 	}
 
-	message := RenderMessage(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, Now: time.Now()}, d.ToolsFor(ctx, fresh))
+	limit := 0
+	if onHost {
+		// 🔴 A PASTE HAS A LIMIT: the turn is rendered within it, so a long
+		// message is cut (and says so), never refused at every attempt.
+		limit = d.hostLimit
+	}
+	message := RenderMessageWithin(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
 	pc := &agents.PartCollector{}
 	// What started this turn, for the chief's token telemetry (internal/chiefusage):
 	// this message — a task event, or an inbound message of p from its sender.
@@ -358,9 +370,36 @@ func (d *Deliverer) Handed(ctx context.Context, p Plugin, chief agents.Agent, m 
 	return err
 }
 
+// messageReasons are the pending reasons about ONE message (its plugin, its
+// row, its own delivery mark), not about the chief: DeliverQueued goes on to
+// the next message past them.
+var messageReasons = map[string]bool{"plugin_unreadable": true, "plugin_revoked": true, "message_unreadable": true,
+	"begin_failed": true, "not_owners_chief": true}
+
+// DeliverQueued attempts msgs in order to chief, stopping at the first
+// attempt left pending for a reason about the CHIEF (busy, not running, no
+// chief, its claim held …): the next caller tries again. A message settled
+// either way, or left pending for a reason of its own (messageReasons), never
+// stops the ones behind it.
+func (d *Deliverer) DeliverQueued(ctx context.Context, msgs []Message, chief agents.Agent) {
+	for _, m := range msgs {
+		if r := d.Deliver(ctx, m.PluginID, m.ID, chief); r.Outcome == OutcomePending && !messageReasons[r.Reason] {
+			return
+		}
+	}
+}
+
 // DeliversOnHosts reports whether a chief on a host is delivered to
 // (DelivererConfig.HostTurn is set).
 func (d *Deliverer) DeliversOnHosts() bool { return d != nil && d.hostTurn != nil }
+
+// HostTurnLimit is DelivererConfig.HostTurnLimit (0: none).
+func (d *Deliverer) HostTurnLimit() int {
+	if d == nil {
+		return 0
+	}
+	return d.hostLimit
+}
 
 // ToolsFor is chief's restricted tool set (DelivererConfig.Tools), or nil.
 func (d *Deliverer) ToolsFor(ctx context.Context, chief agents.Agent) ChiefTools {

@@ -790,7 +790,7 @@ func (s *Server) UseExtensions(ext Extensions) {
 		if ext.ChiefHost != nil {
 			hostTurn = s.hostChiefTurn
 		}
-		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents, HostTurn: hostTurn,
+		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents, HostTurn: hostTurn, HostTurnLimit: mirror.MaxPaste,
 			Gateway: gw, Turn: s.chatTurn, Logger: s.logger, Routing: messageRoutingOn(ext),
 			// The session hint (sessions_overview.go): which live sessions may
 			// already be on the message, computed here and appended to the turn.

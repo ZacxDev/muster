@@ -188,6 +188,44 @@ func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, 
 		renderAuthor(hints.Author, fence.NewNonce(), tools)
 }
 
+// TruncatedNote is what a body cut to fit a turn's limit ends with
+// (RenderMessageWithin): its full size, and where it can be read whole.
+func TruncatedNote(bodyBytes int) string {
+	return " [truncated, " + strconv.Itoa(bodyBytes) + " bytes; open the message in muster]"
+}
+
+// RenderMessageWithin is RenderMessage no longer than max bytes WHEN
+// RENDERED (a chief on a host takes its turn as a paste, bounded by
+// mirror.MaxPaste): the body, then the subject, is cut to fit — measured on
+// the rendered turn, since sanitising grows text (each line break becomes
+// " ⏎ ") — and ends with TruncatedNote. max <= 0 is no limit. A turn whose
+// muster text alone is over max is returned whole (the paste then refuses it,
+// a permanent refusal).
+func RenderMessageWithin(p Plugin, m Message, routing bool, hints Hints, retry Retry, tools ChiefTools, max int) string {
+	full := RenderMessage(p, m, routing, hints, retry, tools)
+	if max <= 0 || len(full) <= max {
+		return full
+	}
+	render := func(m Message) string { return RenderMessage(p, m, routing, hints, retry, tools) }
+	note := TruncatedNote(len(m.Body))
+	cut := m
+	cut.Body = fence.FitPrefix(m.Body, func(b string) bool {
+		c := m
+		c.Body = b + note
+		return len(render(c)) <= max
+	}) + note
+	if out := render(cut); len(out) <= max {
+		return out
+	}
+	sub := TruncatedNote(len(m.Subject))
+	cut.Subject = fence.FitPrefix(m.Subject, func(s string) bool {
+		c := cut
+		c.Subject = s + sub
+		return len(render(c)) <= max
+	}) + sub
+	return render(cut)
+}
+
 func renderMessage(p Plugin, m Message, nonce string, routing bool, retry Retry, tools ChiefTools) string {
 	received := "unknown"
 	if m.ReceivedAt != nil {

@@ -588,11 +588,9 @@ func (s *Server) retryQueuedForOwner(parent context.Context, owner int64) {
 		if err != nil && !errors.Is(err, ErrNoChief) {
 			s.logger.Printf("plugins: owner %d retry: resolve the chief: %v", owner, err)
 		}
-		for _, m := range msgs {
-			if s.pluginDeliverer.Deliver(ctx, m.PluginID, m.ID, chief).Outcome == plugins.OutcomePending {
-				return
-			}
-		}
+		// Stops at the chief's own refusal (busy, not running); never at one
+		// message's (plugins.Deliverer.DeliverQueued).
+		s.pluginDeliverer.DeliverQueued(ctx, msgs, chief)
 	})
 }
 

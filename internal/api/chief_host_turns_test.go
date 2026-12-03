@@ -145,6 +145,22 @@ func TestATurnIsPastedIntoTheChiefsWindowOnlyWhileIdle(t *testing.T) {
 		t.Errorf("an unconfirmed paste: %v, want an error Unsent does not read as unsent", err)
 	}
 	r.s.ext.Mirror = r.m
+	// A turn the window can never take (round 1, F1): refused FOR GOOD, never
+	// as unsent — or every deliverer would queue it again for ever. Over the
+	// paste limit (checked before the paste), and refused by the paste itself.
+	r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince + 6})
+	before := len(r.pastes())
+	if err := r.s.hostChiefTurn(ctx, a, strings.Repeat("x", mirror.MaxPaste+1)); !errors.Is(err, errHostChiefTurnRefused) || agentgateway.Unsent(err) != "" {
+		t.Errorf("a turn over the paste limit: %v, want refused for good (not unsent)", err)
+	}
+	if n := len(r.pastes()); n != before {
+		t.Errorf("a turn over the paste limit was pasted")
+	}
+	r.s.ext.Mirror = pasteErrMirror{r.m, mirror.ErrBadPaste}
+	if err := r.s.hostChiefTurn(ctx, a, turnText); !errors.Is(err, errHostChiefTurnRefused) || agentgateway.Unsent(err) != "" {
+		t.Errorf("a paste refused as bad: %v, want refused for good (not unsent)", err)
+	}
+	r.s.ext.Mirror = r.m
 
 	// The record: a refused spawn, a spawn not answered yet, a record on
 	// another host than the row's.
@@ -364,6 +380,9 @@ func TestAPluginMessageReachesTheHostChief(t *testing.T) {
 	}
 	if !r.s.pluginDeliverer.DeliversOnHosts() {
 		t.Fatal("the opt-in's plugin deliverer has no host turn: a host chief's messages would stay queued (chief_on_host)")
+	}
+	if got := r.s.pluginDeliverer.HostTurnLimit(); got != mirror.MaxPaste {
+		t.Fatalf("the deliverer renders a host turn within %d bytes, want the paste limit %d", got, mirror.MaxPaste)
 	}
 	ext.ChiefHost = nil
 	r.s.UseExtensions(ext)
@@ -650,6 +669,142 @@ func TestTheReconcilerRetriesQueuedTurnsWhileTheChiefIsIdle(t *testing.T) {
 	r.s.WaitForPluginDeliveries()
 	if n := q.calls(); n != 1 {
 		t.Fatalf("a busy chief: %d retries, want still 1", n)
+	}
+	// Idle again, but the chief turned off (round 1, F5): nothing is retried
+	// (it would only count a no_chief attempt at every sweep).
+	r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince + 31})
+	_ = r.prefs.SetEnabled(context.Background(), chiefHostOwner, false)
+	r.s.hostChiefListing(context.Background(), chiefHostOwner, hostOffHost)
+	r.s.WaitForPluginDeliveries()
+	if n := q.calls(); n != 1 {
+		t.Fatalf("the chief off: %d retries, want still 1", n)
+	}
+	_ = r.prefs.SetEnabled(context.Background(), chiefHostOwner, true)
+	r.s.hostChiefListing(context.Background(), chiefHostOwner, hostOffHost)
+	r.s.WaitForPluginDeliveries()
+	if n := q.calls(); n != 2 {
+		t.Fatalf("control, the chief on again: %d retries, want 2", n)
+	}
+}
+
+// TestALongQuestionFitsAndTheChiefNeverAsksItself (round 1, F6 and F4): a
+// question whose rendered turn is over the paste limit is cut to fit (the
+// note says so) and pasted, never refused at every sweep; and the chief's own
+// window asking chief_ask is told there is no chief above it, with nothing
+// filed or pasted.
+func TestALongQuestionFitsAndTheChiefNeverAsksItself(t *testing.T) {
+	r := newHostChiefRig(t)
+	rec := r.started(t)
+	att := newChiefAskAttention()
+	r.s.ext.Attention = att
+	ctx := chiefHostAs(chiefHostOwner)
+	upAndIdle(r, rec)
+	question := strings.Repeat("€\n", 2000) // 4,000 runes; " ⏎ " makes it 16,000 bytes rendered
+	q := attention.Ask{ID: 707, Owner: chiefHostOwner, Question: question, ToChief: true, ExpiresAt: time.Now().Add(time.Hour),
+		Asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2, Label: "a long one"}}
+	if full := renderChiefQuestion(q, "nowhere", nil, "0123456789abcdef"); len(full) <= mirror.MaxPaste {
+		t.Fatalf("instrument check: the question renders %d bytes, within the limit", len(full))
+	}
+	att.asks[q.ID] = q
+	if got := r.s.putQuestionToChief(ctx, r.chiefRow(t), q, nil); got != chiefQuestionTurn {
+		t.Fatalf("a long question: %q, want put", got)
+	}
+	got := r.pastes()
+	if len(got) != 1 || len(got[0].text) > mirror.MaxPaste || !strings.Contains(got[0].text, "[truncated, "+strconv.Itoa(len(question))+" bytes") {
+		n := 0
+		if len(got) > 0 {
+			n = len(got[0].text)
+		}
+		t.Fatalf("the long question's paste: %d pastes, %d bytes", len(got), n)
+	}
+	// The chief's own window asks: no chief above it.
+	before := len(att.asks)
+	if out := r.s.toolChiefAsk(ctx, chiefCaller(hostOffHost, rec.Session, rec.Window), `{"question":"Who is the chief?"}`); !isToolErr(out) ||
+		!strings.Contains(out, "your owner has no chief agent to ask") {
+		t.Fatalf("the chief asking itself: %s", out)
+	}
+	if len(att.asks) != before || len(r.pastes()) != 1 {
+		t.Fatal("the chief's own question was filed or pasted")
+	}
+}
+
+// TestARestartNeverLeavesASecondChiefWindow (round 1, F2): while the recorded
+// spawn is still awaited (no window, inside the countdown) chief_restart is
+// refused unless force; with force a new spawn replaces it, and when the
+// replaced spawn's reply arrives late, its window is closed (agent-close
+// naming the conversation it reported) and the record stays the new spawn's.
+// A late reply for a spawn this process never sent is left to the others.
+func TestARestartNeverLeavesASecondChiefWindow(t *testing.T) {
+	r := newHostChiefRig(t)
+	r.m.mu.Lock()
+	r.m.spawnErr = mirror.ErrSpawnUnconfirmed
+	r.m.mu.Unlock()
+	if back := r.choose(t, chiefHostOwner, hostOffHost); !strings.Contains(back, "chief=hostsaved") {
+		t.Fatal(back)
+	}
+	r.awaitSent(t, 1)
+	ctx := chiefHostAs(chiefHostOwner)
+	first, _ := r.host.HostChief(ctx, chiefHostOwner)
+	r.m.list(hostOffHost, mirror.Window{ID: turnWinOther, Session: "work", Claude: true, ClaudeSession: chiefHostSess2})
+	mine := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2}, mirrorWindow: turnWinOther}
+	if out := r.s.toolChiefRestart(ctx, mine, `{}`); !isToolErr(out) || !strings.Contains(out, "is still starting on "+hostOffHost) {
+		t.Fatalf("restart while starting: %s, want refused", out)
+	}
+	if n := r.spawnsSent(); n != 1 {
+		t.Fatalf("a refused restart sent a spawn (%d)", n)
+	}
+	if out := r.s.toolChiefRestart(ctx, mine, `{"force":true}`); isToolErr(out) || !strings.Contains(out, `"restarted":true`) {
+		t.Fatalf("forced: %s", out)
+	}
+	r.awaitSent(t, 2)
+	second, _ := r.host.HostChief(ctx, chiefHostOwner)
+	if second.SpawnID == first.SpawnID {
+		t.Fatal("no new spawn recorded")
+	}
+	// The replaced spawn answers late. From ANOTHER host first: nothing is
+	// closed there (it was never sent there), and it still closes on its own.
+	late := mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: first.SpawnID,
+		Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@81", AgentSession: turnSess3}}
+	r.s.HostDispatchSpawnReply(chiefHostOwner, hostOffOther, late)
+	time.Sleep(50 * time.Millisecond)
+	if _, closes, _ := r.m.counts(); closes != 0 {
+		t.Fatalf("a reply from another host closed %d windows", closes)
+	}
+	r.s.HostDispatchSpawnReply(chiefHostOwner, hostOffHost, late)
+	deadline := time.Now().Add(5 * time.Second)
+	var closes []mirror.AgentCloseReq
+	for time.Now().Before(deadline) {
+		r.m.mu.Lock()
+		closes = append([]mirror.AgentCloseReq(nil), r.m.closes...)
+		r.m.mu.Unlock()
+		if len(closes) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(closes) != 1 || closes[0] != (mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: "@81", Key: turnSess3}) {
+		t.Fatalf("closes %+v, want the replaced spawn's window @81 naming its conversation", closes)
+	}
+	if got, _ := r.host.HostChief(ctx, chiefHostOwner); got.SpawnID != second.SpawnID || got.Window != "" {
+		t.Fatalf("the record after the late reply = %+v, want the new spawn's, unanswered", got)
+	}
+	// A reply for a spawn id this process never sent as the chief's is not
+	// the host chief's to close.
+	if r.s.applyChiefSpawnReply(context.Background(), chiefHostOwner, hostOffHost, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: first.SpawnID + 900,
+		Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@82", AgentSession: turnSess3}}) {
+		t.Fatal("a reply for an unknown dispatch was taken as a replaced chief spawn's")
+	}
+}
+
+// awaitSent waits until n spawns in all reached the fake host.
+func (r *hostChiefRig) awaitSent(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for r.spawnsSent() < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := r.spawnsSent(); got != n {
+		t.Fatalf("%d spawns reached the host, want %d", got, n)
 	}
 }
 

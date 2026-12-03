@@ -883,7 +883,12 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "dispatchAgentTool", []string{"agent.go:AgentToolDispatch", "mcp.go:handleMCP", "chief_host.go:hostChiefMirrorTool"})
 	assertCallers(t, ".", "hostChiefMirrorTool", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "hostChiefToolDefs", []string{"mirror_mcp.go:handleMirrorMCP"})
-	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool"})
+	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool",
+		// PR 5b round 1, F4: chief_ask refuses the chief's own window.
+		"chief_ask_tool.go:toolChiefAsk"})
+	// PR 5b round 1, F2: a replaced spawn's window is closed from its late reply only.
+	assertCallers(t, ".", "closeReplacedChiefWindow", []string{"chief_host.go:applyChiefSpawnReply"})
+	assertCallers(t, ".", "hostChiefSpawnSent", []string{"chief_host.go:startHostChief"})
 	assertCallers(t, ".", "hostChiefOf", []string{"chief_host.go:hostChiefCaller", "chief_host.go:hostChiefToolDefs"})
 	assertCallers(t, ".", "hostChiefCallContext", []string{"chief_host.go:hostChiefMirrorTool", "chief_host.go:hostChiefToolDefs"})
 	assertCallers(t, ".", "BeginChiefSpawn", []string{"chief_host.go:startHostChief"})

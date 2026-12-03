@@ -273,7 +273,9 @@ you type to it as to any of your sessions. muster delivers the rest into the
 same window, typed in only while the machine reports the window idle in the
 chief's conversation, and held otherwise:
 
-- a plugin message stays queued and is typed in once the window is idle;
+- a plugin message stays queued and is typed in once the window is idle; a
+  message too long for one paste (16 KiB) is cut to fit and says so
+  ("[truncated, N bytes; open the message in muster]");
 - a session's `chief_ask` question is typed in the same way (it still
   returns an id at once, and the session waits with `attention_wait`). While
   the chief's machine is not connected, `chief_ask` tells the session to ask
@@ -296,7 +298,8 @@ applies. Nothing is started while the chief is off, while its machine is not
 connected (Account → Chief says so), or when the machine can no longer start
 it. A `/clear` in its window is followed: the new conversation is the chief.
 `chief_restart` from one of your own sessions closes the chief's window and
-starts it again at once.
+starts it again at once (while the chief is still starting it is refused
+unless `force`; a window that starts late after being replaced is closed).
 
 What is left ([three-components.md](design/three-components.md#as-built-pr-5b)):
 the chief's instructions are only its first message (no instructions file

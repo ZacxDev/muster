@@ -243,6 +243,7 @@ func (s *Server) startHostChief(ctx context.Context, owner int64, host string) (
 	if err != nil {
 		return chiefpref.HostChief{}, fmt.Errorf("record the chief's spawn: %w", err)
 	}
+	s.hostChiefSpawnSent(owner, rec.SpawnID, host)
 	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true}
 	sctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief spawn", func() {
@@ -284,9 +285,21 @@ func (s *Server) applyChiefSpawnReply(ctx context.Context, owner int64, host str
 	}
 	pctx := s.hostDispatchPrincipal(ctx, owner)
 	rec, err := st.HostChief(pctx, owner)
-	if err != nil || rec.SpawnID != m.Dispatch {
+	if err != nil {
 		return false
 	}
+	// not_listed is not an answer: the spawn may still reply.
+	answered := m.Refusal != mirror.SpawnNotListed
+	if rec.SpawnID != m.Dispatch {
+		// A chief spawn this process sent to this host, replaced since (PR 5b
+		// round 1, F2): its window is no chief's now, so it is closed.
+		if s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered) {
+			s.closeReplacedChiefWindow(pctx, owner, host, m)
+			return true
+		}
+		return false
+	}
+	s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered)
 	w, rerr := mirror.SpawnReplyResult(m)
 	var refused *mirror.SpawnRefusedError
 	switch {

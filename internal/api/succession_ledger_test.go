@@ -40,7 +40,9 @@ func TestTheSuccessionWritersAreALedger(t *testing.T) {
 	// one of their own sessions (chief_host_turns.go toolChiefRestartOnHost;
 	// three components PR 5b): the window muster recorded for the chief.
 	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "fleet_actions.go:fleetCloseSession", "officer_host.go:hostStop",
-		"chief_host_turns.go:toolChiefRestartOnHost"})
+		"chief_host_turns.go:toolChiefRestartOnHost",
+		// …and a REPLACED chief spawn's window, from its late reply (PR 5b round 1, F2).
+		"chief_host_turns.go:closeReplacedChiefWindow"})
 	assertCallers(t, ".", "closeEndedWindow", []string{"end_session.go:acceptEndSession"})
 	assertCallers(t, ".", "acceptEndSession", []string{"chief_proposal.go:acceptProposal"})
 	assertCallers(t, ".", "DeclineProposal", []string{"chief_proposal.go:proposalForAnswer"})
