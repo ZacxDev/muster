@@ -76,8 +76,11 @@ func (s *Server) navOfficersRead(ctx context.Context) ([]ui.NavOfficer, bool) {
 // sidebar's Officers tab. 🔴 IN MEMORY, NO READ — it runs for every document
 // with a sidebar (shellFeatures), in front of its first byte, so it must cost
 // nothing a page did not already pay; and it is the SAME entries the roster is
-// built from, so the tab is drawn exactly when the roster has a row for it
-// (TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows).
+// built from (navOfficerRosterRead calls navOfficerEntries), so the tab is
+// drawn exactly when the roster has a row for it — by construction, not by a
+// test of this function: the ui side pins the tab set for each value
+// (TestTheSidebarsTabsAreTheFeaturesInUse) and what the partial sends for it
+// (TestThePartialFillsTheOtherTabsOnlyWhereTheyAre).
 func (s *Server) navOfficersVisible(ctx context.Context) bool {
 	return s.officersOn() && len(s.navOfficerEntries(ctx)) > 0
 }
