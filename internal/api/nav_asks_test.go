@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -125,5 +126,65 @@ func TestNoQueueNoAsksTab(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("GET %s with no queue = %d, want 404", ui.NavAsksPath, rec.Code)
+	}
+}
+
+// navAsksFailing is a store whose open asks cannot be read.
+type navAsksFailing struct{ emptyAttention }
+
+func (navAsksFailing) Open(context.Context) ([]attention.Ask, error) {
+	return nil, errors.New("the queue is unreachable")
+}
+
+// TestAFailedAsksReadIsNotAnEmptyQueue: the asks read fails, and the tab says
+// the Asks page's "could not be read" line — never "Nothing is waiting on
+// you". CONTROL: the same route over a store that reads, empty, says nothing
+// waits.
+func TestAFailedAsksReadIsNotAnEmptyQueue(t *testing.T) {
+	s, h := navAsksServer(t, navAsksFailing{})
+	body := getOwed(t, s, h, ui.NavAsksPath).Body.String()
+	if !strings.Contains(body, ui.NavAsksUnreadText) || strings.Contains(body, "Nothing is waiting") {
+		t.Errorf("a failed read: %s", body)
+	}
+	s, h = navAsksServer(t, emptyAttention{})
+	if body := getOwed(t, s, h, ui.NavAsksPath).Body.String(); !strings.Contains(body, "Nothing is waiting on you") || strings.Contains(body, ui.NavAsksUnreadText) {
+		t.Errorf("CONTROL: an empty read: %s", body)
+	}
+}
+
+// TestTheListPartialBuildsForTheTabsItsRequestNames: GET ui.NavAgentsPath
+// builds for the tabs the requesting sidebar drew (ui.NavTabsParam), not for
+// the tabs the server would draw now. This server serves the queue and keeps
+// no officers, so its own set is Agents and Asks: a request naming only
+// Agents (a sidebar drawn with one list) gets no out-of-band part; one naming
+// Agents, Officers and Asks (drawn while an officer was visible) gets the
+// Officers list — saying none is left — and both counts; and one naming
+// nothing takes the server's own set (the Agents count only).
+func TestTheListPartialBuildsForTheTabsItsRequestNames(t *testing.T) {
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{Agents: mirrorAgents{}, Attention: emptyAttention{}})
+	h := s.Handler()
+	oob := func(query string) []string {
+		body := getOwed(t, s, h, ui.NavAgentsPath+query).Body.String()
+		if !strings.Contains(body, "data-nav-agent=") && !strings.Contains(body, "data-nav-agents-empty") {
+			t.Fatalf("%q: not the list partial: %.300s", query, body)
+		}
+		var out []string
+		for _, m := range regexp.MustCompile(`<[a-z]+ id="([^"]+)"[^>]*hx-swap-oob=`).FindAllStringSubmatch(body, -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	for _, c := range []struct {
+		query string
+		want  []string
+	}{
+		{"?" + ui.NavTabsParam + "=agents", nil},
+		{"?" + ui.NavTabsParam + "=agents,officers,asks", []string{"sidebar-tab-count-agents", ui.NavOfficersListID, "sidebar-tab-count-officers"}},
+		{"", []string{"sidebar-tab-count-agents"}},
+	} {
+		if got := oob(c.query); !slices.Equal(got, c.want) {
+			t.Errorf("%q: out of band %v, want %v", c.query, got, c.want)
+		}
 	}
 }

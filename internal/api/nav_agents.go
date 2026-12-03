@@ -41,10 +41,16 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	officers, _ := s.navListExtras(r.Context(), mirrors)
-	// The other tabs' parts this build owns go to a sidebar that has them
-	// (ui.NavTabKeys: the Asks tab with the queue served, the Officers tab
-	// with a roster row) — the rule the page's sidebar drew its tabs by.
-	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, s.ext.Attention != nil, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
+	// Built for the tabs the requesting sidebar DREW (ui.NavTabsParam, sent
+	// by its list), never for the tabs the server would draw now: the roster
+	// may have changed since the page was drawn (ui's
+	// RenderNavAgentsWithOfficers says what each direction broke). A request
+	// that names none takes the server's own set (ui.NavTabKeys).
+	drawn, ok := ui.NavDrawnTabs(r.URL.Query().Get(ui.NavTabsParam))
+	if !ok {
+		drawn = ui.NavTabKeys(s.ext.Attention != nil, len(officers) > 0)
+	}
+	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, drawn, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
 		s.logger.Printf("nav agents: render: %v", err)
 	}
 }

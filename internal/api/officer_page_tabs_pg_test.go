@@ -99,8 +99,15 @@ func TestATabIsChosenByTheURLAndARedirectLandsOnIt(t *testing.T) {
 		if list == "" {
 			t.Fatalf("no tablist:\n%.1500s", page)
 		}
-		m := regexp.MustCompile(`aria-selected="true" tabindex="0"`).FindStringIndex(page)
-		tab := regexp.MustCompile(`data-tab="([a-z]+)" aria-controls="[^"]*" aria-selected="true"`).FindStringSubmatch(page)
+		// The officer page's OWN tabs: read from its tablist on. The sidebar
+		// draws a tablist of its own (internal/ui nav_tabs.go) earlier in the
+		// document, whose selected tab is not this page's.
+		own := page[strings.Index(page, list):]
+		if end := strings.Index(own, "</div>"); end >= 0 {
+			own = own[:end]
+		}
+		m := regexp.MustCompile(`aria-selected="true" tabindex="0"`).FindStringIndex(own)
+		tab := regexp.MustCompile(`data-tab="([a-z]+)" aria-controls="[^"]*" aria-selected="true"`).FindStringSubmatch(own)
 		if m == nil || tab == nil {
 			t.Fatalf("no selected tab:\n%.1500s", list)
 		}

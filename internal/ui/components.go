@@ -2295,8 +2295,10 @@ var appScriptSrc = staticJS("app", `
   // SWIPE SHARES IT, SO THE PRECEDENCE IS STATED HERE, ONCE: a touch on the
   // sidebar's tab panels (sbTabSwipe) is the TAB SWIPE's whenever it can move
   // a tab, and arms no close. It cannot when the shown tab is the LAST one (a
-  // left swipe has no tab to go to) or when the touch starts in SB_EDGE (the
-  // tab swipe stands down there) — then the close arms as anywhere else. A
+  // left swipe has no tab to go to), nor where the tab swipe itself stands
+  // down (the edge, selected text, a sideways scroller, data-own-swipe, a
+  // pinch zoom: its own answer, sbTabSwipe) — then the close arms as anywhere
+  // else. A
   // touch anywhere else in the sidebar (its header, the tab bar, More) arms
   // the close as it always did, and so does every touch on a sidebar drawn
   // with one list and no tabs. Both read the tab at TOUCHSTART, so the tab
@@ -2322,11 +2324,15 @@ var appScriptSrc = staticJS("app", `
   }
   function sbIsOpen() { var r = document.getElementById('sidebar-root'); return !!(r && r.getAttribute('data-open') === 'true'); }
   // sbTabSwipe: the touch began on the sidebar's tab panels at x, and the tab
-  // swipe can take it (see the precedence above): not inside SB_EDGE, and its
-  // tablist's shown tab is not the last.
+  // swipe takes it (see the precedence above). WHETHER IT TAKES IT IS THE TAB
+  // SWIPE'S OWN ANSWER (tab_swipe.go's TabSwipeTakesJS: the edge, a field,
+  // selected text, a sideways scroller, data-own-swipe, a pinch zoom), never a
+  // copy here: where it stands down the close swipe goes ahead as before. And
+  // its tablist's shown tab is not the last. No tab swipe loaded: none takes.
   function sbTabSwipe(t, x) {
-    var area = t.closest('#sidebar [`+TabSwipeAttr+`]');
-    if (!area || x <= SB_EDGE) return false;
+    var takes = window.`+TabSwipeTakesJS+`;
+    var area = typeof takes === 'function' ? takes(t, x) : null;
+    if (!area || !area.closest('#sidebar')) return false;
     var l = document.getElementById(area.getAttribute('`+TabSwipeAttr+`') || '');
     var ts = l ? l.querySelectorAll('[role="tab"]') : [];
     return ts.length > 1 && ts[ts.length - 1].getAttribute('aria-selected') !== 'true';

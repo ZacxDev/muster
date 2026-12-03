@@ -90,6 +90,21 @@ function asksReads(page: Page): string[] {
   return seen;
 }
 
+// expectBarFits: the tab bar is at most width px wide, nothing in it runs past
+// its box (no sideways overflow), and every tab is at least 44px tall.
+async function expectBarFits(page: Page, width: number) {
+  const m = await page.locator('#sidebar-tabbar').evaluate((bar) => ({
+    w: Math.round(bar.getBoundingClientRect().width),
+    over: bar.scrollWidth - bar.clientWidth,
+    listOver: (bar.firstElementChild as HTMLElement).scrollWidth - (bar.firstElementChild as HTMLElement).clientWidth,
+    short: [...bar.querySelectorAll('[role="tab"]')].map((t) => Math.round(t.getBoundingClientRect().height)).filter((h) => h < 44),
+  }));
+  expect(m.w, `the tab bar is ${m.w}px wide`).toBeLessThanOrEqual(width);
+  expect(m.over, 'the tab bar scrolls sideways').toBeLessThanOrEqual(0);
+  expect(m.listOver, 'the tabs run past the bar').toBeLessThanOrEqual(0);
+  expect(m.short, 'tabs under 44px tall').toEqual([]);
+}
+
 // expectShown: key's tab is the selected one, its panel shown and every
 // other panel hidden.
 async function expectShown(page: Page, key: string) {
@@ -116,6 +131,9 @@ test.describe.serial('the sidebar tabs', () => {
     await expect(page.locator('#sidebar-tab-count-agents')).toBeVisible();
     await page.waitForTimeout(500);
     expect(reads, 'the Asks list is not read while its tab is not shown').toEqual([]);
+    // The bar fits the rail's 18rem with its counts drawn: 288px wide, nothing
+    // scrolling sideways, every tab a 44px target.
+    await expectBarFits(page, 288);
 
     await openSidebarTab(page, 'officers');
     await expectShown(page, 'officers');
@@ -189,6 +207,7 @@ test.describe.serial('the sidebar tabs', () => {
     };
     await open();
     await expectShown(page, 'agents');
+    await expectBarFits(page, 288);
     const area = (await page.locator('#sidebar-tabs-area').boundingBox())!;
     const bar = (await page.locator('#sidebar-tabbar').boundingBox())!;
     const y = area.y + area.height * 0.5;
@@ -221,6 +240,40 @@ test.describe.serial('the sidebar tabs', () => {
     await touchDrag(page, right, left);
     await expect(page.locator('#sidebar-root'), 'on the last tab the swipe closes the drawer').toHaveAttribute('data-open', 'false');
     await expect(tab(page, 'asks')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('phone at 360px: the tab bar fits the drawer (85vw) with its counts', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await signIn(page, origin);
+    await page.goto(`${origin}/tasks`);
+    await page.locator('#sidebar-open').click();
+    await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
+    await expect.poll(async () => Number(await page.locator('#sidebar-tabs-tab-asks #attention-badge').getAttribute('data-count'))).toBeGreaterThanOrEqual(1);
+    await expectBarFits(page, Math.floor(360 * 0.85));
+  });
+
+  test('storage that throws: the tabs still switch, and a reload opens on Agents', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Every localStorage read and write throws, as in a browser with site
+    // data blocked: the tabs must work without it (tabs.go: every access in
+    // try/catch), and nothing is remembered.
+    await page.addInitScript(() => {
+      const no = () => {
+        throw new DOMException('storage is blocked', 'SecurityError');
+      };
+      Storage.prototype.getItem = no;
+      Storage.prototype.setItem = no;
+    });
+    await signIn(page, origin);
+    await page.goto(`${origin}/tasks`);
+    await expectShown(page, 'agents');
+    await openSidebarTab(page, 'officers');
+    await expectShown(page, 'officers');
+    await tab(page, 'officers').focus();
+    await page.keyboard.press('ArrowRight');
+    await expectShown(page, 'asks');
+    await page.reload();
+    await expectShown(page, 'agents');
   });
 
   test('a remembered tab that is no longer drawn falls back to Agents', async ({ page }) => {

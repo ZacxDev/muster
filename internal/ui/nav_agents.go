@@ -149,10 +149,14 @@ func navAgentsTrigger(overlay, drawn bool) string {
 // navAgentsSlot is the sidebar's list region: its head (navAgentsHead) and the
 // element the partial fills. It scrolls inside itself, so thirty agents never
 // push More off the panel. built is the page's own build of the lists
-// (Features.NavFirst through navBuild), nil when there is none; tabbed: it is
-// the Agents tab's panel, whose tab names it (the head is then for a screen
-// reader only, still the name its <ul>s are labelled by).
-func navAgentsSlot(overlay bool, feat Features, built *navLists, tabbed bool) g.Node {
+// (Features.NavFirst through navBuild), nil when there is none; keys are the
+// tabs the sidebar draws (NavTabKeys): with more than one it is the Agents
+// tab's panel, whose tab names it (the head is then for a screen reader only,
+// still the name its <ul>s are labelled by). 🔴 THE LIST'S REQUEST CARRIES
+// keys (NavTabsParam, hx-vals), so the partial builds for the tabs THIS
+// sidebar drew, never for the tabs the server would draw now (navDrawnTabs).
+func navAgentsSlot(overlay bool, feat Features, built *navLists, keys []string) g.Node {
+	tabbed := len(keys) > 1
 	first := feat.NavFirst
 	// The list's first rows: the page's own build (Features.NavFirst), or the
 	// pending line the partial replaces.
@@ -170,6 +174,7 @@ func navAgentsSlot(overlay bool, feat Features, built *navLists, tabbed bool) g.
 		Div(
 			ID(NavAgentsListID),
 			hx("hx-get", NavAgentsPath),
+			hx("hx-vals", navTabsVals(keys)),
 			hx("hx-trigger", navAgentsTrigger(overlay, first != nil && first.Complete)),
 			g.If(first != nil, g.Attr("data-nav-agents-first", "")),
 			hx("hx-swap", "innerHTML"),
@@ -607,14 +612,25 @@ func RenderNavAgents(w io.Writer, list []AgentCardView, mirrors []MirrorCardView
 	return NavAgentsList(list, mirrors, currentURL, now).Render(w)
 }
 
-// RenderNavAgentsWithOfficers writes GET NavAgentsPath's answer: the Agents
-// tab's rows (navBuild), and — on a sidebar drawn with tabs (attention: the
-// Asks tab is drawn, NavTabKeys) — the parts of the OTHER tabs this one build
-// owns, out of band (navListsOOB): the Officers tab's rows and the Agents and
-// Officers counts. One request, one set of entries, every part of it.
-func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, attention bool, currentURL string, now time.Time) error {
-	b := navBuild(list, mirrors, officers, currentURL, now)
-	return g.Group{b.agents, navListsOOB(b, NavTabKeys(attention, len(officers) > 0))}.Render(w)
+// RenderNavAgentsWithOfficers writes GET NavAgentsPath's answer for a
+// sidebar that drew the tabs drawn (its request's NavTabsParam, navDrawnTabs):
+// the Agents tab's rows (navBuild), and — with more than one tab — the parts
+// of the OTHER tabs this one build owns, out of band (navListsOOB): the
+// Officers tab's rows and the Agents and Officers counts. One request, one set
+// of entries, every part of it.
+//
+// 🔴 THE DRAWN SET DECIDES, NOT THE ROSTER NOW. The roster can change after
+// the page was drawn (an officer declared or removed). Building for the
+// server's current set then broke the page either way: officers that appeared
+// were taken out of the Agents list into an Officers tab the page does not
+// have (their instances vanished from both), and officers that went left the
+// drawn Officers tab stale. So with no Officers tab drawn, officers is ignored
+// and every instance is an ordinary Agents row; with one drawn, it is filled
+// with the roster as it is now — "No officers" when it has emptied
+// (TestThePartialBuildsForTheTabsTheSidebarDrew).
+func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, drawn []string, currentURL string, now time.Time) error {
+	b := navBuild(list, mirrors, navDrawnOfficers(drawn, officers), currentURL, now)
+	return g.Group{b.agents, navListsOOB(b, drawn)}.Render(w)
 }
 
 // navAgentRow is one row: a real-load link (hx-boost="false", as a switcher

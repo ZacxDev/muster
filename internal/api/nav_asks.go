@@ -34,7 +34,8 @@ import (
 
 // handleNavAsks serves GET ui.NavAsksPath: the Asks tab's rows. No queue: a
 // 404, as the Asks badge's route answers (the tab is not drawn then). A read
-// that fails draws what could be read, as the count does.
+// that fails draws what could be read under the Asks page's own "could not be
+// read" line — never "Nothing is waiting on you" over a failed read.
 func (s *Server) handleNavAsks(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil {
 		http.NotFound(w, r)
@@ -47,8 +48,8 @@ func (s *Server) handleNavAsks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// It is this user's queue, read on every load: no shared or stored copy.
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := ui.RenderNavAsks(w, asks); err != nil {
-		s.logger.Printf("nav asks: render: %v", err)
+	if rerr := ui.RenderNavAsks(w, asks, err != nil); rerr != nil {
+		s.logger.Printf("nav asks: render: %v", rerr)
 	}
 }
 

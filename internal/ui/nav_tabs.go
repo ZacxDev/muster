@@ -126,6 +126,50 @@ func NavTabKeys(attention, officers bool) []string {
 	return keys
 }
 
+// NavTabsParam is the query parameter the Agents list's request names the
+// tabs its sidebar drew by (hx-vals on the list, navTabsVals): a
+// comma-separated list of tab keys.
+const NavTabsParam = "tabs"
+
+// navTabsVals is the Agents list's hx-vals for the drawn tabs keys.
+func navTabsVals(keys []string) string {
+	return `{"` + NavTabsParam + `":"` + strings.Join(keys, ",") + `"}`
+}
+
+// NavDrawnTabs reads a NavTabsParam value back into the tabs a sidebar drew,
+// in their order, known keys only — Agents always among them. ok is false
+// for an absent value (a request from no sidebar, or a document drawn before
+// the parameter): the caller then takes the server's own set (NavTabKeys).
+func NavDrawnTabs(v string) (keys []string, ok bool) {
+	if strings.TrimSpace(v) == "" {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, k := range strings.Split(v, ",") {
+		seen[strings.TrimSpace(k)] = true
+	}
+	keys = []string{NavTabAgents}
+	for _, k := range []string{NavTabOfficers, NavTabAsks} {
+		if seen[k] {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
+}
+
+// navDrawnOfficers is officers when the drawn tabs hold an Officers tab, else
+// none — so with no Officers tab every officer instance stays an Agents row
+// (RenderNavAgentsWithOfficers' header). The ONE rule the page's first build
+// (navMiddle) and the partial (RenderNavAgentsWithOfficers) take it by.
+func navDrawnOfficers(drawn []string, officers []NavOfficer) []NavOfficer {
+	for _, k := range drawn {
+		if k == NavTabOfficers {
+			return officers
+		}
+	}
+	return nil
+}
+
 // navTabKeys is NavTabKeys for a document's features.
 func navTabKeys(feat Features) []string {
 	return NavTabKeys(feat.Attention, feat.Officers && feat.OfficerRows)
@@ -152,11 +196,11 @@ func navMiddle(overlay bool, feat Features, activeTab, currentTab string) g.Node
 	keys := navTabKeys(feat)
 	var built *navLists
 	if first := feat.NavFirst; first != nil {
-		b := navBuild(first.List, first.Mirrors, first.Officers, first.CurrentURL, first.Now)
+		b := navBuild(first.List, first.Mirrors, navDrawnOfficers(keys, first.Officers), first.CurrentURL, first.Now)
 		built = &b
 	}
 	if len(keys) < 2 {
-		return navAgentsSlot(overlay, feat, built, false)
+		return navAgentsSlot(overlay, feat, built, keys)
 	}
 	var tabs []Tab
 	for _, k := range keys {
@@ -166,7 +210,7 @@ func navMiddle(overlay bool, feat Features, activeTab, currentTab string) g.Node
 			if built != nil {
 				n = built.agentsWaiting
 			}
-			tabs = append(tabs, Tab{ID: k, Label: "Agents", Count: navTabCount(k, n, false), Panel: navAgentsSlot(overlay, feat, built, true)})
+			tabs = append(tabs, Tab{ID: k, Label: "Agents", Count: navTabCount(k, n, false), Panel: navAgentsSlot(overlay, feat, built, keys)})
 		case NavTabOfficers:
 			n := 0
 			if built != nil {
@@ -208,9 +252,9 @@ func navTabCount(key string, n int, oob bool) g.Node {
 	)
 }
 
-// navListsOOB is what the Agents list's partial adds for a sidebar with tabs
-// (keys, NavTabKeys): the Agents count, and with an Officers tab its list and
-// count — each swapped by id, out of band, so the one request refreshes them
+// navListsOOB is what the Agents list's partial adds for a sidebar that drew
+// tabs keys (NavDrawnTabs): the Agents count, and with an Officers tab its
+// list and count — each swapped by id, out of band, so the one request refreshes them
 // all. Nothing for a sidebar with no tab bar: there is nothing to fill, and an
 // out-of-band part with no element to land in is an htmx error.
 func navListsOOB(b navLists, keys []string) g.Node {
@@ -220,8 +264,14 @@ func navListsOOB(b navLists, keys []string) g.Node {
 	out := g.Group{navTabCount(NavTabAgents, b.agentsWaiting, true)}
 	for _, k := range keys {
 		if k == NavTabOfficers {
+			// A drawn Officers tab whose roster has emptied since says so,
+			// rather than keeping rows of officers that are gone.
+			var rows g.Node = b.officers
+			if rows == nil {
+				rows = P(g.Attr("data-nav-officers-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No officers"))
+			}
 			out = append(out,
-				Div(ID(NavOfficersListID), hx("hx-swap-oob", "innerHTML"), b.officers),
+				Div(ID(NavOfficersListID), hx("hx-swap-oob", "innerHTML"), rows),
 				navTabCount(NavTabOfficers, b.officersWaiting, true))
 		}
 	}
@@ -342,14 +392,28 @@ func navAskLine(s string) string {
 	return ""
 }
 
+// NavAsksUnreadText is what the Asks tab says when part of the queue could
+// not be read: the Asks page's own sentence for it.
+const NavAsksUnreadText = "Part of the queue could not be read."
+
 // NavAsksList is the Asks tab's rows: one per open ask, newest first as given
 // — who asks, the question cut to one line, its age — each one link, 44px
-// tall; or, with none, a line saying nothing waits.
-func NavAsksList(asks []NavAsk) g.Node {
+// tall; or, with none, a line saying nothing waits. 🔴 failed: part of the
+// read failed — the rows are what could be read, under a line saying so, and
+// "Nothing is waiting on you" is NEVER drawn then: an empty list from a failed
+// read is not an empty queue (TestAFailedAsksReadSaysSo).
+func NavAsksList(asks []NavAsk, failed bool) g.Node {
+	var unread g.Node
+	if failed {
+		unread = P(g.Attr("data-nav-asks-error", ""), g.Attr("role", "status"), Class("px-3 py-2 text-xs text-st-error-fg"), g.Text(NavAsksUnreadText))
+	}
 	if len(asks) == 0 {
+		if failed {
+			return unread
+		}
 		return P(g.Attr("data-nav-asks-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Nothing is waiting on you"))
 	}
-	return Ul(
+	return g.Group{unread, Ul(
 		g.Attr("aria-label", "Open asks"),
 		Class("flex flex-col gap-0.5 pt-1"),
 		g.Map(asks, func(a NavAsk) g.Node {
@@ -371,8 +435,10 @@ func NavAsksList(asks []NavAsk) g.Node {
 				),
 			)
 		}),
-	)
+	)}
 }
 
 // RenderNavAsks writes NavAsksList.
-func RenderNavAsks(w io.Writer, asks []NavAsk) error { return NavAsksList(asks).Render(w) }
+func RenderNavAsks(w io.Writer, asks []NavAsk, failed bool) error {
+	return NavAsksList(asks, failed).Render(w)
+}

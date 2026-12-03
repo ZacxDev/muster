@@ -61,7 +61,7 @@ func navOfficerFixture() ([]AgentCardView, []NavOfficer) {
 func navOfficersRender(t *testing.T, list []AgentCardView, offs []NavOfficer, current string) (*html.Node, string) {
 	t.Helper()
 	var b strings.Builder
-	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, true, current, navNow); err != nil {
+	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, []string{NavTabAgents, NavTabOfficers, NavTabAsks}, current, navNow); err != nil {
 		t.Fatal(err)
 	}
 	return ccParse(t, b.String()), b.String()

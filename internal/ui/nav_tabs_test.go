@@ -3,6 +3,7 @@ package ui
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,39 +135,136 @@ func TestTheFirstPaintCountsTheBuild(t *testing.T) {
 	}
 }
 
+// navPartial renders the Agents list's partial for a sidebar that drew tabs
+// drawn, over the officer fixture's entries and offs.
+func navPartial(t *testing.T, offs []NavOfficer, drawn []string) string {
+	t.Helper()
+	list, _ := navOfficerFixture()
+	var b strings.Builder
+	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, drawn, "", navNow); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// navOOBIDs is the ids of the out-of-band parts in a partial, in order.
+func navOOBIDs(src string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`<[a-z]+ id="([^"]+)"[^>]*hx-swap-oob=`).FindAllStringSubmatch(src, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
 // TestThePartialFillsTheOtherTabsOnlyWhereTheyAre: the Agents list's partial
-// carries the Officers rows and both counts out of band to a sidebar with
-// those tabs — and nothing out of band to one with no tab bar (an
+// carries the Officers rows and both counts out of band to a sidebar that
+// drew those tabs — and nothing out of band to one with no tab bar (an
 // out-of-band part with nowhere to land is an htmx error).
 func TestThePartialFillsTheOtherTabsOnlyWhereTheyAre(t *testing.T) {
-	list, offs := navOfficerFixture()
-	render := func(offs []NavOfficer, attention bool) string {
-		var b strings.Builder
-		if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, attention, "", navNow); err != nil {
-			t.Fatal(err)
+	_, offs := navOfficerFixture()
+	for _, c := range []struct {
+		name  string
+		drawn []string
+		want  []string
+	}{
+		{"no tabs", []string{NavTabAgents}, nil},
+		{"asks only", []string{NavTabAgents, NavTabAsks}, []string{navTabCountID(NavTabAgents)}},
+		{"officers only", []string{NavTabAgents, NavTabOfficers}, []string{navTabCountID(NavTabAgents), NavOfficersListID, navTabCountID(NavTabOfficers)}},
+		{"all", []string{NavTabAgents, NavTabOfficers, NavTabAsks}, []string{navTabCountID(NavTabAgents), NavOfficersListID, navTabCountID(NavTabOfficers)}},
+	} {
+		if got := navOOBIDs(navPartial(t, offs, c.drawn)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: out of band %v, want %v", c.name, got, c.want)
 		}
-		return b.String()
 	}
-	oobIDs := func(src string) []string {
+}
+
+// TestThePartialBuildsForTheTabsTheSidebarDrew: the roster changed after the
+// page was drawn, in each direction, and the partial follows the DRAWN tabs:
+//
+//   - officers appeared, but the sidebar drew no Officers tab: no Officers part
+//     is sent, and the officers' instances (the fixture's 51, 52 and 53) are
+//     ordinary Agents rows — not taken out of the list into a tab the page
+//     does not have, where they would be on screen nowhere;
+//   - the officers went, but the sidebar drew an Officers tab: its list is
+//     sent saying "No officers" and its count 0, never left holding rows of
+//     officers that are gone.
+func TestThePartialBuildsForTheTabsTheSidebarDrew(t *testing.T) {
+	_, offs := navOfficerFixture()
+	agentRows := func(src string) []string {
 		var out []string
-		for _, m := range regexp.MustCompile(`<[a-z]+ id="([^"]+)"[^>]*hx-swap-oob=`).FindAllStringSubmatch(src, -1) {
+		agents := src
+		if i := strings.Index(src, `id="`+NavOfficersListID+`"`); i >= 0 {
+			agents = src[:i]
+		}
+		for _, m := range regexp.MustCompile(`<a id="(nav-agent-\d+)"`).FindAllStringSubmatch(agents, -1) {
 			out = append(out, m[1])
 		}
 		return out
 	}
+	// Officers appeared; none drawn.
+	src := navPartial(t, offs, []string{NavTabAgents, NavTabAsks})
+	if got := navOOBIDs(src); !slices.Equal(got, []string{navTabCountID(NavTabAgents)}) {
+		t.Errorf("no Officers tab drawn: out of band %v, want the Agents count only", got)
+	}
+	rows := agentRows(src)
+	for _, id := range []string{"nav-agent-51", "nav-agent-52", "nav-agent-53"} {
+		if !slices.Contains(rows, id) {
+			t.Errorf("no Officers tab drawn: instance %s is not an Agents row (rows %v)", id, rows)
+		}
+	}
+	if strings.Contains(src, "data-nav-officer=") {
+		t.Error("no Officers tab drawn, yet officer rows are sent")
+	}
+	// CONTROL: with the Officers tab drawn the same roster takes them.
+	if rows := agentRows(navPartial(t, offs, []string{NavTabAgents, NavTabOfficers, NavTabAsks})); slices.Contains(rows, "nav-agent-53") {
+		t.Errorf("CONTROL: with an Officers tab drawn the waiting instance is still an Agents row: %v", rows)
+	}
+	// The officers went; the tab was drawn.
+	src = navPartial(t, nil, []string{NavTabAgents, NavTabOfficers, NavTabAsks})
+	if got := navOOBIDs(src); !slices.Equal(got, []string{navTabCountID(NavTabAgents), NavOfficersListID, navTabCountID(NavTabOfficers)}) {
+		t.Errorf("Officers tab drawn, roster empty: out of band %v", got)
+	}
+	part := elementByID(t, src, NavOfficersListID)
+	part = part[:strings.Index(part, "</div>")]
+	if !strings.Contains(part, "data-nav-officers-empty") || !strings.Contains(part, "No officers") || strings.Contains(part, "data-nav-officer=") {
+		t.Errorf("Officers tab drawn, roster empty: the list sent is %s", part)
+	}
+	if c := openTagByID(t, src, navTabCountID(NavTabOfficers)); !strings.Contains(c, `data-count="0"`) || !strings.Contains(c, " hidden") {
+		t.Errorf("Officers tab drawn, roster empty: its count %s", c)
+	}
+}
+
+// TestTheListNamesTheTabsItsSidebarDrew: the Agents list's request carries the
+// sidebar's drawn tabs (hx-vals), and NavDrawnTabs reads them back — known
+// keys only, Agents always, in the sidebar's order; absent is "not said".
+func TestTheListNamesTheTabsItsSidebarDrew(t *testing.T) {
 	for _, c := range []struct {
-		name      string
-		offs      []NavOfficer
-		attention bool
-		want      []string
+		feat Features
+		want string
 	}{
-		{"no tabs", nil, false, nil},
-		{"asks only", nil, true, []string{navTabCountID(NavTabAgents)}},
-		{"officers only", offs, false, []string{navTabCountID(NavTabAgents), NavOfficersListID, navTabCountID(NavTabOfficers)}},
-		{"all", offs, true, []string{navTabCountID(NavTabAgents), NavOfficersListID, navTabCountID(NavTabOfficers)}},
+		{Features{}, "agents"},
+		{Features{Attention: true}, "agents,asks"},
+		{Features{Attention: true, Officers: true, OfficerRows: true}, "agents,officers,asks"},
 	} {
-		if got := oobIDs(render(c.offs, c.attention)); !slices.Equal(got, c.want) {
-			t.Errorf("%s: out of band %v, want %v", c.name, got, c.want)
+		list := openTagByID(t, renderString(t, navMiddle(false, c.feat, "", "")), NavAgentsListID)
+		if want := `hx-vals="{&#34;` + NavTabsParam + `&#34;:&#34;` + c.want + `&#34;}"`; !strings.Contains(list, want) {
+			t.Errorf("%+v: the list's request does not name %q: %s", c.feat, c.want, list)
+		}
+	}
+	for _, c := range []struct {
+		in   string
+		want []string
+		ok   bool
+	}{
+		{"", nil, false},
+		{"agents,officers,asks", []string{"agents", "officers", "asks"}, true},
+		{"asks, officers", []string{"agents", "officers", "asks"}, true},
+		{"asks,nope", []string{"agents", "asks"}, true},
+		{"agents", []string{"agents"}, true},
+	} {
+		got, ok := NavDrawnTabs(c.in)
+		if ok != c.ok || !slices.Equal(got, c.want) {
+			t.Errorf("NavDrawnTabs(%q) = %v, %v; want %v, %v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 }
@@ -212,7 +310,7 @@ func TestTheAsksTabsRows(t *testing.T) {
 	rows := ccParse(t, renderString(t, NavAsksList([]NavAsk{
 		{Key: "ask-31", Who: "Release desk", Text: "\n  Which   branch\nshould the rebase target?", Href: "/attention/asks/31", Since: since, Age: "1h ago"},
 		{Key: "episode-7", Who: "fern", Text: "Needs you", Href: "/attention/open/episode-7"},
-	})))
+	}, false)))
 	as := ccWithAttr(rows, "data-nav-ask", "")
 	if len(as) != 2 {
 		t.Fatalf("%d rows, want 2", len(as))
@@ -263,7 +361,7 @@ func TestTheAsksTabsRows(t *testing.T) {
 	if got := navAskLine(" \n\t\n"); got != "" {
 		t.Errorf("a blank question is drawn %q", got)
 	}
-	empty := renderString(t, NavAsksList(nil))
+	empty := renderString(t, NavAsksList(nil, false))
 	if !strings.Contains(empty, "data-nav-asks-empty") || strings.Contains(empty, "data-nav-ask=") {
 		t.Errorf("the empty list: %s", empty)
 	}
@@ -295,9 +393,65 @@ func TestTheSidebarCloseSwipeYieldsToTheTabSwipe(t *testing.T) {
 		t.Fatal("no sbTabSwipe")
 	}
 	fn := js[i : i+strings.Index(js[i:], "\n  }")]
-	for _, want := range []string{"#sidebar [" + TabSwipeAttr + "]", "x <= SB_EDGE", "ts[ts.length - 1].getAttribute('aria-selected') !== 'true'"} {
+	for _, want := range []string{"window." + TabSwipeTakesJS, "takes(t, x)", "area.closest('#sidebar')", "ts[ts.length - 1].getAttribute('aria-selected') !== 'true'"} {
 		if !strings.Contains(fn, want) {
 			t.Errorf("sbTabSwipe lacks %q:\n%s", want, fn)
 		}
+	}
+	// 🔴 ONE RULE: the close swipe asks the tab swipe's own predicate and
+	// restates none of its stand-down conditions — a copy would drift, and a
+	// condition the copy lacked kept the drawer from closing on a touch the
+	// tab swipe then ignored (the swipe did nothing at all).
+	for _, own := range []string{"getSelection", "ownsSideways", "data-own-swipe", "zoomed", "visualViewport", "SB_EDGE"} {
+		if strings.Contains(fn, own) {
+			t.Errorf("sbTabSwipe restates the tab swipe's condition %q:\n%s", own, fn)
+		}
+	}
+}
+
+// TestTheTabSwipePublishesTheOneRuleItUses: the tab swipe's touchstart arms
+// on exactly the predicate it publishes for the close swipe (takes), and that
+// predicate holds every stand-down condition — the edge, a field or media,
+// data-own-swipe, a sideways scroller, selected text, a pinch zoom — each
+// returning null.
+func TestTheTabSwipePublishesTheOneRuleItUses(t *testing.T) {
+	js := mustStripJSComments(t, jsSource(t, tabSwipeScript()))
+	if !strings.Contains(js, "window."+TabSwipeTakesJS+" = takes;") {
+		t.Fatalf("the tab swipe does not publish its rule as window.%s", TabSwipeTakesJS)
+	}
+	i := strings.Index(js, "function takes(t, x) {")
+	if i < 0 {
+		t.Fatal("no takes")
+	}
+	fn := js[i : i+strings.Index(js[i:], "\n  }")]
+	for _, want := range []string{"x <= " + strconv.Itoa(TabSwipeEdgePx) + ") return null", "if (zoomed()) return null",
+		"[data-own-swipe]')) return null", "if (ownsSideways(t)) return null", "if (s) return null", "return area;"} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("takes lacks %q:\n%s", want, fn)
+		}
+	}
+	j := strings.Index(js, "document.addEventListener('touchstart'")
+	start := js[j : j+strings.Index(js[j:], "}, { passive: true });")]
+	if !strings.Contains(start, "var area = takes(t, x);") || !strings.Contains(start, "if (!area) return;") {
+		t.Errorf("the touchstart does not arm on takes:\n%s", start)
+	}
+}
+
+// TestAFailedAsksReadSaysSo: a read that failed is never drawn as an empty
+// queue. With nothing read the tab says the Asks page's "could not be read"
+// line and NOT "Nothing is waiting on you"; with part read it draws those
+// rows under that line. CONTROL: the same empty list read whole says nothing
+// waits.
+func TestAFailedAsksReadSaysSo(t *testing.T) {
+	none := renderString(t, NavAsksList(nil, true))
+	if !strings.Contains(none, "data-nav-asks-error") || !strings.Contains(none, NavAsksUnreadText) || strings.Contains(none, "data-nav-asks-empty") || strings.Contains(none, "Nothing is waiting") {
+		t.Errorf("a failed read with nothing read: %s", none)
+	}
+	some := renderString(t, NavAsksList([]NavAsk{{Key: "ask-5", Who: "Desk", Text: "Go?", Href: "/attention/asks/5"}}, true))
+	if !strings.Contains(some, NavAsksUnreadText) || !strings.Contains(some, `data-nav-ask="ask-5"`) || strings.Index(some, NavAsksUnreadText) > strings.Index(some, `data-nav-ask="ask-5"`) {
+		t.Errorf("a part read: %s", some)
+	}
+	if ok := renderString(t, NavAsksList(nil, false)); !strings.Contains(ok, "Nothing is waiting on you") || strings.Contains(ok, NavAsksUnreadText) {
+		t.Errorf("CONTROL: a whole read of nothing: %s", ok)
 	}
 }
