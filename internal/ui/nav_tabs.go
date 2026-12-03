@@ -104,6 +104,11 @@ const NavTabsAreaID = "sidebar-tabs-area"
 // or, out of band, by the Agents list's partial (navListsOOB).
 const NavOfficersListID = "sidebar-officers-list"
 
+// NavOfficersPanelID is the Officers tab's scroll box around that list. Not
+// "sidebar-officers": that is the Officers link's id (nav_pages.go), and both
+// are on every page that draws the tab.
+const NavOfficersPanelID = "sidebar-officers-panel"
+
 // NavAsksListID is the Asks tab's list, which its partial (NavAsksPath) fills.
 const NavAsksListID = "sidebar-asks-list"
 
@@ -287,7 +292,7 @@ func navOfficersSlot(built *navLists) g.Node {
 		body = built.officers
 	}
 	return Div(
-		ID("sidebar-officers"),
+		ID(NavOfficersPanelID),
 		Class("flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-2"),
 		Div(ID(NavOfficersListID), body),
 	)

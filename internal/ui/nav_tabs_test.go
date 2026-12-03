@@ -455,3 +455,29 @@ func TestAFailedAsksReadSaysSo(t *testing.T) {
 		t.Errorf("CONTROL: a whole read of nothing: %s", ok)
 	}
 }
+
+// TestEveryIDOnAPageWithTheSidebarTabsIsUnique: for each set of sidebar tabs,
+// no id is drawn twice on the page (a second one makes #id match two elements:
+// the Officers tab's box once shared the Officers link's id).
+func TestEveryIDOnAPageWithTheSidebarTabsIsUnique(t *testing.T) {
+	ids := regexp.MustCompile(`\sid="([^"]+)"`)
+	for _, feat := range []Features{
+		{Attention: true},
+		{Officers: true, OfficerRows: true},
+		{Attention: true, Officers: true, OfficerRows: true},
+	} {
+		src := documentSource(t, Page("tasks", feat))
+		seen := map[string]int{}
+		for _, m := range ids.FindAllStringSubmatch(src, -1) {
+			seen[m[1]]++
+		}
+		if seen[NavOfficersListID] == 0 && feat.OfficerRows {
+			t.Fatalf("%+v: no %q drawn; the page is not the one this test means", feat, NavOfficersListID)
+		}
+		for id, n := range seen {
+			if n > 1 {
+				t.Errorf("%+v: id %q is drawn %d times", feat, id, n)
+			}
+		}
+	}
+}
