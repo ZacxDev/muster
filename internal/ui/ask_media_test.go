@@ -12,9 +12,9 @@ import (
 func TestAnAskImageIsAThumbnailThatOpensFullSizeAndAnyOtherFileIsAChip(t *testing.T) {
 	got := AskMediaStrip([]AskFile{
 		{Name: "shot.png", Type: "image/png", Size: "12 KB", URL: "/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
-		{Name: "report.pdf", Type: "application/pdf", Size: "1.2 MB", URL: "/attention/asks/7/attachments/BBBBBBBBBBBBBBBBBBBBBB"},
+		{Name: "logs.zip", Type: "application/zip", Size: "1.2 MB", URL: "/attention/asks/7/attachments/BBBBBBBBBBBBBBBBBBBBBB"},
 	})
-	thumb := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" target="_blank" rel="noopener noreferrer" class="` + AskThumbClass +
+	thumb := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" hx-boost="false" class="` + AskThumbClass +
 		`" title="shot.png (12 KB)" data-ask-media-image data-image-viewer><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="h-full w-full object-cover"></a>`
 	if !strings.Contains(got, thumb) {
 		t.Fatalf("the image is not a thumbnail linking to itself full-size:\n%s", got)
@@ -22,10 +22,11 @@ func TestAnAskImageIsAThumbnailThatOpensFullSizeAndAnyOtherFileIsAChip(t *testin
 	if strings.Count(got, "<img") != 1 {
 		t.Fatalf("want exactly one <img> (the PNG), got:\n%s", got)
 	}
-	chip := `href="/attention/asks/7/attachments/BBBBBBBBBBBBBBBBBBBBBB" download="report.pdf"`
-	if !strings.Contains(got, chip) || !strings.Contains(got, `data-ask-media-file`) || !strings.Contains(got, `>report.pdf</span>`) ||
-		!strings.Contains(got, `>1.2 MB</span>`) {
-		t.Fatalf("the PDF is not a chip with its name and size that downloads it:\n%s", got)
+	chip := `<a role="listitem" href="/attention/asks/7/attachments/BBBBBBBBBBBBBBBBBBBBBB" download="logs.zip" class="` + AskChipClass +
+		`" title="logs.zip (1.2 MB) · application/zip" data-ask-media-file>` + askFileIcon +
+		`<span class="min-w-0 truncate">logs.zip</span><span class="shrink-0 tabular-nums text-fg2">1.2 MB</span></a>`
+	if !strings.Contains(got, chip) {
+		t.Fatalf("the zip is not a chip with its name and size that downloads it:\n%s", got)
 	}
 	if AskMediaStrip(nil) != "" {
 		t.Fatal("no files must draw nothing")
@@ -94,7 +95,7 @@ func TestTheAskPagesImagesAreLarge(t *testing.T) {
 		{Name: "shot.png", Type: "image/png", Size: "12 KB", URL: "/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
 		{Name: "x.svg", Type: "image/svg+xml", Size: "1 KB", URL: "/attention/asks/7/attachments/CCCCCCCCCCCCCCCCCCCCCC"},
 	})
-	big := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" target="_blank" rel="noopener noreferrer" class="press block max-w-full overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"` +
+	big := `<a role="listitem" href="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" hx-boost="false" class="press block max-w-full overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"` +
 		` title="shot.png (12 KB)" data-ask-media-image data-image-viewer><img src="/attention/asks/7/attachments/AAAAAAAAAAAAAAAAAAAAAA" alt="shot.png" loading="lazy" decoding="async" class="max-h-80 w-auto max-w-full object-contain"></a>`
 	if !strings.Contains(got, big) {
 		t.Fatalf("the image is not drawn large:\n%s", got)

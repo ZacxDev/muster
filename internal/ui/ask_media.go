@@ -12,9 +12,13 @@ import "html"
 // line is escaped (html.EscapeString) into text or a quoted attribute; a URL is
 // muster's own authorised route (/attention/asks/{id}/attachments/{aid}),
 // never one the asker wrote. An image is an <img> whose src is that route, and
-// only for the four raster types the route serves inline (Image); an SVG — a
-// document that runs script — and every other file is a CHIP that downloads,
-// never an <img>, <object>, <embed> or <iframe>, so nothing it holds runs.
+// only for the four raster types the route serves inline (Image). A PDF is
+// drawn on the device by pdf.js (pdf_viewer.go) onto a <canvas>, from bytes it
+// fetches from that route as data and parses in a worker with no script, no
+// eval and no form layer; until that has drawn (or if it cannot) it is the
+// chip. An SVG — a document that runs script — and every other file is a CHIP
+// that downloads. None is ever an <object>, <embed> or <iframe>, so nothing a
+// file holds runs.
 
 // AskFile is one attachment as a strip draws it.
 type AskFile struct {
@@ -26,6 +30,9 @@ type AskFile struct {
 	// Image: a raster image served inline (PNG, JPEG, GIF, WebP), drawn as a
 	// thumbnail that opens full-size; false draws a chip.
 	Image bool
+	// PDF: a PDF, drawn as its first page that opens every page in the viewer
+	// (PDFItemHTML); it is a chip until the page has drawn.
+	PDF bool
 }
 
 // AskWhy is why an ask is here as a context line draws it: the agent's own
@@ -47,10 +54,11 @@ const (
 // askFileIcon is a file chip's glyph (a page).
 const askFileIcon = `<svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>`
 
-// AskMediaStrip is an ask's attachments: each image a thumbnail linking to
-// itself full-size (the shared viewer, image_viewer.go; a new tab without
-// script), each other file a chip with its name and size
-// that downloads it. "" for none. data-asks-media keeps the Asks card's script
+// AskMediaStrip is an ask's attachments: each image a thumbnail that opens
+// full size in the shared viewer (image_viewer.go), in the page — no new tab,
+// no navigation, so the Android app never leaves its WebView; each PDF its
+// first page, opening every page in the same viewer; each other file a chip
+// with its name and size that downloads it. "" for none. data-asks-media keeps the Asks card's script
 // from taking a tap or a swipe that starts on it (ui/asks_card.go).
 func AskMediaStrip(files []AskFile) string {
 	return askMediaStrip(files, AskThumbClass, "h-full w-full object-cover")
@@ -71,19 +79,29 @@ func askMediaStrip(files []AskFile, thumb, img string) string {
 	}
 	esc := html.EscapeString
 	out := `<div class="` + AskMediaClass + `" data-ask-media data-asks-media ` + ImageViewerGroupAttr + ` role="list" aria-label="Attachments">`
+	pdf := false
 	for _, f := range files {
 		label := f.Name + " (" + f.Size + ")"
 		if f.Image {
-			out += `<a role="listitem" href="` + esc(f.URL) + `" target="_blank" rel="noopener noreferrer" class="` + thumb +
+			out += `<a role="listitem" href="` + esc(f.URL) + `" hx-boost="false" class="` + thumb +
 				`" title="` + esc(label) + `" data-ask-media-image ` + ImageViewerAttr + `><img src="` + esc(f.URL) + `" alt="` + esc(f.Name) +
 				`" loading="lazy" decoding="async" class="` + img + `"></a>`
+			continue
+		}
+		if f.PDF {
+			out += PDFItemHTML(f.URL, f.Name, f.Size, AskChipClass, `role="listitem" data-ask-media-pdf`)
+			pdf = true
 			continue
 		}
 		out += `<a role="listitem" href="` + esc(f.URL) + `" download="` + esc(f.Name) + `" class="` + AskChipClass + `" title="` + esc(label+" · "+f.Type) +
 			`" data-ask-media-file>` + askFileIcon + `<span class="min-w-0 truncate">` + esc(f.Name) +
 			`</span><span class="shrink-0 tabular-nums text-fg2">` + esc(f.Size) + `</span></a>`
 	}
-	return out + `</div>`
+	out += `</div>`
+	if pdf {
+		out += PDFViewerScriptHTML()
+	}
+	return out
 }
 
 // AskContextInline is why an ask is here, one muted line: the agent's own

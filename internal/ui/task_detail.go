@@ -130,7 +130,7 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// Sidebar open/close + the combobox the edit/dispatch forms use.
 				// It defines window.toast, which resyncScript's listeners call — so it
 				// must be present, and it is fine for it to load after them.
-				appScript(feat),
+				appScripts(feat),
 				// The worker, update toast and app badge — on every document, not
 				// just the shell, so an update is offered wherever the operator is.
 				pwaChrome(),

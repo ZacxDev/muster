@@ -378,7 +378,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					// closed-and-reopened app is never stale.
 					resyncScript(),
 					// Sidebar open/close + SPA tab routing (pushState) + FAB toggle.
-					appScript(feat),
+					appScripts(feat),
 					// The mirrored views' snapshot store: it warms the windows the
 					// sidebar's rows link (mirror_snap.go).
 					SnapScript(feat),
@@ -1267,16 +1267,17 @@ const appNavJS = `  var APP_TAG = document.currentScript;
 func panelID(key string) string { return "panel-" + key }
 
 func appScript(feat Features) g.Node {
-	// The image viewer (image_viewer.go) rides with the app script: every
-	// document that draws a thumbnail carries both.
-	return g.Group([]g.Node{
-		staticScript(appScriptSrc,
-			g.Attr(appNavAttr, navRegistryJS(feat)),
-			g.Attr(appBuildAttr, feat.SnapBuild),
-			g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10))),
-		imageViewerScript(),
-	})
+	return staticScript(appScriptSrc,
+		g.Attr(appNavAttr, navRegistryJS(feat)),
+		g.Attr(appBuildAttr, feat.SnapBuild),
+		g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10)))
 }
+
+// appScripts is what a shell document carries where appScript stood: the app
+// script and, after it, the image viewer (image_viewer.go), so every document
+// that draws a thumbnail has its viewer. Two tags, not one Group inside
+// appScript, so a test that reads appScript's code still reads one script.
+func appScripts(feat Features) g.Node { return g.Group([]g.Node{appScript(feat), imageViewerScript()}) }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js
 // (static_script.go). Its per-document inputs are the tag's attributes.

@@ -669,6 +669,19 @@ def is_binary(data: bytes) -> bool:
 #: remove.
 SKIP_FILES = {"tests/leakscan.py"}
 
+#: VENDORED THIRD-PARTY BYTES, EXEMPT BY CONTENT, NOT BY NAME. A minified
+#: library is one line of somebody else's identifiers, and two rules read some
+#: of them as names: pdf.js's worker reads a property called "local" off a
+#: one-letter object, and divides a `.length` by 2 just before a `:` — which
+#: private-hostname and registry-ref take for a lab host and a private image. Its bytes cannot be edited — they are the
+#: upstream release's, pinned by web/pdfjs_vendor_test.go — so the file is
+#: skipped, but ONLY at the sha256 written here: a copy that differs by one byte
+#: is scanned like every other file, so nothing can be added to it unread.
+VENDORED_FILES = {
+    "web/static/vendor/pdfjs/pdf.worker.min.mjs":
+        "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
+}
+
 
 # --------------------------------------------------------------------------
 # THE EXEMPT FILES ARE AUDITED BY VALUE
@@ -982,6 +995,10 @@ def partition_tracked_files() -> tuple[list[Path], list[Skipped]]:
             continue
         if not p.is_file():
             skipped.append(Skipped(rel, "not a regular file (submodule, symlink or removed)"))
+            continue
+        if rel in VENDORED_FILES and hashlib.sha256(p.read_bytes()).hexdigest() == VENDORED_FILES[rel]:
+            skipped.append(Skipped(rel, "vendored third-party bytes at their pinned sha256 "
+                                        "(VENDORED_FILES); any other copy is scanned"))
             continue
         try:
             with p.open("rb") as fh:

@@ -2,12 +2,15 @@ package ui
 
 import (
 	g "maragu.dev/gomponents"
+
+	"github.com/ZacxDev/muster/web"
 )
 
 // THE IMAGE VIEWER (docs/pages.md#gallery has the pages' own): a thumbnail
 // anywhere in muster's own documents — an ask's attachments, a content set's
 // media, a step-up card's images, a task's image attachments — opens full
-// size over the page. It is the pages gallery's viewer (internal/pages
+// size over the page, and so does a PDF attachment, one page per item
+// (pdf_viewer.go). It is the pages gallery's viewer (internal/pages
 // gallery.go, which runs in a page's sandboxed frame and so cannot be shared as
 // code) drawn the same way for the shell: a horizontal scroll-snap track (a
 // swipe, with the browser's own momentum), arrows and ← / → on a desktop, Esc
@@ -24,8 +27,15 @@ import (
 //   - The viewer walks the trigger's group: every trigger inside the nearest
 //     ancestor marked ImageViewerGroupAttr (an ask's strip, a content entry,
 //     a task's attachments); a trigger with no group walks alone.
-//   - A trigger that is a link keeps its href, so with the script absent the
-//     tap still opens the file in a new tab; the script takes the click.
+//   - A trigger that is a link keeps its href (a long press can still save
+//     it) but never a target or a download: the script takes the click, so a
+//     tap neither navigates nor opens a tab — the Android app hands either to
+//     a separate tab with no session. The viewer's own Download is the way
+//     out, for the file being shown.
+//   - A PDF trigger (PDFAttr) walks alone: the viewer's items are its pages,
+//     drawn by window.__musterPDF (pdf_viewer.go) — loaded here if the
+//     document's own tag did not run — only the page shown and the one
+//     either side, each at the device's pixel ratio.
 //
 // 🔴 BACK CLOSES IT, AND LEAVES THE PAGE WHERE IT IS. Opening pushes ONE
 // history entry (state musterImageViewer); a Back that pops it closes the
@@ -50,8 +60,10 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   'use strict';
   if (window.__musterImageViewer) return;
   window.__musterImageViewer = true;
-  var TRIGGER = '[`+ImageViewerAttr+`]', GROUP = '[`+ImageViewerGroupAttr+`]';
+  var TRIGGER = '[`+ImageViewerAttr+`]', GROUP = '[`+ImageViewerGroupAttr+`]', PDF = '`+PDFAttr+`', GLUE = '`+web.Asset(pdfViewerScriptSrc)+`';
+  var MEDIA = 'width:100%;height:100%;object-fit:contain;transform-origin:center;user-select:none;-webkit-user-select:none;-webkit-user-drag:none';
   var vw = null, items = [], cur = 0, opener = null, open = false, pushed = false, aim = -1, aimAt = 0;
+  var doc = null, sess = 0, gl = null;
   var z = { s: 1, x: 0, y: 0 }, pinch = null, pan = null, tap = null, lastTap = null, mpan = null;
 
   function el(tag, css, parent) {
@@ -72,15 +84,34 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   // describe is a trigger as an item: where its full size is, what to call it.
   function describe(t) {
     var img = t.tagName === 'IMG' ? t : t.querySelector('img');
-    var src = t.getAttribute('` + ImageViewerAttr + `') || t.getAttribute('href') || (img && img.getAttribute('src')) || '';
-    var cap = t.getAttribute('` + ImageViewerCaptionAttr + `') || (img && (img.getAttribute('alt') || '')) || t.getAttribute('title') || '';
-    return { t: t, src: src, cap: cap };
+    var src = t.getAttribute('`+ImageViewerAttr+`') || t.getAttribute('href') || (img && img.getAttribute('src')) || '';
+    var cap = t.getAttribute('`+ImageViewerCaptionAttr+`') || (img && (img.getAttribute('alt') || '')) || t.getAttribute('title') || '';
+    return { t: t, src: src, cap: cap, pdf: t.hasAttribute(PDF) };
   }
+  // itemsFor is what a tap on t shows: t's group's images, or t alone when it
+  // is a PDF (whose pages become the items once it has loaded).
   function itemsFor(t) {
+    if (t.hasAttribute(PDF)) { var p = describe(t); return p.src ? [p] : []; }
     var grp = t.closest(GROUP), list = grp ? grp.querySelectorAll(TRIGGER) : [t], out = [];
-    for (var i = 0; i < list.length; i++) { var d = describe(list[i]); if (d.src) out.push(d); }
+    for (var i = 0; i < list.length; i++) { if (list[i].hasAttribute(PDF)) continue; var d = describe(list[i]); if (d.src) out.push(d); }
     return out;
   }
+  // glue is window.__musterPDF, loading its script if this document's own tag
+  // never ran (a PDF a morph swap drew).
+  function glue() {
+    if (window.__musterPDF) return Promise.resolve(window.__musterPDF);
+    if (!gl) gl = new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = GLUE;
+      s.onload = function () { if (window.__musterPDF) res(window.__musterPDF); else { gl = null; rej(new Error('pdf')); } };
+      s.onerror = function () { gl = null; rej(new Error('pdf')); };
+      document.head.appendChild(s);
+    });
+    return gl;
+  }
+  document.addEventListener('htmx:afterSettle', function () {
+    if (!window.__musterPDF && document.querySelector('[' + PDF + ']')) glue().catch(function () {});
+  });
 
   // --- zoom ---------------------------------------------------------------
   function im() { return vw.slides[cur].im; }
@@ -94,7 +125,7 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   // drawn is the size the picture is drawn at, unzoomed: the img fills its
   // slide and object-fit: contain letterboxes it.
   function drawn(m) {
-    var w = m.clientWidth, h = m.clientHeight, nw = m.naturalWidth, nh = m.naturalHeight;
+    var w = m.clientWidth, h = m.clientHeight, nw = m.naturalWidth || m.width, nh = m.naturalHeight || m.height;
     if (!nw || !nh) return { w: 0, h: 0 };
     var s = Math.min(w / nw, h / nh);
     return { w: nw * s, h: nh * s };
@@ -133,14 +164,38 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   function prep(j) {
     for (var k = Math.max(0, j - 1); k <= Math.min(items.length - 1, j + 1); k++) {
       var sl = vw.slides[k];
-      if (!sl.set) { sl.im.setAttribute('src', items[k].src); sl.set = true; }
+      if (sl.set) continue;
+      sl.set = true;
+      if (items[k].page) draw(k); else if (!items[k].wait) sl.im.setAttribute('src', items[k].src);
     }
+    // A document's pages beyond the one either side are let go: at most three
+    // canvases are held, whatever the page count.
+    if (doc) for (var q = 0; q < items.length; q++) if ((q < j - 1 || q > j + 1) && vw.slides[q].set) release(q);
+  }
+  function blank() { var c = el('canvas', MEDIA); c.width = 0; c.height = 0; return c; }
+  // draw renders page k into a new canvas, swapped in when it is painted.
+  function draw(k) {
+    var sl = vw.slides[k], c = el('canvas', MEDIA);
+    c.setAttribute('data-image-viewer-page', String(items[k].page));
+    var r = sl.r = doc.render(items[k].page, c, vw.tr.clientWidth || window.innerWidth, vw.tr.clientHeight || window.innerHeight);
+    r.promise.then(function () {
+      if (sl.r !== r || !open) return;
+      sl.sl.replaceChild(c, sl.im); sl.im = c;
+      if (k === cur) apply();
+    }, function () {});
+  }
+  function release(k) {
+    var sl = vw.slides[k];
+    if (sl.r) sl.r.cancel();
+    sl.r = null; sl.set = false;
+    var c = blank(); sl.sl.replaceChild(c, sl.im); sl.im = c;
   }
   function setCur(j) {
     if (j !== cur) unzoom();
     cur = j; prep(j);
     vw.cnt.textContent = (j + 1) + ' / ' + items.length;
     vw.cnt.hidden = items.length < 2;
+    vw.dl.setAttribute('href', items[j].file || items[j].src); vw.dl.setAttribute('download', items[j].cap || '');
     vw.cap.textContent = items[j].cap; vw.cap.hidden = !items[j].cap;
     vw.pv.style.display = vw.nx.style.display = items.length < 2 ? 'none' : '';
     vw.pv.setAttribute('aria-disabled', j === 0 ? 'true' : 'false');
@@ -154,7 +209,7 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   }
 
   function focusables() {
-    var l = vw.d.querySelectorAll('button'), o = [];
+    var l = vw.d.querySelectorAll('button,a[href]'), o = [];
     for (var i = 0; i < l.length; i++) if (!l[i].hidden && l[i].getClientRects().length) o.push(l[i]);
     return o;
   }
@@ -174,18 +229,22 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   function trap(e) { if (open && !vw.d.contains(e.target)) vw.x.focus(); }
 
   function build() {
-    var d = el('div', 'position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:rgba(0,0,0,.94);color:#fff;overscroll-behavior:contain');
+    var d = el('div', 'position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:rgb(var(--mu-bg) / .96);color:rgb(var(--mu-text));overscroll-behavior:contain');
     d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Image full size');
     d.setAttribute('data-image-viewer-dialog', ''); d.hidden = true;
     var top = el('div', 'flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 8px 4px 16px', d);
     var cnt = el('span', 'font-variant-numeric:tabular-nums;font-weight:600', top);
-    cnt.setAttribute('aria-live', 'polite');
-    var x = button('min-width:44px;min-height:44px;padding:0 12px;font-size:24px;line-height:1;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:10px;cursor:pointer', 'Close full size', '×', top);
+    cnt.setAttribute('aria-live', 'polite'); cnt.setAttribute('data-image-viewer-count', '');
+    var right = el('div', 'display:flex;align-items:center;gap:8px;margin-left:auto', top);
+    // Download is the file being shown, the one way out of the page.
+    var dl = el('a', 'display:inline-flex;align-items:center;min-height:44px;padding:0 12px;font-size:14px;color:rgb(var(--mu-text));text-decoration:none;border:1px solid rgb(var(--mu-edge));border-radius:10px', right);
+    dl.textContent = 'Download'; dl.setAttribute('data-image-viewer-download', ''); dl.setAttribute('hx-boost', 'false');
+    var x = button('min-width:44px;min-height:44px;padding:0 12px;font-size:24px;line-height:1;background:transparent;color:rgb(var(--mu-text));border:1px solid rgb(var(--mu-edge));border-radius:10px;cursor:pointer', 'Close full size', '×', right);
     var tr = el('div', 'flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;touch-action:pan-x;scrollbar-width:none', d);
-    var arrow = 'position:absolute;top:50%;transform:translateY(-50%);width:48px;height:64px;padding:0;font-size:32px;line-height:1;background:rgba(0,0,0,.45);color:#fff;border:0;border-radius:10px;cursor:pointer;';
+    var arrow = 'position:absolute;top:50%;transform:translateY(-50%);width:48px;height:64px;padding:0;font-size:32px;line-height:1;background:rgb(var(--mu-bg) / .6);color:rgb(var(--mu-text));border:0;border-radius:10px;cursor:pointer;';
     var pv = button(arrow + 'left:8px', 'Previous image', '‹', d), nx = button(arrow + 'right:8px', 'Next image', '›', d);
     var cap = el('p', 'flex:none;margin:0;padding:8px 16px calc(12px + env(safe-area-inset-bottom));overflow-wrap:anywhere;min-height:1.5em', d);
-    vw = { d: d, cnt: cnt, x: x, tr: tr, slides: [], pv: pv, nx: nx, cap: cap };
+    vw = { d: d, cnt: cnt, dl: dl, x: x, tr: tr, slides: [], pv: pv, nx: nx, cap: cap };
     x.addEventListener('click', close);
     pv.addEventListener('click', function () { go(cur - 1); });
     nx.addEventListener('click', function () { go(cur + 1); });
@@ -249,9 +308,17 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     for (var j = 0; j < items.length; j++) {
       var sl = el('div', 'flex:0 0 100%;width:100%;height:100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center;overflow:hidden', vw.tr);
       sl.setAttribute('data-image-viewer-slide', '');
-      var m = el('img', 'width:100%;height:100%;object-fit:contain;transform-origin:center;user-select:none;-webkit-user-select:none;-webkit-user-drag:none', sl);
-      m.alt = items[j].cap; m.draggable = false;
-      vw.slides.push({ sl: sl, im: m, set: false });
+      var m;
+      if (items[j].wait) {
+        m = el('p', 'margin:0;padding:16px;max-width:28em;text-align:center', sl);
+        m.setAttribute('data-image-viewer-status', ''); m.textContent = 'Opening…';
+      } else if (items[j].page) {
+        m = blank(); sl.appendChild(m);
+      } else {
+        m = el('img', MEDIA, sl);
+        m.alt = items[j].cap; m.draggable = false;
+      }
+      vw.slides.push({ sl: sl, im: m, set: false, r: null });
     }
   }
 
@@ -259,18 +326,43 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   function show(list, k, from) {
     if (!vw || !vw.d.isConnected) { vw = null; build(); }
     if (open) return;
-    items = list; opener = from; open = true;
+    var p = list[0].pdf, s = ++sess;
+    opener = from; open = true;
+    // A PDF opens at once on a status line; its pages replace it when loaded.
+    items = p ? [{ wait: 1, cap: list[0].cap, file: list[0].src }] : list;
+    if (p) k = 0;
+    vw.d.setAttribute('aria-label', p ? 'Document full size' : 'Image full size');
+    vw.pv.setAttribute('aria-label', p ? 'Previous page' : 'Previous image');
+    vw.nx.setAttribute('aria-label', p ? 'Next page' : 'Next image');
     fill(); vw.d.hidden = false; document.documentElement.style.overflow = 'hidden';
     cur = k; unzoom(); setCur(k); vw.tr.scrollLeft = k * vw.tr.clientWidth; vw.x.focus();
     document.addEventListener('keydown', keys, true); document.addEventListener('focusin', trap, true);
     try { history.pushState({ musterImageViewer: 1 }, ''); pushed = true; } catch (e) { pushed = false; }
+    if (p) pdf(list[0], s);
+  }
+  function pdf(d, s) {
+    glue().then(function (P) { return P.open(d.src); }).then(function (h) {
+      if (!open || s !== sess) { h.close(); return; }
+      doc = h;
+      var l = [];
+      for (var i = 1; i <= h.n; i++) l.push({ page: i, cap: d.cap, file: d.src });
+      items = l; fill(); cur = 0; unzoom(); setCur(0); vw.tr.scrollLeft = 0;
+    }).catch(function () {
+      if (!open || s !== sess) return;
+      var m = vw.slides[0] && vw.slides[0].im;
+      if (m) m.textContent = 'This file can\u2019t be shown here. Use Download to open it.';
+      vw.d.setAttribute('data-image-viewer-failed', '');
+    });
   }
   // hide closes the viewer's own markup; close is what × / Esc / a tap beside
   // the picture do: pop the entry (its popstate hides), or hide at once when
   // none was pushed.
   function hide() {
     if (!open) return;
-    unzoom(); open = false; vw.d.hidden = true; document.documentElement.style.overflow = '';
+    unzoom(); open = false; sess++; vw.d.hidden = true; document.documentElement.style.overflow = '';
+    vw.d.removeAttribute('data-image-viewer-failed');
+    if (doc) { doc.close(); doc = null; }
+    vw.tr.textContent = ''; vw.slides = []; items = [];
     document.removeEventListener('keydown', keys, true); document.removeEventListener('focusin', trap, true);
     var o = opener; opener = null;
     if (o && o.focus && o.isConnected) { try { o.focus({ preventScroll: true }); } catch (e) {} }

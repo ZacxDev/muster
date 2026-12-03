@@ -1878,16 +1878,24 @@ func taskAttachForm(id int64) g.Node {
 }
 
 func noteAttachments(atts []notes.Attachment) g.Node {
+	pdf := false
+	for _, a := range atts {
+		pdf = pdf || uploads.PDF(a.ContentType)
+	}
 	return Div(
 		Class("flex flex-wrap gap-2 pt-1"),
 		g.Attr(ImageViewerGroupAttr, ""),
 		g.Map(atts, func(a notes.Attachment) g.Node {
 			href := "/tasks/" + strconv.FormatInt(a.NoteID, 10) + "/attachments/" + strconv.FormatInt(a.ID, 10)
-			if uploads.InlineImage(strings.ToLower(strings.TrimSpace(strings.SplitN(a.ContentType, ";", 2)[0]))) {
+			if uploads.PDF(a.ContentType) {
+				// A PDF is page 1 that opens every page in the viewer (pdf_viewer.go).
+				return g.Raw(PDFItemHTML(href, a.Filename, uploads.HumanSize(a.SizeBytes), taskAttachmentChipClass, "data-task-attachment-pdf"))
+			}
+			if uploads.InlineImage(uploads.MediaType(a.ContentType)) {
 				// A raster image is a thumbnail that opens full size in the shared
-				// viewer (image_viewer.go); the link stays for a tap without script.
+				// viewer (image_viewer.go), in the page: no target, no navigation.
 				return A(
-					Href(href), g.Attr("target", "_blank"), g.Attr("rel", "noopener"),
+					Href(href),
 					hx("hx-boost", "false"),
 					g.Attr(ImageViewerAttr, ""), g.Attr("data-task-attachment-image", ""),
 					g.Attr("title", a.Filename),
@@ -1902,13 +1910,18 @@ func noteAttachments(atts []notes.Attachment) g.Node {
 				// (target=_blank). It is a binary download, not an SPA partial — boosting
 				// it would try to body-swap file bytes into the document.
 				hx("hx-boost", "false"),
-				Class("inline-flex items-center gap-1.5 rounded-lg bg-s2/80 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s3/80 hover:text-fg"),
+				Class(taskAttachmentChipClass),
 				g.Raw(`<svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 11.5l4-4a2 2 0 0 0-3-3l-5 5a3.5 3.5 0 0 0 5 5l4.5-4.5"/></svg>`),
 				g.Text(a.Filename),
 			)
 		}),
+		// Its script, only where a PDF is drawn.
+		g.If(pdf, pdfViewerScript()),
 	)
 }
+
+// taskAttachmentChipClass is a task attachment's chip.
+const taskAttachmentChipClass = "inline-flex items-center gap-1.5 rounded-lg bg-s2/80 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s3/80 hover:text-fg"
 
 // noteDeleteButton renders an in-app, two-step delete control. The trash button
 // reveals an inline "Confirm ✓ / Cancel ✕" pair (toggling a sibling's `hidden`
