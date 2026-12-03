@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,9 +30,18 @@ const usdCapFields = `"tiers":{"routine":{"model":"vendor/pinned-model","max_ins
 
 // llmAs is itemCostRig.llm answering with the response whatever its status.
 func (r *itemCostRig) llmAs(a agents.Agent, cost float64) *httptest.ResponseRecorder {
+	return r.llmAsLane(a, cost, "", "")
+}
+
+// llmAsLane is llmAs with a chat lane's headers (none when key is "").
+func (r *itemCostRig) llmAsLane(a agents.Agent, cost float64, key, secret string) *httptest.ResponseRecorder {
 	r.up.queue(cost)
 	req := httptest.NewRequest(http.MethodPost, "/llm/v1/messages?beta=true", strings.NewReader(llmClientBody))
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set(agents.HeaderCCSession, key)
+		req.Header.Set(agents.HeaderCCLaneSecret, secret)
+	}
 	req = req.WithContext(context.WithValue(req.Context(), agentCtxKey{}, a))
 	w := httptest.NewRecorder()
 	r.s.serveLLMMessages(w, req)
@@ -140,5 +150,36 @@ func TestMaxUSDPerItemIsRefusedOnABuiltinOfficer(t *testing.T) {
 	_, err := officers.Parse(strings.Replace(decl, "%s", `,"max_usd_per_item":2`, 1), getenv, "muster-agent-")
 	if err == nil || !strings.Contains(err.Error(), "max_usd_per_item is served for an HQ officer only") {
 		t.Fatalf("builtin with max_usd_per_item: err = %v, want the HQ-only refusal", err)
+	}
+}
+
+// TestAChatLanesModelRequestIsNotChargedToTheHeldItem: r1's primary holds an
+// item at $1.20 of its $1.00 cap. A request carrying r1's chat lane headers
+// with that lane's secret is served and does not escalate the item; one
+// naming the lane with a wrong secret is refused 403 and nothing is sent;
+// the primary's own request is refused and escalates the item.
+func TestAChatLanesModelRequestIsNotChargedToTheHeldItem(t *testing.T) {
+	r := newItemCostRigWith(t, usdCapFields)
+	r1 := r.agent(t, costRoutine+"1")
+	key := officers.ChatSessionKey("c-77")
+	r.store.mu.Lock()
+	r.store.laneSecrets = map[string]string{strconv.FormatInt(r1.ID, 10) + " " + key: "fixture-lane-secret-77"}
+	r.store.mu.Unlock()
+	item := r.hq.AddTieredItem(costOff, "gpu.check", "node-usd-lane", officers.TierRoutine)
+	r.claim(t, r1, item)
+	for i := 0; i < 3; i++ {
+		r.llmAs(r1, 0.40)
+	}
+	if w := r.llmAsLane(r1, 0.40, key, "fixture-lane-secret-77"); w.Code != http.StatusOK {
+		t.Fatalf("r1's chat lane with the item over its cap: %d %s, want served", w.Code, w.Body)
+	}
+	if st := r.hq.Item(item).Status; st != "claimed" {
+		t.Fatalf("a chat lane's request left the item %q, want still claimed (not escalated by a chat turn)", st)
+	}
+	if w := r.llmAsLane(r1, 0.40, key, "not-the-secret"); w.Code != http.StatusForbidden {
+		t.Fatalf("a request naming the lane with a wrong secret: %d %s, want 403", w.Code, w.Body)
+	}
+	if w := r.llmAs(r1, 0.40); w.Code != http.StatusBadRequest || r.hq.Item(item).Status != "escalated" {
+		t.Fatalf("r1's primary request: %d, item %q; want refused and the item escalated", w.Code, r.hq.Item(item).Status)
 	}
 }

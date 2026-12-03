@@ -129,7 +129,14 @@ type Caller struct {
 	// again on the hold's next refused request. Called with no proxy lock
 	// held, after the refused request has left flight on the hold.
 	EscalateItem func(ctx context.Context, item string, spent, limit float64) bool
-	Key          string
+	// ChatLane: the request is an officer CHAT lane's (internal/api verified
+	// its lane secret), not the instance's primary session's. A chat turn
+	// works its chat, never the item the primary holds, so it holds NO item
+	// here: it is neither charged to that item nor refused by the per-item
+	// caps (tokens or USD). The pool's daily budget and its booking apply as
+	// to every request.
+	ChatLane bool
+	Key      string
 	// Unbudgeted: muster enforces NO budget and NO per-item cap for this
 	// caller, and keeps no usage row for it (the store is neither read nor
 	// written); the cap is the key's own provider-side credit limit. Usage is
@@ -585,7 +592,9 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 		}
 		var used int64
 		var itemUSD float64
-		used, itemUSD, item, fl = p.items.admit(k, start)
+		if !c.ChatLane {
+			used, itemUSD, item, fl = p.items.admit(k, start)
+		}
 		// 🔴 IN FLIGHT ON THE HOLD UNTIL ITS COST IS IN THE METER: book
 		// releases it right after charging it (before the store write and the
 		// stream's tail, which officer_complete may well overtake). This
@@ -619,7 +628,13 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 			if c.EscalateItem != nil && p.items.claimEscalation(k, item) {
 				p.items.done(fl)
 				escalated = c.EscalateItem(context.WithoutCancel(r.Context()), item, itemUSD, c.MaxUSDPerItem)
-				if !escalated {
+				if escalated {
+					// A person has the item now: if they send it back, its
+					// next hold starts from $0, not refused (and escalated
+					// again) on its first request. Only a LANDED escalation
+					// resets it; a failed one keeps the count.
+					p.items.resetItemUSD(k, item)
+				} else {
 					p.items.releaseEscalation(k, item)
 				}
 			}

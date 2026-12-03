@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/metrics"
@@ -133,6 +134,26 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 	c := llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
 		AgentID: a.ID, AgentName: a.Name, Model: pool.Model, DailyBudgetUSD: l.DailyBudgetUSD,
 		MaxTokensPerItem: l.MaxTokensPerItem, MaxUSDPerItem: l.MaxUSDPerItem, Key: l.Key()}
+	// 🔴 A CHAT LANE'S REQUEST HOLDS NO ITEM. A chat turn runs in its own
+	// lane on the same instance, under the same token, so only the lane's
+	// own headers tell it from the primary: ccd gives a chat lane's CLI the
+	// session key and lane secret it gives the lane's MCP calls
+	// (ANTHROPIC_CUSTOM_HEADERS, cmd/ccd laneLLMHeaders), and they are
+	// checked exactly as an MCP call's are (verifyChatLaneCall). A verified
+	// lane is neither charged to the item the primary holds nor refused by
+	// its caps (llmproxy.Caller.ChatLane); one naming a lane without its
+	// secret is refused, never served as the primary. A lane from a ccd that
+	// sends no headers still reads as the primary's.
+	if key := r.Header.Get(agents.HeaderCCSession); key != "" {
+		lctx, refusal := s.verifyChatLaneCall(r.Context(), a, key, r.Header.Get(agents.HeaderCCLaneSecret))
+		if refusal != "" {
+			metrics.OfficerLLMRefused.WithLabelValues(o.ID, "lane_secret").Inc()
+			s.logger.Printf("llm proxy: refused agent %d (%q): its request names chat session %s without that lane's secret", a.ID, a.Name, key)
+			llmproxy.Refuse(w, http.StatusForbidden, "permission_error", "this request names a chat session, but its lane secret does not match the one muster gave that session")
+			return
+		}
+		_, c.ChatLane = chatLaneCall(lctx)
+	}
 	if l.MaxUSDPerItem > 0 {
 		instance := a.Name
 		c.EscalateItem = func(ctx context.Context, item string, spent, limit float64) bool {

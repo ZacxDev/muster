@@ -382,6 +382,14 @@ func (t *items) claimEscalation(k instanceKey, item string) bool {
 	return true
 }
 
+// resetItemUSD forgets the USD the instance's pool booked on item
+// (itemUSD), after the per-item USD cap's escalation of it landed.
+func (t *items) resetItemUSD(k instanceKey, item string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.itemUSD, itemKey{k.officer, k.pool, item})
+}
+
 // releaseEscalation undoes claimEscalation after an escalation that failed,
 // so the hold's next refused request tries again.
 func (t *items) releaseEscalation(k instanceKey, item string) {

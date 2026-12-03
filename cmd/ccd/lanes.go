@@ -929,7 +929,15 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 	}
 	uuid := laneUUID(key)
 	sup.argvFn = func() ([]string, string) {
-		argv := []string{"env", "CCD_LANE=" + id, l.bin}
+		argv := []string{"env", "CCD_LANE=" + id}
+		// 🔴 A CHAT LANE'S MODEL REQUESTS SAY WHO THEY ARE TOO: the same key
+		// and secret as its MCP config, as headers on every request its CLI
+		// sends to its model base URL (on the LLM route, muster's proxy, which
+		// then charges no item to them; it forwards neither header upstream).
+		if ln.mcpSession && ln.mcpSecret != "" {
+			argv = append(argv, envAnthropicCustomHeaders+"="+laneLLMHeaders(os.Getenv(envAnthropicCustomHeaders), key, ln.mcpSecret))
+		}
+		argv = append(argv, l.bin)
 		if model != "" {
 			argv = append(argv, "--model", model)
 		}
@@ -1203,6 +1211,21 @@ const laneMCPDir = "ccd-lanes"
 // and answers its path. The file holds the agent's muster token, as
 // .claude.json does, and is written 0600. An absent muster entry is an error
 // (the lane would have no muster tools, and nothing to name its session to).
+// envAnthropicCustomHeaders is the Claude Code CLI's variable of extra
+// request headers: newline-separated `Name: Value` lines.
+const envAnthropicCustomHeaders = "ANTHROPIC_CUSTOM_HEADERS"
+
+// laneLLMHeaders is a chat lane CLI's ANTHROPIC_CUSTOM_HEADERS: base (the
+// pod's own, kept) plus the lane's session key and secret, by the names its
+// MCP config sends them under (headerCCSession, headerCCLaneSecret).
+func laneLLMHeaders(base, key, secret string) string {
+	lines := []string{headerCCSession + ": " + key, headerCCLaneSecret + ": " + secret}
+	if b := strings.TrimSpace(base); b != "" {
+		lines = append([]string{b}, lines...)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func writeLaneMCPConfig(configDir, id, key, secret string) (string, error) {
 	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
 	if err != nil {

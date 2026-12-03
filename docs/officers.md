@@ -3926,17 +3926,28 @@ An officer may split its instances into two **pools**, one per HQ item tier
     the log says when one is withheld and when it is not any more. A
     restarted muster starts a new episode for a refusal still in force.
 
-- **The judgement attempt cap: `tiers.judgement.max_attempts_per_item`**
+- **The judgement claim cap: `tiers.judgement.max_attempts_per_item`**
   (1–100; leave it out for no cap; an HQ officer only). HQ counts every claim
-  of an item and returns the count as `attempts` in its claim answer. When a
-  judgement instance's claim (by id or claim-next) comes back with
-  `attempts` **above** the cap, the instance does not get the item: muster
+  of an item and returns the count as `attempts` in its claim answer. muster
+  counts the item's claims from it, less the ones HQ's answer shows were not
+  a failed try: one per ask in the item's `asks[]` (each ask ends the lease,
+  and the item is claimed again once it is answered; a claimable item's asks
+  are all closed, so this never under-discounts a re-claim after an answer,
+  and may over-discount when one wait had several asks), and one for a
+  routine claim before a hand-on (the answer carries the routine holder's
+  `routine_summary`). ⚠ A re-claim after a **release** is still counted: HQ's
+  answer does not say how many releases an item had. When a judgement
+  instance's claim (by id or claim-next) comes back with that count **above**
+  the cap, the instance does not get the item: muster
   completes it **`escalated`** as that instance at once, with a summary
-  naming the cap and the same low-confidence `investigation` block as the
+  ("claimed N times, over its cap of M claims", and HQ's own count when the
+  two differ) and the same low-confidence `investigation` block as the
   wall-time cap's (retried once without it on a 400), ends the hold (the
   transcript and the LLM proxy's item meter stop for it), and answers the
   tool call with an error saying the item was escalated for exceeding its
-  attempt cap and to move on. A claim at or below the cap is unchanged, and so
+  claim cap and to move on. On a `fresh_session_per_item` pool that claim does
+  not use up the conversation's one item (nothing of the item was handed
+  over), so the instance can claim the next one, as the error says. A claim at or below the cap is unchanged, and so
   is muster's own "already yours" answer (it carries no `attempts`).
   - It bounds what an item that keeps failing (a lapsed lease, a crash, a
     capped turn) can cost: without it, HQ hands the item out again and each
@@ -4110,7 +4121,7 @@ One source for each value:
 |---|---|---|
 | `daily_budget_usd` | required | The officer's spend cap per UTC day, over all its routine instances, (0, 1000]. Metered from the cost **the provider reports in the stream** (`usage.cost`), never from a price list: billed prices have run well above list. A request is refused once the day's booked spend reaches the cap; requests in flight together can take the day slightly over it (the key's OpenRouter credit limit is the backstop). |
 | `max_tokens_per_item` | `400000` | 1000–20000000. Tokens a routine instance may use on the item it holds: uncached input, cache writes and output together. **Cache reads are not counted** (Claude Code resends its whole context on every request, mostly as cache reads); they are still metered and charged against `daily_budget_usd`. Past the cap, its next request is refused. It does not apply while the instance holds no item (`daily_budget_usd` bounds that). The count is per hold of the instance. |
-| `max_usd_per_item` | none | (0, 1000]; leave it out (or 0) for no cap. The USD the pool may spend on ONE item, **cache reads included** (it is the provider's reported cost, as `daily_budget_usd` books it), summed over **every hold** of the item by any of the pool's instances: a re-claimed item (its lease lapsed, or HQ handed it out again) gets no fresh allowance, unlike `max_tokens_per_item`. Once reached, a request on that held item is refused (400, `refused_item_usd_cap`; not sent, books nothing), and the **first** such refusal of a hold **escalates the item**: muster completes it `escalated` as its holder, with a summary naming the spend and the cap ("spent $X of its $Y per-item cap") and the wall-time cap's low-confidence `investigation` block, and ends the hold, so the item is not left to lapse and be claimed (and refused) again. The refusal tells the instance its hold has ended and to move on. An escalation HQ refuses is logged, the refusal then says the item is handed on when its lease lapses, and the hold's next refused request tries again. An HQ officer only (refused on a builtin officer, whose retry would re-open the item still over the cap). Like the token cap it binds a held item only. In memory: a restart forgets what an item spent before it, and an item's figure is dropped 48 hours after its last charge. Shown on the boot line as `$X/item`. |
+| `max_usd_per_item` | none | (0, 1000]; leave it out (or 0) for no cap. The USD the pool may spend on ONE item, **cache reads included** (it is the provider's reported cost, as `daily_budget_usd` books it), summed over **every hold** of the item by any of the pool's instances: a re-claimed item (its lease lapsed, or HQ handed it out again) gets no fresh allowance, unlike `max_tokens_per_item`. Once reached, a request on that held item is refused (400, `refused_item_usd_cap`; not sent, books nothing), and the **first** such refusal of a hold **escalates the item**: muster completes it `escalated` as its holder, with a summary naming the spend and the cap ("spent $X of its $Y per-item cap") and the wall-time cap's low-confidence `investigation` block, and ends the hold, so the item is not left to lapse and be claimed (and refused) again. The refusal tells the instance its hold has ended and to move on. An escalation HQ refuses is logged, the refusal then says the item is handed on when its lease lapses, and the hold's next refused request tries again. A **landed** escalation resets the item's figure, so an item a person sends back starts from $0. An officer **chat lane**'s requests hold no item: they are not charged to the item the instance's primary session holds, nor refused or escalated by its caps (`max_tokens_per_item` included); they count toward `daily_budget_usd` like any request. A chat lane is told apart by the session key and lane secret its `ccd` sends on its model requests (`ANTHROPIC_CUSTOM_HEADERS`), checked as its MCP calls are; a request naming a lane with the wrong secret is refused (403). A pod whose `ccd` predates this sends neither, and its chat turns read as the primary's. An HQ officer only (refused on a builtin officer, whose retry would re-open the item still over the cap). Like the token cap it binds a held item only. In memory: a restart forgets what an item spent before it, and an item's figure is dropped 48 hours after its last charge. Shown on the boot line as `$X/item`. |
 
 The key is the officer's own `MUSTER_OFFICER_OPENROUTER_KEY_<NAME>`
 (`<NAME>` as for the HQ token), and it is **required**: unset or blank is a
@@ -4452,7 +4463,9 @@ refuses the unknown field and does not boot). To an image from before the
 judgement pool's block, remove every `tiers.judgement.llm` first, then run
 migration 0110's rollback (in its header: an older image cannot book usage
 while 0110's key is in place), then roll back. Migration 0075's own rollback is
-in its header.
+in its header. To an image from before the per-item caps, remove every
+`max_usd_per_item` (in either `llm` block) and `tiers.judgement.max_attempts_per_item`
+first: an older image refuses each as an unknown field and does not boot.
 
 ## Reading a cluster: officer_kube_read
 

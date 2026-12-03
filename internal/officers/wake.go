@@ -1890,27 +1890,51 @@ func EscalateHeld(complete func(Completion) error, done Completion) error {
 	return fmt.Errorf("%w; without the investigation block: %v", err, err2)
 }
 
+// CountedClaims is THE count max_attempts_per_item holds an item to: HQ's
+// `attempts` (every claim of it), less the claims HQ's claim answer shows
+// were not a failed try — one per ask on the item (each ask ends the lease
+// and the item is claimed again once it is answered; a claimable item's asks
+// are all answered or withdrawn), and the routine claim before a hand-on to
+// judgement (the answer carries its routine_summary). Never below 1 for a
+// claim (attempts >= 1). A re-claim after a RELEASE is still counted: HQ's
+// answer does not say how many releases an item had.
+func CountedClaims(attempts, asks int, handedOn bool) int {
+	n := attempts - asks
+	if handedOn {
+		n--
+	}
+	if n < 1 && attempts >= 1 {
+		n = 1
+	}
+	return n
+}
+
 // AttemptCapInvestigation is the investigation block of an item escalated
-// at its pool's attempt cap: low confidence, nothing concluded.
-func AttemptCapInvestigation(o Officer, attempts int) Investigation {
+// at its pool's claim cap: low confidence, nothing concluded.
+func AttemptCapInvestigation(o Officer, claims int) Investigation {
 	return Investigation{
-		Hypotheses: []string{fmt.Sprintf("Not reached: the item was claimed %d times, over the cap of %d, so muster did not let another attempt start.", attempts, o.AttemptCap())},
+		Hypotheses: []string{fmt.Sprintf("Not reached: the item was claimed %d times, over its cap of %d claims, so muster did not hand it out again.", claims, o.AttemptCap())},
 		Eliminated: []InvestigationRule{},
-		RootCause:  fmt.Sprintf("Not reached: escalated by muster at the attempt cap of %d (tiers.judgement.max_attempts_per_item); no conclusion.", o.AttemptCap()),
+		RootCause:  fmt.Sprintf("Not reached: escalated by muster at the cap of %d claims (tiers.judgement.max_attempts_per_item); no conclusion.", o.AttemptCap()),
 		Confidence: ConfidenceLow,
 		Fix: InvestigationFix{OperatorSteps: []string{
-			fmt.Sprintf("Look at this item by hand: %d earlier attempts did not finish it.", attempts-1),
+			fmt.Sprintf("Look at this item by hand: it was claimed %d times without being finished.", claims),
 		}},
 		NotChecked: []string{},
 	}
 }
 
 // AttemptCapSummary is the escalation summary of an item escalated at its
-// pool's attempt cap.
-func AttemptCapSummary(o Officer, instance string, attempts int) string {
-	return fmt.Sprintf("Escalated by muster at the attempt cap: this was claim %d of the item (by %s), over "+
-		"tiers.judgement.max_attempts_per_item = %d, so it was not worked again. Earlier attempts did not finish it; "+
-		"a human should pick it up.", attempts, instance, o.AttemptCap())
+// pool's claim cap: claimed claims times by its counting (CountedClaims) of
+// attempts HQ claims in all.
+func AttemptCapSummary(o Officer, instance string, claims, attempts int) string {
+	counted := ""
+	if claims != attempts {
+		counted = fmt.Sprintf(" (%d claims in all; claims after an answered ask and a routine claim before a hand-on are not counted)", attempts)
+	}
+	return fmt.Sprintf("Escalated by muster at the claim cap: the item has been claimed %d times%s, over its cap of %d claims "+
+		"(tiers.judgement.max_attempts_per_item), so it was not handed to %s. It was not finished and nothing was concluded; "+
+		"a human should pick it up.", claims, counted, o.AttemptCap(), instance)
 }
 
 // ItemUSDCapInvestigation is the investigation block of an item escalated

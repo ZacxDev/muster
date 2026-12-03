@@ -85,7 +85,7 @@ func TestAClaimPastTheAttemptCapIsEscalatedNotWorked(t *testing.T) {
 		t.Fatalf("claims within the cap completed the item: %v", got)
 	}
 	out := call(j3, officers.ToolClaim, `{"item_id":"`+a+`"}`)
-	if !isToolErr(out) || !strings.Contains(out, "attempt cap of 2") || !strings.Contains(out, "escalated") {
+	if !isToolErr(out) || !strings.Contains(out, "cap of 2 claims") || !strings.Contains(out, "escalated") {
 		t.Fatalf("claim 3 over a cap of 2: %s, want a refusal naming the cap and the escalation", out)
 	}
 	if strings.Contains(out, "node-a-subject") {
@@ -98,7 +98,7 @@ func TestAClaimPastTheAttemptCapIsEscalatedNotWorked(t *testing.T) {
 	if got := attemptCapCompletes(r); len(got) != 1 || got[0] != a+":"+offTJudge+"3:escalated" {
 		t.Fatalf("complete requests %v, want exactly one, as the claimer (judgement 3), escalated", got)
 	}
-	if !strings.Contains(it.Summary, "max_attempts_per_item = 2") || !strings.Contains(it.Summary, "claim 3") {
+	if !strings.Contains(it.Summary, "claimed 3 times, over its cap of 2 claims") || !strings.Contains(it.Summary, "max_attempts_per_item") {
 		t.Errorf("the escalation summary does not name the cap and the claim:\n%s", it.Summary)
 	}
 	if c, _ := it.Investigation["confidence"].(string); c != string(officers.ConfidenceLow) {
@@ -123,7 +123,7 @@ func TestClaimNextPastTheAttemptCapIsEscalatedToo(t *testing.T) {
 		}
 	}
 	out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{}`)
-	if !isToolErr(out) || !strings.Contains(out, "attempt cap of 2") {
+	if !isToolErr(out) || !strings.Contains(out, "cap of 2 claims") {
 		t.Fatalf("claim-next 3 over a cap of 2: %s, want the attempt-cap refusal", out)
 	}
 	if st := r.hq.Item(a).Status; st != "escalated" {
@@ -204,10 +204,121 @@ func TestAnItemEscalatedAtTheAttemptCapEndsTheProxiedHold(t *testing.T) {
 	if out := r.s.dispatchAgentTool(ctx, j1, officers.ToolRelease, `{"item_id":"`+a+`"}`); isToolErr(out) {
 		t.Fatalf("release: %s", out)
 	}
-	if out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+a+`"}`); !isToolErr(out) || !strings.Contains(out, "attempt cap of 1") {
+	if out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+a+`"}`); !isToolErr(out) || !strings.Contains(out, "cap of 1 claims") {
 		t.Fatalf("claim 2 over a cap of 1: %s, want the attempt-cap refusal", out)
 	}
 	if _, why := r.s.officerRT.llm.ItemCostWhy(offT, officers.TierJudgement, 1, a); why != llmproxy.CostNotHeld {
 		t.Fatalf("after the attempt-cap escalation the meter reads %q for %s, want %q: the hold must end", why, a, llmproxy.CostNotHeld)
+	}
+}
+
+// TestAReClaimAfterAnAnsweredAskIsNotCountedTowardTheClaimCap: the item was
+// claimed twice (the cap), then an ask on it was answered (HQ's claim answer
+// carries the ask in asks[]); the third claim is the second that counts, so
+// it is handed over, not escalated. A fourth claim with that one ask is the
+// third that counts, and is escalated, its summary naming both counts.
+func TestAReClaimAfterAnAnsweredAskIsNotCountedTowardTheClaimCap(t *testing.T) {
+	r := newAttemptCapOfficerRig(t)
+	ctx := context.Background()
+	j1 := r.addNamed(offTJudge+"1", 976)
+	a := r.hq.AddTieredItem(offT, "gpu.alert", "node-ask-subject", officers.TierJudgement)
+	cycle := func(i int) string {
+		t.Helper()
+		out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+a+`"}`)
+		if !isToolErr(out) {
+			if rel := r.s.dispatchAgentTool(ctx, j1, officers.ToolRelease, `{"item_id":"`+a+`"}`); isToolErr(rel) {
+				t.Fatalf("release after claim %d: %s", i, rel)
+			}
+		}
+		return out
+	}
+	cycle(1)
+	cycle(2)
+	r.hq.SetAsks(a, `[{"id":"ask-1","status":"answered","answer":"yes"}]`)
+	if out := cycle(3); isToolErr(out) || !strings.Contains(out, "node-ask-subject") {
+		t.Fatalf("claim 3 after an answered ask (2 counted, the cap): %s, want the item handed over", out)
+	}
+	if st := r.hq.Item(a).Status; st == "escalated" {
+		t.Fatal("claim 3 after an answered ask escalated the item")
+	}
+	if out := cycle(4); !isToolErr(out) || !strings.Contains(out, "claimed 3 times, over this pool's cap of 2 claims") {
+		t.Fatalf("claim 4 (3 counted): %s, want the claim-cap escalation", out)
+	}
+	if s := r.hq.Item(a).Summary; !strings.Contains(s, "claimed 3 times (4 claims in all;") {
+		t.Errorf("the summary does not give both counts:\n%s", s)
+	}
+}
+
+// TestTheRoutineClaimBeforeAHandOnIsNotCountedTowardTheClaimCap: a routine
+// instance claims the item and hands it to judgement (needs_judgement); with
+// a cap of 1 claim, the judgement instance's claim (HQ's attempt 2) is the
+// first that counts and is handed over.
+func TestTheRoutineClaimBeforeAHandOnIsNotCountedTowardTheClaimCap(t *testing.T) {
+	r := newOfficerRigWith(t, map[string]string{offATok: offA, offTTok: offT}, func(hqURL string) []officers.Officer {
+		raw := `[{"id":"` + offA + `","hq_url":"` + hqURL + `"},` +
+			`{"id":"` + offT + `","hq_url":"` + hqURL + `","tiers":{"routine":{"model":"haiku"},` +
+			`"judgement":{"model":"opus","max_attempts_per_item":1}}}]`
+		list, err := officers.Parse(raw, func(k string) string {
+			return map[string]string{
+				officers.TokenEnvPrefix + officers.TokenEnvSuffix(offA): offATok,
+				officers.TokenEnvPrefix + officers.TokenEnvSuffix(offT): offTTok,
+			}[k]
+		}, "muster-agent-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	})
+	ctx := context.Background()
+	ro := r.addNamed(offTRoutine+"1", 977)
+	j1 := r.addNamed(offTJudge+"1", 978)
+	it := r.hq.AddTieredItem(offT, "gpu.check", "node-handon-subject", officers.TierRoutine)
+	if out := r.s.dispatchAgentTool(ctx, ro, officers.ToolClaim, `{"item_id":"`+it+`"}`); isToolErr(out) {
+		t.Fatalf("routine claim: %s", out)
+	}
+	if out := r.s.dispatchAgentTool(ctx, ro, officers.ToolComplete, `{"item_id":"`+it+`","outcome":"needs_judgement","summary":"needs a closer look"}`); isToolErr(out) {
+		t.Fatalf("routine hand-on: %s", out)
+	}
+	out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+it+`"}`)
+	if isToolErr(out) || !strings.Contains(out, "node-handon-subject") {
+		t.Fatalf("the judgement claim after a routine hand-on (attempt 2, 1 counted, cap 1): %s, want the item handed over", out)
+	}
+}
+
+// TestAFreshPoolsConversationMayClaimAgainAfterAClaimCapEscalation: on a
+// fresh_session_per_item pool, a claim escalated at the cap was never handed
+// over, so the conversation's next claim (of another item) is not refused by
+// the one-item-per-conversation rule, as the escalation's result says.
+func TestAFreshPoolsConversationMayClaimAgainAfterAClaimCapEscalation(t *testing.T) {
+	r := newOfficerRigWith(t, map[string]string{offATok: offA, offTTok: offT}, func(hqURL string) []officers.Officer {
+		raw := `[{"id":"` + offA + `","hq_url":"` + hqURL + `"},` +
+			`{"id":"` + offT + `","hq_url":"` + hqURL + `","tiers":{"routine":{"model":"haiku"},` +
+			`"judgement":{"model":"opus","max_instances":2,"fresh_session_per_item":true,"max_attempts_per_item":1}}}]`
+		list, err := officers.Parse(raw, func(k string) string {
+			return map[string]string{
+				officers.TokenEnvPrefix + officers.TokenEnvSuffix(offA): offATok,
+				officers.TokenEnvPrefix + officers.TokenEnvSuffix(offT): offTTok,
+			}[k]
+		}, "muster-agent-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	})
+	ctx := context.Background()
+	j1 := r.addNamed(offTJudge+"1", 979)
+	j2 := r.addNamed(offTJudge+"2", 980)
+	a := r.hq.AddTieredItem(offT, "gpu.alert", "node-fresh-a", officers.TierJudgement)
+	b := r.hq.AddTieredItem(offT, "gpu.alert", "node-fresh-b", officers.TierJudgement)
+	// a's first claim, by another instance, then released: a is at its cap.
+	if out := r.s.dispatchAgentTool(ctx, j2, officers.ToolClaim, `{"item_id":"`+a+`"}`); isToolErr(out) {
+		t.Fatalf("j2's claim of a: %s", out)
+	}
+	r.s.dispatchAgentTool(ctx, j2, officers.ToolRelease, `{"item_id":"`+a+`"}`)
+	if out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+a+`"}`); !isToolErr(out) || !strings.Contains(out, "claim the next item") {
+		t.Fatalf("j1's claim of a over its cap: %s, want the escalation telling it to claim the next item", out)
+	}
+	if out := r.s.dispatchAgentTool(ctx, j1, officers.ToolClaim, `{"item_id":"`+b+`"}`); isToolErr(out) || !strings.Contains(out, "node-fresh-b") {
+		t.Fatalf("j1's next claim in the same conversation: %s, want b handed over", out)
 	}
 }
