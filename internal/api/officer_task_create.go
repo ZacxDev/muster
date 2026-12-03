@@ -86,6 +86,12 @@ func officerTaskCreateToolDef() agents.ToolDef {
 // tasks store and the built-in officer store.
 func (s *Server) officerTasksOn() bool { return s.ext.Notes != nil && s.officerStore != nil }
 
+// isOfficerTaskTool reports whether name is one of the officer tools that
+// need officerTasksOn: officer_task_create and officer_task_handoff.
+func isOfficerTaskTool(name string) bool {
+	return name == officers.ToolTaskCreate || name == officers.ToolTaskHandoff
+}
+
 // officerTaskFooterLead begins the line muster appends to an officer task's
 // body (officerTaskBody): what the dedupe compares the body up to.
 const officerTaskFooterLead = "\n\n---\nFiled by "

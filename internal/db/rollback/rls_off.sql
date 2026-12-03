@@ -388,6 +388,12 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0208 (officer_task_handoffs), when this schema has it; same reason as 0011.
+    IF to_regclass('public.officer_task_handoffs') IS NOT NULL THEN
+        ALTER TABLE public.officer_task_handoffs NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_task_handoffs DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_task_handoffs ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0199 (plugin_content_sets, plugin_content_entries), when this schema
     -- has them; same reason as 0011.
     IF to_regclass('public.plugin_content_sets') IS NOT NULL THEN

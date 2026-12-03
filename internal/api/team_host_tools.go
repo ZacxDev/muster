@@ -81,6 +81,7 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolEngagementByPost: teamKept(whyOfficer + "; counts of its own contacts' engagement"),
 	officers.ToolPagePublish:      teamKept(whyOfficer + "; the team officer's own page, which the team's members read (0165) and a manager of the team manages (it records no creator)"),
 	officers.ToolTaskCreate:       teamKept(whyOfficer + "; a task on the team's board, marked as the officer's, which a member of the team finishes"),
+	officers.ToolTaskHandoff:      teamKept(whyOfficer + "; hands its own task to the team's chief, which starts nothing without a person's tap"),
 
 	// Every owner-authority tool: all of hostStepUpTools, and chief_restart,
 	// which the step-up gate exempts (an owner's session restarts their chief

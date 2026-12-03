@@ -70,12 +70,13 @@ func TestEveryBuiltinKickoffTellsItToFileATask(t *testing.T) {
 	for _, o := range builtins {
 		got := officers.KickoffText(o, 1)
 		for _, want := range []string{
-			", officer_task_create. They act for officer " + o.ID,
+			", officer_task_create, officer_task_handoff. They act for officer " + o.ID,
 			"do not escalate that you cannot do it: file a task on your owner's board with officer_task_create{item_id, title, body}",
 			"you may file at most 5 tasks a day and have at most 10 open",
 			"list, read and comment on with tasks_list, task_get, task_comment; you cannot mark one complete",
 			"If your owner dismisses one, they do not want it done: never file it again (task_get still reads it).",
 			"muster queues you a task.done item carrying the task's id, how it finished and its files",
+			"hand it to your owner's chief with officer_task_handoff{task_id, why} (why: one line). The chief decides what happens to it; a person must approve any agent it starts",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s (tier %q, %s): the kickoff lacks %q", o.ID, o.Tier, o.RuntimeKind(), want)

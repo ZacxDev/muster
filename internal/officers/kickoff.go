@@ -54,6 +54,9 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if ToolServed(o, caps, ToolTaskCreate) {
 		list = append(list, ToolTaskCreate)
 	}
+	if ToolServed(o, caps, ToolTaskHandoff) {
+		list = append(list, ToolTaskHandoff)
+	}
 	tools := strings.Join(list, ", ")
 	ask := ""
 	if ToolServed(o, caps, ToolAskPerson) {
@@ -87,7 +90,18 @@ func taskNote(o Officer, caps Capabilities) string {
 	return fmt.Sprintf(`
 
 When your work needs something you cannot do yourself — something only a person can do, or only a machine with a shell (a terminal capture, a command run on a host, a screenshot of a desktop) — do not escalate that you cannot do it: file a task on your owner's board with %[1]s{item_id, title, body}. item_id is the item you are working (muster links it from the task); title says in a few plain words what you need done; body says, for a person who has not read the item, exactly what to do and why it unblocks your work. muster marks the task as yours and tells your owner. An identical task you already filed that is still open is answered instead of a second one; you may file at most %[2]d tasks a day and have at most %[3]d open. Then finish the item as your charter says (it may be waiting on the task). Your own tasks — only the ones you filed — you may list, read and comment on with %[4]s; you cannot mark one complete: your owner does. If your owner dismisses one, they do not want it done: never file it again (task_get still reads it). Each time one of them is completed, or dismissed, muster queues you a %[5]s item carrying the task's id, how it finished and its files, so you pick the blocked work back up from there.`,
-		ToolTaskCreate, MaxOfficerTasksPerDay, MaxOpenOfficerTasks, strings.Join(OwnTaskTools, ", "), TaskDoneKind)
+		ToolTaskCreate, MaxOfficerTasksPerDay, MaxOpenOfficerTasks, strings.Join(OwnTaskTools, ", "), TaskDoneKind) + handoffNote(o, caps)
+}
+
+// handoffNote is taskNote's sentence on handing a task to the chief ("" when
+// the tool is not served).
+func handoffNote(o Officer, caps Capabilities) string {
+	if !ToolServed(o, caps, ToolTaskHandoff) {
+		return ""
+	}
+	return fmt.Sprintf(" When a task you filed needs an agent with a shell or a host to do it, hand it to your owner's chief with %[1]s{task_id, why} (why: one line). "+
+		"The chief decides what happens to it; a person must approve any agent it starts, on a card your owner taps, so do not say the work has started. "+
+		"A task is handed off at most once, and at most %[2]d a day.", ToolTaskHandoff, MaxHandoffsPerDay)
 }
 
 // The officer-task caps (enforced by internal/officers/builtin's
@@ -102,6 +116,9 @@ const (
 	MaxOpenOfficerTasks = 10
 	// TaskDoneKind is the item's kind (builtin.EnqueueTaskDone).
 	TaskDoneKind = "task.done"
+	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
+	// any 24 hours (builtin.RecordHandoff).
+	MaxHandoffsPerDay = 3
 )
 
 // chatOnlyKickoff is the first message of a chat-only instance (Officer.
@@ -542,6 +559,13 @@ const (
 	// BUILTIN officer only (ToolOffered), host officers included; muster
 	// serves it (its tasks store), never the backend.
 	ToolTaskCreate = "officer_task_create"
+	// ToolTaskHandoff hands a task the officer filed to its owner's CHIEF
+	// (internal/api officer_task_handoff.go): muster puts it to the chief
+	// once, as a turn, and the chief decides — its agent_dispatch raises the
+	// owner's approval card, so nothing starts without the owner's tap.
+	// Bounded per officer (MaxHandoffsPerDay; a task once). Offered with
+	// officer_task_create: a BUILTIN officer's only.
+	ToolTaskHandoff = "officer_task_handoff"
 )
 
 // OwnTaskTools are the all-agents task tools an officer reads and comments
@@ -579,8 +603,9 @@ var hostTools = map[string]bool{
 	// officer_page_publish: the officer's own page, in muster's pages store,
 	// found by the officer whatever instance calls.
 	ToolPagePublish: true,
-	// officer_task_create: a task on its owner's board, as on pods.
-	ToolTaskCreate: true,
+	// officer_task_create: a task on its owner's board, as on pods; and its
+	// hand-off to the chief.
+	ToolTaskCreate: true, ToolTaskHandoff: true,
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -671,7 +696,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY: the people are in muster's store; the
 		// type grant (contacts) is read at call time.
 		return o.IsBuiltin()
-	case ToolTaskCreate:
+	case ToolTaskCreate, ToolTaskHandoff:
 		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
 		// host): the task goes on its owner's board in muster. An HQ
 		// officer's outward actions are HQ's.

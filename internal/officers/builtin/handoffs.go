@@ -1,0 +1,190 @@
+package builtin
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers"
+)
+
+// ---------------------------------------------------------------------------
+// AN OFFICER HANDS ITS TASK TO THE CHIEF (migration 0208; internal/api
+// officer_task_handoff.go; docs/officers-builtin.md "Handing a task to the
+// chief").
+//
+// A task an officer filed (tasks.go) may need an agent with a shell. The
+// officer cannot start one, and must not: it asks its owner's CHIEF to, with
+// officer_task_handoff. The hand-off is one row here, and muster puts it to
+// the chief as a turn ONCE (MarkHandoffTurn), retrying while the chief is
+// busy or stopped (HandoffsDue). The chief decides: its agent_dispatch raises
+// the owner's approval card, and only the owner's tap starts anything.
+//
+// 🔴 BOUNDED, IN ONE PLACE (RecordHandoff, under one advisory lock per
+// officer): only a task THIS officer filed, still open; a task at most once
+// (UNIQUE (owner_id, task_id)); at most MaxHandoffsPerDay in 24 hours.
+// ---------------------------------------------------------------------------
+
+// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in any 24
+// hours (the officers package states it, for the kickoff that tells the
+// officer).
+const MaxHandoffsPerDay = officers.MaxHandoffsPerDay
+
+// MaxHandoffWhyRunes bounds the officer's one line on why.
+const MaxHandoffWhyRunes = 500
+
+// HandoffDueWithin is how long an undelivered hand-off stays due: past it, the
+// sweep stops retrying it (the task is still on the board).
+const HandoffDueWithin = 7 * 24 * time.Hour
+
+// The hand-off refusals.
+var (
+	// ErrHandoffNotOurs: the task is not one this officer filed and that is
+	// live (another officer's, the owner's own, another owner's, dismissed or
+	// missing all read the same).
+	ErrHandoffNotOurs = errors.New("builtin: not a task of this officer's")
+	// ErrHandoffFinished: the task is complete.
+	ErrHandoffFinished = errors.New("builtin: the task is complete")
+	// ErrHandoffTaken: the task was already handed to the chief.
+	ErrHandoffTaken = errors.New("builtin: the task was already handed to the chief")
+	// ErrHandoffDailyCap: the officer handed off MaxHandoffsPerDay tasks in
+	// the last 24 hours.
+	ErrHandoffDailyCap = errors.New("builtin: the officer handed off the most tasks allowed in a day")
+)
+
+// Handoff is one task an officer handed to its owner's chief.
+type Handoff struct {
+	ID          int64
+	Owner       int64
+	Officer     string
+	TaskID      int64
+	Instance    string
+	Why         string
+	CreatedAt   time.Time
+	ChiefTurnAt *time.Time
+}
+
+// HandoffWhyRefusal is why the officer's why may not be stored, or "": one
+// line of 1 to MaxHandoffWhyRunes characters, UTF-8 without NUL.
+func HandoffWhyRefusal(why string) string {
+	w := strings.TrimSpace(why)
+	switch {
+	case w == "":
+		return "why is required: one line on why the task needs an agent (a shell, a host)"
+	case utf8.RuneCountInString(w) > MaxHandoffWhyRunes:
+		return "why is at most " + strconv.Itoa(MaxHandoffWhyRunes) + " characters"
+	case strings.ContainsAny(w, "\r\n"):
+		return "why is one line"
+	case !utf8.ValidString(w) || strings.ContainsRune(w, 0):
+		return "why must be UTF-8 text without NUL"
+	}
+	return ""
+}
+
+const handoffCols = `id, owner_id, officer, task_id, instance, why, created_at, chief_turn_at`
+
+func scanHandoff(row pgx.Row) (Handoff, error) {
+	var h Handoff
+	err := row.Scan(&h.ID, &h.Owner, &h.Officer, &h.TaskID, &h.Instance, &h.Why, &h.CreatedAt, &h.ChiefTurnAt)
+	return h, err
+}
+
+// RecordHandoff records officer h.Officer's hand-off of task h.TaskID to its
+// owner's chief, or refuses it (ErrHandoffNotOurs, ErrHandoffFinished,
+// ErrHandoffTaken, ErrHandoffDailyCap) — every check and the insert under one
+// advisory lock per officer, so neither the dedupe nor the cap can be raced
+// past. Run as the officer's owner (h.Owner).
+func (s *Store) RecordHandoff(ctx context.Context, h Handoff) (Handoff, error) {
+	by := notes.CreatedByOfficer(h.Officer)
+	if by == nil {
+		return Handoff{}, ErrHandoffNotOurs
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Handoff{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"muster.officer_handoff:"+strconv.FormatInt(h.Owner, 10)+":"+h.Officer); err != nil {
+		return Handoff{}, err
+	}
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM notes WHERE id = $1 AND owner_id = $2 AND created_by = $3 AND deleted_at IS NULL`,
+		h.TaskID, h.Owner, *by).Scan(&status)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Handoff{}, ErrHandoffNotOurs
+	case err != nil:
+		return Handoff{}, err
+	case status == notes.StatusComplete:
+		return Handoff{}, ErrHandoffFinished
+	}
+	var taken bool
+	var day int
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs WHERE owner_id = $1 AND task_id = $2),
+			(SELECT count(*) FROM officer_task_handoffs WHERE owner_id = $1 AND officer = $3 AND created_at > now() - interval '24 hours')`,
+		h.Owner, h.TaskID, h.Officer).Scan(&taken, &day); err != nil {
+		return Handoff{}, err
+	}
+	switch {
+	case taken:
+		return Handoff{}, ErrHandoffTaken
+	case day >= MaxHandoffsPerDay:
+		return Handoff{}, ErrHandoffDailyCap
+	}
+	out, err := scanHandoff(tx.QueryRow(ctx, `INSERT INTO officer_task_handoffs (owner_id, officer, task_id, instance, why)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+handoffCols, h.Owner, h.Officer, h.TaskID, h.Instance, strings.TrimSpace(h.Why)))
+	if err != nil {
+		return Handoff{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+// HandoffByID is owner's hand-off id (pgx.ErrNoRows for none ctx may read).
+func (s *Store) HandoffByID(ctx context.Context, owner, id int64) (Handoff, error) {
+	return scanHandoff(s.pool.QueryRow(ctx, `SELECT `+handoffCols+` FROM officer_task_handoffs WHERE id = $1 AND owner_id = $2`, id, owner))
+}
+
+// HandoffsDue is every owner's hand-offs not yet put to their chief, made in
+// the last HandoffDueWithin, oldest first, at most limit: the sweep's retry
+// list. Read with every owner's scope (ctx: the system principal).
+func (s *Store) HandoffsDue(ctx context.Context, limit int) ([]Handoff, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+handoffCols+` FROM officer_task_handoffs
+		WHERE chief_turn_at IS NULL AND created_at > now() - make_interval(secs => $2) ORDER BY id LIMIT $1`, limit, HandoffDueWithin.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Handoff
+	for rows.Next() {
+		h, err := scanHandoff(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// MarkHandoffTurn takes hand-off id's ONE turn: true when this call stamped
+// chief_turn_at (it was not put before), false when it already was.
+func (s *Store) MarkHandoffTurn(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE officer_task_handoffs SET chief_turn_at = now() WHERE id = $1 AND chief_turn_at IS NULL`, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// UnmarkHandoffTurn gives hand-off id's turn back to the sweep (the chief's
+// runtime provably took nothing).
+func (s *Store) UnmarkHandoffTurn(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE officer_task_handoffs SET chief_turn_at = NULL WHERE id = $1`, id)
+	return err
+}

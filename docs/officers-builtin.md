@@ -825,6 +825,32 @@ owner's board instead of escalating, again and again, that it cannot:
 Every built-in officer is offered the tool and told, in its first message,
 to use it for such work; its charter says what to do with a `task.done` item.
 
+#### Handing a task to the chief (`officer_task_handoff`)
+
+When a task the officer filed needs an agent with a shell or a host, the
+officer may hand it to its owner's **chief**:
+
+- `officer_task_handoff{task_id, why}` (why: one line) takes only a task
+  **this officer filed** that is live and not complete — any other task
+  answers "no such task". A task is handed off **at most once**, and an
+  officer hands off **at most 3 a day**. Each hand-off is audited
+  (`officer.task.handoff`, naming the instance). It needs the owner's chief
+  to be running; with none, the task simply stays on the board.
+- muster puts the hand-off to the chief **once**, as a turn in its default
+  session: muster's own words (which officer, which task, what to do), then,
+  fenced as data, the task's title and the officer's why. While the chief is
+  busy or stopped it stays due, and the attention sweep puts it once the
+  chief can take a turn (for up to 7 days).
+- The chief is told that **a person must approve** any agent it starts: when
+  the task needs a shell or a host it proposes a dispatch with
+  `agent_dispatch` on the task, which — outside a turn the owner typed —
+  raises the owner's existing [approval card](chief.md) ("Approve and start"
+  / "Don't start", with everything that would start). **Nothing starts until
+  the owner taps it**; "Don't start" leaves the task on the board. When the
+  task is unclear it puts it to the owner instead (`task_route_attention`).
+  Every limit on the chief's starts (the owner's opt-in, the caps) applies
+  unchanged.
+
 ### People and outreach
 
 A plugin bound to the officer can report **engagement** with its owner's
