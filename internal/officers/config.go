@@ -867,6 +867,13 @@ func (d declared) officer(getenv func(string) string, maxName int, images []stri
 		if err != nil {
 			return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
 		}
+		// 🔴 THE ATTEMPT CAP IS AN HQ OFFICER'S: the built-in backend never
+		// resets an item's attempts, so its "Try again" on the escalation
+		// would hand the item straight back past the cap, escalated again on
+		// its next claim.
+		if o.IsBuiltin() && t.Judgement.MaxAttemptsPerItem != 0 {
+			return Officer{}, fmt.Errorf("officer %s: tiers.judgement.max_attempts_per_item is served for an HQ officer only (the built-in backend's attempts never reset, so a retried item would be escalated again at once); remove it", o.ID)
+		}
 		o.Tiers, o.Tier = t, TierJudgement
 		o.Model, o.MaxInstances, o.Image = t.Judgement.Model, t.Judgement.MaxInstances, t.Judgement.Image
 	}

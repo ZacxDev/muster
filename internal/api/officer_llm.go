@@ -132,7 +132,7 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 	l := pool.PoolLLM()
 	s.officerRT.llm.ServeMessages(w, r, llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
 		AgentID: a.ID, AgentName: a.Name, Model: pool.Model, DailyBudgetUSD: l.DailyBudgetUSD,
-		MaxTokensPerItem: l.MaxTokensPerItem, Key: l.Key()})
+		MaxTokensPerItem: l.MaxTokensPerItem, MaxUSDPerItem: l.MaxUSDPerItem, Key: l.Key()})
 }
 
 // newLLMProxy builds the proxy when a declared officer has an `llm` block,
@@ -379,6 +379,16 @@ func (s *Server) llmProxyInstance(o officers.Officer, name string) (string, int,
 		return "", 0, false
 	}
 	return p.Tier, n, true
+}
+
+// poolLLMSpent is the wake loop's read of a pool's LLM proxy spend
+// (officers.Config.PoolLLMSpent): st's SpentToday for the pool's officer id
+// and tier — the row the proxy books to and refuses on (Caller.Officer,
+// Caller.Pool) — under the context as acts for the officer.
+func poolLLMSpent(st llmproxy.Store, as func(context.Context, officers.Officer) context.Context) func(context.Context, officers.Officer, time.Time) (float64, error) {
+	return func(ctx context.Context, p officers.Officer, day time.Time) (float64, error) {
+		return st.SpentToday(as(ctx, p), p.ID, p.Tier, day)
+	}
 }
 
 // llmSync is the wake loop's view of o's claimed items, for the per-item

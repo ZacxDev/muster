@@ -603,6 +603,15 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		// loop on its refresh, whoever wrote them.
 		rcfg.Refresh = s.refreshDeclaredOfficers
 	}
+	if px != nil {
+		// The pool's LLM proxy spend, read from the proxy's own store under the
+		// officer's owner (row-level security, as the proxy's request is): the
+		// wake loop stops waking a pool the proxy would refuse
+		// (officers.Config.PoolLLMSpent).
+		rcfg.PoolLLMSpent = poolLLMSpent(cfg.LLMStore, func(ctx context.Context, o officers.Officer) context.Context {
+			return s.officerPrincipal(ctx, o.Owner)
+		})
+	}
 	switch {
 	case fwd != nil && px != nil:
 		sync := llmSync(px, reg, s.llmHoldsEnded)
@@ -2290,6 +2299,9 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 				s.llmClaimed(o, instance, claimed, body)
 				s.officerRT.claimedInConversation(o, instance, claimed)
 				s.hostInstanceClaimed(ctx, o, instance)
+				if res := s.attemptCapEscalation(ctx, c, o, instance, claimed, body); res != "" {
+					return res, true
+				}
 			}
 			break
 		}
@@ -2317,6 +2329,9 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 			s.llmClaimed(o, instance, in.ItemID, body)
 			s.officerRT.claimedInConversation(o, instance, in.ItemID)
 			s.hostInstanceClaimed(ctx, o, instance)
+			if res := s.attemptCapEscalation(ctx, c, o, instance, in.ItemID, body); res != "" {
+				return res, true
+			}
 		}
 	case officers.ToolHeartbeat:
 		if bad := needItem(); bad != "" {
@@ -2469,6 +2484,48 @@ func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o off
 		s.officerItemEnded(o, instance, item)
 	}
 	return askToolResult(o, body, err)
+}
+
+// attemptCapEscalation is officer_claim's attempt cap
+// (tiers.judgement.max_attempts_per_item, officers.Officer.AttemptCap): when
+// HQ's answer to a successful claim of item says it is claim number attempts
+// above pool o's cap, the instance does not get to work it. muster completes
+// it escalated as instance, the claimer (officers.EscalateHeld, the wall-time
+// cap's escalation, with officers.AttemptCapInvestigation), ends the hold
+// (officerItemEnded), and answers the tool result returned: the item was
+// escalated, move on. "" when there is no cap, the claim is within it, or the
+// answer carries no attempts (muster's already-yours answer, an HQ without
+// the field: claimAttempts is 0).
+//
+// 🔴 A FAILED ESCALATION STILL KEEPS THE ITEM FROM THE INSTANCE: the result
+// says not to work it, and the claim is left to lapse, so the next claim
+// (one attempt more) tries the escalation again. A 409 means the item is no
+// longer the claimer's; that is said too.
+func (s *Server) attemptCapEscalation(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, body []byte) string {
+	limit := o.AttemptCap()
+	attempts := claimAttempts(body)
+	if limit == 0 || attempts <= limit {
+		return ""
+	}
+	inv := officers.AttemptCapInvestigation(o, attempts)
+	done := officers.Completion{Outcome: officers.StatusEscalated, Summary: officers.AttemptCapSummary(o, instance, attempts), Investigation: &inv}
+	err := officers.EscalateHeld(func(d officers.Completion) error {
+		_, err := c.Complete(ctx, item, instance, d)
+		return err
+	}, done)
+	if err != nil {
+		s.logger.Printf("officers: %s: item %s is claim %d, over max_attempts_per_item %d, but its escalation failed: %v; %s was told not to work it",
+			o.ID, item, attempts, limit, err, instance)
+		return toolErr("item %s has been claimed %d times, over this pool's attempt cap of %d (max_attempts_per_item), so you must not work it. "+
+			"muster tried to escalate it to a human and could not (%v). Do not work, heartbeat or complete it: leave it and move on to the next item.",
+			item, attempts, limit, err)
+	}
+	s.officerRT.forgetShadow(o.ID, item)
+	s.officerItemEnded(o, instance, item)
+	s.logger.Printf("officers: %s: escalated item %s at the attempt cap: claim %d by %s, over max_attempts_per_item %d", o.ID, item, attempts, instance, limit)
+	return toolErr("item %s has been claimed %d times, over this pool's attempt cap of %d (max_attempts_per_item): muster escalated it to a human "+
+		"and your claim of it has ENDED. Do not work, heartbeat or complete it. Move on: claim the next item, or stop if there is none.",
+		item, attempts, limit)
 }
 
 // officerItemEnded is THE end of an instance's hold on item, by its own tool
