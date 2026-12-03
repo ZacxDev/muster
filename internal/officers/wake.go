@@ -1913,6 +1913,30 @@ func AttemptCapSummary(o Officer, instance string, attempts int) string {
 		"a human should pick it up.", attempts, instance, o.AttemptCap())
 }
 
+// ItemUSDCapInvestigation is the investigation block of an item escalated
+// at its pool's per-item USD cap (max_usd_per_item): low confidence, nothing
+// concluded.
+func ItemUSDCapInvestigation(spent, limit float64) Investigation {
+	return Investigation{
+		Hypotheses: []string{fmt.Sprintf("Not reached: the pool spent $%.2f on this item, its per-item cap is $%.2f, so muster stopped the work.", spent, limit)},
+		Eliminated: []InvestigationRule{},
+		RootCause:  fmt.Sprintf("Not reached: escalated by muster at the per-item spend cap of $%.2f (max_usd_per_item); no conclusion.", limit),
+		Confidence: ConfidenceLow,
+		Fix: InvestigationFix{OperatorSteps: []string{
+			fmt.Sprintf("Look at this item by hand: $%.2f of model spend did not finish it.", spent),
+		}},
+		NotChecked: []string{},
+	}
+}
+
+// ItemUSDCapSummary is the escalation summary of an item escalated at its
+// pool's per-item USD cap, held by instance.
+func ItemUSDCapSummary(instance string, spent, limit float64) string {
+	return fmt.Sprintf("Escalated by muster at the per-item spend cap: the pool spent $%.2f of its $%.2f per-item cap "+
+		"(max_usd_per_item) on this item, over all its claims, so it was not worked further (held by %s). "+
+		"The work did not finish and nothing was concluded; a human should pick it up.", spent, limit, instance)
+}
+
 // forgetCapRefusal drops capped item id's refused escalation, if any, and
 // ends its episode.
 func (r *Reconciler) forgetCapRefusal(o Officer, id ItemID) {

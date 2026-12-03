@@ -1,8 +1,11 @@
 package llmproxy
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,5 +144,49 @@ func TestAnItemsUSDIsForgottenAfterTwoDaysUntouched(t *testing.T) {
 	defer it.mu.Unlock()
 	if _, kept := it.itemUSD[itemKey{"items:prune", "routine", "item-old"}]; kept || len(it.itemUSD) != 1 {
 		t.Fatalf("after the prune itemUSD holds %d entries (old kept %v), want only item-new", len(it.itemUSD), kept)
+	}
+}
+
+// TestTheItemUSDCapEscalatesOncePerHold: the escalation hook is called on the
+// hold's FIRST refused request only, with the item, its USD and the cap, and
+// once it has answered true a later refused request of the same hold does not
+// call it again. One that answered false is called again on the next refusal.
+func TestTheItemUSDCapEscalatesOncePerHold(t *testing.T) {
+	const officer = "items:usd-cap-escalate"
+	r := newRig(t, officer, streamOK(0.40))
+	var mu sync.Mutex
+	var calls []string
+	answer := true
+	got := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), calls...) }
+	r.set(func(c *Caller) {
+		c.MaxUSDPerItem = 1.00
+		c.EscalateItem = func(_ context.Context, item string, spent, limit float64) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, fmt.Sprintf("%s %.2f/%.2f", item, spent, limit))
+			return answer
+		}
+	})
+	r.p.ClaimedAttempt(officer, "routine", 1, "item-a", 1)
+	for i := 0; i < 3; i++ {
+		r.post(t)
+	}
+	for i := 0; i < 2; i++ {
+		if resp, _ := r.post(t); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("refused request %d: %d", i+1, resp.StatusCode)
+		}
+	}
+	if fmt.Sprint(got()) != "[item-a 1.20/1.00]" {
+		t.Fatalf("escalation calls %v, want exactly one for item-a at $1.20 of $1.00", got())
+	}
+	// A failed escalation is tried again on the next refusal.
+	mu.Lock()
+	calls, answer = nil, false
+	mu.Unlock()
+	r.p.ClaimedAttempt(officer, "routine", 1, "item-a", 2) // a new hold of the same item
+	r.post(t)
+	r.post(t)
+	if len(got()) != 2 {
+		t.Fatalf("escalation calls %v after failures, want one per refused request", got())
 	}
 }

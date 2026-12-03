@@ -125,6 +125,10 @@ type held struct {
 	// replaced by a NEW *held whenever it changes, so a request admitted under
 	// an earlier hold finishes on that one and never touches its successor's.
 	inflight int
+	// escalating: the per-item USD cap's escalation of this hold is under
+	// way or done (claimEscalation), so a concurrent or later refused request
+	// of the same hold does not escalate it again.
+	escalating bool
 }
 
 // Why an item's cost is not known (Proxy.ItemCostWhy), each a short id for
@@ -362,6 +366,30 @@ func (t *items) admit(k instanceKey, now time.Time) (int64, float64, string, *fl
 		usd = s.usd
 	}
 	return h.tokens, usd, h.item, &flight{h: h}
+}
+
+// claimEscalation reports whether the caller is the one to escalate the
+// instance's hold on item for the per-item USD cap: the first to ask, per
+// hold. false when it does not hold item.
+func (t *items) claimEscalation(k instanceKey, item string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	h := t.find(k, item)
+	if h == nil || h.escalating {
+		return false
+	}
+	h.escalating = true
+	return true
+}
+
+// releaseEscalation undoes claimEscalation after an escalation that failed,
+// so the hold's next refused request tries again.
+func (t *items) releaseEscalation(k instanceKey, item string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if h := t.find(k, item); h != nil {
+		h.escalating = false
+	}
 }
 
 // pruneItemUSD drops every item's USD not charged for itemUSDKeep, at most

@@ -4058,6 +4058,7 @@ Refused at boot, each naming the problem:
   judgement pool;
 - `max_attempts_per_item` on the routine pool, outside 1–100 on the
   judgement pool, or on a builtin officer;
+- `max_usd_per_item` (in either `llm` block) on a builtin officer;
 - a top-level `model` or `max_instances` beside `tiers` (the judgement pool's
   values are `tiers.judgement`'s, and two sources for one value are refused
   rather than ranked);
@@ -4109,7 +4110,7 @@ One source for each value:
 |---|---|---|
 | `daily_budget_usd` | required | The officer's spend cap per UTC day, over all its routine instances, (0, 1000]. Metered from the cost **the provider reports in the stream** (`usage.cost`), never from a price list: billed prices have run well above list. A request is refused once the day's booked spend reaches the cap; requests in flight together can take the day slightly over it (the key's OpenRouter credit limit is the backstop). |
 | `max_tokens_per_item` | `400000` | 1000–20000000. Tokens a routine instance may use on the item it holds: uncached input, cache writes and output together. **Cache reads are not counted** (Claude Code resends its whole context on every request, mostly as cache reads); they are still metered and charged against `daily_budget_usd`. Past the cap, its next request is refused. It does not apply while the instance holds no item (`daily_budget_usd` bounds that). The count is per hold of the instance. |
-| `max_usd_per_item` | none | (0, 1000]; leave it out (or 0) for no cap. The USD the pool may spend on ONE item, **cache reads included** (it is the provider's reported cost, as `daily_budget_usd` books it), summed over **every hold** of the item by any of the pool's instances: a re-claimed item (its lease lapsed, or HQ handed it out again) gets no fresh allowance, unlike `max_tokens_per_item`. Once reached, a request on that held item is refused (400, `refused_item_usd_cap`); a refused request is not sent and books nothing. Like the token cap it binds a held item only. In memory: a restart forgets what an item spent before it, and an item's figure is dropped 48 hours after its last charge. Shown on the boot line as `$X/item`. |
+| `max_usd_per_item` | none | (0, 1000]; leave it out (or 0) for no cap. The USD the pool may spend on ONE item, **cache reads included** (it is the provider's reported cost, as `daily_budget_usd` books it), summed over **every hold** of the item by any of the pool's instances: a re-claimed item (its lease lapsed, or HQ handed it out again) gets no fresh allowance, unlike `max_tokens_per_item`. Once reached, a request on that held item is refused (400, `refused_item_usd_cap`; not sent, books nothing), and the **first** such refusal of a hold **escalates the item**: muster completes it `escalated` as its holder, with a summary naming the spend and the cap ("spent $X of its $Y per-item cap") and the wall-time cap's low-confidence `investigation` block, and ends the hold, so the item is not left to lapse and be claimed (and refused) again. The refusal tells the instance its hold has ended and to move on. An escalation HQ refuses is logged, the refusal then says the item is handed on when its lease lapses, and the hold's next refused request tries again. An HQ officer only (refused on a builtin officer, whose retry would re-open the item still over the cap). Like the token cap it binds a held item only. In memory: a restart forgets what an item spent before it, and an item's figure is dropped 48 hours after its last charge. Shown on the boot line as `$X/item`. |
 
 The key is the officer's own `MUSTER_OFFICER_OPENROUTER_KEY_<NAME>`
 (`<NAME>` as for the HQ token), and it is **required**: unset or blank is a
@@ -4259,7 +4260,7 @@ re-prompt, the turn between items) is never refused by it, and its tokens are
 not counted toward any item. The daily budget, not the item cap, is the
 wall for a turn holding no item. The counts
 are in memory; a restart forgets them (the budget is persisted).
-`max_usd_per_item` reads the same held item, but its figure is the item's,
+`max_usd_per_item` reads the same held item (and escalates it, above), but its figure is the item's,
 not the hold's: what every request admitted on that item by any instance of
 the pool booked, kept across holds until 48 hours after its last charge.
 

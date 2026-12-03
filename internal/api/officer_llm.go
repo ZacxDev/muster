@@ -130,9 +130,43 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 	// THE model pin and the budget are the POOL's: tiers.<pool>.model and
 	// its `llm` block (Officer.PoolLLM).
 	l := pool.PoolLLM()
-	s.officerRT.llm.ServeMessages(w, r, llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
+	c := llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
 		AgentID: a.ID, AgentName: a.Name, Model: pool.Model, DailyBudgetUSD: l.DailyBudgetUSD,
-		MaxTokensPerItem: l.MaxTokensPerItem, MaxUSDPerItem: l.MaxUSDPerItem, Key: l.Key()})
+		MaxTokensPerItem: l.MaxTokensPerItem, MaxUSDPerItem: l.MaxUSDPerItem, Key: l.Key()}
+	if l.MaxUSDPerItem > 0 {
+		instance := a.Name
+		c.EscalateItem = func(ctx context.Context, item string, spent, limit float64) bool {
+			return s.itemUSDCapEscalation(ctx, o, instance, officers.ItemID(item), spent, limit)
+		}
+	}
+	s.officerRT.llm.ServeMessages(w, r, c)
+}
+
+// itemUSDCapEscalation is the per-item USD cap's escalation
+// (llmproxy.Caller.EscalateItem): item, held by instance, is completed
+// escalated as instance through o's backend (officers.EscalateHeld, the
+// wall-time and attempt caps' escalation), with
+// officers.ItemUSDCapInvestigation, and the hold is ended
+// (officerItemEnded), so the item is neither worked further nor left to
+// lapse and be claimed again. It answers whether the escalation landed; a
+// refusal (a 409 included: the item is no longer the holder's) is logged.
+func (s *Server) itemUSDCapEscalation(ctx context.Context, o officers.Officer, instance string, item officers.ItemID, spent, limit float64) bool {
+	b := s.officerRT.hq.Backend(o)
+	inv := officers.ItemUSDCapInvestigation(spent, limit)
+	done := officers.Completion{Outcome: officers.StatusEscalated, Summary: officers.ItemUSDCapSummary(instance, spent, limit), Investigation: &inv}
+	err := officers.EscalateHeld(func(d officers.Completion) error {
+		_, err := b.Complete(ctx, item, instance, d)
+		return err
+	}, done)
+	if err != nil {
+		s.logger.Printf("officers: %s: item %s reached max_usd_per_item ($%.4f of $%.2f) but its escalation failed: %v; %s was refused and told to stop",
+			o.ID, item, spent, limit, err, instance)
+		return false
+	}
+	s.officerRT.forgetShadow(o.ID, item)
+	s.officerItemEnded(o, instance, item)
+	s.logger.Printf("officers: %s: escalated item %s at the per-item spend cap: $%.4f of $%.2f (max_usd_per_item), held by %s", o.ID, item, spent, limit, instance)
+	return true
 }
 
 // newLLMProxy builds the proxy when a declared officer has an `llm` block,

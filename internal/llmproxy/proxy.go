@@ -122,7 +122,14 @@ type Caller struct {
 	// MaxUSDPerItem caps the USD the pool may book on ONE item, summed over
 	// every hold of it this process has seen (items.itemUSD); 0 is no cap.
 	MaxUSDPerItem float64
-	Key           string
+	// EscalateItem, when set, is called ONCE per hold the per-item USD cap
+	// refuses (items.claimEscalation), with the item, the USD booked on it
+	// and the cap: it completes the item escalated as its holder and ends the
+	// hold (internal/api), answering whether it did. A failed one is tried
+	// again on the hold's next refused request. Called with no proxy lock
+	// held, after the refused request has left flight on the hold.
+	EscalateItem func(ctx context.Context, item string, spent, limit float64) bool
+	Key          string
 	// Unbudgeted: muster enforces NO budget and NO per-item cap for this
 	// caller, and keeps no usage row for it (the store is neither read nor
 	// written); the cap is the key's own provider-side credit limit. Usage is
@@ -600,10 +607,30 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 		// 🔴 THE ITEM'S USD CAP COUNTS EVERY HOLD OF THE ITEM, not this one: a
 		// re-claimed item (its lease lapsed, or HQ handed it out again) gets no
 		// fresh allowance. Like the token cap it binds a held item only.
+		//
+		// 🔴 A CAPPED ITEM IS ESCALATED, NOT LEFT TO LAPSE: refused and left
+		// held, it lapses, is claimed again, and every new hold is refused at
+		// once, a loop until midnight frees nothing. So the first refusal of
+		// a hold hands it to Caller.EscalateItem, which completes it escalated
+		// and ends the hold. The request leaves flight first, so the ended
+		// hold's cost is whole (holdWhy).
 		if item != "" && c.MaxUSDPerItem > 0 && BudgetSpent(itemUSD, c.MaxUSDPerItem) {
+			escalated := false
+			if c.EscalateItem != nil && p.items.claimEscalation(k, item) {
+				p.items.done(fl)
+				escalated = c.EscalateItem(context.WithoutCancel(r.Context()), item, itemUSD, c.MaxUSDPerItem)
+				if !escalated {
+					p.items.releaseEscalation(k, item)
+				}
+			}
+			next := "Stop here: the item will be handed on when its lease lapses."
+			if escalated {
+				next = "muster escalated the item to a human and your hold on it has ENDED: do not work, heartbeat or complete it. " +
+					"Stop here and move on to the next item."
+			}
 			Refuse(w, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf(
-				"the %s pool has spent $%.4f on item %s over all its holds, the cap is $%.2f (max_usd_per_item); nothing was sent. "+
-					"Stop here: the item will be handed on when its lease lapses.", c.Pool, itemUSD, item, c.MaxUSDPerItem))
+				"the %s pool has spent $%.4f on item %s over all its holds, the cap is $%.2f (max_usd_per_item); nothing was sent. %s",
+				c.Pool, itemUSD, item, c.MaxUSDPerItem, next))
 			finish("refused_item_usd_cap", http.StatusBadRequest)
 			return
 		}

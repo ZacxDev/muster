@@ -1026,6 +1026,16 @@ func (d declared) officer(getenv func(string) string, maxName int, images []stri
 		}
 		o.Tiers.Judgement.LLM, o.Tiers.Judgement.llmRaw = l, nil
 	}
+	// 🔴 THE PER-ITEM USD CAP ESCALATES AN HQ OFFICER'S ITEM: on the
+	// built-in backend its "Try again" re-opens the item with its spend still
+	// over the cap, so it would be refused and escalated again at once.
+	if o.IsBuiltin() {
+		for _, p := range o.Pools() {
+			if l := p.PoolLLM(); l != nil && l.MaxUSDPerItem != 0 {
+				return Officer{}, fmt.Errorf("officer %s: max_usd_per_item is served for an HQ officer only (it escalates the capped item, and the built-in backend's retry would be refused again at once); remove it", o.ID)
+			}
+		}
+	}
 	b, err := parseBudget(o, d)
 	if err != nil {
 		return Officer{}, err
