@@ -146,6 +146,11 @@ func (s *Server) taskCardViews(ctx context.Context, list []notes.Note) []ui.Task
 // lookup (nil on miss/failure ⇒ the card draws no agent chip).
 func (s *Server) taskCardView(ctx context.Context, n notes.Note) ui.TaskCardView {
 	v := ui.TaskCardView{Note: n}
+	// Add file (task_attach.go) is drawn only for who may add one: the task's
+	// owner, or an operator of its team — requireTaskOperator's own rule.
+	if p, ok := authz.From(ctx); ok {
+		v.CanAttach = taskRoleAllows(p, n.OwnerID, authz.TeamOperator)
+	}
 	if n.IsReference() {
 		if ws, err := s.ext.Notes.RefWrites(ctx, n.ID); err == nil {
 			v.RefWrites = ws

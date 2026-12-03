@@ -69,8 +69,12 @@ three ways:
   an id to pass in `attachment_ids`; a mirrored session names paths in
   `attachments` and its host uploads them. Each file is checked as a
   question's is (PNG, JPEG, GIF, WebP, PDF, text, XML/SVG or ZIP, at most
-  10 MiB, at most 4 a call, an upload of the same owner's) and a task holds at
-  most 20 files from agents. Every call is audited (`task.attach`).
+  10 MiB, at most 4 a call, an upload of the same owner's) and a task takes
+  files from agents only while it holds fewer than 20 (counted under the
+  task's lock, so parallel calls cannot pass it). Your own **Add a file** is
+  not capped, as the new-task form is not: it is your board, and nothing
+  removes a file. Every call is audited (`task.attach`). File names are
+  stored reduced to letters, digits, `.`, `_` and `-`, at most 80 characters.
 
 A task a built-in officer filed hands these files to the officer when it is
 finished ([its `task.done` item](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create)).

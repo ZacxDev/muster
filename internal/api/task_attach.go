@@ -48,7 +48,9 @@ import (
 // row-level security), checks it as an ask's file is checked (not revoked,
 // askattach.Allowed, askattach.MaxBytes = 10 MiB), and copies its bytes onto
 // the task. At most askattach.MaxCount a call, and maxTaskAttachments on a
-// task. Every agent attach is audited (task.attach).
+// task, counted under the task row's lock (addTaskFiles). The owner's door is
+// not capped (addTaskFiles says why). Every agent attach is audited
+// (task.attach).
 // ---------------------------------------------------------------------------
 
 const taskAttachTool = "task_attach"
@@ -67,12 +69,23 @@ type taskFile struct {
 
 // addTaskFiles is THE writer of a task's added files: each onto task id, as
 // ctx's principal, in order; the task changed broadcast once. It answers the
-// stored attachments.
-func (s *Server) addTaskFiles(ctx context.Context, id int64, files []taskFile) ([]notes.Attachment, error) {
+// stored attachments. max > 0 caps the task's files (an agent's door): each
+// insert counts and adds under the task row's lock
+// (notes.Store.AddAttachmentCapped), so concurrent calls cannot race past it
+// (notes.ErrTooManyAttachments). 0 is the owner's door, uncapped as the
+// create form is: the owner adds to their own board, and nothing removes a
+// file, so a cap there would lock them out of their own task.
+func (s *Server) addTaskFiles(ctx context.Context, id int64, files []taskFile, max int) ([]notes.Attachment, error) {
 	var out []notes.Attachment
 	for _, f := range files {
-		a, err := s.ext.Notes.AddAttachment(ctx, id, notes.Attachment{Filename: f.Name, ContentType: f.ContentType,
-			SizeBytes: int64(len(f.Data)), Data: f.Data})
+		in := notes.Attachment{Filename: f.Name, ContentType: f.ContentType, SizeBytes: int64(len(f.Data)), Data: f.Data}
+		var a notes.Attachment
+		var err error
+		if max > 0 {
+			a, err = s.ext.Notes.AddAttachmentCapped(ctx, id, in, max)
+		} else {
+			a, err = s.ext.Notes.AddAttachment(ctx, id, in)
+		}
 		if err != nil {
 			return out, err
 		}
@@ -150,9 +163,11 @@ func (s *Server) handleTaskAttachmentAdd(w http.ResponseWriter, r *http.Request)
 		if ct == "" {
 			ct = "application/octet-stream"
 		}
-		files = append(files, taskFile{Name: fh.Filename, ContentType: ct, Data: data})
+		// The name as it is shown, reaches an officer's task.done item and an
+		// agent's shell: SafeName's characters, at most 80 of them.
+		files = append(files, taskFile{Name: uploads.SafeName(fh.Filename), ContentType: ct, Data: data})
 	}
-	if _, err := s.addTaskFiles(ctx, id, files); err != nil {
+	if _, err := s.addTaskFiles(ctx, id, files, 0); err != nil {
 		s.logger.Printf("notes: attach to %d: %v", id, err)
 		http.Error(w, "the file could not be added", http.StatusInternalServerError)
 		return
@@ -268,7 +283,14 @@ func (s *Server) toolTaskAttach(ctx context.Context, c toolCaller, arguments str
 		}
 		files = append(files, taskFile{Name: uploads.SafeName(u.Filename), ContentType: u.ContentType, Data: data})
 	}
-	got, err := s.addTaskFiles(ctx, in.ID, files)
+	got, err := s.addTaskFiles(ctx, in.ID, files, maxTaskAttachments)
+	if errors.Is(err, notes.ErrTooManyAttachments) {
+		// Raced past the early count by another call: what it added stays.
+		if len(got) > 0 {
+			s.auditTaskAttach(ctx, c, in.ID, got)
+		}
+		return toolErr("task %d holds %d files, the most a task takes from agents: %d of yours were added", in.ID, maxTaskAttachments, len(got))
+	}
 	if err != nil {
 		return s.taskErr(in.ID, err, "attach to")
 	}

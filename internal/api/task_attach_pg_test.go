@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -163,5 +164,54 @@ func TestAnAgentAttachesFilesOnlyToTheTaskItWasStartedFor(t *testing.T) {
 	if err := w.pool.QueryRow(authz.System(context.Background()), `SELECT detail->>'by' FROM audit_log WHERE action = 'task.attach' AND object = $1`,
 		"task:"+strconv.FormatInt(own, 10)).Scan(&by); err != nil || by != w.a.agent.Name {
 		t.Fatalf("the attach's audit row names %q (%v), want %q", by, err, w.a.agent.Name)
+	}
+}
+
+// TestAgentsCannotRacePastATasksFileCap: with 12 files on a task (added by
+// its owner, whose door is not capped), 16 concurrent task_attach calls of one
+// file each leave EXACTLY 20 — the count and the insert share the task row's
+// lock — and each of the 8 calls that lost says why. (A race test: without
+// the lock it fails most runs, not every one — measured 4 of 4 at 16 calls.)
+func TestAgentsCannotRacePastATasksFileCap(t *testing.T) {
+	w := newIsoWorld(t)
+	id := w.a.task.ID
+	for i := len(w.taskFiles(t, id)); i < 12; i++ {
+		if rec := w.attachFileRequest(id, w.a.uid, "owner-"+strconv.Itoa(i)+".png", askMediaPNG, true); rec.Code != http.StatusOK {
+			t.Fatalf("owner file %d: %d", i, rec.Code)
+		}
+	}
+	ids := make([]string, 16)
+	for i := range ids {
+		code, up := w.askUpload(t, w.a.token, "race-"+strconv.Itoa(i)+".png", askMediaPNG)
+		if code != http.StatusCreated {
+			t.Fatalf("upload %d: %d", i, code)
+		}
+		ids[i] = up
+	}
+	var wg sync.WaitGroup
+	refused := make([]string, len(ids))
+	for i := range ids {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": "task_attach", "arguments": map[string]any{"id": id, "attachment_ids": []string{ids[i]}}}})
+			refused[i] = w.do(w.h, http.MethodPost, "/mcp", string(raw), cred{agentToken: w.a.token}).Body.String()
+		}(i)
+	}
+	wg.Wait()
+	if n := len(w.taskFiles(t, id)); n != 20 {
+		t.Fatalf("after 16 concurrent attaches the task holds %d files, want exactly 20", n)
+	}
+	lost := 0
+	for _, body := range refused {
+		// refused either by the early count or, racing past it, by the
+		// count under the task's lock
+		if strings.Contains(body, "the most a task takes from agents") || strings.Contains(body, "a task holds at most 20") {
+			lost++
+		}
+	}
+	if lost != 8 {
+		t.Fatalf("%d calls said the task is full, want 8", lost)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -221,6 +222,26 @@ func (s *Server) officerTaskScope(ctx context.Context, o officers.Officer) (task
 	return sc, nil
 }
 
+// safeContentLabel is a stored content-type label (the uploader's, stored as
+// given) as an officer's item carries it: a media type's own characters
+// ([a-z0-9.+/-], lower-cased), at most 100, "application/octet-stream" when
+// nothing is left.
+func safeContentLabel(ct string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(ct) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || strings.ContainsRune(".+/-", r) {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 100 {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "application/octet-stream"
+	}
+	return b.String()
+}
+
 // officerDismissedTaskNote leads task_get's answer for an officer's own
 // dismissed task.
 const officerDismissedTaskNote = "Your owner DISMISSED this task (read only): they do not want it done. Do not file it again.\n"
@@ -270,7 +291,11 @@ func (s *Server) officerTaskFinished(ctx context.Context, n notes.Note, outcome 
 		s.logger.Printf("officers: %s: task %d finished (%s): its files could not be read: %v", officer, n.ID, outcome, err)
 	} else {
 		for _, at := range atts {
-			d.Attachments = append(d.Attachments, builtin.TaskDoneAttachment{ID: at.ID, Filename: at.Filename, ContentType: at.ContentType, Size: at.SizeBytes})
+			// 🔴 A FILE NAME IS SOMEONE'S TEXT reaching the officer: reduced to
+			// SafeName's characters and length (a name from the create form,
+			// or one stored before Add file cleaned it, included).
+			d.Attachments = append(d.Attachments, builtin.TaskDoneAttachment{ID: at.ID, Filename: uploads.SafeName(at.Filename),
+				ContentType: safeContentLabel(at.ContentType), Size: at.SizeBytes})
 		}
 	}
 	id, created, err := s.officerStore.EnqueueTaskDone(octx, n.OwnerID, officer, d, finishedAt, s.officerNow())

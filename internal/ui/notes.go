@@ -56,6 +56,11 @@ type TaskCardView struct {
 	// upstream (pending, claimed, failed), for the detail shape's thread. Nil
 	// for an ordinary task, and on the board, which does not read them.
 	RefWrites []notes.RefWrite
+
+	// CanAttach draws the detail shape's "Add file" (POST
+	// /tasks/{id}/attachments): only for a viewer the route admits (the
+	// task's owner, or an operator of its team). False on the board.
+	CanAttach bool
 }
 
 // NotesPanel is the static shell for the Tasks tab. The + FAB (body-level, in
@@ -1098,7 +1103,7 @@ func noteCard(v TaskCardView) g.Node {
 				taskBodyMarkdown(n.Body, n.Ref != nil),
 			),
 			g.If(len(n.Attachments) > 0, noteAttachments(n.Attachments)),
-			taskAttachForm(n.ID),
+			g.If(v.CanAttach, taskAttachForm(n.ID)),
 			taskSessionsSection(n),
 			taskRefSection(n, v.RefWrites),
 			taskLocalCommentsLabel(n),
@@ -1843,6 +1848,9 @@ func taskAttachForm(id int64) g.Node {
 		g.Attr("data-task-attach", ""),
 		hx("hx-post", "/tasks/"+ids+"/attachments"),
 		hx("hx-encoding", "multipart/form-data"),
+		// Its OWN timeout: the task page's 15 s (taskDetailLive's hx-request,
+		// inherited) would abort a 10 MiB upload on a phone.
+		hx("hx-request", `{"timeout":180000}`),
 		hx("hx-target", "#task-"+ids),
 		hx("hx-swap", "morph:outerHTML"),
 		Class("flex flex-wrap items-center gap-2"),

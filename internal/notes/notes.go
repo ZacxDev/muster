@@ -768,6 +768,10 @@ type Store interface {
 	// of another owner points at (*MoveBlockedError), moving nothing.
 	MoveToTeam(ctx context.Context, id, from, team int64) error
 	AddAttachment(ctx context.Context, noteID int64, a Attachment) (Attachment, error)
+	// AddAttachmentCapped is AddAttachment refused (ErrTooManyAttachments)
+	// when the task already holds max: counted and inserted under the task
+	// row's lock, so no two adds race past the cap.
+	AddAttachmentCapped(ctx context.Context, noteID int64, a Attachment, max int) (Attachment, error)
 	// GetAttachment returns a single attachment including its Data, for download.
 	GetAttachment(ctx context.Context, id int64) (Attachment, error)
 	// ListAttachments returns a note's attachments WITHOUT Data (metadata only).
