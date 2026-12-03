@@ -278,6 +278,74 @@ func TestJoinResumesAPendingCode(t *testing.T) {
 	}
 }
 
+// TestJoinResumesAfterAHandOverThatNeverArrived: the hub answered the
+// approval to a wait whose machine was no longer reading it. That is the
+// `-wait` deadline racing the approval (the command gave up and closed its
+// connection, and the hub had not yet noticed the close when the approval
+// woke the wait), or a proxy that keeps the hub's side of a connection open
+// after its client left. The hub cannot tell either from a delivered answer.
+// The next run, holding the same binding, must still collect the token —
+// the same one, with no second mint — not be told the code was used.
+//
+// The stray wait is played by a plain request carrying the kept binding,
+// whose answer (the token) is read and thrown away: it is held to the end, so
+// the hub hands the token to it on every run, with no timing involved.
+func TestJoinResumesAfterAHandOverThatNeverArrived(t *testing.T) {
+	hub, toks := newHub(t)
+	dir := t.TempDir()
+	tokFile := filepath.Join(dir, "token")
+	env := map[string]string{envTokenFile: tokFile}
+	w, done := startJoin(t, []string{"-wait", "200ms", "-host", "laptop", hub.URL}, env)
+	code := waitCode(t, w, done)
+	if r := finish(t, done); r.rc != joinExitPending {
+		t.Fatalf("a pending join: %+v", r)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, joinStateName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st joinState
+	if err := json.Unmarshal(b, &st); err != nil || st.Binding == "" {
+		t.Fatalf("the kept attempt %q: %v", b, err)
+	}
+	stray := make(chan string, 1)
+	go func() {
+		resp, err := http.Post(hub.URL+"/mirror/join/wait", "application/json", strings.NewReader(`{"binding":"`+st.Binding+`"}`))
+		if err != nil {
+			stray <- "error: " + err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		var got struct{ State, Token string }
+		_ = json.NewDecoder(resp.Body).Decode(&got)
+		stray <- got.State + " " + got.Token
+	}()
+	if resp := postForm(t, owner(t, hub.URL), hub.URL, "/account/hosts/add/approve", url.Values{"code": {code}, "host": {"laptop"}}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("approving the kept code: %d", resp.StatusCode)
+	}
+	select {
+	case got := <-stray:
+		// CONTROL: the stray wait really was handed the token, so the run
+		// below resumes after a hand-over, not before one.
+		if len(toks.toks) != 1 || got != "approved "+toks.toks[0] {
+			t.Fatalf("CONTROL: the stray wait read %q; want the minted token", got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stray wait was never answered")
+	}
+	w2, done2 := startJoin(t, []string{"-wait", "30s", hub.URL}, env)
+	if again := waitCode(t, w2, done2); again != code {
+		t.Fatalf("the second run shows code %s; want the kept %s", again, code)
+	}
+	r2 := finish(t, done2)
+	if r2.rc != 0 || r2.stdout != "host=laptop\n" {
+		t.Fatalf("the run after a lost hand-over: %+v", r2)
+	}
+	if b, _ := os.ReadFile(tokFile); len(toks.toks) != 1 || strings.TrimSpace(string(b)) != toks.toks[0] {
+		t.Fatalf("token file %q; minted %d (want the one token, minted once)", b, len(toks.toks))
+	}
+}
+
 // fakeHub answers /mirror/join with a code and every wait with state.
 func fakeHub(t *testing.T, startStatus int, state string) *httptest.Server {
 	t.Helper()

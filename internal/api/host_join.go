@@ -33,7 +33,8 @@ import (
 //     process. Unauthenticated, throttled, at most hostjoin.MaxLive live.
 //   - POST /mirror/join/wait     the waiting process, by its binding: held up
 //     to hostJoinHold, it reads pending, denied, expired — or approved, with
-//     the host's mirror token, exactly once.
+//     the host's mirror token (the same one to each wait on that binding until
+//     the attempt's end: an answer sent is not an answer read).
 //   - POST /mirror/join/cancel   the process gave up (Ctrl-C): the code stops
 //     working at once.
 //
@@ -62,7 +63,8 @@ import (
 //   - the token goes only to the waiting process that started the attempt: the
 //     code alone collects nothing (TestTheCodeAloneCollectsNothing,
 //     TestAHostJoinTokenGoesOnlyToTheWaitingConnection);
-//   - single use and a ten-minute life (TestATokenIsHandedOverOnce,
+//   - single use (one decision, one mint) and a ten-minute life
+//     (TestATokenIsMintedOnceAndHandedOnlyToItsBinding,
 //     TestAnAttemptExpires, TestAHostJoinCodeWorksOnceAndExpires);
 //   - hook token, access key, member, stale or delegated sign-in: refused
 //     (TestAHostJoinApprovalTakesOnlyAnOwnersFreshBrowserSession);
@@ -361,19 +363,22 @@ func (s *Server) handleHostJoinWait(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"state": string(res.State)}
 	if res.State == hostjoin.StateApproved {
 		out["host"], out["token"] = res.Host, res.Token
-		// 🔴 A TOKEN NOT DELIVERED IS REVOKED: the store has forgotten it, so a
-		// failed write would leave it live and unused.
+		// 🔴 A TOKEN NOT DELIVERED IS NOT HANDED OVER: a failed write gives the
+		// hand-over back, so the machine's next wait collects the token and,
+		// if none comes, the store revokes it at the attempt's end. A write
+		// that succeeds is still no proof the machine read it (it may have
+		// gone, unnoticed yet): the store keeps the token for its binding.
 		b, _ := json.Marshal(out)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(append(b, '\n')); err != nil {
-			if res.Revoke != nil {
-				res.Revoke()
+			if res.Undelivered != nil {
+				res.Undelivered()
 			}
-			s.logger.Printf("hosts: join attempt %d: handing mirror token %d to its machine failed (%v): revoked it", a.ID, a.TokenID, err)
+			s.logger.Printf("hosts: join attempt %d: handing mirror token %d to its machine failed (%v): kept for its next wait, revoked if none comes", a.ID, a.TokenID, err)
 			return
 		}
-		s.logger.Printf("hosts: join attempt %d (code %s): its machine collected mirror token %d for host %s", a.ID, a.Fingerprint, a.TokenID, res.Host)
+		s.logger.Printf("hosts: join attempt %d (code %s): handed mirror token %d for host %s to its machine", a.ID, a.Fingerprint, a.TokenID, res.Host)
 		return
 	}
 	s.writeJSON(w, http.StatusOK, out)
@@ -395,14 +400,17 @@ func (s *Server) handleHostJoinCancel(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "slow_down"})
 		return
 	}
-	a, err := s.hostJoins().Cancel(in.Binding)
+	a, revoked, err := s.hostJoins().Cancel(in.Binding)
 	if err != nil {
 		s.writeJSON(w, http.StatusOK, map[string]any{"state": string(hostjoin.StateExpired)})
 		return
 	}
 	s.logger.Printf("hosts: join attempt %d (code %s) was cancelled by its machine", a.ID, a.Fingerprint)
-	if a.TokenID != 0 {
-		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which nobody collected: revoked it", a.ID, a.TokenID)
+	switch {
+	case revoked:
+		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which no wait was handed: revoked it", a.ID, a.TokenID)
+	case a.TokenID != 0:
+		s.logger.Printf("hosts: join attempt %d was cancelled after mirror token %d was handed to a wait on its binding: kept it (another run of the command may have saved it)", a.ID, a.TokenID)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"state": "cancelled"})
 }

@@ -287,7 +287,9 @@ func TestTheHostsDoorRefusesAnyPrincipalButAnOwnersSession(t *testing.T) {
 
 // TestAHostJoinTokenGoesOnlyToTheWaitingConnection: the token is handed to the
 // wait that holds the attempt's binding — not to its code, another attempt's
-// binding or an invented one — and only once.
+// binding or an invented one. A second wait on the binding is handed the SAME
+// token (the first answer may never have reached the machine), and nothing
+// more is minted.
 func TestAHostJoinTokenGoesOnlyToTheWaitingConnection(t *testing.T) {
 	j := newJoinRig(t)
 	a, b := j.start(t, "laptop"), j.start(t, "desk")
@@ -303,8 +305,16 @@ func TestAHostJoinTokenGoesOnlyToTheWaitingConnection(t *testing.T) {
 	if got.State != string(hostjoin.StateApproved) || got.Token == "" {
 		t.Fatalf("the bound wait: %+v", got)
 	}
-	if again := j.wait(t, a.Binding); again.State != string(hostjoin.StateExpired) || again.Token != "" {
-		t.Fatalf("a second wait on the binding: %+v; want expired, no token", again)
+	if again := j.wait(t, a.Binding); again.State != string(hostjoin.StateApproved) || again.Token != got.Token {
+		t.Fatalf("a second wait on the binding: %+v; want the same token again", again)
+	}
+	for _, other := range []string{b.Binding, a.Code} {
+		if got := j.wait(t, other); got.Token != "" || got.State == string(hostjoin.StateApproved) {
+			t.Fatalf("after the hand-over, a wait with %q collected %+v", other, got)
+		}
+	}
+	if m := j.toks.mints(); len(m) != 1 || m[0].revoked {
+		t.Fatalf("mints %+v; want one, live", m)
 	}
 }
 
@@ -604,19 +614,57 @@ func (f *brokenJoinWriter) WriteHeader(int)           {}
 func (f *brokenJoinWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
 // TestAnUndeliveredTokenIsRevoked: the approved token's hand-over fails to
-// write, so the minted token — which the store has already forgotten — is
-// revoked, as its approver.
+// write, so the token waits for the machine's next wait; nobody comes, and at
+// the attempt's end it is revoked, as its approver.
 func TestAnUndeliveredTokenIsRevoked(t *testing.T) {
 	j := newJoinRig(t)
+	var mu sync.Mutex
+	now := time.Now()
+	j.s.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	a := j.start(t, "laptop")
 	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
 		t.Fatalf("approve: %d", w.Code)
 	}
 	r := httptest.NewRequest(http.MethodPost, HostJoinWaitPath, strings.NewReader(`{"binding":"`+a.Binding+`"}`))
 	j.s.handleHostJoinWait(&brokenJoinWriter{h: http.Header{}}, r)
+	if m := j.toks.mints(); len(m) != 1 || m[0].revoked {
+		t.Fatalf("CONTROL: mints %+v; want the token kept for the machine's next wait", m)
+	}
+	mu.Lock()
+	now = now.Add(hostjoin.TTL + hostjoin.CollectGrace)
+	mu.Unlock()
+	j.s.hostJoins().Sweep()
 	m := j.toks.mints()
 	if len(m) != 1 || !m[0].revoked || m[0].revokedBy.UserID != authz.OperatorUserID {
 		t.Fatalf("mints %+v; want the undelivered token revoked as its approver", m)
+	}
+}
+
+// TestAnUndeliveredTokenGoesToTheNextWait: the hand-over fails to write; the
+// machine's next wait collects the same token, which then outlives the
+// attempt's end.
+func TestAnUndeliveredTokenGoesToTheNextWait(t *testing.T) {
+	j := newJoinRig(t)
+	var mu sync.Mutex
+	now := time.Now()
+	j.s.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	a := j.start(t, "laptop")
+	if w := j.approve(a.Code, "laptop", j.fresh()); w.Code != http.StatusOK {
+		t.Fatalf("approve: %d", w.Code)
+	}
+	r := httptest.NewRequest(http.MethodPost, HostJoinWaitPath, strings.NewReader(`{"binding":"`+a.Binding+`"}`))
+	j.s.handleHostJoinWait(&brokenJoinWriter{h: http.Header{}}, r)
+	got := j.wait(t, a.Binding)
+	m := j.toks.mints()
+	if got.State != string(hostjoin.StateApproved) || len(m) != 1 || got.Token == "" {
+		t.Fatalf("the next wait: %+v (mints %+v); want the token", got, m)
+	}
+	mu.Lock()
+	now = now.Add(hostjoin.TTL + hostjoin.CollectGrace)
+	mu.Unlock()
+	j.s.hostJoins().Sweep()
+	if m := j.toks.mints(); m[0].revoked {
+		t.Fatal("a token its machine collected was revoked")
 	}
 }
 
