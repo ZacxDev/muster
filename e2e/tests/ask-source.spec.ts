@@ -14,8 +14,9 @@ import { startServer, Running } from '../lib/server';
 //
 //   - a source row right under who is asking, above the question: the
 //     officer's page, "Follows ask #<earlier>" (a link to that ask's page) and
-//     one chip per piece of officer work the ask references ("Plan ·
-//     waiting", "Note · waiting") — each a 44px target, no sideways scroll;
+//     one chip per piece of officer work ("Plan · waiting", "Note ·
+//     waiting") — the item the ask was raised from FIRST, though the ask
+//     references only the note — each a 44px target, no sideways scroll;
 //   - a tap on a work chip (and, on the desktop, a mouse resting on one) opens
 //     its popover: the work's own first line — never the kind's words, "A
 //     note from its plugin", which both items used to read as — its state in

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askref"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -74,6 +75,23 @@ type askRefCard struct {
 
 // askRefExcerptRunes bounds a reference card's excerpt.
 const askRefExcerptRunes = 140
+
+// askReadRefs is what an ask's cards and chips are read from: its refs, with
+// the officer item it was raised from (c, its item context) FIRST among the
+// items — added when the ask does not reference it, moved when it does, so
+// one item is never two chips. refs alone for an ask with no item context.
+func askReadRefs(refs []askref.Ref, c *attention.ItemContext) []askref.Ref {
+	if c == nil || c.ItemID <= 0 {
+		return refs
+	}
+	out := []askref.Ref{{Kind: askref.KindItem, ID: c.ItemID}}
+	for _, r := range refs {
+		if r.Kind != askref.KindItem || r.ID != c.ItemID {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // askRefCards is refs as ctx's principal may read them now, in order; the
 // ones that cannot be read are left out.

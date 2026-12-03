@@ -120,8 +120,9 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	}
 	// A scheduled job's notice draws the job's card (hostjobs_notice.go).
 	it.hostJob = s.hostJobCardFor(r.Context(), a)
-	// Its reference cards, read NOW as the viewer (ask_refs.go).
-	it.refCards = s.askRefCards(r.Context(), a.Refs)
+	// Its reference cards and work chips, the item it was raised from first,
+	// read NOW as the viewer (ask_refs.go).
+	it.refCards = s.askRefCards(r.Context(), askReadRefs(a.Refs, a.Context))
 	// Its source row (ask_source.go): the asking session or agent
 	// (attentionSessionPath, the rule the tap used to follow), the officer,
 	// the proposal's session and the earlier ask it follows.

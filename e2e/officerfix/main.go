@@ -128,8 +128,10 @@ func run(args []string) error {
 		// ask it follows (ask-source.spec.ts): two OPEN items of the officer's
 		// — a plan and a note, each with its own first line (its summary) —
 		// an earlier ask raised from the note, and the ask raised from the
-		// plan that references both. Prints the ids as JSON. The items go with
-		// the officer (its delete), the asks with pluginfix rmask.
+		// plan that references only the note (the plan is its first work chip
+		// all the same: the item an ask was raised from). Prints the ids as
+		// JSON. The items go with the officer (its delete), the asks with
+		// pluginfix rmask.
 		if len(args) != 3 {
 			return fmt.Errorf("usage: sourceask <owner-id> <officer>")
 		}
@@ -328,7 +330,7 @@ func sourceAsk(ctx context.Context, conn *pgx.Conn, owner int64, officer string)
 	if out["earlier"], err = ask("Answer the question about exports?", out["note"], "plugin.note", out["note"]); err != nil {
 		return nil, err
 	}
-	if out["ask"], err = ask(SourceQuestion, out["plan"], "plugin.plan", out["plan"], out["note"]); err != nil {
+	if out["ask"], err = ask(SourceQuestion, out["plan"], "plugin.plan", out["note"]); err != nil {
 		return nil, err
 	}
 	return out, tx.Commit(ctx)

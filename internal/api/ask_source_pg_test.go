@@ -82,3 +82,41 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 		t.Errorf("the first ask of the chain names an ask it follows")
 	}
 }
+
+// TestTheItemAnAskWasRaisedFromIsItsFirstWorkChip: the officer item an ask
+// was raised from (its item_context) is a work chip too — the FIRST one —
+// whether or not the ask references it, never two chips for one item; and,
+// shown as a chip, it is not named again in Details. Red at b0c3447dc: an
+// item the ask was raised from but does not reference had no chip, and its
+// line stayed in Details.
+func TestTheItemAnAskWasRaisedFromIsItsFirstWorkChip(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	plan := postPluginWork(t, w, "own-plan-1", "plan", "Plan for the week: two posts")
+	note := postPluginWork(t, w, "own-note-1", "note", "A reply to answer")
+	notRef := sourceOfficerAsk(t, w, "Post the first one?", plan, note)
+	alsoRef := sourceOfficerAsk(t, w, "Post the second one?", plan, note, plan)
+	for name, id := range map[string]int64{"raised from an item it does not reference": notRef.ID, "raised from an item it also references": alsoRef.ID} {
+		page := operatorGet(w, askPagePath(id))
+		p, n := strings.Index(page, `>Plan · queued</button>`), strings.Index(page, `>Note · queued</button>`)
+		if p < 0 || n < 0 || p > n {
+			t.Errorf("%s: want the plan's chip first, then the note's (plan at %d, note at %d)", name, p, n)
+		}
+		if c := strings.Count(page, `data-ask-work-line>Plan for the week: two posts</p>`); c != 1 {
+			t.Errorf("%s: the plan is drawn %d times, want once", name, c)
+		}
+		if strings.Contains(page, "data-officer-context-item") || strings.Contains(page, `data-ask-part="details"`) {
+			t.Errorf("%s: the item is named again in Details (or an empty Details is drawn)", name)
+		}
+	}
+	// The Asks feed's card reads them the same way (withAskBoxes).
+	feed := operatorGet(w, attentionPath)
+	i := strings.Index(feed, `<li id="ask-`+strconv.FormatInt(notRef.ID, 10)+`"`)
+	if i < 0 {
+		t.Fatalf("the Asks feed has no card for ask %d", notRef.ID)
+	}
+	card := feed[i:]
+	card = card[:strings.Index(card, "</li>\n")]
+	if p, n := strings.Index(card, `>Plan · queued</button>`), strings.Index(card, `>Note · queued</button>`); p < 0 || n < 0 || p > n {
+		t.Errorf("the feed's card: want the plan's chip first, then the note's (plan at %d, note at %d)", p, n)
+	}
+}

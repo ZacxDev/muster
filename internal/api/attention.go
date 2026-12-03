@@ -1079,9 +1079,10 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
 	for i := range items {
-		if len(items[i].refs) > 0 && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
-			// Its reference cards, read NOW as the reader (ask_refs.go).
-			items[i].refCards = s.askRefCards(ctx, items[i].refs)
+		if (len(items[i].refs) > 0 || items[i].Context != nil) && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
+			// Its reference cards and work chips, the item it was raised from
+			// first, read NOW as the reader (ask_refs.go).
+			items[i].refCards = s.askRefCards(ctx, askReadRefs(items[i].refs, items[i].Context))
 		}
 		if items[i].Kind == attentionKindNotice && owner > 0 {
 			// A notice has no answer box (so no mic): only its session — and,

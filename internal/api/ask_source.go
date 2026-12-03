@@ -29,8 +29,9 @@ import (
 //     (attention.FollowedAsks' rule), only where the reader may open that
 //     ask's page (askHasPage);
 //
-// and one small chip per officer item the ask references ("Plan ·
-// waiting"), whose popover says what the work actually is — its first line
+// and one small chip per piece of officer work the ask is about ("Plan ·
+// waiting") — the item it was raised from first, then each item it
+// references, one chip per item (askReadRefs) — whose popover says what the work actually is — its first line
 // of real content — whose it is, its state in words, and links to it on the
 // officer's page (askWorkChipHTML). The footer's "View in session" and "Open
 // task" moved here: they are not drawn twice.

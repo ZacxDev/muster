@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -249,5 +251,30 @@ func TestTheAskPageDrawsItsSourceRowAfterWho(t *testing.T) {
 	}
 	if strings.Index(body, `data-ask-part="source"`) > strings.Index(body, `data-ask-question`) {
 		t.Errorf("the source row is not above the question")
+	}
+}
+
+// TestAnAsksWorkIsReadRaisedFromItemFirst: the refs an ask's cards and chips
+// are read from put the item it was raised from first among the items —
+// added when the ask does not reference it, moved (never repeated) when it
+// does — and leave an ask with no item context's refs as they are.
+func TestAnAsksWorkIsReadRaisedFromItemFirst(t *testing.T) {
+	own := &attention.ItemContext{Officer: "marketing:example", ItemID: 796}
+	draft, post := askref.Ref{Kind: "draft", ID: 5}, askref.Ref{Kind: "post", URL: "https://x.com/i/web/status/12345"}
+	for _, c := range []struct {
+		name string
+		refs []askref.Ref
+		ctx  *attention.ItemContext
+		want []askref.Ref
+	}{
+		{"not referenced", []askref.Ref{draft, {Kind: "item", ID: 748}}, own, []askref.Ref{{Kind: "item", ID: 796}, draft, {Kind: "item", ID: 748}}},
+		{"referenced last", []askref.Ref{{Kind: "item", ID: 748}, post, {Kind: "item", ID: 796}}, own, []askref.Ref{{Kind: "item", ID: 796}, {Kind: "item", ID: 748}, post}},
+		{"no refs", nil, own, []askref.Ref{{Kind: "item", ID: 796}}},
+		{"no item context", []askref.Ref{draft, {Kind: "item", ID: 748}}, nil, []askref.Ref{draft, {Kind: "item", ID: 748}}},
+		{"a draft with the item's id", []askref.Ref{{Kind: "draft", ID: 796}}, own, []askref.Ref{{Kind: "item", ID: 796}, {Kind: "draft", ID: 796}}},
+	} {
+		if got := askReadRefs(c.refs, c.ctx); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }

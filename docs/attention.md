@@ -223,8 +223,9 @@ page alike, its parts in this order (each marked `data-ask-part`):
    card the head is that link already), **Open task #N**, an officer's ask's
    **Officer's page**, a chief proposal card's **Session it is about** (from
    the proposal's own row), and **Follows ask #N** when an officer's ask
-   follows up an earlier one (below) — then one small chip per officer item
-   the ask references ("Plan · waiting"). A tap on a work chip (and, on a
+   follows up an earlier one (below) — then one small chip per piece of
+   officer work ("Plan · waiting"): the item the ask was raised from first,
+   then each item it references, one chip per item. A tap on a work chip (and, on a
    desktop, a mouse resting on it) opens a popover saying what the work is —
    its first line of real content: the plugin message's subject or first
    line, else the officer's summary — whose it is, its state in words, and a
@@ -239,8 +240,8 @@ page alike, its parts in this order (each marked `data-ask-part`):
    reply to <officer>. Dismissing leaves it waiting.";
 7. **More from <officer>**: an officer's longer account, folded;
 8. **Details**: the long context, folded and closed by default — an officer's
-   item line (left out when that item is already a work chip) and the
-   outside message it is about.
+   item line (left out when that item is a work chip, as the item it was
+   raised from always is once readable) and the outside message it is about.
 
 **Follows ask #N.** Nothing extra is stored: ask A follows ask B when B is
 the newest older ask of the same owner that an officer raised (it has an
@@ -265,7 +266,7 @@ own row-level security, and shows its **current** state:
 | kind | the card shows |
 |---|---|
 | `draft` | where it goes and what it does ("Post on X"), the start of its text, its state in words ("Sent — posted Dec 1", "Waiting for your decision", "Expired — not sent"), and the post's link once it is sent (else the draft's own card) |
-| `item` | not a card: a work chip in the source row (above), whose popover says what the work is, its state, and where it is on the officer's page |
+| `item` | not a card: a work chip in the source row (above; the item an officer's ask was raised from is a chip too, first, whether or not it is referenced), whose popover says what the work is, its state, and where it is on the officer's page |
 | `post` | its venue and its link |
 | `content_entry` | its venue and day, and whether it is scheduled, drafted, posted or vetoed |
 

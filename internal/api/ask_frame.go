@@ -22,7 +22,8 @@ import (
 //	source    where the ask came from, as chips that are links — the session
 //	          or agent, the task, the officer's page, the session a chief's
 //	          proposal is about, the earlier ask it follows — and one small
-//	          chip per piece of officer work it is about, whose popover says
+//	          chip per piece of officer work it is about (the item it was
+//	          raised from first: askReadRefs), whose popover says
 //	          what that work is (ask_source.go);
 //	headline  the question (or the kind's own body in its place: a step-up
 //	          card's post preview, a job's card);

@@ -151,9 +151,9 @@ func TestAnOfficerAskAboutAPluginItemShowsItsSourceMessage(t *testing.T) {
 }
 
 // TestAnOfficerEscalationOfAnyOtherItemShowsNoSource: an item no plugin
-// message became carries the item line (its ids, behind the card's closed
-// Details) and NO source message — and its ask is headed by the officer's
-// question alone, which is also its whole push.
+// message became carries NO source message — the item itself is its work
+// chip (its ids behind the chip's ⓘ), so no Details is drawn — and its ask is
+// headed by the officer's question alone, which is also its whole push.
 func TestAnOfficerEscalationOfAnyOtherItemShowsNoSource(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	code, out := adminCall(t, w.h, "POST", "/api/officers/defs/"+builtinOfficerID+"/items",
@@ -182,9 +182,13 @@ func TestAnOfficerEscalationOfAnyOtherItemShowsNoSource(t *testing.T) {
 		t.Fatalf("push body %q, want the question alone", push)
 	}
 	page := operatorGet(w, askPagePath(a.ID))
-	if strings.Contains(page, "data-officer-source") || !strings.Contains(page, "data-officer-context-item") ||
+	// The item is named by its work chip (the item an ask was raised from,
+	// ask_source.go), so Details — no source message, no item line — is not
+	// drawn at all.
+	if strings.Contains(page, "data-officer-source") || !strings.Contains(page, "data-ask-work-chip") ||
+		strings.Contains(page, "data-officer-context-item") || strings.Contains(page, `data-ask-part="details"`) ||
 		strings.Contains(w.srv.toolAttentionList(w.ctx), `"source":{`) {
-		t.Fatal("an ask about an item no plugin message became draws or lists a source message, or no item line")
+		t.Fatal("an ask about an item no plugin message became draws or lists a source message, or names its item other than by its work chip")
 	}
 }
 
