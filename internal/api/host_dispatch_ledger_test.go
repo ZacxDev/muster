@@ -77,7 +77,10 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 	// (officer_host.go hostStart), reached only from the wake loop's
 	// officerFleet.Start (TestTheHostOfficerSeamsAreALedger) — never a route,
 	// token or tool.
-	assertCallers(t, ".", "SpawnAgent", []string{"host_dispatch.go:spawnReserved", "officer_host.go:hostStart"})
+	// 🔴 The third is the host chief's own spawn (chief_host.go
+	// startHostChief), reached only from the owner's Runs on form
+	// (TestTheHostChiefSeamsAreALedger).
+	assertCallers(t, ".", "SpawnAgent", []string{"host_dispatch.go:spawnReserved", "officer_host.go:hostStart", "chief_host.go:startHostChief"})
 	// 🔴 The second caller is the owner's TAP on a succession's card (operator
 	// decision, chief-in-agent-view phase 2): an HTTP route reaches a host
 	// spawn there, but only through the owner's own door (answerAskFrom's

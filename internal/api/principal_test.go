@@ -447,6 +447,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /account/suggest",
 		// The chief's on/off switch (chief_toggle.go): the session tier.
 		"POST /account/chief",
+		// Runs on (chief_host.go): the session tier.
+		"POST /account/chief/host",
 		// "Show tmux sessions" (notify_prefs.go): the session tier.
 		"POST /account/notifications/tmux",
 		// "Start notification titles with the tmux name" (notify_prefs.go):

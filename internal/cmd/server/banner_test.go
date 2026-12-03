@@ -569,7 +569,8 @@ var bannerExempt = map[string]string{
 	envAskLogClassify: "printed on the `ask log: ON` line in both its states (ON / off, naming itself); it means nothing with the " +
 		"log off, whose OFF line names " + envAskLog,
 	envChiefRuntime: "set, the compose driver logs `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` at boot " +
-		"(buildComposeDriver, pinned by TestTheComposeChiefIsWrittenWhereItsContainerReadsIt); unset there is no Compose " +
+		"(buildComposeDriver, pinned by TestTheComposeChiefIsWrittenWhereItsContainerReadsIt); set to host, buildApp logs " +
+		"`chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host) — …`; unset there is no Compose " +
 		"chief, and the Features page and `muster doctor` report the chief's state with its reason. It is not on the " +
 		"shared ON fixture because it refuses that fixture's own agent-plane variables",
 	envChiefSpecDir: "printed with its value on the `chief runtime: COMPOSE` line; it means nothing without " +

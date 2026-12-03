@@ -186,6 +186,40 @@ func TestTheComposeChiefsOwnVariablesAreNotArmedSwitches(t *testing.T) {
 	}
 }
 
+// TestTheHostChiefRuntimeTouchesNoAgentPlane: MUSTER_CHIEF_RUNTIME=host (three
+// components, PR 5a) boots with nothing else set, is not the Compose chief,
+// fills in no agent plane, and refuses the Compose container's own settings
+// and a pinned proxy model, each naming what it is; any other value names
+// both it takes.
+func TestTheHostChiefRuntimeTouchesNoAgentPlane(t *testing.T) {
+	base := func() map[string]string {
+		return map[string]string{envDatabase: "postgres://unused", envChiefRuntime: "Host", envUIPassword: "a-synthetic-operator-password",
+			envHookToken: "a-synthetic-hook-token-0123456789", envStandalone: "1"}
+	}
+	cfg, err := loadEnv(t, base())
+	if err != nil {
+		t.Fatalf("host runtime alone: %v", err)
+	}
+	if !cfg.chiefOnHost() || cfg.chiefCompose() || cfg.ConnectPort != 0 || cfg.AgentConnectURL != "" || cfg.AgentAPIURL != "" || cfg.ChiefSpecDir != "" {
+		t.Fatalf("host runtime config = onHost %v compose %v port %d connect %q api %q spec %q", cfg.chiefOnHost(), cfg.chiefCompose(),
+			cfg.ConnectPort, cfg.AgentConnectURL, cfg.AgentAPIURL, cfg.ChiefSpecDir)
+	}
+	for _, tc := range []struct {
+		k, v, want string
+	}{
+		{envChiefSpecDir, "/run/x", "configure the chief's Compose container"},
+		{envChiefClaudeToken, "x", "configure the chief's Compose container"},
+		{envChiefLLMModel, "vendor/model", "never muster's LLM proxy"},
+		{envChiefRuntime, "pod", `it takes compose (the chief in the docker compose install's ` + "`chief`" + ` container) or host`},
+	} {
+		env := base()
+		env[tc.k] = tc.v
+		if _, err := loadEnv(t, env); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s=%s: %v, want %q", tc.k, tc.v, err, tc.want)
+		}
+	}
+}
+
 // composeGroups is what composeChown recorded: path (relative to the spec
 // volume) to group id.
 var composeGroups map[string]int

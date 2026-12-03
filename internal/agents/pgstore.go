@@ -278,6 +278,21 @@ func (s *PGStore) SetModel(ctx context.Context, id int64, model string) (Agent, 
 		`UPDATE agents SET model=$2, updated_at=now() WHERE id=$1 RETURNING `+agentCols, id, model))
 }
 
+// MoveHostRow moves HOST ROW id from host from to host to (the chief on a host
+// chosen again on another machine: internal/api chief_host.go), reporting
+// whether it moved. Only a row that runs on from now, and only to another
+// host: a provisioned row (runs_on_host '') never becomes a host row here, and
+// a row already moved by a racing request is not moved again. The table's
+// CHECK keeps the shape; row-level security, the owner.
+func (s *PGStore) MoveHostRow(ctx context.Context, id int64, from, to string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agents SET runs_on_host=$3, updated_at=now()
+		WHERE id=$1 AND runs_on_host=$2 AND $2 <> '' AND $3 <> ''`, id, from, to)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SetDisplayName updates an agent's display name — the person's own name for it,
 // so its source becomes NameManual (migration 0090), which nothing automatic
 // overwrites. A blank name falls back to the agent's immutable slug (the `name`

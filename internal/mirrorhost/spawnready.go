@@ -40,6 +40,9 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 	}
 	sc := h.c.cfg.AgentSpawn
 	r := &mirror.SpawnReadiness{Unavailable: agentSpawnUnavailable(h.c.cfg), Repos: slices.Clone(sc.Repos), Scratch: sc.Enabled,
+		// The chief kind (mirror.ChiefSpawnPreface) is started where a
+		// scratch spawn is: on with -agent-spawn itself.
+		Chief:  sc.Enabled,
 		Claude: mirror.ClaudeMissing, Login: mirror.LoginUnknown}
 	if r.Repos == nil {
 		r.Repos = []string{}

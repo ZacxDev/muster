@@ -177,7 +177,9 @@ func (s *Server) homeResolve(r *http.Request, except homeExcept) (to string, tea
 	if err != nil {
 		return "", false, fmt.Errorf("agent list: %w", err)
 	}
-	if chief, ok := primaryChief(ownedBy(list, requestOwner(ctx))); ok && chief.ID != except.agent {
+	// A chief on a host is not home: its row has no chat yet (chief_host.go);
+	// its window is one of the mirrored sessions below.
+	if chief, ok := primaryChief(ownedBy(list, requestOwner(ctx))); ok && chief.ID != except.agent && chief.Provisioned() {
 		// A chief its owner turned off is not home (chief_toggle.go).
 		on, err := s.chiefOn(ctx, requestOwner(ctx), list)
 		if err != nil {

@@ -51,8 +51,11 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	// chiefRuntimeCompose is the one value MUSTER_CHIEF_RUNTIME takes.
+	// chiefRuntimeCompose and chiefRuntimeHost are the values
+	// MUSTER_CHIEF_RUNTIME takes: the chief in the Compose `chief` container,
+	// or the chief on a machine each user chooses (api chief_host.go).
 	chiefRuntimeCompose = compose.DriverName
+	chiefRuntimeHost    = "host"
 
 	// provisionerCompose is agentProvisioner()'s answer on a Compose chief. It
 	// is not a MUSTER_AGENT_PROVISIONER value (provisionerChoices does not list
@@ -92,6 +95,9 @@ const (
 // chiefCompose reports whether this server runs the Compose chief.
 func (c config) chiefCompose() bool { return c.ChiefRuntime == chiefRuntimeCompose }
 
+// chiefOnHost reports whether this server offers the chief on a host.
+func (c config) chiefOnHost() bool { return c.ChiefRuntime == chiefRuntimeHost }
+
 // applyComposeChief reads the Compose chief's variables into c and, when it is
 // on, fills in the agent plane (see the header). It runs at the end of
 // loadConfig, after every agent-plane variable was read, so it can refuse the
@@ -113,10 +119,29 @@ func (c *config) applyComposeChief(getenv func(string) string) error {
 			c.ChiefLLMModel = api.DefaultChiefLLMModel
 		}
 		return nil
+	case chiefRuntimeHost:
+		// THE CHIEF ON A HOST (docs/design/three-components.md, PR 5a): each
+		// user chooses one of their own machines under Account → Chief, and
+		// muster starts the chief there as a tmux window. It touches no agent
+		// plane, so nothing beside it is refused but the Compose container's
+		// own settings, which nothing would read.
+		if c.ChiefSpecDir != "" || c.ChiefClaudeToken != "" {
+			return fmt.Errorf("%s or %s is set with %s=%s: they configure the chief's Compose container, and the chief "+
+				"on a host uses that machine's own Claude Code login. Unset them, or set %s=%s",
+				envChiefSpecDir, envChiefClaudeToken, envChiefRuntime, chiefRuntimeHost, envChiefRuntime, chiefRuntimeCompose)
+		}
+		if c.chiefLLMOptIn() && c.ChiefLLMModel == "" {
+			c.ChiefLLMModel = api.DefaultChiefLLMModel
+		}
+		if !c.chiefLLMOptIn() && c.ChiefLLMModel != "" {
+			return fmt.Errorf("%s is set with %s=%s: the chief on a host runs on that machine's own login, never "+
+				"muster's LLM proxy. Unset it", envChiefLLMModel, envChiefRuntime, chiefRuntimeHost)
+		}
+		return nil
 	case chiefRuntimeCompose:
 	default:
-		return fmt.Errorf("invalid %s %q: the one value it takes is %s (the chief in the docker compose "+
-			"install's `chief` container)", envChiefRuntime, c.ChiefRuntime, chiefRuntimeCompose)
+		return fmt.Errorf("invalid %s %q: it takes %s (the chief in the docker compose install's `chief` container) "+
+			"or %s (the chief on a machine each user chooses)", envChiefRuntime, c.ChiefRuntime, chiefRuntimeCompose, chiefRuntimeHost)
 	}
 	if c.ChiefSpecDir == "" {
 		c.ChiefSpecDir = defaultChiefSpecDir

@@ -43,7 +43,8 @@ import (
 //     resolve to exactly one clone under this host's roots;
 //   - the RATE LIMIT is counted from the audit log, so a restart does not reset it;
 //   - the prompt must begin with one of muster's fixed prefaces
-//     (mirror.HasSpawnPreface: the chief's, or an officer instance's):
+//     (mirror.SpawnKindOf: an agent the chief starts, an officer instance's,
+//     or the chief's own):
 //     Claude Code reads a first word equal to a subcommand name as that
 //     subcommand even after `--` (measured);
 //   - every argv word is a constant or a value built here and checked against
@@ -61,7 +62,8 @@ import (
 
 // DefaultAgentSpawnRate is -agent-spawn-rate's default: 3 per 10 minutes and
 // 10 per 24 hours (its daily part equals the server's daily cap). It counts
-// the CHIEF's spawns; officer spawns have their own ceiling.
+// the CHIEF's spawns (the agents it starts, and the host chief itself);
+// officer spawns have their own ceiling.
 const DefaultAgentSpawnRate = "3/10m,10/24h"
 
 // DefaultAgentSpawnOfficerRate is -agent-spawn-officer-rate's default: the
@@ -1175,19 +1177,22 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	}
 	// 🔴 THE PREFACE: a prompt that does not begin with it could be a claude
 	// subcommand name, which `--` does not stop (measured).
-	if !mirror.HasSpawnPreface(req.Prompt) {
+	kind, ok := mirror.SpawnKindOf(req.Prompt)
+	if !ok {
 		return w, false, true, refuseSpawn(mirror.SpawnFailed, "the prompt does not begin with muster's preface")
 	}
-	officer := strings.HasPrefix(req.Prompt, mirror.OfficerSpawnPreface)
+	officer := kind == mirror.SpawnKindOfficer
 	switch {
 	case req.Scratch:
-		// 🔴 A SCRATCH SPAWN IS AN OFFICER'S, WITH NO REPOSITORY: nothing of
-		// the owner's is named, so nothing is cloned, fetched or cut. ON with
-		// -agent-spawn itself (O-B round 0, the operator's Q1): an officer with
-		// no repository starts in <agent-spawn-dir>/scratch/<dispatch>, under
-		// every path guard below and trustSpawnedWorktree's.
-		if !officer {
-			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance starts with no repository")
+		// 🔴 A SCRATCH SPAWN IS AN OFFICER'S OR THE CHIEF'S, WITH NO
+		// REPOSITORY: nothing of the owner's is named, so nothing is cloned,
+		// fetched or cut. ON with -agent-spawn itself (O-B round 0, the
+		// operator's Q1): an officer with no repository, or the owner's chief
+		// (docs/design/three-components.md, "The chief on a host"), starts in
+		// <agent-spawn-dir>/scratch/<dispatch>, under every path guard below
+		// and trustSpawnedWorktree's. An agent the chief starts never does.
+		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief {
+			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository")
 		}
 		if req.Repo != "" || req.Base != "" || req.Clone != "" || req.Runtime != mirror.SpawnRuntimeClaude {
 			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)")

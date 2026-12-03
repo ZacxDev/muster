@@ -43,7 +43,7 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 		code   string
 		detail string
 	}{
-		{"a chief's prompt", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance starts with no repository"},
+		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository"},
 		{"a scratch spawn naming a repo", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Repo = "acme/widgets"; return r }(),
 			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
 		{"a scratch spawn naming a base", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Base = "main"; return r }(),
@@ -63,14 +63,72 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 			}
 		})
 	}
-	u := newSpawnUnit(t)
-	u.c.cfg.AgentSpawn.Repos = nil
-	_, e := u.spawn(t, 72, scratchReq(officerPrompt))
-	if e == nil || e.code != mirror.SpawnUnavailable || e.detail != "no tmux server" {
-		t.Fatalf("control: an officer's scratch spawn on a plain -agent-spawn host was refused %+v; want it to get as far as tmux (no tmux server)", e)
+	// The controls: an officer's scratch spawn, and THE CHIEF's own (three
+	// components, PR 5a), each get as far as tmux on a host with no allow-list.
+	for _, prompt := range []string{officerPrompt, chiefPrompt} {
+		u := newSpawnUnit(t)
+		u.c.cfg.AgentSpawn.Repos = nil
+		_, e := u.spawn(t, 72, scratchReq(prompt))
+		if e == nil || e.code != mirror.SpawnUnavailable || e.detail != "no tmux server" {
+			t.Fatalf("control: a scratch spawn (%.40q) on a plain -agent-spawn host was refused %+v; want it to get as far as tmux (no tmux server)", prompt, e)
+		}
+		if n := u.gitCalls(); n != 0 {
+			t.Fatalf("control: a scratch spawn ran git %d times", n)
+		}
 	}
-	if n := u.gitCalls(); n != 0 {
-		t.Fatalf("control: a scratch spawn ran git %d times", n)
+}
+
+// chiefPrompt is the host chief's first message (three components, PR 5a).
+const chiefPrompt = mirror.ChiefSpawnPreface + ".\n\nYou are chief"
+
+// TestTheHostChiefsSpawnCountsAgainstTheChiefsRate: the host chief's own
+// spawn is the chief's, not an officer's: a spent -agent-spawn-rate refuses
+// it, a spent officers' ceiling does not, and its admission line says
+// officer false.
+func TestTheHostChiefsSpawnCountsAgainstTheChiefsRate(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name            string
+		chief, officers int
+		want            string
+	}{
+		{"the chief's limit spent", 3, 0, "rate limited: 3 spawns in the last 10 minutes"},
+		{"the officers' ceiling spent", 0, 2, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := newSpawnUnit(t)
+			u.c.cfg.AgentSpawn.OfficerRate = "2/10m"
+			u.c.cfg.AgentSpawn.Now = func() time.Time { return now }
+			for i := 0; i < c.chief; i++ {
+				if err := appendAudit(u.log, spawnAuditAdmit{At: now.Add(-time.Minute), Kind: "admit", Dispatch: int64(10 + i)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < c.officers; i++ {
+				if err := appendAudit(u.log, spawnAuditAdmit{At: now.Add(-time.Minute), Kind: "admit", Dispatch: int64(20 + i), Officer: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, e := u.spawn(t, 46, scratchReq(chiefPrompt))
+			if c.want != "" {
+				if e == nil || e.code != mirror.SpawnUnavailable || e.detail != c.want {
+					t.Fatalf("refusal %+v; want unavailable %q", e, c.want)
+				}
+				return
+			}
+			if e == nil || e.detail != "no tmux server" {
+				t.Fatalf("refusal %+v; want it admitted and refused only at tmux", e)
+			}
+			var last map[string]any
+			for _, l := range u.auditLines(t) {
+				if l["kind"] == "admit" && l["dispatch"] == float64(46) {
+					last = l
+				}
+			}
+			if flag, ok := last["officer"].(bool); last == nil || !ok || flag {
+				t.Fatalf("the chief's admission line %v; want officer false", last)
+			}
+		})
 	}
 }
 
@@ -213,7 +271,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 			u.c.cfg.AgentSpawn.Repos = []string{"acme/widgets", "acme/*"}
 			h := &hostSide{c: u.c, ctx: context.Background(), version: 2}
 			r := h.spawnReadiness()
-			if r == nil || r.Claude != c.claude || r.Login != c.login || !r.Scratch || !slices.Equal(r.Repos, []string{"acme/widgets", "acme/*"}) {
+			if r == nil || r.Claude != c.claude || r.Login != c.login || !r.Scratch || !r.Chief || !slices.Equal(r.Repos, []string{"acme/widgets", "acme/*"}) {
 				t.Fatalf("readiness %+v; want claude %s, login %s, scratch spawns offered (every -agent-spawn host), the allow-list", r, c.claude, c.login)
 			}
 			if c.claude == mirror.ClaudeMissing && !strings.Contains(r.ClaudeDetail, "-claude-path") {
@@ -244,7 +302,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 	}
 	u = newSpawnUnit(t)
 	u.c.cfg.AgentSpawn.Enabled, u.c.cfg.AgentSpawn.ClaudeBin = false, counting
-	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Login != mirror.LoginUnknown {
+	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Chief || r.Login != mirror.LoginUnknown {
 		t.Fatalf("a host with spawn off advertised %+v", r)
 	}
 	if n := ran(); n != 0 {

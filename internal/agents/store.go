@@ -101,8 +101,9 @@ type Agent struct {
 	// against took effect (internal/focus DriftOffer's since).
 	DisplayNameAt time.Time `json:"-"`
 	// RunsOnHost is the mirror host a HOST OFFICER INSTANCE's row stands for
-	// (migration 0125, docs/design/officers-on-hosts.md); "" for every other
-	// agent. Such a row is never provisioned: see Provisioned.
+	// (migration 0125, docs/design/officers-on-hosts.md), or a HOST CHIEF's
+	// (docs/design/three-components.md, PR 5a); "" for every other agent.
+	// Such a row is never provisioned: see Provisioned.
 	RunsOnHost string `json:"runsOnHost,omitempty"`
 	Repo       string `json:"repo"` // owner/name
 	RepoBranch string `json:"repoBranch"`

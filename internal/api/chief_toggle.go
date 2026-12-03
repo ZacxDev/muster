@@ -210,7 +210,17 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	if owner > 0 && s.ext.ComposeChief != nil && !composeChiefOwner(owner) {
 		return head + state("unavailable", ComposeChiefNotYours) + `</section>`
 	}
+	// The chief on a host (chief_host.go): which machine, with
+	// MUSTER_CHIEF_RUNTIME=host only ("" otherwise).
+	hostBlock := s.accountChiefHostBlock(r, owner)
+	hostNotice := ""
+	if hostBlock != "" {
+		hostNotice = accountChiefHostNotice(r.URL.Query().Get("chief"))
+	}
 	if owner <= 0 || !s.chiefToggleAvailable(owner, list) {
+		if hostBlock != "" {
+			return head + hostNotice + hostBlock + `</section>`
+		}
 		return head + chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
 	}
 	notice := ""
@@ -247,9 +257,9 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 		details = s.composeChiefDetails(ctx, owner, chief, has, on)
 	}
 	if on {
-		return head + notice + state("on", "On.") + details + form(false, "Turn the chief off") + `</section>`
+		return head + notice + hostNotice + state("on", "On.") + details + hostBlock + form(false, "Turn the chief off") + `</section>`
 	}
-	return head + notice + state("off", "Off.") + details + form(true, "Turn the chief on") + `</section>`
+	return head + notice + hostNotice + state("off", "Off.") + details + hostBlock + form(true, "Turn the chief on") + `</section>`
 }
 
 // chiefSwitchLock is owner's switch lock: every POST /account/chief of one
@@ -349,7 +359,9 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case on:
-		if s.ext.Provisioner != nil {
+		// A chief on a host (chief_host.go) has no instance to start: its
+		// row is never the provisioner's, which would refuse it.
+		if s.ext.Provisioner != nil && chief.Provisioned() {
 			if err := s.ext.Provisioner.Start(opCtx, chief.ID); err != nil {
 				s.logger.Printf("chief: owner %d: start %d: %v (left off)", owner, chief.ID, err)
 				back("startfailed")
@@ -363,7 +375,7 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 		if !save() {
 			return
 		}
-		if has && s.ext.Provisioner != nil {
+		if has && s.ext.Provisioner != nil && chief.Provisioned() {
 			if err := s.ext.Provisioner.Stop(opCtx, chief.ID); err != nil {
 				s.logger.Printf("chief: owner %d: stop %d: %v (off, still running)", owner, chief.ID, err)
 				s.agentChangedFor(owner, chief.Name)
