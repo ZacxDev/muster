@@ -419,7 +419,7 @@ func postDraftToolDef() agents.ToolDef {
 			"contact": strProp("For a like or a reply whose target is not one of the person's recorded engagements: the person's handle."),
 			"reason":  strProp("Your one-line reason (at most 200 characters): required for a follow and a like, shown on your owner's outreach batch."),
 			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefsWidest,
-				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
+				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine — or, for an image or video attached to a task YOU filed, task-<task id>/<attachment id> (its task.done item lists them), which muster serves to the plugin. At most %d (%d on venues %s and %s).",
 					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
 			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
@@ -507,6 +507,11 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	replyContext, err := plugins.DecodeReplyContext(in.Context)
 	if err != nil {
 		return toolErr("%s", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
+	}
+	// A task's file named as a medium (task-<task>/<attachment>) must be an
+	// image or video on a task THIS officer filed (officer_task_media.go).
+	if why := s.officerTaskMediaRefusal(s.officerPrincipal(ctx, o.Owner), o, in.Media); why != "" {
+		return toolErr("%s", why)
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
 		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,

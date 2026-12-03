@@ -95,3 +95,21 @@ func TestTheTaskDoneKindHasPlainWords(t *testing.T) {
 		t.Fatalf("ItemKindWords(task.done) = %q", got)
 	}
 }
+
+// TestAPostingOfficersKickoffNamesItsTasksFilesAsMedia: an officer whose type
+// grants outbound drafts is told its own tasks' images and videos are media
+// (task-<task_id>/<attachment id>) and that its owner still approves; one
+// without the grant is not.
+func TestAPostingOfficersKickoffNamesItsTasksFilesAsMedia(t *testing.T) {
+	builtins, _ := taskOfficers(t)
+	want := "The images and videos attached to a task you filed are media you may post: name one in officer_post_draft's media as " +
+		"task-<task_id>/<attachment id> (the task.done item lists each file's id). Only your own tasks' files; your owner still approves every draft."
+	for _, o := range builtins {
+		if got := officers.KickoffTextWith(o, 1, officers.KickoffGrants{OutboundDrafts: true}); !strings.Contains(got, want) {
+			t.Errorf("%s (tier %q, %s) granted outbound drafts: the kickoff lacks the media line", o.ID, o.Tier, o.RuntimeKind())
+		}
+		if got := officers.KickoffTextWith(o, 1, officers.KickoffGrants{}); strings.Contains(got, "task-<task_id>/<attachment id>") {
+			t.Errorf("%s without the grant is told about task media", o.ID)
+		}
+	}
+}
