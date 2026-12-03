@@ -15,8 +15,9 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/fence"
-	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // AN OFFICER HANDS ITS TASK TO THE CHIEF (officer_task_handoff.go, migration
@@ -564,5 +565,129 @@ func TestAnOfficersTaskIsNeverMergedAway(t *testing.T) {
 	}
 	if rec := form(mine, other); rec.Code >= 400 {
 		t.Fatalf("control: merging another task INTO the officer's: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// reservationOf is the detail of the owner's newest chief-dispatch
+// reservation on task id.
+func (f *hostFixture) reservationOf(t *testing.T, id int64) map[string]any {
+	t.Helper()
+	var raw []byte
+	if err := f.pool.QueryRow(f.asOwner, `SELECT detail FROM audit_log WHERE action = $1 AND object = $2 AND user_id = $3 ORDER BY id DESC LIMIT 1`,
+		plugins.ActionChiefDispatch, plugins.NoteObject(id), f.owner).Scan(&raw); err != nil {
+		t.Fatalf("the reservation on task %d: %v", id, err)
+	}
+	var d map[string]any
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// TestTheOwnersTapStartsAnOfficersTask: the positive half of the rule, for
+// each target. agent_dispatch on a task an officer filed raises the approval
+// card and reserves nothing; the owner taps Approve; the chief's next call
+// (same key, a turn the owner did not type) starts the agent on that task, and
+// the reservation names the hold the card was filed for and the card tapped.
+// A rule that never let the tap through would leave every officer's task
+// stuck on its card; this is the test that goes red then.
+func TestTheOwnersTapStartsAnOfficersTask(t *testing.T) {
+	for _, target := range []string{"pod", "host"} {
+		t.Run(target, func(t *testing.T) {
+			f := newApprovalFixture(t)
+			n := f.officerNote(t, "officer-task-fixture tap "+target)
+			key := "officer-tap-" + target
+			args := map[string]any{"target": "pod/claude-code", "prompt": apBrief, "task_id": n.ID, "request_key": key}
+			if target == "host" {
+				args = apCall("host/host-bravo/claude", apWidgets, key)
+				args["task_id"] = n.ID
+			}
+			f.untypedTurn(t)
+			before := f.allReservations(t)
+			if text := f.callRaw(f.chief, agentDispatchTool, args); !strings.Contains(text, `"blanks":["approve"]`) || f.allReservations(t) != before {
+				t.Fatalf("before the tap: %s; want the approval card and nothing reserved", text)
+			}
+			hold, err := f.plugins.CardHoldByKey(f.asOwner, key)
+			if err != nil || !hold.Open() {
+				t.Fatalf("the card's hold: %+v %v", hold, err)
+			}
+			card := f.newestCard(t)
+			f.tap(t, card.ID, approveLabel, authz.ViaSession)
+			f.untypedTurn(t)
+			out := f.callRaw(f.chief, agentDispatchTool, args)
+			if target == "pod" {
+				var started struct {
+					AgentID int64 `json:"agent_id"`
+				}
+				if err := json.Unmarshal([]byte(out), &started); err != nil || started.AgentID <= 0 {
+					t.Fatalf("after the tap: %s; want an agent started", out)
+				}
+				a, err := f.srv.ext.Agents.Get(f.asOwner, started.AgentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if a.NoteID == nil || *a.NoteID != n.ID {
+					t.Fatalf("the agent's task: %v; want %d", a.NoteID, n.ID)
+				}
+			} else {
+				r := f.row(t, hostDispatchIDOf(t, out))
+				if r.HeldID != hold.ID || r.TaskID != n.ID || r.Host != "host-bravo" {
+					t.Fatalf("the host start: %+v; want held %s on task %d", r, hold.ID, n.ID)
+				}
+				if calls := f.m.spawnCalls(); len(calls) != 1 {
+					t.Fatalf("spawn calls %d; want 1", len(calls))
+				}
+			}
+			d := f.reservationOf(t, n.ID)
+			if d[plugins.DetailHeld] != hold.ID || d["approved_on_card"] != float64(card.ID) {
+				t.Fatalf("the reservation %v; want it to name hold %s and card %d", d, hold.ID, card.ID)
+			}
+			if f.allReservations(t) != before+1 {
+				t.Fatalf("reservations %d; want %d", f.allReservations(t), before+1)
+			}
+		})
+	}
+}
+
+// TestAHostCardTapDoesNotApproveAnOfficersTask: on a host target only the
+// APPROVAL card's tap counts. A hold filed in the owner's typed turn on an
+// ordinary task carries the host card alone; if the task is an officer's by
+// the time that host card is tapped, the completing call raises the approval
+// card and starts nothing (the host chosen, the request not approved).
+// CONTROL: the same sequence on a task that stays ordinary starts.
+func TestAHostCardTapDoesNotApproveAnOfficersTask(t *testing.T) {
+	for _, flip := range []bool{false, true} {
+		t.Run(strconv.FormatBool(flip), func(t *testing.T) {
+			f := newHostFixture(t)
+			n := f.task(t, "officer-task-fixture hostcard")
+			key := "officer-hostcard-" + strconv.FormatBool(flip)
+			f.ownerTurn(t, f.chief, f.owner, "Start a mirrored agent with Claude on that task.")
+			held := hostCall("host/?/claude", key, true)
+			held["task_id"] = n.ID
+			if text := f.callRaw(f.chief, agentDispatchTool, held); !strings.Contains(text, `"blanks":["host"]`) {
+				t.Fatalf("the typed-turn hold: %s; want the host card alone", text)
+			}
+			card := f.newestCard(t)
+			if flip {
+				if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE notes SET created_by = 'officer:marketing:example' WHERE id = $1`, n.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.say(t, f.chief, "muster: your owner answered attention #"+strconv.FormatInt(card.ID, 10))
+			f.tap(t, card.ID, "host-charlie", authz.ViaSession)
+			complete := hostCall("host/host-charlie/claude", key, false)
+			complete["task_id"] = n.ID
+			before := f.allReservations(t)
+			out := f.callRaw(f.chief, agentDispatchTool, complete)
+			if !flip {
+				if r := f.row(t, hostDispatchIDOf(t, out)); r.TaskID != n.ID {
+					t.Fatalf("control: %+v", r)
+				}
+				return
+			}
+			if !strings.Contains(out, `"blanks":["approve"]`) || f.allReservations(t) != before || len(f.m.spawnCalls()) != 0 {
+				t.Fatalf("a host card's tap on an officer's task: %s; want the approval card, nothing reserved or spawned", out)
+			}
+		})
 	}
 }

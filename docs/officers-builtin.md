@@ -861,10 +861,20 @@ officer may hand it to its owner's **chief**:
   it. Every door with no card — a session's `dispatch_request` and its
   approval, a plugin's autostart — is refused on an officer's task, and the
   task cannot be merged away into another (it is never the loser).
-  ⚠ The limit: this binds starts **on the task**. An agent the owner starts
-  with no task and a free-form instruction they typed (`owner_asked`, no
-  `task_id`) is their explicit request and still starts as before, as does
-  an agent the owner creates with their own token (`POST /api/agents`).
+  ⚠ The limit: this binds starts **on the task** made by the chief or a
+  session. Three doors are a person's own and are outside it: an agent the
+  owner starts with no task and a free-form instruction they typed
+  (`owner_asked`, no `task_id`); an agent the owner creates with their own
+  token (`POST /api/agents`); and **Start** on an agent's page
+  (`POST /agents/{id}/start`), which brings a stopped agent back up — on an
+  officer's task too, if that is the task it was working. Start needs a
+  browser session and a fresh sign-in, so only the agent's owner (for a
+  team's agent, a manager of the team) can use it, never the chief, a
+  session or an officer.
+  Nor does the rule see a request that is not linked to the task: a
+  session's `dispatch_request` with **no** `task_id`, approved with
+  `dispatch_approve`, whose prompt merely points at an officer's task, is a
+  task-less start and is not refused.
 
 ### People and outreach
 

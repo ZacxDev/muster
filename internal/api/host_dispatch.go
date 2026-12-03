@@ -1060,8 +1060,11 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			return errTaskDispatch(why)
 		}
 		task = n
-		// The officer rule, decided from THIS read under the lock.
-		if err := officerStartRule(n, byTap, in.RequestKey); err != nil {
+		// The officer rule, decided from THIS read under the lock. Only the
+		// tap of an APPROVAL card counts (approved, the pod's approvedByTap):
+		// a host, model or clone card's tap, or a hold filed in a typed turn,
+		// chose a blank and approved nothing.
+		if err := officerStartRule(n, approved, in.RequestKey); err != nil {
 			return err
 		}
 		if needCard {

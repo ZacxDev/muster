@@ -188,6 +188,11 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 		if cur.Repo != "" && !strings.EqualFold(cur.Repo, cfg.Repo) {
 			return errTaskDispatch(fmt.Sprintf(autostartTaskRepo, cur.Repo, cfg.Repo))
 		}
+		// viaCard false: an officer's task would be refused here (decision B).
+		// A SAFETY NET, UNREACHABLE TODAY: auto-start runs only on a task the
+		// plugin door has just CREATED (plugin_tasks.go), whose created_by is
+		// that plugin's (notes.CreatedByPlugin), never an officer's — so no
+		// test reaches this branch with an officer's task.
 		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, cur, false); err != nil {
 			return err
 		} else if why != "" {
