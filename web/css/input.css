@@ -954,14 +954,22 @@ details[data-stepup-details][open] > summary .asks-chevron {
   overflow-x: clip;
 }
 /*
- * 🔴 THE DOCUMENT SCROLLS THE FEED, SO A PANEL MUST NOT BE A SCROLLER. A tab
- * panel (ui.TabsSelected) is overflow-y:auto + overscroll-behavior:contain;
- * on this page it never overflows (it grows with the document), and Chromium
- * still treated it as a scroll container whose overscroll is contained: a
- * vertical touch drag that began on a card scrolled NOTHING — measured on
- * origin/main too, with CDP touch at 390x844 (e2e/tests/asks-feed.spec.ts).
+ * 🔴 WHERE THE DOCUMENT SCROLLS THE PANELS, A PANEL MUST NOT BE A SCROLLER. A
+ * tab panel (ui.TabsChosen) is overflow-y:auto + overscroll-behavior:contain,
+ * for tabs in a fixed-height box (the session panel's). On a page whose panels
+ * sit in document flow it never overflows (it grows with the document), and
+ * Chromium still treated it as a scroll container whose overscroll is
+ * contained: a vertical touch drag that began on a card scrolled NOTHING —
+ * measured with CDP touch on the Asks page at 390x844
+ * (e2e/tests/asks-feed.spec.ts); an officer's page, every tab, at a phone and
+ * a tablet in landscape, is measured by e2e/tests/officer-page-scroll.spec.ts
+ * (with the rule overridden as its negative control).
+ * Every in-flow tab page marks its panels' parent ui.TabsInFlowAttr (the Asks
+ * page's feed, an officer's page); the session panel's does NOT, its panels
+ * scroll inside the panel. Keyed on that marker, not on data-tab-swipe, which
+ * the session panel carries too.
  */
-[data-asks-swipe] > [role="tabpanel"] {
+[data-tabs-in-flow] > [role="tabpanel"] {
   overflow: visible;
   overscroll-behavior: auto;
 }

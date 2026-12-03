@@ -685,6 +685,9 @@ export const pagesDisplayConnectPort = port + 676;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;
+// tests/officer-page-scroll.spec.ts: a touch drag scrolls an officer's page
+// on every tab — its own server, plugins on (+680: clear of the blocks above).
+export const officerPageScrollPort = port + 680;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
