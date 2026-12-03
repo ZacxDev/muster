@@ -14,6 +14,8 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // ---------------------------------------------------------------------------
@@ -49,9 +51,14 @@ import (
 // 🔴 WHAT IT IS NOT. Like a host officer's, the binding is a selector bound to
 // muster's record, not a credential: another process of that machine's user
 // can type into the chief's window, or name its session and window in a call
-// to the host's loopback MCP endpoint, and so act as the chief. The design
-// accepts this ("the new exposure is the machine"): choose a machine whose
-// user you would let run the chief. The chief's window is NOT its owner's
+// to the host's loopback MCP endpoint, and so act as the chief — and so can
+// anyone holding that host's mirror token who learns the chief's Claude
+// session id, from anywhere. By OPERATOR DECISION (round 0's Q1) the chosen
+// machine is the trust boundary: no step-up per chief tool
+// (hostChiefStepUpExempt classifies every one), and choosing the machine
+// takes a fresh sign-in instead (chiefHostGate, the join approval's gate;
+// Q2). Choosing it again while the chief runs there starts nothing
+// (hostChiefRunning). The chief's window is NOT its owner's
 // session: it carries a dispatch tag, so the owner-authority tools of the
 // mirror door (attention_answer, the decide tools, agent_destroy …) refuse it
 // (ownersOwnSession), as they refuse every window muster started.
@@ -93,6 +100,7 @@ const (
 var (
 	errHostChiefContainer = errors.New("you already have a chief that runs in a container")
 	errHostChiefMoved     = errors.New("your chief already runs on another machine")
+	errHostChiefNotOwn    = errors.New("an agent row of the chief's name is not yours")
 )
 
 // ErrChiefOnHost reports that the owner's chief runs on a host, where muster
@@ -108,9 +116,10 @@ func (s *Server) hostChiefOn() bool {
 }
 
 // hostChiefReadyRefusal is why owner's host v cannot run the chief, or "": it
-// must be connected, start claude (-interactive -agent-spawn, claude found),
-// start a scratch spawn (a current muster-mirror) and close windows (so a
-// later restart can).
+// must be connected, start claude (-interactive -agent-spawn, claude found)
+// and start a scratch spawn (a current muster-mirror). Closing windows is not
+// asked for: nothing in 5a closes the chief's window (choosing again while it
+// runs is refused, hostChiefRunning); the restart that will is 5b's.
 func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 	switch {
 	case !online:
@@ -120,8 +129,6 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 			return why
 		}
 		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
-	case !v.AgentClose:
-		return "its muster-mirror does not close windows (an older build)"
 	}
 	return hostReadyRefusal(v, "", false)
 }
@@ -146,6 +153,11 @@ func (s *Server) ensureHostChiefRow(ctx context.Context, owner int64, host strin
 	name := agents.ChiefNameFor(owner)
 	if a, err := s.ext.Agents.GetByName(ctx, name); err == nil {
 		switch {
+		// 🔴 OWN ROWS ONLY: under row-level security a member also reads
+		// their teams' agents; a row of that name that is not owner's is
+		// never adopted (agents.name is global, so this is a backstop).
+		case a.OwnerID != owner:
+			return agents.Agent{}, errHostChiefNotOwn
 		case a.Provisioned():
 			return agents.Agent{}, errHostChiefContainer
 		case a.RunsOnHost != host:
@@ -315,9 +327,10 @@ func (s *Server) hostChiefCallContext(ctx context.Context, a agents.Agent) (cont
 // (toolsFor's chief-only MCP subset — off with the chief turned off), when
 // host is the principal's chosen host and its chief row runs there; nil
 // otherwise. tools/list carries no session, so every session of that host is
-// listed them; the CALL binds (hostChiefMirrorTool). A name the door already
-// lists itself is left to the door.
-func (s *Server) hostChiefToolDefs(ctx context.Context, host string, door []agents.ToolDef) []agents.ToolDef {
+// listed them; the CALL binds (hostChiefMirrorTool). No chief-only name is a
+// mirror door tool (TestBothDoorsListTheSameChiefTools asserts the two sets
+// are disjoint).
+func (s *Server) hostChiefToolDefs(ctx context.Context, host string) []agents.ToolDef {
 	a, _, ok := s.hostChiefOf(ctx, host)
 	if !ok {
 		return nil
@@ -326,13 +339,9 @@ func (s *Server) hostChiefToolDefs(ctx context.Context, host string, door []agen
 	if !ok {
 		return nil
 	}
-	listed := map[string]bool{}
-	for _, d := range door {
-		listed[d.Name] = true
-	}
 	var out []agents.ToolDef
 	for _, t := range s.toolsFor(cctx, a) {
-		if t.mcp && t.chiefOnly && !listed[t.def.Name] {
+		if t.mcp && t.chiefOnly {
 			out = append(out, t.def)
 		}
 	}
@@ -342,13 +351,15 @@ func (s *Server) hostChiefToolDefs(ctx context.Context, host string, door []agen
 // hostChiefMirrorTool is the mirror door's routing for a chief-only tool (the
 // registry's chiefOnly axis), run on EVERY call: served, as the chief's row
 // through dispatchAgentTool, only to the owner's host chief
-// (hostChiefCaller); refused to every other caller. ok false: not a chief-only
-// name, or one the door serves itself — the door routes it as before.
+// (hostChiefCaller); refused to every other caller. ok false: not a
+// chief-only name — the door routes it as before.
+//
+// 🔴 NO STEP-UP PER CALL, BY OPERATOR DECISION (three components PR 5a, round
+// 0's Q1): the chosen machine is the trust boundary, as a machine whose join
+// the owner approved already is. Every name this serves is classified so in
+// hostChiefStepUpExempt (host_stepup.go), which a test holds to the registry.
 func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool, c toolCaller, name, arguments string) (string, bool) {
-	// ⚠ mirrorDoorTool is an INVARIANT GUARD: no chief-only name is a mirror
-	// door tool today (TestBothDoorsListTheSameChiefTools asserts it). It keeps
-	// a future overlap from taking a tool away from every other session.
-	if chiefOnly, _ := s.toolAxis(name); !chiefOnly || s.mirrorDoorTool(name) {
+	if chiefOnly, _ := s.toolAxis(name); !chiefOnly {
 		return "", false
 	}
 	if team {
@@ -365,22 +376,53 @@ func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool
 	return s.dispatchAgentTool(cctx, a, name, arguments), true
 }
 
-// mirrorDoorTool reports whether the mirror door lists name itself
-// (mirrorTools).
-func (s *Server) mirrorDoorTool(name string) bool {
-	for _, d := range s.mirrorTools() {
-		if d.Name == name {
-			return true
-		}
+// hostChiefRunning reports whether owner's recorded chief spawn on host is up
+// now, by the host officers' own rule (hostSpawnUp): its recorded window is
+// listed by the host, or it still waits for the host's reply inside
+// hostPendingCountdown. A refused spawn, or a window gone, is not.
+func (s *Server) hostChiefRunning(ctx context.Context, owner int64, host string) (bool, error) {
+	rec, err := s.ext.ChiefHost.HostChief(ctx, owner)
+	if err != nil {
+		return false, err
 	}
-	return false
+	if rec.Host != host || rec.SpawnID <= 0 {
+		return false, nil
+	}
+	v, _ := s.officerHostView(ctx, host)
+	return hostSpawnUp(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session,
+		Refusal: rec.Refusal, CreatedAt: rec.SpawnedAt}, v.Windows, s.now()), nil
 }
 
 // --- Account → Chief: Runs on --------------------------------------------------
 
+// The Runs on gate's words (chiefHostGate). The boundary sentence is the
+// block's, the docs' and the PR's: choosing a machine trusts it.
+const (
+	ChiefHostStepUp = "Choosing the machine your chief runs on needs a recent sign-in. Confirm it's you, then choose it again."
+	// ChiefHostBoundary is what choosing a machine trusts, said plainly
+	// (operator decision, round 0's Q1).
+	ChiefHostBoundary = "The chief there runs as that machine's user and can reach what that user can. Its chief tools are not confirmed again per call: " +
+		"any program of that user can type into its window and act as the chief, and so can anyone holding that machine's muster token who learns the chief's Claude session id."
+)
+
+// ChiefHostStepUpWhy is the confirm dialog's sentence for the Runs on form.
+func ChiefHostStepUpWhy() string {
+	return "Choosing the machine your chief runs on needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+// chiefHostGate is the Runs on form's step-up (stepup_gate.go's ledger): the
+// SAME gate as approving a machine's join (hostJoinApproveGate) — a password
+// or passkey proof by this browser within stepup.Window(). A refused plain
+// form gets the Account page again, saying why, with its dialog.
+var chiefHostGate = freshGate{route: "POST " + accountChiefHostPath, refusal: ChiefHostStepUp, why: ChiefHostStepUpWhy,
+	page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+		s.renderAccountPage(w, r, http.StatusForbidden, msg)
+	}}
+
 // accountChiefHostBlock is the Account page's Runs on block: the machine
 // chosen and what its spawn record says, and the form that chooses one.
-func (s *Server) accountChiefHostBlock(ctx context.Context, owner int64) string {
+func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
+	ctx := r.Context()
 	if !s.hostChiefOn() || owner <= 0 {
 		return ""
 	}
@@ -420,7 +462,11 @@ func (s *Server) accountChiefHostBlock(ctx context.Context, owner int64) string 
 		opts.WriteString(`<option value="` + html.EscapeString(c.Host) + `"` + sel + `>` + html.EscapeString(c.Host) + `</option>`)
 	}
 	if opts.Len() > 0 {
-		b.WriteString(`<form method="POST" action="` + accountChiefHostPath + `" class="flex gap-2">
+		// 🔴 A FRESH SIGN-IN (chiefHostGate, the join approval's gate): the
+		// form asks "Confirm it's you" before it submits on a stale sign-in,
+		// with its own sentence.
+		b.WriteString(`<form method="POST" action="` + accountChiefHostPath + `" class="flex gap-2" id="chief-host-form" data-step-up-form data-step-up-why="` +
+			html.EscapeString(ChiefHostStepUpWhy()) + `">
 <select name="host" id="chief-host-select" class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>
 <button type="submit" id="chief-host-start" class="press min-h-[44px] rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Start the chief there</button></form>
 `)
@@ -432,9 +478,15 @@ func (s *Server) accountChiefHostBlock(ctx context.Context, owner int64) string 
 		b.WriteString(`<p class="text-sm text-fg2">Not offered: ` + strings.Join(notReady, "; ") + `.</p>
 `)
 	}
-	b.WriteString(`<p class="text-sm text-fg2">The chief there runs as that machine's user and can reach what that user can. Any program of that user can type into its window and act as the chief.</p>
+	b.WriteString(`<p class="text-sm text-fg2" id="chief-host-boundary">` + html.EscapeString(ChiefHostBoundary) + `</p>
 </div>
 `)
+	// The page's one "Confirm it's you" dialog: the Devices section draws it
+	// when it is served (accountDevicesSection); otherwise it is drawn here.
+	// Each form names its own gate (data-step-up-why).
+	if s.ext.Devices == nil {
+		b.WriteString(s.stepUpFormsHTML(r, ChiefHostStepUpWhy()))
+	}
 	return b.String()
 }
 
@@ -446,6 +498,7 @@ func accountChiefHostNotice(code string) string {
 		"hostcontainer": "You already have a chief that runs in a container. It was not moved.",
 		"hostmoved":     "Your chief already runs on another machine. Moving it is not supported yet. Nothing was changed.",
 		"hostfailed":    "The chief could not be started there. Try again.",
+		"hostrunning":   "Your chief already runs on that machine, or is starting there. Nothing was changed: to start it again, close its window there first.",
 	}[code]
 	if msg == "" {
 		return ""
@@ -504,6 +557,18 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 	case err != nil:
 		s.logger.Printf("chief: owner %d: %v", owner, err)
 		back("hostfailed")
+		return
+	}
+	// 🔴 NEVER A SECOND CHIEF WINDOW: while the recorded spawn is up on that
+	// host (its window listed, or its reply still awaited), choosing again
+	// starts nothing.
+	switch running, err := s.hostChiefRunning(ctx, owner, host); {
+	case err != nil:
+		s.logger.Printf("chief: owner %d: read the chief's spawn: %v", owner, err)
+		back("hostfailed")
+		return
+	case running:
+		back("hostrunning")
 		return
 	}
 	if _, err := s.startHostChief(ctx, owner, host); err != nil {

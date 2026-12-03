@@ -542,8 +542,7 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 		if !team {
 			rctx := r.Context()
 			tools = func() []agents.ToolDef {
-				door := s.mirrorTools()
-				return append(door, s.hostChiefToolDefs(rctx, t.Host, door)...)
+				return append(s.mirrorTools(), s.hostChiefToolDefs(rctx, t.Host)...)
 			}
 		}
 	}

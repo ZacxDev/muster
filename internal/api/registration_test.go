@@ -23,6 +23,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ccfailover"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
@@ -143,6 +144,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		FocusRetention:    time.Hour,
 		Suggest:           &suggest.Engine{},
 		ChiefPrefs:        &memChiefPrefs{},
+		ChiefHost:         chiefpref.NewMemHost(),
 		NotifyPrefs:       &memNotifyPrefs{},
 		Branding:          &memBranding{},
 		ChiefNudge:        &ChiefNudges{},

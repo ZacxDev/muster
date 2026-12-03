@@ -553,6 +553,13 @@ const (
 const AccountSharedPasswordLine = `<p class="text-sm text-fg2" id="account-who">Signed in with the shared password.</p>`
 
 func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
+	s.renderAccountPage(w, r, http.StatusOK, "")
+}
+
+// renderAccountPage draws the Account page with status, and problem — a
+// refusal a gated form on it was answered with (chiefHostGate) — as an alert
+// at its top ("" for none).
+func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	// Who is signed in, in words: the shared password on a password server
 	// (the jargon audit's F079: it said "Signed in as the operator
 	// password"), else the user's email.
@@ -604,7 +611,10 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 			resetNote += s.resetSignalNode(w, r)
 		}
 	}
-	s.writeNavDocument(w, r, http.StatusOK, "Account", ui.NavAccount, false, `<div class="flex flex-col gap-4"><section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	if problem != "" {
+		resetNote = `<p class="text-sm font-semibold text-fg" role="alert" id="account-problem">` + html.EscapeString(problem) + `</p>` + resetNote
+	}
+	s.writeNavDocument(w, r, status, "Account", ui.NavAccount, false, `<div class="flex flex-col gap-4"><section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">Account</h1>
 `+resetNote+`
 `+signedIn+`

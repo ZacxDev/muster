@@ -244,10 +244,26 @@ With `MUSTER_CHIEF_RUNTIME=host` the chief can run on one of your own
 machines instead of a container: Account → Chief → **Runs on** lists your
 connected machines that can start it, and **Start the chief there** opens it
 as a Claude Code window in that machine's `agents` tmux session, in a scratch
-directory, on that machine's own Claude Code login. Its chief tools are served
-to that one window, through the machine's MCP endpoint. It runs as that
-machine's user, so choose a machine whose user you would let run the chief:
-any program of that user can type into its window and act as it.
+directory, on that machine's own Claude Code login. Choosing a machine needs
+a recent sign-in ("Confirm it's you"), as approving a machine's join does.
+While the chief's window is there (or still starting), choosing again starts
+nothing: close its window there first.
+
+**The machine you choose is the trust boundary.** The chief's tools are served
+to that one window, through the machine's MCP endpoint, and each call is not
+confirmed again. Anyone who can act as that machine's user can act as the
+chief, across your whole fleet (route requests into your sessions, start
+agents within the chief's caps, read your sessions' transcripts, control your
+officers):
+
+- any program running as that user, which can type into the chief's window or
+  call the machine's MCP endpoint naming it;
+- anyone holding that machine's muster token who learns the chief's Claude
+  session id, from anywhere.
+
+This is the same trust you give a machine when you approve its join, whose
+card says it can act as you. Choose a machine whose user you would let run
+the chief, and revoke its token if it leaks.
 
 This is the first of three steps
 ([three-components.md](design/three-components.md#as-built-pr-5a)). For now

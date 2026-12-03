@@ -466,6 +466,11 @@ func TestEveryAgentsListCallerIsClassified(t *testing.T) {
 //     (an agent's, a hook/API/service token's, an officer's, a background loop,
 //     System): a team agent is visible to it only when the principal IS the team.
 var agentReadCallers = map[string]string{
+	// The chief on a host (chief_host.go): the caller's own reserved slug,
+	// never a team's (a team principal is refused before either).
+	"GetByName Server.ensureHostChiefRow": "own: ChiefNameFor(owner), and a.OwnerID == owner (else refused, never adopted)",
+	"GetByName Server.hostChiefOf":        "own: ChiefNameFor(owner), and a.OwnerID == the mirror token's owner (else not bound); a team principal is refused first",
+
 	// An officer's Needs-you "Show session" (officer_origin.go): a team
 	// officer's instance is the team's agent, linked for a member who reads
 	// the officer's page; the link is drawn only when the agent is the item

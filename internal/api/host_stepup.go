@@ -900,3 +900,56 @@ func (s *Server) stepUpCardConfirms(ctx context.Context, target string) string {
 	}
 	return d.question
 }
+
+// hostChiefStepUpExempt is EVERY chief-only tool the mirror door can serve to
+// the window muster started for the owner's chief on its chosen host
+// (chief_host.go, MUSTER_CHIEF_RUNTIME=host), with why it files no step-up
+// card there. 🔴 A RECORDED OPERATOR DECISION, NOT AN OMISSION (three
+// components PR 5a, round 0's Q1): the chosen machine is the trust boundary,
+// as a machine whose join the owner approved already is — choosing it takes
+// a fresh sign-in (chiefHostGate), and the Account page says what it trusts
+// (ChiefHostBoundary): any program of that machine's user, and anyone holding
+// its muster token who learns the chief's Claude session id, can act as the
+// chief with these. Each is served only to that one window
+// (hostChiefCaller), as the chief's row, under the agent door's own checks.
+// TestEveryHostChiefToolIsClassifiedForTheStepUp holds this map to agentTools'
+// chief-only MCP tools in both directions: a new chief tool is classified
+// here, or gated, before it reaches the mirror door.
+var hostChiefStepUpExempt = map[string]string{
+	askOwnerTool:                 hostChiefTrusted + "; it only files the chief's question card for the owner to answer",
+	"task_create_gated":          hostChiefTrusted + "; the task it files waits for the owner's approval",
+	"reply_draft":                hostChiefTrusted + "; the draft waits for the owner's approval before anything is sent",
+	"plugin_message_settle":      hostChiefTrusted + "; marks a delivered message as needing nothing",
+	"routing_rule_propose":       hostChiefTrusted + "; only the owner's tap on its card makes the rule run",
+	"officer_spawn_share":        hostChiefTrusted + "; lends or takes back the owner's own host officer spawn rows to a team the owner operates",
+	"fleet_list":                 hostChiefTrusted + "; a read of the owner's fleet",
+	"focus_search":               hostChiefTrusted + "; a read of the owner's sessions' focus",
+	"sessions_overview":          hostChiefTrusted + "; a read of the owner's live sessions, transcripts included",
+	"session_context":            hostChiefTrusted + "; a read of one of the owner's sessions",
+	"user_messages":              hostChiefTrusted + "; a read of the owner's own messages to sessions",
+	"fleet_report":               hostChiefTrusted + "; a read of the owner's fleet",
+	"fleet_actions_list":         hostChiefTrusted + "; a read of the fleet proposals",
+	"session_answer":             hostChiefTrusted + "; a fleet proposal: only the owner's tap sends it",
+	"session_instruct":           hostChiefTrusted + "; a fleet proposal: only the owner's tap sends it",
+	"session_wrap":               hostChiefTrusted + "; a fleet proposal: only the owner's tap sends it",
+	"work_reassign":              hostChiefTrusted + "; a fleet proposal: only the owner's tap sends it",
+	"route_to_session":           hostChiefTrusted + "; routes the owner's request or a message into one of the owner's sessions, as the chief does in a pod",
+	"route_many":                 hostChiefTrusted + "; one owner request to several of the owner's sessions, as the chief does in a pod",
+	"agent_dispatch":             hostChiefTrusted + "; starts an agent within the chief's caps, or files the approval card the owner answers",
+	"task_forward":               hostChiefTrusted + "; forwards a task to the agent working it",
+	"task_route_attention":       hostChiefTrusted + "; puts a task in the owner's attention queue",
+	"repos_list":                 hostChiefTrusted + "; a read of the owner's connected repositories",
+	"succession_propose":         hostChiefTrusted + "; only the owner's tap on its card starts the successor",
+	"end_session_propose":        hostChiefTrusted + "; only the owner's tap ends the session",
+	attentionListTool:            hostChiefTrusted + "; a read of the owner's attention queue",
+	"answer_session_question":    hostChiefTrusted + "; the chief's answer to a session's chief_ask",
+	"chief_officers_list":        hostChiefTrusted + "; a read of the owner's officers",
+	"chief_officer_read":         hostChiefTrusted + "; a read of one of the owner's officers",
+	"chief_officer_message":      hostChiefTrusted + "; a message to one of the owner's officers",
+	"chief_officer_control":      hostChiefTrusted + "; pause, resume or run now one of the owner's officers",
+	"chief_officer_schedule":     hostChiefTrusted + "; one of the owner's officers' schedules",
+	"chief_officer_confirm_card": hostChiefTrusted + "; files a confirm card; the approval stays the owner's",
+}
+
+// hostChiefTrusted is every hostChiefStepUpExempt entry's first clause.
+const hostChiefTrusted = "the chief's own tool, on the machine the owner chose for it with a fresh sign-in (the trust boundary, by operator decision)"

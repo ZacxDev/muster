@@ -212,7 +212,7 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	}
 	// The chief on a host (chief_host.go): which machine, with
 	// MUSTER_CHIEF_RUNTIME=host only ("" otherwise).
-	hostBlock := s.accountChiefHostBlock(ctx, owner)
+	hostBlock := s.accountChiefHostBlock(r, owner)
 	hostNotice := ""
 	if hostBlock != "" {
 		hostNotice = accountChiefHostNotice(r.URL.Query().Get("chief"))

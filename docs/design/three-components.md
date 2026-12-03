@@ -729,10 +729,15 @@ choice open, these are the ones made:
   `compose` cannot also offer `host`.
 - **Designation is Account → Chief → Runs on**, a picker of the owner's
   connected machines that can start the chief (claude found, a current
-  `muster-mirror` with `-interactive -agent-spawn`, scratch spawns and
-  `agent-close`), with why each other one cannot. It posts to
-  `POST /account/chief/host` (a browser session, same origin), not to
-  `POST /chief/provision`: that route sits behind the lifecycle provisioner,
+  `muster-mirror` with `-interactive -agent-spawn` and scratch spawns), with
+  why each other one cannot. `agent-close` is not required: nothing in 5a
+  closes the chief's window. It posts to `POST /account/chief/host`, which
+  takes a browser session **with step-up**: the same gate and window as
+  approving a machine's join (`requireFreshSignIn`; operator decision, round
+  0's Q2). The form confirms in place, as the join card does. Choosing a
+  machine again while the recorded spawn is up there (its window listed, or
+  its reply still awaited) is refused, so there is never a second chief
+  window. Not `POST /chief/provision`: that route sits behind the lifecycle provisioner,
   which a Compose stack does not have. There is no "a container" choice: the
   install's setting decides the runtime, and an owner who already has a
   container chief is refused, as is choosing a second machine (moving the
@@ -750,15 +755,22 @@ choice open, these are the ones made:
 - **The chief tools on the mirror door** are the chief-only MCP tools
   `toolsFor` gives the same row on the agent door, listed only on the chosen
   host and run through `dispatchAgentTool` as the chief's row, only for the
-  call from the recorded window running the recorded Claude session. The
+  call from the recorded window running the recorded Claude session. **No
+  step-up per call** (operator decision, round 0's Q1): the chosen machine is
+  the trust boundary, as a machine whose join the owner approved already is.
+  Each of these tools is classified so in `hostChiefStepUpExempt`, which a
+  test holds to the registry. The boundary, plainly: any program of that
+  machine's user can act as the chief over the whole fleet, and so can anyone
+  holding that machine's muster token who learns the chief's Claude session
+  id. That is what choosing a machine trusts, and why choosing it takes a
+  fresh sign-in. The
   chief's window is not its owner's session: it carries a dispatch tag, so
   the owner-authority mirror tools refuse it, as they refuse every window
   muster started.
 - **Not in 5a:** turns (until 5b every path that talks to the chief treats a
   host chief as no chief, and home does not open its chat), the
   instructions file of point 3 (the first message says who it is), following
-  a `/clear` in its window, and the restart. Choosing a machine asks for no
-  fresh sign-in, as the chief switch does not.
+  a `/clear` in its window, and the restart.
 
 **The hub is the natural default machine.** The default install already runs
 `muster host` on the hub, the machine that is on whenever muster is.
