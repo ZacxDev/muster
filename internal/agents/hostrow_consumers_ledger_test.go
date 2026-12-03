@@ -60,10 +60,15 @@ var hostRowConsumers = map[string]string{
 	"internal/api/fleet_report.go:collectFleet":             "skips: the fleet report's agents",
 	"internal/api/morning_report.go:morningStuck":           "skips: the morning report's failed agents (ProvisionedOnly)",
 	// THE CHIEF ON A HOST (api chief_host.go) has a host row too, named with
-	// the reserved chief slug: everything that TALKS to the chief resolves it
-	// here, and a host chief takes no turn through muster yet (ErrChiefOnHost).
+	// the reserved chief slug. PR 5b: resolveOwnChief is chiefAgent's and
+	// turnChief's one read. It returns the owner's chief whatever it runs on,
+	// and each caller decides: chiefAgent (muster's own turns: recaps,
+	// digests, triage) skips a host row (ErrChiefOnHost, branching on
+	// Provisioned); turnChief hands it on only with MUSTER_CHIEF_RUNTIME=host,
+	// to a paste into its window (hostChiefTurn), never to a gateway or a
+	// provisioner (TestTurnChiefIsTheHostChiefOnlyWithTheOptIn).
 	"internal/api/chief_host.go:ensureHostChiefRow": "reads: the chief by name (moved only from a host whose chief is not up), and the labelled-chief shadow check",
-	"internal/api/chief_agent.go:chiefAgent":        "skips: the chief every turn is sent to; a host chief reads as no chief (ErrChiefOnHost)",
+	"internal/api/chief_agent.go:resolveOwnChief":   "reads: the owner's chief by label, host row included; chiefAgent skips it (Provisioned → ErrChiefOnHost), turnChief hands it only to hostChiefTurn",
 	// READS: lookups that cannot select a host row, or read it harmlessly.
 	"internal/api/agent_outcome.go:outcomeIsChief":        "reads: the chief by name; a host chief's row is the chief too, rightly",
 	"internal/api/agent_outcome.go:outcomeTaskDone":       "reads: agents on a task; a host row has no note",
@@ -77,7 +82,7 @@ var hostRowConsumers = map[string]string{
 	"internal/api/compose_chief.go:reapplyComposeChief":   "reads: the Compose chief only",
 	"internal/api/jobs.go:createPoolJobOnce":              "reads: worker-pool members; a host row has no pool (agents_runs_on_host_check)",
 	"internal/api/machine_agents.go:handleAPIAgentList":   "reads: GET /api/agents shows every row, runsOnHost included, for `muster agent ls`",
-	"internal/api/nav_agents.go:homeResolve":              "reads: the chief by name (a host chief is not home: Provisioned), then agentsListEntries (which skips)",
+	"internal/api/nav_agents.go:homeResolve":              "reads: the chief by name (a host chief opens its window's Rendered view, hostChiefChatHref, or is not home: never its agent chat), then agentsListEntries (which skips)",
 	"internal/api/notes.go:actorIsAgent":                  "reads: an agent by name as a task comment's author",
 	"internal/api/notes.go:apiAgentsByNote":               "reads: agents on a task; a host row has no note",
 	"internal/api/notes.go:dismissTask":                   "reads: agents on a task; a host row has no note",

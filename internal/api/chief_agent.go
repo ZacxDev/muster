@@ -131,7 +131,10 @@ func (s *Server) turnChief(ctx context.Context) (agents.Agent, error) {
 }
 
 // resolveOwnChief is the caller's own chief, turned on, whatever it runs on:
-// chiefAgent's and turnChief's one resolution.
+// chiefAgent's and turnChief's one resolution. 🔴 IT RETURNS A HOST ROW (the
+// chief on a host is one): each caller decides on it — chiefAgent skips it
+// (ErrChiefOnHost), turnChief hands it only to hostChiefTurn with the opt-in
+// (internal/agents hostRowConsumers).
 func (s *Server) resolveOwnChief(ctx context.Context) (agents.Agent, error) {
 	if s.ext.Agents == nil {
 		return agents.Agent{}, ErrNoChief

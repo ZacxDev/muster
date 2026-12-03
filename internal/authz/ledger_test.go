@@ -103,6 +103,13 @@ var (
 		// for every owner. Nothing read under System is returned to a caller.
 		"internal/api.(*Server).AgentWatchdogPass",
 		"internal/api.outcomeCtx",
+		// The chief on a host's sweep (chief_host_turns.go, three components
+		// PR 5b; MUSTER_CHIEF_RUNTIME=host only): one read of which owners
+		// chose a machine (chiefpref HostChiefs: owner id and host name, and
+		// it refuses any context but one that sees every row). Each owner is
+		// then reconciled as THAT owner (hostDispatchPrincipal); nothing read
+		// under System is handed on.
+		"internal/api.(*Server).sweepHostChiefs",
 		"internal/api.(*Server).accountOfChecked", // principalFor (and roleOf through it): role, kind and team memberships
 		// Team sharing phase 4 (slice 4.3): moving one of a person's tasks into
 		// a team rewrites owner_id on the task and its children, which only the
