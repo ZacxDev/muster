@@ -115,7 +115,8 @@ func (s *Server) chiefAgent(ctx context.Context) (agents.Agent, error) {
 // offers it (MUSTER_CHIEF_RUNTIME=host), whose turn is a paste into its
 // window (hostChiefTurn) rather than a gateway call. Only the paths that
 // deliver a turn and never wait for a reply from muster's own turn ask it:
-// plugin messages, a session's chief_ask, `muster chief ask`. With the
+// plugin messages and a session's chief_ask (never `muster chief ask`, the
+// shared hook token's door: chief_host_turns.go). With the
 // opt-in off a host chief's row is ErrChiefOnHost here too, exactly as in
 // chiefAgent.
 func (s *Server) turnChief(ctx context.Context) (agents.Agent, error) {

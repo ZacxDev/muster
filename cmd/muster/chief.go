@@ -125,12 +125,7 @@ The message lands in the same transcript the operator sees on the agent's detail
 page — and the same chat session ` + "`agent messages <name>`" + ` reads by default —
 so a conversation held here is readable afterwards. The response carries
 ` + "`agent`, `agentId` and `sessionId`" + ` beside the reply, so which agent answered
-is in the output rather than inferred.
-
-A chief that runs on one of your machines (MUSTER_CHIEF_RUNTIME=host) answers
-in its own window, not here: the message is typed into that window and the
-server answers at once (HTTP 202) with an empty reply and the window's page
-in ` + "`view`" + `. A busy chief is a 409 and nothing is typed.`,
+is in the output rather than inferred.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Refused before any request: an unset shell variable must not become an

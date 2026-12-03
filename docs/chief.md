@@ -277,13 +277,13 @@ chief's conversation, and held otherwise:
 - a session's `chief_ask` question is typed in the same way (it still
   returns an id at once, and the session waits with `attention_wait`). While
   the chief's machine is not connected, `chief_ask` tells the session to ask
-  you with `attention_ask` instead;
-- `muster chief ask` types the message in and answers at once (HTTP 202)
-  with the window's Rendered view: the chief answers there, not in the
-  command's output. A busy chief is a 409 and nothing is typed.
+  you with `attention_ask` instead.
 
-Recaps, digests and other summaries muster asks the chief for itself are
-not sent to a chief on a machine.
+`muster chief ask` does not reach a chief on a machine: its door takes the
+shared hook token, and that token never types into your machine. Type to the
+chief in its window's Rendered view instead. Recaps, digests and other
+summaries muster asks the chief for itself are not sent to a chief on a
+machine either.
 
 **Always on, as far as the machine is.** When the chief's window is gone
 (closed, Claude Code exited, the machine back after a restart), muster starts

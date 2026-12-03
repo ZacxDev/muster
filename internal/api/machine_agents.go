@@ -662,11 +662,6 @@ func (s *Server) handleAPIAgentSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// The owner's chief on a host (chief_host_turns.go): pasted into its
-	// window, answered there (async).
-	if s.hostChiefAskReply(w, ctx, a, body.Message) {
-		return
-	}
 	// The chief's messages go to its DEFAULT session (session_runtime.go) — the
 	// one plugin deliveries go to — and every other agent's to its latest, as
 	// before. Whether or not MUSTER_CHIEF_SESSION_RUNTIMES is set: that flag

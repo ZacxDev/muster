@@ -898,12 +898,12 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "hostChiefListing", []string{"host_dispatch_reconcile.go:HostDispatchListing"})
 	assertCallers(t, ".", "RecordChiefSpawnSession", []string{"chief_host_turns.go:followHostChiefSession"})
 	assertCallers(t, ".", "followHostChiefSession", []string{"chief_host_turns.go:reconcileHostChief"})
-	// PR 5b: THE turn into the chief's window, from the three delivery paths
-	// alone: the plugin deliverer (wired in UseExtensions), a session's
-	// question, `muster chief ask`.
-	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief", "chief_host_turns.go:hostChiefAskReply"})
+	// PR 5b: THE turn into the chief's window, from the two delivery paths
+	// alone: the plugin deliverer (wired in UseExtensions, a method value) and
+	// a session's question. Never the hook token's `muster chief ask` door
+	// (round 0, D1): TestTheHookTokenNeverTypesIntoAHostChief.
+	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief"})
 	assertCallers(t, ".", "putQuestionToHostChief", []string{"chief_ask_tool.go:putQuestionToChief"})
-	assertCallers(t, ".", "hostChiefAskReply", []string{"machine_agents.go:handleAPIAgentSendMessage"})
 	assertCallers(t, ".", "toolChiefRestartOnHost", []string{"chief_restart_tool.go:toolChiefRestart"})
 	assertCallers(t, ".", "ensureHostChiefRow", []string{"chief_host.go:handleAccountChiefHost"})
 	assertCallers(t, ".", "hostChiefRunning", []string{"chief_host.go:handleAccountChiefHost", "chief_host.go:ensureHostChiefRow"})

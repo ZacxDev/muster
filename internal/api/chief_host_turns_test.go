@@ -313,56 +313,41 @@ func TestChiefAskPutsTheQuestionIntoTheHostChiefsWindow(t *testing.T) {
 	}
 }
 
-// TestChiefAskOverTheHookTokenPastesIntoTheHostChiefsWindow: `muster chief
-// ask` (POST /api/agents/{name}/messages) to a chief on a host pastes the
-// message into its window and answers 202 at once with its Rendered view —
-// the reply is in the window, never awaited; busy is 409 with nothing typed;
-// a chief turned off is 409; with the opt-in off the door answers as before
-// (no paste).
-func TestChiefAskOverTheHookTokenPastesIntoTheHostChiefsWindow(t *testing.T) {
+// TestTheHookTokenNeverTypesIntoAHostChief (PR 5b round 0, D1): `muster chief
+// ask` — POST /api/agents/{name}/messages, the shared hook token's door —
+// addressed to the owner's chief on a host types NOTHING into its window,
+// with the opt-in on, the chief on and its window idle (every condition a
+// turn would need), and does not answer as if it had delivered (no 2xx). The
+// door keeps 5a's answer for that row; the owner types to the chief in its
+// window's Rendered view.
+func TestTheHookTokenNeverTypesIntoAHostChief(t *testing.T) {
 	r := newHostChiefRig(t)
 	rec := r.started(t)
 	upAndIdle(r, rec)
+	// Positive control: the window takes a turn now (the same paste a
+	// question gets), so a door that typed into it would be seen.
+	if err := r.s.hostChiefTurn(chiefHostAs(chiefHostOwner), r.chiefRow(t), turnText); err != nil {
+		t.Fatalf("control: the chief's window takes no turn (%v), so this test could not see a paste", err)
+	}
+	r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince + 50})
+	before := len(r.pastes())
 	name := agents.ChiefNameFor(chiefHostOwner)
-	post := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/agents/"+name+"/messages", strings.NewReader(`{"message":"`+turnText+`"}`))
-		req.SetPathValue("name", name)
-		req = req.WithContext(authz.WithPrincipal(req.Context(), authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaHook}))
-		w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/agents/"+name+"/messages", strings.NewReader(`{"message":"`+turnText+` over the hook token"}`))
+	req.SetPathValue("name", name)
+	req = req.WithContext(authz.WithPrincipal(req.Context(), authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaHook}))
+	w := httptest.NewRecorder()
+	func() {
+		// 5a's path runs a gateway turn on a row nothing provisions, which
+		// this rig's fakes cannot complete: what it answers is 5a's, not this
+		// test's — only that nothing was typed and nothing claimed delivery.
+		defer func() { _ = recover() }()
 		r.s.handleAPIAgentSendMessage(w, req)
-		return w
+	}()
+	if got := r.pastes(); len(got) != before {
+		t.Fatalf("the hook token's chief ask typed into the host chief's window: %+v", got[before:])
 	}
-	w := post()
-	var body map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	view := ui.MirrorRef{Host: rec.Host, Session: mirror.AgentSpawnSession, Window: rec.Window}.ViewPath()
-	if w.Code != http.StatusAccepted || body["view"] != view || body["window"] != rec.Window || body["reply"] != "" {
-		t.Fatalf("chief ask: %d %s, want 202 naming the Rendered view %s", w.Code, w.Body, view)
-	}
-	if got := r.pastes(); len(got) != 1 || got[0].text != turnText || got[0].window != rec.Window {
-		t.Fatalf("pastes %+v, want the message in the chief's window", got)
-	}
-	r.setState(rec, mirror.AgentState{Status: mirror.StatusBusy, Session: rec.Session, Since: turnSince + 20})
-	if w := post(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "nothing was sent") || len(r.pastes()) != 1 {
-		t.Fatalf("busy: %d %s with %d pastes, want 409 and nothing typed", w.Code, w.Body, len(r.pastes()))
-	}
-	r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince + 21})
-	_ = r.prefs.SetEnabled(context.Background(), chiefHostOwner, false)
-	if w := post(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "turned off") || len(r.pastes()) != 1 {
-		t.Fatalf("the chief off: %d %s, want 409 and nothing typed", w.Code, w.Body)
-	}
-	_ = r.prefs.SetEnabled(context.Background(), chiefHostOwner, true)
-	// Not a chief on a host: the door's own path, untouched — a provisioned
-	// agent, and ANOTHER host row of the owner's on the same machine (a host
-	// officer instance), whose message must never land in the chief's window.
-	if r.s.hostChiefAskReply(httptest.NewRecorder(), context.Background(), agents.Agent{ID: 77, Name: "plain-agent", OwnerID: chiefHostOwner, Namespace: "devpod-plain"}, turnText) {
-		t.Fatal("the host chief's door answered for a provisioned agent")
-	}
-	if r.s.hostChiefAskReply(httptest.NewRecorder(), context.Background(), agents.Agent{ID: 78, Name: "officer-gamma-1", OwnerID: chiefHostOwner, RunsOnHost: hostOffHost}, turnText) {
-		t.Fatal("the host chief's door answered for a host officer instance's row")
-	}
-	if n := len(r.pastes()); n != 1 {
-		t.Fatalf("%d pastes, want none more", n-1)
+	if w.Code >= 200 && w.Code < 300 && strings.Contains(w.Body.String(), `"view"`) {
+		t.Fatalf("the hook token's chief ask answered %d %s, as if delivered to the host chief", w.Code, w.Body)
 	}
 }
 
@@ -794,10 +779,6 @@ func TestNothingOfTheHostChiefWithoutTheOptIn(t *testing.T) {
 	}
 	if to, _, _ := r.s.homeResolve(req, homeExcept{}); strings.Contains(to, "window="+strings.TrimPrefix(rec.Window, "@")) || strings.Contains(to, rec.Window) {
 		t.Errorf("home = %q, the chief's window", to)
-	}
-	w := httptest.NewRecorder()
-	if r.s.hostChiefAskReply(w, ctx, a, turnText) {
-		t.Error("the chief ask door answered for a host chief without the opt-in")
 	}
 	if _, err := r.s.turnChief(ctx); !errors.Is(err, ErrChiefOnHost) {
 		t.Errorf("turnChief = %v", err)

@@ -791,13 +791,17 @@ Where this section left a choice open, these are the ones made:
   spawn id. Anything else types nothing and returns
   `agentgateway.NotSent`, which `agentgateway.Unsent` reads, so every
   deliverer keeps its own queue: a plugin message stays queued, a question
-  stays due, `muster chief ask` answers 409. A paste the host may have taken
+  stays due. A paste the host may have taken
   (`mirror.ErrPasteUnconfirmed`) is never sent again, the rule every
   unsolicited turn follows.
 - **Which paths deliver a turn:** plugin messages (the plugin deliverer's new
   `HostTurn`; the deliverer now exists with the setting even without an
-  agent gateway), a session's `chief_ask`, and `muster chief ask`. They ask
-  `turnChief`. Everything that needs the chief's *reply* from muster's own
+  agent gateway) and a session's `chief_ask`. They ask `turnChief`.
+  **`muster chief ask` does not reach a host chief** (round 0, D1): `POST
+  /api/agents/{name}/messages` takes the shared hook token, so it keeps 5a's
+  answer for a host chief's row and never types into the chief's machine
+  (`TestTheHookTokenNeverTypesIntoAHostChief`). The owner types to the
+  chief in its window's Rendered view. Everything that needs the chief's *reply* from muster's own
   turn (recaps, digests, triage, notes written into its chat) still asks
   `chiefAgent`, which answers `ErrChiefOnHost`: the chief answers in its
   window, never to muster. Queued plugin messages are retried whenever the
@@ -814,11 +818,9 @@ Where this section left a choice open, these are the ones made:
   `MarkQuestionTurn`, and given back while the chief is busy, for the
   attention sweep's retry), and while its machine is not connected `chief_ask`
   answers "ask your owner with `attention_ask`" and files nothing (point 6).
-- **`muster chief ask` is the one contract that changes, for a host chief
-  only:** it answers 202 at once with the window's Rendered view path
-  (`view`) and an empty `reply`. The Compose and Kubernetes chiefs still
-  answer with the reply. The answer is in the window, not in the command's
-  output.
+- **No synchronous contract changes.** `chief_ask` was already async, and
+  `muster chief ask` (synchronous, with the reply) is unchanged for the
+  Compose and Kubernetes chiefs and does not reach a host chief at all.
 - **The restart is a new spawn, not `claude --resume`.** The chief runs in a
   scratch directory the host removes once its window is gone, so a resume
   finds no working directory (`no_cwd`), and a resumed window carries no
@@ -857,11 +859,10 @@ Where this section left a choice open, these are the ones made:
     tools once, at startup. The restart does not change that, since it is a
     new spawn. The call binding is unchanged: other sessions of that machine
     are listed the names and refused at the call.
-  - *The hook token types into a machine.* `muster chief ask` with the shared
-    hook token now types into the chief's window, which runs as that
-    machine's user with its permission mode. With a container chief the same
-    token already steered the chief; on a host the reach is the machine (the
-    boundary 5a records for the chief's tools).
+  - *`muster chief ask` to a host chief* (round 0, D1). With the shared hook
+    token it would type into a window that runs as that machine's user with
+    its permission mode, so the token would reach the machine. It is left
+    out: the owner talks to the chief in its Rendered view.
 
 **The hub is the natural default machine.** The default install already runs
 `muster host` on the hub, the machine that is on whenever muster is.
@@ -995,9 +996,8 @@ and can run alongside them.
   upgrade case.
 - **The host chief's async `chief_ask`** changes a synchronous contract that
   sessions rely on. It ships behind 5c's default flip, so 5a and 5b can be
-  exercised first. (As built, `chief_ask` was already ask-and-wait; the
-  contract that changes is `muster chief ask`'s, for a host chief:
-  [5b](#as-built-pr-5b).)
+  exercised first. (As built, `chief_ask` was already ask-and-wait, and
+  `muster chief ask` does not reach a host chief: [5b](#as-built-pr-5b).)
 - **Size.** If 29 MB per host per release is judged too much, the fallback is
   a host-and-client build without the server (at most 27.3 MB stripped, the
   two binaries' sum; their shared dependencies make it less), under a build

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
@@ -37,12 +36,15 @@ import (
 // tag is that spawn's. Anything else types nothing and says why
 // (agentgateway.NotSent), so every deliverer queues it as it queues a busy
 // gateway turn: a plugin message stays queued (retried when the window is
-// idle again), a session's question stays due (the attention sweep), and
-// `muster chief ask` answers 409. Its authority is this gate, not a sign-in
-// (withForwardAuth's rule).
+// idle again), and a session's question stays due (the attention sweep). Its
+// authority is this gate, not a sign-in (withForwardAuth's rule).
 //
 // 🔴 ONLY THE PATHS THAT DELIVER A TURN reach a host chief (turnChief): plugin
-// messages, a session's chief_ask and `muster chief ask`. Everything that
+// messages and a session's chief_ask. 🔴 NOT `muster chief ask` (POST
+// /api/agents/{name}/messages, the shared hook token's door): it keeps 5a's
+// answer for a host chief, so that token never types into the chief's
+// machine (PR 5b round 0, D1; TestTheHookTokenNeverTypesIntoAHostChief). The
+// owner types to it in its window's Rendered view. Everything that
 // needs the chief's REPLY from muster's own turn — recaps, digests, triage,
 // notes in its chat — still reads a host chief as no chief (chiefAgent's
 // ErrChiefOnHost): the chief answers in its window, never to muster.
@@ -225,44 +227,6 @@ func (s *Server) putQuestionToHostChief(ctx context.Context, chief agents.Agent,
 		s.logger.Printf("chief_ask: question %d: the paste into the chief's window was not confirmed: %v", q.ID, err)
 	}
 	return chiefQuestionTurn
-}
-
-// hostChiefAskReply is POST /api/agents/{name}/messages (`muster chief ask`)
-// for the owner's chief on a host, reporting whether it answered: the message
-// is pasted into its window and the answer is ASYNC — the chief answers in
-// its window, whose Rendered view the response names. Not ours (ok false):
-// anything but a host chief's row on a server that offers it; the door then
-// answers as before.
-func (s *Server) hostChiefAskReply(w http.ResponseWriter, ctx context.Context, a agents.Agent, message string) bool {
-	if !s.hostChiefOn() || a.Provisioned() || !agents.IsChiefName(a.Name) || a.OwnerID <= 0 {
-		return false
-	}
-	pctx := s.hostDispatchPrincipal(ctx, a.OwnerID)
-	if on, err := s.chiefOnFor(pctx, a.OwnerID); err != nil || !on {
-		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "that chief is turned off (Account → Chief); nothing was sent"})
-		return true
-	}
-	err := s.hostChiefTurn(ctx, a, message)
-	var ns *agentgateway.NotSent
-	switch {
-	case errors.As(err, &ns) && ns.Reason == agentgateway.UnsentBusy:
-		s.writeJSON(w, http.StatusConflict, map[string]any{"error": ns.Why + "; nothing was sent — try again when it is idle"})
-		return true
-	case errors.As(err, &ns):
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": ns.Why + "; nothing was sent"})
-		return true
-	case err != nil:
-		s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the paste into the chief's window was not confirmed (it may have reached it): " + err.Error()})
-		return true
-	}
-	rec, _ := s.ext.ChiefHost.HostChief(pctx, a.OwnerID)
-	s.writeJSON(w, http.StatusAccepted, map[string]any{
-		"agent": a.Name, "agentId": a.ID, "host": rec.Host, "window": rec.Window,
-		"delivered": "pasted into the chief's window", "reply": "",
-		"view": hostChiefViewPath(rec),
-		"note": "This chief runs on " + rec.Host + " and answers in its own window, not here: read its reply on its page (view).",
-	})
-	return true
 }
 
 // --- the chat ------------------------------------------------------------------
