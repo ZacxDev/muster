@@ -13,7 +13,8 @@ import (
 // demoSeedTools is `muster server demo-seed ask`'s in-process tool dispatch
 // (internal/demoseed, docs/demo.md): the server's OWN application, built from
 // the server's configuration exactly as the server builds it (loadConfig,
-// validate, buildApp), whose tools run as a seeded gateway agent through
+// validate, buildApp — but never migrating, NoMigrate), whose tools run as a
+// seeded gateway agent through
 // api.Server.KickoffTurnTools — the path a gateway agent's first turn takes.
 // attention_ask then files the Attention item and sends its push through this
 // process's push sender, with the server's VAPID keys; notify_owner likewise.
@@ -35,6 +36,10 @@ func demoSeedTools(getenv func(string) string, stderr io.Writer) demoseed.ToolsF
 		if err := cfg.validate(); err != nil {
 			return nil, nil, fmt.Errorf("the server's configuration: %w", err)
 		}
+		// 🔴 NEVER MIGRATE: the running server owns the schema. A CronJob on a
+		// newer image than the server would otherwise move it under the
+		// server; buildApp checks it is exactly this binary's instead.
+		cfg.NoMigrate = true
 		a, err := buildApp(ctx, cfg, log.New(stderr, "", log.LstdFlags|log.LUTC))
 		if err != nil {
 			return nil, nil, fmt.Errorf("build the server's application: %w", err)

@@ -3,16 +3,20 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math/rand/v2"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/demoseed"
@@ -83,24 +87,79 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 		t.Fatalf("demoSeedTools: %v", err)
 	}
 	s.Tools = run
+	s.Watch = true
 	var out bytes.Buffer
 	s.Out = &out
-	n, err := s.Ask(ctx)
-	done()
-	if err != nil || n != 2 {
-		t.Fatalf("ask = %d, %v; want users 1 and 7 asked\n%s", n, err, out.String())
+	type result struct {
+		n   int
+		err error
 	}
+	asked := make(chan result, 1)
+	go func() {
+		n, err := s.Ask(ctx)
+		asked <- result{n, err}
+	}()
 
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+	// The owner answers each question as soon as it is open, as the Asks page
+	// would; ask, waiting as each question's agent, must READ the answer
+	// before the server's own delivery (attentionDeliveryGrace after the
+	// answer) would mark it undeliverable on a demo with no agent gateway.
+	answered := map[int64]time.Time{}
+	for deadline := time.Now().Add(time.Minute); len(answered) < 2 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		rows, err := conn.Query(ctx, `SELECT id, owner_id FROM attention_asks WHERE status = 'open' AND owner_id IN (1, 7)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type open struct{ id, owner int64 }
+		qs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (open, error) {
+			var o open
+			return o, r.Scan(&o.id, &o.owner)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range qs {
+			role := authz.RoleMember
+			if q.owner == 1 {
+				role = authz.RoleAdmin
+			}
+			as := authz.WithPrincipal(ctx, authz.Principal{UserID: q.owner, Role: role, Via: authz.ViaSession})
+			if _, err := attention.NewPG(pool).Answer(as, q.id, "Fix them here"); err != nil {
+				t.Fatalf("answer %d: %v", q.id, err)
+			}
+			answered[q.id] = time.Now()
+		}
+	}
+	var r result
+	select {
+	case r = <-asked:
+	case <-time.After(time.Minute):
+		t.Fatal("ask did not return within a minute of its questions being answered")
+	}
+	done()
+	if r.err != nil || r.n != 2 || len(answered) != 2 {
+		t.Fatalf("ask = %d, %v (answered %d); want users 1 and 7 asked and answered\n%s", r.n, r.err, len(answered), out.String())
+	}
+	for id, at := range answered {
+		var delivery string
+		var detail string
+		if err := conn.QueryRow(ctx, `SELECT coalesce(delivery, ''), delivery_detail FROM attention_asks WHERE id = $1`, id).Scan(&delivery, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if delivery != "waited" || time.Since(at) > time.Minute {
+			t.Errorf("ask %d: delivery %q (%q); want waited: its agent read the answer", id, delivery, detail)
+		}
+	}
 	for _, uid := range []int64{1, 7} {
 		var id int64
 		var life float64
 		if err := conn.QueryRow(ctx, `SELECT q.id, extract(epoch FROM q.expires_at - q.created_at) FROM attention_asks q JOIN agents a ON a.id = q.agent_id
-			WHERE q.owner_id = $1 AND a.owner_id = $1 AND q.status = 'open'
+			WHERE q.owner_id = $1 AND a.owner_id = $1 AND q.status = 'answered'
 			  AND (a.name = 'docs-sweeper-' || $1::text OR a.name = 'inbox-triage-' || $1::text)
 			  AND jsonb_array_length(q.options) BETWEEN 2 AND 3`, uid).Scan(&id, &life); err != nil {
 			t.Errorf("user %d: no open question from their own seeded agent: %v", uid, err)
@@ -132,5 +191,46 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 		if err := conn.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = $1 AND user_id = $2`, users.NotifyAuditAction, uid).Scan(&notices); err != nil || notices != 1 {
 			t.Errorf("user %d: %d notify_owner audit rows (%v), want 1", uid, notices, err)
 		}
+	}
+}
+
+// TestDemoSeedToolsNeverMigrate: the application ask builds checks the schema
+// and never migrates it. One migration behind, it refuses, naming both
+// versions, and the migration is still not applied: a CronJob on a newer image
+// than the server cannot move the schema under the running server.
+func TestDemoSeedToolsNeverMigrate(t *testing.T) {
+	dsn := dbtest.DSN(t)
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(dbtest.AsOperator(ctx), pool, log.New(io.Discard, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var version int
+	var name string
+	if err := conn.QueryRow(ctx, `SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &name); err != nil {
+		t.Fatal(err)
+	}
+	dbtest.OwnerExec(t, dsn, `DELETE FROM schema_migrations WHERE version = $1`, version)
+	t.Cleanup(func() {
+		dbtest.OwnerExec(t, dsn, `INSERT INTO schema_migrations (version, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`, version, name)
+	})
+	env := map[string]string{envDatabase: dsn, envUIPassword: "a-synthetic-operator-password",
+		envHookToken: "a-synthetic-hook-token-0123456789", envStandalone: "1"}
+	_, _, err = demoSeedTools(func(k string) string { return env[k] }, io.Discard)(ctx)
+	if !errors.Is(err, db.ErrSchemaNotCurrent) || !strings.Contains(fmt.Sprint(err), fmt.Sprintf("schema version %d and this binary's is %d", version-1, version)) {
+		t.Fatalf("demoSeedTools one migration behind = %v, want the schema refusal", err)
+	}
+	var applied int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE version = $1`, version).Scan(&applied); err != nil || applied != 0 {
+		t.Fatalf("migration %d was applied (%d, %v): demo-seed must never migrate", version, applied, err)
 	}
 }

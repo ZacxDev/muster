@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"math/rand/v2"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -79,12 +81,43 @@ func refuseTools(t *testing.T) ToolsFactory {
 
 // --- the database-backed behaviour ---
 
-// fixture is a migrated database with: user 1 (admin), user 2 (member), user
-// 3 (a team) and user 4 (a disabled member); no tasks, agents, questions,
-// devices or audit rows.
-func fixture(t *testing.T) (string, *pgxpool.Pool) {
+// demoDSN is a database beside this package's dbtest one whose NAME ends in
+// _demo, made once: the guard refuses every other name, in Check and again in
+// reset's transaction (current_database()), so the behaviour runs on a
+// database named as a demo's is.
+func demoDSN(t *testing.T) string {
 	t.Helper()
-	dsn := dbtest.DSN(t)
+	base := dbtest.DSN(t)
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("parse %s: %v", base, err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	name = name[:min(len(name), 58)] + DatabaseSuffix
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	var exists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		if _, err := conn.Exec(ctx, `CREATE DATABASE "`+name+`" TEMPLATE template0`); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+	u.Path = "/" + name
+	return u.String()
+}
+
+// prepare migrates dsn's database and leaves user 1 (admin), user 2
+// (member), user 3 (a team) and user 4 (a disabled member); no tasks,
+// agents, questions, devices or audit rows.
+func prepare(t *testing.T, dsn string) *pgxpool.Pool {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	pool, err := db.Connect(ctx, dsn)
@@ -104,7 +137,14 @@ func fixture(t *testing.T) (string, *pgxpool.Pool) {
 		(2, 'member', 'person', 'Member Two', 'two@example.com', NULL),
 		(3, 'member', 'team', 'Team Three', NULL, NULL),
 		(4, 'member', 'person', 'Member Four', 'four@example.com', now())`)
-	return dsn, pool
+	return pool
+}
+
+// fixture is prepare on the demo-named database.
+func fixture(t *testing.T) (string, *pgxpool.Pool) {
+	t.Helper()
+	dsn := demoDSN(t)
+	return dsn, prepare(t, dsn)
 }
 
 func seeder(dsn string, pool *pgxpool.Pool, out io.Writer) *Seeder {
@@ -132,7 +172,8 @@ func count(t *testing.T, dsn, q string, args ...any) int {
 // real, seeded database whose name does not end in _demo, reset refuses and
 // every row is still there.
 func TestMainRefusesANonDemoDatabaseAndTouchesNothing(t *testing.T) {
-	dsn, pool := fixture(t)
+	dsn := dbtest.DSN(t) // NOT named …_demo
+	pool := prepare(t, dsn)
 	if _, err := seeder(dsn, pool, io.Discard).Ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +356,9 @@ func fakeTools(reply string) (ToolRunner, func() []toolCall) {
 			mu.Lock()
 			calls = append(calls, toolCall{agent: a.Name, owner: a.OwnerID, tool: name, args: m})
 			mu.Unlock()
+			if name == "attention_wait" {
+				return `{"status":"answered"}`
+			}
 			return reply
 		}, true
 	}
@@ -419,5 +463,126 @@ func TestAskSeedsAPersonWithNoBoardFirst(t *testing.T) {
 	}
 	if got := calls(); len(got) != 2 || got[0].owner != 1 || got[1].owner != 2 {
 		t.Errorf("calls = %+v; want one attention_ask each for users 1 and 2", got)
+	}
+}
+
+// TestResetRefusesAConnectedNonDemoDatabaseInsideItsTransaction: the guard's
+// second half. Reset called directly (Main's Check bypassed) on a database
+// not named …_demo refuses, from inside its transaction, and empties nothing.
+func TestResetRefusesAConnectedNonDemoDatabaseInsideItsTransaction(t *testing.T) {
+	dsn := dbtest.DSN(t)
+	pool := prepare(t, dsn)
+	ctx := context.Background()
+	if _, err := seeder(dsn, pool, io.Discard).Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := count(t, dsn, `SELECT count(*) FROM agents`)
+	err := seeder(dsn, pool, io.Discard).Reset(ctx)
+	if err == nil || !strings.Contains(err.Error(), "does not end in _demo") {
+		t.Fatalf("Reset on a non-demo database = %v, want the current_database() refusal", err)
+	}
+	if after := count(t, dsn, `SELECT count(*) FROM agents`); after != before || before == 0 {
+		t.Fatalf("the refused reset changed the agents: %d -> %d", before, after)
+	}
+}
+
+// TestMainRefusesASchemaThatIsNotThisBinarys: demo-seed never migrates. On a
+// demo database one migration behind this binary, every subcommand refuses
+// before writing, and the schema is left as it was.
+func TestMainRefusesASchemaThatIsNotThisBinarys(t *testing.T) {
+	dsn, _ := fixture(t)
+	var version int
+	var name string
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if err := conn.QueryRow(ctx, `SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &name); err != nil {
+		t.Fatal(err)
+	}
+	dbtest.OwnerExec(t, dsn, `DELETE FROM schema_migrations WHERE version = $1`, version)
+	t.Cleanup(func() {
+		dbtest.OwnerExec(t, dsn, `INSERT INTO schema_migrations (version, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`, version, name)
+	})
+	env := map[string]string{"DATABASE_URL": dsn}
+	for _, sub := range []string{"reset", "ensure", "ask"} {
+		var out, errOut bytes.Buffer
+		rc := Main([]string{sub}, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
+		if rc != 1 || !strings.Contains(errOut.String(), fmt.Sprintf("schema version %d and this binary's is %d", version-1, version)) {
+			t.Errorf("%s one migration behind: rc=%d stderr=%q, want rc=1 and the schema refusal", sub, rc, errOut.String())
+		}
+	}
+	if got := count(t, dsn, `SELECT count(*) FROM schema_migrations WHERE version = $1`, version); got != 0 {
+		t.Errorf("demo-seed applied migration %d", version)
+	}
+	if got := count(t, dsn, `SELECT count(*) FROM agents`); got != 0 {
+		t.Errorf("a refused run wrote %d agents", got)
+	}
+}
+
+// TestEnsureContinuesPastAUserItCannotSeed: one person's failure is reported,
+// the others are still seeded, and the run fails at the end.
+func TestEnsureContinuesPastAUserItCannotSeed(t *testing.T) {
+	dsn, pool := fixture(t)
+	// User 1's notes-tidy-1 cannot be created: the name is taken (agent names
+	// are unique server-wide) by an agent of user 2's.
+	dbtest.OwnerExec(t, dsn, `INSERT INTO agents (owner_id, name, namespace, status) VALUES (2, 'notes-tidy-1', 'agents', 'pending')`)
+	var out bytes.Buffer
+	n, err := seeder(dsn, pool, &out).Ensure(context.Background())
+	if err == nil || n != 1 {
+		t.Fatalf("ensure = %d, %v; want user 2 seeded and an error for user 1", n, err)
+	}
+	if !strings.Contains(out.String(), "demo-seed: ensure: user 1:") || !strings.Contains(out.String(), "demo-seed: ensure: user 2 seeded") {
+		t.Errorf("ensure's report = %q; want user 1's failure and user 2 seeded", out.String())
+	}
+	if _, ag := ownerCounts(t, dsn, 2); ag != 5 {
+		t.Errorf("user 2 owns %d agents, want their 4 plus the blocker", ag)
+	}
+	// ask, whose ensure fails the same way, still asks everyone it can
+	// (user 1's running agents were created before the failure) and fails at
+	// the end.
+	s := seeder(dsn, pool, io.Discard)
+	s.Tools, _ = fakeTools("")
+	if n, err := s.Ask(context.Background()); err == nil || n != 2 {
+		t.Errorf("ask after a failing ensure = %d, %v; want users 1 and 2 asked and an error", n, err)
+	}
+}
+
+// TestAskWatchesEveryOpenDemoQuestionAsItsAgent: with Watch, every open demo
+// question (one left by an earlier run included) is waited on by the agent
+// that asked it, until it is answered; an expired one is not.
+func TestAskWatchesEveryOpenDemoQuestionAsItsAgent(t *testing.T) {
+	dsn, pool := fixture(t)
+	ctx := context.Background()
+	s := seeder(dsn, pool, io.Discard)
+	if _, err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Raised five minutes ago, by an earlier run: this run must watch them too.
+	dbtest.OwnerExec(t, dsn, `INSERT INTO attention_asks (owner_id, agent_id, question, created_at, expires_at)
+		SELECT owner_id, id, 'open?', now() - interval '5 minutes', now() + interval '10 minutes' FROM agents WHERE name IN ('docs-sweeper-1', 'inbox-triage-2')`)
+	dbtest.OwnerExec(t, dsn, `INSERT INTO attention_asks (owner_id, agent_id, question, created_at, expires_at)
+		SELECT 2, id, 'stale?', now() - interval '1 hour', now() - interval '1 minute' FROM agents WHERE name = 'docs-sweeper-2'`)
+	var calls func() []toolCall
+	s.Tools, calls = fakeTools("")
+	s.Watch = true
+	if _, err := s.Ask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waits := map[string]float64{}
+	for _, c := range calls() {
+		if c.tool == "attention_wait" {
+			id, _ := c.args["id"].(float64)
+			waits[c.agent] = id
+		}
+	}
+	want := map[string]float64{}
+	for _, name := range []string{"docs-sweeper-1", "inbox-triage-2"} {
+		want[name] = float64(count(t, dsn, `SELECT q.id::int FROM attention_asks q JOIN agents a ON a.id = q.agent_id WHERE a.name = $1 AND q.status = 'open' AND q.expires_at > now()`, name))
+	}
+	if len(waits) != 2 || waits["docs-sweeper-1"] != want["docs-sweeper-1"] || waits["inbox-triage-2"] != want["inbox-triage-2"] {
+		t.Errorf("attention_wait calls by agent = %v, want %v", waits, want)
 	}
 }

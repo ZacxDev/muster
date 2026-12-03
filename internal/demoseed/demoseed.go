@@ -32,6 +32,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,6 +76,21 @@ func Check(dsn string) error {
 	return nil
 }
 
+// checkConnected is the guard's second half: the database the connection is
+// actually on (current_database()) ends in DatabaseSuffix. Check reads the
+// DSN; this reads the server, inside the transaction or before the writes it
+// protects.
+func checkConnected(row pgx.Row) error {
+	var name string
+	if err := row.Scan(&name); err != nil {
+		return fmt.Errorf("read current_database(): %w", err)
+	}
+	if !strings.HasSuffix(name, DatabaseSuffix) {
+		return fmt.Errorf("refusing database %q: connected to a database whose name does not end in %s", name, DatabaseSuffix)
+	}
+	return nil
+}
+
 // agentName is a seeded agent's name for user uid: agent names are unique
 // across the server, so each user's copy carries the user's id.
 func agentName(base string, uid int64) string { return fmt.Sprintf("%s-%d", base, uid) }
@@ -91,6 +107,13 @@ type Seeder struct {
 	Tools        ToolRunner
 	Rand         *rand.Rand
 	NotifyChance float64
+	// Watch: after raising questions, ask keeps every open demo question's
+	// agent waiting for its answer (attention_wait) until it is answered or
+	// expires, so an answer is READ by the agent and never left queued for a
+	// delivery this server cannot make (no agent gateway). Main sets it.
+	Watch bool
+
+	outMu sync.Mutex
 }
 
 // ToolRunner is the server's own tool dispatch for agent a: the function that
@@ -150,6 +173,9 @@ func (s *Seeder) Reset(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkConnected(tx.QueryRow(ctx, `SELECT current_database()`)); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `TRUNCATE `+strings.Join(contentTables, ", ")+` CASCADE`); err != nil {
 		return fmt.Errorf("truncate: %w", err)
 	}
@@ -187,16 +213,25 @@ func (s *Seeder) Ensure(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("list users: %w", err)
 	}
+	seeded, failed := 0, 0
 	for _, p := range people {
+		// One person's failure is reported and the rest are still seeded;
+		// the run fails at the end.
 		if err := s.seedUser(ctx, p); err != nil {
-			return 0, fmt.Errorf("user %d: %w", p.id, err)
+			failed++
+			fmt.Fprintf(s.Out, "demo-seed: ensure: user %d: %v\n", p.id, err)
+			continue
 		}
+		seeded++
 		fmt.Fprintf(s.Out, "demo-seed: ensure: user %d seeded\n", p.id)
 	}
 	if len(people) == 0 {
 		fmt.Fprintln(s.Out, "demo-seed: ensure: every user already has demo content")
 	}
-	return len(people), nil
+	if failed > 0 {
+		return seeded, fmt.Errorf("%d of %d users could not be seeded", failed, len(people))
+	}
+	return seeded, nil
 }
 
 // seedUser writes one user's board. Anything already there (a task with the
@@ -311,22 +346,14 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 	if s.Tools == nil {
 		return 0, errors.New("ask needs the server's tool dispatch, and none was given")
 	}
-	if _, err := s.Ensure(ctx); err != nil {
-		return 0, fmt.Errorf("ensure: %w", err)
-	}
-	var bases []string
-	for _, d := range demoAgents {
-		if d.asker {
-			bases = append(bases, d.base)
-		}
-	}
+	_, ensureErr := s.Ensure(ctx)
 	rows, err := s.Pool.Query(sys(ctx), `SELECT u.id, u.role, a.name FROM users u JOIN agents a ON a.owner_id = u.id
 		WHERE u.kind = 'person' AND u.disabled_at IS NULL AND a.status = 'running'
 		  AND a.name IN (SELECT b || '-' || u.id::text FROM unnest($1::text[]) b)
 		  AND NOT EXISTS (SELECT 1 FROM attention_asks q
 		                  WHERE q.owner_id = u.id AND q.agent_id IS NOT NULL
 		                    AND q.status = 'open' AND q.expires_at > now())
-		ORDER BY u.id, a.name`, bases)
+		ORDER BY u.id, a.name`, askerBases())
 	if err != nil {
 		return 0, fmt.Errorf("list users to ask: %w", err)
 	}
@@ -390,10 +417,119 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 	if asked == 0 && failed == 0 {
 		fmt.Fprintln(s.Out, "demo-seed: ask: every user already has an open question (or no seeded agent)")
 	}
-	if failed > 0 {
-		return asked, fmt.Errorf("%d of %d questions could not be raised", failed, len(order))
+	if s.Watch {
+		s.watch(ctx)
 	}
-	return asked, nil
+	var errs []error
+	if ensureErr != nil {
+		errs = append(errs, fmt.Errorf("ensure: %w", ensureErr))
+	}
+	if failed > 0 {
+		errs = append(errs, fmt.Errorf("%d of %d questions could not be raised", failed, len(order)))
+	}
+	return asked, errors.Join(errs...)
+}
+
+// watch keeps the asking agent of every open demo question waiting for its
+// answer (attention_wait, in-process, as that agent) until the question is
+// answered, cancelled or past its expiry, or ctx ends.
+//
+// 🔴 WHY: an agent's answered question is queued for delivery into the agent's
+// session, and a demo server has no agent gateway, so the server would mark
+// it "Not delivered: … no agent gateway" on the Asks page. An asker blocked in
+// attention_wait reads the answer first (the server waits
+// attentionDeliveryGrace before it delivers, for exactly such a waiter, in
+// any process), records it read (delivery "waited") and the page says the
+// agent read it. It is the real mechanism, with nothing hidden.
+func (s *Seeder) watch(ctx context.Context) {
+	rows, err := s.Pool.Query(sys(ctx), `SELECT q.id, q.owner_id, u.role, a.name, q.expires_at
+		FROM attention_asks q JOIN agents a ON a.id = q.agent_id JOIN users u ON u.id = q.owner_id
+		WHERE q.status = 'open' AND q.expires_at > now()
+		  AND a.name IN (SELECT b || '-' || q.owner_id::text FROM unnest($1::text[]) b)
+		ORDER BY q.id`, askerBases())
+	if err != nil {
+		s.printf("demo-seed: ask: list open questions to watch: %v\n", err)
+		return
+	}
+	type open struct {
+		id      int64
+		p       person
+		name    string
+		expires time.Time
+	}
+	qs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (open, error) {
+		var o open
+		return o, r.Scan(&o.id, &o.p.id, &o.p.role, &o.name, &o.expires)
+	})
+	if err != nil {
+		s.printf("demo-seed: ask: list open questions to watch: %v\n", err)
+		return
+	}
+	as := agents.NewPG(s.Pool)
+	var wg sync.WaitGroup
+	for _, q := range qs {
+		ag, err := as.GetByName(asUser(ctx, q.p.id, q.p.role), q.name)
+		if err != nil {
+			s.printf("demo-seed: ask: watch question %d: read agent: %v\n", q.id, err)
+			continue
+		}
+		dispatch, ok := s.Tools(ctx, ag)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			qctx, cancel := context.WithDeadline(ctx, q.expires.Add(5*time.Second))
+			defer cancel()
+			s.printf("demo-seed: ask: %s waits for question %d (user %d)\n", q.name, q.id, q.p.id)
+			for qctx.Err() == nil {
+				wait := int(min(time.Until(q.expires)+5*time.Second, 5*time.Minute) / time.Second)
+				if wait < 1 {
+					return
+				}
+				b, _ := json.Marshal(map[string]any{"id": q.id, "wait_seconds": wait})
+				var res struct {
+					Status string `json:"status"`
+					Error  string `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(dispatch("attention_wait", string(b))), &res); err != nil || res.Error != "" {
+					s.printf("demo-seed: ask: question %d: attention_wait: %s\n", q.id, firstNonEmpty(res.Error, fmt.Sprint(err)))
+					return
+				}
+				if res.Status != "pending" {
+					s.printf("demo-seed: ask: question %d (user %d): %s\n", q.id, q.p.id, res.Status)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// printf writes one report line; the watchers write from their goroutines.
+func (s *Seeder) printf(format string, args ...any) {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	fmt.Fprintf(s.Out, format, args...)
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// askerBases are the seeded agents that ask, by base name.
+func askerBases() []string {
+	var bases []string
+	for _, d := range demoAgents {
+		if d.asker {
+			bases = append(bases, d.base)
+		}
+	}
+	return bases
 }
 
 // callTool runs one tool call through dispatch: an error when the result is
@@ -450,18 +586,16 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer, t
 		fmt.Fprintf(stderr, "demo-seed: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// ask lives as long as its questions do (it waits for their answers).
+	budget := 5 * time.Minute
+	if sub == "ask" {
+		budget += askTimeoutSeconds * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	s := &Seeder{DSN: dsn, Out: stdout,
 		Rand:         rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 0)),
-		NotifyChance: *chance}
-	if sub == "reset" {
-		if err := s.Reset(ctx); err != nil {
-			fmt.Fprintf(stderr, "demo-seed: reset: %v\n", err)
-			return 1
-		}
-		return 0
-	}
+		NotifyChance: *chance, Watch: true}
 	pool, err := db.Connect(ctx, dsn)
 	if err != nil {
 		fmt.Fprintf(stderr, "demo-seed: %v\n", err)
@@ -469,9 +603,23 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer, t
 	}
 	defer pool.Close()
 	s.Pool = pool
-	if sub == "ensure" {
+	// Before any write: the database actually connected to is a demo one,
+	// and its schema is exactly this binary's. demo-seed never migrates: the
+	// running server owns the schema.
+	if err := checkConnected(pool.QueryRow(sys(ctx), `SELECT current_database()`)); err != nil {
+		fmt.Fprintf(stderr, "demo-seed: %v\n", err)
+		return 1
+	}
+	if err := db.CheckCurrent(ctx, pool); err != nil {
+		fmt.Fprintf(stderr, "demo-seed: %v\n", err)
+		return 1
+	}
+	switch sub {
+	case "reset":
+		err = s.Reset(ctx)
+	case "ensure":
 		_, err = s.Ensure(ctx)
-	} else {
+	default:
 		var done func()
 		if tools == nil {
 			err = errors.New("this build has no in-process tool dispatch for ask")

@@ -139,6 +139,40 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *log.Logger) error 
 	return nil
 }
 
+// ErrSchemaNotCurrent: the database's schema is not the one this binary
+// embeds (CheckCurrent).
+var ErrSchemaNotCurrent = errors.New("db: the database's schema is not this binary's")
+
+// CheckCurrent is nil only when the database's schema is exactly the version
+// this binary embeds: its newest applied migration is this binary's newest.
+// It reads, and never migrates — for a process that must not move the schema
+// under a running server (`muster server demo-seed`, internal/demoseed), and
+// must not run against one it does not know either.
+func CheckCurrent(ctx context.Context, pool *pgxpool.Pool) error {
+	migrations, err := loadMigrations()
+	if err != nil {
+		return err
+	}
+	want := migrations[len(migrations)-1].version
+	var exists bool
+	var current int
+	ctx = asMigrator(ctx)
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return fmt.Errorf("read schema_migrations: %w", err)
+	}
+	if exists {
+		if err := pool.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+			return fmt.Errorf("read schema_migrations: %w", err)
+		}
+	}
+	if current != want {
+		return fmt.Errorf("%w: the database is at schema version %d and this binary's is %d; "+
+			"run this binary's own server (it migrates at boot) or use the server's exact image",
+			ErrSchemaNotCurrent, current, want)
+	}
+	return nil
+}
+
 // ErrSkippedMigration: an embedded migration older than the newest applied one
 // was never applied. Migrate refuses to boot rather than skip it forever.
 var ErrSkippedMigration = errors.New("db: an embedded migration below the applied version was never applied")

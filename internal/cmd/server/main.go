@@ -438,7 +438,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		}
 		a.pool = pool
 		ext.DatabaseSource = source
-		if err := db.Migrate(ctx, pool, logger); err != nil {
+		if cfg.NoMigrate {
+			if err := db.CheckCurrent(ctx, pool); err != nil {
+				a.Close()
+				return nil, err
+			}
+		} else if err := db.Migrate(ctx, pool, logger); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("db migrate: %w", err)
 		}

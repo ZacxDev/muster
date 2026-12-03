@@ -14,18 +14,27 @@ image and the same environment as the server.
 
 Every subcommand refuses, before it connects to anything, unless the database
 `DATABASE_URL` names ends in `_demo` (as Postgres resolves it, so a `?dbname=`
-in the URL counts, not the path). There is no override flag. `reset` empties every user's tasks and agents, so a
-demo always gets its own database, named for it (for example `muster_demo`).
+in the URL counts, not the path). Once connected it checks again that the
+server's `current_database()` ends in `_demo`: before any write, and once more
+inside `reset`'s own transaction. There is no override flag. `reset` empties
+every user's tasks and agents, so a demo always gets its own database, named
+for it (for example `muster_demo`).
 The chart's bundled Postgres names its database `muster`, so a demo uses
 `externalDatabase` ([kubernetes.md](kubernetes.md)).
+
+`demo-seed` never migrates. It refuses, before any write, a database whose
+schema is not exactly its own binary's version, naming both versions: the
+running server owns the schema, and an image newer than the server's must not
+move it under the server. So run the Jobs on **the server's own image tag**,
+and move both together.
 
 ## The three subcommands
 
 | command | what it does |
 |---|---|
 | `demo-seed reset` | Empties the demo content: tasks (with their comments and attachments), agents (with their transcripts), questions, pins, recents, the session and send-queue tables, and the record of `notify_owner` pushes. Users, sign-in identities (and GoTrue's own tables), personal tokens, paired phones and push subscriptions stay, so phones stay paired. |
-| `demo-seed ensure` | For each enabled person with no demo content, writes their own board: five tasks, four agents (two running, one failed, one waiting to start) and the running agents' transcripts. Each row is written as that person, so row-level security files it under them. The agents hold no token, so nothing outside muster can act as them. Running it again changes nothing. A person counts as seeded while their Docs sweeper agent exists; delete it and the next run restores whatever of the board is missing, without duplicating the rest. Teams and disabled users are skipped. |
-| `demo-seed ask` | First runs `ensure`, so a person invited since the last run gets their board. Then, for each person who has a running demo agent and no open question from any agent, asks one invented question (2 or 3 options) as one of those agents; so a person has at most one open demo question. A question expires after 15 minutes, so one left unanswered gives way to a new one on a later run. It runs `attention_ask` inside its own process, through the same tool dispatch a muster agent's turn uses, so the question lands in Attention and its push goes to the person's phone exactly as a real agent's would. With probability `-notify-chance` (default 0.2) the same agent also sends a `notify_owner` push. |
+| `demo-seed ensure` | For each enabled person with no demo content, writes their own board: five tasks, four agents (two running, one failed, one waiting to start) and the running agents' transcripts. Each row is written as that person, so row-level security files it under them. The agents hold no token, so nothing outside muster can act as them. Running it again changes nothing. A person it cannot seed is reported and the others are still seeded; the run then exits non-zero. A person counts as seeded while their Docs sweeper agent exists; delete it and the next run restores whatever of the board is missing, without duplicating the rest. Teams and disabled users are skipped. |
+| `demo-seed ask` | First runs `ensure`, so a person invited since the last run gets their board. Then, for each person who has a running demo agent and no open question from any agent, asks one invented question (2 or 3 options) as one of those agents; so a person has at most one open demo question. A question expires after 15 minutes, so one left unanswered gives way to a new one on a later run. Then it waits, as each question's agent, until every open demo question is answered or expires (at most 15 minutes): see below. One person's failure is reported, the others are still asked, and the run exits non-zero. It runs `attention_ask` inside its own process, through the same tool dispatch a muster agent's turn uses, so the question lands in Attention and its push goes to the person's phone exactly as a real agent's would. With probability `-notify-chance` (default 0.2) the same agent also sends a `notify_owner` push. |
 
 `ask` builds the server's application from the server's configuration (without
 serving anything) and sends each push itself with the server's VAPID keys. So
@@ -37,9 +46,18 @@ The phone gets the push at once. A muster page that is already open does not:
 of the question. An open Asks page shows it at its own periodic refresh (at
 most a minute) or on reload.
 
-Answering a demo question works as usual. The answer stays queued for the agent,
-because a demo agent has no runtime to deliver it to, and the next `ask` run
-then asks something new.
+**Answering.** An agent's answered question is normally delivered into the
+agent's session, and a demo has no agent gateway to deliver through: on its
+own, the Asks page would say "Not delivered: this server has no agent
+gateway…". So while a question is open, `ask` keeps its agent waiting for the
+answer (`attention_wait`, the same tool a real agent blocks on). The server
+waits a few seconds before it delivers an answer, for exactly such a waiter,
+so the agent reads it first and the answer is recorded as read: the card says
+"Read by the session" and "<agent> read it while waiting for it". This holds
+while the `ask` run that watches the question is alive. If that run is killed
+before the question is answered or expires, an answer given afterwards shows
+the "Not delivered" note; the next `ask` run watches every open demo question
+again.
 
 ## The settings a demo needs
 
@@ -64,9 +82,13 @@ paste, or read what they type:
 
 ## A CronJob
 
-Two schedules: reset nightly, ask every 10 minutes. `ask` runs `ensure` first,
-so a newly invited user gets their board on the next `ask` run; `ensure` on its
-own is for seeding by hand. The image's entrypoint is `/muster server`, so
+Two schedules: reset nightly at a minute no `ask` run starts on (`5 3 * * *`),
+and ask every 10 minutes. `ask` runs `ensure` first, so a newly invited user
+gets their board on the next `ask` run; `ensure` on its own is for seeding by
+hand. An `ask` run lasts until its questions are answered or expire (up to 15
+minutes), so with `concurrencyPolicy: Forbid` a schedule that comes round while
+one is still running is skipped. Pin both Jobs' image to the server's tag
+(above). The image's entrypoint is `/muster server`, so
 the arguments start at `demo-seed`. The Job takes the server's own environment;
 here the server's variables are in the Secret `muster-demo-env`.
 
@@ -76,7 +98,7 @@ kind: CronJob
 metadata:
   name: muster-demo-ask
 spec:
-  schedule: "*/10 * * * *"   # muster-demo-reset: "0 3 * * *"
+  schedule: "*/10 * * * *"   # muster-demo-reset: "5 3 * * *"
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -86,12 +108,13 @@ spec:
           restartPolicy: Never
           containers:
             - name: demo-seed
-              image: ghcr.io/zacxdev/muster:<X.Y.Z>   # the server's own version
+              image: ghcr.io/zacxdev/muster:<X.Y.Z>   # exactly the server's tag
               args: ["demo-seed", "ask"]
               # muster-demo-reset: ["demo-seed", "reset"]
               envFrom:
                 - secretRef: { name: muster-demo-env }   # the server's environment
 ```
 
-Each `ask` run's log has the server's boot lines, then one line per push
-(`push: delivered …` or `push: dropped … : <reason>`).
+Each `ask` run's log has the server's boot lines, one line per push
+(`push: delivered …` or `push: dropped … : <reason>`), and one line per watched
+question when it closes (`question N (user U): answered`).
