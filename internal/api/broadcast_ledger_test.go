@@ -229,6 +229,9 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// is the CONNECTION's owner, whose own record the reply matched.
 		"(*Server).handleAccountChiefHost → agentChangedFor(owner)",
 		"(*Server).applyChiefSpawnReply → agentChangedFor(owner)",
+		// The host chief's restart (chief_host_turns.go, PR 5b): owner is the
+		// record's own (read as that owner), whose row a is.
+		"(*Server).restartHostChief → agentChangedFor(owner)",
 		// agent-named nudges: the owner is read from the agent row by name.
 		"(*Server).BroadcastAgentChanged → agentChangedFor(s.agentOwner(agentName))",
 		// the mirror plugin's host nudge: the hub names the host's owner.

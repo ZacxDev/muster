@@ -89,6 +89,14 @@ type DelivererConfig struct {
 	// primarySession): the one place muster picks the session a delivery to the
 	// chief goes to. Nil: the store's default session (0030), as before.
 	Primary func(ctx context.Context, chief agents.Agent) (agents.ChatSession, error)
+	// HostTurn, when set, is the turn of a chief that runs ON A HOST
+	// (agents.Agent.RunsOnHost; internal/api chief_host_turns.go, three
+	// components PR 5b): the message pasted into its window. It returns nil
+	// once pasted, an agentgateway.Unsent error when nothing was typed (the
+	// window not idle, the host not connected), anything else when it may have
+	// been. Nil: a chief on a host is never delivered to (chief_on_host), as
+	// before.
+	HostTurn func(ctx context.Context, chief agents.Agent, message string) error
 }
 
 // Deliverer hands one stored message to the owner's chief as a fenced turn: the
@@ -114,6 +122,8 @@ type Deliverer struct {
 	tools func(ctx context.Context, chief agents.Agent) ChiefTools
 	// primary: DelivererConfig.Primary.
 	primary func(ctx context.Context, chief agents.Agent) (agents.ChatSession, error)
+	// hostTurn: DelivererConfig.HostTurn.
+	hostTurn func(ctx context.Context, chief agents.Agent, message string) error
 	// owner names this process in an agent's session claim.
 	owner string
 }
@@ -131,7 +141,7 @@ func NewDeliverer(cfg DelivererConfig) (*Deliverer, error) {
 		return nil, errors.New("plugins: DelivererConfig.Turn is required (the tool-capable chat turn a message is delivered as)")
 	}
 	d := &Deliverer{store: cfg.Store, agents: cfg.Agents, gw: cfg.Gateway, run: cfg.Turn, log: cfg.Logger, turn: DefaultTurnTimeout,
-		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary}
+		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary, hostTurn: cfg.HostTurn}
 	if d.log == nil {
 		d.log = log.New(io.Discard, "", 0)
 	}
@@ -239,9 +249,17 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	if fresh, err = agents.WithSecrets(ctx, d.agents, fresh); err != nil {
 		return d.attempted(parent, messageID, "chief_unreadable")
 	}
+	// 🔴 A CHIEF ON A HOST (fresh.RunsOnHost) is no runtime of the gateway's:
+	// muster never provisions it, so it has no status, token or target to
+	// check, and its turn is HostTurn's paste. Without HostTurn it is never
+	// delivered to.
+	onHost := fresh.RunsOnHost != ""
 	switch {
 	case !personallyOwnedBy(p, fresh.OwnerID):
 		return d.attempted(parent, messageID, "not_owners_chief")
+	case onHost && d.hostTurn == nil:
+		return d.attempted(parent, messageID, "chief_on_host")
+	case onHost:
 	case fresh.Status != agents.StatusRunning:
 		return d.attempted(parent, messageID, "chief_not_running")
 	case agents.KickoffOwed(fresh):
@@ -249,8 +267,10 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	case fresh.HooksToken == "":
 		return d.attempted(parent, messageID, "no_token")
 	}
-	if _, err := d.gw.Resolve(ctx, fresh); err != nil {
-		return d.attempted(parent, messageID, "unresolved")
+	if !onHost {
+		if _, err := d.gw.Resolve(ctx, fresh); err != nil {
+			return d.attempted(parent, messageID, "unresolved")
+		}
 	}
 	sess, err := d.session(ctx, p, fresh)
 	if err != nil {
@@ -275,7 +295,14 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	if IsTaskEvent(m) {
 		trigger.Kind = chiefusage.TriggerTaskEvent
 	}
-	reply, err := d.run(chiefusage.WithTrigger(ctx, trigger), fresh, sess.SessionKey, message, pc.Observe)
+	var reply string
+	if onHost {
+		// Pasted into its window: the chief answers there (its Rendered view),
+		// so there is no reply to store.
+		err = d.hostTurn(ctx, fresh, message)
+	} else {
+		reply, err = d.run(chiefusage.WithTrigger(ctx, trigger), fresh, sess.SessionKey, message, pc.Observe)
+	}
 
 	// A DETACHED BUDGET THAT KEEPS parent's VALUES: a turn cut off by shutdown is
 	// the one most worth recording, and parent carries the owner's principal.

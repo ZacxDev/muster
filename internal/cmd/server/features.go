@@ -604,6 +604,10 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	switch {
 	case ext.Plugins != nil && ext.PluginGateway != nil:
 		st[features.Plugins] = on("")
+	case ext.Plugins != nil && ext.ChiefHost != nil:
+		// The chief on a host (PR 5b) takes each message as a paste into its
+		// window: something delivers with no agent gateway.
+		st[features.Plugins] = on("each message reaches your chief in its window on its machine (" + envChiefRuntime + "=" + chiefRuntimeHost + ")")
 	case ext.Plugins != nil && a.pluginsBound:
 		// 🔴 ON ONLY WHEN SOMETHING DELIVERS (officers O-B round 0): with no
 		// gateway, a plugin BOUND TO AN OFFICER (Deliver to officer:<id>) is

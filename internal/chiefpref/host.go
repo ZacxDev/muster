@@ -64,6 +64,15 @@ type HostStore interface {
 	RecordChiefSpawnWindow(ctx context.Context, owner, id int64, host, window, session string) (bool, error)
 	// RecordChiefSpawnRefusal records the host's refusal under the same rule.
 	RecordChiefSpawnRefusal(ctx context.Context, owner, id int64, host, refusal string) (bool, error)
+	// RecordChiefSpawnSession moves owner's recorded Claude session to session
+	// (PR 5b: a /clear in the chief's window, or Claude Code restarted there),
+	// ONLY when spawn id is still the record, on host, its reply named window
+	// (not ""), it was not refused, and the session differs: reporting whether
+	// it wrote. The window never moves: it is muster's record.
+	RecordChiefSpawnSession(ctx context.Context, owner, id int64, host, window, session string) (bool, error)
+	// HostChiefs is every owner's chosen host ("" never listed), for the host
+	// chief's sweep (PR 5b). ctx must see every row (authz.System).
+	HostChiefs(ctx context.Context) (map[int64]string, error)
 }
 
 // ErrNotOwnerHost refuses a read whose ctx can see neither owner's row nor
@@ -141,6 +150,39 @@ func (p *PG) RecordChiefSpawnRefusal(ctx context.Context, owner, id int64, host,
 	return tag.RowsAffected() == 1, nil
 }
 
+// RecordChiefSpawnSession implements HostStore.
+func (p *PG) RecordChiefSpawnSession(ctx context.Context, owner, id int64, host, window, session string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET spawn_session = $5, updated_at = now()
+		WHERE owner_id = $1 AND spawn_id = $2 AND host = $3 AND spawn_window = $4 AND spawn_window <> ''
+			AND spawn_refusal = '' AND spawn_session <> $5`, owner, id, host, window, session)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// HostChiefs implements HostStore.
+func (p *PG) HostChiefs(ctx context.Context) (map[int64]string, error) {
+	if pr, ok := authz.From(ctx); !ok || !pr.All() {
+		return nil, ErrNotOwnerHost
+	}
+	rows, err := p.pool.Query(ctx, `SELECT owner_id, host FROM chief_preferences WHERE host <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var owner int64
+		var host string
+		if err := rows.Scan(&owner, &host); err != nil {
+			return nil, err
+		}
+		out[owner] = host
+	}
+	return out, rows.Err()
+}
+
 // MemHost is HostStore in memory, for tests: the same write rules, ids from
 // its own counter (NextID, starting at 9000 so they are distinct from any
 // fixture's dispatch ids).
@@ -187,6 +229,35 @@ func (m *MemHost) RecordChiefSpawnWindow(_ context.Context, owner, id int64, hos
 // RecordChiefSpawnRefusal implements HostStore.
 func (m *MemHost) RecordChiefSpawnRefusal(_ context.Context, owner, id int64, host, refusal string) (bool, error) {
 	return m.record(owner, id, host, func(h *HostChief) { h.Refusal = capRefusal(refusal) })
+}
+
+// RecordChiefSpawnSession implements HostStore.
+func (m *MemHost) RecordChiefSpawnSession(_ context.Context, owner, id int64, host, window, session string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.rows[owner]
+	if !ok || h.SpawnID != id || h.Host != host || h.Window == "" || h.Window != window || h.Refusal != "" || h.Session == session {
+		return false, nil
+	}
+	h.Session = session
+	m.rows[owner] = h
+	return true, nil
+}
+
+// HostChiefs implements HostStore.
+func (m *MemHost) HostChiefs(ctx context.Context) (map[int64]string, error) {
+	if pr, ok := authz.From(ctx); !ok || !pr.All() {
+		return nil, ErrNotOwnerHost
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[int64]string{}
+	for owner, h := range m.rows {
+		if h.Host != "" {
+			out[owner] = h.Host
+		}
+	}
+	return out, nil
 }
 
 func (m *MemHost) record(owner, id int64, host string, set func(*HostChief)) (bool, error) {

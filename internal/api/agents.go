@@ -1576,6 +1576,14 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agent", http.StatusInternalServerError)
 		return
 	}
+	// The viewer's own chief on a host (chief_host_turns.go): its chat is its
+	// window's Rendered view, so its page opens that (a sidebar row, the
+	// panel's links and a bookmark all name this page).
+	if to := s.hostChiefChatHref(ctx, a); to != "" {
+		outcome = "redirect"
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
 	// The instance index, read ONCE: the page's status and its card view's
 	// (agentPageCard) are the same read.
 	idx := s.instanceIndex(op.begin("status"))

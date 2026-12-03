@@ -50,7 +50,7 @@ func (s *Server) registerPluginRetryRoutes(mux Mux) {
 // retryPluginMessage is the retry: the status code, and the refusal's sentence
 // ("" on success).
 func (s *Server) retryPluginMessage(ctx context.Context, id int64) (int, plugins.Message, string) {
-	if _, err := s.chiefAgent(ctx); err != nil {
+	if _, err := s.turnChief(ctx); err != nil {
 		if errors.Is(err, ErrChiefOff) {
 			return http.StatusConflict, plugins.Message{}, "Your chief is turned off (Account → Chief), so there is nothing to deliver it to."
 		}
@@ -89,7 +89,7 @@ func (s *Server) startPluginDelivery(ctx context.Context, pluginID, messageID in
 	s.pluginInFlight.Add(1)
 	safeGoDone(s.logger, "plugin retry delivery", &s.pluginInFlight, func() {
 		defer cancel()
-		chief, err := s.chiefAgent(dctx)
+		chief, err := s.turnChief(dctx)
 		if err != nil && !errors.Is(err, ErrNoChief) {
 			s.logger.Printf("plugins: message %d: resolve the chief: %v", messageID, err)
 		}
@@ -106,7 +106,7 @@ func (s *Server) retryHasNoChief(ctx context.Context, msgs []plugins.Message) bo
 	if len(msgs) == 0 {
 		return false
 	}
-	_, err := s.chiefAgent(ctx)
+	_, err := s.turnChief(ctx)
 	if err != nil && !errors.Is(err, ErrNoChief) {
 		s.logger.Printf("plugins: page: resolve the chief: %v", err)
 	}

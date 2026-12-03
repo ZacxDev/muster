@@ -132,6 +132,8 @@ func (s *Server) HostDispatchListing(owner int64, host string, windows []mirror.
 	defer cancel()
 	s.reconcileListing(ctx, owner, host, windows, s.now())
 	s.officerSpawnsListing(ctx, owner, host, windows)
+	// The owner's chief on a host (chief_host_turns.go): only with the opt-in.
+	s.hostChiefListing(ctx, owner, host)
 }
 
 // reconcileListing is one listing of owner's host applied to its rows.

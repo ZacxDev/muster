@@ -63,9 +63,10 @@ import (
 // mirror door (attention_answer, the decide tools, agent_destroy …) refuse it
 // (ownersOwnSession), as they refuse every window muster started.
 //
-// Left to 5b: turns (the chat, plugin messages and chief_ask reach a host
-// chief as "no chief" until then: chiefAgent), the chief's instructions file,
-// following a /clear in its window, and the reconciler that restarts it.
+// PR 5b (chief_host_turns.go): turns pasted into its window, its chat as the
+// window's Rendered view, chief_ask's question pasted there, following a
+// /clear, the reconciler that restarts it and chief_restart. Not built: the
+// chief's instructions file (point 3; the first message says who it is).
 // ---------------------------------------------------------------------------
 
 // accountChiefHostPath is the Runs on form's POST (host=<name>).
@@ -115,11 +116,12 @@ type hostRowMover interface {
 	MoveHostRow(ctx context.Context, id int64, from, to string) (bool, error)
 }
 
-// ErrChiefOnHost reports that the owner's chief runs on a host, where muster
-// does not deliver its turns yet (5b). It IS an ErrNoChief (errors.Is), so
-// every path that TALKS to the chief takes the branch it already has for "no
-// chief" (chiefAgent).
-var ErrChiefOnHost = fmt.Errorf("%w: the chief runs on a machine, and muster does not send it turns there yet", ErrNoChief)
+// ErrChiefOnHost reports that the owner's chief runs on a host, which takes
+// no turn of muster's own (a recap, a digest, a triage: chiefAgent). It IS an
+// ErrNoChief (errors.Is), so every such path takes the branch it already has
+// for "no chief". The paths that deliver a turn into its window ask
+// turnChief instead (chief_host_turns.go, PR 5b).
+var ErrChiefOnHost = fmt.Errorf("%w: the chief runs on a machine, where it answers in its own window, never to muster's own turn", ErrNoChief)
 
 // hostChiefOn reports whether this server offers the chief on a host: THE
 // opt-in (Extensions.ChiefHost), with the hub and the agents store it needs.
@@ -153,6 +155,13 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 // hostChiefOldMirror is why a host whose muster-mirror does not advertise
 // the chief spawn kind (mirror.SpawnReadiness.Chief) is not offered.
 const hostChiefOldMirror = "its muster-mirror predates the chief on a host: update muster on this machine"
+
+// hostOnline reports whether owner's host is connected now (ctx acts as the
+// owner).
+func (s *Server) hostOnline(ctx context.Context, host string) bool {
+	_, online := s.officerHostView(ctx, host)
+	return online
+}
 
 // hostChiefCandidates is the owner's hosts (ctx acts as the owner), each with
 // why it cannot run the chief ("" when it can).
@@ -490,12 +499,18 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		state("unknown", "Which machine runs your chief could not be read. Reload the page to try again.")
 	case rec.Host == "":
 		state("none", "No machine chosen. Choose one of your machines: muster starts the chief there, in a tmux window, as that machine's user, with its Claude Code login.")
+	case !s.hostOnline(ctx, rec.Host):
+		// The design's point 6: said plainly, with what happens meanwhile.
+		state("offline", html.EscapeString(rec.Host)+" is not connected, so your chief is not running. Sessions that ask it are told to ask you instead; "+
+			"muster starts it again when the machine is back.")
 	case rec.Refusal != "":
 		state("refused", html.EscapeString(rec.Host)+" refused to start the chief: "+html.EscapeString(rec.Refusal))
 	case rec.Window == "":
 		state("starting", "Starting on "+html.EscapeString(rec.Host)+" (spawn "+strconv.FormatInt(rec.SpawnID, 10)+").")
 	default:
-		state("running", "On "+html.EscapeString(rec.Host)+", in window "+html.EscapeString(rec.Window)+" of its "+mirror.AgentSpawnSession+" session.")
+		// Its chat is the window's Rendered view (chief_host_turns.go).
+		state("running", "On "+html.EscapeString(rec.Host)+", in window "+html.EscapeString(rec.Window)+" of its "+mirror.AgentSpawnSession+
+			` session. <a id="chief-host-chat" class="underline" href="`+html.EscapeString(hostChiefViewPath(rec))+`">Open the chief</a>`)
 	}
 	var opts strings.Builder
 	var notReady []string

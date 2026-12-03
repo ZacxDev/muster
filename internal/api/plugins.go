@@ -525,7 +525,8 @@ func (s *Server) deliverPluginMessageCtx(parent context.Context, p plugins.Plugi
 	s.pluginInFlight.Add(1)
 	safeGoDone(s.logger, "plugin delivery", &s.pluginInFlight, func() {
 		defer cancel()
-		chief, err := s.chiefAgent(ctx)
+		// The chief a turn is delivered to: a chief on a host too (turnChief).
+		chief, err := s.turnChief(ctx)
 		if err != nil && !errors.Is(err, ErrNoChief) {
 			s.logger.Printf("plugins: plugin %d message %d: resolve the chief: %v", p.ID, m.ID, err)
 		}

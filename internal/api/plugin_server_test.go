@@ -284,12 +284,9 @@ var thePluginOwnerReadSites = []string{
 	"internal/api Server.notifyDraftRefused#1",
 	"internal/api Server.notifyDraftRefused#2",
 	"internal/api Server.notifyDraftRefused#3",
+	// One read, handed to retryQueuedForOwner (which a server app's owner 0
+	// returns at once from, as before; PR 5b's host chief calls it too).
 	"internal/api Server.retryQueuedPluginMessages#1",
-	"internal/api Server.retryQueuedPluginMessages#2",
-	"internal/api Server.retryQueuedPluginMessages#3",
-	"internal/api Server.retryQueuedPluginMessages#4",
-	"internal/api Server.retryQueuedPluginMessages#5",
-	"internal/api Server.retryQueuedPluginMessages#6",
 	"internal/api Server.runMailResume#1",
 	"internal/api Server.startMailResume#1",
 	// authz.ViaPlugin: the personal (and team) plugin door.

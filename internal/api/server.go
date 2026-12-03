@@ -148,6 +148,9 @@ type Server struct {
 	// chiefSwitch is each owner's chief-switch lock (chief_toggle.go
 	// chiefSwitchLock): owner id → *sync.Mutex.
 	chiefSwitch sync.Map
+	// hostChief is the chief-on-a-host reconciler's per-owner state and paste
+	// locks (chief_host_turns.go).
+	hostChief hostChiefState
 
 	// fleetChatOpen is each owner's Fleet-chat lock (fleet_digest.go
 	// fleetChat): owner id → *sync.Mutex.

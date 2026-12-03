@@ -177,13 +177,21 @@ func (s *Server) homeResolve(r *http.Request, except homeExcept) (to string, tea
 	if err != nil {
 		return "", false, fmt.Errorf("agent list: %w", err)
 	}
-	// A chief on a host is not home: its row has no chat yet (chief_host.go);
-	// its window is one of the mirrored sessions below.
-	if chief, ok := primaryChief(ownedBy(list, requestOwner(ctx))); ok && chief.ID != except.agent && chief.Provisioned() {
+	if chief, ok := primaryChief(ownedBy(list, requestOwner(ctx))); ok && chief.ID != except.agent {
 		// A chief its owner turned off is not home (chief_toggle.go).
 		on, err := s.chiefOn(ctx, requestOwner(ctx), list)
 		if err != nil {
 			s.logger.Printf("home: read the chief toggle: %v (opening the last session instead)", err)
+		}
+		// A chief on a host (chief_host_turns.go): its chat is its window's
+		// Rendered view, unless that is the page being left. With no window
+		// recorded (or the opt-in off) it is not home; its window, when there
+		// is one, is one of the mirrored sessions below.
+		if on && !chief.Provisioned() {
+			if to := s.hostChiefChatHref(ctx, chief); to != "" && !s.hostChiefWindowIs(ctx, chief, except.mirror) {
+				return to, false, nil
+			}
+			on = false
 		}
 		if on {
 			// The chat the owner was on last (chiefLastViewed), not the one

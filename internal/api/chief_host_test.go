@@ -696,12 +696,13 @@ func TestALateChiefSpawnReplyIsRecordedOnItsOwnHostOnly(t *testing.T) {
 	}
 }
 
-// TestAHostChiefTakesNoTurnThroughMuster: everything that TALKS to the chief
-// (chiefAgent) reads a host chief as no chief (ErrChiefOnHost, an
-// ErrNoChief), so a plugin message, `chief ask` or a session's chief_ask falls
-// back as it does with no chief; it is still the chief for its tools; the
-// switch turns it on and off without asking a provisioner; home does not open
-// its (empty) chat.
+// TestAHostChiefTakesNoTurnThroughMuster: everything that needs muster's OWN
+// turn of the chief (chiefAgent: a recap, a digest, a triage) reads a host
+// chief as no chief (ErrChiefOnHost, an ErrNoChief); the paths that deliver a
+// turn to its window are chief_host_turns_test.go's (PR 5b). It is still the
+// chief for its tools; the switch turns it on and off without asking a
+// provisioner; home never opens its agent page's (empty) chat — it opens its
+// window's Rendered view (TestTheChiefsChatIsItsWindowsRenderedView).
 func TestAHostChiefTakesNoTurnThroughMuster(t *testing.T) {
 	r := newHostChiefRig(t)
 	r.started(t)
@@ -889,7 +890,21 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "RecordChiefSpawnWindow", []string{"chief_host.go:applyChiefSpawnReply"})
 	assertCallers(t, ".", "RecordChiefSpawnRefusal", []string{"chief_host.go:applyChiefSpawnReply"})
 	assertCallers(t, ".", "applyChiefSpawnReply", []string{"host_dispatch_reconcile.go:HostDispatchSpawnReply", "chief_host.go:startHostChief"})
-	assertCallers(t, ".", "startHostChief", []string{"chief_host.go:handleAccountChiefHost"})
+	// PR 5b: the restart is the spawn's second caller, and reached only from
+	// the reconciler and chief_restart.
+	assertCallers(t, ".", "startHostChief", []string{"chief_host.go:handleAccountChiefHost", "chief_host_turns.go:restartHostChief"})
+	assertCallers(t, ".", "restartHostChief", []string{"chief_host_turns.go:reconcileHostChief", "chief_host_turns.go:toolChiefRestartOnHost"})
+	assertCallers(t, ".", "reconcileHostChief", []string{"chief_host_turns.go:hostChiefListing", "chief_host_turns.go:sweepHostChiefs"})
+	assertCallers(t, ".", "hostChiefListing", []string{"host_dispatch_reconcile.go:HostDispatchListing"})
+	assertCallers(t, ".", "RecordChiefSpawnSession", []string{"chief_host_turns.go:followHostChiefSession"})
+	assertCallers(t, ".", "followHostChiefSession", []string{"chief_host_turns.go:reconcileHostChief"})
+	// PR 5b: THE turn into the chief's window, from the three delivery paths
+	// alone: the plugin deliverer (wired in UseExtensions), a session's
+	// question, `muster chief ask`.
+	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief", "chief_host_turns.go:hostChiefAskReply"})
+	assertCallers(t, ".", "putQuestionToHostChief", []string{"chief_ask_tool.go:putQuestionToChief"})
+	assertCallers(t, ".", "hostChiefAskReply", []string{"machine_agents.go:handleAPIAgentSendMessage"})
+	assertCallers(t, ".", "toolChiefRestartOnHost", []string{"chief_restart_tool.go:toolChiefRestart"})
 	assertCallers(t, ".", "ensureHostChiefRow", []string{"chief_host.go:handleAccountChiefHost"})
 	assertCallers(t, ".", "hostChiefRunning", []string{"chief_host.go:handleAccountChiefHost", "chief_host.go:ensureHostChiefRow"})
 	// Round 1: the one move of a host row, and the one shadow check.

@@ -36,7 +36,11 @@ func TestTheSuccessionWritersAreALedger(t *testing.T) {
 	// open question 1).
 	// And a fleet wrap's close step, on the owner's tap on its card, once the
 	// session's handoff turn ended (fleet_actions.go fleetWrapClose).
-	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "fleet_actions.go:fleetCloseSession", "officer_host.go:hostStop"})
+	// And the chief on a host's own window, on the owner's chief_restart from
+	// one of their own sessions (chief_host_turns.go toolChiefRestartOnHost;
+	// three components PR 5b): the window muster recorded for the chief.
+	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "fleet_actions.go:fleetCloseSession", "officer_host.go:hostStop",
+		"chief_host_turns.go:toolChiefRestartOnHost"})
 	assertCallers(t, ".", "closeEndedWindow", []string{"end_session.go:acceptEndSession"})
 	assertCallers(t, ".", "acceptEndSession", []string{"chief_proposal.go:acceptProposal"})
 	assertCallers(t, ".", "DeclineProposal", []string{"chief_proposal.go:proposalForAnswer"})

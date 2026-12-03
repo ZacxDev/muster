@@ -775,11 +775,23 @@ func (s *Server) UseExtensions(ext Extensions) {
 		s.wireAsks(ext.Mirror)
 	}
 	s.pluginDeliverer = nil
-	if ext.Plugins != nil && ext.PluginGateway != nil && ext.Gateway != nil && ext.Agents != nil {
+	viaGateway := ext.PluginGateway != nil && ext.Gateway != nil
+	if ext.Plugins != nil && ext.Agents != nil && (viaGateway || ext.ChiefHost != nil) {
 		// 🔴 Turn IS chatTurn: the delivered message runs as an ordinary chat turn
 		// WITH the chief's tools, never as a toolless send (plugins.TurnFunc).
-		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents,
-			Gateway: ext.PluginGateway, Turn: s.chatTurn, Logger: s.logger, Routing: messageRoutingOn(ext),
+		var gw plugins.Gateway = noPluginGateway{}
+		if viaGateway {
+			gw = ext.PluginGateway
+		}
+		// The chief on a host (MUSTER_CHIEF_RUNTIME=host, chief_host_turns.go):
+		// its turn is a paste into its window. Nil without the opt-in, so a
+		// host chief's row is never delivered to, as before.
+		var hostTurn func(context.Context, agents.Agent, string) error
+		if ext.ChiefHost != nil {
+			hostTurn = s.hostChiefTurn
+		}
+		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents, HostTurn: hostTurn,
+			Gateway: gw, Turn: s.chatTurn, Logger: s.logger, Routing: messageRoutingOn(ext),
 			// The session hint (sessions_overview.go): which live sessions may
 			// already be on the message, computed here and appended to the turn.
 			Hints: s.pluginHints(ext),
