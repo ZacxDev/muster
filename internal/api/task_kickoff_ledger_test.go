@@ -128,6 +128,9 @@ var expectedToolAnswerBuilders = map[string]bool{
 	"toolTasksList":         true, // tasks_list: titles
 	"dispatchAgentTool":     true, // agent_get_task and agent_set_task_status (pod agents)
 	"taskToolText":          true, // over taskPluginText
+	// task_get for an officer's OWN dismissed task (officer_task_create.go):
+	// the read rule's answer (taskToolText) under a read-only lead line.
+	"officerDismissedTaskRead": true,
 }
 
 // expectedNoteLiterals is every unit that builds a notes.Note literal setting
