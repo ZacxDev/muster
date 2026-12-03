@@ -4,9 +4,9 @@
 are built: the server initialises itself (PR 1, #1123), one binary with the
 `server` and `host` roles (PR 2, #1146), releases and the host install use
 it (PR 3, #1157), and a machine joins by an owner's approval in the browser
-(PR 4, [mirroring.md](../mirroring.md#join-a-machine-from-the-browser)). PR
-5a, the chief on a host behind `MUSTER_CHIEF_RUNTIME=host`, is built
-([as built](#as-built-pr-5a)). The rest is proposed. The operator set the goal and four decisions
+(PR 4, [mirroring.md](../mirroring.md#join-a-machine-from-the-browser)). PRs
+5a and 5b, the chief on a host behind `MUSTER_CHIEF_RUNTIME=host`, are built
+([5a](#as-built-pr-5a), [5b](#as-built-pr-5b)). The rest is proposed. The operator set the goal and four decisions
 ([below](#the-goal-and-the-decisions-already-made)); the rest is the
 recommended design, with the questions still open listed at the end, each with
 a recommendation.
@@ -777,6 +777,92 @@ choice open, these are the ones made:
   instructions file of point 3 (the first message says who it is), following
   a `/clear` in its window, and the restart.
 
+### As built: PR 5b
+
+PR 5b builds points 5, 6 and 8, behind the same setting
+(`internal/api/chief_host_turns.go`). Unset, a host chief's row left from a
+time it was set is "no chief" everywhere, as in 5a, and nothing below runs.
+Where this section left a choice open, these are the ones made:
+
+- **A turn is a paste into the recorded window**, the host officers' re-prompt
+  (`hostChiefTurn`): only while the host reports that window idle in the
+  recorded conversation, with no paste of muster's still waiting for its turn
+  (the window's last paste was at its current status time), stamped with the
+  spawn id. Anything else types nothing and returns
+  `agentgateway.NotSent`, which `agentgateway.Unsent` reads, so every
+  deliverer keeps its own queue: a plugin message stays queued, a question
+  stays due, `muster chief ask` answers 409. A paste the host may have taken
+  (`mirror.ErrPasteUnconfirmed`) is never sent again, the rule every
+  unsolicited turn follows.
+- **Which paths deliver a turn:** plugin messages (the plugin deliverer's new
+  `HostTurn`; the deliverer now exists with the setting even without an
+  agent gateway), a session's `chief_ask`, and `muster chief ask`. They ask
+  `turnChief`. Everything that needs the chief's *reply* from muster's own
+  turn (recaps, digests, triage, notes written into its chat) still asks
+  `chiefAgent`, which answers `ErrChiefOnHost`: the chief answers in its
+  window, never to muster. Queued plugin messages are retried whenever the
+  reconciler sees the window idle, as well as on a plugin's claim.
+- **The chat is the window's Rendered view:** home, the chief's agent page
+  (`/agents/<chief>` redirects) and Account → Chief (**Open the chief**) open
+  it. Typing there is the mirrored session's own composer. Account → Chief
+  says when the chief's machine is not connected.
+- **`chief_ask` was already ask-and-wait.** It has returned an id and had the
+  session wait with `attention_wait` since migration 0050, for every chief;
+  point 5's "synchronous today" described the gateway turn behind it, which
+  the session never waited on. So the contract is unchanged for every chief.
+  For a chief on a host the question's turn is the paste (taken once,
+  `MarkQuestionTurn`, and given back while the chief is busy, for the
+  attention sweep's retry), and while its machine is not connected `chief_ask`
+  answers "ask your owner with `attention_ask`" and files nothing (point 6).
+- **`muster chief ask` is the one contract that changes, for a host chief
+  only:** it answers 202 at once with the window's Rendered view path
+  (`view`) and an empty `reply`. The Compose and Kubernetes chiefs still
+  answer with the reply. The answer is in the window, not in the command's
+  output.
+- **The restart is a new spawn, not `claude --resume`.** The chief runs in a
+  scratch directory the host removes once its window is gone, so a resume
+  finds no working directory (`no_cwd`), and a resumed window carries no
+  dispatch tag, which is what keeps the chief's window from being its owner's
+  session (`ownersOwnSession`). So the reconciler starts a new chief spawn: a
+  new window and a new conversation, whose first message says who it is. Its
+  memory is muster's (threads, asks, routes), as a restarted pod's is.
+- **The reconciler** (`reconcileHostChief`) runs on every listing of the
+  chief's host and on a 30-second sweep (`RunHostChiefSweep`; a host sends a
+  listing only when it changes). It follows a `/clear` (the recorded window
+  running another valid Claude session id: the record follows it, so the
+  binding does too; `RecordChiefSpawnSession`). A recorded spawn not up by the
+  officers' rule (`hostSpawnUp`) for 20 seconds is started again, never sooner
+  than 1 minute after the last spawn, doubling with each restart in a row up to
+  30 minutes; a spawn seen up 10 minutes after it was sent ends the run. The
+  delay is measured from the record's `spawned_at`, so a restarted server
+  waits it too (it forgets only the run's length). Not while the chief is off,
+  its machine is offline (nothing is decided on a machine that cannot be
+  seen), the machine cannot start it, or its row runs elsewhere. The host's
+  own `-agent-spawn-rate` still applies; its refusal is recorded and waited
+  out the same way.
+- **`chief_restart`** (listed now with the setting and no provisioner):
+  closes the chief's recorded window with `agent-close`, naming its
+  conversation, and starts it again at once, past the reconciler's delay (the
+  owner asked). Refused while the chief is mid-turn unless `force`, when its
+  machine is not connected, and when its muster-mirror does not close
+  windows. The chief's own window cannot call it (the dispatch tag).
+- **Not in 5b, and why:**
+  - *The instructions file of point 3.* It needs a new host frame (write
+    `CLAUDE.md` into the scratch directory, and rewrite it when the plugin or
+    team sections change). The design's table puts it in neither 5a nor 5b;
+    the first message still says who it is.
+  - *Listing the chief tools only to the chief's own session.* The record
+    still names the conversation only after the host's reply (a fresh spawn
+    has no session id before its window starts), and Claude Code lists MCP
+    tools once, at startup. The restart does not change that, since it is a
+    new spawn. The call binding is unchanged: other sessions of that machine
+    are listed the names and refused at the call.
+  - *The hook token types into a machine.* `muster chief ask` with the shared
+    hook token now types into the chief's window, which runs as that
+    machine's user with its permission mode. With a container chief the same
+    token already steered the chief; on a host the reach is the machine (the
+    boundary 5a records for the chief's tools).
+
 **The hub is the natural default machine.** The default install already runs
 `muster host` on the hub, the machine that is on whenever muster is.
 INSTALL.md's Step 1 question 3 ("May muster type into this machine's
@@ -883,7 +969,7 @@ and can run alongside them.
 | 2 | **One binary with role subcommands and aliases.** Move `cmd/muster-server` and `cmd/muster-mirror` to `internal/cmd/{server,host}`. Add `muster server` and `muster host`, argv[0] dispatch, and the `/muster` image with the `/muster-server` symlink. `/agent-cli/muster` is built `-tags muster_client_only`. The migrator binary leaves the image; `/muster-migrate` stays as a symlink to `/muster`, because live deployments' migrate init containers run it. `muster server db rls-off/on` arrives (with schema.md). Thin `cmd/muster-server` and `cmd/muster-mirror` shims stay. Because the release's `muster_*` archives are built from `cmd/muster`, from this PR they carry all three roles (about 29 MB compressed instead of about 3 MB) until PR 3 reworks the release. | none (1 is independent) | L (mostly moves) | Revert. Externally visible: the image's entrypoint and its `/muster-server` and `/muster-migrate` symlinks, the client-only `/agent-cli/muster`, and the larger `muster_*` release archives |
 | 3 | **Releases and the host install use the one binary.** release-build.sh's literal asset list. `muster-mirror_*` tarballs hold the one binary under the old name. One deb/rpm with `Provides`/`Replaces`. `muster.rb` depends on tmux; `muster-mirror.rb` becomes an alias. install.sh installs `muster` and the symlink and writes `ExecStart=… muster host`. The doctor's `mirror-service` check accepts both. The flake gets `muster` plus aliases. | 2 | M | Revert. The next release republishes the two-binary layout. Archive installs: install.sh rewrites the unit on its next run. **Package installs (deb/rpm) need a step by hand:** the one `muster` package Conflicts with (rpm: Obsoletes) `muster-mirror`, so the reverted install.sh, which installs `muster-mirror` first, is refused by dpkg/rpm. Remove the `muster` package first (`sudo dpkg -r muster` / `sudo rpm -e muster`) and run it again, or install both old packages in one command (`sudo apt install ./muster_….deb ./muster-mirror_….deb` / `sudo dnf install ./muster_….rpm ./muster-mirror_….rpm`) |
 | 4 | **Built.** **Join a machine from the browser.** `muster host join <url>` shows a short code and waits. Settings → Hosts → **Add a machine** (owner, step-up, browser session only, never the hook token) approves the code and hands that host a token over the waiting connection (the pattern [qr-sign-in.md](qr-sign-in.md) built for phones, with its threat model; the team-host attempt code is the precedent on hosts). install.sh's join path uses it, and INSTALL.md's "Another machine" section shrinks to "approve the code". | 2 (for the subcommand; could ship on `muster-mirror` first) | M | Revert. Minting on the hub's terminal keeps working throughout |
-| 5 | **The chief on a host**, as three PRs: (5a, **built**, [as built](#as-built-pr-5a)) designation, the `chief` spawn kind, spawn-row binding, the `runs_on_host` chief row, and chief tools on the mirror door with the seam test; (5b) turns, the chat as the Rendered view, async `chief_ask`, and the reconciler restart; (5c) the default runtime becomes `host`, INSTALL.md's spawn question, and the Compose chief moves to `deploy/addons/chief-container.yml`. | none (uses the shipped host-officer code) | L (5a M, 5b L, 5c S) | 5a and 5b are opt-in until 5c. Reverting 5c restores the container as the only Compose chief |
+| 5 | **The chief on a host**, as three PRs: (5a, **built**, [as built](#as-built-pr-5a)) designation, the `chief` spawn kind, spawn-row binding, the `runs_on_host` chief row, and chief tools on the mirror door with the seam test; (5b, **built**, [as built](#as-built-pr-5b)) turns, the chat as the Rendered view, async `chief_ask`, and the reconciler restart; (5c) the default runtime becomes `host`, INSTALL.md's spawn question, and the Compose chief moves to `deploy/addons/chief-container.yml`. | none (uses the shipped host-officer code) | L (5a M, 5b L, 5c S) | 5a and 5b are opt-in until 5c. Reverting 5c restores the container as the only Compose chief |
 | 6 | **Extras out of the default.** `deploy/addons/{stt,stt-cohere,s3,chief-container}.yml` as release assets. The profiles leave `docker-compose.yml`. features.md and INSTALL.md Step 6 use `COMPOSE_FILE`. Tailscale's Step 3 moves to `docs/remote-access.md`. `tests/features_config_test.py` and `tests/compose-check.sh` follow the variables into the add-on files. Helm: no change unless open question 6 says otherwise. Plus whatever the operator chooses for the drop candidates. | 5c (for the chief file) | M | Revert. An install that used a profile keeps its `COMPOSE_PROFILES` line, which the add-on file honours for one release |
 | 7 | **Remove the deprecations** after N releases: the shims, the legacy tarballs, the `muster-mirror` formula, the `compose-init` alias, the `/muster-server` symlink (Compose and Helm both use `/muster server` by then), INSTALL.md's mint-on-the-hub path for a hub older than PR 4 (the ssh and paste token blocks under "Another machine", and the `NO TOKEN` fallback in Step 2) and, if chosen, the unit rename. **The `muster-mirror` symlink on hosts stays** (it lives in users' Claude Code hook settings). | 1–6, plus N releases | S | Revert |
 
@@ -909,7 +995,9 @@ and can run alongside them.
   upgrade case.
 - **The host chief's async `chief_ask`** changes a synchronous contract that
   sessions rely on. It ships behind 5c's default flip, so 5a and 5b can be
-  exercised first.
+  exercised first. (As built, `chief_ask` was already ask-and-wait; the
+  contract that changes is `muster chief ask`'s, for a host chief:
+  [5b](#as-built-pr-5b).)
 - **Size.** If 29 MB per host per release is judged too much, the fallback is
   a host-and-client build without the server (at most 27.3 MB stripped, the
   two binaries' sum; their shared dependencies make it less), under a build

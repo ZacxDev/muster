@@ -358,6 +358,10 @@ func (d *Deliverer) Handed(ctx context.Context, p Plugin, chief agents.Agent, m 
 	return err
 }
 
+// DeliversOnHosts reports whether a chief on a host is delivered to
+// (DelivererConfig.HostTurn is set).
+func (d *Deliverer) DeliversOnHosts() bool { return d != nil && d.hostTurn != nil }
+
 // ToolsFor is chief's restricted tool set (DelivererConfig.Tools), or nil.
 func (d *Deliverer) ToolsFor(ctx context.Context, chief agents.Agent) ChiefTools {
 	if d.tools == nil {

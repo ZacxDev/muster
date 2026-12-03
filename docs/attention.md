@@ -1527,7 +1527,12 @@ owner's mirrored sessions may ask (no allowlist, by operator decision).
    the question's id and the asking session's host and Claude session id
    (`mirror:<id>`, the subject `sessions_overview` and `focus_search` name), and quotes, fenced as data, the
    window's title, the question, its options and — with a route — the routed
-   message's sender, subject and body.
+   message's sender, subject and body. A chief [on one of your
+   machines](chief.md#on-one-of-your-machines-preview) gets the same text typed
+   into its window, only while that machine reports the window idle (the
+   sweep retries it otherwise); while that machine is not connected,
+   `chief_ask` answers "ask your owner with `attention_ask`" and files
+   nothing.
 3. **The answer.** The chief answers it with `answer_session_question {id,
    answer}`. When only you can answer, the chief asks you with its own
    `attention_ask` (listed and pushed like any ask), your answer reaches it as a

@@ -267,11 +267,41 @@ This is the same trust you give a machine when you approve its join, whose
 card says it can act as you. Choose a machine whose user you would let run
 the chief, and revoke its token if it leaks.
 
-This is the first of three steps
-([three-components.md](design/three-components.md#as-built-pr-5a)). For now
-muster sends it no turns: plugin messages, `muster chief ask` and a session's
-`chief_ask` treat it as no chief, and you talk to it in its window. Every
-setting is in [configuration.md](configuration.md) (`MUSTER_CHIEF_RUNTIME`).
+**Talking to it.** Its chat is its window: home, its row in the sidebar and
+Account → Chief (**Open the chief**) open the window's Rendered view, where
+you type to it as to any of your sessions. muster delivers the rest into the
+same window, typed in only while the machine reports the window idle in the
+chief's conversation, and held otherwise:
+
+- a plugin message stays queued and is typed in once the window is idle;
+- a session's `chief_ask` question is typed in the same way (it still
+  returns an id at once, and the session waits with `attention_wait`). While
+  the chief's machine is not connected, `chief_ask` tells the session to ask
+  you with `attention_ask` instead;
+- `muster chief ask` types the message in and answers at once (HTTP 202)
+  with the window's Rendered view: the chief answers there, not in the
+  command's output. A busy chief is a 409 and nothing is typed.
+
+Recaps, digests and other summaries muster asks the chief for itself are
+not sent to a chief on a machine.
+
+**Always on, as far as the machine is.** When the chief's window is gone
+(closed, Claude Code exited, the machine back after a restart), muster starts
+it again on the same machine, in a new window with a new conversation. It
+waits about 20 seconds before deciding the window is gone, and at least a
+minute after the last start, doubling with each restart in a row up to 30
+minutes (a chief that stayed up 10 minutes starts the count again), so a chief
+that cannot start does not loop. The machine's own `-agent-spawn-rate` still
+applies. Nothing is started while the chief is off, while its machine is not
+connected (Account → Chief says so), or when the machine can no longer start
+it. A `/clear` in its window is followed: the new conversation is the chief.
+`chief_restart` from one of your own sessions closes the chief's window and
+starts it again at once.
+
+What is left ([three-components.md](design/three-components.md#as-built-pr-5b)):
+the chief's instructions are only its first message (no instructions file
+yet), and it is not yet the default. Every setting is in
+[configuration.md](configuration.md) (`MUSTER_CHIEF_RUNTIME`).
 
 ## Stall nudges
 

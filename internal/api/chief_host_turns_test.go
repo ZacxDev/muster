@@ -352,9 +352,14 @@ func TestChiefAskOverTheHookTokenPastesIntoTheHostChiefsWindow(t *testing.T) {
 		t.Fatalf("the chief off: %d %s, want 409 and nothing typed", w.Code, w.Body)
 	}
 	_ = r.prefs.SetEnabled(context.Background(), chiefHostOwner, true)
-	// Not a chief on a host: the door's own path, untouched.
+	// Not a chief on a host: the door's own path, untouched — a provisioned
+	// agent, and ANOTHER host row of the owner's on the same machine (a host
+	// officer instance), whose message must never land in the chief's window.
 	if r.s.hostChiefAskReply(httptest.NewRecorder(), context.Background(), agents.Agent{ID: 77, Name: "plain-agent", OwnerID: chiefHostOwner, Namespace: "devpod-plain"}, turnText) {
 		t.Fatal("the host chief's door answered for a provisioned agent")
+	}
+	if r.s.hostChiefAskReply(httptest.NewRecorder(), context.Background(), agents.Agent{ID: 78, Name: "officer-gamma-1", OwnerID: chiefHostOwner, RunsOnHost: hostOffHost}, turnText) {
+		t.Fatal("the host chief's door answered for a host officer instance's row")
 	}
 	if n := len(r.pastes()); n != 1 {
 		t.Fatalf("%d pastes, want none more", n-1)
@@ -371,6 +376,9 @@ func TestAPluginMessageReachesTheHostChief(t *testing.T) {
 	r.s.UseExtensions(ext)
 	if r.s.pluginDeliverer == nil {
 		t.Fatal("the opt-in with no agent gateway built no plugin deliverer: a host chief's messages would stay queued forever")
+	}
+	if !r.s.pluginDeliverer.DeliversOnHosts() {
+		t.Fatal("the opt-in's plugin deliverer has no host turn: a host chief's messages would stay queued (chief_on_host)")
 	}
 	ext.ChiefHost = nil
 	r.s.UseExtensions(ext)
@@ -414,12 +422,22 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := as(chiefHostOwner, "/agents/"+a.Name)
 	req.SetPathValue("name", a.Name)
-	r.s.handleAgentDetail(w, req)
+	func() {
+		// Past the redirect the handler draws the agent page, which this
+		// rig's fakes cannot: a panic there means "no redirect".
+		defer func() { _ = recover() }()
+		r.s.handleAgentDetail(w, req)
+	}()
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != view {
 		t.Fatalf("GET /agents/%s: %d %q, want a redirect to %q", a.Name, w.Code, w.Header().Get("Location"), view)
 	}
+	// Another owner with a chief window of their own on a host of the same
+	// name: owner 1's chief row never opens owner 2's window.
+	ctx2 := chiefHostAs(chiefHostOther)
+	rec2, _ := r.host.BeginChiefSpawn(ctx2, chiefHostOther, hostOffHost)
+	_, _ = r.host.RecordChiefSpawnWindow(ctx2, chiefHostOther, rec2.SpawnID, hostOffHost, "@94", chiefHostSess2)
 	if to := r.s.hostChiefChatHref(as(chiefHostOther, "/").Context(), a); to != "" {
-		t.Fatalf("another owner's chat href = %q, want none", to)
+		t.Fatalf("another owner's chat href for owner 1's chief = %q, want none", to)
 	}
 	page := func() string {
 		return r.s.accountChiefSection(as(chiefHostOwner, accountPath))
@@ -436,8 +454,8 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	// No window recorded: home is not the chief's (the 5a rule).
 	ctx := chiefHostAs(chiefHostOwner)
 	_, _ = r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
-	if to := home(homeExcept{}); to == view {
-		t.Fatalf("home with no window recorded = %q, the old window", to)
+	if to := home(homeExcept{}); to == view || strings.Contains(to, "/agents/"+a.Name) {
+		t.Fatalf("home with no window recorded = %q: the old window, or the host chief's (empty) agent chat", to)
 	}
 	if to := r.s.hostChiefChatHref(as(chiefHostOwner, "/").Context(), a); to != "" {
 		t.Fatalf("the chat href with no window recorded = %q", to)
@@ -537,6 +555,13 @@ func TestTheReconcilerRestartsAGoneChiefWithoutALoop(t *testing.T) {
 	step(0, hostChiefWaiting)
 	step(hostChiefGoneGrace, hostChiefRestarted)
 	r.awaitSpawns(t, 5)
+	// …and the run starts again from 1: the next restart waits 2 minutes, not
+	// the 16 a run of four would.
+	gone()
+	step(0, hostChiefWaiting)
+	step(2*time.Minute-time.Second, hostChiefBackingOff)
+	step(time.Second, hostChiefRestarted)
+	r.awaitSpawns(t, 6)
 
 	// Never while: the chief off; its machine offline; its machine unable to
 	// start it; its row on another machine.
@@ -568,8 +593,8 @@ func TestTheReconcilerRestartsAGoneChiefWithoutALoop(t *testing.T) {
 	if got := r.s.reconcileHostChief(context.Background(), chiefHostOwner); !strings.Contains(got, "does not run on "+hostOffHost) {
 		t.Errorf("its row elsewhere: %q", got)
 	}
-	if n := r.spawnsSent(); n != 5 {
-		t.Fatalf("%d spawns, want none more than 5", n)
+	if n := r.spawnsSent(); n != 6 {
+		t.Fatalf("%d spawns, want none more than 6", n)
 	}
 	if got, _ := r.host.HostChief(chiefHostAs(chiefHostOwner), chiefHostOwner); got.SpawnID != cur.SpawnID {
 		t.Fatalf("the record moved to %d without a spawn", got.SpawnID)
@@ -694,6 +719,9 @@ func TestChiefRestartClosesTheHostChiefsWindowAndStartsItAgain(t *testing.T) {
 	rec := r.started(t)
 	upAndIdle(r, rec)
 	ctx := chiefHostAs(chiefHostOwner)
+	if !r.s.chiefRestartOn() {
+		t.Fatal("chief_restart is not offered with the chief on a host and no provisioner")
+	}
 	mine := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2}, mirrorWindow: turnWinOther}
 	restart := func(args string) string { return r.s.toolChiefRestart(ctx, mine, args) }
 	// The chief's own window is a window muster started: never the owner's.

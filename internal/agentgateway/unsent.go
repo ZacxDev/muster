@@ -89,7 +89,7 @@ func Unsent(err error) string {
 	}
 	// A host chief's paste refused before anything was typed (NotSent).
 	var ns *NotSent
-	if errors.As(err, &ns) && ns.Reason != "" {
+	if errors.As(err, &ns) {
 		return ns.Reason
 	}
 	var rt *agents.RuntimeError
