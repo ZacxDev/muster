@@ -103,7 +103,43 @@ func TestAHoldEndedWithARequestInFlightReportsItOnceBooked(t *testing.T) {
 	}
 }
 
-// TestAHoldWhoseRequestNeverBooksInTimeIsOmittedOnce: as above, but the
+// TestAHoldWhoseOnlyRequestIsInFlightReportsItOnceBooked: r1 claims the item
+// and its first and only request (0.4993) is still streaming when r1
+// releases it — claim and release in one model step, so nothing is booked
+// yet. 50 ms later the request is booked. HQ records r1's hold as attempt 1
+// = 0.4993, and no omitted line is written.
+//
+// Red when a hold with no BOOKED request is classified no_requests even with
+// one in flight: its end keeps no handle, nothing waits, and the late
+// booking is lost (HQ records nothing, the log says reason=no_requests).
+func TestAHoldWhoseOnlyRequestIsInFlightReportsItOnceBooked(t *testing.T) {
+	r := newItemCostRig(t)
+	r1 := r.agent(t, costRoutine+"1")
+	item := r.hq.AddTieredItem(costOff, "web.check", "node-only-inflight", officers.TierRoutine)
+	r.claim(t, r1, item)
+
+	release := make(chan struct{})
+	started, status := r.llmInFlight(r1, 0.4993, release)
+	<-started
+	r.toolNow(t, r1, officers.ToolRelease, `{"item_id":"`+item+`"}`)
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	if code := <-status; code != http.StatusOK {
+		t.Fatalf("the request: %d", code)
+	}
+	r.s.flushHoldCosts()
+
+	if got := holdCostsOf(r.hq, item); len(got) != 1 ||
+		got[0] != (hqtest.HoldCostCall{Item: item, Attempt: 1, Instance: r1.Name, USD: 0.4993, From: officers.CostFromLLMProxy}) {
+		t.Errorf("a hold whose only request was in flight at its end and booked 50ms later: HQ recorded holds %+v, want r1's 0.4993 as attempt 1", got)
+	}
+	if strings.Contains(r.logs.String(), "hold cost omitted officer="+costOff+" instance="+r1.Name+" item="+item+" ") {
+		t.Errorf("the hold's cost was reported, yet an omitted line was written; logs:\n%s", r.logs)
+	}
+}
+
+// TestAHoldWhoseRequestNeverBooksInTimeIsOmittedOnce: as in
+// TestAHoldEndedWithARequestInFlightReportsItOnceBooked, but the
 // request is still in flight when the wait (200 ms here) runs out. The hold
 // is omitted, as before the wait — one line, reason=inflight — HQ records
 // nothing, and the report's goroutine has ended (the flush returns, no

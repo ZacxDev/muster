@@ -439,6 +439,10 @@ func (s *Server) flushHoldCosts() { s.holdCostSends.wg.Wait() }
 // holdCostInFlightWait, and is then reported whole, the late request
 // included (llmproxy.Proxy.SettleHold). Not booked by then, or past
 // holdCostMaxSends, it is omitted as any unknown cost is: one line.
+// ⚠ A waiting report holds one of the holdCostMaxSends slots for its whole
+// wait (up to holdCostInFlightWait) as well as its send: waiting and sending
+// reports share the one limit, so a burst of in-flight ends can push other
+// holds' reports past it (each such drop is logged).
 func (s *Server) llmHoldsEnded(o officers.Officer, ended []llmproxy.HoldCost) {
 	if len(ended) == 0 || s.officerRT == nil || s.officerRT.hq == nil {
 		return

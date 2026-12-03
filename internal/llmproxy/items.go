@@ -169,19 +169,23 @@ type HoldCost struct {
 }
 
 // holdWhy is why h's booked USD is NOT the hold's whole proxy spend, ""
-// when it is (see the type).
+// when it is (see the type). The reasons that last whatever is booked later
+// (adopted, attempts unknown, estimated) come first; then a request still in
+// flight, BEFORE no_requests: a hold whose only request is still streaming
+// (claimed and ended within one model step) is "inflight", so its end waits
+// for that request (SettleHold) rather than writing it off as never made.
 func (h *held) holdWhy() string {
 	switch {
 	case h.adopted:
 		return CostAdopted
 	case h.attempt < 1:
 		return CostAttemptsUnknown
-	case h.requests == 0:
-		return CostNoRequests
 	case h.estimated:
 		return CostEstimated
 	case h.inflight > 0:
 		return CostInFlight
+	case h.requests == 0:
+		return CostNoRequests
 	}
 	return ""
 }
