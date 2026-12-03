@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 )
 
 // THE MACHINE JOB API (internal/jobs, migration 0037): an external orchestrator
@@ -525,8 +526,12 @@ func (k *keyedLocks) lock(key string) func() {
 // not tried again for the rest of blocked: every worker on that account would
 // get the same answer. It reports whether a worker is now off its account —
 // moved by this call, or found already moved by another server. When none
-// moves it logs ONE line naming why each worker tried was not.
+// moves it logs ONE line naming why each worker tried was not — once per
+// (owner, pool) until that line changes, a worker of the pool is moved, or
+// repeatlog.Every passes: with every account cooling, every submission lands
+// here and the line flooded the log for days (2026-12-03).
 func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked []blockedWorker) bool {
+	scope := strconv.FormatInt(callerID(ctx), 10) + "/" + pool
 	noTarget := map[string]bool{}
 	var why []string
 	for _, b := range blocked {
@@ -542,6 +547,7 @@ func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked
 			"a submission to worker pool "+strconv.Quote(pool)+" found every worker's Claude account unusable")
 		release()
 		if res.Moved {
+			s.poolNoFailoverLog.Reset(scope)
 			s.logger.Printf("jobs: pool %q: worker %s failed over from %s to %s (its account %s) so the job is not refused",
 				pool, b.a.Name, b.a.CCAccount, res.To, b.failure)
 			return true
@@ -552,7 +558,10 @@ func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked
 		why = append(why, b.a.Name+" ("+res.Why+")")
 	}
 	if len(why) > 0 {
-		s.logger.Printf("jobs: pool %q: no worker failed over: %s", pool, strings.Join(why, "; "))
+		line := fmt.Sprintf("jobs: pool %q: no worker failed over: %s", pool, strings.Join(why, "; "))
+		if ok, n := s.poolNoFailoverLog.Allow(scope, line, s.jobClock()); ok {
+			s.logger.Print(line + repeatlog.Note(n))
+		}
 	}
 	return false
 }

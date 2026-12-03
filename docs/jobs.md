@@ -691,7 +691,13 @@ each event `{id, agent_id, agent, from, to, reason, resets_at?, at}`, newest
 first — and the latest one on the agent's page next to its account. muster logs
 one line per move: `ccfailover: agent <name> (id <n>): account_failover from
 alpha to beta, reason rate_limited, resets <time>`. None of them carries a
-token.
+token. When there is nowhere to move — `ccfailover: agent <name> stays on
+account <account> after <failure>: <why>` per agent, and `jobs: pool <pool>: no
+worker failed over: …` per pool submission — each line is logged once, then
+again only when it changes, after the agent (or a worker of the pool) was
+moved, or 10 minutes later with `(repeated <n> more time(s) since it was last
+logged)`: with every account cooling, every turn and every submission asks
+again, and logging each one flooded the log until the limit reset.
 
 ## Claude account usage
 
