@@ -160,7 +160,7 @@ const connectorApprovePath = "/ui/connector-requests/{id}/approve"
 // freshGates is EVERY route requireFreshSignIn guards (the ledger).
 var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate,
 	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate,
-	hostJoinApproveGate}
+	hostJoinApproveGate, chiefHostGate}
 
 // requireFreshSignIn runs next only when the request's sign-in is fresh
 // (stepup.Fresh, on the gate's clock stepUpNow). It goes INSIDE requireSession

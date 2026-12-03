@@ -381,6 +381,14 @@ type Extensions struct {
 	// agent (chiefOn), and the Account page cannot change it.
 	ChiefPrefs chiefpref.Store
 
+	// ChiefHost is THE CHIEF ON A HOST (MUSTER_CHIEF_RUNTIME=host;
+	// chief_host.go, migration 0207): the machine each user chose for their
+	// chief and the record of the spawn that started it there. nil (the
+	// default): the host chief is offered nowhere — no Runs on picker, no
+	// designation, and no chief tool on any mirror door. 🔴 THIS FIELD IS
+	// THE OPT-IN (hostChiefOn reads it alone).
+	ChiefHost chiefpref.HostStore
+
 	// NotifyPrefs is each user's notification preferences (internal/notifypref,
 	// migration 0094; notify_prefs.go): today "Show tmux session in
 	// notifications". nil (no database): off for everyone, and the Account

@@ -93,11 +93,49 @@ const SpawnPreface = "muster: your owner's chief started you"
 // muster-mirror.
 const OfficerSpawnPreface = "muster: your owner's officer runtime started you"
 
+// ChiefSpawnPreface is how the first message of THE CHIEF ON A HOST begins
+// (docs/design/three-components.md, "The chief on a host"): the same guard as
+// SpawnPreface — never a subcommand name, never beginning with '-' — and no
+// prefix of it or of the other two (SpawnKindOf tells the three apart). A host
+// older than this constant refuses such a spawn (failed: "the prompt does not
+// begin with muster's preface"), so the host chief needs a current
+// muster-mirror.
+const ChiefSpawnPreface = "muster: you are your owner's chief, started on this machine"
+
+// The kinds of host spawn (SpawnKindOf).
+const (
+	// SpawnKindAgent: an agent the chief started (SpawnPreface).
+	SpawnKindAgent = "agent"
+	// SpawnKindOfficer: a host officer's instance (OfficerSpawnPreface).
+	SpawnKindOfficer = "officer"
+	// SpawnKindChief: the owner's chief itself (ChiefSpawnPreface).
+	SpawnKindChief = "chief"
+)
+
+// SpawnKindOf is the kind of host spawn whose first message is prompt, and
+// whether it is one at all: THE rule the host applies to every agent-spawn's
+// prompt (a prompt with none of muster's prefaces is refused). The kind
+// decides what the host allows: a scratch directory (an officer or the
+// chief, never an agent the chief started) and whose rate ceiling counts it
+// (an officer's against -agent-spawn-officer-rate, any other against
+// -agent-spawn-rate).
+func SpawnKindOf(prompt string) (string, bool) {
+	switch {
+	case strings.HasPrefix(prompt, ChiefSpawnPreface):
+		return SpawnKindChief, true
+	case strings.HasPrefix(prompt, OfficerSpawnPreface):
+		return SpawnKindOfficer, true
+	case strings.HasPrefix(prompt, SpawnPreface):
+		return SpawnKindAgent, true
+	}
+	return "", false
+}
+
 // HasSpawnPreface reports whether prompt begins with one of muster's spawn
-// prefaces (SpawnPreface, OfficerSpawnPreface). THE rule the host applies to
-// every agent-spawn's prompt.
+// prefaces (SpawnKindOf).
 func HasSpawnPreface(prompt string) bool {
-	return strings.HasPrefix(prompt, SpawnPreface) || strings.HasPrefix(prompt, OfficerSpawnPreface)
+	_, ok := SpawnKindOf(prompt)
+	return ok
 }
 
 // THE MODEL OF AN opencode SPAWN (design 2.2, 3.6): an OpenRouter model id,
@@ -158,7 +196,8 @@ type AgentSpawnReq struct {
 	// (SpawnBadClone) anything else; an older host ignores the field and keeps
 	// refusing a repository with several clones (no_repo), never guessing.
 	Clone string `json:"clone,omitempty"`
-	// Scratch asks for an OFFICER instance with no repository: Repo is empty,
+	// Scratch asks for an OFFICER instance, or the CHIEF (SpawnKindOf), with
+	// no repository: Repo is empty,
 	// and the host starts it in a private scratch directory of its own
 	// (SpawnReadiness.Scratch: every host with -agent-spawn) that it removes
 	// once the window is gone. A host that does not offer scratch spawns

@@ -27,7 +27,7 @@ import (
 // apiNavWriters are the functions that write a signed-in page through
 // writeNavDocument — each draws the side nav.
 var apiNavWriters = []string{
-	"handleAccountPage",            // /account
+	"renderAccountPage",            // /account (handleAccountPage, and the Runs on gate's refusal)
 	"handleAppPage",                // /apps/{id}'s one 404 (the page itself is ui.AppPage)
 	"handleFeaturesPage",           // /account/features
 	"renderFeatureOff",             // a route whose feature is off, as a page (always signed in)
@@ -402,7 +402,7 @@ var apiNavSecret = map[string]bool{
 	"writeAdminDocument":           true,  // shows reset and invite links once
 	"renderCredentials":            true,  // takes a Claude OAuth token / an OpenRouter key
 	"renderAccountPasskeys":        true,  // runs passkey ceremonies
-	"handleAccountPage":            false, // sign-out forms only
+	"renderAccountPage":            false, // sign-out forms only
 	"handleAppPage":                false, // the app page's 404: no secret
 	"handleFeaturesPage":           false, // variable names and states, never a value
 	"renderFeatureOff":             false, // the feature's plain name; an admin's ⓘ holds variable names, never a value

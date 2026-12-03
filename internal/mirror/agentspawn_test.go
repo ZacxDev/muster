@@ -6,6 +6,37 @@ import (
 	"testing"
 )
 
+// TestSpawnKindOfTellsTheThreePrefacesApart: each of muster's three prefaces
+// is its own kind (the host chief's is three components PR 5a), none is a
+// prefix of another, and a prompt with none of them — or one with a preface
+// that is not at its start — is no spawn at all.
+func TestSpawnKindOfTellsTheThreePrefacesApart(t *testing.T) {
+	for _, c := range []struct {
+		prompt, kind string
+		ok           bool
+	}{
+		{SpawnPreface + " on host-a, in a fresh git worktree", SpawnKindAgent, true},
+		{OfficerSpawnPreface + ".\n\nYou are officer a:b", SpawnKindOfficer, true},
+		{ChiefSpawnPreface + ".\n\nYou are chief", SpawnKindChief, true},
+		{"update", "", false},
+		{"say " + ChiefSpawnPreface, "", false},
+		{"", "", false},
+	} {
+		kind, ok := SpawnKindOf(c.prompt)
+		if kind != c.kind || ok != c.ok || HasSpawnPreface(c.prompt) != c.ok {
+			t.Errorf("SpawnKindOf(%.40q) = %q %v; want %q %v", c.prompt, kind, ok, c.kind, c.ok)
+		}
+	}
+	all := []string{SpawnPreface, OfficerSpawnPreface, ChiefSpawnPreface}
+	for i, a := range all {
+		for j, b := range all {
+			if i != j && strings.HasPrefix(a, b) {
+				t.Errorf("preface %q begins with preface %q: SpawnKindOf could not tell them apart", a, b)
+			}
+		}
+	}
+}
+
 // TestAHelloOffersOpenCodeOnlyBesideTheSend: the hub keeps opencode from a
 // hello only when the same hello advertises the gated send (Msg.OpenCodeSend):
 // the spawn posts the first prompt through that API. claude is kept either

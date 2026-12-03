@@ -544,6 +544,12 @@ var (
 		// usage and reply are the team's. Never a new user id: the agent's
 		// own owner, read by agentPrincipal.
 		"internal/api.(*Server).turnActingContext",
+		// The chief on a host's call (chief_host.go): a mirror-door call bound
+		// to the owner's host chief's spawn record runs as the chief's row
+		// does on the agent door — its owner through authz.ViaAgent. Never a
+		// new user id: the chief row's own owner, which hostChiefOf checked
+		// is the mirror token's owner; a team is refused.
+		"internal/api.(*Server).hostChiefCallContext",
 		// A TEAM MANAGER's lifecycle door (team sharing slice 4.5,
 		// team_admin.go): after a FRESH read of the person's role says manager
 		// of the team, the manager's start, stop, delete, credential rotation

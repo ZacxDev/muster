@@ -224,6 +224,11 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		"(*Server).handleAccountChief → agentChangedFor(owner)",
 		// …and once more on the Off whose Stop failed, before it says so.
 		"(*Server).handleAccountChief → agentChangedFor(owner)",
+		// The chief on a host (chief_host.go): the Runs on form's owner is the
+		// request's own principal (a team is refused); a spawn reply's owner
+		// is the CONNECTION's owner, whose own record the reply matched.
+		"(*Server).handleAccountChiefHost → agentChangedFor(owner)",
+		"(*Server).applyChiefSpawnReply → agentChangedFor(owner)",
 		// agent-named nudges: the owner is read from the agent row by name.
 		"(*Server).BroadcastAgentChanged → agentChangedFor(s.agentOwner(agentName))",
 		// the mirror plugin's host nudge: the hub names the host's owner.

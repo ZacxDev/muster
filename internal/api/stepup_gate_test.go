@@ -112,6 +112,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
+		"POST /account/chief/host",
 		"POST /account/devices/pair",
 		"POST /account/hosts/add/approve",
 		"POST /account/oidc/link",
@@ -183,6 +184,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// that names no waiting machine is answered by the handler.
 		{hostJoinApproveGate, accountHostsApprove, url.Values{"code": {"AAAA-AAAA-AAAA"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusConflict && says(w.Body.String(), HostJoinNoCode)
+		}},
+		// Choosing the chief's machine (chief_host.go): past the gate, a
+		// server without MUSTER_CHIEF_RUNTIME=host is answered by the handler.
+		{chiefHostGate, accountChiefHostPath, url.Values{"host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), hostChiefOffRefusal)
 		}},
 	} {
 		covered[c.gate.route] = true

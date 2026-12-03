@@ -263,6 +263,7 @@ PATCH /tasks/{id}/status
 POST /account/apps/{id}/hide
 POST /account/apps/{id}/show
 POST /account/chief
+POST /account/chief/host
 POST /account/credentials/claude
 POST /account/credentials/claude/{name}/delete
 POST /account/credentials/openrouter

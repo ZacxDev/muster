@@ -101,6 +101,7 @@ cookie PATCH /tasks/{id}/status
 cookie POST /account/apps/{id}/hide
 cookie POST /account/apps/{id}/show
 cookie POST /account/chief
+cookie POST /account/chief/host
 cookie POST /account/credentials/claude
 cookie POST /account/credentials/claude/{name}/delete
 cookie POST /account/credentials/openrouter

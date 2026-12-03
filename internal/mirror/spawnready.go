@@ -11,8 +11,9 @@ import (
 // it changes (TypeSpawnReady), so muster can tell — before it asks — whether a
 // host officer's start would land, and say why not:
 //
-//   - its -agent-spawn-repos allow-list (Repos) and whether it starts an
-//     officer with no repository in a scratch directory (Scratch);
+//   - its -agent-spawn-repos allow-list (Repos), whether it starts an
+//     officer with no repository in a scratch directory (Scratch), and whether
+//     it starts the chief itself there (Chief);
 //   - whether claude resolves on the tmux server's PATH, or -claude-path
 //     (Claude, ClaudeDetail);
 //   - whether that claude is logged in (Login): Claude Code's own `claude auth
@@ -68,6 +69,10 @@ type SpawnReadiness struct {
 	// a private scratch directory of its own (any host with -agent-spawn; an
 	// older muster-mirror sends false).
 	Scratch bool `json:"scratch,omitempty"`
+	// Chief: the host starts THE CHIEF itself in a scratch directory (a
+	// prompt beginning with ChiefSpawnPreface; three components PR 5a). An
+	// older muster-mirror sends false, and refuses such a spawn.
+	Chief bool `json:"chief,omitempty"`
 	// Claude is ClaudeFound or ClaudeMissing; ClaudeDetail why it is missing.
 	Claude       string `json:"claude"`
 	ClaudeDetail string `json:"claudeDetail,omitempty"`
@@ -87,7 +92,7 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if r == nil {
 		return nil
 	}
-	out := SpawnReadiness{Scratch: r.Scratch, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
+	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
 		Claude: r.Claude, ClaudeDetail: capText(r.ClaudeDetail, MaxReadyDetail), Login: r.Login}
 	for _, e := range r.Repos {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -146,6 +151,6 @@ func (r *SpawnReadiness) Same(o *SpawnReadiness) bool {
 	if r == nil || o == nil {
 		return r == nil && o == nil
 	}
-	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch &&
+	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch && r.Chief == o.Chief &&
 		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login
 }

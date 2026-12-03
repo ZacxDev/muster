@@ -818,6 +818,8 @@ var isolationClasses = map[string]routeClass{
 	// The chief's on/off switch (chief_toggle.go): the caller's own row, and
 	// the caller's own chief (list).
 	"POST /account/chief": classList,
+	// Runs on (chief_host.go): the caller's own row and own hosts (list).
+	"POST /account/chief/host": classList,
 	// "Show tmux sessions" (notify_prefs.go): the caller's own
 	// row (list).
 	"POST /account/notifications/tmux": classList,

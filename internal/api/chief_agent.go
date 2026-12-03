@@ -121,6 +121,14 @@ func (s *Server) chiefAgent(ctx context.Context) (agents.Agent, error) {
 	if !on {
 		return agents.Agent{}, ErrChiefOff
 	}
+	// A chief on a host (chief_host.go) takes no turn through muster yet:
+	// ErrChiefOnHost is an ErrNoChief too, so every path that talks to the
+	// chief falls back as it does for "no chief" — never a gateway call on a
+	// row nothing provisions. It is still the chief (chiefPredicate): its
+	// tools reach it in its own window.
+	if !found.Provisioned() {
+		return agents.Agent{}, ErrChiefOnHost
+	}
 	return found, nil
 }
 
