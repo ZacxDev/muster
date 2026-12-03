@@ -843,8 +843,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		typedWhy string
 	)
 	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B):
-	// owner_asked never counts on it (officerTaskCard).
-	officerCard := s.officerTaskCard(ctx, a, in.TaskID)
+	// owner_asked never counts on it — decided from the task just loaded
+	// above (a failed load already refused), never from a second read.
+	officerCard := onTask && isOfficerTask(task)
 	if in.OwnerAsked && !officerCard {
 		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
 	}
@@ -926,6 +927,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	// blanks) — never refused into a dead end, never started.
 	needCard := false
 	if !byTap && !typed {
+		if in.RequestKey == "" && officerCard {
+			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
+		}
 		if in.RequestKey == "" {
 			return refuse(agentDispatchApproveKey)
 		}
@@ -1050,12 +1054,16 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		if notes.IsGated(n.Tags) {
 			return errTaskDispatch(fmt.Sprintf(agentDispatchHostGated, in.TaskID))
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n); err != nil {
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n, true); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
 		task = n
+		// The officer rule, decided from THIS read under the lock.
+		if err := officerStartRule(n, byTap, in.RequestKey); err != nil {
+			return err
+		}
 		if needCard {
 			return errApprovalNeeded
 		}

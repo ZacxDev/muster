@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -440,5 +443,126 @@ func TestAHandOffTurnLeadsTheChiefsDispatchToTheCard(t *testing.T) {
 		"request_key": "officer-handoff-seam"})
 	if !strings.Contains(text, `"blanks":["approve"]`) || f.allReservations(t) != before {
 		t.Fatalf("the chief's dispatch in the hand-off's turn: %s; want the approval card and nothing reserved", text)
+	}
+}
+
+// officerNote files task title on the fixture owner's board as officer
+// marketing:example's.
+func (f *taskRouteFixture) officerNote(t *testing.T, title string) notes.Note {
+	t.Helper()
+	n, err := f.notes.Create(f.asOwner, notes.Note{Title: title, Body: "take captures", CreatedBy: notes.CreatedByOfficer("marketing:example")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestASessionCannotStartAnOfficersTaskWithoutTheCard (the round-2 🔴): a
+// mirrored session's dispatch_request on a task an officer filed is refused,
+// pointing to the chief's card, and holds nothing; and a hold filed on an
+// ordinary task that is an officer's by the time it is approved is refused
+// under the approval's lock — dispatch_approve starts nothing either way.
+func TestASessionCannotStartAnOfficersTaskWithoutTheCard(t *testing.T) {
+	h := newHoldFixture(t)
+	n := h.officerNote(t, "officer-task-fixture session")
+	req := gatewayRequest()
+	req["task_id"] = n.ID
+	text, isErr, rpc := h.tool(t, h.ws, focusSID, dispatchRequestTool, req)
+	if rpc != nil || !isErr || !strings.Contains(text, "an officer filed this task, so an agent starts on it only from your chief's approval card: ask your chief to start it") {
+		t.Fatalf("dispatch_request on an officer's task: %v %s", rpc, text)
+	}
+	h.nothingStarted(t)
+	// The approval's own check: a hold on a task that is an officer's by the
+	// time it is approved.
+	plain := h.task(t, "officer-task-fixture later")
+	req["task_id"] = plain.ID
+	held := h.request(t, req)
+	if _, err := h.pool.Exec(authz.System(context.Background()), `UPDATE notes SET created_by = 'officer:marketing:example' WHERE id = $1`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	text, isErr, _ = h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": held.HoldID})
+	if !isErr || !strings.Contains(text, "an officer filed this task, so an agent starts on it only from your chief's approval card") {
+		t.Fatalf("dispatch_approve on an officer's task: %s", text)
+	}
+	h.nothingStarted(t)
+}
+
+// firstGetFails is a tasks store whose FIRST read of task id fails, as a
+// database error would; every other read is the store's.
+type firstGetFails struct {
+	notes.Store
+	id     int64
+	mu     sync.Mutex
+	failed bool
+}
+
+func (f *firstGetFails) Get(ctx context.Context, id int64) (notes.Note, error) {
+	f.mu.Lock()
+	first := id == f.id && !f.failed
+	if first {
+		f.failed = true
+	}
+	f.mu.Unlock()
+	if first {
+		return notes.Note{}, errors.New("injected: the first read of the task failed")
+	}
+	return f.Store.Get(ctx, id)
+}
+
+// TestAFailedEarlyReadStillSendsAnOfficersTaskToTheCard: the early officer
+// read failing (as a Notes error would) does not let an owner-typed
+// owner_asked start an officer's task: the check under the reservation lock
+// reads the task again and raises the card.
+func TestAFailedEarlyReadStillSendsAnOfficersTaskToTheCard(t *testing.T) {
+	f := newApprovalFixture(t)
+	n := f.officerNote(t, "officer-task-fixture readfail")
+	f.srv.ext.Notes = &firstGetFails{Store: f.srv.ext.Notes, id: n.ID}
+	f.ownerTurn(t, f.chief, f.owner, "Start an agent on the capture task now.")
+	before := f.allReservations(t)
+	text := f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "prompt": apBrief, "task_id": n.ID,
+		"owner_asked": true, "request_key": "officer-readfail-1"})
+	if !strings.Contains(text, `"blanks":["approve"]`) || f.allReservations(t) != before {
+		t.Fatalf("with the early read failing: %s; want the approval card and nothing reserved", text)
+	}
+}
+
+// TestAnOfficersTaskOnAHostTargetGoesToTheCard: the host target follows the
+// rule too — in the owner's typed turn with owner_asked, no request_key is
+// refused in the officer's words, and with one the approval card is raised
+// and nothing reaches a host.
+func TestAnOfficersTaskOnAHostTargetGoesToTheCard(t *testing.T) {
+	f := newHostFixture(t)
+	n := f.officerNote(t, "officer-task-fixture host")
+	f.ownerTurn(t, f.chief, f.owner, "Start it mirrored on host-bravo with Claude.")
+	args := map[string]any{"target": "host/host-bravo/claude", "prompt": hostPrompt, "repo": "acme/widgets", "task_id": n.ID, "owner_asked": true}
+	if got := errorText(t, f.callRaw(f.chief, agentDispatchTool, args)); !strings.Contains(got, "was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed") {
+		t.Fatalf("no request_key on a host target: %q", got)
+	}
+	args["request_key"] = "officer-host-1"
+	text := f.callRaw(f.chief, agentDispatchTool, args)
+	if !strings.Contains(text, `"blanks":["approve"]`) || f.allReservations(t) != 0 || len(f.m.spawnCalls()) != 0 {
+		t.Fatalf("an officer's task on a host target: %s; want the approval card, nothing reserved or spawned", text)
+	}
+}
+
+// TestAnOfficersTaskIsNeverMergedAway: merging a task an officer filed into
+// another (as the loser) is refused in plain words; merging another task into
+// it (the officer's task kept) is allowed.
+func TestAnOfficersTaskIsNeverMergedAway(t *testing.T) {
+	w := officerTaskWorld(t, false)
+	item := w.workItem("officer-task-merge")
+	mine := w.fileTask(item, "officer-task-fixture keep", "keep").TaskID
+	other := w.ownersOwnTask("officer-task-fixture other")
+	form := func(winner, loser int64) *httptest.ResponseRecorder {
+		return w.do("POST", "/tasks/merge", "winner="+strconv.FormatInt(winner, 10)+"&loser="+strconv.FormatInt(loser, 10), w.operatorForm)
+	}
+	if rec := form(other, mine); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "an officer filed that task and follows it up") {
+		t.Fatalf("merging the officer's task away: %d %s", rec.Code, rec.Body)
+	}
+	if st := w.taskRowOf(mine).status; st != "open" {
+		t.Fatalf("the officer's task after the refused merge: %s", st)
+	}
+	if rec := form(mine, other); rec.Code >= 400 {
+		t.Fatalf("control: merging another task INTO the officer's: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -968,7 +968,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			}
 			judged.Tags = withoutTags(n.Tags, rel.gates)
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, judged); err != nil {
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, judged, true); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)
@@ -980,6 +980,11 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			return errTaskDispatch(why)
 		}
 		task = n
+		// The officer rule, decided from THIS read under the lock: the card
+		// unless this is the owner's tap on one (officerStartRule).
+		if err := officerStartRule(n, byTap, in.RequestKey); err != nil {
+			return err
+		}
 		if needCard {
 			return errApprovalNeeded
 		}

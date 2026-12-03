@@ -365,7 +365,8 @@ func (s *Server) holdTask(ctx context.Context, owner, id int64) (notes.Note, str
 	if err != nil || n.OwnerID != owner {
 		return notes.Note{}, "no such task: " + strconv.FormatInt(id, 10), nil
 	}
-	blk, err := s.chiefDispatchTaskBlock(ctx, owner, n)
+	// A session's dispatch has no approval card: an officer's task is refused.
+	blk, err := s.chiefDispatchTaskBlock(ctx, owner, n, false)
 	if err != nil {
 		return notes.Note{}, "", err
 	}

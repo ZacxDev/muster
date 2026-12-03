@@ -188,7 +188,7 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 		if cur.Repo != "" && !strings.EqualFold(cur.Repo, cfg.Repo) {
 			return errTaskDispatch(fmt.Sprintf(autostartTaskRepo, cur.Repo, cfg.Repo))
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, cur); err != nil {
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, cur, false); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)

@@ -856,7 +856,15 @@ officer may hand it to its owner's **chief**:
 - **A task an officer filed always goes to the card.** `agent_dispatch` on
   it raises the approval card even in a message the owner typed: neither
   `owner_asked` nor the owner's own answer on the task starts it, and
-  without a `request_key` it is refused.
+  without a `request_key` it is refused. The rule is decided from the task
+  muster reads under the start's lock, so a failed earlier read cannot skip
+  it. Every door with no card — a session's `dispatch_request` and its
+  approval, a plugin's autostart — is refused on an officer's task, and the
+  task cannot be merged away into another (it is never the loser).
+  ⚠ The limit: this binds starts **on the task**. An agent the owner starts
+  with no task and a free-form instruction they typed (`owner_asked`, no
+  `task_id`) is their explicit request and still starts as before, as does
+  an agent the owner creates with their own token (`POST /api/agents`).
 
 ### People and outreach
 
