@@ -137,8 +137,13 @@ for (const vp of vps) {
     const id = `e2e-scroll-${vp.key}-${stamp}:main`;
     const plugin = `e2e-scroll-${vp.key}-${stamp}`;
     const contentPlugin = (i: number) => `e2e-scroll-content-${vp.key}-${i}-${stamp}`;
+    // The asks this test files (officerfix ask), deleted after it: they share
+    // the leg's database, and push.spec.ts taps literal ask ids (ask-71) that
+    // must not exist, or its tap route lands on this test's ask instead.
+    const asks: string[] = [];
     test.afterEach(async () => {
       try {
+        for (const a of asks.splice(0)) fixture('pluginfix', 'rmask', '1', a);
         fixture('officerfix', 'rmplugin', '1', plugin);
         for (let i = 0; i < CONTENT_SETS; i++) fixture('pluginfix', 'rmplugin', '1', contentPlugin(i));
       } finally {
@@ -150,7 +155,7 @@ for (const vp of vps) {
       test.setTimeout(120_000);
       await declare(id);
       fixture('officerfix', 'seed', '1', id, plugin);
-      for (let i = 0; i < ASKS; i++) fixture('officerfix', 'ask', '1', id, `Which queue should it read first, item ${i + 1}?`);
+      for (let i = 0; i < ASKS; i++) asks.push(fixture('officerfix', 'ask', '1', id, `Which queue should it read first, item ${i + 1}?`));
       fixture('officerfix', 'activity', '1', id, String(ACTIVITY));
       for (let i = 0; i < CONTENT_SETS; i++) {
         fixture('pluginfix', 'contententry', '1', id, contentPlugin(i), 'example.social', `A planned post, number ${i + 1}, long enough to wrap on a phone.`);
