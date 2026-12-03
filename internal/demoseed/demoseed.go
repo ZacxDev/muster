@@ -6,13 +6,13 @@
 //
 //	muster server demo-seed reset                 empty the demo content
 //	muster server demo-seed ensure                seed every user who has none
-//	muster server demo-seed ask                   a question for every user with none open
+//	muster server demo-seed ask                   ensure, then a question for every user with none open
 //
-// 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_demo", AND ANY RUN
-// WITHOUT A SEED KEY (MUSTER_DEMO_SEED_KEY). reset truncates every task,
-// agent and question on the server, so pointing it at a real deployment by
-// accident would empty everyone's board. Check is the guard; there is no
-// override flag. It is modelled on e2e/seed (and its "_e2e" guard, e2edb).
+// 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_demo". reset
+// truncates every task, agent and question on the server, so pointing it at a
+// real deployment by accident would empty everyone's board. Check is the
+// guard; there is no override flag. It is modelled on e2e/seed (and its "_e2e"
+// guard, e2edb).
 //
 // 🔴 THE SEEDED AGENTS HOLD NO TOKEN, SO NOTHING OUTSIDE CAN ACT AS THEM. ask
 // raises their questions IN-PROCESS: it builds the server's own application
@@ -46,24 +46,21 @@ import (
 )
 
 const (
-	// EnvSeedKey is the seed key's environment variable.
-	EnvSeedKey = "MUSTER_DEMO_SEED_KEY"
 	// DatabaseSuffix is what a demo database's name ends in.
 	DatabaseSuffix = "_demo"
-	// MinKeyLength is the shortest seed key accepted. Nothing is derived
-	// from the key: it is the deliberate second half of the opt-in, so a
-	// database that merely happens to be named …_demo is not enough.
-	MinKeyLength = 16
+	// askTimeoutSeconds is how long a demo question stays open: an ignored
+	// one expires, so a later ask run (every 10 minutes) raises a new one.
+	// One open question per person at most: ask skips anyone with one.
+	askTimeoutSeconds = 900
 )
 
 // Check is nil only when dsn names a database whose name ends in
-// DatabaseSuffix, as pgx resolves the name, and key is at least MinKeyLength
-// long.
+// DatabaseSuffix, as pgx resolves the name.
 //
 // 🔴 IT ASKS PGX WHICH DATABASE THE DSN NAMES, NEVER THE URL'S PATH: pgx
 // honours `?dbname=` over the path, and a key=value DSN has no path (the same
 // reasoning as e2edb.Check).
-func Check(dsn, key string) error {
+func Check(dsn string) error {
 	if dsn == "" {
 		return errors.New("refusing to run: DATABASE_URL is not set")
 	}
@@ -74,10 +71,6 @@ func Check(dsn, key string) error {
 	if !strings.HasSuffix(cfg.Database, DatabaseSuffix) {
 		return fmt.Errorf("refusing database %q: demo-seed only touches a database whose name ends in %s "+
 			"(it empties every task, agent and question on the server)", cfg.Database, DatabaseSuffix)
-	}
-	if len(strings.TrimSpace(key)) < MinKeyLength {
-		return fmt.Errorf("refusing to run: %s is not set (or is shorter than %d characters); "+
-			"it is the deliberate opt-in that this database is a public demo whose content may be replaced", EnvSeedKey, MinKeyLength)
 	}
 	return nil
 }
@@ -306,7 +299,8 @@ func (s *Seeder) strings(ctx context.Context, q string, args ...any) ([]string, 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// Ask raises one invented question for every person who has a seeded running
+// Ask first runs Ensure (so a person invited since the last run gets a board),
+// then raises one invented question for every person who has a seeded running
 // agent and no open question from any agent: attention_ask, run IN-PROCESS as
 // one of those agents through the server's own tool dispatch (Tools), so the
 // Attention item, its push and its log line are exactly a real agent's. Now and
@@ -316,6 +310,9 @@ func (s *Seeder) strings(ctx context.Context, q string, args ...any) ([]string, 
 func (s *Seeder) Ask(ctx context.Context) (int, error) {
 	if s.Tools == nil {
 		return 0, errors.New("ask needs the server's tool dispatch, and none was given")
+	}
+	if _, err := s.Ensure(ctx); err != nil {
+		return 0, fmt.Errorf("ensure: %w", err)
 	}
 	var bases []string
 	for _, d := range demoAgents {
@@ -368,6 +365,7 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 			q := demoQuestions[s.Rand.IntN(len(demoQuestions))]
 			if err := callTool(dispatch, "attention_ask", map[string]any{
 				"question": q.question, "options": q.options, "context": q.context,
+				"timeout_seconds": askTimeoutSeconds,
 			}); err != nil {
 				return err
 			}
@@ -428,7 +426,7 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer, t
 		fmt.Fprintln(stderr, "usage: muster server demo-seed reset\n"+
 			"       muster server demo-seed ensure\n"+
 			"       muster server demo-seed ask [-notify-chance 0.2]\n"+
-			"needs DATABASE_URL (a database named …"+DatabaseSuffix+") and "+EnvSeedKey+"; ask also needs the "+
+			"needs DATABASE_URL (a database named …"+DatabaseSuffix+"); ask also needs the "+
 			"server's own configuration (its VAPID keys for the push); see docs/demo.md")
 		return 2
 	}
@@ -447,8 +445,8 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer, t
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return usage()
 	}
-	dsn, key := getenv("DATABASE_URL"), getenv(EnvSeedKey)
-	if err := Check(dsn, key); err != nil {
+	dsn := getenv("DATABASE_URL")
+	if err := Check(dsn); err != nil {
 		fmt.Fprintf(stderr, "demo-seed: %v\n", err)
 		return 1
 	}

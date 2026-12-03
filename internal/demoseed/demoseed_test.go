@@ -22,56 +22,48 @@ import (
 	"github.com/ZacxDev/muster/internal/users"
 )
 
-const testKey = "a-test-seed-key-of-some-length"
-
 // --- the guard (no database) ---
 
-func TestCheckRefusesAnythingButADemoDatabaseWithAKey(t *testing.T) {
+func TestCheckRefusesAnythingButADemoDatabase(t *testing.T) {
 	// pgconn fills an unnamed database from the environment; keep the cases
 	// about the DSN alone.
 	for _, k := range []string{"PGDATABASE", "PGSERVICE", "PGSERVICEFILE"} {
 		t.Setenv(k, "")
 	}
 	for _, c := range []struct {
-		dsn, key string
-		want     string // "" = accepted; else a word the refusal must contain
+		dsn  string
+		want string // "" = accepted; else a word the refusal must contain
 	}{
-		{"postgres://u:p@db/muster_demo", testKey, ""},
-		{"host=db user=u dbname=shop_demo", testKey, ""},
-		{"postgres://u:p@db/muster", testKey, "ends in _demo"},
-		{"postgres://u:p@db/muster_e2e", testKey, "ends in _demo"},
-		{"postgres://u:p@db/muster_demo_old", testKey, "ends in _demo"},
+		{"postgres://u:p@db/muster_demo", ""},
+		{"host=db user=u dbname=shop_demo", ""},
+		{"postgres://u:p@db/muster", "ends in _demo"},
+		{"postgres://u:p@db/muster_e2e", "ends in _demo"},
+		{"postgres://u:p@db/muster_demo_old", "ends in _demo"},
 		// pgx connects to the QUERY's database, not the path's.
-		{"postgres://u:p@db/x_demo?dbname=muster", testKey, "ends in _demo"},
-		{"", testKey, "DATABASE_URL is not set"},
-		{"postgres://u:p@db/muster_demo", "", EnvSeedKey + " is not set"},
-		{"postgres://u:p@db/muster_demo", "   ", EnvSeedKey + " is not set"},
-		{"postgres://u:p@db/muster_demo", "short", EnvSeedKey + " is not set"},
+		{"postgres://u:p@db/x_demo?dbname=muster", "ends in _demo"},
+		{"", "DATABASE_URL is not set"},
 	} {
-		err := Check(c.dsn, c.key)
+		err := Check(c.dsn)
 		switch {
 		case c.want == "" && err != nil:
-			t.Errorf("Check(%q, key %d chars) = %v, want accepted", c.dsn, len(c.key), err)
+			t.Errorf("Check(%q) = %v, want accepted", c.dsn, err)
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
-			t.Errorf("Check(%q, key %d chars) = %v, want a refusal naming %q", c.dsn, len(c.key), err, c.want)
+			t.Errorf("Check(%q) = %v, want a refusal naming %q", c.dsn, err, c.want)
 		}
 	}
 }
 
-// TestMainRefusesWithoutAKeyBeforeConnecting: a _demo database at an address
-// nothing listens on, and no key. The answer must be the key refusal — not a
-// connection error, which would mean the guard ran after the connect.
-func TestMainRefusesWithoutAKeyBeforeConnecting(t *testing.T) {
+// TestMainRefusesANonDemoDatabaseBeforeConnecting: a database not named
+// …_demo at an address nothing listens on. The answer must be the name
+// refusal, not a connection error (which would mean the guard ran after the
+// connect), for every subcommand, and ask builds no tool dispatch.
+func TestMainRefusesANonDemoDatabaseBeforeConnecting(t *testing.T) {
 	for _, sub := range []string{"reset", "ensure", "ask"} {
-		env := map[string]string{"DATABASE_URL": "postgres://u:p@127.0.0.1:1/muster_demo?connect_timeout=1"}
+		env := map[string]string{"DATABASE_URL": "postgres://u:p@127.0.0.1:1/muster?connect_timeout=1"}
 		var out, errOut bytes.Buffer
-		args := []string{sub}
-		if sub == "ask" {
-			args = append(args, "-notify-chance", "0")
-		}
-		rc := Main(args, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
-		if rc != 1 || !strings.Contains(errOut.String(), "refusing to run: "+EnvSeedKey+" is not set") {
-			t.Errorf("%s with no key: rc=%d stderr=%q, want rc=1 and the key refusal", sub, rc, errOut.String())
+		rc := Main([]string{sub}, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
+		if rc != 1 || !strings.Contains(errOut.String(), `refusing database "muster"`) {
+			t.Errorf("%s on a non-demo database: rc=%d stderr=%q, want rc=1 and the database refusal", sub, rc, errOut.String())
 		}
 	}
 }
@@ -148,7 +140,7 @@ func TestMainRefusesANonDemoDatabaseAndTouchesNothing(t *testing.T) {
 	if before == 0 {
 		t.Fatal("positive control: the fixture seeded no agents")
 	}
-	env := map[string]string{"DATABASE_URL": dsn, EnvSeedKey: testKey}
+	env := map[string]string{"DATABASE_URL": dsn}
 	var out, errOut bytes.Buffer
 	rc := Main([]string{"reset"}, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
 	if rc != 1 || !strings.Contains(errOut.String(), "refusing database") || !strings.Contains(errOut.String(), "ends in _demo") {
@@ -365,6 +357,11 @@ func TestAskOnlyForUsersWithNoOpenQuestion(t *testing.T) {
 	if q, _ := c.args["question"].(string); q == "" || len(opts) < 2 || len(opts) > 3 {
 		t.Errorf("attention_ask arguments = %v, want a question and 2-3 options", c.args)
 	}
+	// An ignored question expires after 15 minutes, so a later run (every
+	// 10 minutes) asks again rather than leaving one stale question forever.
+	if to, _ := c.args["timeout_seconds"].(float64); to != 900 {
+		t.Errorf("attention_ask timeout_seconds = %v, want 900", c.args["timeout_seconds"])
+	}
 
 	// Once user 2's question is open too, nobody is asked.
 	dbtest.OwnerExec(t, dsn, `INSERT INTO attention_asks (owner_id, agent_id, question, expires_at)
@@ -399,5 +396,28 @@ func TestAskSendsANoticeAtChanceOneAndReportsAToolRefusal(t *testing.T) {
 	s.Out = &out
 	if _, err := s.Ask(ctx); err == nil || !strings.Contains(out.String(), "the question could not be filed") {
 		t.Fatalf("ask against a refusing server: err=%v out=%q; want an error naming the refusal", err, out.String())
+	}
+}
+
+// TestAskSeedsAPersonWithNoBoardFirst: ask runs ensure, so a person invited
+// since the last run gets their board and a question in the same run (there
+// is no separate ensure schedule).
+func TestAskSeedsAPersonWithNoBoardFirst(t *testing.T) {
+	dsn, pool := fixture(t)
+	ctx := context.Background()
+	s := seeder(dsn, pool, io.Discard)
+	var calls func() []toolCall
+	s.Tools, calls = fakeTools("")
+	n, err := s.Ask(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("ask on an unseeded database = %d, %v; want users 1 and 2 seeded and asked", n, err)
+	}
+	for _, uid := range []int64{1, 2} {
+		if tk, ag := ownerCounts(t, dsn, uid); tk != 5 || ag != 4 {
+			t.Errorf("after ask user %d owns %d tasks and %d agents, want 5 and 4", uid, tk, ag)
+		}
+	}
+	if got := calls(); len(got) != 2 || got[0].owner != 1 || got[1].owner != 2 {
+		t.Errorf("calls = %+v; want one attention_ask each for users 1 and 2", got)
 	}
 }

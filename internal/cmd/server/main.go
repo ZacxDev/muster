@@ -217,8 +217,8 @@ func Main(args []string) int {
 	}
 	// `muster server demo-seed reset|ensure|ask` (internal/demoseed,
 	// docs/demo.md): a public demo's invented content, run by an operator's
-	// CronJob from this image. It refuses any database not named …_demo and
-	// any run without MUSTER_DEMO_SEED_KEY, before it connects. Its ask runs
+	// CronJob from this image. It refuses any database not named …_demo,
+	// before it connects. Its ask runs
 	// the agents' tools in-process (demoseed_cmd.go), so it reads the server's
 	// whole configuration, the VAPID keys among it.
 	if len(args) > 0 && args[0] == "demo-seed" {

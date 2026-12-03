@@ -12,17 +12,12 @@ image and the same environment as the server.
 
 ## The guard
 
-Every subcommand refuses, before it connects to anything, unless both hold:
-
-- the database `DATABASE_URL` names ends in `_demo` (as Postgres resolves it,
-  so a `?dbname=` in the URL counts, not the path);
-- `MUSTER_DEMO_SEED_KEY` is set, at least 16 characters.
-
-There is no override flag. `reset` empties every user's tasks and agents, so a
+Every subcommand refuses, before it connects to anything, unless the database
+`DATABASE_URL` names ends in `_demo` (as Postgres resolves it, so a `?dbname=`
+in the URL counts, not the path). There is no override flag. `reset` empties every user's tasks and agents, so a
 demo always gets its own database, named for it (for example `muster_demo`).
 The chart's bundled Postgres names its database `muster`, so a demo uses
-`externalDatabase` ([kubernetes.md](kubernetes.md)). Nothing is derived from
-the key: it is the deliberate second half of the opt-in.
+`externalDatabase` ([kubernetes.md](kubernetes.md)).
 
 ## The three subcommands
 
@@ -30,7 +25,7 @@ the key: it is the deliberate second half of the opt-in.
 |---|---|
 | `demo-seed reset` | Empties the demo content: tasks (with their comments and attachments), agents (with their transcripts), questions, pins, recents, the session and send-queue tables, and the record of `notify_owner` pushes. Users, sign-in identities (and GoTrue's own tables), personal tokens, paired phones and push subscriptions stay, so phones stay paired. |
 | `demo-seed ensure` | For each enabled person with no demo content, writes their own board: five tasks, four agents (two running, one failed, one waiting to start) and the running agents' transcripts. Each row is written as that person, so row-level security files it under them. The agents hold no token, so nothing outside muster can act as them. Running it again changes nothing. A person counts as seeded while their Docs sweeper agent exists; delete it and the next run restores whatever of the board is missing, without duplicating the rest. Teams and disabled users are skipped. |
-| `demo-seed ask` | For each person who has a running demo agent and no open question from any agent, asks one invented question (2 or 3 options) as one of those agents. It runs `attention_ask` inside its own process, through the same tool dispatch a muster agent's turn uses, so the question lands in Attention and its push goes to the person's phone exactly as a real agent's would. With probability `-notify-chance` (default 0.2) the same agent also sends a `notify_owner` push. |
+| `demo-seed ask` | First runs `ensure`, so a person invited since the last run gets their board. Then, for each person who has a running demo agent and no open question from any agent, asks one invented question (2 or 3 options) as one of those agents; so a person has at most one open demo question. A question expires after 15 minutes, so one left unanswered gives way to a new one on a later run. It runs `attention_ask` inside its own process, through the same tool dispatch a muster agent's turn uses, so the question lands in Attention and its push goes to the person's phone exactly as a real agent's would. With probability `-notify-chance` (default 0.2) the same agent also sends a `notify_owner` push. |
 
 `ask` builds the server's application from the server's configuration (without
 serving anything) and sends each push itself with the server's VAPID keys. So
@@ -69,8 +64,9 @@ paste, or read what they type:
 
 ## A CronJob
 
-Three schedules: reset nightly, ensure hourly (new sign-ups get a board within
-the hour), ask every 10 minutes. The image's entrypoint is `/muster server`, so
+Two schedules: reset nightly, ask every 10 minutes. `ask` runs `ensure` first,
+so a newly invited user gets their board on the next `ask` run; `ensure` on its
+own is for seeding by hand. The image's entrypoint is `/muster server`, so
 the arguments start at `demo-seed`. The Job takes the server's own environment;
 here the server's variables are in the Secret `muster-demo-env`.
 
@@ -80,7 +76,7 @@ kind: CronJob
 metadata:
   name: muster-demo-ask
 spec:
-  schedule: "*/10 * * * *"   # demo-seed-reset: "0 3 * * *"; demo-seed-ensure: "15 * * * *"
+  schedule: "*/10 * * * *"   # muster-demo-reset: "0 3 * * *"
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -92,14 +88,10 @@ spec:
             - name: demo-seed
               image: ghcr.io/zacxdev/muster:<X.Y.Z>   # the server's own version
               args: ["demo-seed", "ask"]
-              # reset: ["demo-seed", "reset"]; ensure: ["demo-seed", "ensure"]
+              # muster-demo-reset: ["demo-seed", "reset"]
               envFrom:
                 - secretRef: { name: muster-demo-env }   # the server's environment
-              env:
-                - name: MUSTER_DEMO_SEED_KEY
-                  valueFrom:
-                    secretKeyRef: { name: muster-demo-seed, key: MUSTER_DEMO_SEED_KEY }
 ```
 
-Make the key once: `openssl rand -hex 32`. Each `ask` run's log has one line
-per push (`push: delivered …` or `push: dropped … : <reason>`).
+Each `ask` run's log has the server's boot lines, then one line per push
+(`push: delivered …` or `push: dropped … : <reason>`).

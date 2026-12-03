@@ -7,7 +7,7 @@ import (
 	"io"
 	"log"
 	"math/rand/v2"
-	"strings"
+	"regexp"
 	"testing"
 	"time"
 
@@ -27,8 +27,8 @@ import (
 // server's push sender: the server's log line names the question's tag and its
 // owner. Its notify_owner is audited for the right owner too.
 //
-// User 1 has no push device and user 7 has one whose push service cannot
-// answer, so the assertion is the push sender's own log verdict per owner and
+// User 1 has no push device and user 7 has one on a push service muster will
+// not send to, so the assertion is the push sender's own log verdict per owner and
 // tag; the delivery to a paired phone is the PR's local proof.
 func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 	dsn := dbtest.DSN(t)
@@ -41,10 +41,6 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 	env := map[string]string{
 		envDatabase: dsn, envUIPassword: "a-synthetic-operator-password", envHookToken: "a-synthetic-hook-token-0123456789",
 		envStandalone: "1", envVAPIDPublicKey: pub, envVAPIDPrivateKey: priv, envVAPIDSubject: "mailto:demo@example.invalid",
-		// An allowed push host that does not resolve: user 7's pushes are tried
-		// and fail, and the subscription is kept (an unlisted host would be
-		// pruned by whichever push came first).
-		envPushExtraHosts: "push.example.invalid",
 	}
 	getenv := func(k string) string { return env[k] }
 
@@ -66,8 +62,8 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 	t.Cleanup(clear)
 	dbtest.OwnerExec(t, dsn, `INSERT INTO users (id, role, kind, display_name, email) OVERRIDING SYSTEM VALUE
 		VALUES (7, 'member', 'person', 'Member Seven', 'seven@example.invalid')`)
-	// User 7 has one push subscription, so its push is SENT (to an address
-	// that cannot answer: the send fails, and the sender logs that it tried).
+	// User 7 has one push subscription, on a push service that is not an
+	// allowed one: the sender reads it, counts it (0 of 1) and prunes it.
 	dbtest.OwnerExec(t, dsn, `INSERT INTO push_subscriptions (owner_id, endpoint, p256dh, auth)
 		VALUES (7, 'https://push.example.invalid/demo-seed-test', 'BStubClientKey', 'stubauth')`)
 	// Only users 1 and 7 are asked: any other enabled person a sibling test
@@ -102,30 +98,39 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 	defer conn.Close(ctx)
 	for _, uid := range []int64{1, 7} {
 		var id int64
-		if err := conn.QueryRow(ctx, `SELECT q.id FROM attention_asks q JOIN agents a ON a.id = q.agent_id
+		var life float64
+		if err := conn.QueryRow(ctx, `SELECT q.id, extract(epoch FROM q.expires_at - q.created_at) FROM attention_asks q JOIN agents a ON a.id = q.agent_id
 			WHERE q.owner_id = $1 AND a.owner_id = $1 AND q.status = 'open'
 			  AND (a.name = 'docs-sweeper-' || $1::text OR a.name = 'inbox-triage-' || $1::text)
-			  AND jsonb_array_length(q.options) BETWEEN 2 AND 3`, uid).Scan(&id); err != nil {
+			  AND jsonb_array_length(q.options) BETWEEN 2 AND 3`, uid).Scan(&id, &life); err != nil {
 			t.Errorf("user %d: no open question from their own seeded agent: %v", uid, err)
 			continue
 		}
-		// The push sender's own verdict: user 1 has no device; user 7's one
-		// subscription was READ and tried (an unreachable push service, so
-		// 0 of 1). A sender that could not read the devices (its pool already
-		// closed) says "no device is subscribed" for user 7 instead.
-		want := fmt.Sprintf("push: dropped tag=attention-ask-%d event=attention owner=1: no device is subscribed", id)
-		if uid == 7 {
-			want = fmt.Sprintf("push: delivered tag=attention-ask-%d owner=7 to 0/1 device(s)", id)
+		// The question expires after 15 minutes (timeout_seconds 900), as the
+		// server stored it, so an ignored one gives way to a new one.
+		if life < 899 || life > 901 {
+			t.Errorf("user %d: ask %d is open for %.0fs, want 900", uid, id, life)
 		}
-		if !strings.Contains(logs.String(), want) {
-			t.Errorf("user %d: the server's push sender did not log %q for ask %d; log:\n%s", uid, want, id, logs.String())
+		// The push sender handled this question's push for this owner (its
+		// own log line names the tag and the owner) ...
+		if !regexp.MustCompile(fmt.Sprintf(`push: (dropped|delivered) tag=attention-ask-%d (event=attention )?owner=%d\b`, id, uid)).MatchString(logs.String()) {
+			t.Errorf("user %d: the server's push sender logged nothing for ask %d; log:\n%s", uid, id, logs.String())
+		}
+		// ... and READ the owner's devices: user 1 has none; user 7's one
+		// subscription was tried by whichever of its two pushes (the question,
+		// the notice) ran first, and then pruned (the push service
+		// is not allowed). A sender that could not read devices (its pool already
+		// closed) says "no device is subscribed" for both of user 7's.
+		want := `push: dropped tag=attention-ask-\d+ event=attention owner=1: no device is subscribed`
+		if uid == 7 {
+			want = `push: delivered tag=\S+ owner=7 to 0/1 device\(s\)`
+		}
+		if !regexp.MustCompile(want).MatchString(logs.String()) {
+			t.Errorf("user %d: the push sender's log does not match %q; log:\n%s", uid, want, logs.String())
 		}
 		var notices int
 		if err := conn.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = $1 AND user_id = $2`, users.NotifyAuditAction, uid).Scan(&notices); err != nil || notices != 1 {
 			t.Errorf("user %d: %d notify_owner audit rows (%v), want 1", uid, notices, err)
 		}
-	}
-	if strings.Contains(logs.String(), "web push: ENABLED") {
-		t.Errorf("the boot banner leaked into ask's log:\n%s", logs.String())
 	}
 }

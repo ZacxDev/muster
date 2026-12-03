@@ -745,16 +745,6 @@ muster itself never runs it.
 | `MUSTER_PING_LISTEN` | `:8080` | no | The listen address. |
 | `MUSTER_PING_STATS_TOKEN` | none (stats off) | no | The bearer token `GET /v1/stats` (JSON) and `GET /v1/stats/page` (the same numbers as an HTML table) require, at least 32 characters. Unset, both answer 404. |
 
-## muster server demo-seed (a public demo's content)
-
-The operator's tool that fills a public demo with invented content
-([demo.md](demo.md)). The server never reads it; `muster server demo-seed`
-does, with the server's own environment.
-
-| variable | default | required | what it does |
-|---|---|---|---|
-| `MUSTER_DEMO_SEED_KEY` | none | yes, for demo-seed | The deliberate opt-in that this database is a public demo whose content may be replaced, at least 16 characters; nothing is derived from it. Without it, or with a `DATABASE_URL` whose database name does not end in `_demo`, every `demo-seed` subcommand refuses before it connects. |
-
 ## Test and e2e harness
 
 These variables are read by non-test code that exists only for testing. That

@@ -415,7 +415,7 @@ var (
 		// which have a question open, across every owner, and hands on only
 		// user ids, roles and agent names. Every row it writes is written as
 		// that user (withPrincipalLedger's demoseed.asUser). It refuses any
-		// database not named …_demo and any run without its seed key.
+		// database not named …_demo.
 		"internal/demoseed.sys",
 	}
 	// operatorLedger: work done as the OPERATOR (user 1) with no request —
@@ -495,7 +495,7 @@ var (
 		// own session would. The question itself is the server's own tool
 		// dispatch (api.Server.KickoffTurnTools, the listed turnPrincipal). Run
 		// only by an operator (`muster server demo-seed`), and it refuses any
-		// database not named …_demo and any run without its seed key.
+		// database not named …_demo.
 		"internal/demoseed.asUser",
 		"internal/api.(*Server).admit",
 		"internal/api.(*Server).queuedPrincipal",
