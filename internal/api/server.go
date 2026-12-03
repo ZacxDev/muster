@@ -60,6 +60,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/textplain"
@@ -320,6 +321,9 @@ type Server struct {
 	// jobRateLimitBackoff is the first wait before a job's turn is sent again
 	// after a transient 429 (zero: JobRateLimitBackoff; jobs.go runJobTurn).
 	jobRateLimitBackoff time.Duration
+	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
+	// (owner, pool) (jobs.go failoverBlockedWorker).
+	poolNoFailoverLog repeatlog.Limiter
 	// unroutedNow is the unrouted-message sweep's clock (nil: time.Now;
 	// unrouted.go).
 	unroutedNow func() time.Time

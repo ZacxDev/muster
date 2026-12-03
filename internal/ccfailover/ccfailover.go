@@ -37,6 +37,12 @@
 //  5. records an event (cc_account_failovers) and logs one line — account
 //     NAMES, the reason and the reset time, never a token.
 //
+// The "stays on account" line of step 3 is logged once per (agent, account,
+// failure, why), then again only when it changes, the agent is moved, or
+// repeatlog.Every has passed (with the count not logged): with every account
+// cooling, each turn and pool submission asks again, and it flooded the log
+// for days (2026-12-03).
+//
 // # A pool submission overrides a pin (AccountFailedForPool)
 //
 // A worker pool refuses a job upfront when every worker's account is cooling
@@ -85,6 +91,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strconv"
 	"sync"
 	"time"
 
@@ -92,6 +99,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 )
 
 // Event is one recorded rebind.
@@ -205,6 +213,8 @@ type Service struct {
 	memo  map[memoKey]memoEntry
 	// recent is each agent's latest rebind made by this process (Rebinding).
 	recent map[int64]memoEntry
+	// stays rate-limits the "stays on account" line per agent (repeatlog).
+	stays repeatlog.Limiter
 }
 
 type memoKey struct {
@@ -360,6 +370,7 @@ func (s *Service) accountFailed(ctx context.Context, agentID int64, account, fai
 	// made it).
 	if ag.CCAccount != account {
 		res.To, res.Moved = ag.CCAccount, true
+		s.stays.Reset(staysScope(agentID))
 		s.mu.Lock()
 		m, ok := s.memo[key]
 		s.mu.Unlock()
@@ -383,7 +394,10 @@ func (s *Service) accountFailed(ctx context.Context, agentID int64, account, fai
 	if !ok {
 		res.NoTarget = true
 		res.Why = "no other Claude account is usable (every other one is cooling down or failed authentication)"
-		s.log.Printf("ccfailover: agent %s stays on account %s after %s: %s", ag.Name, account, failure, res.Why)
+		line := fmt.Sprintf("ccfailover: agent %s stays on account %s after %s: %s", ag.Name, account, failure, res.Why)
+		if ok, n := s.stays.Allow(staysScope(agentID), line, now); ok {
+			s.log.Print(line + repeatlog.Note(n))
+		}
 		return res
 	}
 	_, prepare := s.hooks()
@@ -391,6 +405,7 @@ func (s *Service) accountFailed(ctx context.Context, agentID int64, account, fai
 	if !rr.Rebound {
 		if rr.Current != "" && rr.Current != account {
 			res.To, res.Moved = rr.Current, true
+			s.stays.Reset(staysScope(agentID))
 			return res
 		}
 		res.Why = rr.Skipped
@@ -401,6 +416,7 @@ func (s *Service) accountFailed(ctx context.Context, agentID int64, account, fai
 		return res
 	}
 	res.To, res.Moved, res.Rebound, res.PrevInstance = to, true, true, rr.PrevInstance
+	s.stays.Reset(staysScope(agentID))
 	ev := Event{OwnerID: ag.OwnerID, AgentID: ag.ID, AgentName: ag.Name, From: account, To: to, Reason: failure, At: now}
 	if failure == ccpool.FailureRateLimited {
 		if until, cerr := s.cfg.Pool.CoolingUntil(ctx, ag.OwnerID, account); cerr == nil {
@@ -425,6 +441,9 @@ func (s *Service) accountFailed(ctx context.Context, agentID int64, account, fai
 	s.mu.Unlock()
 	return res
 }
+
+// staysScope is an agent's repeatlog scope.
+func staysScope(agentID int64) string { return strconv.FormatInt(agentID, 10) }
 
 // NoteAccountFailure is AccountFailed for a caller that needs no answer
 // (internal/agentgateway, after it marks the account).
