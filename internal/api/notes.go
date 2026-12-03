@@ -1417,11 +1417,13 @@ func (s *Server) dismissTask(ctx context.Context, id int64) error {
 			linkedAgentID = 0
 		}
 	}
-	// A task an officer filed is read first: its dismissal finishes it, and
-	// its officer is queued a task.done item (officer_task_create.go).
+	// A task an officer filed is read first: its dismissal finishes it —
+	// unless it is already complete (no new finish) — and its officer is
+	// queued a task.done item keyed on the dismissal's moment
+	// (officer_task_create.go).
 	var officerTask *notes.Note
 	if s.officerStore != nil {
-		if n, err := s.ext.Notes.Get(ctx, id); err == nil && notes.OfficerOf(n.CreatedBy) != "" {
+		if n, err := s.ext.Notes.Get(ctx, id); err == nil && notes.OfficerOf(n.CreatedBy) != "" && n.Status != notes.StatusComplete {
 			officerTask = &n
 		}
 	}
@@ -1429,7 +1431,12 @@ func (s *Server) dismissTask(ctx context.Context, id int64) error {
 		return err
 	}
 	if officerTask != nil {
-		s.officerTaskFinished(ctx, *officerTask, builtin.TaskOutcomeDismissed)
+		octx := s.officerPrincipal(context.WithoutCancel(ctx), officerTask.OwnerID)
+		if at, ok, err := s.officerStore.TaskDismissedAt(octx, officerTask.OwnerID, id); err != nil || !ok {
+			s.logger.Printf("officers: task %d dismissed: read when (%v): no task.done item queued", id, err)
+		} else {
+			s.officerTaskFinished(ctx, *officerTask, builtin.TaskOutcomeDismissed, at)
+		}
 	}
 	if linkedAgentID != 0 && s.ext.Provisioner != nil {
 		opCtx := context.WithoutCancel(ctx) // keeps the principal; see Provisioner

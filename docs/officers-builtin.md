@@ -805,11 +805,13 @@ owner's board instead of escalating, again and again, that it cannot:
 - **Woken when it is finished:** when one of its tasks is marked
   **complete** (by anyone, from any door) or **dismissed** from the board
   (the board, the API, or the idle-task reaper), muster queues the officer
-  ONE `task.done` item ("A task it asked for is finished") carrying the
+  a `task.done` item ("A task it asked for is finished") carrying the
   task's id, the outcome (`complete` or `dismissed`), the item it was filed
   for, and its files (id, name, type and size — no task text: the officer
-  reads the task with `task_get`). One per task, ever: re-opening and
-  finishing it again queues nothing more. *Ready for review* does not count:
+  reads the task with `task_get`). One per **finish**: the same finish seen
+  twice queues one item, and a task re-opened and finished again wakes the
+  officer again; dismissing a task that is already complete is no new
+  finish. *Ready for review* does not count:
   that is an agent saying its work is done, which the owner may still send
   back.
 

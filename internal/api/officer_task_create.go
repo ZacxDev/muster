@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -50,7 +51,10 @@ import (
 // 🔴 WOKEN WHEN IT IS FINISHED (officerTaskFinished): the task's status
 // moving to complete (setNoteStatus, every writer) or its dismissal
 // (dismissTask, the board's, the API's and the idle reaper's) queues the
-// officer ONE task.done item for the task, ever (builtin.EnqueueTaskDone).
+// officer ONE task.done item per finish (builtin.EnqueueTaskDone, keyed on the
+// moment it finished): re-opened and finished again, it wakes the officer
+// again; the same finish seen twice never queues two. Dismissing a task that
+// is already complete is no new finish.
 // Not ready_for_review: that is an agent saying its work is done, which its
 // owner may still send back; a task the owner has not finished is not done.
 // ---------------------------------------------------------------------------
@@ -61,7 +65,7 @@ func officerTaskCreateToolDef() agents.ToolDef {
 		Description: "File a TASK on your owner's board in muster: something your work needs that you cannot do yourself — something only a person can do, " +
 			"or only a machine with a shell (a terminal capture, a command run on a host, a screenshot). Use it INSTEAD of escalating that you cannot do something. " +
 			"The task is marked as yours, links the item you are working, and your owner is told. You can then list, read and comment on your own tasks " +
-			"(tasks_list, task_get, task_comment) — never anyone else's — and only your owner marks one complete. When one is complete or dismissed, muster " +
+			"(tasks_list, task_get, task_comment) — never anyone else's — and only your owner marks one complete. Each time one is completed or dismissed, muster " +
 			"queues you a " + officers.TaskDoneKind + " item with the task's id, how it finished and its files. An identical task you filed that is still open is " +
 			"answered instead of a second one. At most " + strconv.Itoa(officers.MaxOfficerTasksPerDay) + " a day and " +
 			strconv.Itoa(officers.MaxOpenOfficerTasks) + " open.",
@@ -215,11 +219,12 @@ func (s *Server) officerTaskScope(ctx context.Context, o officers.Officer) (task
 
 // officerTaskFinished queues the officer that filed task n (notes.OfficerOf)
 // its task.done item, when n was filed by one: outcome is how it finished
-// (builtin.TaskOutcomeComplete, TaskOutcomeDismissed). Once per task, ever
-// (builtin.EnqueueTaskDone); nothing for any other task. Read and written as
+// (builtin.TaskOutcomeComplete, TaskOutcomeDismissed), finishedAt the moment
+// it did (the completing write's updated_at, the dismissal's deleted_at).
+// Once per finish (builtin.EnqueueTaskDone); nothing for any other task. Read and written as
 // the task's owner — the officer's — whoever finished it. Best-effort: a
 // failure is logged, and never fails the status write or the dismissal.
-func (s *Server) officerTaskFinished(ctx context.Context, n notes.Note, outcome string) {
+func (s *Server) officerTaskFinished(ctx context.Context, n notes.Note, outcome string, finishedAt time.Time) {
 	officer := notes.OfficerOf(n.CreatedBy)
 	if officer == "" || s.officerStore == nil || s.ext.Notes == nil || n.OwnerID <= 0 {
 		return
@@ -236,7 +241,7 @@ func (s *Server) officerTaskFinished(ctx context.Context, n notes.Note, outcome 
 			d.Attachments = append(d.Attachments, builtin.TaskDoneAttachment{ID: at.ID, Filename: at.Filename, ContentType: at.ContentType, Size: at.SizeBytes})
 		}
 	}
-	id, created, err := s.officerStore.EnqueueTaskDone(octx, n.OwnerID, officer, d, s.officerNow())
+	id, created, err := s.officerStore.EnqueueTaskDone(octx, n.OwnerID, officer, d, finishedAt, s.officerNow())
 	switch {
 	case err != nil:
 		s.logger.Printf("officers: %s: task %d finished (%s): queue its %s item: %v", officer, n.ID, outcome, officers.TaskDoneKind, err)

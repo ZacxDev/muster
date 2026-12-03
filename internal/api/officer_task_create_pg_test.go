@@ -264,7 +264,7 @@ func TestAnOfficersTaskScopeIsTheTasksItFiled(t *testing.T) {
 func (w *outboundWorld) taskDoneItems(id int64) []map[string]any {
 	w.t.Helper()
 	rows, err := w.f.pool.Query(authz.System(context.Background()), `SELECT payload FROM officer_items
-		WHERE owner_id = 1 AND officer = 'marketing:example' AND kind = 'task.done' AND subject_key = $1 ORDER BY id`, "task:"+strconv.FormatInt(id, 10))
+		WHERE owner_id = 1 AND officer = 'marketing:example' AND kind = 'task.done' AND payload->>'task_id' = $1 ORDER BY id`, strconv.FormatInt(id, 10))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -284,12 +284,14 @@ func (w *outboundWorld) taskDoneItems(id int64) []map[string]any {
 	return out
 }
 
-// TestAFinishedTaskWakesItsOfficerOnce: an officer's task marked complete
-// queues its officer ONE task.done item carrying the task's id, the outcome,
-// the item it was filed for and its files; finishing it again (re-opened,
-// completed, then dismissed) queues nothing more; a dismissed one is outcome
-// "dismissed"; and the owner's own task finishing queues nothing.
-func TestAFinishedTaskWakesItsOfficerOnce(t *testing.T) {
+// TestAFinishedTaskWakesItsOfficerOncePerFinish: an officer's task marked
+// complete queues its officer ONE task.done item carrying the task's id, the
+// outcome, the item it was filed for and its files; the same finish seen
+// again queues nothing more; re-opened and completed again, it queues a
+// SECOND item (each finish wakes the officer); dismissing a task already
+// complete is no new finish; a dismissed one is outcome "dismissed"; and the
+// owner's own task finishing queues nothing.
+func TestAFinishedTaskWakesItsOfficerOncePerFinish(t *testing.T) {
 	w := officerTaskWorld(t, false)
 	item := w.workItem("officer-task-done")
 	done := w.fileTask(item, "officer-task-fixture done", "capture it").TaskID
@@ -326,22 +328,30 @@ func TestAFinishedTaskWakesItsOfficerOnce(t *testing.T) {
 	if _, ok := p["title"]; ok {
 		t.Fatalf("the item carries the task's title: %v; want ids and file metadata only", p)
 	}
-	// The officer works that item (done), then the task is re-opened,
-	// completed again and dismissed: still one — not one per completion.
-	if _, err := w.f.pool.Exec(authz.System(context.Background()), `UPDATE officer_items SET status = 'done', outcome = 'done', summary = 'picked it back up' WHERE kind = 'task.done' AND subject_key = $1`,
-		"task:"+strconv.FormatInt(done, 10)); err != nil {
+	// The same finish seen again (a retried hook): still one.
+	finished, err := w.srv.ext.Notes.Get(ownerSession(), done)
+	if err != nil {
 		t.Fatal(err)
 	}
+	w.srv.officerTaskFinished(ownerSession(), finished, "complete", finished.UpdatedAt)
+	if got := w.taskDoneItems(done); len(got) != 1 {
+		t.Fatalf("the same finish twice: %d task.done items, want 1", len(got))
+	}
+	// Re-opened and completed again: a second finish, a second item.
 	for _, st := range []string{notes.StatusOpen, notes.StatusComplete} {
 		if _, err := w.srv.setNoteStatus(ownerSession(), writerHumanUI, done, st); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if got := w.taskDoneItems(done); len(got) != 2 || got[1]["outcome"] != "complete" {
+		t.Fatalf("after re-opening and completing again: %d task.done items (%v), want 2, the second outcome complete", len(got), got)
+	}
+	// Dismissing it while complete: no new finish.
 	if err := w.srv.dismissTask(ownerSession(), done); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.taskDoneItems(done); len(got) != 1 {
-		t.Fatalf("after re-completing and dismissing: %d task.done items, want still 1", len(got))
+	if got := w.taskDoneItems(done); len(got) != 2 {
+		t.Fatalf("after dismissing the complete task: %d task.done items, want still 2", len(got))
 	}
 	// A dismissed task: outcome dismissed.
 	dropped := w.fileTask(item, "officer-task-fixture dropped", "never mind").TaskID
@@ -357,8 +367,8 @@ func TestAFinishedTaskWakesItsOfficerOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := w.f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM officer_items WHERE kind = 'task.done'`).Scan(&n); err != nil || n != 2 {
-		t.Fatalf("task.done items in all: %d (%v); want 2 (the officer's two tasks)", n, err)
+	if err := w.f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM officer_items WHERE kind = 'task.done'`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("task.done items in all: %d (%v); want 3 (two finishes of one task, one of the other)", n, err)
 	}
 }
 

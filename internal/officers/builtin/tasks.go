@@ -28,7 +28,8 @@ import (
 // record of which officer filed it. The officer's task scope (the tasks it
 // may list, read and comment on) is exactly those tasks; and when one of
 // them is finished, muster queues the officer a task.done item
-// (TaskDoneKind) so it picks the blocked work back up.
+// (TaskDoneKind) so it picks the blocked work back up — once per finish, so a
+// task re-opened and finished again wakes it again.
 //
 // 🔴 BOUNDED, IN ONE PLACE. OfficerTaskLedger is the create's ledger
 // (notes.Store FileOnceByLedger): under one advisory lock per officer it
@@ -188,8 +189,29 @@ func (s *Store) OfficerTaskIDs(ctx context.Context, owner int64, officer string)
 	return out, rows.Err()
 }
 
-// TaskDoneSubject is the subject of the task.done item of task id.
-func TaskDoneSubject(id int64) string { return "task:" + strconv.FormatInt(id, 10) }
+// TaskDoneSubject is the subject of the task.done item of ONE finish of task
+// id: the task, and the moment it moved into its finished state (its
+// updated_at as the completing write left it, or its deleted_at). One finish
+// is one subject, so a repeat of the same finish queues nothing more, and a
+// later finish — the task re-opened and finished again — is a new one.
+func TaskDoneSubject(id int64, finishedAt time.Time) string {
+	return "task:" + strconv.FormatInt(id, 10) + "@" + strconv.FormatInt(finishedAt.UTC().UnixMicro(), 10)
+}
+
+// TaskDismissedAt is when task id of owner's was dismissed (its deleted_at),
+// ok false while it is not: the moment its dismissal finished it. Read under
+// ctx's principal.
+func (s *Store) TaskDismissedAt(ctx context.Context, owner, id int64) (time.Time, bool, error) {
+	var at *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT deleted_at FROM notes WHERE id = $1 AND owner_id = $2`, id, owner).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && at == nil) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return *at, true, nil
+}
 
 // TaskDoneAttachment is one file on a finished task, as the task.done item
 // names it (its bytes are the task's: officer_post_draft takes an image's id).
@@ -210,12 +232,13 @@ type TaskDone struct {
 	Attachments []TaskDoneAttachment `json:"attachments"`
 }
 
-// EnqueueTaskDone queues officer the task.done item of its task d.TaskID,
-// ONCE per task: a task finished, re-opened and finished again — or
-// completed and then dismissed — queues nothing more (EnqueueOnce: the
-// officer has, or had, that item). created false when it already had one,
-// or the officer is not defined (deleted).
-func (s *Store) EnqueueTaskDone(ctx context.Context, owner int64, officer string, d TaskDone, now time.Time) (int64, bool, error) {
+// EnqueueTaskDone queues officer the task.done item of ONE finish of its task
+// d.TaskID — its move into a finished state at finishedAt — once per finish
+// (EnqueueOnce on TaskDoneSubject): the same finish seen twice queues one
+// item; the task re-opened and finished again queues another. created false
+// when that finish already queued one, or the officer is not defined
+// (deleted).
+func (s *Store) EnqueueTaskDone(ctx context.Context, owner int64, officer string, d TaskDone, finishedAt, now time.Time) (int64, bool, error) {
 	if d.Attachments == nil {
 		d.Attachments = []TaskDoneAttachment{}
 	}
@@ -223,5 +246,5 @@ func (s *Store) EnqueueTaskDone(ctx context.Context, owner int64, officer string
 	if err != nil {
 		return 0, false, err
 	}
-	return s.EnqueueOnce(ctx, owner, NewItem{Officer: officer, Kind: TaskDoneKind, SubjectKey: TaskDoneSubject(d.TaskID), Payload: payload}, now)
+	return s.EnqueueOnce(ctx, owner, NewItem{Officer: officer, Kind: TaskDoneKind, SubjectKey: TaskDoneSubject(d.TaskID, finishedAt), Payload: payload}, now)
 }

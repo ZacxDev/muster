@@ -155,9 +155,10 @@ func (s *Server) setNoteStatus(ctx context.Context, writer statusWriter, id int6
 		s.stopChiefAgentOnComplete(ctx, n)
 	}
 	// A task an officer filed, complete: its officer's task.done item
-	// (officer_task_create.go), whoever completed it — once per task.
+	// (officer_task_create.go), whoever completed it — once per finish, keyed
+	// on the updated_at this completing write left.
 	if prev, ok := previous(); err == nil && status == notes.StatusComplete && ok && prev != notes.StatusComplete {
-		s.officerTaskFinished(ctx, n, builtin.TaskOutcomeComplete)
+		s.officerTaskFinished(ctx, n, builtin.TaskOutcomeComplete, n.UpdatedAt)
 	}
 	if prev, ok := previous(); err == nil && writer == writerPluginReference && ok && prev != status {
 		// A snapshot moved a reference: was it one of the queued writes landing
