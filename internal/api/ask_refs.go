@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askref"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -29,8 +31,10 @@ import (
 //   - a draft: where it goes and what it does, its text's start, and its
 //     state in words ("Sent — posted Dec 1"), with the post's link when muster
 //     can build one and the draft's own card one tap away;
-//   - an item: what kind of work it is, whose, its state (its subject key
-//     behind the ⓘ);
+//   - an item: a chip in the ask's source row, not a card (ask_source.go):
+//     what the work is (its first line of content), whose, its state and
+//     the way to it on its officer's page, in the chip's popover (its
+//     subject key behind the ⓘ);
 //   - a post: its venue and its link;
 //   - a content entry: its venue, its day, its state.
 //
@@ -61,10 +65,33 @@ type askRefCard struct {
 	External        bool
 	// Code is its ids, for the card's ⓘ.
 	Code string
+	// An officer item's (itemRefCardOf), drawn as a chip in the source row:
+	// ItemID is the item, Chip the chip's words, Lead the first line of what
+	// the work is ("" when muster has none: its popover says Title instead).
+	ItemID int64
+	Chip   string
+	Lead   string
 }
 
 // askRefExcerptRunes bounds a reference card's excerpt.
 const askRefExcerptRunes = 140
+
+// askReadRefs is what an ask's cards and chips are read from: its refs, with
+// the officer item it was raised from (c, its item context) FIRST among the
+// items — added when the ask does not reference it, moved when it does, so
+// one item is never two chips. refs alone for an ask with no item context.
+func askReadRefs(refs []askref.Ref, c *attention.ItemContext) []askref.Ref {
+	if c == nil || c.ItemID <= 0 {
+		return refs
+	}
+	out := []askref.Ref{{Kind: askref.KindItem, ID: c.ItemID}}
+	for _, r := range refs {
+		if r.Kind != askref.KindItem || r.ID != c.ItemID {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // askRefCards is refs as ctx's principal may read them now, in order; the
 // ones that cannot be read are left out.
@@ -182,24 +209,83 @@ func (s *Server) itemRefCard(ctx context.Context, id int64) (askRefCard, bool) {
 		}
 		return askRefCard{}, false
 	}
+	return itemRefCardOf(it, requestOwner(ctx)), true
+}
+
+// itemRefCardOf is item it's card as viewer reads it. An item is drawn as a
+// small chip in the ask's source row (ask_source.go), never as a card of its
+// own: Chip is its words ("Plan · waiting"), and its popover says what the
+// work actually is (Lead: its first line of real content), whose it is
+// (Excerpt), its state in words, and links to it on its officer's page.
+func itemRefCardOf(it builtin.ItemRef, viewer int64) askRefCard {
 	// 🔴 PLAIN WORDS ON TOP: what kind of work it is and whose; the subject
 	// key is an id (a pr number, a plugin's own key) and stays in the ⓘ.
-	c := askRefCard{Title: itemKindWords(it.Kind), Excerpt: "For " + ui.OfficerSourceName(it.Officer)}
+	c := askRefCard{ItemID: it.ID, Title: itemKindWords(it.Kind), Excerpt: "For " + ui.OfficerSourceName(it.Officer)}
+	// Its first line as a title reads (textplain.Title: one line, markdown
+	// and tags dropped), with no invisible or bidi code point (fence), cut to
+	// a card's excerpt: an outside sender's or an agent's words, escaped
+	// where drawn.
+	c.Lead = cutRunes(textplain.Title(fence.Sanitize(it.FirstLine)), askRefExcerptRunes)
+	short := ""
 	switch it.Status {
 	case officers.StatusDone, officers.StatusEscalated:
 		c.State, c.Final = "Finished — "+itemOutcomeWords(it.Status, it.Outcome), it.Status == officers.StatusDone
+		short = itemOutcomeWords(it.Status, it.Outcome)
 		if it.Status == officers.StatusEscalated {
 			c.State = "Handed to you"
 		}
 	case officers.StatusWaiting:
-		c.State = "Waiting on an answer"
+		c.State, short = "Waiting on an answer", "waiting"
 	case officers.StatusClaimed:
-		c.State = "Being worked on"
+		c.State, short = "Being worked on", "in progress"
 	default:
-		c.State = "In the queue"
+		c.State, short = "In the queue", "queued"
 	}
+	c.Chip = itemChipWords(it.Kind) + " · " + short
+	c.Href, c.HrefLabel = officerActivityHref(it.OwnerID, viewer, it.Officer), "See it on the officer's page"
 	c.Code = "officer " + it.Officer + " · item " + strconv.FormatInt(it.ID, 10) + " · " + it.Kind + " · " + it.SubjectKey
-	return c, true
+	return c
+}
+
+// itemChipWords is an item's kind as its chip names it, in one or two plain
+// words; "Work" for a kind with no word of its own.
+func itemChipWords(kind string) string {
+	switch kind {
+	case "plugin.plan":
+		return "Plan"
+	case "plugin.note":
+		return "Note"
+	case "plugin.snapshot":
+		return "Snapshot"
+	case "plugin.reply":
+		return "Reply"
+	case "plugin.engagement":
+		return "Engagement"
+	case "manual.run":
+		return "Run"
+	case "scheduled.pass":
+		return "Scheduled pass"
+	case "draft.refused":
+		return "Refused draft"
+	case "session.stalled":
+		return "Stopped session"
+	}
+	return "Work"
+}
+
+// officerActivityHref is officer's page, on its Activity tab at its feed, as
+// viewer opens it: an officer of owner's, a team's (?owner=) when owner is
+// not the viewer. "" for an officer muster cannot name.
+func officerActivityHref(owner, viewer int64, officer string) string {
+	if officer == "" {
+		return ""
+	}
+	v := url.Values{}
+	v.Set(officerTabParam, officerTabActivity)
+	if owner > 0 && owner != viewer {
+		v.Set("owner", strconv.FormatInt(owner, 10))
+	}
+	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + officerTimelineID
 }
 
 // postRefCard is a post's card: its venue (from its address) and its link.
@@ -275,15 +361,27 @@ func excerptOf(text string) string {
 const askRefFinalLead = "This has already happened: "
 
 // askRefsHTML is an ask's reference cards (the frame's refs part), "" for
-// none. key makes each card's ⓘ id unique in the document.
+// none. key makes each card's ⓘ id unique in the document. An officer item is
+// not drawn here: it is a chip in the source row (askWorkChipHTML), so the
+// cards are the references with content of their own to show — a draft, a
+// post, a content entry.
 func askRefsHTML(key string, cards []askRefCard) string {
-	if len(cards) == 0 {
+	shown := 0
+	for _, c := range cards {
+		if c.Kind != askref.KindItem {
+			shown++
+		}
+	}
+	if shown == 0 {
 		return ""
 	}
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<ul class="flex min-w-0 flex-col gap-2" ` + askPartAttr(askPartRefs) + ` data-ask-refs>`)
 	for i, c := range cards {
+		if c.Kind == askref.KindItem {
+			continue
+		}
 		final := ""
 		state := esc(c.State)
 		if c.Final {

@@ -66,7 +66,8 @@ func TestTheAsksCardAndAReturnListDrawOneAnswerForm(t *testing.T) {
 // answer), with the same return field and boost attribute on a page drawn with a return.
 // WHERE Dismiss sits: never the head; the card's footer when the footer has
 // links, else the end of the answer row (no footer of a lone ✕: the design
-// review); a list drawn with a return, the answer row.
+// review) — an ask's View in session is a source chip, never a footer link;
+// a list drawn with a return, the answer row.
 func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	linked := attentionItem{Key: "ask-9", Kind: attentionKindAsk, AskID: 9, Text: "ship?", Options: []string{"yes", "no"}, sessionLink: "/agents/a"}
@@ -78,7 +79,9 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 		returnTo string
 		inRow    bool
 	}{
-		{"a card with View in session", linked, "", false},
+		// Its View in session is a source chip (ask_source.go), not a footer
+		// link: no footer, so Dismiss ends the answer row.
+		{"a card with View in session", linked, "", true},
 		{"a card with nothing to link", bare, "", true},
 		{"a list drawn with a return", linked, officersPagePath + "/builtin:triage", true},
 	} {

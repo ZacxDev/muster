@@ -86,9 +86,11 @@ TAILWIND ?= npx --yes tailwindcss@3
 # the one document this app emits from outside internal/ui — so it is the
 # positive control for that entry. Without it, deleting `./internal/api/login.go`
 # from tailwind.config.js would ship a login page with an unwrapped heading
-# and every check here would stay green. `gap-x-4` is the same for the ask
-# page's entry, internal/api/attention_ask_page.go, the only file writing it.
-CSS_REQUIRED_CLASSES := text-accent bg-danger bg-st-review-bg text-st-warning-fg text-balance gap-x-4
+# and every check here would stay green. `-mt-3` is the same for the ask
+# page's entry, internal/api/attention_ask_page.go, the only file writing it
+# (askPageSourceRowClass; it was `gap-x-4`, the page's footer, until the
+# footer's links moved into the source row).
+CSS_REQUIRED_CLASSES := text-accent bg-danger bg-st-review-bg text-st-warning-fg text-balance -mt-3
 
 # The pages content document's twin of app.css (web/css/page-content.css,
 # tailwind.pages.config.js): the same palette and theme, only the utilities

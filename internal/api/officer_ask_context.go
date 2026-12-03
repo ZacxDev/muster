@@ -110,15 +110,26 @@ const (
 // escaped, the body in a preformatted block. Everything outside the box's
 // text is muster's own words. "" for no context.
 func officerContextHTML(c *attention.ItemContext) string {
-	if c == nil {
+	return officerContextBodyHTML(c, true)
+}
+
+// officerContextBodyHTML is officerContextHTML with its item line only when
+// item: an ask whose item is already a chip in its source row
+// (askContextDetailsHTML) keeps the source message alone, and with no
+// message either it is "" (no empty Details).
+func officerContextBodyHTML(c *attention.ItemContext, item bool) string {
+	if c == nil || !item && c.Source == nil {
 		return ""
 	}
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<div class="` + ui.OfficerContextClass + `" data-officer-context>
-<p class="` + ui.OfficerContextNoteClass + `" data-officer-context-item>Officer ` + esc(c.Officer) + ` · item ` + strconv.FormatInt(c.ItemID, 10) +
-		` · ` + esc(c.Kind) + ` · ` + esc(c.Subject) + `</p>
 `)
+	if item {
+		b.WriteString(`<p class="` + ui.OfficerContextNoteClass + `" data-officer-context-item>Officer ` + esc(c.Officer) + ` · item ` + strconv.FormatInt(c.ItemID, 10) +
+			` · ` + esc(c.Kind) + ` · ` + esc(c.Subject) + `</p>
+`)
+	}
 	if m := c.Source; m != nil {
 		b.WriteString(`<div class="` + ui.OfficerSourceClass + `" data-officer-source>
 <p class="` + ui.OfficerContextNoteClass + `" data-officer-source-head>` + esc(officerSourceHead+m.Plugin) + ` · message ` + strconv.FormatInt(m.MessageID, 10) + `</p>

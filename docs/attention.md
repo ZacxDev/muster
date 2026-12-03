@@ -71,8 +71,10 @@ agent), and muted under it how long it has waited and its exact tmux target
 Under the title: the question (or what the session waits on), a **why it's
 here** line (the session's focus title and its age, else a waiting session's
 last words, else why a task is in the queue), any attached media, and the
-card's actions. Its footer holds **View in session** (where muster can open the
-session) and the task link (where the ask is about a task). **Dismiss** — a
+card's actions. An ask's or notice's **View in session** (where muster can open
+the session) and task link (where the ask is about a task) are chips of its
+source row, under the head ([the ask card](#the-ask-card)); any other card's
+footer holds them. **Dismiss** — a
 small ✕ button (named *Dismiss* or *Dismiss without answering* for a screen
 reader) — ends the footer when the footer has links, and otherwise ends the
 answer row; never the head, and never a footer of its own. (A notice with
@@ -212,20 +214,45 @@ screen.
 
 Every ask — an officer's escalation or question, the chief's, an app's or a
 plugin's, a step-up confirmation, a scheduled job's notice — is drawn in ONE
-frame, on the Asks feed's card, the session page's card and the ask's own
-page alike, its parts in this order (each marked `data-ask-part`):
+frame, on the Asks feed's card, the compact card drawn elsewhere (the
+morning report, an officer page's **Needs you**) and the ask's own page
+alike, its parts in this order (each marked `data-ask-part`):
 
 1. **who** is asking, by its plain name (the card's head);
-2. the **headline**: the question — or the kind's own body in its place (a
+2. **where it came from**: one row of chips under the head, each a link —
+   **View in session** (the asking session or agent; on the compact card the
+   head is that link already), **Open task #N**, an officer's ask's
+   **Officer's page**, a chief proposal card's **Session it is about** (from
+   the proposal's own row), and **Follows ask #N** when an officer's ask
+   follows up an earlier one (below) — then one small chip per piece of
+   officer work ("Plan · waiting"): the item the ask was raised from first,
+   then each item it references, one chip per item. A tap on a work chip
+   opens a sheet saying what the work is — its first line of real content:
+   the plugin message's subject or first line, else the officer's summary —
+   whose it is, its state in words, and a link to it on the officer's
+   Activity tab; its ids are behind the sheet's ⓘ. On a desktop, a mouse
+   resting on the chip opens the same words as a hover card under it,
+   without dimming the page, which closes when the pointer leaves the chip
+   and the card (a click pins it as the sheet). An officer's own page's
+   **Needs you** draws no **Officer's page** chip;
+3. the **headline**: the question — or the kind's own body in its place (a
    step-up card's post preview, a scheduled job's card);
-3. **why**: one line of why it is here;
-4. **reference cards** (below);
-5. the **answer** buttons and box, where the ask takes one — and, on an
+4. **why**: one line of why it is here;
+5. **reference cards** (below);
+6. the **answer** buttons and box, where the ask takes one — and, on an
    officer's escalation, one plain line under them: "Answering sends your
    reply to <officer>. Dismissing leaves it waiting.";
-6. **More from <officer>**: an officer's longer account, folded;
-7. **Details**: the long context, folded and closed by default — an officer's
-   item line and the outside message it is about.
+7. **More from <officer>**: an officer's longer account, folded;
+8. **Details**: the long context, folded and closed by default — an officer's
+   item line (left out when that item is a work chip, as the item it was
+   raised from always is once readable) and the outside message it is about.
+
+**Follows ask #N.** Nothing extra is stored: ask A follows ask B when B is
+the newest older ask of the same owner that an officer raised (it has an
+item context) from A's own item or from one of the items A references. Each
+ask links one step back; the earlier one links on from its own page. It is
+read under the viewer's row-level security and shown only where the viewer
+may open that ask's page.
 
 A kind keeps what it already draws (a step-up card's confirm flow, a job's
 live card, a chief proposal's body, a draft's decision controls): the frame
@@ -243,7 +270,7 @@ own row-level security, and shows its **current** state:
 | kind | the card shows |
 |---|---|
 | `draft` | where it goes and what it does ("Post on X"), the start of its text, its state in words ("Sent — posted Dec 1", "Waiting for your decision", "Expired — not sent"), and the post's link once it is sent (else the draft's own card) |
-| `item` | the kind of work in plain words, its subject, its state |
+| `item` | not a card: a work chip in the source row (above; the item an officer's ask was raised from is a chip too, first, whether or not it is referenced), whose popover says what the work is, its state, and where it is on the officer's page |
 | `post` | its venue and its link |
 | `content_entry` | its venue and day, and whether it is scheduled, drafted, posted or vetoed |
 
@@ -704,9 +731,10 @@ the Android app's WebView as in a browser: a top bar with a back arrow to Asks
 and who is asking; the question, large; the asker's options as full-width
 buttons that answer at once; the [suggested replies](#suggested-replies-to-an-ask)
 as chips that put their text in the answer box (nothing is sent until
-**Answer**, as on the rendered view); a **View in session** link to the asking
-session's rendered view or the asking agent's page — for a chief nudge's
-question, the session the nudge is about — and a link to the task;
+**Answer**, as on the rendered view); under who is asking, the source row's
+**View in session** link to the asking session's rendered view or the asking
+agent's page — for a chief nudge's question, the session the nudge is about —
+and its link to the task ([the ask card](#the-ask-card));
 **Dismiss without answering**; and the answer box pinned to the bottom, above
 the keyboard and inside the safe-area insets, with the
 [dictation](dictation.md) mic beside **Answer** (it fills the box; only
