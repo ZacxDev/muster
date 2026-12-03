@@ -16,8 +16,9 @@ import (
 
 // ---------------------------------------------------------------------------
 // WHERE AN ASK CAME FROM: the ask frame's source part (ask_frame.go), one row
-// of chips right under who is asking, on the Asks feed's card, the session
-// page's card and the ask's own page alike. Each chip is a link:
+// of chips right under who is asking, on the Asks feed's card, the card
+// drawn with a return (the morning report's, an officer page's Needs you)
+// and the ask's own page alike. Each chip is a link:
 //
 //   - the session or agent the ask came from ("View in session":
 //     attentionSessionPath, the rule the footer's link followed);
@@ -46,7 +47,8 @@ import (
 type askSourceAttrs struct{ session, task string }
 
 var (
-	// askCardSourceAttrs: the Asks feed's card and the session page's card.
+	// askCardSourceAttrs: the Asks feed's card and the card drawn with a
+	// return (the morning report's, an officer page's Needs you).
 	askCardSourceAttrs = askSourceAttrs{session: "data-asks-view-session", task: "data-asks-task"}
 	// askPageSourceAttrs: the ask's own page.
 	askPageSourceAttrs = askSourceAttrs{session: "data-ask-context", task: "data-ask-task"}
@@ -91,14 +93,19 @@ func askSourceChips(it attentionItem, session string, attrs askSourceAttrs) []st
 }
 
 // askSourceRowHTML is the frame's source part: chips (and, where the card
-// has no context words, its lone ⓘ after them), "" for none.
-// data-asks-controls: a tap in it is the chip's, never the feed card's
-// expand.
-func askSourceRowHTML(chips []string) string {
+// has no context words, its lone ⓘ after them), "" for none; extra is a
+// surface's own classes on the row ("" for none: the ask page's,
+// askPageSourceRowClass). data-asks-controls: a tap in it is the chip's,
+// never the feed card's expand.
+func askSourceRowHTML(chips []string, extra string) string {
 	if len(chips) == 0 {
 		return ""
 	}
-	return `<div class="` + ui.AskSourceRowClass + `" ` + askPartAttr(askPartSource) + ` data-asks-controls>` + strings.Join(chips, "") + "</div>\n"
+	cls := ui.AskSourceRowClass
+	if extra != "" {
+		cls += " " + extra
+	}
+	return `<div class="` + cls + `" ` + askPartAttr(askPartSource) + ` data-asks-controls>` + strings.Join(chips, "") + "</div>\n"
 }
 
 // askWorkChips are the officer items among cards (itemRefCardOf), in order:
@@ -117,7 +124,8 @@ func askWorkChips(cards []askRefCard) []askRefCard {
 // in the document). The chip is a popover button (ui.OfficerCardSheetHTML,
 // the Activity tab's sheet: a bottom sheet on a phone, centred from sm: up;
 // Tab, Enter and Space open it, Escape and a tap outside close it); a mouse
-// resting on it opens it too (ui.AskWorkChipHover).
+// resting on it opens it as a hover card under the chip, undimmed, that
+// closes when the pointer leaves the chip and the card (ui.AskWorkItemEnter).
 func askWorkChipHTML(id string, c askRefCard) string {
 	esc := html.EscapeString
 	cls, final, state := ui.AskSourceChipClass, "", esc(c.State)
@@ -148,9 +156,10 @@ func askWorkChipHTML(id string, c askRefCard) string {
 	if foot != "" {
 		body.WriteString(`<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">` + foot + `</div>`)
 	}
-	return `<button type="button" popovertarget="` + esc(id) + `" popovertargetaction="show" aria-haspopup="dialog" aria-controls="` + esc(id) + `" class="` + cls + `" data-ask-work-chip` + final +
-		` onpointerenter="` + esc(ui.AskWorkChipHover) + `" onpointerleave="` + esc(ui.AskWorkChipLeave) + `">` + esc(c.Chip) + `</button>` +
-		ui.OfficerCardSheetHTML(id, askWorkSheetHeading, body.String())
+	return `<span class="inline-flex min-w-0 max-w-full" data-ask-work-item onpointerenter="` + esc(ui.AskWorkItemEnter) + `" onpointerleave="` + esc(ui.AskWorkItemLeave) + `">` +
+		`<button type="button" popovertarget="` + esc(id) + `" popovertargetaction="show" aria-haspopup="dialog" aria-controls="` + esc(id) + `" class="` + cls + `" data-ask-work-chip` + final +
+		` onclick="` + esc(ui.AskWorkChipClick) + `">` + esc(c.Chip) + `</button>` +
+		ui.OfficerCardSheetHTML(id, askWorkSheetHeading, body.String()) + `</span>`
 }
 
 // askOfficerOf is the builtin officer an ask or notice is from, "" for none.
@@ -165,7 +174,7 @@ func askOfficerOf(it attentionItem) string {
 // officer's ask follows (attention.PGStore.FollowedAsks), asserted: a store
 // without it (a test's fake) names none.
 type followedAskReader interface {
-	FollowedAsks(ctx context.Context, ids []int64) (map[int64]int64, error)
+	FollowedAsks(ctx context.Context, ids []int64) (map[int64]attention.FollowedAsk, error)
 }
 
 // withAskSources sets what each ask's and notice's source row links to that
@@ -206,11 +215,10 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 		return
 	}
 	for a, b := range got {
-		i, ok := at[a]
-		// The earlier ask has the same owner (the rule): its page opens for
-		// exactly the readers this one's does — checked again all the same.
-		if ok && askHasPage(attention.Ask{ID: b, Owner: items[i].owner}, viewer) {
-			items[i].followsAsk = b
+		// The chip links B's page: only where the reader may open it, judged
+		// on B's own row (askHasPage), never on this ask's.
+		if i, ok := at[a]; ok && askHasPage(attention.Ask{ID: b.ID, Owner: b.Owner, ToChief: b.ToChief}, viewer) {
+			items[i].followsAsk = b.ID
 		}
 	}
 }

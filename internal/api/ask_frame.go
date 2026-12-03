@@ -14,8 +14,9 @@ import (
 //
 // Every ask — an officer's escalation or question, the chief's, an app's or a
 // plugin's, a step-up confirmation, a scheduled job's notice — is drawn in ONE
-// frame, on the session page's card, the Asks feed's card and the ask's own
-// page alike, its parts in this order, each found by its marker
+// frame, on the card drawn with a return (the morning report's, an officer
+// page's Needs you), the Asks feed's card and the ask's own page alike, its
+// parts in this order, each found by its marker
 // (askFrameMarkers):
 //
 //	who       who is asking, by its plain name (the card's head);

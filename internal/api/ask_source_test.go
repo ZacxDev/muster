@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"io"
+	"log"
 	"net/http/httptest"
 	"reflect"
 	"regexp"
@@ -39,14 +41,15 @@ func TestTwoWorkItemsReadAsWhatEachWorkIs(t *testing.T) {
 	plan := itemRefCardOf(workItem(796, "plugin.plan", "waiting", "", "Plan cairn 2026-12-03: angle-honest-reads (x thread)"), 1)
 	note := itemRefCardOf(workItem(748, "plugin.note", "open", "", "Reply to the launch thread"), 1)
 	plan.Kind, note.Kind = "item", "item"
-	row := askSourceRowHTML(askSourceChips(attentionItem{Key: "ask-1365"}, "", askCardSourceAttrs))
+	row := askSourceRowHTML(askSourceChips(attentionItem{Key: "ask-1365"}, "", askCardSourceAttrs), "")
 	if row != "" {
 		t.Fatalf("an ask with no source draws a row: %s", row)
 	}
-	row = askSourceRowHTML(askSourceChips(attentionItem{Key: "ask-1365", refCards: []askRefCard{plan, note}}, "", askCardSourceAttrs))
+	row = askSourceRowHTML(askSourceChips(attentionItem{Key: "ask-1365", refCards: []askRefCard{plan, note}}, "", askCardSourceAttrs), "")
 	for _, want := range []string{
 		`aria-controls="ask-1365-work-0"`,
-		`data-ask-work-chip onpointerenter=`,
+		`<span class="inline-flex min-w-0 max-w-full" data-ask-work-item onpointerenter="`,
+		`data-ask-work-chip onclick="`,
 		`>Plan · waiting</button><div id="ask-1365-work-0" popover="auto" role="dialog"`,
 		`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
 		`data-ask-work-for>For Marketing officer (Example)</p>`,
@@ -66,7 +69,7 @@ func TestTwoWorkItemsReadAsWhatEachWorkIs(t *testing.T) {
 		t.Errorf("a chip with a first line still says its kind's words:\n%s", row)
 	}
 	// 🔴 No id on the top layer: the chips' words and the popovers' lines.
-	top := regexp.MustCompile(`data-ask-work-(?:chip[^>]*>[^<]*|line>[^<]*|for>[^<]*|state>[^<]*)`).FindAllString(row, -1)
+	top := regexp.MustCompile(`data-ask-work-(?:chip(?: data-ask-work-final)? onclick="[^"]*">[^<]*|line>[^<]*|for>[^<]*|state>[^<]*)`).FindAllString(row, -1)
 	if len(top) != 8 {
 		t.Fatalf("CONTROL: %d top-layer pieces found, want 8 (2 chips × chip, line, for, state): %v", len(top), top)
 	}
@@ -138,7 +141,9 @@ func sourceItem() attentionItem {
 }
 
 // TestTheSourceRowLinksWhereTheAskCameFrom: on the Asks feed's card and the
-// session page's card (whose head is the session's link already), the row
+// card drawn with a return — the morning report's and an officer page's
+// Needs you (attentionItemHTML; its head is the session's link already) — the
+// row
 // right under who links the session, the task,
 // the officer's page, the session a proposal is about, the earlier ask and
 // the work — each once (the footer no longer draws View in session or the
@@ -156,15 +161,15 @@ func TestTheSourceRowLinksWhereTheAskCameFrom(t *testing.T) {
 	}
 	rowRe := regexp.MustCompile(`(?s)<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</button><div id="ask-1365-work-0"`)
 	for face, h := range map[string]string{
-		"feed card":         askFeedCardHTML(sourceItem(), now),
-		"session page card": attentionItemHTML(sourceItem(), now, "/s/x"),
+		"feed card":                       askFeedCardHTML(sourceItem(), now),
+		"morning report / Needs-you card": attentionItemHTML(sourceItem(), now, "/s/x"),
 	} {
 		row := rowRe.FindString(h)
 		if row == "" {
 			t.Fatalf("%s: no source row:\n%s", face, h)
 		}
 		want := chips
-		if face == "session page card" {
+		if face == "morning report / Needs-you card" {
 			// Its head IS the link to the session (attentionHeadHTML): no
 			// second "View in session" in its row.
 			want = chips[2:]
@@ -197,7 +202,7 @@ func TestTheSourceRowLinksWhereTheAskCameFrom(t *testing.T) {
 		}
 	}
 	bare := askItem(attention.Ask{ID: 7, Owner: 1, Asker: attention.Asker{AgentID: 3, Label: "w"}, Question: "Which?", Status: attention.Open})
-	for face, h := range map[string]string{"feed card": askFeedCardHTML(bare, now), "session page card": attentionItemHTML(bare, now, "/s/x")} {
+	for face, h := range map[string]string{"feed card": askFeedCardHTML(bare, now), "morning report / Needs-you card": attentionItemHTML(bare, now, "/s/x")} {
 		if strings.Contains(h, `data-ask-part="source"`) {
 			t.Errorf("%s: an ask with no source draws a source row:\n%s", face, h)
 		}
@@ -275,6 +280,43 @@ func TestAnAsksWorkIsReadRaisedFromItemFirst(t *testing.T) {
 	} {
 		if got := askReadRefs(c.refs, c.ctx); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// followsFake is an Attention store whose FollowedAsks answers got.
+type followsFake struct {
+	openAsks
+	got map[int64]attention.FollowedAsk
+}
+
+func (f followsFake) FollowedAsks(context.Context, []int64) (map[int64]attention.FollowedAsk, error) {
+	return f.got, nil
+}
+
+// TestAnAsksFollowsChipNeedsTheEarlierAsksPage: the "Follows ask #N" chip
+// links B's page only where the reader may open it, judged on B's OWN row
+// (askHasPage: B's owner, B's to_chief) — never on the ask it is drawn on.
+// The store's rule keeps B to A's owner; this is the render's own check, so a
+// store that ever named another owner's ask (or a question to the chief)
+// still links nothing.
+func TestAnAsksFollowsChipNeedsTheEarlierAsksPage(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		b    attention.FollowedAsk
+		want int64
+	}{
+		{"the reader's own", attention.FollowedAsk{ID: 1362, Owner: 1}, 1362},
+		{"another owner's", attention.FollowedAsk{ID: 1362, Owner: 50}, 0},
+		{"a question to the chief", attention.FollowedAsk{ID: 1362, Owner: 1, ToChief: true}, 0},
+	} {
+		s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
+		s.UseExtensions(Extensions{Users: stubUsers{}, Attention: followsFake{got: map[int64]attention.FollowedAsk{1365: c.b}}})
+		items := []attentionItem{askItem(attention.Ask{ID: 1365, Owner: 1, Asker: attention.Asker{System: true, Label: officerAskLabel("marketing:example")},
+			Question: "Post it?", Status: attention.Open, Context: &attention.ItemContext{Officer: "marketing:example", ItemID: 796}})}
+		s.withAskSources(s.attentionPrincipal(context.Background(), 1), items, true)
+		if items[0].followsAsk != c.want {
+			t.Errorf("%s: follows %d, want %d", c.name, items[0].followsAsk, c.want)
 		}
 	}
 }

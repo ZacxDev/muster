@@ -214,23 +214,27 @@ screen.
 
 Every ask — an officer's escalation or question, the chief's, an app's or a
 plugin's, a step-up confirmation, a scheduled job's notice — is drawn in ONE
-frame, on the Asks feed's card, the session page's card and the ask's own
-page alike, its parts in this order (each marked `data-ask-part`):
+frame, on the Asks feed's card, the compact card drawn elsewhere (the
+morning report, an officer page's **Needs you**) and the ask's own page
+alike, its parts in this order (each marked `data-ask-part`):
 
 1. **who** is asking, by its plain name (the card's head);
 2. **where it came from**: one row of chips under the head, each a link —
-   **View in session** (the asking session or agent; on the session page's
-   card the head is that link already), **Open task #N**, an officer's ask's
+   **View in session** (the asking session or agent; on the compact card the
+   head is that link already), **Open task #N**, an officer's ask's
    **Officer's page**, a chief proposal card's **Session it is about** (from
    the proposal's own row), and **Follows ask #N** when an officer's ask
    follows up an earlier one (below) — then one small chip per piece of
    officer work ("Plan · waiting"): the item the ask was raised from first,
-   then each item it references, one chip per item. A tap on a work chip (and, on a
-   desktop, a mouse resting on it) opens a popover saying what the work is —
-   its first line of real content: the plugin message's subject or first
-   line, else the officer's summary — whose it is, its state in words, and a
-   link to it on the officer's Activity tab; its ids are behind the
-   popover's ⓘ;
+   then each item it references, one chip per item. A tap on a work chip
+   opens a sheet saying what the work is — its first line of real content:
+   the plugin message's subject or first line, else the officer's summary —
+   whose it is, its state in words, and a link to it on the officer's
+   Activity tab; its ids are behind the sheet's ⓘ. On a desktop, a mouse
+   resting on the chip opens the same words as a hover card under it,
+   without dimming the page, which closes when the pointer leaves the chip
+   and the card (a click pins it as the sheet). An officer's own page's
+   **Needs you** draws no **Officer's page** chip;
 3. the **headline**: the question — or the kind's own body in its place (a
    step-up card's post preview, a scheduled job's card);
 4. **why**: one line of why it is here;

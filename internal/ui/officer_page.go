@@ -113,11 +113,12 @@ func OfficerModalHTML(heading, body string) string {
 // row's): the card is a <button popovertarget=id>, this its sibling. The
 // same look and behaviour as the ⓘ sheet (InfoSheet): a bottom sheet on a
 // phone, centred from sm: up, Escape and a tap outside close it. body is HTML
-// the caller has escaped.
+// the caller has escaped. Opened by a hover (an ask's work chip,
+// ask_source.go's data-hover-open), it dims nothing.
 func OfficerCardSheetHTML(id, heading, body string) string {
 	esc := html.EscapeString
 	return `<div id="` + esc(id) + `" popover="auto" role="dialog" aria-labelledby="` + esc(id) + `-title" data-officer-card-sheet data-own-swipe ` +
-		`class="hidden [&:popover-open]:flex mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-s1 p-0 text-left text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/60 sm:m-auto sm:rounded-2xl">` +
+		`class="hidden [&:popover-open]:flex mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-s1 p-0 text-left text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/60 data-[hover-open]:backdrop:bg-transparent sm:m-auto sm:rounded-2xl">` +
 		`<div class="flex items-center gap-2 border-b border-line px-4 py-2"><p id="` + esc(id) + `-title" class="flex-1 text-sm font-semibold text-fg">` + esc(heading) + `</p>` +
 		`<button type="button" popovertarget="` + esc(id) + `" popovertargetaction="hide" aria-label="Close" class="press inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted transition hover:bg-s2 hover:text-fg">` +
 		`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>` +

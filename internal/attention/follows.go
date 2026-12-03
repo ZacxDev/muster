@@ -24,23 +24,34 @@ import "context"
 // Only the newest such ask is named: each ask links one step back, and the
 // earlier one links on from its own page.
 //
-// 🔴 READ AS THE CALLER, never system scope: row-level security keeps both A
-// and B to the caller's own (or their team's) asks, so another owner's ask
-// is never named, and the owner check holds with it rolled back.
+// 🔴 THE SAME OWNER IS THE QUERY'S OWN PREDICATE (b.owner_id = a.owner_id),
+// AND IT IS LOAD-BEARING: it is read as the caller, never system scope, but
+// attention_asks is TEAM-READABLE (0127), so row-level security alone would
+// let a member's own ask "follow" a team's ask that shares an item id — two
+// different owners' work, linked. B's owner and to_chief come back with it,
+// so a caller checks whether the reader may open B's page (askHasPage) on
+// B's own row, not on A's.
 // ---------------------------------------------------------------------------
 
+// FollowedAsk is the earlier ask an ask follows: its id, owner and whether
+// it is a question to the chief.
+type FollowedAsk struct {
+	ID, Owner int64
+	ToChief   bool
+}
+
 // FollowedAsks is, for each of ids that is an officer's ask the caller may
-// read, the id of the ask it follows (the rule above); an ask that follows
-// none is absent from the map.
-func (s *PGStore) FollowedAsks(ctx context.Context, ids []int64) (map[int64]int64, error) {
-	out := map[int64]int64{}
+// read, the ask it follows (the rule above); an ask that follows none is
+// absent from the map.
+func (s *PGStore) FollowedAsks(ctx context.Context, ids []int64) (map[int64]FollowedAsk, error) {
+	out := map[int64]FollowedAsk{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT a.id, b.id
+	rows, err := s.pool.Query(ctx, `SELECT a.id, b.id, b.owner_id, b.to_chief
 		FROM attention_asks a
 		CROSS JOIN LATERAL (
-			SELECT b.id FROM attention_asks b
+			SELECT b.id, b.owner_id, b.to_chief FROM attention_asks b
 			WHERE b.owner_id = a.owner_id AND b.id < a.id AND NOT b.to_chief
 			  AND b.item_context IS NOT NULL
 			  AND b.item_context->>'item_id' IN (
@@ -55,8 +66,11 @@ func (s *PGStore) FollowedAsks(ctx context.Context, ids []int64) (map[int64]int6
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var a, b int64
-		if err := rows.Scan(&a, &b); err != nil {
+		var (
+			a int64
+			b FollowedAsk
+		)
+		if err := rows.Scan(&a, &b.ID, &b.Owner, &b.ToChief); err != nil {
 			return nil, err
 		}
 		out[a] = b

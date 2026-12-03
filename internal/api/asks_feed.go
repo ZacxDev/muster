@@ -290,7 +290,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		links = append(links, info)
 		info = ""
 	}
-	b.WriteString(askSourceRowHTML(sources))
+	b.WriteString(askSourceRowHTML(sources, ""))
 	// THE QUESTION (what a waiting session waits on: its pending call).
 	b.WriteString(askCardQuestionHTML(it, text))
 	b.WriteString(asksCardContextRow(inner, info))

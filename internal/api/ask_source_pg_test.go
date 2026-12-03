@@ -44,6 +44,22 @@ func sourceOfficerAsk(t *testing.T, w *outboundWorld, question string, own int64
 	return a
 }
 
+// feedCardOf is ask id's card on owner 1's Asks feed: its <li>, alone, so a
+// check on it cannot be met by another card's chips.
+func feedCardOf(t *testing.T, w *outboundWorld, id int64) string {
+	t.Helper()
+	feed := operatorGet(w, attentionPath)
+	i := strings.Index(feed, `<li id="ask-`+strconv.FormatInt(id, 10)+`"`)
+	if i < 0 {
+		t.Fatalf("the Asks feed has no card for ask %d", id)
+	}
+	card := feed[i:]
+	if j := strings.Index(card, "</li>\n"); j >= 0 {
+		card = card[:j]
+	}
+	return card
+}
+
 // TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows, end to end over the
 // real stores: two plugin items — a plan and a note, which the old reference
 // cards drew alike as "A note from its plugin" — are two chips on the ask's
@@ -58,7 +74,7 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 	earlier := sourceOfficerAsk(t, w, "Draft the thread?", note, note)
 	a := sourceOfficerAsk(t, w, "Post the thread now?", plan, plan, note)
 	follows := `<a href="/attention/asks/` + strconv.FormatInt(earlier.ID, 10) + `" class="`
-	for name, body := range map[string]string{"the ask page": operatorGet(w, askPagePath(a.ID)), "the Asks feed": operatorGet(w, attentionPath)} {
+	for name, body := range map[string]string{"the ask page": operatorGet(w, askPagePath(a.ID)), "the Asks feed's card": feedCardOf(t, w, a.ID)} {
 		for _, want := range []string{
 			`>Plan · queued</button>`,
 			`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
@@ -109,13 +125,7 @@ func TestTheItemAnAskWasRaisedFromIsItsFirstWorkChip(t *testing.T) {
 		}
 	}
 	// The Asks feed's card reads them the same way (withAskBoxes).
-	feed := operatorGet(w, attentionPath)
-	i := strings.Index(feed, `<li id="ask-`+strconv.FormatInt(notRef.ID, 10)+`"`)
-	if i < 0 {
-		t.Fatalf("the Asks feed has no card for ask %d", notRef.ID)
-	}
-	card := feed[i:]
-	card = card[:strings.Index(card, "</li>\n")]
+	card := feedCardOf(t, w, notRef.ID)
 	if p, n := strings.Index(card, `>Plan · queued</button>`), strings.Index(card, `>Note · queued</button>`); p < 0 || n < 0 || p > n {
 		t.Errorf("the feed's card: want the plan's chip first, then the note's (plan at %d, note at %d)", p, n)
 	}

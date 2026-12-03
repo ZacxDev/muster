@@ -2279,7 +2279,7 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	if it.Kind == attentionKindAsk || it.Kind == attentionKindNotice {
 		// THE SOURCE ROW (ask_source.go): where it came from — less "View in
 		// session", which this card's head already is (href).
-		b.WriteString(askSourceRowHTML(askSourceChips(it, "", askCardSourceAttrs)))
+		b.WriteString(askSourceRowHTML(askSourceChips(it, "", askCardSourceAttrs), ""))
 	}
 	b.WriteString(focus)
 	if it.hostJob != nil {

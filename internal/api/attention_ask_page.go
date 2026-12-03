@@ -223,7 +223,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + askSourceRowHTML(sources) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + askSourceRowHTML(sources, askPageSourceRowClass) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
 	// The reference cards: what the ask names, as it is now (ask_refs.go).
 	b.WriteString(askRefsHTML("ask-page", it.refCards))
 	// The proposal body, which the ask's question never holds.
@@ -341,6 +341,15 @@ func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
 
 // The ask page's own words and classes.
 const (
+	// askPageSourceRowClass pulls the page's source row up under its head,
+	// about as close as on the feed's card: the page card's gap-4 spaces its
+	// sections, and the row (where the ask came from) belongs with who is
+	// asking. 🔴 It is also the css-check control for this file's
+	// tailwind.config.js content entry (Makefile CSS_REQUIRED_CLASSES):
+	// written nowhere else, so keep it unique here — and free of characters
+	// the stylesheet escapes (a "." would be "\.", which the check's fixed
+	// string cannot match).
+	askPageSourceRowClass = "-mt-3"
 	// askStepUpPhoneLine replaces a step-up card's options and answer box
 	// where the browser cannot decide it: no passkey on the account, none on
 	// this server, or its decision lost (askStepUpWebHTML).

@@ -17,8 +17,11 @@ import { startServer, Running } from '../lib/server';
 //     one chip per piece of officer work ("Plan · waiting", "Note ·
 //     waiting") — the item the ask was raised from FIRST, though the ask
 //     references only the note — each a 44px target, no sideways scroll;
-//   - a tap on a work chip (and, on the desktop, a mouse resting on one) opens
-//     its popover: the work's own first line — never the kind's words, "A
+//   - on the desktop, a mouse resting on a work chip opens it as a hover
+//     card under the chip that dims nothing, stays open while the pointer is
+//     on the chip or the card and closes when it leaves both; a click pins
+//     it as the ordinary sheet;
+//   - a tap on a work chip (or a click) opens its popover: the work's own first line — never the kind's words, "A
 //     note from its plugin", which both items used to read as — its state in
 //     words, and a link to the work on the officer's Activity tab, which
 //     opens that tab; on the feed the tap never expands the card;
@@ -153,11 +156,32 @@ for (const vp of vps) {
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
       if (!vp.touch) {
-        // A mouse resting on a chip opens it too.
-        await chips.nth(1).hover();
-        sheet = page.locator(`#${await chips.nth(1).getAttribute('popovertarget')}`);
+        // A mouse resting on a chip opens it as a HOVER CARD: under the chip,
+        // the page not dimmed; leaving closes it, moving onto it keeps it.
+        const note = chips.nth(1);
+        sheet = page.locator(`#${await note.getAttribute('popovertarget')}`);
+        await note.hover();
         await expect(sheet, 'desktop: hovering the note opens its popover').toBeVisible();
+        await expect(sheet).toHaveAttribute('data-hover-open', '');
         await expect(sheet.locator('[data-ask-work-line]')).toHaveText(NOTE_LINE);
+        const nb = (await note.boundingBox())!, sb = (await sheet.boundingBox())!;
+        expect(Math.abs(sb.y - (nb.y + nb.height)) <= 12 || Math.abs(sb.y + sb.height - nb.y) <= 12, `the hover card sits against the chip (chip ${JSON.stringify(nb)}, card ${JSON.stringify(sb)})`).toBe(true);
+        expect(await sheet.evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor), 'a hover-open dims nothing').toBe('rgba(0, 0, 0, 0)');
+        // Onto the card: it stays open.
+        await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2, { steps: 4 });
+        await page.waitForTimeout(600);
+        await expect(sheet, 'moving onto the hover card keeps it open').toBeVisible();
+        // Away from both: it closes.
+        await page.mouse.move(5, 795, { steps: 4 });
+        await expect(sheet, 'leaving the chip and the card closes it').toBeHidden();
+        // A click pins it: the ordinary sheet, which leaving does not close.
+        await note.hover();
+        await expect(sheet).toBeVisible();
+        await note.click();
+        await expect(sheet).not.toHaveAttribute('data-hover-open', '');
+        await page.mouse.move(5, 795, { steps: 4 });
+        await page.waitForTimeout(600);
+        await expect(sheet, 'a pinned sheet stays open when the pointer leaves').toBeVisible();
         await page.keyboard.press('Escape');
         await expect(sheet).toBeHidden();
       } else {
