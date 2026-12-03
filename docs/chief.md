@@ -238,6 +238,23 @@ chief, from the directory with your `.env`:
    `<project>` is the Compose project name: the directory's name, or
    `COMPOSE_PROJECT_NAME` (`docker compose ls` shows it).
 
+## On one of your machines (preview)
+
+With `MUSTER_CHIEF_RUNTIME=host` the chief can run on one of your own
+machines instead of a container: Account → Chief → **Runs on** lists your
+connected machines that can start it, and **Start the chief there** opens it
+as a Claude Code window in that machine's `agents` tmux session, in a scratch
+directory, on that machine's own Claude Code login. Its chief tools are served
+to that one window, through the machine's MCP endpoint. It runs as that
+machine's user, so choose a machine whose user you would let run the chief:
+any program of that user can type into its window and act as it.
+
+This is the first of three steps
+([three-components.md](design/three-components.md#as-built-pr-5a)). For now
+muster sends it no turns: plugin messages, `muster chief ask` and a session's
+`chief_ask` treat it as no chief, and you talk to it in its window. Every
+setting is in [configuration.md](configuration.md) (`MUSTER_CHIEF_RUNTIME`).
+
 ## Stall nudges
 
 With `MUSTER_CHIEF_NUDGES=1` the chief also judges your sessions that have

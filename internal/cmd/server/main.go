@@ -697,6 +697,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The chief's per-user on/off toggle (migration 0060). Off by default
 		// for a user with no chief agent; see internal/api chief_toggle.go.
 		ext.ChiefPrefs = chiefpref.NewPG(a.pool)
+		// THE CHIEF ON A HOST (MUSTER_CHIEF_RUNTIME=host; api chief_host.go,
+		// migration 0207): the machine each user chose and its spawn record.
+		// Unset, ext.ChiefHost stays nil and nothing of the host chief is
+		// offered anywhere: the opt-in is this one field.
+		if cfg.chiefOnHost() {
+			ext.ChiefHost = chiefpref.NewPG(a.pool)
+			logger.Printf("chief runtime: HOST (%s=%s) — each user chooses one of their machines under Account → Chief, "+
+				"and muster starts their chief there as a tmux window, as that machine's user", envChiefRuntime, chiefRuntimeHost)
+		}
 		// Each user's notification preferences (migration 0094): off for
 		// everyone until they turn one on; see internal/api notify_prefs.go.
 		ext.NotifyPrefs = notifypref.NewPG(a.pool)

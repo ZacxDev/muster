@@ -553,6 +553,9 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	// The chief has no variable of its own, so it is never "asked for": with
 	// what it needs missing it is OFF, never MISCONFIGURED.
 	switch {
+	case ext.ChiefHost != nil:
+		st[features.Chief] = on("on a machine each user chooses under Account (" + envChiefRuntime + "=" + chiefRuntimeHost +
+			"); it runs as that machine's user, with its Claude Code login")
 	case ext.Provisioner == nil:
 		st[features.Chief] = off(envChiefRuntime + " is unset (and there is no agent provisioner, " + envAgentProvisioner + ")")
 	case chiefRuntimeMissing(c, ext):

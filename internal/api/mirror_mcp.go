@@ -39,7 +39,12 @@ import (
 // 🔴 A MIRROR TOKEN NOW OPENS A SECOND ROUTE, AND THIS ONE IS NARROW. Until this
 // door, mmt_ opened /mirror/connect and nothing else. Here it opens exactly
 // mirrorTools and nothing else: no chief tool (they are not listed, and
-// serveMCP refuses an unlisted name), no agent connector tool, no flow. So a LEAKED mmt_
+// serveMCP refuses an unlisted name) — 🔴 EXCEPT, with MUSTER_CHIEF_RUNTIME=host,
+// on the host the owner chose for their chief: there the chief-only tools are
+// listed too and run for the one window muster started for the chief, bound to
+// its spawn record on every call (chief_host.go), so a leaked mmt_ of THAT
+// host reaches the chief's tools by naming that window and session — no agent
+// connector tool, no flow. So a LEAKED mmt_
 // reaches, beyond what /mirror/connect already gives, the asks of that host's
 // sessions (file, wait, cancel), the tasks those sessions created, and — 🔴
 // through attention_answer — an answer AS THE OPERATOR to any of the owner's
@@ -66,7 +71,7 @@ import (
 // NEW AGENT as the owner with a prompt the caller writes, within the chief's caps (an audit
 // row per request and per approval names the host and session; each start pushes the owner).
 // Never another task, another host's session, another owner's ask
-// or request, a secret, or a chief tool. The SESSION a call names is the caller's claim (its pane);
+// or request, a secret, or a chief tool (but the host chief's, above). The SESSION a call names is the caller's claim (its pane);
 // only the HOST is proven, which is why attention_answer's rule is per host.
 //
 // 🔴 A HOST ACTS ONLY AS ITS OWN SESSIONS. The token names its host; the
@@ -529,6 +534,18 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			return all(name)
 		}
 		instructions = "muster's tools for a mirrored opencode session."
+	default:
+		// THE CHIEF ON A HOST (chief_host.go): on the owner's chosen host,
+		// the chief-only tools are listed too — for every session, since
+		// tools/list carries none; the call binds (hostChiefMirrorTool). Never
+		// for a remote or opencode caller (the cases above), nor a team host.
+		if !team {
+			rctx := r.Context()
+			tools = func() []agents.ToolDef {
+				door := s.mirrorTools()
+				return append(door, s.hostChiefToolDefs(rctx, t.Host, door)...)
+			}
+		}
 	}
 	// 🔴 A TEAM HOST GETS teamHostTools ONLY (team_host_tools.go). THIS
 	// FILTER IS THE ONE GUARD: serveMCP runs a listed name only, so an
@@ -624,6 +641,14 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			// never a decision — the caller is named by a header any process
 			// there can set.
 			if text, ok := s.hostStepUpGate(ctx, t.Host, c, name, args); ok {
+				return text
+			}
+			// 🔴 THE CHIEF ON A HOST (chief_host.go), on every call: a
+			// chief-only tool runs only for the window muster started for the
+			// owner's chief on its chosen host, as the chief's row through the
+			// agent door's own dispatcher — and is refused to every other
+			// caller.
+			if text, ok := s.hostChiefMirrorTool(ctx, t.Host, team, c, name, args); ok {
 				return text
 			}
 			// chief_ask is this door's alone, like route_reply below (listed only

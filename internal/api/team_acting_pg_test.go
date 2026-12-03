@@ -135,6 +135,9 @@ const (
 	// chat is a PERSON's (officers.OperatorChatID), and a team chats with
 	// nothing.
 	refusedChatNoTeam = "false: an operator chat is a person's; a team acts in none"
+	// refusedHostChiefNoTeam: hostChiefCallContext answers false — a team's
+	// chief never runs on a host.
+	refusedHostChiefNoTeam = "false: a team's chief never runs on a host"
 )
 
 // perOwnerSites is EVERY function in this package that calls
@@ -208,6 +211,16 @@ var perOwnerSites = map[string]perOwnerSite{
 	"turnPrincipal": {refusal: refusedToolless,
 		mint: func(s *Server, ctx context.Context, _ int64, a agents.Agent) context.Context {
 			out, ok := s.turnPrincipal(ctx, a, authz.ViaKickoff)
+			if ok {
+				return out
+			}
+			return nil
+		}},
+	// The chief on a host's call (chief_host.go): a team's chief never runs
+	// on a host, so a team's agent gets no context.
+	"hostChiefCallContext": {refusal: refusedHostChiefNoTeam,
+		mint: func(s *Server, ctx context.Context, _ int64, a agents.Agent) context.Context {
+			out, ok := s.hostChiefCallContext(ctx, a)
 			if ok {
 				return out
 			}
@@ -424,7 +437,7 @@ func TestEveryPerOwnerPrincipalSiteIsTeamSafe(t *testing.T) {
 					if msg != "step-up: a team has no phone, and a team host files no step-up card (teamHostTools refuses every owner-authority tool)" {
 						t.Fatalf("%s with a team owner: panic %q, ctx %v; want the step-up runner's own refusal", name, msg, ctx)
 					}
-				case refusedToolless, refusedChatNoTeam, refusedHostJobNoTeam:
+				case refusedToolless, refusedChatNoTeam, refusedHostJobNoTeam, refusedHostChiefNoTeam:
 					if msg != "" || ctx != nil {
 						t.Fatalf("%s with a team-owned agent: panic %q, ok %v; want false, no panic", name, msg, ctx != nil)
 					}
@@ -452,8 +465,8 @@ func TestEveryPerOwnerPrincipalSiteIsTeamSafe(t *testing.T) {
 			}
 		})
 	}
-	if acting != 12 || refusing != 5 {
-		t.Fatalf("%d sites acted as the team and %d refused; the ledger names 12 and 5", acting, refusing)
+	if acting != 12 || refusing != 6 {
+		t.Fatalf("%d sites acted as the team and %d refused; the ledger names 12 and 6", acting, refusing)
 	}
 
 	// A door OUTSIDE authz's teamActingVias still refuses the team, through

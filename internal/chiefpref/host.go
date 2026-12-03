@@ -1,0 +1,202 @@
+package chiefpref
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ZacxDev/muster/internal/authz"
+)
+
+// ---------------------------------------------------------------------------
+// THE CHIEF ON A HOST (migration 0207; docs/design/three-components.md, "The
+// chief on a host", PR 5a): which of the owner's machines their chief runs on,
+// and the record of the spawn muster sent that machine for it.
+//
+// 🔴 THE RECORD IS THE BINDING. A call through a host's mirror door is the
+// chief's only when it comes from the recorded host, from the window the
+// host's own spawn reply named, running the Claude session that reply named
+// (internal/api chief_host.go). Nothing a pane sets — its dispatch tag, its
+// name, a header — moves the record: only BeginChiefSpawn (a new spawn muster
+// is about to send) and the two Record writes (that spawn's reply), which
+// write only the record whose spawn id, host and still-empty outcome match.
+//
+// 🔴 ONLY ONE RECORD PER OWNER. A new spawn replaces the last one, so a window
+// of an earlier spawn is no longer the chief's the moment the next spawn is
+// recorded, and a late reply for the earlier spawn changes nothing.
+// ---------------------------------------------------------------------------
+
+// HostChief is an owner's host chief: the machine chosen and the spawn record.
+// The zero value is "no machine chosen".
+type HostChief struct {
+	// Host is the mirror host chosen, "" for none.
+	Host string
+	// SpawnID is the latest spawn's id (its `dispatch` on the wire), 0 for
+	// none.
+	SpawnID int64
+	// Window and Session are what the host's reply named: the tmux window id
+	// and the Claude session id. "" until the reply.
+	Window, Session string
+	// Refusal is the host's refusal ("code: detail"), "" for none.
+	Refusal string
+	// SpawnedAt is when the spawn was recorded (zero for none).
+	SpawnedAt time.Time
+}
+
+// MaxRefusal bounds a stored refusal, in runes (the column's CHECK).
+const MaxRefusal = 500
+
+// HostStore keeps each owner's host chief. Every call acts as the principal
+// on ctx; row-level security confines it to that principal's own row.
+type HostStore interface {
+	// HostChief is owner's host chief (the zero value: none chosen).
+	HostChief(ctx context.Context, owner int64) (HostChief, error)
+	// BeginChiefSpawn chooses host for owner's chief and records a new spawn
+	// about to be sent there, with a fresh id from the host-dispatch
+	// sequence and no outcome yet. It replaces any earlier record.
+	BeginChiefSpawn(ctx context.Context, owner int64, host string) (HostChief, error)
+	// RecordChiefSpawnWindow records the host's reply on owner's spawn id,
+	// ONLY when that spawn is still the record, was sent to host, and has no
+	// outcome yet: reporting whether it wrote.
+	RecordChiefSpawnWindow(ctx context.Context, owner, id int64, host, window, session string) (bool, error)
+	// RecordChiefSpawnRefusal records the host's refusal under the same rule.
+	RecordChiefSpawnRefusal(ctx context.Context, owner, id int64, host, refusal string) (bool, error)
+}
+
+// ErrNotOwnerHost refuses a read whose ctx can see neither owner's row nor
+// every row (Choice's rule: an invisible row would read as "no machine").
+var ErrNotOwnerHost = errors.New("chiefpref: the host chief is read only as its owner or as the system")
+
+// readable is Choice's rule for a read of owner's row on ctx.
+func readable(ctx context.Context, owner int64) bool {
+	pr, ok := authz.From(ctx)
+	return ok && (pr.All() || pr.UserID == owner)
+}
+
+// capRefusal bounds a refusal to MaxRefusal runes.
+func capRefusal(s string) string {
+	r := []rune(s)
+	if len(r) > MaxRefusal {
+		return string(r[:MaxRefusal])
+	}
+	return s
+}
+
+// HostChief implements HostStore.
+func (p *PG) HostChief(ctx context.Context, owner int64) (HostChief, error) {
+	if !readable(ctx, owner) {
+		return HostChief{}, ErrNotOwnerHost
+	}
+	var h HostChief
+	var at *time.Time
+	err := p.pool.QueryRow(ctx, `SELECT host, coalesce(spawn_id, 0), spawn_window, spawn_session, spawn_refusal, spawned_at
+		FROM chief_preferences WHERE owner_id = $1`, owner).Scan(&h.Host, &h.SpawnID, &h.Window, &h.Session, &h.Refusal, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return HostChief{}, nil
+	}
+	if err != nil {
+		return HostChief{}, err
+	}
+	if at != nil {
+		h.SpawnedAt = *at
+	}
+	return h, nil
+}
+
+// BeginChiefSpawn implements HostStore. A user with no row yet gets one that
+// is on: choosing a machine is turning the chief on.
+func (p *PG) BeginChiefSpawn(ctx context.Context, owner int64, host string) (HostChief, error) {
+	h := HostChief{Host: host}
+	err := p.pool.QueryRow(ctx, `INSERT INTO chief_preferences (owner_id, enabled, host, spawn_id, spawn_window, spawn_session, spawn_refusal, spawned_at)
+		VALUES ($1, true, $2, nextval('public.host_dispatches_id_seq'), '', '', '', now())
+		ON CONFLICT (owner_id) DO UPDATE SET host = EXCLUDED.host, spawn_id = EXCLUDED.spawn_id, spawn_window = '',
+			spawn_session = '', spawn_refusal = '', spawned_at = EXCLUDED.spawned_at, updated_at = now()
+		RETURNING spawn_id, spawned_at`, owner, host).Scan(&h.SpawnID, &h.SpawnedAt)
+	if err != nil {
+		return HostChief{}, err
+	}
+	return h, nil
+}
+
+// RecordChiefSpawnWindow implements HostStore.
+func (p *PG) RecordChiefSpawnWindow(ctx context.Context, owner, id int64, host, window, session string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET spawn_window = $4, spawn_session = $5, updated_at = now()
+		WHERE owner_id = $1 AND spawn_id = $2 AND host = $3 AND spawn_window = '' AND spawn_refusal = ''`, owner, id, host, window, session)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// RecordChiefSpawnRefusal implements HostStore.
+func (p *PG) RecordChiefSpawnRefusal(ctx context.Context, owner, id int64, host, refusal string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET spawn_refusal = $4, updated_at = now()
+		WHERE owner_id = $1 AND spawn_id = $2 AND host = $3 AND spawn_window = '' AND spawn_refusal = ''`, owner, id, host, capRefusal(refusal))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// MemHost is HostStore in memory, for tests: the same write rules, ids from
+// its own counter (NextID, starting at 9000 so they are distinct from any
+// fixture's dispatch ids).
+type MemHost struct {
+	mu     sync.Mutex
+	rows   map[int64]HostChief
+	NextID int64
+	// Now is the clock (time.Now when nil).
+	Now func() time.Time
+}
+
+// NewMemHost is an empty MemHost.
+func NewMemHost() *MemHost { return &MemHost{rows: map[int64]HostChief{}, NextID: 9000} }
+
+// HostChief implements HostStore.
+func (m *MemHost) HostChief(ctx context.Context, owner int64) (HostChief, error) {
+	if !readable(ctx, owner) {
+		return HostChief{}, ErrNotOwnerHost
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rows[owner], nil
+}
+
+// BeginChiefSpawn implements HostStore.
+func (m *MemHost) BeginChiefSpawn(_ context.Context, owner int64, host string) (HostChief, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.NextID++
+	now := time.Now()
+	if m.Now != nil {
+		now = m.Now()
+	}
+	h := HostChief{Host: host, SpawnID: m.NextID, SpawnedAt: now}
+	m.rows[owner] = h
+	return h, nil
+}
+
+// RecordChiefSpawnWindow implements HostStore.
+func (m *MemHost) RecordChiefSpawnWindow(_ context.Context, owner, id int64, host, window, session string) (bool, error) {
+	return m.record(owner, id, host, func(h *HostChief) { h.Window, h.Session = window, session })
+}
+
+// RecordChiefSpawnRefusal implements HostStore.
+func (m *MemHost) RecordChiefSpawnRefusal(_ context.Context, owner, id int64, host, refusal string) (bool, error) {
+	return m.record(owner, id, host, func(h *HostChief) { h.Refusal = capRefusal(refusal) })
+}
+
+func (m *MemHost) record(owner, id int64, host string, set func(*HostChief)) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.rows[owner]
+	if !ok || h.SpawnID != id || h.Host != host || h.Window != "" || h.Refusal != "" {
+		return false, nil
+	}
+	set(&h)
+	m.rows[owner] = h
+	return true, nil
+}

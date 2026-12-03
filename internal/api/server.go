@@ -1042,6 +1042,9 @@ func (s *Server) registerAll(mux Mux) {
 	mux.HandleFunc("POST /api/chief/replace", s.requireArmedHookToken(s.requireLifecycleProvisioner(s.handleChiefReplace)))
 	// The chief's per-user on/off switch on the Account page (chief_toggle.go).
 	mux.HandleFunc("POST "+accountChiefPath, s.requireOperatorWrite(s.handleAccountChief))
+	// Account → Chief → Runs on (chief_host.go): the chief on one of the
+	// caller's machines. Refused unless MUSTER_CHIEF_RUNTIME=host.
+	mux.HandleFunc("POST "+accountChiefHostPath, s.requireOperatorWrite(s.handleAccountChiefHost))
 	// "Show tmux sessions" on the Account page (notify_prefs.go).
 	mux.HandleFunc("POST "+accountNotifyTmuxPath, s.requireOperatorWrite(s.handleAccountNotifySwitch))
 	mux.HandleFunc("POST "+accountNotifyCodenamePath, s.requireOperatorWrite(s.handleAccountNotifySwitch))

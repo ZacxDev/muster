@@ -69,6 +69,10 @@ func (s *Server) HostDispatchSpawnReply(owner int64, host string, m mirror.Msg) 
 	if s.applyOfficerSpawnReply(ctx, owner, host, m) {
 		return
 	}
+	// The host chief's own spawn (chief_host.go): its record, never a row.
+	if s.applyChiefSpawnReply(ctx, owner, host, m) {
+		return
+	}
 	s.applySpawnReply(ctx, owner, host, m)
 }
 
@@ -197,6 +201,10 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 		}
 	}
 	for id := range s.officerSpawnIDs(s.officerPrincipal(ctx, owner), host, unknown) {
+		known[id] = true
+	}
+	// So does the host chief's (chief_host.go).
+	if id := s.hostChiefSpawnID(ctx, owner, host); id > 0 {
 		known[id] = true
 	}
 	for id := range tagged {
