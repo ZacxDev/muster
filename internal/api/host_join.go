@@ -400,14 +400,17 @@ func (s *Server) handleHostJoinCancel(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "slow_down"})
 		return
 	}
-	a, err := s.hostJoins().Cancel(in.Binding)
+	a, revoked, err := s.hostJoins().Cancel(in.Binding)
 	if err != nil {
 		s.writeJSON(w, http.StatusOK, map[string]any{"state": string(hostjoin.StateExpired)})
 		return
 	}
 	s.logger.Printf("hosts: join attempt %d (code %s) was cancelled by its machine", a.ID, a.Fingerprint)
-	if a.TokenID != 0 {
-		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which nobody collected: revoked it", a.ID, a.TokenID)
+	switch {
+	case revoked:
+		s.logger.Printf("hosts: join attempt %d was cancelled after its approval minted mirror token %d, which no wait was handed: revoked it", a.ID, a.TokenID)
+	case a.TokenID != 0:
+		s.logger.Printf("hosts: join attempt %d was cancelled after mirror token %d was handed to a wait on its binding: kept it (another run of the command may have saved it)", a.ID, a.TokenID)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"state": "cancelled"})
 }

@@ -117,8 +117,8 @@ func TestATokenIsMintedOnceAndHandedOnlyToItsBinding(t *testing.T) {
 		t.Fatalf("the code after the hand-over: %+v %v; want nothing", r, err)
 	}
 	c.add(TTL + CollectGrace)
-	if ab := s.Sweep(); len(ab) != 0 || s.Live() != 0 || revoked != 0 {
-		t.Fatalf("at the end: swept %+v, %d held, revoked %d; want it forgotten, not revoked", ab, s.Live(), revoked)
+	if s.Sweep(); s.Live() != 0 || revoked != 0 {
+		t.Fatalf("at the end: %d held, revoked %d; want it forgotten, not revoked", s.Live(), revoked)
 	}
 	if r, _, err := s.Wait(context.Background(), binding, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
 		t.Fatalf("a wait past the end: %+v %v; want ErrNotFound", r, err)
@@ -180,21 +180,21 @@ func TestAnUncollectedTokenIsRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.add(TTL)
-	if ab := s.Sweep(); len(ab) != 0 || revoked != 0 {
-		t.Fatalf("CONTROL: within the grace the sweep took %+v and revoked %d", ab, revoked)
+	if s.Sweep(); s.Live() != 1 || revoked != 0 || len(told) != 0 {
+		t.Fatalf("CONTROL: within the grace the sweep left %d held, revoked %d, told %+v", s.Live(), revoked, told)
 	}
 	c.add(CollectGrace)
-	ab := s.Sweep()
-	if len(ab) != 1 || ab[0].TokenID != 9 || s.Live() != 0 || revoked != 1 || len(told) != 1 || told[0].TokenID != 9 {
-		t.Fatalf("sweep: %+v (%d live, revoked %d, told %+v); want the token revoked and reported", ab, s.Live(), revoked, told)
+	s.Sweep()
+	if s.Live() != 0 || revoked != 1 || len(told) != 1 || told[0].TokenID != 9 {
+		t.Fatalf("sweep: %d live, revoked %d, told %+v; want the token revoked and reported", s.Live(), revoked, told)
 	}
 
 	code2, binding2, _ := create(t, s)
 	if _, err := s.Approve(code2, 1, "laptop", mintRevocable("mmt_z", 10, nil, &revoked)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Cancel(binding2); err != nil || revoked != 2 {
-		t.Fatalf("cancel after the approval: %v, revoked %d; want the token revoked", err, revoked)
+	if _, rv, err := s.Cancel(binding2); err != nil || !rv || revoked != 2 {
+		t.Fatalf("cancel after the approval: %v, revoked %v/%d; want the token revoked", err, rv, revoked)
 	}
 	// A collected token is never revoked.
 	code3, binding3, _ := create(t, s)
@@ -234,13 +234,13 @@ func TestADenialIsToldAndForgotten(t *testing.T) {
 func TestACancelledCodeCannotBeApproved(t *testing.T) {
 	s, _ := newStore()
 	code, binding, _ := create(t, s)
-	if _, err := s.Cancel(binding); err != nil {
+	if _, _, err := s.Cancel(binding); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Lookup(code); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a cancelled code looks up: %v", err)
 	}
-	if _, err := s.Cancel(binding); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.Cancel(binding); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second cancel: %v", err)
 	}
 }
@@ -284,7 +284,7 @@ func TestACancelDuringTheMintDropsTheToken(t *testing.T) {
 	code, binding, _ := create(t, s)
 	revoked := 0
 	a, err := s.Approve(code, 1, "laptop", func(string) (Minted, error) {
-		if _, err := s.Cancel(binding); err != nil {
+		if _, _, err := s.Cancel(binding); err != nil {
 			t.Errorf("cancel during the mint: %v", err)
 		}
 		return Minted{Token: "mmt_orphan", ID: 5, Revoke: func() { revoked++ }}, nil
@@ -364,8 +364,8 @@ func TestATokenIsNotHandedToAClosedRequest(t *testing.T) {
 		r.Undelivered()
 	}
 	c.add(TTL + CollectGrace)
-	if ab := s.Sweep(); len(ab) != 1 || revoked != 1 {
-		t.Fatalf("the end, no hand-over delivered: swept %+v, revoked %d; want it revoked", ab, revoked)
+	if s.Sweep(); s.Live() != 0 || revoked != 1 {
+		t.Fatalf("the end, no hand-over delivered: %d held, revoked %d; want it revoked", s.Live(), revoked)
 	}
 }
 
@@ -392,10 +392,12 @@ func TestAHandOverHeldPastTheEndIsRevokedWhenUndelivered(t *testing.T) {
 	}
 }
 
-// TestACancelAfterAHandOverRevokes: only the binding's holder cancels, and it
-// cancels only while it holds no token, so a hand-over it never read does not
-// keep the token alive.
-func TestACancelAfterAHandOverRevokes(t *testing.T) {
+// TestACancelAfterAHandOverKeepsTheToken: two runs of the command on one
+// machine share the binding (the kept attempt); run A was handed the token and
+// saved it, and run B, still waiting, is stopped with Ctrl-C and cancels. The
+// attempt is forgotten, but the token A saved is not revoked. Before any
+// hand-over, a cancel revokes (TestAnUncollectedTokenIsRevoked).
+func TestACancelAfterAHandOverKeepsTheToken(t *testing.T) {
 	s, _ := newStore()
 	code, binding, _ := create(t, s)
 	revoked := 0
@@ -405,8 +407,40 @@ func TestACancelAfterAHandOverRevokes(t *testing.T) {
 	if r, _, _ := s.Wait(context.Background(), binding, 0); r.Token != "mmt_c" {
 		t.Fatalf("collect: %+v", r)
 	}
-	if _, err := s.Cancel(binding); err != nil || revoked != 1 || s.Live() != 0 {
-		t.Fatalf("cancel: %v, revoked %d, %d held", err, revoked, s.Live())
+	a, rv, err := s.Cancel(binding)
+	if err != nil || rv || revoked != 0 || s.Live() != 0 || a.TokenID != 12 {
+		t.Fatalf("cancel: %+v %v, revoked %v/%d, %d held; want it forgotten, token 12 kept", a, err, rv, revoked, s.Live())
+	}
+}
+
+// TestASecondHandOverUndeliveredAfterTheEndKeepsTheToken: two waits are
+// handed the token; the attempt ends and is swept while the second answer is
+// still being written; that write fails. The first hand-over still stands (its
+// machine may hold the token), so nothing is revoked — until the first is
+// reported undelivered too.
+func TestASecondHandOverUndeliveredAfterTheEndKeepsTheToken(t *testing.T) {
+	s, c := newStore()
+	code, binding, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_two", 13, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := s.Wait(context.Background(), binding, 0)
+	second, _, _ := s.Wait(context.Background(), binding, 0)
+	if first.Token != "mmt_two" || second.Token != "mmt_two" {
+		t.Fatalf("hand-overs: %+v %+v", first, second)
+	}
+	c.add(TTL + CollectGrace)
+	if s.Sweep(); s.Live() != 0 || revoked != 0 {
+		t.Fatalf("CONTROL: %d held, revoked %d; want it forgotten, the token kept", s.Live(), revoked)
+	}
+	second.Undelivered()
+	if revoked != 0 {
+		t.Fatalf("the second write failed and the token was revoked (%d), though the first hand-over stands", revoked)
+	}
+	first.Undelivered()
+	if revoked != 1 {
+		t.Fatalf("both hand-overs undelivered: revoked %d; want 1", revoked)
 	}
 }
 

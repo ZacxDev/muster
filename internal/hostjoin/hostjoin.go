@@ -190,8 +190,9 @@ type Store struct {
 }
 
 // SetOnAbandon sets what is told of an approved attempt whose token was
-// revoked because its machine never collected it (past CollectGrace, or
-// cancelled). Call it before the store is used.
+// revoked because no hand-over of it stands (none was made, or each was
+// undelivered): past CollectGrace, or cancelled. Call it before the store is
+// used.
 func (s *Store) SetOnAbandon(f func(Attempt)) { s.onAbandon = f }
 
 type entry struct {
@@ -229,7 +230,7 @@ func (s *Store) Create(ip, agent, host string) (code, binding string, a Attempt,
 	bh := sha256.Sum256([]byte(binding))
 	s.mu.Lock()
 	now := s.now()
-	_, revokes := s.sweepLocked(now)
+	revokes := s.sweepLocked(now)
 	defer func() { s.mu.Unlock(); s.abandon(revokes) }()
 	// An attempt whose token was handed over is kept only to hand it over
 	// again: it holds no place, so a machine that joined is no reason to
@@ -362,23 +363,23 @@ func (s *Store) Deny(code string) (Attempt, error) {
 }
 
 // Cancel forgets the attempt binding names, whatever its state: its machine
-// gave up. A token an approval minted is revoked with it (the returned
-// attempt's TokenID names it), whether or not a wait was handed it.
-func (s *Store) Cancel(binding string) (Attempt, error) {
+// gave up. A token an approval minted that no wait was handed is revoked with
+// it (revoked; the returned attempt's TokenID names the token). One a wait was
+// handed is kept, as at the attempt's end: two runs of the command on one
+// machine share the binding (its kept attempt), so a cancel from one says
+// nothing about a token the other already saved.
+func (s *Store) Cancel(binding string) (a Attempt, revoked bool, err error) {
 	s.mu.Lock()
 	e := s.byBindingLocked(binding)
 	if e == nil {
 		s.mu.Unlock()
-		return Attempt{}, ErrNotFound
+		return Attempt{}, false, ErrNotFound
 	}
-	a := e.a
-	// Even after a hand-over: only the binding's holder cancels, and it
-	// cancels only while it has no token, so none of the hand-overs reached it.
-	e.handed = 0
+	a = e.a
 	r := s.dropLocked(e)
 	s.mu.Unlock()
 	s.abandon(r)
-	return a, nil
+	return a, len(r) > 0, nil
 }
 
 // Wait is the waiting machine's read, by its binding: an approved attempt
@@ -479,14 +480,13 @@ func (s *Store) undelivered(e *entry) {
 }
 
 // Sweep forgets every attempt past its end (TTL; for an approved one, TTL plus
-// CollectGrace), revokes each approved token nobody collected, and returns
-// those attempts.
-func (s *Store) Sweep() []Attempt {
+// CollectGrace) and revokes each approved token no wait was handed (telling
+// SetOnAbandon's hook).
+func (s *Store) Sweep() {
 	s.mu.Lock()
-	out, revokes := s.sweepLocked(s.now())
+	revokes := s.sweepLocked(s.now())
 	s.mu.Unlock()
 	s.abandon(revokes)
-	return out
 }
 
 // Known reports whether binding names a live attempt, changing nothing: what a
@@ -513,19 +513,15 @@ func endOf(e *entry) time.Time {
 	return e.a.Expires
 }
 
-func (s *Store) sweepLocked(now time.Time) ([]Attempt, []abandoned) {
-	var out []Attempt
+func (s *Store) sweepLocked(now time.Time) []abandoned {
 	var revokes []abandoned
 	for _, e := range s.live {
 		if now.Before(endOf(e)) {
 			continue
 		}
-		if e.a.State == StateApproved && e.handed == 0 {
-			out = append(out, e.a)
-		}
 		revokes = append(revokes, s.dropLocked(e)...)
 	}
-	return out, revokes
+	return revokes
 }
 
 // abandoned is an approved, uncollected token to revoke.
