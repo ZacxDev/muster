@@ -98,6 +98,16 @@ func TestTheOwnersAddFilePutsAFileOnTheirTask(t *testing.T) {
 	if files := w.taskFiles(t, id); files["capture-1.png"] != string(askMediaPNG) || len(files) != before+1 {
 		t.Fatalf("the task's files after Add file: %v", len(files))
 	}
+	// The card it answers draws the image, and then a PDF, in the page's
+	// viewer (ui pdf_viewer.go) — though the form part says octet-stream.
+	if !strings.Contains(rec.Body.String(), `data-image-viewer="" data-task-attachment-image=""`) {
+		t.Errorf("the added image is not a viewer thumbnail:\n%.2000s", rec.Body)
+	}
+	rec = w.attachFileRequest(id, w.a.uid, "brief.pdf", []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"), true)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-task-attachment-pdf href="/tasks/`+strconv.FormatInt(id, 10)+`/attachments/`) ||
+		!strings.Contains(rec.Body.String(), "/static/js/pdf-viewer.js?v=") {
+		t.Errorf("the added PDF is not a viewer item with its script: %d\n%.3000s", rec.Code, rec.Body)
+	}
 }
 
 // taskAttachCall calls task_attach over POST /mcp as tok's agent: the

@@ -97,6 +97,24 @@ func (s *Server) addTaskFiles(ctx context.Context, id int64, files []taskFile, m
 	return out, nil
 }
 
+// taskFileType is the type Add file stores for a file the browser labelled
+// label: the uploader's label, as given (the create form's rule) — it never
+// decides how the bytes are served (handleNoteAttachment sniffs). But a
+// browser that does not know a file's type labels it octet-stream (or not at
+// all), and the task card decides from this stored type whether a file is an
+// image or a PDF the viewer draws (ui noteAttachments); so a generic label is
+// replaced by the sniffed type when the bytes are a raster image or a PDF —
+// the types muster serves as exactly that — and stays octet-stream otherwise.
+func taskFileType(label string, data []byte) string {
+	if t := uploads.MediaType(label); t != "" && t != "application/octet-stream" {
+		return label
+	}
+	if t := uploads.Sniff(data); uploads.InlineImage(t) || uploads.PDF(t) {
+		return t
+	}
+	return "application/octet-stream"
+}
+
 // handleTaskAttachmentAdd is POST /tasks/{id}/attachments: the owner's "Add
 // file" on a task's page (multipart, one or more `file` parts). The create
 // form's caps: a file over maxAttachmentBytes refuses the WHOLE request in
@@ -157,12 +175,7 @@ func (s *Server) handleTaskAttachmentAdd(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "the file could not be read", http.StatusBadRequest)
 			return
 		}
-		// The uploader's label, stored as given (the create form's rule): it
-		// never decides how the bytes are served (handleNoteAttachment sniffs).
-		ct := fh.Header.Get("Content-Type")
-		if ct == "" {
-			ct = "application/octet-stream"
-		}
+		ct := taskFileType(fh.Header.Get("Content-Type"), data)
 		// The name as it is shown, reaches an officer's task.done item and an
 		// agent's shell: SafeName's characters, at most 80 of them.
 		files = append(files, taskFile{Name: uploads.SafeName(fh.Filename), ContentType: ct, Data: data})
