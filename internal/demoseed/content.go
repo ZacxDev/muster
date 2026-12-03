@@ -26,8 +26,8 @@ type demoAgent struct {
 	base, display, repo, status string
 	// task is the index in demoTasks the agent works on, or -1.
 	task int
-	// asker: the agent holds a token derived from the seed key, so `ask` can
-	// raise questions as it. Only running agents ask.
+	// asker: `ask` may raise questions as this agent (in-process, through
+	// the server's tool dispatch). Only running agents ask.
 	asker bool
 	// kickoffError is an error agent's failure line.
 	kickoffError string

@@ -489,11 +489,13 @@ var (
 		// it refuses any database not ending in _e2e.
 		"e2e/stepupfix.run",
 		// The public demo's seed (internal/demoseed): each person's demo
-		// tasks, agents and transcripts are written through the real stores AS
-		// that person (authz.ViaSession, their own role), so row-level security
-		// files every row under them as their own session would. Run only by an
-		// operator (`muster server demo-seed`), and it refuses any database not
-		// named …_demo and any run without its seed key.
+		// tasks, agents and transcripts are written, and the agent that asks
+		// read, through the real stores AS that person (authz.ViaSession, their
+		// own role), so row-level security files every row under them as their
+		// own session would. The question itself is the server's own tool
+		// dispatch (api.Server.KickoffTurnTools, the listed turnPrincipal). Run
+		// only by an operator (`muster server demo-seed`), and it refuses any
+		// database not named …_demo and any run without its seed key.
 		"internal/demoseed.asUser",
 		"internal/api.(*Server).admit",
 		"internal/api.(*Server).queuedPrincipal",

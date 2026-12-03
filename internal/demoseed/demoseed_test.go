@@ -7,8 +7,6 @@ import (
 	"io"
 	"log"
 	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -69,36 +67,21 @@ func TestMainRefusesWithoutAKeyBeforeConnecting(t *testing.T) {
 		var out, errOut bytes.Buffer
 		args := []string{sub}
 		if sub == "ask" {
-			args = append(args, "-server", "http://127.0.0.1:1")
+			args = append(args, "-notify-chance", "0")
 		}
-		rc := Main(args, func(k string) string { return env[k] }, &out, &errOut)
+		rc := Main(args, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
 		if rc != 1 || !strings.Contains(errOut.String(), "refusing to run: "+EnvSeedKey+" is not set") {
 			t.Errorf("%s with no key: rc=%d stderr=%q, want rc=1 and the key refusal", sub, rc, errOut.String())
 		}
 	}
 }
 
-// TestAgentTokenIsPerKeyUserAndAgent: ask recomputes the token ensure stored,
-// so the derivation must be a pure function of the three, and no two of
-// them may share a token.
-func TestAgentTokenIsPerKeyUserAndAgent(t *testing.T) {
-	base := AgentToken(testKey, 2, "docs-sweeper-2")
-	if base != AgentToken(testKey, 2, "docs-sweeper-2") {
-		t.Fatal("AgentToken is not deterministic")
-	}
-	if !strings.HasPrefix(base, "demo_") || len(base) != len("demo_")+64 {
-		t.Errorf("AgentToken = %d chars, want demo_ + 64 hex", len(base))
-	}
-	for _, other := range []string{
-		AgentToken(testKey+"x", 2, "docs-sweeper-2"),
-		AgentToken(testKey, 3, "docs-sweeper-2"),
-		AgentToken(testKey, 2, "inbox-triage-2"),
-		// The same characters split differently between user and name.
-		AgentToken(testKey, 22, "docs-sweeper-"),
-	} {
-		if other == base {
-			t.Errorf("two different (key, user, agent) triples share a token")
-		}
+// refuseTools is a ToolsFactory that fails the test if it is ever called:
+// the guard must refuse before ask builds anything.
+func refuseTools(t *testing.T) ToolsFactory {
+	return func(context.Context) (ToolRunner, func(), error) {
+		t.Error("the tool dispatch was built before the guard refused")
+		return nil, func() {}, nil
 	}
 }
 
@@ -133,7 +116,7 @@ func fixture(t *testing.T) (string, *pgxpool.Pool) {
 }
 
 func seeder(dsn string, pool *pgxpool.Pool, out io.Writer) *Seeder {
-	return &Seeder{DSN: dsn, Key: testKey, Out: out, Pool: pool, HTTP: http.DefaultClient,
+	return &Seeder{DSN: dsn, Out: out, Pool: pool,
 		Rand: rand.New(rand.NewPCG(1, 2))}
 }
 
@@ -167,7 +150,7 @@ func TestMainRefusesANonDemoDatabaseAndTouchesNothing(t *testing.T) {
 	}
 	env := map[string]string{"DATABASE_URL": dsn, EnvSeedKey: testKey}
 	var out, errOut bytes.Buffer
-	rc := Main([]string{"reset"}, func(k string) string { return env[k] }, &out, &errOut)
+	rc := Main([]string{"reset"}, func(k string) string { return env[k] }, &out, &errOut, refuseTools(t))
 	if rc != 1 || !strings.Contains(errOut.String(), "refusing database") || !strings.Contains(errOut.String(), "ends in _demo") {
 		t.Fatalf("reset on a non-demo database: rc=%d stderr=%q, want rc=1 and the database refusal", rc, errOut.String())
 	}
@@ -209,7 +192,6 @@ func TestResetKeepsAccountsDevicesAndPush(t *testing.T) {
 	emptied := map[string]string{
 		"notes":            `SELECT count(*) FROM notes`,
 		"agents":           `SELECT count(*) FROM agents`,
-		"agent_secrets":    `SELECT count(*) FROM agent_secrets`,
 		"chat_messages":    `SELECT count(*) FROM chat_messages`,
 		"attention_asks":   `SELECT count(*) FROM attention_asks`,
 		"audit_log notify": `SELECT count(*) FROM audit_log WHERE action = '` + users.NotifyAuditAction + `'`,
@@ -284,23 +266,14 @@ func TestEnsureSeedsEachPersonOnceAsThatPerson(t *testing.T) {
 	if len(list) != 4 || !strings.Contains(strings.Join(names, ","), "docs-sweeper-2") {
 		t.Errorf("user 2 sees agents %v, want their own four", names)
 	}
-	// The askers' tokens are the derived ones; the others have none.
-	for _, c := range []struct {
-		name  string
-		token string
-	}{
-		{"docs-sweeper-2", AgentToken(testKey, 2, "docs-sweeper-2")},
-		{"inbox-triage-1", AgentToken(testKey, 1, "inbox-triage-1")},
-	} {
-		if got := count(t, dsn, `SELECT count(*) FROM agent_secrets s JOIN agents a ON a.id = s.agent_id WHERE a.name = $1 AND s.hooks_token = $2`, c.name, c.token); got != 1 {
-			t.Errorf("%s: the stored token is not AgentToken(key, owner, name)", c.name)
-		}
+	// Every seeded agent is a gateway agent (the kind whose tools the server
+	// runs in-process) and none holds a token: nothing outside can act as one.
+	if got := count(t, dsn, `SELECT count(*) FROM agents WHERE kind <> 'gateway'`); got != 0 {
+		t.Errorf("%d seeded agents are not gateway agents", got)
 	}
-	if got := count(t, dsn, `SELECT count(*) FROM agent_secrets s JOIN agents a ON a.id = s.agent_id WHERE a.name LIKE 'release-helper-%' AND s.hooks_token <> ''`); got != 0 {
-		t.Errorf("a non-asking agent got a token")
-	}
-	if strings.Contains(out.String(), "demo_") {
-		t.Errorf("ensure printed a token: %q", out.String())
+	if got := count(t, dsn, `SELECT count(*) FROM agents a LEFT JOIN agent_secrets s ON s.agent_id = a.id
+		WHERE a.hooks_token <> '' OR coalesce(s.hooks_token, '') <> ''`); got != 0 {
+		t.Errorf("%d seeded agents hold a token", got)
 	}
 
 	// Idempotent: a second run seeds nobody and changes nothing.
@@ -327,38 +300,33 @@ func TestEnsureSeedsEachPersonOnceAsThatPerson(t *testing.T) {
 	}
 }
 
-// mcpCall is one request the fake server saw.
-type mcpCall struct {
-	path, token, tool string
-	args              map[string]any
+// toolCall is one call the fake dispatch saw.
+type toolCall struct {
+	agent string
+	owner int64
+	tool  string
+	args  map[string]any
 }
 
-// fakeMCP answers every tools/call with a tool result, or with reply when set.
-func fakeMCP(t *testing.T, reply string) (*httptest.Server, func() []mcpCall) {
+// fakeTools is a ToolRunner recording every call, answering reply (a
+// successful ask's result when empty).
+func fakeTools(reply string) (ToolRunner, func() []toolCall) {
 	var mu sync.Mutex
-	var calls []mcpCall
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Method string `json:"method"`
-			Params struct {
-				Name      string         `json:"name"`
-				Arguments map[string]any `json:"arguments"`
-			} `json:"params"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		mu.Lock()
-		calls = append(calls, mcpCall{path: r.URL.Path, token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
-			tool: req.Params.Name, args: req.Params.Arguments})
-		mu.Unlock()
-		if reply == "" {
-			reply = `{"id":7,"status":"pending"}`
-		}
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1,
-			"result": map[string]any{"content": []map[string]any{{"type": "text", "text": reply}}}})
-		_, _ = w.Write(b)
-	}))
-	t.Cleanup(srv.Close)
-	return srv, func() []mcpCall { mu.Lock(); defer mu.Unlock(); return append([]mcpCall(nil), calls...) }
+	var calls []toolCall
+	if reply == "" {
+		reply = `{"id":7,"status":"pending"}`
+	}
+	run := func(_ context.Context, a agents.Agent) (func(name, args string) string, bool) {
+		return func(name, args string) string {
+			var m map[string]any
+			_ = json.Unmarshal([]byte(args), &m)
+			mu.Lock()
+			calls = append(calls, toolCall{agent: a.Name, owner: a.OwnerID, tool: name, args: m})
+			mu.Unlock()
+			return reply
+		}, true
+	}
+	return run, func() []toolCall { mu.Lock(); defer mu.Unlock(); return append([]toolCall(nil), calls...) }
 }
 
 func TestAskOnlyForUsersWithNoOpenQuestion(t *testing.T) {
@@ -378,8 +346,9 @@ func TestAskOnlyForUsersWithNoOpenQuestion(t *testing.T) {
 	dbtest.OwnerExec(t, dsn, `INSERT INTO attention_asks (owner_id, agent_id, question, created_at, expires_at)
 		SELECT 2, id, 'stale?', now() - interval '2 hours', now() - interval '1 minute' FROM agents WHERE name = 'docs-sweeper-2'`)
 
-	srv, calls := fakeMCP(t, "")
-	n, err := s.Ask(ctx, srv.URL+"/")
+	var calls func() []toolCall
+	s.Tools, calls = fakeTools("")
+	n, err := s.Ask(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("ask = %d, %v; want one question (user 2's)", n, err)
 	}
@@ -388,22 +357,19 @@ func TestAskOnlyForUsersWithNoOpenQuestion(t *testing.T) {
 		t.Fatalf("the server saw %d calls, want 1: %+v", len(got), got)
 	}
 	c := got[0]
-	okToken := c.token == AgentToken(testKey, 2, "docs-sweeper-2") || c.token == AgentToken(testKey, 2, "inbox-triage-2")
-	if c.path != "/mcp" || c.tool != "attention_ask" || !okToken {
-		t.Errorf("call = path %q tool %q (token one of user 2's askers: %v); want POST /mcp attention_ask as user 2's agent", c.path, c.tool, okToken)
+	asker := c.agent == "docs-sweeper-2" || c.agent == "inbox-triage-2"
+	if c.tool != "attention_ask" || !asker || c.owner != 2 {
+		t.Errorf("call = %s as %s (owner %d); want attention_ask as one of user 2's running agents", c.tool, c.agent, c.owner)
 	}
 	opts, _ := c.args["options"].([]any)
 	if q, _ := c.args["question"].(string); q == "" || len(opts) < 2 || len(opts) > 3 {
 		t.Errorf("attention_ask arguments = %v, want a question and 2-3 options", c.args)
 	}
-	if strings.Contains(out.String(), c.token) {
-		t.Errorf("ask printed the agent's token: %q", out.String())
-	}
 
 	// Once user 2's question is open too, nobody is asked.
 	dbtest.OwnerExec(t, dsn, `INSERT INTO attention_asks (owner_id, agent_id, question, expires_at)
 		SELECT 2, id, 'now open', now() + interval '1 hour' FROM agents WHERE name = 'inbox-triage-2'`)
-	if n, err := s.Ask(ctx, srv.URL); err != nil || n != 0 || len(calls()) != 1 {
+	if n, err := s.Ask(ctx); err != nil || n != 0 || len(calls()) != 1 {
 		t.Fatalf("ask with every question open = %d, %v, %d calls; want nothing sent", n, err, len(calls()))
 	}
 }
@@ -417,23 +383,21 @@ func TestAskSendsANoticeAtChanceOneAndReportsAToolRefusal(t *testing.T) {
 	}
 	dbtest.OwnerExec(t, dsn, `UPDATE users SET disabled_at = now() WHERE id = 1`)
 	s.NotifyChance = 1
-	srv, calls := fakeMCP(t, "")
-	if n, err := s.Ask(ctx, srv.URL); err != nil || n != 1 {
+	var calls func() []toolCall
+	s.Tools, calls = fakeTools("")
+	if n, err := s.Ask(ctx); err != nil || n != 1 {
 		t.Fatalf("ask = %d, %v; want one question", n, err)
 	}
-	if got := calls(); len(got) != 2 || got[0].tool != "attention_ask" || got[1].tool != "notify_owner" || got[1].token != got[0].token {
+	if got := calls(); len(got) != 2 || got[0].tool != "attention_ask" || got[1].tool != "notify_owner" || got[1].agent != got[0].agent {
 		t.Fatalf("calls = %+v; want attention_ask then notify_owner from the same agent", got)
 	}
 
-	// A tool-level refusal is an error, named, and the token is not in it.
-	bad, _ := fakeMCP(t, `{"error":"the question could not be filed"}`)
+	// A tool-level refusal is an error, and names the refusal.
+	s.Tools, _ = fakeTools(`{"error":"the question could not be filed"}`)
 	s.NotifyChance = 0
 	var out bytes.Buffer
 	s.Out = &out
-	if _, err := s.Ask(ctx, bad.URL); err == nil || !strings.Contains(out.String(), "the question could not be filed") {
+	if _, err := s.Ask(ctx); err == nil || !strings.Contains(out.String(), "the question could not be filed") {
 		t.Fatalf("ask against a refusing server: err=%v out=%q; want an error naming the refusal", err, out.String())
-	}
-	if strings.Contains(out.String(), "demo_") {
-		t.Errorf("a refusal printed a token: %q", out.String())
 	}
 }

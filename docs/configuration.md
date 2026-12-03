@@ -748,12 +748,12 @@ muster itself never runs it.
 ## muster server demo-seed (a public demo's content)
 
 The operator's tool that fills a public demo with invented content
-([demo.md](demo.md)). The server never reads these; `muster server demo-seed`
-does, with the server's own `DATABASE_URL`.
+([demo.md](demo.md)). The server never reads it; `muster server demo-seed`
+does, with the server's own environment.
 
 | variable | default | required | what it does |
 |---|---|---|---|
-| `MUSTER_DEMO_SEED_KEY` | none | yes, for demo-seed | The secret every seeded agent's token is derived from, at least 16 characters. Without it, or with a `DATABASE_URL` whose database name does not end in `_demo`, every `demo-seed` subcommand refuses before it connects. Anyone holding it can act as every seeded agent. |
+| `MUSTER_DEMO_SEED_KEY` | none | yes, for demo-seed | The deliberate opt-in that this database is a public demo whose content may be replaced, at least 16 characters; nothing is derived from it. Without it, or with a `DATABASE_URL` whose database name does not end in `_demo`, every `demo-seed` subcommand refuses before it connects. |
 
 ## Test and e2e harness
 
