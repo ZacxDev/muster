@@ -896,8 +896,8 @@ func (s *PGStore) AbandonDelivery(ctx context.Context, messageID, agentID int64)
 }
 
 func (s *PGStore) RecordDelivery(ctx context.Context, messageID, agentID int64, outcome Status) (bool, error) {
-	if outcome != StatusDelivered && outcome != StatusUnconfirmed {
-		return false, invalid("a delivery settles as delivered or unconfirmed, not %q", outcome)
+	if outcome != StatusDelivered && outcome != StatusUnconfirmed && outcome != StatusRefused {
+		return false, invalid("a delivery settles as delivered, unconfirmed or refused, not %q", outcome)
 	}
 	settled := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {

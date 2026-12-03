@@ -802,8 +802,10 @@ Where this section left a choice open, these are the ones made:
   then the question) is cut, measured on the RENDERED turn
   (`fence.FitPrefix`), and ends with "[truncated, N bytes; open the message
   in muster]". A turn the paste still refuses (`mirror.ErrBadPaste`) is
-  refused FOR GOOD, never as busy: the message settles `unconfirmed` (its
-  Retry is the owner's), the question is not put again. And a queued run
+  refused FOR GOOD, never as busy: the message settles `refused` (migration
+  0208; nothing was typed, so it is neither `unconfirmed` nor a user turn in
+  the chief's chat, and it is not offered for Retry, which would refuse it
+  again), and the question is not put again. And a queued run
   (`plugins.Deliverer.DeliverQueued`) stops only at a reason about the chief
   (busy, not running), never at one message's, so nothing behind a stuck
   message waits for it.
@@ -861,9 +863,11 @@ Where this section left a choice open, these are the ones made:
   the countdown, or `chief_restart` with `force`) is closed when its late
   reply arrives (round 1, F2): this process remembers which chief spawn ids
   it sent to which host, and the window a replaced one reports is closed
-  with `agent-close`, never left beside the new one. (A server restarted in
-  between forgets them; such a window is then the listing reconciler's
-  orphan.)
+  with `agent-close`, never left beside the new one. The list is bounded:
+  an id is forgotten after the countdown plus the grace (`hostChiefSentKept`).
+  A reply later than that, or after a restart of the muster process, finds
+  nothing, and its window is left open with no chief tools (the binding is
+  the record's); it is then the listing reconciler's orphan.
 - **`chief_restart`** (listed now with the setting and no provisioner):
   closes the chief's recorded window with `agent-close`, naming its
   conversation, and starts it again at once, past the reconciler's delay (the

@@ -50,7 +50,16 @@ const (
 	// OutcomeSettled: the message was no longer queued when re-read under the
 	// claim (another attempt settled it); nothing was sent.
 	OutcomeSettled Outcome = "settled"
+	// OutcomeRefused: the chief on a host's window can never take the turn
+	// (HostTurn returned ErrTurnRefused); the message is `refused`, never sent
+	// again, and nothing of it is written into the chief's chat.
+	OutcomeRefused Outcome = "refused"
 )
+
+// ErrTurnRefused marks a HostTurn the chief's window can never take (the
+// paste refuses its text): nothing was typed, and trying again would refuse
+// it again.
+var ErrTurnRefused = errors.New("the chief's window can never take this turn")
 
 // Result is one attempt's outcome and, for a pending one, why.
 type Result struct {
@@ -330,6 +339,16 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		d.log.Printf("plugins: message %d left queued: %s", messageID, reason)
 		return pending(reason)
 	}
+	if onHost && errors.Is(err, ErrTurnRefused) {
+		// 🔴 REFUSED FOR GOOD, NOT UNCONFIRMED: nothing was typed, so it is no
+		// user turn of the chief's chat, and queued again it would be refused
+		// at every attempt.
+		if ok, rerr := d.store.RecordDelivery(bctx, messageID, fresh.ID, StatusRefused); rerr != nil || !ok {
+			d.log.Printf("plugins: message %d was refused by the chief's window but could NOT be recorded (settled=%v): %v", messageID, ok, rerr)
+		}
+		d.log.Printf("plugins: plugin %d message %d: refused (%v)", pluginID, messageID, err)
+		return Result{Outcome: OutcomeRefused, Reason: err.Error()}
+	}
 	outcome := StatusDelivered
 	if err != nil {
 		outcome = StatusUnconfirmed
@@ -373,8 +392,10 @@ func (d *Deliverer) Handed(ctx context.Context, p Plugin, chief agents.Agent, m 
 // messageReasons are the pending reasons about ONE message (its plugin, its
 // row, its own delivery mark), not about the chief: DeliverQueued goes on to
 // the next message past them.
+// not_owners_chief is the CHIEF's (round 2): a chief that is not the
+// plugin's owner's is not the owner's for the next message either.
 var messageReasons = map[string]bool{"plugin_unreadable": true, "plugin_revoked": true, "message_unreadable": true,
-	"begin_failed": true, "not_owners_chief": true}
+	"begin_failed": true}
 
 // DeliverQueued attempts msgs in order to chief, stopping at the first
 // attempt left pending for a reason about the CHIEF (busy, not running, no

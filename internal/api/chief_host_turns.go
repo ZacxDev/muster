@@ -102,9 +102,9 @@ type hostChiefState struct {
 	owners map[int64]*hostChiefOwnerState
 	// paste is each owner's paste lock: one turn into the window at a time.
 	paste sync.Map
-	// sent is each owner's chief spawn ids this process sent, to which host,
-	// until their reply (hostChiefSpawnSent).
-	sent map[int64]map[int64]string
+	// sent is each owner's chief spawn ids this process sent, to which host
+	// and when, until their reply or hostChiefSentKept (hostChiefSpawnSent).
+	sent map[int64]map[int64]hostChiefSent
 }
 
 type hostChiefOwnerState struct {
@@ -188,7 +188,7 @@ func (s *Server) hostChiefTurn(ctx context.Context, chief agents.Agent, text str
 
 // errHostChiefTurnRefused is a turn the chief's window can never take (the
 // paste refuses its text): not unsent, so no deliverer queues it again.
-var errHostChiefTurnRefused = errors.New("the chief's window can never take this turn (refused for good)")
+var errHostChiefTurnRefused = fmt.Errorf("%w (refused for good)", plugins.ErrTurnRefused)
 
 // hostChiefIdleRefusal is THE "may a turn be typed into the chief's window
 // now" rule, for the turn and for the queued retry alike: nil only when the
@@ -544,14 +544,40 @@ func (s *Server) hostChiefSpawnSent(owner, id int64, host string) {
 	st := &s.hostChief
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := s.now()
 	if st.sent == nil {
-		st.sent = map[int64]map[int64]string{}
+		st.sent = map[int64]map[int64]hostChiefSent{}
+	}
+	// 🔴 BOUNDED: a spawn that never answered is forgotten once it is older
+	// than hostChiefSentKept (evicted here, on every send, for every owner).
+	for o, ids := range st.sent {
+		for i, e := range ids {
+			if now.Sub(e.at) > hostChiefSentKept {
+				delete(ids, i)
+			}
+		}
+		if len(ids) == 0 {
+			delete(st.sent, o)
+		}
 	}
 	if st.sent[owner] == nil {
-		st.sent[owner] = map[int64]string{}
+		st.sent[owner] = map[int64]hostChiefSent{}
 	}
-	st.sent[owner][id] = host
+	st.sent[owner][id] = hostChiefSent{host: host, at: now}
 }
+
+// hostChiefSent is one chief spawn this process sent: to which host, when.
+type hostChiefSent struct {
+	host string
+	at   time.Time
+}
+
+// hostChiefSentKept is how long a sent chief spawn is remembered without a
+// reply: the pending countdown (the server's wait and its slack) plus the
+// reconciler's grace. A reply later than that, or after this process
+// restarted, finds nothing, and its window is left (it holds no chief tools:
+// the binding is the record's).
+const hostChiefSentKept = hostPendingCountdown + hostChiefGoneGrace
 
 // hostChiefSpawnWasSent reports whether owner's chief spawn id was sent to
 // host by this process; forget, when set, forgets it (its window or refusal
@@ -560,8 +586,12 @@ func (s *Server) hostChiefSpawnWasSent(owner, id int64, host string, forget bool
 	st := &s.hostChief
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	h, ok := st.sent[owner][id]
-	if !ok || h != host {
+	e, ok := st.sent[owner][id]
+	if ok && s.now().Sub(e.at) > hostChiefSentKept {
+		delete(st.sent[owner], id)
+		return false
+	}
+	if !ok || e.host != host {
 		// Another host's word about it changes nothing.
 		return false
 	}

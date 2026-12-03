@@ -299,7 +299,11 @@ connected (Account → Chief says so), or when the machine can no longer start
 it. A `/clear` in its window is followed: the new conversation is the chief.
 `chief_restart` from one of your own sessions closes the chief's window and
 starts it again at once (while the chief is still starting it is refused
-unless `force`; a window that starts late after being replaced is closed).
+unless `force`). A window that starts late after being replaced is closed
+only while the same muster process is running and within about three minutes
+of its start; after a restart of muster in between, or later than that, it is
+left open. It holds no chief tools (the chief is the newer window), so close it
+yourself.
 
 What is left ([three-components.md](design/three-components.md#as-built-pr-5b)):
 the chief's instructions are only its first message (no instructions file

@@ -1,11 +1,12 @@
 package plugins
 
 import (
-	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -51,12 +52,12 @@ func TestALongMessageReachesAChiefOnAHostCutToFit(t *testing.T) {
 // (busy), leaving the messages behind it queued.
 func TestOneStuckMessageNeverHoldsUpTheQueue(t *testing.T) {
 	host := &hostTurns{}
-	s, _, _, d, p, chief := hostDeliverFixture(t, host)
+	s, ag, _, d, p, chief := hostDeliverFixture(t, host)
 	stuck, _, _ := s.Submit(plugin(2), p.ID, msg("q-stuck"))
 	next, _, _ := s.Submit(plugin(2), p.ID, msg("q-next"))
 	host.errFor = func(m string) error {
 		if strings.Contains(m, "body of q-stuck") {
-			return errors.New("the chief's window can never take this turn (refused for good)")
+			return fmt.Errorf("%w (refused for good)", ErrTurnRefused)
 		}
 		return nil
 	}
@@ -64,8 +65,19 @@ func TestOneStuckMessageNeverHoldsUpTheQueue(t *testing.T) {
 	if got, _ := s.Message(plugin(2), next.ID); got.Status != StatusDelivered {
 		t.Fatalf("the message behind a refused one: %s; want delivered", got.Status)
 	}
-	if got, _ := s.Message(plugin(2), stuck.ID); got.Status == StatusQueued {
-		t.Fatal("a message refused for good stayed queued: it would be retried for ever")
+	if got, _ := s.Message(plugin(2), stuck.ID); got.Status != StatusRefused {
+		t.Fatalf("a message refused for good: %s; want refused (never queued again, and not unconfirmed: nothing was typed)", got.Status)
+	}
+	// Round 2: a refused turn is no user turn of the chief's chat.
+	pp, _ := s.Plugin(plugin(2), p.ID)
+	msgs, _ := ag.ListChatMessages(plugin(2), *pp.ChiefSessionID)
+	for _, cm := range msgs {
+		if strings.Contains(cm.Content, "body of q-stuck") {
+			t.Fatalf("the refused turn was recorded in the chief's chat as %s", cm.Role)
+		}
+	}
+	if len(msgs) == 0 {
+		t.Fatal("instrument check: the delivered message wrote nothing to the chief's chat, so a refused one's absence proves nothing")
 	}
 	// A chief-wide refusal (busy) stops the run: the next stays queued.
 	busy, _, _ := s.Submit(plugin(2), p.ID, msg("q-busy"))
@@ -78,6 +90,30 @@ func TestOneStuckMessageNeverHoldsUpTheQueue(t *testing.T) {
 	}
 	if got, _ := s.Message(plugin(2), after.ID); got.Status != StatusQueued {
 		t.Fatalf("the message behind a busy chief: %s; want queued", got.Status)
+	}
+}
+
+// TestAChiefNotTheOwnersStopsTheQueue (round 2): not_owners_chief is about
+// the CHIEF, so the run stops at it instead of counting an attempt on every
+// message of the batch.
+func TestAChiefNotTheOwnersStopsTheQueue(t *testing.T) {
+	host := &hostTurns{}
+	s, ag, _, d, p, _ := hostDeliverFixture(t, host)
+	other, err := ag.Create(session(3), agents.Agent{Name: "plg-host-chief-3", DisplayName: "chief", Status: agents.StatusStopped,
+		Kind: agents.KindGateway, RunsOnHost: "host-juniper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := s.Submit(plugin(2), p.ID, msg("o-1"))
+	second, _, _ := s.Submit(plugin(2), p.ID, msg("o-2"))
+	d.DeliverQueued(plugin(2), []Message{first, second}, other)
+	f, _ := s.Message(plugin(2), first.ID)
+	g, _ := s.Message(plugin(2), second.ID)
+	if f.Attempts != 1 || g.Attempts != 0 {
+		t.Fatalf("attempts %d and %d; want the run stopped at the first (1, 0)", f.Attempts, g.Attempts)
+	}
+	if len(host.sent) != 0 {
+		t.Fatal("another owner's chief was sent a turn")
 	}
 }
 

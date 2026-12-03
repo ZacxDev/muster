@@ -150,14 +150,14 @@ func TestATurnIsPastedIntoTheChiefsWindowOnlyWhileIdle(t *testing.T) {
 	// paste limit (checked before the paste), and refused by the paste itself.
 	r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince + 6})
 	before := len(r.pastes())
-	if err := r.s.hostChiefTurn(ctx, a, strings.Repeat("x", mirror.MaxPaste+1)); !errors.Is(err, errHostChiefTurnRefused) || agentgateway.Unsent(err) != "" {
+	if err := r.s.hostChiefTurn(ctx, a, strings.Repeat("x", mirror.MaxPaste+1)); !errors.Is(err, errHostChiefTurnRefused) || !errors.Is(err, plugins.ErrTurnRefused) || agentgateway.Unsent(err) != "" {
 		t.Errorf("a turn over the paste limit: %v, want refused for good (not unsent)", err)
 	}
 	if n := len(r.pastes()); n != before {
 		t.Errorf("a turn over the paste limit was pasted")
 	}
 	r.s.ext.Mirror = pasteErrMirror{r.m, mirror.ErrBadPaste}
-	if err := r.s.hostChiefTurn(ctx, a, turnText); !errors.Is(err, errHostChiefTurnRefused) || agentgateway.Unsent(err) != "" {
+	if err := r.s.hostChiefTurn(ctx, a, turnText); !errors.Is(err, errHostChiefTurnRefused) || !errors.Is(err, plugins.ErrTurnRefused) || agentgateway.Unsent(err) != "" {
 		t.Errorf("a paste refused as bad: %v, want refused for good (not unsent)", err)
 	}
 	r.s.ext.Mirror = r.m
@@ -793,6 +793,49 @@ func TestARestartNeverLeavesASecondChiefWindow(t *testing.T) {
 	if r.s.applyChiefSpawnReply(context.Background(), chiefHostOwner, hostOffHost, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: first.SpawnID + 900,
 		Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@82", AgentSession: turnSess3}}) {
 		t.Fatal("a reply for an unknown dispatch was taken as a replaced chief spawn's")
+	}
+}
+
+// TestARestartPastTheCountdownNeedsNoForce (round 2): the "still starting"
+// refusal holds only INSIDE the pending countdown; a spawn awaited longer
+// than that is restarted without force (and a late reply for it is still
+// closed, within hostChiefSentKept). Past hostChiefSentKept a late reply
+// closes nothing, and the list forgets the id (it is bounded).
+func TestARestartPastTheCountdownNeedsNoForce(t *testing.T) {
+	r := newHostChiefRig(t)
+	r.m.mu.Lock()
+	r.m.spawnErr = mirror.ErrSpawnUnconfirmed
+	r.m.mu.Unlock()
+	if back := r.choose(t, chiefHostOwner, hostOffHost); !strings.Contains(back, "chief=hostsaved") {
+		t.Fatal(back)
+	}
+	r.awaitSent(t, 1)
+	ctx := chiefHostAs(chiefHostOwner)
+	first, _ := r.host.HostChief(ctx, chiefHostOwner)
+	r.m.list(hostOffHost, mirror.Window{ID: turnWinOther, Session: "work", Claude: true, ClaudeSession: chiefHostSess2})
+	mine := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2}, mirrorWindow: turnWinOther}
+	clock := first.SpawnedAt.Add(hostPendingCountdown + time.Second)
+	r.s.now = func() time.Time { return clock }
+	if out := r.s.toolChiefRestart(ctx, mine, `{}`); isToolErr(out) || !strings.Contains(out, `"restarted":true`) {
+		t.Fatalf("a spawn awaited past the countdown, no force: %s, want restarted", out)
+	}
+	r.awaitSent(t, 2)
+	// Past hostChiefSentKept since it was sent: its late reply closes nothing.
+	clock = first.SpawnedAt.Add(hostChiefSentKept + time.Second)
+	late := mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: first.SpawnID,
+		Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@83", AgentSession: turnSess3}}
+	if r.s.applyChiefSpawnReply(context.Background(), chiefHostOwner, hostOffHost, late) {
+		t.Fatal("a reply later than hostChiefSentKept was taken as a replaced chief spawn's")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, closes, _ := r.m.counts(); closes != 0 {
+		t.Fatalf("a reply later than hostChiefSentKept closed %d windows", closes)
+	}
+	r.s.hostChief.mu.Lock()
+	_, kept := r.s.hostChief.sent[chiefHostOwner][first.SpawnID]
+	r.s.hostChief.mu.Unlock()
+	if kept {
+		t.Fatal("the expired spawn id is still remembered: the list is not bounded")
 	}
 }
 
