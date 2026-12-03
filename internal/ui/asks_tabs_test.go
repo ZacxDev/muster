@@ -8,13 +8,30 @@ import (
 	g "maragu.dev/gomponents"
 )
 
-// TestTheSidebarCallsTheQueueAsks: the queue's sidebar entry reads "Asks"
-// (operator decision "Rename to Asks"), still at /attention.
+// TestTheSidebarCallsTheQueueAsks: the queue's nav entry reads "Asks"
+// (operator decision "Rename to Asks"), still at /attention — the name the
+// palette finds it by and the sidebar's Asks TAB carries (nav_tabs.go). Its
+// sidebar link left More for the foot of that tab, where it reads "All asks"
+// (it sits under the tab's own list of asks).
 func TestTheSidebarCallsTheQueueAsks(t *testing.T) {
-	link := renderString(t, navPageLinks(navPages(Features{Attention: true}), "", "", false))
+	feat := Features{Attention: true}
+	var entry *navPage
+	for _, p := range navPages(feat) {
+		if p.Entry == NavAttention {
+			entry = &p
+		}
+	}
+	if entry == nil || entry.Href != "/attention" || entry.Label != "Asks" || entry.Kind != navAsks {
+		t.Fatalf("the Asks nav entry: %+v; want /attention labelled Asks, kind navAsks", entry)
+	}
+	link := renderString(t, navAllAsks(feat, "", ""))
 	m := regexp.MustCompile(`<a id="sidebar-attention" href="([^"]*)"[^>]*>.*?<span>([^<]*)</span>`).FindStringSubmatch(link)
-	if m == nil || m[1] != "/attention" || m[2] != "Asks" {
-		t.Fatalf("the sidebar entry: %q; want href /attention labelled Asks", m)
+	if m == nil || m[1] != "/attention" || m[2] != "All asks" {
+		t.Fatalf("the Asks tab's link: %q; want href /attention labelled All asks", m)
+	}
+	tab := renderString(t, navMiddle(false, feat, "", ""))
+	if !regexp.MustCompile(`<button[^>]* id="` + NavTabsID + `-tab-asks"[^>]*>Asks<`).MatchString(tab) {
+		t.Errorf("the sidebar has no tab labelled Asks: %.400s", tab)
 	}
 }
 

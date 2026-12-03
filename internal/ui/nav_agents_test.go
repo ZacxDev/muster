@@ -221,17 +221,18 @@ func moreParts(t *testing.T, src string) (open, summary, body, rest string) {
 	return open, more[s:e], more[e:], panel[:i] + panel[i+end:]
 }
 
-// TestMoreHoldsThePagesWithTheAsksCountOnItsHeader: on every nav document the
-// pages — every visible tab, Asks, Install, Account, Admin — are
-// inside the collapsed More and nowhere else in the sidebar; More is drawn
-// shut; and the Asks count is in its <summary>, the part a shut <details>
-// still shows — never in its body.
-func TestMoreHoldsThePagesWithTheAsksCountOnItsHeader(t *testing.T) {
-	pages := []string{`id="sidebar-attention"`, `data-install-app`, `id="sidebar-account"`, `id="sidebar-admin"`}
+// TestMoreHoldsThePagesAndNoCount: on every nav document the pages — every
+// visible tab, Install, Account, Admin — are inside the collapsed More and
+// nowhere else in the sidebar, and More is drawn shut. 🔴 ASKS IS NOT IN MORE
+// AND ITS COUNT IS NOT ON MORE'S HEADER ANY MORE (this test used to pin both
+// there): Asks is a tab of the sidebar (nav_tabs.go), its "All asks" link in
+// the Asks tab's panel and its count — the one slot — on the Asks tab.
+func TestMoreHoldsThePagesAndNoCount(t *testing.T) {
+	pages := []string{`data-install-app`, `id="sidebar-account"`, `id="sidebar-admin"`}
 	for _, tb := range visibleTabs(navFeatures) {
 		pages = append(pages, `data-tab="`+tb.Key+`"`)
 	}
-	if len(pages) < 6 {
+	if len(pages) < 5 {
 		t.Fatalf("CONTROL: only %d pages to look for", len(pages))
 	}
 	for name, doc := range navDocuments() {
@@ -248,24 +249,29 @@ func TestMoreHoldsThePagesWithTheAsksCountOnItsHeader(t *testing.T) {
 				t.Errorf("%s: %s is in the sidebar outside More's body", name, p)
 			}
 		}
-		if !strings.Contains(summary, `id="attention-badge-slot"`) || !strings.Contains(summary, `id="attention-badge"`) {
-			t.Errorf("%s: the Asks count is not on More's header: %s", name, summary)
-		}
-		if strings.Contains(body, "attention-badge") {
-			t.Errorf("%s: the Asks count is inside More's collapsed body", name)
+		if strings.Contains(open+summary+body, "attention-badge") || strings.Contains(open+summary+body, `id="sidebar-attention"`) {
+			t.Errorf("%s: Asks or its count is still in More", name)
 		}
 		if n := strings.Count(src, `id="attention-badge-slot"`); n != 1 {
 			t.Errorf("%s: %d Asks count slots, want 1", name, n)
+		}
+		// The one count slot is on the Asks TAB; the All asks link is in its
+		// panel.
+		tab := openTagByID(t, rest, NavTabsID+"-tab-"+NavTabAsks)
+		if i := strings.Index(rest, tab); i < 0 || !strings.Contains(rest[i:i+strings.Index(rest[i:], "</button>")], `id="attention-badge-slot"`) {
+			t.Errorf("%s: the Asks count is not on the Asks tab", name)
+		}
+		if !strings.Contains(elementByID(t, rest, navTabPanelID(NavTabAsks)), `id="sidebar-attention"`) {
+			t.Errorf("%s: the All asks link is not in the Asks tab's panel", name)
 		}
 		if !strings.Contains(rest, `id="`+NavAgentsListID+`"`) {
 			t.Errorf("%s: the agent list is not in the sidebar outside More", name)
 		}
 	}
-	// With no attention queue there is no count to show, and the header is just
-	// "More".
-	_, summary, _, _ := moreParts(t, documentSource(t, Page("tasks", Features{})))
-	if strings.Contains(summary, "attention-badge") {
-		t.Error("with no attention queue, More's header still draws the Asks count")
+	// With no attention queue there is no Asks tab and no count anywhere.
+	src := documentSource(t, Page("tasks", Features{}))
+	if strings.Contains(src, "attention-badge") || strings.Contains(src, `id="sidebar-attention"`) {
+		t.Error("with no attention queue, the sidebar still draws Asks or its count")
 	}
 }
 

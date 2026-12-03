@@ -147,7 +147,8 @@
     "tests/chat-queued-preview.spec.ts": 15.0,
     "tests/chat-search.spec.ts": 30.0,
     "tests/pages-chat.spec.ts": 25.0,
-    "tests/pages-display-blocks.spec.ts": 25.0
+    "tests/pages-display-blocks.spec.ts": 25.0,
+    "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
     "1": [
@@ -313,6 +314,7 @@
       "tests/officers-flow.spec.ts",
       "tests/plugins.spec.ts",
       "tests/push.spec.ts",
+      "tests/sidebar-tabs.spec.ts",
       "tests/stepup-card-page.spec.ts",
       "tests/telemetry.spec.ts",
       "tests/terminal.spec.ts",

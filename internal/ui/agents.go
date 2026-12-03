@@ -119,7 +119,7 @@ type AgentCardView struct {
 	// (officerOfRow: officerOf plus the instance being its officer's current
 	// runtime's), composed in cardViewIndexed and never re-derived here: an
 	// agent NAMED like an officer instance is not one. The sidebar draws such
-	// an instance through its officer's row in the Officers group (navOfficers).
+	// an instance through its officer's row in the Officers tab (navOfficers).
 	Officer string
 	// CanRotateCredentials: the viewer may rotate this agent's credentials —
 	// its owner (a person's own agent) or a manager of the team that owns it —

@@ -992,10 +992,12 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 					g.Raw(`<svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>`),
 				),
 			),
-			// The agents, like a chat app's channels (nav_agents.go): the chief,
-			// then whoever waits on the operator, then the rest by recency — a
-			// lazy partial in the panel's flex-1 middle.
-			navAgentsSlot(overlay, feat),
+			// The panel's flex-1 middle: the sidebar's lists under their tabs —
+			// Agents (nav_agents.go: like a chat app's channels, the chief, then
+			// whoever waits on the operator, then the rest by recency), Officers
+			// and Asks — or the Agents list alone when it is the only one in use
+			// (nav_tabs.go).
+			navMiddle(overlay, feat, activeTab, currentTab),
 			// Section links (inside More, nav_agents.go's navMore): plain <a href>
 			// links, deliberately carrying NO ARIA role at all.
 			//
@@ -1039,13 +1041,13 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 			// the two unable to disagree.
 			//
 			// 🔴 THE PAGES ARE IN ONE COLLAPSED "More" AT THE BOTTOM (operator
-			// decision), the install button and the account links with them; the
-			// Asks count is on More's header, so it shows while More is shut.
+			// decision), the install button and the account links with them. The
+			// Asks page left it for the Asks tab (nav_tabs.go), its count with it.
 			//
 			// 🔴 THE LINKS ARE THE NAV LIST'S (nav_pages.go), visibleTabs's tabs
 			// first: the palette searches the same list, so a page drawn here
 			// is found there, and one gated off here is found nowhere.
-			navMore(feat,
+			navMore(
 				navPageLinks(navPagesOf(pages, navTab), activeTab, currentTab, hasPanels),
 				// The Connectors tab, when its feature is off: not dropped
 				// silently, but a muted entry saying so, linking to its ⓘ sheet on
@@ -1054,8 +1056,8 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 				// rule: how-to-enable details are an admin's), so theirs is
 				// simply not drawn. A hint, not a page: not in the list.
 				g.If(!feat.Connectors && feat.Setup, featureOffNavLink("sidebar-connectors-off", features.Connectors, features.ConnectorsName, "🔌")),
-				// The standalone pages — Asks (attention.go), Pages
-				// (page_card.go), Officers (internal/api officers_pages.go) —
+				// The standalone pages — Pages (page_card.go), Officers
+				// (internal/api officers_pages.go); Asks is the Asks tab's —
 				// then the app tabs (app_page.go): the owner's live app
 				// plugins, after every built-in section link, oldest first.
 				navPageLinks(navPagesOf(pages, navLink, navApp), activeTab, currentTab, hasPanels),
@@ -2281,12 +2283,25 @@ var appScriptSrc = staticJS("app", `
   // Mostly-vertical gestures are ignored so it never hijacks scrolling. Bound
   // once (initGlobal).
   //
-  // 🔴 THERE IS NO TAB-SWITCH SWIPE ANY MORE, AND THAT IS DELIBERATE. A
-  // horizontal swipe anywhere over a tabpanel used to walk the tab order. It was
-  // unused, and it fired on gestures meant for something else: swiping the
-  // recent-agents strip sideways switched the PARENT tab. Tabs change by a tap
-  // on the sidebar or a segment, and nothing else. TestNoTabSwitchSwipe pins
-  // its absence; recent-agents.spec.ts pins the strip.
+  // 🔴 THERE IS NO TAB-SWITCH SWIPE IN THIS SCRIPT, AND THAT IS DELIBERATE. A
+  // horizontal swipe anywhere over a tabpanel used to walk the page's tab
+  // order. It was unused, and it fired on gestures meant for something else:
+  // swiping the recent-agents strip sideways switched the PARENT tab.
+  // TestNoTabSwitchSwipe pins its absence; recent-agents.spec.ts pins the
+  // strip. The swipe that moves a tablist is tab_swipe.go's, bound only on an
+  // element marked as its swipe area.
+  //
+  // 🔴 THE SIDEBAR'S OWN TABS ARE SUCH AN AREA (nav_tabs.go), AND THE CLOSE
+  // SWIPE SHARES IT, SO THE PRECEDENCE IS STATED HERE, ONCE: a touch on the
+  // sidebar's tab panels (sbTabSwipe) is the TAB SWIPE's whenever it can move
+  // a tab, and arms no close. It cannot when the shown tab is the LAST one (a
+  // left swipe has no tab to go to) or when the touch starts in SB_EDGE (the
+  // tab swipe stands down there) — then the close arms as anywhere else. A
+  // touch anywhere else in the sidebar (its header, the tab bar, More) arms
+  // the close as it always did, and so does every touch on a sidebar drawn
+  // with one list and no tabs. Both read the tab at TOUCHSTART, so the tab
+  // swipe moving to the last tab never also closes the drawer
+  // (sidebar-tabs.spec.ts).
   var sbX = 0, sbY = 0, sbMode = null; // 'open' | 'close' | null for this gesture
   var SB_EDGE = 28;     // px from the left edge that begins an open-swipe
   var SB_MIN_X = 45;    // px of horizontal travel to open/close the sidebar
@@ -2306,6 +2321,16 @@ var appScriptSrc = staticJS("app", `
     return false;
   }
   function sbIsOpen() { var r = document.getElementById('sidebar-root'); return !!(r && r.getAttribute('data-open') === 'true'); }
+  // sbTabSwipe: the touch began on the sidebar's tab panels at x, and the tab
+  // swipe can take it (see the precedence above): not inside SB_EDGE, and its
+  // tablist's shown tab is not the last.
+  function sbTabSwipe(t, x) {
+    var area = t.closest('#sidebar [`+TabSwipeAttr+`]');
+    if (!area || x <= SB_EDGE) return false;
+    var l = document.getElementById(area.getAttribute('`+TabSwipeAttr+`') || '');
+    var ts = l ? l.querySelectorAll('[role="tab"]') : [];
+    return ts.length > 1 && ts[ts.length - 1].getAttribute('aria-selected') !== 'true';
+  }
   document.addEventListener('touchstart', function (e) {
     sbMode = null;
     if (!e.touches || e.touches.length !== 1) return;
@@ -2315,7 +2340,7 @@ var appScriptSrc = staticJS("app", `
     // within SB_EDGE px of the left edge while the sidebar is closed.
     if (sbMobile()) {
       if (sbIsOpen()) {
-        if (t && t.closest && t.closest('#sidebar')) sbMode = 'close';
+        if (t && t.closest && t.closest('#sidebar') && !sbTabSwipe(t, x)) sbMode = 'close';
       } else if (x <= SB_EDGE && !ownsSideways(t)) {
         sbMode = 'open';
       }

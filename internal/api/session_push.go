@@ -1124,52 +1124,70 @@ func (s *Server) episodeRowsHTML(ctx context.Context, rd asksRead, now time.Time
 
 // episodeRowsHTMLExcept is episodeRowsHTML without the reader's own agents
 // in approved — agents the Asks page already draws as an approval card
-// (asksPage): one blocked agent, one card.
+// (asksPage): one blocked agent, one card. The rows are episodeRowsExcept's:
+// what the open count counts and the sidebar's Asks tab lists are the same.
 func (s *Server) episodeRowsHTMLExcept(ctx context.Context, rd asksRead, now time.Time, approved map[int64]bool) (string, int) {
+	rows, err := s.episodeRowsExcept(ctx, rd, approved)
+	if err != nil {
+		s.logger.Printf("attention: episodes: %v", err)
+	}
+	return episodeRowsListHTML(rows, err, now), len(rows)
+}
+
+// episodeRow is one "Stalled / waiting" row of ctx's owner's Asks list
+// (episodeRowsExcept), before it is drawn.
+type episodeRow struct {
+	// key is its item key (episodeKey): its card's id and its tap route.
+	key, state, who string
+	// quiet is its quiet reason's key ("" for none: it pushed, or will).
+	quiet string
+	// wait is what its mirrored window waits on (the waiting item of the same
+	// hub read), nil for none muster can name.
+	wait   *attentionItem
+	opened time.Time
+}
+
+// episodeRowsExcept is the open episodes ctx's owner's Asks list draws as
+// "Stalled / waiting" rows, oldest first, without the reader's own agents in
+// approved, and the episodes read's error (the rows are then none). Nothing
+// with session state off. rd is the render's one hub read (asksRead): the
+// carded stops, the lines and the names all come from it.
+func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved map[int64]bool) ([]episodeRow, error) {
 	if !s.sessionStateOn() {
-		return "", 0
+		return nil, nil
 	}
 	eps, err := s.ext.Episodes.OpenEpisodes(ctx)
+	if err != nil || len(eps) == 0 {
+		return nil, err
+	}
 	// What each mirrored window waits on, by its episode key: the waiting
 	// items of the SAME hub read (the hosts episodeWho names them over).
 	waits := map[string]attentionItem{}
 	own := requestOwner(ctx)
-	if err == nil && len(eps) > 0 {
-		carded := episodeCarded(rd)
-		kept := eps[:0:0]
-		for _, ep := range eps {
-			// 🔴 A TEAM'S EPISODE (readable at viewer since 0127) is drawn
-			// only for whom its push went to (teamEpisodeShown): an
-			// operator or a manager, never a viewer (#690 round 1, 🟡3).
-			if ep.Owner != own && !teamEpisodeShown(ctx, ep.Owner) {
-				continue
-			}
-			if ep.Owner == own && ep.Kind == sessionstate.KindAgent && approved[ep.AgentID] {
-				continue
-			}
-			if !(ep.Owner == own && ep.Kind == sessionstate.KindMirror && carded[ep.Key]) {
-				kept = append(kept, ep)
-			}
+	carded := episodeCarded(rd)
+	kept := eps[:0:0]
+	for _, ep := range eps {
+		// 🔴 A TEAM'S EPISODE (readable at viewer since 0127) is drawn
+		// only for whom its push went to (teamEpisodeShown): an
+		// operator or a manager, never a viewer (#690 round 1, 🟡3).
+		if ep.Owner != own && !teamEpisodeShown(ctx, ep.Owner) {
+			continue
 		}
-		eps = kept
-		for _, it := range rd.waiting {
-			if key, _, _, ok := episodeWindowOf(rd.hosts, it); ok {
-				waits[key] = it
-			}
+		if ep.Owner == own && ep.Kind == sessionstate.KindAgent && approved[ep.AgentID] {
+			continue
+		}
+		if !(ep.Owner == own && ep.Kind == sessionstate.KindMirror && carded[ep.Key]) {
+			kept = append(kept, ep)
 		}
 	}
-	if err == nil && len(eps) == 0 {
-		return "", 0
+	eps = kept
+	for _, it := range rd.waiting {
+		if key, _, _, ok := episodeWindowOf(rd.hosts, it); ok {
+			waits[key] = it
+		}
 	}
-	var b strings.Builder
-	b.WriteString(`<ul class="` + ui.AsksFeedClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
-`)
-	if err != nil {
-		s.logger.Printf("attention: episodes: %v", err)
-		b.WriteString(ui.AsksEmptyHTML(` data-asks-empty="episodes-error" data-attention-episodes-error`, "", "", "The stalled and waiting sessions could not be read.", "") + "\n")
-	}
-	esc := html.EscapeString
 	teamHosts := map[int64][]mirror.HostView{}
+	rows := make([]episodeRow, 0, len(eps))
 	for _, ep := range eps {
 		hosts := rd.hosts
 		if ep.Owner != own {
@@ -1180,22 +1198,45 @@ func (s *Server) episodeRowsHTMLExcept(ctx context.Context, rd asksRead, now tim
 			hosts = teamHosts[ep.Owner]
 		}
 		who, _, _, _ := s.episodeWho(ctx, ep, hosts)
+		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt}
+		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
+			row.wait = &it
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// episodeRowsListHTML draws rows (episodeRowsExcept) as the Asks list's
+// "Stalled / waiting" section: "" with no row and no error.
+func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
+	if err == nil && len(rows) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<ul class="` + ui.AsksFeedClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
+`)
+	if err != nil {
+		b.WriteString(ui.AsksEmptyHTML(` data-asks-empty="episodes-error" data-attention-episodes-error`, "", "", "The stalled and waiting sessions could not be read.", "") + "\n")
+	}
+	esc := html.EscapeString
+	for _, r := range rows {
 		cls := ""
 		quiet := ""
 		// A quiet reason is only ever held by an unpushed episode (SetQuiet
 		// refuses a pushed one, ClaimPush clears it).
-		if q, ok := episodeQuietText[ep.Quiet]; ok {
+		if q, ok := episodeQuietText[r.quiet]; ok {
 			cls = ui.AsksQuietCardClass
-			quiet = ` · <span data-attention-episode-quiet="` + esc(ep.Quiet) + `">` + esc(q) + `</span>`
+			quiet = ` · <span data-attention-episode-quiet="` + esc(r.quiet) + `">` + esc(q) + `</span>`
 		}
 		line := ""
-		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
-			line = attentionWaitLineHTML(it)
+		if r.wait != nil {
+			line = attentionWaitLineHTML(*r.wait)
 		}
-		b.WriteString(episodeCardHTML(episodeKey(ep.ID), ep.State, who, cls, quiet, line, ep.OpenedAt, now))
+		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now))
 	}
 	b.WriteString("</ul>\n")
-	return b.String(), len(eps)
+	return b.String()
 }
 
 // episodeCardHTML is one "Stalled / waiting" row as THE FEED CARD (the design

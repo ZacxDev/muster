@@ -1010,6 +1010,8 @@ func (s *Server) registerAll(mux Mux) {
 	// The sidebar's agent list (nav_agents.go): a partial every nav document loads.
 	mux.HandleFunc("GET "+ui.NavAgentsPath, s.requireSession(s.handleNavAgents))
 	mux.HandleFunc("GET "+ui.NavWaitingPath, s.requireSession(s.handleNavWaiting))
+	// The sidebar's Asks tab (nav_asks.go): read once the tab is shown.
+	mux.HandleFunc("GET "+ui.NavAsksPath, s.requireSession(s.handleNavAsks))
 	// A session view's Preview button (plugin_chip.go), which its slot polls.
 	mux.HandleFunc("GET "+ui.PreviewButtonPath, s.requireSession(s.handlePreviewButton))
 	// Its panel's Pages tab: the window's session's pages.
@@ -1215,7 +1217,10 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 	return ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
 		Admin: setup && s.adminPagesServed(), Setup: setup, Push: s.pushServed() && !s.featureOff(features.Push),
 		Attention: s.ext.Attention != nil, Pages: s.pagesOn(), Officers: s.officersOn(),
-		SnapUser: p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest, FleetPropose: s.fleetProposeOn(),
+		// The sidebar's Officers tab (internal/ui nav_tabs.go): drawn only
+		// when the viewer can see an officer — in memory, no read.
+		OfficerRows: s.navOfficersVisible(ctx),
+		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest, FleetPropose: s.fleetProposeOn(),
 		// The app tabs (plugin_app.go): read only while plugins are on and
 		// MUSTER_PLUGIN_ORIGINS is set.
 		Apps: s.appTabs(ctx)}

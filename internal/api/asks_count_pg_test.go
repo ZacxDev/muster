@@ -23,7 +23,9 @@ import (
 // fixture's waiting window, a pending reply draft, and the ask log holding
 // four stale rows that never got an outcome — and every surface that says how
 // much is open says the same literal 3: the Asks page's header, the sidebar's
-// More badge (/attention/badge) and the ☰ menu badge (/ui/nav/waiting). (The
+// Asks tab badge (/attention/badge; on More's header before Asks became a
+// tab), the ☰ menu badge (/ui/nav/waiting) — and the Asks tab LISTS that many
+// rows (ui.NavAsksPath, the one open set: nav_asks.go). (The
 // Log tab's "How it ended" "No answer" row is the log's own breakdown: 5.) And the Open feed is not "All clear" while a draft
 // waits.
 //
@@ -54,7 +56,10 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 		t.Errorf("the Open feed draws All clear while a draft waits")
 	}
 	if got := regexp.MustCompile(`data-testid="attention-badge" data-count="(\d+)"`).FindStringSubmatch(f.page(t, ui.AttentionBadgePath)); got == nil || got[1] != want {
-		t.Errorf("the More badge: %v", got)
+		t.Errorf("the Asks tab's badge: %v", got)
+	}
+	if rows := regexp.MustCompile(`data-nav-ask="[^"]+"`).FindAllString(f.page(t, ui.NavAsksPath), -1); len(rows) != 3 {
+		t.Errorf("the sidebar's Asks tab lists %d rows %v, want the count's 3", len(rows), rows)
 	}
 	if got := regexp.MustCompile(`id="nav-waiting-badge" data-nav-waiting="" data-count="(\d+)"`).FindStringSubmatch(f.page(t, ui.NavWaitingPath)); got == nil || got[1] != want {
 		t.Errorf("the ☰ badge: %v", got)

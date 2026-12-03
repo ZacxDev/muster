@@ -17,8 +17,9 @@ import (
 // live instance read — the rows show names, recency and attention, never a
 // pod's status, so no request waits on the apiserver). The row of the page the
 // request came from is marked: htmx names that page in HX-Current-URL. The
-// Officers group's roster (navOfficers, nav_officers.go) is in memory plus at
-// most three batched reads, never one per officer.
+// Officers tab's roster (navOfficers, nav_officers.go) is in memory plus at
+// most six batched reads, never one per officer, and its rows and the tabs'
+// counts ride on this answer out of band (internal/ui nav_tabs.go).
 //
 // No agent store: the empty list, not an error — the sidebar is on every
 // page, and a deployment without agents has nothing to list. A failed read is
@@ -40,7 +41,10 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	officers, _ := s.navListExtras(r.Context(), mirrors)
-	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
+	// The other tabs' parts this build owns go to a sidebar that has them
+	// (ui.NavTabKeys: the Asks tab with the queue served, the Officers tab
+	// with a roster row) — the rule the page's sidebar drew its tabs by.
+	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, s.ext.Attention != nil, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
 		s.logger.Printf("nav agents: render: %v", err)
 	}
 }
@@ -49,7 +53,7 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 // (agentsListEntries) before it is drawn — the ONE place for it, whether the
 // list is the partial (handleNavAgents) or a page's first paint
 // (navFeatures): the preview marks gated (gatePreviewMarks, in place on
-// mirrors), and the Officers group's roster (nav_officers.go: in memory, plus
+// mirrors), and the Officers tab's roster (nav_officers.go: in memory, plus
 // at most three batched reads; none when the server keeps no officers).
 //
 // whole: every read behind the Officers roster answered (navOfficersRead).
@@ -201,7 +205,7 @@ func (s *Server) homeResolve(r *http.Request, except homeExcept) (to string, tea
 	// are listed in their team's group, and never where `/` lands.
 	kept := cards[:0]
 	for _, c := range cards {
-		// With no Officers group (navOfficers: no officer store) an officer's
+		// With no Officers rows (navOfficers: no officer store) an officer's
 		// instance is an ordinary sidebar row, so home may open it: ui's
 		// HomeHref passes over an instance only when its Officer is set.
 		if !s.officersOn() {

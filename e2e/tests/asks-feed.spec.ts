@@ -405,7 +405,8 @@ for (const vp of [
 
     // ONE OPEN COUNT, AS THE PAGE KEEPS IT (asks_count.go; the Go test
     // TestEverySurfaceShowsTheSameOpenCount pins the server's): the header's
-    // "N open", the sidebar's More badge and the ☰ badge agree on load and
+    // "N open", the sidebar's Asks tab badge (on More's header before Asks
+    // became a tab) and the ☰ badge agree on load and
     // again after a card leaves. RED at origin/main d1ff2dbe: the header left
     // the fixture's reply draft out and the ☰ counted sidebar rows.
     test('the header, the More badge and the menu badge show one count', async ({ page }) => {

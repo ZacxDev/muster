@@ -184,7 +184,7 @@ func (s *Store) ListItems(ctx context.Context, owner int64, officer, status stri
 
 // ItemCounts is, in ONE query, how many items of each officer of owners have
 // one of statuses; an officer absent from the map has none. Read under ctx's
-// principal (row-level security), as the sidebar's Officers group reads it.
+// principal (row-level security), as the sidebar's Officers tab reads it.
 func (s *Store) ItemCounts(ctx context.Context, owners []int64, statuses []string) (map[OfficerRef]int, error) {
 	out := map[OfficerRef]int{}
 	if len(owners) == 0 || len(statuses) == 0 {

@@ -200,6 +200,7 @@ GET /ui/mirror/preview-button	csp1	pp2
 GET /ui/mirror/session-asks	csp1	pp2
 GET /ui/mirror/session-pages	csp1	pp2
 GET /ui/nav/agents	csp1	pp2
+GET /ui/nav/asks	csp1	pp2
 GET /ui/nav/waiting	csp1	pp2
 GET /ui/notifications	csp1	pp2
 GET /ui/palette/find	csp1	pp2

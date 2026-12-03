@@ -11,7 +11,7 @@ import (
 
 // THE ONE OPEN COUNT. Four surfaces say how much waits on the reader — the ☰
 // menu badge (handleNavWaiting, and a session switcher page's first count:
-// switcher), the sidebar's More badge (handleAttentionBadge), the Asks page's
+// switcher), the sidebar's Asks tab badge (handleAttentionBadge), the Asks page's
 // "N open" (renderAsksPage, then the feed's script: ui asks_card.go count) and
 // the Log tab's "Open" pill (askLogPanelHTML). They used to count four
 // different things (the sidebar's waiting rows; the queue; the Open feed's
@@ -19,6 +19,20 @@ import (
 // screen could say 4, 6, 6 and 3 at once. Every one of them now draws
 // asksPendingOf, and TestEverySurfaceShowsTheSameOpenCount pins that they
 // agree over one state.
+//
+// 🔴 AND THE ONE OPEN SET: the sidebar's Asks tab LISTS what this counts
+// (nav_asks.go) — its items are asksCounted's and its stalled rows asksPage's,
+// the very ones asksPendingOf counts — so the tab's list and its badge cannot
+// disagree, and no second "what may this reader see" rule exists for the list
+// (TestTheAsksTabListsWhatTheCountCounts).
+
+// asksCounted is THE ONE OPEN SET's items: the Asks page's items (pageItems,
+// asksPage's) without the asks the reader only watches (waitingOnReader) and
+// without a draft's request counted beside its draft (uncountedRequests).
+// asksPendingOf counts them; the sidebar's Asks tab lists them.
+func asksCounted(ctx context.Context, pageItems []attentionItem) []attentionItem {
+	return waitingOnReader(ctx, uncountedRequests(pageItems))
+}
 
 // asksPendingOf is how many things wait on ctx's reader, over ONE read: the
 // Asks page's items (pageAttentionItems — a waiting window session state
@@ -28,7 +42,7 @@ import (
 // decide a draft is the draft's own card, so it is not counted beside the
 // draft (uncountedRequests).
 func asksPendingOf(ctx context.Context, pageItems []attentionItem, episodes int) int {
-	return len(waitingOnReader(ctx, uncountedRequests(pageItems))) + episodes
+	return len(asksCounted(ctx, pageItems)) + episodes
 }
 
 // asksPendingCount is asksPendingOf over a fresh read of ctx's principal's
@@ -52,15 +66,26 @@ func (s *Server) asksPendingCount(ctx context.Context) (int, error) {
 // episode for it — the approval card is the more specific of the two (it says
 // the agent waits on a prompt). Counted twice before (audit of #787).
 func (s *Server) asksPage(ctx context.Context, items []attentionItem, rd asksRead, now time.Time) (page []attentionItem, rows string, n int) {
+	page, eps, err := s.asksPageRows(ctx, items, rd)
+	if err != nil {
+		s.logger.Printf("attention: episodes: %v", err)
+	}
+	return page, episodeRowsListHTML(eps, err, now), len(eps)
+}
+
+// asksPageRows is asksPage before its stalled rows are drawn: the items, the
+// rows themselves (episodeRowsExcept), and the rows' read error. The sidebar's
+// Asks tab lists exactly these (nav_asks.go).
+func (s *Server) asksPageRows(ctx context.Context, items []attentionItem, rd asksRead) (page []attentionItem, eps []episodeRow, err error) {
 	approvals := s.approvalItems(ctx, items)
 	carded := make(map[int64]bool, len(approvals))
 	for _, it := range approvals {
 		carded[it.card.agentID] = true
 	}
-	rows, n = s.episodeRowsHTMLExcept(ctx, rd, now, carded)
+	eps, err = s.episodeRowsExcept(ctx, rd, carded)
 	// 🔴 ONE DRAFT IS ONE CARD too: a draft's open requests are one item,
 	// drawn as the draft's own card and counted once (foldDraftRequests).
-	return append(foldDraftRequests(s.pageAttentionItems(items, rd.hosts)), approvals...), rows, n
+	return append(foldDraftRequests(s.pageAttentionItems(items, rd.hosts)), approvals...), eps, err
 }
 
 // approvalKey is an approval-blocked agent's item key (approvalItems).

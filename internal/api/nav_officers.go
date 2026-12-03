@@ -10,7 +10,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE SIDEBAR'S OFFICERS GROUP — its roster (internal/ui nav_officers.go draws
+// THE SIDEBAR'S OFFICERS TAB — its roster (internal/ui nav_officers.go draws
 // it): one ui.NavOfficer per declared officer the viewer can see, their own
 // and each team's they are in.
 //
@@ -53,7 +53,7 @@ type navOfficerReads interface {
 // waiting for the officer to claim it.
 var queuedStatuses = []string{officers.StatusOpen}
 
-// navOfficers is the Officers group's roster for the request's viewer: none
+// navOfficers is the Officers tab's roster for the request's viewer: none
 // when the server keeps no officers (ui.Features.Officers, officersOn) or has
 // no officer runtime, or the request has no viewer.
 func (s *Server) navOfficers(ctx context.Context) []ui.NavOfficer {
@@ -71,29 +71,25 @@ func (s *Server) navOfficersRead(ctx context.Context) ([]ui.NavOfficer, bool) {
 	return s.navOfficerRosterRead(ctx, s.officerStore)
 }
 
-// navRosterEntry is one officer of the roster, before its reads.
-type navRosterEntry struct {
-	view ui.NavOfficer
-	// officer is what runs (the registry's), nil for a declared row that does
-	// not run: no budget is known for it.
-	officer *officers.Officer
-	owner   int64
-	builtin bool
+// navOfficersVisible is whether ctx's viewer can see any officer the roster
+// would list (navOfficerEntries): ui.Features.OfficerRows, which draws the
+// sidebar's Officers tab. 🔴 IN MEMORY, NO READ — it runs for every document
+// with a sidebar (shellFeatures), in front of its first byte, so it must cost
+// nothing a page did not already pay; and it is the SAME entries the roster is
+// built from, so the tab is drawn exactly when the roster has a row for it
+// (TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows).
+func (s *Server) navOfficersVisible(ctx context.Context) bool {
+	return s.officersOn() && len(s.navOfficerEntries(ctx)) > 0
 }
 
-// navOfficerRoster is navOfficers over reads.
-func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []ui.NavOfficer {
-	out, _ := s.navOfficerRosterRead(ctx, reads)
-	return out
-}
-
-// navOfficerRosterRead is navOfficerRoster and whether each of its reads
-// answered (navOfficersRead).
-func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads) ([]ui.NavOfficer, bool) {
+// navOfficerEntries is the roster's officers for ctx's viewer, before its
+// reads: MUSTER_OFFICERS' and the declared ones (officerRuntime), of the
+// viewer and of each team they are in. In memory: no query.
+func (s *Server) navOfficerEntries(ctx context.Context) []navRosterEntry {
 	viewer := requestOwner(ctx)
 	rt := s.officerRT
 	if viewer <= 0 || rt == nil {
-		return nil, true
+		return nil
 	}
 	visible := map[int64]bool{viewer: true}
 	if p, ok := authz.From(ctx); ok {
@@ -120,6 +116,7 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		}
 	}
 	rt.declMu.Lock()
+	defer rt.declMu.Unlock()
 	for _, st := range rt.declared {
 		r := st.row
 		if !visible[r.Owner] {
@@ -137,10 +134,33 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		}
 		add(r.Owner, r.Officer, r.TypeName, r.Fields.InstanceSlug, o, true)
 	}
-	rt.declMu.Unlock()
+	return entries
+}
+
+// navRosterEntry is one officer of the roster, before its reads.
+type navRosterEntry struct {
+	view ui.NavOfficer
+	// officer is what runs (the registry's), nil for a declared row that does
+	// not run: no budget is known for it.
+	officer *officers.Officer
+	owner   int64
+	builtin bool
+}
+
+// navOfficerRoster is navOfficers over reads.
+func (s *Server) navOfficerRoster(ctx context.Context, reads navOfficerReads) []ui.NavOfficer {
+	out, _ := s.navOfficerRosterRead(ctx, reads)
+	return out
+}
+
+// navOfficerRosterRead is navOfficerRoster and whether each of its reads
+// answered (navOfficersRead).
+func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads) ([]ui.NavOfficer, bool) {
+	entries := s.navOfficerEntries(ctx)
 	if len(entries) == 0 {
 		return nil, true
 	}
+	rt := s.officerRT
 	// every read answered (navOfficersRead).
 	whole := true
 

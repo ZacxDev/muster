@@ -59,6 +59,12 @@ type Features struct {
 	// store: a database). It draws the sidebar's Officers link; false draws
 	// none, since /officers would only answer that there are none here.
 	Officers bool
+	// OfficerRows is true when the viewer can see at least one declared
+	// officer — their own or a team's — by the roster internal/api's
+	// Officers rows are drawn from (navOfficerEntries: in memory, no read).
+	// With Officers it draws the sidebar's Officers TAB (nav_tabs.go): a
+	// viewer who can see no officer gets no tab over an empty list.
+	OfficerRows bool
 	// SnapUser and SnapBuild are the signed-in user and the running build: the
 	// key, and the check, of the mirrored view's snapshot store
 	// (mirror_snap.go). A zero SnapUser draws no snapshot script at all.
@@ -99,7 +105,7 @@ type Features struct {
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been
 // handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
-// preview marks already gated), the Officers group, the clock, and the page's
+// preview marks already gated), the Officers tab's roster, the clock, and the page's
 // own URL (the partial's HX-Current-URL: navCurrent marks the row of the page
 // it names — none, on a page that is no session's).
 //

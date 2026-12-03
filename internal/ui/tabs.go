@@ -119,6 +119,12 @@ func TabsChosen(id, key, label, selected string, pinned bool, tabs ...Tab) TabSe
 	return TabSet{List: Div(list...), Panels: g.Group(panels)}
 }
 
+// TabShownEvent is dispatched on a tabpanel each time the tabs' script shows
+// it (a click, an arrow key, a swipe, a restored choice) — never for the panel
+// the server drew shown, nor bubbling. A panel's content that loads only once
+// it can be seen listens for it (nav_tabs.go's Asks list).
+const TabShownEvent = "muster:tab-shown"
+
 // TabsScript is tabsScript for a page drawn outside this package's shell (the
 // Asks page, internal/api): the same once-per-document script.
 func TabsScript() g.Node { return tabsScript() }
@@ -127,8 +133,18 @@ func TabsScript() g.Node { return tabsScript() }
 // arrow keys, Home and End on a focused tab. Each switch is stored (when the
 // list has a data-tabs-key), and the stored choice is restored on load and
 // after every htmx swap.
-func tabsScript() g.Node {
-	return Script(g.Raw(`
+//
+// 🔴 A STATIC FILE (static_script.go), NOT INLINE: the sidebar's tabs
+// (nav_tabs.go) put it on every document with a sidebar, and inline it was
+// over the shell's inline-script budget on every one of them
+// (TestTheShellCarriesNoInlineScriptOverTheBudget). Its text is tabsJS.
+func tabsScript() g.Node { return staticScript(tabsScriptSrc) }
+
+// tabsScriptSrc is tabsJS's static file.
+var tabsScriptSrc = staticJS("tabs", tabsJS)
+
+// tabsJS is tabsScript's text, bound once per window (window.muTabs).
+var tabsJS = `
 (function () {
   if (window.muTabs) return;
   var PREFIX = 'muster:tabs:';
@@ -142,7 +158,12 @@ func tabsScript() g.Node {
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
       var p = document.getElementById(t.getAttribute('aria-controls'));
-      if (p) p.hidden = !on;
+      if (!p) return;
+      var was = p.hidden;
+      p.hidden = !on;
+      // A panel just shown says so (TabShownEvent), on itself: what loads
+      // only once it can be seen listens for it (the sidebar's Asks list).
+      if (on && was) { try { p.dispatchEvent(new CustomEvent('` + TabShownEvent + `')); } catch (e) {} }
     });
     if (opts.focus) tab.focus();
     var key = list.getAttribute('data-tabs-key');
@@ -181,5 +202,4 @@ func tabsScript() g.Node {
   document.addEventListener('htmx:load', function (e) { restore(e.target); });
   window.muTabs = { select: select, restore: restore };
 })();
-`))
-}
+`

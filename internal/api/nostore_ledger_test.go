@@ -119,6 +119,7 @@ var noStoreLiterals = map[string]string{
 	"handleViewSuccessor":       "the view's succession read (its card and where the successor is): live state",
 	"handleNavAgents":           "the sidebar's agent list",
 	"handleNavWaiting":          "the ☰ button's waiting badge",
+	"handleNavAsks":             "the sidebar's Asks tab: the caller's open asks",
 	"handleNotifyOpen":          "a redirect to an agent's link, re-checked against the allowlist on every tap",
 	"handlePreviewButton":       "a session view's Preview button: the window's live preview counts",
 	"handleAgentOpenButton":     "an agent page's Open button: the agent's pages, counted now",

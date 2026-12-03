@@ -781,10 +781,10 @@ test('ask-flow.gif frames — two machines, a question, an answer, the agent con
   await askFlow.frame(page, 2.2);
 
   // The Asks page: everything waiting on you, the question in full. Its link
-  // is under the sidebar's More.
-  const more = page.locator('#sidebar-more-summary');
-  await tapDot(page, more, 0.5, askFlow);
-  await more.click();
+  // is "All asks", at the foot of the sidebar's Asks tab.
+  const asksTab = page.locator('#sidebar-tabs-tab-asks');
+  await tapDot(page, asksTab, 0.5, askFlow);
+  await asksTab.click();
   const asks = page.locator('#sidebar-attention');
   await expect(asks).toBeVisible();
   await page.waitForTimeout(250);

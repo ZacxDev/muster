@@ -39,7 +39,7 @@ const AttentionBadgePath = "/attention/badge"
 //
 // asks:changed: on the Asks page the shell's SSE extension is not what hears
 // the queue — the page's own stream is (AttentionLiveScript), which says so
-// with asks:changed. Without it the More badge on the Asks page kept its old
+// with asks:changed. Without it the sidebar's Asks badge on the Asks page kept its old
 // count until the minute's poll while the page's "N open" had moved on (the
 // one open count, internal/api asks_count.go; e2e asks-feed.spec "one count").
 const attentionBadgeTrigger = "load, sse:attention_queue.changed from:body delay:50ms, asks:changed from:document delay:50ms, every 60s"
@@ -57,9 +57,11 @@ func AttentionBadgeHTML(n int) string {
 		hidden + `>` + strconv.Itoa(n) + `</span>`
 }
 
-// attentionBadgeSlot is the element that refreshes the badge.
-func attentionBadgeSlot() g.Node {
-	return Span(ID("attention-badge-slot"), Class("ml-auto"), hx("hx-get", AttentionBadgePath), hx("hx-trigger", attentionBadgeTrigger),
+// attentionBadgeSlotIn is the element that refreshes the badge, placed by
+// class: the sidebar's Asks tab (nav_tabs.go) draws it after its label —
+// where it sat at the end of More's header before Asks became a tab.
+func attentionBadgeSlotIn(class string) g.Node {
+	return Span(ID("attention-badge-slot"), Class(class), hx("hx-get", AttentionBadgePath), hx("hx-trigger", attentionBadgeTrigger),
 		hx("hx-swap", "innerHTML"), g.Raw(AttentionBadgeHTML(0)))
 }
 
