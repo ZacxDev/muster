@@ -43,6 +43,7 @@ var mirrorToolDefFuncs = map[string]func() []agents.ToolDef{
 	"taskToolDefs":               taskToolDefs,
 	"attentionAnswerToolDef":     func() []agents.ToolDef { return []agents.ToolDef{attentionAnswerToolDef()} },
 	"agentDestroyToolDef":        func() []agents.ToolDef { return []agents.ToolDef{agentDestroyToolDef()} },
+	"taskAttachToolDef":          func() []agents.ToolDef { return []agents.ToolDef{taskAttachToolDef(true)} },
 	"chiefAskToolDef":            func() []agents.ToolDef { return []agents.ToolDef{chiefAskToolDef()} },
 	"agentsListToolDef":          func() []agents.ToolDef { return []agents.ToolDef{agentsListToolDef()} },
 	"officerItemEnqueueToolDef":  func() []agents.ToolDef { return []agents.ToolDef{officerItemEnqueueToolDef()} },
@@ -134,7 +135,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPagePublish, officers.ToolRelease, officers.ToolTaskCreate, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
-		taskSetStatusTool, tasksListTool, trackTaskTool,
+		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {

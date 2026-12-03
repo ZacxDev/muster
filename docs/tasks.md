@@ -50,6 +50,31 @@ scripts write them through the JSON API and the [CLI](cli.md).
 The task table is called `notes` for historical reasons (see
 [schema.md](schema.md)).
 
+## Files on a task
+
+A task's files are listed on its page; each opens the file. Files are added
+three ways:
+
+- **When it is filed:** the new-task form's Attachments.
+- **On its page, any time:** **Add a file** under the task's text — one or
+  more files, each up to 10 MiB, as the new-task form takes them. It needs a
+  signed-in session that may work the task (an operator of a team's task),
+  from muster's own page (a form posted from another site is refused). A file
+  over the limit refuses the whole request: nothing is added.
+- **By the agent working it:** `task_attach{id, attachment_ids}` adds files
+  to the ONE task the agent was started for (a dispatched agent's own task,
+  or a host-started session's running dispatch's task) — never another task,
+  the chief's board or an officer's tasks. The agent first sends each file to
+  muster as it would for a question: in a pod, `ccd ask-attach <path>` prints
+  an id to pass in `attachment_ids`; a mirrored session names paths in
+  `attachments` and its host uploads them. Each file is checked as a
+  question's is (PNG, JPEG, GIF, WebP, PDF, text, XML/SVG or ZIP, at most
+  10 MiB, at most 4 a call, an upload of the same owner's) and a task holds at
+  most 20 files from agents. Every call is audited (`task.attach`).
+
+A task a built-in officer filed hands these files to the officer when it is
+finished ([its `task.done` item](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create)).
+
 ## Claims
 
 A task is **claimed** when someone has explicitly said they are working it.

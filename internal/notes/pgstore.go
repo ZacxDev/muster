@@ -1360,7 +1360,8 @@ func (s *PGStore) MoveToTeam(ctx context.Context, id, from, team int64) error {
 	defer func() { _ = tx.Rollback(context.WithoutCancel(sys)) }()
 	var owner int64
 	var plugin *int64
-	err = tx.QueryRow(sys, `SELECT owner_id, ext_plugin_id FROM notes WHERE id = $1 AND `+liveOnly+` FOR UPDATE`, id).Scan(&owner, &plugin)
+	var createdBy *string
+	err = tx.QueryRow(sys, `SELECT owner_id, ext_plugin_id, created_by FROM notes WHERE id = $1 AND `+liveOnly+` FOR UPDATE`, id).Scan(&owner, &plugin, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != from) {
 		return ErrMoveNotYours
 	}
@@ -1370,6 +1371,13 @@ func (s *PGStore) MoveToTeam(ctx context.Context, id, from, team int64) error {
 	var links []string
 	if plugin != nil {
 		links = append(links, "it is a plugin task reference (its plugin is yours)")
+	}
+	// 🔴 AN OFFICER FILED IT (created_by officer:<id>): the officer's task
+	// scope and its task.done item are keyed on the task's owner being the
+	// officer's, so moved it would drop out of its officer's reach — or fall
+	// into a same-named officer's of the team.
+	if OfficerOf(createdBy) != "" {
+		links = append(links, OfficerTaskMoveRefusal)
 	}
 	keys := make([]string, 0, len(MoveRefusals))
 	for k := range MoveRefusals {

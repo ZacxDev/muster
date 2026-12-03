@@ -64,6 +64,9 @@ const (
 	// TaskOutcomeDismissed: it was dismissed from the board (closed without
 	// being done).
 	TaskOutcomeDismissed = "dismissed"
+	// TaskOutcomeMerged: a merge into another task retired it (the work goes
+	// on there).
+	TaskOutcomeMerged = "merged"
 )
 
 // The ledger's refusals.
@@ -74,6 +77,9 @@ var (
 	// ErrOfficerTaskOpenCap: MaxOpenOfficerTasks of the officer's tasks are
 	// still open.
 	ErrOfficerTaskOpenCap = errors.New("builtin: the officer has the most open tasks allowed")
+	// ErrOfficerTaskDismissed: the owner dismissed an identical task this
+	// officer filed (same title and words): they do not want it.
+	ErrOfficerTaskDismissed = errors.New("builtin: the owner dismissed this same task")
 )
 
 // OfficerTaskRefusal is why an officer's task text may not be filed, or "":
@@ -135,6 +141,15 @@ func (l OfficerTaskLedger) Find(ctx context.Context, tx pgx.Tx) (int64, bool, er
 	case !errors.Is(err, pgx.ErrNoRows):
 		return 0, false, err
 	}
+	// The same task, dismissed by its owner: refused, never filed again.
+	var dismissed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notes WHERE owner_id = $1 AND created_by = $2 AND deleted_at IS NOT NULL
+		AND title = $3 AND left(body, length($4)) = $4)`, l.Owner, *by, l.Title, l.Lead).Scan(&dismissed); err != nil {
+		return 0, false, err
+	}
+	if dismissed {
+		return 0, false, ErrOfficerTaskDismissed
+	}
 	var day, open int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE created_at > now() - interval '24 hours'),
 			count(*) FILTER (WHERE deleted_at IS NULL AND status <> 'complete')
@@ -187,6 +202,33 @@ func (s *Store) OfficerTaskIDs(ctx context.Context, owner int64, officer string)
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// DismissedTask is one of an officer's own tasks that its owner dismissed:
+// what task_get still reads of it (read only).
+type DismissedTask struct {
+	ID                  int64
+	Title, Body, Status string
+}
+
+// OfficerDismissedTask is task id when it is one officer filed for owner and
+// owner dismissed it (ok false otherwise: a live task, another's, a missing
+// one). Read under ctx's principal.
+func (s *Store) OfficerDismissedTask(ctx context.Context, owner int64, officer string, id int64) (DismissedTask, bool, error) {
+	by := notes.CreatedByOfficer(officer)
+	if by == nil {
+		return DismissedTask{}, false, nil
+	}
+	var d DismissedTask
+	err := s.pool.QueryRow(ctx, `SELECT id, title, body, status FROM notes WHERE id = $1 AND owner_id = $2 AND created_by = $3 AND deleted_at IS NOT NULL`,
+		id, owner, *by).Scan(&d.ID, &d.Title, &d.Body, &d.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DismissedTask{}, false, nil
+	}
+	if err != nil {
+		return DismissedTask{}, false, err
+	}
+	return d, true, nil
 }
 
 // TaskDoneSubject is the subject of the task.done item of ONE finish of task

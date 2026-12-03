@@ -39,6 +39,7 @@ var musterToolLabels = map[string]string{
 	"tasks_list":               "Looked at your tasks",
 	"task_get":                 "Read a task",
 	"task_comment":             "Commented on a task",
+	"task_attach":              "Added a file to its task",
 	"task_set_status":          "Updated a task",
 	"task_create_gated":        "Filed a task for you to approve",
 	"task_forward":             "Passed a task update on",

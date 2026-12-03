@@ -528,6 +528,9 @@ func (s *Server) agentTools() []agentTool {
 		for _, d := range taskToolDefs() {
 			tools = append(tools, agentTool{def: d, mcp: true})
 		}
+		// task_attach (task_attach.go): files onto the task the agent was
+		// started for. Not the chief's: it was started for no task.
+		tools = append(tools, agentTool{def: taskAttachToolDef(s.askUploadsOff() == ""), mcp: true, notChief: true})
 		for _, d := range chiefAttentionToolDefs() {
 			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true})
 		}

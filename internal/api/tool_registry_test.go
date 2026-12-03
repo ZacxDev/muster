@@ -58,7 +58,7 @@ var (
 		"internal_http_request",
 		"browser_flow_request", "browser_flow_status",
 		"attention_ask", "attention_wait", "attention_cancel",
-		"tasks_list", "task_get", "task_comment", "task_set_status"}
+		"tasks_list", "task_get", "task_comment", "task_set_status", "task_attach"}
 	gatewayOnlyLedger = []string{"agent_get_task", "agent_comment_task", "agent_set_task_status",
 		"agent_list_pull_requests"}
 	// 🔴 chiefOnlyLedger IS PINNED THE SAME WAY: a tool joining it is offered to

@@ -552,6 +552,8 @@ func (s *Server) dispatchCallerTool(ctx context.Context, c toolCaller, name, arg
 		return s.toolTaskComment(ctx, c, arguments), true
 	case taskSetStatusTool:
 		return s.toolTaskSetStatus(ctx, c, arguments), true
+	case taskAttachTool:
+		return s.toolTaskAttach(ctx, c, arguments), true // task_attach.go
 	case agentDestroyTool:
 		// Mirrored sessions only, refused inside like attention_answer
 		// (agent_destroy_tool.go).
@@ -980,6 +982,11 @@ func taskIDArg(arguments string) int64 {
 func (s *Server) toolTaskGet(ctx context.Context, c toolCaller, arguments string) string {
 	id := taskIDArg(arguments)
 	if bad := s.scopedTask(ctx, c, id); bad != "" {
+		// An officer reads its OWN dismissed tasks too, read only
+		// (officer_task_create.go): so it knows not to file them again.
+		if text, ok := s.officerDismissedTaskRead(ctx, c, id); ok {
+			return text
+		}
 		return bad
 	}
 	n, err := s.ext.Notes.Get(ctx, id)

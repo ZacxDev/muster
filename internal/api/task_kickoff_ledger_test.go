@@ -134,8 +134,9 @@ var expectedToolAnswerBuilders = map[string]bool{
 // Body, Title or Comments, and why that is not a plugin task's text laundered
 // out of its CreatedBy.
 var expectedNoteLiterals = map[string]string{
-	"taskWant":         "builds the task createTaskOnce and a server app's ledgered create file, from the creator's own input, with the creator's CreatedBy (a plugin's is CreatedByPlugin)",
-	"handleNoteCreate": "the owner's new-task form: the owner's own text",
+	"taskWant":                 "builds the task createTaskOnce and a server app's ledgered create file, from the creator's own input, with the creator's CreatedBy (a plugin's is CreatedByPlugin)",
+	"handleNoteCreate":         "the owner's new-task form: the owner's own text",
+	"officerDismissedTaskRead": "an officer's OWN dismissed task (created_by officer:<id>, never a plugin's), read back as it is stored and answered through taskToolText",
 }
 
 // expectedWholeNoteAnswers is every unit that hands a whole task to toolJSON,

@@ -501,6 +501,7 @@ POST /sessions/tags
 POST /sessions/tags/delete
 POST /tasks
 POST /tasks/merge
+POST /tasks/{id}/attachments
 POST /tasks/{id}/comments
 POST /tasks/{id}/complete
 POST /tasks/{id}/edit

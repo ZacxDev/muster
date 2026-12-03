@@ -802,11 +802,18 @@ owner's board instead of escalating, again and again, that it cannot:
   never another task of its owner's, nor another officer's (each answers
   "no such task", as for a task that does not exist). Like every agent, it
   can never set a task complete, nor change one that is: its owner does.
+  `task_get` also reads a task of its own that the owner **dismissed**
+  (read only, marked as dismissed), and filing that same task again is
+  refused: the owner did not want it.
+- **It stays on its owner's board:** a task an officer filed is not moved
+  into a team (the move is refused, saying an officer filed it), so it never
+  leaves its officer's reach or lands in another officer's.
 - **Woken when it is finished:** when one of its tasks is marked
   **complete** (by anyone, from any door) or **dismissed** from the board
-  (the board, the API, or the idle-task reaper), muster queues the officer
+  (the board's Dismiss or the API's `DELETE`), muster queues the officer
   a `task.done` item ("A task it asked for is finished") carrying the
-  task's id, the outcome (`complete` or `dismissed`), the item it was filed
+  task's id, the outcome (`complete`, `dismissed`, or `merged` when a
+  merge into another task retired it), the item it was filed
   for, and its files (id, name, type and size — no task text: the officer
   reads the task with `task_get`). One per **finish**: the same finish seen
   twice queues one item, and a task re-opened and finished again wakes the

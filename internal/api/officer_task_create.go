@@ -50,11 +50,13 @@ import (
 //
 // 🔴 WOKEN WHEN IT IS FINISHED (officerTaskFinished): the task's status
 // moving to complete (setNoteStatus, every writer) or its dismissal
-// (dismissTask, the board's, the API's and the idle reaper's) queues the
+// (dismissTask: the board's Dismiss and the API's DELETE) queues the
 // officer ONE task.done item per finish (builtin.EnqueueTaskDone, keyed on the
 // moment it finished): re-opened and finished again, it wakes the officer
 // again; the same finish seen twice never queues two. Dismissing a task that
-// is already complete is no new finish.
+// is already complete is no new finish. A merge's loser, retired to complete
+// by the merge (writerTaskMerge), finishes as outcome "merged", not
+// "complete": the work goes on in the task it was merged into.
 // Not ready_for_review: that is an agent saying its work is done, which its
 // owner may still send back; a task the owner has not finished is not done.
 // ---------------------------------------------------------------------------
@@ -166,6 +168,8 @@ func (s *Server) officerTaskCreate(ctx context.Context, a agents.Agent, o office
 	case err == nil:
 	case errors.Is(err, builtin.ErrOfficerTaskDailyCap):
 		return toolErr("you have filed %d tasks in the last 24 hours, the most allowed: escalate the item instead, or wait", officers.MaxOfficerTasksPerDay)
+	case errors.Is(err, builtin.ErrOfficerTaskDismissed):
+		return toolErr("your owner dismissed this same task: they do not want it done. Do not file it again")
 	case errors.Is(err, builtin.ErrOfficerTaskOpenCap):
 		return toolErr("you have %d tasks still open, the most allowed: wait for your owner to finish one (tasks_list shows them)", officers.MaxOpenOfficerTasks)
 	default:
@@ -215,6 +219,34 @@ func (s *Server) officerTaskScope(ctx context.Context, o officers.Officer) (task
 		sc.ids[id] = true
 	}
 	return sc, nil
+}
+
+// officerDismissedTaskNote leads task_get's answer for an officer's own
+// dismissed task.
+const officerDismissedTaskNote = "Your owner DISMISSED this task (read only): they do not want it done. Do not file it again.\n"
+
+// officerDismissedTaskRead is task_get's answer for caller c's officer's OWN
+// task id that its owner dismissed — read only, the task's own words through
+// the one read rule (taskToolText) — or ok false (not an officer, not its
+// task, not dismissed). Read as the officer's owner.
+func (s *Server) officerDismissedTaskRead(ctx context.Context, c toolCaller, id int64) (string, bool) {
+	if c.agent == nil || s.officerStore == nil || id <= 0 {
+		return "", false
+	}
+	o, _, ok := s.officerOf(*c.agent)
+	if !ok || !o.IsBuiltin() {
+		return "", false
+	}
+	d, ok, err := s.officerStore.OfficerDismissedTask(s.officerPrincipal(ctx, o.Owner), o.Owner, o.ID, id)
+	if err != nil {
+		s.logger.Printf("officers: %s: read its dismissed task %d: %v", o.ID, id, err)
+		return "", false
+	}
+	if !ok {
+		return "", false
+	}
+	n := notes.Note{ID: d.ID, Title: d.Title, Body: d.Body, Status: d.Status, CreatedBy: notes.CreatedByOfficer(o.ID)}
+	return officerDismissedTaskNote + taskToolText(n), true
 }
 
 // officerTaskFinished queues the officer that filed task n (notes.OfficerOf)

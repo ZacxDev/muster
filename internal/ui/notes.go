@@ -1098,6 +1098,7 @@ func noteCard(v TaskCardView) g.Node {
 				taskBodyMarkdown(n.Body, n.Ref != nil),
 			),
 			g.If(len(n.Attachments) > 0, noteAttachments(n.Attachments)),
+			taskAttachForm(n.ID),
 			taskSessionsSection(n),
 			taskRefSection(n, v.RefWrites),
 			taskLocalCommentsLabel(n),
@@ -1829,6 +1830,40 @@ func taskCommentForm(id int64) g.Node {
 			Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-s2 px-3 py-2 text-xs font-medium text-fg ring-1 ring-inset ring-edge transition hover:bg-s3"),
 			hx("hx-disabled-elt", "this"),
 			g.Text("Comment"),
+		),
+	)
+}
+
+// taskAttachForm is the task page's "Add file": one or more files onto the
+// task (POST /tasks/{id}/attachments, multipart), swapping the refreshed card
+// in place as the comment form does. The create form's caps, said in words.
+func taskAttachForm(id int64) g.Node {
+	ids := strconv.FormatInt(id, 10)
+	return Form(
+		g.Attr("data-task-attach", ""),
+		hx("hx-post", "/tasks/"+ids+"/attachments"),
+		hx("hx-encoding", "multipart/form-data"),
+		hx("hx-target", "#task-"+ids),
+		hx("hx-swap", "morph:outerHTML"),
+		Class("flex flex-wrap items-center gap-2"),
+		Label(
+			For("task-attach-"+ids),
+			Class("text-xs text-muted"),
+			g.Text("Add a file (up to 10 MiB each)"),
+		),
+		Input(
+			ID("task-attach-"+ids),
+			Type("file"),
+			Name("file"),
+			g.Attr("multiple", ""),
+			Required(),
+			Class("min-w-0 max-w-full text-xs text-fg2"),
+		),
+		Button(
+			Type("submit"),
+			Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-s2 px-3 py-2 text-xs font-medium text-fg ring-1 ring-inset ring-edge transition hover:bg-s3"),
+			hx("hx-disabled-elt", "this"),
+			g.Text("Add file"),
 		),
 	)
 }

@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,6 +99,33 @@ func (w *outboundWorld) taskRowOf(id int64) taskRow {
 		w.t.Fatalf("task %d: %v", id, err)
 	}
 	return r
+}
+
+// addFile puts a file on task id through the owner's REAL "Add file" (POST
+// /tasks/{id}/attachments, user 1's browser session), and answers the
+// stored attachment's id.
+func (w *outboundWorld) addFile(id int64, name, ctype string, data []byte) int64 {
+	w.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Disposition", `form-data; name="file"; filename="`+name+`"`)
+	h.Set("Content-Type", ctype)
+	part, _ := mw.CreatePart(h)
+	_, _ = part.Write(data)
+	_ = mw.Close()
+	rec := w.do("POST", "/tasks/"+strconv.FormatInt(id, 10)+"/attachments", buf.String(), func(r *http.Request) {
+		w.operatorForm(r)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+	})
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("Add file %s to task %d: %d %.300s", name, id, rec.Code, rec.Body)
+	}
+	var att int64
+	if err := w.f.pool.QueryRow(authz.System(context.Background()), `SELECT max(id) FROM note_attachments WHERE note_id = $1 AND filename = $2`, id, name).Scan(&att); err != nil {
+		w.t.Fatal(err)
+	}
+	return att
 }
 
 // ownerSession is user 1 signed in: the officer's owner on the board.
@@ -295,10 +326,7 @@ func TestAFinishedTaskWakesItsOfficerOncePerFinish(t *testing.T) {
 	w := officerTaskWorld(t, false)
 	item := w.workItem("officer-task-done")
 	done := w.fileTask(item, "officer-task-fixture done", "capture it").TaskID
-	if _, err := w.srv.ext.Notes.AddAttachment(ownerSession(), done, notes.Attachment{Filename: "capture-1.png", ContentType: "image/png",
-		SizeBytes: int64(len(outPNGBytes)), Data: outPNGBytes}); err != nil {
-		t.Fatal(err)
-	}
+	w.addFile(done, "capture-1.png", "image/png", outPNGBytes)
 	if got := w.taskDoneItems(done); len(got) != 0 {
 		t.Fatalf("before it is finished: %v; want no task.done item", got)
 	}
@@ -395,5 +423,55 @@ func TestABuiltinOfficersSessionPreAllowsItsTaskTools(t *testing.T) {
 	}
 	if !listed {
 		t.Fatal("the instance's MCP listing does not offer officer_task_create")
+	}
+}
+
+// TestAnOfficerReadsItsDismissedTaskAndCannotFileItAgain: a task its owner
+// dismissed is still readable to the officer that filed it — read only,
+// marked dismissed — never to another officer; and filing that same task
+// again is refused, while a different one files.
+func TestAnOfficerReadsItsDismissedTaskAndCannotFileItAgain(t *testing.T) {
+	w := officerTaskWorld(t, false)
+	item := w.workItem("officer-task-dismissed")
+	id := w.fileTask(item, "officer-task-fixture unwanted", "please do this").TaskID
+	if err := w.srv.dismissTask(ownerSession(), id); err != nil {
+		t.Fatal(err)
+	}
+	out := w.call("task_get", `{"id":`+strconv.FormatInt(id, 10)+`}`)
+	if !strings.HasPrefix(out, "Your owner DISMISSED this task (read only): they do not want it done. Do not file it again.\n") ||
+		!strings.Contains(out, "please do this") {
+		t.Fatalf("task_get on its dismissed task: %s", out)
+	}
+	if out := w.call("task_comment", `{"id":`+strconv.FormatInt(id, 10)+`,"body":"x"}`); out != toolErr("no such task: %d", id) {
+		t.Errorf("task_comment on its dismissed task: %s; want no such task (read only)", out)
+	}
+	var others int64
+	if err := w.f.pool.QueryRow(authz.System(context.Background()), `INSERT INTO notes (owner_id, title, body, created_by, deleted_at)
+		VALUES (1, 'officer-task-fixture others', 'b', 'officer:marketing:another', now()) RETURNING id`).Scan(&others); err != nil {
+		t.Fatal(err)
+	}
+	if out := w.call("task_get", `{"id":`+strconv.FormatInt(others, 10)+`}`); out != toolErr("no such task: %d", others) {
+		t.Errorf("task_get on another officer's dismissed task: %s; want no such task", out)
+	}
+	again := w.call("officer_task_create", taskCreateArgs(item, "officer-task-fixture unwanted", "please do this"))
+	if !isToolErr(again) || !strings.Contains(again, "your owner dismissed this same task") {
+		t.Fatalf("filing the dismissed task again: %s", again)
+	}
+	if r := w.fileTask(item, "officer-task-fixture different", "something else"); !r.Created {
+		t.Fatalf("control: a different task: %+v", r)
+	}
+}
+
+// TestAMergedAwayTaskWakesItsOfficerAsMerged: a merge retiring an officer's
+// task (the merge's writer) queues its task.done item with outcome "merged",
+// not "complete".
+func TestAMergedAwayTaskWakesItsOfficerAsMerged(t *testing.T) {
+	w := officerTaskWorld(t, false)
+	id := w.fileTask(w.workItem("officer-task-merged"), "officer-task-fixture merged", "merged away").TaskID
+	if _, err := w.srv.setNoteStatus(ownerSession(), writerTaskMerge, id, notes.StatusComplete); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.taskDoneItems(id); len(got) != 1 || got[0]["outcome"] != "merged" {
+		t.Fatalf("after the merge: %v; want one item, outcome merged", got)
 	}
 }

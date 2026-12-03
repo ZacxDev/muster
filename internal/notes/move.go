@@ -82,6 +82,10 @@ func askLive() string {
 		strings.Join(AskDeliveriesFinished, "', '") + "')))"
 }
 
+// OfficerTaskMoveRefusal is why a task an officer filed (CreatedByOfficer)
+// does not move: it is its officer's to follow up, on its owner's board.
+const OfficerTaskMoveRefusal = "an officer filed it, and follows it up on your board (it stays yours)"
+
 // MoveRefusal is one MoveRefusals entry: the sentence the refusal names, and
 // the SQL predicate over that table's row that makes it LIVE — refusing —
 // ("" for every row). A constant of this file, never input.
