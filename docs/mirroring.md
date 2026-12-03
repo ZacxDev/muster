@@ -165,19 +165,25 @@ What protects it (the phone sign-in's design,
 - **The code alone gets nothing.** The command also holds a 256-bit secret
   that it never prints; the token goes only to a request carrying that
   secret, so a code read off a screen or a shoulder cannot collect it.
-- **Once, and for 10 minutes.** A code is approved or denied once, its token
-  handed over once, and after 10 minutes it names nothing. Ctrl-C ends it at
-  once. With `-wait`, the command stops waiting and keeps the code; running
-  it again resumes the same code. An approved token is collected within 2
-  minutes past the code's 10; one nobody collects (the machine gave up, or
-  never came back) is revoked, never left live and unused.
+- **Once, and for 10 minutes.** A code is approved or denied once, an
+  approval mints one token, and after 10 minutes it names nothing. Ctrl-C
+  ends it at once. With `-wait`, the command stops waiting and keeps the
+  code; running it again resumes the same code. An approved token is
+  collected within 2 minutes past the code's 10; one nobody collects (the
+  machine gave up, or never came back) is revoked, never left live and
+  unused.
 - **One key per name.** A newer connection under a host name replaces the
   machine connected under it, so the approval refuses a name the owner
   already has a live key for: name the machine differently, or revoke the old
   key first. The check and the mint are one transaction under a lock per
-  (owner, name), so two approvals at once cannot both mint. A token is
-  handed only to a wait whose request is still open; if writing it fails, it
-  is revoked.
+  (owner, name), so two approvals at once cannot both mint.
+- **An answer sent is not an answer read.** The hub cannot tell that the
+  machine read the answer carrying its token (its `-wait` may run out just as
+  the owner approves, or a proxy may drop the reply), so until the code's
+  time and the 2 minutes are up, a wait carrying the same secret is handed
+  the same token again: the next run collects it instead of being told the
+  code was used. If writing the token fails, it waits for the machine's next
+  wait, and is revoked when the time is up if none comes.
 - **Throttled.** Starting a code is limited per address and overall, waiting
   on or cancelling an unknown secret per address, and typing codes that name
   nothing per owner. At most 100 codes wait at once, and at most 3 from one
