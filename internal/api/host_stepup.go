@@ -169,6 +169,7 @@ var hostStepUpExempt = map[string]string{
 	officers.ToolContactNote:      "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
 	officers.ToolEngagementByPost: "a host instance's own (hostOfficerMirrorTool); a read of counts",
 	officers.ToolPagePublish:      "a host instance's own (hostOfficerMirrorTool); its officer's own page, which notifies nobody and shares nothing",
+	officers.ToolTaskCreate:       "a host instance's own (hostOfficerMirrorTool); a task on its owner's board, which only the owner finishes",
 }
 
 // hostDecisionLabel is the confirmation card's asker label: how a card whose

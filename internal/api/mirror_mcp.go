@@ -449,6 +449,10 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 			if d.Name == officers.ToolPagePublish && !s.pagesOn() {
 				continue
 			}
+			// officer_task_create only while the tasks store is on
+			if d.Name == officers.ToolTaskCreate && !s.officerTasksOn() {
+				continue
+			}
 			out = append(out, d)
 		}
 		// And the agent connector tools, for a host officer that declares a

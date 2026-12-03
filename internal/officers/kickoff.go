@@ -51,6 +51,9 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if g.Contacts && ToolServed(o, caps, ToolContactGet) {
 		list = append(list, ContactTools...)
 	}
+	if ToolServed(o, caps, ToolTaskCreate) {
+		list = append(list, ToolTaskCreate)
+	}
 	tools := strings.Join(list, ", ")
 	ask := ""
 	if ToolServed(o, caps, ToolAskPerson) {
@@ -69,8 +72,37 @@ Start now:
 %[12]s`,
 		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
 		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
-		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + freshNote(o)
+		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps) + freshNote(o)
 }
+
+// taskNote tells a builtin officer what to do when its work needs something
+// only a person, or a machine with a shell, can do: file a task on its
+// owner's board (officer_task_create) rather than escalate that it cannot,
+// and how it follows the task up. Nothing for an officer not offered the
+// tool (an HQ officer, whose text the golden pins).
+func taskNote(o Officer, caps Capabilities) string {
+	if !ToolServed(o, caps, ToolTaskCreate) {
+		return ""
+	}
+	return fmt.Sprintf(`
+
+When your work needs something you cannot do yourself — something only a person can do, or only a machine with a shell (a terminal capture, a command run on a host, a screenshot of a desktop) — do not escalate that you cannot do it: file a task on your owner's board with %[1]s{item_id, title, body}. item_id is the item you are working (muster links it from the task); title says in a few plain words what you need done; body says, for a person who has not read the item, exactly what to do and why it unblocks your work. muster marks the task as yours and tells your owner. An identical task you already filed that is still open is answered instead of a second one; you may file at most %[2]d tasks a day and have at most %[3]d open. Then finish the item as your charter says (it may be waiting on the task). Your own tasks — only the ones you filed — you may list, read and comment on with %[4]s; you cannot mark one complete: your owner does. When one of them is complete, or dismissed, muster queues you a %[5]s item carrying the task's id, how it finished and its files, so you pick the blocked work back up from there.`,
+		ToolTaskCreate, MaxOfficerTasksPerDay, MaxOpenOfficerTasks, strings.Join(OwnTaskTools, ", "), TaskDoneKind)
+}
+
+// The officer-task caps (enforced by internal/officers/builtin's
+// OfficerTaskLedger, which reads these) and the item muster queues an
+// officer when a task it filed is finished.
+const (
+	// MaxOfficerTasksPerDay bounds the tasks one officer files in any 24
+	// hours (dismissed ones included: a task counts when it is filed).
+	MaxOfficerTasksPerDay = 5
+	// MaxOpenOfficerTasks bounds one officer's tasks still open (not
+	// complete, not dismissed).
+	MaxOpenOfficerTasks = 10
+	// TaskDoneKind is the item's kind (builtin.EnqueueTaskDone).
+	TaskDoneKind = "task.done"
+)
 
 // chatOnlyKickoff is the first message of a chat-only instance (Officer.
 // ChatOnly: numbered past max_instances, started for chats): its primary
@@ -499,7 +531,24 @@ const (
 	// Offered to EVERY officer (ToolOffered), host officers included; muster
 	// serves it (its pages store), never the backend.
 	ToolPagePublish = "officer_page_publish"
+	// ToolTaskCreate files a TASK on the officer's owner's board (internal/api
+	// officer_task_create.go): what the officer needs done that only a person,
+	// or a machine with a shell, can do — instead of escalating that it
+	// cannot. The task is marked as the officer's (notes.CreatedByOfficer) and
+	// links the item it came from; the officer then lists, reads and comments
+	// on its OWN tasks with tasks_list, task_get and task_comment, and muster
+	// queues it a task.done item when one is finished. Bounded per officer
+	// (builtin.MaxOfficerTasksPerDay, MaxOpenOfficerTasks). Offered to a
+	// BUILTIN officer only (ToolOffered), host officers included; muster
+	// serves it (its tasks store), never the backend.
+	ToolTaskCreate = "officer_task_create"
 )
+
+// OwnTaskTools are the all-agents task tools an officer reads and comments
+// on its OWN tasks with (the tasks it filed with officer_task_create):
+// internal/api's taskScopeOf gives an officer instance exactly those. Named
+// here because this package does not import the API.
+var OwnTaskTools = []string{"tasks_list", "task_get", "task_comment"}
 
 // ContactTools are the four contact tools (ToolContactGet …).
 var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost}
@@ -530,6 +579,8 @@ var hostTools = map[string]bool{
 	// officer_page_publish: the officer's own page, in muster's pages store,
 	// found by the officer whatever instance calls.
 	ToolPagePublish: true,
+	// officer_task_create: a task on its owner's board, as on pods.
+	ToolTaskCreate: true,
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -619,6 +670,11 @@ func ToolOffered(o Officer, tool string) bool {
 	case ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost:
 		// 🔴 A BUILTIN OFFICER'S ONLY: the people are in muster's store; the
 		// type grant (contacts) is read at call time.
+		return o.IsBuiltin()
+	case ToolTaskCreate:
+		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
+		// host): the task goes on its owner's board in muster. An HQ
+		// officer's outward actions are HQ's.
 		return o.IsBuiltin()
 	case ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop:
 		// 🔴 A BUILTIN OFFICER'S ONLY: its state is muster's store. A host

@@ -510,6 +510,10 @@ func hostInstanceTool(name string) bool {
 	switch name {
 	case attentionAskTool, attentionWaitTool, attentionCancelTool, officers.ToolPagePublish:
 		return true
+	case tasksListTool, taskGetTool, taskCommentTool, taskSetStatusTool:
+		// the officer's OWN tasks (taskScopeOf: the tasks it filed with
+		// officer_task_create), called as the instance (toolHostOfficerInstance)
+		return true
 	}
 	return isOfficerTool(name) || isAgentConnectorTool(name)
 }
@@ -577,8 +581,23 @@ func (s *Server) toolHostOfficerInstance(ctx context.Context, a agents.Agent, c 
 	if isAgentConnectorTool(name) {
 		return s.hostConnectorTool(ctx, a, name, arguments)
 	}
+	if isTaskTool(name) {
+		// 🔴 A TASK TOOL IS CALLED AS THE INSTANCE'S AGENT ROW, never as the
+		// mirrored session the host lists: its scope is then its officer's
+		// own tasks (taskScopeOf), not the tasks the host's session created.
+		c = callerOfAgent(a)
+	}
 	text, _ := s.dispatchCallerTool(ctx, c, name, arguments)
 	return text
+}
+
+// isTaskTool reports whether name is one of the all-agents task tools.
+func isTaskTool(name string) bool {
+	switch name {
+	case tasksListTool, taskGetTool, taskCommentTool, taskSetStatusTool:
+		return true
+	}
+	return false
 }
 
 // hostConnectorTool is an agent connector tool for host instance a, with the

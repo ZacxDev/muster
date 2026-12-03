@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/taskstatus"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
@@ -1416,8 +1417,19 @@ func (s *Server) dismissTask(ctx context.Context, id int64) error {
 			linkedAgentID = 0
 		}
 	}
+	// A task an officer filed is read first: its dismissal finishes it, and
+	// its officer is queued a task.done item (officer_task_create.go).
+	var officerTask *notes.Note
+	if s.officerStore != nil {
+		if n, err := s.ext.Notes.Get(ctx, id); err == nil && notes.OfficerOf(n.CreatedBy) != "" {
+			officerTask = &n
+		}
+	}
 	if err := s.ext.Notes.SoftDelete(ctx, id); err != nil {
 		return err
+	}
+	if officerTask != nil {
+		s.officerTaskFinished(ctx, *officerTask, builtin.TaskOutcomeDismissed)
 	}
 	if linkedAgentID != 0 && s.ext.Provisioner != nil {
 		opCtx := context.WithoutCancel(ctx) // keeps the principal; see Provisioner

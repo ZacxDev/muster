@@ -777,6 +777,45 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    the set holds, and otherwise it waits for the owner like any draft. The
    officer never chooses or changes the content.
 
+### When it needs a person or a shell (`officer_task_create`)
+
+A built-in officer has no shell, no host and no browser. When its work needs
+something only a person can do — or only a machine with a shell, such as a
+terminal capture or a command run on a host — it **files a task** on its
+owner's board instead of escalating, again and again, that it cannot:
+
+- `officer_task_create{item_id, title, body}` files an ordinary task on the
+  officer's owner's board (a team's board for a team officer). `item_id` is
+  the item it is working; `title` (at most 120 characters, one line) and
+  `body` (at most 8 KiB) are the officer's own plain words. muster appends a
+  line naming the officer, the item and a link to its page, tags the task
+  `officer`, marks it as the officer's (`notes.created_by` =
+  `officer:<id>`), notifies the owner as for any new task, and writes an
+  audit row (`officer.task.filed`, naming the instance that filed it).
+- **Bounded per officer:** at most 5 tasks filed in any 24 hours and 10 still
+  open (not complete, not dismissed); a filing past either is refused. An
+  identical task (the same title and words) the officer filed that is still
+  open is answered instead of a second one. Every filing of one officer is
+  serialised, so neither cap can be raced past.
+- **Its own tasks only:** an officer's `tasks_list`, `task_get`,
+  `task_comment` and `task_set_status` reach exactly the tasks it filed —
+  never another task of its owner's, nor another officer's (each answers
+  "no such task", as for a task that does not exist). Like every agent, it
+  can never set a task complete, nor change one that is: its owner does.
+- **Woken when it is finished:** when one of its tasks is marked
+  **complete** (by anyone, from any door) or **dismissed** from the board
+  (the board, the API, or the idle-task reaper), muster queues the officer
+  ONE `task.done` item ("A task it asked for is finished") carrying the
+  task's id, the outcome (`complete` or `dismissed`), the item it was filed
+  for, and its files (id, name, type and size — no task text: the officer
+  reads the task with `task_get`). One per task, ever: re-opening and
+  finishing it again queues nothing more. *Ready for review* does not count:
+  that is an agent saying its work is done, which the owner may still send
+  back.
+
+Every built-in officer is offered the tool and told, in its first message,
+to use it for such work; its charter says what to do with a `task.done` item.
+
 ### People and outreach
 
 A plugin bound to the officer can report **engagement** with its owner's

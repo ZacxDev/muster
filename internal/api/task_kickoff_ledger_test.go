@@ -102,6 +102,9 @@ var expectedTaskTextReaders = map[string]string{
 	"notifyTaskCommented":   "a push to the owner's phone about a new comment, shown to a person",
 	"flowTaskOptions":       "the /flows \"Post the result on\" picker: titles shown to a person as <option>s; only the id is submitted",
 	"morningTasksChanged":   "the morning report's task titles: stored for, and drawn escaped on, the owner's own page; never sent to an agent",
+	"officerTaskCreate":     "files the officer's OWN words as a task (its title is the dedupe key); answers the officer only the task's id and status",
+	"auditOfficerTask":      "the officer task's title in the owner's audit_log row; never sent to an agent",
+	"officerTaskFinished":   "reads only muster's own footer for the item number (officerTaskItem); the task.done item carries ids and file metadata, no task text",
 }
 
 // expectedKickoffBuilders is every unit that calls a kickoff helper: the

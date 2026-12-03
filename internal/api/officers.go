@@ -1569,11 +1569,20 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 	}
 	var allow []string
 	for _, d := range officerToolDefs() {
-		// officer_page_publish only while pages are on, as it is listed
-		// (toolsFor)
-		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) {
+		// officer_page_publish only while pages are on, and
+		// officer_task_create only while the tasks store is, as they are
+		// listed (toolsFor)
+		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) &&
+			(d.Name != officers.ToolTaskCreate || s.officerTasksOn()) {
 			allow = append(allow, d.Name)
 		}
+	}
+	// The officer's OWN tasks' tools (tasks_list, task_get, task_comment:
+	// officers.OwnTaskTools), beside officer_task_create: its task scope is
+	// the tasks it filed (taskScopeOf). Only where they work — the attention
+	// store serves them (dispatchCallerTool).
+	if s.officerToolServed(o, officers.ToolTaskCreate) && s.officerTasksOn() && s.attentionToolsOn() {
+		allow = append(allow, officers.OwnTaskTools...)
 	}
 	if s.ext.Connectors != nil {
 		for _, d := range connectorToolDefs() {
@@ -1719,7 +1728,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
 	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
-	return append(append(defs, ownStateToolDefs()...), officerPageToolDef())
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -2108,6 +2117,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
 	case officers.ToolPagePublish:
 		return s.officerPagePublish(ctx, a, o, arguments), true // officer_page.go
+	case officers.ToolTaskCreate:
+		return s.officerTaskCreate(ctx, a, o, arguments), true // officer_task_create.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is

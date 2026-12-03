@@ -98,8 +98,8 @@ func TestAHostOfficerIsOfferedTheQueueToolsAndAskOnly(t *testing.T) {
 	want := map[string]bool{officers.ToolBrief: true, officers.ToolItems: true, officers.ToolClaim: true, officers.ToolHeartbeat: true,
 		officers.ToolComplete: true, officers.ToolRelease: true, officers.ToolAskPerson: true, officers.ToolPostDraft: true,
 		officers.ToolContentDue: true, officers.ToolContactGet: true, officers.ToolContactsList: true, officers.ToolContactNote: true,
-		officers.ToolEngagementByPost: true, officers.ToolPagePublish: true}
-	all := []string{officers.ToolBrief, officers.ToolItems, officers.ToolClaim, officers.ToolHeartbeat, officers.ToolComplete, officers.ToolRelease,
+		officers.ToolEngagementByPost: true, officers.ToolPagePublish: true, officers.ToolTaskCreate: true}
+	all := []string{officers.ToolTaskCreate, officers.ToolBrief, officers.ToolItems, officers.ToolClaim, officers.ToolHeartbeat, officers.ToolComplete, officers.ToolRelease,
 		officers.ToolAskPerson, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote,
 		officers.ToolEngagementByPost, officers.ToolPagePublish, officers.ToolObsQueries, officers.ToolObsQuery, officers.ToolObsRaw, officers.ToolKubeRead,
 		officers.ToolMergePR, officers.ToolTaskList, officers.ToolGapTask, officers.ToolRolloutEvidenceAttach, officers.ToolReleaseEvaluation}

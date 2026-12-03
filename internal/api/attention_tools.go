@@ -55,8 +55,9 @@ import (
 //
 // 🔴 THE TASK TOOLS ARE THE CALLER'S OWN TASKS (operator decision "own task +
 // its tasks"): a worker's dispatched task (its NoteID); the chief, the owner's
-// whole board. (No agent can create a task, so there are no "tasks it
-// created" for a dispatched agent.) Every other task answers "no
+// whole board; a builtin officer's instance, the tasks its officer filed with
+// officer_task_create (officer_task_create.go: the tasks it creates are its
+// own). Every other task answers "no
 // such task" — the same words as an id that does not exist, so nothing says
 // whether it does. No agent may set a task complete, nor move one out of
 // complete (agentStatusRefusal).
@@ -342,7 +343,7 @@ func taskToolDefs() []agents.ToolDef {
 	id := intProp("The task's id.", 1, 1<<53)
 	return []agents.ToolDef{
 		{Type: "function", Name: tasksListTool,
-			Description: "List your tasks — a dispatched agent: the one it was dispatched for; a mirrored Claude Code session: the ones it created with `muster task create`; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
+			Description: "List your tasks — a dispatched agent: the one it was dispatched for; a mirrored Claude Code session: the ones it created with `muster task create`; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
 			Parameters: objSchema(map[string]any{
 				"status": map[string]any{"type": "string", "enum": taskstatus.All(), "description": "Only tasks in this status."},
 			})},
@@ -799,7 +800,8 @@ type taskScope struct {
 
 func (sc taskScope) has(id int64) bool { return sc.all || sc.ids[id] }
 
-// taskScopeOf is c's task scope: the chief's whole board; a dispatched
+// taskScopeOf is c's task scope: the chief's whole board; a builtin officer
+// instance's, the tasks its officer filed (officerTaskScope); a dispatched
 // agent's own task (its NoteID); a mirrored Claude Code session's
 // (mirror_mcp.go), the tasks that session created (its task_sessions link of
 // role "created", which the CLI's task-create records from the session's id);
@@ -834,6 +836,12 @@ func (s *Server) taskScopeOf(ctx context.Context, c toolCaller) (taskScope, erro
 			s.logger.Printf("tasks tool: scope: host dispatch of %s: %v", c.asker.MirrorHost, err)
 		}
 		return sc, nil
+	}
+	// 🔴 AN OFFICER INSTANCE'S OWN TASKS ARE THE TASKS ITS OFFICER FILED
+	// (officer_task_create.go): every instance of the officer shares them, and
+	// it touches no other task — never its owner's whole board.
+	if o, _, ok := s.officerOf(*c.agent); ok {
+		return s.officerTaskScope(ctx, o)
 	}
 	if s.isChiefAgent(ctx, *c.agent) {
 		return taskScope{all: true}, nil

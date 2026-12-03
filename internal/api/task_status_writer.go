@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 )
 
 // ---------------------------------------------------------------------------
@@ -152,6 +153,11 @@ func (s *Server) setNoteStatus(ctx context.Context, writer statusWriter, id int6
 	if prev, ok := previous(); err == nil && writer != writerPluginReference &&
 		status == notes.StatusComplete && ok && prev != notes.StatusComplete {
 		s.stopChiefAgentOnComplete(ctx, n)
+	}
+	// A task an officer filed, complete: its officer's task.done item
+	// (officer_task_create.go), whoever completed it — once per task.
+	if prev, ok := previous(); err == nil && status == notes.StatusComplete && ok && prev != notes.StatusComplete {
+		s.officerTaskFinished(ctx, n, builtin.TaskOutcomeComplete)
 	}
 	if prev, ok := previous(); err == nil && writer == writerPluginReference && ok && prev != status {
 		// A snapshot moved a reference: was it one of the queued writes landing
