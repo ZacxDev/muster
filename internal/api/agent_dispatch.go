@@ -704,7 +704,10 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	// (owner_asked, verified now and again under the reservation's lock), or
 	// their tap on an approval card this request_key holds.
 	typed := false
-	if in.OwnerAsked {
+	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B,
+	// officer_task_handoff.go): owner_asked never counts on it.
+	officerCard := s.officerTaskCard(ctx, a, in.TaskID)
+	if in.OwnerAsked && !officerCard {
 		_, why := s.dispatchTurnFor(ctx, a)
 		typed = why == ""
 	}
@@ -763,6 +766,14 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			}
 			needCard = true
 		}
+	}
+	// An officer's task: the card, always — not the owner's verbatim answer,
+	// not their typed turn. With no request_key no card can be raised.
+	if officerCard && !byTap {
+		if in.RequestKey == "" {
+			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
+		}
+		needCard = true
 	}
 	// A team's task with no counting typed turn and no request_key: no card
 	// can be raised, so nothing starts (after ownerAnswer, whose sentence for
@@ -830,7 +841,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		}
 		cardTask = n
 		if notes.IsGated(n.Tags) {
-			if !in.OwnerAsked || byTap {
+			if !in.OwnerAsked || byTap || officerCard {
 				return refuse(fmt.Sprintf(agentDispatchApproveGated, in.TaskID))
 			}
 			// owner_asked on a gated task: verifyGateRelease answers, as always.

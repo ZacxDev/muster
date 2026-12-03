@@ -840,7 +840,10 @@ officer may hand it to its owner's **chief**:
   session: muster's own words (which officer, which task, what to do), then,
   fenced as data, the task's title and the officer's why. While the chief is
   busy or stopped it stays due, and the attention sweep puts it once the
-  chief can take a turn (for up to 7 days).
+  chief can take a turn (for up to 7 days). The sweep pages fairly — at most
+  3 of one owner's hand-offs a pass, every owner's first before any second —
+  and gives up (retires) one whose task is no longer open or that is older
+  than 7 days, so stuck hand-offs never hold up another owner's.
 - The chief is told that **a person must approve** any agent it starts: when
   the task needs a shell or a host it proposes a dispatch with
   `agent_dispatch` on the task, which — outside a turn the owner typed —
@@ -850,6 +853,10 @@ officer may hand it to its owner's **chief**:
   task is unclear it puts it to the owner instead (`task_route_attention`).
   Every limit on the chief's starts (the owner's opt-in, the caps) applies
   unchanged.
+- **A task an officer filed always goes to the card.** `agent_dispatch` on
+  it raises the approval card even in a message the owner typed: neither
+  `owner_asked` nor the owner's own answer on the task starts it, and
+  without a `request_key` it is refused.
 
 ### People and outreach
 

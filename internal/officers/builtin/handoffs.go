@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 )
@@ -146,17 +147,31 @@ func (s *Store) RecordHandoff(ctx context.Context, h Handoff) (Handoff, error) {
 	return out, tx.Commit(ctx)
 }
 
-// HandoffByID is owner's hand-off id (pgx.ErrNoRows for none ctx may read).
-func (s *Store) HandoffByID(ctx context.Context, owner, id int64) (Handoff, error) {
-	return scanHandoff(s.pool.QueryRow(ctx, `SELECT `+handoffCols+` FROM officer_task_handoffs WHERE id = $1 AND owner_id = $2`, id, owner))
-}
+// MaxDueHandoffsPerOwner bounds one owner's hand-offs in one sweep's page,
+// so an owner whose chief cannot take a turn never starves another's.
+const MaxDueHandoffsPerOwner = 3
 
-// HandoffsDue is every owner's hand-offs not yet put to their chief, made in
-// the last HandoffDueWithin, oldest first, at most limit: the sweep's retry
-// list. Read with every owner's scope (ctx: the system principal).
+// HandoffsDue is the sweep's retry page: first every undeliverable hand-off
+// is RETIRED (retired_at; never put to the chief) — older than
+// HandoffDueWithin, or whose task is no longer live and open (dismissed,
+// complete, gone) — then the hand-offs not yet put to their chief, at most
+// MaxDueHandoffsPerOwner per owner and limit in all, every owner's first
+// before any owner's second (fair: one owner's stuck rows never fill the
+// page). Every owner's rows, so it runs with the SYSTEM scope (authz.System,
+// ledgered in internal/authz): each is then put as its own owner.
 func (s *Store) HandoffsDue(ctx context.Context, limit int) ([]Handoff, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+handoffCols+` FROM officer_task_handoffs
-		WHERE chief_turn_at IS NULL AND created_at > now() - make_interval(secs => $2) ORDER BY id LIMIT $1`, limit, HandoffDueWithin.Seconds())
+	sys := authz.System(ctx)
+	if _, err := s.pool.Exec(sys, `UPDATE officer_task_handoffs h SET retired_at = now()
+		WHERE chief_turn_at IS NULL AND retired_at IS NULL
+		  AND (created_at <= now() - make_interval(secs => $1)
+		       OR NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = h.task_id AND n.owner_id = h.owner_id
+		                      AND n.deleted_at IS NULL AND n.status <> 'complete'))`, HandoffDueWithin.Seconds()); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(sys, `SELECT `+handoffCols+` FROM (
+			SELECT `+handoffCols+`, row_number() OVER (PARTITION BY owner_id ORDER BY id) AS rn
+			FROM officer_task_handoffs WHERE chief_turn_at IS NULL AND retired_at IS NULL) d
+		WHERE rn <= $1 ORDER BY rn, id LIMIT $2`, MaxDueHandoffsPerOwner, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -173,9 +188,14 @@ func (s *Store) HandoffsDue(ctx context.Context, limit int) ([]Handoff, error) {
 }
 
 // MarkHandoffTurn takes hand-off id's ONE turn: true when this call stamped
-// chief_turn_at (it was not put before), false when it already was.
+// chief_turn_at — it was not put before, is not retired, is within
+// HandoffDueWithin, and its task is still live and open (re-checked here, as
+// MarkQuestionTurn re-checks its ask) — false otherwise.
 func (s *Store) MarkHandoffTurn(ctx context.Context, id int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE officer_task_handoffs SET chief_turn_at = now() WHERE id = $1 AND chief_turn_at IS NULL`, id)
+	tag, err := s.pool.Exec(ctx, `UPDATE officer_task_handoffs h SET chief_turn_at = now()
+		WHERE id = $1 AND chief_turn_at IS NULL AND retired_at IS NULL AND created_at > now() - make_interval(secs => $2)
+		  AND EXISTS (SELECT 1 FROM notes n WHERE n.id = h.task_id AND n.owner_id = h.owner_id
+		              AND n.deleted_at IS NULL AND n.status <> 'complete')`, id, HandoffDueWithin.Seconds())
 	if err != nil {
 		return false, err
 	}

@@ -165,7 +165,7 @@ func (s *Server) putDueHandoffs(ctx context.Context) {
 	if s.officerStore == nil || s.ext.Notes == nil || s.ext.Agents == nil {
 		return
 	}
-	due, err := s.officerStore.HandoffsDue(authz.System(ctx), attentionDeliveryBatch)
+	due, err := s.officerStore.HandoffsDue(ctx, attentionDeliveryBatch)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			s.logger.Printf("officers: hand-offs due: %v", err)

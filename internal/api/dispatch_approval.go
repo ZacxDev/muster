@@ -118,6 +118,24 @@ const (
 	approvalCardsPerHour = 6
 )
 
+// agentDispatchOfficerTaskKey refuses a dispatch on an officer's task with no
+// request_key: it starts only from the owner's approval card.
+const agentDispatchOfficerTaskKey = "task %d was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed. " +
+	"Call again with a request_key, and muster asks them on the card"
+
+// officerTaskCard reports whether task id, one of a's owner's, is one a
+// built-in officer filed (notes.CreatedByOfficer): agent_dispatch on it
+// ALWAYS raises the owner's approval card (operator decision B, on #1217) —
+// owner_asked and a typed turn never start it, nor does the owner's verbatim
+// answer. False for no task, or one a cannot read.
+func (s *Server) officerTaskCard(ctx context.Context, a agents.Agent, id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	n, ok := s.ownersTask(ctx, a, id)
+	return ok && notes.OfficerOf(n.CreatedBy) != ""
+}
+
 // errApprovalNeeded is a reservation check's answer for a request the owner
 // must approve on a card: every other check passed, nothing is reserved, and
 // the caller files the card. 🔴 THE CARD COMES AFTER THE RESERVATION'S OWN

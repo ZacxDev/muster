@@ -842,10 +842,13 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		typedMsg agents.ChatMessage
 		typedWhy string
 	)
-	if in.OwnerAsked {
+	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B):
+	// owner_asked never counts on it (officerTaskCard).
+	officerCard := s.officerTaskCard(ctx, a, in.TaskID)
+	if in.OwnerAsked && !officerCard {
 		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
 	}
-	typed := in.OwnerAsked && typedWhy == ""
+	typed := in.OwnerAsked && typedWhy == "" && !officerCard
 	// A blank (or "?") repository is the approval card's to choose — outside
 	// the owner's typed turn only: in it, it is refused as it always was.
 	repoBlank := !typed && repoBlankOf(effective)

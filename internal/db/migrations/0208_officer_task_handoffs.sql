@@ -11,7 +11,8 @@
 --       attention sweep retries a row whose turn has not been put while the
 --       chief is busy, stopped or absent. Nothing here starts anything: the
 --       chief's agent_dispatch raises its approval card, and only the owner's
---       tap starts an agent.
+--       tap starts an agent. retired_at is when the sweep gave a row up,
+--       undelivered (older than 7 days, or its task no longer open).
 --
 --   owner_id is the officer's OWNER, which is the task's owner (a person, or
 --   a team for a team officer). UNIQUE (owner_id, task_id): a task is handed
@@ -44,11 +45,14 @@ CREATE TABLE IF NOT EXISTS public.officer_task_handoffs (
     why           TEXT        NOT NULL CHECK (char_length(why) BETWEEN 1 AND 500),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     chief_turn_at TIMESTAMPTZ,
+    -- When the sweep gave it up, never put to the chief: older than 7 days,
+    -- or its task no longer live and open.
+    retired_at    TIMESTAMPTZ,
     UNIQUE (owner_id, task_id)
 );
 
 CREATE INDEX IF NOT EXISTS officer_task_handoffs_due
-    ON public.officer_task_handoffs (created_at) WHERE chief_turn_at IS NULL;
+    ON public.officer_task_handoffs (owner_id, id) WHERE chief_turn_at IS NULL AND retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS officer_task_handoffs_officer_day
     ON public.officer_task_handoffs (owner_id, officer, created_at);
 
