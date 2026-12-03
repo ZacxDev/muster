@@ -77,6 +77,7 @@ import (
 	"github.com/ZacxDev/muster/internal/consumerusage"
 	"github.com/ZacxDev/muster/internal/credentials"
 	"github.com/ZacxDev/muster/internal/db"
+	"github.com/ZacxDev/muster/internal/demoseed"
 	"github.com/ZacxDev/muster/internal/devices"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
@@ -213,6 +214,13 @@ func Main(args []string) int {
 	// database and no configuration.
 	if len(args) > 0 && args[0] == "vapid" {
 		return runVAPIDCLI(args[1:], os.Stdout, os.Stderr)
+	}
+	// `muster server demo-seed reset|ensure|ask` (internal/demoseed,
+	// docs/demo.md): a public demo's invented content, run by an operator's
+	// CronJob from this image. It refuses any database not named …_demo and
+	// any run without MUSTER_DEMO_SEED_KEY, before it connects.
+	if len(args) > 0 && args[0] == "demo-seed" {
+		return demoseed.Main(args[1:], getenv, os.Stdout, os.Stderr)
 	}
 	logger := log.New(os.Stdout, "", log.LstdFlags|log.LUTC)
 

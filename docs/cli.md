@@ -401,7 +401,9 @@ input, and reopens its first-factor tier:
 [the recovery for a sole admin who lost every factor](auth.md#adding-a-passkey)),
 `app install|rotate|uninstall|list` ([server apps](plugins.md#server-apps)),
 `app install … --link-to <id>` and `app unlink <id>`
-([linked server apps](plugins.md#linked-server-apps)).
+([linked server apps](plugins.md#linked-server-apps)),
+`demo-seed reset|ensure|ask` (a public demo's invented content; it refuses any
+database not named `…_demo`: [demo.md](demo.md)).
 
 The copy of the CLI muster serves to its agents (`/agent-cli/muster`,
 `GET /agent/muster`) is built with `-tags muster_client_only`: the client

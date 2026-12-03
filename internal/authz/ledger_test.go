@@ -410,6 +410,13 @@ var (
 		// helper. It deletes rows past 30 days, by age only, across every
 		// owner (askattempt.PG.Prune), and returns only a count.
 		"internal/askattempt.sys",
+		// The public demo's seed (`muster server demo-seed`, internal/demoseed):
+		// its one helper reads which persons exist, which have demo content and
+		// which have a question open, across every owner, and hands on only
+		// user ids, roles and agent names. Every row it writes is written as
+		// that user (withPrincipalLedger's demoseed.asUser). It refuses any
+		// database not named …_demo and any run without its seed key.
+		"internal/demoseed.sys",
 	}
 	// operatorLedger: work done as the OPERATOR (user 1) with no request —
 	// the boot-time GitHub connect of the operator's own static token, and the
@@ -481,6 +488,13 @@ var (
 		// under that user. A fixture command, never linked into a binary, and
 		// it refuses any database not ending in _e2e.
 		"e2e/stepupfix.run",
+		// The public demo's seed (internal/demoseed): each person's demo
+		// tasks, agents and transcripts are written through the real stores AS
+		// that person (authz.ViaSession, their own role), so row-level security
+		// files every row under them as their own session would. Run only by an
+		// operator (`muster server demo-seed`), and it refuses any database not
+		// named …_demo and any run without its seed key.
+		"internal/demoseed.asUser",
 		"internal/api.(*Server).admit",
 		"internal/api.(*Server).queuedPrincipal",
 		// The session focus refresher (internal/focus): each owner's sessions
