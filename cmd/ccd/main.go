@@ -196,6 +196,7 @@ func newLaneSet(getenv func(string) string, maxLanes int, newTerm func(target st
 		bin: bin, configDir: configDir, workspace: workspace, max: maxLanes,
 		startTimeout: laneStartTimeout, now: time.Now,
 		set: map[string]*lane{}, jobBypass: bypass,
+		llmRouted: getenv("CCD_LLM_ROUTE") == "muster",
 	}, nil
 }
 

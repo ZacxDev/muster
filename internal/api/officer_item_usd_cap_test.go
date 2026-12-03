@@ -170,9 +170,11 @@ func TestAChatLanesModelRequestIsNotChargedToTheHeldItem(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		r.llmAs(r1, 0.40)
 	}
+	done := r.s.officerRT.laneTurns.begin(r1.ID, key) // the lane's chat turn is in flight
 	if w := r.llmAsLane(r1, 0.40, key, "fixture-lane-secret-77"); w.Code != http.StatusOK {
 		t.Fatalf("r1's chat lane with the item over its cap: %d %s, want served", w.Code, w.Body)
 	}
+	done()
 	if st := r.hq.Item(item).Status; st != "claimed" {
 		t.Fatalf("a chat lane's request left the item %q, want still claimed (not escalated by a chat turn)", st)
 	}
@@ -181,5 +183,62 @@ func TestAChatLanesModelRequestIsNotChargedToTheHeldItem(t *testing.T) {
 	}
 	if w := r.llmAs(r1, 0.40); w.Code != http.StatusBadRequest || r.hq.Item(item).Status != "escalated" {
 		t.Fatalf("r1's primary request: %d, item %q; want refused and the item escalated", w.Code, r.hq.Item(item).Status)
+	}
+}
+
+// usdCapLaneRig is r1 holding an item at $1.20 of its $1.00 cap, with chat
+// lane key laneKey's secret recorded for r1 and laneKey2's for r2.
+func usdCapLaneRig(t *testing.T) (*itemCostRig, agents.Agent, agents.Agent, string) {
+	t.Helper()
+	r := newItemCostRigWith(t, usdCapFields)
+	r1, r2 := r.agent(t, costRoutine+"1"), r.agent(t, costRoutine+"2")
+	r.store.mu.Lock()
+	r.store.laneSecrets = map[string]string{
+		strconv.FormatInt(r1.ID, 10) + " " + officers.ChatSessionKey("c-71"): "fixture-lane-secret-r1",
+		strconv.FormatInt(r2.ID, 10) + " " + officers.ChatSessionKey("c-72"): "fixture-lane-secret-r2",
+	}
+	r.store.mu.Unlock()
+	item := r.hq.AddTieredItem(costOff, "gpu.check", "node-usd-forge", officers.TierRoutine)
+	r.claim(t, r1, item)
+	for i := 0; i < 3; i++ {
+		r.llmAs(r1, 0.40)
+	}
+	return r, r1, r2, item
+}
+
+// TestAVerifiedLaneHeaderWithNoTurnInFlightIsChargedToTheItem: r1 sends its
+// own chat lane's key and correct secret, but that lane has no turn in flight
+// (a forged lane request from the pod's primary). It is the primary's: charged
+// to r1's item, so refused at the cap, and the item escalated.
+func TestAVerifiedLaneHeaderWithNoTurnInFlightIsChargedToTheItem(t *testing.T) {
+	r, r1, _, item := usdCapLaneRig(t)
+	w := r.llmAsLane(r1, 0.40, officers.ChatSessionKey("c-71"), "fixture-lane-secret-r1")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "max_usd_per_item") {
+		t.Fatalf("a lane header with no lane turn in flight: %d %s, want the item cap's 400 (charged as the primary)", w.Code, w.Body)
+	}
+	if st := r.hq.Item(item).Status; st != "escalated" {
+		t.Fatalf("the item is %q, want escalated: the request was the primary's", st)
+	}
+}
+
+// TestTheLLMRouteReadsLaneHeadersAsMCPDoes: each case while r1's own lane
+// c-71 HAS a turn in flight, so only the header's validity decides.
+//   - a session key that is not an officer chat lane's: IGNORED (the
+//     request is the primary's: charged, refused at the cap);
+//   - another agent's lane key, even with that agent's secret: 403;
+//   - r1's lane key with no secret: 403.
+func TestTheLLMRouteReadsLaneHeadersAsMCPDoes(t *testing.T) {
+	r, r1, _, _ := usdCapLaneRig(t)
+	defer r.s.officerRT.laneTurns.begin(r1.ID, officers.ChatSessionKey("c-71"))()
+	if w := r.llmAsLane(r1, 0.40, "agent:chief:webchat:1", "fixture-lane-secret-r1"); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "max_usd_per_item") {
+		t.Fatalf("a non-chat session key: %d %s, want it ignored (the primary's request, refused at the item cap)", w.Code, w.Body)
+	}
+	r2key := officers.ChatSessionKey("c-72")
+	if w := r.llmAsLane(r1, 0.40, r2key, "fixture-lane-secret-r2"); w.Code != http.StatusForbidden {
+		t.Fatalf("another agent's lane key with its secret: %d %s, want 403", w.Code, w.Body)
+	}
+	if w := r.llmAsLane(r1, 0.40, officers.ChatSessionKey("c-71"), ""); w.Code != http.StatusForbidden {
+		t.Fatalf("r1's lane key without its secret: %d %s, want 403", w.Code, w.Body)
 	}
 }

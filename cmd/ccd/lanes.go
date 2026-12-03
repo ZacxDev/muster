@@ -565,6 +565,12 @@ type lanes struct {
 	// bypassPermissions` (CCD_JOB_PERMISSION_MODE, jobmode.go). Never a lane in
 	// ccd's own workspace, never the primary.
 	jobBypass bool
+	// llmRouted: this pod's CLIs reach their model through muster's LLM proxy
+	// (CCD_LLM_ROUTE=muster, images/claude-code-agent/credentials.sh). Only
+	// then does a chat lane send its session key and secret on its model
+	// requests (laneLLMEnv): on any other route they would go to the
+	// provider.
+	llmRouted bool
 
 	// ocCfg runs opencode sessions (opencode.go); nil when ccd runs none, and
 	// ocOff then says why.
@@ -923,21 +929,13 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 	term := l.newTerm(agents.CCLaneTmuxPrefix + id)
 	ln := &lane{id: id, key: key, model: model, workdir: workdir, term: term,
 		done: make(chan struct{}), lastUsed: l.now()}
-	sup := newSupervisor(laneStartWatch{laneTerminal: term, ln: ln}, l.bin, l.configDir, dir)
+	sup := newSupervisor(laneStartWatch{laneTerminal: term, ln: ln, routed: l.llmRouted}, l.bin, l.configDir, dir)
 	if l.tweak != nil {
 		l.tweak(sup)
 	}
 	uuid := laneUUID(key)
 	sup.argvFn = func() ([]string, string) {
-		argv := []string{"env", "CCD_LANE=" + id}
-		// 🔴 A CHAT LANE'S MODEL REQUESTS SAY WHO THEY ARE TOO: the same key
-		// and secret as its MCP config, as headers on every request its CLI
-		// sends to its model base URL (on the LLM route, muster's proxy, which
-		// then charges no item to them; it forwards neither header upstream).
-		if ln.mcpSession && ln.mcpSecret != "" {
-			argv = append(argv, envAnthropicCustomHeaders+"="+laneLLMHeaders(os.Getenv(envAnthropicCustomHeaders), key, ln.mcpSecret))
-		}
-		argv = append(argv, l.bin)
+		argv := []string{"env", "CCD_LANE=" + id, l.bin}
 		if model != "" {
 			argv = append(argv, "--model", model)
 		}
@@ -989,17 +987,64 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 // the lane's `tmux new-session` has returned (lane.startReturned), so lane.stop
 // can tell whether its kill could have missed a session that command was still
 // creating.
+//
+// It also hands a chat lane's CLI its model-request headers (laneLLMEnv)
+// through the pane's ENVIRONMENT, on its start and every restart.
 type laneStartWatch struct {
 	laneTerminal
-	ln *lane
+	ln     *lane
+	routed bool
 }
 
+// envStarter is a terminal that can start or respawn a pane with extra
+// environment (tmuxTerminal: tmux -e). A terminal that cannot gets none: a
+// chat lane then sends no lane headers and reads as the primary's.
+type envStarter interface {
+	StartEnv(ctx context.Context, dir string, argv, env []string) (paneRef, error)
+	RespawnEnv(ctx context.Context, ref paneRef, dir string, argv, env []string) error
+}
+
+// tmuxTerminal is the envStarter a pod's lanes run on.
+var _ envStarter = tmuxTerminal{}
+
 func (w laneStartWatch) Start(ctx context.Context, dir string, argv []string) (paneRef, error) {
-	ref, err := w.laneTerminal.Start(ctx, dir, argv)
+	var ref paneRef
+	var err error
+	if es, ok := w.laneTerminal.(envStarter); ok {
+		ref, err = es.StartEnv(ctx, dir, argv, w.ln.laneLLMEnv(w.routed))
+	} else {
+		ref, err = w.laneTerminal.Start(ctx, dir, argv)
+	}
 	w.ln.startMu.Lock()
 	w.ln.startReturned = true
 	w.ln.startMu.Unlock()
 	return ref, err
+}
+
+func (w laneStartWatch) Respawn(ctx context.Context, ref paneRef, dir string, argv []string) error {
+	if es, ok := w.laneTerminal.(envStarter); ok {
+		return es.RespawnEnv(ctx, ref, dir, argv, w.ln.laneLLMEnv(w.routed))
+	}
+	return w.laneTerminal.Respawn(ctx, ref, dir, argv)
+}
+
+// laneLLMEnv is the extra environment of a chat lane's CLI: its
+// ANTHROPIC_CUSTOM_HEADERS (laneLLMHeaders), so every request it sends to its
+// model base URL names its session and carries its lane secret — muster's
+// LLM proxy then charges no item to it. None for any other lane, and none
+// unless the pod is on muster's LLM route (routed): elsewhere the base URL is
+// the provider's, which must never see the secret.
+//
+// 🔴 IN THE ENVIRONMENT, NEVER IN argv: the supervisor logs argv on every
+// start and restart, and ccd's log leaves the pod.
+func (ln *lane) laneLLMEnv(routed bool) []string {
+	// Read as argvFn reads the lane's mode: fixed for the lane's life, set
+	// before its CLI is first started.
+	chat, secret := ln.mcpSession, ln.mcpSecret
+	if !routed || !chat || secret == "" {
+		return nil
+	}
+	return []string{envAnthropicCustomHeaders + "=" + laneLLMHeaders(os.Getenv(envAnthropicCustomHeaders), ln.key, secret)}
 }
 
 // run supervises the lane's CLI until it is stopped, crash-loops or loses its

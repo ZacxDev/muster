@@ -76,9 +76,12 @@ type tmuxTerminal struct {
 }
 
 // envArgs is env as tmux `-e` flags.
-func (t tmuxTerminal) envArgs() []string {
+func (t tmuxTerminal) envArgs() []string { return t.envArgsWith(nil) }
+
+// envArgsWith is env, then extra, as tmux `-e` flags.
+func (t tmuxTerminal) envArgsWith(extra []string) []string {
 	var out []string
-	for _, e := range t.env {
+	for _, e := range append(append([]string(nil), t.env...), extra...) {
 		out = append(out, "-e", e)
 	}
 	return out
@@ -264,8 +267,15 @@ func (t tmuxTerminal) noDialog(ctx context.Context, ref paneRef) error {
 // primary CLI's own hooks from a nested CLI's by the pane's pid (proctree.go),
 // so a lone argv is run as `env <it>`: env execs it, in the pane's own process.
 func (t tmuxTerminal) Start(ctx context.Context, dir string, argv []string) (paneRef, error) {
+	return t.StartEnv(ctx, dir, argv, nil)
+}
+
+// StartEnv is Start with extra NAME=value pairs in the CLI's environment
+// (`-e`, beside t.env): envStarter, for a chat lane's model headers, which
+// must not be in argv (the supervisor logs argv).
+func (t tmuxTerminal) StartEnv(ctx context.Context, dir string, argv, extra []string) (paneRef, error) {
 	args := append([]string{"new-session", "-d", "-P", "-F", serverFormat + " #{pane_id}", "-s", t.target,
-		"-x", "200", "-y", "50", "-c", dir}, t.envArgs()...)
+		"-x", "200", "-y", "50", "-c", dir}, t.envArgsWith(extra)...)
 	args = append(args, execArgv(argv)...)
 	args = append(args, ";", "set-option", "-w", "-t", t.target, "remain-on-exit", "on")
 	out, err := t.output(ctx, args...)
@@ -284,10 +294,15 @@ func (t tmuxTerminal) Start(ctx context.Context, dir string, argv []string) (pan
 // CLI in a pane ccd did not create). Without -k respawn-pane refuses a pane whose
 // process is still running, so it can never kill a live CLI.
 func (t tmuxTerminal) Respawn(ctx context.Context, ref paneRef, dir string, argv []string) error {
+	return t.RespawnEnv(ctx, ref, dir, argv, nil)
+}
+
+// RespawnEnv is Respawn with extra environment, as StartEnv.
+func (t tmuxTerminal) RespawnEnv(ctx context.Context, ref paneRef, dir string, argv, extra []string) error {
 	if _, err := t.state(ctx, ref); err != nil {
 		return err
 	}
-	args := append([]string{"respawn-pane", "-t", ref.Pane, "-c", dir}, t.envArgs()...)
+	args := append([]string{"respawn-pane", "-t", ref.Pane, "-c", dir}, t.envArgsWith(extra)...)
 	return t.run(ctx, nil, append(args, execArgv(argv)...)...)
 }
 

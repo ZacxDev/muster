@@ -20,7 +20,6 @@ import (
 // and --strict-mcp-config, so every MCP call the lane makes names its session.
 // A turn without it (the chief's lanes, a job's) starts exactly as before.
 func TestAChatLaneStartsWithAnMCPConfigNamingItsSession(t *testing.T) {
-	t.Setenv(envAnthropicCustomHeaders, "X-Pod-Header: kept")
 	r := newLaneRig(t, 3)
 	claude := map[string]any{"hasCompletedOnboarding": true, "mcpServers": map[string]any{
 		"muster": map[string]any{"type": "http", "url": "http://muster.example/mcp", "headers": map[string]any{"X-Muster-Token": "fixture-agent-token-3c1d"}},
@@ -93,22 +92,17 @@ func TestAChatLaneStartsWithAnMCPConfigNamingItsSession(t *testing.T) {
 	if _, kept := cfg.MCPServers["other"]; !kept || len(cfg.MCPServers) != 2 {
 		t.Fatalf("the lane's servers %v; want every user-scope server kept", cfg.MCPServers)
 	}
-	// Its model requests carry the same key and secret (the LLM proxy reads
-	// them), the pod's own custom headers kept, pinned whole.
-	wantEnv := envAnthropicCustomHeaders + "=X-Pod-Header: kept\n" + headerCCSession + ": officer-chat:c-41\n" +
-		"X-Muster-CC-Lane-Secret: fixture-lane-secret-0a1b2c3d4e5f60718293a4b5c6d7e8f9"
-	if !slices.Contains(argv, wantEnv) || slices.Index(argv, wantEnv) > slices.Index(argv, "--mcp-config") {
-		t.Fatalf("a chat lane started %q; want %q in its env", argv, wantEnv)
+	// Its model-request headers (and their secret) are never in argv, which
+	// the supervisor logs: they go in the pane's environment (lanes_llm_env_test.go).
+	for _, a := range argv {
+		if strings.HasPrefix(a, envAnthropicCustomHeaders+"=") || strings.Contains(a, "fixture-lane-secret") {
+			t.Fatalf("a chat lane started %q; its lane headers and secret must not be in argv", argv)
+		}
 	}
 	for _, c := range []struct{ key, v string }{{"agent:chief:webchat:1", ""}, {"job-7", "0"}} {
 		argv := turn(c.key, c.v)
 		if slices.Contains(argv, "--mcp-config") || slices.Contains(argv, "--strict-mcp-config") {
 			t.Errorf("X-Muster-CC-MCP-Session %q started %q; only \"1\" may change a lane's MCP servers", c.v, argv)
-		}
-		for _, a := range argv {
-			if strings.HasPrefix(a, envAnthropicCustomHeaders+"=") {
-				t.Errorf("X-Muster-CC-MCP-Session %q started %q; only a chat lane's CLI gets lane headers", c.v, argv)
-			}
 		}
 	}
 }

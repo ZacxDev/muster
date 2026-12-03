@@ -130,6 +130,10 @@ type officerRuntime struct {
 	// (conversationConfirmed, from OfficerTurnContext). Guarded by workedMu.
 	workedMu sync.Mutex
 	worked   map[string]officers.ItemID
+	// laneTurns is the officer chat-lane turns this server has in flight
+	// (officerChatLanes.Turn): the LLM proxy route honours a lane's headers
+	// only while its lane has one (officer_llm.go).
+	laneTurns laneTurnSet
 	// memLoops is the review-loop record when no store is configured
 	// (prLoopsFor), made once.
 	memLoopsOnce sync.Once

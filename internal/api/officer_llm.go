@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,12 +139,20 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 	// lane on the same instance, under the same token, so only the lane's
 	// own headers tell it from the primary: ccd gives a chat lane's CLI the
 	// session key and lane secret it gives the lane's MCP calls
-	// (ANTHROPIC_CUSTOM_HEADERS, cmd/ccd laneLLMHeaders), and they are
-	// checked exactly as an MCP call's are (verifyChatLaneCall). A verified
-	// lane is neither charged to the item the primary holds nor refused by
-	// its caps (llmproxy.Caller.ChatLane); one naming a lane without its
-	// secret is refused, never served as the primary. A lane from a ccd that
-	// sends no headers still reads as the primary's.
+	// (ANTHROPIC_CUSTOM_HEADERS, cmd/ccd laneLLMEnv), and they are checked
+	// exactly as an MCP call's are (verifyChatLaneCall):
+	//   - a key that is not an officer chat lane's: IGNORED, the request is
+	//     the primary's (as an MCP call's);
+	//   - a chat lane key with no secret, another secret, or another agent's
+	//     lane: REFUSED (403), never served as the primary;
+	//   - a verified lane WITH A TURN IN FLIGHT on this server (laneTurnSet):
+	//     neither charged to the item the primary holds nor refused by its
+	//     caps (llmproxy.Caller.ChatLane);
+	//   - a verified lane with no turn in flight: the primary's, charged to
+	//     its item. The pod is one trust domain (verifyChatLaneCall), so its
+	//     primary can read a lane's secret; this keeps it from spending
+	//     outside the item caps by forging a lane's headers between turns.
+	// A lane from a ccd that sends no headers reads as the primary's.
 	if key := r.Header.Get(agents.HeaderCCSession); key != "" {
 		lctx, refusal := s.verifyChatLaneCall(r.Context(), a, key, r.Header.Get(agents.HeaderCCLaneSecret))
 		if refusal != "" {
@@ -152,7 +161,8 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 			llmproxy.Refuse(w, http.StatusForbidden, "permission_error", "this request names a chat session, but its lane secret does not match the one muster gave that session")
 			return
 		}
-		_, c.ChatLane = chatLaneCall(lctx)
+		_, lane := chatLaneCall(lctx)
+		c.ChatLane = lane && s.officerRT.laneTurns.inFlight(a.ID, key)
 	}
 	if l.MaxUSDPerItem > 0 {
 		instance := a.Name
@@ -161,6 +171,47 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.officerRT.llm.ServeMessages(w, r, c)
+}
+
+// laneTurnSet counts the officer chat-lane turns in flight on this server, by
+// agent and lane session key. ⚠ This server's only: a turn another replica
+// runs is not in it, and that lane's requests here read as the primary's.
+type laneTurnSet struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func laneTurnKey(agentID int64, sessionKey string) string {
+	return strconv.FormatInt(agentID, 10) + " " + sessionKey
+}
+
+// begin counts a turn of agentID's lane sessionKey in flight, until the
+// function it returns is called (once).
+func (t *laneTurnSet) begin(agentID int64, sessionKey string) func() {
+	k := laneTurnKey(agentID, sessionKey)
+	t.mu.Lock()
+	if t.n == nil {
+		t.n = map[string]int{}
+	}
+	t.n[k]++
+	t.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if t.n[k]--; t.n[k] <= 0 {
+				delete(t.n, k)
+			}
+		})
+	}
+}
+
+// inFlight reports whether agentID's lane sessionKey has a turn in flight.
+func (t *laneTurnSet) inFlight(agentID int64, sessionKey string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.n[laneTurnKey(agentID, sessionKey)] > 0
 }
 
 // itemUSDCapEscalation is the per-item USD cap's escalation
