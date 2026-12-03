@@ -58,6 +58,7 @@ var noStoreLiterals = map[string]string{
 	"noStore":                   "the helper itself",
 	"writeDocumentHeaders":      "the header set of both document writers",
 	"handleAppAlive":            "an app tab's alive poll: whether the plugin is live now",
+	"handlePluginTaskMedia":     "a task's file served to a draft's plugin: muster re-checks it on every read, so a copy is never reused",
 	"handlePaletteFind":         "the command palette's search: the caller's asks and pages by title",
 	"handleAccountApps":         "Account → Apps: whether each server app may act for you now",
 	"handleAppSignInStart":      "sign in with the muster app: a fresh single-use code and its QR",

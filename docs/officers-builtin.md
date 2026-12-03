@@ -825,6 +825,16 @@ owner's board instead of escalating, again and again, that it cannot:
 Every built-in officer is offered the tool and told, in its first message,
 to use it for such work; its charter says what to do with a `task.done` item.
 
+- **Its tasks' images are post media:** an officer whose type grants
+  `outbound_drafts` may name an image or video attached to a task **it
+  filed** in `officer_post_draft`'s `media` as `task-<task id>/<attachment
+  id>` (its `task.done` item lists each file's id). Another officer's task,
+  the owner's own, a dismissed task, a removed attachment and a file that is
+  not a PNG, JPEG, WebP or MP4 are refused when the draft is filed. The
+  draft's plugin reads the bytes from muster
+  ([the contract](plugins.md#a-tasks-images-as-media-task-task-idattachment-id))
+  and the owner approves the draft as always.
+
 #### Handing a task to the chief (`officer_task_handoff`)
 
 When a task the officer filed needs an agent with a shell or a host, the

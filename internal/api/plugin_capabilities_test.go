@@ -34,12 +34,13 @@ var pluginRouteCapabilities = map[string]string{
 	"DELETE /plugin/v1/notify/{ref}": "app",
 	// Which of a server app's subjects are live (plugin_server.go, core PR
 	// 1h): a server app's token alone; every personal token is 403.
-	"POST /plugin/v1/owners/check":                  "server app",
-	"GET /plugin/v1/drafts/checks":                  "draft_checks",
-	"POST /plugin/v1/drafts/{id}/check":             "draft_checks",
-	"POST /plugin/v1/drafts/{id}/media":             "draft_checks",
-	"GET /plugin/v1/content-entries/{id}/media/{n}": "draft_checks",
-	"PUT /plugin/v1/chief/instructions":             "chief_extension",
+	"POST /plugin/v1/owners/check":                              "server app",
+	"GET /plugin/v1/drafts/checks":                              "draft_checks",
+	"POST /plugin/v1/drafts/{id}/check":                         "draft_checks",
+	"POST /plugin/v1/drafts/{id}/media":                         "draft_checks",
+	"GET /plugin/v1/content-entries/{id}/media/{n}":             "draft_checks",
+	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": "draft_checks",
+	"PUT /plugin/v1/chief/instructions":                         "chief_extension",
 	// Pairing (plugin_pairing.go): NO plugin token at all — the request
 	// carries none, the poll carries its poll secret.
 	"POST /plugin/v1/pair":             "none",

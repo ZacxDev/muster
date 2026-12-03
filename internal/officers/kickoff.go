@@ -75,7 +75,7 @@ Start now:
 %[12]s`,
 		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
 		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
-		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps) + freshNote(o)
+		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + freshNote(o)
 }
 
 // taskNote tells a builtin officer what to do when its work needs something
@@ -83,14 +83,24 @@ Start now:
 // owner's board (officer_task_create) rather than escalate that it cannot,
 // and how it follows the task up. Nothing for an officer not offered the
 // tool (an HQ officer, whose text the golden pins).
-func taskNote(o Officer, caps Capabilities) string {
+func taskNote(o Officer, caps Capabilities, g KickoffGrants) string {
 	if !ToolServed(o, caps, ToolTaskCreate) {
 		return ""
 	}
 	return fmt.Sprintf(`
 
 When your work needs something you cannot do yourself — something only a person can do, or only a machine with a shell (a terminal capture, a command run on a host, a screenshot of a desktop) — do not escalate that you cannot do it: file a task on your owner's board with %[1]s{item_id, title, body}. item_id is the item you are working (muster links it from the task); title says in a few plain words what you need done; body says, for a person who has not read the item, exactly what to do and why it unblocks your work. muster marks the task as yours and tells your owner. An identical task you already filed that is still open is answered instead of a second one; you may file at most %[2]d tasks a day and have at most %[3]d open. Then finish the item as your charter says (it may be waiting on the task). Your own tasks — only the ones you filed — you may list, read and comment on with %[4]s; you cannot mark one complete: your owner does. If your owner dismisses one, they do not want it done: never file it again (task_get still reads it). Each time one of them is completed, or dismissed, muster queues you a %[5]s item carrying the task's id, how it finished and its files, so you pick the blocked work back up from there.`,
-		ToolTaskCreate, MaxOfficerTasksPerDay, MaxOpenOfficerTasks, strings.Join(OwnTaskTools, ", "), TaskDoneKind) + handoffNote(o, caps)
+		ToolTaskCreate, MaxOfficerTasksPerDay, MaxOpenOfficerTasks, strings.Join(OwnTaskTools, ", "), TaskDoneKind) + handoffNote(o, caps) + taskMediaNote(o, caps, g)
+}
+
+// taskMediaNote is taskNote's sentence on a task's files as post media, for
+// an officer whose type grants outbound_drafts ("" otherwise).
+func taskMediaNote(o Officer, caps Capabilities, g KickoffGrants) string {
+	if !g.OutboundDrafts || !ToolServed(o, caps, ToolPostDraft) {
+		return ""
+	}
+	return " The images and videos attached to a task you filed are media you may post: name one in " + ToolPostDraft +
+		"'s media as task-<task_id>/<attachment id> (the " + TaskDoneKind + " item lists each file's id). Only your own tasks' files; your owner still approves every draft."
 }
 
 // handoffNote is taskNote's sentence on handing a task to the chief ("" when
