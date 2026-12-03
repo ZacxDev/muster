@@ -574,6 +574,8 @@ variables when it provisions an agent, so you normally never set them yourself.
 | `CCD_HOOK_DISABLED` | off | no | With `1`, `ccd hook` does nothing. |
 | `CCD_HOOK_LOG` | none | no | Appends every raw hook payload to this file, for debugging. It includes prompt text. |
 | `CCD_TMUX_SOCKET` | tmux's default | no | `tmux -L` socket name. |
+| `CCD_LLM_ROUTE` | none | no | `muster`: the pod is on muster's [LLM route](officers.md#the-instances-claude-code-session) (its Claude Code CLIs call muster's `/llm`, not a provider). Only then does `ccd` give a chat lane's CLI the lane headers below, so they never reach a provider. Set by muster when it provisions a routed pod (an exact match: any other value, or unset, is not routed). Not for an operator to set. |
+| `ANTHROPIC_CUSTOM_HEADERS` | none | no | Extra headers the Claude Code CLI sends on every model request. On a routed pod (`CCD_LLM_ROUTE=muster`) `ccd` sets it in the ENVIRONMENT of each chat lane's CLI process, never in argv: the pod's own value (kept), plus the lane's session key and lane secret, so muster's LLM proxy can tell a chat lane's requests from the instance's item work. It carries a secret and must never be logged. A value set on the pod is passed through unchanged to every CLI. |
 | `CCD_TMUX_CONF` | tmux's default | no | `tmux -f` config file. |
 | `CCD_TMUX_TARGET` | `cc` | no | The tmux session the CLI runs in. |
 | `CCD_WORKSPACE` | the current directory | no | The CLI's working directory. muster sets it to the checkout (`/data/workspace/<name>`) for an agent dispatched with a repository, and leaves the image's `/data/workspace` otherwise. |
