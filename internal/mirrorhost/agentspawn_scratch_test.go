@@ -271,7 +271,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 			u.c.cfg.AgentSpawn.Repos = []string{"acme/widgets", "acme/*"}
 			h := &hostSide{c: u.c, ctx: context.Background(), version: 2}
 			r := h.spawnReadiness()
-			if r == nil || r.Claude != c.claude || r.Login != c.login || !r.Scratch || !slices.Equal(r.Repos, []string{"acme/widgets", "acme/*"}) {
+			if r == nil || r.Claude != c.claude || r.Login != c.login || !r.Scratch || !r.Chief || !slices.Equal(r.Repos, []string{"acme/widgets", "acme/*"}) {
 				t.Fatalf("readiness %+v; want claude %s, login %s, scratch spawns offered (every -agent-spawn host), the allow-list", r, c.claude, c.login)
 			}
 			if c.claude == mirror.ClaudeMissing && !strings.Contains(r.ClaudeDetail, "-claude-path") {
@@ -302,7 +302,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 	}
 	u = newSpawnUnit(t)
 	u.c.cfg.AgentSpawn.Enabled, u.c.cfg.AgentSpawn.ClaudeBin = false, counting
-	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Login != mirror.LoginUnknown {
+	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Chief || r.Login != mirror.LoginUnknown {
 		t.Fatalf("a host with spawn off advertised %+v", r)
 	}
 	if n := ran(); n != 0 {

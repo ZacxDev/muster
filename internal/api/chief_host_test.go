@@ -56,6 +56,19 @@ func (chiefHostAgents) ListRecentChatMessages(context.Context, int64, int) ([]ag
 	return nil, nil
 }
 
+// MoveHostRow is agents.PGStore.MoveHostRow's rule over the fake's rows.
+func (s chiefHostAgents) MoveHostRow(_ context.Context, id int64, from, to string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.rows {
+		if s.rows[i].ID == id && s.rows[i].RunsOnHost == from && from != "" && to != "" {
+			s.rows[i].RunsOnHost = to
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type hostChiefRig struct {
 	s     *Server
 	m     *hostOfficerMirror
@@ -68,7 +81,7 @@ type hostChiefRig struct {
 // chiefReadyHost marks a fake host able to start the chief: a current
 // muster-mirror (scratch spawns) where claude is found.
 func chiefReadyHost(v *mirror.HostView) {
-	v.SpawnReady = &mirror.SpawnReadiness{Claude: mirror.ClaudeFound, Scratch: true}
+	v.SpawnReady = &mirror.SpawnReadiness{Claude: mirror.ClaudeFound, Scratch: true, Chief: true}
 }
 
 // newHostChiefRig is the server with MUSTER_CHIEF_RUNTIME=host's wiring
@@ -250,6 +263,82 @@ func TestChoosingTheMachineAgainNeverStartsASecondChief(t *testing.T) {
 // form post gets the Account page back saying why, with the Runs on form
 // marked to confirm in place and the dialog — nothing is spawned, no row or
 // record is made; a fresh sign-in chooses the machine.
+// TestAChiefNotUpOnItsMachineMovesToTheOneChosen (round 1): the chief's row
+// on another machine, whose chief is not up there — its spawn refused (an
+// older muster-mirror), or its window gone — moves to the machine chosen, and
+// the chief starts there; the owner is never locked to a machine that cannot
+// run it. While it is up there (its window listed), choosing another machine
+// is still refused and nothing moves.
+func TestAChiefNotUpOnItsMachineMovesToTheOneChosen(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		was  func(r *hostChiefRig, rec chiefpref.HostChief)
+		want string
+	}{
+		{"its spawn refused there", func(r *hostChiefRig, rec chiefpref.HostChief) {
+			_, _ = r.host.RecordChiefSpawnRefusal(chiefHostAs(chiefHostOwner), chiefHostOwner, rec.SpawnID, hostOffOther, "failed: the prompt does not begin with muster's preface")
+		}, "chief=hostsaved"},
+		{"its window gone there", func(r *hostChiefRig, rec chiefpref.HostChief) {
+			_, _ = r.host.RecordChiefSpawnWindow(chiefHostAs(chiefHostOwner), chiefHostOwner, rec.SpawnID, hostOffOther, "@21", chiefHostSess2)
+		}, "chief=hostsaved"},
+		{"its window listed there", func(r *hostChiefRig, rec chiefpref.HostChief) {
+			_, _ = r.host.RecordChiefSpawnWindow(chiefHostAs(chiefHostOwner), chiefHostOwner, rec.SpawnID, hostOffOther, "@21", chiefHostSess2)
+			r.m.list(hostOffOther, mirror.Window{ID: "@21", Session: mirror.AgentSpawnSession, Dispatch: rec.SpawnID, Claude: true, ClaudeSession: chiefHostSess2})
+		}, "chief=hostmoved"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newHostChiefRig(t)
+			r.rows.rows = append(r.rows.rows, agents.Agent{ID: 74, Name: agents.ChiefName, DisplayName: ChiefDisplayName, OwnerID: chiefHostOwner,
+				RunsOnHost: hostOffOther, Kind: agents.KindGateway})
+			rec, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther)
+			c.was(r, rec)
+			if back := r.choose(t, chiefHostOwner, hostOffHost); !strings.Contains(back, c.want) {
+				t.Fatalf("back to %s, want %s", back, c.want)
+			}
+			row, _ := r.rows.GetByName(context.Background(), agents.ChiefName)
+			got, _ := r.host.HostChief(authz.System(context.Background()), chiefHostOwner)
+			if c.want == "chief=hostmoved" {
+				if n, _, _ := r.m.counts(); n != 0 || row.RunsOnHost != hostOffOther || got.Host != hostOffOther {
+					t.Fatalf("a chief still up moved: %d spawns, row on %s, record on %s", n, row.RunsOnHost, got.Host)
+				}
+				return
+			}
+			<-r.m.spawned
+			if row.RunsOnHost != hostOffHost || got.Host != hostOffHost || got.SpawnID == rec.SpawnID || row.ID != 74 || len(r.rows.created) != 0 {
+				t.Fatalf("after the move: row %+v, record %+v; want the same row and a new spawn on %s", row, got, hostOffHost)
+			}
+		})
+	}
+}
+
+// TestAnotherAgentLabelledChiefRefusesChoosingAMachine (round 1): another
+// agent of the owner's labelled chief would shadow the host chief (resolveChief
+// takes the lowest id), so choosing a machine is refused with replaceChief's
+// own sentence, on the Account page, and nothing is made or sent.
+func TestAnotherAgentLabelledChiefRefusesChoosingAMachine(t *testing.T) {
+	r := newHostChiefRig(t)
+	r.rows.rows = append(r.rows.rows, agents.Agent{ID: 5, Name: "brave-otter", DisplayName: "Chief", OwnerID: chiefHostOwner, Namespace: "ns-otter"})
+	req := httptest.NewRequest(http.MethodPost, accountChiefHostPath, strings.NewReader(url.Values{"host": {hostOffHost}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(authz.WithPrincipal(req.Context(), authz.Principal{UserID: chiefHostOwner, Role: authz.RoleAdmin, Via: authz.ViaSession}))
+	w := httptest.NewRecorder()
+	r.s.handleAccountChiefHost(w, req)
+	want := `agent "brave-otter" (id 5) is also labelled "chief" and would keep answering as the chief after choosing a machine; rename it first`
+	if w.Code != http.StatusConflict || !says(w.Body.String(), want) {
+		t.Fatalf("%d, want 409 saying %q:\n%.600s", w.Code, want, w.Body.String())
+	}
+	if n, _, _ := r.m.counts(); n != 0 || len(r.rows.created) != 0 {
+		t.Fatal("a shadowed chief was made or sent")
+	}
+	// The same predicate, worded for the swap, is replaceChief's.
+	if why := shadowingChiefRefusal(r.rows.rows, chiefHostOwner, "the swap"); !strings.HasSuffix(why, "after the swap; rename it first") {
+		t.Fatalf("replaceChief's sentence = %q", why)
+	}
+	if why := shadowingChiefRefusal(r.rows.rows, chiefHostOther, "the swap"); why != "" {
+		t.Fatalf("another owner's labelled agent shadows: %q", why)
+	}
+}
+
 func TestChoosingAMachineNeedsAFreshSignIn(t *testing.T) {
 	r := newHostChiefRig(t)
 	h := r.s.Handler()
@@ -299,13 +388,21 @@ func TestChoosingAMachineIsRefusedWhereItCannotWork(t *testing.T) {
 		{"an older muster-mirror", func(r *hostChiefRig) {
 			r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.SpawnReady = nil })
 		}, hostOffHost, "chief=hostbad"},
+		// Round 1: a muster-mirror that does not say it starts the chief
+		// (an older build, which refuses the chief's preface) is not offered.
+		{"a muster-mirror without the chief kind", func(r *hostChiefRig) {
+			r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.SpawnReady.Chief = false })
+		}, hostOffHost, "chief=hostbad"},
 		{"no scratch spawns", func(r *hostChiefRig) {
 			r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.SpawnReady.Scratch = false })
 		}, hostOffHost, "chief=hostbad"},
 		{"a chief in a container", func(r *hostChiefRig) {
 			r.rows.rows = append(r.rows.rows, agents.Agent{ID: 71, Name: agents.ChiefName, DisplayName: ChiefDisplayName, OwnerID: chiefHostOwner, Namespace: "ns-chief"})
 		}, hostOffHost, "chief=hostcontainer"},
-		{"a chief on another machine", func(r *hostChiefRig) {
+		{"a chief still up on another machine", func(r *hostChiefRig) {
+			// Its spawn is recorded there and its reply still awaited: up.
+			_, _ = r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther)
+
 			r.rows.rows = append(r.rows.rows, agents.Agent{ID: 72, Name: agents.ChiefName, DisplayName: ChiefDisplayName, OwnerID: chiefHostOwner, RunsOnHost: hostOffOther})
 		}, hostOffHost, "chief=hostmoved"},
 		// A row of the chief's name the caller does not own (row-level
@@ -320,6 +417,7 @@ func TestChoosingAMachineIsRefusedWhereItCannotWork(t *testing.T) {
 				c.setup(r)
 			}
 			before := len(r.rows.rows)
+			before0, _ := r.host.HostChief(authz.System(context.Background()), chiefHostOwner)
 			if back := r.choose(t, chiefHostOwner, c.host); !strings.Contains(back, c.want) {
 				t.Fatalf("%s: back to %s, want %s", c.name, back, c.want)
 			}
@@ -329,8 +427,8 @@ func TestChoosingAMachineIsRefusedWhereItCannotWork(t *testing.T) {
 			if len(r.rows.rows) != before {
 				t.Fatalf("%s: a row was made", c.name)
 			}
-			if rec, _ := r.host.HostChief(authz.System(context.Background()), chiefHostOwner); rec != (chiefpref.HostChief{}) {
-				t.Fatalf("%s: a record was written: %+v", c.name, rec)
+			if rec, _ := r.host.HostChief(authz.System(context.Background()), chiefHostOwner); rec != before0 {
+				t.Fatalf("%s: the record moved: %+v, was %+v", c.name, rec, before0)
 			}
 		})
 	}
@@ -658,7 +756,7 @@ func TestTheAccountPageSaysWhereTheChiefRuns(t *testing.T) {
 	}
 	got := page()
 	for _, want := range []string{`id="chief-host"`, `data-state="none"`, `<option value="` + hostOffHost + `"`, `<option value="` + hostOffOther + `"`,
-		"host-delta: its muster-mirror predates officers with no repository",
+		"host-delta: " + hostChiefOldMirror,
 		// The form confirms in place (the join approval's way), with its own
 		// sentence, and the page has the dialog.
 		`id="chief-host-form" data-step-up-form data-step-up-why="` + html.EscapeString(ChiefHostStepUpWhy()) + `"`, `id="term-confirm"`, "window.musterStepUpForms",
@@ -793,5 +891,8 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "applyChiefSpawnReply", []string{"host_dispatch_reconcile.go:HostDispatchSpawnReply", "chief_host.go:startHostChief"})
 	assertCallers(t, ".", "startHostChief", []string{"chief_host.go:handleAccountChiefHost"})
 	assertCallers(t, ".", "ensureHostChiefRow", []string{"chief_host.go:handleAccountChiefHost"})
-	assertCallers(t, ".", "hostChiefRunning", []string{"chief_host.go:handleAccountChiefHost"})
+	assertCallers(t, ".", "hostChiefRunning", []string{"chief_host.go:handleAccountChiefHost", "chief_host.go:ensureHostChiefRow"})
+	// Round 1: the one move of a host row, and the one shadow check.
+	assertCallers(t, ".", "MoveHostRow", []string{"chief_host.go:ensureHostChiefRow"})
+	assertCallers(t, ".", "shadowingChiefRefusal", []string{"chief_replace.go:replaceChief", "chief_host.go:ensureHostChiefRow"})
 }

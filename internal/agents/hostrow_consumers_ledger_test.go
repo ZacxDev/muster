@@ -62,7 +62,8 @@ var hostRowConsumers = map[string]string{
 	// THE CHIEF ON A HOST (api chief_host.go) has a host row too, named with
 	// the reserved chief slug: everything that TALKS to the chief resolves it
 	// here, and a host chief takes no turn through muster yet (ErrChiefOnHost).
-	"internal/api/chief_agent.go:chiefAgent": "skips: the chief every turn is sent to; a host chief reads as no chief (ErrChiefOnHost)",
+	"internal/api/chief_host.go:ensureHostChiefRow": "reads: the chief by name (moved only from a host whose chief is not up), and the labelled-chief shadow check",
+	"internal/api/chief_agent.go:chiefAgent":        "skips: the chief every turn is sent to; a host chief reads as no chief (ErrChiefOnHost)",
 	// READS: lookups that cannot select a host row, or read it harmlessly.
 	"internal/api/agent_outcome.go:outcomeIsChief":        "reads: the chief by name; a host chief's row is the chief too, rightly",
 	"internal/api/agent_outcome.go:outcomeTaskDone":       "reads: agents on a task; a host row has no note",

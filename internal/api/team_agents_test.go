@@ -352,6 +352,7 @@ var agentsListCallers = map[string]string{
 	"Server.liveOnTask":             "own: x.OwnerID == owner",
 	"Server.mentionAsker":           "own: a.OwnerID == owner",
 	"Server.replaceChief":           "own: by the owner's reserved slug ChiefNameFor(owner); hook-token door",
+	"Server.ensureHostChiefRow":     "own: the reserved slug ChiefNameFor(owner) with a.OwnerID == owner (else refused), and shadowingChiefRefusal's a.OwnerID == owner",
 	"Server.agentsListEntries":      "visible: the sidebar lists team agents; primaryChief over ownedBy(list, viewer)",
 	"Server.paletteTargets":         "visible: the palette searches team agents",
 	"Server.mentionIndex":           "visible: a team agent's name is linked",
@@ -468,8 +469,7 @@ func TestEveryAgentsListCallerIsClassified(t *testing.T) {
 var agentReadCallers = map[string]string{
 	// The chief on a host (chief_host.go): the caller's own reserved slug,
 	// never a team's (a team principal is refused before either).
-	"GetByName Server.ensureHostChiefRow": "own: ChiefNameFor(owner), and a.OwnerID == owner (else refused, never adopted)",
-	"GetByName Server.hostChiefOf":        "own: ChiefNameFor(owner), and a.OwnerID == the mirror token's owner (else not bound); a team principal is refused first",
+	"GetByName Server.hostChiefOf": "own: ChiefNameFor(owner), and a.OwnerID == the mirror token's owner (else not bound); a team principal is refused first",
 
 	// An officer's Needs-you "Show session" (officer_origin.go): a team
 	// officer's instance is the team's agent, linked for a member who reads

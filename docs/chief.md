@@ -246,8 +246,10 @@ connected machines that can start it, and **Start the chief there** opens it
 as a Claude Code window in that machine's `agents` tmux session, in a scratch
 directory, on that machine's own Claude Code login. Choosing a machine needs
 a recent sign-in ("Confirm it's you"), as approving a machine's join does.
-While the chief's window is there (or still starting), choosing again starts
-nothing: close its window there first.
+While the chief's window is there (or still starting), choosing again, or
+choosing another machine, starts nothing: close its window there first. If
+that machine refused to start it (an older muster-mirror) or its window is
+gone, choose another machine and the chief moves there.
 
 **The machine you choose is the trust boundary.** The chief's tools are served
 to that one window, through the machine's MCP endpoint, and each call is not

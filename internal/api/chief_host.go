@@ -95,13 +95,25 @@ const (
 )
 
 // errHostChiefContainer and errHostChiefMoved refuse a designation: the owner
-// already has a chief in a container, or on another machine (moving it is not
-// built yet).
+// already has a chief in a container, or one still up on another machine.
 var (
 	errHostChiefContainer = errors.New("you already have a chief that runs in a container")
 	errHostChiefMoved     = errors.New("your chief already runs on another machine")
 	errHostChiefNotOwn    = errors.New("an agent row of the chief's name is not yours")
 )
+
+// hostChiefShadowed refuses a designation because another agent of the
+// owner's is labelled chief (shadowingChiefRefusal's sentence).
+type hostChiefShadowed struct{ why string }
+
+func (e hostChiefShadowed) Error() string { return e.why }
+
+// hostRowMover is the agents store's move of a host row to another host
+// (agents.PGStore.MoveHostRow), asserted rather than added to agents.Store:
+// it is the host chief's alone.
+type hostRowMover interface {
+	MoveHostRow(ctx context.Context, id int64, from, to string) (bool, error)
+}
 
 // ErrChiefOnHost reports that the owner's chief runs on a host, where muster
 // does not deliver its turns yet (5b). It IS an ErrNoChief (errors.Is), so
@@ -129,9 +141,18 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 			return why
 		}
 		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
+	case v.SpawnReady == nil || !v.SpawnReady.Chief:
+		// 🔴 A HOST THAT DOES NOT SAY IT STARTS THE CHIEF IS NOT OFFERED: an
+		// older muster-mirror refuses the chief's spawn preface, and choosing
+		// it would only record a refusal.
+		return hostChiefOldMirror
 	}
 	return hostReadyRefusal(v, "", false)
 }
+
+// hostChiefOldMirror is why a host whose muster-mirror does not advertise
+// the chief spawn kind (mirror.SpawnReadiness.Chief) is not offered.
+const hostChiefOldMirror = "its muster-mirror predates the chief on a host: update muster on this machine"
 
 // hostChiefCandidates is the owner's hosts (ctx acts as the owner), each with
 // why it cannot run the chief ("" when it can).
@@ -144,14 +165,28 @@ func (s *Server) hostChiefCandidates(ctx context.Context) []struct{ Host, Why st
 }
 
 // ensureHostChiefRow is owner's chief row on host: the existing one when it
-// already runs there, or a new one — stopped, the gateway kind with no
-// namespace, account or pool, RunsOnHost host, the owner's reserved chief
-// slug and the chief's display name, so chiefPredicate and resolveChief both
-// call it the chief and nothing provisions it. A chief that runs in a
-// container, or on another machine, is refused: never adopted or rewritten.
+// already runs there; the existing one MOVED there when it runs on another of
+// owner's machines but its chief is not up on that one (its spawn refused, or
+// its window gone: hostChiefRunning); or a new one — stopped, the gateway kind
+// with no namespace, account or pool, RunsOnHost host, the owner's reserved
+// chief slug and the chief's display name, so chiefPredicate and resolveChief
+// both call it the chief and nothing provisions it. Refused: a chief in a
+// container, a chief still up on another machine, a row of that name that is
+// not owner's, and ANOTHER agent of owner's labelled chief, which would
+// shadow it (shadowingChiefRefusal, replaceChief's own check).
 func (s *Server) ensureHostChiefRow(ctx context.Context, owner int64, host string) (agents.Agent, error) {
 	name := agents.ChiefNameFor(owner)
-	if a, err := s.ext.Agents.GetByName(ctx, name); err == nil {
+	list, err := s.ext.Agents.List(ctx)
+	if err != nil {
+		return agents.Agent{}, fmt.Errorf("read the agent table: %w", err)
+	}
+	if why := shadowingChiefRefusal(list, owner, "choosing a machine"); why != "" {
+		return agents.Agent{}, hostChiefShadowed{why: why}
+	}
+	for _, a := range list {
+		if a.Name != name {
+			continue
+		}
 		switch {
 		// 🔴 OWN ROWS ONLY: under row-level security a member also reads
 		// their teams' agents; a row of that name that is not owner's is
@@ -160,9 +195,23 @@ func (s *Server) ensureHostChiefRow(ctx context.Context, owner int64, host strin
 			return agents.Agent{}, errHostChiefNotOwn
 		case a.Provisioned():
 			return agents.Agent{}, errHostChiefContainer
-		case a.RunsOnHost != host:
+		case a.RunsOnHost == host:
+			return a, nil
+		}
+		// On another machine: moved only when its chief is not up there.
+		running, err := s.hostChiefRunning(ctx, owner, a.RunsOnHost)
+		if err != nil {
+			return agents.Agent{}, fmt.Errorf("read the chief's spawn: %w", err)
+		}
+		mover, ok := s.ext.Agents.(hostRowMover)
+		if running || !ok {
 			return agents.Agent{}, errHostChiefMoved
 		}
+		if moved, err := mover.MoveHostRow(ctx, a.ID, a.RunsOnHost, host); err != nil || !moved {
+			return agents.Agent{}, fmt.Errorf("move the chief's row from %s to %s: moved %v, %v", a.RunsOnHost, host, moved, err)
+		}
+		s.logger.Printf("chief: owner %d: the chief's row moves from %s (its chief is not up there) to %s", owner, a.RunsOnHost, host)
+		a.RunsOnHost = host
 		return a, nil
 	}
 	a, err := s.ext.Agents.Create(ctx, agents.Agent{Name: name, DisplayName: ChiefDisplayName, DisplayNameSource: agents.NameSystem,
@@ -496,7 +545,7 @@ func accountChiefHostNotice(code string) string {
 		"hostsaved":     "Starting the chief on that machine.",
 		"hostbad":       "That machine cannot start the chief now (see Not offered below). Nothing was changed.",
 		"hostcontainer": "You already have a chief that runs in a container. It was not moved.",
-		"hostmoved":     "Your chief already runs on another machine. Moving it is not supported yet. Nothing was changed.",
+		"hostmoved":     "Your chief is running on another machine. Nothing was changed: close its window there first, then choose this one.",
 		"hostfailed":    "The chief could not be started there. Try again.",
 		"hostrunning":   "Your chief already runs on that machine, or is starting there. Nothing was changed: to start it again, close its window there first.",
 	}[code]
@@ -553,6 +602,9 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 		return
 	case errors.Is(err, errHostChiefMoved):
 		back("hostmoved")
+		return
+	case errors.As(err, new(hostChiefShadowed)):
+		s.renderAccountPage(w, r, http.StatusConflict, err.Error())
 		return
 	case err != nil:
 		s.logger.Printf("chief: owner %d: %v", owner, err)

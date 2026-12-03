@@ -188,16 +188,8 @@ func (s *Server) replaceChief(ctx context.Context, owner int64, req chiefReplace
 			old, hasOld = a, true
 		}
 	}
-	// 🔴 ANOTHER AGENT LABELLED chief WOULD SHADOW THE NEW ONE. Everything that
-	// talks to the chief resolves it by display name, lowest id first
-	// (resolveChief), and the new row's id is the highest there is — so the swap
-	// would "succeed" while the panel, recaps and plugin delivery kept talking to
-	// the older labelled agent.
-	for _, a := range list {
-		if a.Name != chiefName && a.OwnerID == owner && strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName) {
-			return refuse(http.StatusConflict, "agent %q (id %d) is also labelled %q and would keep answering as the chief "+
-				"after the swap; rename it first", a.Name, a.ID, ChiefDisplayName)
-		}
+	if why := shadowingChiefRefusal(list, owner, "the swap"); why != "" {
+		return refuse(http.StatusConflict, "%s", why)
 	}
 
 	keep := hasOld && agents.ResolveKind(old.Kind) == kind && (req.CCAccount == "" || old.CCAccount == req.CCAccount)
@@ -376,4 +368,24 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// shadowingChiefRefusal is why owner's chief cannot be (re)placed because
+// ANOTHER agent of owner's, not the reserved slug, is labelled chief, or "".
+// 🔴 ANOTHER AGENT LABELLED chief WOULD SHADOW THE NEW ONE. Everything that
+// talks to the chief resolves it by display name, lowest id first
+// (resolveChief), and a new row's id is the highest there is — so the change
+// would "succeed" while the panel, recaps and plugin delivery kept talking to
+// the older labelled agent. THE one check, for replacing the chief
+// (replaceChief, after "the swap") and choosing its machine
+// (ensureHostChiefRow, after "choosing a machine").
+func shadowingChiefRefusal(list []agents.Agent, owner int64, after string) string {
+	chiefName := agents.ChiefNameFor(owner)
+	for _, a := range list {
+		if a.Name != chiefName && a.OwnerID == owner && strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName) {
+			return fmt.Sprintf("agent %q (id %d) is also labelled %q and would keep answering as the chief after %s; rename it first",
+				a.Name, a.ID, ChiefDisplayName, after)
+		}
+	}
+	return ""
 }

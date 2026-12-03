@@ -729,8 +729,9 @@ choice open, these are the ones made:
   `compose` cannot also offer `host`.
 - **Designation is Account → Chief → Runs on**, a picker of the owner's
   connected machines that can start the chief (claude found, a current
-  `muster-mirror` with `-interactive -agent-spawn` and scratch spawns), with
-  why each other one cannot. `agent-close` is not required: nothing in 5a
+  `muster-mirror` with `-interactive -agent-spawn` that advertises the chief
+  spawn kind, `SpawnReadiness.Chief`), with why each other one cannot; an
+  older one reads "update muster on this machine". `agent-close` is not required: nothing in 5a
   closes the chief's window. It posts to `POST /account/chief/host`, which
   takes a browser session **with step-up**: the same gate and window as
   approving a machine's join (`requireFreshSignIn`; operator decision, round
@@ -740,8 +741,12 @@ choice open, these are the ones made:
   window. Not `POST /chief/provision`: that route sits behind the lifecycle provisioner,
   which a Compose stack does not have. There is no "a container" choice: the
   install's setting decides the runtime, and an owner who already has a
-  container chief is refused, as is choosing a second machine (moving the
-  chief is later work).
+  container chief is refused. Choosing another machine moves the chief's
+  row there (`agents.PGStore.MoveHostRow`) when its chief is not up on the
+  one it was on (its spawn refused, or its window gone), and is refused
+  while it is. Another agent of the owner's labelled chief, which would
+  shadow it, refuses the choice with `replaceChief`'s own check and
+  sentence.
 - **Only `host` is stored, not `runtime`**, on `chief_preferences`, with the
   spawn record beside it (`spawn_id`, `spawn_window`, `spawn_session`,
   `spawn_refusal`, `spawned_at`; migration 0207). One record per owner: a new
