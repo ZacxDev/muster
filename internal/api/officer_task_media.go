@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -102,6 +103,68 @@ func (s *Server) officerTaskMediaRefusal(ctx context.Context, o officers.Officer
 		}
 	}
 	return ""
+}
+
+// taskMediaUploadRefusal is why plugin pluginID may not upload bytes whose
+// SHA-256 is sum for media ref ref of its draft id, or "": "" for any ref
+// that is not a task media ref (the plugin's own, unchanged); for one, the
+// draft must be this plugin's outbound draft naming it, the file must still
+// be officerTaskMedium's for the draft's officer and owner, and sum must be
+// that file's own SHA-256.
+func (s *Server) taskMediaUploadRefusal(ctx context.Context, pluginID, id int64, ref, sum string) string {
+	if !plugins.IsTaskMediaRef(ref) {
+		return ""
+	}
+	task, att, ok := plugins.ParseTaskMediaRef(ref)
+	const not = "ref %s is not a file muster serves for this draft"
+	if !ok || s.ext.Notes == nil {
+		return fmt.Sprintf(not, ref)
+	}
+	d, err := s.ext.Plugins.Draft(ctx, id)
+	if err != nil || d.PluginID == nil || *d.PluginID != pluginID || d.Officer == nil || !slices.Contains(d.MediaRefs, ref) {
+		return fmt.Sprintf(not, ref)
+	}
+	a, why, err := s.officerTaskMedium(ctx, d.OwnerID, *d.Officer, task, att)
+	if err != nil || why != "" {
+		return fmt.Sprintf(not, ref)
+	}
+	have := sha256.Sum256(a.Data)
+	if hex.EncodeToString(have[:]) != sum {
+		return "the bytes for " + ref + " are not the task's file (its SHA-256 is " + hex.EncodeToString(have[:]) + "): upload exactly what " +
+			plugins.TaskMediaPath(id, task, att) + " serves"
+	}
+	return ""
+}
+
+// withTaskMediaPaths keeps a checks listing's `path` only on a task media ref
+// that is, NOW, a file officerTaskMedium serves for that draft's officer and
+// owner — the rule the filing checked — and drops it on any other ref that
+// merely parses as task-<n>/<m> (an older draft's ref of the plugin's own, or
+// a file since removed): the plugin then resolves that ref as it always did.
+func (s *Server) withTaskMediaPaths(ctx context.Context, list []plugins.AwaitingCheck) {
+	for i := range list {
+		var d *plugins.Draft
+		for j := range list[i].Media {
+			m := &list[i].Media[j]
+			if m.Path == "" {
+				continue
+			}
+			task, att, ok := plugins.ParseTaskMediaRef(m.Ref)
+			if ok && d == nil && s.ext.Notes != nil {
+				if got, err := s.ext.Plugins.Draft(ctx, list[i].DraftID); err == nil {
+					d = &got
+				}
+			}
+			keep := false
+			if ok && d != nil && d.Officer != nil {
+				_, why, err := s.officerTaskMedium(ctx, d.OwnerID, *d.Officer, task, att)
+				keep = err == nil && why == ""
+			}
+			if !keep {
+				m.Path = ""
+			}
+		}
+	}
 }
 
 // taskMediaNotServed is the route's one 404 sentence: a draft of another

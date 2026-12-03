@@ -1516,8 +1516,11 @@ plugin uploads them like any other medium.
   to a live task **that officer filed**. Any other ref is yours to resolve,
   as before. A ref whose angle is `task-` and digits is always muster's.
 - **Where to read it.** In `GET /plugin/v1/drafts/checks`, that medium's
-  entry carries `"path"`, the route to read it from, and no other medium
-  has one:
+  entry carries `"path"`, the route to read it from — only while the ref is a
+  file muster serves for that draft (an image or video on a live task the
+  draft's officer filed); a ref that merely looks like one (an older draft's
+  own `task-12/…`, or a file removed since) has no `path`, and you resolve it
+  as before. No other medium has one:
 
   ```json
   {"ref": "task-812/3051", "uploaded": false,
@@ -1540,7 +1543,8 @@ plugin uploads them like any other medium.
   [`POST /plugin/v1/drafts/{id}/media?ref=task-812%2F3051`](#post-pluginv1draftsidmedia-upload-one-refs-bytes),
   sending the same bytes with the same `Content-Type` and
   `X-Content-SHA256`. muster hashes, sniffs and checks them against the venue
-  as for any medium. The owner approves the draft, body and every medium,
+  as for any medium, and for a task ref refuses (`409`) any bytes whose
+  SHA-256 is not the task file's own. The owner approves the draft, body and every medium,
   exactly as before.
 
 #### What you approve

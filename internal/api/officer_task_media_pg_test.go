@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -20,14 +20,11 @@ import (
 // pending or approved. The ref shape, the route and the refusal words are
 // literals here (the contract a plugin implements).
 
-// attach puts a file on task id as its owner, and answers the attachment id.
+// attach puts a file on task id through the owner's REAL Add file (addFile),
+// and answers the attachment id.
 func (w *outboundWorld) attach(id int64, name, ctype string, data []byte) int64 {
 	w.t.Helper()
-	a, err := w.srv.ext.Notes.AddAttachment(ownerSession(), id, notes.Attachment{Filename: name, ContentType: ctype, SizeBytes: int64(len(data)), Data: data})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return a.ID
+	return w.addFile(id, name, ctype, data)
 }
 
 // taskMediaPost is officer_post_draft for a new post on example.forum naming
@@ -147,6 +144,11 @@ func TestTheTaskMediaRouteServesOnlyTheDraftsOwnPlugin(t *testing.T) {
 			t.Errorf("%s: %d %s; want %d and no bytes", c.name, code, body, c.want)
 		}
 	}
+	// Other bytes under the task ref are refused: only the task's file's own.
+	if rec := w.upload(w.tok, id, taskRef(task, png), "image/webp", outWebPBytes, sumHex(outWebPBytes)); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "are not the task's file") {
+		t.Fatalf("other bytes for the task ref: %d %s; want 409", rec.Code, rec.Body)
+	}
 	// The bytes upload to the draft as any medium.
 	if rec := w.upload(w.tok, id, taskRef(task, png), "image/png", outPNGBytes, sumHex(outPNGBytes)); rec.Code != http.StatusCreated {
 		t.Fatalf("upload the served bytes: %d %s", rec.Code, rec.Body)
@@ -168,5 +170,36 @@ func TestTheTaskMediaRouteServesOnlyTheDraftsOwnPlugin(t *testing.T) {
 	}
 	if code, body, _ := w.taskMediaGet(w.tok, id2, task, png); code != http.StatusNotFound || strings.Contains(body, string(outPNGBytes)) {
 		t.Errorf("a dismissed task's file: %d %s; want 404", code, body)
+	}
+}
+
+// TestAnOlderRefThatOnlyLooksLikeATaskFileGetsNoPath: a draft's ref that
+// parses as task-<n>/<m> but is no file the draft's officer may post (as a
+// draft filed before this change could carry) is listed for its check with
+// NO path — the plugin resolves it as before — while a real one has its path.
+func TestAnOlderRefThatOnlyLooksLikeATaskFileGetsNoPath(t *testing.T) {
+	w := officerTaskWorldWith(t, true, false)
+	task := w.fileTask(w.workItem("officer-task-media-old"), "officer-task-fixture captures", "take captures").TaskID
+	png := w.attach(task, "capture-1.png", "image/png", outPNGBytes)
+	id, out := w.postDraft(taskMediaPost("launch/hero-1", taskRef(task, png)))
+	if id == 0 {
+		t.Fatal(out)
+	}
+	// As an older draft's own ref of the plugin's: it names no file of this
+	// officer's.
+	// (A draft's refs are immutable to the application: the fixture writes
+	// as the database's owner with triggers off for this one statement.)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `SET session_replication_role = replica; UPDATE plugin_reply_drafts SET media_refs[1] = 'task-999999/1' WHERE id = `+
+		strconv.FormatInt(id, 10)+`; SET session_replication_role = DEFAULT`)
+	media, _ := w.checksEntry(id)["media"].([]any)
+	if len(media) != 2 {
+		t.Fatalf("the listed media: %v", media)
+	}
+	old, real := media[0].(map[string]any), media[1].(map[string]any)
+	if _, has := old["path"]; has || old["ref"] != "task-999999/1" {
+		t.Errorf("the look-alike ref: %v; want no path", old)
+	}
+	if real["path"] != "/plugin/v1/drafts/"+strconv.FormatInt(id, 10)+"/task-media/"+strconv.FormatInt(task, 10)+"/"+strconv.FormatInt(png, 10) {
+		t.Errorf("the real task file: %v; want its path", real)
 	}
 }

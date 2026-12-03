@@ -255,6 +255,12 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p := pluginFromContext(r.Context())
+	// A task media ref (officer_task_media.go): the bytes must be the task's
+	// file's own, by SHA-256 — never other bytes under its ref.
+	if why := s.taskMediaUploadRefusal(r.Context(), p.ID, id, ref, want); why != "" {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": why})
+		return
+	}
 	key, err := mediaObjectKey(id)
 	if err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the medium could not be stored"})
