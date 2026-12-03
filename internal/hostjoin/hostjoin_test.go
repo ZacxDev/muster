@@ -87,13 +87,15 @@ func TestTheCodeAloneCollectsNothing(t *testing.T) {
 	}
 }
 
-// TestATokenIsHandedOverOnce: a second wait on the same binding reads
-// nothing, and a second approval of the code is refused.
-func TestATokenIsHandedOverOnce(t *testing.T) {
-	s, _ := newStore()
+// TestATokenIsMintedOnceAndHandedOnlyToItsBinding: a second approval of the
+// code is refused (one mint); a second wait on the same binding is handed the
+// SAME token, since the first answer may never have reached the machine; at
+// the attempt's end it is forgotten, and the token, handed over, not revoked.
+func TestATokenIsMintedOnceAndHandedOnlyToItsBinding(t *testing.T) {
+	s, c := newStore()
 	code, binding, _ := create(t, s)
-	calls := 0
-	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_secret", 7, &calls)); err != nil {
+	calls, revoked := 0, 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_secret", 7, &calls, &revoked)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Approve(code, 1, "laptop", mintAs("mmt_other", 8, &calls)); !errors.Is(err, ErrNotFound) || calls != 1 {
@@ -105,14 +107,21 @@ func TestATokenIsHandedOverOnce(t *testing.T) {
 	if r, _, _ := s.Wait(context.Background(), binding, 0); r.Token != "mmt_secret" {
 		t.Fatalf("first wait: %+v", r)
 	}
-	if r, _, err := s.Wait(context.Background(), binding, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
-		t.Fatalf("second wait: %+v %v; want ErrNotFound", r, err)
+	if r, _, err := s.Wait(context.Background(), binding, 0); err != nil || r.State != StateApproved || r.Token != "mmt_secret" || calls != 1 {
+		t.Fatalf("second wait: %+v %v (%d mints); want the same token, one mint", r, err, calls)
 	}
 	if _, err := s.Lookup(code); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a used code still looks up: %v", err)
 	}
-	if s.Live() != 0 {
-		t.Fatalf("%d attempts held after the hand-over", s.Live())
+	if r, _, err := s.Wait(context.Background(), code, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
+		t.Fatalf("the code after the hand-over: %+v %v; want nothing", r, err)
+	}
+	c.add(TTL + CollectGrace)
+	if ab := s.Sweep(); len(ab) != 0 || s.Live() != 0 || revoked != 0 {
+		t.Fatalf("at the end: swept %+v, %d held, revoked %d; want it forgotten, not revoked", ab, s.Live(), revoked)
+	}
+	if r, _, err := s.Wait(context.Background(), binding, 0); !errors.Is(err, ErrNotFound) || r.Token != "" {
+		t.Fatalf("a wait past the end: %+v %v; want ErrNotFound", r, err)
 	}
 }
 
@@ -329,10 +338,11 @@ func TestOneAddressCannotHoldTheStore(t *testing.T) {
 }
 
 // TestATokenIsNotHandedToAClosedRequest: a wait whose request has already
-// ended does not take the approved token; the machine's next wait does. The
-// token handed over carries its revocation, for a caller that cannot deliver it.
+// ended does not take the approved token; the machine's next wait does. A
+// hand-over the caller could not deliver (Undelivered) leaves the token for the
+// next wait; with none, the attempt's end revokes it.
 func TestATokenIsNotHandedToAClosedRequest(t *testing.T) {
-	s, _ := newStore()
+	s, c := newStore()
 	code, binding, _ := create(t, s)
 	revoked := 0
 	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_keep", 3, nil, &revoked)); err != nil {
@@ -344,12 +354,81 @@ func TestATokenIsNotHandedToAClosedRequest(t *testing.T) {
 		t.Fatalf("a closed request took %+v", r)
 	}
 	r, _, err := s.Wait(context.Background(), binding, 0)
-	if err != nil || r.Token != "mmt_keep" || r.Revoke == nil {
-		t.Fatalf("the next wait: %+v %v; want the token and its revocation", r, err)
+	if err != nil || r.Token != "mmt_keep" || r.Undelivered == nil {
+		t.Fatalf("the next wait: %+v %v; want the token and Undelivered", r, err)
 	}
-	r.Revoke()
+	r.Undelivered()
+	if r, _, err := s.Wait(context.Background(), binding, 0); err != nil || r.Token != "mmt_keep" || revoked != 0 {
+		t.Fatalf("the wait after an undelivered hand-over: %+v %v (revoked %d); want the token", r, err, revoked)
+	} else {
+		r.Undelivered()
+	}
+	c.add(TTL + CollectGrace)
+	if ab := s.Sweep(); len(ab) != 1 || revoked != 1 {
+		t.Fatalf("the end, no hand-over delivered: swept %+v, revoked %d; want it revoked", ab, revoked)
+	}
+}
+
+// TestAHandOverHeldPastTheEndIsRevokedWhenUndelivered: the attempt ends while
+// its one hand-over is still being written; the write then fails, so the
+// token, which nothing can collect any more, is revoked at once.
+func TestAHandOverHeldPastTheEndIsRevokedWhenUndelivered(t *testing.T) {
+	s, c := newStore()
+	code, binding, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_late", 6, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	r, _, _ := s.Wait(context.Background(), binding, 0)
+	c.add(TTL + CollectGrace)
+	s.Sweep()
+	if s.Live() != 0 || revoked != 0 {
+		t.Fatalf("CONTROL: %d held, revoked %d; want it forgotten, the handed token kept", s.Live(), revoked)
+	}
+	r.Undelivered()
+	r.Undelivered() // a second report changes nothing
 	if revoked != 1 {
-		t.Fatalf("Result.Revoke revoked %d", revoked)
+		t.Fatalf("revoked %d; want the undelivered token revoked once", revoked)
+	}
+}
+
+// TestACancelAfterAHandOverRevokes: only the binding's holder cancels, and it
+// cancels only while it holds no token, so a hand-over it never read does not
+// keep the token alive.
+func TestACancelAfterAHandOverRevokes(t *testing.T) {
+	s, _ := newStore()
+	code, binding, _ := create(t, s)
+	revoked := 0
+	if _, err := s.Approve(code, 1, "laptop", mintRevocable("mmt_c", 12, nil, &revoked)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := s.Wait(context.Background(), binding, 0); r.Token != "mmt_c" {
+		t.Fatalf("collect: %+v", r)
+	}
+	if _, err := s.Cancel(binding); err != nil || revoked != 1 || s.Live() != 0 {
+		t.Fatalf("cancel: %v, revoked %d, %d held", err, revoked, s.Live())
+	}
+}
+
+// TestAHandedOverAttemptHoldsNoPlace: an attempt kept only to hand its token
+// over again does not count against MaxLivePerAddr (or MaxLive): a machine
+// that has joined does not stop the next one from that address.
+func TestAHandedOverAttemptHoldsNoPlace(t *testing.T) {
+	s, _ := newStore()
+	for i := 0; i < MaxLivePerAddr; i++ {
+		code, binding, _ := create(t, s)
+		if _, err := s.Approve(code, 1, "laptop", mintAs(fmt.Sprintf("mmt_%d", i), int64(i+1), nil)); err != nil {
+			t.Fatal(err)
+		}
+		if r, _, _ := s.Wait(context.Background(), binding, 0); r.State != StateApproved {
+			t.Fatalf("collect %d: %+v", i, r)
+		}
+	}
+	if s.Live() != MaxLivePerAddr {
+		t.Fatalf("CONTROL: %d held; want the %d handed-over attempts kept", s.Live(), MaxLivePerAddr)
+	}
+	if _, _, _, err := s.Create("198.51.100.7", "ua", "h"); err != nil {
+		t.Fatalf("a new attempt from the address: %v", err)
 	}
 }
 

@@ -16,8 +16,8 @@
 //     (the caller's, under the approver's own principal) and keeps the token
 //     on the attempt until the machine collects it.
 //   - Wait: the machine waits by its BINDING. An approved attempt hands its
-//     token over exactly once, to a caller holding that binding, and is
-//     forgotten.
+//     token to a wait holding that binding: the same token to each such wait
+//     until the attempt's end (TTL plus CollectGrace), when it is forgotten.
 //   - Cancel: the machine gave up (Ctrl-C), so the code stops working at once.
 //
 // 🔴 THE CODE ALONE COLLECTS NOTHING. A code read off a screen, a log or a
@@ -25,8 +25,19 @@
 // collects the token (the QR flow's F1, an unbound session).
 //
 // 🔴 SINGLE USE, SHORT LIFE. An attempt is decided once (pending -> approved
-// or denied, under the store's lock), its token is handed over once, and every
+// or denied, under the store's lock), an approval mints one token, and every
 // step checks TTL against the store's clock: a code past it is unknown.
+//
+// 🔴 A HAND-OVER IS NOT A DELIVERY. The hub answers a wait and cannot know
+// that the machine read the answer: the machine's -wait can run out as the
+// owner approves (it closed its connection, but the server has not noticed
+// yet, so the wait's context is still live), or a proxy can keep the hub's side
+// of a connection open after its client left. Were the token forgotten at its
+// first hand-over, the machine's next wait would read "expired", and the
+// person would start again over a token minted for nobody. So the binding's
+// holder collects the SAME token again until the attempt's end: no second
+// mint, and nothing for anyone without the binding, the one secret that could
+// collect it the first time.
 //
 // 🔴 COMPARED IN CONSTANT TIME. A code or binding is hashed, and the hash is
 // compared with EVERY live attempt's in constant time (no early exit), so the
@@ -136,11 +147,13 @@ type Attempt struct {
 // Result is what Wait hands the waiting machine.
 type Result struct {
 	State State
-	// Host and Token: only with StateApproved, exactly once. Revoke revokes
-	// that token: the caller runs it when it could not hand the token on.
-	Host   string
-	Token  string
-	Revoke func()
+	// Host and Token: only with StateApproved. Undelivered is run by the
+	// caller when it could not hand the token on: the token stays for the
+	// machine's next wait, and is revoked at the attempt's end unless a wait
+	// was handed it meanwhile.
+	Host        string
+	Token       string
+	Undelivered func()
 }
 
 // CollectGrace is how long past TTL an APPROVED attempt's token may still be
@@ -185,10 +198,13 @@ type entry struct {
 	a       Attempt
 	code    [32]byte
 	binding [32]byte
-	// token is the minted token between an approval and its collection, and
-	// revoke revokes it (nil once collected).
+	// token is the minted token from an approval to the attempt's end, and
+	// revoke revokes it. handed counts the waits it was handed to and not
+	// reported undelivered: while it is above zero the machine may hold the
+	// token, so the store never revokes it.
 	token  string
 	revoke func()
+	handed int
 	// changed is closed (and replaced) whenever the attempt changes state,
 	// waking its waiters.
 	changed chan struct{}
@@ -215,15 +231,22 @@ func (s *Store) Create(ip, agent, host string) (code, binding string, a Attempt,
 	now := s.now()
 	_, revokes := s.sweepLocked(now)
 	defer func() { s.mu.Unlock(); s.abandon(revokes) }()
-	if len(s.live) >= MaxLive {
-		return "", "", Attempt{}, ErrFull
-	}
+	// An attempt whose token was handed over is kept only to hand it over
+	// again: it holds no place, so a machine that joined is no reason to
+	// refuse the next one.
+	held, fromHere := 0, 0
 	ipc := Clip(ip, MaxIPLen)
-	fromHere := 0
 	for _, e := range s.live {
+		if e.handed > 0 {
+			continue
+		}
+		held++
 		if e.a.IP == ipc {
 			fromHere++
 		}
+	}
+	if held >= MaxLive {
+		return "", "", Attempt{}, ErrFull
 	}
 	if fromHere >= MaxLivePerAddr {
 		return "", "", Attempt{}, ErrAddrFull
@@ -339,8 +362,8 @@ func (s *Store) Deny(code string) (Attempt, error) {
 }
 
 // Cancel forgets the attempt binding names, whatever its state: its machine
-// gave up. A token an approval minted and nobody collected is revoked with it
-// (the returned attempt's TokenID names it).
+// gave up. A token an approval minted is revoked with it (the returned
+// attempt's TokenID names it), whether or not a wait was handed it.
 func (s *Store) Cancel(binding string) (Attempt, error) {
 	s.mu.Lock()
 	e := s.byBindingLocked(binding)
@@ -349,6 +372,9 @@ func (s *Store) Cancel(binding string) (Attempt, error) {
 		return Attempt{}, ErrNotFound
 	}
 	a := e.a
+	// Even after a hand-over: only the binding's holder cancels, and it
+	// cancels only while it has no token, so none of the hand-overs reached it.
+	e.handed = 0
 	r := s.dropLocked(e)
 	s.mu.Unlock()
 	s.abandon(r)
@@ -356,7 +382,8 @@ func (s *Store) Cancel(binding string) (Attempt, error) {
 }
 
 // Wait is the waiting machine's read, by its binding: an approved attempt
-// hands its token over (once: the attempt is then forgotten), a denied one
+// hands its token over (the same token to every wait on that binding until
+// the attempt's end: a hand-over is not a delivery), a denied one
 // says so (and is forgotten), and an undecided one is held until it changes,
 // ctx ends, hold passes or the attempt expires, and then reads pending. A
 // binding naming no live attempt is ErrNotFound (the caller answers
@@ -371,8 +398,8 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 	deadline := s.now().Add(hold)
 	for {
 		if s.live[e.a.ID] != e {
-			// Collected by a second wait on the same binding, cancelled, or
-			// swept, while this one slept.
+			// Denied and told to another wait on the same binding,
+			// cancelled, or swept, while this one slept.
 			s.mu.Unlock()
 			return Result{State: StateExpired}, Attempt{}, nil
 		}
@@ -393,10 +420,11 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 				s.mu.Unlock()
 				return Result{State: StatePending}, a, ctx.Err()
 			}
-			r := Result{State: StateApproved, Host: e.a.ApprovedHost, Token: e.token, Revoke: e.revoke}
+			// Kept, not forgotten: this answer may never reach the machine,
+			// whose next wait then collects the same token.
+			e.handed++
+			r := Result{State: StateApproved, Host: e.a.ApprovedHost, Token: e.token, Undelivered: func() { s.undelivered(e) }}
 			a := e.a
-			e.token, e.revoke = "", nil
-			s.dropLocked(e)
 			s.mu.Unlock()
 			return r, a, nil
 		case StateDenied:
@@ -430,6 +458,24 @@ func (s *Store) Wait(ctx context.Context, binding string, hold time.Duration) (R
 		t.Stop()
 		s.mu.Lock()
 	}
+}
+
+// undelivered takes back one hand-over of e's token that never reached its
+// machine. Still live, the token waits for the machine's next wait (and the
+// sweep revokes it if none comes); already forgotten with no hand-over left,
+// it is revoked now.
+func (s *Store) undelivered(e *entry) {
+	s.mu.Lock()
+	if e.handed > 0 {
+		e.handed--
+	}
+	var r []abandoned
+	if s.live[e.a.ID] != e && e.handed == 0 && e.revoke != nil {
+		r = []abandoned{{e.a, e.revoke}}
+		e.revoke = nil
+	}
+	s.mu.Unlock()
+	s.abandon(r)
 }
 
 // Sweep forgets every attempt past its end (TTL; for an approved one, TTL plus
@@ -474,7 +520,7 @@ func (s *Store) sweepLocked(now time.Time) ([]Attempt, []abandoned) {
 		if now.Before(endOf(e)) {
 			continue
 		}
-		if e.a.State == StateApproved {
+		if e.a.State == StateApproved && e.handed == 0 {
 			out = append(out, e.a)
 		}
 		revokes = append(revokes, s.dropLocked(e)...)
@@ -489,13 +535,15 @@ type abandoned struct {
 }
 
 // dropLocked forgets e and returns its token's revocation when an approval
-// minted one nobody collected: the caller runs it (abandon) after unlocking.
+// minted one no wait holds: the caller runs it (abandon) after unlocking. A
+// token handed over is not revoked; its revocation is kept for undelivered.
 func (s *Store) dropLocked(e *entry) []abandoned {
 	var out []abandoned
-	if e.token != "" && e.revoke != nil {
+	if e.token != "" && e.revoke != nil && e.handed == 0 {
 		out = append(out, abandoned{e.a, e.revoke})
+		e.revoke = nil
 	}
-	e.token, e.revoke = "", nil
+	e.token = ""
 	delete(s.live, e.a.ID)
 	s.signalLocked(e)
 	return out
