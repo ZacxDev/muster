@@ -297,8 +297,10 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 	}
 	// On the top row: the head (the link to the ask's page, holding no
 	// button), the chevron toggle, and THEN the chip, all children of
-	// data-asks-top, before the question.
-	top := regexp.MustCompile(`<div class="[^"]*" data-asks-top><a href="/attention/asks/` + on + `"[^>]*data-asks-card-link>([^<]|<[^ab/]|</[^ab])*</a><button type="button"[^>]*data-asks-toggle><svg[^>]*><path[^>]*/></svg></button><span class="[^"]*" data-id-copy="Ask #` + on + `"[^>]*>Ask #` + on + `</span></div>\s*<div[^>]*data-attention-text>`)
+	// data-asks-top, before the question — with, between them, only the
+	// ask frame's source row (ask_source.go: right under who, its own row,
+	// never on the top one).
+	top := regexp.MustCompile(`(?s)<div class="[^"]*" data-asks-top><a href="/attention/asks/` + on + `"[^>]*data-asks-card-link>([^<]|<[^ab/]|</[^ab])*</a><button type="button"[^>]*data-asks-toggle><svg[^>]*><path[^>]*/></svg></button><span class="[^"]*" data-id-copy="Ask #` + on + `"[^>]*>Ask #` + on + `</span></div>\s*(?:<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</div>\n\s*)?<div[^>]*data-attention-text>`)
 	if !top.MatchString(li) {
 		t.Errorf("the Open card's chip is not on its top row after its toggle:\n%s", li)
 	}

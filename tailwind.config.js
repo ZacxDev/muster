@@ -106,7 +106,8 @@ module.exports = {
     './internal/api/flows.go',
     // The ask page a notification opens (/attention/asks/{id}): its own
     // classes (the full-width option buttons, the answer box), with a
-    // css-check control of its own, `gap-x-4`, written only there.
+    // css-check control of its own, `-mt-3` (askPageSourceRowClass),
+    // written only there.
     './internal/api/attention_ask_page.go',
     //
     // ✅ SEAM CLOSED BY THE API CARVE — kept, rather than deleted, because it

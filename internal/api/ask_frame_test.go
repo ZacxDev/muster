@@ -13,7 +13,8 @@ import (
 // ---------------------------------------------------------------------------
 // ONE CARD FOR EVERY ASK (ask_frame.go): these are STRUCTURE tests, never
 // wording — every ask kind is drawn in the same frame, on the Asks feed's card
-// and the session page's card, its parts (data-ask-part) in one order.
+// and the card drawn with a return (the morning report's, an officer page's
+// Needs you), its parts (data-ask-part) in one order.
 // ---------------------------------------------------------------------------
 
 // askPartsIn is the frame parts h draws (askFrameMarkers), in document
@@ -76,7 +77,9 @@ func frameKinds() []struct {
 		Context: &attention.ItemContext{Officer: "marketing:example", ItemID: 746, Kind: "plugin.note", Subject: "plugin:8:posts", Escalated: true,
 			More: "A long account.", Source: &attention.SourceMessage{Plugin: "p", MessageID: 3, Body: "RAW SOURCE BODY"}}}
 	officerIt := askItem(officer)
-	officerIt.refCards = []askRefCard{{Kind: "draft", Title: "Post on X", State: "Sent", Final: true}}
+	officerIt.refCards = []askRefCard{{Kind: "draft", Title: "Post on X", State: "Sent", Final: true},
+		{Kind: "item", ItemID: 746, Chip: "Note · waiting", Title: "A note from its plugin", State: "Waiting on an answer"}}
+	officerIt.officerPage = "/officers/marketing:example"
 	chief := attention.Ask{ID: 902, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: "chief"}, OwnerCard: true,
 		Question: "Start the billing migration today?", Options: []string{"Yes", "No"}, Status: attention.Open, CreatedAt: at,
 		Why: &attention.AskWhy{Text: "The window closes tonight."}}
@@ -96,7 +99,7 @@ func frameKinds() []struct {
 		it   attentionItem
 		want []string
 	}{
-		{"officer escalation", officerIt, []string{askPartWho, askPartHeadline, askPartWhy, askPartRefs, askPartAnswer, askPartMore, askPartDetails}},
+		{"officer escalation", officerIt, []string{askPartWho, askPartSource, askPartHeadline, askPartWhy, askPartRefs, askPartAnswer, askPartMore, askPartDetails}},
 		{"chief", askItem(chief), []string{askPartWho, askPartHeadline, askPartWhy, askPartAnswer}},
 		{"app ask", askItem(app), []string{askPartWho, askPartHeadline, askPartWhy, askPartAnswer}},
 		{"step-up", askItem(stepUp), []string{askPartWho, askPartHeadline}},
@@ -105,15 +108,16 @@ func frameKinds() []struct {
 }
 
 // TestEveryAskKindIsDrawnInTheOneFrame (g): each kind's card draws who,
-// headline and — where the kind has them — why, refs, answer, the officer's
+// headline and — where the kind has them — its source row, why, refs,
+// answer, the officer's
 // account and Details, in the frame's one order, on the Asks feed's card and
-// the session page's card alike.
+// the card drawn with a return alike.
 func TestEveryAskKindIsDrawnInTheOneFrame(t *testing.T) {
 	now := time.Unix(1_700_000_100, 0)
 	for _, k := range frameKinds() {
 		for face, h := range map[string]string{
-			"feed card":         askFeedCardHTML(k.it, now),
-			"session page card": attentionItemHTML(k.it, now, "/s/x"),
+			"feed card":                       askFeedCardHTML(k.it, now),
+			"morning report / Needs-you card": attentionItemHTML(k.it, now, "/s/x"),
 		} {
 			got := askPartsIn(h)
 			if !inFrameOrder(got) {
@@ -136,7 +140,7 @@ func TestTheOfficerSourceDumpIsInAClosedDetails(t *testing.T) {
 	now := time.Unix(1_700_000_100, 0)
 	it := frameKinds()[0].it
 	details := regexp.MustCompile(`(?s)<details[^>]*data-ask-part="details"[^>]*>.*?</details>`)
-	for face, h := range map[string]string{"feed card": askFeedCardHTML(it, now), "session page card": attentionItemHTML(it, now, "/s/x")} {
+	for face, h := range map[string]string{"feed card": askFeedCardHTML(it, now), "morning report / Needs-you card": attentionItemHTML(it, now, "/s/x")} {
 		d := details.FindString(h)
 		if d == "" {
 			t.Fatalf("%s: no Details part:\n%s", face, h)

@@ -16,7 +16,8 @@ import { touchDrag } from '../lib/touch';
 //     address follows; a vertical scroll never does (with a positive control:
 //     the page DID scroll);
 //   - a tap on a card expands it in place, and again collapses it; its
-//     "View in session" is the asking agent's page, at the card's bottom;
+//     "View in session" is the asking agent's page, the first chip of its
+//     source row, above the question;
 //   - tapping an option answers it: the card STAYS, settled in place (its
 //     outcome, "View in session", its page), the next card takes focus, the
 //     open count drops, and the server has the answer; a reload takes it off
@@ -170,7 +171,7 @@ for (const vp of [
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
     });
 
-    test('the chevron expands a card in place and collapses it; View in session is at its bottom', async ({ page }) => {
+    test('the chevron expands a card in place and collapses it; View in session is in its source row, above the question', async ({ page }) => {
       await openFeed(page);
       const card = page.locator(`#ask-${ids.deploy}`);
       const toggle = card.locator('[data-asks-toggle]');
@@ -183,15 +184,19 @@ for (const vp of [
       await expect(card).toHaveAttribute('data-expanded', 'true');
       await expect(page).toHaveURL(`${origin}/attention`);
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      // View in session: the asking agent's page, the card's last row.
-      const view = card.locator('[data-asks-view-session]');
+      // View in session: the asking agent's page, the first chip of the
+      // card's source row, right under who and above the question
+      // (internal/api ask_source.go) — and nowhere else on the card.
+      const row = card.locator('[data-ask-part="source"]');
+      const view = row.locator('[data-asks-view-session]');
       await expect(view).toHaveText('View in session');
       await expect(view).toHaveAttribute('href', `/agents/${agent}`);
-      const cardBox = (await card.boundingBox())!, viewBox = (await view.boundingBox())!, qBox = (await question.boundingBox())!;
-      expect(viewBox.y, 'View in session sits below the question').toBeGreaterThan(qBox.y + qBox.height);
-      expect(cardBox.y + cardBox.height - (viewBox.y + viewBox.height), 'and at the card’s bottom').toBeLessThan(24);
-      // The task link sits beside it.
-      await expect(card.locator('[data-asks-task]')).toHaveAttribute('href', `/tasks/${ids.task}`);
+      await expect(card.locator('[data-asks-view-session]'), 'View in session is drawn once').toHaveCount(1);
+      const viewBox = (await view.boundingBox())!, qBox = (await question.boundingBox())!;
+      expect(viewBox.y + viewBox.height, 'View in session sits above the question').toBeLessThanOrEqual(qBox.y);
+      // The task link is the row's next chip.
+      await expect(row.locator('[data-asks-task]')).toHaveAttribute('href', `/tasks/${ids.task}`);
+      await expect(card.locator('[data-asks-task]'), 'the task link is drawn once').toHaveCount(1);
       // A tap on the chevron collapses it again.
       await toggle.tap();
       await expect(card).toHaveAttribute('data-expanded', 'false');

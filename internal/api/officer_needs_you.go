@@ -265,6 +265,11 @@ func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOf
 		// item partial): answered here, it returns here (attentionReturnPage
 		// admits an officer's page).
 		s.withAskBoxes(ctx, items, false)
+		// Every ask here is this officer's: on its own page an "Officer's
+		// page" chip would link the page already open.
+		for i := range items {
+			items[i].officerPage = ""
+		}
 		b.WriteString(`<ul class="flex flex-col gap-2" data-needs-asks>` + attentionItemsHTMLTo(items, time.Now(), back) + `</ul>`)
 	}
 	for _, rf := range n.refusals {
