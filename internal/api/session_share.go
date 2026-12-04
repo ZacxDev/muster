@@ -480,10 +480,10 @@ func (s *Server) handleSessionLinkSubagent(w http.ResponseWriter, r *http.Reques
 
 // sessionShareLifetimes are the form's choices, in order, with their words.
 var sessionShareLifetimes = []ui.SessionShareChoice{
-	{Value: "1h", Label: "1 hour", D: time.Hour},
-	{Value: "8h", Label: "8 hours", D: 8 * time.Hour},
-	{Value: "24h", Label: "24 hours", D: 24 * time.Hour},
-	{Value: "7d", Label: "7 days", D: 7 * 24 * time.Hour},
+	{Value: "1h", Words: "1 hour", D: time.Hour},
+	{Value: "8h", Words: "8 hours", D: 8 * time.Hour},
+	{Value: "24h", Words: "24 hours", D: 24 * time.Hour},
+	{Value: "7d", Words: "7 days", D: 7 * 24 * time.Hour},
 }
 
 // sessionShareLifetime is the form value v's duration, false for none of them.

@@ -755,5 +755,5 @@ func TestAResumedViewStillDrawsAReplayAsABubble(t *testing.T) {
 	if !strings.Contains(draw(bare, fixturePromptAt.Add(time.Hour)), `data-routed-card="prompt"`) {
 		t.Error("CONTROL: with nothing restored the replay is not a card — the test cannot see the checkpoint")
 	}
-	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:serveMirrorViewStream"})
 }

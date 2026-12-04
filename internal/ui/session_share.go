@@ -8,6 +8,7 @@ import (
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
+	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/web"
 )
 
@@ -57,7 +58,7 @@ const (
 // session with no rendered view, its screen), live, and nothing else.
 func SessionLinkPage(v SessionLinkView) g.Node {
 	now := time.Now()
-	title := v.Title
+	title := textplain.Title(v.Title)
 	if title == "" {
 		title = "Shared session"
 	}
@@ -216,7 +217,8 @@ const sessionLinkTerminalJS = `
 
 // SessionShareChoice is one lifetime on the Share page's form.
 type SessionShareChoice struct {
-	Value, Label string
+	// Value is the form's value; Words what the choice says ("8 hours").
+	Value, Words string
 	D            time.Duration
 }
 
@@ -303,13 +305,13 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 	for _, c := range v.Choices {
 		choices = append(choices, Label(Class("flex items-center gap-2 text-sm"),
 			Input(Type("radio"), Name("lifetime"), Value(c.Value), g.If(c.Value == v.Default, Checked())),
-			g.Text(c.Label)))
+			g.Text(c.Words)))
 	}
 	return Div(
 		ID("session-shares"),
 		Class("flex flex-col gap-4"),
 		A(Href(v.Back), Class("text-xs text-muted"), g.Text("← Back to the session")),
-		H1(Class("text-lg font-semibold"), g.Text("Share “"+v.Title+"”")),
+		H1(Class("text-lg font-semibold"), g.Text("Share “"+textplain.Title(v.Title)+"”")),
 		P(Class("text-sm text-muted"), g.Text(SessionShareIntro)),
 		g.If(v.Notice != "", P(g.Attr("role", "status"), Class("rounded-lg bg-danger/15 px-3 py-2 text-sm"), g.Text(v.Notice))),
 		sessionShareMadeCard(v.Made, now),
