@@ -461,15 +461,15 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
 <fieldset class="flex flex-col gap-1" data-testid="token-scope">
 <legend class="text-sm font-medium text-fg">Access</legend>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeFull + `" checked class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeFull + `" checked class="h-5 w-5 shrink-0">
 ` + scopeLabelFull + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeSummary + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeSummary + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelSummary + ` (can read the Attention summary and nothing else)</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAgentCreate + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAgentCreate + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelAgentCreate + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelAccountUsage + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelContentSets + ` (creates content sets and binds their media, and nothing else)</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +

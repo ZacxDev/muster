@@ -410,7 +410,7 @@ func (s *Server) renderLoginPage(w http.ResponseWriter, code int, next, problem 
 <input id="muster-password" name="password" type="password" autocomplete="current-password" autofocus required
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
 <input type="hidden" name="next" value="` + html.EscapeString(safeReturnTo(next)) + `">
-<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Sign in</button>
+<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg">Sign in</button>
 </form>` + signInProgressJS
 	inner += s.appSignInHTML(next)
 	writeAuthDocument(w, code, s.uiBrand(context.Background()), "Sign in", inner)
