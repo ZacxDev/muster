@@ -375,7 +375,7 @@ func (s *Server) teamChiefRole(w http.ResponseWriter, r *http.Request) (int64, a
 		}
 	}
 	if isDocumentNavigation(r) {
-		s.renderNotice(w, r, http.StatusNotFound, "No such team", "There is no team here that you belong to.")
+		s.renderNotice(w, r, http.StatusNotFound, "No such team", noSuchTeamBody)
 	} else {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such team"})
 	}

@@ -403,8 +403,7 @@ func clearCachesHTML() string {
 // for the independence reason at the top of this file.
 func (s *Server) renderLoginPage(w http.ResponseWriter, code int, next, problem string) {
 	inner := s.loginBrandHTML(context.Background()) + `<form method="POST" action="` + loginPath + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Sign in to muster</h1>
-<p class="text-sm text-fg2">Enter the password to continue.</p>
+<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>
 ` + problemNode(problem) + `
 <label for="muster-password" class="text-sm font-medium text-fg">Password</label>
 <input id="muster-password" name="password" type="password" autocomplete="current-password" autofocus required

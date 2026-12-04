@@ -42,6 +42,10 @@ func (s *Server) registerTeamPages(mux Mux) {
 	mux.HandleFunc("POST /teams/{id}/members/{user}/remove", s.requireOperatorWrite(s.handleTeamMemberRemove))
 }
 
+// noSuchTeamBody is every team page's 404 body: one sentence for each way
+// in (no such team, not a member or not its manager, or officers off here).
+const noSuchTeamBody = "This team doesn't exist, or you can't open it here."
+
 // managedTeam is {id} when the request's principal manages it; otherwise it
 // answers 404 and reports false.
 func (s *Server) managedTeam(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -52,7 +56,7 @@ func (s *Server) managedTeam(w http.ResponseWriter, r *http.Request) (int64, boo
 		}
 	}
 	if isDocumentNavigation(r) {
-		s.renderNotice(w, r, http.StatusNotFound, "No such team", "There is no team here that you manage.")
+		s.renderNotice(w, r, http.StatusNotFound, "No such team", noSuchTeamBody)
 	} else {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such team"})
 	}

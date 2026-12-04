@@ -249,9 +249,9 @@ func TestTheMintPageOffersABarSummaryToken(t *testing.T) {
 	s.registerAll(mux)
 	page := tokenPageDo(t, mux, s, http.MethodGet, "").Body.String()
 	for _, want := range []string{
-		`<input type="radio" name="scope" value="full" checked class="h-5 w-5">` + "\nFull access</label>",
-		`<input type="radio" name="scope" value="summary" class="h-5 w-5">` + "\nBar summary only (can read the Attention summary and nothing else)</label>",
-		`data-token-scope="summary">Bar summary only · <time`,
+		`<input type="radio" name="scope" value="full" checked class="h-5 w-5 shrink-0">` + "\nFull access</label>",
+		`<input type="radio" name="scope" value="summary" class="h-5 w-5 shrink-0">` + "\nStatus counts only</label>",
+		`data-token-scope="summary">Status counts only · <time`,
 		`data-token-scope="full">Full access · <time`,
 	} {
 		if !strings.Contains(page, want) {

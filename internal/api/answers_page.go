@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askattempt"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // THE ANSWERS PAGE (docs/mirroring.md#answer-attempts): how answering
@@ -81,7 +82,9 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="answers-page">
 <h1 class="text-balance text-base font-semibold text-fg">Answers</h1>
-<p class="text-sm text-fg2">How answering question cards from muster has gone: every Submit and Dismiss, from a card, the Attention list or your phone. A success rate counts answers (not dismissals, nor the same answer submitted twice). Rows are kept 30 days and hold the question's shape, never its text; a failure keeps the terminal as the host read it then, with secrets redacted.</p>
+<div class="flex items-center gap-1"><p class="text-sm text-fg2">How your answers went.</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "answers-about", Label: "What this page counts", Heading: "What it counts",
+			Lead: "Every Submit and Dismiss on a question card, from a card, the Attention list or your phone. A success rate counts answers (not dismissals, nor the same answer submitted twice). Rows are kept 30 days and hold the question's shape, never its text; a failure keeps the terminal as the host read it then, with secrets redacted.", Inline: true}) + `</div>
 `)
 	b.WriteString(problemNode(problem))
 	for _, win := range answersWindows {

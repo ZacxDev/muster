@@ -173,7 +173,7 @@ test.describe('phone 390×844 touch: the Features page reads plainly', () => {
     await expect(dictation.locator('[data-feature-name]')).toHaveText('Voice typing');
     await expect(dictation.locator('[data-feature-oneline]')).toHaveText('Speak into any message box and your words are typed for you.');
     await expect(dictation.locator('[data-feature-state]')).toHaveText('Off');
-    await expect(dictation.locator('[data-feature-next]')).toHaveText('To turn it on, open its ⓘ.');
+    await expect(dictation.locator('[data-feature-next]')).toHaveText('Tap ⓘ above to see how to turn it on.');
     await expect(row(page, 'mirror').locator('[data-feature-state]')).toHaveText('On');
 
     const info = page.locator('#dictation-setup-open');

@@ -222,7 +222,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 <style>body:has(#ask-live [data-ask-closed]) :is([data-ask-answer-area] > :not(#ask-live), [data-ask-dismiss-form]) { display: none; }</style>
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
-		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
+		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`)}) + `
 ` + askSourceRowHTML(sources, askPageSourceRowClass) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
 	// The reference cards: what the ask names, as it is now (ask_refs.go).
 	b.WriteString(askRefsHTML("ask-page", it.refCards))

@@ -587,17 +587,17 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 	// Account → Teams (team sharing phase 2b.1): your teams and each one's
 	// notify switch.
 	if s.accountTeams() != nil {
-		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams (your role, and each team's notifications)</a>`
+		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams</a>`
 	}
 	// Account → Hosts (host_join.go): an owner's machines, and adding one by
 	// the code `muster host join` shows.
 	if p, ok := authz.From(r.Context()); ok && p.Role == authz.RoleAdmin && s.hostJoinServed() {
-		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts (add a machine)</a>`
+		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts</a>`
 	}
 	// Account → Apps (server-installed apps, account_apps.go): what each app
 	// installed for everyone may do, and Hide / Show.
 	if s.adminAppsServed() {
-		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps (what each app installed for everyone may do, and hiding one)</a>`
+		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps</a>`
 	}
 	resetNote := ""
 	if r.URL.Query().Get("reset") == "1" {
@@ -623,7 +623,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+everywhere+`
 `+passkeysLink+`
 <a href="/account/credentials" id="account-credentials" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+CredentialsTitle+`</a>
-<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features (what this server runs, and how to turn the rest on)</a>
+<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features</a>
 <p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted" id="account-advanced">Advanced</p>
 <a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>

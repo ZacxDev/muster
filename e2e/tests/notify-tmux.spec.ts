@@ -515,13 +515,15 @@ for (const vp of [
         await expect(sw).toContainText('Start notifications with the computer and session name: Off.');
         // The example is in the switch's ⓘ, not its words (the jargon audit's F084).
         await expect(sw.locator('[data-info-code]')).toHaveText('mango:1@laptop');
-        await expect(button).toHaveText('Turn on: Start notifications with the computer and session name');
+        await expect(button).toHaveText('Turn on');
+        await expect(button).toHaveAccessibleName('Turn on: Start notifications with the computer and session name');
         expect((await button.boundingBox())!.height, 'a 44px target').toBeGreaterThanOrEqual(44);
         const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
         expect(o.sw, 'the Account page does not scroll sideways').toBeLessThanOrEqual(o.cw);
 
         await flip(true);
-        await expect(button).toHaveText('Turn off: Start notifications with the computer and session name');
+        await expect(button).toHaveText('Turn off');
+        await expect(button).toHaveAccessibleName('Turn off: Start notifications with the computer and session name');
         await page.goto(origin + '/attention');
         await expect(askRow(page, w), 'a list is not a push title: exactly the name').toHaveText(name);
 

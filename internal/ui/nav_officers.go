@@ -243,10 +243,17 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 	if o.TeamOwner != 0 && strings.TrimSpace(o.Team) != "" {
 		facts = append(facts, o.Team)
 	}
-	if state != "" {
+	// The words: an asleep officer reads "Idle" (data-nav-officer-state keeps
+	// "asleep"), and a queue of nothing is not drawn — "asleep · 0 queued" on
+	// every row made the rows indistinguishable.
+	switch state {
+	case "asleep":
+		facts = append(facts, "Idle")
+	case "":
+	default:
 		facts = append(facts, state)
 	}
-	if o.Queued != nil {
+	if o.Queued != nil && *o.Queued > 0 {
 		facts = append(facts, strconv.Itoa(*o.Queued)+" queued")
 	}
 	tip := "Officer " + o.ID

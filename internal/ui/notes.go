@@ -1256,14 +1256,18 @@ func taskActionTrailing(v TaskCardView) g.Node {
 }
 
 // agentStatusChip renders a task-facing chip for a linked agent's STORED
-// status: provisioning→"Provisioning", running→"In progress", stopped→"Done",
+// status: provisioning→"Provisioning", running→"Agent running", stopped→"Done",
 // error→"Error", pending→"Queued". Each carries the status glyph
 // (agentGlyphKind), so the state reads from the shape as well as the colour;
 // the glyph pulses while provisioning to signal in-flight work.
 func agentStatusChip(status string) g.Node {
 	label := agentTaskChipLabel(status)
+	aria := "Agent: " + label
+	if strings.HasPrefix(label, "Agent ") {
+		aria = label
+	}
 	return Span(
-		g.Attr("aria-label", "Agent: "+label),
+		g.Attr("aria-label", aria),
 		Class("inline-flex items-center gap-1.5 rounded-full bg-s2 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line"),
 		statusGlyph(agentGlyphKind(status), "h-2.5 w-2.5", status == agents.StatusProvisioning),
 		g.Text(label),
@@ -1277,7 +1281,11 @@ func agentTaskChipLabel(status string) string {
 	case agents.StatusProvisioning:
 		return "Provisioning"
 	case agents.StatusRunning:
-		return "In progress"
+		// Not "In progress": that is a TASK status, and the chip sits beside
+		// the task's own status select ("Ready for review"), so the two read as
+		// a contradiction. "running", not "working": a running agent may be
+		// idle, waiting for a message.
+		return "Agent running"
 	case agents.StatusStopped:
 		return "Done"
 	case agents.StatusError:

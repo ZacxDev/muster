@@ -731,7 +731,7 @@ func officerSpendHTML(sp officerSpend) string {
 	}
 	if sp.budget <= 0 {
 		b.WriteString(` data-spend-level="none"><p class="text-sm text-fg" data-run-spend="` + esc(fmt.Sprintf("%.2f", sp.spent)) + `">` +
-			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + ` · no daily limit</p>`)
+			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + `</p>`)
 		b.WriteString(spendDetailsHTML(sp) + `</div>`)
 		return b.String()
 	}

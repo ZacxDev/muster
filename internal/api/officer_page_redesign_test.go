@@ -56,7 +56,7 @@ func TestTheSpendBarLevels(t *testing.T) {
 	}
 	// No limit: no bar and no Raise, whatever was spent.
 	out := officerSpendHTML(officerSpend{read: true, spent: 25, raise: rdRaise})
-	if strings.Contains(out, `role="progressbar"`) || strings.Contains(out, rdRaise) || !strings.Contains(out, "$25.00 spent today · no daily limit") {
+	if strings.Contains(out, `role="progressbar"`) || strings.Contains(out, rdRaise) || !strings.Contains(out, "$25.00 spent today</p>") || strings.Contains(out, "· no daily limit") {
 		t.Errorf("no limit:\n%s", out)
 	}
 }

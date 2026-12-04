@@ -830,7 +830,8 @@ func navAttentionPill(a *CardAttention, waiting bool) g.Node {
 			g.Attr("role", "img"),
 			g.Attr("aria-label", n+" waiting on you; the most urgent is "+ic.Words),
 			Class("inline-flex shrink-0 items-center gap-1 text-xs"),
-			Span(g.Attr("aria-hidden", "true"), g.Text(ic.Icon)),
+			// The count only: the kind's icon beside it was a second mark for one
+			// thing (a red ❓ next to the amber count). The label still names it.
 			Span(g.Attr("aria-hidden", "true"), Class("inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent"), g.Text(n)),
 		)
 	}
