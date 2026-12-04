@@ -174,6 +174,13 @@ func (s *Server) requireSessionLink(next http.HandlerFunc) http.HandlerFunc {
 			miss()
 			return
 		}
+		// 🔴 A FULL-ACCESS LINK IS NOT A BEARER LINK: it opens its join page
+		// and nothing else here. What it grants is reached as the account it
+		// binds to (session_guest.go), never by holding the link.
+		if l.Kind == sessionshare.KindFull && r.Pattern != "GET "+sessionshare.Prefix+"{token}" {
+			miss()
+			return
+		}
 		ctx := context.WithValue(r.Context(), sessionLinkCtxKey{}, l)
 		s.admit(w, r.WithContext(ctx), func(w http.ResponseWriter, r *http.Request) {
 			// The session must still be the one the link was made on: a
@@ -207,9 +214,14 @@ func (s *Server) sessionShareEnded(ctx context.Context, l sessionshare.Share) bo
 	if s.ext.Mirror == nil {
 		return true
 	}
+	hosts := s.ext.Mirror.Hosts(ctx)
+	if requestOwner(ctx) != l.OwnerID {
+		// A grant holder's request, aimed at the owner through its grant.
+		hosts = s.teamHostsOf(ctx, l.OwnerID)
+	}
 	var h mirror.HostView
 	found := false
-	for _, x := range s.ext.Mirror.Hosts(ctx) {
+	for _, x := range hosts {
 		if x.Host == l.Host {
 			h, found = x, true
 			break
@@ -378,6 +390,13 @@ func sessionLinkHeaders(w http.ResponseWriter) {
 // handleSessionLinkPage is GET /w/{token}: the holder's page.
 func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 	l, _ := sessionLinkOf(r.Context())
+	if l.Kind == sessionshare.KindFull {
+		// A full-access link's page: make a guest account, or continue with
+		// an account (session_guest.go). The session itself is not shown here.
+		sessionLinkHeaders(w)
+		writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(l.Token, "", "", ""), keepSignedIn)
+		return
+	}
 	h, e, _, _, ok := s.mirrorEntry(sessionLinkRequest(r, l), l.Host, l.Session, l.Window)
 	if !ok {
 		refuseSessionLink(w)
@@ -526,13 +545,15 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 		Title: s.mirrorWindowName(r.Context(), e), Back: mirrorRef(e).ViewPath(),
 		Host: e.Host, Session: e.Session, Window: e.Window, Interactive: h.Interactive,
 		Choices: sessionShareLifetimes, Default: "24h", Notice: notice, Action: sessionSharesPath,
+		FullOffered: s.fullLinksOn(),
 	}
 	if !e.HasRenderedView() {
 		v.Back = mirrorRef(e).TerminalPath()
 	}
 	for _, l := range links {
 		v.Links = append(v.Links, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt, Opened: !l.RedeemedAt.IsZero(),
-			Watching: watching[l.ID], Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke"})
+			Watching: watching[l.ID], Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke",
+			Guest: s.sessionShareGuestName(r.Context(), l)})
 	}
 	if made != nil {
 		v.Made = &ui.SessionShareMade{Kind: string(made.Kind), Until: made.ExpiresAt, URL: s.sessionLinkURL(*made)}
@@ -544,6 +565,28 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 		return
 	}
 	s.writeNavDocument(w, r, http.StatusOK, "Share this session", "", true, inner.String())
+}
+
+// fullLinksOn reports whether full-access links can be made here: GoTrue
+// accounts (a guest account is one), beside the link store.
+func (s *Server) fullLinksOn() bool {
+	return s.ext.SessionShares != nil && s.auth.goTrueMode() && s.gt != nil && s.gt.Accounts != nil
+}
+
+// sessionShareGuestName is the name of the account a full link bound to, ""
+// for none (or a read link).
+func (s *Server) sessionShareGuestName(ctx context.Context, l sessionshare.Share) string {
+	if l.RedeemedBy == 0 || s.gt == nil || s.gt.Users == nil {
+		return ""
+	}
+	u, err := s.gt.Users.ByID(ctx, l.RedeemedBy)
+	if err != nil {
+		return "someone"
+	}
+	if u.DisplayName != "" {
+		return u.DisplayName
+	}
+	return "someone"
 }
 
 // sessionLinkURL is a NEW link's address, the once it is shown: absolute under
@@ -571,7 +614,14 @@ func (s *Server) handleSessionShareCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	kind := sessionshare.KindRead
-	if k := r.PostFormValue("kind"); k != "" && k != string(sessionshare.KindRead) {
+	switch k := r.PostFormValue("kind"); {
+	case k == "" || k == string(sessionshare.KindRead):
+	case k == string(sessionshare.KindFull) && s.fullLinksOn():
+		// A full-access link binds to the first account that redeems it —
+		// an existing one, or a guest account made through it (GoTrue only:
+		// the password mode has one login, the operator's).
+		kind = sessionshare.KindFull
+	default:
 		http.Error(w, "this kind of link cannot be made here", http.StatusBadRequest)
 		return
 	}

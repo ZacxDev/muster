@@ -387,6 +387,11 @@ func TestEveryOwnedTableHasAShareClass(t *testing.T) {
 		if err := rows.Scan(&tbl, &p.name, &p.cmd, &p.permissive, &p.qual, &p.check); err != nil {
 			t.Fatal(err)
 		}
+		// The guest policies (0212) are pinned whole, apart, by
+		// TestTheGuestPoliciesAreExactlyThese.
+		if isGuestPolicy(tbl, p.name) {
+			continue
+		}
 		got[tbl] = append(got[tbl], p)
 	}
 	rows.Close()

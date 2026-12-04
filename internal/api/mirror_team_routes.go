@@ -193,8 +193,11 @@ func (s *Server) mirrorTeamGate(w http.ResponseWriter, r *http.Request) (*http.R
 	}
 	role, in := p.TeamScope().RoleIn(o)
 	if !in || !role.AtLeast(authz.TeamViewer) {
-		http.NotFound(w, r) // no oracle: as a host that does not exist
-		return nil, nil, false
+		// Not a member: the person's own session grants on o's windows are
+		// the one other way onto them, decided by THIS table's rule
+		// (session_guest.go mirrorGrantGate). None: 404, no oracle — as a
+		// host that does not exist.
+		return s.mirrorGrantGate(w, r, p, o, rule)
 	}
 	if rule == mirrorTeamRefused {
 		http.Error(w, MirrorTeamExtraRefusal, http.StatusForbidden)

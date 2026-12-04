@@ -19,6 +19,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ZacxDev/muster/internal/pages"
 )
 
@@ -116,14 +118,38 @@ type Store interface {
 	// Revoke revokes the caller's link id (audited). A link already not live
 	// is ErrNotFound.
 	Revoke(ctx context.Context, id int64) (Share, error)
-	// End marks the caller's link id over because its window closed
-	// (audited). A link already not live is left as it is.
+	// End marks link id over because its window closed (audited as the
+	// owner's), under the system principal. A link already not live is left
+	// as it is.
 	End(ctx context.Context, id int64) error
 	// MarkOpened records a read link's first open (audited once); later
 	// opens change nothing.
 	MarkOpened(ctx context.Context, id int64) error
 	// ByToken is the LIVE link token names, under the system principal.
 	ByToken(ctx context.Context, token string) (Share, error)
+	// --- full-access links (guest accounts, migration 0212) ---
+
+	// Redeem binds the live FULL link token names to person (its first
+	// redemption, audited), or finds it already theirs. ErrAlreadyRedeemed:
+	// another account holds it; ErrNotFound: no such live full link. Under the
+	// system principal: the redeemer does not own the row.
+	Redeem(ctx context.Context, token string, person int64) (Share, error)
+	// BindTx is Redeem inside the caller's transaction (the guest account's
+	// creation, users.CreateGuest), for a person who did not exist before it.
+	BindTx(ctx context.Context, tx pgx.Tx, token string, person int64) (Share, error)
+	// MyGrants is the caller's own LIVE full grants (session_shares'
+	// guest_read: redeemed_by = the caller), newest first.
+	MyGrants(ctx context.Context) ([]Share, error)
+	// MyGrantsOn is MyGrants on one owner's sessions.
+	MyGrantsOn(ctx context.Context, owner int64) ([]Share, error)
+	// QueuerGrantLive reports whether person holds a live full grant on
+	// owner's window — the send queue's delivery re-check — under the system
+	// principal (the dispatcher acts as the owner).
+	QueuerGrantLive(ctx context.Context, person, owner int64, host, session, window string) (bool, error)
+	// AuditGuest writes one audit row of a guest's write through link id,
+	// as the link's OWNER's (so the owner reads it), under the system
+	// principal.
+	AuditGuest(ctx context.Context, id, guest int64, action string, detail map[string]any) error
 }
 
 // NewToken is a fresh link token (256 random bits, base64url): a page link's.

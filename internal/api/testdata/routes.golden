@@ -204,6 +204,9 @@ GET /send-queue
 GET /session-shares
 GET /sessions/tags
 GET /share
+GET /shared
+GET /shared/{id}
+GET /shared/{id}/asks
 GET /static/
 GET /sw.js
 GET /tasks
@@ -509,6 +512,9 @@ POST /sessions/name
 POST /sessions/name/drift-dismiss
 POST /sessions/tags
 POST /sessions/tags/delete
+POST /shared/join
+POST /shared/redeem
+POST /shared/{id}/asks/{ask}/answer
 POST /tasks
 POST /tasks/merge
 POST /tasks/{id}/attachments

@@ -1,0 +1,535 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"html"
+	"net/http"
+	"net/mail"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/gotrue"
+	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/sessionshare"
+	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
+)
+
+// ---------------------------------------------------------------------------
+// FULL-ACCESS SESSION LINKS AND GUEST ACCOUNTS (migration 0212;
+// docs/auth.md "Guest accounts"). PR A's read-only link is a bearer link; a
+// FULL-ACCESS link binds to the FIRST account that redeems it — an existing
+// member's, or a new GUEST account made through the link the way an invite
+// makes a member — so every keystroke is one person's.
+//
+// What the grant opens, it opens THROUGH THE TEAM PATH'S OWN MACHINERY:
+//
+//   - the mirror routes a grant may reach are mirrorTeamRoutes' — ONE table
+//     decides what each route does with another owner's session, for a team
+//     member and a grant holder alike (mirrorTeamGate, whose grant arm is
+//     mirrorGrantGate: a refused route is refused, a viewing route needs a
+//     grant, a typing route a full one);
+//   - the mirror plugin's chokepoint decides again, window by window
+//     (mirror.ForGrant, accessWindow): a grant reaches the windows it names,
+//     never the rest of the owner's;
+//   - typing is the team operator's: the person's OWN fresh sign-in, a host
+//     that runs -interactive, and a queued send recorded as theirs
+//     (queued_by) and re-checked at delivery (sendQueueOwnerRefusal's grant
+//     arm: still live, not expired, not revoked);
+//   - Postgres decides a third time (0212's guest policies).
+//
+// 🔴 A GUEST REACHES NOTHING BUT guestRoutes. admit answers every other route
+// 404 for a guest principal, whatever its door, before any handler runs
+// (refuseGuestElsewhere), and Postgres refuses a guest's insert into the
+// estate tables (guest_none). TestAGuestReachesOnlyItsRoutes pins the set,
+// both ways; TestAGuestReachesNothingElse drives the refusals.
+// ---------------------------------------------------------------------------
+
+// guestRoutes is EVERY route a guest account is served, with why. Everything
+// else is 404 to a guest (refuseGuestElsewhere).
+var guestRoutes = map[string]string{
+	// Their shared sessions (session_guest.go).
+	"GET /shared":                         "the sessions shared with them",
+	"GET /shared/{id}":                    "one shared session's page",
+	"GET /shared/{id}/asks":               "that session's own open questions",
+	"POST /shared/{id}/asks/{ask}/answer": "answering one of that session's own questions",
+	"POST /shared/redeem":                 "redeeming another full-access link with this account",
+	// The session's own view and typing, through the team path's route table
+	// (mirrorTeamRoutes) and its grant arm (mirrorGrantGate).
+	"GET /mirror/view/ws":                "the session's Rendered stream",
+	"GET /mirror/view/subagent":          "an opened subagent card's steps",
+	"GET /mirror/terminal/ws":            "the session's screen; live keys with a fresh sign-in",
+	"POST /mirror/view/send":             "typing into the session (its Claude pane)",
+	"POST /mirror/terminal/send":         "typing into the session (its active pane)",
+	"POST /mirror/confirm-send":          "a send that came back through the plain confirm page",
+	"GET /send-queue":                    "the send queue's list for the session (their own rows)",
+	"POST /send-queue":                   "queueing a send for when the session is idle",
+	"POST /send-queue/confirm":           "a queued send that came back through the plain confirm page",
+	"POST /auth/confirm":                 "Confirm it's you: the guest's own fresh sign-in",
+	"POST /auth/confirm/passkey/options": "Confirm it's you, with a passkey",
+	"POST /auth/confirm/passkey/verify":  "Confirm it's you, with a passkey",
+}
+
+// sharedPath is the guest's landing page: their shared sessions.
+const sharedPath = "/shared"
+
+// sharedSessionPath is the page of grant id.
+func sharedSessionPath(id int64) string { return sharedPath + "/" + strconv.FormatInt(id, 10) }
+
+// refuseGuestElsewhere answers a GUEST's request for any route outside
+// guestRoutes — 404, as for a route that does not exist, so a guest learns
+// nothing of the estate — and reports true. Home is sent to their shared
+// sessions instead. Called by admit for every door.
+func (s *Server) refuseGuestElsewhere(w http.ResponseWriter, r *http.Request, p authz.Principal) bool {
+	if !p.Guest {
+		return false
+	}
+	if _, ok := guestRoutes[r.Pattern]; ok {
+		return false
+	}
+	if r.Method == http.MethodGet && (r.Pattern == "GET /" || r.Pattern == "GET /{$}") {
+		http.Redirect(w, r, sharedPath, http.StatusSeeOther)
+		return true
+	}
+	http.NotFound(w, r)
+	return true
+}
+
+// --- the grant arm of the mirror route gate ------------------------------------
+
+// MirrorGrantRefusal is what a grant holder is answered on a mirror route the
+// table refuses for another owner's session (the chief panel, proposals,
+// succession, suggested replies): those run on the OWNER's model or chief.
+const MirrorGrantRefusal = "this session was shared with you: its chief panel, proposals, succession and suggested replies stay with its owner"
+
+// mirrorGrantGate is mirrorTeamGate's arm for a principal who is NOT a member
+// of owner o: their LIVE full-access grants on o's sessions are the one other
+// way onto them. None: 404, the same answer as a host that does not exist. A
+// route the table refuses: 403. Otherwise the request is aimed at o through
+// its grants (aimThroughGrants) — a typing route needs a full grant, which
+// every grant here is — and registered with the link's open views, so a
+// revoke, an expiry or the session ending ends it.
+func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz.Principal, o int64, rule mirrorTeamRule) (*http.Request, func(), bool) {
+	if s.ext.SessionShares == nil {
+		http.NotFound(w, r)
+		return nil, nil, false
+	}
+	grants, err := s.ext.SessionShares.MyGrantsOn(r.Context(), o)
+	if err != nil {
+		s.logger.Printf("session share: read user %d's grants on %d: %v (refused)", p.UserID, o, err)
+	}
+	// A request that names its window in its query is aimed at that window's
+	// grant only (a stream's deadline is then that link's expiry).
+	q := r.URL.Query()
+	if host, session := q.Get("host"), q.Get("session"); host != "" && session != "" {
+		var keep []sessionshare.Share
+		for _, g := range grants {
+			if g.Host == host && g.Session == session && g.Window == q.Get("window") {
+				keep = append(keep, g)
+			}
+		}
+		grants = keep
+	}
+	if len(grants) == 0 {
+		http.NotFound(w, r)
+		return nil, nil, false
+	}
+	if rule == mirrorTeamRefused {
+		http.Error(w, MirrorGrantRefusal, http.StatusForbidden)
+		return nil, nil, false
+	}
+	ctx, done := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
+	return r.WithContext(ctx), done, true
+}
+
+// aimThroughGrants is ctx aimed at owner's sessions through person's grants
+// (mirror.ForGrant). 🔴 THE ONE CALLER OF mirror.ForGrant
+// (TestOnlyTheMirrorGrantGateAimsThroughAGrant): every grant it is handed was
+// read as person's own and live.
+func (s *Server) aimThroughGrants(ctx context.Context, person, owner int64, grants []sessionshare.Share) context.Context {
+	g := mirror.Grant{Owner: owner, Person: person}
+	for _, x := range grants {
+		g.Windows = append(g.Windows, mirror.GrantWindow{Host: x.Host, Session: x.Session, Window: x.Window, Operate: x.Kind == sessionshare.KindFull})
+	}
+	return mirror.ForGrant(ctx, g)
+}
+
+// shareLiveOpenAll registers ctx with each of grants' open views (shareLiveOpen)
+// and returns the context to serve under — ended by the first of them to end
+// — and its unregister.
+func (s *Server) shareLiveOpenAll(ctx context.Context, grants []sessionshare.Share) (context.Context, func()) {
+	var dones []func()
+	for _, g := range grants {
+		var done func()
+		ctx, done = s.shareLiveOpen(ctx, g)
+		dones = append(dones, done)
+	}
+	return ctx, func() {
+		for _, d := range dones {
+			d()
+		}
+	}
+}
+
+// grantOfRequest is the caller's own live grant {id} names, false for none.
+func (s *Server) grantOfRequest(r *http.Request) (sessionshare.Share, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 || s.ext.SessionShares == nil {
+		return sessionshare.Share{}, false
+	}
+	grants, err := s.ext.SessionShares.MyGrants(r.Context())
+	if err != nil {
+		s.logger.Printf("session share: read a person's grants: %v", err)
+		return sessionshare.Share{}, false
+	}
+	for _, g := range grants {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return sessionshare.Share{}, false
+}
+
+// --- the routes -----------------------------------------------------------------
+
+func (s *Server) registerSessionGuestRoutes(mux Mux) {
+	mux.HandleFunc("GET "+sharedPath, s.requireSession(s.handleSharedList))
+	mux.HandleFunc("GET "+sharedPath+"/{id}", s.requireSession(s.handleSharedSession))
+	mux.HandleFunc("GET "+sharedPath+"/{id}/asks", s.requireSession(s.handleSharedAsks))
+	mux.HandleFunc("POST "+sharedPath+"/{id}/asks/{ask}/answer", s.requireOperatorWrite(s.handleSharedAskAnswer))
+	mux.HandleFunc("POST "+sharedPath+"/redeem", s.requireOperatorWrite(s.handleSharedRedeem))
+	// A new guest account through a full-access link: no account yet, the
+	// link in the body is the authority (as an invite's).
+	mux.HandleFunc("POST "+sharedPath+"/join", s.handleSharedJoin)
+}
+
+// handleSharedList is GET /shared: the sessions shared with the caller. One
+// goes straight to its page.
+func (s *Server) handleSharedList(w http.ResponseWriter, r *http.Request) {
+	if s.ext.SessionShares == nil {
+		http.NotFound(w, r)
+		return
+	}
+	grants, err := s.ext.SessionShares.MyGrants(r.Context())
+	if err != nil {
+		s.logger.Printf("session share: list a person's grants: %v", err)
+		s.renderNotice(w, r, http.StatusServiceUnavailable, "Something went wrong", "Try again in a moment.")
+		return
+	}
+	if len(grants) == 1 {
+		http.Redirect(w, r, sharedSessionPath(grants[0].ID), http.StatusSeeOther)
+		return
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex flex-col gap-3"><h1 class="text-base font-semibold text-fg">Sessions shared with you</h1>`)
+	if len(grants) == 0 {
+		b.WriteString(`<p class="text-sm text-fg2">Nothing is shared with you right now. A session someone shares with you shows here until its link stops working.</p>`)
+	}
+	now := s.now()
+	for _, g := range grants {
+		b.WriteString(`<a class="rounded-lg border border-line bg-s1 px-3 py-2 text-sm" data-shared="` + strconv.FormatInt(g.ID, 10) + `" href="` +
+			html.EscapeString(sharedSessionPath(g.ID)) + `">A shared session, ` + ui.PlainWhenHTML("until ", g.ExpiresAt, now) + `</a>`)
+	}
+	b.WriteString(`</div>`)
+	writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Shared with you", b.String(), keepSignedIn)
+}
+
+// handleSharedSession is GET /shared/{id}: one shared session, to the person
+// its grant is bound to — its transcript or screen, its composer when its host
+// takes typing, and its own open questions.
+func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
+	g, ok := s.grantOfRequest(r)
+	if !ok || s.ext.Mirror == nil {
+		http.NotFound(w, r)
+		return
+	}
+	p, _ := authz.From(r.Context())
+	ctx := s.aimThroughGrants(r.Context(), p.UserID, g.OwnerID, []sessionshare.Share{g})
+	r = r.WithContext(ctx)
+	if s.sessionShareEnded(ctx, g) {
+		http.NotFound(w, r)
+		return
+	}
+	h, e, _, _, ok := s.mirrorEntry(r, g.Host, g.Session, g.Window)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ref := ui.MirrorRef{Owner: g.OwnerID, Host: g.Host, Session: g.Session, Window: g.Window}
+	v := ui.SessionLinkView{
+		Brand:   s.uiBrand(ctx),
+		Title:   "",
+		Until:   g.ExpiresAt,
+		Self:    sharedSessionPath(g.ID),
+		Offline: !h.Online,
+		Full:    true,
+		AsksSrc: sharedSessionPath(g.ID) + "/asks",
+	}
+	if e.HasRenderedView() {
+		v.ViewWS, v.SubagentSrc = ref.ViewWSPath(), ref.SubagentPath()
+	} else {
+		v.TerminalWS = ref.TerminalWSPath()
+		v.LiveKeys = h.Interactive && stepup.Fresh(ctx, s.stepUpNow())
+	}
+	if !h.Interactive {
+		v.Note = ui.SharedReadOnlyHostNote
+	} else {
+		v.Composer = &ui.ComposerView{SendPath: ui.MirrorSendPath, Host: g.Host, Session: g.Session, Window: g.Window, Owner: g.OwnerID,
+			Placeholder: "Message this session…", Aria: "Message this session", Nonce: newSendNonce(), Pinned: false}
+		if !e.HasRenderedView() {
+			v.Composer.SendPath = ui.MirrorTerminalSendPath
+		}
+		v.StepUp = s.stepUpView(r)
+	}
+	noStore(w)
+	sessionLinkHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := ui.SessionLinkPage(v).Render(w); err != nil {
+		s.logger.Printf("session share: render a shared session's page: %v", err)
+	}
+}
+
+// sharedAsk is ask id if it is an open question the granted session itself
+// raised (its host and conversation), read as the caller (0212's guest_read
+// shows a guest only those).
+func (s *Server) sharedAsk(ctx context.Context, g sessionshare.Share, id int64) (attention.Ask, bool) {
+	if s.ext.Attention == nil || g.SessionKey == "" {
+		return attention.Ask{}, false
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil {
+		return attention.Ask{}, false
+	}
+	return a, a.Kind == attention.KindAsk && a.Owner == g.OwnerID && a.Asker.MirrorHost == g.Host && a.Asker.MirrorSession == g.SessionKey
+}
+
+// handleSharedAsks is GET /shared/{id}/asks: the session's own open
+// questions, each with its answers (a fragment the page polls).
+func (s *Server) handleSharedAsks(w http.ResponseWriter, r *http.Request) {
+	g, ok := s.grantOfRequest(r)
+	if !ok || s.ext.Attention == nil {
+		http.NotFound(w, r)
+		return
+	}
+	open, err := s.ext.Attention.Open(r.Context())
+	if err != nil {
+		s.logger.Printf("session share: read a shared session's asks: %v", err)
+		http.Error(w, "the questions could not be read just now", http.StatusServiceUnavailable)
+		return
+	}
+	var asks []ui.SharedAsk
+	for _, a := range open {
+		if mine, ok := s.sharedAsk(r.Context(), g, a.ID); ok {
+			asks = append(asks, ui.SharedAsk{ID: mine.ID, Question: mine.Question, Options: mine.Options,
+				Action: sharedSessionPath(g.ID) + "/asks/" + strconv.FormatInt(mine.ID, 10) + "/answer"})
+		}
+	}
+	noStore(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := ui.SharedAsksFragment(asks).Render(w); err != nil {
+		s.logger.Printf("session share: render a shared session's asks: %v", err)
+	}
+}
+
+// SharedAskRefusal is the answer to a question that is not the shared
+// session's own (or no longer open).
+const SharedAskRefusal = "this question is not one this session asked, or it has been answered"
+
+// handleSharedAskAnswer is POST /shared/{id}/asks/{ask}/answer (answer): the
+// ONE answer path (answerAskFrom), as the caller — who is recorded as the
+// answerer — for a question the granted session itself raised only.
+func (s *Server) handleSharedAskAnswer(w http.ResponseWriter, r *http.Request) {
+	g, ok := s.grantOfRequest(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("ask"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if _, mine := s.sharedAsk(r.Context(), g, id); !mine {
+		http.Error(w, SharedAskRefusal, http.StatusForbidden)
+		return
+	}
+	answer := r.PostFormValue("answer")
+	if _, err := s.answerAskFrom(r.Context(), id, answer, attention.AnswerSource{}); err != nil {
+		s.logger.Printf("session share: a shared session's ask %d: %v", id, err)
+		http.Error(w, SharedAskRefusal, http.StatusConflict)
+		return
+	}
+	p, _ := authz.From(r.Context())
+	if err := s.ext.SessionShares.AuditGuest(r.Context(), g.ID, p.UserID, sessionshare.ActionGuestAnswer, map[string]any{"ask": id}); err != nil {
+		s.logger.Printf("session share: audit an answer through link %d: %v", g.ID, err)
+	}
+	http.Redirect(w, r, sharedSessionPath(g.ID), http.StatusSeeOther)
+}
+
+// The redemption's words.
+const (
+	// SharedLinkTaken: a full-access link another account already redeemed.
+	SharedLinkTaken = "This link is already in use by someone else. Ask the person who shared it for a new one."
+	// SharedLinkGone: no such live full-access link.
+	SharedLinkGone = "This link does not exist, or no longer works."
+)
+
+// handleSharedRedeem is POST /shared/redeem (token): the signed-in person
+// takes a full-access link — its first redemption binds it to them; their own
+// estate is unchanged — and lands on the session.
+func (s *Server) handleSharedRedeem(w http.ResponseWriter, r *http.Request) {
+	if s.ext.SessionShares == nil {
+		http.NotFound(w, r)
+		return
+	}
+	p, _ := authz.From(r.Context())
+	g, err := s.ext.SessionShares.Redeem(r.Context(), postedLinkToken(r), p.UserID)
+	switch {
+	case errors.Is(err, sessionshare.ErrAlreadyRedeemed):
+		s.renderNotice(w, r, http.StatusConflict, "This link is taken", SharedLinkTaken)
+		return
+	case err != nil:
+		if !errors.Is(err, sessionshare.ErrNotFound) {
+			s.logger.Printf("session share: redeem: %v", err)
+		}
+		s.renderNotice(w, r, http.StatusNotFound, "This link no longer works", SharedLinkGone)
+		return
+	}
+	http.Redirect(w, r, sharedSessionPath(g.ID), http.StatusSeeOther)
+}
+
+// handleSharedJoin is POST /shared/join (token, display_name, email,
+// password, password2): a new GUEST account through a full-access link, made
+// the way an invite makes a member (users.CreateGuest beside RedeemInvite):
+// the GoTrue user created confirmed, the account and the link's binding in
+// one transaction, then a real sign-in. GoTrue mode only.
+func (s *Server) handleSharedJoin(w http.ResponseWriter, r *http.Request) {
+	if s.inviteRefusal(w, r) {
+		return
+	}
+	if s.ext.SessionShares == nil {
+		http.NotFound(w, r)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	ip := clientIP(r)
+	if !s.inviteLimits.ip.take(ip, s.gt.now(), inviteIPWindow, inviteIPLimit) {
+		s.renderNotice(w, r, http.StatusTooManyRequests, "Too many attempts", "Wait a minute and try again.")
+		return
+	}
+	token := postedLinkToken(r)
+	email := strings.TrimSpace(r.PostFormValue("email"))
+	name := strings.TrimSpace(r.PostFormValue("display_name"))
+	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
+	form := func(code int, problem string) {
+		writeAuthDocument(w, code, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(token, email, name, problem))
+	}
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+		form(http.StatusBadRequest, "Enter a valid email address.")
+		return
+	}
+	if name == "" || utf8.RuneCountInString(name) > 80 {
+		form(http.StatusBadRequest, "Enter your name (under 80 characters).")
+		return
+	}
+	if len(pw) < gotrue.MinPasswordLength {
+		form(http.StatusBadRequest, "The password must be at least 12 characters.")
+		return
+	}
+	if pw != pw2 {
+		form(http.StatusBadRequest, "The two passwords are different.")
+		return
+	}
+	var bound sessionshare.Share
+	create, undo, createErr := s.gotrueCreate(r, ip, email, pw, "guest")
+	_, err := s.gt.Accounts.CreateGuest(r.Context(), email, name, create, undo, func(ctx context.Context, tx pgx.Tx, uid int64) error {
+		var berr error
+		bound, berr = s.ext.SessionShares.BindTx(ctx, tx, token, uid)
+		return berr
+	})
+	switch {
+	case errors.Is(err, sessionshare.ErrAlreadyRedeemed):
+		s.renderNotice(w, r, http.StatusConflict, "This link is taken", SharedLinkTaken)
+		return
+	case errors.Is(err, sessionshare.ErrNotFound):
+		s.renderNotice(w, r, http.StatusNotFound, "This link no longer works", SharedLinkGone)
+		return
+	case errors.Is(err, users.ErrEmailTaken):
+		form(http.StatusConflict, "That email already has an account here: sign in with it instead.")
+		return
+	case nameRefused(err):
+		form(http.StatusBadRequest, nameCharSentence("Your name", err))
+		return
+	case err != nil && *createErr != nil:
+		s.logger.Printf("session share: GoTrue create for a guest failed: %v", *createErr)
+		form(http.StatusBadGateway, "Accounts can't be made right now. Try again shortly.")
+		return
+	case err != nil:
+		s.logger.Printf("session share: make a guest: %v", err)
+		form(http.StatusInternalServerError, "The account could not be made. Try again.")
+		return
+	}
+	s.signInNewLogin(w, r, ip, email, pw, sharedSessionPath(bound.ID))
+}
+
+// sharedJoinForm is the page a full-access link opens: make a guest account,
+// or continue with the account this browser is signed in to.
+func sharedJoinForm(token, email, name, problem string) string {
+	field := func(id, fname, label, typ, auto, value string) string {
+		return `<label for="` + id + `" class="text-sm font-medium text-fg">` + label + `</label>
+<input id="` + id + `" name="` + fname + `" type="` + typ + `" autocomplete="` + auto + `" required value="` + html.EscapeString(value) + `"
+ class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">`
+	}
+	tok := `<input type="hidden" name="token" value="` + html.EscapeString(token) + `">`
+	return `<div id="shared-join" class="flex flex-col gap-4">
+<form method="POST" action="` + sharedPath + `/join" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<h1 class="text-balance text-base font-semibold text-fg">You've been invited to a session</h1>
+<p class="text-sm text-fg2">` + html.EscapeString(ui.SharedFullWords) + ` Make an account to join: it lets you into this session and nothing else.</p>
+` + problemNode(problem) + `
+` + field("join-name", "display_name", "Your name", "text", "name", name) + `
+` + field("join-email", "email", "Email", "email", "username", email) + `
+` + field("join-password", "password", "Password (at least 12 characters)", "password", "new-password", "") + `
+` + field("join-password2", "password2", "Password again", "password", "new-password", "") + `
+` + tok + `
+<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Join</button>
+</form>
+<form method="POST" action="` + sharedPath + `/redeem" class="flex flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">
+<p class="text-sm text-fg2">Already have an account here? Sign in first, then come back to this link and continue.</p>
+` + tok + `
+<button type="submit" class="press min-h-[44px] rounded-md bg-s2 px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-line">Continue with my account</button>
+</form>
+</div>`
+}
+
+// sendQueueGrantRefusal is the send queue's delivery re-check for a row queued
+// into someone else's (a person's) session by who: still a live full grant on
+// that window, and an account that may still send. "" when it may go.
+func (s *Server) sendQueueGrantRefusal(ctx context.Context, owner, who int64, host, session, window string) string {
+	if s.ext.SessionShares == nil {
+		return SendQueueQueuerNotMember
+	}
+	live, err := s.ext.SessionShares.QueuerGrantLive(ctx, who, owner, host, session, window)
+	switch {
+	case err != nil:
+		s.logger.Printf("sendqueue: read user %d's grant on %d's %s/%s%s: %v", who, owner, host, session, window, err)
+		return SendQueueOwnerUnchecked
+	case !live:
+		return SendQueueGrantGone
+	}
+	return ""
+}
+
+// SendQueueGrantGone is the delivery's refusal of a row its queuer queued
+// through a session link that has since expired, been revoked, or ended.
+const SendQueueGrantGone = "not sent: the link that let its sender type into this session has expired or been revoked"
