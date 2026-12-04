@@ -505,7 +505,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			}
 			ext.Pages = ps
 		}
-		// A mirrored session's share links (migration 0210): served only
+		// A mirrored session's share links (migration 0211): served only
 		// beside the mirror plugin (api.Server.sessionSharesOn).
 		ext.SessionShares = sessionshare.NewPG(pool)
 		// The ask log (migration 0089): off unless MUSTER_ASK_LOG=1.

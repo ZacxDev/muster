@@ -355,6 +355,10 @@ type SessionSharesView struct {
 	Links       []SessionShareRow
 	// FullOffered: full-access links can be made here (GoTrue accounts).
 	FullOffered bool
+	// HostTooOld: the window's host does not report its tmux server (an
+	// older muster-mirror), so no link can be made; the page says so in place
+	// of the form.
+	HostTooOld bool
 }
 
 // The owner's words.
@@ -373,6 +377,9 @@ const (
 	SessionShareFullWarning = SessionShareFullTypes + " until the link stops working."
 	// SessionShareIntro heads the Share page.
 	SessionShareIntro = "Make a link that lets someone outside your team watch this session: what's on its screen and everything it has said so far. They don't need an account."
+	// SessionShareHostTooOld is what the Share page says, in place of its
+	// form, for a window whose computer runs an older muster-mirror.
+	SessionShareHostTooOld = "This computer's muster-mirror is too old to share a session from. Update muster-mirror on it, then come back here to make a link."
 )
 
 // SessionShareWords is the plain sentence for a link of kind until until, as
@@ -434,7 +441,8 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 		P(Class("text-sm text-muted"), g.Text(SessionShareIntro)),
 		g.If(v.Notice != "", P(g.Attr("role", "status"), Class("rounded-lg bg-danger/15 px-3 py-2 text-sm"), g.Text(v.Notice))),
 		sessionShareMadeCard(v.Made, now),
-		Form(
+		g.If(v.HostTooOld, P(ID("session-share-host-too-old"), g.Attr("role", "status"), Class("rounded-lg bg-s2 px-3 py-2 text-sm"), g.Text(SessionShareHostTooOld))),
+		g.If(!v.HostTooOld, Form(
 			Method("post"), Action(v.Action), ID("session-share-new"),
 			Class("flex flex-col gap-3 rounded-lg border border-line bg-s1 px-3 py-3"),
 			target,
@@ -450,7 +458,7 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 				g.Group(choices),
 			),
 			Button(Type("submit"), Class("press min-h-[44px] rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent"), g.Text("Make a link")),
-		),
+		)),
 		H2(Class("text-sm font-semibold"), g.Text("Links that work now")),
 		g.If(len(rows) == 0, P(Class("text-sm text-muted"), g.Text("None. A link you make shows here until it stops working."))),
 		g.If(len(rows) > 0, Ul(ID("session-share-links"), Class("flex flex-col gap-2"), g.Group(rows))),

@@ -38,7 +38,7 @@ func newGuestFixWith(t *testing.T, interactive bool) *guestFix {
 	f := &guestFix{shareFix: newShareFixWith(t, interactive)}
 	w := f.w
 	f.guest = scanGuest(t, w, "Example Guest "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
 	first, second := scanGuest(t, w, "First "+w.suffix), scanGuest(t, w, "Second "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 func TestAGrantHolderQueuesNothing(t *testing.T) {
 	f := newShareFixWith(t, true)
 	w := f.w
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
 	one, two := "conv-one-"+w.suffix, "conv-two-"+w.suffix
-	wb := &windowBackend{gen: one, open: true}
+	wb := &windowBackend{gen: one, open: true, server: fixtureTmuxServer}
 	key := func() string {
 		for _, h := range f.svc.Hosts(ownerCtx(w.a.uid)) {
 			if h.Host != "build-02" {
@@ -288,7 +288,7 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 	}
 	f.connectHost(t, w.a.uid, "build-02", wb, func() bool { return key() == one })
 	guest := scanGuest(t, w, "Asking Guest "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: "conv", Window: "@1"}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: "conv", Window: "@1", TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

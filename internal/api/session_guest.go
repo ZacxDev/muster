@@ -160,7 +160,11 @@ func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz
 			}
 		}
 	}
-	ctx, done := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
+	ctx, done, ok := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
+	if !ok {
+		http.Error(w, SessionLinkTooManyViews, http.StatusTooManyRequests)
+		return nil, nil, false
+	}
 	return r.WithContext(ctx), done, true
 }
 
@@ -178,19 +182,25 @@ func (s *Server) aimThroughGrants(ctx context.Context, person, owner int64, gran
 
 // shareLiveOpenAll registers ctx with each of grants' open views (shareLiveOpen)
 // and returns the context to serve under — ended by the first of them to end
-// — and its unregister.
-func (s *Server) shareLiveOpenAll(ctx context.Context, grants []sessionshare.Share) (context.Context, func()) {
+// — and its unregister; ok is false, with nothing registered, when one of
+// them already holds sessionLinkMaxViews open views.
+func (s *Server) shareLiveOpenAll(ctx context.Context, grants []sessionshare.Share) (context.Context, func(), bool) {
 	var dones []func()
-	for _, g := range grants {
-		var done func()
-		ctx, done = s.shareLiveOpen(ctx, g)
-		dones = append(dones, done)
-	}
-	return ctx, func() {
+	undo := func() {
 		for _, d := range dones {
 			d()
 		}
 	}
+	for _, g := range grants {
+		next, done, ok := s.shareLiveOpen(ctx, g)
+		if !ok {
+			undo()
+			return nil, nil, false
+		}
+		ctx = next
+		dones = append(dones, done)
+	}
+	return ctx, undo, true
 }
 
 // grantOfRequest is the caller's own live grant {id} names, false for none.

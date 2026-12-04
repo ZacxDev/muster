@@ -13,6 +13,9 @@ import (
 // facts beside its own. HostView.Entries and HostView.Find are the only
 // producers.
 type SessionView struct {
+	// TmuxServer is its host's (HostView.TmuxServer): with Window, what names
+	// this one window for good.
+	TmuxServer string
 	// Owner is its host's (HostView.Owner).
 	Owner   int64
 	Host    string
@@ -546,7 +549,7 @@ func (s SessionView) ActiveAt() time.Time {
 // Entries is every entry of the host, in its own stable order: a per-window
 // host's windows (session, then index), a per-session host's sessions (name).
 func (h HostView) Entries() []SessionView {
-	base := SessionView{Owner: h.Owner, Host: h.Host, Online: h.Online, Interactive: h.Interactive, Rendered: h.Rendered, PanePaste: h.PanePaste, PaneScroll: h.PaneScroll}
+	base := SessionView{TmuxServer: h.TmuxServer, Owner: h.Owner, Host: h.Host, Online: h.Online, Interactive: h.Interactive, Rendered: h.Rendered, PanePaste: h.PanePaste, PaneScroll: h.PaneScroll}
 	if h.Windows != nil {
 		out := make([]SessionView, 0, len(h.Windows))
 		for _, w := range h.Windows {

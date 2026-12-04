@@ -103,10 +103,10 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	f := newRLSFixture(t, "ms_0212_guest_reach")
 	sum := func(s string) string { b := sha256.Sum256([]byte(s)); return strings.ToLower(hexOf(b[:])) }
 	guest := scanID(f.mig, t, f.pool, `INSERT INTO users (role, kind, display_name) VALUES ('member', 'guest', 'Example Guest') RETURNING id`)
-	grant := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, kind, token_sha256, created_by, expires_at, redeemed_at, redeemed_by)
-		VALUES (1, 'host-a', 'work', '@3', 'full', $1, 1, now() + interval '1 hour', now(), $2) RETURNING id`, sum("grant"), guest)
-	scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, kind, token_sha256, created_by, expires_at)
-		VALUES (1, 'host-a', 'work', '@4', 'read', $1, 1, now() + interval '1 hour') RETURNING id`, sum("other"))
+	grant := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, expires_at, redeemed_at, redeemed_by)
+		VALUES (1, 'host-a', 'work', '@3', '1:1', 'full', $1, 1, now() + interval '1 hour', now(), $2) RETURNING id`, sum("grant"), guest)
+	scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, expires_at)
+		VALUES (1, 'host-a', 'work', '@4', '1:1', 'read', $1, 1, now() + interval '1 hour') RETURNING id`, sum("other"))
 	ask := func(host, conv string) int64 {
 		return scanID(f.mig, t, f.pool, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, expires_at)
 			VALUES (1, $1, $2, 'which way?', now() + interval '1 hour') RETURNING id`, host, conv)

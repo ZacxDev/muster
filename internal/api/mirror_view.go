@@ -442,9 +442,19 @@ func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, h
 		s.logger.Printf("mirror: view %s/%s: %v", host, session, err)
 	}
 	// The exact error is an admin's (setup); anyone else's frame carries none.
-	msg, detail := viewErrorWords(err, host, authz.IsAdmin(r.Context()))
+	msg, detail := viewErrorWords(err, wordsHost(r.Context(), host), authz.IsAdmin(r.Context()))
 	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "error", "message": msg, "detail": detail, "reason": reason})
 	_ = c.Close(websocket.StatusNormalClosure, "view ended")
+}
+
+// wordsHost is the computer's name a plain error line may say: host, or ""
+// ("this computer") for a session link's holder, who is never told the
+// owner's host names.
+func wordsHost(ctx context.Context, host string) string {
+	if p, _ := authz.From(ctx); p.Via == authz.ViaSessionLink {
+		return ""
+	}
+	return host
 }
 
 // viewErrorWords is a Rendered view's error frame's two texts: the plain line

@@ -4,10 +4,14 @@
 --
 --   session_shares   one row per link its owner made to ONE mirrored session:
 --       the window it names (host, tmux session, tmux window id; window ''
---       for a per-session host's entry). The link follows the WINDOW, not the
---       conversation in it: a /clear or a restart of Claude Code there keeps
---       it. A link whose window has closed (its host is online and lists it no
---       more) is over (ended_at), whatever its expiry.
+--       for a per-session host's entry) and the tmux SERVER it is in
+--       (tmux_server, "<pid>:<start time>" as the host reports it): tmux
+--       numbers window ids from @0 again in a new server, so the window id
+--       names one window only together with it. The link follows the WINDOW,
+--       not the conversation in it: a /clear or a restart of Claude Code
+--       there keeps it. A link whose window has closed — its host is online
+--       and lists it no more, or lists it under another tmux server — is over
+--       (ended_at), whatever its expiry.
 --
 --       kind 'read' is a bearer link: anyone holding it watches, with no
 --       account, until it expires or is revoked. kind 'full' (the guest
@@ -57,6 +61,8 @@ CREATE TABLE IF NOT EXISTS public.session_shares (
     session      TEXT        NOT NULL CHECK (octet_length(session) BETWEEN 1 AND 128),
     -- tmux's window id ('@<n>'), '' for a per-session host's entry.
     window_id    TEXT        NOT NULL DEFAULT '' CHECK (window_id = '' OR window_id ~ '^@[0-9]{1,10}$'),
+    -- The host's tmux server when the link was made (mirror.CleanTmuxServer).
+    tmux_server  TEXT        NOT NULL CHECK (tmux_server ~ '^[0-9]{1,10}:[0-9]{1,20}$'),
     kind         TEXT        NOT NULL CHECK (kind IN ('read', 'full')),
     token_sha256 TEXT        NOT NULL CHECK (token_sha256 ~ '^[0-9a-f]{64}$'),
     created_by   BIGINT      NOT NULL
