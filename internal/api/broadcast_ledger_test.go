@@ -78,6 +78,11 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// "Add file" route's signed-in operator or task_attach's agent or
 		// session — whose principal just wrote the files under RLS.
 		"(*Server).addTaskFiles → broadcast(ctx)",
+		// A session renamed (session_rename.go): ctx is the rename's — the
+		// signed-in person on the rename routes, or the chief's owner on
+		// session_rename — whose principal read the session it renamed.
+		"(*Server).renameAgent → broadcast(ctx)",
+		"(*Server).renameMirror → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		// The all-agents task tools (attention_tools.go): ctx is the calling

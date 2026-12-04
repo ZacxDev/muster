@@ -523,6 +523,8 @@ var agentReadCallers = map[string]string{
 	"Get Server.handleAgentStatusIcon":        "visible: GET /ui/agents/{id}/status (teamAgentRead)",
 	"Get Server.handleAgentModel":             "visible: POST /agents/{id}/model, refused to members (teamAgentRoutes)",
 	"Get Server.handleAgentName":              "visible: POST /agents/{id}/name, refused to members (teamAgentRoutes)",
+	"Get Server.renameTargetFor":              "visible: session_rename's target; a team agent is refused by memberOnTeamAgent before anything acts on it",
+	"GetByName Server.renameTargetFor":        "visible: session_rename's target by slug; a team agent is refused by memberOnTeamAgent before anything acts on it",
 	"Get Server.agentLifecycleRoute":          "visible: POST /agents/{id}/start, a manager's only (teamAgentRoutes), run as the team (teamLifecycle)",
 	"Get Server.handleAgentRotateCredentials": "own: read only when the prologue did not (a principal with no team memberships: its own agent or nothing)",
 	"Get Server.lifecycleActingContext":       "visible: the lifecycle routes' prologue: a member on a team agent acts as the team after a fresh manager read (teamAdminContext), or not at all",

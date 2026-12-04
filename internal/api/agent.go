@@ -458,6 +458,11 @@ func (s *Server) agentTools() []agentTool {
 		// about from its view (view_chief.go). Chief-only and on MCP for the
 		// overview's reasons; read-only.
 		tools = append(tools, agentTool{def: sessionContextToolDef(), mcp: true, chiefOnly: true})
+		// session_rename (session_rename.go): the chief renames one of its
+		// owner's sessions through the routes' own writer, applied at once.
+		// Chief-only and on MCP for session_context's reasons; a PERSON's
+		// chief's only: no one renames a team's agent from its page.
+		tools = append(tools, agentTool{def: sessionRenameToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
 		// user_messages (user_messages.go): the owner's own messages to many
 		// sessions, each with what came of it. Chief-only and on MCP for the
 		// overview's reasons; read-only.
@@ -1128,6 +1133,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolSessionsOverview(ctx, a, arguments)
 	case sessionContextToolName:
 		return s.toolSessionContext(ctx, arguments)
+	case sessionRenameToolName:
+		return s.toolSessionRename(ctx, a, arguments)
 	case userMessagesToolName:
 		return s.toolUserMessages(ctx, a, arguments)
 	case reposListTool:

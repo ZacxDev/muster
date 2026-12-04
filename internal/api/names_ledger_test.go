@@ -33,7 +33,6 @@ var sessionNameCallers = []string{
 	"agents.go Server.cardViewIndexed",          // the sidebar rows, switcher pills and palette (agents)
 	"agent_outcome.go Server.agentLabel",        // an agent outcome's push title and its note to the chief
 	"agents.go Server.handleAgentDetail",        // the agent page's header and <title>
-	"agents.go Server.handleAgentName",          // a Save of the unchanged prefilled name is not a rename
 	"agents.go Server.handleNotifications",      // the notifications panel's unread rows
 	"attention.go Server.withNamesFrom",         // every attention item's name: the Asks list, pushes, attention_list, the summary
 	"asks_drafts.go Server.withDraftAgentNames", // a reply draft's card: the drafting agent's name (the Asks Drafts tab)
@@ -53,7 +52,8 @@ var sessionNameCallers = []string{
 	"plugin_message_route_tools.go Server.routeSubjectFor",       // the route candidates the chief is offered
 	"pr_routes.go Server.prAuthorHint",                           // a plugin message's PR author hint
 	"route_answer_cards.go Server.routeAnswerCardsFor",           // "From <session>" on a route's answer in the chief's chat
-	"session_names.go Server.mirrorNameUnchanged",                // a Save of the unchanged prefilled name is not a rename
+	"session_rename.go Server.renameAgent",                       // the one agent rename writer (the route and session_rename): a Save of the unchanged name is not a rename, and the names before and after
+	"session_rename.go Server.renameMirror",                      // the one mirrored rename writer (the route and session_rename): the same
 	"session_push.go Server.episodeWho",                          // a stalled / waiting session's push title
 	"session_routes.go Server.resolveRouteTarget",                // route_to_session's text
 	"sessions_overview.go Server.repoHints",                      // a hint naming a session by its repo (#500)
@@ -100,7 +100,6 @@ var noTmuxAddress = map[string]string{
 	"agents.go Server.cardViewIndexed":                           "navigation, not a notification",
 	"asks_drafts.go Server.withDraftAgentNames":                  "a draft card on the Asks page: an agent (no tmux window), not a notification",
 	"agents.go Server.handleAgentDetail":                         "a page header, not a notification",
-	"agents.go Server.handleAgentName":                           "the rename form",
 	"chat_log_live.go Server.dispatchCardFor":                    "a chat card, not a notification",
 	"chief_nudge.go Server.stallFacts":                           "the chief's prompt (it is given the place itself)",
 	"connector_decide_tools.go Server.toolConnectorRequestsList": "a chief tool",
@@ -116,7 +115,8 @@ var noTmuxAddress = map[string]string{
 	"plugin_message_route_tools.go Server.routeSubjectFor":       "a chief tool",
 	"pr_routes.go Server.prAuthorHint":                           "a plugin message hint",
 	"route_answer_cards.go Server.routeAnswerCardsFor":           "a chat card's heading (its HUMAN name only, else \"a session\"), not a notification",
-	"session_names.go Server.mirrorNameUnchanged":                "the rename form",
+	"session_rename.go Server.renameAgent":                       "the rename form and a chief tool",
+	"session_rename.go Server.renameMirror":                      "the rename form and a chief tool",
 	"session_routes.go Server.resolveRouteTarget":                "a chief tool",
 	"sessions_overview.go Server.repoHints":                      "a chief hint",
 	"sessions_overview.go Server.liveSessions":                   "a chief tool",

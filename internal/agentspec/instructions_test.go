@@ -368,6 +368,18 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 			min:  200,
 		},
 		{
+			name: "chiefSessionNamesSection",
+			text: chiefSessionNamesSection,
+			want: "5d2d1ac994b6a861a504ac3c10a3ba6eb6153ae73470fb052916f7888b0caf41",
+			min:  300,
+		},
+		{
+			name: "chiefSessionNamesSectionClaudeCode",
+			text: chiefSessionNamesSectionClaudeCode,
+			want: "5a4fa54eba422144f7e168e24cb2ec52fe8397193f6037b5be696d9128e10ca3",
+			min:  300,
+		},
+		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
 			want: "c2d514872a55f07ff1b035134cbb08d42bb478a34e819ee79f28a46d257a2e1c",
@@ -463,42 +475,42 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "configured",
 			got:  ChiefInstructions(true, false),
-			want: chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection,
+			want: chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefCairnSection,
 		},
 		{
 			name: "unconfigured",
 			got:  ChiefInstructions(false, false),
-			want: chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection,
+			want: chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection,
 		},
 		{
 			name: "configured, plugins on",
 			got:  ChiefInstructions(true, true),
-			want: chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection,
+			want: chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection,
 		},
 		{
 			name: "unconfigured, plugins on",
 			got:  ChiefInstructions(false, true),
-			want: chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefPluginSection,
+			want: chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefPluginSection,
 		},
 		{
 			name: "claude-code",
 			got:  ChiefInstructionsClaudeCode(false, false, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode,
 		},
 		{
 			name: "claude-code, plugins on",
 			got:  ChiefInstructionsClaudeCode(true, false, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode,
 		},
 		{
 			name: "claude-code, routing on",
 			got:  ChiefInstructionsClaudeCode(false, true, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
 		},
 		{
 			name: "claude-code, plugins and routing on",
 			got:  ChiefInstructionsClaudeCode(true, true, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode + "\n" + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode + "\n" + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
 		},
 		{
 			name: "compose, plugins off, routing off",
