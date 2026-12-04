@@ -14,6 +14,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionshare"
@@ -128,22 +129,25 @@ func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz
 		http.NotFound(w, r)
 		return nil, nil, false
 	}
+	// 🔴 THE WINDOW COMES FROM ONE PLACE, the one its handler reads
+	// (grantRequestWindow), and the request is aimed at THAT window's grant
+	// only: none named, or none of the person's live grants on it, is 404.
+	host, session, window, named := grantRequestWindow(w, r)
+	if !named {
+		http.NotFound(w, r)
+		return nil, nil, false
+	}
 	grants, err := s.ext.SessionShares.MyGrantsOn(r.Context(), o)
 	if err != nil {
 		s.logger.Printf("session share: read user %d's grants on %d: %v (refused)", p.UserID, o, err)
 	}
-	// A request that names its window in its query is aimed at that window's
-	// grant only (a stream's deadline is then that link's expiry).
-	q := r.URL.Query()
-	if host, session := q.Get("host"), q.Get("session"); host != "" && session != "" {
-		var keep []sessionshare.Share
-		for _, g := range grants {
-			if g.Host == host && g.Session == session && g.Window == q.Get("window") {
-				keep = append(keep, g)
-			}
+	var keep []sessionshare.Share
+	for _, g := range grants {
+		if g.Host == host && g.Session == session && g.Window == window {
+			keep = append(keep, g)
 		}
-		grants = keep
 	}
+	grants = s.liveGrants(r.Context(), p.UserID, keep)
 	if len(grants) == 0 {
 		http.NotFound(w, r)
 		return nil, nil, false
@@ -161,8 +165,46 @@ func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz
 			}
 		}
 	}
-	ctx, done := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
+	ctx, done, ok := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
+	if !ok {
+		http.Error(w, SessionLinkTooManyViews, http.StatusTooManyRequests)
+		return nil, nil, false
+	}
 	return r.WithContext(ctx), done, true
+}
+
+// grantRequestWindow is the window a request through a grant names, from the
+// SAME place its handler reads it: a POST's form body (the sends read
+// PostFormValue; the body is parsed here under the sends' own size bound, and
+// the handler's parse is then a no-op), the query otherwise (the streams').
+// named is false for no host or session.
+func grantRequestWindow(w http.ResponseWriter, r *http.Request) (host, session, window string, named bool) {
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, mirror.MaxPaste*4)
+		if err := r.ParseForm(); err != nil {
+			return "", "", "", false
+		}
+		host, session, window = r.PostFormValue("host"), r.PostFormValue("session"), r.PostFormValue("window")
+	} else {
+		q := r.URL.Query()
+		host, session, window = q.Get("host"), q.Get("session"), q.Get("window")
+	}
+	return host, session, window, host != "" && session != ""
+}
+
+// liveGrants is grants (the person's own, live in the store) less every one
+// whose window has closed — its host lists it no more, or under another tmux
+// server (sessionShareEnded, which records the end). 🔴 THE ONE LIVENESS RULE
+// a grant is held to, beside the store's own (revoked, ended, expired): the
+// route gate, the shared session's page and its questions all go through it.
+func (s *Server) liveGrants(ctx context.Context, person int64, grants []sessionshare.Share) []sessionshare.Share {
+	var out []sessionshare.Share
+	for _, g := range grants {
+		if !s.sessionShareEnded(s.aimThroughGrants(ctx, person, g.OwnerID, []sessionshare.Share{g}), g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // aimThroughGrants is ctx aimed at owner's sessions through person's grants
@@ -179,22 +221,30 @@ func (s *Server) aimThroughGrants(ctx context.Context, person, owner int64, gran
 
 // shareLiveOpenAll registers ctx with each of grants' open views (shareLiveOpen)
 // and returns the context to serve under — ended by the first of them to end
-// — and its unregister.
-func (s *Server) shareLiveOpenAll(ctx context.Context, grants []sessionshare.Share) (context.Context, func()) {
+// — and its unregister; ok is false, with nothing registered, when one of
+// them already holds sessionLinkMaxViews open views.
+func (s *Server) shareLiveOpenAll(ctx context.Context, grants []sessionshare.Share) (context.Context, func(), bool) {
 	var dones []func()
-	for _, g := range grants {
-		var done func()
-		ctx, done = s.shareLiveOpen(ctx, g)
-		dones = append(dones, done)
-	}
-	return ctx, func() {
+	undo := func() {
 		for _, d := range dones {
 			d()
 		}
 	}
+	for _, g := range grants {
+		next, done, ok := s.shareLiveOpen(ctx, g)
+		if !ok {
+			undo()
+			return nil, nil, false
+		}
+		ctx = next
+		dones = append(dones, done)
+	}
+	return ctx, undo, true
 }
 
-// grantOfRequest is the caller's own live grant {id} names, false for none.
+// grantOfRequest is the caller's own live grant {id} names, false for none —
+// live in the store, and its window still the one it was made on
+// (liveGrants).
 func (s *Server) grantOfRequest(r *http.Request) (sessionshare.Share, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 || s.ext.SessionShares == nil {
@@ -205,12 +255,24 @@ func (s *Server) grantOfRequest(r *http.Request) (sessionshare.Share, bool) {
 		s.logger.Printf("session share: read a person's grants: %v", err)
 		return sessionshare.Share{}, false
 	}
+	p, _ := authz.From(r.Context())
 	for _, g := range grants {
 		if g.ID == id {
-			return g, true
+			if live := s.liveGrants(r.Context(), p.UserID, []sessionshare.Share{g}); len(live) == 1 {
+				return g, true
+			}
+			return sessionshare.Share{}, false
 		}
 	}
 	return sessionshare.Share{}, false
+}
+
+// sharedGrantCtx is ctx acting THROUGH grant g (db.WithShareGrant): the one
+// place a request may read or answer the asks of g's session (0212's
+// guest_read and guest_answer require it). 🔴 Only the shared session's own
+// routes call it, after grantOfRequest.
+func sharedGrantCtx(ctx context.Context, g sessionshare.Share) context.Context {
+	return db.WithShareGrant(ctx, g.ID)
 }
 
 // --- the routes -----------------------------------------------------------------
@@ -269,10 +331,6 @@ func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
 	p, _ := authz.From(r.Context())
 	ctx := s.aimThroughGrants(r.Context(), p.UserID, g.OwnerID, []sessionshare.Share{g})
 	r = r.WithContext(ctx)
-	if s.sessionShareEnded(ctx, g) {
-		http.NotFound(w, r)
-		return
-	}
 	h, e, _, _, ok := s.mirrorEntry(r, g.Host, g.Session, g.Window)
 	if !ok {
 		http.NotFound(w, r)
@@ -366,7 +424,8 @@ func (s *Server) handleSharedAsks(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	open, err := s.ext.Attention.Open(r.Context())
+	ctx := sharedGrantCtx(r.Context(), g)
+	open, err := s.ext.Attention.Open(ctx)
 	if err != nil {
 		s.logger.Printf("session share: read a shared session's asks: %v", err)
 		http.Error(w, "the questions could not be read just now", http.StatusServiceUnavailable)
@@ -374,7 +433,7 @@ func (s *Server) handleSharedAsks(w http.ResponseWriter, r *http.Request) {
 	}
 	var asks []ui.SharedAsk
 	for _, a := range open {
-		if mine, ok := s.sharedAsk(r.Context(), g, a.ID); ok {
+		if mine, ok := s.sharedAsk(ctx, g, a.ID); ok {
 			asks = append(asks, ui.SharedAsk{ID: mine.ID, Question: mine.Question, Options: mine.Options,
 				Action: sharedSessionPath(g.ID) + "/asks/" + strconv.FormatInt(mine.ID, 10) + "/answer"})
 		}
@@ -404,12 +463,13 @@ func (s *Server) handleSharedAskAnswer(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, mine := s.sharedAsk(r.Context(), g, id); !mine {
+	ctx := sharedGrantCtx(r.Context(), g)
+	if _, mine := s.sharedAsk(ctx, g, id); !mine {
 		http.Error(w, SharedAskRefusal, http.StatusForbidden)
 		return
 	}
 	answer := r.PostFormValue("answer")
-	if _, err := s.answerAskFrom(r.Context(), id, answer, attention.AnswerSource{}); err != nil {
+	if _, err := s.answerAskFrom(ctx, id, answer, attention.AnswerSource{}); err != nil {
 		s.logger.Printf("session share: a shared session's ask %d: %v", id, err)
 		http.Error(w, SharedAskRefusal, http.StatusConflict)
 		return

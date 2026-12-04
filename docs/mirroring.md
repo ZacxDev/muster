@@ -2472,7 +2472,10 @@ for a window with no rendered view, live, and when the link stops working.
 There is no message box, no menu, and no way from that page to anything else
 of yours. A link stops working when it expires, when you revoke it, or when the
 window closes, and an open page notices within seconds. A `/clear` or a
-restart of Claude Code in that window keeps the link working. Anyone holding the link can watch until then:
+restart of Claude Code in that window keeps the link working. A restart of tmux itself, or of the computer, ends it: tmux numbers its windows
+afresh, and the link was made for the old one. Sharing needs an up-to-date
+`muster-mirror` on that computer; with an older one the Share page says so
+and makes no link. Anyone holding the link can watch until then:
 treat it like the conversation itself.
 
 With GoTrue accounts on, you can choose **Watch and type** instead: only the

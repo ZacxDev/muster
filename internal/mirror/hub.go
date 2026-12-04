@@ -78,6 +78,9 @@ type hostKey struct {
 // PER-SESSION host (an older muster-mirror) has no Windows, and those four are
 // what it sent.
 type HostView struct {
+	// TmuxServer is the tmux server identity a CONNECTED host reports
+	// (Msg.TmuxServer), "" for none and for an offline host.
+	TmuxServer string
 	// Owner is the user (a person, or a team) whose host this is: the owner
 	// half of the hub's (owner, host) key. Two entries named alike are two
 	// owners' hosts (Service.VisibleHosts), and a caller acts on one by its
@@ -441,6 +444,9 @@ type hostConn struct {
 	// hostLimit is the usage limit the host last reported for all its Claude
 	// windows (Msg.HostLimit); nil for none. Read only with statusReport.
 	hostLimit *HostLimit
+	// tmuxServer is the tmux server identity the host last reported
+	// (Msg.TmuxServer, CleanTmuxServer), "" for none.
+	tmuxServer string
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
 	// subagentReport: the host advertised Msg.SubagentReport and speaks v2.
@@ -570,7 +576,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
-			OpenCodeForms: hc.openCodeForms && hc.version >= 2})
+			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer})
 		hc.mu.Unlock()
 	}
 	now := h.now()
@@ -854,6 +860,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		resumes: map[uint32]chan resumeAnswer{}, spawns: map[uint32]chan spawnAnswer{}, closes: map[uint32]chan closeAnswer{}, cloneLists: map[uint32]chan clonesAnswer{}}
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
 	hc.hostLimit = CleanHostLimit(hello.HostLimit)
+	hc.tmuxServer = CleanTmuxServer(hello.TmuxServer)
 	h.observe(owner, host, hc.windows, h.now())
 	if hc.version >= 2 {
 		// A read-only host cannot be pasted into whatever it claims.
@@ -1065,11 +1072,16 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				list, windows, claude, labels, activity := hc.list(m, h.now().Unix())
 				order, shown := listed(h.Hosts(hc.key.owner))
 				hc.mu.Lock()
-				same := slices.Equal(hc.sessions, list) && slices.Equal(hc.claude, claude) && maps.Equal(hc.labels, labels) && sameWindows(hc.windows, windows)
+				// 🔴 A NEW TMUX SERVER IS A CHANGE even when every name and id
+				// matches: a restarted server reissues @0, @1… (TmuxServer).
+				server := CleanTmuxServer(m.TmuxServer)
+				same := slices.Equal(hc.sessions, list) && slices.Equal(hc.claude, claude) && maps.Equal(hc.labels, labels) && sameWindows(hc.windows, windows) &&
+					hc.tmuxServer == server
 				waitingMoved := !slices.Equal(waitingWindows(hc.windows), waitingWindows(windows))
 				statusMoved := !slices.Equal(statusWindows(hc.windows), statusWindows(windows))
 				hc.sessions, hc.windows, hc.labels, hc.activity, hc.claude = list, windows, labels, activity, claude
 				hc.hostLimit = CleanHostLimit(m.HostLimit)
+				hc.tmuxServer = server
 				hc.mu.Unlock()
 				// 🔴 A STATUS-ONLY CHANGE NUDGES NO CARD (sameWindows ignores
 				// Status), so it gets its own hook: the attention queue must hear

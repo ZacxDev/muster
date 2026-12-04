@@ -673,16 +673,36 @@ what the link is as a credential.
   anything. Behind a proxy set
   [`MUSTER_TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy),
   or every holder shares the proxy's address.
+- **A link names one window for good.** It stores the host, the tmux session,
+  the tmux window id **and the host's tmux server** (`"<pid>:<start time>"`,
+  which `muster-mirror` reports with every window list). tmux numbers window
+  ids from `@0` again in a new server, so after a reboot or a tmux restart
+  `@0` is some other window; a link made before it no longer matches and is
+  over. **Sharing needs a `muster-mirror` that reports its tmux server**: the
+  Share page of a window whose computer runs an older one says "This
+  computer's muster-mirror is too old to share a session from" in place of
+  its form, and no link can be made there until it is updated.
 - **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
   days; nothing else is accepted. The link ends at whichever comes first: its
   expiry, its revoke, or its **window closing** — its host is online and no
-  longer lists the window. The link follows the window, not the conversation
-  in it: a `/clear` or a restart of Claude Code there keeps it. muster records
-  that end on the link, for good; a host that is merely offline ends nothing.
+  longer lists the window, or lists it under another tmux server. The link
+  follows the window, not the conversation in it: a `/clear` or a restart of
+  Claude Code there keeps it. muster records that end on the link, for good;
+  a host that is merely offline ends nothing. The check runs on every lookup,
+  on every open view every 4 seconds, and on **every live link** of the owner
+  whenever one of their hosts connects, changes its window list or drops —
+  whether or not anyone has the link open.
 - **Open views end within 10 seconds.** A view's stream ends at the link's
   expiry exactly, at once on a revoke (muster runs as one replica), and
   within a sweep (every 4 seconds) of its window closing. The page then says
   the link no longer works.
+- **At most 3 open views per link.** A fourth tab is refused (429, "This link
+  is already open in 3 places. Close one of them, then try again."), so a
+  link's holder can never use up the host's own view slots (8 per host) and
+  lock its owner out.
+- **Never the host's name.** What the holder's page and its streams say about
+  the computer — "this computer is not connected", "the connection to this
+  computer dropped" — never names the host.
 - **Audit.** Making, revoking and the first open of a link, and muster
   recording its end, each write an `audit_log` row
   (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming
@@ -729,20 +749,30 @@ password mode has one login, the operator's, so it offers read-only links only.)
 - **What a full-access grant reaches** is decided three times, at the route
   gate, in the mirror plugin and in Postgres:
   - the route gate aims the request at the owner's session through the
-    person's live grants (`mirror.ForGrant`) and only for the window a query
-    names;
+    ONE grant on the window the request names — read from where its handler
+    reads it (a send's form body, a stream's query; `grantRequestWindow`) —
+    and refuses a request that names none (404). That grant must be live and
+    its window still the one it was made on: listed by its host, under the
+    same tmux server (`liveGrants`, the same check a read link gets, so a
+    session recreated under the same name is never reached);
   - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
     reach exactly the windows it names: never another window of that session,
     another session on that host, or the session's "active window";
   - Postgres shows a person their own grants (`session_shares.guest_read`) and
     the questions raised on a host they hold a live grant on
-    (`attention_asks.guest_read`, `guest_answer`). A question names only its
-    host and conversation, not a window, so this arm is per host; muster
-    narrows it to the conversation the granted window shows now. Postgres has
-    no queue arm: a person's row into someone else's session is refused.
+    (`attention_asks.guest_read`, `guest_answer`) — **only when the request
+    acts through that grant** (`muster.grant`, which muster sets on the shared
+    session's own page alone: `db.WithShareGrant`). A member who redeemed a
+    link therefore never sees its owner's questions on their own Attention,
+    through the MCP tools, or anywhere else. A question names only its host
+    and conversation, not a window, so this arm is per host; muster narrows it
+    to the conversation the granted window shows now. Postgres has no queue
+    arm: a person's row into someone else's session is refused.
 - **Typing** is the team operator's path: the person's **own** fresh sign-in
   ("Confirm it's you") in the browser they type from, and a host that runs
-  `-interactive` (on one that does not, the page says they can only watch).
+  `-interactive` (on one that does not, the page says they cannot type there
+  but can still watch it and answer its questions: answering needs no
+  `-interactive`, as on the owner's own Attention).
   Live keys are offered too, on the same terms. A full-access link can be made
   on **any** window, so whoever holds one can type anything into it, as the
   owner can; the Share page says so beside the choice and on the link it
@@ -766,8 +796,12 @@ password mode has one login, the operator's, so it offers read-only links only.)
   of any link a preview hand-off ([previews.md](previews.md#previews-of-a-shared-session)).
 - **Ending.** A guest's open views and live keys end at once on a revoke, at
   the expiry, and within 10 seconds of the window closing (the same sweep as a
-  read link's). A grant on a window that has closed is dead; a `/clear` or a
-  Claude Code restart in it is not a close.
+  read link's). A grant on a window that has closed — or that its host now
+  lists under another tmux server — is dead; a `/clear` or a Claude Code
+  restart in it is not a close. A grant holds at most 3 open views, as a read
+  link does.
+- **A Share page lists only its owner's links**, even for a person who
+  redeemed someone else's link to a window of the same name.
 
 ## Passkeys
 

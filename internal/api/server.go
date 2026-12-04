@@ -2018,6 +2018,9 @@ func (s *Server) BroadcastAgentsChangedFor(owner int64) {
 	// The same nudge is how the attention queue learns a mirrored session
 	// started (or stopped) waiting on the person.
 	s.attentionMirrorChanged(owner)
+	// And how a session share link learns its window closed, or its host came
+	// back under a new tmux server, whether anyone has it open or not.
+	s.sessionSharesHostsChanged(owner)
 }
 
 // agentChangedFor is BroadcastAgentChanged for an owner already known.

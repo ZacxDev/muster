@@ -38,7 +38,7 @@ func newGuestFixWith(t *testing.T, interactive bool) *guestFix {
 	f := &guestFix{shareFix: newShareFixWith(t, interactive)}
 	w := f.w
 	f.guest = scanGuest(t, w, "Example Guest "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
 	first, second := scanGuest(t, w, "First "+w.suffix), scanGuest(t, w, "Second "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 func TestAGrantHolderQueuesNothing(t *testing.T) {
 	f := newShareFixWith(t, true)
 	w := f.w
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
 	one, two := "conv-one-"+w.suffix, "conv-two-"+w.suffix
-	wb := &windowBackend{gen: one, open: true}
+	wb := &windowBackend{gen: one, open: true, server: fixtureTmuxServer}
 	key := func() string {
 		for _, h := range f.svc.Hosts(ownerCtx(w.a.uid)) {
 			if h.Host != "build-02" {
@@ -288,7 +288,7 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 	}
 	f.connectHost(t, w.a.uid, "build-02", wb, func() bool { return key() == one })
 	guest := scanGuest(t, w, "Asking Guest "+w.suffix)
-	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: "conv", Window: "@1"}, sessionshare.KindFull, time.Hour)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: "conv", Window: "@1", TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,5 +377,211 @@ func TestAGuestTypingWithoutAFreshSignInIsRefused(t *testing.T) {
 	q.Set("mode", terminalModeInteractive)
 	if _, _, code := f.openWith(t, f.guest, q, f.staleCookie()); code != http.StatusForbidden {
 		t.Errorf("the guest's live keys on a day-old sign-in: %d; want 403", code)
+	}
+}
+
+// TestAMemberWhoRedeemedReadsNoneOfTheOwnersAsksElsewhere: B, a MEMBER, redeems
+// A's full link. One of A's open questions on that very host is invisible to
+// B everywhere but the shared session's own page: B's Attention list, its
+// item and ask routes, and the attention store itself as B's agent token
+// would read it (the MCP tools' path) — and B cannot answer it there. The
+// question stays open. CONTROL: A, its owner, reads it.
+//
+// 🔴 RED at e197e6fc2: the grant policies applied on every reader, so the ask
+// was in B's /attention and B answered it with no step-up and no audit row.
+func TestAMemberWhoRedeemedReadsNoneOfTheOwnersAsksElsewhere(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Redeem(context.Background(), l.Token, w.b.uid); err != nil {
+		t.Fatal(err)
+	}
+	question := "Private question " + w.suffix
+	var ask int64
+	if err := w.pool.QueryRow(w.sys, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, options, expires_at)
+		VALUES ($1, 'build-01', $2, $3, '["Left","Right"]'::jsonb, now() + interval '1 hour') RETURNING id`, w.a.uid, "conv-"+w.suffix, question).Scan(&ask); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, ask)
+	})
+	if a, err := w.srv.ext.Attention.Get(ownerCtx(w.a.uid), ask); err != nil || a.Question != question {
+		t.Fatalf("CONTROL: A reads her own ask: %+v, %v", a, err)
+	}
+	as := cred{sessionUser: w.b.uid}
+	for _, path := range []string{"/attention", "/attention/items", "/attention/asks/" + strconv.FormatInt(ask, 10)} {
+		if rec := w.do(w.h, "GET", path, "", as); strings.Contains(rec.Body.String(), question) {
+			t.Errorf("B's GET %s shows A's question (%d)", path, rec.Code)
+		}
+	}
+	tokenCtx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: w.b.uid, Role: authz.RoleMember, Via: authz.ViaToken})
+	if open, err := w.srv.ext.Attention.Open(tokenCtx); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, a := range open {
+			if a.ID == ask {
+				t.Errorf("A's ask is open to B's token (the MCP tools' read)")
+			}
+		}
+	}
+	if _, err := w.srv.ext.Attention.Get(tokenCtx, ask); err == nil {
+		t.Errorf("B's token reads A's ask by id")
+	}
+	if _, err := w.srv.ext.Attention.Answer(tokenCtx, ask, "Left"); err == nil {
+		t.Errorf("B's token answered A's ask")
+	}
+	_ = w.do(w.h, "POST", "/attention/asks/"+strconv.FormatInt(ask, 10)+"/answer", "answer=Left", as)
+	var status string
+	if err := w.pool.QueryRow(w.sys, `SELECT status FROM attention_asks WHERE id = $1`, ask).Scan(&status); err != nil || status != "open" {
+		t.Errorf("A's ask after B's answer on /attention: %q (%v); want still open", status, err)
+	}
+}
+
+// TestAGrantOnARestartedTmuxReachesNothing: a guest's full grant on A's
+// conv/@1; A's tmux restarts (a new server, the same session name and @1).
+// With the hub's change nudge switched OFF — so only the grant path's own
+// check can catch it — the guest's screen of conv/@1, a send into it, and the
+// shared session's page are all 404, and no send is audited. CONTROL: before
+// the restart the screen opens.
+//
+// 🔴 RED at e197e6fc2: mirrorGrantGate never asked whether the grant's window
+// was still the one it was made on.
+func TestAGrantOnARestartedTmuxReachesNothing(t *testing.T) {
+	f := &guestFix{shareFix: newShareFixWith(t, true)}
+	w := f.w
+	wb := &windowBackend{gen: "conv-one", open: true, server: "500:1790000005"}
+	_, server, _ := f.connectWindowHost(t, w.a.uid, "build-09", wb)
+	guest := scanGuest(t, w, "Restart Guest "+w.suffix)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-09", Session: "conv", Window: "@1", TmuxServer: "500:1790000005"}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := f.store.Redeem(context.Background(), l.Token, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"host": {"build-09"}, "session": {"conv"}, "window": {"@1"}, "owner": {strconv.FormatInt(w.a.uid, 10)}}
+	screen, _, code := f.openAs(t, guest, q)
+	if code != http.StatusSwitchingProtocols {
+		t.Fatalf("CONTROL: the guest's screen before the restart: %d", code)
+	}
+	shareWaitFor(t, "the screen", 5*time.Second, func() bool { return strings.Contains(screen(), "screen of conv") })
+
+	f.svc.SetNotify(func(int64) {}) // only the grant path's own check remains
+	wb.setServer("600:1790000006")
+	shareWaitFor(t, "the hub to see the new tmux server", 5*time.Second, func() bool { return server() == "600:1790000006" })
+	if _, _, code := f.openAs(t, guest, q); code != http.StatusNotFound {
+		t.Errorf("the guest's screen after the restart: %d; want 404", code)
+	}
+	body := url.Values{"host": {"build-09"}, "session": {"conv"}, "window": {"@1"}, "text": {"hello"}}
+	r := httptest.NewRequest("POST", "/mirror/terminal/send?owner="+strconv.FormatInt(w.a.uid, 10), strings.NewReader(body.Encode()))
+	r.Host = "muster.test"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Cookie", sessionCookieFor(w.srv))
+	r.Header.Set("Origin", "http://muster.test")
+	r.Header.Set(isoUserHeader, strconv.FormatInt(guest, 10))
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("the guest's send after the restart: %d %q; want 404", rec.Code, truncate(rec.Body.String(), 200))
+	}
+	if rec := w.do(w.h, "GET", sharedSessionPath(grant.ID), "", cred{sessionUser: guest}); rec.Code != http.StatusNotFound {
+		t.Errorf("the shared session's page after the restart: %d; want 404", rec.Code)
+	}
+	var n int
+	if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM audit_log WHERE action = $1 AND object = $2`,
+		sessionshare.ActionGuestSend, sessionshare.Object(grant.ID)).Scan(&n); err != nil || n != 0 {
+		t.Errorf("sends audited through the grant after the restart: %d (%v); want 0", n, err)
+	}
+}
+
+// TestARedeemersOwnSharePageListsOnlyTheirOwnLinks: B redeems A's full link
+// to build-01/<shared>, and B's own build-01 also has a session of that name.
+// B's Share page for their own window lists none of A's links. CONTROL: A's
+// page for hers lists it.
+//
+// 🔴 RED at e197e6fc2: ListForWindow had no owner filter, and the grant's
+// guest_read policy showed B A's link.
+func TestARedeemersOwnSharePageListsOnlyTheirOwnLinks(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Redeem(context.Background(), l.Token, w.b.uid); err != nil {
+		t.Fatal(err)
+	}
+	f.backendB.add(f.shared)
+	shareWaitFor(t, "B's own session of the same name", 5*time.Second, func() bool { return f.svc.Hub().Online(w.b.uid, "build-01", f.shared) })
+	page := func(uid int64) string {
+		q := url.Values{"host": {"build-01"}, "session": {f.shared}}
+		rec := w.do(w.h, "GET", sessionSharesPath+"?"+q.Encode(), "", cred{sessionUser: uid})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("user %d's Share page: %d", uid, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if !strings.Contains(page(w.a.uid), `data-share-link="`+strconv.FormatInt(l.ID, 10)+`"`) {
+		t.Fatalf("CONTROL: A's Share page does not list her link")
+	}
+	if strings.Contains(page(w.b.uid), `data-share-link=`) {
+		t.Errorf("B's own Share page lists a link B does not own")
+	}
+}
+
+// TestAGrantSendIsAimedByTheWindowItsBodyNames: a guest holds full grants on
+// two of A's sessions. A send whose host and session are in its FORM BODY
+// (where the send handler reads them) is audited on that session's grant
+// only. A send naming its window in the query alone — not where the handler
+// reads it — is refused 404 and audited nowhere.
+//
+// 🔴 RED at e197e6fc2: the gate filtered on the query only, so a body-named
+// send was audited on every grant the guest held.
+func TestAGrantSendIsAimedByTheWindowItsBodyNames(t *testing.T) {
+	f := newGuestFixWith(t, true)
+	w := f.w
+	l2, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.sibling, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.store.Redeem(context.Background(), l2.Token, f.guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(query string, body url.Values) int {
+		r := httptest.NewRequest("POST", "/mirror/terminal/send?owner="+strconv.FormatInt(w.a.uid, 10)+query, strings.NewReader(body.Encode()))
+		r.Host = "muster.test"
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("Origin", "http://muster.test")
+		r.Header.Set(isoUserHeader, strconv.FormatInt(f.guest, 10))
+		rec := httptest.NewRecorder()
+		w.h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	audits := func(id int64) int {
+		var n int
+		if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM audit_log WHERE action = $1 AND object = $2`,
+			sessionshare.ActionGuestSend, sessionshare.Object(id)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if code := send("", url.Values{"host": {"build-01"}, "session": {f.shared}, "text": {"hello"}}); code == http.StatusNotFound || code == http.StatusForbidden {
+		t.Fatalf("CONTROL: the body-named send: %d; want it past the gates", code)
+	}
+	if a, b := audits(f.grant.ID), audits(second.ID); a != 1 || b != 0 {
+		t.Errorf("audit rows after a send to %s: its grant %d, the other grant %d; want 1 and 0", f.shared, a, b)
+	}
+	q := "&" + url.Values{"host": {"build-01"}, "session": {f.sibling}}.Encode()
+	if code := send(q, url.Values{"text": {"hello"}}); code != http.StatusNotFound {
+		t.Errorf("a send naming its window in the query alone: %d; want 404", code)
+	}
+	if a, b := audits(f.grant.ID), audits(second.ID); a != 1 || b != 0 {
+		t.Errorf("audit rows after the query-named send: %d and %d; want still 1 and 0", a, b)
 	}
 }

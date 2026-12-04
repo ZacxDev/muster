@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // PGStore is Store on Postgres.
@@ -25,14 +26,14 @@ func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 // (the System ledger, internal/authz ledger_test.go).
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
-const shareCols = `id, owner_id, host, session, window_id, kind, created_by, created_at, expires_at,
+const shareCols = `id, owner_id, host, session, window_id, tmux_server, kind, created_by, created_at, expires_at,
 	revoked_at, ended_at, redeemed_at, coalesce(redeemed_by, 0), token_sha256`
 
 func scanShare(row pgx.Row) (Share, string, error) {
 	var s Share
 	var kind, hash string
 	var revoked, ended, redeemed *time.Time
-	err := row.Scan(&s.ID, &s.OwnerID, &s.Host, &s.Session, &s.Window, &kind, &s.CreatedBy, &s.CreatedAt, &s.ExpiresAt,
+	err := row.Scan(&s.ID, &s.OwnerID, &s.Host, &s.Session, &s.Window, &s.TmuxServer, &kind, &s.CreatedBy, &s.CreatedAt, &s.ExpiresAt,
 		&revoked, &ended, &redeemed, &s.RedeemedBy, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Share{}, "", ErrNotFound
@@ -103,6 +104,9 @@ func (st *PGStore) Create(ctx context.Context, t Target, kind Kind, ttl time.Dur
 	if !ValidLifetime(ttl) {
 		return Share{}, ErrBadLifetime
 	}
+	if t.TmuxServer == "" || mirror.CleanTmuxServer(t.TmuxServer) != t.TmuxServer {
+		return Share{}, ErrNoTmuxServer
+	}
 	token, err := NewToken()
 	if err != nil {
 		return Share{}, err
@@ -121,9 +125,9 @@ func (st *PGStore) Create(ctx context.Context, t Target, kind Kind, ttl time.Dur
 	if n >= MaxLivePerWindow {
 		return Share{}, ErrTooMany
 	}
-	s, _, err := scanShare(tx.QueryRow(ctx, `INSERT INTO session_shares (host, session, window_id, kind, token_sha256, expires_at)
-		VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
-		RETURNING `+shareCols, t.Host, t.Session, t.Window, string(kind), TokenHash(token), ttl.Seconds()))
+	s, _, err := scanShare(tx.QueryRow(ctx, `INSERT INTO session_shares (host, session, window_id, tmux_server, kind, token_sha256, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))
+		RETURNING `+shareCols, t.Host, t.Session, t.Window, t.TmuxServer, string(kind), TokenHash(token), ttl.Seconds()))
 	if err != nil {
 		return Share{}, err
 	}
@@ -137,10 +141,31 @@ func (st *PGStore) Create(ctx context.Context, t Target, kind Kind, ttl time.Dur
 	return s, nil
 }
 
+// Live is every live link of the caller's (see Store).
+func (st *PGStore) Live(ctx context.Context) ([]Share, error) {
+	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
+		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND `+liveWhere+`
+		ORDER BY id LIMIT 1000`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Share
+	for rows.Next() {
+		s, _, err := scanShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // ListForWindow lists the caller's live links to one window (see Store).
 func (st *PGStore) ListForWindow(ctx context.Context, host, session, window string) ([]Share, error) {
 	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
-		WHERE host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
+		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+		  AND host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
 		ORDER BY created_at DESC, id DESC LIMIT $4`, host, session, window, MaxLivePerWindow)
 	if err != nil {
 		return nil, err

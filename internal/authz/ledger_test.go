@@ -538,6 +538,12 @@ var (
 		// person, read as that owner after the hub's nudge named them, through
 		// authz.ViaAttention.
 		"internal/api.(*Server).attentionPrincipal",
+		// A session share link's own checks (internal/api session_share.go):
+		// every live link of an owner checked against their hosts on the
+		// hub's change nudge, as the link door's principal — the owner as a
+		// member with no teams, authz.ViaSessionLink — so it reads exactly what
+		// a lookup of one of those links reads.
+		"internal/api.(*Server).sessionShareOwnerCtx",
 		// A member's preview of a TEAM session (team sharing 2b.3b): the team's
 		// viewer plugins read, and the hand-off written, as the team, through
 		// the team plugin door authz.ViaPlugin, after a fresh viewer read.

@@ -842,19 +842,23 @@ type listing struct {
 	// (turnend.go's hostLimitOf); nil for none. It rides the hello and
 	// sessions messages beside the windows.
 	hostLimit *mirror.HostLimit
+	// tmuxServer is the tmux server identity the listing came from
+	// (mirror.Msg.TmuxServer), "" when the backend does not say. It rides the
+	// hello and sessions messages beside the windows.
+	tmuxServer string
 }
 
 func (l listing) equal(o listing) bool {
 	return slices.Equal(l.sessions, o.sessions) && slices.Equal(l.claude, o.claude) &&
 		maps.Equal(l.labels, o.labels) && maps.Equal(l.activity, o.activity) &&
 		(l.windows == nil) == (o.windows == nil) && slices.EqualFunc(l.windows, o.windows, mirror.Window.Equal) &&
-		hostLimitEqual(l.hostLimit, o.hostLimit)
+		hostLimitEqual(l.hostLimit, o.hostLimit) && l.tmuxServer == o.tmuxServer
 }
 
 // msg is the listing as a hello or sessions message.
 func (l listing) msg(typ string) mirror.Msg {
 	return mirror.Msg{Type: typ, Sessions: l.sessions, Claude: l.claude, Labels: l.labels, Activity: l.activity, Windows: l.windows,
-		HostLimit: l.hostLimit}
+		HostLimit: l.hostLimit, TmuxServer: l.tmuxServer}
 }
 
 func hostLimitEqual(a, b *mirror.HostLimit) bool {
@@ -874,7 +878,11 @@ func (h *hostSide) read() (listing, bool) {
 			h.sessWatch.want(claudeConfigDirs(h.defaultClaudeConfigDir(), nil))
 		}
 		sessions := h.c.list(h.ctx)
-		return listing{sessions: sessions, claude: h.resolveClaude(sessions), labels: h.labels(sessions), activity: h.activity(sessions)}, true
+		l := listing{sessions: sessions, claude: h.resolveClaude(sessions), labels: h.labels(sessions), activity: h.activity(sessions)}
+		if r, ok := capabilityOf[TmuxServerReporter](h.c.cfg.Backend); ok {
+			l.tmuxServer = mirror.CleanTmuxServer(r.TmuxServer(h.ctx))
+		}
+		return l, true
 	}
 	raw, err := wl.Windows(h.ctx)
 	msg := ""
@@ -900,7 +908,7 @@ func (h *hostSide) read() (listing, bool) {
 		src.attachTurnErrors(raw) // opencode_turnerror.go
 	}
 	windows := WireWindows(raw, h.c.cfg.Codenames, h.version >= 2, time.Now())
-	l := listing{windows: windows}
+	l := listing{windows: windows, tmuxServer: tmuxServerOf(raw)}
 	if h.version >= 2 {
 		l.hostLimit = hostLimitOf(raw)
 	}
@@ -1375,4 +1383,18 @@ func (h *hostSide) nudge() {
 	case h.want <- struct{}{}:
 	default: // already owed: the refresh that takes it reads everything since
 	}
+}
+
+// tmuxServerOf is the one tmux server every window of raw reports
+// (WindowInfo.TmuxServer); "" when any window says none or they disagree —
+// a listing that straddles two servers names no window for good.
+func tmuxServerOf(raw []WindowInfo) string {
+	server := ""
+	for i, w := range raw {
+		if w.TmuxServer == "" || (i > 0 && w.TmuxServer != server) {
+			return ""
+		}
+		server = w.TmuxServer
+	}
+	return server
 }

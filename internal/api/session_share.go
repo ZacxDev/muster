@@ -46,13 +46,24 @@ import (
 // the database work. (The cost: someone behind the same address as a guesser
 // waits a minute.)
 //
+// 🔴 A LINK NAMES ONE WINDOW FOR GOOD: (host, session, window id) AND the
+// host's tmux SERVER (Target.TmuxServer). tmux numbers window ids from @0
+// again in a new server, so after a reboot "@0" is some other window; the link
+// names the server it was made under, and a host that lists the window under
+// another server has closed it. A host that does not report its server (an
+// older muster-mirror) cannot make a link at all.
+//
 // 🔴 AN OPEN VIEW ENDS WITHIN 10 SECONDS of the link expiring (its context's
 // deadline is the expiry itself), being revoked (at once: shareLiveClose; the
 // chart runs one replica) or its window closing (the sweep, every
 // shareLiveSweepEvery). The link follows the WINDOW, not the conversation in
 // it: a /clear or a Claude Code restart there keeps it. The window has closed
-// when its host is online and lists it no more; muster then records the link
-// as ended, for good.
+// when its host is online and lists it no more, or under another tmux server;
+// muster then records the link as ended, for good. The same check runs on
+// EVERY live link of an owner whenever one of their hosts connects, changes
+// its list or drops (sessionSharesHostsChanged) — opened or not — and on
+// every lookup. A link holds at most sessionLinkMaxViews open views at once,
+// so its holder cannot take the host's view slots from its owner.
 // ---------------------------------------------------------------------------
 
 // The owner's routes.
@@ -184,8 +195,8 @@ func (s *Server) requireSessionLink(next http.HandlerFunc) http.HandlerFunc {
 		}
 		ctx := context.WithValue(r.Context(), sessionLinkCtxKey{}, l)
 		s.admit(w, r.WithContext(ctx), func(w http.ResponseWriter, r *http.Request) {
-			// The session must still be the one the link was made on: a
-			// window that is gone, or now shows another conversation, ends
+			// The window must still be the one the link was made on: one its
+			// host no longer lists, or lists under another tmux server, ends
 			// the link — the same 404 (checked as the owner, so after admit).
 			if s.sessionShareEnded(r.Context(), l) {
 				miss()
@@ -206,11 +217,11 @@ func (s *Server) sessionLinkPrincipal(ctx context.Context, l sessionshare.Share)
 	return p
 }
 
-// sessionShareEnded reports whether l's session has ended — its host is
-// online and lists the window no more, or the window shows a different
-// conversation now — and, when it has, records the link as ended (for good).
-// ctx acts as the link's owner. An offline host ends nothing: a restart is not
-// an end.
+// sessionShareEnded reports whether l's window has closed — its host is
+// online and lists it no more, or lists it under another tmux server than the
+// link was made under — and, when it has, records the link as ended (for
+// good). ctx acts as the link's owner. An offline host ends nothing: until it
+// is back, nothing of it can be shown.
 func (s *Server) sessionShareEnded(ctx context.Context, l sessionshare.Share) bool {
 	if s.ext.Mirror == nil {
 		return true
@@ -232,7 +243,7 @@ func (s *Server) sessionShareEnded(ctx context.Context, l sessionshare.Share) bo
 		return false
 	}
 	e, listed := h.Find(l.Session, l.Window)
-	if listed && (l.Window == "" || e.Window == l.Window) {
+	if listed && (l.Window == "" || e.Window == l.Window) && l.TmuxServer != "" && e.TmuxServer == l.TmuxServer {
 		return false
 	}
 	if err := s.ext.SessionShares.End(ctx, l.ID); err != nil {
@@ -290,13 +301,18 @@ type shareLive struct {
 
 // shareLiveOpen registers an open view of l and returns the context to serve
 // it under — ended at l's expiry, by shareLiveClose, or by the sweep — and its
-// unregister.
-func (s *Server) shareLiveOpen(ctx context.Context, l sessionshare.Share) (context.Context, func()) {
+// unregister; ok is false, and nothing is registered, when l already holds
+// sessionLinkMaxViews open views.
+func (s *Server) shareLiveOpen(ctx context.Context, l sessionshare.Share) (context.Context, func(), bool) {
+	t := &s.shareLive
+	t.mu.Lock()
+	if len(t.open[l.ID]) >= sessionLinkMaxViews {
+		t.mu.Unlock()
+		return nil, nil, false
+	}
 	ctx, cancelDeadline := context.WithDeadlineCause(ctx, l.ExpiresAt, errSessionShareExpired)
 	ctx, cancel := context.WithCancelCause(ctx)
 	e := &shareLive{link: l, ctx: ctx, cancel: cancel}
-	t := &s.shareLive
-	t.mu.Lock()
 	if t.open == nil {
 		t.open = map[int64]map[*shareLive]struct{}{}
 	}
@@ -315,7 +331,7 @@ func (s *Server) shareLiveOpen(ctx context.Context, l sessionshare.Share) (conte
 		t.mu.Unlock()
 		cancel(nil)
 		cancelDeadline()
-	}
+	}, true
 }
 
 // shareLiveClose ends every open view of link id with cause.
@@ -374,6 +390,42 @@ func (s *Server) sweepShareLive(ctx context.Context) {
 	for _, e := range open {
 		s.sessionShareEnded(e.ctx, e.link)
 	}
+}
+
+// sessionSharesHostsChanged checks EVERY live link of owner against owner's
+// hosts now (sessionShareEnded), opened or not. It runs on each of the hub's
+// change nudges for owner — a host connected, changed its list or dropped —
+// so a link whose window closed, or whose host came back under a new tmux
+// server, is ended as soon as muster sees it, not only when someone opens it.
+func (s *Server) sessionSharesHostsChanged(owner int64) {
+	if !s.sessionSharesOn() || owner <= 0 {
+		return
+	}
+	ctx, ok := s.sessionShareOwnerCtx(context.Background(), owner)
+	if !ok {
+		return
+	}
+	links, err := s.ext.SessionShares.Live(ctx)
+	if err != nil {
+		s.logger.Printf("session share: read user %d's live links: %v", owner, err)
+		return
+	}
+	for _, l := range links {
+		s.sessionShareEnded(ctx, l)
+	}
+}
+
+// sessionShareOwnerCtx is ctx acting as owner for their links' own checks:
+// the link door's principal (sessionLinkPrincipal) — the owner, as a member,
+// with no teams — so the check reads exactly what a lookup of one of the
+// links would. false for a TEAM owner: a team's session is never shared (the
+// Share page refuses it), so a team has no links to check.
+func (s *Server) sessionShareOwnerCtx(ctx context.Context, owner int64) (context.Context, bool) {
+	p := s.sessionLinkPrincipal(ctx, sessionshare.Share{OwnerID: owner})
+	if p.Team {
+		return nil, false
+	}
+	return authz.WithPrincipal(ctx, p), true
 }
 
 // --- the holder's routes ---------------------------------------------------------
@@ -448,7 +500,11 @@ func (s *Server) sessionLinkTitle(ctx context.Context, e mirror.SessionView) str
 // with none of the owner's own extras (serveMirrorViewStream, owned false).
 func (s *Server) handleSessionLinkViewWS(w http.ResponseWriter, r *http.Request) {
 	l, _ := sessionLinkOf(r.Context())
-	ctx, done := s.shareLiveOpen(r.Context(), l)
+	ctx, done, ok := s.shareLiveOpen(r.Context(), l)
+	if !ok {
+		http.Error(w, SessionLinkTooManyViews, http.StatusTooManyRequests)
+		return
+	}
 	defer done()
 	s.serveMirrorViewStream(w, sessionLinkRequest(r.WithContext(ctx), l), l.Host, l.Session, l.Window, false)
 }
@@ -465,7 +521,11 @@ func (s *Server) handleSessionLinkTerminalWS(w http.ResponseWriter, r *http.Requ
 		http.Error(w, SessionLinkReadOnlyRefusal, http.StatusForbidden)
 		return
 	}
-	ctx, done := s.shareLiveOpen(r.Context(), l)
+	ctx, done, ok := s.shareLiveOpen(r.Context(), l)
+	if !ok {
+		http.Error(w, SessionLinkTooManyViews, http.StatusTooManyRequests)
+		return
+	}
 	defer done()
 	s.handleMirrorTerminalWS(w, sessionLinkRequest(r.WithContext(ctx), l))
 }
@@ -479,6 +539,16 @@ func (s *Server) handleSessionLinkSubagent(w http.ResponseWriter, r *http.Reques
 }
 
 // --- the owner's routes ----------------------------------------------------------
+
+// sessionLinkMaxViews is how many views one link may hold open at once (its
+// page's stream or screen, in any number of tabs): well under the host's own
+// caps (mirror.MaxWatchesPerHost, MaxStreamsPerHost), so a link's holder can
+// never take its owner's view slots.
+const sessionLinkMaxViews = 3
+
+// SessionLinkTooManyViews is what the view past sessionLinkMaxViews is
+// answered (429).
+const SessionLinkTooManyViews = "This link is already open in 3 places. Close one of them, then try again."
 
 // sessionShareLifetimes are the form's choices, in order, with their words.
 var sessionShareLifetimes = []ui.SessionShareChoice{
@@ -552,6 +622,7 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 		Host: e.Host, Session: e.Session, Window: e.Window, Interactive: h.Interactive,
 		Choices: sessionShareLifetimes, Default: "24h", Notice: notice, Action: sessionSharesPath,
 		FullOffered: s.fullLinksOn(),
+		HostTooOld: e.TmuxServer == "",
 	}
 	if !e.HasRenderedView() {
 		v.Back = mirrorRef(e).TerminalPath()
@@ -631,8 +702,12 @@ func (s *Server) handleSessionShareCreate(w http.ResponseWriter, r *http.Request
 		http.Error(w, "this kind of link cannot be made here", http.StatusBadRequest)
 		return
 	}
-	l, err := s.ext.SessionShares.Create(r.Context(), sessionshare.Target{Host: e.Host, Session: e.Session, Window: e.Window}, kind, ttl)
+	l, err := s.ext.SessionShares.Create(r.Context(), sessionshare.Target{Host: e.Host, Session: e.Session, Window: e.Window, TmuxServer: e.TmuxServer}, kind, ttl)
 	switch {
+	case errors.Is(err, sessionshare.ErrNoTmuxServer):
+		// The page says why (SessionSharesView.HostTooOld) in place of the form.
+		s.renderSessionShares(w, r, "", nil)
+		return
 	case errors.Is(err, sessionshare.ErrTooMany):
 		s.renderSessionShares(w, r, "This session already has as many links as it can. Revoke one first.", nil)
 		return
