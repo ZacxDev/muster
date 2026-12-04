@@ -232,5 +232,115 @@ class AnywhereInTheIdentifier(unittest.TestCase):
             self.assertEqual(deny("widgetco").match(line), [])
 
 
+def count_digests(d: leakscan.Denylist, line: str) -> tuple[list[str], int]:
+    """(what `line` matched, how many candidates the walk HMACed for it)."""
+    real = d.digest
+    calls = 0
+
+    def counting(name: str) -> str:
+        nonlocal calls
+        calls += 1
+        return real(name)
+
+    with mock.patch.object(d, "digest", side_effect=counting):
+        hits = d.match(line)
+    return hits, calls
+
+
+class TheWalkIsLinear(unittest.TestCase):
+    """🔴 A long token must cost a walk linear in its length. The uncapped walk
+    was quadratic in a token's words and held every candidate at once: one
+    vendored minified file (a 9,655-character token of 3,298 camelCase words)
+    took the whole scan to a 17 GiB peak, more memory than a hosted runner has,
+    and the job went silent until the runner was lost."""
+
+    WORDS = 600
+
+    def test_a_long_camel_case_token_is_walked_in_linear_time(self):
+        # 600 three-letter camelCase words: `Ab0Ab1Ab2…`, the shape of a
+        # minified blob. Too short for the substring walk, so every candidate
+        # counted is a camelCase run.
+        filler = "".join(f"Ab{i % 10}" for i in range(self.WORDS))
+        hits, calls = count_digests(deny("widgetco"), f"x = {filler}")
+        self.assertEqual(hits, [])
+        # Uncapped: 600*599/2 = 179,700 runs. Capped at DENIED_MAX_LEN (32), at
+        # most 10 runs start at each word.
+        self.assertLessEqual(calls, 10 * self.WORDS)
+
+    def test_a_long_hyphenated_token_is_walked_in_linear_time(self):
+        filler = "-".join(f"a{i % 10}" for i in range(self.WORDS))
+        hits, calls = count_digests(deny("acme-widget"), f"x = {filler}")
+        self.assertEqual(hits, [])
+        # Uncapped: 179,700 runs. Capped at DENIED_MAX_COMPOUND_LEN (253): each
+        # `aN-` adds 3 characters, so at most 84 runs start at each segment.
+        self.assertLessEqual(calls, 84 * self.WORDS)
+
+    def test_an_entry_inside_a_long_token_is_still_found(self):
+        # INVARIANT GUARD, not regression coverage: the uncapped walk found
+        # these too. It pins that the caps dropped no reachable entry.
+        filler = "".join(f"Ab{i % 10}" for i in range(self.WORDS))
+        self.assertEqual(deny("widgetco").match(f"{filler}WidgetCo{filler}"),
+                         ["widgetco"])
+        segs = "-".join(f"a{i % 10}" for i in range(self.WORDS))
+        self.assertEqual(deny("acme-widget").match(f"{segs}-acme-widget-{segs}"),
+                         ["acme-widget"])
+        # The longest one-word entry there can be, reachable only as a run of
+        # four whole camelCase words (no single word is long enough).
+        word = "abcdefgh" * 4
+        self.assertEqual(len(word), leakscan.DENIED_MAX_LEN)
+        self.assertEqual(deny(word).match(f"{filler}{'Abcdefgh' * 4}{filler}"), [word])
+        # The longest compound entry there can be, as a whole segment run.
+        longest = "-".join(["abcd"] * 51)[:leakscan.DENIED_MAX_COMPOUND_LEN]
+        self.assertEqual(len(longest), leakscan.DENIED_MAX_COMPOUND_LEN)
+        self.assertEqual(deny(longest).match(f"x-{longest}-y"), [longest])
+
+    def test_a_compound_entry_longer_than_the_walk_reaches_is_refused(self):
+        ok = "-".join(["abcd"] * 51)[:leakscan.DENIED_MAX_COMPOUND_LEN]
+        self.assertIsNone(leakscan.name_problem(ok))
+        self.assertIsNotNone(leakscan.name_problem(ok + "e"))
+
+
+class ScanProgress(unittest.TestCase):
+    """🔴 The scan must name the file it is on while it is still on it: a run
+    that only prints at the end says nothing about where it stopped."""
+
+    def run_main(self, scan_seconds: float) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "slow.txt").write_text("nothing here\n")
+
+            def slow_scan(text, path="<memory>"):
+                if path == "slow.txt":
+                    import time
+                    time.sleep(scan_seconds)
+                return []
+
+            out = io.StringIO()
+            with mock.patch.object(leakscan, "ROOT", root), \
+                    mock.patch.object(leakscan, "self_test", return_value=0), \
+                    mock.patch.object(leakscan, "partition_tracked_files",
+                                      return_value=([root / "slow.txt"], [])), \
+                    mock.patch.object(leakscan, "DENIED_EXEMPT_FILES", {}), \
+                    mock.patch.object(leakscan, "scan_text", side_effect=slow_scan), \
+                    mock.patch.object(leakscan, "HEARTBEAT_SECONDS", 0.05), \
+                    mock.patch.object(leakscan, "SLOW_FILE_SECONDS", 0.2), \
+                    contextlib.redirect_stdout(out):
+                rc = leakscan.main([])
+            self.assertEqual(rc, 0, out.getvalue())
+            return out.getvalue()
+
+    def test_a_file_still_being_scanned_is_named_and_a_slow_one_is_timed(self):
+        out = self.run_main(0.4)
+        self.assertIn("== SCANNING: 1 file(s) ==", out)
+        self.assertIn("STILL SCANNING  slow.txt", out)
+        self.assertIn("SLOW  slow.txt:", out)
+        self.assertIn("scanned 1 of 1 file(s)", out)
+
+    def test_a_fast_file_is_not_called_slow(self):
+        out = self.run_main(0.0)
+        self.assertNotIn("SLOW", out)
+        self.assertNotIn("STILL SCANNING", out)
+
+
 if __name__ == "__main__":
     unittest.main()
