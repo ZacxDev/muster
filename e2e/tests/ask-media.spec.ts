@@ -360,10 +360,14 @@ for (const vp of [viewports[0], viewports[2]]) {
       const card = page.locator(`#ask-${id}`);
       const item = card.locator('[data-ask-media-pdf]');
       await expect(item, 'page 1 never drew').toHaveAttribute('data-pdf-thumb-ready', '3', { timeout: 30_000 });
-      // Expanded by its own toggle (the card's head), as a tap does.
-      await card.locator('[data-asks-toggle]').first().click();
-      await expect(card).toHaveAttribute('data-expanded', 'true');
+      // The answer box: on a desktop the whole card already shows (nothing
+      // more to expand, its toggle hidden); on a phone it is expanded by its
+      // own toggle, as a tap does.
       const answer = page.locator(`#answer-${id}`);
+      if (!(await answer.isVisible())) {
+        await card.locator('[data-asks-toggle]').first().click();
+        await expect(card).toHaveAttribute('data-expanded', 'true');
+      }
       await answer.click();
       await page.keyboard.type('ship the second one');
       await expect(answer).toHaveValue('ship the second one');
