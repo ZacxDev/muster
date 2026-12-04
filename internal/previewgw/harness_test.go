@@ -49,8 +49,9 @@ type fakeMuster struct {
 	redeems  atomic.Int64
 	// deadShares are the session shares the fake answers not live;
 	// shareChecks every share check it was sent (shares.go).
-	deadShares  map[int64]bool
-	shareChecks []ShareCheck
+	deadShares       map[int64]bool
+	shareChecks      []ShareCheck
+	shareCheckBodies []string
 }
 
 // shareHandoff mints a code for token as muster's session share hand-off
@@ -72,10 +73,12 @@ func (f *fakeMuster) killShare(id int64) {
 
 func (f *fakeMuster) checkShares(w http.ResponseWriter, r *http.Request) {
 	var in ShareCheck
-	_ = json.NewDecoder(r.Body).Decode(&in)
+	raw, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(raw, &in)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shareChecks = append(f.shareChecks, in)
+	f.shareCheckBodies = append(f.shareCheckBodies, string(raw))
 	live := []int64{}
 	for _, id := range in.Shares {
 		if !f.deadShares[id] {

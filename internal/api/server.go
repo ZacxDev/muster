@@ -521,9 +521,6 @@ type Server struct {
 	// overrides its sweep's interval (tests).
 	shareLive      shareLiveSet
 	shareLiveEvery time.Duration
-	// sharePreviews is when each share link last had a preview in use, as a
-	// preview gateway reported (session_preview.go).
-	sharePreviews sharePreviewUse
 	// deviceLimits throttle the pairing route and the device tier
 	// (devices.go).
 	deviceLimits deviceLimits

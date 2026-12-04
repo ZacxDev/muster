@@ -309,7 +309,9 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 	}
 	mine, other := ask(one), ask(two)
 	as := cred{sessionUser: guest}
-	path := func(id int64) string { return sharedSessionPath(grant.ID) + "/asks/" + strconv.FormatInt(id, 10) + "/answer" }
+	path := func(id int64) string {
+		return sharedSessionPath(grant.ID) + "/asks/" + strconv.FormatInt(id, 10) + "/answer"
+	}
 	if rec := w.do(w.h, "POST", path(other), "answer=Left", as); rec.Code != http.StatusForbidden {
 		t.Errorf("the guest answers ANOTHER conversation's ask: %d; want 403", rec.Code)
 	}

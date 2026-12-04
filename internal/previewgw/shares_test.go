@@ -38,7 +38,7 @@ func cookieNamed(a answer, name string) string {
 }
 
 func withShareCookie(id, v string) http.Header {
-	return http.Header{"Cookie": {ShareCookie + "=" + v}, "Sec-Fetch-Site": {"same-origin"}, "Origin": {"https://" + pHost(id)}}
+	return http.Header{"Cookie": {SessionShareCookie + "=" + v}, "Sec-Fetch-Site": {"same-origin"}, "Origin": {"https://" + pHost(id)}}
 }
 
 // TestAReadShareOpensOnlyWhatIsAlreadyOpen: a read share's page on @1 lists
@@ -74,7 +74,7 @@ func TestAReadShareOpensOnlyWhatIsAlreadyOpen(t *testing.T) {
 	if v := cookieNamed(got, OwnerCookie); v != "" {
 		t.Fatalf("🔴 a share's entry set an OWNER cookie")
 	}
-	share := cookieNamed(got, ShareCookie)
+	share := cookieNamed(got, SessionShareCookie)
 	if share == "" {
 		t.Fatalf("a share's entry set no share cookie (HTTP %d)", got.status)
 	}
@@ -109,10 +109,11 @@ func TestAShareReachesOnlyItsWindow(t *testing.T) {
 	}
 }
 
-// TestAFullShareOpensAndClosesAndTellsMuster: a full share opens a preview
-// from an offer and closes it; the gateway's next share check hands muster
-// both events and the in-use mark.
-func TestAFullShareOpensAndClosesAndTellsMuster(t *testing.T) {
+// TestAFullShareOpensAndClosesAndTellsMusterNothingElse: a full share opens
+// a preview from an offer and closes it; the gateway's next share check
+// carries the shares to check and nothing else — no event, no in-use mark —
+// read from the very bytes muster got.
+func TestAFullShareOpensAndClosesAndTellsMusterNothingElse(t *testing.T) {
 	e := newGW(t, gwOpts{})
 	e.hostWithOffers(t, wire.Listener{Port: 5173, Process: "vite", Window: "@1"})
 	tok := e.shareSession(t, "@1", 43, ShareFull, e.clock.Now().Add(time.Hour))
@@ -120,7 +121,7 @@ func TestAFullShareOpensAndClosesAndTellsMuster(t *testing.T) {
 	if u == "" {
 		t.Fatalf("a full share's Open on an offer: HTTP %d %s", a.status, a.body)
 	}
-	share := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), ShareCookie)
+	share := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), SessionShareCookie)
 	if r := e.do(t, http.MethodGet, pHost(id), "/", withShareCookie(id, share), ""); r.status != http.StatusOK {
 		t.Fatalf("the full share's preview: HTTP %d", r.status)
 	}
@@ -129,20 +130,13 @@ func TestAFullShareOpensAndClosesAndTellsMuster(t *testing.T) {
 	}
 	e.g.CheckShares(context.Background())
 	e.fm.mu.Lock()
-	checks := append([]ShareCheck(nil), e.fm.shareChecks...)
+	raw := append([]string(nil), e.fm.shareCheckBodies...)
 	e.fm.mu.Unlock()
-	if len(checks) == 0 {
+	if len(raw) == 0 {
 		t.Fatal("no share check reached muster")
 	}
-	c := checks[len(checks)-1]
-	var actions []string
-	for _, ev := range c.Events {
-		if ev.Share == 43 && ev.Preview == id {
-			actions = append(actions, ev.Action)
-		}
-	}
-	if strings.Join(actions, ",") != "open,close" || len(c.InUse) != 1 || c.InUse[0] != 43 {
-		t.Errorf("the check muster got: events %v, in use %v; want open,close for share 43, and 43 in use", actions, c.InUse)
+	if got := strings.TrimSpace(raw[len(raw)-1]); got != `{"shares":[43]}` {
+		t.Errorf("the check muster got: %s; want exactly {\"shares\":[43]}", got)
 	}
 }
 
@@ -171,7 +165,7 @@ func TestARevokedShareIsCutAtTheNextCheck(t *testing.T) {
 	if u == "" {
 		t.Fatalf("open: HTTP %d %s", a.status, a.body)
 	}
-	share := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), ShareCookie)
+	share := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), SessionShareCookie)
 	c, _, err := e.wsDial(t, id, "/", withShareCookie(id, share), nil)
 	if err != nil {
 		t.Fatalf("the share's WebSocket: %v", err)
@@ -202,7 +196,7 @@ func TestARevokedShareIsCutAtTheNextCheck(t *testing.T) {
 	// is refused at +3 s.
 	tok2 := e.shareSession(t, "@1", 45, ShareRead, e.clock.Now().Add(1500*time.Millisecond))
 	u, _, _ = e.openURL(t, tok2, `{"preview":"`+id+`"}`)
-	share2 := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), ShareCookie)
+	share2 := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), SessionShareCookie)
 	e.clock.Advance(500 * time.Millisecond)
 	if sc, _, err := e.wsDial(t, id, "/", withShareCookie(id, share2), nil); err != nil {
 		t.Errorf("the share at +0.5 s: %v; want admitted", err)
@@ -212,5 +206,49 @@ func TestARevokedShareIsCutAtTheNextCheck(t *testing.T) {
 	e.clock.Advance(2500 * time.Millisecond)
 	if r := e.do(t, http.MethodGet, pHost(id), "/", withShareCookie(id, share2), ""); r.status != http.StatusForbidden {
 		t.Errorf("the share at +3 s, past its expiry: HTTP %d; want 403", r.status)
+	}
+}
+
+// TestARevokedShareIsCutWithinOneShareEvery MEASURES the bound on the
+// gateway's own ticker (fake clock): a share muster stops answering live just
+// after a check is still admitted 100 ms before the next check (ShareEvery,
+// 10 s, later) and is cut by that check — not sooner, not later. The bound on
+// a real clock adds muster's answer to that check.
+func TestARevokedShareIsCutWithinOneShareEvery(t *testing.T) {
+	if ShareEvery != 10*time.Second {
+		t.Fatalf("ShareEvery = %s; this measurement is of the 10 s the docs state", ShareEvery)
+	}
+	e := newGW(t, gwOpts{})
+	_, _, id, _ := e.openedPreview(t)
+	tok := e.shareSession(t, "@1", 47, ShareRead, e.clock.Now().Add(time.Hour))
+	u, _, a := e.openURL(t, tok, `{"preview":"`+id+`"}`)
+	if u == "" {
+		t.Fatalf("open: HTTP %d %s", a.status, a.body)
+	}
+	share := cookieNamed(e.useEntry(t, id, entryCodeOf(t, u, id), "document"), SessionShareCookie)
+	checks := func() int { e.fm.mu.Lock(); defer e.fm.mu.Unlock(); return len(e.fm.shareCheckBodies) }
+	// Step to just past a tick of the gateway's own share check.
+	before, stepped := checks(), time.Duration(0)
+	for checks() == before {
+		if stepped > 2*ShareEvery {
+			t.Fatalf("no share check ran in %s of the fake clock", stepped)
+		}
+		e.clock.Advance(100 * time.Millisecond)
+		stepped += 100 * time.Millisecond
+	}
+	admitted := func() bool {
+		return e.do(t, http.MethodGet, pHost(id), "/", withShareCookie(id, share), "").status == http.StatusOK
+	}
+	if !admitted() {
+		t.Fatalf("CONTROL: the live share's cookie just after a check: refused")
+	}
+	e.fm.killShare(47)
+	e.clock.Advance(ShareEvery - 100*time.Millisecond)
+	if !admitted() {
+		t.Errorf("the revoked share was cut %s after the last check, before the next one", ShareEvery-100*time.Millisecond)
+	}
+	e.clock.Advance(100 * time.Millisecond)
+	if admitted() {
+		t.Errorf("the revoked share is still admitted at the next check, %s after the revoke", ShareEvery)
 	}
 }

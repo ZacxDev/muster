@@ -559,7 +559,7 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 	for _, l := range links {
 		v.Links = append(v.Links, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt, Opened: !l.RedeemedAt.IsZero(),
 			Watching: watching[l.ID], Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke",
-			Guest: s.sessionShareGuestName(r.Context(), l), Previewing: s.sharePreviews.inUse(l.ID, s.now())})
+			Guest: s.sessionShareGuestName(r.Context(), l)})
 	}
 	if made != nil {
 		v.Made = &ui.SessionShareMade{Kind: string(made.Kind), Until: made.ExpiresAt, URL: s.sessionLinkURL(*made)}

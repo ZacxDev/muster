@@ -88,6 +88,11 @@ const (
 	// or answered one of its asks (AuditGuest).
 	ActionGuestSend   = "session.share.guest.send"
 	ActionGuestAnswer = "session.share.guest.answer"
+	// ActionGuestPreviewHandoff: muster handed a link's holder a preview
+	// hand-off on the owner's viewer plugin (internal/api session_preview.go),
+	// written by muster itself when it mints one — never from a plugin's
+	// report.
+	ActionGuestPreviewHandoff = "session.share.guest.preview.handoff"
 )
 
 // Create makes a link (see Store).
@@ -237,7 +242,6 @@ func (st *PGStore) ByToken(ctx context.Context, token string) (Share, error) {
 	return s, nil
 }
 
-
 // --- full-access links --------------------------------------------------------
 
 // Redeem binds a live full link to person (see Store).
@@ -334,11 +338,16 @@ func (st *PGStore) AuditGuest(ctx context.Context, id, guest int64, action strin
 	if err != nil {
 		return err
 	}
-	d := map[string]any{"guest": guest}
+	// A full link's guest acts through their own session; a read link's
+	// holder (guest 0) has no account, only the link.
+	d, via := map[string]any{}, "session-link"
+	if guest > 0 {
+		d["guest"], via = guest, "session"
+	}
 	for k, v := range detail {
 		d[k] = v
 	}
-	if err := auditAs(ctx, tx, s.OwnerID, "session", action, s, d); err != nil {
+	if err := auditAs(ctx, tx, s.OwnerID, via, action, s, d); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

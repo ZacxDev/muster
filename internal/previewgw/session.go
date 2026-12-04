@@ -436,11 +436,6 @@ func (g *Gateway) open(w http.ResponseWriter, r *http.Request, c pageClaim) {
 			apiError(w, st, code)
 			return
 		}
-		if c.Share != 0 {
-			g.mu.Lock()
-			g.shareEventLocked(c.Share, "open", id, in.Port)
-			g.mu.Unlock()
-		}
 	}
 	code, err := g.mintEntryCodeFor(id, c.Owner, c.Share)
 	if err != nil {
@@ -480,11 +475,6 @@ func (g *Gateway) closeRoute(w http.ResponseWriter, r *http.Request, c pageClaim
 	if !g.closeFromPage(c, in.Preview) {
 		apiError(w, http.StatusNotFound, codeNoSuchPreview)
 		return
-	}
-	if c.Share != 0 {
-		g.mu.Lock()
-		g.shareEventLocked(c.Share, "close", in.Preview, 0)
-		g.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"closed":true}` + "\n"))

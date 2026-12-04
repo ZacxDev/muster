@@ -80,9 +80,10 @@ func shareCodeOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 // TestASharePreviewHandOffCarriesItsShare: a read link's holder's page has
 // the owner's Preview control; its hand-off, minted on the OWNER's viewer
 // plugin with no account, redeems to the share's window with the share (id,
-// read, its expiry); the gateway's check answers only the owner's live shares
-// (B's link is not), records the guest's preview open in the OWNER's audit
-// log, and makes the owner's Share page say a preview is open; after a
+// read, its expiry), and muster writes its OWN audit row of each hand-off it
+// mints, as the owner's; the gateway's check answers only the owner's live
+// shares (B's link is not) and writes nothing — a check that still carries an
+// older gateway's events and in-use marks records none of them; after a
 // revoke an unspent code redeems to nothing and the check answers it dead.
 // CONTROL, the owner's own flow unchanged: A's own hand-off redeems with no
 // share at all.
@@ -116,6 +117,13 @@ func TestASharePreviewHandOffCarriesItsShare(t *testing.T) {
 		h.OwnerID != w.a.uid || h.Target.Mirror == nil || h.Target.Mirror.Session != f.shared {
 		t.Errorf("the redeemed share hand-off: %+v (target %+v); want share %d read, A's shared session", h, h.Target.Mirror, id)
 	}
+	var via, detail string
+	if err := w.pool.QueryRow(w.sys, `SELECT via, detail::text FROM audit_log WHERE action = $1 AND object = $2 AND user_id = $3`,
+		sessionshare.ActionGuestPreviewHandoff, sessionshare.Object(id), w.a.uid).Scan(&via, &detail); err != nil {
+		t.Errorf("A's audit row of the holder's preview hand-off: %v; want one", err)
+	} else if via != "session-link" || !strings.Contains(detail, `"plugin": `+strconv.FormatInt(pid, 10)) || strings.Contains(detail, `"guest"`) {
+		t.Errorf("the hand-off's audit row: via %q detail %s; want session-link, the plugin, no guest", via, detail)
+	}
 
 	other, err := f.store.Create(ownerCtx(w.b.uid), sessionshare.Target{Host: "build-01", Session: f.bSession}, sessionshare.KindRead, time.Hour)
 	if err != nil {
@@ -127,15 +135,20 @@ func TestASharePreviewHandOffCarriesItsShare(t *testing.T) {
 	if chk.Code != http.StatusOK || strings.TrimSpace(chk.Body.String()) != `{"live":[`+strconv.FormatInt(id, 10)+`]}` {
 		t.Errorf("the check: %d %s; want only A's live share", chk.Code, chk.Body.String())
 	}
-	if n := f.auditCount(t, actionGuestPreviewOpen, id); n != 1 {
-		t.Errorf("A's audit rows of the guest's preview open: %d; want 1", n)
+	var reported int
+	if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM audit_log WHERE object = $1 AND action LIKE 'session.share.guest.preview.%' AND action <> $2`,
+		sessionshare.Object(id), sessionshare.ActionGuestPreviewHandoff).Scan(&reported); err != nil || reported != 0 {
+		t.Errorf("audit rows written from the gateway's report: %d (%v); want 0", reported, err)
 	}
 	list := w.do(w.h, "GET", sessionSharesPath+"?"+url.Values{"host": {"build-01"}, "session": {f.shared}}.Encode(), "", cred{sessionUser: w.a.uid})
-	if !strings.Contains(list.Body.String(), "data-share-previewing") {
-		t.Errorf("A's Share page does not say a preview is open")
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), "data-share-previewing") {
+		t.Errorf("A's Share page: %d, or it still says a preview is open from a plugin's report", list.Code)
 	}
 
 	unspent := mint()
+	if n := f.auditCount(t, sessionshare.ActionGuestPreviewHandoff, id); n != 2 {
+		t.Errorf("A's audit rows of the two hand-offs: %d; want 2", n)
+	}
 	if _, err := f.store.Revoke(ownerCtx(w.a.uid), id); err != nil {
 		t.Fatal(err)
 	}

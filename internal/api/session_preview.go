@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -27,47 +26,13 @@ import (
 //
 // The gateway pulls (plugins pull; muster never calls out): POST
 // /plugin/v1/shares/check answers which of the shares it holds are still
-// live, takes the guests' preview opens and closes for the owner's audit log,
-// and which shares have a preview in use (the owner's link list says so).
+// live, and nothing else — muster records nothing a plugin reports. What the
+// owner's audit log gets is muster's own: a row for each preview hand-off it
+// mints for a link's holder (sessionshare.ActionGuestPreviewHandoff).
 // ---------------------------------------------------------------------------
 
 // sharesCheckPath is the gateway's liveness pull.
 const sharesCheckPath = "/plugin/v1/shares/check"
-
-// The audit actions a gateway's report writes.
-const (
-	actionGuestPreviewOpen  = "session.share.guest.preview.open"
-	actionGuestPreviewClose = "session.share.guest.preview.close"
-)
-
-// sharePreviewInUseFor is how long a gateway's "in use" report keeps a link's
-// row saying a preview is open.
-const sharePreviewInUseFor = 30 * time.Second
-
-// sharePreviewUse is when each link last had a preview in use, as the gateway
-// reported (in memory, never stored).
-type sharePreviewUse struct {
-	mu sync.Mutex
-	at map[int64]time.Time
-}
-
-func (u *sharePreviewUse) mark(ids []int64, now time.Time) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.at == nil {
-		u.at = map[int64]time.Time{}
-	}
-	for _, id := range ids {
-		u.at[id] = now
-	}
-}
-
-func (u *sharePreviewUse) inUse(id int64, now time.Time) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	t, ok := u.at[id]
-	return ok && now.Sub(t) < sharePreviewInUseFor
-}
 
 func (s *Server) registerSessionPreviewRoutes(mux Mux) {
 	mux.HandleFunc("POST "+sessionshare.Prefix+"{token}/preview-handoff", s.requireSessionLink(s.handleSessionLinkPreviewHandoff))
@@ -177,30 +142,31 @@ func (s *Server) mintSharePreview(w http.ResponseWriter, r *http.Request, l sess
 		return
 	}
 	u.RawQuery = url.Values{"muster_code": {code}, "muster_plugin": {strconv.FormatInt(p.ID, 10)}}.Encode()
+	// 🔴 muster's OWN record of the hand-off, as the owner's audit row, before
+	// the holder gets it: a code whose row could not be written is never
+	// handed out (it expires unspent).
+	if err := s.ext.SessionShares.AuditGuest(r.Context(), l.ID, l.RedeemedBy, sessionshare.ActionGuestPreviewHandoff,
+		map[string]any{"plugin": p.ID}); err != nil {
+		s.logger.Printf("session share: audit a preview hand-off through link %d: %v", l.ID, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the preview could not be opened"})
+		return
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"url": u.String()})
 }
 
-// sharesCheckIn is the gateway's report.
+// sharesCheckIn is the gateway's ask.
 type sharesCheckIn struct {
 	Shares []int64 `json:"shares"`
-	InUse  []int64 `json:"in_use"`
-	Events []struct {
-		Share   int64  `json:"share"`
-		Action  string `json:"action"`
-		Preview string `json:"preview"`
-		Port    int    `json:"port"`
-	} `json:"events"`
 }
 
 // handleSharesCheck is POST /plugin/v1/shares/check: which of the shares the
 // gateway names are live and the token's owner's (row-level security: the
-// plugin acts as its owner), with the in-use marks and the guests' preview
-// opens and closes written to the owner's audit log. At most 500 shares.
+// plugin acts as its owner). At most 500 shares. It writes nothing.
 func (s *Server) handleSharesCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var in sharesCheckIn
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil || len(in.Shares) > 500 || len(in.Events) > 1000 {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"shares": [ids], "in_use": [ids], "events": [...]}`})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || len(in.Shares) > 500 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"shares": [ids]}`})
 		return
 	}
 	if s.ext.SessionShares == nil {
@@ -212,24 +178,6 @@ func (s *Server) handleSharesCheck(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("session share: a gateway's check: %v", err)
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "retry shortly"})
 		return
-	}
-	var used []int64
-	for _, id := range in.InUse {
-		if _, ok := live[id]; ok {
-			used = append(used, id)
-		}
-	}
-	s.sharePreviews.mark(used, s.now())
-	for _, ev := range in.Events {
-		l, ok := live[ev.Share]
-		action := map[string]string{"open": actionGuestPreviewOpen, "close": actionGuestPreviewClose}[ev.Action]
-		if !ok || action == "" {
-			continue
-		}
-		if err := s.ext.SessionShares.AuditGuest(r.Context(), ev.Share, l.RedeemedBy, action,
-			map[string]any{"preview": ev.Preview, "port": ev.Port}); err != nil {
-			s.logger.Printf("session share: audit a preview %s through link %d: %v", ev.Action, ev.Share, err)
-		}
 	}
 	out := make([]int64, 0, len(live))
 	for id := range live {

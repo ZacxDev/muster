@@ -22,21 +22,20 @@ import (
 //     previews only: no offers, no Close, and Open on an offer or Close is
 //     refused 403 (codeReadOnly). A full share's page is the owner's, for
 //     that one window.
-//   - on a preview's origin, a SHARE COOKIE (ShareCookie, its own signing
-//     kind), bound to the share, the preview and its owner, and expiring at
+//   - on a preview's origin, a SHARE COOKIE (SessionShareCookie, its own
+//     name and signing kind), bound to the share, the preview and its owner, and expiring at
 //     the share's expiry at the latest. 🔴 NEVER AN OWNER COOKIE: an entry
 //     code minted from a share's page sets only a share cookie, and a share
 //     cookie never passes checkOwnerCookie (another kind).
 //
 // Liveness is PULLED (plugins pull; muster never calls out): every ShareEvery
 // the gateway asks muster, per owner, which of the shares it has admitted are
-// still live (CheckShares), handing over the guests' preview opens and
-// closes since the last ask (muster writes them to the owner's audit log) and
-// which shares have a preview in use (the owner's link list says so). A share
-// muster no longer answers live — revoked, expired, its session ended — is
+// still live (CheckShares), and tells muster nothing else: muster's audit
+// rows of a holder's previews are its own (the hand-offs it mints). A share
+// muster no longer answers live — revoked, expired, its window closed — is
 // dead here: its pages and cookies are refused from then on, and every request
 // and WebSocket it admitted is cut (its context). Bound: ShareEvery plus one
-// answer from muster.
+// answer from muster (TestARevokedShareIsCutWithinOneShareEvery).
 // ---------------------------------------------------------------------------
 
 // ShareEvery is how often the gateway asks muster which shares are live.
@@ -62,21 +61,9 @@ type shareClaim struct {
 	Expires int64  `json:"e"`
 }
 
-// ShareEvent is one guest action on a preview, handed to muster for its
-// owner's audit log.
-type ShareEvent struct {
-	Share   int64  `json:"share"`
-	Action  string `json:"action"` // "open" or "close"
-	Preview string `json:"preview"`
-	Port    int    `json:"port,omitempty"`
-}
-
-// ShareCheck is one owner's ask: the shares to check, which of them had a
-// preview in use, and the events since the last ask.
+// ShareCheck is one owner's ask: the shares to check.
 type ShareCheck struct {
-	Shares []int64      `json:"shares"`
-	InUse  []int64      `json:"in_use"`
-	Events []ShareEvent `json:"events"`
+	Shares []int64 `json:"shares"`
 }
 
 // errShareEnded cuts what a share admitted once muster no longer answers it
@@ -91,8 +78,6 @@ type shareState struct {
 	expires               time.Time
 	ctx                   context.Context
 	cancel                context.CancelCauseFunc
-	inUse                 bool
-	events                []ShareEvent
 }
 
 // admitShareLocked records share id (from a redeemed hand-off) or refreshes
@@ -127,17 +112,10 @@ func (g *Gateway) endShareLocked(id int64) {
 	}
 }
 
-// shareEventLocked records a guest's open or close for muster's next ask.
-func (g *Gateway) shareEventLocked(id int64, action, preview string, port int) {
-	if s, ok := g.shares[id]; ok {
-		s.events = append(s.events, ShareEvent{Share: id, Action: action, Preview: preview, Port: port})
-	}
-}
-
 // CheckShares asks muster, owner by owner (with a live token of theirs),
 // which admitted shares are still live, and ends the rest; an expired share
 // ends whatever muster says. A failed ask ends nothing (the expiry still
-// does) and keeps the events for the next.
+// does).
 func (g *Gateway) CheckShares(ctx context.Context) {
 	now := g.clock.Now()
 	g.mu.Lock()
@@ -153,10 +131,6 @@ func (g *Gateway) CheckShares(ctx context.Context) {
 			byOwner[s.owner] = c
 		}
 		c.Shares = append(c.Shares, id)
-		if s.inUse {
-			c.InUse = append(c.InUse, id)
-		}
-		c.Events = append(c.Events, s.events...)
 	}
 	tokens := map[int64]string{}
 	for i, ts := range g.tokens {
@@ -185,12 +159,7 @@ func (g *Gateway) CheckShares(ctx context.Context) {
 		}
 		g.mu.Lock()
 		for _, id := range c.Shares {
-			s, ok := g.shares[id]
-			if !ok {
-				continue
-			}
-			s.events, s.inUse = nil, false
-			if !live[id] {
+			if _, ok := g.shares[id]; ok && !live[id] {
 				g.endShareLocked(id)
 			}
 		}
@@ -213,12 +182,11 @@ func (s signer) checkShareCookie(v, preview string, owner int64, now time.Time) 
 
 // shareAdmitted reports whether r carries a share cookie for preview id (of
 // owner) whose share is live and names this preview's window, with when it
-// stops and the share's context (cut when the share ends). It marks the share
-// in use.
+// stops and the share's context (cut when the share ends).
 func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.Time, context.Context, bool) {
 	now := g.clock.Now()
 	for _, ck := range r.Cookies() {
-		if ck.Name != ShareCookie {
+		if ck.Name != SessionShareCookie {
 			continue
 		}
 		c, ok := g.sign.checkShareCookie(ck.Value, id, owner, now)
@@ -229,9 +197,6 @@ func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.T
 		s, live := g.liveShareLocked(c.Share, now)
 		p, open := g.previews[id]
 		ok = live && open && p.OwnerID == s.owner && p.Host == s.host && p.Window == s.window
-		if ok {
-			s.inUse = true
-		}
 		g.mu.Unlock()
 		if ok {
 			exp := time.Unix(c.Expires, 0)
@@ -245,9 +210,9 @@ func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.T
 }
 
 // shareCookieHeader is the Set-Cookie for a share cookie: the owner cookie's
-// SameSite rule (ownerCookieHeader), under the share cookie's name.
+// SameSite rule (ownerCookieHeader), under SessionShareCookie.
 func shareCookieHeader(value, secFetchDest string, ttl time.Duration) *http.Cookie {
 	c := ownerCookieHeader(value, secFetchDest, ttl)
-	c.Name = ShareCookie
+	c.Name = SessionShareCookie
 	return c
 }

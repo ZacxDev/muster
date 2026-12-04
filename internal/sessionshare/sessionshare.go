@@ -145,9 +145,10 @@ type Store interface {
 	// LiveOwnedAmong is which of ids are live links of the CALLER's (row-level
 	// security: a plugin token acts as its owner) — a preview gateway's pull.
 	LiveOwnedAmong(ctx context.Context, ids []int64) (map[int64]Share, error)
-	// AuditGuest writes one audit row of a guest's write through link id,
-	// as the link's OWNER's (so the owner reads it), under the system
-	// principal.
+	// AuditGuest writes one audit row of what link id's holder did through
+	// it — guest, the account a full link bound to, or 0 for a read link's
+	// anonymous holder — as the link's OWNER's (so the owner reads it), under
+	// the system principal.
 	AuditGuest(ctx context.Context, id, guest int64, action string, detail map[string]any) error
 }
 

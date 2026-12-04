@@ -761,8 +761,9 @@ password mode has one login, the operator's, so it offers read-only links only.)
 - **The owner sees** each guest by name on the Share page ("<name> joined", "is
   here now"), and an audit row, as the owner's own, for every guest write:
   `session.share.guest.send` for each send or confirm (written as it is
-  attempted, naming the route) and `session.share.guest.answer` for an
-  answer.
+  attempted, naming the route), `session.share.guest.answer` for an answer,
+  and `session.share.guest.preview.handoff` each time muster hands the holder
+  of any link a preview hand-off ([previews.md](previews.md#previews-of-a-shared-session)).
 - **Ending.** A guest's open views and live keys end at once on a revoke, at
   the expiry, and within 10 seconds of the window closing (the same sweep as a
   read link's). A grant on a window that has closed is dead; a `/clear` or a

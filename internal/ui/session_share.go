@@ -333,9 +333,6 @@ type SessionShareRow struct {
 	Opened   bool
 	Watching int
 	Revoke   string
-	// Previewing: the link's holder has a preview of the session open now
-	// (the preview gateway's last report).
-	Previewing bool
 	// Guest is the name of the account a full-access link bound to, "" for
 	// none yet (or a read-only link).
 	Guest string
@@ -421,7 +418,6 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			Div(Class("min-w-0 flex-1"),
 				P(Class("text-sm"), g.Raw(SessionShareWords(l.Kind, l.Until, now))),
 				P(Class("text-xs text-muted"), g.Text(state)),
-				g.If(l.Previewing, P(g.Attr("data-share-previewing", ""), Class("text-xs text-muted"), g.Text("A preview of this session is open"))),
 			),
 			Form(Method("post"), Action(l.Revoke), Class("contents"),
 				target,
