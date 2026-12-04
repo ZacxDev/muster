@@ -99,8 +99,9 @@ func (s *Server) handleSharedPreviewHandoff(w http.ResponseWriter, r *http.Reque
 	s.mintSharePreview(w, r, g)
 }
 
-// mintSharePreview mints a view hand-off for share l's window on the owner's
-// viewer plugin the body names, carrying the share; the target is the
+// mintSharePreview mints a SHARE hand-off (purpose share_view, never an
+// owner's "view": plugins.PurposeShareView) for share l's window on the
+// owner's viewer plugin the body names, carrying the share; the target is the
 // share's, whatever the body says.
 func (s *Server) mintSharePreview(w http.ResponseWriter, r *http.Request, l sessionshare.Share) {
 	w.Header().Set("Cache-Control", "no-store")

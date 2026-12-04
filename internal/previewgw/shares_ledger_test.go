@@ -76,7 +76,10 @@ func TestTheShareRoutesAreExactlyThese(t *testing.T) {
 // handlerPaths is every path fn (in file) routes on: the cases of a switch on
 // r.URL.Path, and the right side of an r.URL.Path == comparison — each a
 // string literal or one of the gateway's path constants. Anything else fails
-// the test (a route this reading cannot see is a route the ledger misses).
+// the test (a route this reading cannot see is a route the ledger misses):
+// a case or comparison it cannot read, and ANY OTHER USE of r.URL.Path in fn —
+// a strings.HasPrefix, a != , a TrimPrefix, a copy into a variable — since
+// each is a way to route that these two shapes do not show.
 func handlerPaths(t *testing.T, file, fn string) []string {
 	t.Helper()
 	consts := map[string]string{"enterPath": enterPath, "listPath": listPath, "openPath": openPath, "closePath": closePath, "checkPath": checkPath}
@@ -115,10 +118,12 @@ func handlerPaths(t *testing.T, file, fn string) []string {
 			continue
 		}
 		found = true
+		read := map[ast.Expr]bool{} // the r.URL.Path uses the two shapes account for
 		ast.Inspect(fd, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.SwitchStmt:
 				if x.Tag != nil && isPath(x.Tag) {
+					read[x.Tag] = true
 					for _, c := range x.Body.List {
 						for _, e := range c.(*ast.CaseClause).List {
 							out = append(out, value(e))
@@ -127,8 +132,15 @@ func handlerPaths(t *testing.T, file, fn string) []string {
 				}
 			case *ast.BinaryExpr:
 				if x.Op == token.EQL && isPath(x.X) {
+					read[x.X] = true
 					out = append(out, value(x.Y))
 				}
+			}
+			return true
+		})
+		ast.Inspect(fd, func(n ast.Node) bool {
+			if e, ok := n.(ast.Expr); ok && isPath(e) && !read[e] {
+				t.Fatalf("%s uses r.URL.Path at offset %d in a way this ledger cannot read (only a switch on it, or == a path): route with one of those, or teach handlerPaths", fn, e.Pos())
 			}
 			return true
 		})
