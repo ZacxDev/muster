@@ -50,8 +50,8 @@ CREATE TABLE IF NOT EXISTS public.plugin_readbacks (
     lease_until    TIMESTAMPTZ,
     -- The plugin's last read-back claim while this row was open (every claim
     -- stamps every open row of its plugin): muster gives up on the row
-    -- ReadbackTTL after the later of this and created_at, so a plugin that
-    -- was away (a laptop asleep) is handed its rows when it comes back.
+    -- ReadbackTTL after the later of this and created_at, so a claim never
+    -- gives a row up for time (the claim stamps this before it sweeps).
     last_claim_at  TIMESTAMPTZ,
     -- The answer (status, post_ref, url, account_seen, detail, by): set once,
     -- with answered_at and the item it became.

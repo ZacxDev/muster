@@ -35,7 +35,9 @@ import (
 // timer by SweepReadbacks and on every filing and claim), so the officer
 // always hears back — but never while the plugin holds a live lease on it, and
 // only ReadbackTTL after the later of its filing and its plugin's last claim,
-// so a plugin that was away (a laptop asleep) is handed it when it is back.
+// so a plugin's own claim never gives one up for time (it stamps its
+// contact first): a plugin that comes back is handed every open read-back
+// the timer has not answered.
 //
 // 🔴 A READ-BACK IS A READ. Nothing here files, approves, claims, retries or
 // re-enqueues a draft: the request carries a draft's text so the plugin can
