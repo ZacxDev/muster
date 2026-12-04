@@ -12,6 +12,8 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/github"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -46,6 +48,24 @@ import (
 // open task THIS officer filed — another's reads "no such task" — at most
 // once per task, at most officers.MaxHandoffsPerDay a day; every hand-off is
 // audited (officer.task.handoff).
+//
+// WITH A TARGET (operator decision: the officer names where it runs):
+//
+//	officer_task_handoff{task_id, why, target, repo?}   the target checked
+//	   against what the owner has NOW (handoffTargetRefusal: an unknown host,
+//	   a host that cannot start agents, a target needing a model — refused,
+//	   never another target in its place) ──▶ the row, written already
+//	   stamped delivered (one INSERT: the sweep never sees it unstamped, so
+//	   it never puts it to the chief) ──▶ agent_dispatch as the
+//	   chief, muster's own call, with muster's brief (who handed it off, why)
+//	   (fileHandoffCard): the held dispatch and the owner's approval card,
+//	   with NO chief turn. The owner's answer is completed by muster
+//	   (completeHandoffCard). A card muster could not file undoes the row
+//	   (DeleteHandoff) and the officer reads why.
+//
+// Still nothing starts from the call: the card is agent_dispatch's, every
+// guard of a start runs on the owner's answer, and an officer's task starts
+// only from the owner's approval of its card (officerStartRule).
 // ---------------------------------------------------------------------------
 
 // handoffMarker is the hand-off block's fence marker in the chief's turn.
@@ -57,14 +77,26 @@ const officerTaskHandoffAuditAction = "officer.task.handoff"
 // officerTaskHandoffToolDef is officer_task_handoff's definition.
 func officerTaskHandoffToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolTaskHandoff,
-		Description: "Hand a task YOU filed (officer_task_create) to your owner's chief, when it needs an agent with a shell or a host to do it. " +
-			"muster puts it to the chief once; the chief decides what happens to it. A person must approve any agent the chief starts — your owner " +
-			"taps a card — so nothing starts from this call: do not say the work has started. If your owner taps \"Don't start\", the task stays on " +
-			"the board. A task is handed off at most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
+		Description: "Hand a task YOU filed (officer_task_create) to an agent with a shell or a host, when it needs one. " +
+			"WITHOUT target, muster puts it to your owner's chief once and the chief decides where it runs. WITH target, muster puts your owner " +
+			"an approval card for it directly, showing the task and your why, and no chief turn. Pick a target only when you know where the " +
+			"work must run: host/<host>/claude for a mirrored Claude Code agent on one of your owner's hosts (when the task needs that machine: " +
+			"a tool installed there, its files, its network), or pod/claude-code for a Claude Code agent in its own pod (any task that needs " +
+			"only a shell and a repository). A host target needs repo (owner/name, a repository your owner connected). An unknown host, or one " +
+			"that cannot start agents now, is refused — nothing else is picked in its place — and so is a target that needs a model; when you " +
+			"are unsure, leave target out. Either way a person must approve the agent — your owner taps a card — so nothing starts from this " +
+			"call: do not say the work has started. If your owner taps \"Don't start\", the task stays on the board. If they approve a card you " +
+				"filed with a target but muster cannot start the agent, muster queues you a " + officers.HandoffNotStartedKind + " item saying why, " +
+				"and you may hand that task off again. A task is handed off at " +
+			"most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
 		Parameters: objSchema(map[string]any{
 			"task_id": intProp("The task's id, as officer_task_create or tasks_list gave it.", 1, 1<<53),
 			"why": map[string]any{"type": "string", "maxLength": builtin.MaxHandoffWhyRunes,
 				"description": "One line: why it needs an agent (\"needs a shell on a host with the recall tool installed\")."},
+			"target": map[string]any{"type": "string", "maxLength": 200,
+				"description": "Optional: where the agent runs — host/<host>/claude or pod/claude-code. Omit it to let the chief decide."},
+			"repo": map[string]any{"type": "string", "maxLength": 200,
+				"description": "Optional, with target: the repository the agent works in, owner/name (required for a host target)."},
 		}, "task_id", "why")}
 }
 
@@ -77,12 +109,18 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 	var in struct {
 		TaskID int64  `json:"task_id"`
 		Why    string `json:"why"`
+		Target string `json:"target"`
+		Repo   string `json:"repo"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || in.TaskID <= 0 {
-		return toolErr("arguments are {task_id, why}: task_id a task you filed")
+		return toolErr("arguments are {task_id, why, target?, repo?}: task_id a task you filed")
 	}
 	if why := builtin.HandoffWhyRefusal(in.Why); why != "" {
 		return toolErr("%s", why)
+	}
+	in.Target, in.Repo = strings.TrimSpace(in.Target), strings.TrimSpace(in.Repo)
+	if in.Repo != "" && in.Target == "" {
+		return toolErr("repo is given with a target only: name the target too, or leave both out for the chief to decide")
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)
 	chief, err := s.chiefAgent(octx)
@@ -92,7 +130,15 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 		}
 		return toolErr("your owner has no chief running to hand the task to: leave it on the board (your owner sees it there)")
 	}
-	h, err := s.officerStore.RecordHandoff(octx, builtin.Handoff{Owner: o.Owner, Officer: o.ID, TaskID: in.TaskID, Instance: a.Name, Why: in.Why})
+	if in.Target != "" {
+		// Checked BEFORE the row: a refused target spends neither the task's
+		// one hand-off nor the day's count.
+		if why := s.handoffTargetRefusal(octx, chief, in.Target, in.Repo); why != "" {
+			return toolErr("%s", why)
+		}
+	}
+	h, err := s.officerStore.RecordHandoff(octx, builtin.Handoff{Owner: o.Owner, Officer: o.ID, TaskID: in.TaskID, Instance: a.Name, Why: in.Why,
+		Targeted: in.Target != ""})
 	switch {
 	case err == nil:
 	case errors.Is(err, builtin.ErrHandoffNotOurs):
@@ -107,7 +153,13 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 		s.logger.Printf("officers: %s %s %d: %v", a.Name, officers.ToolTaskHandoff, in.TaskID, err)
 		return toolErr("the hand-off could not be recorded")
 	}
-	s.auditOfficerHandoff(octx, a, o, h)
+	if in.Target != "" {
+		if s.handoffRecordedHook != nil {
+			s.handoffRecordedHook(octx)
+		}
+		return s.handoffWithTarget(octx, a, o, chief, h, in.Target, in.Repo)
+	}
+	s.auditOfficerHandoff(octx, a, o, h, nil)
 	got := s.putHandoffToChief(octx, chief, h)
 	s.logger.Printf("officers: %s handed task %d to chief %d (hand-off %d): %s", a.Name, h.TaskID, chief.ID, h.ID, got)
 	return toolJSON(map[string]any{"handoff_id": h.ID, "task_id": h.TaskID, "status": "handed to the chief",
@@ -118,7 +170,7 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 // auditOfficerHandoff writes the audit_log row of officer o's instance a
 // handing task h.TaskID to the chief: the owner's row (as officerPrincipal
 // acts). A failed write is logged at ERROR, never silent.
-func (s *Server) auditOfficerHandoff(ctx context.Context, a agents.Agent, o officers.Officer, h builtin.Handoff) {
+func (s *Server) auditOfficerHandoff(ctx context.Context, a agents.Agent, o officers.Officer, h builtin.Handoff, extra map[string]any) {
 	au, ok := s.ext.Users.(personalAuditor)
 	p, signed := authz.From(ctx)
 	if !ok || !signed {
@@ -126,6 +178,9 @@ func (s *Server) auditOfficerHandoff(ctx context.Context, a agents.Agent, o offi
 		return
 	}
 	detail := map[string]any{"officer": o.ID, "instance": a.Name, "handoff": h.ID, "why": h.Why}
+	for k, v := range extra {
+		detail[k] = v
+	}
 	if err := au.Audit(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, officerTaskHandoffAuditAction, "task:"+strconv.FormatInt(h.TaskID, 10), detail); err != nil {
 		s.logger.Printf("ERROR audit: %s task:%d of officer %s: %v", officerTaskHandoffAuditAction, h.TaskID, o.ID, err)
 	}
@@ -207,4 +262,117 @@ func renderHandoffTurn(h builtin.Handoff, n notes.Note, officerName, nonce strin
 		lines = append(lines, "  "+fence.Sanitize(l))
 	}
 	return fence.Block{Preface: pre, Marker: handoffMarker, Count: 1, Lines: lines}.Render(nonce)
+}
+
+// handoffTargetRefusal is why target (and repo) cannot be a hand-off's, ""
+// when they can: target must be one the owner has NOW — a pod kind this
+// deployment enables (podKindOf), or host/<host>/claude on one of the
+// owner's hosts that can start that runtime now (the host list agent_dispatch
+// checks) — named whole, with no blank, and needing no model; a host target
+// needs repo. Refused in plain words, with the owner's targets: never
+// another target in its place. ctx acts as the owner.
+func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, target, repo string) string {
+	list := func() string {
+		var out []string
+		for _, c := range s.dispatchTargetsNow(ctx).Choices {
+			if t, ok := parseHostTarget(c.Target); ok && t.Runtime != mirror.SpawnRuntimeClaude {
+				continue // a hand-off names no model
+			}
+			if c.Target == "pod/gateway" {
+				continue
+			}
+			out = append(out, c.Target)
+		}
+		if len(out) == 0 {
+			return " Your owner has no target an agent can start on now: leave target out, or leave the task on the board."
+		}
+		return " Your owner's targets now: " + strings.Join(out, ", ") + "."
+	}
+	if repo != "" && !github.ValidRepoName(repo) {
+		return "repo is owner/name (" + strconv.Quote(repo) + " is not one)"
+	}
+	if t, ok := parseHostTarget(target); ok {
+		switch {
+		case s.ownerIsTeam(ctx, agentOwnerID(chief)):
+			return "a team's chief starts pod/claude-code agents only: target " + strconv.Quote(target) + " is not one." + list()
+		case t.Host == "" || t.Runtime == "":
+			return "name the host and the runtime in full (host/<host>/claude): a hand-off leaves nothing blank." + list()
+		case t.Runtime != mirror.SpawnRuntimeClaude:
+			return "target " + strconv.Quote(target) + " needs a model, which a hand-off does not name: use host/" + t.Host +
+				"/claude, or leave target out for the chief to decide." + list()
+		case repo == "":
+			return "a host target needs repo: the repository the agent works in (owner/name)."
+		}
+		v, ok := s.hostView(ctx, t.Host)
+		if !ok || !hostSpawnable(v, t.Runtime) {
+			return "host " + strconv.Quote(t.Host) + " is not one of your owner's hosts that can start a " + t.Runtime + " agent now." + list()
+		}
+		return ""
+	}
+	if target == "pod/gateway" {
+		return "target pod/gateway needs a model, which a hand-off does not name: use pod/claude-code, or leave target out." + list()
+	}
+	if _, why := s.podKindOf(ctx, target); why != "" {
+		return "target " + strconv.Quote(target) + ": " + why + "." + list()
+	}
+	return ""
+}
+
+// handoffWithTarget is officer_task_handoff with a target, after the row h
+// was recorded — already stamped delivered in its insert (Handoff.Targeted),
+// so the sweep never puts it to the chief, not even between the insert and
+// the card — then the owner's card filed (fileHandoffCard). Only a card that
+// could not be filed undoes the row, so the task can be handed off again.
+func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o officers.Officer, chief agents.Agent, h builtin.Handoff, target, repo string) string {
+	askID, why := s.fileHandoffCard(octx, chief, h, target, repo)
+	if why != "" {
+		if err := s.officerStore.DeleteHandoff(context.WithoutCancel(octx), h.ID); err != nil {
+			s.logger.Printf("ERROR officers: hand-off %d: undo after a refused card: %v", h.ID, err)
+		}
+		s.logger.Printf("officers: %s hand-off of task %d to %s refused: %s", a.Name, h.TaskID, target, why)
+		return toolErr("muster could not put the task in front of your owner on %s: %s. Nothing was handed off: fix that and call again, "+
+			"or leave target out for the chief to decide", target, why)
+	}
+	s.auditOfficerHandoff(octx, a, o, h, map[string]any{"target": target, "repo": repo, "card": askID})
+	s.logger.Printf("officers: %s handed task %d to its owner's approval card %d on %s (hand-off %d)", a.Name, h.TaskID, askID, target, h.ID)
+	return toolJSON(map[string]any{"handoff_id": h.ID, "task_id": h.TaskID, "status": "approval card filed for your owner", "target": target,
+		"note": "your owner decides on the card (Approve and start, or Don't start), from muster or their phone. Nothing has started: do not " +
+			"say it has. When the task is finished muster queues you its " + officers.TaskDoneKind + " item; until then, do not hand it off again."})
+}
+
+// fileHandoffCard files hand-off h's dispatch on target (repo the officer's)
+// as its owner's approval card: agent_dispatch as chief, muster's own call
+// (withHandoffOrigin), with muster's brief (handoffBrief); the card shows and
+// binds the task's title and text (handoffCard.TaskHash). It answers the
+// card's ask id, or why there is none. ctx acts as h's owner.
+func (s *Server) fileHandoffCard(ctx context.Context, chief agents.Agent, h builtin.Handoff, target, repo string) (int64, string) {
+	if s.ext.Notes == nil {
+		return 0, "this server has no task store"
+	}
+	n, err := s.ext.Notes.Get(ctx, h.TaskID)
+	if err != nil {
+		return 0, "the task could not be read"
+	}
+	brief := handoffBrief(h.Officer, h.Why, h.TaskID)
+	origin := handoffCard{ID: h.ID, Officer: h.Officer, TaskID: h.TaskID, Why: h.Why, Target: target, Repo: repo, TaskHash: handoffTaskHash(n)}
+	args, err := json.Marshal(agentDispatchIn{Target: target, TaskID: h.TaskID, Repo: repo, Prompt: brief, RequestKey: handoffRequestKey(h.ID)})
+	if err != nil {
+		return 0, "the request could not be built"
+	}
+	out, _ := s.dispatchTaskRoutingTool(withHandoffOrigin(ctx, origin), chief, agentDispatchTool, string(args))
+	var r map[string]any
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return 0, "an answer muster could not read"
+	}
+	held, _ := r["held"].(bool)
+	askID, _ := r[ui.OwnerCardAskIDKey].(float64)
+	switch {
+	case dispatchOutError(out) != "":
+		return 0, dispatchOutError(out)
+	case !held || askID <= 0:
+		// Never a start: an officer's task starts only from its card. A
+		// replay or a prior start of the task answers here.
+		return 0, "an agent was already started on this task"
+	}
+	return int64(askID), ""
 }

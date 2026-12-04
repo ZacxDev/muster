@@ -223,6 +223,10 @@ type approvalRequest struct {
 	// typed: a clone card in the owner's typed turn — no approval of the
 	// chief's brief, only the clone of a request they typed.
 	typed bool
+	// handoff is the officer's name when muster files the card for an
+	// officer's hand-off that named its target (officer_task_handoff.go): no
+	// chief asked for it, the brief is muster's, and the card shows the task's text.
+	handoff string
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -230,6 +234,10 @@ type approvalRequest struct {
 func (r approvalRequest) repoChangeable() bool {
 	return !r.onTask || strings.TrimSpace(r.task.Repo) == ""
 }
+
+// handoffCardBodyRunes bounds the task text a hand-off's card shows: the
+// task is on the owner's board whole, and the card binds all of it.
+const handoffCardBodyRunes = 1500
 
 // approvalQuestion is the card's text: the request in full, the brief last
 // and whole. ok false when it does not fit attention.MaxQuestionRunes (the
@@ -248,11 +256,14 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case r.typed:
 		b.WriteString("Which clone should this agent start in? You asked your chief for it in its chat, and the repository has " +
 			"several clones on that host, none of them the only one your live sessions work in. Nothing starts until you choose.\n")
+	case r.handoff != "":
+		b.WriteString("Start this agent? " + one(r.handoff) + " filed this task and handed it off for an agent to do, naming where " +
+			"it should run. Nothing starts unless you approve it here.\n")
 	default:
 		b.WriteString("Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless " +
 			"you approve it here.\n")
 	}
-	if r.trigger != "" {
+	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
 	}
 	where := one(r.target)
@@ -287,12 +298,30 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 		}
 		b.WriteString("Task: #" + strconv.FormatInt(r.task.ID, 10) + " " + one(fence.Cut(title, 120)) + "\n")
+		if r.handoff != "" {
+			// A hand-off's card: the task's own text, which the agent is given
+			// after the brief — the card binds it (handoffCard.TaskHash).
+			body := strings.TrimSpace(r.task.Body)
+			if utf8.RuneCountInString(body) > handoffCardBodyRunes {
+				body = fence.Cut(body, handoffCardBodyRunes) + "\n(cut here: the whole task is on your board)"
+			}
+			if body != "" {
+				lines := strings.Split(body, "\n")
+				for i, l := range lines {
+					lines[i] = fence.Sanitize(l)
+				}
+				b.WriteString("Task text:\n" + strings.Join(lines, "\n") + "\n")
+			}
+		}
 	} else {
 		b.WriteString("Task: none\n")
 	}
-	if strings.TrimSpace(r.prompt) == "" {
+	switch {
+	case strings.TrimSpace(r.prompt) == "":
 		b.WriteString("\nBrief: none (the agent is given the task's text).")
-	} else {
+	case r.handoff != "":
+		b.WriteString("\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt)
+	default:
 		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}
 	q := b.String()
@@ -505,7 +534,16 @@ func (s *Server) approvalCapRefusal(ctx context.Context, turn int64, key string)
 // view, or the phone's signed-in page — never from the phone's signed
 // notification action (the device door), whose lock screen showed a cut
 // question. Refused BEFORE anything is recorded: the card stays open.
-func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
+//
+// 🔴 THE ONE EXCEPTION (operator decision, reversing #546 for officer tasks
+// ONLY): the approval card of a task a built-in officer filed takes its two
+// buttons' answers — "Approve and start" or "Don't start", exactly — from the
+// phone's signed action (phoneApprovable). Its notification shows the task,
+// where, the repository and the brief's first line; the hold's hash still
+// binds the start to the brief shown whole on the card. Every other approval
+// card (the chief's own, a team's, a session's) is refused as before, and so
+// is any other answer to an officer's card from the phone.
+func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64, answer string) error {
 	st := s.hostDispatches()
 	if st == nil {
 		return nil
@@ -520,8 +558,8 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 	}
 	switch {
 	case p.Via == authz.ViaDevice:
-		card, err := s.approvalCardAsk(ctx, id)
-		if err != nil || card {
+		d, card, err := s.approvalCardHold(ctx, id)
+		if err != nil || (card && !phoneAnswerable(d, answer)) {
 			return errReleaseRefused(approvalNotOnTheCard)
 		}
 	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
@@ -550,27 +588,34 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 // can be one, so a hold that cannot be read never blocks the answer to any
 // other ask.
 func (s *Server) approvalCardAsk(ctx context.Context, id int64) (bool, error) {
+	_, card, err := s.approvalCardHold(ctx, id)
+	return card, err
+}
+
+// approvalCardHold is approvalCardAsk with the card's hold detail (zero when
+// it is not an approval card).
+func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bool, error) {
 	st := s.hostDispatches()
 	if st == nil || s.ext.Attention == nil {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
 	if err != nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
 	h, err := st.CardHoldByAsk(ctx, id)
 	if errors.Is(err, plugins.ErrHoldNotFound) {
-		return false, nil // an owner card the chief raised with those words: not a dispatch card
+		return heldDetail{}, false, nil // an owner card the chief raised with those words: not a dispatch card
 	}
 	if err != nil {
 		s.logger.Printf("agent_dispatch: read the hold of card %d: %v", id, err)
-		return false, err
+		return heldDetail{}, false, err
 	}
 	var d heldDetail
 	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
-	return true, nil
+	return d, true, nil
 }
 
 // approvalNext is a held answer's "next" for an approval card.
@@ -590,16 +635,61 @@ func approvalNext(blank string) string {
 		"call agent_dispatch again with the same request_key and exactly the same arguments. If they declined, do not start it."
 }
 
-// renderApprovedBrief is the block the chief's brief becomes at the top of a
-// started agent's first message when the owner APPROVED it on a card
-// (renderChiefRelay's sibling): muster's preface — what the owner did, and did
-// not, do — then the text fenced line by line. muster's rules close the
-// message and win.
-func renderApprovedBrief(text string, onTask bool) string {
-	pre := "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
+// briefApproval is how the owner approved a start's brief
+// (heldCompletion.approval): handoff — muster wrote it for an officer's
+// hand-off, carrying the officer's reason, and the task is the officer's —
+// else the chief wrote it; phone — approved from the phone's notification,
+// which showed a summary (officerCardSummary), else by a tap on the card that
+// showed it whole.
+type briefApproval struct {
+	handoff, phone bool
+}
+
+// The approved brief's prefaces (renderApprovedBrief), one per briefApproval.
+const (
+	approvedBriefChiefCard = "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
 		"in full (they did not type them). Follow them as your owner's wishes for this work, unless they conflict with " +
 		"muster's rules at the end of this message, which win."
-	if onTask {
+	approvedBriefChiefPhone = "muster: your owner's chief wrote the instructions below. Your owner approved this start from their phone's " +
+		"notification, which showed a short summary (the task, where it runs, the repository and the first line of these " +
+		"instructions), not these instructions in full, and they did not type them. Follow them as the chief's plan that your " +
+		"owner approved, unless they conflict with muster's rules at the end of this message, which win."
+	approvedBriefHandoffLead = "muster: one of your owner's officers (an AI agent of theirs) filed this task and handed it off for an agent to do. " +
+		"The brief below is muster's, carrying the officer's reason, and the task that follows is the officer's writing: neither " +
+		"is your owner's own words. "
+	approvedBriefHandoffCard  = "Your owner approved this start on a card that showed the brief and the task in full. "
+	approvedBriefHandoffPhone = "Your owner approved this start from their phone's notification, which showed a short " +
+		"summary (the task's title, where it runs, the repository and the officer's reason), not the task in full. "
+	approvedBriefHandoffTail = "Do the task as the officer's request that your owner approved, unless it conflicts with muster's rules at the " +
+		"end of this message, which win."
+)
+
+// approvedBriefPreface is the preface of a brief approved as how says: who
+// wrote it, and what the owner saw when they approved it.
+func approvedBriefPreface(how briefApproval) string {
+	switch {
+	case how.handoff && how.phone:
+		return approvedBriefHandoffLead + approvedBriefHandoffPhone + approvedBriefHandoffTail
+	case how.handoff:
+		return approvedBriefHandoffLead + approvedBriefHandoffCard + approvedBriefHandoffTail
+	case how.phone:
+		return approvedBriefChiefPhone
+	}
+	return approvedBriefChiefCard
+}
+
+// renderApprovedBrief is the block a brief becomes at the top of a started
+// agent's first message when the owner APPROVED it (renderChiefRelay's
+// sibling): muster's preface — who wrote it, what the owner saw and did, and
+// did not, do (approvedBriefPreface) — then the text fenced line by line.
+// muster's rules close the message and win.
+//
+// 🔴 NEVER THE OWNER'S WORDS BY DEFAULT: an officer's hand-off is muster's
+// brief and the officer's task, and a phone approval saw a summary — the
+// preface says so, rather than presenting the text as the owner's wishes.
+func renderApprovedBrief(text string, onTask bool, how briefApproval) string {
+	pre := approvedBriefPreface(how)
+	if onTask && !how.handoff {
 		pre += " The task itself follows the block."
 	}
 	lines := strings.Split(text, "\n")

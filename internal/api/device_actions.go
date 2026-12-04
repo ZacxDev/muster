@@ -314,6 +314,11 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 		confirms = s.connectorRequestConfirms(r.Context(), target)
 	} else {
 		confirms = s.stepUpCardConfirms(r.Context(), body.Target)
+		if confirms == "" && body.Action == actionAskAnswer {
+			// An officer's task's approval card (officer_card.go):
+			// what an Approve and start (or Don't start) of it decides.
+			confirms = s.officerCardConfirms(r.Context(), body.Target)
+		}
 	}
 	if confirms != "" {
 		out["confirms"] = confirms

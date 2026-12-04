@@ -569,17 +569,17 @@ func TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn(t *testing.T) {
 	}
 	stale, fresh := time.Now().Add(-stepup.Window()-time.Minute), time.Now()
 	for name, ctx := range map[string]context.Context{"stale": as(&stale), "no sign-in time": as(nil)} {
-		err := s.approvalSurfaceRefusal(ctx, 41)
+		err := s.approvalSurfaceRefusal(ctx, 41, approveLabel)
 		if err == nil || !strings.Contains(err.Error(), DispatchCardStepUp) {
 			t.Errorf("%s session, an approval card: %v, want %q", name, err, DispatchCardStepUp)
 		}
 		for _, other := range []int64{42, 43} {
-			if err := s.approvalSurfaceRefusal(ctx, other); err != nil {
+			if err := s.approvalSurfaceRefusal(ctx, other, approveLabel); err != nil {
 				t.Errorf("%s session, ask %d (not an approval card): refused %v", name, other, err)
 			}
 		}
 	}
-	if err := s.approvalSurfaceRefusal(as(&fresh), 41); err != nil {
+	if err := s.approvalSurfaceRefusal(as(&fresh), 41, approveLabel); err != nil {
 		t.Errorf("control: a fresh session's approval: %v", err)
 	}
 	ctx := as(&stale)

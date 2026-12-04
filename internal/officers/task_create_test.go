@@ -77,6 +77,7 @@ func TestEveryBuiltinKickoffTellsItToFileATask(t *testing.T) {
 			"If your owner dismisses one, they do not want it done: never file it again (task_get still reads it).",
 			"muster queues you a task.done item carrying the task's id, how it finished and its files",
 			"hand it to your owner's chief with officer_task_handoff{task_id, why} (why: one line). The chief decides what happens to it; a person must approve any agent it starts",
+			"When you know where the work must run, add target — host/<host>/claude with repo (owner/name) for one of your owner's hosts, or pod/claude-code — and muster puts the approval card to your owner directly, with no chief turn; a target your owner does not have now is refused, never replaced.",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s (tier %q, %s): the kickoff lacks %q", o.ID, o.Tier, o.RuntimeKind(), want)
