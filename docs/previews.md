@@ -204,6 +204,55 @@ preview, of every owner: see [Lifecycle](#lifecycle)).
   team's page shows the last 25 rows, so busy previewing pushes older
   entries off that page (the rows stay in the audit log).
 
+## Previews of a shared session
+
+Someone you [shared a session with](mirroring.md#sharing-a-session) gets the
+same **Preview** button and panel on their page as you do, for **that one
+window**, on **your** viewer plugin. Its **New tab** works with no muster
+account. What they can do there depends on the link:
+
+| | read-only link (anyone holding it) | full-access link (its one account) |
+|---|---|---|
+| open and use a preview that is **already open** in that window (any method, WebSockets) | yes | yes |
+| **Open** a new preview from an offer | no (`403 read_only`; offers are not listed) | yes |
+| **Close** a preview | no (`403 read_only`) | yes |
+| another window's, or another session's, previews or offers | no | no |
+
+How it works:
+
+- **The hand-off carries the share.** The holder's page mints a hand-off on the
+  owner's plugin (`POST /w/<token>/preview-handoff`, or
+  `/shared/<id>/preview-handoff` for a guest) whose redeem answers, beside the
+  window, `"share": {"id", "role", "expires_at"}` (migration 0213). A code
+  whose share has stopped working redeems to nothing (404).
+- **The gateway's cookie for a share** is `__Host-mps`, its own signing kind,
+  bound to the share, the preview and its owner, and expiring at the share's
+  expiry at the latest (and after an hour otherwise). It is **never** the owner
+  cookie: an entry code minted from a share's page sets only it, and it never
+  passes as one. A share's page token never outlives the share either. Every
+  request checks that the preview is in the share's window.
+- **Ending: within 10 seconds of the gateway's next check.** Every 10 s
+  (`ShareEvery`) the gateway asks muster, per owner, which of the shares it
+  has admitted are still live (`POST /plugin/v1/shares/check`, the plugin
+  token's own owner's shares only). A revoked, expired or ended share is then
+  dead there: its page and cookie are refused and every request and WebSocket
+  it admitted is cut (a WebSocket closes 1008 `session_expired`). The bound is
+  one check interval plus muster's answer, so **at most about 10 s, well
+  inside 30 s**; an expiry needs no check (the cookie and page stop at it).
+  Measured in `internal/previewgw/shares_test.go` on the gateway's fake clock
+  (a check after the revoke cuts at once; an expiry 1.5 s out admits at
+  +0.5 s and refuses at +3 s).
+- **What muster is told.** The same check hands muster the guests' opens and
+  closes, which it writes to the owner's audit log
+  (`session.share.guest.preview.open` / `.close`), and which shares have a
+  preview in use: the owner's link list then says "A preview of this session
+  is open". muster keeps that mark in memory only.
+- **Your own previews are unchanged**: your hand-off redeems with no share,
+  your cookie is the owner cookie as before.
+
+The gateway needs no new setting, file or restart for this beyond running a
+build that has it: its existing plugin token pulls the new route.
+
 ## How it is built
 
 ### The tunnel

@@ -268,6 +268,13 @@ var (
 		// and a link's end, recorded when muster saw its window close
 		// (PGStore.End: by id, the audit row the owner's).
 		"internal/sessionshare.sys",
+		// A session share's previews (migration 0213): the owner's live viewer
+		// plugins read, and a share hand-off minted ON the owner's plugin, for
+		// a holder who is not the owner (anonymous, or a guest who owns
+		// nothing) — after internal/api read the share live and as the owner's.
+		// Only the plugin rows and the code are handed on.
+		"internal/plugins.(*PGStore).MintShareHandoff",
+		"internal/plugins.(*PGStore).ViewerPluginsOf",
 		// The attention queue (migration 0023): the expiry sweep moves every
 		// owner's lapsed asks and hands each back with its owner, whose devices
 		// alone are then told (attention.PGStore.ExpireDue's one helper) — and,

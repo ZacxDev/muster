@@ -260,6 +260,19 @@ func (g *Gateway) enter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := pageClaim{Owner: owner, Host: m.Host, Window: m.Window, Session: m.Session}
+	if sh := h.Share; sh != nil {
+		// A session share's holder (shares.go): the page is bound to the
+		// share, and never outlives it.
+		now := g.clock.Now()
+		g.mu.Lock()
+		ok := g.admitShareLocked(sh.ID, owner, m.Host, m.Session, m.Window, sh.Role, sh.ExpiresAt, now)
+		g.mu.Unlock()
+		if !ok {
+			g.openFromMuster(w, http.StatusForbidden)
+			return
+		}
+		c.Share, c.Role, c.Expires = sh.ID, sh.Role, sh.ExpiresAt.Unix()
+	}
 	pt, err := g.sign.mintPageToken(c, g.clock.Now())
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -297,9 +310,18 @@ func (g *Gateway) pageClaimOf(r *http.Request) (pageClaim, bool) {
 	}
 	g.mu.Lock()
 	live := g.liveOwnerLocked(c.Owner)
+	if live && c.Share != 0 {
+		// A share's page lives only while its share does.
+		s, ok := g.liveShareLocked(c.Share, g.clock.Now())
+		live = ok && s.owner == c.Owner && s.host == c.Host && s.window == c.Window && s.role == c.Role
+	}
 	g.mu.Unlock()
 	return c, live
 }
+
+// readOnlyShare: c is a read share's page — it opens what is already open,
+// and no more.
+func readOnlyShare(c pageClaim) bool { return c.Share != 0 && c.Role != ShareFull }
 
 // windowState is what the page lists for its claim: whether the host has a
 // tunnel and on which path, the window's offers (minus ports it already has a
@@ -347,6 +369,7 @@ func (g *Gateway) windowList(c pageClaim) gm.Node {
 			Button(Type("button"), attr, Data("how", "tab"), gm.Text("New tab")),
 		})
 	}
+	ro := readOnlyShare(c)
 	for _, p := range s.previews {
 		label := p.Label
 		if label == "" {
@@ -354,7 +377,11 @@ func (g *Gateway) windowList(c pageClaim) gm.Node {
 		}
 		items = append(items, Li(Data("kind", "preview"),
 			Span(Class("what"), gm.Text(label+" · :"+strconv.Itoa(p.Port))), buttons(Data("preview", p.ID)),
-			Button(Type("button"), Data("close", p.ID), gm.Text("Close"))))
+			gm.If(!ro, Button(Type("button"), Data("close", p.ID), gm.Text("Close")))))
+	}
+	if ro {
+		// A read share sees what is open, never what could be.
+		s.offers = nil
 	}
 	for _, o := range s.offers {
 		items = append(items, Li(Data("kind", "offer"),
@@ -384,6 +411,10 @@ func (g *Gateway) open(w http.ResponseWriter, r *http.Request, c pageClaim) {
 		apiError(w, http.StatusBadRequest, codeBadRequest)
 		return
 	}
+	if in.Port != 0 && readOnlyShare(c) {
+		apiError(w, http.StatusForbidden, codeReadOnly)
+		return
+	}
 	id := in.Preview
 	if id != "" {
 		g.mu.Lock()
@@ -405,8 +436,13 @@ func (g *Gateway) open(w http.ResponseWriter, r *http.Request, c pageClaim) {
 			apiError(w, st, code)
 			return
 		}
+		if c.Share != 0 {
+			g.mu.Lock()
+			g.shareEventLocked(c.Share, "open", id, in.Port)
+			g.mu.Unlock()
+		}
 	}
-	code, err := g.mintEntryCode(id, c.Owner)
+	code, err := g.mintEntryCodeFor(id, c.Owner, c.Share)
 	if err != nil {
 		apiError(w, http.StatusTooManyRequests, codeTooManyOpens)
 		return
@@ -437,9 +473,18 @@ func (g *Gateway) closeRoute(w http.ResponseWriter, r *http.Request, c pageClaim
 		apiError(w, http.StatusBadRequest, codeBadRequest)
 		return
 	}
+	if readOnlyShare(c) {
+		apiError(w, http.StatusForbidden, codeReadOnly)
+		return
+	}
 	if !g.closeFromPage(c, in.Preview) {
 		apiError(w, http.StatusNotFound, codeNoSuchPreview)
 		return
+	}
+	if c.Share != 0 {
+		g.mu.Lock()
+		g.shareEventLocked(c.Share, "close", in.Preview, 0)
+		g.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"closed":true}` + "\n"))

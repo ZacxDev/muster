@@ -91,10 +91,11 @@ func (s *Server) sessionSharesOn() bool { return s.ext.SessionShares != nil && s
 // does. TestTheSessionLinkDoorOpensExactlyItsRoutes pins it to the routes
 // registered with requireSessionLink, both ways.
 var sessionLinkRoutes = map[string]string{
-	"GET " + sessionshare.Prefix + "{token}":             "the holder's page: the window's transcript or screen",
-	"GET " + sessionshare.Prefix + "{token}/ws":          "the window's Rendered stream",
-	"GET " + sessionshare.Prefix + "{token}/terminal/ws": "the window's screen, read-only",
-	"GET " + sessionshare.Prefix + "{token}/subagent":    "an opened subagent card's steps",
+	"GET " + sessionshare.Prefix + "{token}":                  "the holder's page: the window's transcript or screen",
+	"GET " + sessionshare.Prefix + "{token}/ws":               "the window's Rendered stream",
+	"GET " + sessionshare.Prefix + "{token}/terminal/ws":      "the window's screen, read-only",
+	"GET " + sessionshare.Prefix + "{token}/subagent":         "an opened subagent card's steps",
+	"POST " + sessionshare.Prefix + "{token}/preview-handoff": "a hand-off to the owner's preview gateway, for the shared window (session_preview.go)",
 }
 
 func (s *Server) registerSessionShareRoutes(mux Mux) {
@@ -420,7 +421,12 @@ func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		v.TerminalWS = base + "/terminal/ws"
 	}
+	var frameSrc string
+	v.Previews, frameSrc = s.sharePreviewChips(r.Context(), l, e, base+"/preview-handoff")
 	sessionLinkHeaders(w)
+	if frameSrc != "" {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy("'none'", frameSrc))
+	}
 	noStore(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ui.SessionLinkPage(v).Render(w); err != nil {
@@ -553,7 +559,7 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 	for _, l := range links {
 		v.Links = append(v.Links, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt, Opened: !l.RedeemedAt.IsZero(),
 			Watching: watching[l.ID], Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke",
-			Guest: s.sessionShareGuestName(r.Context(), l)})
+			Guest: s.sessionShareGuestName(r.Context(), l), Previewing: s.sharePreviews.inUse(l.ID, s.now())})
 	}
 	if made != nil {
 		v.Made = &ui.SessionShareMade{Kind: string(made.Kind), Until: made.ExpiresAt, URL: s.sessionLinkURL(*made)}

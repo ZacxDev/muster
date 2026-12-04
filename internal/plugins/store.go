@@ -994,3 +994,25 @@ func prefixed(alias, cols string) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// ViewerPluginsOf is owner's live (not revoked) plugins holding viewer, read
+// under the system scope: a session share's holder (internal/api
+// session_preview.go) is not the owner, and gets the owner's Preview panel
+// for the shared window only.
+func (s *PGStore) ViewerPluginsOf(ctx context.Context, owner int64) ([]Plugin, error) {
+	rows, err := s.pool.Query(authz.System(ctx), `SELECT `+pluginCols+` FROM plugins
+		WHERE owner_id = $1 AND revoked_at IS NULL AND 'viewer' = ANY (capabilities) ORDER BY id DESC`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Plugin
+	for rows.Next() {
+		p, err := scanPlugin(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

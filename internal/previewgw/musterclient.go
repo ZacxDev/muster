@@ -224,6 +224,52 @@ type Handoff struct {
 		} `json:"mirror"`
 	} `json:"target"`
 	Purpose string `json:"purpose"`
+	// Share is the session share a hand-off was minted through (a link's
+	// holder, not its owner): nil for the owner's own.
+	Share *HandoffShare `json:"share,omitempty"`
+}
+
+// HandoffShare is a hand-off's session share: its id, role and expiry.
+type HandoffShare struct {
+	ID        int64     `json:"id"`
+	Role      string    `json:"role"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// CheckShares asks muster which of in.Shares (of token's owner) are live,
+// handing over in's in-use set and events (POST /plugin/v1/shares/check).
+func (m *MusterClient) CheckShares(ctx context.Context, token string, in ShareCheck) (map[int64]bool, error) {
+	body, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Base+"/plugin/v1/shares/check", strings.NewReader(string(body)))
+	if err != nil {
+		return nil, errors.New("bad muster request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if m.UA != "" {
+		req.Header.Set("User-Agent", m.UA)
+	}
+	resp, err := m.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("muster share check: %s", transportReason(err))
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("muster share check: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Live []int64 `json:"live"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, errors.New("muster share check: the answer does not parse")
+	}
+	live := make(map[int64]bool, len(out.Live))
+	for _, id := range out.Live {
+		live[id] = true
+	}
+	return live, nil
 }
 
 // Redeem spends a hand-off code with token (which must hold viewer).

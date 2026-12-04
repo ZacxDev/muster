@@ -114,6 +114,17 @@ type HandoffIn struct {
 	// and its redeem's grant copies it (server.go); zero refuses a server
 	// mint with ErrSignInUnknown. A personal code does not use it.
 	SignedInAt time.Time
+	// Share is the session share a code is minted through (a link's holder,
+	// MintShareHandoff), nil for the owner's own.
+	Share *HandoffShare
+}
+
+// HandoffShare is a code's session share: its id and role ("read" or
+// "full"), and — on a redeemed code — its expiry.
+type HandoffShare struct {
+	ID        int64     `json:"id"`
+	Role      string    `json:"role"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // Handoff is a redeemed code.
@@ -124,6 +135,8 @@ type Handoff struct {
 	Purpose   string        `json:"purpose"`
 	SteppedUp bool          `json:"stepped_up"`
 	MintedAt  time.Time     `json:"minted_at"`
+	// Share: a session share's holder's code (nil for the owner's own).
+	Share *HandoffShare `json:"share,omitempty"`
 }
 
 // newHandoffCode is 32 random bytes, base64url without padding (43 chars).
@@ -220,6 +233,7 @@ type handoffRow struct {
 	purpose        string
 	steppedUp      bool
 	signedInAt     *time.Time
+	share          *HandoffShare
 }
 
 // insertHandoff is the mint's cap, prune and insert in tx, ALL KEYED ON
@@ -241,11 +255,65 @@ func insertHandoff(ctx context.Context, tx pgx.Tx, minter int64, h handoffRow, n
 		minter, now.Add(-handoffKeep)); err != nil {
 		return err
 	}
+	var shareID *int64
+	var shareRole *string
+	if h.share != nil {
+		shareID, shareRole = &h.share.ID, &h.share.Role
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO plugin_handoffs (owner_id, plugin_id, server_plugin_id, code_hash, target, purpose, stepped_up,
-			minted_at, expires_at, signed_in_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		minter, h.plugin, h.server, HashToken(h.code), h.target, h.purpose, h.steppedUp, now, now.Add(HandoffTTL), h.signedInAt)
+			minted_at, expires_at, signed_in_at, share_id, share_role)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		minter, h.plugin, h.server, HashToken(h.code), h.target, h.purpose, h.steppedUp, now, now.Add(HandoffTTL), h.signedInAt, shareID, shareRole)
 	return err
+}
+
+// MintShareHandoff mints a VIEW code for a session share's holder (in.Share
+// set, in.Target the share's window): on owner's live viewer plugin pluginID,
+// owned by owner, under the system scope — the holder is anonymous, or a guest
+// who owns nothing — after the caller read the share live and as owner's. The
+// owner's mint cap applies (insertHandoff).
+func (s *PGStore) MintShareHandoff(ctx context.Context, owner, pluginID int64, in HandoffIn, now time.Time) (string, Plugin, error) {
+	if in.Share == nil || in.Target.Mirror == nil || owner <= 0 || (in.Share.Role != "read" && in.Share.Role != "full") {
+		return "", Plugin{}, ErrNotFound
+	}
+	purpose, need, err := in.Target.purpose()
+	if err != nil || purpose != PurposeView {
+		return "", Plugin{}, ErrNotFound
+	}
+	target, err := json.Marshal(in.Target)
+	if err != nil {
+		return "", Plugin{}, err
+	}
+	code, err := newHandoffCode()
+	if err != nil {
+		return "", Plugin{}, err
+	}
+	ctx = authz.System(ctx)
+	var p Plugin
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		p, err = scanPlugin(tx.QueryRow(ctx, `SELECT `+pluginCols+` FROM plugins
+			WHERE id = $1 AND owner_id = $2 AND revoked_at IS NULL AND $3::text = ANY (capabilities) FOR UPDATE`,
+			pluginID, owner, string(need)))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if p.Origin == nil || p.EntryURL == nil {
+			return ErrNotFound
+		}
+		if _, err := ValidViewerLink(in.Origins, *p.Origin, *p.EntryURL); err != nil {
+			return ErrViewerOriginRetired
+		}
+		return insertHandoff(ctx, tx, owner, handoffRow{plugin: &p.ID, code: code, target: target, purpose: purpose,
+			share: &HandoffShare{ID: in.Share.ID, Role: in.Share.Role}}, now)
+	})
+	if err != nil {
+		return "", Plugin{}, err
+	}
+	return code, p, nil
 }
 
 func (s *PGStore) RedeemHandoff(ctx context.Context, pluginID int64, code string, now time.Time) (Handoff, error) {
@@ -254,11 +322,13 @@ func (s *PGStore) RedeemHandoff(ctx context.Context, pluginID int64, code string
 	}
 	var h Handoff
 	var target []byte
+	var shareID *int64
+	var shareRole *string
 	err := s.pool.QueryRow(ctx, `
 		UPDATE plugin_handoffs SET redeemed_at = $3
 		 WHERE code_hash = $1 AND plugin_id = $2 AND redeemed_at IS NULL AND expires_at > $3
-		RETURNING owner_id, plugin_id, target, purpose, stepped_up, minted_at`,
-		HashToken(code), pluginID, now).Scan(&h.OwnerID, &h.PluginID, &target, &h.Purpose, &h.SteppedUp, &h.MintedAt)
+		RETURNING owner_id, plugin_id, target, purpose, stepped_up, minted_at, share_id, share_role`,
+		HashToken(code), pluginID, now).Scan(&h.OwnerID, &h.PluginID, &target, &h.Purpose, &h.SteppedUp, &h.MintedAt, &shareID, &shareRole)
 	// (A server code's plugin_id is NULL, so no personal token's id matches it:
 	// server.go's RedeemServerHandoff spends those, by server_plugin_id.)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -271,5 +341,20 @@ func (s *PGStore) RedeemHandoff(ctx context.Context, pluginID int64, code string
 		return Handoff{}, err
 	}
 	h.MintedAt = h.MintedAt.UTC() // the wire says UTC, whatever the connection's zone
+	if shareID != nil {
+		// A session share's code admits only while its share is live: read as
+		// the owner (the plugin's principal); its expiry goes to the gateway,
+		// which never lets what it sets outlive it.
+		var exp time.Time
+		err := s.pool.QueryRow(ctx, `SELECT expires_at FROM session_shares
+			WHERE id = $1 AND revoked_at IS NULL AND ended_at IS NULL AND expires_at > now()`, *shareID).Scan(&exp)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Handoff{}, ErrNotFound
+		}
+		if err != nil {
+			return Handoff{}, err
+		}
+		h.Share = &HandoffShare{ID: *shareID, Role: *shareRole, ExpiresAt: exp.UTC()}
+	}
 	return h, nil
 }

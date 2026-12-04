@@ -703,6 +703,7 @@ var isolationClasses = map[string]routeClass{
 	"GET /plugin/v1/self": classPlugin,
 	// A hand-off redeem names a code, which RLS and the plugin id confine.
 	"POST /plugin/v1/handoffs/redeem": classPlugin,
+	"POST /plugin/v1/shares/check":    classPlugin,
 	// The knock notification and its withdrawal (plugin_notify.go): they name
 	// a ref in the token's own plugin's tag, and push to the token's owner.
 	"POST /plugin/v1/notify":         classPlugin,
@@ -1002,6 +1003,8 @@ var isolationClasses = map[string]routeClass{
 	"POST /shared/{id}/asks/{ask}/answer": classParam,
 	"POST /shared/redeem":                 classParam,
 	"POST /shared/join":                   classPublic,
+	"POST /shared/{id}/preview-handoff":   classParam,
+	"POST /w/{token}/preview-handoff":     classPublic,
 
 	// Needs you (officer_needs_you.go): {item} is a refusal of A's officer.
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
@@ -2452,6 +2455,7 @@ var sideEffectControlled = map[string]string{
 	// (another person's grant, and a grant's other window, are 404).
 	"GET /shared/{id}":                    "a grant id the walk does not hold: controlled in TestAGuestReachesNothingElse",
 	"GET /shared/{id}/asks":               "a grant id the walk does not hold: controlled in TestAGuestReachesNothingElse",
+	"POST /shared/{id}/preview-handoff":   "a grant id the walk does not hold: controlled in TestASharePreviewHandOffCarriesItsShare",
 	"POST /shared/{id}/asks/{ask}/answer": "a grant id the walk does not hold: controlled in TestAGuestAnswersOnlyItsSessionsOwnAsks",
 	"POST /shared/redeem":                 "a link token in the body the walk does not hold: controlled in TestASecondRedeemerOfAFullLinkIsRefused",
 	// 🔴 UPSERTS: a PUT writes the CALLER's own row under the key in the path,
@@ -2495,10 +2499,11 @@ var sideEffectControlled = map[string]string{
 	"POST /s/{token}/upload":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/assets/{asset}": "a share link: its token is the credential no walker holds; controlled in page_assets_pg_test.go (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse)",
 	// 🔴 A BEARER CAPABILITY, AS GET /s/{token}: a session's share link.
-	"GET /w/{token}":             "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/ws":          "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/terminal/ws": "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/subagent":    "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}":                  "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/ws":               "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/terminal/ws":      "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/subagent":         "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"POST /w/{token}/preview-handoff": "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
 	// 🔴 A DOOR NO WALKER HOLDS, AS GET /f/{id}: the job API is the SERVICE tier
 	// only (requireServiceToken), which acts as user 1, so no credential of a
 	// member — A's included — opens it, and A's answer is the ghost's 401. Its

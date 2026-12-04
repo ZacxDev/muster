@@ -142,6 +142,9 @@ type Store interface {
 	MyGrants(ctx context.Context) ([]Share, error)
 	// MyGrantsOn is MyGrants on one owner's sessions.
 	MyGrantsOn(ctx context.Context, owner int64) ([]Share, error)
+	// LiveOwnedAmong is which of ids are live links of the CALLER's (row-level
+	// security: a plugin token acts as its owner) — a preview gateway's pull.
+	LiveOwnedAmong(ctx context.Context, ids []int64) (map[int64]Share, error)
 	// AuditGuest writes one audit row of a guest's write through link id,
 	// as the link's OWNER's (so the owner reads it), under the system
 	// principal.

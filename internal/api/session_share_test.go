@@ -26,6 +26,7 @@ func TestTheSessionLinkDoorOpensExactlyItsRoutes(t *testing.T) {
 		"GET /w/{token}/subagent",
 		"GET /w/{token}/terminal/ws",
 		"GET /w/{token}/ws",
+		"POST /w/{token}/preview-handoff",
 	}
 	keys := func(m map[string]string) []string {
 		var out []string

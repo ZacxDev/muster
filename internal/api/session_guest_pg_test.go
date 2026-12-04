@@ -302,7 +302,9 @@ func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
 			VALUES ($1, 'build-02', $2, 'Which way?', '["Left","Right"]'::jsonb, now() + interval '1 hour') RETURNING id`, w.a.uid, conv).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, id) })
+		t.Cleanup(func() {
+			_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, id)
+		})
 		return id
 	}
 	mine, other := ask(one), ask(two)

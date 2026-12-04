@@ -277,6 +277,8 @@ var wantForeignKeys = []string{
 	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"session_shares|session_shares_created_by_fkey|FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE",
 	"session_shares|session_shares_redeemed_by_fkey|FOREIGN KEY (redeemed_by) REFERENCES users(id) ON DELETE SET NULL",
+	// 0213: a share's preview hand-off goes with its share.
+	"plugin_handoffs|plugin_handoffs_share_id_fkey|FOREIGN KEY (share_id) REFERENCES session_shares(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"fleet_owner_marks|fleet_owner_marks_fleet_chat_id_fkey|FOREIGN KEY (fleet_chat_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"morning_reports|morning_reports_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

@@ -360,3 +360,25 @@ func auditAs(ctx context.Context, tx pgx.Tx, user int64, via, action string, s S
 		user, via, action, Object(s.ID), string(b))
 	return err
 }
+
+// LiveOwnedAmong is which of ids are the caller's live links (see Store).
+func (st *PGStore) LiveOwnedAmong(ctx context.Context, ids []int64) (map[int64]Share, error) {
+	out := make(map[int64]Share, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
+		WHERE id = ANY($1) AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND `+liveWhere, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		s, _, err := scanShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[s.ID] = s
+	}
+	return out, rows.Err()
+}
