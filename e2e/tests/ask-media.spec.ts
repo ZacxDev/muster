@@ -292,17 +292,22 @@ for (const vp of viewports) {
 
       // To page 2: a swipe on a touch screen, → on a desktop.
       if (vp.touch) {
+        // A finger drawn right to left across the page, as raw touch events
+        // through the browser's input pipeline (what scrolls the track).
         const box = (await viewer.locator('[data-image-viewer-slide]').first().boundingBox())!;
+        const y = Math.round(box.y + box.height / 2), x0 = Math.round(box.x + box.width * 0.85), x1 = Math.round(box.x + box.width * 0.1);
         const cdp = await page.context().newCDPSession(page);
-        await cdp.send('Input.synthesizeScrollGesture', {
-          x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
-          xDistance: -Math.round(box.width * 0.7), yDistance: 0, gestureSourceType: 'touch', speed: 1600,
-        });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+        for (let i = 1; i <= 12; i++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / 12), y }] });
+          await page.waitForTimeout(16);
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await cdp.detach();
       } else {
         await page.keyboard.press('ArrowRight');
       }
-      await expect(count).toHaveText('2 / 3');
+      await expect(count, `the swipe/→ did not move (track scrollLeft ${await viewer.locator('[data-image-viewer-slide]').first().evaluate((e) => (e.parentElement as HTMLElement).scrollLeft)})`).toHaveText('2 / 3');
       const page2 = viewer.locator('[data-image-viewer-page="2"]');
       await expect.poll(async () => (await page2.count()) ? (await inked(page2)).dark : 0, { timeout: 20_000, message: 'page 2 never drew' }).toBeGreaterThan(0);
       // On to page 3: page 1, two away, is let go.
@@ -355,8 +360,8 @@ for (const vp of [viewports[0], viewports[2]]) {
       const card = page.locator(`#ask-${id}`);
       const item = card.locator('[data-ask-media-pdf]');
       await expect(item, 'page 1 never drew').toHaveAttribute('data-pdf-thumb-ready', '3', { timeout: 30_000 });
-      await card.focus();
-      await page.keyboard.press('Enter');
+      // Expanded by its own toggle (the card's head), as a tap does.
+      await card.locator('[data-asks-toggle]').first().click();
       await expect(card).toHaveAttribute('data-expanded', 'true');
       const answer = page.locator(`#answer-${id}`);
       await answer.click();
