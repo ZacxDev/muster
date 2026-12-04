@@ -179,6 +179,10 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/claim", s.requirePluginToken(s.handlePluginDraftClaim, plugins.CapMessages))
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/result", s.requirePluginToken(s.handlePluginDraftResult, plugins.CapMessages))
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/drafts/{id}/renew", s.requirePluginToken(s.handlePluginDraftRenew, plugins.CapMessages))
+	// An officer's read-backs to its bound plugin (plugin_readbacks.go): the
+	// plugin collects and answers its own; nothing here posts.
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/claim", s.requirePluginToken(s.handlePluginReadbackClaim, plugins.CapMessages))
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/{id}/answer", s.requirePluginToken(s.handlePluginReadbackAnswer, plugins.CapMessages))
 	// The plugin's check of a pending draft before its owner may approve it
 	// (plugin_drafts.go): only a plugin minted with draft_checks.
 	mux.HandleFunc("GET "+pluginAPIPrefix+"/drafts/checks", s.requirePluginToken(s.handlePluginDraftChecks, plugins.CapDraftChecks))
@@ -353,6 +357,8 @@ var teamPluginRoutes = map[string]bool{
 	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": false,
 	"POST /plugin/v1/drafts/{id}/renew":                         false,
 	"POST /plugin/v1/drafts/{id}/result":                        false,
+	"POST /plugin/v1/readbacks/claim":                           false,
+	"POST /plugin/v1/readbacks/{id}/answer":                     false,
 	"POST /plugin/v1/messages":                                  false,
 	"POST /plugin/v1/messages/{id}/owner-answered":              false,
 	"POST /plugin/v1/task-writes/claim":                         false,

@@ -1765,6 +1765,64 @@ because an earlier attempt of the same post failed with nothing sent.
   by a draft filed before items waited on their drafts (muster 0.218.0) is
   settled the same way once its lease has lapsed.
 
+#### Read-backs: is a post live?
+
+An officer offered `officer_post_draft` is also offered
+**`officer_post_readback`**: it asks the plugin bound to it whether a post is
+live upstream, and which account the plugin's venue session is signed in to,
+so the officer can settle "did draft 42 go out, and on which account?" without
+asking you. **A read-back sends nothing**: it files no draft, approves,
+retries or re-files nothing, and the plugin must only read.
+
+The officer names what to look for — `draft_id` (one of ITS drafts on that
+plugin: muster hands the plugin the draft's exact body, target kind and ref,
+any reference it was posted as, and its status), `post_ref`, or the exact
+`text` — plus `venue`, and optionally `parent_ref` (a reply's thread),
+`account` (the handle it expects; a leading `@` is dropped) and `project`.
+At most 20 a day and 5 unanswered per officer. The plugin must be a live
+plugin of the officer's owner bound to that officer; another owner's plugin,
+or one of the owner's that is not bound to it, is refused.
+
+##### `POST /plugin/v1/readbacks/claim`
+
+`{"limit": 1-5}` (out-of-range values are clamped) answers at once,
+`200 {"readbacks": [...]}`, empty when none is waiting. Each is leased to your
+plugin for 15 minutes; one you do not answer in time is handed out again, with
+`attempts` one higher:
+
+```json
+{"readback_id": 7, "venue": "example.social", "account": "example", "project": null,
+ "post_ref": null, "text": null, "parent_ref": null,
+ "draft": {"draft_id": 42, "body": "…", "target_kind": "post", "target_ref": null,
+           "external_ref": null, "status": "failed"},
+ "attempts": 1, "lease_until": "…"}
+```
+
+Only your plugin's read-backs are handed to you. A plugin that does not know
+the route keeps working: nothing else waits on it.
+
+##### `POST /plugin/v1/readbacks/{id}/answer`
+
+`{"status": "found"|"absent"|"unknown", "post_ref", "url", "account_seen", "detail"}`:
+
+| field | rule |
+|---|---|
+| `status` | `found`: the post is live; `absent`: you read every place you check (for a post, at least two: absence in one read proves nothing) and it is not there; `unknown`: you could not tell |
+| `post_ref`, `url` | only with `found`: the post's id (1-200 bytes, no spaces) and its absolute `http(s)` URL |
+| `account_seen` | the handle your venue session is signed in to, when you could read it |
+| `detail` | what you read, at most 1000 bytes; the officer reads it as data |
+
+`200 {"readback_id", "status", "item_id"}`: the answer is now ONE item of kind
+`plugin.readback` in the officer's queue (subject `readback:<id>`), carrying
+the request as filed, the answer, and `account_matches` when both an expected
+and a seen account are known. The first answer wins: a repeat answers the
+stored one. `404` a read-back that is not your plugin's; `400` a bad field;
+`409` the officer is no longer defined for its owner (nothing recorded).
+
+A read-back handed out 3 times with no answer, or unanswered 6 hours after it
+was filed, is answered `unknown` by muster itself (`answered_by: "muster"`),
+so the officer always hears back.
+
 #### Outreach drafts: dm, follow, like
 
 An outbound draft that reaches a **person** — a DM, a follow, a like, or a

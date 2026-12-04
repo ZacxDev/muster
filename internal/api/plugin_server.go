@@ -99,6 +99,8 @@ var serverPluginRoutes = map[string]serverRoute{
 	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": {},
 	"POST /plugin/v1/drafts/{id}/renew":                         {},
 	"POST /plugin/v1/drafts/{id}/result":                        {},
+	"POST /plugin/v1/readbacks/claim":                           {},
+	"POST /plugin/v1/readbacks/{id}/answer":                     {},
 	"POST /plugin/v1/messages":                                  {},
 	"POST /plugin/v1/messages/{id}/owner-answered":              {},
 	"POST /plugin/v1/task-writes/claim":                         {},

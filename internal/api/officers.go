@@ -1740,7 +1740,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 // officer: each acts for the caller's own (officerOf).
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
-	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
+	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef(), postReadbackToolDef()), contactToolDefs()...)
 	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef())
 }
 
@@ -2124,6 +2124,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerPostDraft(ctx, a, o, c, arguments), true // plugin_outbound.go
 	case officers.ToolContentDue:
 		return s.officerContentDue(ctx, o), true // content_sets.go
+	case officers.ToolPostReadback:
+		return s.officerPostReadback(ctx, a, o, arguments), true // plugin_readbacks.go
 	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolEngagementByPost:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
 	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:
