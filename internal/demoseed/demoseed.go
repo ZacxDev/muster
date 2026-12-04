@@ -435,7 +435,10 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 
 // watch keeps the asking agent of every open demo question waiting for its
 // answer (attention_wait, in-process, as that agent) until the question is
-// answered, cancelled or past its expiry, or ctx ends.
+// answered, cancelled or past its expiry, or ctx ends. A demo question that
+// is ALREADY answered but whose answer nobody has read yet (its delivery is
+// still in a state attention_wait's MarkWaited takes) is waited on too: that
+// attention_wait returns at once and reads it.
 //
 // 🔴 WHY: an agent's answered question is queued for delivery into the agent's
 // session, and a demo server has no agent gateway, so the server would mark
@@ -444,10 +447,19 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 // attentionDeliveryGrace before it delivers, for exactly such a waiter, in
 // any process), records it read (delivery "waited") and the page says the
 // agent read it. It is the real mechanism, with nothing hidden.
+//
+// 🔴 WHY THE ANSWERED ONES TOO: the owner can answer between ask raising a
+// question and this listing it — a fast owner on the Asks page, or a test
+// answering as soon as the question is open. Listing only open questions
+// then starts no waiter for it, nobody reads the answer, and its delivery
+// stays "queued" for the server to fail. Reading an answer that landed first
+// is exactly what a real agent's attention_wait does.
 func (s *Seeder) watch(ctx context.Context) {
 	rows, err := s.Pool.Query(sys(ctx), `SELECT q.id, q.owner_id, u.role, a.name, q.expires_at
 		FROM attention_asks q JOIN agents a ON a.id = q.agent_id JOIN users u ON u.id = q.owner_id
-		WHERE q.status = 'open' AND q.expires_at > now() AND u.id IN (`+users.EnabledPersonIDs+`)
+		WHERE (q.status = 'open'
+		       OR (q.status = 'answered' AND q.delivery IN ('queued', 'pull', 'delivering', 'unconfirmed')))
+		  AND q.expires_at > now() AND u.id IN (`+users.EnabledPersonIDs+`)
 		  AND a.name IN (SELECT b || '-' || q.owner_id::text FROM unnest($1::text[]) b)
 		ORDER BY q.id`, askerBases())
 	if err != nil {
