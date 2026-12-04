@@ -267,6 +267,8 @@ var jsKnownGlobals = map[string]bool{
 	"in": true, "of": true, "new": true, "delete": true, "void": true,
 	"throw": true, "case": true, "yield": true, "await": true, "try": true,
 	"instanceof": true,
+	// import() — the dynamic import, a keyword (pdf_viewer.go loads pdf.js).
+	"import": true,
 	// Language built-ins.
 	"Array": true, "Boolean": true, "Date": true, "Error": true, "JSON": true,
 	"Map": true, "Math": true, "Number": true, "Object": true, "Promise": true,

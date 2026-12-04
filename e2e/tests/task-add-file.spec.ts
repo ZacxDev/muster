@@ -49,11 +49,18 @@ for (const vp of [
         const [c, b] = [await page.locator(`#task-${task.id}`).boundingBox(), await button.boundingBox()];
         expect(c && b && b.x >= c.x && b.x + b.width <= c.x + c.width + 0.5, `button ${JSON.stringify(b)} inside card ${JSON.stringify(c)}`).toBe(true);
         await button.click();
-        const link = page.locator(`#task-${task.id} a[href^="/tasks/${task.id}/attachments/"]`, { hasText: name });
-        await expect(link).toBeVisible({ timeout: 60_000 });
+        // An image is a thumbnail (its name is the image's alt) that opens in
+        // the page's viewer (internal/ui image_viewer.go).
+        const thumb = (p: typeof page) =>
+          p.locator(`#task-${task.id} a[href^="/tasks/${task.id}/attachments/"][data-task-attachment-image]`).filter({ has: p.locator(`img[alt="${name}"]`) });
+        await expect(thumb(page)).toBeVisible({ timeout: 60_000 });
         // It is on the task, not only on the page: a fresh load lists it.
         await page.goto(`/tasks/${task.id}`);
-        await expect(page.locator(`#task-${task.id} a[href^="/tasks/${task.id}/attachments/"]`, { hasText: name })).toBeVisible();
+        await expect(thumb(page)).toBeVisible();
+        await thumb(page).click();
+        await expect(page.locator('[data-image-viewer-dialog]')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-image-viewer-dialog]')).toBeHidden();
       } finally {
         await deleteTask(task.id);
       }

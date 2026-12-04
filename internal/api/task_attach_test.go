@@ -49,3 +49,27 @@ func TestAddFileIsDrawnOnlyForWhoMayAddOne(t *testing.T) {
 		t.Error("the task's owner may not attach")
 	}
 }
+
+// TestAddFileNamesAnUnlabelledFileByItsBytes: a browser that does not know a
+// file's type sends octet-stream or nothing; Add file then stores the sniffed
+// type, so the task card draws a PDF or an image in the viewer. A real label
+// is kept as given.
+func TestAddFileNamesAnUnlabelledFileByItsBytes(t *testing.T) {
+	pdf := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n")
+	for _, c := range []struct {
+		label string
+		data  []byte
+		want  string
+	}{
+		{"application/octet-stream", pdf, "application/pdf"},
+		{"", pdf, "application/pdf"},
+		{"Application/Octet-Stream; x=1", askMediaPNG, "image/png"},
+		{"application/octet-stream", []byte("<html><script>x</script>"), "application/octet-stream"},
+		{"text/plain", pdf, "text/plain"},
+		{"application/pdf", []byte("not a pdf"), "application/pdf"},
+	} {
+		if got := taskFileType(c.label, c.data); got != c.want {
+			t.Errorf("taskFileType(%q, %.12q) = %q, want %q", c.label, c.data, got, c.want)
+		}
+	}
+}

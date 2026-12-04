@@ -95,7 +95,7 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 				// The global session switcher bar (switcher_global.go).
 				globalSwitcherBar(feat, false),
 				// Sidebar open/close.
-				appScript(feat),
+				appScripts(feat),
 				// The worker, update toast and app badge — on every document, not
 				// just the shell, so an update is offered wherever the operator is.
 				pwaChrome(),
