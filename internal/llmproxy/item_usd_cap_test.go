@@ -126,7 +126,7 @@ func TestAnItemsUSDIsForgottenAfterTwoDaysUntouched(t *testing.T) {
 	k := instanceKey{"items:prune", "routine", 1}
 	t0 := time.Date(2001, 1, 1, 9, 0, 0, 0, time.UTC)
 	it.claimed(k, "item-old", t0, 1)
-	it.add(k, "item-old", 10, 0.9, false, t0)
+	it.add(k, "item-old", nil, 10, 0.9, false, t0)
 	if _, usd, _, f := it.admit(k, t0.Add(47*time.Hour)); usd != 0.9 {
 		t.Fatalf("47h after its last charge the item's USD is %v, want 0.9 kept", usd)
 	} else {
@@ -139,7 +139,7 @@ func TestAnItemsUSDIsForgottenAfterTwoDaysUntouched(t *testing.T) {
 	}
 	// A charge to another item 49h on prunes the old entry from memory.
 	it.claimed(k, "item-new", t0.Add(49*time.Hour), 1)
-	it.add(k, "item-new", 10, 0.1, false, t0.Add(49*time.Hour))
+	it.add(k, "item-new", nil, 10, 0.1, false, t0.Add(49*time.Hour))
 	it.mu.Lock()
 	defer it.mu.Unlock()
 	if _, kept := it.itemUSD[itemKey{"items:prune", "routine", "item-old"}]; kept || len(it.itemUSD) != 1 {
