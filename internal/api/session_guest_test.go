@@ -18,7 +18,6 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 		"GET /mirror/terminal/ws",
 		"GET /mirror/view/subagent",
 		"GET /mirror/view/ws",
-		"GET /send-queue",
 		"GET /shared",
 		"GET /shared/{id}",
 		"GET /shared/{id}/asks",
@@ -28,8 +27,6 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 		"POST /mirror/confirm-send",
 		"POST /mirror/terminal/send",
 		"POST /mirror/view/send",
-		"POST /send-queue",
-		"POST /send-queue/confirm",
 		"POST /shared/redeem",
 		"POST /shared/{id}/asks/{ask}/answer",
 	}
@@ -49,7 +46,10 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 		if !golden[r] {
 			t.Errorf("guest route %s is not a registered route", r)
 		}
-		if strings.HasPrefix(patternPath(r), "/mirror/") || strings.HasPrefix(patternPath(r), "/send-queue") {
+		if grantRefusedRoute(r) {
+			t.Errorf("guest route %s is one a grant is refused (grantRefusedRoute)", r)
+		}
+		if strings.HasPrefix(patternPath(r), "/mirror/") {
 			rule, ok := mirrorTeamRoutes[r]
 			if !ok || rule == mirrorTeamRefused || rule == mirrorTeamHostDoor {
 				t.Errorf("guest route %s: the team route table gives it %v (in it: %v); want a reading or typing rule", r, rule, ok)
@@ -65,5 +65,26 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 // which read the grants as the person's own and live.
 func TestOnlyTheMirrorGrantGateAimsThroughAGrant(t *testing.T) {
 	assertCallers(t, ".", "ForGrant", []string{"session_guest.go:aimThroughGrants"})
-	assertCallers(t, ".", "aimThroughGrants", []string{"session_guest.go:handleSharedSession", "session_guest.go:mirrorGrantGate"})
+	assertCallers(t, ".", "aimThroughGrants", []string{"session_guest.go:handleSharedSession", "session_guest.go:mirrorGrantGate", "session_guest.go:sharedWindowKey"})
+}
+
+// TestAGrantIsRefusedTheWholeSendQueue: every /send-queue route the team table
+// lets a team operator onto is one a grant is refused (grantRefusedRoute) —
+// the set is read from the table, so a new queue route is covered the day it
+// is added — and no other route is. A literal count pins the table's side.
+func TestAGrantIsRefusedTheWholeSendQueue(t *testing.T) {
+	var queue []string
+	for r := range mirrorTeamRoutes {
+		if strings.HasPrefix(patternPath(r), "/send-queue") {
+			queue = append(queue, r)
+			if !grantRefusedRoute(r) {
+				t.Errorf("%s: a grant reaches it; want it refused", r)
+			}
+		} else if grantRefusedRoute(r) {
+			t.Errorf("%s: refused to a grant, but it is no queue route", r)
+		}
+	}
+	if len(queue) != 14 {
+		t.Errorf("the team table has %d /send-queue routes; this ledger knows 14 — read the new one and update the count", len(queue))
+	}
 }

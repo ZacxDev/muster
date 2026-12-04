@@ -709,13 +709,13 @@ password mode has one login, the operator's, so it offers read-only links only.)
   everything they had; the grant attaches to their account.
 - **A second redeemer is refused**: "This link is already in use by someone
   else." The first account redeeming it again is fine.
-- **A guest account** (`users.kind = 'guest'`, migration 0211) is a person who
+- **A guest account** (`users.kind = 'guest'`, migration 0212) is a person who
   joined this way. It signs in like anyone, and reaches **only**:
   - its shared sessions (`/shared`, `/shared/{id}`) and those sessions' own
     open questions;
-  - the session's own Rendered stream, screen, subagent steps, sends and send
-    queue, through the same routes a team member uses (`owner=`), each
-    decided by the team route table's rule (`mirrorTeamRoutes`; its grant arm,
+  - the session's own Rendered stream, screen, subagent steps and sends,
+    through the same routes a team member uses (`owner=`), each decided by the
+    team route table's rule (`mirrorTeamRoutes`; its grant arm,
     `mirrorGrantGate`);
   - "Confirm it's you".
 
@@ -734,31 +734,39 @@ password mode has one login, the operator's, so it offers read-only links only.)
   - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
     reach exactly the windows it names: never another window of that session,
     another session on that host, or the session's "active window";
-  - Postgres shows a person their own grants (`session_shares.guest_read`), the
-    sends they queue into the granted window (`send_queue.guest_grant`), and
-    the questions the granted conversation raised (`attention_asks.guest_read`,
-    `guest_answer`).
+  - Postgres shows a person their own grants (`session_shares.guest_read`) and
+    the questions raised on a host they hold a live grant on
+    (`attention_asks.guest_read`, `guest_answer`). A question names only its
+    host and conversation, not a window, so this arm is per host; muster
+    narrows it to the conversation the granted window shows now. Postgres has
+    no queue arm: a person's row into someone else's session is refused.
 - **Typing** is the team operator's path: the person's **own** fresh sign-in
   ("Confirm it's you") in the browser they type from, and a host that runs
-  `-interactive` (on one that does not, the page says they can only watch). A
-  queued send is the owner's row with `queued_by` the guest; at delivery
-  muster re-reads the guest's grant (still live on that very window: not
-  expired, not revoked, not ended) and an account that may still send, and a
-  row that fails is **not sent** (`not sent: the link that let its sender type
-  into this session has expired or been revoked`). A revoke, or the session
-  ending, cancels what the guest has queued at once.
-- **Questions.** A guest answers only the open questions the shared
-  conversation itself raised (`attention_ask` from that session). The answer
-  goes through the one answer path and records who answered
-  (`answered_by_user`).
+  `-interactive` (on one that does not, the page says they can only watch).
+  Live keys are offered too, on the same terms. A full-access link can be made
+  on **any** window, so whoever holds one can type anything into it, as the
+  owner can; the Share page says so beside the choice and on the link it
+  makes: "Whoever opens this link can type anything into this window on your
+  computer, like you can, until …".
+- **No send queue.** A grant types into its window now or not at all: every
+  `/send-queue` route answers a grant holder **403** (`grantRefusedRoute`,
+  pinned against the team route table by
+  `TestAGrantIsRefusedTheWholeSendQueue`), and a guest 404 (it is not one of
+  `guestRoutes`). So nothing a grant holder sent can be delivered after the
+  link ends.
+- **Questions.** A guest answers only the open questions the shared window's
+  current conversation raised (`attention_ask` from that conversation; after a
+  `/clear` in the window, the new conversation's). The answer goes through the
+  one answer path and records who answered (`answered_by_user`).
 - **The owner sees** each guest by name on the Share page ("<name> joined", "is
   here now"), and an audit row, as the owner's own, for every guest write:
-  `session.share.guest.send` for each send, queued send or confirm (written as
-  it is attempted, naming the route) and `session.share.guest.answer` for an
-  answer. A queued row carries `queued_by`, the guest.
-- **Ending.** A guest's open views and live keys end within 10 seconds of a
-  revoke, the expiry or the session ending (the same sweep as a read link's).
-  A grant on a session that has ended is dead.
+  `session.share.guest.send` for each send or confirm (written as it is
+  attempted, naming the route) and `session.share.guest.answer` for an
+  answer.
+- **Ending.** A guest's open views and live keys end at once on a revoke, at
+  the expiry, and within 10 seconds of the window closing (the same sweep as a
+  read link's). A grant on a window that has closed is dead; a `/clear` or a
+  Claude Code restart in it is not a close.
 
 ## Passkeys
 

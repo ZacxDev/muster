@@ -39,10 +39,10 @@ import (
 //   - the mirror plugin's chokepoint decides again, window by window
 //     (mirror.ForGrant, accessWindow): a grant reaches the windows it names,
 //     never the rest of the owner's;
-//   - typing is the team operator's: the person's OWN fresh sign-in, a host
-//     that runs -interactive, and a queued send recorded as theirs
-//     (queued_by) and re-checked at delivery (sendQueueOwnerRefusal's grant
-//     arm: still live, not expired, not revoked);
+//   - typing is the team operator's: the person's OWN fresh sign-in and a
+//     host that runs -interactive. A grant types into the window NOW or not
+//     at all: the send queue stays with the session's owner (a grant holder
+//     is refused every /send-queue route, grantRefusedRoute);
 //   - Postgres decides a third time (0212's guest policies).
 //
 // 🔴 A GUEST REACHES NOTHING BUT guestRoutes. admit answers every other route
@@ -69,9 +69,6 @@ var guestRoutes = map[string]string{
 	"POST /mirror/view/send":             "typing into the session (its Claude pane)",
 	"POST /mirror/terminal/send":         "typing into the session (its active pane)",
 	"POST /mirror/confirm-send":          "a send that came back through the plain confirm page",
-	"GET /send-queue":                    "the send queue's list for the session (their own rows)",
-	"POST /send-queue":                   "queueing a send for when the session is idle",
-	"POST /send-queue/confirm":           "a queued send that came back through the plain confirm page",
 	"POST /auth/confirm":                 "Confirm it's you: the guest's own fresh sign-in",
 	"POST /auth/confirm/passkey/options": "Confirm it's you, with a passkey",
 	"POST /auth/confirm/passkey/verify":  "Confirm it's you, with a passkey",
@@ -106,8 +103,17 @@ func (s *Server) refuseGuestElsewhere(w http.ResponseWriter, r *http.Request, p 
 
 // MirrorGrantRefusal is what a grant holder is answered on a mirror route the
 // table refuses for another owner's session (the chief panel, proposals,
-// succession, suggested replies): those run on the OWNER's model or chief.
-const MirrorGrantRefusal = "this session was shared with you: its chief panel, proposals, succession and suggested replies stay with its owner"
+// succession, suggested replies: those run on the OWNER's model or chief) and
+// on the send queue (grantRefusedRoute).
+const MirrorGrantRefusal = "this session was shared with you: its chief panel, proposals, succession, suggested replies and send queue stay with its owner"
+
+// grantRefusedRoute reports whether pattern is one a GRANT refuses although
+// the team table lets a team operator onto it: every /send-queue route. A
+// grant types into its window now or not at all — nothing it queued outlives
+// it, so there is no delivery re-check to get wrong.
+func grantRefusedRoute(pattern string) bool {
+	return strings.HasPrefix(patternPath(pattern), "/send-queue")
+}
 
 // mirrorGrantGate is mirrorTeamGate's arm for a principal who is NOT a member
 // of owner o: their LIVE full-access grants on o's sessions are the one other
@@ -115,7 +121,7 @@ const MirrorGrantRefusal = "this session was shared with you: its chief panel, p
 // route the table refuses: 403. Otherwise the request is aimed at o through
 // its grants (aimThroughGrants) — a typing route needs a full grant, which
 // every grant here is — and registered with the link's open views, so a
-// revoke, an expiry or the session ending ends it.
+// revoke, an expiry or the window closing ends it.
 func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz.Principal, o int64, rule mirrorTeamRule) (*http.Request, func(), bool) {
 	if s.ext.SessionShares == nil {
 		http.NotFound(w, r)
@@ -141,7 +147,7 @@ func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz
 		http.NotFound(w, r)
 		return nil, nil, false
 	}
-	if rule == mirrorTeamRefused {
+	if rule == mirrorTeamRefused || grantRefusedRoute(r.Pattern) {
 		http.Error(w, MirrorGrantRefusal, http.StatusForbidden)
 		return nil, nil, false
 	}
@@ -305,18 +311,45 @@ func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// sharedAsk is ask id if it is an open question the granted session itself
-// raised (its host and conversation), read as the caller (0212's guest_read
-// shows a guest only those).
+// sharedAsk is ask id if it is an open question the granted WINDOW raised:
+// its host, and the conversation the window shows NOW (a link follows the
+// window, so after a /clear the new conversation's questions are the ones it
+// answers). Read as the caller: 0212's guest_read shows a grant holder the
+// asks of the hosts they hold a live grant on, and this narrows it to the
+// window's own conversation.
 func (s *Server) sharedAsk(ctx context.Context, g sessionshare.Share, id int64) (attention.Ask, bool) {
-	if s.ext.Attention == nil || g.SessionKey == "" {
+	if s.ext.Attention == nil {
+		return attention.Ask{}, false
+	}
+	key := s.sharedWindowKey(ctx, g)
+	if key == "" {
 		return attention.Ask{}, false
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
 	if err != nil {
 		return attention.Ask{}, false
 	}
-	return a, a.Kind == attention.KindAsk && a.Owner == g.OwnerID && a.Asker.MirrorHost == g.Host && a.Asker.MirrorSession == g.SessionKey
+	return a, a.Kind == attention.KindAsk && a.Owner == g.OwnerID && a.Asker.MirrorHost == g.Host && a.Asker.MirrorSession == key
+}
+
+// sharedWindowKey is the conversation grant g's window shows now (its
+// mirror.SessionView.SessionKey), read through the grant; "" when its host is
+// offline, the window is gone, or it runs no conversation.
+func (s *Server) sharedWindowKey(ctx context.Context, g sessionshare.Share) string {
+	if s.ext.Mirror == nil {
+		return ""
+	}
+	p, _ := authz.From(ctx)
+	ctx = s.aimThroughGrants(ctx, p.UserID, g.OwnerID, []sessionshare.Share{g})
+	for _, h := range s.teamHostsOf(ctx, g.OwnerID) {
+		if h.Host != g.Host || !h.Online {
+			continue
+		}
+		if e, ok := h.Find(g.Session, g.Window); ok && (g.Window == "" || e.Window == g.Window) {
+			return e.SessionKey()
+		}
+	}
+	return ""
 }
 
 // handleSharedAsks is GET /shared/{id}/asks: the session's own open
@@ -520,25 +553,3 @@ func sharedJoinForm(token, email, name, problem string) string {
 </form>
 </div>`
 }
-
-// sendQueueGrantRefusal is the send queue's delivery re-check for a row queued
-// into someone else's (a person's) session by who: still a live full grant on
-// that window, and an account that may still send. "" when it may go.
-func (s *Server) sendQueueGrantRefusal(ctx context.Context, owner, who int64, host, session, window string) string {
-	if s.ext.SessionShares == nil {
-		return SendQueueQueuerNotMember
-	}
-	live, err := s.ext.SessionShares.QueuerGrantLive(ctx, who, owner, host, session, window)
-	switch {
-	case err != nil:
-		s.logger.Printf("sendqueue: read user %d's grant on %d's %s/%s%s: %v", who, owner, host, session, window, err)
-		return SendQueueOwnerUnchecked
-	case !live:
-		return SendQueueGrantGone
-	}
-	return ""
-}
-
-// SendQueueGrantGone is the delivery's refusal of a row its queuer queued
-// through a session link that has since expired, been revoked, or ended.
-const SendQueueGrantGone = "not sent: the link that let its sender type into this session has expired or been revoked"

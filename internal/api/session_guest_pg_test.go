@@ -15,7 +15,6 @@ import (
 
 	"github.com/ZacxDev/muster/internal/auth"
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sessionshare"
 )
 
@@ -59,7 +58,6 @@ func scanGuest(t *testing.T, w *isoWorld, name string) int64 {
 	}
 	t.Cleanup(func() {
 		bg := authz.System(context.Background())
-		_, _ = w.pool.Exec(bg, `DELETE FROM send_queue WHERE queued_by = $1`, id)
 		_, _ = w.pool.Exec(bg, `UPDATE session_shares SET redeemed_by = NULL, redeemed_at = NULL, kind = 'read' WHERE redeemed_by = $1`, id)
 		_, _ = w.pool.Exec(bg, `DELETE FROM users WHERE id = $1`, id)
 	})
@@ -156,6 +154,8 @@ func TestAGuestReachesNothingElse(t *testing.T) {
 		{"GET", "/mirror/view?" + f.q(f.shared).Encode(), ""},
 		{"GET", "/mirror/terminal?" + f.q(f.shared).Encode(), ""},
 		{"GET", "/mirror/view/chief?" + f.q(f.shared).Encode(), ""},
+		{"GET", "/send-queue?" + f.q(f.shared).Encode(), ""},
+		{"POST", "/send-queue?owner=" + strconv.FormatInt(w.a.uid, 10), url.Values{"host": {"build-01"}, "session": {f.shared}, "text": {"hello"}}.Encode()},
 	} {
 		rec := w.do(w.h, c.method, c.path, c.body, as)
 		// /mcp takes no browser session at all (an agent's token): 401.
@@ -205,51 +205,44 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 	}
 }
 
-// TestAQueuedSendWhoseGrantEndedIsNotSent: the delivery's re-check of a row a
-// guest queued into A's session sends it while the grant is live and refuses
-// it once the grant has expired (SendQueueGrantGone); a revoke cancels what
-// the guest queued at once.
-func TestAQueuedSendWhoseGrantEndedIsNotSent(t *testing.T) {
-	f := newGuestFix(t)
+// TestAGrantHolderQueuesNothing: B, a MEMBER (not a guest, so admit lets
+// them past guestRoutes), redeems a full link to A's session and is answered
+// 403 on the send queue's routes aimed at it — the list and a queued send —
+// and nothing lands in send_queue. CONTROL: the same grant opens the
+// session's screen.
+func TestAGrantHolderQueuesNothing(t *testing.T) {
+	f := newShareFixWith(t, true)
 	w := f.w
-	it := sendqueue.Item{ID: 1, Owner: w.a.uid, QueuedBy: f.guest, Target: sendqueue.Target{Host: "build-01", Session: f.shared}}
-	ctx := authz.System(context.Background())
-	if why := w.srv.sendQueueOwnerRefusal(ctx, it); why != "" {
-		t.Fatalf("CONTROL: the live grant's row: refused %q; want it sent", why)
-	}
-	if _, err := w.pool.Exec(w.sys, `UPDATE session_shares SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 minute' WHERE id = $1`, f.grant.ID); err != nil {
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-01", Session: f.shared}, sessionshare.KindFull, time.Hour)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if why := w.srv.sendQueueOwnerRefusal(ctx, it); why != SendQueueGrantGone {
-		t.Errorf("the expired grant's row: %q; want %q", why, SendQueueGrantGone)
-	}
-	sibling := it
-	sibling.Target.Session = f.sibling
-	if _, err := w.pool.Exec(w.sys, `UPDATE session_shares SET expires_at = now() + interval '1 hour' WHERE id = $1`, f.grant.ID); err != nil {
+	if _, err := f.store.Redeem(context.Background(), l.Token, w.b.uid); err != nil {
 		t.Fatal(err)
 	}
-	if why := w.srv.sendQueueOwnerRefusal(ctx, sibling); why != SendQueueGrantGone {
-		t.Errorf("a row the guest claims in the SIBLING window: %q; want %q", why, SendQueueGrantGone)
+	g := &guestFix{shareFix: f}
+	if _, _, code := g.openAs(t, w.b.uid, g.q(f.shared)); code != http.StatusSwitchingProtocols {
+		t.Fatalf("CONTROL: B's screen of A's shared session through the grant: %d; want the socket", code)
 	}
-
-	gctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.guest, Role: authz.RoleMember, Via: authz.ViaSession, Guest: true})
-	var row int64
-	if err := w.pool.QueryRow(gctx, `INSERT INTO send_queue (owner_id, mirror_host, mirror_session, mirror_window, body, stepup_at)
-		VALUES ($1, 'build-01', $2, '', 'hello', now()) RETURNING id`, w.a.uid, f.shared).Scan(&row); err != nil {
-		t.Fatalf("the guest queues into the granted window: %v", err)
+	as := cred{sessionUser: w.b.uid}
+	owner := strconv.FormatInt(w.a.uid, 10)
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/send-queue?" + g.q(f.shared).Encode(), ""},
+		{"POST", "/send-queue?owner=" + owner, url.Values{"host": {"build-01"}, "session": {f.shared}, "text": {"hello"}}.Encode()},
+	} {
+		rec := w.do(w.h, c.method, c.path, c.body, as)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), MirrorGrantRefusal) {
+			t.Errorf("B's %s %s through the grant: %d %q; want 403 %q", c.method, c.path, rec.Code, truncate(rec.Body.String(), 200), MirrorGrantRefusal)
+		}
 	}
-	if _, err := f.store.Revoke(ownerCtx(w.a.uid), f.grant.ID); err != nil {
-		t.Fatal(err)
-	}
-	var state string
-	if err := w.pool.QueryRow(w.sys, `SELECT state FROM send_queue WHERE id = $1`, row).Scan(&state); err != nil || state != "cancelled" {
-		t.Errorf("the guest's queued send after the revoke: %q (%v); want cancelled", state, err)
+	var n int
+	if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM send_queue WHERE owner_id = $1 AND queued_by = $2`, w.a.uid, w.b.uid).Scan(&n); err != nil || n != 0 {
+		t.Errorf("rows B queued into A's session: %d (%v); want 0", n, err)
 	}
 }
 
 // TestAGuestsStreamEndsWithinTheBoundOfARevoke: a guest's open screen of the
-// shared session ends within the sweep (100 ms here; 4 s in production) once
-// A revokes the grant behind this process's back.
+// shared session ends at once when A revokes the grant (shareLiveClose).
 func TestAGuestsStreamEndsWithinTheBoundOfARevoke(t *testing.T) {
 	f := newGuestFix(t)
 	screen, ended, code := f.openAs(t, f.guest, f.q(f.shared))
@@ -257,55 +250,89 @@ func TestAGuestsStreamEndsWithinTheBoundOfARevoke(t *testing.T) {
 		t.Fatalf("the guest's screen: %d", code)
 	}
 	shareWaitFor(t, "the screen", 5*time.Second, func() bool { return strings.Contains(screen(), "screen of ") })
-	if _, err := f.store.Revoke(ownerCtx(f.w.a.uid), f.grant.ID); err != nil {
-		t.Fatal(err)
+	form := url.Values{"host": {"build-01"}, "session": {f.shared}}
+	if rec := f.w.do(f.w.h, "POST", sessionSharesPath+"/"+itoa(f.grant.ID)+"/revoke", form.Encode(), cred{sessionUser: f.w.a.uid}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("A revokes the grant on the Share page: %d", rec.Code)
 	}
 	select {
 	case <-ended:
-	case <-time.After(2 * time.Second):
-		t.Errorf("the guest's open screen did not end within 2s of the revoke")
+	case <-time.After(time.Second):
+		t.Errorf("the guest's open screen did not end within 1s of the revoke")
 	}
 	if _, _, code := f.openAs(t, f.guest, f.q(f.shared)); code != http.StatusNotFound {
 		t.Errorf("the guest's screen after the revoke: %d; want 404", code)
 	}
 }
 
-// TestAGuestAnswersOnlyItsSessionsOwnAsks: with a grant on the session showing
-// conversation one, the guest answers that conversation's question (recorded
-// as theirs, and audited as the owner's row) and is refused another
-// conversation's on the same host (403).
+// TestAGuestAnswersOnlyItsSessionsOwnAsks: the guest holds a grant on a
+// Claude Code window showing conversation one. They answer that
+// conversation's question (recorded as theirs, and audited as the owner's
+// row) and are refused another conversation's on the same host (403). After a
+// /clear in the window (conversation two) the link still works, and the
+// window's questions are now conversation two's: one's is refused.
 func TestAGuestAnswersOnlyItsSessionsOwnAsks(t *testing.T) {
-	f := newGuestFix(t)
+	f := newShareFix(t)
 	w := f.w
-	if _, err := w.pool.Exec(w.sys, `UPDATE session_shares SET session_key = 'conv-one-'||$2 WHERE id = $1`, f.grant.ID, w.suffix); err != nil {
+	one, two := "conv-one-"+w.suffix, "conv-two-"+w.suffix
+	wb := &windowBackend{gen: one, open: true}
+	key := func() string {
+		for _, h := range f.svc.Hosts(ownerCtx(w.a.uid)) {
+			if h.Host != "build-02" {
+				continue
+			}
+			if e, ok := h.Find("conv", "@1"); ok && e.Online {
+				return e.SessionKey()
+			}
+		}
+		return ""
+	}
+	f.connectHost(t, w.a.uid, "build-02", wb, func() bool { return key() == one })
+	guest := scanGuest(t, w, "Asking Guest "+w.suffix)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: "conv", Window: "@1"}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := f.store.Redeem(context.Background(), l.Token, guest)
+	if err != nil {
 		t.Fatal(err)
 	}
 	ask := func(conv string) int64 {
 		var id int64
 		if err := w.pool.QueryRow(w.sys, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, options, expires_at)
-			VALUES ($1, 'build-01', $2, 'Which way?', '["Left","Right"]'::jsonb, now() + interval '1 hour') RETURNING id`, w.a.uid, conv+"-"+w.suffix).Scan(&id); err != nil {
+			VALUES ($1, 'build-02', $2, 'Which way?', '["Left","Right"]'::jsonb, now() + interval '1 hour') RETURNING id`, w.a.uid, conv).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, id) })
 		return id
 	}
-	mine, other := ask("conv-one"), ask("conv-two")
-	as := cred{sessionUser: f.guest}
-	path := func(id int64) string { return sharedSessionPath(f.grant.ID) + "/asks/" + strconv.FormatInt(id, 10) + "/answer" }
+	mine, other := ask(one), ask(two)
+	as := cred{sessionUser: guest}
+	path := func(id int64) string { return sharedSessionPath(grant.ID) + "/asks/" + strconv.FormatInt(id, 10) + "/answer" }
 	if rec := w.do(w.h, "POST", path(other), "answer=Left", as); rec.Code != http.StatusForbidden {
 		t.Errorf("the guest answers ANOTHER conversation's ask: %d; want 403", rec.Code)
 	}
 	if rec := w.do(w.h, "POST", path(mine), "answer=Left", as); rec.Code != http.StatusSeeOther {
-		t.Fatalf("the guest answers its session's ask: %d %s; want 303", rec.Code, truncate(rec.Body.String(), 200))
+		t.Fatalf("the guest answers its window's ask: %d %s; want 303", rec.Code, truncate(rec.Body.String(), 200))
 	}
 	var by int64
-	if err := w.pool.QueryRow(w.sys, `SELECT coalesce(answered_by_user, 0) FROM attention_asks WHERE id = $1 AND status = 'answered'`, mine).Scan(&by); err != nil || by != f.guest {
-		t.Errorf("the answer's answered_by_user = %d (%v); want the guest %d", by, err, f.guest)
+	if err := w.pool.QueryRow(w.sys, `SELECT coalesce(answered_by_user, 0) FROM attention_asks WHERE id = $1 AND status = 'answered'`, mine).Scan(&by); err != nil || by != guest {
+		t.Errorf("the answer's answered_by_user = %d (%v); want the guest %d", by, err, guest)
 	}
 	var n int
 	if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM audit_log WHERE action = $1 AND object = $2 AND user_id = $3`,
-		sessionshare.ActionGuestAnswer, sessionshare.Object(f.grant.ID), w.a.uid).Scan(&n); err != nil || n != 1 {
+		sessionshare.ActionGuestAnswer, sessionshare.Object(grant.ID), w.a.uid).Scan(&n); err != nil || n != 1 {
 		t.Errorf("the owner's audit rows of the guest's answer: %d (%v); want 1", n, err)
+	}
+
+	// A /clear in the window: the link follows the window to conversation two.
+	wb.setGen(two)
+	shareWaitFor(t, "the hub to show conversation two", 5*time.Second, func() bool { return key() == two })
+	stale := ask(one)
+	if rec := w.do(w.h, "POST", path(stale), "answer=Left", as); rec.Code != http.StatusForbidden {
+		t.Errorf("after the /clear, the guest answers conversation ONE's ask: %d; want 403", rec.Code)
+	}
+	if rec := w.do(w.h, "POST", path(other), "answer=Right", as); rec.Code != http.StatusSeeOther {
+		t.Errorf("after the /clear, the guest answers its window's (conversation two's) ask: %d %s; want 303", rec.Code, truncate(rec.Body.String(), 200))
 	}
 }
 

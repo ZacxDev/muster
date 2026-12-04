@@ -1309,13 +1309,7 @@ func (s *Server) sendQueueOwnerRefusal(ctx context.Context, it sendqueue.Item) s
 	case !team && who == it.Owner:
 		return s.sendQueueAccountRefusal(ctx, it, it.Owner)
 	case !team:
-		// Queued into a PERSON's session by someone else: only through a
-		// full-access session link, still live on that very window
-		// (session_guest.go), by an account that may still send.
-		if why := s.sendQueueAccountRefusal(ctx, it, who); why != "" {
-			return why
-		}
-		return s.sendQueueGrantRefusal(ctx, it.Owner, who, it.Target.Host, it.Target.Session, it.Target.Window)
+		return SendQueueQueuerNotMember
 	case who == it.Owner:
 		return SendQueueTeamQueued
 	}

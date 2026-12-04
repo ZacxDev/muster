@@ -164,31 +164,10 @@ func (st *PGStore) Revoke(ctx context.Context, id int64) (Share, error) {
 	if err != nil {
 		return Share{}, err
 	}
-	cancelled, err := cancelGuestQueued(ctx, tx, s)
-	if err != nil {
-		return Share{}, err
-	}
-	if err := audit(ctx, tx, ActionRevoke, s, map[string]any{"queued_cancelled": cancelled}); err != nil {
+	if err := audit(ctx, tx, ActionRevoke, s, nil); err != nil {
 		return Share{}, err
 	}
 	return s, tx.Commit(ctx)
-}
-
-// cancelGuestQueued cancels, in tx, what the account a full link bound to has
-// queued into its window and is not yet sent: a revoke takes the queue with
-// it (the delivery re-check would refuse each anyway, QueuerGrantLive).
-func cancelGuestQueued(ctx context.Context, tx pgx.Tx, s Share) (int64, error) {
-	if s.Kind != KindFull || s.RedeemedBy == 0 {
-		return 0, nil
-	}
-	tag, err := tx.Exec(ctx, `UPDATE send_queue SET state = 'cancelled', finished_at = now(), detail = 'the link was revoked',
-		held_until = NULL, hold_token = NULL
-		WHERE owner_id = $1 AND mirror_host = $2 AND mirror_session = $3 AND mirror_window = $4
-		  AND queued_by = $5 AND state = 'queued'`, s.OwnerID, s.Host, s.Session, s.Window, s.RedeemedBy)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
 }
 
 // End marks link id over (see Store), under the system principal: muster saw
@@ -207,9 +186,6 @@ func (st *PGStore) End(ctx context.Context, id int64) error {
 		return nil
 	}
 	if err != nil {
-		return err
-	}
-	if _, err := cancelGuestQueued(ctx, tx, s); err != nil {
 		return err
 	}
 	if err := auditAs(ctx, tx, s.OwnerID, "session", ActionEnd, s, nil); err != nil {
@@ -343,16 +319,6 @@ func (st *PGStore) grants(ctx context.Context, q string, args ...any) ([]Share, 
 		out = append(out, s)
 	}
 	return out, rows.Err()
-}
-
-// QueuerGrantLive reports whether person holds a live full grant on owner's
-// window (see Store).
-func (st *PGStore) QueuerGrantLive(ctx context.Context, person, owner int64, host, session, window string) (bool, error) {
-	var live bool
-	err := st.pool.QueryRow(sys(ctx), `SELECT EXISTS (SELECT 1 FROM session_shares
-		WHERE kind = 'full' AND redeemed_by = $1 AND owner_id = $2 AND host = $3 AND session = $4 AND window_id = $5 AND `+liveWhere+`)`,
-		person, owner, host, session, window).Scan(&live)
-	return live, err
 }
 
 // AuditGuest writes a guest's write's audit row as the link's owner's (see

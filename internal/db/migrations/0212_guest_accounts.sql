@@ -12,14 +12,18 @@
 --   the grant is a session_shares row of kind 'full', redeemed_by them, not
 --   revoked, not ended, not expired:
 --     session_shares   their own grants (guest_read: redeemed_by = muster.uid);
---     send_queue       rows THEY queued (queued_by, which 0127's trigger forces
---                      to muster.uid) into the granted window (guest_grant);
---     attention_asks   the asks the granted session raised (its host and
---                      conversation: mirror_host + mirror_session), read
---                      (guest_read) and answered (guest_answer; never filed);
---                      answered_by_user is stamped by 0127's trigger.
---   Both arms are decided by muster_grant_window / muster_grant_asks, which
---   read session_shares as the definer, keyed on muster.uid alone.
+--     attention_asks   the asks raised on a host they hold a live grant on
+--                      (mirror_host), read (guest_read) and answered
+--                      (guest_answer; never filed); answered_by_user is
+--                      stamped by 0127's trigger. A link follows its WINDOW,
+--                      not a conversation, and an ask names only its host and
+--                      conversation, so this arm is per host: muster narrows it
+--                      to the asks of the conversation the granted window
+--                      shows now (internal/api sharedAsk).
+--   The asks arm is decided by muster_grant_asks, which reads session_shares
+--   as the definer, keyed on muster.uid alone.
+--   A grant holder queues nothing: send_queue has no grant arm, so a row
+--   into another person's session is refused by owner_isolation.
 --
 -- 🔴 A GUEST WRITES NONE OF THE ESTATE TABLES (guest_none, RESTRICTIVE, FOR
 -- INSERT): api_tokens, devices, mirror_tokens, agents, notes, plugins, pages
@@ -39,15 +43,13 @@
 --       EXECUTE format('DROP POLICY IF EXISTS guest_none ON public.%I', t);
 --     END LOOP; END $$;
 --   DROP POLICY IF EXISTS guest_read ON public.session_shares;
---   DROP POLICY IF EXISTS guest_grant ON public.send_queue;
 --   DROP POLICY IF EXISTS guest_read ON public.attention_asks;
 --   DROP POLICY IF EXISTS guest_answer ON public.attention_asks;
---   DROP FUNCTION IF EXISTS public.muster_grant_window(bigint, text, text, text);
---   DROP FUNCTION IF EXISTS public.muster_grant_asks(bigint, text, text);
+--   DROP FUNCTION IF EXISTS public.muster_grant_asks(bigint, text);
 --   DROP FUNCTION IF EXISTS public.muster_is_guest();
 --   ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_guest_member;
 --   (and, once no guest row is left, 0126's users_kind_check and users_team_no_login)
---   DELETE FROM schema_migrations WHERE version = 211;
+--   DELETE FROM schema_migrations WHERE version = 212;
 
 SET LOCAL lock_timeout = '3s';
 
@@ -74,29 +76,15 @@ AS $$
                    WHERE id = nullif(current_setting('muster.uid', true), '')::bigint AND kind = 'guest')
 $$;
 
--- muster_grant_window: whether muster.uid holds a LIVE full-access grant on
--- owner's window (host, session, window id; '' for a per-session host).
-CREATE OR REPLACE FUNCTION public.muster_grant_window(p_owner bigint, p_host text, p_session text, p_window text) RETURNS boolean
+-- muster_grant_asks: whether muster.uid holds a LIVE full-access grant on
+-- one of owner's windows on host p_host (the asks raised there).
+CREATE OR REPLACE FUNCTION public.muster_grant_asks(p_owner bigint, p_host text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog
 AS $$
     SELECT EXISTS (SELECT 1 FROM public.session_shares g
                    WHERE g.redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint
-                     AND g.kind = 'full' AND g.owner_id = p_owner
-                     AND g.host = p_host AND g.session = p_session AND g.window_id = p_window
-                     AND g.revoked_at IS NULL AND g.ended_at IS NULL AND g.expires_at > now())
-$$;
-
--- muster_grant_asks: whether muster.uid holds a LIVE full-access grant on the
--- session owner's host that shows conversation p_key (the asks it raised).
-CREATE OR REPLACE FUNCTION public.muster_grant_asks(p_owner bigint, p_host text, p_key text) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path = pg_catalog
-AS $$
-    SELECT p_key IS NOT NULL AND p_key <> '' AND EXISTS (SELECT 1 FROM public.session_shares g
-                   WHERE g.redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint
-                     AND g.kind = 'full' AND g.owner_id = p_owner
-                     AND g.host = p_host AND g.session_key = p_key
+                     AND g.kind = 'full' AND g.owner_id = p_owner AND g.host = p_host
                      AND g.revoked_at IS NULL AND g.ended_at IS NULL AND g.expires_at > now())
 $$;
 
@@ -109,25 +97,17 @@ CREATE POLICY guest_read ON public.session_shares
     AS PERMISSIVE FOR SELECT TO PUBLIC
     USING (redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint);
 
-DROP POLICY IF EXISTS guest_grant ON public.send_queue;
-CREATE POLICY guest_grant ON public.send_queue
-    AS PERMISSIVE FOR ALL TO PUBLIC
-    USING (queued_by = nullif(current_setting('muster.uid', true), '')::bigint
-           AND public.muster_grant_window(owner_id, mirror_host, mirror_session, mirror_window))
-    WITH CHECK (queued_by = nullif(current_setting('muster.uid', true), '')::bigint
-           AND public.muster_grant_window(owner_id, mirror_host, mirror_session, mirror_window));
-
 -- Read and answer only: a guest never files an ask (no INSERT arm).
 DROP POLICY IF EXISTS guest_grant ON public.attention_asks;
 DROP POLICY IF EXISTS guest_read ON public.attention_asks;
 CREATE POLICY guest_read ON public.attention_asks
     AS PERMISSIVE FOR SELECT TO PUBLIC
-    USING (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host, mirror_session));
+    USING (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host));
 DROP POLICY IF EXISTS guest_answer ON public.attention_asks;
 CREATE POLICY guest_answer ON public.attention_asks
     AS PERMISSIVE FOR UPDATE TO PUBLIC
-    USING (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host, mirror_session))
-    WITH CHECK (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host, mirror_session));
+    USING (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host))
+    WITH CHECK (kind = 'ask' AND public.muster_grant_asks(owner_id, mirror_host));
 
 DO $$
 DECLARE t text;

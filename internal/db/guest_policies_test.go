@@ -13,8 +13,9 @@ import (
 // THE GUEST POLICIES (migration 0212; docs/auth.md "Guest accounts"). A guest
 // — users.kind 'guest' — reaches, in Postgres, only what a LIVE full-access
 // grant (a session_shares row of kind 'full' redeemed by them) hands them:
-// their grants, the sends they queue into the granted window, and the asks
-// the granted session raised. And they INSERT into none of the estate tables.
+// their grants and the asks raised on the granted host (muster narrows those
+// to the granted window's own conversation, internal/api sharedAsk). They
+// queue nothing, and they INSERT into none of the estate tables.
 //
 // guestPolicyLedger is EVERY such policy, by table, with its command and
 // mode. The other policy ledgers (0007's, 0009's, the share-class ledger) skip
@@ -30,7 +31,6 @@ var guestPolicyLedger = map[string]map[string]string{
 	"plugins":        {"guest_none": "INSERT RESTRICTIVE"},
 	"pages":          {"guest_none": "INSERT RESTRICTIVE"},
 	"session_shares": {"guest_none": "INSERT RESTRICTIVE", "guest_read": "SELECT PERMISSIVE"},
-	"send_queue":     {"guest_grant": "ALL PERMISSIVE"},
 	"attention_asks": {"guest_read": "SELECT PERMISSIVE", "guest_answer": "UPDATE PERMISSIVE"},
 }
 
@@ -63,12 +63,8 @@ func TestTheGuestPoliciesAreExactlyThese(t *testing.T) {
 			if check != "(NOT muster_is_guest())" || qual != "" {
 				t.Errorf("%s.guest_none USING %q CHECK %q; want CHECK (NOT muster_is_guest()) only", tbl, qual, check)
 			}
-		case "guest_grant":
-			if !strings.Contains(qual, "muster_grant_window(owner_id, mirror_host, mirror_session, mirror_window)") || !strings.Contains(check, "queued_by =") {
-				t.Errorf("%s.guest_grant: %q", tbl, expr)
-			}
 		case "guest_read", "guest_answer":
-			if tbl == "attention_asks" && !strings.Contains(qual, "muster_grant_asks(owner_id, mirror_host, mirror_session)") {
+			if tbl == "attention_asks" && qual != "((kind = 'ask'::text) AND muster_grant_asks(owner_id, mirror_host))" {
 				t.Errorf("%s.%s: %q", tbl, name, expr)
 			}
 			if tbl == "session_shares" && !strings.Contains(qual, "redeemed_by = ") {
@@ -84,7 +80,7 @@ func TestTheGuestPoliciesAreExactlyThese(t *testing.T) {
 	sort.Strings(got)
 	sort.Strings(want)
 	// POSITIVE CONTROL: a query that matched nothing would equal an empty want.
-	if len(got) < 10 {
+	if len(got) < 9 {
 		t.Fatalf("found %d guest policies; the query is reading nothing:\n%s", len(got), strings.Join(got, "\n"))
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -93,42 +89,48 @@ func TestTheGuestPoliciesAreExactlyThese(t *testing.T) {
 }
 
 // TestAGuestReachesOnlyWhatALiveGrantHandsThem: as a guest holding a live
-// full grant on user 1's window, Postgres
+// full grant on user 1's window on host-a, Postgres
 //   - shows their grant and no other link;
-//   - takes a queued send into the granted window and refuses one into the
-//     sibling window, one claiming another queuer, and — once the grant is
-//     revoked, or has expired — one into the granted window too;
-//   - shows the asks the granted conversation raised and not the sibling's;
+//   - refuses every send they would queue, into the granted window too (there
+//     is no queue arm: owner_isolation refuses a row of user 1's);
+//   - shows the asks raised on host-a and not host-b's — and none once the
+//     grant is revoked, or has expired;
 //   - refuses every estate insert (an API token, a task).
 //
 // CONTROLS: a PERSON (not a guest) inserting their own API token is admitted,
-// so the guest's refusal is about the kind; and user 1 sees both asks.
+// so the guest's refusal is about the kind; and user 1 sees all three asks.
 func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	f := newRLSFixture(t, "ms_0212_guest_reach")
 	sum := func(s string) string { b := sha256.Sum256([]byte(s)); return strings.ToLower(hexOf(b[:])) }
 	guest := scanID(f.mig, t, f.pool, `INSERT INTO users (role, kind, display_name) VALUES ('member', 'guest', 'Example Guest') RETURNING id`)
-	grant := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, session_key, kind, token_sha256, created_by, expires_at, redeemed_at, redeemed_by)
-		VALUES (1, 'host-a', 'work', '@3', 'conv-one', 'full', $1, 1, now() + interval '1 hour', now(), $2) RETURNING id`, sum("grant"), guest)
-	scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, session_key, kind, token_sha256, created_by, expires_at)
-		VALUES (1, 'host-a', 'work', '@4', 'conv-two', 'read', $1, 1, now() + interval '1 hour') RETURNING id`, sum("other"))
-	askOne := scanID(f.mig, t, f.pool, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, expires_at)
-		VALUES (1, 'host-a', 'conv-one', 'which way?', now() + interval '1 hour') RETURNING id`)
-	scanID(f.mig, t, f.pool, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, expires_at)
-		VALUES (1, 'host-a', 'conv-two', 'and this?', now() + interval '1 hour') RETURNING id`)
+	grant := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, kind, token_sha256, created_by, expires_at, redeemed_at, redeemed_by)
+		VALUES (1, 'host-a', 'work', '@3', 'full', $1, 1, now() + interval '1 hour', now(), $2) RETURNING id`, sum("grant"), guest)
+	scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, kind, token_sha256, created_by, expires_at)
+		VALUES (1, 'host-a', 'work', '@4', 'read', $1, 1, now() + interval '1 hour') RETURNING id`, sum("other"))
+	ask := func(host, conv string) int64 {
+		return scanID(f.mig, t, f.pool, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, expires_at)
+			VALUES (1, $1, $2, 'which way?', now() + interval '1 hour') RETURNING id`, host, conv)
+	}
+	askOne, askTwo := ask("host-a", "conv-one"), ask("host-a", "conv-two")
+	ask("host-b", "conv-three")
 	g := asUser(f.base, guest)
+	ids := func(q string) []int64 {
+		t.Helper()
+		rows, err := f.pool.Query(g, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []int64
+		for rows.Next() {
+			var id int64
+			_ = rows.Scan(&id)
+			out = append(out, id)
+		}
+		return out
+	}
 
-	var links []int64
-	rows, err := f.pool.Query(g, `SELECT id FROM session_shares`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var id int64
-		_ = rows.Scan(&id)
-		links = append(links, id)
-	}
-	rows.Close()
-	if len(links) != 1 || links[0] != grant {
+	if links := ids(`SELECT id FROM session_shares`); len(links) != 1 || links[0] != grant {
 		t.Errorf("the guest sees links %v; want only their grant %d", links, grant)
 	}
 
@@ -137,34 +139,16 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 			VALUES (1, 'host-a', 'work', $1, 'hello', now())`, window)
 		return err
 	}
-	if err := queue("@3"); err != nil {
-		t.Errorf("the guest queues into the granted window: %v; want it admitted", err)
-	}
-	if err := queue("@4"); !refused(err) {
-		t.Errorf("the guest queues into the sibling window: %v; want 42501", err)
-	}
-	var queuer int64
-	if err := f.pool.QueryRow(f.mig, `SELECT queued_by FROM send_queue WHERE owner_id = 1 AND mirror_window = '@3'`).Scan(&queuer); err != nil || queuer != guest {
-		t.Errorf("the queued send's queued_by = %d (%v); want the guest %d", queuer, err, guest)
+	if err := queue("@3"); !refused(err) {
+		t.Errorf("the guest queues into the granted window: %v; want 42501 (a grant queues nothing)", err)
 	}
 
-	var asks []int64
-	rows, err = f.pool.Query(g, `SELECT id FROM attention_asks`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var id int64
-		_ = rows.Scan(&id)
-		asks = append(asks, id)
-	}
-	rows.Close()
-	if len(asks) != 1 || asks[0] != askOne {
-		t.Errorf("the guest sees asks %v; want only the granted conversation's %d", asks, askOne)
+	if asks := ids(`SELECT id FROM attention_asks ORDER BY id`); len(asks) != 2 || asks[0] != askOne || asks[1] != askTwo {
+		t.Errorf("the guest sees asks %v; want host-a's %d and %d only", asks, askOne, askTwo)
 	}
 	var all int
-	if err := f.pool.QueryRow(asUser(f.base, 1), `SELECT count(*) FROM attention_asks WHERE mirror_host = 'host-a'`).Scan(&all); err != nil || all != 2 {
-		t.Errorf("CONTROL: user 1 sees %d of their asks (%v); want 2", all, err)
+	if err := f.pool.QueryRow(asUser(f.base, 1), `SELECT count(*) FROM attention_asks WHERE mirror_host IN ('host-a', 'host-b')`).Scan(&all); err != nil || all != 3 {
+		t.Errorf("CONTROL: user 1 sees %d of their asks (%v); want 3", all, err)
 	}
 
 	if _, err := f.pool.Exec(g, `INSERT INTO api_tokens (user_id, token_hash) VALUES ($1, sha256(convert_to($2, 'UTF8')))`, guest, "guest-token"); !refused(err) {
@@ -180,14 +164,14 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	if _, err := f.pool.Exec(f.mig, `UPDATE session_shares SET revoked_at = now() WHERE id = $1`, grant); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue("@3"); !refused(err) {
-		t.Errorf("the guest queues after the revoke: %v; want 42501", err)
+	if asks := ids(`SELECT id FROM attention_asks`); len(asks) != 0 {
+		t.Errorf("the guest sees asks %v after the revoke; want none", asks)
 	}
 	if _, err := f.pool.Exec(f.mig, `UPDATE session_shares SET revoked_at = NULL, created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE id = $1`, grant); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue("@3"); !refused(err) {
-		t.Errorf("the guest queues after the expiry: %v; want 42501", err)
+	if asks := ids(`SELECT id FROM attention_asks`); len(asks) != 0 {
+		t.Errorf("the guest sees asks %v after the expiry; want none", asks)
 	}
 }
 

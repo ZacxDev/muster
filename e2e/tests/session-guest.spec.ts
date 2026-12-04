@@ -139,9 +139,13 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   await openHeaderMenu(page);
   await headerEntry(page, 'share').click();
   await page.locator('input[name="kind"][value="full"]').check();
+  // The Share dialog says plainly what full access means, beside the choice.
+  await expect(page.locator('#session-share-full-warning')).toHaveText(
+    'Whoever opens this link can type anything into this window on your computer, like you can, until the link stops working.');
   await page.locator('#session-share-new button[type="submit"]').click();
   const made = page.locator('#session-share-made');
-  await expect(made).toContainText('Only the first person to open this link can watch and type in this session');
+  await expect(made).toContainText('Only the first person to open this link can watch and type in this session.');
+  await expect(made).toContainText('Whoever opens this link can type anything into this window on your computer, like you can, until');
   await made.locator('summary').click();
   let link = await made.locator('input[type="text"]').inputValue();
   if (link.startsWith('/')) link = browserURL + link;

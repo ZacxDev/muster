@@ -142,10 +142,6 @@ type Store interface {
 	MyGrants(ctx context.Context) ([]Share, error)
 	// MyGrantsOn is MyGrants on one owner's sessions.
 	MyGrantsOn(ctx context.Context, owner int64) ([]Share, error)
-	// QueuerGrantLive reports whether person holds a live full grant on
-	// owner's window — the send queue's delivery re-check — under the system
-	// principal (the dispatcher acts as the owner).
-	QueuerGrantLive(ctx context.Context, person, owner int64, host, session, window string) (bool, error)
 	// AuditGuest writes one audit row of a guest's write through link id,
 	// as the link's OWNER's (so the owner reads it), under the system
 	// principal.

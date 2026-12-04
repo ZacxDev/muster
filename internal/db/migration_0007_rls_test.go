@@ -567,11 +567,11 @@ func TestTheNameTakenCheckSeesEveryUsersAgents(t *testing.T) {
 	// TestADemotedCreatorsRevokeAndDeleteLeaveNothingLive's.
 	// 0190 adds muster_devices_mark_strong_factor, the trigger function that
 	// marks a step-up phone's account (TestMigration0190MarksInTheSameStatement).
-	// 0212 adds three, each a boolean about muster.uid's OWN account or grants
+	// 0212 adds two, each a boolean about muster.uid's OWN account or grants
 	// (TestTheGuestPoliciesAreExactlyThese pins the policies that call them):
-	// muster_is_guest, muster_grant_window and muster_grant_asks.
+	// muster_is_guest and muster_grant_asks.
 	if want := []string{"muster_agent_name_taken", "muster_answer_team_page_card", "muster_cancel_team_page_card", "muster_devices_mark_strong_factor",
-		"muster_grant_asks", "muster_grant_window", "muster_is_guest",
+		"muster_grant_asks", "muster_is_guest",
 		"muster_is_team_member", "muster_owner_is_team", "muster_retire_agent_name", "muster_revoke_team_page_uploads"}; !slices.Equal(got, want) {
 		t.Errorf("SECURITY DEFINER functions in public = %v; want exactly %v", got, want)
 	}

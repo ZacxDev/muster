@@ -363,8 +363,14 @@ const (
 	// before its time.
 	SessionShareReadWords = "Anyone with this link can watch this session"
 	// SessionShareFullWords is what a full-access link lets its first holder
-	// do, before its time.
-	SessionShareFullWords = "Only the first person to open this link can watch and type in this session"
+	// do.
+	SessionShareFullWords = "Only the first person to open this link can watch and type in this session."
+	// SessionShareFullTypes is what typing means, before its time: anything,
+	// into the owner's own window, on their own computer.
+	SessionShareFullTypes = "Whoever opens this link can type anything into this window on your computer, like you can,"
+	// SessionShareFullWarning is the Share page's warning beside the
+	// full-access choice, before a link (and so its time) exists.
+	SessionShareFullWarning = SessionShareFullTypes + " until the link stops working."
 	// SessionShareIntro heads the Share page.
 	SessionShareIntro = "Make a link that lets someone outside your team watch this session: what's on its screen and everything it has said so far. They don't need an account."
 )
@@ -373,7 +379,7 @@ const (
 // HTML (the time is drawn in the reader's zone).
 func SessionShareWords(kind string, until, now time.Time) string {
 	if kind == "full" {
-		return html.EscapeString(SessionShareFullWords) + " " + PlainWhenHTML("until ", until, now) + "."
+		return html.EscapeString(SessionShareFullWords+" "+SessionShareFullTypes) + " " + PlainWhenHTML("until ", until, now) + "."
 	}
 	return html.EscapeString(SessionShareReadWords) + " " + PlainWhenHTML("until ", until, now) + "."
 }
@@ -436,7 +442,8 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			g.If(v.FullOffered, FieldSet(Class("flex flex-col gap-2"),
 				Legend(Class("text-sm font-semibold"), g.Text("They can")),
 				Label(Class("flex items-center gap-2 text-sm"), Input(Type("radio"), Name("kind"), Value("read"), Checked()), g.Text("Watch")),
-				Label(Class("flex items-center gap-2 text-sm"), Input(Type("radio"), Name("kind"), Value("full")), g.Text("Watch and type (one person, with an account)")),
+				Label(Class("flex items-center gap-2 text-sm"), Input(Type("radio"), Name("kind"), Value("full"), g.Attr("aria-describedby", "session-share-full-warning")), g.Text("Watch and type (one person, with an account)")),
+				P(ID("session-share-full-warning"), Class("ml-6 rounded-md bg-danger/15 px-2 py-1 text-xs text-fg"), g.Text(SessionShareFullWarning)),
 			)),
 			FieldSet(Class("flex flex-col gap-2"),
 				Legend(Class("text-sm font-semibold"), g.Text("The link works for")),
