@@ -272,11 +272,13 @@ func (s *Server) chiefRenameRefusal(ctx context.Context, t renameTarget, name st
 	if t.sub.Kind != focus.KindAgent {
 		return "", nil
 	}
-	list, err := s.ext.Agents.List(ctx)
+	// The destroy paths' one chief predicate (agentIsChief), which fails
+	// closed: a read error refuses.
+	_, chief, err := s.agentIsChief(ctx, t.agent.ID)
 	if err != nil {
 		return "", err
 	}
-	if isChiefAmong(t.agent, list) {
+	if chief {
 		return sessionRenameTheChief, nil
 	}
 	return "", nil
