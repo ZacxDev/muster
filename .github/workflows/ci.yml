@@ -715,6 +715,13 @@ jobs:
     needs: main-verdict
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
     runs-on: ubuntu-latest
+    # 🔴 BOUNDED, SO A STALL FAILS IN MINUTES rather than at the ~45-minute
+    # mark where GitHub gives up on a lost runner. The job took 5-8 minutes
+    # while the denylist walk was quadratic (tests/leakscan.py,
+    # DENIED_MAX_COMPOUND_LEN); the scan itself now takes well under a minute.
+    # The scan prints flushed progress and names a file it is stuck on, so a
+    # timeout here says where it stopped.
+    timeout-minutes: 15
     env:
       MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
     steps:
@@ -736,7 +743,8 @@ jobs:
         run: python3 tests/leakscan.py --self-test
 
       - name: scan
-        run: python3 tests/leakscan.py
+        timeout-minutes: 10
+        run: python3 -u tests/leakscan.py
 
   # Local: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
   #        python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
@@ -1461,9 +1469,11 @@ jobs:
   #   make image IMAGE=muster-local VERSION=0.0.0 && tests/compose-up.sh muster-local 0.0.0
   #   tests/compose-default-image.sh                  (the published default, as a clone runs it)
   #   python3 images/stt-cohere/test_app.py           (needs fastapi, httpx,
-  #                                                    python-multipart, numpy, ffmpeg)
+  #                                                    python-multipart, numpy, ffmpeg,
+  #                                                    at the image's pins: see the step)
   #   python3 images/stt-nemotron/test_app.py         (needs fastapi, httpx,
-  #                                                    numpy, uvicorn, websockets)
+  #                                                    numpy, uvicorn, websockets,
+  #                                                    at the image's pins: see the step)
   #
   # 🔴 THE SAME SCRIPT THE `release` JOB RUNS, WITH A PLACEHOLDER VERSION. It
   # builds every asset, refuses an asset set that differs from the contract by
@@ -1651,12 +1661,20 @@ jobs:
 
       # STT_TEST_REQUIRE_FFMPEG turns the suite's "ffmpeg missing" SKIP into a
       # failure, so a runner image without ffmpeg cannot pass by running nothing.
+      # 🔴 EVERY package at the IMAGE'S OWN PINS (`-c` the image's
+      # requirements.txt as a constraints file), transitive ones included: an
+      # unpinned install let opentelemetry-api 1.46.0 (which made get_logger's
+      # version/schema_url keyword-only) in under the latest fastapi, whose
+      # telemetry middleware still passes them positionally, and every request
+      # in the suite died with a TypeError although nothing here had changed.
+      # httpx is the test client only (the image does not ship it), so it gets
+      # its own exact pin.
       - name: stt-cohere speaks muster's transcription contract (model stubbed)
         env:
           STT_TEST_REQUIRE_FFMPEG: "1"
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          python -m pip install --quiet fastapi httpx python-multipart numpy
+          python -m pip install --quiet -c images/stt-cohere/requirements.txt fastapi httpx==0.29.0 python-multipart numpy
           python images/stt-cohere/test_app.py
 
       # The streaming server's protocol, auth, capacity (503 before the
@@ -1666,10 +1684,15 @@ jobs:
       # 503 is an ASGI denial response, and an older uvicorn's websockets-sansio
       # sent it with Content-Length twice, which the client cannot parse
       # (measured with uvicorn 0.51 + websockets 17.0.1; the pins, uvicorn
-      # 0.54 + websockets 17.4, are clean).
+      # 0.54 + websockets 17.4, are clean). The WHOLE requirements file is the
+      # constraints set, transitive pins included (opentelemetry-api came in
+      # unpinned under the pinned fastapi and broke every test the same way as
+      # the stt-cohere step above); pip refuses extras in a constraint, so they
+      # are stripped first.
       - name: stt-nemotron speaks its streaming protocol (model stubbed)
         run: |
-          python -m pip install --quiet httpx $(grep -E '^(fastapi|starlette|uvicorn|websockets|numpy)==' images/stt-nemotron/requirements.txt)
+          sed -E 's/\[[^]]*\]==/==/' images/stt-nemotron/requirements.txt > "$RUNNER_TEMP/stt-nemotron-constraints.txt"
+          python -m pip install --quiet -c "$RUNNER_TEMP/stt-nemotron-constraints.txt" httpx fastapi starlette uvicorn websockets numpy
           python images/stt-nemotron/test_app.py
 
   # ---------------------------------------------------------------------------
