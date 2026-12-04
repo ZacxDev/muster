@@ -202,6 +202,14 @@ type attentionItem struct {
 	// noActions: its notification offers no chips and no signed answer
 	// actions (a chief proposal's card, proposalCardFiled). Not serialised.
 	noActions bool
+	// optionsOnly: its notification's only buttons are its options, each a
+	// signed answer — no inline Answer, no Dismiss, no suggestion (an
+	// officer's task's dispatch card: officerCardItem). Its title is
+	// pushTitle and its body pushText, whole lines, no options line. Not
+	// serialised.
+	optionsOnly bool
+	// pushTitle, when set, is the notification's title (optionsOnly's card).
+	pushTitle string
 	// showSession is an officer's ask's "Show session" button on its
 	// officer's page (officer_origin.go), "" everywhere else. Not serialised.
 	showSession string
@@ -1227,6 +1235,8 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// The signed ask actions are routed wherever the asks are
 		// (device_actions.go): this item is one, so they are offered.
 		n.AskActions = true
+		// An officer's task's dispatch card: its two buttons only.
+		n.AskOptionsOnly = it.optionsOnly
 	}
 	return n
 }
@@ -1253,6 +1263,10 @@ const sessionPushTitle = "A session is waiting on you"
 // title, plained once at the sink, goNotify); a waiting session's fixed
 // sessionPushTitle.
 func attentionPushTitle(it attentionItem) string {
+	if it.pushTitle != "" && it.Kind == attentionKindAsk {
+		// An officer's task's dispatch card names what it asks to do.
+		return it.pushTitle
+	}
 	if it.stepUp != nil && it.Kind == attentionKindAsk {
 		// A step-up card names what it asks to do ("Post to X?").
 		return stepUpTitleText(it.stepUp)
@@ -1304,7 +1318,7 @@ const (
 // before notifyName's decorated one. "" (the title as it is) for no window, or
 // for an ask, question or notice with no human name.
 func attentionCodenameTitle(it attentionItem) (title, keep string) {
-	if it.stepUp != nil && it.Kind == attentionKindAsk {
+	if (it.stepUp != nil || it.pushTitle != "") && it.Kind == attentionKindAsk {
 		// A step-up card is muster's own: no window to name.
 		return "", ""
 	}
@@ -1392,6 +1406,18 @@ func attentionPushBody(it attentionItem) string {
 		// A step-up card: its why and the start of its preview, no options
 		// line (Confirm and Refuse are the notification's own buttons).
 		return push.CutClusters(pushLine(it.pushText), attentionPushBodyMax)
+	}
+	if it.optionsOnly && it.pushText != "" && it.Kind == attentionKindAsk {
+		// An officer's task's dispatch card: its lines (task, where, repository,
+		// brief), each one line, no options line (Approve and start and Don't
+		// start are the notification's own buttons).
+		var parts []string
+		for _, l := range strings.Split(it.pushText, "\n") {
+			if l = pushLine(l); l != "" {
+				parts = append(parts, l)
+			}
+		}
+		return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
 	}
 	opts := ""
 	listed := it.Options
@@ -2571,7 +2597,13 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// A chief's dispatch APPROVAL card (dispatch_approval.go): never answered
 	// from the phone's notification action, which cannot show the brief —
 	// refused before anything is recorded or done; the card stays open.
-	if err := s.approvalSurfaceRefusal(ctx, id); err != nil {
+	if err := s.approvalSurfaceRefusal(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// An officer's hand-off card whose task changed since it was filed
+	// (officer_card.go): its approval is refused on every door, the
+	// card left open, because the brief it shows is no longer what would start.
+	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
 	// A Release option of a routed task's ask (answer_release.go): checked

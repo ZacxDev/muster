@@ -56,6 +56,7 @@ var officerRouted = map[string]string{
 	"page_tools.go Server.pageShareAuto -> pushTask":                     string(officerPushPageShared),
 	"notify_owner.go Server.pageUpdated -> pushTask":                     string(officerPushPageUpdated),
 	"notify_owner.go Server.toolNotifyOwner -> goNotify":                 string(officerPushNotifyOwner),
+	"officer_card.go Server.officerCardFiled -> attentionNotify":         string(officerPushDispatchCard),
 }
 
 // notOfficerRouted: every other call site, with why the table does not apply.
@@ -96,7 +97,7 @@ var notOfficerRouted = map[string]string{
 	"chief_nudge.go Server.actAsk -> askFiled":                            "not officer-reachable: the chief's nudge",
 	"chief_proposal.go Server.fileProposal -> proposalCardFiled":          "not officer-reachable: the chief's proposal",
 	"dispatch_hold_tools.go Server.pushSessionDispatch -> pushTask":       "not officer-reachable: dispatch_request is refused to a host officer instance (hostInstanceTool)",
-	"host_dispatch.go Server.fileHeldDispatch -> proposalCardFiled":       "not officer-reachable: the chief's held host dispatch",
+	"officer_card.go Server.dispatchCardFiled -> proposalCardFiled":       "not officer-reachable: the chief's held dispatch of a task no officer filed (an officer's task's card, a hand-off's included, goes through officerCardFiled)",
 	"host_dispatch_done.go Server.announceHostOutcome -> pushTask":        "not officer-reachable: host dispatches only, not officer spawns",
 	"host_dispatch_reconcile.go Server.orphanWindow -> askFiled":          "not officer-reachable: a host dispatch's orphaned window",
 	"hostjobs.go Server.hostJobReportFailed -> askFiled":                  "not officer-reachable: a host's jobs message muster could not record",

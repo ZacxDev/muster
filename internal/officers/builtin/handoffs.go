@@ -202,6 +202,20 @@ func (s *Store) MarkHandoffTurn(ctx context.Context, id int64) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+// DeleteHandoff removes hand-off id: a hand-off that named its target whose
+// owner card muster could not file (internal/api officer_task_handoff.go) is
+// undone, so the task may be handed off again and the day's count is not
+// spent on a card nobody saw. Run as the officer's owner.
+//
+// A hand-off that names its target is never put to the chief: muster stamps
+// its chief_turn_at (MarkHandoffTurn) BEFORE it files the owner's card, so the
+// sweep (HandoffsDue) never takes it, and that stamp then means "delivered —
+// as a card to the owner", not a chief turn.
+func (s *Store) DeleteHandoff(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM officer_task_handoffs WHERE id = $1`, id)
+	return err
+}
+
 // UnmarkHandoffTurn gives hand-off id's turn back to the sweep (the chief's
 // runtime provably took nothing).
 func (s *Store) UnmarkHandoffTurn(ctx context.Context, id int64) error {

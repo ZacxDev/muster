@@ -263,6 +263,7 @@ until it is classified.
 | filed an outbound draft its plugin passed | yes (`plugin`) | the draft's card (`/attention?tab=drafts#draft-<id>`) |
 | filed a day's follows and likes | yes (`plugin`), one per batch | the batch's card (`/attention?tab=drafts#outreach-<…>`) |
 | asked for a connector | yes (`connector`) | the request's card (`/connectors#connector-request-<id>`, or the team's page) |
+| handed a task off with a target, or a task it filed reached an approval card | yes (`attention`), with **Approve and start** and **Don't start** on a paired phone ([below](#paired-phones-payload-v2)) | the approval card (`/attention/open/ask-<id>`) |
 | its plugin refused a draft | no: the draft went back to the officer; its "awaits your approval" notification is withdrawn | — |
 | its daily budget was reached (it is held for the day) | yes (`attention`), once per day | the officer's page (`/officers/<id>?owner=<owner>`), where the hold is lifted or the day's cap raised |
 | its judgement pool is held by a refused cap escalation | yes (`attention`), once per hold; withdrawn when the hold ends | the officer's page, as above |
@@ -444,6 +445,25 @@ as **payload v2**:
   ([what a card shows](mirroring.md#what-a-card-shows)). A
   browser's notification of it has no buttons that decide anything: a tap
   opens muster.
+- An **officer's task's approval card** (the approval card of an agent start
+  on a task a built-in officer filed: the chief's own, or one muster filed for
+  an officer's hand-off that named its target,
+  [officers-builtin.md](officers-builtin.md#naming-the-target-a-card-with-no-chief-turn))
+  is such an ask with exactly **two** buttons: its `ask.options` are **Approve
+  and start** and **Don't start**, and its `actions` are one `ask_answer` per
+  option and nothing else — no suggestion, no inline Answer, no Dismiss, even
+  after a fit. Its title is *Start an agent? · <officer>*; its body is four
+  lines — `Task #<id>: <title>`, `On: <where it runs>`, `Repo: <owner/name or
+  none>`, and the brief's first line (or, for a hand-off, the officer's why) —
+  with no options line. The challenge's `confirms` is that title and body, so
+  the step-up prompt shows what the tap decides. The signed answer is the
+  card's own answer, taken exactly as a tap in muster; the start stays bound
+  to the brief the card shows whole (a hand-off card whose task changed since
+  refuses **Approve and start** on every door, and the card stays open). A tap
+  on the body still opens the whole card. **Every other approval card** — the
+  chief's on a task no officer filed, a team's, a repository or clone card —
+  carries no buttons and its answer from the phone is refused, as before. An
+  app that predates option buttons draws the notification as any ask's.
 - A **connector request** (`connector`, an agent asking for a connector) carries
   `actions` too: `connector_approve` (**Approve**) and `connector_deny`
   (**Deny**), each with its `label` and the request's id as `target`. A tap

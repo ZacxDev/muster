@@ -38,6 +38,12 @@ type Payload struct {
 	// AskActions: the server routes the signed ask actions, so payload v2
 	// offers them (PayloadV2.Actions). Payload v2 only.
 	AskActions bool `json:"-"`
+	// AskOptionsOnly: of the ask's signed actions, payload v2 offers ONLY an
+	// ask_answer per option — no suggestion, no inline Answer, no Dismiss
+	// (askOptionActions). An officer's task's dispatch card (internal/api
+	// officer_card.go) is answered with its two buttons and nothing
+	// else. Read only with AskActions. Payload v2 only.
+	AskOptionsOnly bool `json:"-"`
 	// Actions are signed actions that are not an ask's (a connector request's
 	// Approve and Deny, ConnectorActions): payload v2 carries them as they
 	// are. Payload v2 only; never set together with Ask.
@@ -164,6 +170,31 @@ func askActions(a *V2Ask) []V2Action {
 		V2Action{ID: ActionAskDismiss, Label: "Dismiss", Target: t})
 }
 
+// askOptionActions is a's buttons when only its options answer it
+// (Payload.AskOptionsOnly): an ask_answer per option, by its index, and
+// nothing else.
+func askOptionActions(a *V2Ask) []V2Action {
+	t := strconv.FormatInt(a.ID, 10)
+	var out []V2Action
+	for i := range a.Options {
+		i := i
+		out = append(out, V2Action{ID: ActionAskAnswer, Target: t, Option: &i})
+	}
+	return out
+}
+
+// actionsFor is ask a's buttons as p offers them: none without AskActions,
+// its options alone with AskOptionsOnly, else every one (askActions).
+func (p Payload) actionsFor(a *V2Ask) []V2Action {
+	switch {
+	case !p.AskActions:
+		return nil
+	case p.AskOptionsOnly:
+		return askOptionActions(a)
+	}
+	return askActions(a)
+}
+
 // V2Ask is an attention ask's chips in payload v2. Each option and suggestion
 // is WHOLE or absent — a chip whose text was cut would answer something the
 // asker did not offer — so one longer than MaxNativeChip runes is left out of
@@ -246,7 +277,7 @@ func nativeBody(p Payload) ([]byte, error) {
 		}
 		v.Ask = &a
 		if v.Actions != nil {
-			v.Actions = askActions(v.Ask)
+			v.Actions = p.actionsFor(v.Ask)
 		}
 		if b, err = json.Marshal(v); err != nil {
 			return nil, err
@@ -268,9 +299,7 @@ func (p Payload) V2() PayloadV2 {
 	v.Title, v.Body, v.URL, v.Update = CutClusters(p.Title, MaxNativeTitle), CutClusters(p.Body, MaxNativeBody), p.Data["url"], p.Update
 	if p.Ask != nil {
 		v.Ask = &V2Ask{ID: p.Ask.ID, Options: chips(p.Ask.Options), Suggestions: chips(p.Ask.Suggestions)}
-		if p.AskActions {
-			v.Actions = askActions(v.Ask)
-		}
+		v.Actions = p.actionsFor(v.Ask)
 	} else if len(p.Actions) > 0 {
 		v.Actions = append([]V2Action(nil), p.Actions...)
 	}

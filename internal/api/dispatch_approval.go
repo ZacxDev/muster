@@ -223,6 +223,10 @@ type approvalRequest struct {
 	// typed: a clone card in the owner's typed turn — no approval of the
 	// chief's brief, only the clone of a request they typed.
 	typed bool
+	// handoff is the officer's name when muster files the card for an
+	// officer's hand-off that named its target (officer_task_handoff.go): no
+	// chief asked for it, and the brief is muster's, built from the task.
+	handoff string
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -248,11 +252,14 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case r.typed:
 		b.WriteString("Which clone should this agent start in? You asked your chief for it in its chat, and the repository has " +
 			"several clones on that host, none of them the only one your live sessions work in. Nothing starts until you choose.\n")
+	case r.handoff != "":
+		b.WriteString("Start this agent? " + one(r.handoff) + " filed this task and handed it off for an agent to do, naming where " +
+			"it should run. Nothing starts unless you approve it here.\n")
 	default:
 		b.WriteString("Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless " +
 			"you approve it here.\n")
 	}
-	if r.trigger != "" {
+	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
 	}
 	where := one(r.target)
@@ -290,9 +297,12 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	} else {
 		b.WriteString("Task: none\n")
 	}
-	if strings.TrimSpace(r.prompt) == "" {
+	switch {
+	case strings.TrimSpace(r.prompt) == "":
 		b.WriteString("\nBrief: none (the agent is given the task's text).")
-	} else {
+	case r.handoff != "":
+		b.WriteString("\nThe brief muster built from the task — what the agent is told, exactly as shown:\n" + r.prompt)
+	default:
 		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}
 	q := b.String()
@@ -505,7 +515,16 @@ func (s *Server) approvalCapRefusal(ctx context.Context, turn int64, key string)
 // view, or the phone's signed-in page — never from the phone's signed
 // notification action (the device door), whose lock screen showed a cut
 // question. Refused BEFORE anything is recorded: the card stays open.
-func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
+//
+// 🔴 THE ONE EXCEPTION (operator decision, reversing #546 for officer tasks
+// ONLY): the approval card of a task a built-in officer filed takes its two
+// buttons' answers — "Approve and start" or "Don't start", exactly — from the
+// phone's signed action (phoneApprovable). Its notification shows the task,
+// where, the repository and the brief's first line; the hold's hash still
+// binds the start to the brief shown whole on the card. Every other approval
+// card (the chief's own, a team's, a session's) is refused as before, and so
+// is any other answer to an officer's card from the phone.
+func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64, answer string) error {
 	st := s.hostDispatches()
 	if st == nil {
 		return nil
@@ -520,8 +539,8 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 	}
 	switch {
 	case p.Via == authz.ViaDevice:
-		card, err := s.approvalCardAsk(ctx, id)
-		if err != nil || card {
+		d, card, err := s.approvalCardHold(ctx, id)
+		if err != nil || (card && !phoneAnswerable(d, answer)) {
 			return errReleaseRefused(approvalNotOnTheCard)
 		}
 	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
@@ -550,27 +569,34 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 // can be one, so a hold that cannot be read never blocks the answer to any
 // other ask.
 func (s *Server) approvalCardAsk(ctx context.Context, id int64) (bool, error) {
+	_, card, err := s.approvalCardHold(ctx, id)
+	return card, err
+}
+
+// approvalCardHold is approvalCardAsk with the card's hold detail (zero when
+// it is not an approval card).
+func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bool, error) {
 	st := s.hostDispatches()
 	if st == nil || s.ext.Attention == nil {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
 	if err != nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
 	h, err := st.CardHoldByAsk(ctx, id)
 	if errors.Is(err, plugins.ErrHoldNotFound) {
-		return false, nil // an owner card the chief raised with those words: not a dispatch card
+		return heldDetail{}, false, nil // an owner card the chief raised with those words: not a dispatch card
 	}
 	if err != nil {
 		s.logger.Printf("agent_dispatch: read the hold of card %d: %v", id, err)
-		return false, err
+		return heldDetail{}, false, err
 	}
 	var d heldDetail
 	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
-	return true, nil
+	return d, true, nil
 }
 
 // approvalNext is a held answer's "next" for an approval card.

@@ -370,6 +370,21 @@ type heldDetail struct {
 	// every later call with the key takes the clone from here, never asking
 	// the host again.
 	CloneDecision *cloneDecision `json:"clone_decision,omitempty"`
+	// OfficerTask is the task an APPROVAL card's request starts on when a
+	// built-in officer filed that task (isOfficerTask, read as the card was
+	// filed), and Officer that officer's id: the one kind of approval card a
+	// paired phone's signed answer may approve (phoneApprovable,
+	// officer_card.go). 0 and "" for every other card.
+	OfficerTask int64  `json:"officer_task,omitempty"`
+	Officer     string `json:"officer,omitempty"`
+	// Summary is an officer's task's card as its notification says it
+	// (officerCardSummary): the task, where, the repository, the brief's
+	// first line. Display only — the hash binds the request.
+	Summary string `json:"summary,omitempty"`
+	// Handoff: the card was filed by muster for an officer's hand-off that
+	// named its target (officer_task_handoff with target), with no chief turn;
+	// the owner's answer is completed by muster itself (completeHandoffCard).
+	Handoff *handoffCard `json:"handoff,omitempty"`
 }
 
 // cardHoldDoor is the door a card hold is filed with (dispatch_request's are "mcp").
@@ -396,11 +411,20 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	approval := isApprovalBlank(blanks[0])
 	var turn int64
+	// An officer's hand-off that named its target (officer_task_handoff.go):
+	// muster files this card itself, in no chief turn.
+	origin, fromHandoff := handoffOriginOf(ctx)
 	if approval && !req.typed {
 		// 🔴 WHO ASKED, AND HOW OFTEN: the card says what started the chief's
 		// turn, and an untyped turn may raise one approval card, a few an hour.
+		// A hand-off's card names the hand-off instead, and is counted by the
+		// same hourly cap (turn 0: no turn to count it in).
 		var trigger string
-		turn, trigger = s.approvalTrigger(ctx, a)
+		if fromHandoff {
+			trigger, req.handoff = handoffTrigger(origin), ui.OfficerSourceName(origin.Officer)
+		} else {
+			turn, trigger = s.approvalTrigger(ctx, a)
+		}
 		// A "Change repo" tap's repo card is the same request, already
 		// counted: no cap applies to it.
 		if !req.refile {
@@ -475,6 +499,14 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	d := heldDetail{Door: cardHoldDoor, RequestKey: in.RequestKey, HeldHash: dispatchRequestHash(held, prompt), Target: held.Target,
 		Blanks: blanks, Options: values, OwnerMessage: ownerMsg, Approval: approval, Turn: turn, Trigger: req.trigger, Refile: req.refile,
 		CloneDecision: decision}
+	if approval && req.onTask && isOfficerTask(req.task) {
+		d.OfficerTask, d.Officer = req.task.ID, notes.OfficerOf(req.task.CreatedBy)
+		d.Summary = officerCardSummary(req, origin, fromHandoff)
+	}
+	if fromHandoff {
+		h := origin
+		d.Handoff = &h
+	}
 	hold := &attention.WithAudit{Action: plugins.ActionDispatchHeld, Object: holdID, Detail: func(askID int64) map[string]any {
 		d.AskID = askID
 		var detail map[string]any
@@ -497,7 +529,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		return refuse("the dispatch could not be held for your owner's answer; try again")
 	}
 	if approval {
-		s.proposalCardFiled(ask)
+		s.dispatchCardFiled(ctx, ask, d)
 	}
 	next := approvalNext(blanks[0])
 	if !isApprovalBlank(blanks[0]) {
@@ -516,6 +548,33 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		out["budget"] = b
 	}
 	return toolJSON(out)
+}
+
+// heldCallHash is the hash call in (prompt its cleaned brief, t its host
+// target, nil for a pod) is held under by a hold whose detail is d: the call
+// with every blank d still holds cleared as fileHeldDispatch cleared it — the
+// target's blanks, a held runtime's model, a held repository, a clone settled
+// after the hold — and owner_asked off.
+func heldCallHash(d heldDetail, in agentDispatchIn, t *hostTarget, prompt string) string {
+	asHeld := in
+	if t != nil {
+		asHeld.Target = t.withBlanks(d.Blanks).String()
+	}
+	asHeld.OwnerAsked = false
+	// A held runtime was held with NO model: the card chooses both.
+	if slices.Contains(d.Blanks, "runtime") {
+		asHeld.Model = ""
+	}
+	// A held repository was held with none: the repo card chooses it.
+	if slices.Contains(d.Blanks, blankRepo) {
+		asHeld.Repo = ""
+	}
+	// A clone settled after the hold (its host, repository or clone a blank)
+	// was held with none.
+	if cloneDependsOn(d.Blanks) {
+		asHeld.Clone = ""
+	}
+	return dispatchRequestHash(asHeld, prompt)
 }
 
 // heldCompletion is what an open card hold for this call's request_key says
@@ -582,25 +641,7 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		return heldCompletion{refusal: fmt.Sprintf(agentDispatchHeldNone, in.RequestKey)}
 	}
 	c := heldCompletion{hold: h, detail: d}
-	asHeld := in
-	if t != nil {
-		asHeld.Target = call.withBlanks(d.Blanks).String()
-	}
-	asHeld.OwnerAsked = false
-	// A held runtime was held with NO model: the card chooses both.
-	if slices.Contains(d.Blanks, "runtime") {
-		asHeld.Model = ""
-	}
-	// A held repository was held with none: the repo card chooses it.
-	if slices.Contains(d.Blanks, blankRepo) {
-		asHeld.Repo = ""
-	}
-	// A clone settled after the hold (its host, repository or clone a blank)
-	// was held with none.
-	if cloneDependsOn(d.Blanks) {
-		asHeld.Clone = ""
-	}
-	if dispatchRequestHash(asHeld, prompt) != d.HeldHash {
+	if heldCallHash(d, in, t, prompt) != d.HeldHash {
 		c.refusal = fmt.Sprintf(agentDispatchHeldChanged, in.RequestKey)
 		return c
 	}
@@ -672,7 +713,13 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 	// refuses it before it is recorded (approvalSurfaceRefusal); this is the
 	// same rule read back from the stored row. The phone's whole card is a
 	// signed-in page (the browser door) and binds.
-	if isApprovalBlank(first) && ask.AnsweredVia.Via == attention.ViaDevice {
+	//
+	// 🔴 THE ONE EXCEPTION (operator decision on officer tasks): an approval
+	// card for a task a built-in officer filed (phoneApprovable) is answered
+	// from the phone's notification too — its two buttons, signed with the
+	// phone's step-up key, the brief summarised on the notification and bound
+	// here by the same held_hash as a tap.
+	if isApprovalBlank(first) && ask.AnsweredVia.Via == attention.ViaDevice && !phoneApprovable(d) {
 		c.refusal = agentDispatchHeldPushAction
 		return c
 	}

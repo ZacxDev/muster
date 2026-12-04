@@ -683,6 +683,9 @@ type RouterNotification struct {
 	Update bool
 	// AskActions: payload v2 offers Ask's signed actions (device_actions.go).
 	AskActions bool
+	// AskOptionsOnly: of those, only an answer per option (push.Payload's;
+	// an officer's task's dispatch card, officer_card.go).
+	AskOptionsOnly bool
 	// Actions: signed actions that are not an ask's (a connector request's
 	// Approve and Deny, push.ConnectorActions), for payload v2 only.
 	Actions []push.V2Action
@@ -1891,7 +1894,7 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			if s.pushServed() {
 				if drop = s.pushAllowed(ctx, to, event); drop == "" {
 					rep := s.sendPush(ctx, to, push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
-						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, Actions: m.Actions, Silent: m.Silent})
+						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Silent: m.Silent})
 					n.outcome.addDelivered(rep.Devices, rep.Delivered)
 					switch {
 					case event == push.EventResolved:

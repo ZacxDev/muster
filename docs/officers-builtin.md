@@ -840,7 +840,8 @@ to use it for such work; its charter says what to do with a `task.done` item.
 When a task the officer filed needs an agent with a shell or a host, the
 officer may hand it to its owner's **chief**:
 
-- `officer_task_handoff{task_id, why}` (why: one line) takes only a task
+- `officer_task_handoff{task_id, why}` (why: one line; `target` and `repo`
+  are [below](#naming-the-target-a-card-with-no-chief-turn)) takes only a task
   **this officer filed** that is live and not complete — any other task
   answers "no such task". A task is handed off **at most once**, and an
   officer hands off **at most 3 a day**. Each hand-off is audited
@@ -885,6 +886,62 @@ officer may hand it to its owner's **chief**:
   session's `dispatch_request` with **no** `task_id`, approved with
   `dispatch_approve`, whose prompt merely points at an officer's task, is a
   task-less start and is not refused.
+
+##### Naming the target: a card with no chief turn
+
+When the officer knows where the work must run, it adds `target` (and
+`repo`):
+
+- `officer_task_handoff{task_id, why, target, repo?}` takes the targets
+  `agent_dispatch` takes, named whole and needing no model:
+  `pod/claude-code`, or `host/<host>/claude` with `repo` (`owner/name`, a
+  repository the owner connected). The target is checked against what the
+  owner has **now** — an unknown host, a host that cannot start that runtime
+  now, a blank (`host/?/claude`), a runtime that needs a model
+  (`host/<host>/opencode`, `pod/gateway`) and a pod kind this server does not
+  enable are each refused in plain words naming the owner's targets, and
+  **nothing else is picked in its place**. A refused target records nothing:
+  the task's one hand-off and the day's 3 are not spent. `repo` without
+  `target` is refused too.
+- With a target, muster does not put the hand-off to the chief. It files the
+  held dispatch and the owner's approval card **directly**, as the chief's
+  `agent_dispatch` on the task would (the same guards: the owner's opt-in,
+  the caps, at most 6 approval cards an hour), with a brief **muster builds
+  from the task**: which officer filed it and why it needs an agent, then the
+  task's title and text. The card says the officer handed it off and shows
+  that brief whole. The hand-off is stamped delivered at once, so the sweep
+  never puts it to the chief; a card muster cannot file (the hourly cap, a
+  repository that is not connected, a task too long for a brief) undoes the
+  hand-off and the officer reads why.
+- **The owner's answer is completed by muster**, with no chief turn and
+  whether or not the chief is running: **Approve and start** — in muster or
+  from the phone — runs `agent_dispatch` again as the chief, with the same
+  arguments rebuilt from the card's hold and the task, so the start is
+  bound to exactly what the card showed (single use, the same `request_key`,
+  every guard of a start). **Change repo** and a clone to choose open their
+  card as for the chief's own request, and their answer is completed the
+  same way. **Don't start** starts nothing and leaves the task on the board.
+  A start muster cannot make (a cap reached since, the opt-in withdrawn)
+  is shown on the card's answer with why; the officer is not told. ⚠ When the
+  card lapses unanswered (24 hours), the lapse note goes to the chief's chat
+  as for any dispatch card.
+- **A changed task is never approved.** If the task's title or text changed
+  since its card was filed, the brief the card shows is no longer what would
+  start: **Approve and start** is refused on every door before it is
+  recorded, the card stays open, and the owner can choose **Don't start**.
+- Without a target everything above (the chief's turn) is unchanged.
+
+##### Approving an officer's task from the phone
+
+The approval card of **any** task a built-in officer
+filed — the chief's own or a hand-off's — is pushed to the owner's paired
+phone with two buttons, **Approve and start** and **Don't start**, each the
+card's own signed answer, confirmed with the phone's step-up key
+([push.md](push.md#paired-phones-payload-v2)). The phone's answer is taken exactly as a
+tap in muster: the chief's card is completed by the chief's next call, a
+hand-off's by muster. Every other approval card — a task nobody's officer
+filed, a team's card, a repository or clone card — still refuses an answer
+from the phone and opens the card, as before.
 
 ### People and outreach
 
