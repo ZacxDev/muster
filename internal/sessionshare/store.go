@@ -159,7 +159,8 @@ func (st *PGStore) Live(ctx context.Context) ([]Share, error) {
 // ListForWindow lists the caller's live links to one window (see Store).
 func (st *PGStore) ListForWindow(ctx context.Context, host, session, window string) ([]Share, error) {
 	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
-		WHERE host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
+		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+		  AND host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
 		ORDER BY created_at DESC, id DESC LIMIT $4`, host, session, window, MaxLivePerWindow)
 	if err != nil {
 		return nil, err
@@ -260,7 +261,6 @@ func (st *PGStore) ByToken(ctx context.Context, token string) (Share, error) {
 	s.Token = token
 	return s, nil
 }
-
 
 // --- full-access links --------------------------------------------------------
 

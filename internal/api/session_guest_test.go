@@ -65,7 +65,8 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 // which read the grants as the person's own and live.
 func TestOnlyTheMirrorGrantGateAimsThroughAGrant(t *testing.T) {
 	assertCallers(t, ".", "ForGrant", []string{"session_guest.go:aimThroughGrants"})
-	assertCallers(t, ".", "aimThroughGrants", []string{"session_guest.go:handleSharedSession", "session_guest.go:mirrorGrantGate", "session_guest.go:sharedWindowKey"})
+	assertCallers(t, ".", "aimThroughGrants", []string{"session_guest.go:handleSharedSession", "session_guest.go:liveGrants", "session_guest.go:mirrorGrantGate", "session_guest.go:sharedWindowKey"})
+	assertCallers(t, ".", "WithShareGrant", []string{"session_guest.go:sharedGrantCtx"})
 }
 
 // TestAGrantIsRefusedTheWholeSendQueue: every /send-queue route the team table

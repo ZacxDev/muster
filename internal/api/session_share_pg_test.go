@@ -112,6 +112,13 @@ func (b *shareBackend) Attach(_ context.Context, session string, _ bool, _, _ ui
 	return &sentinelTerm{r: pr, w: pw}, nil
 }
 
+// add lists session too.
+func (b *shareBackend) add(session string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sessions = append(b.sessions, session)
+}
+
 // drop removes session from the list: its window closes.
 func (b *shareBackend) drop(session string) {
 	b.mu.Lock()
@@ -131,6 +138,8 @@ type shareFix struct {
 	svc      *mirror.Service
 	store    *sessionshare.PGStore
 	backendA *shareBackend
+	// backendB is B's own build-01.
+	backendB *shareBackend
 	// shared is the session A shares; sibling another of A's on the same
 	// host; bSession B's own, on B's own build-01.
 	shared, sibling, bSession string
@@ -166,7 +175,8 @@ func newShareFixWith(t *testing.T, interactive bool) *shareFix {
 	})
 	f.backendA = &shareBackend{sessions: []string{f.shared, f.sibling}, server: fixtureTmuxServer}
 	f.connect(t, w.a.uid, f.backendA, f.shared)
-	f.connect(t, w.b.uid, &shareBackend{sessions: []string{f.bSession}, server: fixtureTmuxServer}, f.bSession)
+	f.backendB = &shareBackend{sessions: []string{f.bSession}, server: fixtureTmuxServer}
+	f.connect(t, w.b.uid, f.backendB, f.bSession)
 	return f
 }
 

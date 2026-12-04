@@ -72,7 +72,7 @@ const (
 	SharedFullNote = "You can watch and type in this session"
 	// SharedReadOnlyHostNote: the session's computer does not take typing
 	// from muster (its host runs without -interactive).
-	SharedReadOnlyHostNote = "This session's computer doesn't accept typing from here, so for now you can only watch it."
+	SharedReadOnlyHostNote = "This session's computer doesn't accept typing from here, so you can't type into it. You can still watch it and answer the questions it asks."
 	// SharedFullWords is what a full-access link lets its first holder do.
 	SharedFullWords = "Only the first person to open this link can watch and type in this session."
 )

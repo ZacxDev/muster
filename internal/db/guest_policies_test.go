@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"sort"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/ZacxDev/muster/internal/db"
 )
 
 // THE GUEST POLICIES (migration 0212; docs/auth.md "Guest accounts"). A guest
@@ -93,8 +96,10 @@ func TestTheGuestPoliciesAreExactlyThese(t *testing.T) {
 //   - shows their grant and no other link;
 //   - refuses every send they would queue, into the granted window too (there
 //     is no queue arm: owner_isolation refuses a row of user 1's);
-//   - shows the asks raised on host-a and not host-b's — and none once the
-//     grant is revoked, or has expired;
+//   - shows the asks raised on host-a and not host-b's ONLY when the request
+//     acts through the grant (muster.grant, db.WithShareGrant) — none
+//     without it, none through another link's id, and none once the grant
+//     is revoked, or has expired;
 //   - refuses every estate insert (an API token, a task).
 //
 // CONTROLS: a PERSON (not a guest) inserting their own API token is admitted,
@@ -105,7 +110,7 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	guest := scanID(f.mig, t, f.pool, `INSERT INTO users (role, kind, display_name) VALUES ('member', 'guest', 'Example Guest') RETURNING id`)
 	grant := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, expires_at, redeemed_at, redeemed_by)
 		VALUES (1, 'host-a', 'work', '@3', '1:1', 'full', $1, 1, now() + interval '1 hour', now(), $2) RETURNING id`, sum("grant"), guest)
-	scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, expires_at)
+	other := scanID(f.mig, t, f.pool, `INSERT INTO session_shares (owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, expires_at)
 		VALUES (1, 'host-a', 'work', '@4', '1:1', 'read', $1, 1, now() + interval '1 hour') RETURNING id`, sum("other"))
 	ask := func(host, conv string) int64 {
 		return scanID(f.mig, t, f.pool, `INSERT INTO attention_asks (owner_id, mirror_host, mirror_session, question, expires_at)
@@ -114,9 +119,12 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	askOne, askTwo := ask("host-a", "conv-one"), ask("host-a", "conv-two")
 	ask("host-b", "conv-three")
 	g := asUser(f.base, guest)
-	ids := func(q string) []int64 {
+	// gg acts THROUGH the grant (db.WithShareGrant), as the shared session's
+	// own page does; g is the same person anywhere else.
+	gg := db.WithShareGrant(g, grant)
+	ids := func(ctx context.Context, q string) []int64 {
 		t.Helper()
-		rows, err := f.pool.Query(g, q)
+		rows, err := f.pool.Query(ctx, q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +138,7 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 		return out
 	}
 
-	if links := ids(`SELECT id FROM session_shares`); len(links) != 1 || links[0] != grant {
+	if links := ids(g, `SELECT id FROM session_shares`); len(links) != 1 || links[0] != grant {
 		t.Errorf("the guest sees links %v; want only their grant %d", links, grant)
 	}
 
@@ -143,8 +151,16 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 		t.Errorf("the guest queues into the granted window: %v; want 42501 (a grant queues nothing)", err)
 	}
 
-	if asks := ids(`SELECT id FROM attention_asks ORDER BY id`); len(asks) != 2 || asks[0] != askOne || asks[1] != askTwo {
-		t.Errorf("the guest sees asks %v; want host-a's %d and %d only", asks, askOne, askTwo)
+	if asks := ids(gg, `SELECT id FROM attention_asks ORDER BY id`); len(asks) != 2 || asks[0] != askOne || asks[1] != askTwo {
+		t.Errorf("through the grant, the guest sees asks %v; want host-a's %d and %d only", asks, askOne, askTwo)
+	}
+	// 🔴 Not through the grant (their own Attention, the MCP tools, any other
+	// reader): none. Nor through a grant id that is not theirs.
+	if asks := ids(g, `SELECT id FROM attention_asks`); len(asks) != 0 {
+		t.Errorf("without acting through the grant, the guest sees asks %v; want none", asks)
+	}
+	if asks := ids(db.WithShareGrant(g, other), `SELECT id FROM attention_asks`); len(asks) != 0 {
+		t.Errorf("through a link that is not theirs, the guest sees asks %v; want none", asks)
 	}
 	var all int
 	if err := f.pool.QueryRow(asUser(f.base, 1), `SELECT count(*) FROM attention_asks WHERE mirror_host IN ('host-a', 'host-b')`).Scan(&all); err != nil || all != 3 {
@@ -164,13 +180,13 @@ func TestAGuestReachesOnlyWhatALiveGrantHandsThem(t *testing.T) {
 	if _, err := f.pool.Exec(f.mig, `UPDATE session_shares SET revoked_at = now() WHERE id = $1`, grant); err != nil {
 		t.Fatal(err)
 	}
-	if asks := ids(`SELECT id FROM attention_asks`); len(asks) != 0 {
+	if asks := ids(gg, `SELECT id FROM attention_asks`); len(asks) != 0 {
 		t.Errorf("the guest sees asks %v after the revoke; want none", asks)
 	}
 	if _, err := f.pool.Exec(f.mig, `UPDATE session_shares SET revoked_at = NULL, created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE id = $1`, grant); err != nil {
 		t.Fatal(err)
 	}
-	if asks := ids(`SELECT id FROM attention_asks`); len(asks) != 0 {
+	if asks := ids(gg, `SELECT id FROM attention_asks`); len(asks) != 0 {
 		t.Errorf("the guest sees asks %v after the expiry; want none", asks)
 	}
 }

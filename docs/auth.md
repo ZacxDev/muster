@@ -749,20 +749,30 @@ password mode has one login, the operator's, so it offers read-only links only.)
 - **What a full-access grant reaches** is decided three times, at the route
   gate, in the mirror plugin and in Postgres:
   - the route gate aims the request at the owner's session through the
-    person's live grants (`mirror.ForGrant`) and only for the window a query
-    names;
+    ONE grant on the window the request names — read from where its handler
+    reads it (a send's form body, a stream's query; `grantRequestWindow`) —
+    and refuses a request that names none (404). That grant must be live and
+    its window still the one it was made on: listed by its host, under the
+    same tmux server (`liveGrants`, the same check a read link gets, so a
+    session recreated under the same name is never reached);
   - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
     reach exactly the windows it names: never another window of that session,
     another session on that host, or the session's "active window";
   - Postgres shows a person their own grants (`session_shares.guest_read`) and
     the questions raised on a host they hold a live grant on
-    (`attention_asks.guest_read`, `guest_answer`). A question names only its
-    host and conversation, not a window, so this arm is per host; muster
-    narrows it to the conversation the granted window shows now. Postgres has
-    no queue arm: a person's row into someone else's session is refused.
+    (`attention_asks.guest_read`, `guest_answer`) — **only when the request
+    acts through that grant** (`muster.grant`, which muster sets on the shared
+    session's own page alone: `db.WithShareGrant`). A member who redeemed a
+    link therefore never sees its owner's questions on their own Attention,
+    through the MCP tools, or anywhere else. A question names only its host
+    and conversation, not a window, so this arm is per host; muster narrows it
+    to the conversation the granted window shows now. Postgres has no queue
+    arm: a person's row into someone else's session is refused.
 - **Typing** is the team operator's path: the person's **own** fresh sign-in
   ("Confirm it's you") in the browser they type from, and a host that runs
-  `-interactive` (on one that does not, the page says they can only watch).
+  `-interactive` (on one that does not, the page says they cannot type there
+  but can still watch it and answer its questions: answering needs no
+  `-interactive`, as on the owner's own Attention).
   Live keys are offered too, on the same terms. A full-access link can be made
   on **any** window, so whoever holds one can type anything into it, as the
   owner can; the Share page says so beside the choice and on the link it
@@ -785,8 +795,12 @@ password mode has one login, the operator's, so it offers read-only links only.)
   answer.
 - **Ending.** A guest's open views and live keys end at once on a revoke, at
   the expiry, and within 10 seconds of the window closing (the same sweep as a
-  read link's). A grant on a window that has closed is dead; a `/clear` or a
-  Claude Code restart in it is not a close.
+  read link's). A grant on a window that has closed — or that its host now
+  lists under another tmux server — is dead; a `/clear` or a Claude Code
+  restart in it is not a close. A grant holds at most 3 open views, as a read
+  link does.
+- **A Share page lists only its owner's links**, even for a person who
+  redeemed someone else's link to a window of the same name.
 
 ## Passkeys
 

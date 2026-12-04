@@ -76,14 +76,19 @@ AS $$
                    WHERE id = nullif(current_setting('muster.uid', true), '')::bigint AND kind = 'guest')
 $$;
 
--- muster_grant_asks: whether muster.uid holds a LIVE full-access grant on
--- one of owner's windows on host p_host (the asks raised there).
+-- muster_grant_asks: whether the request acts THROUGH a live full-access
+-- grant (muster.grant, set only on the shared session's own page: internal/db
+-- WithShareGrant) that muster.uid holds on one of owner's windows on host
+-- p_host (the asks raised there). 🔴 Without muster.grant it is false: a
+-- person who redeemed a grant reads none of its owner's asks on their own
+-- Attention, through the MCP tools, or anywhere else.
 CREATE OR REPLACE FUNCTION public.muster_grant_asks(p_owner bigint, p_host text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog
 AS $$
     SELECT EXISTS (SELECT 1 FROM public.session_shares g
-                   WHERE g.redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint
+                   WHERE g.id = nullif(current_setting('muster.grant', true), '')::bigint
+                     AND g.redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint
                      AND g.kind = 'full' AND g.owner_id = p_owner AND g.host = p_host
                      AND g.revoked_at IS NULL AND g.ended_at IS NULL AND g.expires_at > now())
 $$;
