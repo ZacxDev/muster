@@ -92,8 +92,16 @@ func TestAChatLaneStartsWithAnMCPConfigNamingItsSession(t *testing.T) {
 	if _, kept := cfg.MCPServers["other"]; !kept || len(cfg.MCPServers) != 2 {
 		t.Fatalf("the lane's servers %v; want every user-scope server kept", cfg.MCPServers)
 	}
+	// Its model-request headers (and their secret) are never in argv, which
+	// the supervisor logs: they go in the pane's environment (lanes_llm_env_test.go).
+	for _, a := range argv {
+		if strings.HasPrefix(a, envAnthropicCustomHeaders+"=") || strings.Contains(a, "fixture-lane-secret") {
+			t.Fatalf("a chat lane started %q; its lane headers and secret must not be in argv", argv)
+		}
+	}
 	for _, c := range []struct{ key, v string }{{"agent:chief:webchat:1", ""}, {"job-7", "0"}} {
-		if argv := turn(c.key, c.v); slices.Contains(argv, "--mcp-config") || slices.Contains(argv, "--strict-mcp-config") {
+		argv := turn(c.key, c.v)
+		if slices.Contains(argv, "--mcp-config") || slices.Contains(argv, "--strict-mcp-config") {
 			t.Errorf("X-Muster-CC-MCP-Session %q started %q; only \"1\" may change a lane's MCP servers", c.v, argv)
 		}
 	}

@@ -9,7 +9,8 @@
 // officer's pinned model (the client's is ignored); the officer's spend this
 // UTC day is read from the store and the request refused once it reaches the
 // daily budget; the instance's tokens on its held item are checked against the
-// per-item cap; the request goes upstream with the key attached; the response
+// per-item cap, and the USD the pool has booked on that item over all its
+// holds against the per-item USD cap (max_usd_per_item, when set); the request goes upstream with the key attached; the response
 // is relayed event by event (server-sent events are flushed as each arrives);
 // the usage and cost the provider reported in the stream are booked to the
 // store before the response ends, so the instance's next request sees them;
@@ -118,7 +119,24 @@ type Caller struct {
 	Model            string
 	DailyBudgetUSD   float64
 	MaxTokensPerItem int64
-	Key              string
+	// MaxUSDPerItem caps the USD the pool may book on ONE item, summed over
+	// every hold of it this process has seen (items.itemUSD); 0 is no cap.
+	MaxUSDPerItem float64
+	// EscalateItem, when set, is called ONCE per hold the per-item USD cap
+	// refuses (items.claimEscalation), with the item, the USD booked on it
+	// and the cap: it completes the item escalated as its holder and ends the
+	// hold (internal/api), answering whether it did. A failed one is tried
+	// again on the hold's next refused request. Called with no proxy lock
+	// held, after the refused request has left flight on the hold.
+	EscalateItem func(ctx context.Context, item string, spent, limit float64) bool
+	// ChatLane: the request is an officer CHAT lane's (internal/api verified
+	// its lane secret), not the instance's primary session's. A chat turn
+	// works its chat, never the item the primary holds, so it holds NO item
+	// here: it is neither charged to that item nor refused by the per-item
+	// caps (tokens or USD). The pool's daily budget and its booking apply as
+	// to every request.
+	ChatLane bool
+	Key      string
 	// Unbudgeted: muster enforces NO budget and NO per-item cap for this
 	// caller, and keeps no usage row for it (the store is neither read nor
 	// written); the cap is the key's own provider-side credit limit. Usage is
@@ -405,6 +423,13 @@ func (p *Proxy) Sync(officer, pool string, holding map[int][]string, at time.Tim
 	return p.items.sync(officer, pool, holding, at)
 }
 
+// BudgetSpent is THE rule for whether a budget is spent: spent has reached
+// budget. The proxy refuses a request on it (the pool's daily budget, the
+// item's USD cap), and the wake loop (officers, Observation.LLMOverBudget)
+// stops waking a pool for new work on it, reading the same Store.SpentToday,
+// so the loop never wakes an instance the proxy would refuse.
+func BudgetSpent(spent, budget float64) bool { return spent >= budget }
+
 // Day is the UTC day t falls on, as the store keys it.
 func Day(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()
@@ -558,7 +583,7 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 			return
 		}
 		metrics.OfficerLLMSpentToday.WithLabelValues(c.Officer, c.Pool).Set(spent)
-		if spent >= c.DailyBudgetUSD {
+		if BudgetSpent(spent, c.DailyBudgetUSD) {
 			Refuse(w, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf(
 				"officer %s's %s pool has spent its daily LLM budget ($%.4f of $%.2f, UTC day %s); nothing was sent. "+
 					"Stop here: the item stays queued.", c.Officer, c.Pool, spent, c.DailyBudgetUSD, day.Format("2006-01-02")))
@@ -566,7 +591,10 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 			return
 		}
 		var used int64
-		used, item, fl = p.items.admit(k)
+		var itemUSD float64
+		if !c.ChatLane {
+			used, itemUSD, item, fl = p.items.admit(k, start)
+		}
 		// 🔴 IN FLIGHT ON THE HOLD UNTIL ITS COST IS IN THE METER: book
 		// releases it right after charging it (before the store write and the
 		// stream's tail, which officer_complete may well overtake). This
@@ -583,6 +611,42 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 				"this instance has used %d tokens on item %s, the cap is %d; nothing was sent. Stop here: the item will be "+
 					"handed on when its lease lapses.", used, item, c.MaxTokensPerItem))
 			finish("refused_item_cap", http.StatusBadRequest)
+			return
+		}
+		// 🔴 THE ITEM'S USD CAP COUNTS EVERY HOLD OF THE ITEM, not this one: a
+		// re-claimed item (its lease lapsed, or HQ handed it out again) gets no
+		// fresh allowance. Like the token cap it binds a held item only.
+		//
+		// 🔴 A CAPPED ITEM IS ESCALATED, NOT LEFT TO LAPSE: refused and left
+		// held, it lapses, is claimed again, and every new hold is refused at
+		// once, a loop until midnight frees nothing. So the first refusal of
+		// a hold hands it to Caller.EscalateItem, which completes it escalated
+		// and ends the hold. The request leaves flight first, so the ended
+		// hold's cost is whole (holdWhy).
+		if item != "" && c.MaxUSDPerItem > 0 && BudgetSpent(itemUSD, c.MaxUSDPerItem) {
+			escalated := false
+			if c.EscalateItem != nil && p.items.claimEscalation(k, item) {
+				p.items.done(fl)
+				escalated = c.EscalateItem(context.WithoutCancel(r.Context()), item, itemUSD, c.MaxUSDPerItem)
+				if escalated {
+					// A person has the item now: if they send it back, its
+					// next hold starts from $0, not refused (and escalated
+					// again) on its first request. Only a LANDED escalation
+					// resets it; a failed one keeps the count.
+					p.items.resetItemUSD(k, item)
+				} else {
+					p.items.releaseEscalation(k, item)
+				}
+			}
+			next := "Stop here: the item will be handed on when its lease lapses."
+			if escalated {
+				next = "muster escalated the item to a human and your hold on it has ENDED: do not work, heartbeat or complete it. " +
+					"Stop here and move on to the next item."
+			}
+			Refuse(w, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf(
+				"the %s pool has spent $%.4f on item %s over all its holds, the cap is $%.2f (max_usd_per_item); nothing was sent. %s",
+				c.Pool, itemUSD, item, c.MaxUSDPerItem, next))
+			finish("refused_item_usd_cap", http.StatusBadRequest)
 			return
 		}
 	}
@@ -833,7 +897,7 @@ func (p *Proxy) book(ctx context.Context, c Caller, k instanceKey, item string, 
 		// audit record (Record.Detail), which is where it is read.
 		return
 	}
-	p.items.add(k, item, u.tokens(), cost, estimated)
+	p.items.add(k, item, u.tokens(), cost, estimated, p.now())
 	p.items.done(fl) // charged: no longer in flight (ItemCost)
 	err := p.store.Book(context.WithoutCancel(ctx), Usage{Officer: c.Officer, Pool: c.Pool, Instance: c.Instance, Day: day,
 		Input: rec.Input, Output: rec.Output, CacheRead: rec.CacheRead, CacheWrite: rec.CacheWrite, CostUSD: cost, Estimated: estimated})

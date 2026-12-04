@@ -74,6 +74,10 @@ type Item struct {
 	// a type with no shadow-by-count policy.
 	Payload json.RawMessage `json:"payload,omitempty"`
 	Shadow  *bool           `json:"shadow,omitempty"`
+	// Asks is the item's `asks[]` as HQ serves it on the items list and the
+	// claim answer (SetAsks): the asks made on it, each answered or
+	// withdrawn by the time it is claimable again; absent when none.
+	Asks json.RawMessage `json:"asks,omitempty"`
 }
 
 // costFromRe is HQ's cost source id (civ-hq store/officer_cost.go).
@@ -1332,6 +1336,13 @@ func (s *Server) SetPayload(id string, raw string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.items[id].Payload = json.RawMessage(raw)
+}
+
+// SetAsks sets item id's `asks` (raw JSON array; "" for absent).
+func (s *Server) SetAsks(id string, raw string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[id].Asks = json.RawMessage(raw)
 }
 
 // SetItemShadow sets item id's `shadow` (nil: absent).
