@@ -62,6 +62,9 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /login': { where: 'login', url: '/login', ready: '#muster-password' },
   'GET /mirror/view': { where: 'full', url: 'VIEW', ready: '#mv-log [data-tool-row]' },
   'GET /mirror/terminal': { where: 'full', url: 'TERMINAL', ready: '#mv-input' },
+  // A mirrored session's Share page, and the page its link opens (session_share.go).
+  'GET /session-shares': { where: 'full', url: 'SHARE_PAGE', ready: '#session-share-new' },
+  'GET /w/{token}': { where: 'full', url: 'SHARE_LINK', ready: '#mv-log [data-tool-row]' },
   'GET /agents/{name}/terminal': { where: 'full', url: 'AGENT_TERMINAL', ready: '#term' },
   'GET /invite': { where: 'public', url: '/invite', ready: '#frag-form' },
   'GET /auth/claim': { where: 'public', url: '/auth/claim', ready: '#claim-form' },
@@ -184,6 +187,9 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /mirror/view/successor': 'JSON (the view\'s succession read: its card and where the successor is)',
   'GET /mirror/view/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
   'GET /mirror/view/ws': 'websocket',
+  'GET /w/{token}/ws': 'websocket',
+  'GET /w/{token}/terminal/ws': 'websocket',
+  'GET /w/{token}/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
   'GET /send-queue': 'an htmx partial (the queue list)',
   'GET /attention/items': 'an html partial (the attention list)',
   'GET /attention/badge': 'an htmx partial (the attention count badge)',
@@ -545,6 +551,9 @@ test.describe('the full server', () => {
     return { ctx, page };
   }
 
+  // shareLink is a read link to main (made once, by the first viewport).
+  let shareLink = '';
+
   // A claude-code agent of this spec's own, created stopped through POST
   // /api/agents (lib/seed.ts: the terminal spec's path, which replaced the
   // deleted dispatch sheet), so its terminal page exists.
@@ -568,7 +577,17 @@ test.describe('the full server', () => {
         // main reported as a Claude pane: its sidebar row opens a rendered view.
         await rig.waitListed(page, 'data-mirror-claude');
         if (!ccAgent) ccAgent = await dispatchCC(page);
-        const urls: Record<string, string> = { VIEW: view, TERMINAL: term, AGENT_TERMINAL: `/agents/${ccAgent}/terminal` };
+        // A link to main, made through its Share page's own form, for the page
+        // a link's holder opens.
+        const sharePage = `/session-shares?host=${host}&session=main`;
+        if (!shareLink) {
+          await page.goto(morigin + sharePage);
+          await page.locator('#session-share-new button[type="submit"]').click();
+          const made = page.locator('#session-share-made input[type="text"]');
+          await expect(made, 'the Share page made a link').toHaveCount(1);
+          shareLink = new URL(await made.inputValue(), morigin).pathname;
+        }
+        const urls: Record<string, string> = { VIEW: view, TERMINAL: term, AGENT_TERMINAL: `/agents/${ccAgent}/terminal`, SHARE_PAGE: sharePage, SHARE_LINK: shareLink };
         for (const [route, p] of Object.entries(PAGES)) {
           if (p.where !== 'full') continue;
           const r = await measure(page, morigin + (urls[p.url] ?? p.url), p.ready);

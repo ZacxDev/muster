@@ -523,8 +523,9 @@ for (const vp of [
       await expect(page.locator('#mv-log')).toBeAttached();
       await expect(page.locator('#mv-back'), 'the Rendered view has no Home').toHaveCount(0);
       await expect(page.locator('#mv-menu a[href="/"]'), 'its ⋯ menu has no Home either').toHaveCount(0);
-      // CONTROL: the menu is there, with its entries (the selector above can match).
-      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(3);
+      // CONTROL: the menu is there, with its entries (the selector above can match):
+      // search, the message index, Terminal and Share.
+      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(4);
       // CONTROL: bare home is this window (it was just opened).
       const bare = await page.request.get(origin + '/', { maxRedirects: 0 });
       expect(new URL(bare.headers()['location'], origin).searchParams.get('session'), 'control: bare home is this window').toBe(s);
