@@ -208,9 +208,12 @@ func TestChoosingAMachineStartsTheChiefThere(t *testing.T) {
 // the same row.
 func TestChoosingTheMachineAgainNeverStartsASecondChief(t *testing.T) {
 	r := newHostChiefRig(t)
-	clock := time.Now()
-	r.s.now = func() time.Time { return clock }
-	r.host.Now = func() time.Time { return clock }
+	// A locked clock: a choose's spawn reply is applied on its own goroutine,
+	// which reads s.now after the mirror has seen the spawn, while the test
+	// moves the clock on.
+	clock := &outcomeClock{t: time.Now()}
+	r.s.now = clock.Now
+	r.host.Now = clock.Now
 	rec := r.started(t)
 	spawns := func() int { n, _, _ := r.m.counts(); return n }
 	again := func(want string) {
@@ -237,9 +240,9 @@ func TestChoosingTheMachineAgainNeverStartsASecondChief(t *testing.T) {
 	}
 	// A spawn whose reply has not come: up inside the countdown, down past it.
 	pending, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost)
-	clock = clock.Add(hostPendingCountdown - time.Second)
+	clock.Add(hostPendingCountdown - time.Second)
 	again("chief=hostrunning")
-	clock = clock.Add(2 * time.Second)
+	clock.Add(2 * time.Second)
 	again("chief=hostsaved")
 	<-r.m.spawned
 	// A refused spawn is not up.
