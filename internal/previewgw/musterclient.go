@@ -202,9 +202,29 @@ func ResolveOwner(login string, answers []SelfAnswer) (Self, error) {
 // TeamOwnerPrefix names a team owner on `host-token create`: team:<id>.
 const TeamOwnerPrefix = "team:"
 
-// PurposeView is the only hand-off purpose the session page accepts in this
-// phase (share links, purpose "share", are phase 3).
-const PurposeView = "view"
+// PurposeView is an OWNER's hand-off purpose, and the only one a gateway that
+// predates session shares accepts; PurposeShareView is a session share
+// holder's (plugins.PurposeShareView). The session page takes "view" only
+// with no share and "share_view" only with one (redeemedPurposeOK). (A
+// preview's own share links, phase 3, are not built.)
+const (
+	PurposeView      = "view"
+	PurposeShareView = "share_view"
+)
+
+// redeemedPurposeOK reports whether a redeemed hand-off's purpose and share
+// agree: an owner's code ("view") carries no share, a share's code
+// ("share_view") always does. 🔴 Never "view" with a share attached: that is
+// the shape a gateway that predates shares would read as the owner's.
+func redeemedPurposeOK(h Handoff) bool {
+	switch h.Purpose {
+	case PurposeView:
+		return h.Share == nil
+	case PurposeShareView:
+		return h.Share != nil
+	}
+	return false
+}
 
 // ErrHandoffRefused is Redeem's error when muster will not spend the code:
 // unknown, used, expired or another plugin's (404), or the token cannot
@@ -236,8 +256,8 @@ type HandoffShare struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// CheckShares asks muster which of in.Shares (of token's owner) are live,
-// handing over in's in-use set and events (POST /plugin/v1/shares/check).
+// CheckShares asks muster which of in.Shares (of token's owner) are live
+// (POST /plugin/v1/shares/check). It tells muster nothing else.
 func (m *MusterClient) CheckShares(ctx context.Context, token string, in ShareCheck) (map[int64]bool, error) {
 	body, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Base+"/plugin/v1/shares/check", strings.NewReader(string(body)))

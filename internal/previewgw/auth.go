@@ -46,6 +46,10 @@ const (
 	// minted only for a valid page token, and expired ones are swept on every
 	// mint; a mint past the bound is refused rather than growing the map.
 	maxEntryCodes = 4096
+	// maxEntryCodesPerShare bounds one session share's unspent entry codes.
+	// A share's codes do not count against its owner's maxEntryCodesPerOwner:
+	// a link's holder cannot take the owner's own.
+	maxEntryCodesPerShare = 8
 	// maxEntryCodesPerOwner bounds one owner's unspent entry codes, so one
 	// owner minting codes cannot fill maxEntryCodes and refuse everyone else.
 	maxEntryCodesPerOwner = 64
@@ -86,17 +90,20 @@ func (g *Gateway) mintEntryCodeFor(preview string, owner, share int64) (string, 
 	now := g.clock.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	mine := 0
+	mine, shared := 0, 0
 	for h, c := range g.codes {
 		if !now.Before(c.expires) {
 			delete(g.codes, h)
 			continue
 		}
-		if c.owner == owner {
+		switch {
+		case share != 0 && c.share == share:
+			shared++
+		case share == 0 && c.share == 0 && c.owner == owner:
 			mine++
 		}
 	}
-	if len(g.codes) >= maxEntryCodes || mine >= maxEntryCodesPerOwner {
+	if len(g.codes) >= maxEntryCodes || (share == 0 && mine >= maxEntryCodesPerOwner) || (share != 0 && shared >= maxEntryCodesPerShare) {
 		return "", errTooManyCodes
 	}
 	g.codes[codeHash(code)] = entryCode{preview: preview, owner: owner, share: share, expires: now.Add(EntryCodeTTL)}

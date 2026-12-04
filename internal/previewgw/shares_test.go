@@ -252,3 +252,76 @@ func TestARevokedShareIsCutWithinOneShareEvery(t *testing.T) {
 		t.Errorf("the revoked share is still admitted at the next check, %s after the revoke", ShareEvery)
 	}
 }
+
+// TestTheGatewayTakesAShareOnlyUnderItsOwnPurpose: a redeemed hand-off is a
+// SHARE's only as "share_view" with its share attached, and an owner's only
+// as "view" with none. "view" carrying a share — the shape a gateway that
+// predates shares would read as the owner's — is refused (no page), and so is
+// "share_view" with no share. CONTROLS: each right shape opens its page.
+func TestTheGatewayTakesAShareOnlyUnderItsOwnPurpose(t *testing.T) {
+	e := newGW(t, gwOpts{})
+	exp := e.clock.Now().Add(time.Hour)
+	shareCode := func(purpose string) string {
+		c := e.fm.shareHandoff("mpl_owner1", 1, "alpha", "main", "@1", 48, ShareRead, exp)
+		e.fm.setPurpose(c, purpose)
+		return c
+	}
+	if a := e.enter(t, shareCode(PurposeView), 10); a.status != http.StatusForbidden {
+		t.Errorf("a share's code under purpose view: HTTP %d; want 403", a.status)
+	}
+	bare := e.fm.handoff("mpl_owner1", 1, "alpha", "main", "@1")
+	e.fm.setPurpose(bare, PurposeShareView)
+	if a := e.enter(t, bare, 10); a.status != http.StatusForbidden {
+		t.Errorf("a share_view code with no share: HTTP %d; want 403", a.status)
+	}
+	if a := e.enter(t, shareCode(PurposeShareView), 10); a.status != http.StatusOK {
+		t.Errorf("CONTROL: a share's code under share_view: HTTP %d; want 200", a.status)
+	}
+	if a := e.enter(t, e.fm.handoff("mpl_owner1", 1, "alpha", "main", "@1"), 10); a.status != http.StatusOK {
+		t.Errorf("CONTROL: an owner's code under view: HTTP %d; want 200", a.status)
+	}
+}
+
+// TestAShareCodeIsRefusedByAShareUnawareGateway: the pre-#1240 gateway's
+// whole test of a redeemed hand-off's purpose was h.Purpose != "view" →
+// refuse. A share's code, as muster now mints it, fails that test; an
+// owner's code passes it. (The literal, not PurposeView: that check is frozen
+// in gateways already running.)
+func TestAShareCodeIsRefusedByAShareUnawareGateway(t *testing.T) {
+	oldGatewayRefuses := func(h Handoff) bool { return h.Purpose != "view" }
+	if !oldGatewayRefuses(Handoff{Purpose: PurposeShareView, Share: &HandoffShare{ID: 1, Role: ShareRead}}) {
+		t.Errorf("a share's code passes a share-unaware gateway's purpose check")
+	}
+	if oldGatewayRefuses(Handoff{Purpose: PurposeView}) {
+		t.Errorf("CONTROL: an owner's code fails it")
+	}
+}
+
+// TestAShareHasItsOwnEntryCodeBudget: a share's entry codes are capped per
+// share (maxEntryCodesPerShare) and spend none of its owner's: with the owner
+// one code short of maxEntryCodesPerOwner, the share mints its whole budget,
+// its next is refused, and the owner's last code — and another share's — still
+// mint.
+func TestAShareHasItsOwnEntryCodeBudget(t *testing.T) {
+	e := newGW(t, gwOpts{})
+	_, _, id, _ := e.openedPreview(t) // the owner holds one unspent code already
+	for i := 0; i < maxEntryCodesPerOwner-2; i++ {
+		if _, err := e.g.mintEntryCodeFor(id, 1, 0); err != nil {
+			t.Fatalf("owner code %d: %v", i+1, err)
+		}
+	}
+	for i := 0; i < maxEntryCodesPerShare; i++ {
+		if _, err := e.g.mintEntryCodeFor(id, 1, 49); err != nil {
+			t.Fatalf("share code %d: %v", i+1, err)
+		}
+	}
+	if _, err := e.g.mintEntryCodeFor(id, 1, 49); err == nil {
+		t.Errorf("a share's code past maxEntryCodesPerShare was minted")
+	}
+	if _, err := e.g.mintEntryCodeFor(id, 1, 0); err != nil {
+		t.Errorf("the owner's last own code after the share minted its budget: %v", err)
+	}
+	if _, err := e.g.mintEntryCodeFor(id, 1, 50); err != nil {
+		t.Errorf("another share's code: %v", err)
+	}
+}

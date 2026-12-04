@@ -61,7 +61,15 @@ func (f *fakeMuster) shareHandoff(token string, owner int64, host, session, wind
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.handoffs[code].body["share"] = map[string]any{"id": id, "role": role, "expires_at": exp.UTC().Format(time.RFC3339)}
+	f.handoffs[code].body["purpose"] = PurposeShareView
 	return code
+}
+
+// setPurpose rewrites code's purpose (a malformed muster, or an older one).
+func (f *fakeMuster) setPurpose(code, purpose string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handoffs[code].body["purpose"] = purpose
 }
 
 // killShare makes the fake answer share id not live from now on.

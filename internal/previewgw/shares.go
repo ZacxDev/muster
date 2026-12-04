@@ -80,8 +80,10 @@ type shareState struct {
 	cancel                context.CancelCauseFunc
 }
 
-// admitShareLocked records share id (from a redeemed hand-off) or refreshes
-// its expiry; false for one already dead or past its expiry.
+// admitShareLocked records share id (from a redeemed hand-off), or finds it
+// already recorded for this owner and window; false for one already dead,
+// past its expiry, or recorded for another owner or window. An already
+// recorded share keeps the expiry it was first admitted with.
 func (g *Gateway) admitShareLocked(id, owner int64, host, session, window, role string, expires, now time.Time) bool {
 	if id <= 0 || (role != ShareRead && role != ShareFull) || !now.Before(expires) {
 		return false

@@ -1,8 +1,12 @@
 package previewgw
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +41,25 @@ func TestTheShareRoutesAreExactlyThese(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("shareReachable is %v; want %v", got, want)
 	}
+	// 🔴 THE LEDGER IS TIED TO THE HANDLERS: every path w.'s handler
+	// switches on, and every path p-'s compares against, must be one the
+	// ledger decides (or w.'s "/" notice, which takes no claim). A route
+	// added to either handler and not here turns this red.
+	ledgerPaths := map[string]bool{}
+	for k := range shareReachable {
+		host, path, _ := strings.Cut(strings.SplitN(k, " ", 2)[1], "/")
+		ledgerPaths[host+"/"+path] = true
+	}
+	for _, p := range handlerPaths(t, "session.go", "webHandler") {
+		if p != "/" && !ledgerPaths["w./"+strings.TrimPrefix(p, "/")] {
+			t.Errorf("w.'s handler serves %s, which the share ledger does not decide", p)
+		}
+	}
+	for _, p := range handlerPaths(t, "auth.go", "previewHandler") {
+		if !ledgerPaths["p-./"+strings.TrimPrefix(p, "/")] {
+			t.Errorf("p-'s handler serves %s, which the share ledger does not decide", p)
+		}
+	}
 	e := newGW(t, gwOpts{})
 	e.hostWithOffers(t, wire.Listener{Port: 5173, Process: "vite", Window: "@1"})
 	tok := e.shareSession(t, "@1", 46, ShareRead, e.clock.Now().Add(time.Hour))
@@ -48,4 +71,70 @@ func TestTheShareRoutesAreExactlyThese(t *testing.T) {
 	if a := e.do(t, http.MethodGet, webHost(), listPath, bearer(tok), ""); a.status != http.StatusOK {
 		t.Errorf("CONTROL: the share's list: HTTP %d", a.status)
 	}
+}
+
+// handlerPaths is every path fn (in file) routes on: the cases of a switch on
+// r.URL.Path, and the right side of an r.URL.Path == comparison — each a
+// string literal or one of the gateway's path constants. Anything else fails
+// the test (a route this reading cannot see is a route the ledger misses).
+func handlerPaths(t *testing.T, file, fn string) []string {
+	t.Helper()
+	consts := map[string]string{"enterPath": enterPath, "listPath": listPath, "openPath": openPath, "closePath": closePath, "checkPath": checkPath}
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isPath := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Path" {
+			return false
+		}
+		u, ok := sel.X.(*ast.SelectorExpr)
+		return ok && u.Sel.Name == "URL"
+	}
+	value := func(e ast.Expr) string {
+		switch v := e.(type) {
+		case *ast.BasicLit:
+			s, err := strconv.Unquote(v.Value)
+			if err == nil {
+				return s
+			}
+		case *ast.Ident:
+			if s, ok := consts[v.Name]; ok {
+				return s
+			}
+		}
+		t.Fatalf("%s routes on %#v, which this ledger cannot read: name it in handlerPaths' constants", fn, e)
+		return ""
+	}
+	var out []string
+	found := false
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != fn {
+			continue
+		}
+		found = true
+		ast.Inspect(fd, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SwitchStmt:
+				if x.Tag != nil && isPath(x.Tag) {
+					for _, c := range x.Body.List {
+						for _, e := range c.(*ast.CaseClause).List {
+							out = append(out, value(e))
+						}
+					}
+				}
+			case *ast.BinaryExpr:
+				if x.Op == token.EQL && isPath(x.X) {
+					out = append(out, value(x.Y))
+				}
+			}
+			return true
+		})
+	}
+	if !found || len(out) == 0 {
+		t.Fatalf("found no routes in %s's %s: the reading sees nothing", file, fn)
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -125,7 +128,7 @@ func TestASharePreviewHandOffCarriesItsShare(t *testing.T) {
 		t.Errorf("the hand-off's audit row: via %q detail %s; want session-link, the plugin, no guest", via, detail)
 	}
 
-	other, err := f.store.Create(ownerCtx(w.b.uid), sessionshare.Target{Host: "build-01", Session: f.bSession}, sessionshare.KindRead, time.Hour)
+	other, err := f.store.Create(ownerCtx(w.b.uid), sessionshare.Target{Host: "build-01", Session: f.bSession, TmuxServer: fixtureTmuxServer}, sessionshare.KindRead, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,5 +174,139 @@ func TestASharePreviewHandOffCarriesItsShare(t *testing.T) {
 	rec := f.pluginCall("/plugin/v1/handoffs/redeem", ptok, `{"code":"`+ownCode+`"}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"share"`) {
 		t.Errorf("CONTROL: A's own redeem: %d %s; want no share", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAShareCodeHasItsOwnPurposeAndBudget: a read link's hand-off redeems
+// with purpose "share_view" — not "view", so a gateway that predates shares
+// (h.Purpose != "view" → refuse) refuses it — and an owner's with "view" and no
+// share. The database holds the pairing: a "view" row carrying a share, and a
+// "share_view" row without one, are both refused. And a link's holder spends
+// the share's own mint budget (plugins.HandoffMintsPerSharePerMinute), never
+// the owner's: past it the holder gets 429 while the owner still mints.
+func TestAShareCodeHasItsOwnPurposeAndBudget(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	f.withPreviews(t)
+	pid, ptok := viewerPluginFor(t, w, w.a.uid)
+	tok := f.makeLink(t, w.a.uid, f.shared, "1h")
+	id := f.linkID(t, tok)
+	mint := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", sessionshare.Path(tok)+"/preview-handoff", strings.NewReader(`{"plugin":`+strconv.FormatInt(pid, 10)+`}`))
+		r.Host = "muster.test"
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		w.h.ServeHTTP(rec, r)
+		return rec
+	}
+	red := f.pluginCall("/plugin/v1/handoffs/redeem", ptok, `{"code":"`+shareCodeOf(t, mint())+`"}`)
+	var h plugins.Handoff
+	if err := json.Unmarshal(red.Body.Bytes(), &h); red.Code != http.StatusOK || err != nil {
+		t.Fatalf("redeem: %d %s", red.Code, red.Body.String())
+	}
+	if h.Purpose != plugins.PurposeShareView || h.Share == nil || h.Share.ID != id {
+		t.Errorf("a share's redeemed code: purpose %q share %+v; want share_view with share %d", h.Purpose, h.Share, id)
+	}
+	if h.Purpose == "view" {
+		t.Errorf("🔴 a share's code redeems as purpose view: a gateway that predates shares reads it as the owner's")
+	}
+	ownCode, _, err := w.srv.ext.Plugins.MintHandoff(ownerCtx(w.a.uid), pid, plugins.HandoffIn{
+		Target: plugins.HandoffTarget{Mirror: &plugins.MirrorTarget{Host: "build-01", Session: f.sibling}}, Origins: w.srv.ext.PluginOrigins}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own plugins.Handoff
+	rec := f.pluginCall("/plugin/v1/handoffs/redeem", ptok, `{"code":"`+ownCode+`"}`)
+	if err := json.Unmarshal(rec.Body.Bytes(), &own); err != nil || own.Purpose != plugins.PurposeView || own.Share != nil {
+		t.Errorf("CONTROL: the owner's code: %+v (%v); want view, no share", own, err)
+	}
+	ownMint := func() error {
+		_, _, err := w.srv.ext.Plugins.MintHandoff(ownerCtx(w.a.uid), pid, plugins.HandoffIn{
+			Target: plugins.HandoffTarget{Mirror: &plugins.MirrorTarget{Host: "build-01", Session: f.sibling}}, Origins: w.srv.ext.PluginOrigins}, time.Now())
+		return err
+	}
+	// The owner is brought to one short of their own budget (one mint above):
+	// if a share's mints spent it, their last would then be refused below.
+	for i := 2; i < plugins.HandoffMintsPerMinute; i++ {
+		if err := ownMint(); err != nil {
+			t.Fatalf("owner mint %d: %v", i, err)
+		}
+	}
+	// The share's own budget: one mint above, so HandoffMintsPerSharePerMinute-1
+	// more pass and the next is 429.
+	for i := 1; i < plugins.HandoffMintsPerSharePerMinute; i++ {
+		if rec := mint(); rec.Code != http.StatusOK {
+			t.Fatalf("share mint %d: %d %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := mint(); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("the share's mint past its budget: %d; want 429", rec.Code)
+	}
+	if err := ownMint(); err != nil {
+		t.Errorf("the owner's last own mint after the share's budget ran out: %v", err)
+	}
+	if err := ownMint(); err == nil {
+		t.Errorf("CONTROL: the owner's mint past their own budget was not refused")
+	}
+	// The database's own pairing.
+	n := 0
+	insert := func(purpose string, share any) error {
+		n++
+		_, err := w.pool.Exec(w.sys, `INSERT INTO plugin_handoffs (owner_id, plugin_id, code_hash, target, purpose, stepped_up, minted_at, expires_at, share_id, share_role)
+			VALUES ($1, $2, encode(sha256(convert_to($3, 'UTF8')), 'hex'), '{"mirror":{"host":"build-01","session":"s","window":""}}', $4, false, now(), now() + interval '1 minute', $5,
+			        CASE WHEN $5::bigint IS NULL THEN NULL ELSE 'read' END)`, w.a.uid, pid, purpose+w.suffix+strconv.Itoa(n), purpose, share)
+		return err
+	}
+	pairRefused := func(err error) bool {
+		var pg *pgconn.PgError
+		return errors.As(err, &pg) && pg.Code == "23514" && pg.ConstraintName == "plugin_handoffs_share_purpose"
+	}
+	if err := insert(plugins.PurposeView, id); !pairRefused(err) {
+		t.Errorf("a view row carrying a share: %v; want plugin_handoffs_share_purpose to refuse it", err)
+	}
+	if err := insert(plugins.PurposeShareView, nil); !pairRefused(err) {
+		t.Errorf("a share_view row with no share: %v; want plugin_handoffs_share_purpose to refuse it", err)
+	}
+	// CONTROLS: the two right shapes are stored by the same statement.
+	if err := insert(plugins.PurposeView, nil); err != nil {
+		t.Errorf("CONTROL: a view row with no share: %v", err)
+	}
+	if err := insert(plugins.PurposeShareView, id); err != nil {
+		t.Errorf("CONTROL: a share_view row with its share: %v", err)
+	}
+}
+
+// TestASharedPreviewHandOffRefusesAGrantWhoseTmuxRestarted: a guest's grant
+// on A's conv/@1; tmux restarts there (a new server, the same session name and
+// @1). With the hub's nudge switched off, the guest's preview hand-off is
+// refused 404 — the same liveness rule the grant's other routes use
+// (grantOfRequest → liveGrants). CONTROL: before the restart it mints.
+func TestASharedPreviewHandOffRefusesAGrantWhoseTmuxRestarted(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	f.withPreviews(t)
+	pid, _ := viewerPluginFor(t, w, w.a.uid)
+	wb := &windowBackend{gen: "conv-one", open: true, server: "700:1790000007"}
+	_, server, _ := f.connectWindowHost(t, w.a.uid, "build-10", wb)
+	guest := scanGuest(t, w, "Preview Guest "+w.suffix)
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-10", Session: "conv", Window: "@1", TmuxServer: "700:1790000007"}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := f.store.Redeem(context.Background(), l.Token, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mint := func() int {
+		return w.do(w.h, "POST", sharedSessionPath(grant.ID)+"/preview-handoff", `{"plugin":`+strconv.FormatInt(pid, 10)+`}`, cred{sessionUser: guest}).Code
+	}
+	if code := mint(); code != http.StatusOK {
+		t.Fatalf("CONTROL: the guest's hand-off before the restart: %d", code)
+	}
+	f.svc.SetNotify(func(int64) {})
+	wb.setServer("800:1790000008")
+	shareWaitFor(t, "the hub to see the new tmux server", 5*time.Second, func() bool { return server() == "800:1790000008" })
+	if code := mint(); code != http.StatusNotFound {
+		t.Errorf("the guest's hand-off after the restart: %d; want 404", code)
 	}
 }

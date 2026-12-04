@@ -246,7 +246,7 @@ func (g *Gateway) enter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := h.Target.Mirror
-	if h.OwnerID != owner || h.Purpose != PurposeView || m == nil || m.Host == "" || m.Window == "" ||
+	if h.OwnerID != owner || !redeemedPurposeOK(h) || m == nil || m.Host == "" || m.Window == "" ||
 		len(m.Window) > maxWindow || len(m.Session) > maxSession {
 		g.log.Warn("hand-off refused after redeem", "plugin", pid, "purpose", h.Purpose)
 		g.openFromMuster(w, http.StatusForbidden)

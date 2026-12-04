@@ -34,6 +34,17 @@ const (
 	// (HandoffTarget.purpose), never anything a request says.
 	PurposeView = "view"
 	PurposeApp  = "app"
+	// PurposeShareView is the purpose of a code minted for a session SHARE's
+	// holder (MintShareHandoff), never an owner's. 🔴 ITS OWN PURPOSE, NOT
+	// "view": a gateway that predates shares accepts only "view" and would
+	// read a share code as the OWNER's (its page, its offers, its 8-hour owner
+	// cookie); this purpose is one it refuses outright. A share code always
+	// carries its share, and an owner's code never does (0213's CHECK).
+	PurposeShareView = "share_view"
+	// HandoffMintsPerSharePerMinute is how many codes one session share may
+	// mint in a minute. A share's mints do not count against its owner's
+	// HandoffMintsPerMinute: a link's holder cannot spend the owner's own.
+	HandoffMintsPerSharePerMinute = 10
 	// handoffKeep is the age past which a mint deletes its owner's rows. It is
 	// not a retention period: there is no background reaper, so an owner's
 	// older rows stay until that owner's NEXT mint.
@@ -41,7 +52,7 @@ const (
 )
 
 // ErrHandoffRateLimited: the owner minted HandoffMintsPerMinute codes in the
-// last minute.
+// last minute, or a share HandoffMintsPerSharePerMinute.
 var ErrHandoffRateLimited = errors.New("plugins: too many hand-offs this minute")
 
 // ErrViewerOriginRetired: the plugin's stored origin and entry URL no longer
@@ -243,12 +254,23 @@ type handoffRow struct {
 // by the caller's row lock; mints racing on two plugins can exceed the cap by
 // at most one per plugin.
 func insertHandoff(ctx context.Context, tx pgx.Tx, minter int64, h handoffRow, now time.Time) error {
+	// The owner's own mints and each share's are counted apart: a share's
+	// holder spends only that share's budget.
 	var recent int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM plugin_handoffs WHERE owner_id = $1 AND minted_at > $2`,
-		minter, now.Add(-time.Minute)).Scan(&recent); err != nil {
+	limit := HandoffMintsPerMinute
+	var err error
+	if h.share != nil {
+		limit = HandoffMintsPerSharePerMinute
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM plugin_handoffs WHERE owner_id = $1 AND share_id = $2 AND minted_at > $3`,
+			minter, h.share.ID, now.Add(-time.Minute)).Scan(&recent)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM plugin_handoffs WHERE owner_id = $1 AND share_id IS NULL AND minted_at > $2`,
+			minter, now.Add(-time.Minute)).Scan(&recent)
+	}
+	if err != nil {
 		return err
 	}
-	if recent >= HandoffMintsPerMinute {
+	if recent >= limit {
 		return ErrHandoffRateLimited
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM plugin_handoffs WHERE owner_id = $1 AND minted_at < $2`,
@@ -260,18 +282,19 @@ func insertHandoff(ctx context.Context, tx pgx.Tx, minter int64, h handoffRow, n
 	if h.share != nil {
 		shareID, shareRole = &h.share.ID, &h.share.Role
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO plugin_handoffs (owner_id, plugin_id, server_plugin_id, code_hash, target, purpose, stepped_up,
+	_, err = tx.Exec(ctx, `INSERT INTO plugin_handoffs (owner_id, plugin_id, server_plugin_id, code_hash, target, purpose, stepped_up,
 			minted_at, expires_at, signed_in_at, share_id, share_role)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		minter, h.plugin, h.server, HashToken(h.code), h.target, h.purpose, h.steppedUp, now, now.Add(HandoffTTL), h.signedInAt, shareID, shareRole)
 	return err
 }
 
-// MintShareHandoff mints a VIEW code for a session share's holder (in.Share
-// set, in.Target the share's window): on owner's live viewer plugin pluginID,
-// owned by owner, under the system scope — the holder is anonymous, or a guest
-// who owns nothing — after the caller read the share live and as owner's. The
-// owner's mint cap applies (insertHandoff).
+// MintShareHandoff mints a SHARE code (PurposeShareView) for a session share's
+// holder (in.Share set, in.Target the share's window): on owner's live viewer
+// plugin pluginID, owned by owner, under the system scope — the holder is
+// anonymous, or a guest who owns nothing — after the caller read the share
+// live and as owner's. The share's own mint cap applies
+// (HandoffMintsPerSharePerMinute, insertHandoff), not the owner's.
 func (s *PGStore) MintShareHandoff(ctx context.Context, owner, pluginID int64, in HandoffIn, now time.Time) (string, Plugin, error) {
 	if in.Share == nil || in.Target.Mirror == nil || owner <= 0 || (in.Share.Role != "read" && in.Share.Role != "full") {
 		return "", Plugin{}, ErrNotFound
@@ -307,7 +330,7 @@ func (s *PGStore) MintShareHandoff(ctx context.Context, owner, pluginID int64, i
 		if _, err := ValidViewerLink(in.Origins, *p.Origin, *p.EntryURL); err != nil {
 			return ErrViewerOriginRetired
 		}
-		return insertHandoff(ctx, tx, owner, handoffRow{plugin: &p.ID, code: code, target: target, purpose: purpose,
+		return insertHandoff(ctx, tx, owner, handoffRow{plugin: &p.ID, code: code, target: target, purpose: PurposeShareView,
 			share: &HandoffShare{ID: in.Share.ID, Role: in.Share.Role}}, now)
 	})
 	if err != nil {
@@ -341,6 +364,11 @@ func (s *PGStore) RedeemHandoff(ctx context.Context, pluginID int64, code string
 		return Handoff{}, err
 	}
 	h.MintedAt = h.MintedAt.UTC() // the wire says UTC, whatever the connection's zone
+	if (shareID != nil) != (h.Purpose == PurposeShareView) {
+		// 0213's CHECK keeps the two together; a row that is not is spent
+		// and refused.
+		return Handoff{}, ErrNotFound
+	}
 	if shareID != nil {
 		// A session share's code admits only while its share is live: read as
 		// the owner (the plugin's principal); its expiry goes to the gateway,

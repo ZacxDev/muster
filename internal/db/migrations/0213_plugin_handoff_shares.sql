@@ -22,6 +22,7 @@
 -- columns, and a share's unredeemed code would then redeem as the owner's —
 -- so delete those first):
 --   DELETE FROM public.plugin_handoffs WHERE share_id IS NOT NULL;
+--   ALTER TABLE public.plugin_handoffs DROP CONSTRAINT IF EXISTS plugin_handoffs_share_purpose;
 --   ALTER TABLE public.plugin_handoffs DROP CONSTRAINT IF EXISTS plugin_handoffs_share_pair;
 --   ALTER TABLE public.plugin_handoffs DROP COLUMN IF EXISTS share_role;
 --   ALTER TABLE public.plugin_handoffs DROP COLUMN IF EXISTS share_id;
@@ -36,4 +37,11 @@ ALTER TABLE public.plugin_handoffs DROP CONSTRAINT IF EXISTS plugin_handoffs_sha
 ALTER TABLE public.plugin_handoffs ADD CONSTRAINT plugin_handoffs_share_pair CHECK (
     (share_id IS NULL AND share_role IS NULL)
     OR (share_id IS NOT NULL AND share_role IN ('read', 'full'))
+);
+-- 🔴 A share's code has its OWN purpose, 'share_view', and an owner's code
+-- never carries a share: a gateway that predates shares accepts only 'view',
+-- so it refuses a share's code rather than reading it as the owner's.
+ALTER TABLE public.plugin_handoffs DROP CONSTRAINT IF EXISTS plugin_handoffs_share_purpose;
+ALTER TABLE public.plugin_handoffs ADD CONSTRAINT plugin_handoffs_share_purpose CHECK (
+    (share_id IS NULL) = (purpose <> 'share_view')
 );

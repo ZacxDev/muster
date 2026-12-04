@@ -224,7 +224,23 @@ How it works:
   owner's plugin (`POST /w/<token>/preview-handoff`, or
   `/shared/<id>/preview-handoff` for a guest) whose redeem answers, beside the
   window, `"share": {"id", "role", "expires_at"}` (migration 0213). A code
-  whose share has stopped working redeems to nothing (404).
+  whose share has stopped working — expired, revoked, or its window closed
+  or now under another tmux server, the one liveness rule every share door
+  uses — redeems to nothing (404), and the guest's mint is refused 404.
+- **🔴 A share's code has its own purpose, `share_view`, never `view`.** A
+  gateway that predates shares accepts only `view`, and would read a share's
+  code as the owner's (the owner's offers, Open, Close, and an 8-hour owner
+  cookie that outlives a revoke); `share_view` is one it refuses outright. The
+  new gateway takes `view` only with no share attached and `share_view` only
+  with one. The database keeps the two together (a CHECK on
+  `plugin_handoffs`).
+- **Budgets of their own.** A link's holder spends the share's budget, never
+  the owner's: 10 hand-offs a minute per share
+  (`HandoffMintsPerSharePerMinute`; the owner's own 60 a minute are counted
+  apart), and on the gateway 8 unspent entry codes per share
+  (`maxEntryCodesPerShare`), apart from the owner's 64. muster writes one audit
+  row per hand-off, so the share's budget also bounds what a holder can add to
+  the owner's audit log (10 rows a minute).
 - **The gateway's cookie for a share** is `__Host-mpss`, its own name and
   signing kind (`__Host-mps` stays reserved for phase 3's preview share
   links),
@@ -262,7 +278,10 @@ How it works:
   your cookie is the owner cookie as before.
 
 The gateway needs no new setting, file or restart for this beyond running a
-build that has it: its existing plugin token pulls the new route.
+build that has it: its existing plugin token pulls the new route. **Until it
+runs one**, a share's preview does not open (an older gateway refuses the
+`share_view` code: "Open this from muster"); the owner's own previews are
+unaffected.
 
 ## How it is built
 
