@@ -823,6 +823,11 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
 type config struct {
 	Port     int
 	Database string
+	// NoMigrate makes buildApp CHECK the schema (db.CheckCurrent) instead of
+	// migrating it. Never read from the environment: only `muster server
+	// demo-seed ask` sets it (demoseed_cmd.go), a second process that must not
+	// move the schema under the running server.
+	NoMigrate bool
 	// DatabaseFallback is DATABASE_URL_FILE's URL when DATABASE_URL is set as
 	// well (databaseFallback, main): tried with its credentials only when
 	// Postgres refuses Database's login (connectDatabase). "" for none.

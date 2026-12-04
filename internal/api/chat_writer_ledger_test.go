@@ -26,6 +26,7 @@ const (
 	chatTaskEvent     = "a task event (a routed task, a merged or closed PR)"
 	chatAgentSent     = "an agent's or muster's own turn (a kickoff, a job, an officer, a route's note)"
 	chatE2ESeed       = "e2e fixture rows (the e2e seeders; never built into the server)"
+	chatDemoSeed      = "a public demo's invented transcript (muster server demo-seed): written by the seeder, typed by nobody"
 	chatTerminalTyped = "a turn typed into an opencode chat's Terminal (its TUI), read back from ccd: it never passed muster's signed-in chat doors, so it carries no typer"
 	// chatTyperView is NOT a writer: the one place a stored row's typer is
 	// copied onto the transcript's line (ui.ChatLine.TypedBy), from which a
@@ -105,6 +106,9 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`e2e/mkchat/main.go appendMessages → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
 		`e2e/mkchat/main.go createThreads → AddChatMessage(role not a literal: m, TypedBy -)`:  chatE2ESeed,
 		`e2e/seed/main.go run → AddChatMessage(role not a literal: m, TypedBy -)`:              chatE2ESeed,
+		// The public demo's seed (internal/demoseed): a seeded agent's
+		// invented transcript, its rows from the seeder's own content.
+		`internal/demoseed/demoseed.go (*Seeder).seedUser → AddChatMessage(role not a literal: m, TypedBy -)`: chatDemoSeed,
 		// The transcript's view of a row's typer: a copy, never a write.
 		chatTyperViewSite: chatTyperView,
 		// The SQL: the insert (NULL unless a user row has a typer) and the reads —
