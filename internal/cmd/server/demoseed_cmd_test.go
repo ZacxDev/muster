@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,11 +11,14 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/db"
@@ -86,7 +90,62 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("demoSeedTools: %v", err)
 	}
-	s.Tools = run
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	// The owner answers each question as soon as it is open, as the Asks page
+	// would; ask, waiting as each question's agent, must READ the answer
+	// before the server's own delivery (attentionDeliveryGrace after the
+	// answer) would mark it undeliverable on a demo with no agent gateway.
+	var answeredMu sync.Mutex
+	answered := map[int64]time.Time{}
+	answer := func(id, owner int64) error {
+		role := authz.RoleMember
+		if owner == 1 {
+			role = authz.RoleAdmin
+		}
+		as := authz.WithPrincipal(ctx, authz.Principal{UserID: owner, Role: role, Via: authz.ViaSession})
+		if _, err := attention.NewPG(pool).Answer(as, id, "Fix them here"); err != nil {
+			return fmt.Errorf("answer %d: %w", id, err)
+		}
+		answeredMu.Lock()
+		answered[id] = time.Now()
+		answeredMu.Unlock()
+		return nil
+	}
+	// The FIRST question raised is answered the moment its attention_ask
+	// returns, so it is answered before ask has raised the next one and before
+	// its watch begins: an answer that lands before the agent waits must still
+	// be read by it. The second is answered by the loop below, whenever it is
+	// seen open.
+	var first atomic.Bool
+	firstAnswered := make(chan struct{})
+	s.Tools = func(ctx context.Context, ag agents.Agent) (func(name, args string) string, bool) {
+		dispatch, ok := run(ctx, ag)
+		if !ok {
+			return dispatch, ok
+		}
+		return func(name, args string) string {
+			out := dispatch(name, args)
+			if name != "attention_ask" || !first.CompareAndSwap(false, true) {
+				return out
+			}
+			defer close(firstAnswered)
+			var res struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(out), &res); err != nil || res.ID == 0 {
+				t.Errorf("attention_ask returned no id: %s", out)
+				return out
+			}
+			if err := answer(res.ID, ag.OwnerID); err != nil {
+				t.Error(err)
+			}
+			return out
+		}, true
+	}
 	s.Watch = true
 	var out bytes.Buffer
 	s.Out = &out
@@ -100,17 +159,15 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 		asked <- result{n, err}
 	}()
 
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
+	// The loop starts once the first question is answered, so it never races
+	// the wrapper above for the same question.
+	select {
+	case <-firstAnswered:
+	case <-time.After(time.Minute):
+		t.Fatal("no question was raised within a minute")
 	}
-	defer conn.Close(ctx)
-	// The owner answers each question as soon as it is open, as the Asks page
-	// would; ask, waiting as each question's agent, must READ the answer
-	// before the server's own delivery (attentionDeliveryGrace after the
-	// answer) would mark it undeliverable on a demo with no agent gateway.
-	answered := map[int64]time.Time{}
-	for deadline := time.Now().Add(time.Minute); len(answered) < 2 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+	nAnswered := func() int { answeredMu.Lock(); defer answeredMu.Unlock(); return len(answered) }
+	for deadline := time.Now().Add(time.Minute); nAnswered() < 2 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		rows, err := conn.Query(ctx, `SELECT id, owner_id FROM attention_asks WHERE status = 'open' AND owner_id IN (1, 7)`)
 		if err != nil {
 			t.Fatal(err)
@@ -124,15 +181,9 @@ func TestDemoSeedAskRaisesQuestionsInProcessWithNoConnectorStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, q := range qs {
-			role := authz.RoleMember
-			if q.owner == 1 {
-				role = authz.RoleAdmin
+			if err := answer(q.id, q.owner); err != nil {
+				t.Fatal(err)
 			}
-			as := authz.WithPrincipal(ctx, authz.Principal{UserID: q.owner, Role: role, Via: authz.ViaSession})
-			if _, err := attention.NewPG(pool).Answer(as, q.id, "Fix them here"); err != nil {
-				t.Fatalf("answer %d: %v", q.id, err)
-			}
-			answered[q.id] = time.Now()
 		}
 	}
 	var r result

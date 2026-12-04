@@ -53,7 +53,9 @@ gateway…". So while a question is open, `ask` keeps its agent waiting for the
 answer (`attention_wait`, the same tool a real agent blocks on). The server
 waits a few seconds before it delivers an answer, for exactly such a waiter,
 so the agent reads it first and the answer is recorded as read: the card says
-"Read by the session" and "<agent> read it while waiting for it". This holds
+"Read by the session" and "<agent> read it while waiting for it". A question
+answered while the run is still asking other people is read the same way, as
+soon as the run starts waiting. This holds
 while the `ask` run that watches the question is alive. If that run is killed
 before the question is answered or expires, an answer given afterwards shows
 the "Not delivered" note; the next `ask` run watches every open demo question
