@@ -188,6 +188,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// approved content sets (content_sets.go): the set's own plugin READS an
 	// entry's bound media to upload them to its draft; it never binds them
 	mux.HandleFunc("GET "+pluginAPIPrefix+"/content-entries/{id}/media/{n}", s.requirePluginToken(s.handlePluginContentMedia, plugins.CapDraftChecks))
+	// A task's file as an officer draft's medium (officer_task_media.go).
+	mux.HandleFunc("GET "+pluginAPIPrefix+"/drafts/{id}/task-media/{task}/{attachment}", s.requirePluginToken(s.handlePluginTaskMedia, plugins.CapDraftChecks))
 	// Deterministic upstream notices → one task per external key (plugin_tasks.go).
 	// messages OR tasks: the one route a tasks token opens (but /self).
 	mux.HandleFunc("POST "+pluginTasksPath, s.requirePluginToken(s.handlePluginTask, pluginCapFilesTasks))
@@ -339,25 +341,26 @@ func (s *Server) refusePluginTokenElsewhere(w http.ResponseWriter, r *http.Reque
 // routes take no token and are not here. TestATeamPluginTokenIsServedOnlyRedeemAndSelf
 // pins this table to routes.golden, failing when it grows or shrinks.
 var teamPluginRoutes = map[string]bool{
-	"POST /plugin/v1/handoffs/redeem":               true,
-	"GET /plugin/v1/self":                           true,
-	"PUT /plugin/v1/chief/instructions":             false,
-	"GET /plugin/v1/drafts/checks":                  false,
-	"GET /plugin/v1/tasks":                          false,
-	"POST /plugin/v1/drafts/claim":                  false,
-	"POST /plugin/v1/drafts/{id}/check":             false,
-	"POST /plugin/v1/drafts/{id}/media":             false,
-	"GET /plugin/v1/content-entries/{id}/media/{n}": false,
-	"POST /plugin/v1/drafts/{id}/renew":             false,
-	"POST /plugin/v1/drafts/{id}/result":            false,
-	"POST /plugin/v1/messages":                      false,
-	"POST /plugin/v1/messages/{id}/owner-answered":  false,
-	"POST /plugin/v1/task-writes/claim":             false,
-	"POST /plugin/v1/task-writes/{id}/result":       false,
-	"POST /plugin/v1/tasks":                         false,
-	"POST /plugin/v1/notify":                        false,
-	"DELETE /plugin/v1/notify/{ref}":                false,
-	"POST /plugin/v1/owners/check":                  false,
+	"POST /plugin/v1/handoffs/redeem":                           true,
+	"GET /plugin/v1/self":                                       true,
+	"PUT /plugin/v1/chief/instructions":                         false,
+	"GET /plugin/v1/drafts/checks":                              false,
+	"GET /plugin/v1/tasks":                                      false,
+	"POST /plugin/v1/drafts/claim":                              false,
+	"POST /plugin/v1/drafts/{id}/check":                         false,
+	"POST /plugin/v1/drafts/{id}/media":                         false,
+	"GET /plugin/v1/content-entries/{id}/media/{n}":             false,
+	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": false,
+	"POST /plugin/v1/drafts/{id}/renew":                         false,
+	"POST /plugin/v1/drafts/{id}/result":                        false,
+	"POST /plugin/v1/messages":                                  false,
+	"POST /plugin/v1/messages/{id}/owner-answered":              false,
+	"POST /plugin/v1/task-writes/claim":                         false,
+	"POST /plugin/v1/task-writes/{id}/result":                   false,
+	"POST /plugin/v1/tasks":                                     false,
+	"POST /plugin/v1/notify":                                    false,
+	"DELETE /plugin/v1/notify/{ref}":                            false,
+	"POST /plugin/v1/owners/check":                              false,
 }
 
 // TeamPluginRouteRefusal answers a team plugin token anywhere but the

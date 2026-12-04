@@ -64,7 +64,37 @@ type items struct {
 	// of it, or by a Sync that no longer shows the instance holding it (its
 	// lease lapsed). A hold is in m or in parked, never both.
 	parked map[instanceKey]map[string]*held
+	// itemUSD is the USD each pool has booked on each item, over EVERY hold of
+	// it (every instance of the pool, every claim): max_usd_per_item's count.
+	// Unlike a hold's tokens it is not reset by a new claim, so a re-claimed
+	// item gets no fresh allowance. In memory only, like the token meter: a
+	// restart forgets it. Bounded by pruning every entry not charged for
+	// itemUSDKeep (pruneItemUSD).
+	itemUSD map[itemKey]*itemSpend
+	// prunedAt is when itemUSD was last pruned.
+	prunedAt time.Time
 }
+
+// itemKey is one item of one officer pool.
+type itemKey struct {
+	officer string
+	pool    string
+	item    string
+}
+
+// itemSpend is what a pool has booked on one item, and when it last did.
+type itemSpend struct {
+	usd     float64
+	touched time.Time
+}
+
+// itemUSDKeep is how long an item's USD is kept after its last charge: two
+// days, longer than any one item is worked or waits to be re-claimed in a
+// day, so a prune never hands a live item a fresh allowance.
+const itemUSDKeep = 48 * time.Hour
+
+// itemUSDPruneEvery is how often add prunes itemUSD.
+const itemUSDPruneEvery = time.Hour
 
 // instanceKey is one instance: an officer, its POOL and its number there —
 // judgement #1 and routine r1 are different instances.
@@ -95,6 +125,10 @@ type held struct {
 	// replaced by a NEW *held whenever it changes, so a request admitted under
 	// an earlier hold finishes on that one and never touches its successor's.
 	inflight int
+	// escalating: the per-item USD cap's escalation of this hold is under
+	// way or done (claimEscalation), so a concurrent or later refused request
+	// of the same hold does not escalate it again.
+	escalating bool
 }
 
 // Why an item's cost is not known (Proxy.ItemCostWhy), each a short id for
@@ -157,7 +191,7 @@ type flight struct {
 }
 
 func newItems() *items {
-	return &items{m: map[instanceKey]*held{}, parked: map[instanceKey]map[string]*held{}}
+	return &items{m: map[instanceKey]*held{}, parked: map[instanceKey]map[string]*held{}, itemUSD: map[itemKey]*itemSpend{}}
 }
 
 // find is the instance's hold on item — the one it holds now, or one parked
@@ -314,18 +348,70 @@ func (t *items) used(k instanceKey) (int64, string) {
 	return h.tokens, h.item
 }
 
-// admit is used, for a request the proxy is admitting: when the instance
-// holds an item, the request counts as in flight on that hold until done is
-// called with the flight admit returned (nil when it holds none).
-func (t *items) admit(k instanceKey) (int64, string, *flight) {
+// admit is used, for a request the proxy is admitting at now, with the USD
+// the instance's pool has booked on the held item over all its holds
+// (itemUSD; 0 when it holds none): when the instance holds an item, the
+// request counts as in flight on that hold until done is called with the
+// flight admit returned (nil when it holds none).
+func (t *items) admit(k instanceKey, now time.Time) (int64, float64, string, *flight) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	h := t.get(k)
 	if h.item == "" {
-		return h.tokens, "", nil
+		return h.tokens, 0, "", nil
 	}
 	h.inflight++
-	return h.tokens, h.item, &flight{h: h}
+	usd := 0.0
+	if s := t.itemUSD[itemKey{k.officer, k.pool, h.item}]; s != nil && now.Sub(s.touched) < itemUSDKeep {
+		usd = s.usd
+	}
+	return h.tokens, usd, h.item, &flight{h: h}
+}
+
+// claimEscalation reports whether the caller is the one to escalate the
+// instance's hold on item for the per-item USD cap: the first to ask, per
+// hold. false when it does not hold item.
+func (t *items) claimEscalation(k instanceKey, item string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	h := t.find(k, item)
+	if h == nil || h.escalating {
+		return false
+	}
+	h.escalating = true
+	return true
+}
+
+// resetItemUSD forgets the USD the instance's pool booked on item
+// (itemUSD), after the per-item USD cap's escalation of it landed.
+func (t *items) resetItemUSD(k instanceKey, item string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.itemUSD, itemKey{k.officer, k.pool, item})
+}
+
+// releaseEscalation undoes claimEscalation after an escalation that failed,
+// so the hold's next refused request tries again.
+func (t *items) releaseEscalation(k instanceKey, item string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if h := t.find(k, item); h != nil {
+		h.escalating = false
+	}
+}
+
+// pruneItemUSD drops every item's USD not charged for itemUSDKeep, at most
+// once per itemUSDPruneEvery. t.mu is held.
+func (t *items) pruneItemUSD(now time.Time) {
+	if now.Sub(t.prunedAt) < itemUSDPruneEvery {
+		return
+	}
+	t.prunedAt = now
+	for k, s := range t.itemUSD {
+		if now.Sub(s.touched) >= itemUSDKeep {
+			delete(t.itemUSD, k)
+		}
+	}
 }
 
 // done takes f's request out of flight on its hold. It is idempotent: book
@@ -346,14 +432,24 @@ func (t *items) done(f *flight) {
 
 // add charges n tokens and usd (estimated: booked from the proxy's estimate)
 // to the instance's held item, if it still holds item (the one the request
-// was admitted under). A request admitted holding no item is charged to
-// nothing.
-func (t *items) add(k instanceKey, item string, n int64, usd float64, estimated bool) {
+// was admitted under), and usd to the item's pool-wide count (itemUSD)
+// whatever the instance holds now: the request was the item's work. A
+// request admitted holding no item is charged to nothing.
+func (t *items) add(k instanceKey, item string, n int64, usd float64, estimated bool, now time.Time) {
 	if item == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.pruneItemUSD(now)
+	ik := itemKey{k.officer, k.pool, item}
+	s := t.itemUSD[ik]
+	if s == nil || now.Sub(s.touched) >= itemUSDKeep {
+		s = &itemSpend{}
+		t.itemUSD[ik] = s
+	}
+	s.usd += usd
+	s.touched = now
 	// the hold the request was admitted under, also when the instance has
 	// since claimed another item (parked): its cost is that hold's
 	if h := t.find(k, item); h != nil {

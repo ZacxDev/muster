@@ -79,7 +79,30 @@ const (
 	CreatedByChief        = "chief"
 	CreatedByAgentPrefix  = "agent:"
 	CreatedByPluginPrefix = "plugin:"
+	// CreatedByOfficerPrefix: a builtin officer filed it with
+	// officer_task_create (internal/api officer_task_create.go). The officer's
+	// id follows the prefix; with the task's owner (always the officer's
+	// owner: the task is filed on its board), it names the officer, and it
+	// is what the officer's own task scope reads.
+	CreatedByOfficerPrefix = "officer:"
 )
+
+// CreatedByOfficer is the CreatedBy value for a task builtin officer id
+// filed; nil for a blank id.
+func CreatedByOfficer(id string) *string { return createdByNamed(CreatedByOfficerPrefix, id) }
+
+// OfficerOf is the officer id a CreatedBy value names when an officer filed
+// the task (CreatedByOfficer), else "".
+func OfficerOf(createdBy *string) string {
+	if createdBy == nil {
+		return ""
+	}
+	id, ok := strings.CutPrefix(*createdBy, CreatedByOfficerPrefix)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(id)
+}
 
 // CreatedByAgent is the CreatedBy value for a task agent name filed; nil for a
 // blank name (nothing to record).
@@ -745,6 +768,10 @@ type Store interface {
 	// of another owner points at (*MoveBlockedError), moving nothing.
 	MoveToTeam(ctx context.Context, id, from, team int64) error
 	AddAttachment(ctx context.Context, noteID int64, a Attachment) (Attachment, error)
+	// AddAttachmentCapped is AddAttachment refused (ErrTooManyAttachments)
+	// when the task already holds max: counted and inserted under the task
+	// row's lock, so no two adds race past the cap.
+	AddAttachmentCapped(ctx context.Context, noteID int64, a Attachment, max int) (Attachment, error)
 	// GetAttachment returns a single attachment including its Data, for download.
 	GetAttachment(ctx context.Context, id int64) (Attachment, error)
 	// ListAttachments returns a note's attachments WITHOUT Data (metadata only).

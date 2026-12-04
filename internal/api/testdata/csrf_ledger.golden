@@ -263,6 +263,7 @@ cookie POST /sessions/tags
 cookie POST /sessions/tags/delete
 cookie POST /tasks
 cookie POST /tasks/merge
+cookie POST /tasks/{id}/attachments
 cookie POST /tasks/{id}/comments
 cookie POST /tasks/{id}/complete
 cookie POST /tasks/{id}/edit

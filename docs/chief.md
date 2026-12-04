@@ -391,6 +391,10 @@ are refused for a team). The say-so is a member's, never the chief's:
   checks the sign-in when the line is typed, re-reads the member's role when
   the chief calls, and runs the owner's lane checks. A stale sign-in still sends
   the message; it just does not count, and the start goes to an approval card.
+- **A task a built-in officer filed** always starts from an approval card,
+  for a person and a team alike: a line you typed (`owner_asked`) and your
+  own answer on the task do not start it
+  ([officers](officers-builtin.md#handing-a-task-to-the-chief-officer_task_handoff)).
 - **An approval card** is answered only in muster in a browser, by an operator
   or a manager of the team with a fresh sign-in. The phone's notification
   action and the paired phone's answer route refuse it by name, and the card

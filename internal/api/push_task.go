@@ -771,6 +771,10 @@ func taskCreator(n notes.Note) string {
 			// Recorded, but deliberately unnamed (see above).
 		case v == notes.CreatedByChief:
 			who = "chief"
+		case notes.OfficerOf(n.CreatedBy) != "":
+			// an officer's (officer_task_create.go), in words: "Marketing
+			// officer", never its id
+			who = ui.OfficerSourceName(notes.OfficerOf(n.CreatedBy))
 		case strings.HasPrefix(v, notes.CreatedByAgentPrefix):
 			if name := strings.TrimSpace(strings.TrimPrefix(v, notes.CreatedByAgentPrefix)); name != "" {
 				who = "agent " + name

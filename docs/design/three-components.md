@@ -803,7 +803,7 @@ Where this section left a choice open, these are the ones made:
   (`fence.FitPrefix`), and ends with "[truncated, N bytes; open the message
   in muster]". A turn the paste still refuses (`mirror.ErrBadPaste`) is
   refused FOR GOOD, never as busy: the message settles `refused` (migration
-  0208; nothing was typed, so it is neither `unconfirmed` nor a user turn in
+  0209; nothing was typed, so it is neither `unconfirmed` nor a user turn in
   the chief's chat, and it is not offered for Retry, which would refuse it
   again), and the question is not put again. And a queued run
   (`plugins.Deliverer.DeliverQueued`) stops only at a reason about the chief

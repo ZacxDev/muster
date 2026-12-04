@@ -139,6 +139,9 @@ func (s *Server) registerNotesRoutes(mux Mux) {
 	// only GET or POST): completes the task and answers 303 → home (ui.HomePath).
 	mux.HandleFunc("POST /tasks/{id}/complete", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleNoteComplete))))
 	mux.HandleFunc("POST /tasks/{id}/comments", s.requireSession(s.requireTaskOperator(s.handleNoteComment)))
+	// The owner's "Add file" on a task's page (task_attach.go): same-origin,
+	// as complete is.
+	mux.HandleFunc("POST /tasks/{id}/attachments", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleTaskAttachmentAdd))))
 	// The UI's per-comment trash control. 🔴 On the SESSION tier, like every other
 	// UI route — the browser carries no bearer token, so the alternative was
 	// rendering the hook token into the page. Flagged in full at

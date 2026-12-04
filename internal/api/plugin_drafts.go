@@ -277,6 +277,7 @@ func (s *Server) handlePluginDraftChecks(w http.ResponseWriter, r *http.Request)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the drafts could not be read"})
 		return
 	}
+	s.withTaskMediaPaths(r.Context(), list)
 	s.writeJSON(w, http.StatusOK, map[string]any{"drafts": list})
 }
 

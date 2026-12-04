@@ -101,7 +101,7 @@ const (
 	// never sent again.
 	StatusUnconfirmed Status = "unconfirmed"
 	// StatusRefused: the chief on a host's window can never take the turn
-	// (the paste refuses its text; migration 0208): nothing was typed, and it
+	// (the paste refuses its text; migration 0209): nothing was typed, and it
 	// is never queued again (Deliverer.Deliver, ErrTurnRefused).
 	StatusRefused Status = "refused"
 )

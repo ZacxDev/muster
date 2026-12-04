@@ -102,7 +102,7 @@ func TestTheWakeLoopsKickoffListsAGrantedPostDraft(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := w.srv.officerKickoff(w.ctx, o, 1)
-		if listed := strings.Contains(k, "officer_release, "+officers.ToolPostDraft+", "+officers.ToolContentDue+"."); listed != grant {
+		if listed := strings.Contains(k, "officer_release, "+officers.ToolPostDraft+", "+officers.ToolContentDue+", "); listed != grant {
 			t.Fatalf("grant %v: officer_post_draft listed %v in\n%s", grant, listed, k)
 		}
 	}

@@ -49,8 +49,13 @@ import (
 // that cannot be read, muster refusing the upload — is the call's TOOL error,
 // and the call is NOT forwarded: no ask is filed without the files it named.
 
-// askToolName is the one call whose attachments the proxy uploads.
+// askToolName is the ask call whose attachments the proxy uploads; the
+// other is task_attach (attachTools): files onto a dispatched session's task,
+// uploaded the same way and checked the same way by muster (task_attach.go).
 const askToolName = "attention_ask"
+
+// attachTools are the calls whose `attachments` paths the proxy uploads.
+var attachTools = map[string]bool{askToolName: true, "task_attach": true}
 
 // askUploadTimeout bounds one file's upload.
 const askUploadTimeout = 2 * time.Minute
@@ -64,7 +69,7 @@ const askUploadTimeout = 2 * time.Minute
 // were uploaded revokes those uploads (revokeAskUploads), best effort.
 func (p *MCPProxy) uploadAskAttachments(r *http.Request, body []byte, sid, ocSession string) ([]byte, askUploads, string) {
 	call, ok := parseCall(body)
-	if !ok || call.name != askToolName {
+	if !ok || !attachTools[call.name] {
 		return body, askUploads{}, ""
 	}
 	raw, named := call.args["attachments"]

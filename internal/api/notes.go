@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/taskstatus"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
@@ -145,6 +146,11 @@ func (s *Server) taskCardViews(ctx context.Context, list []notes.Note) []ui.Task
 // lookup (nil on miss/failure ⇒ the card draws no agent chip).
 func (s *Server) taskCardView(ctx context.Context, n notes.Note) ui.TaskCardView {
 	v := ui.TaskCardView{Note: n}
+	// Add file (task_attach.go) is drawn only for who may add one: the task's
+	// owner, or an operator of its team — requireTaskOperator's own rule.
+	if p, ok := authz.From(ctx); ok {
+		v.CanAttach = taskRoleAllows(p, n.OwnerID, authz.TeamOperator)
+	}
 	if n.IsReference() {
 		if ws, err := s.ext.Notes.RefWrites(ctx, n.ID); err == nil {
 			v.RefWrites = ws
@@ -1416,8 +1422,26 @@ func (s *Server) dismissTask(ctx context.Context, id int64) error {
 			linkedAgentID = 0
 		}
 	}
+	// A task an officer filed is read first: its dismissal finishes it —
+	// unless it is already complete (no new finish) — and its officer is
+	// queued a task.done item keyed on the dismissal's moment
+	// (officer_task_create.go).
+	var officerTask *notes.Note
+	if s.officerStore != nil {
+		if n, err := s.ext.Notes.Get(ctx, id); err == nil && notes.OfficerOf(n.CreatedBy) != "" && n.Status != notes.StatusComplete {
+			officerTask = &n
+		}
+	}
 	if err := s.ext.Notes.SoftDelete(ctx, id); err != nil {
 		return err
+	}
+	if officerTask != nil {
+		octx := s.officerPrincipal(context.WithoutCancel(ctx), officerTask.OwnerID)
+		if at, ok, err := s.officerStore.TaskDismissedAt(octx, officerTask.OwnerID, id); err != nil || !ok {
+			s.logger.Printf("officers: task %d dismissed: read when (%v): no task.done item queued", id, err)
+		} else {
+			s.officerTaskFinished(ctx, *officerTask, builtin.TaskOutcomeDismissed, at)
+		}
 	}
 	if linkedAgentID != 0 && s.ext.Provisioner != nil {
 		opCtx := context.WithoutCancel(ctx) // keeps the principal; see Provisioner

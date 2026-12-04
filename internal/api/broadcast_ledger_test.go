@@ -74,6 +74,10 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		"(*Server).broadcastTaskLink → broadcast(ctx)",
 		"(*Server).decideConnectorGrant → broadcast(ctx)",
 		"(*Server).dismissTask → broadcast(ctx)",
+		// Files added to a task (task_attach.go): ctx is the writer's — the
+		// "Add file" route's signed-in operator or task_attach's agent or
+		// session — whose principal just wrote the files under RLS.
+		"(*Server).addTaskFiles → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		// The all-agents task tools (attention_tools.go): ctx is the calling
