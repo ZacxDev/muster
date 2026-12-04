@@ -93,6 +93,49 @@ var ErrChiefNotRunning = errors.New("the chief agent is not running")
 // it resolves none rather than the lowest-id chief across all users, which
 // would hand one user's panel, recaps and threads to another's chief.
 func (s *Server) chiefAgent(ctx context.Context) (agents.Agent, error) {
+	found, err := s.resolveOwnChief(ctx)
+	if err != nil {
+		return agents.Agent{}, err
+	}
+	// A chief on a host (chief_host.go) takes no GATEWAY turn: ErrChiefOnHost
+	// is an ErrNoChief too, so every path that needs the chief's reply from
+	// muster's own turn (a recap, a digest, a triage) falls back as it does
+	// for "no chief" — never a gateway call on a row nothing provisions. The
+	// paths that deliver a turn to its window ask turnChief instead (PR 5b).
+	// It is still the chief (chiefPredicate): its tools reach it in its own
+	// window.
+	if !found.Provisioned() {
+		return agents.Agent{}, ErrChiefOnHost
+	}
+	return found, nil
+}
+
+// turnChief is the chief a TURN is delivered to (three components PR 5b):
+// chiefAgent's chief, and also the owner's chief on a host while this server
+// offers it (MUSTER_CHIEF_RUNTIME=host), whose turn is a paste into its
+// window (hostChiefTurn) rather than a gateway call. Only the paths that
+// deliver a turn and never wait for a reply from muster's own turn ask it:
+// plugin messages and a session's chief_ask (never `muster chief ask`, the
+// shared hook token's door: chief_host_turns.go). With the
+// opt-in off a host chief's row is ErrChiefOnHost here too, exactly as in
+// chiefAgent.
+func (s *Server) turnChief(ctx context.Context) (agents.Agent, error) {
+	found, err := s.resolveOwnChief(ctx)
+	if err != nil {
+		return agents.Agent{}, err
+	}
+	if !found.Provisioned() && !s.hostChiefOn() {
+		return agents.Agent{}, ErrChiefOnHost
+	}
+	return found, nil
+}
+
+// resolveOwnChief is the caller's own chief, turned on, whatever it runs on:
+// chiefAgent's and turnChief's one resolution. 🔴 IT RETURNS A HOST ROW (the
+// chief on a host is one): each caller decides on it — chiefAgent skips it
+// (ErrChiefOnHost), turnChief hands it only to hostChiefTurn with the opt-in
+// (internal/agents hostRowConsumers).
+func (s *Server) resolveOwnChief(ctx context.Context) (agents.Agent, error) {
 	if s.ext.Agents == nil {
 		return agents.Agent{}, ErrNoChief
 	}
@@ -120,14 +163,6 @@ func (s *Server) chiefAgent(ctx context.Context) (agents.Agent, error) {
 	}
 	if !on {
 		return agents.Agent{}, ErrChiefOff
-	}
-	// A chief on a host (chief_host.go) takes no turn through muster yet:
-	// ErrChiefOnHost is an ErrNoChief too, so every path that talks to the
-	// chief falls back as it does for "no chief" — never a gateway call on a
-	// row nothing provisions. It is still the chief (chiefPredicate): its
-	// tools reach it in its own window.
-	if !found.Provisioned() {
-		return agents.Agent{}, ErrChiefOnHost
 	}
 	return found, nil
 }

@@ -773,7 +773,9 @@ func TestTheHostOfficerSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "RecordHostSpawnRefusal", []string{"officer_host.go:applyOfficerSpawnReply"})
 	assertCallers(t, ".", "applyOfficerSpawnReply", []string{"host_dispatch_reconcile.go:HostDispatchSpawnReply", "officer_host.go:hostStart"})
 	assertCallers(t, ".", "NewReconciler", []string{"officers.go:EnableOfficers"})
-	assertCallers(t, ".", "hostSpawnUp", []string{"officer_host.go:hostInstances", "chief_host.go:hostChiefRunning"})
+	assertCallers(t, ".", "hostSpawnUp", []string{"officer_host.go:hostInstances", "chief_host.go:hostChiefRunning",
+		// PR 5b: the host chief's reconciler and its restart's re-check.
+		"chief_host_turns.go:reconcileHostChief", "chief_host_turns.go:restartHostChief"})
 	// Round 2: the fifth writer, from the hub's listing hook alone.
 	assertCallers(t, ".", "ObserveHostListing", []string{"host_stepup.go:officerSpawnsListing"})
 	assertCallers(t, ".", "officerSpawnsListing", []string{"host_dispatch_reconcile.go:HostDispatchListing"})

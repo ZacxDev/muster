@@ -381,6 +381,7 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 	}
 	as := agents.NewPG(s.Pool)
 	asked, failed := 0, 0
+	var raised []int64
 	for _, uid := range order {
 		pick := byUser[uid][s.Rand.IntN(len(byUser[uid]))]
 		err := func() error {
@@ -393,16 +394,23 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 				return errors.New("the server runs no tools for this agent (not a gateway agent, or no owner)")
 			}
 			q := demoQuestions[s.Rand.IntN(len(demoQuestions))]
-			if err := callTool(dispatch, "attention_ask", map[string]any{
+			out, err := callTool(dispatch, "attention_ask", map[string]any{
 				"question": q.question, "options": q.options, "context": q.context,
 				"timeout_seconds": askTimeoutSeconds,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
+			}
+			var res struct {
+				ID int64 `json:"id"`
+			}
+			if json.Unmarshal([]byte(out), &res) == nil && res.ID > 0 {
+				raised = append(raised, res.ID)
 			}
 			fmt.Fprintf(s.Out, "demo-seed: ask: user %d asked by %s\n", uid, pick.name)
 			if s.NotifyChance > 0 && s.Rand.Float64() < s.NotifyChance {
 				n := demoNotices[s.Rand.IntN(len(demoNotices))]
-				if err := callTool(dispatch, "notify_owner", map[string]any{"title": n.title, "body": n.body}); err != nil {
+				if _, err := callTool(dispatch, "notify_owner", map[string]any{"title": n.title, "body": n.body}); err != nil {
 					fmt.Fprintf(s.Out, "demo-seed: ask: user %d notify: %v\n", uid, err)
 				} else {
 					fmt.Fprintf(s.Out, "demo-seed: ask: user %d notified by %s\n", uid, pick.name)
@@ -421,7 +429,7 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 		fmt.Fprintln(s.Out, "demo-seed: ask: every user already has an open question (or no seeded agent)")
 	}
 	if s.Watch {
-		s.watch(ctx)
+		s.watch(ctx, raised)
 	}
 	var errs []error
 	if ensureErr != nil {
@@ -433,9 +441,16 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 	return asked, errors.Join(errs...)
 }
 
-// watch keeps the asking agent of every open demo question waiting for its
-// answer (attention_wait, in-process, as that agent) until the question is
-// answered, cancelled or past its expiry, or ctx ends.
+// watch keeps the asking agent of every open demo question, and of every
+// question this run raised (ids, in any status), waiting for its answer
+// (attention_wait, in-process, as that agent) until the question is answered,
+// cancelled or past its expiry, or ctx ends.
+//
+// 🔴 A question this run raised is watched even when it is no longer open: the
+// owner may answer it while ask is still raising the next person's, before
+// watch lists anything. attention_wait on an answered question returns at once
+// and records it read, exactly as it would have for a waiting agent; listing
+// only open questions left such an answer queued (and so "Not delivered").
 //
 // 🔴 WHY: an agent's answered question is queued for delivery into the agent's
 // session, and a demo server has no agent gateway, so the server would mark
@@ -444,12 +459,13 @@ func (s *Seeder) Ask(ctx context.Context) (int, error) {
 // attentionDeliveryGrace before it delivers, for exactly such a waiter, in
 // any process), records it read (delivery "waited") and the page says the
 // agent read it. It is the real mechanism, with nothing hidden.
-func (s *Seeder) watch(ctx context.Context) {
+func (s *Seeder) watch(ctx context.Context, ids []int64) {
 	rows, err := s.Pool.Query(sys(ctx), `SELECT q.id, q.owner_id, u.role, a.name, q.expires_at
 		FROM attention_asks q JOIN agents a ON a.id = q.agent_id JOIN users u ON u.id = q.owner_id
-		WHERE q.status = 'open' AND q.expires_at > now() AND u.id IN (`+users.EnabledPersonIDs+`)
+		WHERE ((q.status = 'open' AND q.expires_at > now()) OR q.id = ANY($2::bigint[]))
+		  AND u.id IN (`+users.EnabledPersonIDs+`)
 		  AND a.name IN (SELECT b || '-' || q.owner_id::text FROM unnest($1::text[]) b)
-		ORDER BY q.id`, askerBases())
+		ORDER BY q.id`, askerBases(), ids)
 	if err != nil {
 		s.printf("demo-seed: ask: list open questions to watch: %v\n", err)
 		return
@@ -535,24 +551,24 @@ func askerBases() []string {
 	return bases
 }
 
-// callTool runs one tool call through dispatch: an error when the result is
-// muster's tool-result spelling of a refusal ({"error": …}).
-func callTool(dispatch func(name, args string) string, tool string, args map[string]any) error {
+// callTool runs one tool call through dispatch and returns its result: an error
+// when the result is muster's tool-result spelling of a refusal ({"error": …}).
+func callTool(dispatch func(name, args string) string, tool string, args map[string]any) (string, error) {
 	b, err := json.Marshal(args)
 	if err != nil {
-		return err
+		return "", err
 	}
 	out := dispatch(tool, string(b))
 	var res struct {
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
-		return fmt.Errorf("%s: not a tool result: %.200s", tool, out)
+		return out, fmt.Errorf("%s: not a tool result: %.200s", tool, out)
 	}
 	if res.Error != "" {
-		return fmt.Errorf("%s: %s", tool, res.Error)
+		return out, fmt.Errorf("%s: %s", tool, res.Error)
 	}
-	return nil
+	return out, nil
 }
 
 // Main is `muster server demo-seed …`: it returns the process's exit code.

@@ -100,6 +100,10 @@ const (
 	// StatusUnconfirmed: the send failed after the text may have been pasted. It is
 	// never sent again.
 	StatusUnconfirmed Status = "unconfirmed"
+	// StatusRefused: the chief on a host's window can never take the turn
+	// (the paste refuses its text; migration 0209): nothing was typed, and it
+	// is never queued again (Deliverer.Deliver, ErrTurnRefused).
+	StatusRefused Status = "refused"
 )
 
 // Plugin is one minted plugin's record; the token itself is never stored.

@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -818,6 +819,13 @@ func TestThePluginsFeatureIsOnOnlyWhenSomethingDelivers(t *testing.T) {
 		if !strings.Contains(pluginsNothingDelivers, want) {
 			t.Errorf("the nothing-delivers reason %q does not say %q", pluginsNothingDelivers, want)
 		}
+	}
+	// The chief on a host (three components PR 5b) takes each message in its
+	// window: on with no gateway and no plugin bound, saying so.
+	withHost := ext
+	withHost.ChiefHost = chiefpref.NewMemHost()
+	if f := get(withHost, false); f.State != features.On || !strings.Contains(f.Reason, envChiefRuntime+"="+chiefRuntimeHost) {
+		t.Errorf("the chief on a host, no gateway: %s %q, want on, naming %s=%s", f.State, f.Reason, envChiefRuntime, chiefRuntimeHost)
 	}
 	// No database: no store is wired, the request is misconfigured for that.
 	if g, _ := featureSet(t, config{Plugins: true}, api.Extensions{}, false).Get(features.Plugins); g.State != features.Misconfigured || !strings.Contains(g.Reason, envPlugins+"=1 but") {

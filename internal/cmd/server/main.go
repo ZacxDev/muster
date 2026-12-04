@@ -1694,6 +1694,9 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunOIDCRecheck", func(ctx context.Context) { a.srv.RunOIDCRecheck(ctx, api.OIDCRecheckInterval) })
 	// Host dispatches whose host was not seen for a day end (and free their slot).
 	a.loop(ctx, "a.srv.RunHostDispatchSweep", func(ctx context.Context) { a.srv.RunHostDispatchSweep(ctx, api.HostDispatchSweepInterval) })
+	// The chief on a host (MUSTER_CHIEF_RUNTIME=host; returns at once when
+	// off): its window, started again when gone, with no restart loop.
+	a.loop(ctx, "a.srv.RunHostChiefSweep", func(ctx context.Context) { a.srv.RunHostChiefSweep(ctx, api.HostChiefSweepInterval) })
 	// Scheduled host jobs: due crons fired, overdue results called lost
 	// (returns at once while jobs are off). A fire is a compare-and-set on
 	// the job's next fire, so it is never fired twice; but a host is
@@ -2244,6 +2247,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	case ext.Plugins != nil && ext.PluginGateway != nil:
 		l.Printf("plugins: ENABLED (%s=1) — owners mint plugin tokens on /plugins; a plugin POSTs messages to "+
 			"/plugin/v1/messages and each is handed to its owner's chief as a fenced turn", envPlugins)
+	case ext.Plugins != nil && ext.ChiefHost != nil:
+		l.Printf("plugins: ENABLED (%s=1) with the chief on a host (%s=%s): each message is pasted into its owner's chief's window "+
+			"while the host reports it idle, and stays queued otherwise", envPlugins, envChiefRuntime, chiefRuntimeHost)
 	case ext.Plugins != nil:
 		l.Printf("plugins: ENABLED (%s=1) with NO agent gateway (%s): a plugin bound to an officer (Deliver to officer:<id>) is "+
 			"delivered to it; an unbound plugin's messages are stored and stay queued, since no chief can be reached", envPlugins, envAgentGateway)

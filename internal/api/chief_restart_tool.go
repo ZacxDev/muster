@@ -121,7 +121,8 @@ func chiefRestartToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: chiefRestartTool,
 		Description: "Restart your owner's chief agent ON YOUR OWNER'S BEHALF — use it only when your owner asked you to (typically " +
 			"after a muster release, so the chief runs the new image and tool set). It is the same as Stop then Start on the chief's " +
-			"agent page: the pod is scaled down and started again from its current spec. It restarts only your owner's own chief and " +
+			"agent page: the pod is scaled down and started again from its current spec (a chief on one of your owner's machines: its " +
+			"window is closed and muster starts it again in a new one). It restarts only your owner's own chief and " +
 			"takes no agent. It waits (up to a few minutes) for the chief to be running again and returns the pod before and after " +
 			"and the image each runs. It is refused while the chief is " +
 			"mid-turn (a message being delivered, or a chat turn) unless force is true, which cuts that turn off as Stop does.",
@@ -131,8 +132,11 @@ func chiefRestartToolDef() agents.ToolDef {
 }
 
 // chiefRestartOn reports whether chief_restart is offered: it needs the agent
-// store and a provisioner.
-func (s *Server) chiefRestartOn() bool { return s.ext.Agents != nil && s.ext.Provisioner != nil }
+// store and a provisioner, or the chief on a host (MUSTER_CHIEF_RUNTIME=host,
+// whose restart closes its window: toolChiefRestartOnHost).
+func (s *Server) chiefRestartOn() bool {
+	return s.ext.Agents != nil && (s.ext.Provisioner != nil || s.hostChiefOn())
+}
 
 // chiefRestartSide is one side (before or after) of a restart as the result
 // reports it.
@@ -172,10 +176,7 @@ func (s *Server) toolChiefRestart(ctx context.Context, c toolCaller, arguments s
 	if err := dec.Decode(&in); err != nil {
 		return toolErr("arguments are {force?}; chief_restart takes no agent — it restarts your owner's own chief")
 	}
-	// 🔴 THE PROVISIONER BARRIER FOR THIS DOOR, IN ITS OWN BODY: it is not a
-	// lifecycle route (requireLifecycleProvisioner), and provisioner_seam_test.go's
-	// walk looks for the nil check beside the calls below.
-	if s.ext.Provisioner == nil || s.ext.Agents == nil {
+	if s.ext.Agents == nil {
 		return toolErr("this deployment has no agent provisioner wired, so it cannot restart the chief")
 	}
 	p, ok := authz.From(ctx)
@@ -202,6 +203,17 @@ func (s *Server) toolChiefRestart(ctx context.Context, c toolCaller, arguments s
 		return toolErr("could not read whether your owner's chief is on; nothing was restarted")
 	case !on:
 		return toolErr("your owner's chief %s is turned off; nothing was restarted — turn it on from muster first", chief.Name)
+	}
+	// A chief on a host (chief_host_turns.go, three components PR 5b): its
+	// window is closed and the reconciler starts it again; no provisioner.
+	if !chief.Provisioned() {
+		return s.toolChiefRestartOnHost(ctx, owner, chief, in.Force)
+	}
+	// 🔴 THE PROVISIONER BARRIER FOR THIS DOOR, IN ITS OWN BODY: it is not a
+	// lifecycle route (requireLifecycleProvisioner), and provisioner_seam_test.go's
+	// walk looks for the nil check beside the calls below.
+	if s.ext.Provisioner == nil {
+		return toolErr("this deployment has no agent provisioner wired, so it cannot restart the chief")
 	}
 	if why := s.agentStartRefusal(ctx, chief); why != "" {
 		return toolErr("the chief %s could not be started again (%s), so it was not stopped; nothing was restarted", chief.Name, why)

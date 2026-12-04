@@ -558,34 +558,40 @@ func (s *Server) draftStatusMoved(owner, id int64) {
 // message queued: the chief is not taking turns, and the next claim will try
 // again. One retry per owner at a time in this process.
 func (s *Server) retryQueuedPluginMessages(r *http.Request, p plugins.Plugin) {
-	if s.pluginDeliverer == nil || messagesOwner(p) <= 0 {
+	s.retryQueuedForOwner(r.Context(), messagesOwner(p))
+}
+
+// retryQueuedForOwner is retryQueuedPluginMessages for owner, from a context
+// acting as that owner: a plugin's claim, or the chief on a host's window
+// seen idle (chief_host_turns.go retryHostChiefTurns).
+func (s *Server) retryQueuedForOwner(parent context.Context, owner int64) {
+	if s.pluginDeliverer == nil || owner <= 0 || s.ext.Plugins == nil {
 		return
 	}
-	if _, busy := s.pluginRetrying.LoadOrStore(messagesOwner(p), true); busy {
+	if _, busy := s.pluginRetrying.LoadOrStore(owner, true); busy {
 		return
 	}
-	ctx, cancel := s.streamContext(context.WithoutCancel(r.Context()))
+	ctx, cancel := s.streamContext(context.WithoutCancel(parent))
 	s.pluginInFlight.Add(1)
 	safeGoDone(s.logger, "plugin retry", &s.pluginInFlight, func() {
 		defer cancel()
-		defer s.pluginRetrying.Delete(messagesOwner(p))
-		msgs, err := s.ext.Plugins.QueuedForOwner(ctx, messagesOwner(p), pluginRetryBatch)
+		defer s.pluginRetrying.Delete(owner)
+		msgs, err := s.ext.Plugins.QueuedForOwner(ctx, owner, pluginRetryBatch)
 		if err != nil {
-			s.logger.Printf("plugins: owner %d: list queued messages: %v", messagesOwner(p), err)
+			s.logger.Printf("plugins: owner %d: list queued messages: %v", owner, err)
 			return
 		}
 		if len(msgs) == 0 {
 			return
 		}
-		chief, err := s.chiefAgent(ctx)
+		// The chief a turn is delivered to: a chief on a host too (turnChief).
+		chief, err := s.turnChief(ctx)
 		if err != nil && !errors.Is(err, ErrNoChief) {
-			s.logger.Printf("plugins: owner %d retry: resolve the chief: %v", messagesOwner(p), err)
+			s.logger.Printf("plugins: owner %d retry: resolve the chief: %v", owner, err)
 		}
-		for _, m := range msgs {
-			if s.pluginDeliverer.Deliver(ctx, m.PluginID, m.ID, chief).Outcome == plugins.OutcomePending {
-				return
-			}
-		}
+		// Stops at the chief's own refusal (busy, not running); never at one
+		// message's (plugins.Deliverer.DeliverQueued).
+		s.pluginDeliverer.DeliverQueued(ctx, msgs, chief)
 	})
 }
 
