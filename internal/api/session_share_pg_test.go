@@ -211,11 +211,26 @@ func ownerCtx(uid int64) context.Context {
 
 var sessionLinkTokenRE = regexp.MustCompile(`/w/([A-Za-z0-9_-]{43})`)
 
+// shownTmuxServer is the tmux server uid's Share page for q carries in its
+// form (the hidden field a real browser posts back).
+func (f *shareFix) shownTmuxServer(t *testing.T, uid int64, q url.Values) string {
+	t.Helper()
+	rec := f.w.do(f.w.h, "GET", sessionSharesPath+"?"+q.Encode(), "", cred{sessionUser: uid})
+	m := shownTmuxServerRE.FindStringSubmatch(rec.Body.String())
+	if rec.Code != http.StatusOK || m == nil {
+		t.Fatalf("the Share page for %v: %d, no tmux_server field\n%s", q, rec.Code, truncate(rec.Body.String(), 400))
+	}
+	return m[1]
+}
+
+var shownTmuxServerRE = regexp.MustCompile(`name="tmux_server" value="([^"]*)"`)
+
 // makeLink makes a link to session as uid through the Share page's real form
-// and returns its token.
+// (drawn first, so the post carries what it showed) and returns its token.
 func (f *shareFix) makeLink(t *testing.T, uid int64, session, lifetime string) string {
 	t.Helper()
 	form := url.Values{"host": {"build-01"}, "session": {session}, "lifetime": {lifetime}, "kind": {"read"}}
+	form.Set("tmux_server", f.shownTmuxServer(t, uid, url.Values{"host": {"build-01"}, "session": {session}}))
 	rec := f.w.do(f.w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: uid})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("make a link to %s: %d %s", session, rec.Code, truncate(rec.Body.String(), 300))
@@ -505,6 +520,7 @@ func TestALinkSurvivesANewConversationInItsWindow(t *testing.T) {
 	}
 	f.connectHost(t, w.a.uid, "build-02", wb, func() bool { return key() == "conv-one" })
 	form := url.Values{"host": {"build-02"}, "session": {"conv"}, "window": {"@1"}, "lifetime": {"1h"}, "kind": {"read"}}
+	form.Set("tmux_server", f.shownTmuxServer(t, w.a.uid, url.Values{"host": {"build-02"}, "session": {"conv"}, "window": {"@1"}}))
 	rec := w.do(w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: w.a.uid})
 	m := sessionLinkTokenRE.FindStringSubmatch(rec.Body.String())
 	if rec.Code != http.StatusOK || m == nil {
@@ -667,6 +683,7 @@ func (f *shareFix) connectWindowHost(t *testing.T, owner int64, host string, wb 
 func (f *shareFix) windowLink(t *testing.T, owner int64, host string) string {
 	t.Helper()
 	form := url.Values{"host": {host}, "session": {"conv"}, "window": {"@1"}, "lifetime": {"1h"}, "kind": {"read"}}
+	form.Set("tmux_server", f.shownTmuxServer(t, owner, url.Values{"host": {host}, "session": {"conv"}, "window": {"@1"}}))
 	rec := f.w.do(f.w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: owner})
 	m := sessionLinkTokenRE.FindStringSubmatch(rec.Body.String())
 	if rec.Code != http.StatusOK || m == nil {
@@ -843,4 +860,93 @@ func TestAnUnopenedLinkEndsWhenItsHostRestartsTmux(t *testing.T) {
 		_ = w.pool.QueryRow(w.sys, `SELECT ended_at FROM session_shares WHERE id = $1`, f.linkID(t, idle)).Scan(&endedAt)
 		return endedAt != nil
 	})
+}
+
+// TestAShareFormDrawnBeforeATmuxRestartMakesNoLink: the owner opens the Share
+// page of conv/@1; tmux restarts there (a new server, the same session name and
+// @1, something else on it); the owner then posts the form they were shown.
+// No link is made, and the page says plainly that the window changed. CONTROL:
+// the page drawn after the restart makes one.
+//
+// 🔴 RED at 285ba79a4: the post read the tmux server from the hub, so it made
+// a link to the new window.
+func TestAShareFormDrawnBeforeATmuxRestartMakesNoLink(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	wb := &windowBackend{gen: "conv-one", open: true, server: "900:1790000009"}
+	_, server, _ := f.connectWindowHost(t, w.a.uid, "build-11", wb)
+	q := url.Values{"host": {"build-11"}, "session": {"conv"}, "window": {"@1"}}
+	page := w.do(w.h, "GET", sessionSharesPath+"?"+q.Encode(), "", cred{sessionUser: w.a.uid})
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `name="tmux_server"`) {
+		t.Fatalf("the Share page: %d, no tmux_server field", page.Code)
+	}
+	m := shownTmuxServerRE.FindStringSubmatch(page.Body.String())
+	shown := ""
+	if m != nil {
+		shown = m[1]
+	}
+	wb.setServer("901:1790000010")
+	shareWaitFor(t, "the hub to see the new tmux server", 5*time.Second, func() bool { return server() == "901:1790000010" })
+	form := url.Values{"host": {"build-11"}, "session": {"conv"}, "window": {"@1"}, "lifetime": {"1h"}, "kind": {"read"}, "tmux_server": {shown}}
+	rec := w.do(w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: w.a.uid})
+	var n int
+	if err := w.pool.QueryRow(w.sys, `SELECT count(*) FROM session_shares WHERE owner_id = $1 AND host = 'build-11'`, w.a.uid).Scan(&n); err != nil || n != 0 || sessionLinkTokenRE.MatchString(rec.Body.String()) {
+		t.Errorf("a form drawn before the tmux restart made %d links (%v); want none", n, err)
+	}
+	if !strings.Contains(rec.Body.String(), "This window changed since you opened this page. Open Share again.") {
+		t.Errorf("the answer does not say the window changed:\n%s", truncate(rec.Body.String(), 600))
+	}
+	if tok := f.windowLink(t, w.a.uid, "build-11"); tok == "" {
+		t.Errorf("CONTROL: the page drawn after the restart made no link")
+	}
+}
+
+// TestAnOfflineHostThatComesBackOnANewTmuxEndsItsLinks: the host drops; while
+// it is away its tmux restarts; it reconnects with the same session and @1.
+// With no request made at all, the connect alone records the link ended, and
+// a GET then answers 404. CONTROL: another host drops and reconnects with the
+// SAME tmux server but a new conversation in the window: its link is kept
+// (200, not ended).
+func TestAnOfflineHostThatComesBackOnANewTmuxEndsItsLinks(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	restarted := &windowBackend{gen: "conv-one", open: true, server: "910:1790000011"}
+	_, server, drop := f.connectWindowHost(t, w.a.uid, "build-12", restarted)
+	gone := f.windowLink(t, w.a.uid, "build-12")
+	kept := &windowBackend{gen: "conv-one", open: true, server: "920:1790000012"}
+	keptKey, _, dropKept := f.connectWindowHost(t, w.a.uid, "build-13", kept)
+	stays := f.windowLink(t, w.a.uid, "build-13")
+
+	online := func(host string) bool {
+		for _, h := range f.svc.Hosts(ownerCtx(w.a.uid)) {
+			if h.Host == host {
+				return h.Online
+			}
+		}
+		return false
+	}
+	drop()
+	dropKept()
+	shareWaitFor(t, "both hosts to drop", 5*time.Second, func() bool { return !online("build-12") && !online("build-13") })
+	restarted.setServer("911:1790000013")
+	kept.setGen("conv-two")
+	f.connectHost(t, w.a.uid, "build-12", restarted, func() bool { return server() == "911:1790000013" })
+	f.connectHost(t, w.a.uid, "build-13", kept, func() bool { return keptKey() == "conv-two" })
+
+	endedAt := func(tok string) *time.Time {
+		var at *time.Time
+		_ = w.pool.QueryRow(w.sys, `SELECT ended_at FROM session_shares WHERE id = $1`, f.linkID(t, tok)).Scan(&at)
+		return at
+	}
+	shareWaitFor(t, "the link of the restarted tmux to be recorded ended", 3*time.Second, func() bool { return endedAt(gone) != nil })
+	if rec := f.anon("GET", sessionshare.Path(gone)); rec.Code != http.StatusNotFound {
+		t.Errorf("the link after its host came back on a new tmux: %d; want 404", rec.Code)
+	}
+	time.Sleep(300 * time.Millisecond) // the reconnect's nudge has run
+	if at := endedAt(stays); at != nil {
+		t.Errorf("CONTROL: the link of a host that came back on the same tmux was ended at %v", at)
+	}
+	if rec := f.anon("GET", sessionshare.Path(stays)); rec.Code != http.StatusOK {
+		t.Errorf("CONTROL: the link of a host that came back on the same tmux: %d; want 200", rec.Code)
+	}
 }

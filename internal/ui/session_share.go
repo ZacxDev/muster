@@ -256,6 +256,9 @@ type SessionSharesView struct {
 	// older muster-mirror), so no link can be made; the page says so in place
 	// of the form.
 	HostTooOld bool
+	// TmuxServer is the window's host's tmux server as this page was drawn:
+	// the form carries it back, and a link is made only if it still matches.
+	TmuxServer string
 }
 
 // The owner's words.
@@ -268,6 +271,9 @@ const (
 	// SessionShareHostTooOld is what the Share page says, in place of its
 	// form, for a window whose computer runs an older muster-mirror.
 	SessionShareHostTooOld = "This computer's muster-mirror is too old to share a session from. Update muster-mirror on it, then come back here to make a link."
+	// SessionShareWindowChanged is the Share page's answer to a form drawn
+	// before the window's tmux server changed (a tmux restart).
+	SessionShareWindowChanged = "This window changed since you opened this page. Open Share again."
 )
 
 // SessionShareWords is the plain sentence for a link of kind until until, as
@@ -328,6 +334,7 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			Class("flex flex-col gap-3 rounded-lg border border-line bg-s1 px-3 py-3"),
 			target,
 			Input(Type("hidden"), Name("kind"), Value("read")),
+			hidden("tmux_server", v.TmuxServer),
 			FieldSet(Class("flex flex-col gap-2"),
 				Legend(Class("text-sm font-semibold"), g.Text("The link works for")),
 				g.Group(choices),
