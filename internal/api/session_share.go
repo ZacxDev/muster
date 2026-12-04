@@ -616,7 +616,7 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 		Host: e.Host, Session: e.Session, Window: e.Window, Interactive: h.Interactive,
 		Choices: sessionShareLifetimes, Default: "24h", Notice: notice, Action: sessionSharesPath,
 		FullOffered: s.fullLinksOn(),
-		HostTooOld: e.TmuxServer == "",
+		HostTooOld: e.TmuxServer == "", TmuxServer: e.TmuxServer,
 	}
 	if !e.HasRenderedView() {
 		v.Back = mirrorRef(e).TerminalPath()
@@ -694,6 +694,14 @@ func (s *Server) handleSessionShareCreate(w http.ResponseWriter, r *http.Request
 		kind = sessionshare.KindFull
 	default:
 		http.Error(w, "this kind of link cannot be made here", http.StatusBadRequest)
+		return
+	}
+	// 🔴 THE WINDOW THE OWNER SAW: the form carries the tmux server its page
+	// was drawn under. After a tmux restart the same session and window id
+	// name another window, and a page drawn before it must not make a link to
+	// that one.
+	if r.PostFormValue("tmux_server") != e.TmuxServer {
+		s.renderSessionShares(w, r, ui.SessionShareWindowChanged, nil)
 		return
 	}
 	l, err := s.ext.SessionShares.Create(r.Context(), sessionshare.Target{Host: e.Host, Session: e.Session, Window: e.Window, TmuxServer: e.TmuxServer}, kind, ttl)

@@ -681,7 +681,13 @@ what the link is as a credential.
   over. **Sharing needs a `muster-mirror` that reports its tmux server**: the
   Share page of a window whose computer runs an older one says "This
   computer's muster-mirror is too old to share a session from" in place of
-  its form, and no link can be made there until it is updated.
+  its form, and no link can be made there until it is updated. Rolling a
+  host's `muster-mirror` back to a version that does not report its tmux
+  server ends every live link to that host's windows, for good.
+- **The Share page makes a link to the window it showed.** Its form carries
+  the tmux server the page was drawn under; if the window's host has since
+  restarted tmux, the post makes no link and the page says "This window
+  changed since you opened this page. Open Share again."
 - **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
   days; nothing else is accepted. The link ends at whichever comes first: its
   expiry, its revoke, or its **window closing** — its host is online and no
