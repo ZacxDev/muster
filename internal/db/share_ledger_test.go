@@ -174,6 +174,9 @@ var personalOwned = []string{
 	// 0210: an officer's read-back requests to its bound plugin; only the
 	// owner's principal (the officer's tool, the owner's plugin) writes it.
 	"plugin_readbacks",
+	// 0211: a mirrored session's share links; only the session's owner makes,
+	// lists and revokes them (a team's session is not shared this way).
+	"session_shares",
 }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its
@@ -503,7 +506,7 @@ func TestTheShareLedgerHoldsForEveryRole(t *testing.T) {
 	var machineDoors []context.Context
 	for _, via := range []authz.Via{authz.ViaToken, authz.ViaAgent, authz.ViaMirrorHost, authz.ViaConnect, authz.ViaRelay, authz.ViaKickoff,
 		authz.ViaAgentMessage, authz.ViaReap, authz.ViaAttention, authz.ViaAsk, authz.ViaJobQueue, authz.ViaFocus, authz.ViaRoute,
-		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink,
+		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink, authz.ViaSessionLink,
 		authz.ViaHook, authz.ViaService} {
 		machineDoors = append(machineDoors, member(t, f, people["manager"], via))
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 )
 
 // Accounts PR 2/6: every authenticated route reaches its handler carrying an
@@ -61,6 +62,9 @@ const (
 	// A page's share-link token (pages.TokenShapeOK): 43 base64url;
 	// principalPages resolves it to a link of user 1's.
 	pPageToken = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+	// A session share link's token (sessionshare.TokenShapeOK): 43 base64url;
+	// principalSessionShares resolves it to a live link of user 1's.
+	pSessionLinkToken = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
 )
 
 // serverNobodyRoutes are served ONLY to a server app's token and act as
@@ -229,6 +233,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages/{id}/versions/{v}/assets/{asset}",
 		"POST /pages/{id}/links/{link}/revoke",
 		"POST /pages/{id}/share",
+		// A mirrored session's share links, the owner's side (session_share.go).
+		"GET /session-shares",
+		"POST /session-shares",
+		"POST /session-shares/{id}/revoke",
 		"POST /pages/{id}/share/rotate",
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
@@ -822,6 +830,14 @@ var routeVias = map[authz.Via][]string{
 		// An author's asset the page's current version uses (page_assets.go).
 		"GET /s/{token}/assets/{asset}",
 	},
+	// A mirrored SESSION's share link (0210) opens exactly the holder's
+	// routes (session_share.go sessionLinkRoutes); the token is in the path.
+	authz.ViaSessionLink: {
+		"GET /w/{token}",
+		"GET /w/{token}/ws",
+		"GET /w/{token}/terminal/ws",
+		"GET /w/{token}/subagent",
+	},
 	// A DEVICE credential (0039) opens exactly the device tier.
 	authz.ViaDevice: {
 		"DELETE /api/device",
@@ -959,6 +975,18 @@ func (principalDevices) Authenticate(_ context.Context, tok string) (devices.Dev
 // user 1's page.
 type principalPages struct{ pages.Store }
 
+// principalSessionShares resolves the one test session link to a live read
+// link of user 1's.
+type principalSessionShares struct{ sessionshare.Store }
+
+func (principalSessionShares) ByToken(_ context.Context, tok string) (sessionshare.Share, error) {
+	if tok == pSessionLinkToken {
+		return sessionshare.Share{ID: 9, OwnerID: authz.OperatorUserID, Target: sessionshare.Target{Host: "principal-test", Session: "s"},
+			Kind: sessionshare.KindRead, ExpiresAt: time.Now().Add(time.Hour), Token: tok}, nil
+	}
+	return sessionshare.Share{}, sessionshare.ErrNotFound
+}
+
 func (principalPages) LinkByToken(_ context.Context, tok string) (pages.Link, error) {
 	if tok == pPageToken {
 		return pages.Link{ID: 8, OwnerID: authz.OperatorUserID, PageID: 5, Token: tok, State: pages.LinkLive}, nil
@@ -1016,7 +1044,7 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 	s := New(nil, cfg, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Agents: principalAgents{}, Connectors: principalConnectors{}, APITokens: principalAPITokens{},
 		Flows: principalFlows{}, Plugins: principalPlugins{}, MirrorTokens: principalMirrorTokens{}, Devices: principalDevices{},
-		Pages: principalPages{},
+		Pages: principalPages{}, SessionShares: principalSessionShares{},
 		// The viewer routes are on, so their doors are probed too.
 		PluginOrigins: []plugins.OriginPattern{{Wildcard: true, Host: "plugin.example.test"}}})
 	seen := &[]authz.Principal{}
@@ -1056,6 +1084,17 @@ func serve(t *testing.T, h http.Handler, req *http.Request) (aborted bool, code 
 	return aborted, rec.Code
 }
 
+// doorRole is the role user 1 (the admin) acts with through via: admin,
+// except through a session share link, which acts as the session's owner
+// with role MEMBER whatever the owner is (sessionLinkPrincipal), so nothing an
+// admin's request may see reaches a link's anonymous holder.
+func doorRole(via authz.Via) authz.Role {
+	if via == authz.ViaSessionLink {
+		return authz.RoleMember
+	}
+	return authz.RoleAdmin
+}
+
 func credential(s *Server, req *http.Request, via authz.Via) {
 	switch via {
 	case authz.ViaSession:
@@ -1084,6 +1123,9 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 	case authz.ViaPageLink:
 		// The credential IS the path: concretePath wrote its placeholder.
 		req.URL.Path = strings.Replace(req.URL.Path, pages.SharePrefix+"x1", pages.SharePrefix+pPageToken, 1)
+	case authz.ViaSessionLink:
+		// The same: the session link's token is the path.
+		req.URL.Path = strings.Replace(req.URL.Path, sessionshare.Prefix+"x1", sessionshare.Prefix+pSessionLinkToken, 1)
 	}
 }
 
@@ -1169,7 +1211,7 @@ func TestEveryAuthenticatedRouteAttachesAPrincipal(t *testing.T) {
 					t.Fatalf("with the %s credential no principal reached the handler (status %d, saw %v)",
 						via, code, *seen)
 				}
-				want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: via}
+				want := authz.Principal{UserID: authz.OperatorUserID, Role: doorRole(via), Via: via}
 				if got := (*seen)[0]; got != want {
 					t.Fatalf("principal = %v; want %v", got, want)
 				}

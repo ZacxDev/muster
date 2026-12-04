@@ -45,7 +45,7 @@ it runs that role, so the old names keep working.
 | listener | variable | serves |
 |---|---|---|
 | main | `MUSTER_PORT` (8105) | Everything. In gotrue mode, machine tokens only. Keep it off the public edge: the Helm chart keeps it cluster-internal and the Compose stack publishes it on loopback only, in every auth mode ([kubernetes.md](kubernetes.md#reaching-muster), [features.md](features.md#reaching-muster)). |
-| browser | `MUSTER_BROWSER_PORT` | The port a public deployment exposes. An allowlist: browser sessions (the only listener that serves them in gotrue mode), personal `mst_` and device `mdv_` tokens, share links, and the routes that take no credential that a browser or the Android app needs. Every other credential and every machine route is refused with 403 ([below](#the-browser-listener)). |
+| browser | `MUSTER_BROWSER_PORT` | The port a public deployment exposes. An allowlist: browser sessions (the only listener that serves them in gotrue mode), personal `mst_` and device `mdv_` tokens, share links (a page's and a session's), and the routes that take no credential that a browser or the Android app needs. Every other credential and every machine route is refused with 403 ([below](#the-browser-listener)). |
 | connect | `MUSTER_CONNECT_PORT` | Only the routes agents need: connectors, approvals, MCP and `/health`. |
 | metrics | `MUSTER_METRICS_PORT` | `GET /metrics` (Prometheus) and nothing else. Unset: `/metrics` is served nowhere. |
 | public pages | `MUSTER_PAGES_PUBLIC_LISTEN` | Only share links: a link's page, its files and a viewer's responses ([pages.md](pages.md#sharing-with-people-outside-your-network)). Only an allowlist of request headers reaches muster through it, never a cookie or a credential, and it has its own read, write and idle timeouts. Unset: there is none. |
@@ -77,7 +77,7 @@ mode (`internal/api/browser_listener.go`):
 | browser sessions | the shared hook and service tokens |
 | personal `mst_` tokens (an off-network `muster` CLI) | an agent's own token: `/mcp`, `/agent/*`, `/connect/*`, `/llm/v1/messages`, the approval relay |
 | device `mdv_` tokens (the Android app, `/api/device/*`) | flow runner `mfr_` tokens (`/runner/*`) |
-| share links (`/s/{token}`) | plugin and server-app tokens (`/plugin/v1/*`) |
+| share links (`/s/{token}`) and a session's share links (`/w/{token}`: [auth.md](auth.md#sharing-one-session)) | plugin and server-app tokens (`/plugin/v1/*`) |
 | sign-in, invites, the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/connect`, `/mirror/ask`, `/mirror/ask-attachments`, `/mirror/mcp`, `/mirror/host`, `/mirror/pages/*`) |
 | a signed-in browser's view of a mirrored session (`/mirror/view*`, `/mirror/terminal*`) | the service tier's job API (`/api/jobs`), `/readyz`, plugin pairing (`/plugin/v1/pair`) |
 

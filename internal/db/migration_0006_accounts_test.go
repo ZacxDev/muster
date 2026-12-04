@@ -132,6 +132,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - session_wakes (0177, the lines owed to a mirrored session for its owner's decisions).
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
+//   - session_shares (0211, a mirrored session's share links).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -175,7 +176,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"plugin_server_users", "plugin_server_tasks",
 	"session_wakes",
 	"officer_task_handoffs",
-	"plugin_readbacks"}
+	"plugin_readbacks",
+	"session_shares"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -270,6 +272,11 @@ var wantForeignKeys = []string{
 	// 0210: a read-back goes with its owner and with its plugin.
 	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0211: a share link goes with its owner and its maker; the account a
+	// full link bound to may go without it.
+	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"session_shares|session_shares_created_by_fkey|FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE",
+	"session_shares|session_shares_redeemed_by_fkey|FOREIGN KEY (redeemed_by) REFERENCES users(id) ON DELETE SET NULL",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"fleet_owner_marks|fleet_owner_marks_fleet_chat_id_fkey|FOREIGN KEY (fleet_chat_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"morning_reports|morning_reports_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

@@ -522,7 +522,7 @@ func TestARoutedPasteIsACardOnlyWhenOnRecord(t *testing.T) {
 	}
 	// The one wiring: the view's check is the server's, and the server's ends
 	// in routedPasteMatches.
-	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:serveMirrorViewStream"})
 	assertCallers(t, ".", "routedPasteMatches", []string{"route_answer_cards.go:routedPasteOnRecord"})
 }
 

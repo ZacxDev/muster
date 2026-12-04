@@ -87,6 +87,9 @@ var browserListenerDoors = map[authz.Via]browserGrant{
 	authz.ViaToken:    browserServed,
 	authz.ViaDevice:   browserServed,
 	authz.ViaPageLink: browserServed,
+	// A mirrored session's share link (session_share.go): its holder opens
+	// it in a browser, with no account.
+	authz.ViaSessionLink: browserServed,
 }
 
 // browserListenerDoorlessRoutes is EVERY route that attaches no principal,

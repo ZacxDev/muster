@@ -100,6 +100,7 @@ import (
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/router"
 	"github.com/ZacxDev/muster/internal/sendqueue"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -504,6 +505,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			}
 			ext.Pages = ps
 		}
+		// A mirrored session's share links (migration 0210): served only
+		// beside the mirror plugin (api.Server.sessionSharesOn).
+		ext.SessionShares = sessionshare.NewPG(pool)
 		// The ask log (migration 0089): off unless MUSTER_ASK_LOG=1.
 		if cfg.AskLog.On {
 			ext.AskLog = &api.AskLog{Store: asklog.NewPG(pool), TextTTL: cfg.AskLog.TextTTL, JevAtCapture: cfg.AskLog.JevAtCapture}

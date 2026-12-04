@@ -2451,6 +2451,33 @@ for a bound caller. For example, `attention_answer` records
 `answered_via_host` and `answered_via_session`, and `dispatch_request`'s hold
 row records the host and session.
 
+## Sharing a session
+
+You can let someone who has no muster account **watch one of your mirrored
+sessions**: its screen, or its conversation with everything said so far, live.
+
+1. Open the session, then **⋯ → Share**.
+2. Pick how long the link works: **1 hour**, **8 hours**, **24 hours** (the
+   default) or **7 days**, and **Make a link**.
+3. **Copy link**, and send it to them. It is shown this once; muster keeps
+   only a fingerprint of it.
+
+The Share page lists the session's links that work now, each with what it
+lets someone do, until when, and whether someone is watching it right now,
+and a **Revoke** button.
+
+What the person who opens it sees: the session's name (the one you gave it;
+otherwise just "Shared session"), the conversation, or the terminal's screen
+for a window with no rendered view, live, and when the link stops working.
+There is no message box, no menu, and no way from that page to anything else
+of yours. A link stops working when it expires, when you revoke it, or when the
+session ends (the window closes, or it starts a different conversation), and an
+open page notices within seconds. Anyone holding the link can watch until then:
+treat it like the conversation itself.
+
+What a link is as a credential, and the limits on it, are in
+[auth.md](auth.md#sharing-one-session).
+
 ## Team hosts
 
 A **team host** is a `muster-mirror` connected with a **team host token**: a

@@ -641,6 +641,58 @@ and managers type into its hosts' sessions, each with their own fresh sign-in
     else: team drafts and charters stay session-only. A person's shares to a team end when they leave it or drop to
   viewer.
 
+## Sharing one session
+
+The owner of a mirrored session can let someone outside muster **watch that
+one session** with a link. How it looks from each side, and what the link
+reaches, is in [mirroring.md](mirroring.md#sharing-a-session); this section is
+what the link is as a credential.
+
+- **A read-only link is a bearer link.** Whoever holds it opens
+  `/w/<token>` with no account and no cookie, and sees that session's screen or
+  transcript, its whole history included, live. Nothing else: no navigation,
+  no composer, no other session, no task, no ask.
+- **The token is 256 random bits, stored as its SHA-256 only** (as a
+  [page's share link](pages.md#share-links)), and shown once, to the owner,
+  when the link is made. The lookup compares the hash in constant time.
+- **The door.** `requireSessionLink` (`internal/api/session_share.go`) looks
+  the token up under the system principal, then admits the request as the
+  session's **owner** through its own door (`authz.ViaSessionLink`), with role
+  **member** and no team memberships whatever the owner is. Every route under
+  `/w/` takes the window from the link, never from the request: a query naming
+  another host, session or window is overwritten. The door opens four routes,
+  all reads (`sessionLinkRoutes`, pinned by
+  `TestTheSessionLinkDoorOpensExactlyItsRoutes`): the page, its transcript
+  stream, its read-only screen and an opened subagent card's steps. Asking the
+  screen for live keys is refused 403.
+- **One answer for a link that does not work.** Unknown, malformed, expired,
+  revoked, or ended (its session gone): the same 404 and body, byte for byte.
+- **Guessing is throttled before the lookup.** Past 30 failed lookups a minute
+  from one client address, the address is answered 429 for the rest of the
+  minute, for every link, live ones included, before the database is asked
+  anything. Behind a proxy set
+  [`MUSTER_TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy),
+  or every holder shares the proxy's address.
+- **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
+  days; nothing else is accepted. The link ends at whichever comes first: its
+  expiry, its revoke, or its **session ending** — its host is online and no
+  longer lists the window, or the window now shows a different conversation
+  than the one the link was made on. muster records that end on the link, for
+  good; a host that is merely offline ends nothing.
+- **Open views end within 10 seconds.** A view's stream ends at the link's
+  expiry exactly, at once on a revoke made in the same process, and within a
+  sweep (every 4 seconds) of a revoke on another replica or the session
+  ending. The page then says the link no longer works.
+- **Audit.** Making, revoking and the first open of a link, and muster
+  recording its end, each write an `audit_log` row
+  (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming
+  `session-share:<id>`, in the same transaction as the change. The first open's
+  row is the owner's (the holder is anonymous), through `session-link`.
+- **A team's session is not shared this way.** The Share page answers 404 for
+  a team host's session (`owner=`).
+- **Served on the browser listener**, beside a page's share links
+  ([architecture.md](architecture.md#the-browser-listener)).
+
 ## Passkeys
 
 Passkeys are GoTrue's own WebAuthn passkeys, proxied through muster. They are

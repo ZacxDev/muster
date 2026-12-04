@@ -96,6 +96,9 @@ export const pinsPort = port + 36;
 // The mirrored chat spec's own server (the e2eterm binary with the mirror plugin
 // on): notices, bubble clamps, the message index and context usage.
 export const mirrorChatPort = port + 50;
+// The session share links spec's own server (the e2eterm binary with the
+// mirror plugin on): the owner's Share page and a link opened with no account.
+export const sessionSharePort = port + 33;
 // Layout shift (cls.spec.ts): the FULL server (every optional store built) and
 // its connector listener, and a gotrue-mode server's two listeners for the
 // public sign-in pages.

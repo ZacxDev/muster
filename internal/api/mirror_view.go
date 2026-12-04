@@ -169,6 +169,10 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// The rename offer, when the conversation has moved on from its name.
 	v.Drift = s.mirrorDrift(r, e, v.SessionName)
+	// The ⋯'s Share entry: the owner's own session only (session_share.go).
+	if s.sessionSharesOn() {
+		v.Share = sessionSharesPageQuery(e)
+	}
 	// The composer's chief mode (view_chief.go): a window whose conversation
 	// muster can name, for an owner whose chief is on.
 	v.Chief = e.SessionKey() != "" && s.viewChiefOffered(op.begin("chief"))
@@ -235,12 +239,26 @@ type mirrorViewBatch struct {
 // (metrics.ViewDisconnects) and told to the page as a closed `reason` beside
 // the human `message`, so the page can report why it disconnected.
 func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	s.serveMirrorViewStream(w, r, q.Get("host"), q.Get("session"), q.Get("window"), true)
+}
+
+// serveMirrorViewStream is the Rendered view's socket on one window: the
+// owner's own (and a team member's) page through handleMirrorViewWS, and a
+// session share link's holder (session_share.go) with owned false.
+//
+// 🔴 owned FALSE LEAVES OUT EVERYTHING THAT IS THE OWNER'S OWN ESTATE: the
+// mentions index (it links the names of the owner's OTHER sessions and
+// agents), a routed paste's "From …" card (it reads the owner's routes), the
+// question cards' nudge, the tool-context ledger the owner's own sockets
+// resume from, and the suggested replies (a model call on the owner's key).
+// What is left is the window's own transcript, as the host sends it.
+func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, host, session, window string, owned bool) {
 	if s.ext.Mirror == nil {
 		http.NotFound(w, r)
 		return
 	}
 	q := r.URL.Query()
-	host, session, window := q.Get("host"), q.Get("session"), q.Get("window")
 	gen := q.Get("gen")
 	offset, _ := strconv.ParseInt(q.Get("offset"), 10, 64)
 	op := s.openPhases(r, openViewMirror, openPartStream, "host", host, "session", session, "window", window,
@@ -288,20 +306,24 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	var drawn ui.MirrorTranscript
 	// The mentions an assistant's text names are linked (ui/mentions.go),
 	// against the sessions and agents that exist as the socket opens.
-	drawn.Mentions = s.mentionIndex(live)
+	if owned {
+		drawn.Mentions = s.mentionIndex(live)
+	}
 	// A reconnect that resumes (gen + offset) draws onto a page that already
 	// holds the conversation so far; see ui.MirrorTranscript.Resumed.
 	drawn.Resumed = gen != "" && offset > 0
 	// A routed paste is drawn as its "From …" card only when muster has it on
 	// record for this very window's session (route_answer_cards.go).
-	drawn.RoutedPasteOnRecord = func(routeID, text string, at time.Time) bool {
-		return s.routedPasteOnRecord(r.WithContext(live), host, session, window, routeID, text, at)
+	if owned {
+		drawn.RoutedPasteOnRecord = func(routeID, text string, at time.Time) bool {
+			return s.routedPasteOnRecord(r.WithContext(live), host, session, window, routeID, text, at)
+		}
 	}
 	// The tool-context ledger resumes from the checkpoint the socket before
 	// this one left at this very place (mirror_ledger.go), so a call still
 	// running across the reconnect is attributed when its next turn arrives.
 	lkey := ledgerKey{windowOwner(r.Context()), host, session, window}
-	if drawn.Resumed {
+	if owned && drawn.Resumed {
 		if l, routed, ok := s.ledgers.take(lkey, gen, offset); ok {
 			drawn.RestoreLedger(l)
 			drawn.RestoreRoutedSeen(routed)
@@ -312,7 +334,7 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	// so a question shows here the moment its hook registers it. The page's
 	// own poll is the fallback.
 	sctx := op.begin("subscribe")
-	if h, e, _, _, ok := s.mirrorEntry(r.WithContext(sctx), host, session, window); ok && e.ClaudeSession != "" {
+	if h, e, _, _, ok := s.mirrorEntry(r.WithContext(sctx), host, session, window); owned && ok && e.ClaudeSession != "" {
 		changed, stop := s.askSubscribe(askWatchKey{windowOwner(r.Context()), h.Host, e.ClaudeSession})
 		defer stop()
 		safeGo(s.logger, "mirror: tell a rendered view its questions changed", func() {
@@ -332,7 +354,7 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	// None on a team host's session (G4: suggested replies run on the viewer's
 	// own key; mirrorTeamRoutes refuses their routes there).
 	var sg *suggestSocket
-	if !onTeamHost(r) {
+	if owned && !onTeamHost(r) {
 		sg = s.suggestSocket(live, r.WithContext(telemetry.Detached(r.Context())), c, host, session, window, drawn.Resumed)
 	}
 	// What the hub measures of the open (the round trip to the host, the
@@ -375,7 +397,9 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 		if m.Gen != "" {
 			curGen = m.Gen
 		}
-		s.ledgers.put(lkey, curGen, m.Offset, drawn.Ledger(), drawn.RoutedSeen())
+		if owned {
+			s.ledgers.put(lkey, curGen, m.Offset, drawn.Ledger(), drawn.RoutedSeen())
+		}
 		if m.PromptIndex {
 			refs, dropped := mirror.BoundPrompts(m.Prompts)
 			b.Index = ui.NewMirrorIndex(refs, m.PromptsMore+dropped)

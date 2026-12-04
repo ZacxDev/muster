@@ -261,6 +261,13 @@ var (
 		// request then acts as (authz.ViaPageLink). Only the link row is
 		// handed on.
 		"internal/pages.sys",
+		// A mirrored session's share links (migration 0211): a link's read of
+		// ONE live link by the sha256 of the presented token
+		// (sessionshare.PGStore.ByToken) — the link is the credential, and its
+		// row names the owner the request then acts as (authz.ViaSessionLink);
+		// and the open streams' sweep's read of which of the link ids it holds
+		// are still live (LiveAmong; ids only).
+		"internal/sessionshare.sys",
 		// The attention queue (migration 0023): the expiry sweep moves every
 		// owner's lapsed asks and hands each back with its owner, whose devices
 		// alone are then told (attention.PGStore.ExpireDue's one helper) — and,
@@ -627,6 +634,7 @@ var (
 		"internal/api.(*Server).requireDeviceToken",     // paired device credentials (0039): /api/device/*
 		"internal/api.(*Server).requireRunnerToken",     // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",        // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requireSessionLink",     // a session's share link (0211): /w/{token}/*
 		"internal/api.(*Server).requireSession",
 	}
 	// authzExports is authz's whole exported package scope. A new exported
@@ -635,7 +643,7 @@ var (
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
 		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
-		"ViaSession", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
+		"ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
 	}
 )
 
