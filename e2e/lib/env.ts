@@ -61,6 +61,11 @@ export const overflowPort = port + 16;
 export const stepupMainPort = port + 17;
 export const stepupBrowserPort = port + 18;
 export const stepupGotruePort = Number(process.env.MUSTER_E2E_STEPUP_GOTRUE_PORT ?? port + 19);
+// The full-access session link spec (session-guest.spec.ts): its own
+// gotrue-mode server (machine and browser listeners) and its own GoTrue.
+export const guestMainPort = port + 59;
+export const guestBrowserPort = port + 60;
+export const guestGotruePort = Number(process.env.MUSTER_E2E_GUEST_GOTRUE_PORT ?? port + 61);
 // Passkeys: their own gotrue-mode server and real GoTrue (passkeys ON, RP
 // localhost, origin = this browser port), for the same reason as invites.
 export const passkeysMainPort = port + 20;
