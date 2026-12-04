@@ -273,8 +273,12 @@ or in shadow mode for you, on this server*).
 
 With session state on (`MUSTER_SESSION_STATE=1`, session-state step 3b-1,
 [design](design/session-state.md#covering-words)) a nudge's quote may also come
-from **your Chief chat**: a line you typed to your chief, quoted for any of
-your sessions (operator decision 10). Only lines muster recorded as **typed by
+from **your Chief chat**: a line you typed in the Chief chat itself counts for
+any of your sessions, and a line you typed to the chief from a session's page
+counts for that session only (operator decision 10, as amended). A line typed
+on a window's page is tied to that conversation's key, so once the
+conversation's id changes (a `/clear` or a resume, for example) it no longer
+counts for that window. Only lines muster recorded as **typed by
 you** count (operator decision 13, as amended 2026-11-04, "Exclude the CLI"):
 what you type into the chat page or its composer, signed in on the web or your
 phone. The CLI does not count. muster writes that record
@@ -290,16 +294,18 @@ turn, and nowhere else. These never count, fenced or not:
 - an agent's or muster's own turn (a nudge, a route's note or hand-back);
 - every line written before this release: nothing is backfilled.
 
-The chief is shown your typed Chief-chat lines from the last 6 hours (the
-newest 20, redacted like your session messages), each with its id
+The chief is shown your typed Chief-chat lines from the last 6 hours that may
+speak for the session it is checking (the newest 20 of those, redacted like
+your session messages), each with its id
 (`chief:<id>`), and names where its quote is from (`quote_source`: `session` or
 `chief_chat`). muster checks the quote, byte for byte, in **that** source only.
 A Chief-chat quote that does not check out (not verbatim in the line it names,
 or a source muster does not know) meets the same guard as any quote: it is
 recorded as `suppressed:quote_unverified`, with its source (`chief_chat`, or
 empty for a source muster does not know), the stop is pushed and nothing is
-pasted. muster reads only the newest 20 typed lines
-(all the chief is shown); a read that fails contributes nothing: no Chief-chat
+pasted. muster reads only the newest 20 typed lines for that session
+(all the chief is shown); lines typed about other sessions are left out before
+the 20 are counted, so they cannot push a plain line out; a read that fails contributes nothing: no Chief-chat
 quote passes. A quote from the session itself is checked exactly as before. Whether
 a Chief-chat line covers *this* session's next step is the chief's judgement,
 as for any quote: code only guarantees the words are yours, recent and
@@ -318,8 +324,9 @@ stop pushed.
 
 **The whole decision is under that gate when your Chief chat was in view**
 (operator decision 2026-11-04, "Shadow whole decision"). The chief sees your
-typed Chief-chat lines on every check, and they can steer it even when it
-quotes the session. So any nudge decided while at least one typed line was in
+plain typed Chief-chat lines on every check, and the lines you typed from a
+session's page on that session's checks only, and they can steer it even when
+it quotes the session. So any nudge decided while at least one typed line was in
 its prompt is shadow, whatever its quote's source, until you are on
 `MUSTER_CHIEF_NUDGE_CHIEF_CHAT_QUOTES_LIVE_OWNERS` (on top of the other lists).
 The decision records that the chat was in view (`chief_nudges.chief_chat_in_view`).

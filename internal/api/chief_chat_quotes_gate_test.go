@@ -61,7 +61,7 @@ func failChiefChatRead(t *testing.T, f *nudgeFixture) {
 
 // OwnerTypedChatMessages passes the Chief-chat read through the nudge
 // fixture's agent store to the real one (chiefChatReader), or fails it.
-func (s *nudgeAgents) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, since time.Time, limit int) ([]agents.ChatMessage, error) {
+func (s *nudgeAgents) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, about string, since time.Time, limit int) ([]agents.ChatMessage, error) {
 	if _, fail := chiefChatReadFails.Load(s); fail {
 		return nil, errors.New("nudgeAgents: the Chief-chat read failed (fixture)")
 	}
@@ -69,5 +69,5 @@ func (s *nudgeAgents) OwnerTypedChatMessages(ctx context.Context, agentID, by in
 	if !ok {
 		return nil, errors.New("nudgeAgents: the store cannot read typed turns")
 	}
-	return r.OwnerTypedChatMessages(ctx, agentID, by, since, limit)
+	return r.OwnerTypedChatMessages(ctx, agentID, by, about, since, limit)
 }
