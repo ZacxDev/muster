@@ -38,7 +38,6 @@ type readbackListing struct {
 			DraftID    int64  `json:"draft_id"`
 			Body       string `json:"body"`
 			TargetKind string `json:"target_kind"`
-			Status     string `json:"status"`
 		} `json:"draft"`
 		Attempts int `json:"attempts"`
 	} `json:"readbacks"`

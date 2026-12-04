@@ -31,8 +31,11 @@ import (
 // the exact text — and optionally the account it expects; the plugin reads the
 // venue and answers found, absent or unknown, with the post's reference and
 // URL when found and the account its venue session is signed in to. A row the
-// plugin never answers is answered unknown by muster (sweepReadbacks), so the
-// officer always hears back.
+// plugin never answers is answered unknown by muster (sweepReadbacks, run on a
+// timer by SweepReadbacks and on every filing and claim), so the officer
+// always hears back — but never while the plugin holds a live lease on it, and
+// only ReadbackTTL after the later of its filing and its plugin's last claim,
+// so a plugin that was away (a laptop asleep) is handed it when it is back.
 //
 // 🔴 A READ-BACK IS A READ. Nothing here files, approves, claims, retries or
 // re-enqueues a draft: the request carries a draft's text so the plugin can
@@ -70,8 +73,10 @@ const (
 	// MaxReadbackAttempts: handed out this many times with no answer, muster
 	// answers it unknown itself.
 	MaxReadbackAttempts = 3
-	// ReadbackTTL: unanswered this long after it was filed (a plugin that
-	// does not collect read-backs), muster answers it unknown itself.
+	// ReadbackTTL: unanswered and not claimed for this long — measured from
+	// the later of its filing and its plugin's last read-back claim, so a
+	// plugin that does not collect read-backs, or stays away this long —
+	// muster answers it unknown itself.
 	ReadbackTTL = 6 * time.Hour
 	// MaxReadbackClaim bounds one claim.
 	MaxReadbackClaim = 5
@@ -104,13 +109,16 @@ type NewReadback struct {
 }
 
 // ReadbackDraft is the draft a read-back names, as the plugin is handed it.
+// CreatedAt bounds the search: the post cannot be older than its draft.
+// ParentRef is what a reply answers (its target ref), null for a post.
 type ReadbackDraft struct {
-	DraftID     int64   `json:"draft_id"`
-	Body        string  `json:"body"`
-	TargetKind  string  `json:"target_kind"`
-	TargetRef   *string `json:"target_ref"`
-	ExternalRef *string `json:"external_ref"`
-	Status      string  `json:"status"`
+	DraftID     int64     `json:"draft_id"`
+	Body        string    `json:"body"`
+	TargetKind  string    `json:"target_kind"`
+	TargetRef   *string   `json:"target_ref"`
+	ParentRef   *string   `json:"parent_ref"`
+	ExternalRef *string   `json:"external_ref"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // ReadbackRequest is a read-back's request, stored and handed out as is.
@@ -163,6 +171,9 @@ var (
 	ErrReadbackDailyCap = errors.New("plugins: too many read-backs in the last 24 hours")
 	// ErrReadbackOpenCap: the officer has MaxOpenReadbacks unanswered.
 	ErrReadbackOpenCap = errors.New("plugins: too many read-backs unanswered")
+	// ErrReadbackNotClaimed: the plugin answered a read-back it has not
+	// claimed (POST /plugin/v1/readbacks/claim hands it out first).
+	ErrReadbackNotClaimed = errors.New("plugins: the read-back is not claimed by this plugin")
 )
 
 func optional(s string) *string {
@@ -248,10 +259,10 @@ func (s *PGStore) FileReadback(ctx context.Context, ownerID int64, in NewReadbac
 		if in.DraftID > 0 {
 			var d ReadbackDraft
 			var venue, kind *string
-			err := tx.QueryRow(ctx, `SELECT id, body, venue, target_kind, target_ref, nullif(external_ref, ''), status
+			err := tx.QueryRow(ctx, `SELECT id, body, venue, target_kind, target_ref, nullif(external_ref, ''), created_at
 				  FROM plugin_reply_drafts
 				 WHERE id = $1 AND owner_id = $2 AND officer = $3 AND plugin_id = $4`,
-				in.DraftID, ownerID, in.Officer, p.ID).Scan(&d.DraftID, &d.Body, &venue, &kind, &d.TargetRef, &d.ExternalRef, &d.Status)
+				in.DraftID, ownerID, in.Officer, p.ID).Scan(&d.DraftID, &d.Body, &venue, &kind, &d.TargetRef, &d.ExternalRef, &d.CreatedAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return invalid("draft %d is not one of your drafts on plugin %s", in.DraftID, p.Name)
 			}
@@ -263,6 +274,9 @@ func (s *PGStore) FileReadback(ctx context.Context, ownerID int64, in NewReadbac
 			}
 			if kind != nil {
 				d.TargetKind = *kind
+			}
+			if d.TargetKind == "reply" {
+				d.ParentRef = d.TargetRef
 			}
 			req.Draft = &d
 		}
@@ -283,21 +297,33 @@ func (s *PGStore) FileReadback(ctx context.Context, ownerID int64, in NewReadbac
 
 // ClaimReadbacks leases up to limit of plugin pluginID's unanswered
 // read-backs (pending, or claimed with a lapsed lease) for ReadbackLease,
-// oldest first. Rows past MaxReadbackAttempts or ReadbackTTL are answered
-// unknown first (sweepReadbacks).
+// oldest first. It first stamps the plugin's contact on every open row of its
+// (last_claim_at), so none is given up for time just as the plugin comes
+// back; rows past MaxReadbackAttempts are then answered unknown
+// (sweepReadbacks).
 func (s *PGStore) ClaimReadbacks(ctx context.Context, pluginID int64, limit int) ([]ReadbackClaim, error) {
 	limit = min(max(limit, 1), MaxReadbackClaim)
+	if _, err := s.pool.Exec(ctx, `UPDATE plugin_readbacks SET last_claim_at = now()
+		 WHERE plugin_id = $1 AND state <> 'answered'`, pluginID); err != nil {
+		return nil, err
+	}
 	if err := s.sweepReadbacks(ctx, pluginID); err != nil {
 		return nil, err
 	}
 	var out []ReadbackClaim
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE plugin_readbacks SET state = 'claimed', attempts = attempts + 1,
+		// The rows to lease are picked ONCE, in a CTE: as `id IN (SELECT …
+		// LIMIT $2 FOR UPDATE SKIP LOCKED)` the limit was not honoured
+		// (measured: a limit-1 claim of two pending rows leased both, in most
+		// of a -count=10 run).
+		rows, err := tx.Query(ctx, `WITH pick AS MATERIALIZED (
+				SELECT id FROM plugin_readbacks
+				 WHERE plugin_id = $1 AND (state = 'pending' OR (state = 'claimed' AND lease_until <= now()))
+				 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)
+			UPDATE plugin_readbacks r SET state = 'claimed', attempts = r.attempts + 1,
 				lease_until = now() + make_interval(secs => $3)
-			 WHERE id IN (SELECT id FROM plugin_readbacks
-			               WHERE plugin_id = $1 AND (state = 'pending' OR (state = 'claimed' AND lease_until <= now()))
-			               ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)
-			RETURNING id, request, attempts, lease_until`, pluginID, limit, ReadbackLease.Seconds())
+			  FROM pick WHERE r.id = pick.id
+			RETURNING r.id, r.request, r.attempts, r.lease_until`, pluginID, limit, ReadbackLease.Seconds())
 		if err != nil {
 			return err
 		}
@@ -352,7 +378,8 @@ func ValidateAnswer(a ReadbackAnswer) (ReadbackAnswer, error) {
 // AnswerReadback records plugin p's answer to its read-back id and puts it in
 // the officer's queue as one ReadbackItemKind item, in one transaction. The
 // first answer wins: a repeat answers the stored row (created false).
-// ErrNotFound for a read-back that is not p's.
+// ErrNotFound for a read-back that is not p's; ErrReadbackNotClaimed for one
+// of p's it has not claimed (still pending).
 func (s *PGStore) AnswerReadback(ctx context.Context, p Plugin, id int64, a ReadbackAnswer) (rb Readback, created bool, err error) {
 	a, err = ValidateAnswer(a)
 	if err != nil {
@@ -365,6 +392,9 @@ func (s *PGStore) AnswerReadback(ctx context.Context, p Plugin, id int64, a Read
 		}
 		if err != nil || rb.State == "answered" {
 			return err
+		}
+		if rb.State != "claimed" {
+			return ErrReadbackNotClaimed
 		}
 		owner, ok := p.PersonalOwner()
 		if !ok {
@@ -445,13 +475,41 @@ func readbackPayload(pluginName string, rb Readback, a ReadbackAnswer) map[strin
 // ReadbackGaveUp* are muster's details for a read-back it answered itself.
 const (
 	ReadbackGaveUpAttempts = "no answer from the plugin after it collected this read-back %d times: treat the post as unknown"
-	ReadbackGaveUpTTL      = "no answer from the plugin within %s of filing (it may not collect read-backs): treat the post as unknown"
+	ReadbackGaveUpTTL      = "no claim from the plugin for %s since this was filed or since it last collected read-backs (it may not collect them, or is offline): treat the post as unknown"
 )
 
-// sweepReadbacks answers unknown, as muster, every unanswered read-back that
-// was handed out MaxReadbackAttempts times with its lease lapsed, or is older
-// than ReadbackTTL — those of plugin pluginID, or of every plugin the
-// principal reads when 0. Each becomes its item as an answer would.
+// readbackDue is THE ONE predicate of a read-back muster gives up on (rows
+// aliased r; ttl and attempts are the placeholders binding ReadbackTTL in
+// seconds and MaxReadbackAttempts): unanswered, NOT under a live lease (the
+// plugin reading it may still answer found), and either handed out
+// MaxReadbackAttempts times, or unclaimed for ReadbackTTL since the later of
+// its filing and its plugin's last claim.
+func readbackDue(ttl, attempts string) string {
+	return `r.state <> 'answered'
+	   AND NOT (r.state = 'claimed' AND coalesce(r.lease_until, '-infinity') > now())
+	   AND (greatest(r.created_at, r.last_claim_at) <= now() - make_interval(secs => ` + ttl + `)
+	        OR (r.state = 'claimed' AND r.attempts >= ` + attempts + `))`
+}
+
+// SweepReadbacks is the timer's pass (internal/api SweepOfficerAttention):
+// every due read-back the principal reads (sweepReadbacks with no plugin).
+func (s *PGStore) SweepReadbacks(ctx context.Context) error { return s.sweepReadbacks(ctx, 0) }
+
+// DueReadbackOwners lists the owners with a due read-back (readbackDue), for
+// the timer to sweep each as that owner. It reads every owner's rows only
+// under a principal that sees them all (authz.System); it hands on ids only.
+func (s *PGStore) DueReadbackOwners(ctx context.Context) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT r.owner_id FROM plugin_readbacks r
+		 WHERE `+readbackDue("$1", "$2")+` ORDER BY 1 LIMIT 100`, ReadbackTTL.Seconds(), MaxReadbackAttempts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// sweepReadbacks answers unknown, as muster, every due read-back
+// (readbackDue) — those of plugin pluginID, or of every plugin the principal
+// reads when 0. Each becomes its item as an answer would.
 func (s *PGStore) sweepReadbacks(ctx context.Context, pluginID int64) error {
 	if s.officers == nil {
 		return nil
@@ -459,9 +517,7 @@ func (s *PGStore) sweepReadbacks(ctx context.Context, pluginID int64) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+prefixed("r", readbackCols)+`, r.owner_id, p.name
 			  FROM plugin_readbacks r JOIN plugins p ON p.id = r.plugin_id
-			 WHERE r.state <> 'answered' AND ($1 = 0 OR r.plugin_id = $1)
-			   AND (r.created_at <= now() - make_interval(secs => $2)
-			        OR (r.state = 'claimed' AND r.lease_until <= now() AND r.attempts >= $3))
+			 WHERE ($1 = 0 OR r.plugin_id = $1) AND `+readbackDue("$2", "$3")+`
 			 ORDER BY r.id LIMIT 50
 			   FOR UPDATE OF r SKIP LOCKED`, pluginID, ReadbackTTL.Seconds(), MaxReadbackAttempts)
 		if err != nil {
@@ -492,7 +548,7 @@ func (s *PGStore) sweepReadbacks(ctx context.Context, pluginID int64) error {
 		}
 		for _, d := range ds {
 			detail := fmt.Sprintf(ReadbackGaveUpTTL, ReadbackTTL)
-			if d.rb.Attempts >= MaxReadbackAttempts && d.rb.CreatedAt.After(time.Now().Add(-ReadbackTTL)) {
+			if d.rb.State == "claimed" && d.rb.Attempts >= MaxReadbackAttempts {
 				detail = fmt.Sprintf(ReadbackGaveUpAttempts, d.rb.Attempts)
 			}
 			a := ReadbackAnswer{Status: ReadbackUnknown, Detail: detail, By: "muster"}

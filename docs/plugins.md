@@ -1776,7 +1776,9 @@ retries or re-files nothing, and the plugin must only read.
 
 The officer names what to look for — `draft_id` (one of ITS drafts on that
 plugin: muster hands the plugin the draft's exact body, target kind and ref,
-any reference it was posted as, and its status), `post_ref`, or the exact
+the parent a reply answers, any reference it was posted as, and when the draft
+was written — the post cannot be older, so search no further back and never
+take an older post with the same text for it), `post_ref`, or the exact
 `text` — plus `venue`, and optionally `parent_ref` (a reply's thread),
 `account` (the handle it expects; a leading `@` is dropped) and `project`.
 At most 20 a day and 5 unanswered per officer. The plugin must be a live
@@ -1793,8 +1795,8 @@ plugin for 15 minutes; one you do not answer in time is handed out again, with
 ```json
 {"readback_id": 7, "venue": "example.social", "account": "example", "project": null,
  "post_ref": null, "text": null, "parent_ref": null,
- "draft": {"draft_id": 42, "body": "…", "target_kind": "post", "target_ref": null,
-           "external_ref": null, "status": "failed"},
+ "draft": {"draft_id": 42, "body": "…", "target_kind": "reply", "target_ref": "123",
+           "parent_ref": "123", "external_ref": null, "created_at": "…"},
  "attempts": 1, "lease_until": "…"}
 ```
 
@@ -1817,11 +1819,15 @@ the route keeps working: nothing else waits on it.
 the request as filed, the answer, and `account_matches` when both an expected
 and a seen account are known. The first answer wins: a repeat answers the
 stored one. `404` a read-back that is not your plugin's; `400` a bad field;
-`409` the officer is no longer defined for its owner (nothing recorded).
+`409` one you have not claimed, or the officer is no longer defined for its
+owner (nothing recorded).
 
-A read-back handed out 3 times with no answer, or unanswered 6 hours after it
-was filed, is answered `unknown` by muster itself (`answered_by: "muster"`),
-so the officer always hears back.
+Muster answers a read-back `unknown` itself (`answered_by: "muster"`), on a
+timer, so the officer always hears back: once it was handed out 3 times with
+no answer, or once 6 hours passed with no claim from your plugin — counted from
+the later of its filing and your plugin's last claim. A claim never gives one
+up for time: your plugin is handed every open read-back the timer has not
+already answered. Never while your lease on it is live.
 
 #### Outreach drafts: dm, follow, like
 

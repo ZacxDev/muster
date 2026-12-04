@@ -197,6 +197,11 @@ type Store interface {
 	FileReadback(ctx context.Context, ownerID int64, in NewReadback) (Readback, error)
 	ClaimReadbacks(ctx context.Context, pluginID int64, limit int) ([]ReadbackClaim, error)
 	AnswerReadback(ctx context.Context, p Plugin, id int64, a ReadbackAnswer) (Readback, bool, error)
+	// The read-backs' give-up timer (internal/api SweepOfficerAttention):
+	// which owners have a due one (read under the system scope), then each
+	// owner's swept as that owner.
+	DueReadbackOwners(ctx context.Context) ([]int64, error)
+	SweepReadbacks(ctx context.Context) error
 }
 
 // PGStore is the Postgres Store.

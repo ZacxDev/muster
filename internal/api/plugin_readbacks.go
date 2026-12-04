@@ -40,7 +40,8 @@ func postReadbackToolDef() agents.ToolDef {
 			"target and any reference it was posted as), post_ref (a post's upstream id), or text (the exact text), and optionally the account you expect it on. " +
 			"The answer arrives later as a " + plugins.ReadbackItemKind + " item in your queue: status found (with post_ref and url), absent (the plugin read both places it " +
 			"checks and it is not there), or unknown (it could not tell), plus account_seen — the account the plugin's session is on — and account_matches when you named one. " +
-			"If the plugin never answers, muster answers unknown itself within " + plugins.ReadbackTTL.String() + ". " +
+			"If the plugin never answers, muster answers unknown itself (after " + strconv.Itoa(plugins.MaxReadbackAttempts) + " unanswered hand-outs, or " +
+			plugins.ReadbackTTL.String() + " with no claim from the plugin). " +
 			"Use it BEFORE asking your owner whether something was posted or which account is in use; escalate only when it answers unknown or contradicts what you expected. " +
 			"At most " + strconv.Itoa(plugins.MaxReadbacksPerDay) + " a day and " + strconv.Itoa(plugins.MaxOpenReadbacks) + " unanswered.",
 		Parameters: objSchema(map[string]any{
@@ -53,7 +54,6 @@ func postReadbackToolDef() agents.ToolDef {
 			"parent_ref": strProp("Optional: for a reply, the upstream reference of what it answers (the plugin reads that thread first)."),
 			"account":    strProp("Optional: the account handle the post should be on (\"@example\"); the answer says whether the session is on it."),
 			"project":    strProp("Optional: the project, as officer_post_draft names it."),
-			"item_id":    strProp("Optional: the id of the item you are working that needs this (for your own notes; the item is not touched)."),
 		}, "plugin", "venue")}
 }
 
@@ -71,10 +71,9 @@ func (s *Server) officerPostReadback(ctx context.Context, a agents.Agent, o offi
 		ParentRef json.RawMessage `json:"parent_ref"`
 		Account   string          `json:"account"`
 		Project   string          `json:"project"`
-		ItemID    officers.ItemID `json:"item_id"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {plugin, venue, draft_id?, post_ref?, text?, parent_ref?, account?, project?, item_id?}: %v", err)
+		return toolErr("arguments are {plugin, venue, draft_id?, post_ref?, text?, parent_ref?, account?, project?}: %v", err)
 	}
 	var refs [3]string
 	for i, f := range []struct {
@@ -149,7 +148,7 @@ func (s *Server) handlePluginReadbackClaim(w http.ResponseWriter, r *http.Reques
 // handlePluginReadbackAnswer is POST /plugin/v1/readbacks/{id}/answer
 // {status, post_ref?, url?, account_seen?, detail}: 200 {readback_id, status,
 // item_id}; a repeat answers the stored answer; 404 a read-back that is not
-// this plugin's; 400 a bad field.
+// this plugin's; 409 one it has not claimed; 400 a bad field.
 func (s *Server) handlePluginReadbackAnswer(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -172,6 +171,9 @@ func (s *Server) handlePluginReadbackAnswer(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, plugins.ErrInvalid):
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": ")})
 		return
+	case errors.Is(err, plugins.ErrReadbackNotClaimed):
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "this read-back is not claimed by this plugin: claim it first (POST /plugin/v1/readbacks/claim)"})
+		return
 	case errors.Is(err, plugins.ErrOfficerUnavailable), errors.Is(err, builtin.ErrNotFound):
 		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "the officer this plugin is bound to is not defined for its owner: nothing was recorded"})
 		return
@@ -185,4 +187,26 @@ func (s *Server) handlePluginReadbackAnswer(w http.ResponseWriter, r *http.Reque
 		status = rb.Answer.Status
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"readback_id": rb.ID, "status": status, "item_id": rb.AnswerItemID})
+}
+
+// sweepReadbacks is the read-backs' give-up timer, one pass of
+// SweepOfficerAttention: the owners with a due read-back are read under the
+// system scope (sys; ids only), and each owner's are answered unknown acting
+// AS that owner (officerPrincipal), so the audit row and the officer's item
+// are written under the owner's row-level security. Without it a read-back
+// would be given up only when a filing or a claim happened to run the sweep.
+func (s *Server) sweepReadbacks(ctx, sys context.Context) {
+	if s.ext.Plugins == nil {
+		return
+	}
+	owners, err := s.ext.Plugins.DueReadbackOwners(sys)
+	if err != nil {
+		s.logger.Printf("plugins: the due read-backs could not be read: %v", err)
+		return
+	}
+	for _, owner := range owners {
+		if err := s.ext.Plugins.SweepReadbacks(s.officerPrincipal(ctx, owner)); err != nil {
+			s.logger.Printf("plugins: owner %d's due read-backs: %v", owner, err)
+		}
+	}
 }

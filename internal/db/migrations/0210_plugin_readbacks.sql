@@ -11,7 +11,8 @@
 --       answer); muster puts the answer in the officer's queue as one
 --       plugin.readback item, in the answer's transaction. A row the plugin
 --       never answers is answered unknown by muster itself (too many
---       hand-outs, or older than the request's time to live), so the officer
+--       hand-outs, or no claim from its plugin for the request's time to
+--       live; never while a lease is live), on a timer, so the officer
 --       always hears back. NOTHING HERE POSTS: a read-back is a read.
 --
 --   owner_id is the officer's OWNER, which is the plugin's owner: the tool
@@ -47,6 +48,11 @@ CREATE TABLE IF NOT EXISTS public.plugin_readbacks (
     state          TEXT        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'claimed', 'answered')),
     attempts       INT         NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     lease_until    TIMESTAMPTZ,
+    -- The plugin's last read-back claim while this row was open (every claim
+    -- stamps every open row of its plugin): muster gives up on the row
+    -- ReadbackTTL after the later of this and created_at, so a plugin that
+    -- was away (a laptop asleep) is handed its rows when it comes back.
+    last_claim_at  TIMESTAMPTZ,
     -- The answer (status, post_ref, url, account_seen, detail, by): set once,
     -- with answered_at and the item it became.
     answer         JSONB,
