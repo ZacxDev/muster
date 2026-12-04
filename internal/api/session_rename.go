@@ -33,10 +33,14 @@ import (
 // finds the session through the reads its principal is allowed: the routes
 // through mirrorEntry and Agents.Get under the person's request (team agents
 // refused by teamAgentGate first), the chief through its owner's own online
-// windows (mirrorFocusEntryFor) and Agents.Get under the agent door, which
-// carries no team memberships, so row-level security shows only the owner's
-// own agents. A team's chief is not offered the tool (personChiefOnly): no
-// person renames a team's agent from a page either.
+// windows (mirrorFocusEntryFor) and Agents.Get under its turn's principal —
+// which, for a turn started from the owner's browser chat, carries the
+// owner's team memberships, so a team's agent is refused there by
+// memberOnTeamAgent (renameTargetFor), as teamAgentGate refuses it on the
+// route. A team's chief is not offered the tool (personChiefOnly): no person
+// renames a team's agent from a page either. The tool alone also keeps the
+// chief's label off every session and never renames the chief
+// (chiefRenameRefusal).
 // ---------------------------------------------------------------------------
 
 // renameResult is what one rename did: the session's name (the one name
@@ -56,10 +60,19 @@ var errNoConversation = errors.New("this window has no conversation muster can n
 // session is called by now — a Save of the prefilled dialog, or the chief
 // re-titling a session already called by that title. 🔴 SAVING THE NAME IT
 // ALREADY HAS CHANGES NOTHING: storing it would make an automatic name the
-// person's, which nothing could then hand back.
+// person's, which nothing could then hand back. Compared as typed (trimmed)
+// FIRST, before any cleaning: an automatic name may be longer than a typed
+// one may be (a task's whole first line), and saving it unchanged is still no
+// rename, not a refusal of its length.
 func renameKeeps(n sessionname.Name, typed string) bool {
+	if n.Source == sessionname.SourceManual || !n.Human() {
+		return false
+	}
+	if typed = strings.TrimSpace(typed); typed == n.Text {
+		return true
+	}
 	clean, err := focus.CleanName(typed)
-	return err == nil && n.Source != sessionname.SourceManual && n.Human() && clean == n.Text
+	return err == nil && clean == n.Text
 }
 
 // renameMirror renames mirrored window e's CONVERSATION to name ("" hands it
@@ -92,16 +105,16 @@ func (s *Server) renameMirror(ctx context.Context, e mirror.SessionView, name st
 // focus.MaxNameRunes, the rename dialog's maxlength) — focus.ErrBadName
 // otherwise. Answers the agent as it is now.
 func (s *Server) renameAgent(ctx context.Context, a agents.Agent, name string) (renameResult, agents.Agent, error) {
-	if name = strings.TrimSpace(name); name != "" {
-		var err error
-		if name, err = focus.CleanName(name); err != nil {
-			return renameResult{}, a, err
-		}
-	}
 	before := s.agentName(ctx, a)
 	res := renameResult{Before: before, After: before}
 	if renameKeeps(before, name) {
 		return res, a, nil
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		var err error
+		if name, err = focus.CleanName(name); err != nil {
+			return res, a, err
+		}
 	}
 	renamed, err := s.ext.Agents.SetDisplayName(ctx, a.ID, name)
 	if err != nil {
@@ -115,8 +128,9 @@ func (s *Server) renameAgent(ctx context.Context, a agents.Agent, name string) (
 // ---------------------------------------------------------------------------
 // session_rename {session, name?}: the chief renames one of its owner's
 // sessions. 🔴 IT APPLIES, NO CARD (operator decision): a name is the owner's
-// own label, sends nothing anywhere, and is undone by calling it again with
-// the previous name, which the answer carries. Chief-only, a PERSON's chief's
+// own label and sends nothing anywhere. The answer carries the previous name;
+// renaming back to it sets it as a MANUAL name (there is no undo that gives
+// an automatic name back). Chief-only, a PERSON's chief's
 // only, on MCP; offered with the focus store, as session_context is.
 // ---------------------------------------------------------------------------
 
@@ -132,12 +146,13 @@ func sessionRenameToolDef() agents.ToolDef {
 			"Rename… sets it. It is applied at once: no card. session is the session's key as the subject: line of a message " +
 			"your owner sent from that session's view names it, or an id from fleet_list or focus_search (mirror:<key>, " +
 			"agent:<id>), or agent:<name>. name is the new name, 1 to 60 characters; leave it out to re-title the session from " +
-			"its newest focus title fit to be a name. Answers the previous name and the new one: tell your owner both, and " +
-			"call it again with the previous name to undo it. Never tell your owner to use Claude Code's /rename: muster does " +
+			"its current focus title, when that is fit to be a name. Answers the previous name and the new one: tell your owner " +
+			"both. Renaming back to the previous name sets it as a manual name, like any rename. Not for the chief itself, and " +
+			"no session may be named \"" + ChiefDisplayName + "\": that label is how muster finds the chief. Never tell your owner to use Claude Code's /rename: muster does " +
 			"not read it.",
 		Parameters: objSchema(map[string]any{
 			"session": strProp("The session's key: the subject: line's value, a fleet_list id (mirror:<key>, agent:<id>), or agent:<name>."),
-			"name":    strProp("The new name (1 to 60 characters). Leave it out to re-title the session from its current focus."),
+			"name":    strProp("The new name (1 to 60 characters). Leave it out to re-title the session from its current focus title."),
 		}, "session")}
 }
 
@@ -149,10 +164,16 @@ const (
 		"be online), or one of your owner's agents as agent:<id> or agent:<name>"
 	sessionRenameTeam     = "a team's sessions are not renamed by its chief: no member renames a team's agent from its page either"
 	sessionRenameBadName  = "a name is 1 to 60 characters of plain text"
-	sessionRenameNoTitle  = "%s has no focus title fit to be a name yet (it needs a real exchange and a title of a few plain words): pass name"
+	sessionRenameNoTitle  = "%s's current focus title is not fit to be a name (it needs a real exchange and a title of a few plain words): pass name"
 	sessionRenameNoTail   = "%s's conversation could not be read just now, so muster cannot tell whether its focus is fit to be a name; try again, or pass name"
 	sessionRenameNoName   = "renaming sessions is not available on this muster"
 	sessionRenameNoWindow = "%s's window has no conversation muster can name"
+	// sessionRenameChiefLabel / sessionRenameTheChief: the chief is found by
+	// its label (resolveChief), so neither giving an agent that label nor
+	// renaming the chief is this tool's to do.
+	sessionRenameChiefLabel = "\"" + ChiefDisplayName + "\" is the label muster finds your owner's chief by: choose another name"
+	sessionRenameTheChief   = "the chief is not renamed this way: its label is how muster finds it (your owner can rename it on its page)"
+	sessionRenameUnreadable = "%s could not be read just now; try again"
 )
 
 // renameTarget is the session session_rename names: its focus subject, and
@@ -163,67 +184,100 @@ type renameTarget struct {
 	agent agents.Agent
 }
 
+// errNotTheirs: the session is none of the owner's that the chief may
+// rename — another owner's reads exactly as one that does not exist.
+var errNotTheirs = errors.New("not one of the owner's sessions")
+
 // renameTargetFor resolves raw as the chief's other session tools spell a
 // session: a mirrored session's key (bare or "mirror:"-prefixed) shown by one
 // of the owner's ONLINE windows (mirrorFocusEntryFor, session_context's
 // read), or "agent:<id>" / "agent:<name>" for one of the owner's agents read
-// under row-level security. false for anything else — another owner's
-// session reads exactly as one that does not exist.
-func (s *Server) renameTargetFor(ctx context.Context, raw string) (renameTarget, bool) {
+// under row-level security. errNotTheirs for anything else; a failed read is
+// its own error, never "not theirs".
+//
+// 🔴 A TEAM'S AGENT IS NOT THE OWNER'S, EVEN WHEN ROW-LEVEL SECURITY SHOWS IT.
+// A chief turn started from the owner's browser chat runs under the browser's
+// principal, team memberships included (turnActingContext), so the read can
+// return a team's agent. The rename route refuses one to every role
+// (teamAgentRefused); this refuses it by the one rule for a person acting on
+// an agent they do not own (memberOnTeamAgent).
+func (s *Server) renameTargetFor(ctx context.Context, raw string) (renameTarget, error) {
 	raw = strings.TrimSpace(raw)
 	if ref, ok := strings.CutPrefix(raw, string(focus.KindAgent)+":"); ok {
 		if s.ext.Agents == nil {
-			return renameTarget{}, false
+			return renameTarget{}, errNotTheirs
 		}
 		a, err := agents.Agent{}, error(pgx.ErrNoRows)
 		if id, perr := strconv.ParseInt(ref, 10, 64); perr == nil && id > 0 {
 			a, err = s.ext.Agents.Get(ctx, id)
 		}
-		if err != nil {
+		// Only a missing row falls through to the slug: a failed read is
+		// answered as one.
+		if errors.Is(err, pgx.ErrNoRows) {
 			a, err = s.ext.Agents.GetByName(ctx, ref)
 		}
-		if err != nil {
-			return renameTarget{}, false
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return renameTarget{}, errNotTheirs
+		case err != nil:
+			return renameTarget{}, err
+		case memberOnTeamAgent(ctx, a):
+			return renameTarget{}, errNotTheirs
 		}
-		return renameTarget{sub: focus.AgentSubject(a.ID), agent: a}, true
+		return renameTarget{sub: focus.AgentSubject(a.ID), agent: a}, nil
 	}
 	key := strings.TrimPrefix(raw, string(focus.KindMirror)+":")
 	e, ok := s.mirrorFocusEntryFor(ctx, key)
 	if !ok {
-		return renameTarget{}, false
+		return renameTarget{}, errNotTheirs
 	}
-	return renameTarget{sub: focus.MirrorSubject(key), e: e}, true
+	return renameTarget{sub: focus.MirrorSubject(key), e: e}, nil
 }
 
 // errTailUnread: the conversation could not be read, so whether a title may
 // name it (focus.Nameable's RealTurn half) cannot be decided.
 var errTailUnread = errors.New("the conversation could not be read")
 
-// newestNameableTitle is sub's newest focus title the name bar accepts as a
-// name (focus.Nameable over the session's conversation): its current focus,
-// then its history newest first. "" when none is.
-func (s *Server) newestNameableTitle(ctx context.Context, sub focus.Subject) (string, error) {
+// currentNameableTitle is sub's CURRENT focus title when the name bar accepts
+// it as a name (focus.Nameable over the session's conversation), "" when it
+// does not. Never an older history title: re-titling is "name it after what
+// it is doing now".
+func (s *Server) currentNameableTitle(ctx context.Context, sub focus.Subject) (string, error) {
 	entries, err := focusSessions{s}.Tail(ctx, sub)
 	if err != nil && len(entries) == 0 {
 		return "", errTailUnread
 	}
-	var titles []string
-	if f, ok, err := s.ext.Focus.Get(ctx, sub); err != nil {
+	f, ok, err := s.ext.Focus.Get(ctx, sub)
+	if err != nil || !ok {
 		return "", err
-	} else if ok {
-		titles = append(titles, f.Title)
 	}
-	page, err := s.ext.Focus.History(ctx, sub, "", focus.MaxHistoryPage)
+	if !focus.Nameable(f.Title, entries) {
+		return "", nil
+	}
+	return f.Title, nil
+}
+
+// chiefRenameRefusal is "" when the chief may rename target t to name, else
+// why not. 🔴 THE CHIEF IS FOUND BY ITS LABEL (resolveChief: the lowest-id
+// agent labelled ChiefDisplayName), so a rename could make a worker the chief
+// — every chief-only tool with it — or leave the owner with none. The tool
+// therefore never gives a session that label (compared as the store will
+// keep it: cleaned, any case) and never renames the agent the chief
+// predicate calls the chief. The page's own rename keeps both: a person may
+// relabel their chief, which is how chiefRefusal's delete advice works.
+func (s *Server) chiefRenameRefusal(ctx context.Context, t renameTarget, name string) (string, error) {
+	if clean, err := focus.CleanName(name); err == nil && strings.EqualFold(clean, ChiefDisplayName) {
+		return sessionRenameChiefLabel, nil
+	}
+	if t.sub.Kind != focus.KindAgent {
+		return "", nil
+	}
+	list, err := s.ext.Agents.List(ctx)
 	if err != nil {
 		return "", err
 	}
-	for _, h := range page.Entries {
-		titles = append(titles, h.Title)
-	}
-	for _, t := range titles {
-		if focus.Nameable(t, entries) {
-			return t, nil
-		}
+	if isChiefAmong(t.agent, list) {
+		return sessionRenameTheChief, nil
 	}
 	return "", nil
 }
@@ -255,14 +309,18 @@ func (s *Server) toolSessionRename(ctx context.Context, a agents.Agent, argument
 	if strings.TrimSpace(in.Session) == "" {
 		return toolErr("%s", sessionRenameNoSession)
 	}
-	t, ok := s.renameTargetFor(ctx, in.Session)
-	if !ok {
+	t, err := s.renameTargetFor(ctx, in.Session)
+	switch {
+	case errors.Is(err, errNotTheirs):
 		return toolErr(sessionRenameNotTheirs, strings.TrimSpace(in.Session))
+	case err != nil:
+		s.logger.Printf("session_rename %s: %v", strings.TrimSpace(in.Session), err)
+		return toolErr(sessionRenameUnreadable, strings.TrimSpace(in.Session))
 	}
-	// No name: re-title from the session's newest nameable focus title.
+	// No name: re-title from the session's current focus title.
 	name, retitled := "", in.Name == nil || strings.TrimSpace(*in.Name) == ""
 	if retitled {
-		title, err := s.newestNameableTitle(ctx, t.sub)
+		title, err := s.currentNameableTitle(ctx, t.sub)
 		switch {
 		case errors.Is(err, errTailUnread):
 			return toolErr(sessionRenameNoTail, t.sub)
@@ -276,8 +334,13 @@ func (s *Server) toolSessionRename(ctx context.Context, a agents.Agent, argument
 	} else {
 		name = *in.Name
 	}
+	if why, err := s.chiefRenameRefusal(ctx, t, name); err != nil {
+		s.logger.Printf("session_rename %s: %v", t.sub, err)
+		return toolErr(sessionRenameUnreadable, t.sub)
+	} else if why != "" {
+		return toolErr("%s", why)
+	}
 	var res renameResult
-	var err error
 	if t.sub.Kind == focus.KindAgent {
 		res, _, err = s.renameAgent(ctx, t.agent, name)
 	} else {
@@ -302,11 +365,6 @@ func (s *Server) toolSessionRename(ctx context.Context, a agents.Agent, argument
 		"changed":  res.Stored,
 		"retitled": retitled,
 	}
-	// An undo only for a HUMAN previous name: a technical fallback is no
-	// name to give back (re-titling or the page's empty Save hands it back).
-	if res.Stored && res.Before.Human() {
-		out["undo"] = "call " + sessionRenameToolName + " with session \"" + t.sub.String() + "\" and name " + strconv.Quote(res.Before.Text)
-	}
 	return toolJSON(out)
 }
 
@@ -327,9 +385,13 @@ func (s *Server) auditChiefRename(ctx context.Context, a agents.Agent, sub focus
 		s.logger.Printf("ERROR audit: %s %s for user %d: no audit store", chiefRenameAuditAction, sub, p.UserID)
 		return
 	}
+	// 🔴 THE ACTOR IS THE CHIEF, WHATEVER DOOR ITS TURN CAME THROUGH: a turn
+	// started from the owner's browser chat runs under the browser's
+	// principal (Via session), which would read as the person's own rename.
+	// The door is kept beside it.
 	detail := map[string]any{"chief_agent": a.Name, "chief_agent_id": a.ID, "owner": agentOwnerID(a),
-		"source_before": string(res.Before.Source), "source_after": string(res.After.Source)}
-	if err := au.Audit(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, chiefRenameAuditAction, sub.String(), detail); err != nil {
+		"source_before": string(res.Before.Source), "source_after": string(res.After.Source), "door": string(p.Via)}
+	if err := au.Audit(ctx, users.Actor{UserID: p.UserID, Via: authz.ViaAgent}, chiefRenameAuditAction, sub.String(), detail); err != nil {
 		s.logger.Printf("ERROR audit: %s %s for user %d: %v", chiefRenameAuditAction, sub, p.UserID, err)
 	}
 }

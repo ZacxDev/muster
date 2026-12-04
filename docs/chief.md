@@ -1268,20 +1268,29 @@ sends you to Claude Code's `/rename`, which muster does not read.
   `agent:<name>`. It is one of your own mirrored sessions on an online window,
   or one of your own agents.
 - With `name` (1 to 60 characters), that is the new name. Without one, the
-  chief re-titles the session from its newest focus title that the
-  [name bar](focus.md#the-name-bar) accepts. If there is none, the call fails
-  and nothing changes.
+  chief re-titles the session from its **current** focus title, if the
+  [name bar](focus.md#the-name-bar) accepts it. If not, the call fails and
+  asks for a name; an older focus title is never used.
 - The rename is applied at once, with no card, even with fleet proposals on.
   It goes through the same function as **Rename…** on the session's page, so
   it is checked and stored the same way, and your open sidebar and switcher
   pick it up. The new name is a manual name, like any rename.
-- The answer gives the previous name and the new one. The chief tells you
-  both, and calling it again with the previous name undoes it.
-- A session of another user is refused as if it did not exist. A team's chief
-  is not offered the tool: no one renames a team's agent from its page either.
+- The answer gives the previous name and the new one, and the chief tells
+  you both. Renaming back to the previous name sets it as a manual name, like
+  any rename: it does not bring back an automatic or task name. To hand a
+  session back to its automatic name, clear the name with **Rename…** on its
+  page.
+- The chief is found by its `chief` label, so the tool refuses to give any
+  session that name (in any case) and refuses to rename the chief itself. You
+  can still rename your chief on its page.
+- A session of another user is refused as if it did not exist. So is a team's
+  agent, even when you asked from your own browser chat, which can see your
+  teams' agents: no one renames a team's agent from its page either. A team's
+  chief is not offered the tool.
 - Each rename the chief makes writes an `audit_log` row on your account
-  (`chief.session.rename`), naming the chief's agent and the session but not
-  the names. The call itself is in the chief's chat. Neither rename route
+  (`chief.session.rename`, recorded as the chief's act whichever door its
+  turn came through, with that door in the row), naming the chief's agent and
+  the session but not the names. The call itself is in the chief's chat. Neither rename route
   records who renamed a session.
 
 ### Were your messages addressed? `user_messages`

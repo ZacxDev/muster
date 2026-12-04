@@ -370,13 +370,13 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefSessionNamesSection",
 			text: chiefSessionNamesSection,
-			want: "60eef2bc7ad0de73226c8371cce407f345e14dbeabfacea739c0751e889e7b90",
+			want: "5d2d1ac994b6a861a504ac3c10a3ba6eb6153ae73470fb052916f7888b0caf41",
 			min:  300,
 		},
 		{
 			name: "chiefSessionNamesSectionClaudeCode",
 			text: chiefSessionNamesSectionClaudeCode,
-			want: "c5d3f199651a92d88149e9aab16e8b5e83fb657afcf4dc9233ada38b40997d23",
+			want: "5a4fa54eba422144f7e168e24cb2ec52fe8397193f6037b5be696d9128e10ca3",
 			min:  300,
 		},
 		{

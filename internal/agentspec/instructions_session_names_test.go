@@ -15,7 +15,7 @@ func TestTheSessionNamesSectionIsPinnedWhole(t *testing.T) {
 	const rest = " (when your tool list has it) with the session and the new name; with no name it re-titles the session " +
 		"from its current focus. A message your owner sent from a session's view names that session on its `subject:` " +
 		"line: \"this session\" is that one. Never suggest Claude Code's `/rename`: muster does not read it. Tell your " +
-		"owner the old name and the new one."
+		"owner the old name and the new one. Renaming back to the old name sets it as a manual name, like any rename."
 	for _, c := range []struct{ name, got, want string }{
 		{"gateway", chiefSessionNamesSection, "## Session names — muster owns them " +
 			"When your owner asks to rename a session, call `session_rename`" + rest},

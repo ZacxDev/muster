@@ -331,6 +331,7 @@ has it) with the session and the new name; with no name it re-titles the session
 from its current focus. A message your owner sent from a session's view names that
 session on its ` + "`subject:`" + ` line: "this session" is that one. Never suggest Claude
 Code's ` + "`/rename`" + `: muster does not read it. Tell your owner the old name and the new one.
+Renaming back to the old name sets it as a manual name, like any rename.
 
 `
 
@@ -342,7 +343,7 @@ tool list has it) with the session and the new name; with no name it re-titles t
 session from its current focus. A message your owner sent from a session's view
 names that session on its ` + "`subject:`" + ` line: "this session" is that one. Never suggest
 Claude Code's ` + "`/rename`" + `: muster does not read it. Tell your owner the old name and the
-new one.
+new one. Renaming back to the old name sets it as a manual name, like any rename.
 
 `
 

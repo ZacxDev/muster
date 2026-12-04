@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"io"
 	"log"
@@ -41,11 +42,21 @@ type renameAgents struct {
 	rows []agents.Agent
 	// msgs is each agent's newest chat session's messages, oldest first.
 	msgs map[int64][]agents.ChatMessage
+	// getErr, when set, is what Get answers: a read that failed, not a
+	// missing row.
+	getErr error
 }
 
+// sees is migration 0131's rule: a principal's own rows, and — through a
+// door that carries its team memberships (TeamScope: a person's browser
+// session) — the rows of the teams it belongs to.
 func (s *renameAgents) sees(ctx context.Context, a agents.Agent) bool {
 	p, ok := authz.From(ctx)
-	return ok && (p.All() || p.UserID == a.OwnerID)
+	if !ok {
+		return false
+	}
+	_, member := p.TeamScope().RoleIn(a.OwnerID)
+	return p.All() || p.UserID == a.OwnerID || member
 }
 
 func (s *renameAgents) List(ctx context.Context) ([]agents.Agent, error) {
@@ -72,6 +83,9 @@ func (s *renameAgents) find(ctx context.Context, match func(agents.Agent) bool) 
 func (s *renameAgents) Get(ctx context.Context, id int64) (agents.Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return agents.Agent{}, s.getErr
+	}
 	i, err := s.find(ctx, func(a agents.Agent) bool { return a.ID == id })
 	if err != nil {
 		return agents.Agent{}, err
@@ -134,14 +148,17 @@ func (s *renameAgents) row(id int64) agents.Agent {
 	return agents.Agent{}
 }
 
-// The fixture's agents: owner 1's chief and two workers, and owner 2's
-// chief and worker.
+// The fixture's agents: owner 1's chief and two workers, owner 2's chief
+// and worker, team 9's agent, and owner 3's chief — a generated slug that is
+// the chief only by its label (resolveChief).
 var (
 	rnChief   = agents.Agent{ID: 1, Name: "chief", OwnerID: 1, Kind: agents.KindGateway}
 	rnWorker  = agents.Agent{ID: 2, Name: "keen-wren", OwnerID: 1, Kind: agents.KindGateway, DisplayName: "#42 · Fix the login bug", DisplayNameSource: agents.NameDispatch}
 	rnBlank   = agents.Agent{ID: 3, Name: "calm-heron", OwnerID: 1, Kind: agents.KindGateway, DisplayName: "calm-heron", DisplayNameSource: agents.NameDefault}
 	rnChief2  = agents.Agent{ID: 4, Name: "chief-2", OwnerID: 2, Kind: agents.KindGateway}
 	rnOthers  = agents.Agent{ID: 5, Name: "bold-lark", OwnerID: 2, Kind: agents.KindGateway, DisplayName: "Their billing work", DisplayNameSource: agents.NameManual}
+	rnTeam    = agents.Agent{ID: 6, Name: "steady-finch", OwnerID: 9, Kind: agents.KindGateway, DisplayName: "Team billing", DisplayNameSource: agents.NameManual}
+	rnLabel   = agents.Agent{ID: 7, Name: "brisk-owl", OwnerID: 3, Kind: agents.KindGateway, DisplayName: "chief", DisplayNameSource: agents.NameSystem}
 	rnPrompt  = "Port the invoice importer to the new schema"
 	rnTalking = []agents.ChatMessage{{Role: "user", Content: rnPrompt}, {Role: "assistant", Content: "Reading the importer first."}}
 )
@@ -172,7 +189,7 @@ func newRenameFixture(t *testing.T) *renameFixture {
 		}},
 		{Type: mirror.TypeEvents, Gen: focusSID, PromptIndex: true},
 	}}}
-	ags := &renameAgents{rows: []agents.Agent{rnChief, rnWorker, rnBlank, rnChief2, rnOthers},
+	ags := &renameAgents{rows: []agents.Agent{rnChief, rnWorker, rnBlank, rnChief2, rnOthers, rnTeam, rnLabel},
 		msgs: map[int64][]agents.ChatMessage{rnWorker.ID: rnTalking, rnBlank.ID: rnTalking}}
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Notes: noLinkNotes{}, Agents: ags, SessionLiveness: stubLiveness{}, Mirror: fm, Focus: store})
@@ -189,7 +206,6 @@ type renameOut struct {
 	Name     sessionRenameName `json:"name"`
 	Changed  bool              `json:"changed"`
 	Retitled bool              `json:"retitled"`
-	Undo     string            `json:"undo"`
 	Error    string            `json:"error"`
 }
 
@@ -217,18 +233,18 @@ func TestSessionRenameRenamesAMirroredSessionAndAnAgent(t *testing.T) {
 	f := newRenameFixture(t)
 	out := f.call(t, f.asOwner, rnChief, `{"session":"`+focusSID+`","name":"Webhook retry fix"}`)
 	want := renameOut{Session: "mirror:" + focusSID, Previous: sessionRenameName{Name: "Billing migration", Source: sessionname.SourceAuto},
-		Name: sessionRenameName{Name: "Webhook retry fix", Source: sessionname.SourceManual}, Changed: true,
-		Undo: `call session_rename with session "mirror:` + focusSID + `" and name "Billing migration"`}
+		Name: sessionRenameName{Name: "Webhook retry fix", Source: sessionname.SourceManual}, Changed: true}
 	if out != want {
 		t.Fatalf("mirrored rename answered %+v,\nwant %+v", out, want)
 	}
 	if got := f.manual(); got != "Webhook retry fix" {
 		t.Fatalf("the stored manual name is %q", got)
 	}
-	// The undo it offers puts the name back (as the person's, as any rename).
+	// Renaming it back sets the previous name — as a manual name, like any
+	// rename (there is no undo that restores an automatic name).
 	out = f.call(t, f.asOwner, rnChief, `{"session":"mirror:`+focusSID+`","name":"Billing migration"}`)
 	if out.Previous.Name != "Webhook retry fix" || out.Name.Name != "Billing migration" || f.manual() != "Billing migration" {
-		t.Fatalf("the undo answered %+v, stored %q", out, f.manual())
+		t.Fatalf("renaming back answered %+v, stored %q", out, f.manual())
 	}
 
 	out = f.call(t, f.asOwner, rnChief, `{"session":"agent:2","name":"Login fix"}`)
@@ -250,57 +266,54 @@ func TestSessionRenameRenamesAMirroredSessionAndAnAgent(t *testing.T) {
 	}
 }
 
-// TestSessionRenameWithNoNameTakesTheNewestNameableFocusTitle: with no name
-// the session is named after its newest focus title the name bar accepts
-// (focus.Nameable) — the current focus when it is one, else the newest
-// history title that is — for a mirrored session and an agent; and with no
-// such title, or no real exchange in the conversation, it is a clear error
-// and nothing is stored.
-func TestSessionRenameWithNoNameTakesTheNewestNameableFocusTitle(t *testing.T) {
+// TestSessionRenameWithNoNameTakesTheCurrentFocusTitle: with no name the
+// session is named after its CURRENT focus title when the name bar accepts
+// it (focus.Nameable) — for a mirrored session and an agent. Never an older
+// history title: a current focus that is no name, or a conversation with no
+// real exchange yet, is a clear error asking for a name, and nothing is
+// stored.
+func TestSessionRenameWithNoNameTakesTheCurrentFocusTitle(t *testing.T) {
 	f := newRenameFixture(t)
 	out := f.call(t, f.asOwner, rnChief, `{"session":"`+focusSID+`"}`)
 	if out.Error != "" || out.Name.Name != "Fixing the Stripe webhook retry" || !out.Retitled || f.manual() != "Fixing the Stripe webhook retry" {
 		t.Fatalf("re-titling the mirrored session answered %+v, stored %q", out, f.manual())
 	}
 
-	// An agent whose current focus is no name ("Hi": an opener) but whose
-	// history holds two that are: the NEWER of them.
 	sub := focus.AgentSubject(rnBlank.ID)
 	now := time.Now()
-	f.focus.mu.Lock()
-	f.focus.rows[sub] = focus.Focus{Subject: sub, Title: "Hi", UpdatedAt: now}
-	f.focus.history[sub] = []focus.HistoryEntry{
-		{ID: 3, Title: "Hi", CreatedAt: now},
-		{ID: 2, Title: "Wiring the refund flow", CreatedAt: now.Add(-time.Hour)},
-		{ID: 1, Title: "Reading the refund docs", CreatedAt: now.Add(-2 * time.Hour)},
+	setFocus := func(title string) {
+		f.focus.mu.Lock()
+		f.focus.rows[sub] = focus.Focus{Subject: sub, Title: title, UpdatedAt: now}
+		f.focus.history[sub] = []focus.HistoryEntry{
+			{ID: 3, Title: title, CreatedAt: now},
+			{ID: 2, Title: "Reading the refund docs", CreatedAt: now.Add(-time.Hour)},
+		}
+		f.focus.mu.Unlock()
 	}
-	f.focus.mu.Unlock()
+	setFocus("Wiring the refund flow")
 	out = f.call(t, f.asOwner, rnChief, `{"session":"agent:3","name":"  "}`)
 	if out.Error != "" || out.Name.Name != "Wiring the refund flow" || f.ags.row(rnBlank.ID).DisplayName != "Wiring the refund flow" {
 		t.Fatalf("re-titling the agent answered %+v, stored %q", out, f.ags.row(rnBlank.ID).DisplayName)
 	}
 
-	// No title fit to be a name: an error naming the way out, nothing stored.
-	f.focus.mu.Lock()
-	f.focus.history[sub] = []focus.HistoryEntry{{ID: 4, Title: "Hi", CreatedAt: now}, {ID: 5, Title: "Refunds", CreatedAt: now}}
-	f.focus.mu.Unlock()
+	// The current focus is no name ("Hi": an opener), though the history
+	// holds one that is: an error naming the way out, nothing stored.
 	f.ags.mu.Lock()
 	f.ags.rows[2].DisplayName, f.ags.rows[2].DisplayNameSource = "calm-heron", agents.NameDefault
 	f.ags.mu.Unlock()
-	if out = f.call(t, f.asOwner, rnChief, `{"session":"agent:3"}`); out.Error != "agent:3 has no focus title fit to be a name yet "+
+	setFocus("Hi")
+	if out = f.call(t, f.asOwner, rnChief, `{"session":"agent:3"}`); out.Error != "agent:3's current focus title is not fit to be a name "+
 		"(it needs a real exchange and a title of a few plain words): pass name" || f.ags.row(rnBlank.ID).DisplayName != "calm-heron" {
-		t.Fatalf("no nameable title answered %+v, stored %q", out, f.ags.row(rnBlank.ID).DisplayName)
+		t.Fatalf("a current focus that is no name answered %+v, stored %q", out, f.ags.row(rnBlank.ID).DisplayName)
 	}
 
-	// Titles that ARE names, but a conversation with no real exchange yet
-	// (an opener, unanswered): Nameable's other half refuses them all.
-	f.focus.mu.Lock()
-	f.focus.history[sub] = []focus.HistoryEntry{{ID: 6, Title: "Wiring the refund flow", CreatedAt: now}}
-	f.focus.mu.Unlock()
+	// A title that IS a name, but a conversation with no real exchange yet
+	// (an opener): Nameable's other half refuses it.
+	setFocus("Wiring the refund flow")
 	f.ags.mu.Lock()
 	f.ags.msgs[rnBlank.ID] = []agents.ChatMessage{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "Hello! What are we doing?"}}
 	f.ags.mu.Unlock()
-	if out = f.call(t, f.asOwner, rnChief, `{"session":"agent:3"}`); !strings.Contains(out.Error, "has no focus title fit to be a name yet") ||
+	if out = f.call(t, f.asOwner, rnChief, `{"session":"agent:3"}`); !strings.Contains(out.Error, "current focus title is not fit to be a name") ||
 		f.ags.row(rnBlank.ID).DisplayName != "calm-heron" {
 		t.Fatalf("a conversation with no real exchange answered %+v, stored %q", out, f.ags.row(rnBlank.ID).DisplayName)
 	}
@@ -492,13 +505,160 @@ func TestAChiefRenameIsAudited(t *testing.T) {
 		t.Fatalf("%d audit rows, want 2 (the agent's twice; the unchanged auto name none): %+v", len(au.rows), au.rows)
 	}
 	r := au.rows[0]
-	want := map[string]any{"chief_agent": "chief", "chief_agent_id": int64(1), "owner": int64(1), "source_before": "dispatch", "source_after": "manual"}
-	if r.by != (users.Actor{UserID: 1, Via: authz.ViaAgent}) || r.action != "chief.session.rename" || r.object != "agent:2" || len(r.detail) != len(want) {
-		t.Fatalf("audit row %+v", r)
-	}
-	for k, v := range want {
-		if r.detail[k] != v {
-			t.Errorf("audit detail %s = %v, want %v", k, r.detail[k], v)
+	want := map[string]any{"chief_agent": "chief", "chief_agent_id": int64(1), "owner": int64(1), "source_before": "dispatch", "source_after": "manual",
+		"door": "agent"}
+	checkRow := func(what string, r renameAuditRow, object string, want map[string]any) {
+		t.Helper()
+		if r.by != (users.Actor{UserID: 1, Via: authz.ViaAgent}) || r.action != "chief.session.rename" || r.object != object || len(r.detail) != len(want) {
+			t.Fatalf("%s: audit row %+v", what, r)
 		}
+		for k, v := range want {
+			if r.detail[k] != v {
+				t.Errorf("%s: audit detail %s = %v, want %v", what, k, r.detail[k], v)
+			}
+		}
+	}
+	checkRow("the agent door", r, "agent:2", want)
+
+	// A chief turn started from the owner's browser chat runs under the
+	// browser's principal (Via session): the row still says the chief acted
+	// (Via agent), and records the door it came through.
+	asBrowser := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaSession})
+	f.call(t, asBrowser, rnChief, `{"session":"agent:3","name":"Refund flow"}`)
+	if len(au.rows) != 3 {
+		t.Fatalf("%d audit rows after the browser turn's rename, want 3", len(au.rows))
+	}
+	want = map[string]any{"chief_agent": "chief", "chief_agent_id": int64(1), "owner": int64(1), "source_before": "fallback", "source_after": "manual",
+		"door": "session"}
+	checkRow("a browser turn", au.rows[2], "agent:3", want)
+}
+
+// TestSessionRenameCannotMakeAnyAgentTheChief: the chief is found by its
+// label (resolveChief: the lowest-id agent labelled "chief"), so a rename to
+// that label — in any case, with the store's own cleaning — would make a
+// worker the chief and hand it every chief-only tool. It is refused, and the
+// worker stays a worker.
+func TestSessionRenameCannotMakeAnyAgentTheChief(t *testing.T) {
+	f := newRenameFixture(t)
+	for _, name := range []string{"chief", "  Chief ", "CHIEF"} {
+		out := f.call(t, f.asOwner, rnChief, `{"session":"agent:2","name":`+strconv.Quote(name)+`}`)
+		if out.Error != sessionRenameChiefLabel {
+			t.Errorf("renaming a worker to %q answered %+v, want the refusal %q", name, out, sessionRenameChiefLabel)
+		}
+	}
+	if a := f.ags.row(rnWorker.ID); a.DisplayName != rnWorker.DisplayName {
+		t.Fatalf("the worker was renamed to %q", a.DisplayName)
+	}
+	for _, d := range f.s.AgentToolDefsFor(f.asOwner, rnWorker) {
+		if d.Name == askOwnerTool {
+			t.Fatal("the worker is offered the chief-only ask_owner: it became the chief")
+		}
+	}
+	// A mirrored session is never the chief, but the label is refused there
+	// too: one rule for the tool.
+	if out := f.call(t, f.asOwner, rnChief, `{"session":"`+focusSID+`","name":"chief"}`); out.Error != sessionRenameChiefLabel || f.manual() != "" {
+		t.Fatalf("a mirrored session named chief answered %+v (manual %q)", out, f.manual())
+	}
+}
+
+// TestSessionRenameRefusesTheChiefItself: renaming the agent the chief
+// predicate calls the chief would, for a chief that is the chief only by its
+// label, leave its owner with no chief. Refused — the reserved slug's chief
+// and the labelled one alike — and the chief still resolves.
+func TestSessionRenameRefusesTheChiefItself(t *testing.T) {
+	f := newRenameFixture(t)
+	as3 := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 3, Role: authz.RoleMember, Via: authz.ViaAgent})
+	if out := f.call(t, as3, rnLabel, `{"session":"agent:7","name":"Jarvis"}`); out.Error != sessionRenameTheChief {
+		t.Fatalf("the labelled chief renaming itself answered %+v, want the refusal %q", out, sessionRenameTheChief)
+	}
+	list, _ := f.ags.List(as3)
+	if c, ok := resolveChief(list); !ok || c.ID != rnLabel.ID {
+		t.Fatalf("after the refused rename the owner's chief resolves to %+v (%v)", c, ok)
+	}
+	if out := f.call(t, f.asOwner, rnChief, `{"session":"agent:chief","name":"Jarvis"}`); out.Error != sessionRenameTheChief {
+		t.Fatalf("the reserved-slug chief renaming itself answered %+v", out)
+	}
+}
+
+// TestSessionRenameRefusesATeamAgentFromABrowserTurn: a chief turn started
+// from its owner's browser chat runs under the person's browser principal,
+// WITH team memberships, so row-level security shows it the team's agents.
+// The rename route refuses a team agent to every role (teamAgentRefused); so
+// does the tool, by the one rule for a person acting on an agent they do not
+// own (memberOnTeamAgent).
+func TestSessionRenameRefusesATeamAgentFromABrowserTurn(t *testing.T) {
+	f := newRenameFixture(t)
+	asBrowser := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaSession,
+		Teams: authz.Memberships("9:manager")})
+	if _, err := f.ags.Get(asBrowser, rnTeam.ID); err != nil {
+		t.Fatalf("control: the browser principal does not see the team agent (%v): the case is vacuous", err)
+	}
+	out := f.call(t, asBrowser, rnChief, `{"session":"agent:6","name":"Mine now"}`)
+	if want := strings.Replace(sessionRenameNotTheirs, "%s", "agent:6", 1); out.Error != want {
+		t.Fatalf("a team agent from a browser turn answered %+v, want the refusal %q", out, want)
+	}
+	if a := f.ags.row(rnTeam.ID); a.DisplayName != "Team billing" {
+		t.Fatalf("the team agent was renamed to %q", a.DisplayName)
+	}
+	// Control: the owner's own agent, from the same turn, is served.
+	if out := f.call(t, asBrowser, rnChief, `{"session":"agent:2","name":"Login fix"}`); out.Error != "" {
+		t.Fatalf("control: the owner's own agent from a browser turn answered %+v", out)
+	}
+}
+
+// TestSavingALongDispatchNameUnchangedIsNotARename: a task name longer than a
+// typed name may be (95 characters) saved unchanged — the dialog's prefill —
+// is no rename on the route or through the tool, as before the shared
+// writer: not a 400 for its length.
+func TestSavingALongDispatchNameUnchangedIsNotARename(t *testing.T) {
+	long := "#42 · " + strings.Repeat("Fix the login bug ", 5)[:89]
+	if n := len([]rune(long)); n != 95 {
+		t.Fatalf("fixture: the name is %d runes, want 95", n)
+	}
+	for _, via := range []string{"route", "tool"} {
+		f := newRenameFixture(t)
+		f.ags.mu.Lock()
+		f.ags.rows[1].DisplayName = long
+		f.ags.mu.Unlock()
+		if via == "route" {
+			if rec := pinPost(t, f.s, f.s.Handler(), "/agents/2/name", url.Values{"name": {long}}, false); rec.Code != http.StatusSeeOther {
+				t.Fatalf("route: saving the long task name unchanged answered %d %s", rec.Code, rec.Body)
+			}
+		} else if out := f.call(t, f.asOwner, rnChief, `{"session":"agent:2","name":`+strconv.Quote(long)+`}`); out.Error != "" || out.Changed {
+			t.Fatalf("tool: the long task name unchanged answered %+v", out)
+		}
+		if a := f.ags.row(rnWorker.ID); a.DisplayName != long || a.DisplayNameSource != agents.NameDispatch {
+			t.Fatalf("%s: the task name became %q (%s)", via, a.DisplayName, a.DisplayNameSource)
+		}
+	}
+}
+
+// TestSessionRenameAnswersNoUndo: the answer carries the previous name, but
+// no "undo" — renaming back sets a manual name, which is not an undo.
+func TestSessionRenameAnswersNoUndo(t *testing.T) {
+	f := newRenameFixture(t)
+	raw := f.s.dispatchAgentTool(f.asOwner, rnChief, sessionRenameToolName, `{"session":"`+focusSID+`","name":"Webhook retry fix"}`)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, 0, len(got))
+	for k := range got {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if want := "changed name previous retitled session"; strings.Join(keys, " ") != want {
+		t.Fatalf("the answer's keys are %v, want exactly %s", keys, want)
+	}
+}
+
+// TestAnUnreadableAgentIsNotCalledSomeoneElses: a failed read of the agent
+// is answered as a failed read, not as "not one of your owner's sessions".
+func TestAnUnreadableAgentIsNotCalledSomeoneElses(t *testing.T) {
+	f := newRenameFixture(t)
+	f.ags.getErr = errors.New("connection reset")
+	out := f.call(t, f.asOwner, rnChief, `{"session":"agent:2","name":"Login fix"}`)
+	if want := strings.Replace(sessionRenameUnreadable, "%s", "agent:2", 1); out.Error != want {
+		t.Fatalf("an unreadable agent answered %+v, want %q", out, want)
 	}
 }
