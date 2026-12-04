@@ -241,6 +241,8 @@ func tagFilterRow(vocab []notes.TagCount, active []string) g.Node {
 		ID("tag-filter-row"),
 		g.Attr("data-active-tags", strings.Join(active, ",")),
 		Class("-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"),
+		// Labelled like the Status and Project rows beside it.
+		Span(Class("shrink-0 text-xs font-medium uppercase tracking-wide text-muted"), g.Text("Tags")),
 		g.Group(chips),
 	), len(chips), "mb-3")
 }

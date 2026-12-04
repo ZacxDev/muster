@@ -2047,7 +2047,7 @@ func agentTaskBanner(v AgentDetailView) g.Node {
 			Input(Type("hidden"), Name(HomeLeaveParam), Value(v.Name)),
 			Button(
 				Type("submit"),
-				Class("press min-h-[44px] inline-flex items-center justify-center rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent transition hover:bg-accent/90 active:scale-[0.98]"),
+				Class("press min-h-[44px] inline-flex self-start items-center justify-center rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent transition hover:bg-accent/90 active:scale-[0.98]"),
 				g.Text("Mark complete"),
 			),
 		))

@@ -239,7 +239,9 @@ func Connectors(c ConnectorsContent) g.Node {
 	}
 	return Div(
 		ID("connectors-content"),
-		Class("flex min-w-0 flex-col gap-4"),
+		// The Wide pages' column (NavDocumentWideClass's md:max-w-2xl), not
+		// the board's full width: cards of this kind read in a column.
+		Class("mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4"),
 		g.If(c.Notice != "", P(ID("connectors-notice"), Class("rounded-xl bg-st-done-bg px-3 py-2 text-xs text-st-done-fg ring-1 ring-inset ring-st-done-fg/40"), g.Text(c.Notice))),
 		g.If(c.Error != "", P(ID("connectors-error"), g.Attr("role", "alert"), Class("rounded-xl bg-st-error-bg px-3 py-2 text-xs text-st-error-fg ring-1 ring-inset ring-st-error-fg/40"), g.Text(c.Error))),
 		Div(
@@ -507,7 +509,8 @@ func connectorList(list []ConnectorView) g.Node {
 			H2(Class("text-sm font-semibold text-fg"), g.Text("Connectors")),
 			Span(Class("rounded-full bg-s3/50 px-2 py-0.5 text-xs font-semibold text-fg2"), g.Text(strconv.Itoa(len(list)))),
 			Span(Class("flex-1")),
-			Button(Type("button"), Class(btnSecondary), g.Attr("data-add-connector", ""),
+			// With none yet, adding one is the page's main action: the primary.
+			Button(Type("button"), Class(map[bool]string{true: btnPrimary, false: btnSecondary}[len(list) == 0]), g.Attr("data-add-connector", ""),
 				hx("hx-get", "/ui/connectors/new"), hx("hx-target", "#connector-editor"),
 				hx("hx-swap", "innerHTML show:#connector-editor:top"), g.Text("Add connector")),
 		),

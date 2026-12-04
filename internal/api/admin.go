@@ -171,7 +171,7 @@ func pathID(r *http.Request) (int64, bool) {
 // --- layout -------------------------------------------------------------------
 
 const (
-	adminCard   = `flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-4 py-6 ring-1 ring-line`
+	adminCard   = `flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line`
 	adminInput  = `min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus`
 	adminButton = `press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90`
 	adminQuiet  = `press min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge`

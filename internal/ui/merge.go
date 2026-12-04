@@ -94,7 +94,7 @@ func taskMergeToolbar(cards int) g.Node {
 		return g.Text("")
 	}
 	return Div(
-		Class("mb-2 flex items-center justify-end"),
+		Class("flex shrink-0 items-center"),
 		Button(
 			Type("button"),
 			ID("tasks-select-toggle"),

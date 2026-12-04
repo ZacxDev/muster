@@ -1278,7 +1278,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	b.WriteString(`<section class="flex flex-col gap-6" data-testid="page-detail" data-page-id="` + pid + `">
 <div class="flex flex-col gap-2">
 <h1 class="min-w-0 break-words text-lg font-semibold text-fg" data-page-title>` + esc(textplain.Title(p.Title)) + `</h1>
-<p class="text-sm text-fg2" data-page-meta>` + pageMadeBy(esc(pageMakerName(p.Creator.Label, p.Creator.MirrorHost)), sessHref, esc(sessLabel)) + ` · v` + strconv.Itoa(p.CurrentVersion) + `</p>
+<p class="text-sm text-fg2" data-page-meta>` + pageMadeBy(esc(pageMakerName(p.Creator.Label, p.Creator.MirrorHost)), sessHref, esc(sessLabel)) + pageDetailVersion(p.CurrentVersion, len(versions)) + `</p>
 ` + teamNote + `<div id="share" class="flex flex-wrap items-center gap-2 pt-1" data-page-share-box data-page-id="` + pid + `">`)
 	_ = ui.PageOpenButton(id).Render(&b)
 	_ = ui.PageShareQuietButton(id, p.Title, curURL, reusable).Render(&b)
@@ -2193,3 +2193,13 @@ func (s *Server) dropUnrecordedUpload(ctx context.Context, p pageResponder, publ
 
 // pageSlots is shareable pages' own upload slots (pageState.uploadSlots).
 type pageSlots = uploadLimits
+
+// pageDetailVersion is the page detail's " · v3" after who made it: drawn only
+// when the page has more than one version, as a Pages row draws its version
+// badge (ui pageBadges) — a lone "v1" said nothing.
+func pageDetailVersion(current, versions int) string {
+	if versions <= 1 {
+		return ""
+	}
+	return " · v" + strconv.Itoa(current)
+}

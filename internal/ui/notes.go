@@ -525,13 +525,17 @@ func NotesCards(v TasksView) g.Node {
 	return Div(
 		projectFilterRow(v.Projects, v.ActiveTags),
 		tagFilterRow(v.Vocabulary, v.ActiveTags),
-		statusFilterRow(v.ActiveStatus),
 		// Merge (supersede) multi-select. Both render nothing below two MERGEABLE
 		// cards — there is nothing to merge — so a single-task queue looks exactly as
 		// before. 🔴 The count is mergeableCards, NOT len(v.Cards): complete cards are
 		// in v.Cards but can be neither side of a merge, so counting them offered
-		// "Select" over a queue with nothing selectable.
-		taskMergeToolbar(mergeableCards(v.Cards)),
+		// "Select" over a queue with nothing selectable. Its toggle ends the
+		// Status row's line rather than taking a line of its own.
+		Div(
+			Class("flex items-start gap-2"),
+			Div(Class("min-w-0 flex-1"), statusFilterRow(v.ActiveStatus)),
+			taskMergeToolbar(mergeableCards(v.Cards)),
+		),
 		taskMergeBar(mergeableCards(v.Cards)),
 		g.If(len(v.Groups) == 0, Div(
 			g.Attr("data-tasks-flat", ""),
@@ -620,7 +624,10 @@ func statusFilterRow(active string) g.Node {
 		// next to it DOES. Same rule on the Project row.
 		Span(Class("shrink-0 text-xs font-medium uppercase tracking-wide text-muted"), g.Text("Status")),
 		g.Group(chips),
-	), len(chips), "mb-3")
+		// From lg up the row's fixed chips always fit (they end about 530px
+		// in, in a 704px column at 1024px), so the overflow cue chipScroller
+		// adds would point at nothing there.
+	), len(chips), "mb-3 lg:[&>[data-chip-overflow]]:hidden")
 }
 
 // tasksShowMore renders the paging control below the flat list.

@@ -89,9 +89,15 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(problemNode(problem))
 	for _, win := range answersWindows {
 		sum := askattempt.Summarise(rows, now.Add(-win.d))
+		// A window with no answers is plain muted text, not a box: boxed, the
+		// lone "no answers" read like an empty text field.
+		box, rate := flowsCardClass, "text-sm font-semibold text-fg"
+		if sum.Overall.Total == 0 {
+			box, rate = "flex flex-col", "text-sm text-muted"
+		}
 		b.WriteString(`<h2 class="text-sm font-semibold text-fg">` + win.label + `</h2>
-<div class="` + flowsCardClass + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
-<span class="text-sm font-semibold text-fg">` + answersRateText(sum.Overall) + `</span>
+<div class="` + box + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
+<span class="` + rate + `">` + answersRateText(sum.Overall) + `</span>
 `)
 		for _, g := range []struct {
 			title, attr string
