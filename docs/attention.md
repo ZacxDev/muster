@@ -1088,8 +1088,10 @@ upload lives 7 days (the longest an ask can stay open). There is no public link 
 inline (the card's thumbnail, which opens full size in the shared image viewer — swipe or arrows through the card's images, pinch to zoom, Back closes it). A
 PDF is still served as an attachment, but the page draws it itself: the
 browser fetches its bytes from the same route and renders them with pdf.js
-(vendored, Apache-2.0, in `web/static/vendor/pdfjs/`) in a worker, with no
-scripting, no form layer, no XFA and no eval. Its thumbnail is page 1 with the
+(vendored, Apache-2.0, in `web/static/vendor/pdfjs/`, with its JavaScript
+decoders for scanned pages) in a worker, with no scripting, no form layer, no
+XFA, no WebAssembly and no eval; an oversized image is not decoded, and at
+most 500 pages are shown whatever page count the file claims. Its thumbnail is page 1 with the
 page count, drawn when it scrolls into view; a tap opens every page in the same
 viewer, with a page counter and a Download button. Until page 1 has drawn, or
 if it cannot be, it is the chip. The server never parses a PDF, and only a page

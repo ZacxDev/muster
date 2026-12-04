@@ -1878,10 +1878,6 @@ func taskAttachForm(id int64) g.Node {
 }
 
 func noteAttachments(atts []notes.Attachment) g.Node {
-	pdf := false
-	for _, a := range atts {
-		pdf = pdf || uploads.PDF(a.ContentType)
-	}
 	return Div(
 		Class("flex flex-wrap gap-2 pt-1"),
 		g.Attr(ImageViewerGroupAttr, ""),
@@ -1915,8 +1911,6 @@ func noteAttachments(atts []notes.Attachment) g.Node {
 				g.Text(a.Filename),
 			)
 		}),
-		// Its script, only where a PDF is drawn.
-		g.If(pdf, pdfViewerScript()),
 	)
 }
 

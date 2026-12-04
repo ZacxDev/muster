@@ -2,6 +2,7 @@ package ui
 
 import (
 	"html"
+	"strconv"
 	"strings"
 
 	g "maragu.dev/gomponents"
@@ -26,15 +27,27 @@ import (
 // eval path at all, which the pin test checks in the bytes. The file is never
 // put in an <iframe>, <object> or <embed>.
 //
+// 🔴 A SCANNED PAGE NEEDS THE JAVASCRIPT DECODERS. With WebAssembly off, pdf.js
+// decodes CCITT fax, JBIG2 and JPEG 2000 images (what a scanner writes) only
+// through its two "nowasm" fallbacks, imported by the worker from wasmUrl;
+// without them such a page draws blank. They are vendored beside the library
+// (web/static/vendor/pdfjs/wasm/, pinned by the same test).
+//
+// 🔴 A HOSTILE FILE IS BOUNDED: an image over pdfMaxImagePixels is not decoded
+// (maxImageSize) and a large one is downscaled in the worker
+// (canvasMaxAreaInBytes); one canvas is at most MAX_PX; the viewer draws at
+// most pdfMaxPages slides whatever page count the file claims.
+//
 // ⚠ THE CSP IS UNCHANGED. The worker is a same-origin static file, which
 // script-src 'self' already admits (worker-src falls back to it); the bytes
 // are a fetch, which connect-src 'self' admits; a canvas needs nothing.
 //
-// ONLY A DOCUMENT THAT DRAWS A PDF LOADS ANY OF IT. The item's renderer emits
-// PDFViewerScriptHTML beside it; that small script imports pdf.js (about
-// 1.9 MB with its worker, cached immutable) the first time a PDF scrolls into
-// view or is opened. A PDF drawn later by a morph swap, whose <script> does not
-// run, is caught by the viewer, which loads the same script when it sees one.
+// ONLY A DOCUMENT THAT SHOWS A PDF LOADS THE LIBRARY. This small script rides
+// beside the viewer on every shell document (appScripts); it imports pdf.js
+// (about 1.9 MB with its worker, cached immutable) the first time a PDF
+// scrolls into view or is opened, and a page with no PDF never does. The bytes
+// of the last two files it read are kept for the page's life, so opening a
+// PDF whose thumbnail was just drawn does not fetch it again.
 //
 // THE THUMBNAIL is page 1, rendered lazily (an IntersectionObserver, one at a
 // time) at the device's pixel ratio, with the page count replacing the size.
@@ -63,13 +76,19 @@ func PDFItemHTML(url, name, size, class, attrs string) string {
 		`</span><span class="shrink-0 tabular-nums text-fg2" data-pdf-pages>` + esc(size) + `</span></a>`
 }
 
-// PDFViewerScriptHTML is the <script> a document that draws a PDF carries.
-func PDFViewerScriptHTML() string {
-	return `<script src="` + web.Asset(pdfViewerScriptSrc) + `"></script>`
-}
-
-// pdfViewerScript is PDFViewerScriptHTML as a node.
+// pdfViewerScript is the tag for pdfViewerScriptSrc (appScripts).
 func pdfViewerScript() g.Node { return staticScript(pdfViewerScriptSrc) }
+
+// pdfMaxImagePixels is the largest image (width × height) pdf.js decodes;
+// pdfCanvasMaxBytes the largest it draws without downscaling in the worker.
+const (
+	pdfMaxImagePixels = 4096 * 4096
+	pdfCanvasMaxBytes = 4096 * 4096 * 4
+)
+
+// pdfWasmDir is where the worker imports its JavaScript image decoders from
+// (pdf.js's wasmUrl; a directory, so it carries no ?v=).
+const pdfWasmDir = "/static/vendor/pdfjs/wasm/"
 
 // pdfViewerScriptSrc is window.__musterPDF: open(url) a document's pages for
 // the viewer, and the thumbnails.
@@ -94,17 +113,28 @@ var pdfViewerScriptSrc = staticJS("pdf-viewer", `
       }
       return lib;
     }
-    // open is url's pages: { n, render(i, canvas, w, h) → { promise, cancel }, close() }.
-    function open(url) {
-      return Promise.all([load(), fetch(url, { credentials: 'same-origin' }).then(function (r) {
+    // bytes is url's bytes, fetched once: the last two files read are kept.
+    var bufs = [];
+    function bytes(url) {
+      for (var i = 0; i < bufs.length; i++) if (bufs[i].url === url) return bufs[i].p;
+      var b = { url: url, p: fetch(url, { credentials: 'same-origin' }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer();
-      })]).then(function (v) {
+      }) };
+      b.p.catch(function () { bufs = bufs.filter(function (x) { return x !== b; }); });
+      bufs.push(b); if (bufs.length > 2) bufs.shift();
+      return b.p;
+    }
+    // open is url's pages: { n, render(i, canvas, w, h) → { promise, cancel }, close() }.
+    function open(url) {
+      return Promise.all([load(), bytes(url)]).then(function (v) {
         // isEvalSupported: this version has no eval path; kept so an older
-        // copy dropped in here could not turn one on.
+        // copy dropped in here could not turn one on. The bytes are a copy:
+        // the worker takes the array it is given.
         var t = v[0].getDocument({
-          data: new Uint8Array(v[1]), worker: worker,
-          isEvalSupported: false, enableXfa: false, useWasm: false
+          data: new Uint8Array(v[1].slice(0)), worker: worker,
+          isEvalSupported: false, enableXfa: false, useWasm: false, wasmUrl: '`+pdfWasmDir+`',
+          maxImageSize: `+strconv.Itoa(pdfMaxImagePixels)+`, canvasMaxAreaInBytes: `+strconv.Itoa(pdfCanvasMaxBytes)+`
         });
         return t.promise.then(function (d) {
           return {

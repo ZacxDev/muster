@@ -124,11 +124,26 @@ async function fileAsk(tag: string, file = { name: 'screen.png', body: PNG, type
   return { id, fileURL: `/attention/asks/${id}/attachments/${rec.id}`, why };
 }
 
-// THE CARD FEED (#768): the ask's Open card carries the thumbnail and the why
-// in its slots, at a phone and a desktop width; tapping the thumbnail opens the
-// full-size image and does NOT toggle the card (the card's script ignores a
-// tap on media); the ask's own page — the same card, expanded — carries them
-// too.
+// stubBridge stands in for the Android shell's bridge (window.musterApp): what
+// the page posts lands in window.__claims. shellBack is the shell's Back
+// press: offered to the page (window.musterBack) while the page holds a
+// back-claim, else the WebView's own goBack.
+async function stubBridge(page: Page) {
+  await page.addInitScript(() => {
+    (window as any).musterApp = { postMessage: (m: string) => { ((window as any).__claims = (window as any).__claims || []).push(m); } };
+  });
+}
+async function claimHeld(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const c = ((window as any).__claims || []) as string[];
+    return c.length > 0 && JSON.parse(c[c.length - 1]).open === true;
+  });
+}
+async function shellBack(page: Page) {
+  if (await claimHeld(page)) expect(await page.evaluate(() => (window as any).musterBack()), 'musterBack took the press').toBe(true);
+  else await page.goBack();
+}
+
 // stayPut arms the checks that a tap stayed in the page: a mark on the window
 // (gone if the document reloads), the URL, the scroll and every new page.
 async function stayPut(page: Page): Promise<() => Promise<void>> {
@@ -160,6 +175,11 @@ async function inked(canvas: Locator): Promise<{ dark: number; all: number }> {
   });
 }
 
+// THE CARD FEED (#768): the ask's Open card carries the thumbnail and the why
+// in its slots, on a phone, a tablet and a desktop; tapping the thumbnail
+// opens the full-size image and does NOT toggle the card (the card's script
+// ignores a tap on media); the ask's own page — the same card, expanded —
+// carries them too.
 const viewports = [
   { name: 'phone 390×844', touch: true, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
   { name: 'tablet 1280×800', touch: true, use: { viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true } },
@@ -172,6 +192,7 @@ for (const vp of viewports) {
     test('an ask with an image shows its thumbnail on its feed card and its page; a tap opens it full size and leaves the card as it was', async ({ page }) => {
       test.setTimeout(90_000);
       const { id, fileURL, why } = await fileAsk(vp.name);
+      await stubBridge(page);
       await signIn(page, origin);
       await page.goto(origin + '/attention');
       const card = page.locator(`#ask-${id}`);
@@ -197,13 +218,16 @@ for (const vp of viewports) {
       expect(served.status()).toBe(200);
       expect(served.headers()['content-type']).toBe('image/png');
       expect(Buffer.compare(await served.body(), PNG)).toBe(0);
-      // Back closes the viewer and stays on the Asks page.
+      // The app's Back closes the viewer (the page holds the shell's claim
+      // while it is open, and lets go after) and stays on the Asks page.
       await expect(viewer.locator('[data-image-viewer-download]')).toHaveAttribute('href', fileURL);
-      await page.goBack();
+      expect(await claimHeld(page), 'the open viewer holds the back-claim').toBe(true);
+      await shellBack(page);
       await expect(viewer).toBeHidden();
+      expect(await claimHeld(page), 'the closed viewer let go of the claim').toBe(false);
       expect(page.url(), 'Back left the page').toBe(url0);
       await stayed();
-      // So does Esc, and the entry it pushed is popped (one Back is not spent).
+      // So does Esc (the dialog's own cancel).
       await card.locator('[data-ask-media-image]').click();
       await expect(viewer).toBeVisible();
       await page.keyboard.press('Escape');
@@ -234,6 +258,7 @@ for (const vp of viewports) {
     test('an ask with a PDF shows page 1 as its thumbnail; a tap opens every page in the page, and Back closes it', async ({ page }) => {
       test.setTimeout(120_000);
       const { id, fileURL } = await fileAsk(vp.name + ' pdf', { name: 'carousels.pdf', body: PDF, type: 'application/pdf' });
+      await stubBridge(page);
       await signIn(page, origin);
       await page.goto(origin + '/attention');
       const card = page.locator(`#ask-${id}`);
@@ -287,7 +312,7 @@ for (const vp of viewports) {
       await expect(page1).toHaveCount(0);
 
       // Back closes it and leaves the page where it was.
-      await page.goBack();
+      await shellBack(page);
       await expect(viewer).toBeHidden();
       await stayed();
       await page.waitForTimeout(300);
@@ -299,3 +324,94 @@ for (const vp of viewports) {
     });
   });
 }
+
+// 🔴 A PAGE REACHED BY A BOOSTED LINK (htmx's history entry): closing the
+// viewer — by the app's Back or by × — must not hand the page to htmx's
+// history restore, which redraws the body from its cache: an answer typed
+// and not sent would be gone, and the PDF's drawn thumbnail blank. RED on the
+// version that pushed a history entry for the viewer.
+for (const vp of [viewports[0], viewports[2]]) {
+  test.describe(vp.name + ', reached by a boosted link', () => {
+    test.use(vp.use);
+    test('closing the viewer keeps a typed answer and the drawn thumbnail', async ({ page }) => {
+      test.setTimeout(120_000);
+      const { id } = await fileAsk(vp.name + ' boosted', { name: 'brief.pdf', body: PDF, type: 'application/pdf' });
+      await stubBridge(page);
+      await signIn(page, origin);
+      await page.goto(origin + '/tasks');
+      await page.evaluate(() => {
+        const a = document.createElement('a');
+        a.href = '/attention';
+        a.id = 'e2e-boosted-asks';
+        a.textContent = 'Asks';
+        document.querySelector('main')!.prepend(a);
+        (window as any).htmx.process(a);
+      });
+      await page.click('#e2e-boosted-asks');
+      await page.waitForURL((u) => u.pathname === '/attention');
+      expect(await page.evaluate(() => !!(history.state && (history.state as any).htmx)), 'the Asks page is htmx\'s history entry').toBe(true);
+      const len0 = await page.evaluate(() => history.length);
+
+      const card = page.locator(`#ask-${id}`);
+      const item = card.locator('[data-ask-media-pdf]');
+      await expect(item, 'page 1 never drew').toHaveAttribute('data-pdf-thumb-ready', '3', { timeout: 30_000 });
+      await card.focus();
+      await page.keyboard.press('Enter');
+      await expect(card).toHaveAttribute('data-expanded', 'true');
+      const answer = page.locator(`#answer-${id}`);
+      await answer.click();
+      await page.keyboard.type('ship the second one');
+      await expect(answer).toHaveValue('ship the second one');
+
+      const viewer = page.locator('[data-image-viewer-dialog]');
+      for (const how of ['Back', '×']) {
+        if (vp.touch) await item.tap();
+        else await item.click();
+        await expect(viewer).toBeVisible();
+        await expect(viewer.locator('[data-image-viewer-count]')).toHaveText('1 / 3', { timeout: 30_000 });
+        if (how === 'Back') await shellBack(page);
+        else await viewer.getByRole('button', { name: 'Close full size' }).click();
+        await expect(viewer, `${how} closed it`).toBeHidden();
+        await page.waitForTimeout(500);
+        expect(new URL(page.url()).pathname, `${how} left the page`).toBe('/attention');
+        await expect(answer, `${how} lost the typed answer`).toHaveValue('ship the second one');
+        await expect(item, `${how} blanked the thumbnail`).toHaveAttribute('data-pdf-thumb-ready', '3');
+        expect((await inked(item.locator('[data-pdf-thumb-canvas]'))).dark, `${how} blanked the thumbnail`).toBeGreaterThan(0);
+        expect(await page.evaluate(() => history.length), `${how} added a history entry`).toBe(len0);
+      }
+    });
+  });
+}
+
+// A SCANNED PAGE AND A PAGE-COUNT BOMB (desktop): a page that is one CCITT
+// fax image draws (pdf.js's JavaScript decoders, vendored beside it, with
+// WebAssembly off — blank without them); a 3 KB file whose page tree claims
+// 2^30 pages opens with 500 slides and says so.
+test.describe('desktop 1280×800, hostile and scanned PDFs', () => {
+  test.use(viewports[2].use);
+  test('a scanned page draws, and a billion-page claim opens capped at 500', async ({ page }) => {
+    test.setTimeout(120_000);
+    const scan = await fileAsk('scanned', { name: 'scan.pdf', body: fs.readFileSync(path.join(repoRoot, 'e2e/testdata/scanned-page.pdf')), type: 'application/pdf' });
+    const bomb = await fileAsk('bomb', { name: 'many.pdf', body: fs.readFileSync(path.join(repoRoot, 'e2e/testdata/page-count-bomb.pdf')), type: 'application/pdf' });
+    await stubBridge(page);
+    await signIn(page, origin);
+    await page.goto(origin + '/attention');
+
+    const s = page.locator(`#ask-${scan.id} [data-ask-media-pdf]`);
+    await expect(s, 'the scanned page never drew').toHaveAttribute('data-pdf-thumb-ready', '1', { timeout: 30_000 });
+    const t = await inked(s.locator('[data-pdf-thumb-canvas]'));
+    expect(t.dark, 'the scanned page drew blank (no CCITT decoder)').toBeGreaterThan(0);
+    expect(t.dark).toBeLessThan(t.all);
+
+    const b = page.locator(`#ask-${bomb.id} [data-ask-media-pdf]`);
+    await expect(b).toHaveAttribute('data-pdf-thumb-ready', '1073741824', { timeout: 30_000 });
+    await b.click();
+    const viewer = page.locator('[data-image-viewer-dialog]');
+    await expect(viewer.locator('[data-image-viewer-count]')).toHaveText('1 / 500', { timeout: 30_000 });
+    await expect(viewer).toHaveAttribute('data-image-viewer-capped', '500');
+    await expect(viewer.locator('[data-image-viewer-slide]')).toHaveCount(500);
+    await expect(viewer).toContainText('Showing the first 500 of 1073741824 pages');
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+  });
+});

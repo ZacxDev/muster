@@ -12,8 +12,11 @@ import (
 // THE VENDORED PDF LIBRARY (internal/ui pdf_viewer.go) IS PINNED: pdf.js
 // 6.5.438, the "legacy" build of the pdfjs-dist package (its polyfills keep
 // the Android app's WebView and older phone browsers working), the library
-// and its worker byte for byte, with its Apache-2.0 licence beside them.
-// Changing any of them is a decision made here, in review.
+// and its worker byte for byte, with its Apache-2.0 licence beside them — and
+// the two JavaScript image decoders from the same package (wasm/: JBIG2 and
+// CCITT fax, JPEG 2000), which a scanned page needs with WebAssembly off, with
+// their licences (PDFium's and OpenJPEG's BSD, Mozilla's). Changing any of
+// them is a decision made here, in review.
 //
 // It also pins what the bytes can run: no Function constructor and no eval
 // call beyond the single polyfill fallback the build carries
@@ -27,6 +30,20 @@ var pdfjsFiles = map[string]string{
 
 // evalLike is code that compiles a string: an eval call, or the Function
 // constructor (with or without new).
+// pdfjsDecoders are the decoders, from pdfjs-dist@6.5.438's wasm/ (they carry
+// no version line, so the sha256 is the pin), and their licence files.
+var pdfjsDecoders = map[string]string{
+	"static/vendor/pdfjs/wasm/jbig2_nowasm_fallback.js":    "70150223396487e1ccfef7eac61fc780074ad7fcc9e843b702a8a3bc23107494",
+	"static/vendor/pdfjs/wasm/openjpeg_nowasm_fallback.js": "2855f1590e7fd7abbbf204cd13a5c09d30c92fe2c9313fb72b64aa763fe8b4f3",
+}
+
+var pdfjsDecoderLicences = map[string]string{
+	"static/vendor/pdfjs/wasm/LICENSE_JBIG2":          "The PDFium Authors",
+	"static/vendor/pdfjs/wasm/LICENSE_OPENJPEG":       "2-clauses",
+	"static/vendor/pdfjs/wasm/LICENSE_PDFJS_JBIG2":    "Apache License, Version 2.0",
+	"static/vendor/pdfjs/wasm/LICENSE_PDFJS_OPENJPEG": "Mozilla Foundation",
+}
+
 var evalLike = regexp.MustCompile(`(^|[^A-Za-z0-9_$.])(eval|Function)\s*\(`)
 
 func TestTheVendoredPDFLibraryIsPinned(t *testing.T) {
@@ -56,6 +73,25 @@ func TestTheVendoredPDFLibraryIsPinned(t *testing.T) {
 		got := evalLike.FindAllString(string(b), -1)
 		if len(got) != 1 || !strings.Contains(string(b), `||Function("return this")()`) {
 			t.Errorf("%s: want exactly the polyfill's Function(\"return this\") and no other eval, got %q", path, got)
+		}
+	}
+	for path, want := range pdfjsDecoders {
+		b, err := fs.ReadFile(Static, path)
+		if err != nil {
+			t.Fatalf("%s does not ship: %v", path, err)
+		}
+		sum := sha256.Sum256(b)
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("%s is sha256 %s, want %s: a different decoder", path, got, want)
+		}
+		if got := evalLike.FindAllString(string(b), -1); len(got) != 0 {
+			t.Errorf("%s compiles a string: %q", path, got)
+		}
+	}
+	for path, want := range pdfjsDecoderLicences {
+		b, err := fs.ReadFile(Static, path)
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s does not ship, or is not the licence it names (%q): %v", path, want, err)
 		}
 	}
 	lic, err := fs.ReadFile(Static, "static/vendor/pdfjs/LICENSE")

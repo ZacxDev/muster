@@ -245,11 +245,6 @@ func TestEveryGeneratedScriptIsLinkedAndEveryLinkIsGenerated(t *testing.T) {
 	// The Pages list's search (page_search.go), written by the list;
 	// internal/api's TestThePagesListSearchesAndFilters pins that it does, once.
 	docs["pages list's search (internal/api)"] = PagesSearchScriptHTML()
-	// The PDF script (pdf_viewer.go) is written beside a drawn PDF only, by an
-	// ask's media strip and a task's attachments;
-	// TestOnlyAStripOrTaskThatDrawsAPDFLinksItsScript pins both, and that no
-	// shell document without one links it.
-	docs["documents that draw a PDF"] = PDFViewerScriptHTML()
 	for _, doc := range docs {
 		for _, m := range staticScriptTag.FindAllStringSubmatch(doc, -1) {
 			linked[m[1]] = true // ?v= is checked by expandStaticScripts / internal/api checkVersioned

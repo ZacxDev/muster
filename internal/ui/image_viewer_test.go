@@ -67,8 +67,9 @@ func TestEveryDocumentThatDrawsAThumbnailCarriesTheViewerScript(t *testing.T) {
 }
 
 // TestTheViewerScriptDoesWhatThePagesGalleryDoes pins the viewer's behaviours
-// by their code: Back closes it (one history entry, popped by a close), arrows
-// and keys, swipe through the group, pinch and double-tap zoom.
+// by their code: Back closes it with no history (a modal dialog, the shell's
+// back-claim, closed before htmx snapshots the body), arrows and keys, swipe
+// through the group, pinch and double-tap zoom.
 func TestTheViewerScriptDoesWhatThePagesGalleryDoes(t *testing.T) {
 	b, err := fs.ReadFile(web.Files, "static/js/image-viewer.js")
 	if err != nil {
@@ -76,17 +77,24 @@ func TestTheViewerScriptDoesWhatThePagesGalleryDoes(t *testing.T) {
 	}
 	js := string(b)
 	for _, want := range []string{
-		"history.pushState({ musterImageViewer: 1 }",
-		"addEventListener('popstate'",
-		"history.back()",
+		"vw.d.showModal()", "d.addEventListener('close', hide)",
+		"musterClaimBack('image-viewer', on)", "S.musterBack = S.__musterViewerBack",
+		"document.addEventListener('htmx:beforeHistorySave', close)",
 		"scroll-snap-type:x mandatory",
-		"'ArrowRight'", "'Escape'",
+		"'ArrowRight'",
 		"touchmove", "dblclick",
 		"}, true);",
 		ImageViewerGroupAttr,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the viewer's script lacks %q", want)
+		}
+	}
+	// 🔴 No history: a pushed entry's Back pops into htmx's restore, which
+	// redraws the body (docs/design/switcher-dock.md "Why not a history entry").
+	for _, bad := range []string{"pushState", "history.back", "popstate"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("the viewer's script touches history: %q", bad)
 		}
 	}
 }

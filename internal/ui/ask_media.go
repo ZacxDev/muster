@@ -79,7 +79,6 @@ func askMediaStrip(files []AskFile, thumb, img string) string {
 	}
 	esc := html.EscapeString
 	out := `<div class="` + AskMediaClass + `" data-ask-media data-asks-media ` + ImageViewerGroupAttr + ` role="list" aria-label="Attachments">`
-	pdf := false
 	for _, f := range files {
 		label := f.Name + " (" + f.Size + ")"
 		if f.Image {
@@ -90,18 +89,13 @@ func askMediaStrip(files []AskFile, thumb, img string) string {
 		}
 		if f.PDF {
 			out += PDFItemHTML(f.URL, f.Name, f.Size, AskChipClass, `role="listitem" data-ask-media-pdf`)
-			pdf = true
 			continue
 		}
 		out += `<a role="listitem" href="` + esc(f.URL) + `" download="` + esc(f.Name) + `" class="` + AskChipClass + `" title="` + esc(label+" · "+f.Type) +
 			`" data-ask-media-file>` + askFileIcon + `<span class="min-w-0 truncate">` + esc(f.Name) +
 			`</span><span class="shrink-0 tabular-nums text-fg2">` + esc(f.Size) + `</span></a>`
 	}
-	out += `</div>`
-	if pdf {
-		out += PDFViewerScriptHTML()
-	}
-	return out
+	return out + `</div>`
 }
 
 // AskContextInline is why an ask is here, one muted line: the agent's own

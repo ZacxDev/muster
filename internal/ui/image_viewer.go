@@ -1,9 +1,9 @@
 package ui
 
 import (
-	g "maragu.dev/gomponents"
+	"strconv"
 
-	"github.com/ZacxDev/muster/web"
+	g "maragu.dev/gomponents"
 )
 
 // THE IMAGE VIEWER (docs/pages.md#gallery has the pages' own): a thumbnail
@@ -32,16 +32,24 @@ import (
 //     tap neither navigates nor opens a tab — the Android app hands either to
 //     a separate tab with no session. The viewer's own Download is the way
 //     out, for the file being shown.
-//   - A PDF trigger (PDFAttr) walks alone: the viewer's items are its pages,
-//     drawn by window.__musterPDF (pdf_viewer.go) — loaded here if the
-//     document's own tag did not run — only the page shown and the one
-//     either side, each at the device's pixel ratio.
+//   - A PDF trigger (PDFAttr) walks alone: the viewer's items are its pages
+//     (at most pdfMaxPages: a page tree can claim a billion pages in 3 KB),
+//     drawn by window.__musterPDF (pdf_viewer.go, linked beside this script)
+//     — only the page shown and the one either side, each at the device's
+//     pixel ratio.
 //
-// 🔴 BACK CLOSES IT, AND LEAVES THE PAGE WHERE IT IS. Opening pushes ONE
-// history entry (state musterImageViewer); a Back that pops it closes the
-// viewer, and a close by ×, Esc or a tap beside the picture pops it itself, so
-// the entry never costs an extra Back. A boosted navigation that replaces the
-// body takes the viewer with it, and the next open builds it again.
+// 🔴 IT TOUCHES NO HISTORY, AS THE SWITCHER DOCK DOES NOT
+// (docs/design/switcher-dock.md "Why not a history entry"). A pushed entry's
+// Back lands on the page's own entry, which on a page reached by a boosted
+// link is htmx's: htmx then restores the body from its cache — an unsent answer
+// typed in an ask is gone, drawn PDF thumbnails are blank. So the viewer is a
+// modal <dialog> (showModal): Escape, and Android Chrome's Back through the
+// dialog's own close watcher, close it; the Android app's Back reaches it
+// through the back-claim (musterClaimBack, held while it is open, and
+// window.musterBack, wrapped to close it first). It is closed before htmx
+// snapshots the body (htmx:beforeHistorySave) and on a page back from the
+// back/forward cache. A boosted navigation that replaces the body takes it
+// with it, and the next open builds it again.
 
 // ImageViewerAttr marks a thumbnail that opens full size (see above).
 const ImageViewerAttr = "data-image-viewer"
@@ -60,10 +68,10 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
   'use strict';
   if (window.__musterImageViewer) return;
   window.__musterImageViewer = true;
-  var TRIGGER = '[`+ImageViewerAttr+`]', GROUP = '[`+ImageViewerGroupAttr+`]', PDF = '`+PDFAttr+`', GLUE = '`+web.Asset(pdfViewerScriptSrc)+`';
+  var TRIGGER = '[`+ImageViewerAttr+`]', GROUP = '[`+ImageViewerGroupAttr+`]', PDF = '`+PDFAttr+`', MAX_PAGES = `+strconv.Itoa(pdfMaxPages)+`;
   var MEDIA = 'width:100%;height:100%;object-fit:contain;transform-origin:center;user-select:none;-webkit-user-select:none;-webkit-user-drag:none';
-  var vw = null, items = [], cur = 0, opener = null, open = false, pushed = false, aim = -1, aimAt = 0;
-  var doc = null, sess = 0, gl = null;
+  var vw = null, items = [], cur = 0, opener = null, open = false, aim = -1, aimAt = 0;
+  var doc = null, sess = 0, claimed = false;
   var z = { s: 1, x: 0, y: 0 }, pinch = null, pan = null, tap = null, lastTap = null, mpan = null;
 
   function el(tag, css, parent) {
@@ -96,23 +104,6 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     for (var i = 0; i < list.length; i++) { if (list[i].hasAttribute(PDF)) continue; var d = describe(list[i]); if (d.src) out.push(d); }
     return out;
   }
-  // glue is window.__musterPDF, loading its script if this document's own tag
-  // never ran (a PDF a morph swap drew).
-  function glue() {
-    if (window.__musterPDF) return Promise.resolve(window.__musterPDF);
-    if (!gl) gl = new Promise(function (res, rej) {
-      var s = document.createElement('script');
-      s.src = GLUE;
-      s.onload = function () { if (window.__musterPDF) res(window.__musterPDF); else { gl = null; rej(new Error('pdf')); } };
-      s.onerror = function () { gl = null; rej(new Error('pdf')); };
-      document.head.appendChild(s);
-    });
-    return gl;
-  }
-  document.addEventListener('htmx:afterSettle', function () {
-    if (!window.__musterPDF && document.querySelector('[' + PDF + ']')) glue().catch(function () {});
-  });
-
   // --- zoom ---------------------------------------------------------------
   function im() { return vw.slides[cur].im; }
   function apply() {
@@ -208,30 +199,22 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     vw.tr.scrollTo({ left: j * vw.tr.clientWidth, behavior: reduced() ? 'auto' : 'smooth' });
   }
 
-  function focusables() {
-    var l = vw.d.querySelectorAll('button,a[href]'), o = [];
-    for (var i = 0; i < l.length; i++) if (!l[i].hidden && l[i].getClientRects().length) o.push(l[i]);
-    return o;
-  }
+  // Escape is the dialog's own (its cancel closes it); the modal keeps focus
+  // inside it.
   function keys(e) {
     if (!open) return;
-    var k = e.key;
-    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (k === 'ArrowLeft') { e.preventDefault(); go(cur - 1); }
-    else if (k === 'ArrowRight') { e.preventDefault(); go(cur + 1); }
-    else if (k === 'Tab') {
-      var f = focusables(); if (!f.length) return;
-      var ix = f.indexOf(document.activeElement);
-      if (e.shiftKey) { if (ix <= 0) { e.preventDefault(); f[f.length - 1].focus(); } }
-      else if (ix < 0 || ix === f.length - 1) { e.preventDefault(); f[0].focus(); }
-    }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); go(cur + 1); }
   }
-  function trap(e) { if (open && !vw.d.contains(e.target)) vw.x.focus(); }
 
   function build() {
-    var d = el('div', 'position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:rgb(var(--mu-bg) / .96);color:rgb(var(--mu-text));overscroll-behavior:contain');
-    d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Image full size');
-    d.setAttribute('data-image-viewer-dialog', ''); d.hidden = true;
+    // A closed <dialog> is display:none; show sets display:flex while open.
+    var d = el('dialog', 'position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;flex-direction:column;background:rgb(var(--mu-bg) / .96);color:rgb(var(--mu-text));overscroll-behavior:contain');
+    d.setAttribute('aria-label', 'Image full size');
+    d.setAttribute('data-image-viewer-dialog', '');
+    // Every way it closes — ×, Escape, Android Back, a tap beside the picture,
+    // musterBack — ends in this event's hide.
+    d.addEventListener('close', hide);
     var top = el('div', 'flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 8px 4px 16px', d);
     var cnt = el('span', 'font-variant-numeric:tabular-nums;font-weight:600', top);
     cnt.setAttribute('aria-live', 'polite'); cnt.setAttribute('data-image-viewer-count', '');
@@ -322,7 +305,27 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     }
   }
 
-  // --- history: Back closes -----------------------------------------------
+  // --- Back: the shell's claim, no history --------------------------------
+  `+backClaimJS+`
+  function claim(on) { if (claimed !== on) { claimed = on; musterClaimBack('image-viewer', on); } }
+  function shellWin() {
+    var S = window;
+    try { while (S !== S.top && S.parent && S.parent.document) S = S.parent; } catch (e) {}
+    return S;
+  }
+  // hookBack wraps the main frame's musterBack (the shell asks it while a
+  // claim is held) so the open viewer, modal over everything, closes first;
+  // otherwise whatever it wrapped (the dock, a preview panel) answers.
+  function hookBack() {
+    var S = shellWin();
+    if (S.musterBack && S.musterBack === S.__musterViewerBack) return;
+    var prev = S.musterBack;
+    S.musterBack = S.__musterViewerBack = function () {
+      if (open) { close(); return true; }
+      return typeof prev === 'function' && prev() === true;
+    };
+  }
+
   function show(list, k, from) {
     if (!vw || !vw.d.isConnected) { vw = null; build(); }
     if (open) return;
@@ -334,18 +337,24 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     vw.d.setAttribute('aria-label', p ? 'Document full size' : 'Image full size');
     vw.pv.setAttribute('aria-label', p ? 'Previous page' : 'Previous image');
     vw.nx.setAttribute('aria-label', p ? 'Next page' : 'Next image');
-    fill(); vw.d.hidden = false; document.documentElement.style.overflow = 'hidden';
+    fill(); vw.d.style.display = 'flex';
+    try { vw.d.showModal(); } catch (e) { open = false; vw.d.style.display = ''; return; }
+    document.documentElement.style.overflow = 'hidden';
     cur = k; unzoom(); setCur(k); vw.tr.scrollLeft = k * vw.tr.clientWidth; vw.x.focus();
-    document.addEventListener('keydown', keys, true); document.addEventListener('focusin', trap, true);
-    try { history.pushState({ musterImageViewer: 1 }, ''); pushed = true; } catch (e) { pushed = false; }
+    document.addEventListener('keydown', keys, true);
+    hookBack(); claim(true);
     if (p) pdf(list[0], s);
   }
   function pdf(d, s) {
-    glue().then(function (P) { return P.open(d.src); }).then(function (h) {
+    var P = window.__musterPDF;
+    (P ? P.open(d.src) : Promise.reject(new Error('pdf'))).then(function (h) {
       if (!open || s !== sess) { h.close(); return; }
       doc = h;
-      var l = [];
-      for (var i = 1; i <= h.n; i++) l.push({ page: i, cap: d.cap, file: d.src });
+      // 🔴 AT MOST MAX_PAGES SLIDES, said under the page: the count is the
+      // file's own claim, and one slide per claimed page is a bomb.
+      var n = Math.min(h.n, MAX_PAGES), cap = d.cap, l = [];
+      if (h.n > n) { cap = (cap ? cap + ' \u00b7 ' : '') + 'Showing the first ' + n + ' of ' + h.n + ' pages'; vw.d.setAttribute('data-image-viewer-capped', String(n)); }
+      for (var i = 1; i <= n; i++) l.push({ page: i, cap: cap, file: d.src });
       items = l; fill(); cur = 0; unzoom(); setCur(0); vw.tr.scrollLeft = 0;
     }).catch(function () {
       if (!open || s !== sess) return;
@@ -354,26 +363,26 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
       vw.d.setAttribute('data-image-viewer-failed', '');
     });
   }
-  // hide closes the viewer's own markup; close is what × / Esc / a tap beside
-  // the picture do: pop the entry (its popstate hides), or hide at once when
-  // none was pushed.
+  // hide is the one cleanup (the dialog's close event, or close itself): it
+  // lets go of the document and the claim and gives focus back.
   function hide() {
     if (!open) return;
-    unzoom(); open = false; sess++; vw.d.hidden = true; document.documentElement.style.overflow = '';
-    vw.d.removeAttribute('data-image-viewer-failed');
+    unzoom(); open = false; sess++; vw.d.style.display = ''; document.documentElement.style.overflow = '';
+    try { if (vw.d.open) vw.d.close(); } catch (e) {}
+    claim(false);
+    vw.d.removeAttribute('data-image-viewer-failed'); vw.d.removeAttribute('data-image-viewer-capped');
     if (doc) { doc.close(); doc = null; }
     vw.tr.textContent = ''; vw.slides = []; items = [];
-    document.removeEventListener('keydown', keys, true); document.removeEventListener('focusin', trap, true);
+    document.removeEventListener('keydown', keys, true);
     var o = opener; opener = null;
     if (o && o.focus && o.isConnected) { try { o.focus({ preventScroll: true }); } catch (e) {} }
   }
-  function close() {
-    if (!open) return;
-    var st = null; try { st = history.state; } catch (e) {}
-    if (pushed && st && st.musterImageViewer === 1) { pushed = false; history.back(); }
-    else { pushed = false; hide(); }
-  }
-  window.addEventListener('popstate', function () { pushed = false; hide(); });
+  function close() { hide(); }
+  // htmx snapshots the body's HTML right after this event: never with the
+  // viewer open. A page back from the back/forward cache is shown closed.
+  document.addEventListener('htmx:beforeHistorySave', close);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) close(); });
+  window.addEventListener('pagehide', function () { claim(false); });
 
   function openFrom(t) {
     var list = itemsFor(t);
@@ -404,6 +413,9 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
 })();
 `)
 
-// imageViewerScript is the tag for imageViewerScriptSrc: appScript carries it,
-// so every shell document that draws a thumbnail has its viewer.
+// imageViewerScript is the tag for imageViewerScriptSrc: appScripts carries
+// it, so every shell document that draws a thumbnail has its viewer.
 func imageViewerScript() g.Node { return staticScript(imageViewerScriptSrc) }
+
+// pdfMaxPages is the most pages the viewer draws slides for.
+const pdfMaxPages = 500

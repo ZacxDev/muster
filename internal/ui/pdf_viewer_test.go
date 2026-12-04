@@ -15,7 +15,9 @@ import (
 
 // A PDF ATTACHMENT IS A VIEWER ITEM (pdf_viewer.go): drawn on the device by
 // pdf.js, opened in the page's own viewer — never a download link, a new tab
-// or a navigation — and only a document that draws one links the script.
+// or a navigation. Its small script rides beside the viewer on every shell
+// document; the library itself is linked by none (it is imported when a PDF
+// is shown).
 
 // pdfScriptTag is the PDF script's tag, any build's hash.
 var pdfScriptTag = regexp.MustCompile(`<script src="/static/js/pdf-viewer\.js\?v=[0-9a-f]{12}"></script>`)
@@ -40,55 +42,38 @@ func TestAnAsksPDFIsAViewerItemNotADownload(t *testing.T) {
 			t.Errorf("the strip holds %q:\n%s", bad, got)
 		}
 	}
-	if n := len(pdfScriptTag.FindAllString(got, -1)); n != 1 {
-		t.Errorf("want the PDF script linked once beside the strip, got %d:\n%s", n, got)
-	}
 	// The page's strip (large images) draws the PDF the same way.
-	if large := AskMediaStripLarge([]AskFile{{Name: "carousels.pdf", Size: "2.4 MB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}); !strings.Contains(large, open) || len(pdfScriptTag.FindAllString(large, -1)) != 1 {
+	if large := AskMediaStripLarge([]AskFile{{Name: "carousels.pdf", Size: "2.4 MB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}); !strings.Contains(large, open) {
 		t.Errorf("the ask page's strip does not draw the PDF as a viewer item:\n%s", large)
 	}
 }
 
-func TestOnlyAStripOrTaskThatDrawsAPDFLinksItsScript(t *testing.T) {
-	none := AskMediaStrip([]AskFile{
-		{Name: "shot.png", Size: "1 KB", URL: "/attention/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
-		{Name: "logs.zip", Type: "application/zip", Size: "1 KB", URL: "/attention/asks/9/attachments/BBBBBBBBBBBBBBBBBBBBBB"},
-	})
-	if strings.Contains(none, "pdf-viewer") {
-		t.Errorf("a strip with no PDF links the PDF script:\n%s", none)
-	}
-	two := AskMediaStrip([]AskFile{
-		{Name: "a.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
-		{Name: "b.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/EEEEEEEEEEEEEEEEEEEEEE", PDF: true},
-	})
-	if n := len(pdfScriptTag.FindAllString(two, -1)); n != 1 {
-		t.Errorf("two PDFs: want the script once, got %d", n)
-	}
-	task := renderRaw(t, noteAttachments([]notes.Attachment{{ID: 5, NoteID: 101, Filename: "shot.png", ContentType: "image/png"}}))
-	if strings.Contains(task, "pdf-viewer") {
-		t.Errorf("a task with no PDF links the PDF script:\n%s", task)
-	}
-	taskPDF := renderRaw(t, noteAttachments([]notes.Attachment{{ID: 8, NoteID: 101, Filename: "brief.pdf", ContentType: "application/pdf", SizeBytes: 2048}}))
-	if n := len(pdfScriptTag.FindAllString(taskPDF, -1)); n != 1 {
-		t.Errorf("a task with a PDF: want the script once, got %d:\n%s", n, taskPDF)
-	}
-
-	// Whole documents: a task page with a PDF carries it; no shell document
-	// without one does.
+// TestEveryShellDocumentLinksThePDFScriptButNotTheLibrary: the viewer's PDF
+// script is beside it on every shell document, once; no document links
+// pdf.js itself, and no strip or task writes a <script> of its own.
+func TestEveryShellDocumentLinksThePDFScriptButNotTheLibrary(t *testing.T) {
 	f := Features{Attention: true}
+	docs := scriptedDocuments(t, f)
 	v := detailFixture()
 	v.Note.Attachments = []notes.Attachment{{ID: 8, NoteID: 613, Filename: "brief.pdf", ContentType: "application/pdf; name=brief.pdf", SizeBytes: 2048}}
-	doc := renderRaw(t, g.NodeFunc(func(w io.Writer) error { return RenderTaskDetail(w, v, f) }))
-	if len(pdfScriptTag.FindAllString(doc, -1)) != 1 || !strings.Contains(doc, "/static/js/image-viewer.js?v=") {
-		t.Errorf("the task page with a PDF links the viewer's or the PDF script %d time(s)", len(pdfScriptTag.FindAllString(doc, -1)))
-	}
-	docs := scriptedDocuments(t, f)
+	docs["task detail with a PDF"] = renderRaw(t, g.NodeFunc(func(w io.Writer) error { return RenderTaskDetail(w, v, f) }))
 	if len(docs) < 5 {
 		t.Fatalf("control: only %d documents to look at", len(docs))
 	}
 	for name, d := range docs {
-		if strings.Contains(d, "pdf-viewer.js") || strings.Contains(d, "pdf.min.mjs") {
-			t.Errorf("%s draws no PDF but loads the PDF script", name)
+		if n := len(pdfScriptTag.FindAllString(d, -1)); n != 1 || !strings.Contains(d, "/static/js/image-viewer.js?v=") {
+			t.Errorf("%s links the PDF script %d time(s), or not the viewer", name, n)
+		}
+		if strings.Contains(d, "pdf.min.mjs") || strings.Contains(d, "pdf.worker") {
+			t.Errorf("%s links pdf.js itself", name)
+		}
+	}
+	for name, html := range map[string]string{
+		"ask strip": AskMediaStrip([]AskFile{{Name: "a.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}),
+		"task":      renderRaw(t, noteAttachments([]notes.Attachment{{ID: 8, NoteID: 101, Filename: "brief.pdf", ContentType: "application/pdf"}})),
+	} {
+		if strings.Contains(html, "<script") {
+			t.Errorf("the %s writes a script of its own:\n%s", name, html)
 		}
 	}
 }
@@ -160,8 +145,10 @@ func TestThePDFScriptsAreConfiguredSafely(t *testing.T) {
 	}
 	js := read("static/js/pdf-viewer.js")
 	for _, want := range []string{
-		"fetch(url, { credentials: 'same-origin' })", "r.arrayBuffer()", "data: new Uint8Array(v[1])",
-		"isEvalSupported: false, enableXfa: false, useWasm: false",
+		"fetch(url, { credentials: 'same-origin' })", "r.arrayBuffer()",
+		"isEvalSupported: false, enableXfa: false, useWasm: false, wasmUrl: '/static/vendor/pdfjs/wasm/',",
+		"maxImageSize: 16777216, canvasMaxAreaInBytes: 67108864",
+		"new Uint8Array(v[1].slice(0))", "if (bufs.length > 2) bufs.shift();",
 		"import(LIB)", "/static/vendor/pdfjs/pdf.min.mjs?v=", "/static/vendor/pdfjs/pdf.worker.min.mjs?v=",
 		"new IntersectionObserver(",
 	} {
@@ -169,15 +156,22 @@ func TestThePDFScriptsAreConfiguredSafely(t *testing.T) {
 			t.Errorf("pdf-viewer.js lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"enableScripting", "AnnotationLayer", "iframe", "<embed", "<object", "blob:", "wasmUrl", "eval("} {
+	for _, bad := range []string{"enableScripting", "AnnotationLayer", "iframe", "<embed", "<object", "blob:", "eval("} {
 		if strings.Contains(js, bad) {
 			t.Errorf("pdf-viewer.js holds %q", bad)
 		}
 	}
 	vw := read("static/js/image-viewer.js")
-	for _, want := range []string{"'" + PDFAttr + "'", "/static/js/pdf-viewer.js?v=", "P.open(d.src)", "release(q)", "data-image-viewer-download", "history.pushState({ musterImageViewer: 1 }"} {
+	for _, want := range []string{"'" + PDFAttr + "'", "P.open(d.src)", "release(q)", "data-image-viewer-download",
+		"MAX_PAGES = 500;", "var n = Math.min(h.n, MAX_PAGES)", "'Showing the first ' + n + ' of ' + h.n + ' pages'"} {
 		if !strings.Contains(vw, want) {
 			t.Errorf("image-viewer.js lacks %q", want)
+		}
+	}
+	// The decoders wasmUrl names ship where it names them.
+	for _, f := range []string{"jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"} {
+		if _, err := fs.Stat(web.Files, strings.TrimPrefix(pdfWasmDir, "/")+f); err != nil {
+			t.Errorf("wasmUrl's %s does not ship: %v", f, err)
 		}
 	}
 }
