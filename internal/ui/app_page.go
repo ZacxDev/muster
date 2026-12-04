@@ -200,7 +200,7 @@ func AppPage(v AppPageView) g.Node {
 				// The global session switcher bar (switcher_global.go): the
 				// sidebar is an overlay here, so it spans the window.
 				globalSwitcherBar(v.Nav.Feat, true),
-				appScript(v.Nav.Feat),
+				appScripts(v.Nav.Feat),
 				pwaChrome(),
 				staticScript(appPageScriptSrc),
 			),

@@ -449,7 +449,7 @@ func askMediaView(askID int64, files []attention.Attachment) []ui.AskFile {
 	out := make([]ui.AskFile, 0, len(files))
 	for _, f := range files {
 		out = append(out, ui.AskFile{Name: f.Name, Type: f.Type, Size: uploads.HumanSize(f.Size), URL: askAttachmentPath(askID, f.ID),
-			Image: uploads.InlineImage(f.Type)})
+			Image: uploads.InlineImage(f.Type), PDF: uploads.PDF(f.Type)})
 	}
 	return out
 }

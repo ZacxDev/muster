@@ -83,7 +83,7 @@ func overlayNav(n NavChrome, entry string) g.Node {
 // nothing else that refreshes the badge (navWaitingSlot).
 func overlayNavButton(s *Switcher, poll bool) g.Node { return overlayOpenButton(s, poll) }
 
-func overlayNavScript(n NavChrome) g.Node { return appScript(n.Feat) }
+func overlayNavScript(n NavChrome) g.Node { return appScripts(n.Feat) }
 
 // NavDocumentView is a server-authored page drawn inside the navigation.
 type NavDocumentView struct {
@@ -188,7 +188,7 @@ func navAppBody(v NavDocumentView) g.Node {
 		),
 		// The global session switcher bar (switcher_global.go).
 		globalSwitcherBar(v.Feat, false),
-		appScript(v.Feat),
+		appScripts(v.Feat),
 		pwaChrome(),
 	)
 }
@@ -255,7 +255,7 @@ func navColumnBody(v NavDocumentView) g.Node {
 		globalSwitcherBar(v.Feat, false),
 		// Sidebar open/close (and the router, which off the shell only
 		// navigates).
-		appScript(v.Feat),
+		appScripts(v.Feat),
 		// The worker, update toast and app badge — on every document.
 		pwaChrome(),
 	)

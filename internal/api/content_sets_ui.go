@@ -239,10 +239,10 @@ func contentThumbsHTML(e plugins.ContentEntry) string {
 		return `<span class="text-xs text-fg2" data-content-media-later>media later</span>`
 	}
 	var b strings.Builder
-	b.WriteString(`<span class="flex flex-wrap gap-1" data-content-thumbs>`)
+	b.WriteString(`<span class="flex flex-wrap gap-1" data-content-thumbs ` + ui.ImageViewerGroupAttr + `>`)
 	for i, m := range e.Media {
 		if strings.HasPrefix(m.ContentType, "image/") {
-			b.WriteString(`<img src="` + contentMediaLink(e.ID, i) + `" alt="" loading="lazy" class="h-14 w-14 rounded object-cover ring-1 ring-line" data-content-thumb>`)
+			b.WriteString(`<img src="` + contentMediaLink(e.ID, i) + `" alt="" loading="lazy" class="h-14 w-14 rounded object-cover ring-1 ring-line" data-content-thumb ` + ui.ImageViewerAttr + ` role="button" tabindex="0">`)
 		} else {
 			b.WriteString(`<a href="` + contentMediaLink(e.ID, i) + `" class="text-xs underline" data-content-thumb>video ` + strconv.Itoa(i+1) + `</a>`)
 		}

@@ -852,7 +852,7 @@ func stepUpPostHTMLWith(c *attention.StepUpCard, feed, thumbs bool) string {
 `)
 		}
 		if len(c.Media) > 0 {
-			b.WriteString(`<div class="` + ui.StepUpFeedMediaClass + `" data-stepup-media>`)
+			b.WriteString(`<div class="` + ui.StepUpFeedMediaClass + `" data-stepup-media ` + ui.ImageViewerGroupAttr + `>`)
 			for _, m := range c.Media {
 				b.WriteString(stepUpMediumHTML(c.DraftID, m, stepUpMediumThumb))
 			}
@@ -904,7 +904,7 @@ func stepUpPostHTMLWith(c *attention.StepUpCard, feed, thumbs bool) string {
 				grid += " " + ui.StepUpMediaTwoUpClass
 				img = stepUpMediumTile
 			}
-			b.WriteString(`<div class="` + grid + `" data-stepup-media>`)
+			b.WriteString(`<div class="` + grid + `" data-stepup-media ` + ui.ImageViewerGroupAttr + `>`)
 			for _, m := range ms {
 				b.WriteString(stepUpMediumHTML(c.DraftID, m, img))
 			}
@@ -965,7 +965,7 @@ func stepUpMediumHTML(id int64, m attention.StepUpMedium, size stepUpMediumSize)
 	case stepUpMediumTile:
 		cls = ui.StepUpMediumTileClass
 	}
-	return `<img alt="Attached image ` + n + `" loading="lazy" class="` + cls + `" src="` + src + `" data-stepup-medium data-stepup-image>`
+	return `<img alt="Attached image ` + n + `" loading="lazy" class="` + cls + `" src="` + src + `" data-stepup-medium data-stepup-image ` + ui.ImageViewerAttr + ` role="button" tabindex="0">`
 }
 
 // stepUpFeedHTML is step-up card c on the Asks feed: its title (the draft id

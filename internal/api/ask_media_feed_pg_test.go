@@ -30,7 +30,7 @@ func TestAFeedCardAndTheAskPageShowTheWhyAThumbnailAndAChipOnce(t *testing.T) {
 			// each once on it.)
 			"the why line":        `data-ask-why="agent"`,
 			"the why text":        why,
-			"the media strip":     `data-ask-media data-asks-media role="list"`,
+			"the media strip":     `data-ask-media data-asks-media data-image-viewer-group role="list"`,
 			"the image thumbnail": `<img src="` + askAttachmentPath(id, img) + `"`,
 			"the file chip":       `href="` + askAttachmentPath(id, txt) + `" download="build.log"`,
 		} {

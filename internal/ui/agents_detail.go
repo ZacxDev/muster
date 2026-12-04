@@ -433,7 +433,7 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// used by the header model form). It is now the SINGLE combobox
 				// implementation — the old standalone comboboxScript was deleted,
 				// retiring the two-copies-of-the-combobox-JS debt.
-				appScript(feat),
+				appScripts(feat),
 				// The mirrored views' snapshot store, which warms the likely-next
 				// windows from here (mirror_snap.go).
 				SnapScript(feat),

@@ -97,12 +97,12 @@ func TestAnXThreadIsDrawnPartByPart(t *testing.T) {
 <p class="text-xs font-semibold text-fg2" data-stepup-part-n>1/2</p>
 <div class="flex min-w-0 flex-col gap-3 text-[15px] leading-normal text-fg" data-stepup-preview-text><p class="whitespace-pre-wrap break-words">First part.
 Still first.</p></div>
-<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media><img alt="Attached image 1" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/9/media/0" data-stepup-medium data-stepup-image></div>
+<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media data-image-viewer-group><img alt="Attached image 1" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/9/media/0" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0"></div>
 </div>
 <div class="flex min-w-0 flex-col gap-3 border-t border-line pt-3" data-stepup-part="2">
 <p class="text-xs font-semibold text-fg2" data-stepup-part-n>2/2</p>
 <div class="flex min-w-0 flex-col gap-3 text-[15px] leading-normal text-fg" data-stepup-preview-text><p class="whitespace-pre-wrap break-words">Second part.</p></div>
-<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media><img alt="Attached image 2" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/9/media/1" data-stepup-medium data-stepup-image></div>
+<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media data-image-viewer-group><img alt="Attached image 2" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/9/media/1" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0"></div>
 </div>
 </article>
 `
@@ -117,7 +117,7 @@ Still first.</p>
 	}
 	// One post with two images: both on it, side by side.
 	two := askQuestionHTML(stepUpPostCard(t, "x", "X", "post", "", "One post.", 2))
-	if !strings.Contains(two, `<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line grid-cols-2" data-stepup-media>`) ||
+	if !strings.Contains(two, `<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line grid-cols-2" data-stepup-media data-image-viewer-group>`) ||
 		strings.Count(two, `class="block aspect-square h-full w-full bg-s1 object-cover"`) != 2 || strings.Contains(two, "data-stepup-part-n") {
 		t.Errorf("one post with two images:\n%s", two)
 	}

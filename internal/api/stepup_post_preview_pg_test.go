@@ -62,8 +62,8 @@ func TestAStepUpPostPreviewOnEveryFace(t *testing.T) {
 <div class="flex min-w-0 flex-col gap-3 text-[15px] leading-normal text-fg" data-stepup-preview-text>` +
 		`<p class="whitespace-pre-wrap break-words">Launch day — it’s here.
 Two lines in one paragraph.</p><p class="whitespace-pre-wrap break-words">A second paragraph: github.com/example/repo</p></div>
-<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media>` +
-		`<img alt="Attached image 1" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/` + id + `/media/0" data-stepup-medium data-stepup-image></div>
+<div class="grid min-w-0 gap-0.5 overflow-hidden rounded-xl border border-line" data-stepup-media data-image-viewer-group>` +
+		`<img alt="Attached image 1" loading="lazy" class="block h-auto max-h-[32rem] w-full bg-s1 object-cover" src="/plugins/drafts/` + id + `/media/0" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0"></div>
 </div>
 </article>
 `
@@ -90,8 +90,8 @@ Two lines in one paragraph.</p><p class="whitespace-pre-wrap break-words">A seco
 Two lines in one paragraph.
 
 A second paragraph: github.com/example/repo</p>
-<div class="flex min-w-0 flex-wrap gap-1" data-stepup-media>` +
-		`<img alt="Attached image 1" loading="lazy" class="h-20 w-auto max-w-[12rem] rounded-lg border border-line bg-s1 object-cover" src="/plugins/drafts/` + id + `/media/0" data-stepup-medium data-stepup-image></div>
+<div class="flex min-w-0 flex-wrap gap-1" data-stepup-media data-image-viewer-group>` +
+		`<img alt="Attached image 1" loading="lazy" class="h-20 w-auto max-w-[12rem] rounded-lg border border-line bg-s1 object-cover" src="/plugins/drafts/` + id + `/media/0" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0"></div>
 </div>
 </div>
 `

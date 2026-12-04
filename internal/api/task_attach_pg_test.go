@@ -98,6 +98,29 @@ func TestTheOwnersAddFilePutsAFileOnTheirTask(t *testing.T) {
 	if files := w.taskFiles(t, id); files["capture-1.png"] != string(askMediaPNG) || len(files) != before+1 {
 		t.Fatalf("the task's files after Add file: %v", len(files))
 	}
+	// 🔴 The form part says octet-stream (multipart.CreateFormFile), so what is
+	// stored is the SNIFFED type — what the task card draws a viewer item from
+	// (ui noteAttachments; pinned there, from the stored type).
+	rec = w.attachFileRequest(id, w.a.uid, "brief.pdf", []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"), true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Add file of a PDF: %d %.300s", rec.Code, rec.Body)
+	}
+	types := map[string]string{}
+	rows, err := w.pool.Query(authz.System(context.Background()), `SELECT filename, content_type FROM note_attachments WHERE note_id = $1`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, ct string
+		if err := rows.Scan(&name, &ct); err != nil {
+			t.Fatal(err)
+		}
+		types[name] = ct
+	}
+	if types["capture-1.png"] != "image/png" || types["brief.pdf"] != "application/pdf" {
+		t.Errorf("stored types: %v; want the PNG image/png and the PDF application/pdf", types)
+	}
 }
 
 // taskAttachCall calls task_attach over POST /mcp as tok's agent: the

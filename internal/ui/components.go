@@ -378,7 +378,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					// closed-and-reopened app is never stale.
 					resyncScript(),
 					// Sidebar open/close + SPA tab routing (pushState) + FAB toggle.
-					appScript(feat),
+					appScripts(feat),
 					// The mirrored views' snapshot store: it warms the windows the
 					// sidebar's rows link (mirror_snap.go).
 					SnapScript(feat),
@@ -1271,6 +1271,16 @@ func appScript(feat Features) g.Node {
 		g.Attr(appNavAttr, navRegistryJS(feat)),
 		g.Attr(appBuildAttr, feat.SnapBuild),
 		g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10)))
+}
+
+// appScripts is what a shell document carries where appScript stood: the app
+// script and, after it, the image viewer (image_viewer.go) and its PDF pages
+// (pdf_viewer.go; pdf.js itself loads only when a PDF is shown), so every
+// document that draws a thumbnail has its viewer. Separate tags, not one Group
+// inside appScript, so a test that reads appScript's code still reads one
+// script.
+func appScripts(feat Features) g.Node {
+	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript()})
 }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js
