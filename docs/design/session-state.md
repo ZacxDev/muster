@@ -541,7 +541,13 @@ first"):
   `muster chief ask` arrives over a token, the same door a session's own
   question uses, which any session of the owner's can hold. With session
   state on, the nudge's quote may come from those typed turns within
-  `OwnerWindow`, for any of the owner's sessions; the Chief names the quote's
+  `OwnerWindow`: a turn typed in the Chief chat itself counts for any of the
+  owner's sessions, and a turn typed to the Chief from a session's view
+  (`chat_messages.about`, migration 0098) counts for that session only
+  (decision 10 as amended). The scoping is in the read's SQL, before its
+  limit, so lines about other sessions cannot crowd out this session's, and
+  one filtered list feeds the prompt, the quote check and
+  `chief_chat_in_view`. The Chief names the quote's
   source (`quote_source`) and code checks the quote verbatim in that source
   only; an unverifiable one meets the one quote guard
   (`suppressed:quote_unverified`, its source recorded, the stop pushed); the
@@ -557,8 +563,9 @@ first"):
 - **3b-2 (proposal): panes.** Host provenance for typed pane input, normalised
   origin remotes, and same-repository cross-session pane quotes. It needs a
   host ship, and same-repository matching waits for host-reported remotes.
-  The Chief chat needs neither: it is a source for any of the owner's
-  sessions.
+  The Chief chat needs neither: plain Chief chat is a source for any of the
+  owner's sessions, plus the lines typed to the Chief from this session's
+  view (decision 10 as amended).
 
 The full shape, both halves:
 
@@ -811,7 +818,12 @@ Recorded 2026-11-03.
    shows as a quiet row on the Attention board and never pushes.
 10. **Quote sources: same repository only.** The owner's messages in sessions
     on the same repository, plus their Chief chat. This supersedes "any
-    session" in decision 2.
+    session" in decision 2. **Amended (session-scoped Chief chat):** "their
+    Chief chat" means plain Chief chat (lines typed in the Chief chat
+    itself), which counts for any of the owner's sessions, plus the lines
+    typed to the Chief from THIS session's view. A line typed from another
+    session's view is about that session: it is not shown to, quoted for, or
+    counted as in view for any other session's stall check.
 11. **`needs-you` nudges: yes.** A `needs-you` session is eligible for a nudge
     when quoted words answer its question, shadow mode first.
 12. **`leave` on an asking session: "Push it anyway".** `leave` quiets only a

@@ -738,7 +738,9 @@ func (s *Server) decideNudge(octx context.Context, o chiefnudge.Owner, chief age
 	// quote come from the owner's typed Chief chat (step 3b-1): chat is nil
 	// with it off.
 	notify := s.sessionStateOn()
-	chat := s.nudgeChiefChat(octx, chief, o.ID)
+	// Only Chief-chat lines that may speak for THIS session: plain ones, and
+	// those typed on c's own view (nudgeChiefChat).
+	chat := s.nudgeChiefChat(octx, chief, o.ID, c.Key)
 	// 🔴 THE CHIEF SEES REDACTED TEXT, AND THE QUOTE IS MATCHED AGAINST EXACTLY
 	// WHAT IT SAW: each owner message is redacted and cut here, once, and both
 	// the prompt and CheckQuote read this copy.
