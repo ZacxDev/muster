@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,12 +47,12 @@ import (
 // waits a minute.)
 //
 // 🔴 AN OPEN VIEW ENDS WITHIN 10 SECONDS of the link expiring (its context's
-// deadline is the expiry itself), being revoked (in this process at once,
-// shareLiveClose; from another replica on the next sweep) or its session
-// ending (the sweep, every shareLiveSweepEvery). A session has ended when its
-// host is online and lists the window no more, or the window now shows a
-// different conversation than the one the link was made on; muster then
-// records the link as ended, for good.
+// deadline is the expiry itself), being revoked (at once: shareLiveClose; the
+// chart runs one replica) or its window closing (the sweep, every
+// shareLiveSweepEvery). The link follows the WINDOW, not the conversation in
+// it: a /clear or a Claude Code restart there keeps it. The window has closed
+// when its host is online and lists it no more; muster then records the link
+// as ended, for good.
 // ---------------------------------------------------------------------------
 
 // The owner's routes.
@@ -74,7 +73,7 @@ var (
 )
 
 // shareLiveSweepEveryDefault is how often the open views' sweep runs: well
-// inside the 10 seconds a revoke on another replica or a session's end has to
+// inside the 10 seconds a window's closing has to
 // reach an open view in.
 const shareLiveSweepEveryDefault = 4 * time.Second
 
@@ -220,7 +219,7 @@ func (s *Server) sessionShareEnded(ctx context.Context, l sessionshare.Share) bo
 		return false
 	}
 	e, listed := h.Find(l.Session, l.Window)
-	if listed && (l.Window == "" || e.Window == l.Window) && e.SessionKey() == l.SessionKey {
+	if listed && (l.Window == "" || e.Window == l.Window) {
 		return false
 	}
 	if err := s.ext.SessionShares.End(ctx, l.ID); err != nil {
@@ -255,7 +254,7 @@ func sessionLinkRequest(r *http.Request, l sessionshare.Share) *http.Request {
 // The causes an open view is ended with.
 var (
 	errSessionShareRevoked = errors.New("session share: the link was revoked")
-	errSessionShareEnded   = errors.New("session share: the session ended")
+	errSessionShareEnded   = errors.New("session share: its window closed")
 	errSessionShareExpired = errors.New("session share: the link expired")
 )
 
@@ -344,44 +343,22 @@ func (s *Server) runShareLiveSweep() {
 	}
 }
 
-// sweepShareLive re-reads, in one query, whether every link with an open view
-// is still live, and ends the views of each that is not — revoked on another
-// replica, expired, ended — and then checks each remaining link's session. A
-// failed read ends nothing (logged); the expiry deadline and this process's
-// revokes still run.
+// sweepShareLive checks, for every link with an open view, whether its window
+// has closed (sessionShareEnded), and ends the views of each that has. A
+// revoke ends its views at once (shareLiveClose) and an expiry at its
+// deadline, so the sweep reads nothing from the database.
 func (s *Server) sweepShareLive(ctx context.Context) {
-	if s.ext.SessionShares == nil {
-		return
-	}
 	t := &s.shareLive
 	t.mu.Lock()
-	ids := make([]int64, 0, len(t.open))
-	byID := map[int64]*shareLive{}
-	for id, set := range t.open {
-		ids = append(ids, id)
+	open := make([]*shareLive, 0, len(t.open))
+	for _, set := range t.open {
 		for e := range set {
-			byID[id] = e
+			open = append(open, e)
 			break
 		}
 	}
 	t.mu.Unlock()
-	if len(ids) == 0 {
-		return
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	live, err := s.ext.SessionShares.LiveAmong(qctx, ids)
-	if err != nil {
-		s.logger.Printf("session share: sweep could not read the links (open views unchanged): %v", err)
-		return
-	}
-	for _, id := range ids {
-		if !live[id] {
-			s.shareLiveClose(id, errSessionShareRevoked)
-			continue
-		}
-		e := byID[id]
+	for _, e := range open {
 		s.sessionShareEnded(e.ctx, e.link)
 	}
 }
@@ -598,7 +575,7 @@ func (s *Server) handleSessionShareCreate(w http.ResponseWriter, r *http.Request
 		http.Error(w, "this kind of link cannot be made here", http.StatusBadRequest)
 		return
 	}
-	l, err := s.ext.SessionShares.Create(r.Context(), sessionshare.Target{Host: e.Host, Session: e.Session, Window: e.Window, SessionKey: e.SessionKey()}, kind, ttl)
+	l, err := s.ext.SessionShares.Create(r.Context(), sessionshare.Target{Host: e.Host, Session: e.Session, Window: e.Window}, kind, ttl)
 	switch {
 	case errors.Is(err, sessionshare.ErrTooMany):
 		s.renderSessionShares(w, r, "This session already has as many links as it can. Revoke one first.", nil)
@@ -612,8 +589,7 @@ func (s *Server) handleSessionShareCreate(w http.ResponseWriter, r *http.Request
 }
 
 // handleSessionShareRevoke is POST /session-shares/{id}/revoke: the link stops
-// working at once, and every view open on it in this process ends now (another
-// replica's within a sweep).
+// working at once, and every view open on it ends now.
 func (s *Server) handleSessionShareRevoke(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {

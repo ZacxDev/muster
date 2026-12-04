@@ -4,10 +4,10 @@
 --
 --   session_shares   one row per link its owner made to ONE mirrored session:
 --       the window it names (host, tmux session, tmux window id; window ''
---       for a per-session host's entry) and the conversation it showed when
---       the link was made (session_key: the Claude Code or runtime session
---       id, '' for a window that runs none). A link whose window no longer
---       shows that conversation is over (ended_at), whatever its expiry.
+--       for a per-session host's entry). The link follows the WINDOW, not the
+--       conversation in it: a /clear or a restart of Claude Code there keeps
+--       it. A link whose window has closed (its host is online and lists it no
+--       more) is over (ended_at), whatever its expiry.
 --
 --       kind 'read' is a bearer link: anyone holding it watches, with no
 --       account, until it expires or is revoked. kind 'full' (the guest
@@ -20,7 +20,7 @@
 --
 --       expires_at is chosen when the link is made (1 h, 8 h, 24 h or 7
 --       days; the CHECK allows no more than 7 days and a minute), revoked_at
---       when its owner revokes it, ended_at when muster saw its session end.
+--       when its owner revokes it, ended_at when muster saw its window close.
 --       A link is live while all three say so; the lookup reads them all.
 --       redeemed_at is the first open (a read link) or the binding (a full
 --       one); redeemed_by is the account a full link bound to, NULL for a
@@ -57,7 +57,6 @@ CREATE TABLE IF NOT EXISTS public.session_shares (
     session      TEXT        NOT NULL CHECK (octet_length(session) BETWEEN 1 AND 128),
     -- tmux's window id ('@<n>'), '' for a per-session host's entry.
     window_id    TEXT        NOT NULL DEFAULT '' CHECK (window_id = '' OR window_id ~ '^@[0-9]{1,10}$'),
-    session_key  TEXT        NOT NULL DEFAULT '' CHECK (char_length(session_key) <= 200),
     kind         TEXT        NOT NULL CHECK (kind IN ('read', 'full')),
     token_sha256 TEXT        NOT NULL CHECK (token_sha256 ~ '^[0-9a-f]{64}$'),
     created_by   BIGINT      NOT NULL

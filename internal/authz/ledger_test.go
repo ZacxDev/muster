@@ -265,8 +265,8 @@ var (
 		// ONE live link by the sha256 of the presented token
 		// (sessionshare.PGStore.ByToken) — the link is the credential, and its
 		// row names the owner the request then acts as (authz.ViaSessionLink);
-		// and the open streams' sweep's read of which of the link ids it holds
-		// are still live (LiveAmong; ids only).
+		// and a link's end, recorded when muster saw its window close
+		// (PGStore.End: by id, the audit row the owner's).
 		"internal/sessionshare.sys",
 		// The attention queue (migration 0023): the expiry sweep moves every
 		// owner's lapsed asks and hands each back with its owner, whose devices

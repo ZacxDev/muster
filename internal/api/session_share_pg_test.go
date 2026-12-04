@@ -35,6 +35,48 @@ type shareBackend struct {
 	sessions []string
 }
 
+// windowBackend is a host that lists WINDOWS (mirrorhost.WindowLister): one
+// session, "conv", whose window @1 is a Claude Code pane showing conversation
+// gen — a /clear or a restart there is a new gen. Its screen prints its
+// session.
+type windowBackend struct {
+	mu   sync.Mutex
+	gen  string
+	open bool
+}
+
+func (b *windowBackend) setGen(g string) { b.mu.Lock(); b.gen = g; b.mu.Unlock() }
+func (b *windowBackend) close()          { b.mu.Lock(); b.open = false; b.mu.Unlock() }
+
+func (b *windowBackend) List(context.Context) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.open {
+		return nil, nil
+	}
+	return []string{"conv"}, nil
+}
+
+func (b *windowBackend) Windows(context.Context) ([]mirrorhost.WindowInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.open {
+		return nil, nil
+	}
+	return []mirrorhost.WindowInfo{{Session: "conv", ID: "@1", Pane: "%7", Active: true,
+		Claude: &mirrorhost.ClaudePane{Pane: "%7", Gen: b.gen, PID: 4242}}}, nil
+}
+
+func (b *windowBackend) Attach(_ context.Context, session string, _ bool, _, _ uint16) (mirrorhost.Terminal, error) {
+	pr, pw := io.Pipe()
+	go func() { _, _ = pw.Write([]byte("screen of " + session + "\r\n")) }()
+	return &sentinelTerm{r: pr, w: pw}, nil
+}
+
+func (b *windowBackend) AttachWindow(ctx context.Context, session, _ string, ro bool, c, r uint16) (mirrorhost.Terminal, error) {
+	return b.Attach(ctx, session, ro, c, r)
+}
+
 func (b *shareBackend) List(context.Context) ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -47,7 +89,7 @@ func (b *shareBackend) Attach(_ context.Context, session string, _ bool, _, _ ui
 	return &sentinelTerm{r: pr, w: pw}, nil
 }
 
-// drop removes session from the list: the session ends.
+// drop removes session from the list: its window closes.
 func (b *shareBackend) drop(session string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -100,12 +142,19 @@ func newShareFix(t *testing.T) *shareFix {
 // connect runs a real muster-mirror for owner's build-01.
 func (f *shareFix) connect(t *testing.T, owner int64, b *shareBackend, wait string) {
 	t.Helper()
+	f.connectHost(t, owner, "build-01", b, func() bool { return f.svc.Hub().Online(owner, "build-01", wait) })
+}
+
+// connectHost runs a real muster-mirror for owner's host with backend b, and
+// waits until ready says it is listed.
+func (f *shareFix) connectHost(t *testing.T, owner int64, host string, b mirrorhost.Backend, ready func() bool) {
+	t.Helper()
 	tokens := mirror.NewPG(f.w.pool)
-	tok, _, err := tokens.CreateToken(authz.WithPrincipal(context.Background(), authz.Principal{UserID: owner, Role: authz.RoleMember, Via: authz.ViaSession}), "build-01")
+	tok, _, err := tokens.CreateToken(authz.WithPrincipal(context.Background(), authz.Principal{UserID: owner, Role: authz.RoleMember, Via: authz.ViaSession}), host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := mirrorhost.New(mirrorhost.Config{URL: f.ts.URL, Token: tok, Host: "build-01", Backend: b,
+	c, err := mirrorhost.New(mirrorhost.Config{URL: f.ts.URL, Token: tok, Host: host, Backend: b,
 		AllowHTTP: true, Refresh: 30 * time.Millisecond, ViewPoll: 20 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
 	if err != nil {
 		t.Fatal(err)
@@ -114,9 +163,9 @@ func (f *shareFix) connect(t *testing.T, owner int64, b *shareBackend, wait stri
 	t.Cleanup(cancel)
 	go func() { _ = c.RunOnce(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for !f.svc.Hub().Online(owner, "build-01", wait) {
+	for !ready() {
 		if time.Now().After(deadline) {
-			t.Fatalf("build-01 never came online for owner %d", owner)
+			t.Fatalf("%s never came online for owner %d", host, owner)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -281,7 +330,7 @@ func TestASessionLinkShowsThatSessionToAnyoneAndNothingElse(t *testing.T) {
 }
 
 // TestAnExpiredRevokedEndedAndUnknownLinkAnswerTheSame404: four links that do
-// not work — expired, revoked, ended (its session gone) and unknown — and a
+// not work — expired, revoked, ended (its window closed) and unknown — and a
 // malformed one each get the SAME answer, byte for byte but the Date. CONTROL:
 // a live link opens (200), so the 404s are about the link.
 func TestAnExpiredRevokedEndedAndUnknownLinkAnswerTheSame404(t *testing.T) {
@@ -355,9 +404,7 @@ func TestAReadOnlyLinkCannotType(t *testing.T) {
 // TestAnOpenViewEndsWithinTheBoundOfARevokeAnExpiryOrTheSessionEnding: an
 // open screen socket ends
 //   - at once when its owner revokes the link on the Share page;
-//   - within a sweep when the link is revoked behind this process's back (as
-//     another replica would: the store directly);
-//   - within a sweep of its session ending.
+//   - within a sweep of its window closing.
 //
 // (Its expiry: TestAnOpenViewEndsAtItsLinksExpiry.)
 //
@@ -392,17 +439,71 @@ func TestAnOpenViewEndsWithinTheBoundOfARevokeAnExpiryOrTheSessionEnding(t *test
 
 	tok = f.makeLink(t, w.a.uid, f.shared, "1h")
 	ended = open(tok)
-	if _, err := f.store.Revoke(ownerCtx(w.a.uid), f.linkID(t, tok)); err != nil {
-		t.Fatal(err)
-	}
-	ends("revoked elsewhere (the sweep)", ended, 2*time.Second)
-
-	tok = f.makeLink(t, w.a.uid, f.shared, "1h")
-	ended = open(tok)
 	f.backendA.drop(f.shared)
-	ends("its session ended", ended, 3*time.Second)
+	ends("its window closed", ended, 3*time.Second)
 	if rec := f.anon("GET", sessionshare.Path(tok)); rec.Code != http.StatusNotFound {
-		t.Errorf("the link of an ended session: %d; want 404", rec.Code)
+		t.Errorf("the link of a closed window: %d; want 404", rec.Code)
+	}
+}
+
+// TestALinkSurvivesANewConversationInItsWindow: the link follows the WINDOW.
+// The shared session is a Claude Code pane; the link is made on its first
+// conversation; the pane then starts another (a /clear, a restart). With the
+// hub showing the new conversation and several sweeps past, the open view is
+// still open and the link still opens (200), and its row is not ended.
+//
+// 🔴 RED at the session_key binding (sessionShareEnded compared the window's
+// conversation with the one the link was made on): the sweep ended the view
+// and the link answered 404.
+func TestALinkSurvivesANewConversationInItsWindow(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	wb := &windowBackend{gen: "conv-one", open: true}
+	key := func() string {
+		for _, h := range f.svc.Hosts(ownerCtx(w.a.uid)) {
+			if h.Host != "build-02" {
+				continue
+			}
+			if e, ok := h.Find("conv", "@1"); ok && e.Online {
+				return e.SessionKey()
+			}
+		}
+		return ""
+	}
+	f.connectHost(t, w.a.uid, "build-02", wb, func() bool { return key() == "conv-one" })
+	form := url.Values{"host": {"build-02"}, "session": {"conv"}, "window": {"@1"}, "lifetime": {"1h"}, "kind": {"read"}}
+	rec := w.do(w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: w.a.uid})
+	m := sessionLinkTokenRE.FindStringSubmatch(rec.Body.String())
+	if rec.Code != http.StatusOK || m == nil {
+		t.Fatalf("make a link to the Claude window: %d %s", rec.Code, truncate(rec.Body.String(), 300))
+	}
+	tok := m[1]
+	screen, ended := f.openScreen(t, tok, "")
+	shareWaitFor(t, "the screen", 5*time.Second, func() bool { return strings.Contains(screen(), "screen of conv") })
+
+	wb.setGen("conv-two")
+	shareWaitFor(t, "the hub to show the new conversation", 5*time.Second, func() bool { return key() == "conv-two" })
+	select {
+	case <-ended:
+		t.Fatalf("the open view ended when its window started a new conversation")
+	case <-time.After(600 * time.Millisecond): // six sweeps at 100 ms
+	}
+	if rec := f.anon("GET", sessionshare.Path(tok)); rec.Code != http.StatusOK {
+		t.Errorf("the link after a new conversation in its window: %d; want 200", rec.Code)
+	}
+	var endedAt *time.Time
+	if err := w.pool.QueryRow(w.sys, `SELECT ended_at FROM session_shares WHERE id = $1`, f.linkID(t, tok)).Scan(&endedAt); err != nil || endedAt != nil {
+		t.Errorf("the link's ended_at = %v (%v); want NULL", endedAt, err)
+	}
+	// CONTROL: the window closing still ends it.
+	wb.close()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Errorf("the open view did not end within 3 s of its window closing")
+	}
+	if rec := f.anon("GET", sessionshare.Path(tok)); rec.Code != http.StatusNotFound {
+		t.Errorf("the link after its window closed: %d; want 404", rec.Code)
 	}
 }
 
@@ -503,4 +604,3 @@ func TestLinkGuessingIsThrottledBeforeTheLookup(t *testing.T) {
 		t.Errorf("the live link past the limit: %d; want 429", rec.Code)
 	}
 }
-

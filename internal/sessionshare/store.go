@@ -21,18 +21,18 @@ type PGStore struct{ pool *pgxpool.Pool }
 // NewPG is the store on pool.
 func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 
-// sys is ctx under the system principal: ByToken's and LiveAmong's reads only
+// sys is ctx under the system principal: ByToken's read only
 // (the System ledger, internal/authz ledger_test.go).
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
-const shareCols = `id, owner_id, host, session, window_id, session_key, kind, created_by, created_at, expires_at,
+const shareCols = `id, owner_id, host, session, window_id, kind, created_by, created_at, expires_at,
 	revoked_at, ended_at, redeemed_at, coalesce(redeemed_by, 0), token_sha256`
 
 func scanShare(row pgx.Row) (Share, string, error) {
 	var s Share
 	var kind, hash string
 	var revoked, ended, redeemed *time.Time
-	err := row.Scan(&s.ID, &s.OwnerID, &s.Host, &s.Session, &s.Window, &s.SessionKey, &kind, &s.CreatedBy, &s.CreatedAt, &s.ExpiresAt,
+	err := row.Scan(&s.ID, &s.OwnerID, &s.Host, &s.Session, &s.Window, &kind, &s.CreatedBy, &s.CreatedAt, &s.ExpiresAt,
 		&revoked, &ended, &redeemed, &s.RedeemedBy, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Share{}, "", ErrNotFound
@@ -112,9 +112,9 @@ func (st *PGStore) Create(ctx context.Context, t Target, kind Kind, ttl time.Dur
 	if n >= MaxLivePerWindow {
 		return Share{}, ErrTooMany
 	}
-	s, _, err := scanShare(tx.QueryRow(ctx, `INSERT INTO session_shares (host, session, window_id, session_key, kind, token_sha256, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))
-		RETURNING `+shareCols, t.Host, t.Session, t.Window, t.SessionKey, string(kind), TokenHash(token), ttl.Seconds()))
+	s, _, err := scanShare(tx.QueryRow(ctx, `INSERT INTO session_shares (host, session, window_id, kind, token_sha256, expires_at)
+		VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
+		RETURNING `+shareCols, t.Host, t.Session, t.Window, string(kind), TokenHash(token), ttl.Seconds()))
 	if err != nil {
 		return Share{}, err
 	}
@@ -228,25 +228,4 @@ func (st *PGStore) ByToken(ctx context.Context, token string) (Share, error) {
 	}
 	s.Token = token
 	return s, nil
-}
-
-// LiveAmong reports which of ids are live (see Store).
-func (st *PGStore) LiveAmong(ctx context.Context, ids []int64) (map[int64]bool, error) {
-	out := make(map[int64]bool, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	rows, err := st.pool.Query(sys(ctx), `SELECT id FROM session_shares WHERE id = ANY($1) AND `+liveWhere, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = true
-	}
-	return out, rows.Err()
 }

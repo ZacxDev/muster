@@ -2,7 +2,7 @@
 // docs/auth.md "Sharing one session"): a link its owner makes to ONE
 // mirrored window, which lets whoever holds it watch that window's screen and
 // transcript — and, for a full-access link, the one account that redeemed it
-// type into it — until the link expires, is revoked, or the session ends.
+// type into it — until the link expires, is revoked, or its window closes.
 //
 // 🔴 THE TOKEN IS 256 RANDOM BITS AND ONLY ITS SHA-256 IS STORED. It is shown
 // once, to the owner who made it (Create's answer), and looked up by its hash
@@ -57,11 +57,10 @@ func ValidLifetime(d time.Duration) bool {
 // form held down cannot fill the table.
 const MaxLivePerWindow = 20
 
-// Target is the mirrored window a link names, and the conversation it showed
-// when the link was made (SessionKey; "" for a window that runs none).
+// Target is the mirrored window a link names. A link follows the window, not
+// the conversation in it (a /clear or a Claude Code restart keeps it).
 type Target struct {
 	Host, Session, Window string
-	SessionKey            string
 }
 
 // Share is one link.
@@ -104,10 +103,9 @@ var (
 
 // Store is the session_shares table.
 //
-// 🔴 EVERY METHOD BUT ByToken AND LiveAmong RUNS UNDER THE CALLER'S
-// PRINCIPAL: row-level security shows the owner only their own links. ByToken
-// and LiveAmong read under the system principal, the token's hash (or the
-// link ids an open stream holds) being the only key.
+// 🔴 EVERY METHOD BUT ByToken RUNS UNDER THE CALLER'S PRINCIPAL: row-level
+// security shows the owner only their own links. ByToken reads under the
+// system principal, the token's hash being the only key.
 type Store interface {
 	// Create makes a link of kind to t, lasting ttl, owned by the caller,
 	// and writes its audit row in the same transaction. Its answer carries
@@ -118,7 +116,7 @@ type Store interface {
 	// Revoke revokes the caller's link id (audited). A link already not live
 	// is ErrNotFound.
 	Revoke(ctx context.Context, id int64) (Share, error)
-	// End marks the caller's link id over because its session ended
+	// End marks the caller's link id over because its window closed
 	// (audited). A link already not live is left as it is.
 	End(ctx context.Context, id int64) error
 	// MarkOpened records a read link's first open (audited once); later
@@ -126,9 +124,6 @@ type Store interface {
 	MarkOpened(ctx context.Context, id int64) error
 	// ByToken is the LIVE link token names, under the system principal.
 	ByToken(ctx context.Context, token string) (Share, error)
-	// LiveAmong reports which of ids are live now, under the system
-	// principal: the open streams' sweep.
-	LiveAmong(ctx context.Context, ids []int64) (map[int64]bool, error)
 }
 
 // NewToken is a fresh link token (256 random bits, base64url): a page link's.

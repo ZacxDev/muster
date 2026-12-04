@@ -666,7 +666,7 @@ what the link is as a credential.
   stream, its read-only screen and an opened subagent card's steps. Asking the
   screen for live keys is refused 403.
 - **One answer for a link that does not work.** Unknown, malformed, expired,
-  revoked, or ended (its session gone): the same 404 and body, byte for byte.
+  revoked, or ended (its window closed): the same 404 and body, byte for byte.
 - **Guessing is throttled before the lookup.** Past 30 failed lookups a minute
   from one client address, the address is answered 429 for the rest of the
   minute, for every link, live ones included, before the database is asked
@@ -675,14 +675,14 @@ what the link is as a credential.
   or every holder shares the proxy's address.
 - **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
   days; nothing else is accepted. The link ends at whichever comes first: its
-  expiry, its revoke, or its **session ending** — its host is online and no
-  longer lists the window, or the window now shows a different conversation
-  than the one the link was made on. muster records that end on the link, for
-  good; a host that is merely offline ends nothing.
+  expiry, its revoke, or its **window closing** — its host is online and no
+  longer lists the window. The link follows the window, not the conversation
+  in it: a `/clear` or a restart of Claude Code there keeps it. muster records
+  that end on the link, for good; a host that is merely offline ends nothing.
 - **Open views end within 10 seconds.** A view's stream ends at the link's
-  expiry exactly, at once on a revoke made in the same process, and within a
-  sweep (every 4 seconds) of a revoke on another replica or the session
-  ending. The page then says the link no longer works.
+  expiry exactly, at once on a revoke (muster runs as one replica), and
+  within a sweep (every 4 seconds) of its window closing. The page then says
+  the link no longer works.
 - **Audit.** Making, revoking and the first open of a link, and muster
   recording its end, each write an `audit_log` row
   (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming

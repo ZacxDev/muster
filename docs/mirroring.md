@@ -2471,8 +2471,8 @@ otherwise just "Shared session"), the conversation, or the terminal's screen
 for a window with no rendered view, live, and when the link stops working.
 There is no message box, no menu, and no way from that page to anything else
 of yours. A link stops working when it expires, when you revoke it, or when the
-session ends (the window closes, or it starts a different conversation), and an
-open page notices within seconds. Anyone holding the link can watch until then:
+window closes, and an open page notices within seconds. A `/clear` or a
+restart of Claude Code in that window keeps the link working. Anyone holding the link can watch until then:
 treat it like the conversation itself.
 
 What a link is as a credential, and the limits on it, are in
