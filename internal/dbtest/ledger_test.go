@@ -275,6 +275,11 @@ var pgBackedPackages = []string{
 	// for the request" and the stats' numbers are claims about an upsert,
 	// a table's columns and SQL aggregation.
 	"internal/pingcollector",
+	// The public demo's seed (muster server demo-seed): "reset keeps users,
+	// devices and push subscriptions", "ensure seeds each person once, as that
+	// person" and "ask skips a user with a question open" are claims about a
+	// TRUNCATE … CASCADE over the real schema, row-level security and SQL.
+	"internal/demoseed",
 }
 
 // envVarReaders is the ledger of files that may name either environment

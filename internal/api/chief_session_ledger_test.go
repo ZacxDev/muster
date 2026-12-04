@@ -105,6 +105,10 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/jobs.go (*Server).jobSession → CreateSession":                          "NOT-A-DELIVERY (a job's own session)",
 		"internal/api/officers.go Reprompt → LatestOrCreateSession":                          "NOT-A-DELIVERY (an officer instance)",
 		"internal/api/ask_media.go (*Server).lastAssistantWords → deliverySession":           "NOT-A-DELIVERY (a read: the asking agent's last words, an ask's fallback why)",
+		// The public demo's seed: the invented transcript of a seeded agent
+		// that never runs (named docs-sweeper-<id> and the like, never a
+		// chief), written into its first session.
+		"internal/demoseed/demoseed.go (*Seeder).seedUser → LatestOrCreateSession": "NOT-A-DELIVERY (a demo agent's seeded transcript: its first session)",
 		// opencode's own sessions (an opencode server's API), not chat_sessions rows.
 		"internal/cmd/host/opencode_launch.go runOpenCodeLaunch → CreateSession":                    "NOT-A-DELIVERY (an opencode session)",
 		"internal/mirrorhost/agentspawn_opencode.go (*openCodeSpawn).createSession → CreateSession": "NOT-A-DELIVERY (an opencode session)",
