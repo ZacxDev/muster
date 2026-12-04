@@ -40,8 +40,10 @@ import (
 //
 //  2. THE OFFICER NAMES THE TARGET. officer_task_handoff with a target files
 //     the held dispatch and its card DIRECTLY — agent_dispatch as the chief,
-//     with the brief muster builds from the task (handoffBrief), in no chief
-//     turn — and the owner's answer is completed by muster itself
+//     with muster's own brief (handoffBrief: who handed it off and why; the
+//     task's own text reaches the agent through the kickoff rule, as on every
+//     start on a task), in no chief turn — and the owner's answer is
+//     completed by muster itself
 //     (completeHandoffCard, from the answer's delivery): agent_dispatch again,
 //     the same arguments rebuilt from the hold, so every guard runs as for the
 //     chief's own call — the owner's opt-in, the caps, the officer rule, the
@@ -53,10 +55,11 @@ import (
 // unchanged (officerStartRule under its lock).
 //
 // 🔴 THE BRIEF IS BOUND. The hold's hash binds the start to the arguments the
-// card was filed with, the brief among them; a hand-off card's brief is
-// rebuilt from the task at the answer (handoffCard.BriefHash), so an approval
-// of a card whose task changed since is refused on every door before it is
-// recorded (handoffCardRefusal), and the start refused if it got that far.
+// card was filed with, the brief among them. A hand-off card also shows the
+// task's title and text, and binds them (handoffCard.TaskHash): an approval of
+// a card whose task changed since is refused on every door before it is
+// recorded (handoffCardRefusal), and the start is refused if it got that far
+// (completeHandoffCard).
 // ---------------------------------------------------------------------------
 
 // handoffCard is a hand-off card's part of its hold (heldDetail.Handoff):
@@ -69,8 +72,9 @@ type handoffCard struct {
 	// Target and Repo are the officer's, as it named them.
 	Target string `json:"target"`
 	Repo   string `json:"repo,omitempty"`
-	// BriefHash is the sha256 of the cleaned brief the card shows.
-	BriefHash string `json:"brief_hash"`
+	// TaskHash is the sha256 of the task's title and text as the card showed
+	// them (handoffTaskHash).
+	TaskHash string `json:"task_hash"`
 }
 
 // handoffOriginKey carries, on the context of the agent_dispatch call muster
@@ -95,22 +99,22 @@ func handoffTrigger(h handoffCard) string {
 // handoffRequestKey is the request_key of hand-off id's dispatch.
 func handoffRequestKey(id int64) string { return "officer-handoff-" + strconv.FormatInt(id, 10) }
 
-// handoffBrief is the brief muster builds for officer's hand-off of task n:
-// who filed it and why it needs an agent, then the task's title and text —
-// exactly what the card shows and the agent is told.
-func handoffBrief(officer, why string, n notes.Note) string {
-	var b strings.Builder
-	b.WriteString(ui.OfficerSourceName(officer) + " filed this task and handed it off for an agent to do: " + strings.TrimSpace(why) + "\n")
-	b.WriteString("Task #" + strconv.FormatInt(n.ID, 10) + ": " + strings.TrimSpace(n.Title))
-	if body := strings.TrimSpace(n.Body); body != "" {
-		b.WriteString("\n\n" + body)
-	}
-	return b.String()
+// handoffBrief is the brief muster writes for officer's hand-off of task
+// taskID: who handed it off and why it needs an agent. It carries no task
+// text — the task's title and text follow it in the agent's first message
+// through the kickoff rule (taskKickoffText), as on every start on a task —
+// so the brief is muster's words and the officer's one line, both shown whole
+// on the card.
+func handoffBrief(officer, why string, taskID int64) string {
+	return ui.OfficerSourceName(officer) + " filed task #" + strconv.FormatInt(taskID, 10) + " and handed it off for an agent to do: " +
+		strings.TrimSpace(why) + "\nDo the task that follows this brief."
 }
 
-// briefHash is the hex sha256 of a cleaned brief.
-func briefHash(prompt string) string {
-	sum := sha256.Sum256([]byte(prompt))
+// handoffTaskHash is the hex sha256 of task n's title and text: what a
+// hand-off card shows of the task and binds (handoffCard.TaskHash). It only
+// compares; the text is never sent anywhere from here.
+func handoffTaskHash(n notes.Note) string {
+	sum := sha256.Sum256([]byte(n.Title + "\x00" + n.Body))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -242,9 +246,9 @@ const (
 
 // handoffCardRefusal is the answer path's check of an approval (answer
 // "Approve and start") of hand-off card id, before anything is recorded, on
-// every door: the brief rebuilt from the task NOW must be the brief the card
-// was filed with (handoffCard.BriefHash), else it is refused and the card
-// stays open. nil for any other answer or card.
+// every door: the task NOW must be the task the card showed
+// (handoffCard.TaskHash), else it is refused and the card stays open. nil for
+// any other answer or card.
 func (s *Server) handoffCardRefusal(ctx context.Context, id int64, answer string) error {
 	if strings.TrimSpace(answer) != approveLabel || s.ext.Notes == nil {
 		return nil
@@ -257,8 +261,7 @@ func (s *Server) handoffCardRefusal(ctx context.Context, id int64, answer string
 	if err != nil {
 		return errReleaseRefused(handoffCardUnread)
 	}
-	prompt, ok := cleanPrompt(handoffBrief(d.Handoff.Officer, d.Handoff.Why, n))
-	if !ok || briefHash(prompt) != d.Handoff.BriefHash {
+	if handoffTaskHash(n) != d.Handoff.TaskHash {
 		return errReleaseRefused(handoffCardStale)
 	}
 	return nil
@@ -320,7 +323,12 @@ func (s *Server) completeHandoffCard(ctx context.Context, chief agents.Agent, a 
 	if err != nil {
 		return true, handoffOutcome{detail: "muster could not start it: its task could not be read"}
 	}
-	in := agentDispatchIn{Target: ho.Target, TaskID: ho.TaskID, Repo: ho.Repo, Prompt: handoffBrief(ho.Officer, ho.Why, n), RequestKey: d.RequestKey}
+	if handoffTaskHash(n) != ho.TaskHash {
+		// Changed after the answer was recorded: the card's task is not this one.
+		s.logger.Printf("officers: hand-off %d: card %d answered %q, not started: its task changed since the card was filed", ho.ID, a.ID, a.Answer)
+		return true, handoffOutcome{detail: "muster did not start it: " + handoffCardStale}
+	}
+	in := agentDispatchIn{Target: ho.Target, TaskID: ho.TaskID, Repo: ho.Repo, Prompt: handoffBrief(ho.Officer, ho.Why, ho.TaskID), RequestKey: d.RequestKey}
 	switch d.Blanks[0] {
 	case blankRepo:
 		// The repository the owner picked, or typed (completeHeld judges it).

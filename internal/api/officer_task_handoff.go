@@ -56,7 +56,7 @@ import (
 //	   a host that cannot start agents, a target needing a model — refused,
 //	   never another target in its place) ──▶ the row, stamped delivered at
 //	   once so the sweep never puts it to the chief ──▶ agent_dispatch as the
-//	   chief, muster's own call, with the brief built from the task
+//	   chief, muster's own call, with muster's brief (who handed it off, why)
 //	   (fileHandoffCard): the held dispatch and the owner's approval card,
 //	   with NO chief turn. The owner's answer is completed by muster
 //	   (completeHandoffCard). A card muster could not file undoes the row
@@ -78,7 +78,7 @@ func officerTaskHandoffToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolTaskHandoff,
 		Description: "Hand a task YOU filed (officer_task_create) to an agent with a shell or a host, when it needs one. " +
 			"WITHOUT target, muster puts it to your owner's chief once and the chief decides where it runs. WITH target, muster puts your owner " +
-			"an approval card for it directly, with a brief built from the task, and no chief turn. Pick a target only when you know where the " +
+			"an approval card for it directly, showing the task and your why, and no chief turn. Pick a target only when you know where the " +
 			"work must run: host/<host>/claude for a mirrored Claude Code agent on one of your owner's hosts (when the task needs that machine: " +
 			"a tool installed there, its files, its network), or pod/claude-code for a Claude Code agent in its own pod (any task that needs " +
 			"only a shell and a repository). A host target needs repo (owner/name, a repository your owner connected). An unknown host, or one " +
@@ -342,7 +342,8 @@ func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o offic
 
 // fileHandoffCard files hand-off h's dispatch on target (repo the officer's)
 // as its owner's approval card: agent_dispatch as chief, muster's own call
-// (withHandoffOrigin), with the brief built from the task. It answers the
+// (withHandoffOrigin), with muster's brief (handoffBrief); the card shows and
+// binds the task's title and text (handoffCard.TaskHash). It answers the
 // card's ask id, or why there is none. ctx acts as h's owner.
 func (s *Server) fileHandoffCard(ctx context.Context, chief agents.Agent, h builtin.Handoff, target, repo string) (int64, string) {
 	if s.ext.Notes == nil {
@@ -352,12 +353,8 @@ func (s *Server) fileHandoffCard(ctx context.Context, chief agents.Agent, h buil
 	if err != nil {
 		return 0, "the task could not be read"
 	}
-	brief := handoffBrief(h.Officer, h.Why, n)
-	prompt, ok := cleanPrompt(brief)
-	if !ok {
-		return 0, "the task is too long for the brief an agent is given (8 KiB): shorten it, or leave target out for the chief to write one"
-	}
-	origin := handoffCard{ID: h.ID, Officer: h.Officer, TaskID: h.TaskID, Why: h.Why, Target: target, Repo: repo, BriefHash: briefHash(prompt)}
+	brief := handoffBrief(h.Officer, h.Why, h.TaskID)
+	origin := handoffCard{ID: h.ID, Officer: h.Officer, TaskID: h.TaskID, Why: h.Why, Target: target, Repo: repo, TaskHash: handoffTaskHash(n)}
 	args, err := json.Marshal(agentDispatchIn{Target: target, TaskID: h.TaskID, Repo: repo, Prompt: brief, RequestKey: handoffRequestKey(h.ID)})
 	if err != nil {
 		return 0, "the request could not be built"

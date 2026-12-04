@@ -225,7 +225,7 @@ type approvalRequest struct {
 	typed bool
 	// handoff is the officer's name when muster files the card for an
 	// officer's hand-off that named its target (officer_task_handoff.go): no
-	// chief asked for it, and the brief is muster's, built from the task.
+	// chief asked for it, the brief is muster's, and the card shows the task's text.
 	handoff string
 }
 
@@ -234,6 +234,10 @@ type approvalRequest struct {
 func (r approvalRequest) repoChangeable() bool {
 	return !r.onTask || strings.TrimSpace(r.task.Repo) == ""
 }
+
+// handoffCardBodyRunes bounds the task text a hand-off's card shows: the
+// task is on the owner's board whole, and the card binds all of it.
+const handoffCardBodyRunes = 1500
 
 // approvalQuestion is the card's text: the request in full, the brief last
 // and whole. ok false when it does not fit attention.MaxQuestionRunes (the
@@ -294,6 +298,21 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 		}
 		b.WriteString("Task: #" + strconv.FormatInt(r.task.ID, 10) + " " + one(fence.Cut(title, 120)) + "\n")
+		if r.handoff != "" {
+			// A hand-off's card: the task's own text, which the agent is given
+			// after the brief — the card binds it (handoffCard.TaskHash).
+			body := strings.TrimSpace(r.task.Body)
+			if utf8.RuneCountInString(body) > handoffCardBodyRunes {
+				body = fence.Cut(body, handoffCardBodyRunes) + "\n(cut here: the whole task is on your board)"
+			}
+			if body != "" {
+				lines := strings.Split(body, "\n")
+				for i, l := range lines {
+					lines[i] = fence.Sanitize(l)
+				}
+				b.WriteString("Task text:\n" + strings.Join(lines, "\n") + "\n")
+			}
+		}
 	} else {
 		b.WriteString("Task: none\n")
 	}
@@ -301,7 +320,7 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case strings.TrimSpace(r.prompt) == "":
 		b.WriteString("\nBrief: none (the agent is given the task's text).")
 	case r.handoff != "":
-		b.WriteString("\nThe brief muster built from the task — what the agent is told, exactly as shown:\n" + r.prompt)
+		b.WriteString("\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt)
 	default:
 		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}

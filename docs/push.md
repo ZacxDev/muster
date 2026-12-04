@@ -458,8 +458,8 @@ as **payload v2**:
   with no options line. The challenge's `confirms` is that title and body, so
   the step-up prompt shows what the tap decides. The signed answer is the
   card's own answer, taken exactly as a tap in muster; the start stays bound
-  to the brief the card shows whole (a hand-off card whose task changed since
-  refuses **Approve and start** on every door, and the card stays open). A tap
+  to the request the card shows whole (a hand-off card whose task changed
+  since refuses **Approve and start** on every door, and the card stays open). A tap
   on the body still opens the whole card. **Every other approval card** — the
   chief's on a task no officer filed, a team's, a repository or clone card —
   carries no buttons and its answer from the phone is refused, as before. An

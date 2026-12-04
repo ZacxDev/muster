@@ -906,13 +906,14 @@ When the officer knows where the work must run, it adds `target` (and
 - With a target, muster does not put the hand-off to the chief. It files the
   held dispatch and the owner's approval card **directly**, as the chief's
   `agent_dispatch` on the task would (the same guards: the owner's opt-in,
-  the caps, at most 6 approval cards an hour), with a brief **muster builds
-  from the task**: which officer filed it and why it needs an agent, then the
-  task's title and text. The card says the officer handed it off and shows
-  that brief whole. The hand-off is stamped delivered at once, so the sweep
-  never puts it to the chief; a card muster cannot file (the hourly cap, a
-  repository that is not connected, a task too long for a brief) undoes the
-  hand-off and the officer reads why.
+  the caps, at most 6 approval cards an hour), with **muster's own brief**:
+  which officer filed the task and why it needs an agent. The task's title
+  and text reach the agent after the brief, as on every start on a task. The
+  card says the officer handed it off and shows the task's title, its text
+  (the first 1,500 characters; the whole task is on the board) and the brief
+  whole. The hand-off is stamped delivered at once, so the sweep never puts
+  it to the chief; a card muster cannot file (the hourly cap, a repository
+  that is not connected) undoes the hand-off and the officer reads why.
 - **The owner's answer is completed by muster**, with no chief turn and
   whether or not the chief is running: **Approve and start** — in muster or
   from the phone — runs `agent_dispatch` again as the chief, with the same
@@ -925,10 +926,11 @@ When the officer knows where the work must run, it adds `target` (and
   is shown on the card's answer with why; the officer is not told. ⚠ When the
   card lapses unanswered (24 hours), the lapse note goes to the chief's chat
   as for any dispatch card.
-- **A changed task is never approved.** If the task's title or text changed
-  since its card was filed, the brief the card shows is no longer what would
-  start: **Approve and start** is refused on every door before it is
-  recorded, the card stays open, and the owner can choose **Don't start**.
+- **A changed task is never approved.** The card binds the task's title and
+  text as they were when it was filed. If either changed since, **Approve and
+  start** is refused on every door before it is recorded, the card stays
+  open, and the owner can choose **Don't start**; a change that lands after
+  the answer but before muster completes it is refused there too.
 - Without a target everything above (the chief's turn) is unchanged.
 
 ##### Approving an officer's task from the phone

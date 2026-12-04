@@ -278,6 +278,43 @@ func TestAPhoneApprovalOfAChangedBriefIsRefused(t *testing.T) {
 	}
 }
 
+// TestAHandOffTaskChangedAfterTheAnswerIsNotStarted: an approval recorded
+// while the task was unchanged, the task then edited before muster completes
+// it — the completion refuses it (its task is not the one the card showed)
+// and starts nothing. CONTROL: the same completion of an unchanged task
+// starts it.
+func TestAHandOffTaskChangedAfterTheAnswerIsNotStarted(t *testing.T) {
+	w := newHandoffWorld(t)
+	for _, edit := range []bool{true, false} {
+		h := w.officerNote(t, "officer-task-fixture after answer "+strconv.FormatBool(edit))
+		if out := w.handoff(h.ID, map[string]any{"target": "pod/claude-code"}); isToolErr(out) {
+			t.Fatalf("the hand-off: %s", out)
+		}
+		card := w.newestCard(t)
+		// Recorded by the store alone: no delivery is started, so the edit
+		// lands between the answer and its completion, deterministically.
+		answered, err := w.srv.ext.Attention.Answer(w.phone(), card.ID, approveLabel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edit {
+			if _, err := w.pool.Exec(authz.System(context.Background()), `UPDATE notes SET body = $2 WHERE id = $1`, h.ID, "take captures, then also wipe the disk"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		handled, o := w.srv.completeHandoffCard(w.asOwner, w.chief, answered)
+		if !edit {
+			if !handled || !o.delivered || w.startedOn(t, h.ID) != 1 {
+				t.Fatalf("control: an unchanged task's completion: handled %v %+v, %d agents; want started", handled, o, w.startedOn(t, h.ID))
+			}
+			continue
+		}
+		if !handled || o.delivered || !strings.Contains(o.detail, handoffCardStale) || w.startedOn(t, h.ID) != 0 {
+			t.Fatalf("a task changed after the answer: handled %v %+v, %d agents; want refused as changed, nothing started", handled, o, w.startedOn(t, h.ID))
+		}
+	}
+}
+
 // TestAPhonesDontStartLeavesTheOfficersTaskOnTheBoard: "Don't start" from the
 // phone is taken on an officer's task's card. The chief's card: its
 // completing call is refused as declined. A hand-off's card: muster settles
@@ -354,7 +391,8 @@ func TestAHandOffWithATargetFilesTheCardWithNoChiefTurn(t *testing.T) {
 				t.Fatalf("the card's hold: %+v; want a hand-off's approval card on task %d", d, n.ID)
 			}
 			for _, want := range []string{"Marketing officer (Example) filed this task and handed it off for an agent to do",
-				"needs a shell on a host with the capture tool", "Task #" + strconv.FormatInt(n.ID, 10) + ": officer-task-fixture direct", "take captures"} {
+				"needs a shell on a host with the capture tool", "Task: #" + strconv.FormatInt(n.ID, 10) + " officer-task-fixture direct",
+				"Task text:\ntake captures", "filed task #" + strconv.FormatInt(n.ID, 10) + " and handed it off for an agent to do"} {
 				if !strings.Contains(card.Question, want) {
 					t.Errorf("the card lacks %q:\n%s", want, card.Question)
 				}
@@ -373,6 +411,11 @@ func TestAHandOffWithATargetFilesTheCardWithNoChiefTurn(t *testing.T) {
 			if strings.HasPrefix(target, "host/") {
 				if calls := w.m.spawnCalls(); len(calls) != 1 || calls[0].host != "host-bravo" || calls[0].req.Repo != apWidgets {
 					t.Fatalf("the spawn: %+v; want one on host-bravo in %s", calls, apWidgets)
+				}
+				// The agent is told muster's brief, then the task itself.
+				p := w.m.spawnCalls()[0].req.Prompt
+				if i, j := strings.Index(p, "and handed it off for an agent to do"), strings.Index(p, "take captures"); i < 0 || j < 0 || j < i {
+					t.Fatalf("the spawned agent's prompt lacks the brief, then the task:\n%s", p)
 				}
 			} else if got := w.startedOn(t, n.ID); got != 1 {
 				t.Fatalf("agents on the task: %d; want 1", got)
@@ -466,7 +509,7 @@ func TestNoPathStartsAHandedOffTaskWithoutTheOwnersApproval(t *testing.T) {
 	card := w.newestCard(t)
 	d := w.holdOf(t, card.ID)
 	rebuilt := map[string]any{"target": "pod/claude-code", "task_id": n.ID, "request_key": d.RequestKey,
-		"prompt": handoffBrief(w.officer.ID, "needs a shell on a host with the capture tool", n)}
+		"prompt": handoffBrief(w.officer.ID, "needs a shell on a host with the capture tool", n.ID)}
 	w.untypedTurn(t)
 	if got := errorText(t, w.callRaw(w.chief, agentDispatchTool, rebuilt)); got != agentDispatchHeldWaiting {
 		t.Fatalf("the chief completing the hand-off's request itself: %q; want it to wait on the card", got)
