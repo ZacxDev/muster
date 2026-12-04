@@ -111,7 +111,9 @@ func handoffNote(o Officer, caps Capabilities) string {
 	}
 	return fmt.Sprintf(" When a task you filed needs an agent with a shell or a host to do it, hand it to your owner's chief with %[1]s{task_id, why} (why: one line). "+
 		"The chief decides what happens to it; a person must approve any agent it starts, on a card your owner taps, so do not say the work has started. "+
-		"A task is handed off at most once, and at most %[2]d a day.", ToolTaskHandoff, MaxHandoffsPerDay)
+		"When you know where the work must run, add target — host/<host>/claude with repo (owner/name) for one of your owner's hosts, or "+
+		"pod/claude-code — and muster puts the approval card to your owner directly, with no chief turn; a target your owner does not have "+
+		"now is refused, never replaced. A task is handed off at most once, and at most %[2]d a day.", ToolTaskHandoff, MaxHandoffsPerDay)
 }
 
 // The officer-task caps (enforced by internal/officers/builtin's
@@ -126,6 +128,12 @@ const (
 	MaxOpenOfficerTasks = 10
 	// TaskDoneKind is the item's kind (builtin.EnqueueTaskDone).
 	TaskDoneKind = "task.done"
+	// HandoffNotStartedKind is the item muster queues an officer when its
+	// owner approved the card of a hand-off that named its target but muster
+	// could not start the agent (a cap reached, the host gone, the task
+	// changed): it says why, and the hand-off is released, so the task may be
+	// handed off again.
+	HandoffNotStartedKind = "task.handoff.not_started"
 	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
 	// any 24 hours (builtin.RecordHandoff).
 	MaxHandoffsPerDay = 3

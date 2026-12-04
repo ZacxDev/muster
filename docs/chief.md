@@ -687,7 +687,12 @@ not type) with a `request_key`, it is no longer just refused. muster puts an
   or "a turn you did not type" when muster cannot tell;
 - its notification only opens the card: it has no answer buttons, because a
   lock screen cannot show the brief. Answers from the phone's notification
-  actions are refused. Tap the card itself, in muster or in the phone app;
+  actions are refused. Tap the card itself, in muster or in the phone app.
+  **The one exception is a task a built-in officer filed**: its approval card's
+  notification on the paired phone carries **Approve and start** and **Don't
+  start**, each confirmed with the phone's step-up key, and its expanded body
+  names the task, where it runs, the repository and the brief's first line
+  ([officers](officers-builtin.md#handing-a-task-to-the-chief-officer_task_handoff));
 - its buttons are **Approve and start**, **Change repo** (when the repository
   is the chief's to choose, not one its task names: it opens the repository
   picker below, and the agent starts in the one you pick) and **Don't start**; when the chief left

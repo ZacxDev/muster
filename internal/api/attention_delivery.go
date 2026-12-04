@@ -340,6 +340,17 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 		return leave("the agent could not be read")
 	case ag.OwnerID != a.Owner:
 		return settle(false, 0, "the agent is not the owner's")
+	}
+	// An officer's hand-off card (officer_card.go): muster filed it
+	// with no chief turn, and completes the owner's answer itself — no turn,
+	// so the chief need not be running.
+	if handled, o := s.completeHandoffCard(ctx, ag, a); handled {
+		if o.leave {
+			return leave(o.detail)
+		}
+		return settle(o.delivered, 0, o.detail)
+	}
+	switch {
 	case !agentCanBeSent(ag.Status):
 		return leave(deliveryWaitNotRunning(ag.Status))
 	case agents.KickoffOwed(ag):

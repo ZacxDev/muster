@@ -104,6 +104,10 @@ const (
 	// officerPushNotifyOwner: an officer's instance called notify_owner
 	// (toolNotifyOwner).
 	officerPushNotifyOwner officerPush = "notify_owner"
+	// officerPushDispatchCard: the approval card of an agent start on a task
+	// an officer filed — muster's own for a hand-off that named its target,
+	// or the chief's (officerCardFiled).
+	officerPushDispatchCard officerPush = "dispatch_card"
 )
 
 // officerPushes is THE classification: true for a path that asks the operator
@@ -133,6 +137,7 @@ var officerPushes = map[officerPush]bool{
 	officerPushPageShared:       false, // the owner opted in to unasked shares
 	officerPushPageUpdated:      false, // the page is in the officer's chat
 	officerPushNotifyOwner:      false, // a decision goes through officer_ask_person instead
+	officerPushDispatchCard:     true,  // approve the agent start, or don't start it
 }
 
 // officerPushSends reports whether path k pushes: its row in officerPushes.
@@ -165,7 +170,7 @@ type officerCardRef struct {
 // opens. "" for a path that is not a decision (it never pushes).
 func officerDecisionCard(k officerPush, r officerCardRef) string {
 	switch k {
-	case officerPushAsk, officerPushEscalation:
+	case officerPushAsk, officerPushEscalation, officerPushDispatchCard:
 		// The tap route, resolved when tapped: the open ask's own page (its
 		// card, its options and its answer box), else its item on the queue.
 		return attentionOpenURL(r.ID)
