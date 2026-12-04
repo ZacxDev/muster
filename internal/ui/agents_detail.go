@@ -1524,7 +1524,7 @@ func sessionDrawer(v AgentDetailView) g.Node {
 		Div(
 			g.Attr("role", "dialog"),
 			g.Attr("aria-label", "Chat history"),
-			Class("fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-300 ease-out peer-checked:translate-x-0"),
+			Class("fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-200 ease-out motion-reduce:transition-none peer-checked:translate-x-0"),
 			Div(
 				Class("flex items-center gap-2 border-b border-line px-4 py-3"),
 				H2(Class("mr-auto text-sm font-semibold text-fg"), g.Text("Chat history")),
@@ -1794,7 +1794,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 			Class(workingClass(v.TurnInFlight)+" items-center self-start text-xs text-muted"),
 			g.Attr("role", "status"),
 			g.Attr("aria-live", "polite"),
-			Span(Class("animate-pulse"), g.Attr("data-working-label", ""), g.Text("working…")),
+			Span(Class("animate-pulse motion-reduce:animate-none"), g.Attr("data-working-label", ""), g.Text("working…")),
 		),
 	}
 }
@@ -1928,13 +1928,13 @@ func chatProvisioningIndicator(status string) g.Node {
 		Class("flex max-w-[85%] items-center gap-2 self-start rounded-2xl bg-s2 px-3 py-2 text-sm text-muted"),
 		g.Attr("role", "status"),
 		g.Attr("aria-live", "polite"),
-		Span(Class("animate-pulse"), g.Text("Provisioning agent…")),
+		Span(Class("animate-pulse motion-reduce:animate-none"), g.Text("Provisioning agent…")),
 		Span(
 			g.Attr("aria-hidden", "true"),
 			Class("inline-flex gap-1"),
-			Span(Class("h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:-0.3s]")),
-			Span(Class("h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:-0.15s]")),
-			Span(Class("h-1.5 w-1.5 animate-bounce rounded-full bg-muted")),
+			Span(Class("h-1.5 w-1.5 animate-bounce motion-reduce:animate-none rounded-full bg-muted [animation-delay:-0.3s]")),
+			Span(Class("h-1.5 w-1.5 animate-bounce motion-reduce:animate-none rounded-full bg-muted [animation-delay:-0.15s]")),
+			Span(Class("h-1.5 w-1.5 animate-bounce motion-reduce:animate-none rounded-full bg-muted")),
 		),
 	)
 }

@@ -197,7 +197,7 @@ const tasksListSkeletonID = "tasks-list-skeleton"
 // TestTasksSkeletonReservesTheAlwaysRenderedChipRow pins the pairing.
 func tasksListSkeleton() g.Node {
 	bar := func(w string) g.Node {
-		return Div(Class("h-3 " + w + " animate-pulse rounded bg-s3/50"))
+		return Div(Class("h-3 " + w + " animate-pulse motion-reduce:animate-none rounded bg-s3/50"))
 	}
 	card := func() g.Node {
 		return Div(
@@ -214,7 +214,7 @@ func tasksListSkeleton() g.Node {
 	// skeleton that tracked the vocabulary exactly would be a second consumer of
 	// it for no gain, so this is deliberately approximate and says so.
 	pill := func(w string) g.Node {
-		return Div(Class("h-11 " + w + " shrink-0 animate-pulse rounded-full bg-s3/50"))
+		return Div(Class("h-11 " + w + " shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-s3/50"))
 	}
 	return Div(
 		ID(tasksListSkeletonID),
@@ -2108,10 +2108,10 @@ func NotesEditModalBody(v NoteEditView) g.Node {
 			// ENABLED for the whole in-flight window and the POST landed TWICE.
 			hx("hx-disabled-elt", "find button[type='submit']"),
 			// Close only on THIS form's own successful submit (afterRequest bubbles).
-			// cgTaskModalSaved pulses the EXISTING .card-enter highlight (accent ring,
-			// already in web/css/input.css and already honoured by the
-			// prefers-reduced-motion block) on the morphed card — the save's only
-			// success feedback, since the modal simply vanished before.
+			// cgTaskModalSaved replays the EXISTING .card-enter entrance (a short
+			// fade and lift, web/css/input.css, off under prefers-reduced-motion)
+			// on the morphed card — the save's only success feedback, since the
+			// modal simply vanished before.
 			hx("hx-on::after-request", "if(event.target===this && event.detail.successful){if(window.cgTaskModalSaved)window.cgTaskModalSaved('task-"+ids+"');if(window.cgTaskModalClose){window.cgTaskModalClose()}else{document.getElementById('task-modal').classList.add('hidden')}}"),
 			Class("flex flex-col gap-3"),
 			editTitleBodyFields(n),

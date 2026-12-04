@@ -128,7 +128,7 @@ them cannot be saved ([the theme](#the-theme)).
 | `--mu-font-mono` | the system monospace stack | code, ids |
 | `--mu-dur-fast` | `120ms` | a press, a hover, a toggle |
 | `--mu-dur-base` | `200ms` | a menu, a tooltip, a toast in |
-| `--mu-dur-slow` | `320ms` | a sheet or dialog in or out |
+| `--mu-dur-slow` | `200ms` | a sheet or dialog in or out |
 | `--mu-ease-standard` | `cubic-bezier(.2, 0, 0, 1)` | something that moves and stays |
 | `--mu-ease-enter` | `cubic-bezier(0, 0, 0, 1)` | something arriving |
 | `--mu-ease-exit` | `cubic-bezier(.3, 0, 1, 1)` | something leaving |

@@ -365,7 +365,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					g.Attr("hidden", ""),
 					g.Attr("role", "status"),
 					Class("px-3 pb-1 text-xs text-muted"),
-					Span(Class("animate-pulse"), g.Text(working)),
+					Span(Class("animate-pulse motion-reduce:animate-none"), g.Text(working)),
 				),
 				// The view's one /events stream, before the scripts that share it
 				// (the chief strip's, the succession region's).

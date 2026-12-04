@@ -107,10 +107,12 @@
 /*
  * Card enter/leave micro-interactions for the htmx-driven list.
  *
- * - .card-enter        : new cards slide up + fade in (with a brief highlight
- *                        ring pulse so an arriving request draws the eye).
+ * - .card-enter        : new cards slide up + fade in (transform and opacity
+ *                        only, on the kit's base duration and standard easing).
  * - .htmx-swapping     : htmx adds this to an element being swapped out; we
- *                        fade + collapse it so a decided card animates away.
+ *                        fade + lift it so a decided card animates away
+ *                        (transform and opacity only: no height animates, the
+ *                        .card-removed placeholder takes the room at once).
  * - .card-removed      : the empty placeholder the decision response swaps in;
  *                        it collapses to zero height.
  * - .press             : buttons depress slightly on :active for tactile feel.
@@ -119,12 +121,11 @@
  */
 @layer components {
   .card-enter {
-    animation: card-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both,
-      card-highlight 1400ms ease-out 120ms both;
+    animation: card-in var(--mu-dur-base) var(--mu-ease-standard) both;
   }
 
   .htmx-swapping {
-    animation: card-out 300ms ease-in forwards;
+    animation: card-out var(--mu-dur-base) var(--mu-ease-standard) forwards;
     pointer-events: none;
     overflow: hidden;
   }
@@ -139,7 +140,7 @@
   }
 
   .press {
-    transition: transform 80ms ease;
+    transition: transform var(--mu-dur-fast) var(--mu-ease-standard);
     touch-action: manipulation;
   }
   .press:active {
@@ -318,24 +319,10 @@
   from {
     opacity: 1;
     transform: translateY(0) scale(1);
-    max-height: 60rem;
   }
   to {
     opacity: 0;
     transform: translateY(-6px) scale(0.985);
-    max-height: 0;
-  }
-}
-
-@keyframes card-highlight {
-  0% {
-    box-shadow: 0 0 0 0 rgb(var(--mu-accent) / 0);
-  }
-  25% {
-    box-shadow: 0 0 0 2px rgb(var(--mu-accent) / 0.5);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgb(var(--mu-accent) / 0);
   }
 }
 
@@ -409,7 +396,7 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
      are flex columns: without this an opened bubble is SHRUNK to fit the log
      and still shows less than its full height. */
   flex-shrink: 0;
-  transition: max-height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: max-height var(--mu-dur-base) var(--mu-ease-standard);
 }
 [data-clamp="closed"] {
   cursor: pointer;
@@ -428,16 +415,11 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
 
 /*
  * The message index's jump target (internal/ui/chat_index.go): the bubble it
- * scrolled to pulses with the accent ring a new card uses, once.
+ * scrolled to wears the accent ring while it carries data-flash (the script
+ * removes it after 1.6s). A steady ring, not a pulse: nothing animates.
  */
 [data-flash] {
-  animation: card-highlight 1400ms ease-out both;
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-flash] {
-    animation: none;
-    box-shadow: 0 0 0 2px rgb(var(--mu-accent) / 0.5);
-  }
+  box-shadow: 0 0 0 2px rgb(var(--mu-accent) / 0.5);
 }
 
 /*
@@ -524,7 +506,7 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
  * fade-and-drop; reduced motion shows them at once.
  */
 [data-tool-group][open] > [data-tool-group-body] {
-  animation: tool-group-open 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: tool-group-open var(--mu-dur-base) var(--mu-ease-enter) both;
 }
 /* A row inside a group takes the group's width, not 92% of it. */
 [data-tool-group-body] > [data-tool-row] {
@@ -541,7 +523,7 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
   }
 }
 [data-tool-group] > summary [data-tool-group-chevron] {
-  transition: transform 180ms ease;
+  transition: transform var(--mu-dur-fast) var(--mu-ease-standard);
 }
 [data-tool-group][open] > summary [data-tool-group-chevron] {
   transform: rotate(90deg);
@@ -648,10 +630,10 @@ html:has(#global-switcher) #action-toasts {
 #switcher-search {
   opacity: 0;
   transition:
-    opacity 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    overlay 160ms allow-discrete,
-    display 160ms allow-discrete;
+    opacity var(--mu-dur-base) var(--mu-ease-standard),
+    transform var(--mu-dur-base) var(--mu-ease-standard),
+    overlay var(--mu-dur-base) allow-discrete,
+    display var(--mu-dur-base) allow-discrete;
 }
 #switcher-views,
 #switcher-more {
@@ -711,7 +693,7 @@ html:has(#global-switcher) #action-toasts {
  * less than the header and three rows (its script writes --dock-half), its list
  * scrolling inside it. It sits on a soft keyboard where one covers the page
  * without resizing it (--dock-kb, 0 otherwise), so the filter stays above it.
- * It slides up and its backdrop fades in, 220ms on the popovers' easing;
+ * It slides up and its backdrop fades in, on the popovers' duration and easing;
  * display and overlay transition discretely so the close plays before it
  * leaves the top layer, and a closed dock is display: none, so it adds nothing
  * to first paint. Reduced motion: no transition at all, both ways.
@@ -730,9 +712,9 @@ html:has(#global-switcher) #action-toasts {
   border-radius: 1rem 1rem 0 0;
   transform: translateY(100%);
   transition:
-    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    overlay 220ms allow-discrete,
-    display 220ms allow-discrete;
+    transform var(--mu-dur-base) var(--mu-ease-standard),
+    overlay var(--mu-dur-base) allow-discrete,
+    display var(--mu-dur-base) allow-discrete;
 }
 #switcher-dock[open] {
   display: flex;
@@ -748,9 +730,9 @@ html:has(#global-switcher) #action-toasts {
   background: rgb(0 0 0 / 0.5);
   opacity: 0;
   transition:
-    opacity 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    overlay 220ms allow-discrete,
-    display 220ms allow-discrete;
+    opacity var(--mu-dur-base) var(--mu-ease-standard),
+    overlay var(--mu-dur-base) allow-discrete,
+    display var(--mu-dur-base) allow-discrete;
 }
 #switcher-dock[open]::backdrop {
   opacity: 1;
@@ -799,8 +781,8 @@ body:not(:has(#agent-status:is([data-agent-status="running"], [data-agent-status
  *   it is never faded off the page: the feed's script settles it IN PLACE
  *   (internal/api asks_done.go). .asks-enter brings one in,
  *   [data-asks-slide] slides a tab's panel in from the side it came from.
- * - THE MOTION IS OPACITY AND TRANSFORM ONLY, 180-200ms on the standard
- *   easing (cubic-bezier(0.2, 0, 0, 1)): no height, padding or margin is
+ * - THE MOTION IS OPACITY AND TRANSFORM ONLY, on the kit's duration and
+ *   easing tokens (--mu-dur-*, --mu-ease-*): no height, padding or margin is
  *   animated (a layout animation repaints the whole feed every frame).
  * - ALL OF IT is off under prefers-reduced-motion: reduce (the last block).
  */
@@ -839,7 +821,7 @@ html[data-asks-snap]:has([data-asks-feed]) {
 }
 .asks-card {
   scroll-snap-align: start;
-  transition: box-shadow 150ms ease, background-color 150ms ease;
+  transition: box-shadow var(--mu-dur-fast) var(--mu-ease-standard), background-color var(--mu-dur-fast) var(--mu-ease-standard);
 }
 .asks-clamp {
   display: -webkit-box;
@@ -876,7 +858,7 @@ html[data-asks-snap]:has([data-asks-feed]) {
   visibility: hidden;
   opacity: 0;
   transform: translateY(-4px);
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1), transform 180ms cubic-bezier(0.2, 0, 0, 1), visibility 0s linear 180ms;
+  transition: opacity var(--mu-dur-base) var(--mu-ease-standard), transform var(--mu-dur-base) var(--mu-ease-standard), visibility 0s linear var(--mu-dur-base);
 }
 .asks-card[data-expanded="true"] .asks-more {
   grid-template-rows: 1fr;
@@ -888,7 +870,7 @@ html[data-asks-snap]:has([data-asks-feed]) {
   transition-delay: 0s;
 }
 .asks-chevron {
-  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform var(--mu-dur-base) var(--mu-ease-standard);
 }
 .asks-card[data-expanded="true"] .asks-chevron {
   transform: rotate(180deg);
@@ -918,20 +900,20 @@ details[data-stepup-details][open] > summary .asks-chevron {
 .asks-card[aria-busy="true"] {
   opacity: 0.6;
   pointer-events: none;
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1) !important;
+  transition: opacity var(--mu-dur-base) var(--mu-ease-standard) !important;
 }
 .asks-enter {
-  animation: card-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: card-in var(--mu-dur-base) var(--mu-ease-standard) both;
 }
 .asks-instant,
 .asks-instant * {
   transition: none !important;
 }
 [data-asks-slide="left"] {
-  animation: asks-slide-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: asks-slide-left var(--mu-dur-base) var(--mu-ease-enter) both;
 }
 [data-asks-slide="right"] {
-  animation: asks-slide-right 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: asks-slide-right var(--mu-dur-base) var(--mu-ease-enter) both;
 }
 @keyframes asks-slide-left {
   from { opacity: 0; transform: translateX(24px); }
@@ -983,5 +965,23 @@ details[data-stepup-details][open] > summary .asks-chevron {
   [data-asks-slide] {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+/*
+ * THE GLOBAL REDUCED-MOTION FALLBACK. The blocks above switch off the motion
+ * they own; this catches the rest — every Tailwind `transition` utility and
+ * any animation without a block of its own. Durations go to 0.01ms rather
+ * than none, so transitionend / animationend still fire for the scripts that
+ * wait on them, and an infinite animation (a pulse, a bounce) runs once.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
