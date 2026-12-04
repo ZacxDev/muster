@@ -413,8 +413,8 @@ func TestPromptFilesAreWrittenUnderTheRuntimeDirectoryOnly(t *testing.T) {
 // before the session name) becomes WindowInfo.Dispatch and the wire's
 // Window.Dispatch; an empty field is 0.
 func TestTheListingReadsAWindowsDispatch(t *testing.T) {
-	out := "1\t@3\t1\t1\t%3\t300\t1\t1\tclaude\t/dev/pts/3\t\t\t417\tagents\n" +
-		"1\t@4\t2\t0\t%4\t400\t1\t1\tzsh\t/dev/pts/4\t\t\t\twork\n"
+	out := "1\t@3\t1\t1\t%3\t300\t1\t1\tclaude\t/dev/pts/3\t\t\t417\t\tagents\n" +
+		"1\t@4\t2\t0\t%4\t400\t1\t1\tzsh\t/dev/pts/4\t\t\t\t\twork\n"
 	ws := parseWindows(out)
 	if len(ws) != 2 || ws[0].Session != "agents" || ws[0].Dispatch != 417 || ws[1].Dispatch != 0 {
 		t.Fatalf("parseWindows = %+v", ws)

@@ -673,16 +673,36 @@ what the link is as a credential.
   anything. Behind a proxy set
   [`MUSTER_TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy),
   or every holder shares the proxy's address.
+- **A link names one window for good.** It stores the host, the tmux session,
+  the tmux window id **and the host's tmux server** (`"<pid>:<start time>"`,
+  which `muster-mirror` reports with every window list). tmux numbers window
+  ids from `@0` again in a new server, so after a reboot or a tmux restart
+  `@0` is some other window; a link made before it no longer matches and is
+  over. **Sharing needs a `muster-mirror` that reports its tmux server**: the
+  Share page of a window whose computer runs an older one says "This
+  computer's muster-mirror is too old to share a session from" in place of
+  its form, and no link can be made there until it is updated.
 - **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
   days; nothing else is accepted. The link ends at whichever comes first: its
   expiry, its revoke, or its **window closing** — its host is online and no
-  longer lists the window. The link follows the window, not the conversation
-  in it: a `/clear` or a restart of Claude Code there keeps it. muster records
-  that end on the link, for good; a host that is merely offline ends nothing.
+  longer lists the window, or lists it under another tmux server. The link
+  follows the window, not the conversation in it: a `/clear` or a restart of
+  Claude Code there keeps it. muster records that end on the link, for good;
+  a host that is merely offline ends nothing. The check runs on every lookup,
+  on every open view every 4 seconds, and on **every live link** of the owner
+  whenever one of their hosts connects, changes its window list or drops —
+  whether or not anyone has the link open.
 - **Open views end within 10 seconds.** A view's stream ends at the link's
   expiry exactly, at once on a revoke (muster runs as one replica), and
   within a sweep (every 4 seconds) of its window closing. The page then says
   the link no longer works.
+- **At most 3 open views per link.** A fourth tab is refused (429, "This link
+  is already open in 3 places. Close one of them, then try again."), so a
+  link's holder can never use up the host's own view slots (8 per host) and
+  lock its owner out.
+- **Never the host's name.** What the holder's page and its streams say about
+  the computer — "this computer is not connected", "the connection to this
+  computer dropped" — never names the host.
 - **Audit.** Making, revoking and the first open of a link, and muster
   recording its end, each write an `audit_log` row
   (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming

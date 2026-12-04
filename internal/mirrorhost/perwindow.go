@@ -36,6 +36,9 @@ import (
 
 // WindowInfo is one tmux window as a backend reads it.
 type WindowInfo struct {
+	// TmuxServer is the identity of the tmux server the window is in,
+	// "<pid>:<start time>" (mirror.Msg.TmuxServer), "" when unknown.
+	TmuxServer string
 	// Session and ID address the window: the tmux session name and window id
 	// ("@12"). Index is its index in the session now (display only).
 	Session string
@@ -132,6 +135,13 @@ func reportsStatus(b Backend) bool {
 // WindowListerOf is b's WindowLister, looking through wrappers (see ClaudeOf).
 func WindowListerOf(b Backend) (WindowLister, bool) { return capabilityOf[WindowLister](b) }
 
+// TmuxServerReporter is a PER-SESSION Backend that can say which tmux server
+// its sessions are in (mirror.Msg.TmuxServer). A per-window backend says it
+// on every window instead (WindowInfo.TmuxServer), from the same listing.
+type TmuxServerReporter interface {
+	TmuxServer(ctx context.Context) string
+}
+
 // WindowAttacherOf is b's WindowAttacher. The OUTERMOST one: a wrapper that
 // sizes a client (NoShrink) implements it over what it wraps, and capabilityOf
 // asks the wrapper before it unwraps.
@@ -152,10 +162,10 @@ func WindowAttacherOf(b Backend) (WindowAttacher, bool) { return capabilityOf[Wi
 // the window. Every byte outside printable ASCII becomes '!', so such a value
 // is simply not a colour, and the line keeps its shape.
 const windowsFormat = "#{pane_active}\t#{window_id}\t#{window_index}\t#{window_active}\t#{pane_id}\t#{pane_pid}\t#{window_activity}\t#{session_activity}\t#{pane_current_command}\t#{pane_tty}\t" +
-	"#{s/[^ -~]/!/;E:" + ColorOption + "}\t#{s/[^ -~]/!/:" + ColorOption + "}\t#{s/[^0-9]//:" + mirror.DispatchOption + "}\t#{session_name}"
+	"#{s/[^ -~]/!/;E:" + ColorOption + "}\t#{s/[^ -~]/!/:" + ColorOption + "}\t#{s/[^0-9]//:" + mirror.DispatchOption + "}\t#{pid}:#{start_time}\t#{session_name}"
 
-// windowsFields is how many fields a windowsFormat line has. The field before
-// the session name is the window's host dispatch (mirror.DispatchOption,
+// windowsFields is how many fields a windowsFormat line has. The field two
+// before the session name is the window's host dispatch (mirror.DispatchOption,
 // digits only, `s/[^0-9]//`), read as Window.Dispatch.
 //
 // ⚠ A FORMAT READS AN OPTION WITH INHERITANCE (window, then session, then
@@ -164,7 +174,12 @@ const windowsFormat = "#{pane_active}\t#{window_id}\t#{window_index}\t#{window_a
 // something reads the window's own value with `show-options -w` and no -A
 // (dispatchTagOf), and a spawn refuses while a global or `agents` session
 // value is set (agentspawn.go).
-const windowsFields = 14
+//
+// The field between the dispatch and the session name is the tmux
+// SERVER's identity, "#{pid}:#{start_time}" (WindowInfo.TmuxServer): read in
+// the SAME listing as the window ids it qualifies, so the two always come from
+// one server.
+const windowsFields = 15
 
 // ColorOption is the tmux user option a window's identity colour is read
 // from. A constant on purpose: a host's tmux config sets it (window, session or
@@ -361,14 +376,14 @@ func parseWindows(out string) []WindowInfo {
 		f := strings.SplitN(strings.TrimRight(line, "\r"), "\t", windowsFields)
 		if len(f) == windowsFields && f[0] != "1" && strings.HasPrefix(f[4], "%") {
 			if pid, err := strconv.Atoi(f[5]); err == nil && pid > 0 {
-				others[wkey{f[13], f[1]}] = append(others[wkey{f[13], f[1]}], pane{Session: f[13], ID: f[4], PID: pid, TTY: paneTTY(f[9])})
+				others[wkey{f[14], f[1]}] = append(others[wkey{f[14], f[1]}], pane{Session: f[14], ID: f[4], PID: pid, TTY: paneTTY(f[9])})
 			}
 			continue
 		}
 		if len(f) != windowsFields || f[0] != "1" {
 			continue
 		}
-		session := f[13]
+		session := f[14]
 		if mirror.ValidSession(session) != nil || mirror.IsViewSession(session) ||
 			mirror.ValidWindowID(f[1]) != nil || !strings.HasPrefix(f[4], "%") {
 			continue
@@ -386,6 +401,7 @@ func parseWindows(out string) []WindowInfo {
 		if d, err := strconv.ParseInt(f[12], 10, 64); err == nil && d > 0 {
 			w.Dispatch = d
 		}
+		w.TmuxServer = mirror.CleanTmuxServer(f[13])
 		w.Activity, _ = strconv.ParseInt(f[6], 10, 64)
 		if w.Active {
 			if sa, err := strconv.ParseInt(f[7], 10, 64); err == nil && sa > w.Activity {

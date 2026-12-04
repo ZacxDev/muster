@@ -61,6 +61,9 @@ const MaxLivePerWindow = 20
 // the conversation in it (a /clear or a Claude Code restart keeps it).
 type Target struct {
 	Host, Session, Window string
+	// TmuxServer is the host's tmux server (mirror.HostView.TmuxServer): with
+	// Window, what names the window for good. Required.
+	TmuxServer string
 }
 
 // Share is one link.
@@ -97,6 +100,8 @@ var (
 	ErrBadLifetime = errors.New("sessionshare: a link lasts 1 hour, 8 hours, 24 hours or 7 days")
 	// ErrTooMany: the window already has MaxLivePerWindow live links.
 	ErrTooMany = errors.New("sessionshare: this session has too many live links; revoke one first")
+	// ErrNoTmuxServer: the target names no tmux server (an older host).
+	ErrNoTmuxServer = errors.New("sessionshare: the host does not report its tmux server")
 	// ErrAlreadyRedeemed: a full link another account already redeemed.
 	ErrAlreadyRedeemed = errors.New("sessionshare: this link is already in use by someone else")
 )
@@ -111,6 +116,9 @@ type Store interface {
 	// and writes its audit row in the same transaction. Its answer carries
 	// the token.
 	Create(ctx context.Context, t Target, kind Kind, ttl time.Duration) (Share, error)
+	// Live is every live link the caller owns (at most 1000): what muster
+	// checks against the owner's hosts when one of them changes.
+	Live(ctx context.Context) ([]Share, error)
 	// ListForWindow is the caller's live links to one window, newest first.
 	ListForWindow(ctx context.Context, host, session, window string) ([]Share, error)
 	// Revoke revokes the caller's link id (audited). A link already not live
