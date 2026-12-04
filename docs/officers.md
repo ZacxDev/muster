@@ -72,7 +72,7 @@ MUSTER_GITHUB_APP_ACCESS=read                  # with the GitHub App: officers o
 | `ship` | none | Lets the officer push, merge its own pull requests and tag releases in `repo`, through muster's gates: [Shipping officers](#shipping-officers). |
 | `transcript` | off | `{"enabled": true}` forwards each instance's live session transcript to HQ while it holds a claimed item: [Transcript to HQ](#transcript-to-hq). Strict: any other key is a boot refusal. |
 | `tiers` | none | Two pools of instances, routine and judgement, each with its own `model` and `max_instances`: [The two pools](#the-two-pools). Absent: one pool, as above. |
-| `llm` | none | Needs `tiers`. Lets the routine pool reach `tiers.routine.model` through muster's [LLM proxy](#the-llm-proxy), within `{"daily_budget_usd", "max_tokens_per_item"}`. Strict; it requires the officer's own key, `MUSTER_OFFICER_OPENROUTER_KEY_<NAME>` (never the shared one). The judgement pool's own block is `tiers.judgement.llm` ([below](#the-judgement-pool-on-the-proxy)). |
+| `llm` | none | Needs `tiers`. Lets the routine pool reach `tiers.routine.model` through muster's [LLM proxy](#the-llm-proxy), within `{"daily_budget_usd", "max_tokens_per_item"?, "max_usd_per_item"?}`. Strict; it requires the officer's own key, `MUSTER_OFFICER_OPENROUTER_KEY_<NAME>` (never the shared one). The judgement pool's own block is `tiers.judgement.llm` ([below](#the-judgement-pool-on-the-proxy)). |
 
 Each officer's token is read from `MUSTER_OFFICER_TOKEN_<NAME>`: the id
 upper-cased with every other character written as `_`. A declared officer with
@@ -1563,10 +1563,12 @@ listing and again at dispatch):
 | `officer_gap_task` `{item_id, store, kind, namespace?, tier?, affected?}` | **`datastore:*` officers (both pools) only**: `POST …/items/{item}/gap-tasks` — HQ keeps ONE open task per (officer, store, gap kind), from its own template, assigned to the officer's owner, filed in shadow too (civ-hq docs/OFFICERS.md §5o). A repeat while that task is open answers `filed: false` with it; once a person closes it, the next filing files a new task. Arguments are decoded strictly (no title, text or assignee: HQ writes them). **Does not end the lease** |
 | `officer_pr_context` `{item_id, pr}` | **the judgement pool of `web-performance:*` officers only**: `GET /officers/{id}/prs/{pr}/context?item={item}` — what HQ holds about one PR of a compare range the item names (its release row, the release captain's notes, its review rounds and its why entries), as **attribution evidence only**, never a review verdict. HQ refuses a type without `pr_context_read` (403 `pr_context_read_off`) and a PR in no range of the officer's live items (404 `pr_not_visible`); a 404 with any other code is `pr_context_route_unavailable` (an HQ older than the route), never "not in range". Read-only; not a read of the item's read budget |
 | `officer_merge_pr` `{pr}`, `officer_tag_release` `{item_id?}`, `officer_rollout_status`, `officer_mark_ready` `{pr}` | **shipping officers only** (a `ship` block): GitHub and HQ reads, then a squash merge, a release tag or a draft → ready conversion made by muster — see [Shipping officers](#shipping-officers) |
-| `officer_post_draft` `{plugin, venue, target, body, media?, item_id?, context?, project?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer): no HQ call. Files an outbound draft for its owner to approve — see [Outbound drafts](#outbound-drafts-officer_post_draft) |
+| `officer_post_draft` `{plugin, venue, target, body, media?, item_id?, context?, project?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer): no HQ call. Files an outbound draft for its owner to approve — see [Outbound drafts](#outbound-drafts-officer_post_draft). A medium may be `task-<task>/<attachment>`, an image or video on a task the officer filed ([plugins.md](plugins.md#a-tasks-images-as-media-task-task-idattachment-id)) |
 | `officer_engagement_by_post` `{since?, venue?, limit?}` | **builtin officers whose type grants `contacts` only** (never an HQ officer), with `officer_contact_get`, `officer_contacts_list` and `officer_contact_note`: no HQ call. The engagement with each of its owner's posts, from its own contacts only: counts by kind, first and last event, the five most active handles; events not tied to a post in one row apart. Handles and counts only — see [People and outreach](officers-builtin.md#people-and-outreach) |
 | `officer_my_state` `{section?}`, `officer_confirm_card` `{draft_id \| batch_id}`, `officer_refusal_refile` `{item_id, when, at?}`, `officer_refusal_drop` `{item_id}` | **builtin pod officers only**: no HQ call. Its own state, and — in a chat with its owner on its page only — a confirm card for its owner to decide (a draft, a batch, or its page's Re-file or Drop of a refusal: the tools only propose) — see [Chat with it](officers-builtin.md#chat-with-it) |
 | `officer_page_publish` `{title, blocks}` | **every officer** (HQ or builtin, pod or host, either pool): no HQ call. Publishes the officer's ONE page — made on the first call, a new version on every later one, whichever of its instances calls — shown on its screen in muster. Rolling and quiet: no notification. See [Its page](#its-page-officer_page_publish) |
+| `officer_task_create` `{item_id, title, body}` | **every builtin officer** (pod or host, either pool; never an HQ officer): no HQ call. Files a task on the officer's owner's board, marked as the officer's and linking the item it came from; at most 5 a day and 10 open per officer, an identical open one answered instead. The officer then reads and comments on its OWN tasks with `tasks_list`, `task_get` and `task_comment`, and is queued a `task.done` item each time one is completed or dismissed — see [When it needs a person or a shell](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create) |
+| `officer_task_handoff` `{task_id, why}` | **every builtin officer**, beside `officer_task_create`: no HQ call. Hands a task the officer filed (live, not complete) to its owner's chief, at most once per task and 3 a day; muster puts it to the chief once, as a turn, and the chief's `agent_dispatch` raises the owner's approval card — nothing starts without the owner's tap. See [Handing a task to the chief](officers-builtin.md#handing-a-task-to-the-chief-officer_task_handoff) |
 | `officer_ci_logs` `{pr}` | **shipping officers with a `ci_logs` block only**: no HQ call. GitHub and Kubernetes reads by muster-server; the failed CI tasks of the officer's OWN pull request, with log excerpts — see [`officer_ci_logs {pr}`](#officer_ci_logs-pr) |
 
 ### Its page (`officer_page_publish`)
@@ -3926,6 +3928,44 @@ An officer may split its instances into two **pools**, one per HQ item tier
     the log says when one is withheld and when it is not any more. A
     restarted muster starts a new episode for a refusal still in force.
 
+- **The judgement claim cap: `tiers.judgement.max_attempts_per_item`**
+  (1–100; leave it out for no cap; an HQ officer only). HQ counts every claim
+  of an item and returns the count as `attempts` in its claim answer. muster
+  counts the item's claims from it, less the ones HQ's answer shows were not
+  a failed try: one per ask in the item's `asks[]` (each ask ends the lease,
+  and the item is claimed again once it is answered; a claimable item's asks
+  are all closed, so this never under-discounts a re-claim after an answer,
+  and may over-discount when one wait had several asks), and one for a
+  routine claim before a hand-on (the answer carries the routine holder's
+  `routine_summary`). ⚠ A re-claim after a **release** is still counted: HQ's
+  answer does not say how many releases an item had. When a judgement
+  instance's claim (by id or claim-next) comes back with that count **above**
+  the cap, the instance does not get the item: muster
+  completes it **`escalated`** as that instance at once, with a summary
+  ("claimed N times, over its cap of M claims", and HQ's own count when the
+  two differ) and the same low-confidence `investigation` block as the
+  wall-time cap's (retried once without it on a 400), ends the hold (the
+  transcript and the LLM proxy's item meter stop for it), and answers the
+  tool call with an error saying the item was escalated for exceeding its
+  claim cap and to move on. On a `fresh_session_per_item` pool that claim does
+  not use up the conversation's one item (nothing of the item was handed
+  over), so the instance can claim the next one, as the error says. A claim at or below the cap is unchanged, and so
+  is muster's own "already yours" answer (it carries no `attempts`).
+  - It bounds what an item that keeps failing (a lapsed lease, a crash, a
+    capped turn) can cost: without it, HQ hands the item out again and each
+    claim starts a fresh session.
+  - `attempts` is HQ's count, whichever pool claimed: if a routine claim
+    before the hand-on to judgement counts in your HQ, set the cap with it in
+    mind.
+  - If the escalation is refused, the instance is still told not to work the
+    item, and the claim is left to lapse; the next claim tries the escalation
+    again. The claim also spends a judgement session under
+    `max_sessions_per_day`, like any claim.
+  - An item escalated this way and then re-opened in HQ keeps its count
+    unless HQ resets it, so its next claim is escalated again.
+  - Refused on a builtin officer: its backend never resets an item's
+    attempts, so its "Try again" would be escalated again at once.
+
 - **One conversation per item: `tiers.<pool>.fresh_session_per_item`**
   (`true` on either pool, or both; **off by default** — leave it out for one
   conversation the instance keeps). 🔴 Turn it on for a LIVE officer only once
@@ -4029,6 +4069,9 @@ Refused at boot, each naming the problem:
   judgement pool;
 - `max_item_minutes` on the routine pool, or outside 1–1440 on the
   judgement pool;
+- `max_attempts_per_item` on the routine pool, outside 1–100 on the
+  judgement pool, or on a builtin officer;
+- `max_usd_per_item` (in either `llm` block) on a builtin officer;
 - a top-level `model` or `max_instances` beside `tiers` (the judgement pool's
   values are `tiers.judgement`'s, and two sources for one value are refused
   rather than ranked);
@@ -4079,7 +4122,8 @@ One source for each value:
 | `llm` field | default | |
 |---|---|---|
 | `daily_budget_usd` | required | The officer's spend cap per UTC day, over all its routine instances, (0, 1000]. Metered from the cost **the provider reports in the stream** (`usage.cost`), never from a price list: billed prices have run well above list. A request is refused once the day's booked spend reaches the cap; requests in flight together can take the day slightly over it (the key's OpenRouter credit limit is the backstop). |
-| `max_tokens_per_item` | `400000` | 1000–20000000. Tokens a routine instance may use on the item it holds: uncached input, cache writes and output together. **Cache reads are not counted** (Claude Code resends its whole context on every request, mostly as cache reads); they are still metered and charged against `daily_budget_usd`. Past the cap, its next request is refused. It does not apply while the instance holds no item (`daily_budget_usd` bounds that). |
+| `max_tokens_per_item` | `400000` | 1000–20000000. Tokens a routine instance may use on the item it holds: uncached input, cache writes and output together. **Cache reads are not counted** (Claude Code resends its whole context on every request, mostly as cache reads); they are still metered and charged against `daily_budget_usd`. Past the cap, its next request is refused. It does not apply while the instance holds no item (`daily_budget_usd` bounds that). The count is per hold of the instance. |
+| `max_usd_per_item` | none | (0, 1000]; leave it out (or 0) for no cap. The USD the pool may spend on ONE item, **cache reads included** (it is the provider's reported cost, as `daily_budget_usd` books it), summed over **every hold** of the item by any of the pool's instances: a re-claimed item (its lease lapsed, or HQ handed it out again) gets no fresh allowance, unlike `max_tokens_per_item`. Once reached, a request on that held item is refused (400, `refused_item_usd_cap`; not sent, books nothing), and the **first** such refusal of a hold **escalates the item**: muster completes it `escalated` as its holder, with a summary naming the spend and the cap ("spent $X of its $Y per-item cap") and the wall-time cap's low-confidence `investigation` block, and ends the hold, so the item is not left to lapse and be claimed (and refused) again. The refusal tells the instance its hold has ended and to move on. An escalation HQ refuses is logged, the refusal then says the item is handed on when its lease lapses, and the hold's next refused request tries again. A **landed** escalation resets the item's figure, so an item a person sends back starts from $0. An officer **chat lane**'s requests hold no item: they are not charged to the item the instance's primary session holds, nor refused or escalated by its caps (`max_tokens_per_item` included); they count toward `daily_budget_usd` like any request. A chat lane is told apart by the session key and lane secret its `ccd` sends on its model requests (`ANTHROPIC_CUSTOM_HEADERS`, set in the lane CLI's environment, never its command line, which `ccd` logs; and only on a pod on muster's LLM route, `CCD_LLM_ROUTE=muster`, so a provider never sees the secret). They are checked as its MCP calls are: a session key that is not an officer chat lane's is ignored (the request is the primary's); a chat lane's key without its secret, with another secret, or another agent's lane is refused (403). ⚠ The pod is one trust domain, so the instance's primary session could read a lane's secret: a verified lane request counts as the lane's only **while that lane has a chat turn in flight** on the muster-server handling it, and is otherwise the primary's, charged to its item. A turn another replica runs is not seen, so that lane's requests then count against the item. A pod whose `ccd` predates this sends no lane headers, and its chat turns read as the primary's. An HQ officer only (refused on a builtin officer, whose retry would re-open the item still over the cap). Like the token cap it binds a held item only. In memory: a restart forgets what an item spent before it, and an item's figure is dropped 48 hours after its last charge. Shown on the boot line as `$X/item`. |
 
 The key is the officer's own `MUSTER_OFFICER_OPENROUTER_KEY_<NAME>`
 (`<NAME>` as for the HQ token), and it is **required**: unset or blank is a
@@ -4110,7 +4154,8 @@ connect port only), which the route needs and nothing more.
 
 `tiers.judgement.llm` puts the **judgement** pool on the proxy too, with its
 own budget. Its fields, defaults and bounds are the top-level `llm`'s
-(`daily_budget_usd` required, `max_tokens_per_item` default 400000), it uses
+(`daily_budget_usd` required, `max_tokens_per_item` default 400000,
+`max_usd_per_item` optional), it uses
 the same officer key (`MUSTER_OFFICER_OPENROUTER_KEY_<NAME>`), and
 `tiers.judgement.model` must then be a provider model id, the pin. It is
 independent of the routine pool's: the routine pool may stay on Claude
@@ -4178,7 +4223,9 @@ any credential is read. For an admitted request, in order:
    the cost of the requests in flight. The OpenRouter-side credit limit on the
    officer's key is the backstop. If the spend cannot be read, the request is refused (503) and
    nothing is sent: the proxy never spends blind.
-4. **The per-item cap**, against the instance's tokens on its held item (below).
+4. **The per-item caps**, against the instance's tokens on its held item, and
+   (with `max_usd_per_item`) the USD the pool has booked on that item over all
+   its holds (below).
 5. The request goes to `https://openrouter.ai/api/v1/messages`
    (`?beta=true` kept, no other query) with the officer's key and only the
    client's `Content-Type`, `Accept`, `Anthropic-Version`, `Anthropic-Beta`,
@@ -4206,7 +4253,7 @@ any credential is read. For an admitted request, in order:
    key-shaped redacted, truncated to 200 bytes so that the line fits the audit
    row. Never a request or response body, a header or the key.
 
-**Refusals end the turn.** The budget and the item cap answer **400**
+**Refusals end the turn.** The budget and the item caps answer **400**
 (`invalid_request_error`), not 429: Claude Code retries 429 and 5xx with
 backoff, which on an instance would read as a stall. The message tells the
 model to stop; the item stays queued in HQ.
@@ -4226,6 +4273,22 @@ re-prompt, the turn between items) is never refused by it, and its tokens are
 not counted toward any item. The daily budget, not the item cap, is the
 wall for a turn holding no item. The counts
 are in memory; a restart forgets them (the budget is persisted).
+`max_usd_per_item` reads the same held item (and escalates it, above), but its figure is the item's,
+not the hold's: what every request admitted on that item by any instance of
+the pool booked, kept across holds until 48 hours after its last charge.
+
+**A spent pool budget stops the wake loop too.** The wake loop reads each
+proxied pool's booked spend for the UTC day from the same store, held to the
+same rule (spent at or over `daily_budget_usd`), on every pass. While it is
+spent, the pool's instances are **not started or re-prompted for new work**
+until the next 00:00 UTC: a woken instance's every request would be refused.
+No item bypasses it, not even an owner's own non-routine item, because the
+proxy refuses the pool whatever the item. Items the pool already holds keep
+it up as before. The first pass of a UTC day that reads it spent logs one line
+per pool (`officers: <officer> (judgement pool): its LLM budget is spent ($X
+of $Y, UTC day D); not waking it for new work until …; N item(s) held back`).
+A spend that cannot be read holds that pool alone for the pass (logged), as
+the officer's own daily budget does; the other pool is unaffected.
 
 **A refused key is not a stall.** When OpenRouter refuses the key (401/403),
 the instance gets a **400** with muster's own `authentication_error` naming
@@ -4253,7 +4316,7 @@ no `spent_today`, `budget` or `book_failures` series (it is never booked):
 
 | metric | |
 |---|---|
-| `muster_officer_llm_requests_total{officer,instance,result}` | `ok`, `upstream_auth`, `upstream_status`, `upstream_error`, `refused_budget`, `refused_item_cap`, `refused_bad_request`, `refused_store` |
+| `muster_officer_llm_requests_total{officer,instance,result}` | `ok`, `upstream_auth`, `upstream_status`, `upstream_error`, `refused_budget`, `refused_item_cap`, `refused_item_usd_cap`, `refused_bad_request`, `refused_store` |
 | `muster_officer_llm_tokens_total{officer,instance,dir}` | `in` (uncached input), `cache_read`, `cache_write`, `out` |
 | `muster_officer_llm_cost_usd_total{officer,instance}` | USD booked against the budget |
 | `muster_officer_llm_cost_estimated_total{officer}` | requests booked from an estimate (no cost reported) |
@@ -4402,7 +4465,9 @@ refuses the unknown field and does not boot). To an image from before the
 judgement pool's block, remove every `tiers.judgement.llm` first, then run
 migration 0110's rollback (in its header: an older image cannot book usage
 while 0110's key is in place), then roll back. Migration 0075's own rollback is
-in its header.
+in its header. To an image from before the per-item caps, remove every
+`max_usd_per_item` (in either `llm` block) and `tiers.judgement.max_attempts_per_item`
+first: an older image refuses each as an unknown field and does not boot.
 
 ## Reading a cluster: officer_kube_read
 

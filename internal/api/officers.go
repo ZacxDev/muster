@@ -130,6 +130,10 @@ type officerRuntime struct {
 	// (conversationConfirmed, from OfficerTurnContext). Guarded by workedMu.
 	workedMu sync.Mutex
 	worked   map[string]officers.ItemID
+	// laneTurns is the officer chat-lane turns this server has in flight
+	// (officerChatLanes.Turn): the LLM proxy route honours a lane's headers
+	// only while its lane has one (officer_llm.go).
+	laneTurns laneTurnSet
 	// memLoops is the review-loop record when no store is configured
 	// (prLoopsFor), made once.
 	memLoopsOnce sync.Once
@@ -602,6 +606,15 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		// The DB-declared officers (migration 0136) reach every replica's
 		// loop on its refresh, whoever wrote them.
 		rcfg.Refresh = s.refreshDeclaredOfficers
+	}
+	if px != nil {
+		// The pool's LLM proxy spend, read from the proxy's own store under the
+		// officer's owner (row-level security, as the proxy's request is): the
+		// wake loop stops waking a pool the proxy would refuse
+		// (officers.Config.PoolLLMSpent).
+		rcfg.PoolLLMSpent = poolLLMSpent(cfg.LLMStore, func(ctx context.Context, o officers.Officer) context.Context {
+			return s.officerPrincipal(ctx, o.Owner)
+		})
 	}
 	switch {
 	case fwd != nil && px != nil:
@@ -1569,11 +1582,20 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 	}
 	var allow []string
 	for _, d := range officerToolDefs() {
-		// officer_page_publish only while pages are on, as it is listed
-		// (toolsFor)
-		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) {
+		// officer_page_publish only while pages are on, and
+		// officer_task_create only while the tasks store is, as they are
+		// listed (toolsFor)
+		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) &&
+			(!isOfficerTaskTool(d.Name) || s.officerTasksOn()) {
 			allow = append(allow, d.Name)
 		}
+	}
+	// The officer's OWN tasks' tools (tasks_list, task_get, task_comment:
+	// officers.OwnTaskTools), beside officer_task_create: its task scope is
+	// the tasks it filed (taskScopeOf). Only where they work — the attention
+	// store serves them (dispatchCallerTool).
+	if s.officerToolServed(o, officers.ToolTaskCreate) && s.officerTasksOn() && s.attentionToolsOn() {
+		allow = append(allow, officers.OwnTaskTools...)
 	}
 	if s.ext.Connectors != nil {
 		for _, d := range connectorToolDefs() {
@@ -1719,7 +1741,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
 	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
-	return append(append(defs, ownStateToolDefs()...), officerPageToolDef())
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -2108,6 +2130,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
 	case officers.ToolPagePublish:
 		return s.officerPagePublish(ctx, a, o, arguments), true // officer_page.go
+	case officers.ToolTaskCreate:
+		return s.officerTaskCreate(ctx, a, o, arguments), true // officer_task_create.go
+	case officers.ToolTaskHandoff:
+		return s.officerTaskHandoff(ctx, a, o, arguments), true // officer_task_handoff.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is
@@ -2288,8 +2314,15 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 			}
 			if err == nil && claimed != "" {
 				s.llmClaimed(o, instance, claimed, body)
-				s.officerRT.claimedInConversation(o, instance, claimed)
 				s.hostInstanceClaimed(ctx, o, instance)
+				// Checked BEFORE the conversation is marked: an item escalated
+				// at the claim cap was never handed over (nothing of it is in
+				// the conversation), so a fresh pool's conversation may still
+				// claim the next one, as the escalation's result tells it to.
+				if res := s.attemptCapEscalation(ctx, c, o, instance, claimed, body); res != "" {
+					return res, true
+				}
+				s.officerRT.claimedInConversation(o, instance, claimed)
 			}
 			break
 		}
@@ -2315,8 +2348,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		}
 		if err == nil {
 			s.llmClaimed(o, instance, in.ItemID, body)
-			s.officerRT.claimedInConversation(o, instance, in.ItemID)
 			s.hostInstanceClaimed(ctx, o, instance)
+			// Before the conversation is marked (see claim-next above).
+			if res := s.attemptCapEscalation(ctx, c, o, instance, in.ItemID, body); res != "" {
+				return res, true
+			}
+			s.officerRT.claimedInConversation(o, instance, in.ItemID)
 		}
 	case officers.ToolHeartbeat:
 		if bad := needItem(); bad != "" {
@@ -2469,6 +2506,80 @@ func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o off
 		s.officerItemEnded(o, instance, item)
 	}
 	return askToolResult(o, body, err)
+}
+
+// attemptCapEscalation is officer_claim's attempt cap
+// (tiers.judgement.max_attempts_per_item, officers.Officer.AttemptCap): when
+// HQ's answer to a successful claim of item says it is claim number attempts
+// above pool o's cap, the instance does not get to work it. muster completes
+// it escalated as instance, the claimer (officers.EscalateHeld, the wall-time
+// cap's escalation, with officers.AttemptCapInvestigation), ends the hold
+// (officerItemEnded), and answers the tool result returned: the item was
+// escalated, move on. "" when there is no cap, the claim is within it, or the
+// answer carries no attempts (muster's already-yours answer, an HQ without
+// the field: claimAttempts is 0).
+//
+// 🔴 A FAILED ESCALATION STILL KEEPS THE ITEM FROM THE INSTANCE: the result
+// says not to work it, and the claim is left to lapse, so the next claim
+// (one attempt more) tries the escalation again. A 409 means the item is no
+// longer the claimer's; that is said too.
+func (s *Server) attemptCapEscalation(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, body []byte) string {
+	limit := o.AttemptCap()
+	attempts := claimAttempts(body)
+	claims := officers.CountedClaims(attempts, claimAsks(body), claimHandedOn(body))
+	if limit == 0 || claims <= limit {
+		return ""
+	}
+	inv := officers.AttemptCapInvestigation(o, claims)
+	done := officers.Completion{Outcome: officers.StatusEscalated, Summary: officers.AttemptCapSummary(o, instance, claims, attempts), Investigation: &inv}
+	err := officers.EscalateHeld(func(d officers.Completion) error {
+		_, err := c.Complete(ctx, item, instance, d)
+		return err
+	}, done)
+	if err != nil {
+		s.logger.Printf("officers: %s: item %s is claimed %d times (attempts %d), over max_attempts_per_item %d, but its escalation failed: %v; %s was told not to work it",
+			o.ID, item, claims, attempts, limit, err, instance)
+		return toolErr("item %s has been claimed %d times, over this pool's cap of %d claims (max_attempts_per_item), so you must not work it. "+
+			"muster tried to escalate it to a human and could not (%v). Do not work, heartbeat or complete it: leave it and move on to the next item.",
+			item, claims, limit, err)
+	}
+	s.officerRT.forgetShadow(o.ID, item)
+	s.officerItemEnded(o, instance, item)
+	s.logger.Printf("officers: %s: escalated item %s at the claim cap: claimed %d times (attempts %d) by %s, over max_attempts_per_item %d",
+		o.ID, item, claims, attempts, instance, limit)
+	return toolErr("item %s has been claimed %d times, over this pool's cap of %d claims (max_attempts_per_item): muster escalated it to a human "+
+		"and your claim of it has ENDED. Do not work, heartbeat or complete it. Move on: claim the next item, or stop if there is none.",
+		item, claims, limit)
+}
+
+// claimAsks is how many asks HQ's claim answer shows on its item (`asks[]`,
+// on the item or beside it; the larger), and claimHandedOn whether the item
+// carries a routine holder's hand-on summary (`routine_summary`): what
+// officers.CountedClaims discounts. 0 and false for an answer without them.
+func claimAsks(body []byte) int {
+	var b struct {
+		Asks []json.RawMessage `json:"asks"`
+		Item *struct {
+			Asks []json.RawMessage `json:"asks"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(body, &b) != nil {
+		return 0
+	}
+	n := len(b.Asks)
+	if b.Item != nil && len(b.Item.Asks) > n {
+		n = len(b.Item.Asks)
+	}
+	return n
+}
+
+func claimHandedOn(body []byte) bool {
+	var b struct {
+		Item *struct {
+			RoutineSummary string `json:"routine_summary"`
+		} `json:"item"`
+	}
+	return json.Unmarshal(body, &b) == nil && b.Item != nil && strings.TrimSpace(b.Item.RoutineSummary) != ""
 }
 
 // officerItemEnded is THE end of an instance's hold on item, by its own tool

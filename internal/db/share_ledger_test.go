@@ -168,6 +168,9 @@ var personalOwned = []string{
 	// 0177: the lines owed to a mirrored session for its owner's decisions;
 	// a team's sessions get none in this phase.
 	"session_wakes",
+	// 0208: an officer's tasks handed to its owner's chief; only the
+	// officer's owner's principal (the officer's tool, the sweep) writes it.
+	"officer_task_handoffs",
 }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its

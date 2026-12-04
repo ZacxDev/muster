@@ -64,6 +64,9 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	"taskRoutingToolDefs": func() []agents.ToolDef {
 		return append(taskRoutingToolDefs(true), taskRoutingToolDefs(false)...)
 	},
+	"taskAttachToolDef": func() []agents.ToolDef {
+		return []agents.ToolDef{taskAttachToolDef(true), taskAttachToolDef(false)}
+	},
 	"taskToolDefs": taskToolDefs,
 }
 

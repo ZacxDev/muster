@@ -842,10 +842,14 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		typedMsg agents.ChatMessage
 		typedWhy string
 	)
-	if in.OwnerAsked {
+	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B):
+	// owner_asked never counts on it — decided from the task just loaded
+	// above (a failed load already refused), never from a second read.
+	officerCard := onTask && isOfficerTask(task)
+	if in.OwnerAsked && !officerCard {
 		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
 	}
-	typed := in.OwnerAsked && typedWhy == ""
+	typed := in.OwnerAsked && typedWhy == "" && !officerCard
 	// A blank (or "?") repository is the approval card's to choose — outside
 	// the owner's typed turn only: in it, it is refused as it always was.
 	repoBlank := !typed && repoBlankOf(effective)
@@ -923,6 +927,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	// blanks) — never refused into a dead end, never started.
 	needCard := false
 	if !byTap && !typed {
+		if in.RequestKey == "" && officerCard {
+			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
+		}
 		if in.RequestKey == "" {
 			return refuse(agentDispatchApproveKey)
 		}
@@ -1047,12 +1054,19 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		if notes.IsGated(n.Tags) {
 			return errTaskDispatch(fmt.Sprintf(agentDispatchHostGated, in.TaskID))
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n); err != nil {
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n, true); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
 		task = n
+		// The officer rule, decided from THIS read under the lock. Only the
+		// tap of an APPROVAL card counts (approved, the pod's approvedByTap):
+		// a host, model or clone card's tap, or a hold filed in a typed turn,
+		// chose a blank and approved nothing.
+		if err := officerStartRule(n, approved, in.RequestKey); err != nil {
+			return err
+		}
 		if needCard {
 			return errApprovalNeeded
 		}

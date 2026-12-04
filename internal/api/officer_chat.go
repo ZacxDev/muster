@@ -202,6 +202,11 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 	reply, err := func() (string, error) {
 		// Held open for the outcome watchdog while it runs, as a job's turn.
 		defer s.OutcomeHold(a)()
+		// In flight for the LLM proxy route while it runs: the lane's model
+		// requests are its chat's, not the primary's item (laneTurnSet).
+		if s.officerRT != nil {
+			defer s.officerRT.laneTurns.begin(a.ID, sess.SessionKey)()
+		}
 		return s.ext.Gateway.Chat(tctx, a, sess.SessionKey, text, nil)
 	}()
 	cerr, unsent := chatTurnError(err)
@@ -410,7 +415,10 @@ type chatLaneSecrets interface {
 // pod run as the same user and could read that file: the pod is one trust
 // domain (its token is shared too); the secret keeps a call from NAMING a
 // lane it was not given, and the chat claim the lane acts on is still the
-// instance's own (heldItem checks it per item).
+// instance's own (heldItem checks it per item). The LLM proxy route reads a
+// lane's model requests by the same check, and because the primary could read
+// the secret too, it honours them only while that lane has a turn in flight
+// (officer_llm.go, laneTurnSet).
 func (s *Server) verifyChatLaneCall(ctx context.Context, a agents.Agent, sessionKey, secret string) (context.Context, string) {
 	lane := withChatLaneCall(ctx, sessionKey)
 	if _, ok := chatLaneCall(lane); !ok {

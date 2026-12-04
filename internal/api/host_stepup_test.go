@@ -43,6 +43,7 @@ var mirrorToolDefFuncs = map[string]func() []agents.ToolDef{
 	"taskToolDefs":               taskToolDefs,
 	"attentionAnswerToolDef":     func() []agents.ToolDef { return []agents.ToolDef{attentionAnswerToolDef()} },
 	"agentDestroyToolDef":        func() []agents.ToolDef { return []agents.ToolDef{agentDestroyToolDef()} },
+	"taskAttachToolDef":          func() []agents.ToolDef { return []agents.ToolDef{taskAttachToolDef(true)} },
 	"chiefAskToolDef":            func() []agents.ToolDef { return []agents.ToolDef{chiefAskToolDef()} },
 	"agentsListToolDef":          func() []agents.ToolDef { return []agents.ToolDef{agentsListToolDef()} },
 	"officerItemEnqueueToolDef":  func() []agents.ToolDef { return []agents.ToolDef{officerItemEnqueueToolDef()} },
@@ -131,10 +132,10 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		chiefAskTool, chiefRestartTool, "connector_request", "connector_status", "connectors_list", connectorRequestsListTool,
 		dispatchRequestTool, internalHTTPToolName, notifyOwnerTool, officers.ToolAskPerson, officers.ToolBrief, officers.ToolClaim,
 		officers.ToolComplete, officers.ToolContactGet, officers.ToolContactNote, officers.ToolContactsList, officers.ToolEngagementByPost, officers.ToolHeartbeat,
-		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPagePublish, officers.ToolRelease, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
+		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPagePublish, officers.ToolRelease, officers.ToolTaskCreate, officers.ToolTaskHandoff, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
-		taskSetStatusTool, tasksListTool, trackTaskTool,
+		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {

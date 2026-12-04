@@ -56,6 +56,11 @@ type TierPool struct {
 	// loop stops the instance and completes the item escalated (Decide,
 	// Overrun). 0 is no cap.
 	MaxItemMinutes int `json:"max_item_minutes,omitempty"`
+	// MaxAttemptsPerItem, on the judgement pool only, caps how many times one
+	// item may be claimed: a claim whose answer carries HQ's `attempts` above
+	// it is not worked — muster completes the item escalated as the claimer
+	// at once (internal/api officer_claim, Officer.AttemptCap). 0 is no cap.
+	MaxAttemptsPerItem int `json:"max_attempts_per_item,omitempty"`
 	// FreshSessionPerItem, on either pool: every item an instance of the pool
 	// claims is worked in a NEW Claude Code conversation
 	// (Officer.FreshSessionPerItem).
@@ -116,6 +121,19 @@ func (o Officer) ItemCap() time.Duration {
 		return 0
 	}
 	return time.Duration(o.Tiers.Judgement.MaxItemMinutes) * time.Minute
+}
+
+// MaxAttemptsPerItemCap bounds tiers.judgement.max_attempts_per_item.
+const MaxAttemptsPerItemCap = 100
+
+// AttemptCap is the pool's cap on one item's claims (HQ's `attempts`): 0
+// (none) unless o is the judgement pool of a tiered officer that declares
+// max_attempts_per_item. THE accessor: officer_claim branches on it.
+func (o Officer) AttemptCap() int {
+	if o.Tiers == nil || o.Tier != TierJudgement {
+		return 0
+	}
+	return o.Tiers.Judgement.MaxAttemptsPerItem
 }
 
 // Tiers is an officer's `tiers` block: both pools.
@@ -256,7 +274,7 @@ func parseTierPool(raw json.RawMessage, providerOK, routine bool) (TierPool, err
 		LLM json.RawMessage `json:"llm"`
 	}
 	if err := dec.Decode(&w); err != nil {
-		return TierPool{}, fmt.Errorf(`must be {"model", "max_instances"?, "image"?, "fresh_session_per_item"?, "max_sessions_per_day"?, "max_item_minutes"?, "llm"? (all three judgement only)}: %v`, err)
+		return TierPool{}, fmt.Errorf(`must be {"model", "max_instances"?, "image"?, "fresh_session_per_item"?, "max_sessions_per_day"?, "max_item_minutes"?, "max_attempts_per_item"?, "llm"? (all four judgement only)}: %v`, err)
 	}
 	p := w.TierPool
 	poolLLM := len(w.LLM) > 0 && string(w.LLM) != "null"
@@ -303,6 +321,12 @@ func parseTierPool(raw json.RawMessage, providerOK, routine bool) (TierPool, err
 		return TierPool{}, errors.New("max_item_minutes caps the judgement pool only")
 	case p.MaxItemMinutes < 0 || p.MaxItemMinutes > MaxItemMinutesCap:
 		return TierPool{}, fmt.Errorf("max_item_minutes %d is not 1..%d (leave it out for no cap)", p.MaxItemMinutes, MaxItemMinutesCap)
+	}
+	switch {
+	case routine && p.MaxAttemptsPerItem != 0:
+		return TierPool{}, errors.New("max_attempts_per_item caps the judgement pool only")
+	case p.MaxAttemptsPerItem < 0 || p.MaxAttemptsPerItem > MaxAttemptsPerItemCap:
+		return TierPool{}, fmt.Errorf("max_attempts_per_item %d is not 1..%d (leave it out for no cap)", p.MaxAttemptsPerItem, MaxAttemptsPerItemCap)
 	}
 	return p, nil
 }

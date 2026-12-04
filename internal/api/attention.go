@@ -1800,6 +1800,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.wakeDraftOutcomesDue(ctx)
 		s.deliverDueWakes(ctx)
 		s.putDueQuestions(ctx)
+		// An officer's task handed to the chief (officer_task_handoff.go).
+		s.putDueHandoffs(ctx)
 		s.expireDraftNotes(ctx)
 		// A plugin pairing request that expired undecided (plugin_pairing.go).
 		s.withdrawExpiredPairs(ctx)

@@ -58,6 +58,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		// --- deliveries to the chief: the primary
 		"internal/api/agent_outcome.go (*Server).writeChiefNote → primarySession":              "PRIMARY (outcome, host dispatch and proposal notes)",
 		"internal/api/chief_ask_tool.go (*Server).putQuestionToChief → primarySession":         "PRIMARY (a session's question)",
+		"internal/api/officer_task_handoff.go (*Server).putHandoffToChief → primarySession":    "PRIMARY (an officer's task hand-off)",
 		"internal/api/chief_proposal.go (*Server).ownerViewLine → primarySession":              "PRIMARY (a read of the primary)",
 		"internal/api/machine_agents.go (*Server).handleAPIAgentSendMessage → deliverySession": "PRIMARY (`muster chief ask`)",
 		"internal/api/task_routing.go (*Server).forwardToTaskAgent → deliverySession":          "PRIMARY (a task mention of the chief)",

@@ -1501,6 +1501,52 @@ Then `POST /plugin/v1/drafts/{id}/check` as for any draft. 🔴 **A
 [refs]`) until every ref has its bytes**, so you are never asked to approve a
 post whose media you cannot see. A `sendable: false` verdict needs no media.
 
+#### A task's images as media (`task-<task id>/<attachment id>`)
+
+A built-in officer can [file a task](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create)
+asking a person for images (a screenshot, a terminal capture). The images
+attached to that task may then be the media of its outbound drafts. Such a
+medium is **not on the plugin's machine**: muster serves its bytes, and the
+plugin uploads them like any other medium.
+
+- **The ref.** `task-<task id>/<attachment id>`, both decimal with no
+  leading zeros (`task-812/3051`). muster has already checked it when the
+  draft was filed: the file is an image or video (sniffed: `image/png`,
+  `image/jpeg`, `image/webp`, `video/mp4`, within the caps above) attached
+  to a live task **that officer filed**. Any other ref is yours to resolve,
+  as before. A ref whose angle is `task-` and digits is always muster's.
+- **Where to read it.** In `GET /plugin/v1/drafts/checks`, that medium's
+  entry carries `"path"`, the route to read it from — only while the ref is a
+  file muster serves for that draft (an image or video on a live task the
+  draft's officer filed); a ref that merely looks like one (an older draft's
+  own `task-12/…`, or a file removed since) has no `path`, and you resolve it
+  as before. No other medium has one:
+
+  ```json
+  {"ref": "task-812/3051", "uploaded": false,
+   "path": "/plugin/v1/drafts/19/task-media/812/3051"}
+  ```
+
+- **`GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}`**, with the
+  draft's own plugin token (`Authorization: Bearer mpl_…`, `draft_checks`).
+  Read-only.
+
+  | answer | meaning |
+  |---|---|
+  | `200` the raw bytes | `Content-Type` is the sniffed type, `X-Content-SHA256` the SHA-256 of the body (64 lower-case hex digits), with `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` |
+  | `404 {"error"}` | not an outbound draft of this plugin's, the draft does not name that ref, or the file no longer qualifies (its task was dismissed, the attachment removed, or it is not an image or video on that officer's task) |
+  | `409 {"error"}` | the draft is neither pending nor approved |
+  | `401` / `403` | a bad token / a token without `draft_checks`, or a team's token |
+  | `503 {"error"}` | this server keeps no tasks |
+
+- **Then upload it** at the draft's check with
+  [`POST /plugin/v1/drafts/{id}/media?ref=task-812%2F3051`](#post-pluginv1draftsidmedia-upload-one-refs-bytes),
+  sending the same bytes with the same `Content-Type` and
+  `X-Content-SHA256`. muster hashes, sniffs and checks them against the venue
+  as for any medium, and for a task ref refuses (`409`) any bytes whose
+  SHA-256 is not the task file's own. The owner approves the draft, body and every medium,
+  exactly as before.
+
 #### What you approve
 
 The outbound draft's card on the Drafts tab shows the post as its venue shows
