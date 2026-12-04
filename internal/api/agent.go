@@ -614,7 +614,7 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 				continue
 			}
 			// officer_post_draft: also its type's outbound_drafts grant, read now
-			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue) && !s.officerOutboundGranted(ctx, o) {
+			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue || t.def.Name == officers.ToolPostReadback) && !s.officerOutboundGranted(ctx, o) {
 				continue
 			}
 			// the contact tools: also its type's contacts grant, read now

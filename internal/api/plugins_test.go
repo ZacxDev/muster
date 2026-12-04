@@ -133,6 +133,16 @@ func (c *countingPlugins) FinishDraft(ctx context.Context, _, _ int64, _ plugins
 	return plugins.Draft{}, false, plugins.ErrNotFound
 }
 
+func (c *countingPlugins) ClaimReadbacks(ctx context.Context, _ int64, _ int) ([]plugins.ReadbackClaim, error) {
+	c.note(ctx, "ClaimReadbacks")
+	return nil, nil
+}
+
+func (c *countingPlugins) AnswerReadback(ctx context.Context, _ plugins.Plugin, _ int64, _ plugins.ReadbackAnswer) (plugins.Readback, bool, error) {
+	c.note(ctx, "AnswerReadback")
+	return plugins.Readback{}, false, plugins.ErrNotFound
+}
+
 // pluginsTestAgents resolves one agent by its own token (pgnAgent).
 type pluginsTestAgents struct{ agents.Store }
 
@@ -253,6 +263,9 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	{"/plugin/v1/drafts/claim", `{"wait_seconds":0}`, "ClaimDraft", http.StatusNoContent, ""},
 	{"/plugin/v1/drafts/5/result", `{"ok":true}`, "FinishDraft", http.StatusNotFound, ""},
 	{"/plugin/v1/drafts/5/renew", "", "RenewDraft", http.StatusNotFound, ""},
+	// An officer's read-backs (plugin_readbacks.go).
+	{"/plugin/v1/readbacks/claim", `{"limit":1}`, "ClaimReadbacks", http.StatusOK, ""},
+	{"/plugin/v1/readbacks/5/answer", `{"status":"unknown","detail":"x"}`, "AnswerReadback", http.StatusNotFound, ""},
 	{"/plugin/v1/tasks", `{"key":"tracker:abc","comment":"x"}`, "", http.StatusServiceUnavailable, ""},
 	{"/plugin/v1/messages/5/owner-answered", `{}`, "", http.StatusNotFound, ""},
 	// Plugin task references (plugin_task_refs.go). They reach the task store,

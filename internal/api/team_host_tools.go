@@ -75,6 +75,7 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolAskPerson:        teamKept(whyOfficer),
 	officers.ToolPostDraft:        teamKept(whyOfficer + "; its draft waits for a manager"),
 	officers.ToolContentDue:       teamKept(whyOfficer + "; a read of its own approved content"),
+	officers.ToolPostReadback:     teamKept(whyOfficer + "; asks its own bound plugin to read a post back, which sends nothing"),
 	officers.ToolContactGet:       teamKept(whyOfficer),
 	officers.ToolContactsList:     teamKept(whyOfficer),
 	officers.ToolContactNote:      teamKept(whyOfficer),

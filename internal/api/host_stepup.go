@@ -164,6 +164,7 @@ var hostStepUpExempt = map[string]string{
 	officers.ToolAskPerson:        "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolPostDraft:        "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
 	officers.ToolContentDue:       "a host instance's own (hostOfficerMirrorTool); a read",
+	officers.ToolPostReadback:     "a host instance's own (hostOfficerMirrorTool); asks its bound plugin to read a post back, which sends nothing",
 	officers.ToolContactGet:       "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactsList:     "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactNote:      "a host instance's own (hostOfficerMirrorTool); it can only set a mark",

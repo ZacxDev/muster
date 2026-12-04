@@ -476,7 +476,7 @@ func TestABuiltinOfficersSessionPreAllowsItsTaskTools(t *testing.T) {
 		t.Fatal("no session for the officer's instance")
 	}
 	want := "officer_brief,officer_items,officer_claim,officer_heartbeat,officer_complete,officer_release,officer_ask_person," +
-		"officer_post_draft,officer_content_due,officer_contact_get,officer_contacts_list,officer_contact_note,officer_engagement_by_post," +
+		"officer_post_draft,officer_content_due,officer_post_readback,officer_contact_get,officer_contacts_list,officer_contact_note,officer_engagement_by_post," +
 		"officer_my_state,officer_confirm_card,officer_refusal_refile,officer_refusal_drop,officer_task_create,officer_task_handoff," +
 		"tasks_list,task_get,task_comment,connectors_list,connector_request,connector_status"
 	if got := strings.Join(sess.AllowMCPTools, ","); got != want {

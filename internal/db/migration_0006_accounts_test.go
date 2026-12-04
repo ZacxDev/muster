@@ -131,6 +131,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - plugin_server_users, plugin_server_tasks (0172, a server app's grants and the tasks it filed, per person).
 //   - session_wakes (0177, the lines owed to a mirrored session for its owner's decisions).
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
+//   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -173,7 +174,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"officer_auto_restarts",
 	"plugin_server_users", "plugin_server_tasks",
 	"session_wakes",
-	"officer_task_handoffs"}
+	"officer_task_handoffs",
+	"plugin_readbacks"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -265,6 +267,9 @@ var wantForeignKeys = []string{
 	// 0208: a hand-off goes with its task (plugin_server_tasks' shape; the
 	// store checks the task is the owner's, filed by the officer).
 	"officer_task_handoffs|officer_task_handoffs_task_id_fkey|FOREIGN KEY (task_id) REFERENCES notes(id) ON DELETE CASCADE",
+	// 0210: a read-back goes with its owner and with its plugin.
+	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"fleet_owner_marks|fleet_owner_marks_fleet_chat_id_fkey|FOREIGN KEY (fleet_chat_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"morning_reports|morning_reports_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

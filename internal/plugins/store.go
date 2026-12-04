@@ -191,6 +191,17 @@ type Store interface {
 	// UploadDraftMedia records one ref's uploaded bytes for an outbound draft
 	// awaiting its plugin's check.
 	UploadDraftMedia(ctx context.Context, pluginID, draftID int64, m DraftMedia) (DraftMedia, bool, error)
+	// Read-backs (readbacks.go, migration 0210): an officer asks its bound
+	// plugin whether a post is live; the plugin collects and answers it, and
+	// the answer becomes the officer's item. Nothing here posts.
+	FileReadback(ctx context.Context, ownerID int64, in NewReadback) (Readback, error)
+	ClaimReadbacks(ctx context.Context, pluginID int64, limit int) ([]ReadbackClaim, error)
+	AnswerReadback(ctx context.Context, p Plugin, id int64, a ReadbackAnswer) (Readback, bool, error)
+	// The read-backs' give-up timer (internal/api SweepOfficerAttention):
+	// which owners have a due one (read under the system scope), then each
+	// owner's swept as that owner.
+	DueReadbackOwners(ctx context.Context) ([]int64, error)
+	SweepReadbacks(ctx context.Context) error
 }
 
 // PGStore is the Postgres Store.

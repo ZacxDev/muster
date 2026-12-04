@@ -136,13 +136,17 @@ func (s *Server) RunOfficerAttentionSweep(ctx context.Context, interval time.Dur
 // withdraws its duplicate), and every settled escalation ask is carried back
 // (settleOfficerEscalation). First, with or without the attention store,
 // every HELD draft.refused item whose officer is back under the bound is
-// delivered (promoteHeldRefusals).
+// delivered (promoteHeldRefusals), and every read-back its plugin will not
+// answer is answered unknown (sweepReadbacks).
 func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	if s.officerStore == nil {
 		return
 	}
 	sys := authz.System(ctx)
 	s.promoteHeldRefusals(sys)
+	// Read-backs no plugin will answer (plugin_readbacks.go): with or
+	// without the attention store, as the held refusals.
+	s.sweepReadbacks(ctx, sys)
 	if s.ext.Attention == nil {
 		return
 	}

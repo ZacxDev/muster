@@ -394,6 +394,12 @@ BEGIN
         ALTER TABLE public.officer_task_handoffs DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.officer_task_handoffs ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0210 (plugin_readbacks), when this schema has it; same reason as 0011.
+    IF to_regclass('public.plugin_readbacks') IS NOT NULL THEN
+        ALTER TABLE public.plugin_readbacks NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_readbacks DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_readbacks ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0199 (plugin_content_sets, plugin_content_entries), when this schema
     -- has them; same reason as 0011.
     IF to_regclass('public.plugin_content_sets') IS NOT NULL THEN

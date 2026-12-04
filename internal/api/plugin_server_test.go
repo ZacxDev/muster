@@ -259,6 +259,7 @@ var thePluginOwnerReadSites = []string{
 	"internal/plugins PGStore.CreateContentSet#1", // refused for a server app (a content set is a personal plugin's)
 	"internal/plugins PGStore.routeEngagement#1",  // messages-only: refused
 	"internal/plugins PGStore.routeToOfficer#1",   // messages-only: refused
+	"internal/plugins PGStore.AnswerReadback#1",   // the route is not served to a server app; no owner reads as not found
 	"internal/plugins Plugin.PersonalOwner#1",     // the accessor itself
 	"internal/plugins personallyOwnedBy#1",        // never true for a server app
 	// messagesOwner calls, ONE ENTRY PER CALL: the messages, drafts,

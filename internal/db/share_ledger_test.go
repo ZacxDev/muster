@@ -171,6 +171,9 @@ var personalOwned = []string{
 	// 0208: an officer's tasks handed to its owner's chief; only the
 	// officer's owner's principal (the officer's tool, the sweep) writes it.
 	"officer_task_handoffs",
+	// 0210: an officer's read-back requests to its bound plugin; only the
+	// owner's principal (the officer's tool, the owner's plugin) writes it.
+	"plugin_readbacks",
 }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its

@@ -754,6 +754,11 @@ var isolationClasses = map[string]routeClass{
 	// A stamped direct reply (owner_replies.go): it names A's message by id,
 	// which B's plugin must not settle (404, as a missing one).
 	"POST /plugin/v1/messages/{id}/owner-answered": classPlugin,
+	// An officer's read-backs (plugin_readbacks.go): the claim names nothing
+	// and sees only this plugin's rows; the answer names A's read-back by id,
+	// which B's plugin must not answer (404, as a missing one).
+	"POST /plugin/v1/readbacks/claim":       classPlugin,
+	"POST /plugin/v1/readbacks/{id}/answer": classPlugin,
 
 	// The mirrored rendered view (tunnel v2) addresses its session like the
 	// mirrored terminal above (?host=&session=); the
@@ -1403,6 +1408,14 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	must(err, "a write queued on the reference")
 	_, err = ns.ClaimRefWrites(ua, aPlugin1.ID, 1, time.Hour)
 	must(err, "the reference's write leased to A's plugin")
+	// A's officer's read-back for A's FIRST plugin (0210): the object POST
+	// /plugin/v1/readbacks/{id}/answer names (the canary in the text it asks
+	// for). A's own plugin answering reaches it (the walk wires no officer
+	// store, so 409) where a ghost's is 404; B's plugin must get the ghost's.
+	var aReadback int64
+	err = pool.QueryRow(ua, `INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:a', 'officer-marketing-a-1', $2) RETURNING id`,
+		aPlugin1.ID, `{"venue":"x","text":"`+w.canary+` post"}`).Scan(&aReadback)
+	must(err, "a read-back")
 	// A's chief routed that message to a mirrored session (0021): the object
 	// POST /api/routes/{id}/reply names.
 	aRoute, err := ps.CreateRoute(ua, w.a.agent.ID, w.a.uid, aMsg.ID,
@@ -1545,7 +1558,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		tag: w.aTag, link: w.aSessionLink, mirrorHost: w.canary + "-host", mirrorSession: "main", token: w.aToken2.ID,
 		pushDevice: w.objA.pushDevice, flowJob: w.aJob.ID, runnerTok: w.aRunner2.ID, flowReq: w.aFlowReq.ID,
 		plugin: w.aPlugin2.ID, draft: w.aDraft.ID, queued: aQueued.ID, route: aRoute.RouteID, upload: aUpload.PublicID, ask: aAsk.ID,
-		pluginMsg: aMsg.ID, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
+		pluginMsg: aMsg.ID, readback: aReadback, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
 		page: aPage.ID, pageLink: aPageLink.ID, pageDel: aPageDel.ID, pageResp: aPageResp.ID, team: w.aTeam,
 		officerType: aOffType, officer: aOffType + ":a", officerItem: aOffItem, spawn: aSpawn.ID, morningDate: isoMorningDate}
 	// The ghost: ids and names that exist for NOBODY. A refusal of A's object
@@ -1556,7 +1569,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		mirrorHost: "ghost-host", mirrorSession: "main", ccAccount: "ghostacct", token: ghostID, pushDevice: ghostID,
 		flowJob: ghostID, runnerTok: ghostID, flowReq: ghostID, plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
 		queued: ghostID, route: "rt_000000000000000000000000", upload: "GhostGhostGhostGhost00", ask: ghostID, pluginMsg: ghostID, standing: ghostID,
-		device: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
+		device: ghostID, readback: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
 		chief: ghostID, chiefChat: ghostID, chiefName: "ghost-agent" + w.suffix,
 		page: ghostID, pageLink: ghostID, pageDel: ghostID, pageResp: ghostID,
 		officerType: "ghostofficer", officer: "ghostofficer:a", officerItem: ghostID, morningDate: "1999-01-01"}
@@ -1920,6 +1933,7 @@ type isoObjs struct {
 	upload      string // a file attachment's public id (0024)
 	route       string // a session route's id (0021)
 	pluginMsg   int64  // a plugin message's id (its retry route)
+	readback    int64  // an officer's read-back for A's first plugin (0210)
 	refWrite    int64  // a write queued on a plugin task reference (0072)
 	refTask     int64  // the reference refWrite is on (its retry/dismiss routes' {id})
 	ask         int64  // an attention ask's id (0025)
@@ -2020,6 +2034,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.draft, 10)
 	case strings.HasPrefix(path, "/plugin/v1/task-writes/{id}"):
 		id = strconv.FormatInt(o.refWrite, 10)
+	case strings.HasPrefix(path, "/plugin/v1/readbacks/{id}"):
+		id = strconv.FormatInt(o.readback, 10)
 	case strings.Contains(path, "/ref-writes/{wid}"):
 		// The owner's retry/dismiss: {id} is the reference the write is on
 		// ({wid} is replaced below). A's write is leased (then settled by A's
@@ -2133,9 +2149,9 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// A whole valid message: what B's plugin posts is accepted as B's own.
 		// The draft routes' fields ride along: a claim that does not wait, a
 		// result and a check verdict (so a refusal is about WHOSE draft, not a
-		// malformed body).
+		// malformed body), and a read-back's answer status.
 		return method, path, `{"external_id":"iso-` + w.suffix + `-` + strconv.FormatInt(actor.uid, 10) +
-			`","sender":"iso","subject":"iso-write","body":"iso-write","wait_seconds":0,"ok":true,"sendable":true}`
+			`","sender":"iso","subject":"iso-write","body":"iso-write","wait_seconds":0,"ok":true,"sendable":true,"status":"unknown"}`
 	}
 	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent/") || path == "/mcp" || strings.HasPrefix(path, "/connect/") ||
 		strings.HasPrefix(path, "/runner/") {
@@ -2638,8 +2654,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		t.Errorf("CONTROL: B's personal API token was admitted on only %d routes — the leg is not walking", tokAdmitted)
 	}
 	// The plugin-token leg too: B's plugin must have been ADMITTED on its own
-	// door (its message stored as B's, its two claims — the drafts' and the
-	// task writes' — answered "nothing for you", and GET /plugin/v1/self naming
+	// door (its message stored as B's, its three claims — the drafts', the
+	// task writes' and the read-backs' — answered "nothing for you", and GET /plugin/v1/self naming
 	// B's own plugin, and GET /plugin/v1/drafts/checks listing only B's own
 	// drafts awaiting a check), or its clean answers
 	// everywhere else are only the refusal of an unknown token. The result
@@ -2654,8 +2670,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if plugAdmitted != 5 {
-		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, two claim routes, its drafts awaiting a check and its self", plugAdmitted)
+	if plugAdmitted != 6 {
+		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, three claim routes, its drafts awaiting a check and its self", plugAdmitted)
 	}
 	// The device-credential leg: B's device must have been ADMITTED on its own
 	// tier (its config read, its own unpair) and nowhere else. The push PUT is
