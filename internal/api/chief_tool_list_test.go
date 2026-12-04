@@ -20,7 +20,7 @@ import (
 // decision to make here and not a side effect.
 var chiefMCPToolList = []string{
 	"ask_owner", "connectors_list", "task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "focus_search", "sessions_overview",
-	"session_context", "user_messages", "fleet_report", "route_to_session", "route_many", "task_route_attention", "task_forward", "agent_dispatch", "repos_list",
+	"session_context", "session_rename", "user_messages", "fleet_report", "route_to_session", "route_many", "task_route_attention", "task_forward", "agent_dispatch", "repos_list",
 	"attention_ask", "attention_wait", "attention_cancel", "tasks_list", "task_get", "task_comment", "task_set_status",
 	"attention_list", "answer_session_question",
 }

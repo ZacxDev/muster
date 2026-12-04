@@ -28,6 +28,7 @@ var chiefToolDefFuncs = map[string]func() []agents.ToolDef{
 	"focusToolDefs":                func() []agents.ToolDef { return focusToolDefs(true) },
 	"sessionsOverviewToolDef":      oneDef(sessionsOverviewToolDef),
 	"sessionContextToolDef":        oneDef(sessionContextToolDef),
+	"sessionRenameToolDef":         oneDef(sessionRenameToolDef),
 	"userMessagesToolDef":          oneDef(userMessagesToolDef),
 	"fleetReportToolDef":           oneDef(fleetReportToolDef),
 	"fleetWriteToolDefs":           fleetWriteToolDefs,

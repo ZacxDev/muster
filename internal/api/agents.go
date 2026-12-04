@@ -1,8 +1,6 @@
 package api
 
 import (
-	"github.com/ZacxDev/muster/internal/sessionname"
-
 	"context"
 	"encoding/json"
 	"errors"
@@ -646,40 +644,34 @@ func (s *Server) handleAgentName(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	name := strings.TrimSpace(r.FormValue("name"))
 	ctx := r.Context()
-	// 🔴 SAVING THE NAME IT ALREADY HAS CHANGES NOTHING: the dialog is
-	// prefilled with what the agent is called now, and a Save that kept an
-	// automatic (auto or task) name must not make it the person's.
-	a, gerr := s.ext.Agents.Get(ctx, id)
-	// done answers the rename: with htmx, IN PLACE on the page that posted
-	// it (name_drift.go); a plain form post (no script) is sent back to the
-	// agent's page with a 303, as the mirrored session's rename route does.
-	// renamed is the agent as it is now.
-	done := func(renamed agents.Agent) {
-		if r.Header.Get("HX-Request") == "" && gerr == nil {
-			http.Redirect(w, r, ui.AgentPath(a.Name), http.StatusSeeOther)
-			return
-		}
-		s.answerAgentRenamed(w, r, renamed)
-	}
-	if gerr == nil && name != "" {
-		if n := s.agentName(ctx, a); n.Source != sessionname.SourceManual && n.Human() && n.Text == name {
-			done(a)
+	a, err := s.ext.Agents.Get(ctx, id)
+	if err == nil {
+		// The one writer (session_rename.go), which the chief's
+		// session_rename shares: validation, and a Save of the name it
+		// already has stores nothing. renamed is the agent as it is now.
+		var renamed agents.Agent
+		if _, renamed, err = s.renameAgent(ctx, a, r.FormValue("name")); err == nil {
+			// With htmx, IN PLACE on the page that posted it (name_drift.go);
+			// a plain form post (no script) is sent back to the agent's page
+			// with a 303, as the mirrored session's rename route does.
+			if r.Header.Get("HX-Request") == "" {
+				http.Redirect(w, r, ui.AgentPath(a.Name), http.StatusSeeOther)
+				return
+			}
+			s.answerAgentRenamed(w, r, renamed)
 			return
 		}
 	}
-	renamed, err := s.ext.Agents.SetDisplayName(ctx, id, name)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
-			return
-		}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		http.NotFound(w, r)
+	case errors.Is(err, focus.ErrBadName):
+		http.Error(w, "A name is 1 to 60 characters.", http.StatusBadRequest)
+	default:
 		s.logger.Printf("agents: set name %d: %v", id, err)
 		http.Error(w, "could not update name", http.StatusInternalServerError)
-		return
 	}
-	done(renamed)
 }
 
 // advanceTaskToInProgress flips a task open→in_progress after a dispatch. It
