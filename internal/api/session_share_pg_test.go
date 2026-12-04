@@ -111,12 +111,17 @@ type shareFix struct {
 	// shared is the session A shares; sibling another of A's on the same
 	// host; bSession B's own, on B's own build-01.
 	shared, sibling, bSession string
+	// interactive: the build-01s run -interactive.
+	interactive bool
 }
 
-func newShareFix(t *testing.T) *shareFix {
+func newShareFix(t *testing.T) *shareFix { return newShareFixWith(t, false) }
+
+// newShareFixWith is newShareFix with both build-01s -interactive or not.
+func newShareFixWith(t *testing.T, interactive bool) *shareFix {
 	t.Helper()
 	w := newIsoWorld(t)
-	f := &shareFix{w: w, store: sessionshare.NewPG(w.pool)}
+	f := &shareFix{w: w, store: sessionshare.NewPG(w.pool), interactive: interactive}
 	w.srv.ext.SessionShares = f.store
 	w.srv.ext.PublicURL = "https://muster.example.test"
 	w.srv.shareLiveEvery = 100 * time.Millisecond
@@ -155,7 +160,7 @@ func (f *shareFix) connectHost(t *testing.T, owner int64, host string, b mirrorh
 		t.Fatal(err)
 	}
 	c, err := mirrorhost.New(mirrorhost.Config{URL: f.ts.URL, Token: tok, Host: host, Backend: b,
-		AllowHTTP: true, Refresh: 30 * time.Millisecond, ViewPoll: 20 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
+		Interactive: f.interactive, AllowHTTP: true, Refresh: 30 * time.Millisecond, ViewPoll: 20 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
 	if err != nil {
 		t.Fatal(err)
 	}

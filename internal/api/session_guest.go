@@ -145,6 +145,15 @@ func (s *Server) mirrorGrantGate(w http.ResponseWriter, r *http.Request, p authz
 		http.Error(w, MirrorGrantRefusal, http.StatusForbidden)
 		return nil, nil, false
 	}
+	// Every write a grant holder makes through it is audited, as the owner's
+	// row, before it is attempted (session.share.guest.send).
+	if r.Method == http.MethodPost {
+		for _, g := range grants {
+			if err := s.ext.SessionShares.AuditGuest(r.Context(), g.ID, p.UserID, sessionshare.ActionGuestSend, map[string]any{"route": r.Pattern}); err != nil {
+				s.logger.Printf("session share: audit a write through link %d: %v", g.ID, err)
+			}
+		}
+	}
 	ctx, done := s.shareLiveOpenAll(s.aimThroughGrants(r.Context(), p.UserID, o, grants), grants)
 	return r.WithContext(ctx), done, true
 }

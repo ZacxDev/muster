@@ -693,6 +693,73 @@ what the link is as a credential.
 - **Served on the browser listener**, beside a page's share links
   ([architecture.md](architecture.md#the-browser-listener)).
 
+### Full-access links and guest accounts
+
+With GoTrue accounts on (`MUSTER_AUTH_MODE=gotrue`), the Share page also offers
+**Watch and type**: a **full-access** link. It is not a bearer link. It binds to
+the **first account that redeems it**, so every keystroke is one person's. (The
+password mode has one login, the operator's, so it offers read-only links only.)
+
+- **Opening it** shows a join page, never the session. The person either makes a
+  **guest account** there (name, email, password: the GoTrue user is created
+  confirmed and the account and the link's binding are written in one
+  transaction, the way an [invite](#users-roles-and-invites) makes a member,
+  so GoTrue's own sign-up can stay off), or signs in with the account they
+  have and presses **Continue with my account**. A member who redeems one keeps
+  everything they had; the grant attaches to their account.
+- **A second redeemer is refused**: "This link is already in use by someone
+  else." The first account redeeming it again is fine.
+- **A guest account** (`users.kind = 'guest'`, migration 0211) is a person who
+  joined this way. It signs in like anyone, and reaches **only**:
+  - its shared sessions (`/shared`, `/shared/{id}`) and those sessions' own
+    open questions;
+  - the session's own Rendered stream, screen, subagent steps, sends and send
+    queue, through the same routes a team member uses (`owner=`), each
+    decided by the team route table's rule (`mirrorTeamRoutes`; its grant arm,
+    `mirrorGrantGate`);
+  - "Confirm it's you".
+
+  Every other route answers **404** to a guest, at every door
+  (`guestRoutes`, pinned by `TestAGuestReachesOnlyItsRoutes`): no tasks, asks,
+  agents, chief, tokens, hosts, plugins, pages, officers, settings or admin, and
+  home goes to their shared sessions. Postgres refuses a guest's insert into
+  `api_tokens`, `devices`, `mirror_tokens`, `agents`, `notes`, `plugins`,
+  `pages` and `session_shares` (a `RESTRICTIVE` policy, `guest_none`), whatever
+  route it came through. A guest is never a team member and never an admin.
+- **What a full-access grant reaches** is decided three times, at the route
+  gate, in the mirror plugin and in Postgres:
+  - the route gate aims the request at the owner's session through the
+    person's live grants (`mirror.ForGrant`) and only for the window a query
+    names;
+  - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
+    reach exactly the windows it names: never another window of that session,
+    another session on that host, or the session's "active window";
+  - Postgres shows a person their own grants (`session_shares.guest_read`), the
+    sends they queue into the granted window (`send_queue.guest_grant`), and
+    the questions the granted conversation raised (`attention_asks.guest_read`,
+    `guest_answer`).
+- **Typing** is the team operator's path: the person's **own** fresh sign-in
+  ("Confirm it's you") in the browser they type from, and a host that runs
+  `-interactive` (on one that does not, the page says they can only watch). A
+  queued send is the owner's row with `queued_by` the guest; at delivery
+  muster re-reads the guest's grant (still live on that very window: not
+  expired, not revoked, not ended) and an account that may still send, and a
+  row that fails is **not sent** (`not sent: the link that let its sender type
+  into this session has expired or been revoked`). A revoke, or the session
+  ending, cancels what the guest has queued at once.
+- **Questions.** A guest answers only the open questions the shared
+  conversation itself raised (`attention_ask` from that session). The answer
+  goes through the one answer path and records who answered
+  (`answered_by_user`).
+- **The owner sees** each guest by name on the Share page ("<name> joined", "is
+  here now"), and an audit row, as the owner's own, for every guest write:
+  `session.share.guest.send` for each send, queued send or confirm (written as
+  it is attempted, naming the route) and `session.share.guest.answer` for an
+  answer. A queued row carries `queued_by`, the guest.
+- **Ending.** A guest's open views and live keys end within 10 seconds of a
+  revoke, the expiry or the session ending (the same sweep as a read link's).
+  A grant on a session that has ended is dead.
+
 ## Passkeys
 
 Passkeys are GoTrue's own WebAuthn passkeys, proxied through muster. They are

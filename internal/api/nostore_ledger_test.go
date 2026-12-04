@@ -50,6 +50,8 @@ var noStoreWriters = map[string]string{
 	"sendAgainPage":         "the no-script Send again for a message that may already have been delivered, carrying the message",
 	"sendQueueRetry":        "the send queue's Retry confirm page",
 	"handleSessionLinkPage": "a session share link's page: the token is in its address, and the session's transcript is on it",
+	"handleSharedSession":   "a shared session's page: its transcript, to the one person its grant is bound to",
+	"handleSharedAsks":      "a shared session's own open questions, now",
 	"sendQueueEdit":         "the send queue's edit form, the queued message in it",
 	"handleSendQueueList":   "the send queue: the queued messages",
 }

@@ -90,6 +90,9 @@ var publicRoutes = []string{
 	// shape — a single-use link held by a visitor with no session yet.
 	"GET /invite",
 	"POST /invite",
+	// A guest account through a full-access session link (session_guest.go):
+	// the link in the body is the authority, as an invite's.
+	"POST /shared/join",
 	"GET /auth/reset",
 	"POST /auth/reset",
 	// Passkey sign-in: like POST /login, how a visitor with no session stops
@@ -233,6 +236,12 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages/{id}/versions/{v}/assets/{asset}",
 		"POST /pages/{id}/links/{link}/revoke",
 		"POST /pages/{id}/share",
+		// A person's shared sessions: their full-access grants (session_guest.go).
+		"GET /shared",
+		"GET /shared/{id}",
+		"GET /shared/{id}/asks",
+		"POST /shared/{id}/asks/{ask}/answer",
+		"POST /shared/redeem",
 		// A mirrored session's share links, the owner's side (session_share.go).
 		"GET /session-shares",
 		"POST /session-shares",

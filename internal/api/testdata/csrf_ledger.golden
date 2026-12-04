@@ -265,6 +265,8 @@ cookie POST /sessions/name
 cookie POST /sessions/name/drift-dismiss
 cookie POST /sessions/tags
 cookie POST /sessions/tags/delete
+cookie POST /shared/redeem
+cookie POST /shared/{id}/asks/{ask}/answer
 cookie POST /tasks
 cookie POST /tasks/merge
 cookie POST /tasks/{id}/attachments
@@ -321,3 +323,4 @@ unauthenticated POST /mirror/join
 unauthenticated POST /mirror/join/cancel
 unauthenticated POST /mirror/join/wait
 unauthenticated POST /plugin/v1/pair
+unauthenticated POST /shared/join

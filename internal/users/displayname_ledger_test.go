@@ -41,6 +41,7 @@ var displayNameColumn = regexp.MustCompile(`\bdisplay_name\b`)
 // is the behavioural half, for the entries below.
 var displayNameWriterLedger = map[string]string{
 	"internal/users/invites.go:RedeemInvite":                "a person's name, from the invite form",
+	"internal/users/guests.go:CreateGuest":                  "a guest's name, from a full-access session link's join form",
 	"internal/users/teams.go:CreateTeam":                    "a team's name, from /admin/teams",
 	"internal/users/identities.go:CreateMemberWithIdentity": "a person's name, the provider's preferred_username at a first single sign-on (a refused one is dropped, not stored)",
 	// A fixture writes a fixed literal ("e2e member") into an *_e2e database

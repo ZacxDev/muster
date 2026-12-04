@@ -2475,8 +2475,16 @@ window closes, and an open page notices within seconds. A `/clear` or a
 restart of Claude Code in that window keeps the link working. Anyone holding the link can watch until then:
 treat it like the conversation itself.
 
+With GoTrue accounts on, you can choose **Watch and type** instead: only the
+first person to open that link can watch and type in the session, with a guest
+account they make there (or the account they already have). They type with
+their own "Confirm it's you", only into this session, and only while its
+computer runs `muster-mirror -interactive`; they can also answer the questions
+this session asks you. Nothing else of yours is open to them.
+
 What a link is as a credential, and the limits on it, are in
-[auth.md](auth.md#sharing-one-session).
+[auth.md](auth.md#sharing-one-session) (and [full-access
+links](auth.md#full-access-links-and-guest-accounts)).
 
 ## Team hosts
 
