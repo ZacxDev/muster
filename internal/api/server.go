@@ -222,6 +222,10 @@ type Server struct {
 	// nudgeReadHook, when set (a test), replaces the chief nudge sweep's
 	// transcript read (chief_nudge.go nudgeTranscript).
 	nudgeReadHook func(ctx context.Context, c chiefnudge.Session) (nudgeRead, error)
+	// handoffRecordedHook, when set (a test), runs right after an
+	// officer_task_handoff with a target recorded its row and before its card
+	// is filed (officer_task_handoff.go): where a concurrent sweep could land.
+	handoffRecordedHook func(ctx context.Context)
 	// nudgeKick wakes the chief nudge sweep (kickNudges), made once.
 	nudgeKick     chan struct{}
 	nudgeKickOnce sync.Once

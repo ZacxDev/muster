@@ -592,6 +592,9 @@ type heldCompletion struct {
 	// answeredBy is the person whose answer filled the blank (the card's
 	// answered_by_user): the owner, or on a team's card the member.
 	answeredBy int64
+	// fromPhone: that answer came from the phone's signed notification action
+	// (the device door), which showed the card's summary, not the card.
+	fromPhone bool
 }
 
 // completeHeld judges a call against the newest open card hold for its key —
@@ -731,6 +734,7 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		return c
 	}
 	c.answeredBy = ask.AnsweredByUser
+	c.fromPhone = ask.AnsweredVia.Via == attention.ViaDevice
 	chosen, label := "", ""
 	if i, ok := ask.ChosenOption(); ok {
 		if chosen, ok = d.Options[ask.Options[i]]; !ok {
@@ -796,6 +800,14 @@ func (c heldCompletion) approvedByTap() bool {
 	// choice of a clone for a request they typed, not an approval of the
 	// chief's brief: the brief stays their relayed message.
 	return c.accepted && len(c.detail.Blanks) > 0 && isApprovalBlank(c.detail.Blanks[0]) && c.detail.OwnerMessage == 0
+}
+
+// approval is how the owner approved an accepted completion c's brief, for
+// the started agent's preface (renderApprovedBrief): who wrote it — the
+// chief, or muster for an officer's hand-off — and whether they saw it whole
+// (a tap on the card) or as the phone notification's summary.
+func (c heldCompletion) approval() briefApproval {
+	return briefApproval{handoff: c.detail.Handoff != nil, phone: c.fromPhone}
 }
 
 // toolHostDispatch is agent_dispatch for a host target (the caller,
@@ -1152,8 +1164,13 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if res.Prior {
 		return s.alreadyDispatchedAnswer(ctx, a, in.TaskID, res)
 	}
+	var how *briefApproval
+	if approved {
+		ap := comp.approval()
+		how = &ap
+	}
 	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: effective, Base: in.Base, Model: wireModel, Clone: clone,
-		Prompt: spawnPromptFor(t.Runtime, t.Host, effective, prompt, task, onTask, approved, s.hostSkipsPermissions(ctx, t.Host)), Name: spawnName(task, onTask, prompt)}
+		Prompt: spawnPromptFor(t.Runtime, t.Host, effective, prompt, task, onTask, how, s.hostSkipsPermissions(ctx, t.Host)), Name: spawnName(task, onTask, prompt)}
 	return s.spawnReserved(ctx, owner, t, hd, req, object, in.TaskID)
 }
 
@@ -1168,16 +1185,17 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 // relayed instructions, then the task — is cut to what is left between them;
 // the relay is cut BEFORE it is fenced, so its fence always closes.
 func spawnPrompt(runtime, host, repo, prompt string, task notes.Note, onTask, skip bool) string {
-	return spawnPromptFor(runtime, host, repo, prompt, task, onTask, false, skip)
+	return spawnPromptFor(runtime, host, repo, prompt, task, onTask, nil, skip)
 }
 
 // spawnPromptFor is spawnPrompt, the brief rendered as one the owner APPROVED
-// on a card (renderApprovedBrief) when approved, else as the chief's relay of
-// their typed message (renderChiefRelay).
-func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask, approved, skip bool) string {
+// (renderApprovedBrief, saying how) when approved is set, else as the chief's
+// relay of their typed message (renderChiefRelay).
+func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask bool, approved *briefApproval, skip bool) string {
 	render := renderChiefRelay
-	if approved {
-		render = renderApprovedBrief
+	if approved != nil {
+		how := *approved
+		render = func(text string, onTask bool) string { return renderApprovedBrief(text, onTask, how) }
 	}
 	head := mirror.SpawnPreface + " on " + host + ", in a fresh git worktree of " + repo +
 		" (a branch of its own, cut from the remote). " + spawnPermissionSentence(runtime, skip)

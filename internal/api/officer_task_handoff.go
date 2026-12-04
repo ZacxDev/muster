@@ -54,8 +54,9 @@ import (
 //	officer_task_handoff{task_id, why, target, repo?}   the target checked
 //	   against what the owner has NOW (handoffTargetRefusal: an unknown host,
 //	   a host that cannot start agents, a target needing a model — refused,
-//	   never another target in its place) ──▶ the row, stamped delivered at
-//	   once so the sweep never puts it to the chief ──▶ agent_dispatch as the
+//	   never another target in its place) ──▶ the row, written already
+//	   stamped delivered (one INSERT: the sweep never sees it unstamped, so
+//	   it never puts it to the chief) ──▶ agent_dispatch as the
 //	   chief, muster's own call, with muster's brief (who handed it off, why)
 //	   (fileHandoffCard): the held dispatch and the owner's approval card,
 //	   with NO chief turn. The owner's answer is completed by muster
@@ -84,7 +85,9 @@ func officerTaskHandoffToolDef() agents.ToolDef {
 			"only a shell and a repository). A host target needs repo (owner/name, a repository your owner connected). An unknown host, or one " +
 			"that cannot start agents now, is refused — nothing else is picked in its place — and so is a target that needs a model; when you " +
 			"are unsure, leave target out. Either way a person must approve the agent — your owner taps a card — so nothing starts from this " +
-			"call: do not say the work has started. If your owner taps \"Don't start\", the task stays on the board. A task is handed off at " +
+			"call: do not say the work has started. If your owner taps \"Don't start\", the task stays on the board. If they approve a card you " +
+				"filed with a target but muster cannot start the agent, muster queues you a " + officers.HandoffNotStartedKind + " item saying why, " +
+				"and you may hand that task off again. A task is handed off at " +
 			"most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
 		Parameters: objSchema(map[string]any{
 			"task_id": intProp("The task's id, as officer_task_create or tasks_list gave it.", 1, 1<<53),
@@ -134,7 +137,8 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 			return toolErr("%s", why)
 		}
 	}
-	h, err := s.officerStore.RecordHandoff(octx, builtin.Handoff{Owner: o.Owner, Officer: o.ID, TaskID: in.TaskID, Instance: a.Name, Why: in.Why})
+	h, err := s.officerStore.RecordHandoff(octx, builtin.Handoff{Owner: o.Owner, Officer: o.ID, TaskID: in.TaskID, Instance: a.Name, Why: in.Why,
+		Targeted: in.Target != ""})
 	switch {
 	case err == nil:
 	case errors.Is(err, builtin.ErrHandoffNotOurs):
@@ -150,6 +154,9 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 		return toolErr("the hand-off could not be recorded")
 	}
 	if in.Target != "" {
+		if s.handoffRecordedHook != nil {
+			s.handoffRecordedHook(octx)
+		}
 		return s.handoffWithTarget(octx, a, o, chief, h, in.Target, in.Repo)
 	}
 	s.auditOfficerHandoff(octx, a, o, h, nil)
@@ -312,23 +319,16 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 }
 
 // handoffWithTarget is officer_task_handoff with a target, after the row h
-// was recorded: the row stamped delivered (the sweep never puts it to the
-// chief), then the owner's card filed (fileHandoffCard). A card that could
-// not be filed undoes the row, so the task can be handed off again.
+// was recorded — already stamped delivered in its insert (Handoff.Targeted),
+// so the sweep never puts it to the chief, not even between the insert and
+// the card — then the owner's card filed (fileHandoffCard). Only a card that
+// could not be filed undoes the row, so the task can be handed off again.
 func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o officers.Officer, chief agents.Agent, h builtin.Handoff, target, repo string) string {
-	undo := func() {
+	askID, why := s.fileHandoffCard(octx, chief, h, target, repo)
+	if why != "" {
 		if err := s.officerStore.DeleteHandoff(context.WithoutCancel(octx), h.ID); err != nil {
 			s.logger.Printf("ERROR officers: hand-off %d: undo after a refused card: %v", h.ID, err)
 		}
-	}
-	if ok, err := s.officerStore.MarkHandoffTurn(octx, h.ID); err != nil || !ok {
-		s.logger.Printf("officers: hand-off %d: stamp it delivered: %v (taken %v)", h.ID, err, ok)
-		undo()
-		return toolErr("the hand-off could not be recorded")
-	}
-	askID, why := s.fileHandoffCard(octx, chief, h, target, repo)
-	if why != "" {
-		undo()
 		s.logger.Printf("officers: %s hand-off of task %d to %s refused: %s", a.Name, h.TaskID, target, why)
 		return toolErr("muster could not put the task in front of your owner on %s: %s. Nothing was handed off: fix that and call again, "+
 			"or leave target out for the chief to decide", target, why)

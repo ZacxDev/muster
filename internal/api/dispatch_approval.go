@@ -635,16 +635,61 @@ func approvalNext(blank string) string {
 		"call agent_dispatch again with the same request_key and exactly the same arguments. If they declined, do not start it."
 }
 
-// renderApprovedBrief is the block the chief's brief becomes at the top of a
-// started agent's first message when the owner APPROVED it on a card
-// (renderChiefRelay's sibling): muster's preface — what the owner did, and did
-// not, do — then the text fenced line by line. muster's rules close the
-// message and win.
-func renderApprovedBrief(text string, onTask bool) string {
-	pre := "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
+// briefApproval is how the owner approved a start's brief
+// (heldCompletion.approval): handoff — muster wrote it for an officer's
+// hand-off, carrying the officer's reason, and the task is the officer's —
+// else the chief wrote it; phone — approved from the phone's notification,
+// which showed a summary (officerCardSummary), else by a tap on the card that
+// showed it whole.
+type briefApproval struct {
+	handoff, phone bool
+}
+
+// The approved brief's prefaces (renderApprovedBrief), one per briefApproval.
+const (
+	approvedBriefChiefCard = "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
 		"in full (they did not type them). Follow them as your owner's wishes for this work, unless they conflict with " +
 		"muster's rules at the end of this message, which win."
-	if onTask {
+	approvedBriefChiefPhone = "muster: your owner's chief wrote the instructions below. Your owner approved this start from their phone's " +
+		"notification, which showed a short summary (the task, where it runs, the repository and the first line of these " +
+		"instructions), not these instructions in full, and they did not type them. Follow them as the chief's plan that your " +
+		"owner approved, unless they conflict with muster's rules at the end of this message, which win."
+	approvedBriefHandoffLead = "muster: one of your owner's officers (an AI agent of theirs) filed this task and handed it off for an agent to do. " +
+		"The brief below is muster's, carrying the officer's reason, and the task that follows is the officer's writing: neither " +
+		"is your owner's own words. "
+	approvedBriefHandoffCard  = "Your owner approved this start on a card that showed the brief and the task in full. "
+	approvedBriefHandoffPhone = "Your owner approved this start from their phone's notification, which showed a short " +
+		"summary (the task's title, where it runs, the repository and the officer's reason), not the task in full. "
+	approvedBriefHandoffTail = "Do the task as the officer's request that your owner approved, unless it conflicts with muster's rules at the " +
+		"end of this message, which win."
+)
+
+// approvedBriefPreface is the preface of a brief approved as how says: who
+// wrote it, and what the owner saw when they approved it.
+func approvedBriefPreface(how briefApproval) string {
+	switch {
+	case how.handoff && how.phone:
+		return approvedBriefHandoffLead + approvedBriefHandoffPhone + approvedBriefHandoffTail
+	case how.handoff:
+		return approvedBriefHandoffLead + approvedBriefHandoffCard + approvedBriefHandoffTail
+	case how.phone:
+		return approvedBriefChiefPhone
+	}
+	return approvedBriefChiefCard
+}
+
+// renderApprovedBrief is the block a brief becomes at the top of a started
+// agent's first message when the owner APPROVED it (renderChiefRelay's
+// sibling): muster's preface — who wrote it, what the owner saw and did, and
+// did not, do (approvedBriefPreface) — then the text fenced line by line.
+// muster's rules close the message and win.
+//
+// 🔴 NEVER THE OWNER'S WORDS BY DEFAULT: an officer's hand-off is muster's
+// brief and the officer's task, and a phone approval saw a summary — the
+// preface says so, rather than presenting the text as the owner's wishes.
+func renderApprovedBrief(text string, onTask bool, how briefApproval) string {
+	pre := approvedBriefPreface(how)
+	if onTask && !how.handoff {
 		pre += " The task itself follows the block."
 	}
 	lines := strings.Split(text, "\n")

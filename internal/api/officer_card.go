@@ -8,12 +8,16 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -134,12 +138,24 @@ func phoneAnswerable(d heldDetail, answer string) bool {
 	return phoneApprovable(d) && (a == approveLabel || a == declineLabel)
 }
 
+// officerCardLastLineRunes bounds the summary's last line — "Why: " and the
+// officer's whole why (builtin.MaxHandoffWhyRunes), or "Brief: " and the
+// brief's first line, cut to the same length.
+const officerCardLastLineRunes = len("Why: ") + builtin.MaxHandoffWhyRunes
+
 // officerCardSummary is an officer's task's approval card as its
 // notification says it, one line each: the task, where it runs, the
 // repository, and why the officer handed it off (a hand-off's card) or the
 // brief's first line.
+//
+// 🔴 EVERY LINE FITS THE PHONE'S BODY (push.MaxNativeBody, which cuts the
+// END): the last line — the why, the one line the owner may read before
+// approving from the phone — is budgeted FIRST, and whole for a hand-off
+// (its why is at most builtin.MaxHandoffWhyRunes); the title, where and the
+// repository share what is left, the longest cut first (fitShare). At most
+// MaxNativeBody runes in all, so at most that many clusters.
 func officerCardSummary(r approvalRequest, origin handoffCard, fromHandoff bool) string {
-	one := func(v string, n int) string { return fence.Cut(fence.Sanitize(strings.TrimSpace(v)), n) }
+	one := func(v string) string { return strings.Join(strings.Fields(fence.Sanitize(v)), " ") }
 	title := r.task.Title
 	if title == "" {
 		title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
@@ -152,17 +168,66 @@ func officerCardSummary(r approvalRequest, origin handoffCard, fromHandoff bool)
 	if repo == "" {
 		repo = "none"
 	}
-	lines := []string{"Task #" + strconv.FormatInt(r.task.ID, 10) + ": " + one(title, 120), "On: " + one(where, 80), "Repo: " + one(repo, 100)}
+	var last string
 	switch {
 	case fromHandoff:
-		lines = append(lines, "Why: "+one(origin.Why, 200))
+		last = "Why: " + one(origin.Why)
 	case strings.TrimSpace(r.prompt) != "":
 		first, _, _ := strings.Cut(strings.TrimSpace(r.prompt), "\n")
-		lines = append(lines, "Brief: "+one(first, 200))
+		last = "Brief: " + one(first)
 	default:
-		lines = append(lines, "Brief: none (the task's text)")
+		last = "Brief: none (the task's text)"
 	}
-	return strings.Join(lines, "\n")
+	last = fitRunes(last, officerCardLastLineRunes)
+	pre := []string{"Task #" + strconv.FormatInt(r.task.ID, 10) + ": ", "On: ", "Repo: "}
+	room := push.MaxNativeBody - utf8.RuneCountInString(last) - len(pre) // a newline after each head line
+	for _, p := range pre {
+		room -= utf8.RuneCountInString(p)
+	}
+	vals := fitShare([]string{one(title), one(where), one(repo)}, room)
+	lines := make([]string, 0, 4)
+	for i, p := range pre {
+		lines = append(lines, p+vals[i])
+	}
+	return strings.Join(append(lines, last), "\n")
+}
+
+// fitRunes is s in at most n runes: whole when it fits, else cut with "…".
+func fitRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	if n <= 1 {
+		return "…"
+	}
+	return fence.Cut(s, n-1)
+}
+
+// fitShare cuts vals to share room runes: the largest per-value cap c with
+// every value's min(len, c) summing to at most room, so a short value stays
+// whole and the longest is cut first. Each value keeps at least one rune.
+func fitShare(vals []string, room int) []string {
+	lens := make([]int, len(vals))
+	longest := 0
+	for i, v := range vals {
+		lens[i] = utf8.RuneCountInString(v)
+		longest = max(longest, lens[i])
+	}
+	c := longest
+	for ; c > 1; c-- {
+		sum := 0
+		for _, l := range lens {
+			sum += min(l, c)
+		}
+		if sum <= room {
+			break
+		}
+	}
+	out := make([]string, len(vals))
+	for i, v := range vals {
+		out[i] = fitRunes(v, c)
+	}
+	return out
 }
 
 // officerCardTitle is an officer's task's card's notification title.
@@ -267,12 +332,44 @@ func (s *Server) handoffCardRefusal(ctx context.Context, id int64, answer string
 	return nil
 }
 
+// handoffNotStarted is a hand-off card's APPROVED answer that muster could
+// not start (why, muster's own words): the hand-off is released
+// (builtin.DeleteHandoff, so the officer may hand the task off again — and,
+// as every undone hand-off, it no longer counts toward the officer's day), and
+// the officer is queued a officers.HandoffNotStartedKind item saying why,
+// once per hand-off. Never for "Don't start", which keeps the task's one
+// hand-off spent: the owner said no.
+func (s *Server) handoffNotStarted(ctx context.Context, a attention.Ask, ho handoffCard, why string) {
+	if s.officerStore == nil {
+		return
+	}
+	octx := s.officerPrincipal(context.WithoutCancel(ctx), a.Owner)
+	released := true
+	if err := s.officerStore.DeleteHandoff(octx, ho.ID); err != nil {
+		released = false
+		s.logger.Printf("ERROR officers: hand-off %d: release after a refused start: %v", ho.ID, err)
+	}
+	payload, err := json.Marshal(map[string]any{"task_id": ho.TaskID, "handoff_id": ho.ID, "card": a.ID,
+		"reason": why, "can_hand_off_again": released})
+	if err != nil {
+		return
+	}
+	if _, _, err := s.officerStore.EnqueueOnce(octx, a.Owner, builtin.NewItem{Officer: ho.Officer, Kind: officers.HandoffNotStartedKind,
+		SubjectKey: "handoff:" + strconv.FormatInt(ho.ID, 10), Payload: payload}, s.officerNow()); err != nil {
+		s.logger.Printf("ERROR officers: hand-off %d: tell officer %s its start was refused: %v", ho.ID, ho.Officer, err)
+	}
+}
+
 // handoffOutcome is completeHandoffCard's verdict on a hand-off card's
 // answer, as the delivery settles it.
 type handoffOutcome struct {
 	leave     bool // queued again (detail why): the sweep retries it
 	delivered bool
 	detail    string
+	// refused: an answer other than "Don't start" that muster did not start
+	// (detail why), for the hand-off handoff.
+	refused bool
+	handoff handoffCard
 }
 
 // completeHandoffCard is the delivery of the owner's answer to a hand-off
@@ -286,8 +383,20 @@ type handoffOutcome struct {
 // clone card — so completeHeld judges the stored rows exactly as for the
 // chief, and the start (or the next card, after "Change repo" or a clone
 // still to choose) is agent_dispatch's. A refusal settles the delivery
-// unconfirmed, saying why, on the owner's card.
+// unconfirmed, saying why, on the owner's card; and when the owner had
+// answered the card, the hand-off is released and its officer told
+// (handoffNotStarted).
 func (s *Server) completeHandoffCard(ctx context.Context, chief agents.Agent, a attention.Ask) (bool, handoffOutcome) {
+	handled, o := s.completeHandoffAnswer(ctx, chief, a)
+	if handled && o.refused && a.Status == attention.Answered {
+		s.handoffNotStarted(ctx, a, o.handoff, o.detail)
+	}
+	return handled, o
+}
+
+// completeHandoffAnswer is completeHandoffCard's start: its verdict, with
+// refused set (and handoff the card's) when muster did not start it.
+func (s *Server) completeHandoffAnswer(ctx context.Context, chief agents.Agent, a attention.Ask) (bool, handoffOutcome) {
 	st := s.hostDispatches()
 	if st == nil || !a.OwnerCard {
 		return false, handoffOutcome{}
@@ -317,16 +426,16 @@ func (s *Server) completeHandoffCard(ctx context.Context, chief agents.Agent, a 
 		return true, handoffOutcome{delivered: true}
 	}
 	if s.ext.Notes == nil {
-		return true, handoffOutcome{detail: "muster could not start it: this server has no task store"}
+		return true, handoffOutcome{detail: "muster could not start it: this server has no task store", refused: true, handoff: ho}
 	}
 	n, err := s.ext.Notes.Get(ctx, ho.TaskID)
 	if err != nil {
-		return true, handoffOutcome{detail: "muster could not start it: its task could not be read"}
+		return true, handoffOutcome{detail: "muster could not start it: its task could not be read", refused: true, handoff: ho}
 	}
 	if handoffTaskHash(n) != ho.TaskHash {
 		// Changed after the answer was recorded: the card's task is not this one.
 		s.logger.Printf("officers: hand-off %d: card %d answered %q, not started: its task changed since the card was filed", ho.ID, a.ID, a.Answer)
-		return true, handoffOutcome{detail: "muster did not start it: " + handoffCardStale}
+		return true, handoffOutcome{detail: "muster did not start it: " + handoffCardStale, refused: true, handoff: ho}
 	}
 	in := agentDispatchIn{Target: ho.Target, TaskID: ho.TaskID, Repo: ho.Repo, Prompt: handoffBrief(ho.Officer, ho.Why, ho.TaskID), RequestKey: d.RequestKey}
 	switch d.Blanks[0] {
@@ -345,12 +454,12 @@ func (s *Server) completeHandoffCard(ctx context.Context, chief agents.Agent, a 
 	}
 	args, err := json.Marshal(in)
 	if err != nil {
-		return true, handoffOutcome{detail: "muster could not start it: its arguments could not be built"}
+		return true, handoffOutcome{detail: "muster could not start it: its arguments could not be built", refused: true, handoff: ho}
 	}
 	out, _ := s.dispatchTaskRoutingTool(withHandoffOrigin(ctx, ho), chief, agentDispatchTool, string(args))
 	if why := dispatchOutError(out); why != "" {
 		s.logger.Printf("officers: hand-off %d: card %d answered %q, not started: %s", ho.ID, a.ID, a.Answer, why)
-		return true, handoffOutcome{detail: "muster could not start it: " + why}
+		return true, handoffOutcome{detail: "muster could not start it: " + why, refused: true, handoff: ho}
 	}
 	s.logger.Printf("officers: hand-off %d: card %d answered %q: %s", ho.ID, a.ID, a.Answer, cutLog(out))
 	return true, handoffOutcome{delivered: true}

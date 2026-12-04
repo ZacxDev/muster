@@ -1036,7 +1036,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		kickoff = taskKickoffText(task) + chiefDispatchRules
 		switch {
 		case prompt != "" && byTap:
-			kickoff = renderApprovedBrief(prompt, true) + "\n" + kickoff
+			kickoff = renderApprovedBrief(prompt, true, comp.approval()) + "\n" + kickoff
 		case prompt != "" && in.OwnerAsked:
 			kickoff = renderChiefRelay(prompt, true) + "\n" + kickoff
 		case prompt != "":
@@ -1054,7 +1054,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		p.DisplayName = dispatchDisplayName(task.ID, task.Body)
 		p.NoteID = &task.ID
 	} else if prompt != "" && byTap {
-		kickoff = renderApprovedBrief(prompt, false) + chiefDispatchRulesNoTask
+		kickoff = renderApprovedBrief(prompt, false, comp.approval()) + chiefDispatchRulesNoTask
 	} else if prompt != "" {
 		kickoff = renderChiefRelay(prompt, false) + chiefDispatchRulesNoTask
 	} else {

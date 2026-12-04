@@ -37,8 +37,12 @@ import (
 // officer).
 const MaxHandoffsPerDay = officers.MaxHandoffsPerDay
 
-// MaxHandoffWhyRunes bounds the officer's one line on why.
-const MaxHandoffWhyRunes = 500
+// MaxHandoffWhyRunes bounds the officer's one line on why: short enough that
+// a hand-off card's phone notification (internal/api officerCardSummary,
+// within push.MaxNativeBody with the task, where and the repository) always
+// shows it WHOLE — on the phone that line may be all the owner reads before
+// approving.
+const MaxHandoffWhyRunes = 100
 
 // HandoffDueWithin is how long an undelivered hand-off stays due: past it, the
 // sweep stops retrying it (the task is still on the board).
@@ -69,6 +73,12 @@ type Handoff struct {
 	Why         string
 	CreatedAt   time.Time
 	ChiefTurnAt *time.Time
+	// Targeted (RecordHandoff's input only): the officer named the target, so
+	// muster files the owner's card itself and the hand-off is NEVER put to
+	// the chief. Its row is written already stamped (chief_turn_at, meaning
+	// "delivered — as a card to the owner") in the insert itself, so the
+	// sweep (HandoffsDue) can never take it in between.
+	Targeted bool
 }
 
 // HandoffWhyRefusal is why the officer's why may not be stored, or "": one
@@ -139,8 +149,9 @@ func (s *Store) RecordHandoff(ctx context.Context, h Handoff) (Handoff, error) {
 	case day >= MaxHandoffsPerDay:
 		return Handoff{}, ErrHandoffDailyCap
 	}
-	out, err := scanHandoff(tx.QueryRow(ctx, `INSERT INTO officer_task_handoffs (owner_id, officer, task_id, instance, why)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+handoffCols, h.Owner, h.Officer, h.TaskID, h.Instance, strings.TrimSpace(h.Why)))
+	out, err := scanHandoff(tx.QueryRow(ctx, `INSERT INTO officer_task_handoffs (owner_id, officer, task_id, instance, why, chief_turn_at)
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END) RETURNING `+handoffCols,
+		h.Owner, h.Officer, h.TaskID, h.Instance, strings.TrimSpace(h.Why), h.Targeted))
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -207,10 +218,14 @@ func (s *Store) MarkHandoffTurn(ctx context.Context, id int64) (bool, error) {
 // undone, so the task may be handed off again and the day's count is not
 // spent on a card nobody saw. Run as the officer's owner.
 //
-// A hand-off that names its target is never put to the chief: muster stamps
-// its chief_turn_at (MarkHandoffTurn) BEFORE it files the owner's card, so the
-// sweep (HandoffsDue) never takes it, and that stamp then means "delivered —
-// as a card to the owner", not a chief turn.
+// A hand-off that names its target is never put to the chief: RecordHandoff
+// writes its row with chief_turn_at already set (Handoff.Targeted), in the
+// insert itself, so the sweep (HandoffsDue) never sees it unstamped, and that
+// stamp then means "delivered — as a card to the owner", not a chief turn.
+//
+// It also releases a hand-off whose owner approved the card but whose start
+// muster could not make (completeHandoffCard): the officer is told why and
+// may hand the task off again.
 func (s *Store) DeleteHandoff(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM officer_task_handoffs WHERE id = $1`, id)
 	return err

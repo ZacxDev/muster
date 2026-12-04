@@ -455,7 +455,10 @@ as **payload v2**:
   after a fit. Its title is *Start an agent? · <officer>*; its body is four
   lines — `Task #<id>: <title>`, `On: <where it runs>`, `Repo: <owner/name or
   none>`, and the brief's first line (or, for a hand-off, the officer's why) —
-  with no options line. The challenge's `confirms` is that title and body, so
+  with no options line. All four fit the 200-character body: the last line
+  is kept first (an officer's why is at most 100 characters, so it is always
+  whole; a brief's first line is cut to the same length), and the title,
+  where and repository share what is left, the longest shortened first. The challenge's `confirms` is that title and body, so
   the step-up prompt shows what the tap decides. The signed answer is the
   card's own answer, taken exactly as a tap in muster; the start stays bound
   to the request the card shows whole (a hand-off card whose task changed

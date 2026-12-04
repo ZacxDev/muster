@@ -184,6 +184,8 @@ func ItemKindWords(kind string) string {
 		return "A stopped session"
 	case TaskDoneKind:
 		return "A task it asked for is finished"
+	case HandoffNotStartedKind:
+		return "A task it handed off did not start"
 	}
 	return "A piece of work"
 }

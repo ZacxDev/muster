@@ -128,6 +128,12 @@ const (
 	MaxOpenOfficerTasks = 10
 	// TaskDoneKind is the item's kind (builtin.EnqueueTaskDone).
 	TaskDoneKind = "task.done"
+	// HandoffNotStartedKind is the item muster queues an officer when its
+	// owner approved the card of a hand-off that named its target but muster
+	// could not start the agent (a cap reached, the host gone, the task
+	// changed): it says why, and the hand-off is released, so the task may be
+	// handed off again.
+	HandoffNotStartedKind = "task.handoff.not_started"
 	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
 	// any 24 hours (builtin.RecordHandoff).
 	MaxHandoffsPerDay = 3

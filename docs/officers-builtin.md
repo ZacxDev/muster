@@ -840,7 +840,8 @@ to use it for such work; its charter says what to do with a `task.done` item.
 When a task the officer filed needs an agent with a shell or a host, the
 officer may hand it to its owner's **chief**:
 
-- `officer_task_handoff{task_id, why}` (why: one line; `target` and `repo`
+- `officer_task_handoff{task_id, why}` (why: one line of at most 100
+  characters, so a phone notification shows it whole; `target` and `repo`
   are [below](#naming-the-target-a-card-with-no-chief-turn)) takes only a task
   **this officer filed** that is live and not complete — any other task
   answers "no such task". A task is handed off **at most once**, and an
@@ -911,9 +912,11 @@ When the officer knows where the work must run, it adds `target` (and
   and text reach the agent after the brief, as on every start on a task. The
   card says the officer handed it off and shows the task's title, its text
   (the first 1,500 characters; the whole task is on the board) and the brief
-  whole. The hand-off is stamped delivered at once, so the sweep never puts
-  it to the chief; a card muster cannot file (the hourly cap, a repository
-  that is not connected) undoes the hand-off and the officer reads why.
+  whole. The hand-off's row is written already stamped delivered, in the
+  same statement that records it, so the sweep never puts it to the chief,
+  not even while the card is being filed; a card muster cannot file (the
+  hourly cap, a repository that is not connected) undoes the hand-off and
+  the officer reads why.
 - **The owner's answer is completed by muster**, with no chief turn and
   whether or not the chief is running: **Approve and start** — in muster or
   from the phone — runs `agent_dispatch` again as the chief, with the same
@@ -922,8 +925,14 @@ When the officer knows where the work must run, it adds `target` (and
   every guard of a start). **Change repo** and a clone to choose open their
   card as for the chief's own request, and their answer is completed the
   same way. **Don't start** starts nothing and leaves the task on the board.
-  A start muster cannot make (a cap reached since, the opt-in withdrawn)
-  is shown on the card's answer with why; the officer is not told. ⚠ When the
+  A start muster cannot make after **Approve and start** (a cap reached
+  since, the opt-in withdrawn, the host gone, the task changed) is shown on
+  the card's answer with why, the hand-off is **released** — the officer may
+  hand the task off again, and the released hand-off no longer counts toward
+  its 3 a day, as for a card muster could not file — and the officer is
+  queued a `task.handoff.not_started` item ("A task it handed off did not
+  start") with the task's id, the hand-off's, the card's and muster's reason.
+  **Don't start** releases nothing: the task's one hand-off stays spent. ⚠ When the
   card lapses unanswered (24 hours), the lapse note goes to the chief's chat
   as for any dispatch card.
 - **A changed task is never approved.** The card binds the task's title and
@@ -931,6 +940,11 @@ When the officer knows where the work must run, it adds `target` (and
   start** is refused on every door before it is recorded, the card stays
   open, and the owner can choose **Don't start**; a change that lands after
   the answer but before muster completes it is refused there too.
+- **The started agent is told who wrote what.** Its first message says the
+  brief is muster's, carrying the officer's reason, and the task is the
+  officer's writing — neither is the owner's own words — and whether the
+  owner approved it on the card, which showed both in full, or from the
+  phone's notification, which showed a summary.
 - Without a target everything above (the chief's turn) is unchanged.
 
 ##### Approving an officer's task from the phone
@@ -941,7 +955,8 @@ phone with two buttons, **Approve and start** and **Don't start**, each the
 card's own signed answer, confirmed with the phone's step-up key
 ([push.md](push.md#paired-phones-payload-v2)). The phone's answer is taken exactly as a
 tap in muster: the chief's card is completed by the chief's next call, a
-hand-off's by muster. Every other approval card — a task nobody's officer
+hand-off's by muster. The started agent is told its owner approved from the
+phone's summary, not from the brief in full. Every other approval card — a task nobody's officer
 filed, a team's card, a repository or clone card — still refuses an answer
 from the phone and opens the card, as before.
 
