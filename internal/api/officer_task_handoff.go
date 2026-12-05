@@ -46,7 +46,11 @@ import (
 // the chief's own agent_dispatch, not for a hand-off muster files with a
 // target (officer_lane.go). No officer, and no hand-off, can answer that card
 // (officerDeciderRefusal).
-
+//
+// A hand-off WITHOUT a target that the chief answers with
+// task_route_attention (a question to the owner, not a start) is released
+// (releaseRoutedHandoff): the officer is told, and may hand the task off
+// again with a target.
 //
 // 🔴 BOUNDED (builtin.RecordHandoff, under one lock per officer): only a live,
 // open task THIS officer filed — another's reads "no such task" — at most
@@ -91,8 +95,8 @@ func officerTaskHandoffToolDef() agents.ToolDef {
 			"are unsure, leave target out. Either way a person must approve the agent — your owner taps a card — so nothing starts from this " +
 			"call: do not say the work has started. If your owner taps \"Don't start\", the task stays on the board. If they approve a card you " +
 				"filed with a target but muster cannot start the agent, muster queues you a " + officers.HandoffNotStartedKind + " item saying why, " +
-				"and you may hand that task off again. A task is handed off at " +
-			"most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
+				"and you may hand that task off again; so too when, without a target, the chief put the task to your owner as a question instead. " +
+			"Otherwise a task is handed off at most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
 		Parameters: objSchema(map[string]any{
 			"task_id": intProp("The task's id, as officer_task_create or tasks_list gave it.", 1, 1<<53),
 			"why": map[string]any{"type": "string", "maxLength": builtin.MaxHandoffWhyRunes,
