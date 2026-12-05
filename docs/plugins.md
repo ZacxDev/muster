@@ -1467,8 +1467,14 @@ check the draft on the fields you will act on:
 {"draft_id": 19, "kind": "outbound", "message_external_id": "", "body": "",
  "created_at": "2000-01-02T03:04:05Z", "venue": "example.social",
  "target": {"kind": "follow", "ref": "", "handle": "someone"},
- "because_ref": "c_123", "media": []}
+ "because_ref": "c_123", "media": [],
+ "origin": {"kind": "exact"}, "approval": "pending"}
 ```
+
+Every outbound entry, here and in [its claim](#post-plugin-v1-drafts-claim-for-an-outbound-draft),
+also says where its text came from (`origin`) and how it is approved
+(`approval`): see [What a plugin is told about a draft's
+origin](#what-a-plugin-is-told-about-a-drafts-origin).
 
 `media` is in the order the officer gave, at most 10 on `instagram` and
 `facebook` and 4 on any other venue ([venue rules](#venue-rules); a post or a
@@ -1585,6 +1591,9 @@ what is stored, records them on the draft, and refuses it outright while any
 ref has no bytes. The 12-hour sign-in rule and the push are as for every draft.
 
 #### `POST /plugin/v1/drafts/claim` for an outbound draft
+
+An outbound claim carries `origin` and `approval` (`auto` or `owner`), as
+[described with templates](#what-a-plugin-is-told-about-a-drafts-origin).
 
 ```json
 {"draft_id": 18, "kind": "outbound", "message_external_id": "",
@@ -2200,6 +2209,52 @@ database refuses a second approval of one step to one person, and refuses
 any use of a suspended template or of a set that is not approved. It is
 claimed, re-checked (the person included: a person who said stop since is
 withdrawn at the claim) and sent like any approved DM.
+
+**What a plugin is told about a draft's origin.** <a id="what-a-plugin-is-told-about-a-drafts-origin"></a>
+Every outbound entry of the check listing (`GET /plugin/v1/drafts/checks`)
+and every outbound claim carries two keys, always present:
+
+```json
+"origin": {"kind": "template", "set_id": 12, "template_key": "opener", "step": 1}
+"origin": {"kind": "content_entry", "set_id": 12, "entry_key": "d-001"}
+"origin": {"kind": "exact"}
+
+"approval": "pending" | "auto" | "owner"
+```
+
+- `origin.kind` is `template` for a DM filed from a [template](#approved-message-templates)
+  (its set, key and `step`, 1-3), `content_entry` for a post filed for an
+  [entry](#approved-content-sets), and `exact` for text the officer wrote. A
+  retry names its chain root's origin. It is where the TEXT came from, not
+  how it was approved.
+- `approval` is `pending` in the check listing — always: nothing is approved
+  before its check — and in a claim `auto` (a content set approved it with
+  no click: a template use or a consumed entry) or `owner` (the owner
+  approved its exact text). A `template` draft whose set's rules did not
+  hold (a step its person has not reached, a suspended template, the cap) is
+  claimed with `approval: "owner"`.
+
+So a plugin applies an opening-stage check (is this person eligible for
+this step?) to `origin.kind == "template"` at its check, and never second-
+guesses a claim with `approval: "owner"`: the owner read that exact text.
+
+**The order, for each flow.**
+
+1. **A template DM.** Filed → listed for the check (`approval: "pending"`)
+   → the plugin's verdict. **Refused** (`sendable: false`): the draft is
+   rejected, nothing is approved and no use is recorded — a veto stops it
+   before any approval. **Sendable**: in the SAME transaction muster applies
+   the set's rules; every rule holding, it is approved (`auto`) and claimable
+   at once; any rule failing, it is an ordinary pending draft and only now
+   is the owner asked. The owner's approval then makes it `owner`.
+2. **An exact-text draft.** Filed → listed for the check → the plugin's
+   verdict. The owner is not asked, and cannot approve it, until the plugin
+   has said it is sendable (an approval before that is refused); a refusal
+   rejects it and the owner never sees it. The plugin's check is NOT run
+   again at the claim: muster re-checks there only what it owns (the
+   approved bytes, and the person: do-not-contact, block, erasure). A
+   plugin that must refuse at send time reports the claim's result as a
+   failure that sent nothing.
 
 **Stop switches.** Suspend **one template** — Suspend beside it on the
 officer's Content tab (`POST /plugins/content-templates/{id}/suspend`, the
