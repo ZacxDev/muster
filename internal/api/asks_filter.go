@@ -439,8 +439,13 @@ const asksFilterDraftReads = 50
 // two disagreeing. Which chips the row draws is still every item's (types,
 // sources: so a source with only done items keeps its chip), but once the open
 // set is counted (addOpen) each chip's number is how many of THE ONE OPEN
-// SET's items (asksCounted) it holds — a part of the header's count, never
-// more than it.
+// SET's items (asksCounted) it holds over the OTHER dimension's filter — the
+// open items a tap on it would list. Unfiltered, that is a part of the
+// header's count. Under ?from= it need not be: the header then counts the
+// chosen source's open items, while another source's chip counts its own.
+// The sources' order and which of them are inline (asksChipsView) go by the
+// same number the chip shows (shownSource), so the busiest-first row never
+// leads with a source whose shown number is smaller than the one after it.
 type asksChipCounts struct {
 	f       asksFilter
 	types   map[string]int
@@ -547,7 +552,8 @@ func asksChipHref(q url.Values, typ, from string) string {
 
 // asksChipsView is the chip row for filter f over the view's counts c (q the
 // request's query, for each link's q and tab). The sources are busiest first
-// (ties: by name); asksChipsShown of them inline, the rest under More — the
+// BY THE NUMBER THEIR CHIP SHOWS (shownSource: off a search, open items;
+// ties: by name); asksChipsShown of them inline, the rest under More — the
 // active one always inline, named even when the view holds none of its items.
 func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsView {
 	var v ui.AsksChipsView
@@ -570,8 +576,8 @@ func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsVi
 	}
 	keys := append([]string(nil), c.order...)
 	sort.SliceStable(keys, func(i, j int) bool {
-		if c.sources[keys[i]] != c.sources[keys[j]] {
-			return c.sources[keys[i]] > c.sources[keys[j]]
+		if a, b := c.shownSource(keys[i]), c.shownSource(keys[j]); a != b {
+			return a > b
 		}
 		return strings.ToLower(c.labels[keys[i]]) < strings.ToLower(c.labels[keys[j]])
 	})

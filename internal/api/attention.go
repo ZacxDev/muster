@@ -1999,8 +1999,8 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	// THE CHIPS (asks_filter.go), under the search box: drawn for what the
 	// page shows — the search's results while it searches, else the Open,
 	// Done (the page of it read) and Drafts tabs — and, off a search, each
-	// numbered by the open items it holds (addOpen: THE ONE OPEN SET, so no
-	// chip's number reads as disagreeing with "N open").
+	// numbered by the open items it holds (addOpen: THE ONE OPEN SET, the
+	// header's own) and the sources ordered by that number.
 	counts := newAsksChipCounts(flt)
 	if searching {
 		counts.addItems(x, searchItems)
