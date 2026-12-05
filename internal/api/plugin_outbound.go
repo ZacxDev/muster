@@ -430,6 +430,12 @@ func postDraftToolDef() agents.ToolDef {
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
 			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
 				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
+			"template": objSchema(map[string]any{
+				"id": intProp("The template's id (template), as officer_content_due lists it.", 1, 1<<53),
+				"vars": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
+					"description": "A value for EVERY slot of the template, by slot name. A max_len slot takes plain text of at most that many characters: " +
+						"letters, digits, single spaces and ' . , - & ! ? only (no link, handle, hashtag or other symbol); a one_of slot takes exactly one of its values."},
+			}, "id", "vars"),
 			"project": strProp("Optional: the project this draft belongs to, as your plugin names it — 1-64 lower-case letters, digits and '-', " +
 				"starting with a letter or digit (\"example-launch\"). The plugin is told it with the draft; anything else is refused. Omit it for none."),
 			"context": replyContextSchema(map[string]any{
@@ -500,11 +506,13 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Context json.RawMessage `json:"context"`
 		// The content entry a post is filed for (content_sets.go).
 		ContentEntry int64 `json:"content_entry"`
+		// The content template a dm is filed from (content_templates.go).
+		Template *plugins.TemplateUse `json:"template"`
 		// The project the draft belongs to (plugins NewOutbound.Project).
 		Project string `json:"project"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, project?}: %v", err)
+		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, content_entry?, template?, project?}: %v", err)
 	}
 	becauseRef, err := plugins.DecodeRef("because_ref", in.BecauseRef)
 	if err != nil {
@@ -521,7 +529,7 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
 		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
-		ContentEntry: in.ContentEntry, Project: in.Project}
+		ContentEntry: in.ContentEntry, Template: in.Template, Project: in.Project}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).
@@ -561,6 +569,13 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		out["content_entry"] = *d.ContentEntryID
 		out["content_set"] = "filed for a content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
 			"if every rule of its approved set holds; otherwise it waits for your owner like any draft."
+	}
+	if d.ContentTemplateID != nil {
+		out["template"] = *d.ContentTemplateID
+		out["body"] = d.Body
+		out["content_set"] = "filed from an approved template: once its plugin checks it, muster approves it with no click if its set is approved, " +
+			"this is the person's first DM from your owner and the set's daily cap allows; otherwise it waits for your owner like any draft. " +
+			"A conversation past its opening is your owner's: hand it over, do not file another template DM to this person."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))

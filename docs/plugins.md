@@ -2059,6 +2059,99 @@ From the owner's mirrored sessions:
 | `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
 | `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
 
+#### Approved message templates
+
+A content set may also carry **opening DM templates** (beside its entries,
+or instead of them): DMs the owner writes once, with a few slots the
+officer fills, so the officer can open a conversation with a person who
+engaged — and **only open it** — with no click per message. Everything past
+the opening is an ordinary DM draft, approved on its exact text, or a
+hand-over to the owner. The rules live in
+`internal/plugins/content_templates.go`; the schema is migration 0214.
+
+**Creating one.** In the same `POST /api/plugins/{plugin}/content-sets` (or
+`muster content-set put`), a `templates` list; `entries` may then be left
+out:
+
+```json
+{"officer": "inbox:example", "title": "Openers", "max_per_day_per_venue": 5,
+ "templates": [{"key": "opener", "venue": "example.social", "target_kind": "dm",
+   "body": "Hi {{name}}, thanks for asking about {{topic}}. Happy to help.",
+   "slots": {"name": {"max_len": 20}, "topic": {"one_of": ["sleep", "focus"]}}}]}
+```
+
+- A template's `target_kind` is `dm`; its body is 1-4096 bytes, screened and
+  held to its venue's rules like an entry's (its widest rendering: every
+  free-text slot at its `max_len`, every `one_of` slot at its longest value).
+- A placeholder is `{{name}}`: 1-32 lower-case letters, digits and `_`,
+  starting with a letter. Every placeholder must be a declared slot and every
+  slot must be used; any other `{{` or `}}` is refused. At most 8 slots, 50
+  templates a set, and a template key may not repeat an entry's.
+- A slot is **either** `{"max_len": 1-60}` — free text the officer chooses —
+  **or** `{"one_of": [...]}` — 1-20 values the owner wrote (each 1-120
+  characters, no line break, no `{{`/`}}`).
+- 🔴 **A free-text value is narrow on purpose**: it is the one part of an
+  automatically approved DM the owner did not write. Letters (any script),
+  digits, combining marks, single spaces and `' ’ . , - & ! ?` only; no line
+  break, `@`, `#`, `:`, `/`, `<`, `{` or other symbol, and no dotted word
+  (`example.com`). So a value cannot carry a link, a handle, a hashtag,
+  markup or another placeholder. A `one_of` value must be exactly one of the
+  owner's.
+
+**The binding.** A set with templates adds, after its entry lines, the line
+`templates` and one line per template in key order: `key`, `venue`, `kind`,
+`body_sha256` and `slots_sha256` (the SHA-256 of the slots' JSON, keys
+sorted), joined by a tab. A set with no templates has exactly the binding it
+had before templates existed. The set is approved, rejected, suspended and
+expires as one: the content-set card shows every template's whole body and
+every slot's rule, and **Approve all** approves them with the entries.
+
+**Sending one.** `officer_content_due` lists the officer's templates in its
+owner's approved, unexpired sets (`templates`: the `template` id, its set,
+plugin, venue, body with its placeholders, and slots). The officer files:
+
+```json
+{"plugin": "example-relay", "venue": "example.social",
+ "target": {"kind": "dm", "handle": "ada"}, "because_ref": "c_123",
+ "template": {"id": 31, "vars": {"name": "Ada", "topic": "sleep"}}}
+```
+
+with **no body**: muster renders it (a `body` beside `template` is refused).
+`vars` must name exactly the template's slots, each value passing its slot's
+rule, or the filing is refused naming the slot; so is a template of another
+plugin or officer, or of another venue, and a rendering that muster's screen
+would change. It is then an ordinary **outreach DM**: every guard above
+(do-not-contact, bot, hostile, `because_ref`, outstanding, twice without
+engagement, cooldown) refuses it at the filing exactly as for any DM.
+
+**At the plugin's sendable check** muster approves it with no click **only
+if every rule holds** (else it is an ordinary pending DM, approved on its
+exact text):
+
+- the set is approved (not pending, rejected or suspended) and not expired;
+- the draft was filed from this template, by the set's officer, through the
+  set's plugin, on the template's venue, as a DM, naming no project;
+- its body is exactly the template rendered with the values it was filed
+  with, and each value still passes its slot's rule;
+- 🔴 **it is the person's first DM**: no other DM draft to them is approved,
+  sent or unconfirmed. Once they have had one DM from you, every later DM to
+  them — a template's included — waits for you;
+- the set's `max_per_day_per_venue` is not reached: approvals by the set's
+  templates on that venue, counted per **UTC** day (an entry's cap is counted
+  in its own zone; a template has none).
+
+The set's row is locked, a `plugin_content_template_uses` row recorded and
+the draft approved in one transaction; the audit rows are
+`plugin.draft.approved` with `decided_via: content_set <id> template <key>`
+and `plugin.content_template.used` naming the draft and the person. It is
+claimed, re-checked (the person included: a person who said stop since is
+withdrawn at the claim) and sent like any approved DM.
+
+**Stop switch.** Suspend the set (`plugin_content_set_suspend`, or Suspend on
+the officer's page): its templates approve nothing more, at once, and
+`officer_content_due` stops listing them. A template has no veto of its own:
+suspend its set and create a new one without it.
+
 ### Chief instructions
 
 A plugin with `chief_extension` may give your chief ONE section of standing

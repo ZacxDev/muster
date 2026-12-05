@@ -203,6 +203,12 @@ type Draft struct {
 	// ContentEntryID is the content entry an outbound post was filed for
 	// (migration 0199, content_sets.go); nil for every other draft.
 	ContentEntryID *int64 `json:"contentEntryId,omitempty"`
+	// ContentTemplateID and ContentTemplateVars are the content template an
+	// outbound DM was filed from and the slot values it was rendered with
+	// (migration 0214, content_templates.go: a JSON object); nil for every
+	// other draft.
+	ContentTemplateID   *int64 `json:"contentTemplateId,omitempty"`
+	ContentTemplateVars []byte `json:"-"`
 	// ContentApproved and ContentRefusal are what CheckDraft DECIDED for a
 	// draft filed for a content entry, in the transaction that recorded its
 	// sendable verdict: approved with no click (the owner's standing
@@ -709,7 +715,7 @@ const draftCols = `id, owner_id, message_id, agent_id, agent_name, body, status,
 	plugin_id, venue, target_kind, target_ref, media_refs, media, officer, officer_item_id, approved_body_sha256, approved_media_sha256,
 	decision_reason, requested_by_user, because_ref, contact_id, outreach_reason,
 	retry_of, attempt, not_before, retry_last_detail, nothing_sent, auto_from, reply_context,
-	origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project`
+	origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project, content_template_id, content_template_vars`
 
 func draftDest(d *Draft, st *string) []any {
 	return []any{&d.ID, &d.OwnerID, (*zeroIfNull)(&d.MessageID), &d.AgentID, &d.AgentName, &d.Body, st, &d.CreatedAt, &d.ExpiresAt,
@@ -718,7 +724,8 @@ func draftDest(d *Draft, st *string) []any {
 		&d.PluginID, &d.Venue, &d.TargetKind, &d.TargetRef, &d.MediaRefs, &d.Media, &d.Officer, &d.OfficerItemID,
 		&d.ApprovedBodySHA256, &d.ApprovedMediaSHA256, &d.DecisionReason, &d.RequestedByUser, &d.BecauseRef, &d.ContactID, &d.OutreachReason,
 		&d.RetryOf, &d.Attempt, &d.NotBefore, &d.RetryLastDetail, &d.NothingSent, &d.AutoFrom, &d.ReplyContext,
-		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.ContentEntryID, &d.Project}
+		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.ContentEntryID, &d.Project,
+		&d.ContentTemplateID, &d.ContentTemplateVars}
 }
 
 // zeroIfNull scans a nullable bigint as 0 for NULL: an outbound draft's
@@ -2052,8 +2059,9 @@ func (s *PGStore) CheckDraft(ctx context.Context, pluginID, draftID int64, v Dra
 			return err
 		}
 		fresh = true
-		if v.Sendable && d.ContentEntryID != nil {
-			// 🔴 A DRAFT FILED FOR A CONTENT ENTRY (content_sets.go): approved
+		if v.Sendable && (d.ContentEntryID != nil || d.ContentTemplateID != nil) {
+			// 🔴 A DRAFT FILED FOR A CONTENT ENTRY (content_sets.go), OR FROM A
+			// CONTENT TEMPLATE (content_templates.go): approved
 			// with no click only if every rule holds, in this transaction —
 			// in a savepoint, so a failure of any part leaves the verdict
 			// written and the draft an ordinary pending one for its owner.

@@ -644,6 +644,14 @@ type NewOutbound struct {
 	// officer. 0 for none. Naming one never refuses the filing on the set's
 	// rules: a draft that does not meet them is an ordinary pending draft.
 	ContentEntry int64
+	// Template is the content template a DM is filed from
+	// (content_templates.go), nil for none: muster renders the body from it
+	// with Template.Vars, so Body is left empty. Naming one never refuses the
+	// filing on the set's rules (its status, the opening stage, the daily
+	// cap): a draft that does not meet them is an ordinary pending draft. A
+	// template of another plugin or officer, or values that do not fit its
+	// slots, are refused.
+	Template *TemplateUse
 	// Project is the project the draft belongs to, as the officer names it
 	// (migration 0198): "" for none. muster checks only its shape
 	// (ValidProject) and hands it to the plugin with the draft; what a
@@ -693,6 +701,12 @@ func (in NewOutbound) validate() error {
 		return invalid("only a reply carries context: the post or message it answers")
 	case in.ContentEntry < 0 || (in.ContentEntry > 0 && in.Target.Kind != TargetPost):
 		return invalid("only a post names a content_entry")
+	case in.Template != nil && in.Target.Kind != TargetDM:
+		return invalid("only a dm names a template")
+	case in.Template != nil && in.Body != "":
+		return invalid("a dm from a template carries no body: muster writes it from the template and vars")
+	case in.Template != nil && in.Template.ID <= 0:
+		return invalid("template.id is the template's id, as officer_content_due lists it")
 	case in.Project != "" && !ValidProject(in.Project):
 		return invalid("project is 1-64 lower-case letters, digits and '-', starting with a letter or digit; leave it out for none")
 	}
@@ -745,6 +759,41 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 	}
 	if err := in.validate(); err != nil {
 		return Draft{}, err
+	}
+	// 🔴 A DM FROM A TEMPLATE IS RENDERED HERE, from the owner's template and
+	// the officer's values, each held to its slot's rule (RenderTemplate):
+	// the officer writes no text of its own. The rendered body is then
+	// screened like any; a screen that would CHANGE it is refused, so the
+	// stored body is exactly the rendering the approval re-checks.
+	var tmpl ContentTemplate
+	var tmplVars []byte
+	if in.Template != nil {
+		var err error
+		if tmpl, err = s.ContentTemplateForFiling(ctx, ownerID, in.Plugin, in.Officer, in.Template.ID); err != nil {
+			return Draft{}, err
+		}
+		if tmpl.Venue != in.Venue {
+			return Draft{}, invalid("template %s is for venue %s, not %s", tmpl.Key, tmpl.Venue, in.Venue)
+		}
+		vars := in.Template.Vars
+		if vars == nil {
+			vars = map[string]string{}
+		}
+		rendered, err := RenderTemplate(tmpl, vars)
+		if err != nil {
+			return Draft{}, err
+		}
+		screened, err := ScreenOutbound(rendered, s.denyWords, in.PublicLinks)
+		if err != nil {
+			return Draft{}, err
+		}
+		if screened != rendered {
+			return Draft{}, invalid("template %s rendered with these vars is changed by muster's screen: use plain values", tmpl.Key)
+		}
+		if tmplVars, err = json.Marshal(vars); err != nil {
+			return Draft{}, err
+		}
+		in.Body = rendered
 	}
 	// A follow or a like has no text: nothing to screen (validate refused a body).
 	body := ""
@@ -813,6 +862,11 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 				}
 			}
 		}
+		var contentTemplate *int64
+		var contentTemplateVars any
+		if in.Template != nil {
+			contentTemplate, contentTemplateVars = &tmpl.ID, string(tmplVars)
+		}
 		var contentEntry *int64
 		if in.ContentEntry > 0 {
 			if err := contentEntryForFiling(ctx, tx, ownerID, p.ID, in.Officer, in.ContentEntry); err != nil {
@@ -859,13 +913,14 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at, check_state, check_due_at,
 			                                 plugin_id, venue, target_kind, target_ref, media_refs, officer, officer_item_id,
 			                                 because_ref, contact_id, outreach_reason, reply_context,
-			                                 origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project)
+			                                 origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project,
+			                                 content_template_id, content_template_vars)
 			VALUES ($1, NULL, $2, $3, $4, now() + make_interval(secs => $5), 'awaiting', now() + make_interval(secs => $5),
 			        $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), $14, nullif($15, ''), $16::jsonb,
-			        $17, $18, $19, $20, nullif($21, '')) RETURNING `+draftCols,
+			        $17, $18, $19, $20, nullif($21, ''), $22, $23::jsonb) RETURNING `+draftCols,
 			ownerID, agentID, cutRunes(agentName, 100), body, DraftTTL.Seconds(),
 			p.ID, in.Venue, in.Target.Kind, ref, media, in.Officer, in.ItemID, in.BecauseRef, reached.Contact, strings.TrimSpace(in.Reason),
-			replyContext, origin[0], origin[1], origin[2], contentEntry, in.Project))
+			replyContext, origin[0], origin[1], origin[2], contentEntry, in.Project, contentTemplate, contentTemplateVars))
 		if err != nil {
 			return err
 		}
@@ -873,6 +928,7 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			"outbound": true, "plugin_id": p.ID, "officer": in.Officer, "agent_id": agentID, "venue": in.Venue,
 			"target_kind": in.Target.Kind, "media_refs": media, "item_id": in.ItemID, "because_ref": in.BecauseRef, "contact_id": reached.Contact,
 			"reply_context": in.Context != nil, "content_entry_id": contentEntry, "project": in.Project,
+			"content_template_id": contentTemplate,
 		})
 	})
 	if err != nil {
