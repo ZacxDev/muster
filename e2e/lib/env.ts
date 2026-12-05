@@ -698,6 +698,9 @@ export const sidebarTabsConnectPort = port + 686;
 // popovers, on the ask page and the Asks feed — its own server (an officer
 // declared): +695, clear of the blocks above.
 export const askSourcePort = port + 695;
+// tests/skip-link.spec.ts: "Skip to content", the first Tab on a page with
+// the sidebar — its own server: +742, clear of the blocks above.
+export const skipLinkPort = port + 742;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

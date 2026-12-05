@@ -956,6 +956,8 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 		ID("sidebar-root"),
 		g.Attr("data-open", "false"),
 		g.If(overlay, g.Attr("data-overlay", "")),
+		// The document's first focusable thing (skip_link.go).
+		skipLink(),
 		// Backdrop: fades in when open, click closes.
 		Div(
 			ID("sidebar-backdrop"),
