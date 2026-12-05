@@ -704,6 +704,10 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	var jobs []flows.Job
 	var runners []flows.RunnerToken
 	var requests []flows.FlowRequest
+	// runnersFailed: the connected browsers could not be read, so whether any
+	// is connected is unknown — Run task is off for THAT reason, not for
+	// "connect one first" (writeFlowsSetup).
+	runnersFailed := false
 	if s.ext.Flows == nil {
 		v.problem, v.detail = "This server has no database, so it cannot run browser tasks.", ""
 	} else {
@@ -719,6 +723,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 		if runners, err = s.ext.Flows.ListRunnerTokens(r.Context()); err != nil {
 			s.logger.Printf("flows: page runners: %v", err)
 			v.problem, v.detail = "The list of connected browsers could not be loaded.", ""
+			runnersFailed = true
 		}
 	}
 	esc := html.EscapeString
@@ -749,7 +754,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	}
 	connected := connectedFlowHosts(runners)
 	if admin {
-		s.writeFlowsSetup(&b, r.Context(), connected)
+		s.writeFlowsSetup(&b, r.Context(), connected, runnersFailed)
 	}
 	// Agent requests waiting on this owner. 🔴 THE CARD IS THE CONTROL: what the
 	// owner approves is exactly what is drawn here (flowRequestCardHTML).
@@ -888,6 +893,11 @@ func connectedFlowHosts(runners []flows.RunnerToken) []string {
 // connected: why Run task is off, and the next step.
 const FlowsConnectFirstText = "Connect a browser below first: a task runs in a connected browser."
 
+// FlowsRunnersUnreadText is the run form's line when the connected browsers
+// could not be read: why Run task is off then — not "connect one first",
+// which may be untrue (one may well be connected).
+const FlowsRunnersUnreadText = "Run task is off: the connected browsers could not be loaded. Reload the page to try again."
+
 // writeFlowsSetup draws an admin's form that runs a task by hand. Each parameter shows its plain Label; the ones
 // that address Muse's internals fold under Advanced, and every parameter's
 // exact description is in that section's ⓘ.
@@ -897,8 +907,10 @@ const FlowsConnectFirstText = "Connect a browser below first: a task runs in a c
 // Computer box is empty (it said "laptop", a computer that was never
 // connected), and Connect a browser is the page's primary action; once one
 // is connected Run task is the primary, its Computer the newest connected
-// one, and Connect a browser is quiet.
-func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context, connected []string) {
+// one, and Connect a browser is quiet. unread: the connected browsers could
+// not be read — Run task is off, and its reason is that failure
+// (FlowsRunnersUnreadText), not "connect one first".
+func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context, connected []string, unread bool) {
 	esc := html.EscapeString
 	// One form, every catalogue parameter (each flow uses the ones it names;
 	// the handler reads only those).
@@ -980,8 +992,12 @@ func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context, connec
 </details>
 `)
 	}
-	if len(connected) == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" data-flows-connect-first>` + FlowsConnectFirstText + `</p>
+	if unread || len(connected) == 0 {
+		why := `<p class="text-sm text-fg2" data-flows-connect-first>` + FlowsConnectFirstText + `</p>`
+		if unread {
+			why = `<p class="text-sm text-fg2" data-flows-runners-unread>` + FlowsRunnersUnreadText + `</p>`
+		}
+		b.WriteString(why + `
 <button type="submit" class="` + flowsQuietButton + ` disabled:cursor-not-allowed disabled:opacity-50" disabled>Run task</button>
 </form>
 `)
