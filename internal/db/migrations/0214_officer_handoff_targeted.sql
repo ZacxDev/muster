@@ -1,4 +1,4 @@
--- muster 0211 — A HAND-OFF RECORDS WHETHER IT NAMED ITS TARGET
+-- muster 0214 — A HAND-OFF RECORDS WHETHER IT NAMED ITS TARGET
 -- (internal/officers/builtin handoffs.go, internal/api officer_task_handoff.go;
 -- docs/officers-builtin.md "Handing a task to the chief").
 --
@@ -19,13 +19,13 @@
 -- row is stamped later, by another transaction.
 --
 -- No row-level security change (0208's owner policy covers the column).
--- Every statement is idempotent. Must apply after its predecessor, 0210 (the
+-- Every statement is idempotent. Must apply after its predecessor, 0213 (the
 -- contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   ALTER TABLE public.officer_task_handoffs DROP COLUMN IF EXISTS targeted;
---   DELETE FROM schema_migrations WHERE version = 211;
+--   DELETE FROM schema_migrations WHERE version = 214;
 
 SET LOCAL lock_timeout = '3s';
 

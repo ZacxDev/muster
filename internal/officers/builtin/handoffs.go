@@ -238,7 +238,7 @@ func (s *Store) DeleteHandoff(ctx context.Context, id int64) error {
 // files the owner's card directly — and, as every undone hand-off, it no
 // longer counts toward the officer's day (#1237's refund). Only a hand-off
 // that was put to the chief (chief_turn_at set) and named no target
-// (migration 0211): a targeted one's card is the owner's to answer, and one
+// (migration 0214): a targeted one's card is the owner's to answer, and one
 // not yet put to the chief is still on its way. It returns the released row,
 // and whether there was one. Run as the task's owner.
 func (s *Store) ReleaseRoutedHandoff(ctx context.Context, taskID int64) (Handoff, bool, error) {

@@ -6,7 +6,7 @@ import (
 )
 
 // THE RELEASE OF A HAND-OFF THE CHIEF ROUTED TO ITS OWNER (officer_card.go
-// releaseRoutedHandoff; builtin.ReleaseRoutedHandoff; migration 0211), over
+// releaseRoutedHandoff; builtin.ReleaseRoutedHandoff; migration 0214), over
 // real Postgres, through officer_task_handoff and the chief's
 // task_route_attention. Expectations are literals (the contract).
 
