@@ -25,7 +25,14 @@ func officerDetail() map[string]any {
 func TestTheOfficerLaneCountsOnlyItsOwnStarts(t *testing.T) {
 	s, _, dsn := pgStore(t)
 	s.WithOfficerLaneCaps(LaneCaps{Live: 3, PerDay: 4})
-	dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action LIKE 'task.chief_%'`)
+	// Owner 2's ledger and host dispatches start empty (a host dispatch row
+	// outlives its reservation's audit rows, so a rerun would count it).
+	wipe := func() {
+		dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action LIKE 'task.chief_%'`)
+		dbtest.OwnerExec(t, dsn, `DELETE FROM host_dispatches WHERE owner_id = 2`)
+	}
+	wipe()
+	t.Cleanup(wipe)
 
 	// Officer lane: a start whose agent is recorded and running (task 870),
 	// one in flight (871).
