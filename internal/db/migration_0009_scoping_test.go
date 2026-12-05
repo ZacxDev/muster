@@ -50,6 +50,10 @@ func TestTheUserKeyedTablesCarryExactlyTheirPolicies(t *testing.T) {
 		if err := rows.Scan(&tbl, &name, &cmd, &permissive, &qual, &check); err != nil {
 			t.Fatal(err)
 		}
+		// The guest policies (0212): pinned whole by TestTheGuestPoliciesAreExactlyThese.
+		if isGuestPolicy(tbl, name) {
+			continue
+		}
 		if permissive != "PERMISSIVE" {
 			t.Errorf("%s.%s is %s; every policy here is PERMISSIVE", tbl, name, permissive)
 		}

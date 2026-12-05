@@ -33,6 +33,8 @@ var wantBrowserDoors = map[authz.Via]bool{
 	authz.ViaToken:    true,
 	authz.ViaDevice:   true,
 	authz.ViaPageLink: true,
+	// A mirrored session's share link: a holder opens it in a browser.
+	authz.ViaSessionLink: true,
 }
 
 // machineCredentials is every credential kind that is NOT a browser's: each one
@@ -48,7 +50,8 @@ var wantBrowserOpen = map[string]bool{
 	"GET /login": true, "POST /login": true, "POST /logout": true,
 	"GET /auth/claim": true, "POST /auth/claim": true,
 	"GET /invite": true, "POST /invite": true,
-	"GET /auth/reset": true, "POST /auth/reset": true,
+	"POST /shared/join": true,
+	"GET /auth/reset":   true, "POST /auth/reset": true,
 	"POST /auth/passkey/options": true, "POST /auth/passkey/verify": true,
 	"POST /auth/clear-caches": true,
 	"POST /login/app":         true, "GET /login/app/status": true, "POST /login/app/redeem": true,
@@ -141,7 +144,7 @@ func (bw *browserWalk) walkDoorRoute(t *testing.T, pattern string, doors []authz
 		if via == authz.ViaSession && !sessions {
 			continue
 		}
-		want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: via}
+		want := authz.Principal{UserID: authz.OperatorUserID, Role: doorRole(via), Via: via}
 		// The main port: the door still opens the route.
 		if rec, aborted := bw.do(bw.main, method, path, via, true); !aborted || len(*bw.seen) != 1 || (*bw.seen)[0] != want {
 			t.Errorf("main port, %s door, %s: status %d %q saw %v; want the handler reached as %v",

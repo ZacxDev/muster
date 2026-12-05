@@ -197,7 +197,7 @@ const tasksListSkeletonID = "tasks-list-skeleton"
 // TestTasksSkeletonReservesTheAlwaysRenderedChipRow pins the pairing.
 func tasksListSkeleton() g.Node {
 	bar := func(w string) g.Node {
-		return Div(Class("h-3 " + w + " animate-pulse rounded bg-s3/50"))
+		return Div(Class("h-3 " + w + " animate-pulse motion-reduce:animate-none rounded bg-s3/50"))
 	}
 	card := func() g.Node {
 		return Div(
@@ -214,7 +214,7 @@ func tasksListSkeleton() g.Node {
 	// skeleton that tracked the vocabulary exactly would be a second consumer of
 	// it for no gain, so this is deliberately approximate and says so.
 	pill := func(w string) g.Node {
-		return Div(Class("h-11 " + w + " shrink-0 animate-pulse rounded-full bg-s3/50"))
+		return Div(Class("h-11 " + w + " shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-s3/50"))
 	}
 	return Div(
 		ID(tasksListSkeletonID),
@@ -620,7 +620,10 @@ func statusFilterRow(active string) g.Node {
 		// next to it DOES. Same rule on the Project row.
 		Span(Class("shrink-0 text-xs font-medium uppercase tracking-wide text-muted"), g.Text("Status")),
 		g.Group(chips),
-	), len(chips), "mb-3")
+		// From lg up the row's fixed chips always fit (they end about 530px
+		// in, in a 704px column at 1024px), so the overflow cue chipScroller
+		// adds would point at nothing there.
+	), len(chips), "mb-3 lg:[&>[data-chip-overflow]]:hidden")
 }
 
 // tasksShowMore renders the paging control below the flat list.
@@ -1256,14 +1259,18 @@ func taskActionTrailing(v TaskCardView) g.Node {
 }
 
 // agentStatusChip renders a task-facing chip for a linked agent's STORED
-// status: provisioning→"Provisioning", running→"In progress", stopped→"Done",
+// status: provisioning→"Provisioning", running→"Agent running", stopped→"Done",
 // error→"Error", pending→"Queued". Each carries the status glyph
 // (agentGlyphKind), so the state reads from the shape as well as the colour;
 // the glyph pulses while provisioning to signal in-flight work.
 func agentStatusChip(status string) g.Node {
 	label := agentTaskChipLabel(status)
+	aria := "Agent: " + label
+	if strings.HasPrefix(label, "Agent ") {
+		aria = label
+	}
 	return Span(
-		g.Attr("aria-label", "Agent: "+label),
+		g.Attr("aria-label", aria),
 		Class("inline-flex items-center gap-1.5 rounded-full bg-s2 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line"),
 		statusGlyph(agentGlyphKind(status), "h-2.5 w-2.5", status == agents.StatusProvisioning),
 		g.Text(label),
@@ -1277,7 +1284,11 @@ func agentTaskChipLabel(status string) string {
 	case agents.StatusProvisioning:
 		return "Provisioning"
 	case agents.StatusRunning:
-		return "In progress"
+		// Not "In progress": that is a TASK status, and the chip sits beside
+		// the task's own status select ("Ready for review"), so the two read as
+		// a contradiction. "running", not "working": a running agent may be
+		// idle, waiting for a message.
+		return "Agent running"
 	case agents.StatusStopped:
 		return "Done"
 	case agents.StatusError:
@@ -2108,9 +2119,8 @@ func NotesEditModalBody(v NoteEditView) g.Node {
 			// ENABLED for the whole in-flight window and the POST landed TWICE.
 			hx("hx-disabled-elt", "find button[type='submit']"),
 			// Close only on THIS form's own successful submit (afterRequest bubbles).
-			// cgTaskModalSaved pulses the EXISTING .card-enter highlight (accent ring,
-			// already in web/css/input.css and already honoured by the
-			// prefers-reduced-motion block) on the morphed card — the save's only
+			// cgTaskModalSaved marks the morphed card data-saved (an accent ring
+			// that fades in and stays 1.6s, web/css/input.css) — the save's only
 			// success feedback, since the modal simply vanished before.
 			hx("hx-on::after-request", "if(event.target===this && event.detail.successful){if(window.cgTaskModalSaved)window.cgTaskModalSaved('task-"+ids+"');if(window.cgTaskModalClose){window.cgTaskModalClose()}else{document.getElementById('task-modal').classList.add('hidden')}}"),
 			Class("flex flex-col gap-3"),

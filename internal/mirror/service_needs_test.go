@@ -99,9 +99,11 @@ func TestEveryServiceMethodSaysItsNeed(t *testing.T) {
 				switch id.Name {
 				case "owner":
 					classes = append(classes, "own")
-				case "access":
+				case "access", "accessWindow":
+					// accessWindow (a method naming one window) is access with
+					// a session grant's arm: the same need, at the same place.
 					class := "need"
-					if len(call.Args) == 2 {
+					if len(call.Args) >= 2 {
 						if sel, ok := call.Args[1].(*ast.SelectorExpr); ok {
 							switch sel.Sel.Name {
 							case "TeamViewer":

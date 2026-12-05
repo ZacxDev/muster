@@ -53,7 +53,7 @@ func (s *Server) teamOfficerRole(w http.ResponseWriter, r *http.Request) (int64,
 		}
 	}
 	if isDocumentNavigation(r) {
-		s.renderNotice(w, r, http.StatusNotFound, "No such team", "There is no team here that you belong to, or this muster keeps no officers.")
+		s.renderNotice(w, r, http.StatusNotFound, "No such team", noSuchTeamBody)
 	} else {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such team"})
 	}
@@ -123,7 +123,7 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 			esc = append(esc, strconv.FormatInt(u, 10))
 		}
 		b.WriteString(`<li class="flex flex-col gap-2" data-officer="` + html.EscapeString(d.Officer) + `"><span class="text-sm text-fg">` +
-			html.EscapeString(d.Officer) + ` · ` + html.EscapeString(d.Mode) + ` · enabled ` + strconv.FormatBool(d.Enabled) + `</span>`)
+			html.EscapeString(d.Officer) + ` · ` + html.EscapeString(officerModeWord(d.Mode)) + ` · enabled ` + strconv.FormatBool(d.Enabled) + `</span>`)
 		if manager {
 			checked := ""
 			if d.Enabled {
@@ -137,7 +137,7 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 				if m == d.Mode {
 					sel = " selected"
 				}
-				b.WriteString(`<option value="` + m + `"` + sel + `>` + m + `</option>`)
+				b.WriteString(`<option value="` + m + `"` + sel + `>` + officerModeWord(m) + `</option>`)
 			}
 			b.WriteString(`</select><label class="sr-only" for="esc-` + html.EscapeString(d.Officer) + `">Escalate to (user or team ids)</label>
 <input id="esc-` + html.EscapeString(d.Officer) + `" name="escalate_to" value="` + strings.Join(esc, ",") + `" class="` + adminInput + `" placeholder="escalate to: ids, comma-separated">

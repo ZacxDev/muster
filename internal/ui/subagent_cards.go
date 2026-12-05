@@ -73,7 +73,7 @@ func subagentStateLabel(state string) (label, class string) {
 	case mirror.SubagentFailed:
 		return "failed", "bg-danger/15 text-st-error-fg ring-danger/40"
 	case mirror.SubagentRunning:
-		return "running", "bg-s2 text-fg2 ring-line animate-pulse"
+		return "running", "bg-s2 text-fg2 ring-line animate-pulse motion-reduce:animate-none"
 	}
 	return "starting", "bg-s2 text-muted ring-line"
 }

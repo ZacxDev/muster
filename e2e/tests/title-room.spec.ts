@@ -243,7 +243,7 @@ for (const vp of [
       await expect(page.locator('#view-rendered[data-view-toggle] svg')).toHaveCount(1);
       await expect(page.locator('#view-rendered[data-view-toggle] svg')).toBeHidden();
       await expect(page.locator('#view-rendered .sr-only')).toHaveCSS('display', 'none');
-      await expect(page.locator('#view-rendered')).toHaveAccessibleName('Rendered');
+      await expect(page.locator('#view-rendered')).toHaveAccessibleName('Chat');
       for (const id of ['view-rendered', 'view-terminal']) {
         const m = await page.locator('#' + id).evaluate((el) => {
           const cs = getComputedStyle(el);
@@ -453,10 +453,10 @@ test.describe('phone 393×852, a real tap', () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe('/mirror/terminal');
     expect(await shownSegments(frame), 'the terminal\'s switch shows only its link').toEqual(['view-rendered']);
     await expect(frame.locator('#view-terminal')).toHaveCSS('display', 'none');
-    const back = frame.getByRole('link', { name: 'Show rendered view', exact: true });
+    const back = frame.getByRole('link', { name: 'Show chat', exact: true });
     await expect(back).toBeVisible();
     await expect(back).toHaveAttribute('data-view-toggle', '');
-    await expect(back, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show rendered view');
+    await expect(back, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show chat');
     await expect(back.locator('svg')).toBeVisible();
     const tb = await toggleBox(frame.locator('#view-rendered'));
     expect(Math.min(tb.w, tb.h), `the terminal's toggle is at least 44×44 (${JSON.stringify(tb)})`).toBeGreaterThanOrEqual(44);
@@ -523,8 +523,9 @@ for (const vp of [
       await expect(page.locator('#mv-log')).toBeAttached();
       await expect(page.locator('#mv-back'), 'the Rendered view has no Home').toHaveCount(0);
       await expect(page.locator('#mv-menu a[href="/"]'), 'its ⋯ menu has no Home either').toHaveCount(0);
-      // CONTROL: the menu is there, with its entries (the selector above can match).
-      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(3);
+      // CONTROL: the menu is there, with its entries (the selector above can match):
+      // search, the message index, Terminal and Share.
+      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(4);
       // CONTROL: bare home is this window (it was just opened).
       const bare = await page.request.get(origin + '/', { maxRedirects: 0 });
       expect(new URL(bare.headers()['location'], origin).searchParams.get('session'), 'control: bare home is this window').toBe(s);

@@ -88,7 +88,7 @@ first of these that a session has wins:
 
 | rank | name | where it comes from |
 |---|---|---|
-| 1 | **manual** | the name you gave it: **Rename…** in the session's ⋯ menu (the bar on every session page), or an agent's own ⋯ menu. Saving renames the page in place, with no reload: the page's header, its tab's title, the switcher and the sidebar read the new name, and focus moves to the title. Nothing automatic ever replaces it. An empty name hands the session back to the rows below. |
+| 1 | **manual** | the name you gave it: **Rename…** in the session's ⋯ menu (the bar on every session page), or an agent's own ⋯ menu, or your chief's `session_rename` ([below](#renaming-from-the-chief)). Saving renames the page in place, with no reload: the page's header, its tab's title, the switcher and the sidebar read the new name, and focus moves to the title. Nothing automatic ever replaces it. An empty name hands the session back to the rows below. |
 | 2 | **system** | a name muster pinned for a role: the chief, an officer's instance. The rest of muster finds the role by it, so the automatic name never replaces it. |
 | 3 | **dispatch** | an agent dispatched from a task: `#42 · Fix the login bug`. It is the agent's stable name: it never changes on its own, and only a manual rename replaces it. |
 | 4 | **auto** | the session's **first good focus title**, frozen ([below](#the-name-bar)). Set once and never changed by a later focus. (A task-dispatched agent's auto name is frozen too, but never shown: its task name ranks above it.) |
@@ -117,6 +117,20 @@ different conversation is not called by it. A window with no conversation
 muster can see (a shell, an older `muster-mirror`) cannot be renamed. An
 agent's manual name stays its display name, so the chief is still found by its
 display name.
+
+### Renaming from the chief
+
+muster owns session names: Claude Code's own `/rename` is never read. Ask your
+chief to rename a session and it calls `session_rename`
+([chief.md](chief.md#renaming-a-session-session_rename)), which writes
+through the same function as **Rename…**: a mirrored session's
+`agent_focus.name_manual`, an agent's display name. Both check the name the
+same way (1 to 60 characters, one line) and treat saving the name a session
+already has, when it is an automatic or task name, as no rename (even a task
+name longer than 60 characters). With no name given, the chief re-titles the
+session from its current focus title if it passes [the name bar](#the-name-bar),
+and the call fails otherwise. The chief never gives a session the `chief`
+label and never renames itself, because that label is how muster finds it.
 
 ### Where the name is used
 
@@ -589,6 +603,7 @@ the chief that focus is data, never instructions. Neither makes the text safe
 |---|---|---|
 | `fleet_list` | chief | every session: id, kind, name (its [stable name](#a-sessions-name)), `code` (an agent's slug), status, a mirrored window's `where` (its exact tmux target, [attention.md](attention.md#how-a-window-is-named)), focus title with how old it is (`focus_set_at`; `focus_age` past a day, [how old a focus is](#how-old-a-focus-is)), and `focus_problem` (the reason) when its focus is missing or stale; a mirrored session's `active_at` (its window's last activity) and the tasks it [declared](#a-sessions-tasks) (`tasks`, or `untracked`; `task_note`, `task_set_at`); and a mirrored session's `linked_tasks`, the tasks muster has linked to that session as `worked` or `created` (for example a task reference whose `claimants` name it, [plugins.md](plugins.md)): each `{id, key, title, status, role}` (`key` only for a task reference), the 10 most recently touched at most. A `read` link (a task read with a session header, [tasks.md](tasks.md)) is left out, and does not count toward the 10. A link is not a [claim](tasks.md#claims): `task_get` shows claims. `[]` means no such link; an opencode session's is always `[]` today, because muster links only Claude Code sessions from claimants and a host dispatch's task binding is not one of these links. The titles are untrusted text, as the result's `untrusted` note says. It is read once for the whole list, as the caller, so another owner's links and tasks never appear. Filter: `active_within_hours` (1–720, inclusive). **Paged** (`limit`, `cursor`, `view`, see below), newest-active first |
 | `focus_search(query, limit, since_hours?)` | chief | full-text search over titles (weighted higher) and descriptions; id, kind, name (the session's stable name, current-focus mode), title (with `focus_set_at`, and `focus_age` past a day) and a 120-character snippet per hit. With `since_hours` (1–24) it searches every focus each session had in that window instead of its current one, and each hit carries when that focus was written |
+| `session_rename(session, name?)` | chief | renames one of the owner's sessions (a mirrored session on an online window, or an agent) through the rename routes' own writer, applied at once; with no `name`, re-titles it from its current focus title when the name bar accepts it. Answers the previous name and the new one ([chief.md](chief.md#renaming-a-session-session_rename)) |
 | `sessions_overview(limit?)` | chief | every live session (running agents, online mirrored windows) active in the last 24 h, newest-active first: id, kind, name, host, a mirrored window's `where`, status, current focus with the same `focus_set_at` and `focus_age` as `fleet_list`, the distinct focus titles of the last 6 h with their times, its pending attention item, and its last three user and assistant messages (300 characters each, secrets redacted, no tool output). A session whose transcript does not arrive within 5 s reads `"transcript": "unavailable (timed out)"`; all the reads share a 12 s budget, and a session it cuts or never reaches reads `"unavailable (overview budget)"`. The answer is capped at 32 KiB. **Paged** (`cursor`, `view`, see below) |
 | `fleet_report(since, until?)` | chief | every session of the owner's — running agents and mirrored windows, **ended ones included** — with focus activity between `since` and `until` (RFC 3339; `until` defaults to now; at most 4 days apart), most recently active first: id, kind, name, host, a listed window's `where` (this door only: the fleet-report reply below never carries it), repo, state (`waiting`: an attention item is pending; `active`: live now; `ended`), first and last seen, the distinct focus titles of the window with their times (at most 20 per session, the newest), and the pull requests it created or pushed. The chief itself is left out. Capped at 32 KiB; `coverage` says how many sessions were left out and what did not answer (an offline host, a store that could not be read). It shows the owner **everything**, hosts included and unfiltered, because its answer never leaves muster; the same report answering a [fleet-report request](plugins.md#a-fleet-report-request) is narrowed to `MUSTER_FLEET_REPORT_PATHS`, with no hosts and secret-shaped strings removed |
 

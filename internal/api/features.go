@@ -164,7 +164,7 @@ func (s *Server) writeFeatureDisabled(w http.ResponseWriter, r *http.Request, id
 // The turned-off notice's plain words (its tests pin them as literals).
 const (
 	// FeatureOffNoticeText is the notice's line under the feature's name.
-	FeatureOffNoticeText = "Turned off on this server."
+	FeatureOffNoticeText = "Turned off."
 	// FeatureNotSetUpNoticeText is that line for a misconfigured feature.
 	FeatureNotSetUpNoticeText = "Not fully set up on this server."
 	// FeatureOffUnknownName names a feature the registry does not list. A
@@ -360,7 +360,7 @@ const (
 	// not fully set up: there is nothing to turn on, only setup to finish.
 	FeatureAskAdminFinishText = "Ask your admin to finish setting it up."
 	// FeatureOpenSheetText is an admin's line under a feature that is off.
-	FeatureOpenSheetText = "To turn it on, open its ⓘ."
+	FeatureOpenSheetText = "Tap ⓘ above to see how to turn it on."
 	// FeatureNeedsSetupText is an admin's line under a misconfigured feature.
 	FeatureNeedsSetupText = "Something it needs is missing. Its ⓘ says what."
 	// FeatureLearnMoreText is each row's docs link.

@@ -298,7 +298,7 @@ func TestTheMintPageOffersCreateAgents(t *testing.T) {
 	s.registerAll(mux)
 	page := tokenPageDo(t, mux, s, http.MethodGet, "").Body.String()
 	for _, want := range []string{
-		`<input type="radio" name="scope" value="agent-create" class="h-5 w-5">` + "\nStart agents only</label>",
+		`<input type="radio" name="scope" value="agent-create" class="h-5 w-5 shrink-0">` + "\nStart agents only</label>",
 		`data-token-scope="agent-create">Start agents only · <time`,
 		// What the scope reaches is in the page's ⓘ, never its label.
 		"Start agents only: POST /api/agents",
@@ -307,7 +307,7 @@ func TestTheMintPageOffersCreateAgents(t *testing.T) {
 			t.Errorf("the token page does not carry %q", want)
 		}
 	}
-	if strings.Contains(page, `data-token-scope="agent-create">Bar summary only`) {
+	if strings.Contains(page, `data-token-scope="agent-create">Status counts only`) {
 		t.Error("an agent-create token is labelled a bar token")
 	}
 	if rec := tokenPageDo(t, mux, s, http.MethodPost, "name=creator&scope=agent-create"); rec.Code != http.StatusOK {

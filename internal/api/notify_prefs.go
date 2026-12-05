@@ -151,7 +151,7 @@ func notifySwitchHTML(sw notifySwitch, on bool, saved string) string {
 <p class="text-sm font-medium text-fg">` + sw.label + `: <span id="` + sw.id + `-state">` + map[bool]string{true: "On.", false: "Off."}[on] + `</span></p>
 <div class="flex items-center gap-1"><p class="text-sm text-fg2">` + sw.help + `</p>` + notifyExampleSheet(sw) + `</div>
 ` + saved + `<form method="POST" action="` + sw.path + `"><input type="hidden" name="on" value="` + v + `">
-<button type="submit" id="` + sw.id + `-toggle" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">` + button + `: ` + sw.label + `</button></form>
+<button type="submit" id="` + sw.id + `-toggle" aria-label="` + button + `: ` + sw.label + `" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">` + button + `</button></form>
 </div>
 `
 }

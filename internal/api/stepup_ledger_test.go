@@ -59,16 +59,19 @@ var stepUpChannels = map[string]stepUpChannel{
 	"team_plugins_page.go:teamPluginsFresh":               {how: "form", proof: "TestTheTeamPluginsPageConfirmsInPlace"},
 	"team_agents.go:teamAgentGate":                        {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator"},
 	"mirror.go:handleMirrorTerminalWS":                    {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts"},
-	"mirror_view.go:mirrorSend":                           {how: "script", proof: "e2e/tests/mirror-stepup.spec.ts"},
-	"mirror_ask.go:handleMirrorAskAnswer":                 {how: "script", gap: "no test drives a stale answer on a question card to the dialog (mirror_ask.go's script asks; unproven)"},
-	"send_queue.go:sendQueueGate":                         {how: "script", gap: "no browser test drives a stale queue write to the dialog (send_queue.go's script asks; unproven)"},
-	"send_queue_edit.go:sendQueueEdit":                    {how: "script", gap: "as sendQueueGate"},
-	"send_queue_edit.go:sendQueueEditSave":                {how: "script", gap: "as sendQueueGate"},
-	"send_queue_now.go:sendQueueSendNow":                  {how: "script", gap: "as sendQueueGate"},
-	"send_queue.go:sendQueueDeliver":                      {how: "none"}, // the dispatcher's delivery of a queued row: the row's sign-in, not a person's request
-	"chief_owner_release.go:typerSpeaksForOwner":          {how: "none"}, // whether a typed chat turn speaks for the owner
-	"plugin_handoffs.go:handlePluginHandoffMint":          {how: "none"}, // records stepped_up on the hand-off; refuses nobody
-	"mirror.go:freshForMillis":                            {how: "none"}, // how long the sign-in stays fresh, for the page's dialog
+	// A shared session's page draws its screen with live keys only on a fresh
+	// sign-in; else read-only, and its composer's script asks (mirrorSend).
+	"session_guest.go:handleSharedSession":       {how: "none"},
+	"mirror_view.go:mirrorSend":                  {how: "script", proof: "e2e/tests/mirror-stepup.spec.ts"},
+	"mirror_ask.go:handleMirrorAskAnswer":        {how: "script", gap: "no test drives a stale answer on a question card to the dialog (mirror_ask.go's script asks; unproven)"},
+	"send_queue.go:sendQueueGate":                {how: "script", gap: "no browser test drives a stale queue write to the dialog (send_queue.go's script asks; unproven)"},
+	"send_queue_edit.go:sendQueueEdit":           {how: "script", gap: "as sendQueueGate"},
+	"send_queue_edit.go:sendQueueEditSave":       {how: "script", gap: "as sendQueueGate"},
+	"send_queue_now.go:sendQueueSendNow":         {how: "script", gap: "as sendQueueGate"},
+	"send_queue.go:sendQueueDeliver":             {how: "none"}, // the dispatcher's delivery of a queued row: the row's sign-in, not a person's request
+	"chief_owner_release.go:typerSpeaksForOwner": {how: "none"}, // whether a typed chat turn speaks for the owner
+	"plugin_handoffs.go:handlePluginHandoffMint": {how: "none"}, // records stepped_up on the hand-off; refuses nobody
+	"mirror.go:freshForMillis":                   {how: "none"}, // how long the sign-in stays fresh, for the page's dialog
 
 	// A fleet proposal's card (fleet_cards.go): the chief panel's script reads
 	// the 403 and asks the page's dialog, or loads it (FleetStepUpPath).

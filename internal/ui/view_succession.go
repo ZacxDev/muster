@@ -97,7 +97,7 @@ func SuccessionCard(ref MirrorRef, x *SuccessionView) g.Node {
 	case SuccessionExpired:
 		return line("bg-s1 text-muted", g.Text("Your chief's proposal to continue this session expired: ask it again."))
 	case SuccessionStarting:
-		return line("bg-s1 text-fg2", Span(Class("animate-pulse"), g.Text("A successor is starting"+onHost(x.Host)+"… ")),
+		return line("bg-s1 text-fg2", Span(Class("animate-pulse motion-reduce:animate-none"), g.Text("A successor is starting"+onHost(x.Host)+"… ")),
 			Span(Class("text-muted"), g.Text("This view moves to it when it runs.")))
 	case SuccessionFailed:
 		return line("bg-danger/15 text-fg", g.Text("The successor could not be started: "+x.Refusal))

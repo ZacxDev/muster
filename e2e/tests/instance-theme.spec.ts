@@ -39,7 +39,9 @@ const rootAccent = (page: Page) =>
 
 // A real accent-filled control. toHaveCSS retries, so a colour transition
 // (the kit's --mu-dur-fast) settles before it is read.
-const signOut = (page: Page) => page.locator('form[action="/logout"] button[type="submit"]').first();
+// muster's own primary button on the Account page (Sign out is secondary
+// now; Save branding wears the primary class and shares the theme's gate).
+const signOut = (page: Page) => page.locator('#branding-save');
 
 async function saveTheme(page: Page, preset: string, accent: string, expectUrl: string) {
   await page.goto(origin + '/account#theme');

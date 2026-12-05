@@ -319,6 +319,34 @@ session replied, worked on it, or left it UNANSWERED. Read a session with
 
 `
 
+// chiefSessionNamesSection (gateway) and chiefSessionNamesSectionClaudeCode
+// point the chief at session_rename (internal/api session_rename.go) when its
+// owner asks to rename a session: an operator report had the chief send them
+// to Claude Code's /rename, which muster never reads. Not in the Compose
+// chief's prose: it is not offered the tool (ComposeChiefAllowedMCPTools).
+// Pinned whole in TestTheSessionNamesSectionIsPinnedWhole.
+const chiefSessionNamesSection = `## Session names — muster owns them
+When your owner asks to rename a session, call ` + "`session_rename`" + ` (when your tool list
+has it) with the session and the new name; with no name it re-titles the session
+from its current focus. A message your owner sent from a session's view names that
+session on its ` + "`subject:`" + ` line: "this session" is that one. Never suggest Claude
+Code's ` + "`/rename`" + `: muster does not read it. Tell your owner the old name and the new one.
+Renaming back to the old name sets it as a manual name, like any rename.
+
+`
+
+// chiefSessionNamesSectionClaudeCode is chiefSessionNamesSection with the
+// tool's MCP name.
+const chiefSessionNamesSectionClaudeCode = `## Session names — muster owns them
+When your owner asks to rename a session, call ` + "`mcp__muster__session_rename`" + ` (when your
+tool list has it) with the session and the new name; with no name it re-titles the
+session from its current focus. A message your owner sent from a session's view
+names that session on its ` + "`subject:`" + ` line: "this session" is that one. Never suggest
+Claude Code's ` + "`/rename`" + `: muster does not read it. Tell your owner the old name and the
+new one. Renaming back to the old name sets it as a manual name, like any rename.
+
+`
+
 // chiefCairnSection is concatenated ONLY when the store credential is configured.
 // Every claim in it is FALSE in the state an unconfigured installation runs in,
 // which is why it is a separate constant rather than a conditional sentence.
@@ -697,13 +725,13 @@ func ChiefInstructions(cairn, plugins bool) string {
 	// a single newline and chiefLiveReads on a blank line, hence the two spellings.
 	switch {
 	case cairn && plugins:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefCairnSection + "\n" + chiefPluginSection
 	case cairn:
-		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefCairnSection
+		return chiefIdentity + chiefDurableSurfacesWithCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefCairnSection
 	case plugins:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection + chiefPluginSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection + chiefPluginSection
 	default:
-		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefAskOwnerSection
+		return chiefIdentity + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSection + chiefSessionNamesSection + chiefAskOwnerSection
 	}
 }
 
@@ -921,7 +949,7 @@ to in this chat.
 // nothing, so with team "" and no sections the prose is byte-identical to the
 // chief's prose before plugin sections existed.
 func ChiefInstructionsClaudeCode(plugins, routing bool, team string, sections []PluginSection) string {
-	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
+	out := chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode
 	if plugins {
 		out += chiefPluginSectionClaudeCode
 	}

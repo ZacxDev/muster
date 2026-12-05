@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/telemetry"
 )
 
@@ -404,7 +405,7 @@ func loggedPath(p string) string {
 	// is written, whatever follows the token.
 	// The app sign-in code (/auth/qr#<code>) rides in the fragment too; a
 	// hand-made /auth/qr/<code> is cut the same way.
-	for _, prefix := range []string{"/auth/claim/", "/invite/", "/auth/reset/", AppSignInPhonePath + "/", pages.SharePrefix} {
+	for _, prefix := range []string{"/auth/claim/", "/invite/", "/auth/reset/", AppSignInPhonePath + "/", pages.SharePrefix, sessionshare.Prefix} {
 		if strings.HasPrefix(p, prefix) {
 			return prefix + "[redacted]"
 		}

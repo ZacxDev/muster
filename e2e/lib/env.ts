@@ -61,6 +61,11 @@ export const overflowPort = port + 16;
 export const stepupMainPort = port + 17;
 export const stepupBrowserPort = port + 18;
 export const stepupGotruePort = Number(process.env.MUSTER_E2E_STEPUP_GOTRUE_PORT ?? port + 19);
+// The full-access session link spec (session-guest.spec.ts): its own
+// gotrue-mode server (machine and browser listeners) and its own GoTrue.
+export const guestMainPort = port + 59;
+export const guestBrowserPort = port + 60;
+export const guestGotruePort = Number(process.env.MUSTER_E2E_GUEST_GOTRUE_PORT ?? port + 61);
 // Passkeys: their own gotrue-mode server and real GoTrue (passkeys ON, RP
 // localhost, origin = this browser port), for the same reason as invites.
 export const passkeysMainPort = port + 20;
@@ -96,6 +101,9 @@ export const pinsPort = port + 36;
 // The mirrored chat spec's own server (the e2eterm binary with the mirror plugin
 // on): notices, bubble clamps, the message index and context usage.
 export const mirrorChatPort = port + 50;
+// The session share links spec's own server (the e2eterm binary with the
+// mirror plugin on): the owner's Share page and a link opened with no account.
+export const sessionSharePort = port + 33;
 // Layout shift (cls.spec.ts): the FULL server (every optional store built) and
 // its connector listener, and a gotrue-mode server's two listeners for the
 // public sign-in pages.

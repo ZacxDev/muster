@@ -385,7 +385,7 @@ func (s *Server) handleAccountTokenRevoke(w http.ResponseWriter, r *http.Request
 // The scopes as the token page names them.
 const (
 	scopeLabelFull         = "Full access"
-	scopeLabelSummary      = "Bar summary only"
+	scopeLabelSummary      = "Status counts only"
 	scopeLabelAgentCreate  = "Start agents only"
 	scopeLabelAccountUsage = "Read Claude usage only"
 	scopeLabelContentSets  = "Content sets only"
@@ -396,7 +396,7 @@ const (
 // reaches is in the page's ⓘ, never a route in a label.
 const (
 	AccessKeysTitle    = "Access keys"
-	AccessKeysLinkText = "Access keys (for apps and scripts)"
+	AccessKeysLinkText = "Access keys"
 	AccessKeysLead     = "An access key lets an app or script act as you. It is shown once."
 )
 
@@ -461,16 +461,16 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
 <fieldset class="flex flex-col gap-1" data-testid="token-scope">
 <legend class="text-sm font-medium text-fg">Access</legend>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeFull + `" checked class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeFull + `" checked class="h-5 w-5 shrink-0">
 ` + scopeLabelFull + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeSummary + `" class="h-5 w-5">
-` + scopeLabelSummary + ` (can read the Attention summary and nothing else)</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAgentCreate + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeSummary + `" class="h-5 w-5 shrink-0">
+` + scopeLabelSummary + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAgentCreate + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelAgentCreate + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5">
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeAccountUsage + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelAccountUsage + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5">
-` + scopeLabelContentSets + ` (creates content sets and binds their media, and nothing else)</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5 shrink-0">
+` + scopeLabelContentSets + `</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",

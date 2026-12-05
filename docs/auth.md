@@ -641,6 +641,174 @@ and managers type into its hosts' sessions, each with their own fresh sign-in
     else: team drafts and charters stay session-only. A person's shares to a team end when they leave it or drop to
   viewer.
 
+## Sharing one session
+
+The owner of a mirrored session can let someone outside muster **watch that
+one session** with a link. How it looks from each side, and what the link
+reaches, is in [mirroring.md](mirroring.md#sharing-a-session); this section is
+what the link is as a credential.
+
+- **A read-only link is a bearer link.** Whoever holds it opens
+  `/w/<token>` with no account and no cookie, and sees that session's screen or
+  transcript, its whole history included, live. Nothing else: no navigation,
+  no composer, no other session, no task, no ask.
+- **The token is 256 random bits, stored as its SHA-256 only** (as a
+  [page's share link](pages.md#share-links)), and shown once, to the owner,
+  when the link is made. The lookup compares the hash in constant time.
+- **The door.** `requireSessionLink` (`internal/api/session_share.go`) looks
+  the token up under the system principal, then admits the request as the
+  session's **owner** through its own door (`authz.ViaSessionLink`), with role
+  **member** and no team memberships whatever the owner is. Every route under
+  `/w/` takes the window from the link, never from the request: a query naming
+  another host, session or window is overwritten. The door opens four routes,
+  all reads (`sessionLinkRoutes`, pinned by
+  `TestTheSessionLinkDoorOpensExactlyItsRoutes`): the page, its transcript
+  stream, its read-only screen and an opened subagent card's steps. Asking the
+  screen for live keys is refused 403.
+- **One answer for a link that does not work.** Unknown, malformed, expired,
+  revoked, or ended (its window closed): the same 404 and body, byte for byte.
+- **Guessing is throttled before the lookup.** Past 30 failed lookups a minute
+  from one client address, the address is answered 429 for the rest of the
+  minute, for every link, live ones included, before the database is asked
+  anything. Behind a proxy set
+  [`MUSTER_TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy),
+  or every holder shares the proxy's address.
+- **A link names one window for good.** It stores the host, the tmux session,
+  the tmux window id **and the host's tmux server** (`"<pid>:<start time>"`,
+  which `muster-mirror` reports with every window list). tmux numbers window
+  ids from `@0` again in a new server, so after a reboot or a tmux restart
+  `@0` is some other window; a link made before it no longer matches and is
+  over. **Sharing needs a `muster-mirror` that reports its tmux server**: the
+  Share page of a window whose computer runs an older one says "This
+  computer's muster-mirror is too old to share a session from" in place of
+  its form, and no link can be made there until it is updated. Rolling a
+  host's `muster-mirror` back to a version that does not report its tmux
+  server ends every live link to that host's windows, for good.
+- **The Share page makes a link to the window it showed.** Its form carries
+  the tmux server the page was drawn under; if the window's host has since
+  restarted tmux, the post makes no link and the page says "This window
+  changed since you opened this page. Open Share again."
+- **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
+  days; nothing else is accepted. The link ends at whichever comes first: its
+  expiry, its revoke, or its **window closing** — its host is online and no
+  longer lists the window, or lists it under another tmux server. The link
+  follows the window, not the conversation in it: a `/clear` or a restart of
+  Claude Code there keeps it. muster records that end on the link, for good;
+  a host that is merely offline ends nothing. The check runs on every lookup,
+  on every open view every 4 seconds, and on **every live link** of the owner
+  whenever one of their hosts connects, changes its window list or drops —
+  whether or not anyone has the link open.
+- **Open views end within 10 seconds.** A view's stream ends at the link's
+  expiry exactly, at once on a revoke (muster runs as one replica), and
+  within a sweep (every 4 seconds) of its window closing. The page then says
+  the link no longer works.
+- **At most 3 open views per link.** A fourth tab is refused (429, "This link
+  is already open in 3 places. Close one of them, then try again."), so a
+  link's holder can never use up the host's own view slots (8 per host) and
+  lock its owner out.
+- **Never the host's name.** What the holder's page and its streams say about
+  the computer — "this computer is not connected", "the connection to this
+  computer dropped" — never names the host.
+- **Audit.** Making, revoking and the first open of a link, and muster
+  recording its end, each write an `audit_log` row
+  (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming
+  `session-share:<id>`, in the same transaction as the change. The first open's
+  row is the owner's (the holder is anonymous), through `session-link`.
+- **A team's session is not shared this way.** The Share page answers 404 for
+  a team host's session (`owner=`).
+- **Served on the browser listener**, beside a page's share links
+  ([architecture.md](architecture.md#the-browser-listener)).
+
+### Full-access links and guest accounts
+
+With GoTrue accounts on (`MUSTER_AUTH_MODE=gotrue`), the Share page also offers
+**Watch and type**: a **full-access** link. It is not a bearer link. It binds to
+the **first account that redeems it**, so every keystroke is one person's. (The
+password mode has one login, the operator's, so it offers read-only links only.)
+
+- **Opening it** shows a join page, never the session. The person either makes a
+  **guest account** there (name, email, password: the GoTrue user is created
+  confirmed and the account and the link's binding are written in one
+  transaction, the way an [invite](#users-roles-and-invites) makes a member,
+  so GoTrue's own sign-up can stay off), or signs in with the account they
+  have and presses **Continue with my account**. A member who redeems one keeps
+  everything they had; the grant attaches to their account.
+- **A second redeemer is refused**: "This link is already in use by someone
+  else." The first account redeeming it again is fine.
+- **A guest account** (`users.kind = 'guest'`, migration 0212) is a person who
+  joined this way. It signs in like anyone, and reaches **only**:
+  - its shared sessions (`/shared`, `/shared/{id}`) and those sessions' own
+    open questions;
+  - the session's own Rendered stream, screen, subagent steps and sends,
+    through the same routes a team member uses (`owner=`), each decided by the
+    team route table's rule (`mirrorTeamRoutes`; its grant arm,
+    `mirrorGrantGate`);
+  - "Confirm it's you".
+
+  Every other route answers **404** to a guest, at every door
+  (`guestRoutes`, pinned by `TestAGuestReachesOnlyItsRoutes`): no tasks, asks,
+  agents, chief, tokens, hosts, plugins, pages, officers, settings or admin, and
+  home goes to their shared sessions. Postgres refuses a guest's insert into
+  `api_tokens`, `devices`, `mirror_tokens`, `agents`, `notes`, `plugins`,
+  `pages` and `session_shares` (a `RESTRICTIVE` policy, `guest_none`), whatever
+  route it came through. A guest is never a team member and never an admin.
+- **What a full-access grant reaches** is decided three times, at the route
+  gate, in the mirror plugin and in Postgres:
+  - the route gate aims the request at the owner's session through the
+    ONE grant on the window the request names — read from where its handler
+    reads it (a send's form body, a stream's query; `grantRequestWindow`) —
+    and refuses a request that names none (404). That grant must be live and
+    its window still the one it was made on: listed by its host, under the
+    same tmux server (`liveGrants`, the same check a read link gets, so a
+    session recreated under the same name is never reached);
+  - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
+    reach exactly the windows it names: never another window of that session,
+    another session on that host, or the session's "active window";
+  - Postgres shows a person their own grants (`session_shares.guest_read`) and
+    the questions raised on a host they hold a live grant on
+    (`attention_asks.guest_read`, `guest_answer`) — **only when the request
+    acts through that grant** (`muster.grant`, which muster sets on the shared
+    session's own page alone: `db.WithShareGrant`). A member who redeemed a
+    link therefore never sees its owner's questions on their own Attention,
+    through the MCP tools, or anywhere else. A question names only its host
+    and conversation, not a window, so this arm is per host; muster narrows it
+    to the conversation the granted window shows now. Postgres has no queue
+    arm: a person's row into someone else's session is refused.
+- **Typing** is the team operator's path: the person's **own** fresh sign-in
+  ("Confirm it's you") in the browser they type from, and a host that runs
+  `-interactive` (on one that does not, the page says they cannot type there
+  but can still watch it and answer its questions: answering needs no
+  `-interactive`, as on the owner's own Attention).
+  Live keys are offered too, on the same terms. A full-access link can be made
+  on **any** window, so whoever holds one can type anything into it, as the
+  owner can; the Share page says so beside the choice and on the link it
+  makes: "Whoever opens this link can type anything into this window on your
+  computer, like you can, until …".
+- **No send queue.** A grant types into its window now or not at all: every
+  `/send-queue` route answers a grant holder **403** (`grantRefusedRoute`,
+  pinned against the team route table by
+  `TestAGrantIsRefusedTheWholeSendQueue`), and a guest 404 (it is not one of
+  `guestRoutes`). So nothing a grant holder sent can be delivered after the
+  link ends.
+- **Questions.** A guest answers only the open questions the shared window's
+  current conversation raised (`attention_ask` from that conversation; after a
+  `/clear` in the window, the new conversation's). The answer goes through the
+  one answer path and records who answered (`answered_by_user`).
+- **The owner sees** each guest by name on the Share page ("<name> joined", "is
+  here now"), and an audit row, as the owner's own, for every guest write:
+  `session.share.guest.send` for each send or confirm (written as it is
+  attempted, naming the route), `session.share.guest.answer` for an answer,
+  and `session.share.guest.preview.handoff` each time muster hands the holder
+  of any link a preview hand-off ([previews.md](previews.md#previews-of-a-shared-session)).
+- **Ending.** A guest's open views and live keys end at once on a revoke, at
+  the expiry, and within 10 seconds of the window closing (the same sweep as a
+  read link's). A grant on a window that has closed — or that its host now
+  lists under another tmux server — is dead; a `/clear` or a Claude Code
+  restart in it is not a close. A grant holds at most 3 open views, as a read
+  link does.
+- **A Share page lists only its owner's links**, even for a person who
+  redeemed someone else's link to a window of the same name.
+
 ## Passkeys
 
 Passkeys are GoTrue's own WebAuthn passkeys, proxied through muster. They are
@@ -1684,7 +1852,7 @@ Two endpoints help with personal tokens:
 
 - **Full access** (the default): every route a personal token reaches, as
   before scopes existed. Every token minted before them is full access.
-- **Bar summary only**: [`GET /api/attention/summary`](attention.md#the-summary-api)
+- **Status counts only** (scope `summary`): [`GET /api/attention/summary`](attention.md#the-summary-api)
   (and `HEAD` on it) and **nothing else**. Every other route a personal token
   reaches answers **403** before it runs: the task, agent and flow APIs, the
   token API, and `GET /api/whoami` too (the summary's own 200, 401 or 403

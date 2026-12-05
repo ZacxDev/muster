@@ -24,6 +24,7 @@ package previewgw
 // proxy (proxy.go).
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -45,6 +46,10 @@ const (
 	// minted only for a valid page token, and expired ones are swept on every
 	// mint; a mint past the bound is refused rather than growing the map.
 	maxEntryCodes = 4096
+	// maxEntryCodesPerShare bounds one session share's unspent entry codes.
+	// A share's codes do not count against its owner's maxEntryCodesPerOwner:
+	// a link's holder cannot take the owner's own.
+	maxEntryCodesPerShare = 8
 	// maxEntryCodesPerOwner bounds one owner's unspent entry codes, so one
 	// owner minting codes cannot fill maxEntryCodes and refuse everyone else.
 	maxEntryCodesPerOwner = 64
@@ -57,6 +62,9 @@ const (
 )
 
 type entryCode struct {
+	// share: the session share the code was minted through (shares.go), 0
+	// for the owner's own: it sets a share cookie, never an owner cookie.
+	share   int64
 	preview string
 	owner   int64
 	expires time.Time
@@ -69,6 +77,11 @@ func codeHash(code string) string {
 
 // mintEntryCode records a one-time code for (preview, owner) and returns it.
 func (g *Gateway) mintEntryCode(preview string, owner int64) (string, error) {
+	return g.mintEntryCodeFor(preview, owner, 0)
+}
+
+// mintEntryCodeFor is mintEntryCode through share (0: the owner's own).
+func (g *Gateway) mintEntryCodeFor(preview string, owner, share int64) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -77,20 +90,23 @@ func (g *Gateway) mintEntryCode(preview string, owner int64) (string, error) {
 	now := g.clock.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	mine := 0
+	mine, shared := 0, 0
 	for h, c := range g.codes {
 		if !now.Before(c.expires) {
 			delete(g.codes, h)
 			continue
 		}
-		if c.owner == owner {
+		switch {
+		case share != 0 && c.share == share:
+			shared++
+		case share == 0 && c.share == 0 && c.owner == owner:
 			mine++
 		}
 	}
-	if len(g.codes) >= maxEntryCodes || mine >= maxEntryCodesPerOwner {
+	if len(g.codes) >= maxEntryCodes || (share == 0 && mine >= maxEntryCodesPerOwner) || (share != 0 && shared >= maxEntryCodesPerShare) {
 		return "", errTooManyCodes
 	}
-	g.codes[codeHash(code)] = entryCode{preview: preview, owner: owner, expires: now.Add(EntryCodeTTL)}
+	g.codes[codeHash(code)] = entryCode{preview: preview, owner: owner, share: share, expires: now.Add(EntryCodeTTL)}
 	return code, nil
 }
 
@@ -99,8 +115,16 @@ func (g *Gateway) mintEntryCode(preview string, owner int64) (string, error) {
 // minted for exactly that preview, and the preview must still be open and
 // that owner's, with the owner still served.
 func (g *Gateway) spendEntryCode(code, preview string) (int64, bool) {
+	owner, share, ok := g.spendEntryCodeShare(code, preview)
+	return owner, ok && share == 0
+}
+
+// spendEntryCodeShare is spendEntryCode answering the code's share too (0 for
+// the owner's own); a share's code admits only while the share is live and
+// names the preview's window.
+func (g *Gateway) spendEntryCodeShare(code, preview string) (int64, int64, bool) {
 	if code == "" || len(code) > 128 {
-		return 0, false
+		return 0, 0, false
 	}
 	now := g.clock.Now()
 	g.mu.Lock()
@@ -109,13 +133,19 @@ func (g *Gateway) spendEntryCode(code, preview string) (int64, bool) {
 	c, ok := g.codes[h]
 	delete(g.codes, h)
 	if !ok || !now.Before(c.expires) || c.preview != preview {
-		return 0, false
+		return 0, 0, false
 	}
 	p, ok := g.previews[preview]
 	if !ok || p.OwnerID != c.owner || !g.liveOwnerLocked(c.owner) {
-		return 0, false
+		return 0, 0, false
 	}
-	return c.owner, true
+	if c.share != 0 {
+		s, live := g.liveShareLocked(c.share, now)
+		if !live || s.owner != c.owner || s.host != p.Host || s.window != p.Window {
+			return 0, 0, false
+		}
+	}
+	return c.owner, c.share, true
 }
 
 // previewIDOf is the preview id a Host names (p-<id>.<zone>), or "".
@@ -213,6 +243,12 @@ func (g *Gateway) previewHandler(id string) http.Handler {
 			return
 		}
 		exp, admitted := g.ownerAdmitted(r, id, owner)
+		var cut context.Context
+		if !admitted {
+			// A session share's holder (shares.go): its own cookie, its share
+			// live, on its share's window.
+			exp, cut, admitted = g.shareAdmitted(r, id, owner)
+		}
 		if r.URL.Path == checkPath {
 			if !admitted {
 				g.renderCode(w, http.StatusForbidden, codeFrameBlocked)
@@ -225,7 +261,7 @@ func (g *Gateway) previewHandler(id string) http.Handler {
 			g.renderCode(w, http.StatusForbidden, codeSessionExpired)
 			return
 		}
-		g.serveAdmitted(w, r, id, exp)
+		g.serveAdmitted(w, r, id, exp, cut)
 	})
 }
 
@@ -237,9 +273,14 @@ func (g *Gateway) enterPreview(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	who, ok := g.spendEntryCode(r.URL.Query().Get("g"), id)
+	who, share, ok := g.spendEntryCodeShare(r.URL.Query().Get("g"), id)
 	if !ok {
 		g.renderCode(w, http.StatusForbidden, codeEntryUsed)
+		return
+	}
+	if share != 0 {
+		// 🔴 A SHARE'S CODE SETS A SHARE COOKIE, NEVER AN OWNER COOKIE.
+		g.enterShare(w, r, id, who, share)
 		return
 	}
 	ttl := g.ownerCookieTTL(who)
@@ -252,6 +293,36 @@ func (g *Gateway) enterPreview(w http.ResponseWriter, r *http.Request, id string
 	http.SetCookie(w, ownerCookieHeader(v, r.Header.Get("Sec-Fetch-Dest"), ttl))
 	http.Redirect(w, r, checkPath, http.StatusSeeOther)
 }
+
+// enterShare sets share's cookie for preview id of owner — expiring with the
+// share at the latest, and at ShareCookieTTL otherwise — and continues to the
+// app.
+func (g *Gateway) enterShare(w http.ResponseWriter, r *http.Request, id string, owner, share int64) {
+	now := g.clock.Now()
+	g.mu.Lock()
+	s, ok := g.liveShareLocked(share, now)
+	exp := now.Add(ShareCookieTTL)
+	if ok && s.expires.Before(exp) {
+		exp = s.expires
+	}
+	g.mu.Unlock()
+	if !ok {
+		g.renderCode(w, http.StatusForbidden, codeEntryUsed)
+		return
+	}
+	v, err := g.sign.mintShareCookie(shareClaim{Preview: id, Owner: owner, Share: share, Expires: exp.Unix()})
+	if err != nil {
+		g.m.refused(codeInternal)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.SetCookie(w, shareCookieHeader(v, r.Header.Get("Sec-Fetch-Dest"), exp.Sub(now)))
+	http.Redirect(w, r, checkPath, http.StatusSeeOther)
+}
+
+// ShareCookieTTL is the longest a share cookie lasts (renewed by a fresh
+// hand-off from the share's page): never past its share's expiry.
+const ShareCookieTTL = time.Hour
 
 // ownerCookieTTL is how long owner's cookie lasts: TeamOwnerCookieTTL when
 // muster's /self names the owner a team (a live token's owner_kind), else

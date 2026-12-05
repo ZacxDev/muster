@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/jackc/pgx/v5"
+
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -38,6 +40,12 @@ type AccountStore interface {
 	OpenInvite(ctx context.Context, tokenHash []byte) (users.Invite, error)
 	RedeemInvite(ctx context.Context, tokenHash []byte, email, displayName string,
 		create func(context.Context) (string, error), undo func(sub string)) (users.User, error)
+	// CreateGuest makes a guest account through a full-access session link
+	// (session_guest.go handleSharedJoin), bind binding the link in the same
+	// transaction.
+	CreateGuest(ctx context.Context, email, displayName string,
+		create func(context.Context) (string, error), undo func(sub string),
+		bind func(ctx context.Context, tx pgx.Tx, uid int64) error) (users.User, error)
 	ListUsers(ctx context.Context) ([]users.User, error)
 	SetDisabledAs(ctx context.Context, by *users.Actor, id int64, disabled bool) (users.User, error)
 	ResetCredentials(ctx context.Context, id int64) (time.Time, error)
@@ -171,7 +179,7 @@ func pathID(r *http.Request) (int64, bool) {
 // --- layout -------------------------------------------------------------------
 
 const (
-	adminCard   = `flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-4 py-6 ring-1 ring-line`
+	adminCard   = `flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line`
 	adminInput  = `min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus`
 	adminButton = `press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90`
 	adminQuiet  = `press min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge`

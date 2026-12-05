@@ -35,6 +35,7 @@ var ownedAfter0127 = []string{
 	"plugin_content_sets", "plugin_content_entries", // 0199
 	"officer_task_handoffs",                         // 0208
 	"plugin_readbacks",                              // 0210
+	"session_shares",                                // 0211
 }
 
 // sharedAfter0127 is every share-class table a migration AFTER 0127 shares

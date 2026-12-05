@@ -1356,14 +1356,21 @@ func typedByArg(m ChatMessage) any {
 // sweep reads it for the owner's Chief chat (docs/design/session-state.md,
 // step 3b-1); a caller that must vouch for the whole window asks for one more
 // than it shows and treats a full page as a partial read.
-func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, since time.Time, limit int) ([]ChatMessage, error) {
+//
+// 🔴 SCOPED TO ONE SESSION: a row typed on a session's view (about, migration
+// 0098) is returned only when about is that session's key; a row with no
+// about (typed in the Chief chat itself) is returned for every session. The
+// filter is in the SQL, before the LIMIT, so lines typed about OTHER sessions
+// can never fill the page and push this session's lines out of it.
+func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, about string, since time.Time, limit int) ([]ChatMessage, error) {
 	if limit <= 0 || by <= 0 {
 		return []ChatMessage{}, nil
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+chatMessageCols+` FROM chat_messages
 		WHERE agent_id = $1 AND typed_by = $2 AND role = 'user' AND kind = 'text' AND created_at >= $3
-		ORDER BY id DESC LIMIT $4`, agentID, by, since, limit)
+			AND coalesce(about, '') IN ('', $5)
+		ORDER BY id DESC LIMIT $4`, agentID, by, since, limit, about)
 	if err != nil {
 		return nil, err
 	}

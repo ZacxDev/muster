@@ -89,7 +89,7 @@ for (const size of sizes) {
       await expect(step(5)).toBeVisible();
       await expect(step(5).locator('input[name=cap]:checked')).toHaveCount(0);
       await next.click();
-      // 6. Review: the answers, and Start in Shadow chosen.
+      // 6. Review: the answers, and Trial run chosen.
       await expect(step(6)).toBeVisible();
       await expect(page.locator('#wizard-review')).toContainText(name);
       await expect(page.locator('#wizard-review')).toContainText('Only when you give it work');

@@ -108,7 +108,7 @@ test('history: a run of calls is one row; text and a single call stay where they
   // A closed group hides its rows — and still says one of them failed.
   await expect(g3).not.toHaveAttribute('open', '');
   await expect(g3.locator('[data-tool-row]').first()).toBeHidden();
-  await expect(g3.locator(':scope > summary [data-tool-group-status]')).toHaveText('✗');
+  await expect(g3.locator(':scope > summary [data-tool-group-status]')).toHaveText('✗ 1 failed');
 
   // Open: the rows appear, with the opening animation.
   await g3.locator(':scope > summary').tap();
@@ -292,6 +292,8 @@ test('live: the streamed turn groups the same way as the history, its count tick
 
   // A live group opens like a persisted one.
   const liveGroup = log.locator('[data-tool-group]').nth(2);
+  // The script's refresh says how many failed, as the server's render does.
+  await expect(liveGroup.locator(':scope > summary [data-tool-group-status]')).toHaveText('✗ 1 failed');
   await liveGroup.locator(':scope > summary').tap();
   await expect(liveGroup.locator('[data-tool-row]').first()).toBeVisible();
 

@@ -286,6 +286,18 @@ func officerStatus(v declaredOfficerView) string {
 	return "live"
 }
 
+// officerModeWord is an officer mode in the words the pages use: shadow is
+// "Trial run" (statusChip's badge), live is "Live"; anything else as stored.
+func officerModeWord(mode string) string {
+	switch mode {
+	case "shadow":
+		return "Trial run"
+	case "live":
+		return "Live"
+	}
+	return mode
+}
+
 // statusChip is status drawn as a chip, with the words a person reads.
 func statusChip(status string) string {
 	label, tone := status, "bg-s2 text-fg2"
@@ -293,7 +305,7 @@ func statusChip(status string) string {
 	case "live":
 		label, tone = "Live", "bg-st-running-bg text-st-running-fg"
 	case "shadow":
-		label, tone = "Shadow", "bg-st-review-bg text-st-review-fg"
+		label, tone = "Trial run", "bg-st-review-bg text-st-review-fg"
 	case "paused":
 		label, tone = "Paused", "bg-s2 text-fg2"
 	case "misconfigured":
@@ -326,6 +338,9 @@ func whereItRuns(v declaredOfficerView) string {
 	return on
 }
 
+// plainWherePod is plainWhere's words for an officer on muster's own servers.
+const plainWherePod = "on muster's own servers"
+
 // plainWhere is where an officer runs, in a person's words (no runtime
 // names): on a named machine, on muster's own servers, wherever muster can,
 // or nowhere yet. whereItRuns is the technical line, behind the head's ⓘ.
@@ -336,7 +351,7 @@ func plainWhere(v declaredOfficerView) string {
 	}
 	switch on {
 	case officers.RuntimePod:
-		return "on muster's own servers"
+		return plainWherePod
 	case officers.RuntimeHost:
 		if host != "" {
 			return "on " + host
@@ -595,8 +610,15 @@ func (s *Server) officerList(ctx context.Context, sc officerScope, list []declar
 		}
 		sheet := officerHeadSheet(v)
 		sheet.ID = "officer-row-" + strconv.FormatInt(sc.Owner, 10) + "-" + strings.NewReplacer(":", "-").Replace(v.ID) + "-info"
-		b.WriteString(`</div><div class="flex items-center gap-1"><span class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>runs ` + html.EscapeString(plainWhere(v)) + `</span>` +
-			ui.InfoSheetHTML(sheet) + `</div>`)
+		// "runs on muster's own servers" is not drawn: it is where most
+		// officers run, and the same line on every row said nothing. The row's
+		// ⓘ still says where it runs; a machine's name stays in the top layer.
+		if where := plainWhere(v); where == plainWherePod {
+			b.WriteString(ui.InfoSheetHTML(sheet) + `</div>`)
+		} else {
+			b.WriteString(`</div><div class="flex items-center gap-1"><span class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>runs ` + html.EscapeString(where) + `</span>` +
+				ui.InfoSheetHTML(sheet) + `</div>`)
+		}
 		// 🔴 NO "LAST PASS" HERE (round 0's D2): the wake loop's memory of its
 		// last pass is per replica and forgotten by a restart, so it is not
 		// drawn until a shared record of passes exists.
@@ -1402,7 +1424,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	if mode != "live" {
 		mode = "shadow"
 	}
-	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="mode" value="shadow"` + checkedIf(mode == "shadow") + ` class="mt-1"><span class="flex flex-col"><span class="text-sm font-semibold text-fg">Start in Shadow</span><span class="text-xs text-fg2">It works its queue, and its escalations are recorded but ask nobody. Watch it, then switch it Live.</span></span></label>
+	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="mode" value="shadow"` + checkedIf(mode == "shadow") + ` class="mt-1"><span class="flex flex-col"><span class="text-sm font-semibold text-fg">Trial run</span><span class="text-xs text-fg2">It works its queue, and its escalations are recorded but ask nobody. Watch it, then switch it Live.</span></span></label>
 <label class="flex items-start gap-2"><input type="radio" name="mode" value="live"` + checkedIf(mode == "live") + ` class="mt-1"><span class="flex flex-col"><span class="text-sm font-semibold text-fg">Live</span><span class="text-xs text-fg2">Its escalations ask you (and whoever you chose) at once.</span></span></label>`)
 	submit := "Create officer"
 	if fp.edit {
@@ -1903,7 +1925,7 @@ func (s *Server) handleOfficerMode(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	mode := r.FormValue("mode")
 	if mode != "live" && mode != "shadow" {
-		s.renderOfficerDetail(w, r, sc, row.Officer, http.StatusBadRequest, "Choose Shadow or Live.")
+		s.renderOfficerDetail(w, r, sc, row.Officer, http.StatusBadRequest, "Choose Trial run or Live.")
 		return
 	}
 	err := s.modeDeclared(ctx, sc.Owner, row.Officer, mode)
@@ -2049,7 +2071,7 @@ var officerNotices = map[string]string{
 	"saved":            "Saved.",
 	"paused":           "Paused: its instances stop and none starts until you resume it.",
 	"resumed":          "Resumed.",
-	"mode-shadow":      "Now in Shadow: its escalations are recorded and ask nobody.",
+	"mode-shadow":      "Now a trial run: its escalations are recorded and ask nobody.",
 	"mode-live":        "Now Live: its escalations ask people.",
 	"queued":           "Queued: it wakes for it within a few seconds.",
 	"already-queued":   "It already has a Run now waiting.",

@@ -564,6 +564,13 @@ func bridgeTerminal(parent context.Context, logger *log.Logger, c *websocket.Con
 			// reason is the closed word the page reports a disconnect by
 			// (mirror.Reason; open_trace.go), beside the words it shows.
 			msg, detail := terminalErrorWords(err, host, setup)
+			if wordsHost(ctx, host) == "" && host != "" {
+				// A session link's holder: "this computer", never its name.
+				msg = MirrorTerminalEndedPlain
+				if mirror.IsAttachRefusal(err) {
+					msg = mirror.PlainWords(err, "")
+				}
+			}
 			_ = terminalWriteJSON(ctx, c, map[string]string{"type": "error", "message": msg, "detail": detail, "reason": mirror.Reason(err)})
 			_ = c.Close(websocket.StatusInternalError, "terminal refused")
 		} else {

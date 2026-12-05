@@ -39,7 +39,7 @@ const (
 const notFoundInner = `<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">` + NotFoundHeading + `</h1>
 <p class="text-sm text-fg2">` + NotFoundBody + `</p>
-<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
+<a href="/" class="inline-flex min-h-[44px] items-center self-start text-sm text-accent underline">Back to muster</a>
 </section>`
 
 // wantsPage reports whether r is a browser loading a page.

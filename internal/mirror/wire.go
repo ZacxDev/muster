@@ -529,6 +529,15 @@ type Msg struct {
 	// most MaxTurnErrorWindows of them. nil when none (turnerror.go).
 	// Backward-compatible both ways, like Windows' TurnError.
 	HostLimit *HostLimit `json:"hostLimit,omitempty"`
+	// TmuxServer (hello, sessions) is the identity of the tmux SERVER the
+	// listing came from, "<pid>:<start time>" (CleanTmuxServer), "" when the
+	// host does not say. 🔴 tmux numbers window ids from @0 again in a new
+	// server (measured on 3.7c after a restart), so a window id names ONE
+	// window only together with this: a session share link is bound to it
+	// (internal/sessionshare), and a host that sends none cannot make one.
+	// Backward-compatible both ways: an older muster ignores it, and an older
+	// host's windows simply cannot be shared.
+	TmuxServer string `json:"tmuxServer,omitempty"`
 	// Window (open, watch, paste) is the tmux window id (Window.ID) the request
 	// is for, within Session. Empty — every request before this field existed,
 	// and every request to a per-session host — is the session's ACTIVE window.

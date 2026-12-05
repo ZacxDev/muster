@@ -341,7 +341,7 @@ func (s *Server) accountThemeSection(r *http.Request) string {
 		accent = strings.ToUpper(c.Accent)
 	}
 	sb.WriteString(`</select>
-<label for="theme-accent" class="mu-label">Accent colour (optional, #RRGGBB; empty uses the preset's)</label>
+<label for="theme-accent" class="mu-label">Accent colour (optional)</label>
 <input id="theme-accent" name="accent" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#RRGGBB" value="` + html.EscapeString(accent) + `" class="mu-input">
 <p class="mu-help">The preview below shows the theme as you change it. Saving checks it for contrast.</p>
 <div id="theme-preview" data-testid="theme-preview" class="mu-card mu-card--raised">

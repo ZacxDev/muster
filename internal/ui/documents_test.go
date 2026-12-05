@@ -165,6 +165,18 @@ var standaloneDocuments = []documentRenderer{
 		},
 	},
 	{
+		// The page a session share link's holder opens: the transcript of a
+		// window with a rendered view, or the screen of one without.
+		fn: "SessionLinkPage", label: "a session share link's page (/w/{token})",
+		render: func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Title: "Fix the login page", Self: "/w/x", ViewWS: "/w/x/ws", SubagentSrc: "/w/x/subagent",
+				Until: time.Date(2000, 1, 2, 3, 4, 0, 0, time.UTC)}).Render(w)
+		},
+		renderEmpty: func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Self: "/w/x", TerminalWS: "/w/x/terminal/ws", Offline: true}).Render(w)
+		},
+	},
+	{
 		// The send queue's Retry of a message that may already have been sent,
 		// asked once when the browser posted it with no script.
 		fn: "SendQueueRetryConfirmPage", label: "the send queue's retry confirm page (no script)",

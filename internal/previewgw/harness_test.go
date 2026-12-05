@@ -47,6 +47,54 @@ type fakeMuster struct {
 	handoffs map[string]fakeHandoff // code → minted for
 	calls    atomic.Int64
 	redeems  atomic.Int64
+	// deadShares are the session shares the fake answers not live;
+	// shareChecks every share check it was sent (shares.go).
+	deadShares       map[int64]bool
+	shareChecks      []ShareCheck
+	shareCheckBodies []string
+}
+
+// shareHandoff mints a code for token as muster's session share hand-off
+// would: (owner, host, window), through share id with role, expiring at exp.
+func (f *fakeMuster) shareHandoff(token string, owner int64, host, session, window string, id int64, role string, exp time.Time) string {
+	code := f.handoff(token, owner, host, session, window)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handoffs[code].body["share"] = map[string]any{"id": id, "role": role, "expires_at": exp.UTC().Format(time.RFC3339)}
+	f.handoffs[code].body["purpose"] = PurposeShareView
+	return code
+}
+
+// setPurpose rewrites code's purpose (a malformed muster, or an older one).
+func (f *fakeMuster) setPurpose(code, purpose string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handoffs[code].body["purpose"] = purpose
+}
+
+// killShare makes the fake answer share id not live from now on.
+func (f *fakeMuster) killShare(id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deadShares[id] = true
+}
+
+func (f *fakeMuster) checkShares(w http.ResponseWriter, r *http.Request) {
+	var in ShareCheck
+	raw, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(raw, &in)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shareChecks = append(f.shareChecks, in)
+	f.shareCheckBodies = append(f.shareCheckBodies, string(raw))
+	live := []int64{}
+	for _, id := range in.Shares {
+		if !f.deadShares[id] {
+			live = append(live, id)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"live": live})
 }
 
 type fakeHandoff struct {
@@ -98,10 +146,14 @@ type fakeSelf struct {
 }
 
 func newFakeMuster(t *testing.T) *fakeMuster {
-	f := &fakeMuster{by: map[string]fakeSelf{}, handoffs: map[string]fakeHandoff{}}
+	f := &fakeMuster{by: map[string]fakeSelf{}, handoffs: map[string]fakeHandoff{}, deadShares: map[int64]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/plugin/v1/handoffs/redeem" && r.Method == http.MethodPost {
 			f.redeem(w, r)
+			return
+		}
+		if r.URL.Path == "/plugin/v1/shares/check" && r.Method == http.MethodPost {
+			f.checkShares(w, r)
 			return
 		}
 		if r.URL.Path != "/plugin/v1/self" || r.Method != http.MethodGet {

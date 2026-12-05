@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -181,9 +182,11 @@ func (s *Server) chiefToggleAvailable(owner int64, list []agents.Agent) bool {
 func (s *Server) accountChiefSection(r *http.Request) string {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
-	const head = `<section id="chief" data-testid="chief-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	head := `<section id="chief" data-testid="chief-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Chief</h2>
-<p class="text-sm text-fg2">Optional. The chief is an agent that reports on and manages the rest of your agents: plugin messages and your sessions' questions go to it, and home opens its chat. Off, nothing is sent to it and it is hidden; its history is kept.</p>
+<div class="flex items-center gap-1"><p class="text-sm text-fg2">Optional: an agent that reports on and manages your other agents.</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "chief-about", Label: "What the chief does", Heading: "What the chief does",
+			Lead: "Plugin messages and your sessions' questions go to it, and home opens its chat. Off, nothing is sent to it and it is hidden; its history is kept.", Inline: true}) + `</div>
 `
 	state := func(id, text string) string {
 		return `<p id="chief-state" data-state="` + id + `" class="text-sm text-fg">` + text + `</p>

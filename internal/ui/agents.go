@@ -495,7 +495,7 @@ const (
 // list (and inside the dropdown) until the real options load.
 func comboboxSkeleton() g.Node {
 	bar := func(w string) g.Node {
-		return Li(Class("px-3 py-2"), Div(Class("h-3 "+w+" animate-pulse rounded bg-s3/60")))
+		return Li(Class("px-3 py-2"), Div(Class("h-3 "+w+" animate-pulse motion-reduce:animate-none rounded bg-s3/60")))
 	}
 	return g.Group{bar("w-3/4"), bar("w-1/2"), bar("w-2/3")}
 }

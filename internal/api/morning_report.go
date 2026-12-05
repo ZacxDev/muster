@@ -670,17 +670,18 @@ func (s *Server) askExpiries(ctx context.Context) map[int64]time.Time {
 // clockText is t's wall-clock time as the report says it ("8:00 AM").
 func clockText(t time.Time) string { return t.Format("3:04 PM") }
 
-// chiefUsageText is the chief's line: "Your chief worked 1h 12m over 34
-// turns." — or that it did not.
+// chiefUsageText is the chief's line: "Your chief worked 1h 12m and replied
+// 34 times." — or that it did not. A turn is one reply (the Usage page counts
+// them as "chief replies").
 func chiefUsageText(c morning.ChiefUsage) string {
 	if c.Turns == 0 {
 		return "Your chief did no work overnight."
 	}
-	turns := "1 turn"
+	replied := "replied once"
 	if c.Turns != 1 {
-		turns = strconv.FormatInt(c.Turns, 10) + " turns"
+		replied = "replied " + strconv.FormatInt(c.Turns, 10) + " times"
 	}
-	return "Your chief worked " + askDuration(c.Busy) + " over " + turns + "."
+	return "Your chief worked " + askDuration(c.Busy) + " and " + replied + "."
 }
 
 // planUsageText is the n-th Claude plan's line: its latest reading and when it
@@ -693,7 +694,7 @@ func planUsageText(n int, a morning.PlanAccount, loc *time.Location) string {
 		}
 		return strconv.Itoa(int(*p+0.5)) + "% used"
 	}
-	t := "Claude plan " + strconv.Itoa(n) + ": this 5-hour period " + pct(a.FiveHour) + ", this week " + pct(a.Week)
+	t := "Claude plan " + strconv.Itoa(n) + ": short-term limit " + pct(a.FiveHour) + ", weekly limit " + pct(a.Week)
 	if a.ReadAt.IsZero() {
 		return t + " (not read yet)."
 	}

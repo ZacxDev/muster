@@ -40,6 +40,7 @@ import (
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -132,6 +133,8 @@ func fullyWiredServer(t *testing.T) *Server {
 		Flows:     stubFlows{},
 		// Shareable pages: registration must not branch on the store.
 		Pages: stubPages{},
+		// Session share links: registration must not branch on the store.
+		SessionShares: stubSessionShares{},
 		// NON-ZERO, for AgentNamespacePrefix\'s reason.
 		PagesUploadBytes:  1 << 20,
 		Plugins:           stubPlugins{},
@@ -221,6 +224,9 @@ type stubFlows struct{ flows.Store }
 
 // stubPages satisfies pages.Store for registration only; any method call panics.
 type stubPages struct{ pages.Store }
+
+// stubSessionShares satisfies sessionshare.Store for registration only.
+type stubSessionShares struct{ sessionshare.Store }
 
 // stubPlugins satisfies plugins.Store for registration only; any method call panics.
 type stubPlugins struct{ plugins.Store }
