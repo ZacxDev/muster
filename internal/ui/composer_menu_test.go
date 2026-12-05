@@ -143,7 +143,6 @@ func TestSendIsAPaperPlane(t *testing.T) {
 	pages := map[string][2]string{
 		"plain (no queue)":  {renderedView(t, nil, true), "mv-send"},
 		"split (queue)":     {renderedView(t, &ComposerQueue{Src: SendQueuePath + "?host=host-a"}, true), "mv-send"},
-		"read-only":         {renderedView(t, &ComposerQueue{Src: SendQueuePath}, false), "mv-send"},
 		"agent chat page":   {renderString(t, agentChatPane(agent)), "chat-send"},
 		"agent chief panel": {renderString(t, agentChatPane(panel)), "chat-send"},
 	}

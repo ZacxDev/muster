@@ -15,10 +15,18 @@ import (
 // detail (a flag, what to restart) is an admin's: anyone else's sheet says to
 // ask their admin.
 
-// MirrorReadOnlyNote is what a view-only host's composer says instead of
-// accepting text, naming the host: mirror.ViewOnlyWords, the words its
-// refusal says too.
+// MirrorReadOnlyNote is what a view-only host's refusal says, naming the
+// host: mirror.ViewOnlyWords. An ask card that cannot be answered says it
+// (mirror_ask.go); a composer does not (MirrorViewOnlyComposerNote).
 func MirrorReadOnlyNote(host string) string { return mirror.ViewOnlyWords(host) }
+
+// MirrorViewOnlyComposerNote is what a view-only host's composer says under
+// its disabled box, on the Rendered and Terminal views alike. 🔴 IT NAMES NO
+// COMPUTER (operator decision): the header's "On <computer>" pill already
+// names it, and the raw name said a second time in the footer was noise. The
+// name is the composer's ⓘ's (HostSettingSheet), where it says which computer
+// has typing turned off.
+const MirrorViewOnlyComposerNote = "View only. You can't type here."
 
 // MirrorReadOnlyPlaceholder is a view-only host's disabled message box.
 const MirrorReadOnlyPlaceholder = "View only"
@@ -26,17 +34,24 @@ const MirrorReadOnlyPlaceholder = "View only"
 // HostSettingSheet is THE ⓘ of a host SETUP detail: the muster-mirror setting
 // (setting, e.g. "-interactive") that would let a person do what the plain
 // note beside it says they cannot — type into the computer, or (reply) reply
-// to its opencode sessions. admin: the viewer may see setup details
-// (Features.Setup); anyone else's sheet is Withheld ("Ask your admin…") and
-// carries no setting. id is the sheet's element id, unique in its document.
-func HostSettingSheet(id, setting string, reply, admin bool) InfoSheet {
-	what, off := "typing", "Typing from muster is turned off on this computer."
+// to its opencode sessions. host is the computer's name as muster knows it
+// ("" = "this computer"): the sheet names it, because the note beside it
+// does not (MirrorViewOnlyComposerNote). admin: the viewer may see setup
+// details (Features.Setup); anyone else's sheet is Withheld ("Ask your
+// admin…") and carries no setting. id is the sheet's element id, unique in
+// its document.
+func HostSettingSheet(id, host, setting string, reply, admin bool) InfoSheet {
+	where := "this computer"
+	if host != "" {
+		where = host
+	}
+	what, off := "typing", "Typing from muster is turned off on "+where+"."
 	if reply {
-		what, off = "replying", "Replying to opencode from muster is turned off on this computer."
+		what, off = "replying", "Replying to opencode from muster is turned off on "+where+"."
 	}
 	s := InfoSheet{
 		ID: id, Label: "How to turn on " + what, Heading: "Turn on " + what,
-		Lead:   "To allow it, restart this computer's muster-mirror with this setting:",
+		Lead:   off + " To allow it, restart its muster-mirror with this setting:",
 		Code:   setting,
 		Inline: true,
 	}

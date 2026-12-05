@@ -150,7 +150,7 @@ func TestNoTopLayerOfASessionPageSpellsAHostMessage(t *testing.T) {
 		// It says why, in words, and the ⓘ beside it holds the setting: the
 		// viewer is the password operator, an admin (a member's is withheld:
 		// ui's TestAViewOnlyNotesInfoShowsAnAdminTheSettingAndOthersAskYourAdmin).
-		if !strings.Contains(body, html.EscapeString(ui.MirrorReadOnlyNote("ws"))) {
+		if !strings.Contains(body, html.EscapeString(ui.MirrorViewOnlyComposerNote)) {
 			t.Errorf("%s: the composer does not say the computer is view-only", name)
 		}
 		note := body[strings.Index(body, `id="mv-readonly"`):]

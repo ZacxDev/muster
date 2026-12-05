@@ -54,9 +54,10 @@ func TestAnOlderMirrorDrawsTheComposerDisabledWhereItCannotPaste(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, oldMirror: true, v2: &fakeMirrorV2{}}
 	s, ts := viewServer(t, fm)
 	_, chief := mirrorGet(t, s, ts, ui.MirrorTerminalPath("ws", "chief"))
+	// Disabled, and with no Send: nothing can be sent (ui's composerCannotSend).
 	input, send := tagOf(chief, "mv-input"), tagOf(chief, "mv-send")
-	if !disabledAttr.MatchString(input) || !disabledAttr.MatchString(send) {
-		t.Fatalf("an older mirror's non-Claude session: the composer is not disabled: %s / %s", input, send)
+	if input == "" || !disabledAttr.MatchString(input) || send != "" {
+		t.Fatalf("an older mirror's non-Claude session: the composer is not disabled, or draws a Send: %s / %s", input, send)
 	}
 	// Plain words and an ⓘ (the exact refusal is its detail, for an admin).
 	if !strings.Contains(chief, "ws needs a muster update before muster can send into this session.") ||
