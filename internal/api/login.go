@@ -514,6 +514,10 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // signed in. This is the ONE place that decides it, for every nav writer: a
 // guest reaches one today through renderNotice (a refused redeem, a failed
 // list), and any later guest page that writes through here is bare too.
+// Bare means writeAuthDocument: the stylesheet and the snippets every sign-in
+// page carries (theme, server hand-off), and NONE of the app's page scripts
+// or its info sheet; opts (an app, a layout) are dropped. A guest page that
+// needs those must use its own writer, not this one.
 func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code int, title, entry string, secret bool, inner string, opts ...any) {
 	if p, ok := authz.From(r.Context()); ok && p.Guest {
 		writeAuthDocument(w, code, s.uiBrand(r.Context()), title, inner, keepSignedIn)

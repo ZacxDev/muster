@@ -240,17 +240,19 @@ const (
 // teamOfficerConstraints are the constraints a team officer write can break
 // (officer_types and officer_defs: migrations 0118 and 0136), each with the
 // sentence that says what to change. A constraint not named here gets the
-// plain TeamOfficerInvalid.
+// plain TeamOfficerInvalid. Only constraints these routes can break are
+// named: PutType and PutDef upsert ON CONFLICT on officer_types_one_key and
+// officer_defs_one_officer, and derive type_key from the officer id
+// (split_part), so neither unique key nor officer_defs_type_is_the_id ever
+// refuses them. TestATeamOfficerRefusalShowsNoDatabaseText drives every
+// entry through the handler against the real schema.
 var teamOfficerConstraints = map[string]string{
-	"officer_types_one_key":          "An officer type with that key is already on this team.",
 	"officer_types_key_check":        "Use only lower-case letters, numbers and single dashes in the key, at most 54 characters.",
 	"officer_types_name_check":       "Shorten the name to 200 characters or fewer.",
 	"officer_types_charter_check":    "Shorten the charter to 32768 characters or fewer.",
-	"officer_defs_one_officer":       "An officer with that name is already on this team.",
 	"officer_defs_officer_check":     "That officer's name cannot be saved: use lower-case letters, numbers and dashes.",
 	"officer_defs_mode_check":        "Choose Live or Trial run.",
 	"officer_defs_escalate_to_check": "Escalate to holds at most 20 people or teams.",
-	"officer_defs_type_is_the_id":    TeamOfficerDefineTypeFirst,
 	"officer_defs_type_fkey":         TeamOfficerDefineTypeFirst,
 }
 

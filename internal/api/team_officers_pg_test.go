@@ -415,13 +415,15 @@ func TestATeamIsAnEscalationTargetOnlyOnItsOfficersPage(t *testing.T) {
 }
 
 // TestATeamOfficerRefusalShowsNoDatabaseText (a real Postgres): a manager's
-// write the database refuses — a type key its CHECK refuses, a name too long,
-// an officer mode its CHECK refuses — answers 400 with the sentence that says
-// what to change, and the page carries none of the database's words (its
-// message, the constraint's name). This is the constraint NAMES the page's
-// table is keyed by, measured: a name that drifted from the migrations would
-// show the plain fallback here, not the sentence. CONTROL: the same type with
-// a good key lands.
+// write the database refuses — one case per entry of teamOfficerConstraints:
+// a type key, name or charter its CHECKs refuse, an officer id, mode or
+// escalation list its CHECKs refuse, an officer whose type is missing —
+// answers 400 with the sentence that says what to change, and the page carries
+// none of the database's words (its message, the constraint's name). This is
+// the constraint NAMES the page's table is keyed by, measured: a CHECK's name
+// that drifted from the migrations would show the plain fallback here, not the
+// sentence (the foreign key's sentence is also its fallback's, so that case
+// pins the sentence only). CONTROL: the same type with a good key lands.
 //
 // 🔴 RED on the base branch: the page drew "builtin: invalid: new row for
 // relation \"officer_types\" violates check constraint …".
@@ -457,4 +459,19 @@ func TestATeamOfficerRefusalShowsNoDatabaseText(t *testing.T) {
 	}
 	refused("a mode the check refuses", page+"/defs/mk:a", url.Values{"mode": {"sometimes"}},
 		"Choose Live or Trial run.")
+	refused("a charter too long", page+"/types/new", url.Values{"key": {"ch"}, "name": {"Charter"}, "charter": {strings.Repeat("c", 32769)}},
+		"Shorten the charter to 32768 characters or fewer.")
+	// The type (mk) exists, so only the officer id's own CHECK refuses it.
+	refused("an officer id the check refuses", page+"/defs/mk:Bad", url.Values{"mode": {"live"}},
+		"That officer's name cannot be saved: use lower-case letters, numbers and dashes.")
+	// This team itself, 21 times: within reach (escalationRefusal), past the
+	// column's cardinality CHECK.
+	esc := strings.TrimSuffix(strings.Repeat(strconv.FormatInt(team, 10)+",", 21), ",")
+	refused("too many escalations", page+"/defs/mk:a", url.Values{"mode": {"live"}, "escalate_to": {esc}},
+		"Escalate to holds at most 20 people or teams.")
+	// No type zz on the team: the foreign key. Its sentence is also the
+	// builtin.ErrNotFound fallback's, so this pins the sentence, not that the
+	// constraint's name still matches.
+	refused("an officer whose type is missing", page+"/defs/zz:a", url.Values{"mode": {"live"}},
+		TeamOfficerDefineTypeFirst)
 }
