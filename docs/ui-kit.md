@@ -356,7 +356,7 @@ or `MusterKit.icon("mic")`. An icon is decoration (`aria-hidden`): the button's
 | `spark` | a four-point spark: AI accounts (1.1) |
 | `sliders` | three sliders: features and options (1.1) |
 | `grid` | four squares: apps (1.1) |
-| `user` | one person: users (1.1) |
+| `person` | one person: users (1.1) |
 | `mail` | an envelope: invites (1.1) |
 | `palette` | a painter's palette: appearance (1.1) |
 | `monitor` | a computer screen: hosts (1.1) |

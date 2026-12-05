@@ -125,7 +125,7 @@ var settingsRegistry = []SettingsPage{
 	{ID: "account-teams-link", Section: SettingsSectionSetup, Title: "Teams", Description: "Your teams and their notifications.",
 		Words: "team members groups", Href: "/account/teams", Icon: "people", Need: needTeams},
 	{ID: "admin-users-link", Section: SettingsSectionServer, Title: "Users", Description: "Everyone with an account, and their roles.",
-		Words: "admin people accounts roles disable reset", Href: "/admin/users", Icon: "user", Audience: SettingsAdmin, Need: needAccounts},
+		Words: "admin people accounts roles disable reset", Href: "/admin/users", Icon: "person", Audience: SettingsAdmin, Need: needAccounts},
 	{ID: "admin-invites-link", Section: SettingsSectionServer, Title: "Invites", Description: "Make a link for someone new to join.",
 		Words: "admin invite join link new account", Href: "/admin/invites", Icon: "mail", Audience: SettingsAdmin, Need: needAccounts},
 	{ID: "admin-teams-link", Section: SettingsSectionServer, Title: "All teams", Description: "Make teams and choose their managers.",
@@ -358,7 +358,7 @@ func SettingsFilterHTML() string {
 		nodeHTML(IconSVG("search", "h-4 w-4")) + `
 <input id="` + SettingsFilterInputID + `" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Filter settings" aria-describedby="` + SettingsFilterCountID + `" class="min-h-[44px] min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-muted">
 </div>
-<p id="` + SettingsFilterCountID + `" class="sr-only" role="status" aria-live="polite"></p>
+<p id="` + SettingsFilterCountID + `" class="sr-only" aria-live="polite" aria-atomic="true"></p>
 <p id="` + SettingsFilterEmptyID + `" data-settings-out class="mt-3 text-sm text-fg2">No settings match.</p>
 </div>
 <script>` + settingsFilterJS + `</script>`

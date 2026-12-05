@@ -75,7 +75,7 @@ func TestTheSettingsTileIsOneWholeCardLink(t *testing.T) {
 	if strings.Contains(h, "zircon</") || strings.Contains(h, "aria-current") {
 		t.Error("the tile draws its words, or is marked current unasked")
 	}
-	cur := renderString(t, SettingsTileNode(SettingsTile{ID: "tile-q8", Href: "/q8", Icon: "user", Title: "T", Description: "D", Current: true}))
+	cur := renderString(t, SettingsTileNode(SettingsTile{ID: "tile-q8", Href: "/q8", Icon: "person", Title: "T", Description: "D", Current: true}))
 	if !strings.Contains(cur, `aria-current="page"`) || strings.Contains(cur, "data-tile-status") {
 		t.Errorf("a current tile with no state: %s", cur)
 	}

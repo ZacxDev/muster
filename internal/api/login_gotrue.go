@@ -174,13 +174,13 @@ const accountPath = "/account"
 // SignOutEverywhereTokenNote sits beside "Sign out everywhere": that button
 // ends GoTrue sessions only, and a person must not believe it ended their API
 // tokens (accounts PR 6).
-const SignOutEverywhereTokenNote = "Paired phones are signed out too. Access keys are not affected — revoke them under Access keys below."
+const SignOutEverywhereTokenNote = "Paired phones are signed out too. Access keys are not affected — revoke them under Access keys."
 
 // ResetDoneNote is what /account?reset=1 — where a successful password reset
 // lands — says: the reset revoked every personal API token (users.ResetCredentials).
 // ⚠ DISPLAY-ONLY: the query flag is not a fact the server checks, so a
 // hand-typed /account?reset=1 shows it too. It reaches nothing else.
-const ResetDoneNote = "Your password was reset. Your access keys were revoked; create new ones under Access keys below."
+const ResetDoneNote = "Your password was reset. Your access keys were revoked; create new ones under Access keys."
 
 // accountResetDonePath is where a successful reset redirects, before
 // resetDonePath adds what happened to the passkeys.

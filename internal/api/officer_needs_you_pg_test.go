@@ -659,7 +659,7 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 	if top := visibleText(row); strings.Contains(top, declID) || strings.Contains(top, "MUSTER_") {
 		t.Errorf("the list row shows the id or a setting in its top layer:\n%s", top)
 	}
-	if !strings.Contains(row, "officer "+declID) || !strings.Contains(list, "md:max-w-2xl") {
+	if !strings.Contains(row, "officer "+declID) || !strings.Contains(list, ui.NavDocumentColumnClass) {
 		t.Errorf("the list row has no id behind its ⓘ, or the list is not wide")
 	}
 }
