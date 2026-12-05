@@ -319,6 +319,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 						header(feat.Push, feat.Brand),
 						pushStatusMessage(),
 						Main(
+							mainTarget(),
 							// Width comes from contentWidth() — the SAME helper the header
 							// row uses, so the brand and the content edges cannot drift
 							// apart. Only the vertical padding is local to the content

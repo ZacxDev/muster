@@ -394,6 +394,7 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				Div(
 					Class("flex flex-1 flex-col min-h-0 lg:pl-72"),
 					Main(
+						mainTarget(),
 						// pb-3 (not pb-28): the input bar is an IN-FLOW flex child at the
 						// bottom of the chat pane, so #chat-log fills right down to it — no
 						// reserved-space gap between the transcript and the input.

@@ -409,6 +409,7 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 					),
 				),
 				Main(
+					mainTarget(),
 					Class("relative min-h-0 flex-1 overflow-hidden bg-black"),
 					// #term-scroll is the viewport onto the terminal: the size the
 					// page has. It scrolls when the far side is bigger.

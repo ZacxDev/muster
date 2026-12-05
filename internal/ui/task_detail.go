@@ -88,6 +88,7 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 					hx("sse-connect", "/events"),
 					taskDetailHeader(),
 					Main(
+						mainTarget(),
 						// Width comes from contentWidth() — the SAME helper the shell's
 						// content column and header row use. Opening a task is the primary
 						// navigation path off the board, and carrying the pre-#667 measure
