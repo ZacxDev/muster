@@ -357,6 +357,12 @@ const TaskAttachNeedsPersonalToken = "adding a file to a task over the API takes
 	accountTokensPath + "); the shared hook token and agent, plugin, device and session credentials are refused (an agent adds files " +
 	"to its own task with task_attach)"
 
+// requirePersonalTokenToAttach is requirePersonalTokenOnly's door, refusing
+// in this route's own words.
+func (s *Server) requirePersonalTokenToAttach(next http.HandlerFunc) http.HandlerFunc {
+	return s.requirePersonalTokenOnlySaying(TaskAttachNeedsPersonalToken, next)
+}
+
 // handleAPITaskAttachmentAdd is POST /api/tasks/{id}/attachments: the owner's
 // Add file for their own personal token (`muster task attach`). The browser
 // door's reader and checks (readTaskFiles) and writer (addTaskFiles, uncapped
