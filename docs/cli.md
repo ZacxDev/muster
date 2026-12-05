@@ -13,7 +13,7 @@ The verb set is pinned in two places:
 
 | group | verbs |
 |---|---|
-| tasks | `task ls`, `task get`, `task create`, `task comment`, `task status` |
+| tasks | `task ls`, `task get`, `task create`, `task comment`, `task status`, `task attach <id> <file> [--name N]` (add a file to a task as its page's **Add a file** does: [tasks.md](tasks.md#files-on-a-task); needs `MUSTER_TOKEN` to be your own personal API token, `mst_…`: the shared hook token is refused) |
 | an agent's own task | `agent task get`, `agent task comment`, `agent task status` |
 | agents | `agent ls`, `agent messages`, `agent resolve`, `agent rm` (remove an agent; a [host officer instance](officers-builtin.md#officers-in-the-compose-stack-host-sessions)'s left-over row needs no provisioner), `agent create` ([creating an agent without the chief](provisioner.md#creating-an-agent-without-the-chief)), `chief ask`, `chief replace` ([replacing the chief](chief.md#replacing-the-chief-on-another-kind)) |
 | browser flows | `flow enqueue`, `flow ls`, `flow status`, `flow cancel` |
