@@ -70,6 +70,10 @@ type NavOfficer struct {
 	// ID is the officer's id (`<type>:<area>`); Name what it is called ("" is
 	// its id).
 	ID, Name string
+	// Repo is the repository it works on ("owner/name"), "" for none: what
+	// it is for when its id's area says nothing better ("main",
+	// navOfficerArea).
+	Repo string
 	// TeamOwner is the team that owns it, 0 for the viewer's own; Team that
 	// team's name.
 	TeamOwner int64
@@ -170,9 +174,18 @@ func navOfficerName(o NavOfficer) string {
 // navOfficerArea is the row's identity word: what the officer is for, in
 // words (OfficerAreaName, the one reading of an id's area) — "" when its id
 // has no area, or when the name it is drawn under already says it (a name
-// that IS its id, or one that names its area), so nothing is said twice.
+// that IS its id, or one that names its area), so nothing is said twice. An
+// area that says nothing ("main", every first officer's) gives way to the
+// repository the officer works on, by its name; "Main" is said only when
+// there is nothing better.
 func navOfficerArea(o NavOfficer, name string) string {
 	area := OfficerAreaName(o.ID)
+	if strings.EqualFold(area, "main") {
+		repo := strings.TrimSpace(o.Repo)
+		if n := repo[strings.LastIndex(repo, "/")+1:]; n != "" {
+			area = n
+		}
+	}
 	if area == "" {
 		return ""
 	}

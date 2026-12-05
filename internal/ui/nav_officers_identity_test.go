@@ -18,6 +18,10 @@ func TestSameNamedOfficersAreToldApartByWhatTheyAreFor(t *testing.T) {
 		{Key: "named", ID: "scout:docs", Name: "Docs scout", Href: "/officers/scout:docs"},
 		{Key: "bare", ID: "sweeper:night-shift", Href: "/officers/sweeper:night-shift"},
 		{Key: "noarea", ID: "solo", Name: "Solo", Href: "/officers/solo"},
+		// "main" says nothing: the repository it works on says what it is for;
+		// with none, "Main" is all there is.
+		{Key: "mainrepo", ID: "ledger:main", Name: "Ledger Officer", Repo: "example-org/billing-api", Href: "/officers/ledger:main"},
+		{Key: "mainbare", ID: "audit:main", Name: "Audit Officer", Href: "/officers/audit:main"},
 	}
 	root, _ := navOfficersRender(t, nil, offs, "")
 	_, by := navOfficerRows(root)
@@ -29,12 +33,14 @@ func TestSameNamedOfficersAreToldApartByWhatTheyAreFor(t *testing.T) {
 		return ccText(f[0])
 	}
 	for k, want := range map[string]string{
-		"l1":     "Billing eu · Idle",
-		"l2":     "Payroll · asleep · 2 queued",
-		"l3":     "Finance · Vendors · Idle",
-		"named":  "Idle",
-		"bare":   "Idle",
-		"noarea": "Idle",
+		"l1":       "Billing eu · Idle",
+		"l2":       "Payroll · asleep · 2 queued",
+		"l3":       "Finance · Vendors · Idle",
+		"named":    "Idle",
+		"bare":     "Idle",
+		"noarea":   "Idle",
+		"mainrepo": "billing-api · Idle",
+		"mainbare": "Main · Idle",
 	} {
 		if got := facts(k); got != want {
 			t.Errorf("%s: second line %q, want %q", k, got, want)
