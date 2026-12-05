@@ -413,3 +413,48 @@ func TestATeamIsAnEscalationTargetOnlyOnItsOfficersPage(t *testing.T) {
 		t.Errorf("control: A's personal API token naming a person on a team A is in: %d %.300s", code, body)
 	}
 }
+
+// TestATeamOfficerRefusalShowsNoDatabaseText (a real Postgres): a manager's
+// write the database refuses — a type key its CHECK refuses, a name too long,
+// an officer mode its CHECK refuses — answers 400 with the sentence that says
+// what to change, and the page carries none of the database's words (its
+// message, the constraint's name). This is the constraint NAMES the page's
+// table is keyed by, measured: a name that drifted from the migrations would
+// show the plain fallback here, not the sentence. CONTROL: the same type with
+// a good key lands.
+//
+// 🔴 RED on the base branch: the page drew "builtin: invalid: new row for
+// relation \"officer_types\" violates check constraint …".
+func TestATeamOfficerRefusalShowsNoDatabaseText(t *testing.T) {
+	w := newIsoWorld(t)
+	team := w.aTeam
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_defs WHERE owner_id = $1`, team)
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_types WHERE owner_id = $1`, team)
+	})
+	page := "/teams/" + strconv.FormatInt(team, 10) + "/officers"
+	refused := func(what, path string, form url.Values, want string) {
+		t.Helper()
+		rec := w.do(w.h, "POST", path, form.Encode(), cred{sessionUser: w.a.uid})
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadRequest || !strings.Contains(body, want) {
+			t.Errorf("%s: %d, sentence shown %v; want 400 %q\n%.400s", what, rec.Code, strings.Contains(body, want), want, body)
+		}
+		main := mainOf(t, body)
+		for _, raw := range []string{"violates", "constraint", "relation", "builtin:", "officer_types", "officer_defs"} {
+			if strings.Contains(main, raw) {
+				t.Errorf("%s: the page carries the database's %q", what, raw)
+			}
+		}
+	}
+	refused("a key the check refuses", page+"/types/new", url.Values{"key": {"Bad Key"}, "name": {"Marketing"}, "charter": {"c"}},
+		"Use only lower-case letters, numbers and single dashes in the key, at most 54 characters.")
+	refused("a name too long", page+"/types/new", url.Values{"key": {"mk"}, "name": {strings.Repeat("n", 201)}, "charter": {"c"}},
+		"Shorten the name to 200 characters or fewer.")
+	// CONTROL: the same type, well formed, lands.
+	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("control: a good type: %d %.300s", rec.Code, rec.Body.String())
+	}
+	refused("a mode the check refuses", page+"/defs/mk:a", url.Values{"mode": {"sometimes"}},
+		"Choose Live or Trial run.")
+}
