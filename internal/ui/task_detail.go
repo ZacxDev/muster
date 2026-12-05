@@ -87,6 +87,8 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 					hx("hx-ext", "sse"),
 					hx("sse-connect", "/events"),
 					taskDetailHeader(),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// Width comes from contentWidth() — the SAME helper the shell's
 						// content column and header row use. Opening a task is the primary

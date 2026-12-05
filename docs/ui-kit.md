@@ -384,7 +384,7 @@ it.
 
 The tokens in the kit are the server's **theme**: one of muster's presets,
 optionally with the admin's own accent colour. An admin sets it on
-**Account → Theme**; muster's own pages and every plugin that links the kit
+**Account → Server appearance → Theme**; muster's own pages and every plugin that links the kit
 follow it.
 
 | preset | accent |

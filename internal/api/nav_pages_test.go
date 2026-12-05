@@ -30,6 +30,7 @@ var apiNavWriters = []string{
 	"renderAccountPage",            // /account (handleAccountPage, and the Runs on gate's refusal)
 	"handleAppPage",                // /apps/{id}'s one 404 (the page itself is ui.AppPage)
 	"handleFeaturesPage",           // /account/features
+	"handleAppearancePage",         // /account/appearance (the server's name, logo and theme)
 	"renderFeatureOff",             // a route whose feature is off, as a page (always signed in)
 	"handleAccountTeams",           // /account/teams (your teams, each one's notify switch)
 	"handleAccountApps",            // /account/apps (the server's apps, Hide and Show)
@@ -409,6 +410,7 @@ var apiNavSecret = map[string]bool{
 	"renderAccountPage":            false, // sign-out forms only
 	"handleAppPage":                false, // the app page's 404: no secret
 	"handleFeaturesPage":           false, // variable names and states, never a value
+	"handleAppearancePage":         false, // the server's name, logo and theme: no secret
 	"renderFeatureOff":             false, // the feature's plain name; an admin's ⓘ holds variable names, never a value
 	"renderAsksPage":               false, // the queue; the shell beside it has Faro already
 	"renderAskPage":                false, // one ask and its answer box

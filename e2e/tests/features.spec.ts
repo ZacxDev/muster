@@ -159,6 +159,14 @@ test.describe('phone 390×844 touch: the Features page reads plainly', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await rig.login(page);
     await page.goto(origin + '/account/features');
+    // What is off is grouped under a disclosure that starts shut (On first,
+    // open); opening it shows every row in it.
+    const offGroup = page.locator('#features-off');
+    await expect(offGroup).not.toHaveAttribute('open', /.*/);
+    await expect(row(page, 'dictation')).toBeHidden();
+    await expect(page.locator('#features-on section[data-feature]').first()).toBeVisible();
+    await offGroup.locator('summary').click();
+    await expect(offGroup).toHaveAttribute('open', /.*/);
     await expect(row(page, 'dictation')).toBeVisible();
     await shot(page, 'features-admin-list');
     // Nothing a person reads without opening an ⓘ spells setup.

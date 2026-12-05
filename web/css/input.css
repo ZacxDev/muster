@@ -31,6 +31,15 @@
 @layer base {
 
   /*
+   * The skip link's target (internal/ui/skip_link.go) takes focus only so the
+   * next Tab starts inside the page: it is a region, not a control, so it
+   * draws no focus ring of its own.
+   */
+  #main-content:focus {
+    outline: none;
+  }
+
+  /*
    * A status glyph's knock-out strokes (the tick in `complete`, the bar in
    * `warning`) are drawn in the surface the glyph sits on. The default is the
    * card surface; a chip that carries its own fill sets --glyph-knock to it

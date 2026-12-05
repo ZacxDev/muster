@@ -393,6 +393,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// the failure the Body comment above describes.
 				Div(
 					Class("flex flex-1 flex-col min-h-0 lg:pl-72"),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// pb-3 (not pb-28): the input bar is an IN-FLOW flex child at the
 						// bottom of the chat pane, so #chat-log fills right down to it — no

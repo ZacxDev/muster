@@ -347,6 +347,8 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// (hostDetailSlot): the line above is plain.
 					hostDetailSlot("mv-error-info", v.Nav.Feat.Setup),
 				),
+				// The skip link's target (#mv-log keeps its id: the view's scripts).
+				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
 					g.Attr("data-ws", ref.ViewWSPath()),

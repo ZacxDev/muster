@@ -249,7 +249,11 @@ var pwaScriptSrc = staticJS("pwa", `
   // kickoff and an end card's subtitle at phone width. The card arrives after
   // the page settled (the view's own fetch, no htmx swap), so the view's
   // script says so ('muster:layout') and a pill on it moves off.
-  var CONTROLS = 'a[href], button, input, select, textarea, [role=button], [tabindex], [data-proposal]';
+  //
+  // The skip link's target (#main-content, skip_link.go) carries tabindex="-1"
+  // only so the fragment can focus it: it is the page's whole content region,
+  // not a control, and counted as one it left the pill no free spot at all.
+  var CONTROLS = 'a[href], button, input, select, textarea, [role=button], [tabindex]:not(#main-content), [data-proposal]';
   // controlBoxes: the boxes of visible controls (and proposal cards) in the
   // pill's column.
   function controlBoxes(t, pill) {

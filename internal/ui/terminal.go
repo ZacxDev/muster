@@ -408,6 +408,8 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 						g.Text("Reconnect"),
 					),
 				),
+				// The skip link's target (skip_link.go).
+				mainTargetBefore(),
 				Main(
 					Class("relative min-h-0 flex-1 overflow-hidden bg-black"),
 					// #term-scroll is the viewport onto the terminal: the size the

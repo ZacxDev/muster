@@ -718,6 +718,9 @@ export const uiLedgerGMainPort = port + 704;
 export const uiLedgerGBrowserPort = port + 705;
 export const uiLedgerGConnectPort = port + 706;
 export const uiLedgerGotruePort = Number(process.env.MUSTER_E2E_UILEDGER_GOTRUE_PORT ?? port + 707);
+// tests/skip-link.spec.ts: "Skip to content", the first Tab on a page with
+// the sidebar — its own server: +742, clear of the blocks above.
+export const skipLinkPort = port + 742;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

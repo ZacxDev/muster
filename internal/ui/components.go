@@ -318,6 +318,8 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 						roomed("lg:pl-72", feat),
 						header(feat.Push, feat.Brand),
 						pushStatusMessage(),
+						// The skip link's target (skip_link.go).
+						mainTargetBefore(),
 						Main(
 							// Width comes from contentWidth() — the SAME helper the header
 							// row uses, so the brand and the content edges cannot drift
@@ -956,6 +958,8 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 		ID("sidebar-root"),
 		g.Attr("data-open", "false"),
 		g.If(overlay, g.Attr("data-overlay", "")),
+		// The document's first focusable thing (skip_link.go).
+		skipLink(),
 		// Backdrop: fades in when open, click closes.
 		Div(
 			ID("sidebar-backdrop"),

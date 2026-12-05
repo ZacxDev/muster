@@ -177,6 +177,8 @@ func navAppBody(v NavDocumentView) g.Node {
 					H1(Class("min-w-0 flex-1 truncate text-base font-semibold text-fg"), g.Text(a.Heading)),
 				),
 			),
+			// The skip link's target (#app-main keeps its id: app_page.go's script).
+			mainTargetBefore(),
 			Main(
 				g.Attr("data-nav-document", ""),
 				ID("app-main"),
@@ -245,6 +247,8 @@ func navColumnBody(v NavDocumentView) g.Node {
 			// The shell's own header (hamburger + wordmark), without the push
 			// affordances: their script is the shell's, not this page's.
 			header(false, v.Feat.Brand),
+			// The skip link's target (skip_link.go).
+			mainTargetBefore(),
 			Main(
 				g.Attr("data-nav-document", ""),
 				Class(navColumnClass(v)),

@@ -147,7 +147,9 @@ func FeatureHref(id string) string { return FeaturesPagePath + "#" + FeatureShee
 
 // FeaturesSheetJS opens the ⓘ sheet the Features page's address names
 // (FeatureHref), on load and when the address changes, with the sheet's row
-// scrolled into view. Only an element that IS a sheet is opened; a malformed
+// scrolled into view — opening first the shut group (the Off disclosure) the
+// row is in, for a sheet's address or a row's own. Only an element that IS a
+// sheet is opened; a malformed
 // address opens nothing; the hashchange listener is added once per document.
 const FeaturesSheetJS = `(function(){
   function open(){
@@ -155,7 +157,12 @@ const FeaturesSheetJS = `(function(){
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     if (!id) return;
     var el = document.getElementById(id);
-    if (!el || !el.hasAttribute('data-info-sheet') || !el.showPopover) return;
+    if (!el) return;
+    // A row in a shut group (the Off disclosure) is opened first, so the row
+    // the address names — or the row its sheet belongs to — is on screen.
+    var shut = el.closest('details');
+    if (shut && !shut.open) shut.open = true;
+    if (!el.hasAttribute('data-info-sheet') || !el.showPopover) return;
     var row = el.closest('[data-feature]');
     if (row) row.scrollIntoView({block: 'start'});
     if (!el.matches(':popover-open')) el.showPopover();
