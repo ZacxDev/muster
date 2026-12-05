@@ -3,6 +3,7 @@ package ui
 import (
 	"html"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -42,6 +43,15 @@ func PlainWhenHTML(prefix string, t, now time.Time) string {
 		`" data-plain-when-prefix="` + html.EscapeString(prefix) + `">` + html.EscapeString(prefix+PlainWhen(t, now)) + `</time>`
 }
 
+// PlainUntilHTML is "until <t>" in words: PlainWhenHTML's, without the "on"
+// a date takes after other words ("until Dec 5 at 11:06 PM", never "until
+// on Dec 5"). data-plain-when-bare tells plainWhenJS to leave it out too.
+func PlainUntilHTML(t, now time.Time) string {
+	const prefix = "until "
+	return `<time datetime="` + t.UTC().Format(time.RFC3339) + `" data-plain-when="` + strconv.FormatInt(t.UnixMilli(), 10) +
+		`" data-plain-when-prefix="` + prefix + `" data-plain-when-bare="">` + html.EscapeString(prefix+strings.TrimPrefix(PlainWhen(t, now), "on ")) + `</time>`
+}
+
 // PlainWhenTitledHTML is PlainWhenHTML with a tooltip: the exact date and
 // time in the reader's own zone, then extra ("134 KB") when it is not "".
 // The server writes only extra (it knows no zone); plainWhenJS adds the time.
@@ -70,6 +80,7 @@ const plainWhenJS = `
           else if (d.toDateString() === yday.toDateString()) day = 'yesterday';
           else if (d.getFullYear() === now.getFullYear()) day = 'on ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' });
           else day = 'on ' + d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+          if (ts[i].hasAttribute('data-plain-when-bare') && day.indexOf('on ') === 0) day = day.slice(3);
           ts[i].textContent = (ts[i].getAttribute('data-plain-when-prefix') || '') + day + ' at ' + clock;
           if (ts[i].hasAttribute('data-plain-when-title')) {
             var extra = ts[i].getAttribute('data-plain-when-title');

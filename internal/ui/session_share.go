@@ -127,7 +127,7 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 				P(
 					ID("share-note"),
 					Class("border-b border-line px-3 py-2 text-xs text-muted"),
-					g.Text(sessionLinkNoteWords(v.Full)+" "), g.Raw(PlainWhenHTML("until ", v.Until, now)), g.Text("."),
+					g.Text(sessionLinkNoteWords(v.Full)+" "), g.Raw(PlainUntilHTML(v.Until, now)), g.Text("."),
 				),
 				g.If(v.Note != "", P(ID("share-host-note"), Class("border-b border-line px-3 py-2 text-xs text-fg"), g.Text(v.Note))),
 				g.If(v.AsksSrc != "", Div(ID("shared-asks"), g.Attr("data-src", v.AsksSrc), Class("border-b border-line px-3 empty:hidden"))),
@@ -397,9 +397,9 @@ const (
 // HTML (the time is drawn in the reader's zone).
 func SessionShareWords(kind string, until, now time.Time) string {
 	if kind == "full" {
-		return html.EscapeString(SessionShareFullWords+" "+SessionShareFullTypes) + " " + PlainWhenHTML("until ", until, now) + "."
+		return html.EscapeString(SessionShareFullWords+" "+SessionShareFullTypes) + " " + PlainUntilHTML(until, now) + "."
 	}
-	return html.EscapeString(SessionShareReadWords) + " " + PlainWhenHTML("until ", until, now) + "."
+	return html.EscapeString(SessionShareReadWords) + " " + PlainUntilHTML(until, now) + "."
 }
 
 // SessionSharesMain is the owner's Share page's content (internal/api draws it

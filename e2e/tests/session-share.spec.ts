@@ -97,6 +97,22 @@ test('the owner shares a session; someone with no account watches it; Revoke end
   // Nothing of the owner's estate: no navigation, no message box, no menu.
   await expect(sp.locator('#sidebar, #sidebar-open, textarea, #mv-menu-open')).toHaveCount(0);
   await expect(sp.locator('#share-note')).toContainText('You can watch this session until');
+  // The page's own redraw of a day that is not today or yesterday: "until
+  // Dec 5 at …", never "until on Dec 5" — and a time without the flag keeps
+  // its "on". (This link's hour is usually today, so two days out is drawn
+  // here by the same script; an htmx:load redraws every <time>.)
+  const words = await sp.evaluate(() => {
+    const at = String(Date.now() + 2 * 24 * 3600 * 1000);
+    const bare = document.createElement('time');
+    bare.setAttribute('data-plain-when', at); bare.setAttribute('data-plain-when-prefix', 'until '); bare.setAttribute('data-plain-when-bare', '');
+    const plain = document.createElement('time');
+    plain.setAttribute('data-plain-when', at); plain.setAttribute('data-plain-when-prefix', 'expires ');
+    document.body.append(bare, plain);
+    document.dispatchEvent(new Event('htmx:load'));
+    return [bare.textContent, plain.textContent];
+  });
+  expect(words[0]).toMatch(/^until (?!on )\S+ \d+.* at /);
+  expect(words[1]).toMatch(/^expires on \S+ \d+.* at /);
 
   // The owner sees it watched, and revokes it. (A navigation, not a reload:
   // the page that showed the new link was a POST's answer.)

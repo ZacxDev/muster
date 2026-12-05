@@ -313,7 +313,7 @@ func (s *Server) handleSharedList(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	for _, g := range grants {
 		b.WriteString(`<a class="rounded-lg border border-line bg-s1 px-3 py-2 text-sm" data-shared="` + strconv.FormatInt(g.ID, 10) + `" href="` +
-			html.EscapeString(sharedSessionPath(g.ID)) + `">A shared session, ` + ui.PlainWhenHTML("until ", g.ExpiresAt, now) + `</a>`)
+			html.EscapeString(sharedSessionPath(g.ID)) + `">A shared session, ` + ui.PlainUntilHTML(g.ExpiresAt, now) + `</a>`)
 	}
 	b.WriteString(`</div>`)
 	writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Shared with you", b.String(), keepSignedIn)
