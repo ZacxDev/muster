@@ -935,6 +935,8 @@ func draftStatusText(d plugins.Draft) string {
 		return "Replaced by a newer draft, or another reply to this message was sent"
 	case plugins.DraftExpired:
 		return "Expired unsent"
+	case plugins.DraftShadow:
+		return "Would have sent · its officer is in shadow mode, so nothing was sent"
 	}
 	return string(d.Status)
 }

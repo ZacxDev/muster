@@ -204,6 +204,11 @@ type OfficerItem struct {
 // act as ctx's principal, under row-level security.
 type OfficerLink interface {
 	Defined(ctx context.Context, owner int64, officer string) (bool, error)
+	// ShadowTx reports, in tx, whether owner's officer is in shadow mode
+	// NOW: its outbound drafts are recorded as DraftShadow and never
+	// approved, checked, claimed or sent (FileOutbound, claimOne, the
+	// content sets' auto-approval).
+	ShadowTx(ctx context.Context, tx pgx.Tx, owner int64, officer string) (bool, error)
 	// EnqueueTx adds the item, or answers the live item of the same kind and
 	// subject. ErrOfficerUnavailable when the officer is not owner's.
 	EnqueueTx(ctx context.Context, tx pgx.Tx, owner int64, item OfficerItem) (int64, error)
@@ -265,7 +270,14 @@ const (
 	// person was marked do-not-contact, a bot or hostile after it was
 	// approved (claimOne).
 	OutboundContactBlocked OutboundEnd = "contact_blocked"
+	// OutboundShadowed: the claim withheld an approved draft because its
+	// officer is in shadow mode now (claimOne): recorded as DraftShadow.
+	OutboundShadowed OutboundEnd = "shadowed"
 )
+
+// ShadowHeldDetail is the detail of an approved draft held at its claim
+// because its officer is in shadow mode (claimOne).
+const ShadowHeldDetail = "held at its claim: its officer is in shadow mode, so it was not sent (it would have been)"
 
 // outboundEnded is OfficerLink.DraftEndedTx for drafts ds that ended how in
 // tx: those of an officer, while a link is wired.
@@ -837,7 +849,19 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			WHERE owner_id = $1 AND officer = $2 AND status = 'pending'`, ownerID, in.Officer).Scan(&pending); err != nil {
 			return err
 		}
-		if pending >= MaxPendingDraftsPerAgent {
+		// 🔴 AN OFFICER IN SHADOW MODE SENDS NOTHING: its draft is recorded
+		// as DraftShadow — what it would have sent — with no check asked, so
+		// no plugin lists it, no content set approves it, the owner cannot
+		// approve it (not pending) and no claim hands it out. Read in this
+		// transaction, now.
+		shadow := false
+		if s.officers != nil {
+			var err error
+			if shadow, err = s.officers.ShadowTx(ctx, tx, ownerID, in.Officer); err != nil {
+				return err
+			}
+		}
+		if pending >= MaxPendingDraftsPerAgent && !shadow {
 			return fmt.Errorf("%w: %d await your owner (the limit is %d); wait for a decision",
 				ErrTooManyPendingDrafts, pending, MaxPendingDraftsPerAgent)
 		}
@@ -874,7 +898,8 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			}
 			contentEntry = &in.ContentEntry
 		}
-		if in.ItemID != nil {
+		if in.ItemID != nil && !shadow {
+			// (a shadow draft never settles, so its item stays the instance's)
 			// 🔴 THE ITEM WAITS ON THE DRAFT, IN THIS TRANSACTION: the instance
 			// must hold it under a live lease now (checked under the item's row
 			// lock, not before), and it leaves the instance's hands — waiting,
@@ -896,6 +921,11 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 		if err != nil {
 			return err
 		}
+		var checkState any = "awaiting"
+		status := string(DraftPending)
+		if shadow {
+			checkState, status = nil, string(DraftShadow)
+		}
 		var ref any
 		switch in.Target.Kind {
 		case TargetReply, TargetLike:
@@ -914,13 +944,14 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			                                 plugin_id, venue, target_kind, target_ref, media_refs, officer, officer_item_id,
 			                                 because_ref, contact_id, outreach_reason, reply_context,
 			                                 origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project,
-			                                 content_template_id, content_template_vars)
-			VALUES ($1, NULL, $2, $3, $4, now() + make_interval(secs => $5), 'awaiting', now() + make_interval(secs => $5),
+			                                 content_template_id, content_template_vars, status)
+			VALUES ($1, NULL, $2, $3, $4, now() + make_interval(secs => $5), $24::text, CASE WHEN $24::text IS NULL THEN NULL ELSE now() + make_interval(secs => $5) END,
 			        $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), $14, nullif($15, ''), $16::jsonb,
-			        $17, $18, $19, $20, nullif($21, ''), $22, $23::jsonb) RETURNING `+draftCols,
+			        $17, $18, $19, $20, nullif($21, ''), $22, $23::jsonb, $25) RETURNING `+draftCols,
 			ownerID, agentID, cutRunes(agentName, 100), body, DraftTTL.Seconds(),
 			p.ID, in.Venue, in.Target.Kind, ref, media, in.Officer, in.ItemID, in.BecauseRef, reached.Contact, strings.TrimSpace(in.Reason),
-			replyContext, origin[0], origin[1], origin[2], contentEntry, in.Project, contentTemplate, contentTemplateVars))
+			replyContext, origin[0], origin[1], origin[2], contentEntry, in.Project, contentTemplate, contentTemplateVars,
+			checkState, status))
 		if err != nil {
 			return err
 		}
@@ -928,7 +959,7 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 			"outbound": true, "plugin_id": p.ID, "officer": in.Officer, "agent_id": agentID, "venue": in.Venue,
 			"target_kind": in.Target.Kind, "media_refs": media, "item_id": in.ItemID, "because_ref": in.BecauseRef, "contact_id": reached.Contact,
 			"reply_context": in.Context != nil, "content_entry_id": contentEntry, "project": in.Project,
-			"content_template_id": contentTemplate,
+			"content_template_id": contentTemplate, "shadow": shadow,
 		})
 	})
 	if err != nil {

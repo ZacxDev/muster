@@ -109,8 +109,15 @@ restart.
 
 **Trial run** (shadow mode, `mode: shadow`) means its escalations are recorded and ask nobody; it still works
 its queue, and a question it puts to you with `officer_ask_person` still
-reaches you. Watch it, then **Switch to Live**: its escalations then ask you
-(and whoever you picked) at once.
+reaches you. 🔴 **Nothing it drafts goes out**: a post, reply or DM it files
+with `officer_post_draft` is stored with status `shadow` — what it WOULD have
+sent, shown in its Recent activity as *Would have sent (shadow mode)* — and is
+never listed for its plugin's check, never approved by a content set or
+template, never offered for your approval and never claimed. A draft
+approved while it was live is held at its claim if it is back in shadow
+mode by then (status `shadow`, nothing sent). Watch it, then **Switch to
+Live**: its escalations then ask you (and whoever you picked) at once, and
+its drafts follow the ordinary path.
 
 ### Templates
 

@@ -1018,6 +1018,17 @@ func contentEntryForFiling(ctx context.Context, tx pgx.Tx, owner, pluginID int64
 // exactly one wins; consumed_draft_id's UNIQUE and the conditional update are
 // the second and third guards.
 func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) (Draft, string, error) {
+	// 🔴 NEVER FOR AN OFFICER IN SHADOW MODE (read now, in this
+	// transaction): its draft waits for its owner, and its claim holds it.
+	if d.Officer != nil && s.officers != nil {
+		shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
+		if err != nil {
+			return d, "", err
+		}
+		if shadow {
+			return d, "its officer is in shadow mode: a content set approves nothing for it", nil
+		}
+	}
 	if d.ContentTemplateID != nil {
 		return s.autoApproveTemplateTx(ctx, tx, d)
 	}

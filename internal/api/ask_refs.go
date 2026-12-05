@@ -190,6 +190,8 @@ func draftRefState(d plugins.Draft) (string, bool) {
 		return "Replaced by a newer draft — not sent", true
 	case plugins.DraftExpired:
 		return "Expired — not sent", true
+	case plugins.DraftShadow:
+		return "Would have sent — shadow mode, not sent", true
 	}
 	return draftRefStateUnknown, false
 }

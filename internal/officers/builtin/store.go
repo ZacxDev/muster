@@ -177,6 +177,17 @@ func (s *Store) Defined(ctx context.Context, owner int64, officer string) (bool,
 	return ok, err
 }
 
+// ShadowTx reports whether owner's officer is in shadow mode now
+// (officer_defs.mode, the one switch for env and database-declared officers
+// alike), read in tx. An officer owner does not define reads as not shadow:
+// the caller refuses an undefined officer on its own.
+func (s *Store) ShadowTx(ctx context.Context, tx pgx.Tx, owner int64, officer string) (bool, error) {
+	var shadow bool
+	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT mode = 'shadow' FROM officer_defs WHERE owner_id = $1 AND officer = $2), false)`,
+		owner, officer).Scan(&shadow)
+	return shadow, err
+}
+
 // EnqueueTx is Enqueue inside the caller's transaction tx (a plugin message
 // becoming an item, in the transaction that stores the message): the new
 // item's id, or the live item of the same kind and subject. An officer owner

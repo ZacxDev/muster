@@ -16,6 +16,11 @@
 --       and the draft, never by a statement — its set, step and person:
 --       UNIQUE (set_id, contact_id, step), so a set approves each step to a
 --       person at most once. The set's daily cap counts these.
+--   plugin_reply_drafts.status gains 'shadow': an outbound draft of an
+--       officer in shadow mode (filed while it was, or held at its claim
+--       because it is) — what it would have sent; never checked, approved,
+--       claimed or sent. It may carry an approval's time (one held at its
+--       claim was approved) or none.
 --   plugin_reply_drafts.content_template_id, .content_template_vars   the
 --       template an outbound DM was filed from (officer_post_draft's
 --       template) and the slot values it was rendered with; both or neither,
@@ -34,7 +39,11 @@
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image reads none of it.
--- The drafts filed from a template stay, as ordinary outbound drafts):
+-- The drafts filed from a template stay, as ordinary outbound drafts).
+-- Shadow drafts first (an older image knows no such status):
+--   UPDATE public.plugin_reply_drafts SET status = 'expired' WHERE status = 'shadow';
+--   then restore 0016's plugin_reply_drafts_status_check and
+--   plugin_reply_drafts_approved_has_time exactly as 0016 states them;
 --   DROP TRIGGER IF EXISTS content_template_fixed ON public.plugin_reply_drafts;
 --   DROP FUNCTION IF EXISTS public.muster_draft_content_template_fixed();
 --   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_content_template_fkey;
@@ -188,6 +197,21 @@ $$;
 DROP TRIGGER IF EXISTS content_template_fixed ON public.plugin_reply_drafts;
 CREATE TRIGGER content_template_fixed BEFORE UPDATE OF content_template_id, content_template_vars ON public.plugin_reply_drafts
     FOR EACH ROW EXECUTE FUNCTION public.muster_draft_content_template_fixed();
+
+-- The shadow status (see the header): 0016's two status CHECKs, widened by
+-- one value.
+ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_status_check;
+ALTER TABLE public.plugin_reply_drafts ADD CONSTRAINT plugin_reply_drafts_status_check CHECK (status IN
+    ('pending', 'approved', 'rejected', 'superseded', 'sent', 'failed', 'unconfirmed', 'expired', 'shadow'));
+ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_approved_has_time;
+ALTER TABLE public.plugin_reply_drafts ADD CONSTRAINT plugin_reply_drafts_approved_has_time CHECK (
+    (status IN ('approved', 'sent', 'failed', 'unconfirmed') AND approved_at IS NOT NULL)
+    OR (status IN ('pending', 'rejected') AND approved_at IS NULL)
+    OR status IN ('expired', 'superseded', 'shadow'));
+-- a shadow draft is never an outbound draft's message reply
+ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_shadow_outbound;
+ALTER TABLE public.plugin_reply_drafts ADD CONSTRAINT plugin_reply_drafts_shadow_outbound
+    CHECK (status IS DISTINCT FROM 'shadow' OR (message_id IS NULL AND officer IS NOT NULL AND claimed_at IS NULL));
 
 -- (again for --rls-on, which re-applies this body after --rls-off set them to 1)
 ALTER TABLE public.plugin_content_templates     ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;

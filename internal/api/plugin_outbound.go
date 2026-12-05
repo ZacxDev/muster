@@ -61,6 +61,10 @@ func (l officerPluginLink) Defined(ctx context.Context, owner int64, officer str
 	return l.store.Defined(ctx, owner, officer)
 }
 
+func (l officerPluginLink) ShadowTx(ctx context.Context, tx pgx.Tx, owner int64, officer string) (bool, error) {
+	return l.store.ShadowTx(ctx, tx, owner, officer)
+}
+
 func (l officerPluginLink) EnqueueTx(ctx context.Context, tx pgx.Tx, owner int64, it plugins.OfficerItem) (int64, error) {
 	id, err := l.store.EnqueueTx(ctx, tx, owner, builtin.NewItem{Officer: it.Officer, Kind: it.Kind, SubjectKey: it.SubjectKey,
 		Payload: it.Payload}, l.clock())
@@ -559,6 +563,12 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	}
 	s.logger.Printf("officers: %s filed outbound draft %d (%s %s on %s)", a.Name, d.ID, d.Target().Kind, d.VenueText(), in.Plugin)
 	s.draftStatusMoved(o.Owner, d.ID)
+	if d.Status == plugins.DraftShadow {
+		// 🔴 SHADOW MODE: recorded, never checked, approved or sent.
+		return toolJSON(map[string]any{"draft_id": d.ID, "status": d.Status,
+			"note": "your officer is in SHADOW mode: this draft is recorded as what you would have sent, and NOTHING is sent or shown " +
+				"to your owner for approval. Do not say it was sent. An item you named does not wait on it: finish it yourself."})
+	}
 	out := map[string]any{"draft_id": d.ID, "status": d.Status, "check": d.CheckState,
 		"note": "filed, NOT sent: the plugin checks it and uploads its media, then your owner decides. Do not say it was posted."}
 	if n.ItemID != nil {
@@ -654,6 +664,12 @@ func draftEndFor(d plugins.Draft, officer string, how plugins.OutboundEnd, by, d
 		// The person was marked after the approval: the draft is not to be
 		// redrafted either, so the item is finished quietly.
 		e.Ended = "draft " + id + " was withdrawn at its claim, not sent: its person may no longer be contacted."
+		e.Quiet = true
+		return e
+	case plugins.OutboundShadowed:
+		// Its officer is in shadow mode: nothing to redraft, the item is
+		// finished quietly.
+		e.Ended = "draft " + id + " was held at its claim, not sent: its officer is in shadow mode (it would have been sent)."
 		e.Quiet = true
 		return e
 	case "":

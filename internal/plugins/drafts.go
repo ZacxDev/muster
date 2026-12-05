@@ -65,6 +65,10 @@ const (
 	DraftFailed      DraftStatus = "failed"
 	DraftUnconfirmed DraftStatus = "unconfirmed"
 	DraftExpired     DraftStatus = "expired"
+	// DraftShadow: filed by (or, at its claim, held for) an officer in
+	// shadow mode — what it WOULD have sent. Never checked, approved,
+	// claimed or sent (migration 0214).
+	DraftShadow DraftStatus = "shadow"
 )
 
 const (
@@ -1096,7 +1100,7 @@ func (s *PGStore) SentByOfficer(ctx context.Context, owner int64, officer string
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
-		WHERE owner_id = $1 AND officer = $2 AND status = 'sent' AND coalesce(finished_at, created_at) < $3
+		WHERE owner_id = $1 AND officer = $2 AND status IN ('sent', 'shadow') AND coalesce(finished_at, created_at) < $3
 		ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $4`, owner, officer, before, limit)
 	if err != nil {
 		return nil, err
@@ -1566,6 +1570,28 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 		}
 		if err != nil {
 			return err
+		}
+		if d.IsOutbound() && d.Officer != nil && s.officers != nil {
+			// 🔴 THE OFFICER'S MODE IS RE-CHECKED AT THE CLAIM: an officer put
+			// back in shadow mode after this draft was approved sends
+			// nothing — the draft is held as DraftShadow (what it would have
+			// sent), never handed out, and its item settled quietly.
+			shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
+			if err != nil {
+				return err
+			}
+			if shadow {
+				held, err := scanDraft(tx.QueryRow(ctx, `UPDATE plugin_reply_drafts SET status = 'shadow', finished_at = now(), detail = $2
+					WHERE id = $1 RETURNING `+draftCols, d.ID, ShadowHeldDetail))
+				if err != nil {
+					return err
+				}
+				retry = true
+				if err := audit(ctx, tx, "plugin.draft.shadowed", DraftObject(d.ID), map[string]any{"plugin_id": pluginID, "officer": *d.Officer}); err != nil {
+					return err
+				}
+				return s.outboundEnded(ctx, tx, []Draft{held}, OutboundShadowed)
+			}
 		}
 		if d.IsOutbound() && d.ContactID != nil {
 			// 🔴 THE PERSON IS RE-CHECKED AT THE CLAIM (outreach.go): one who

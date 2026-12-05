@@ -2238,6 +2238,14 @@ So a plugin applies an opening-stage check (is this person eligible for
 this step?) to `origin.kind == "template"` at its check, and never second-
 guesses a claim with `approval: "owner"`: the owner read that exact text.
 
+**An officer in shadow mode** sends nothing: its outbound drafts are stored
+with status `shadow` and never appear in the check listing or a claim, are
+never approved by a set, and cannot be approved by the owner. Its mode is
+read when the draft is filed, again before a set's approval at the check,
+and again at the claim: a draft approved while the officer was live is held
+at its claim (status `shadow`, audited `plugin.draft.shadowed`) if the
+officer is back in shadow mode.
+
 **The order, for each flow.**
 
 1. **A template DM.** Filed → listed for the check (`approval: "pending"`)
