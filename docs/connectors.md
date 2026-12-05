@@ -243,6 +243,7 @@ token goes in a separate variable,
 [{"name": "app-driver",
   "base_url": "http://app-driver.example.test:8080",
   "path_prefix": "/v1/",
+  "methods": ["GET", "POST"],
   "max_response_bytes": 8388608,
   "timeout_seconds": 60}]
 ```
@@ -252,6 +253,7 @@ token goes in a separate variable,
 | `name` | required | A connector name. `github` and `kube-read` are refused. |
 | `base_url` | required | `http://` or `https://`, a host and an optional port. Anything else is refused: a path, a user, a query or a fragment. |
 | `path_prefix` | `/v1/` | Every call's path must start with it. Each segment is plain: no `.` or `..`. |
+| `methods` | all three | The methods a call may use: one or more of `GET`, `POST` and `DELETE`, in any case and order (`["GET"]` for a read-only service). An empty list, another method or one named twice is refused. |
 | `max_response_bytes` | 8 MiB | The response cap, from 1 KiB to 32 MiB. A larger response is refused, not cut, so a screenshot is never returned half-finished. |
 | `timeout_seconds` | 30 | The per-call timeout, from 1 to 300. |
 
@@ -274,8 +276,9 @@ internal_http_request {connector, method, path, query?, body?}
 
 - **The arguments are exactly those five.** Any other key is refused, not
   ignored. That includes `url`, `host`, `base_url` and `headers`.
-- **`method`** is `GET`, `POST` or `DELETE`. Every other method is refused
-  before anything is sent.
+- **`method`** is `GET`, `POST` or `DELETE`, narrowed to the connector's
+  `methods` when it declares them. Every other method is refused before
+  anything is sent (class `method`).
 - **`path`** must start with the connector's prefix. It may contain only
   letters, digits, `/`, `.`, `_`, `~` and `-`. muster refuses the path, and does
   not try to repair it, if it is any of these:
@@ -338,8 +341,12 @@ re-open the grant, because what the connector reaches is configuration, not a
 repository.
 
 **An approval is for one destination.** The approval records a fingerprint of
-the connector's `base_url` and `path_prefix`. If either changes and
-muster-server restarts, the grant is re-opened and the owner is asked again.
+the connector's `base_url` and `path_prefix`, and its `methods` when the
+declaration names them. If any of them changes and muster-server restarts,
+the grant is re-opened and the owner is asked again. A declaration without
+`methods` keeps the fingerprint it had before the field existed, so adding
+the field to muster re-opened no grant; adding `methods` to a declaration
+does re-open its grants.
 The same configuration after a restart leaves it approved, and so does a new
 token.
 
@@ -379,6 +386,31 @@ or the token.
    `connector_request_decide`.
 6. **Check it.** The audit trail shows a `proxy` row for each call, with the
    detail `internal_http … class=ok`.
+
+### One service, several officers
+
+An officer may use a connector only if it declares it, and a connector's
+`path_prefix`, `methods` and token are the whole of what it reaches. So to
+give several officers one service with different reach, declare **one
+connector per officer**, each with the same `base_url` and its own prefix,
+methods and token:
+
+```json
+[{"name": "ops-growth",  "base_url": "http://ops.example.test:8080", "path_prefix": "/ops/v1/growth/"},
+ {"name": "ops-inbox",   "base_url": "http://ops.example.test:8080", "path_prefix": "/ops/v1/inbox/"},
+ {"name": "ops-health",  "base_url": "http://ops.example.test:8080", "path_prefix": "/ops/v1/health/", "methods": ["GET"]}]
+```
+
+and `"connectors": ["ops-growth"]` on the growth officer, and so on. With a
+token of its own per connector (`MUSTER_INTERNAL_HTTP_TOKEN_OPS_GROWTH`, …)
+the service can also tell the officers apart and scope each token itself: the
+second wall behind muster's prefix.
+
+For an officer **in a pod** nothing about its pod's network changes: the pod
+is egress-locked and reaches only muster's connect port, and the call is made
+by muster-server. Only muster-server needs a route to the service (step 2
+above). Each instance's grant is approved once and outlives scale-to-zero (a
+stopped instance keeps its agent row, and the grant is the row's).
 
 ## The kube-read connector
 
