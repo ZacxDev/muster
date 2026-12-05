@@ -6,20 +6,26 @@
 --       (unique in the set), venue, target kind (dm only), the template body
 --       with its {{slot}} placeholders and the body's SHA-256, and its slots
 --       (slots: a JSON object, each slot {max_len} free text or {one_of}
---       values). It is approved with its set (the set's set_sha256 binds it)
---       and stops with it (suspension, expiry).
+--       values), and its step (1-3: which DM of a scripted opening it is).
+--       It is approved with its set (the set's set_sha256 binds it) and
+--       stops with it (suspension, expiry); suspended_at is the owner's
+--       switch for this one template, set and cleared, never bound.
 --   plugin_content_template_uses   one draft a template approved with no
 --       click: the template and the draft (draft_id UNIQUE: a draft is
---       approved once), when. The set's daily cap counts these.
+--       approved once), when, and — written by the trigger from the template
+--       and the draft, never by a statement — its set, step and person:
+--       UNIQUE (set_id, contact_id, step), so a set approves each step to a
+--       person at most once. The set's daily cap counts these.
 --   plugin_reply_drafts.content_template_id, .content_template_vars   the
 --       template an outbound DM was filed from (officer_post_draft's
 --       template) and the slot values it was rendered with; both or neither,
 --       immutable.
 --
 -- 🔴 WHAT THE TRIGGERS HOLD (the second guard; the store refuses first):
---   - a template never changes;
+--   - a template never changes but for its suspended_at;
 --   - a use is recorded only for a draft filed from that template, while
---     its set is approved and unexpired; a use never changes;
+--     its set is approved and unexpired and the template is not suspended,
+--     at most once per (set, person, step); a use never changes;
 --   - a draft's template and values never change.
 --
 -- 🔴 RLS: the managed share class of 0127 (0199's exact shape).
@@ -55,6 +61,8 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_templates (
     body        TEXT        NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 4096),
     body_sha256 TEXT        NOT NULL,
     slots       JSONB       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(slots) = 'object'),
+    step        INTEGER     NOT NULL DEFAULT 1 CHECK (step BETWEEN 1 AND 3),
+    suspended_at TIMESTAMPTZ,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT plugin_content_templates_id_owner_key UNIQUE (id, owner_id),
     CONSTRAINT plugin_content_templates_one_key UNIQUE (set_id, key),
@@ -71,18 +79,25 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_template_uses (
     template_id BIGINT      NOT NULL,
     draft_id    BIGINT      NOT NULL UNIQUE,
     used_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- the trigger's word (from the template and the draft), never a statement's
+    set_id      BIGINT      NOT NULL,
+    step        INTEGER     NOT NULL,
+    contact_id  BIGINT      NOT NULL,
     CONSTRAINT plugin_content_template_uses_template_fkey FOREIGN KEY (template_id, owner_id)
-        REFERENCES public.plugin_content_templates (id, owner_id) ON DELETE CASCADE
+        REFERENCES public.plugin_content_templates (id, owner_id) ON DELETE CASCADE,
+    CONSTRAINT plugin_content_template_uses_one_step UNIQUE (set_id, contact_id, step)
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_content_template_uses_template ON public.plugin_content_template_uses (template_id, used_at);
 
--- A template never changes.
+-- A template never changes but for the owner's suspension switch.
 CREATE OR REPLACE FUNCTION public.muster_content_template_guard() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path = pg_catalog
 AS $$
 BEGIN
-    IF NEW IS DISTINCT FROM OLD THEN
+    IF (NEW.id, NEW.owner_id, NEW.set_id, NEW.key, NEW.venue, NEW.target_kind, NEW.body, NEW.body_sha256, NEW.slots, NEW.step, NEW.created_at)
+       IS DISTINCT FROM
+       (OLD.id, OLD.owner_id, OLD.set_id, OLD.key, OLD.venue, OLD.target_kind, OLD.body, OLD.body_sha256, OLD.slots, OLD.step, OLD.created_at) THEN
         RAISE EXCEPTION 'plugin_content_templates: a content template is fixed (id %)', OLD.id
             USING ERRCODE = 'check_violation';
     END IF;
@@ -94,7 +109,8 @@ CREATE TRIGGER content_template_guard BEFORE UPDATE ON public.plugin_content_tem
     FOR EACH ROW EXECUTE FUNCTION public.muster_content_template_guard();
 
 -- A use is recorded only for a draft filed from THAT template while its set
--- is approved and unexpired; a use never changes.
+-- is approved and unexpired and the template is not suspended; its set, step
+-- and person are written here; a use never changes.
 CREATE OR REPLACE FUNCTION public.muster_content_template_use_guard() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path = pg_catalog
@@ -102,20 +118,35 @@ AS $$
 DECLARE
     set_status  text;
     set_expires timestamptz;
+    t_set       bigint;
+    t_step      integer;
+    t_suspended timestamptz;
     filed_from  bigint;
+    person      bigint;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         RAISE EXCEPTION 'plugin_content_template_uses: a template use is fixed (id %)', OLD.id
             USING ERRCODE = 'check_violation';
     END IF;
-    SELECT s.status, s.expires_at INTO set_status, set_expires
+    SELECT s.status, s.expires_at, t.set_id, t.step, t.suspended_at INTO set_status, set_expires, t_set, t_step, t_suspended
       FROM public.plugin_content_templates t JOIN public.plugin_content_sets s ON s.id = t.set_id
      WHERE t.id = NEW.template_id;
-    SELECT content_template_id INTO filed_from FROM public.plugin_reply_drafts WHERE id = NEW.draft_id;
+    SELECT content_template_id, contact_id INTO filed_from, person FROM public.plugin_reply_drafts WHERE id = NEW.draft_id;
     IF set_status IS DISTINCT FROM 'approved' OR set_expires <= now() THEN
         RAISE EXCEPTION 'plugin_content_template_uses: template %''s set is not approved and unexpired', NEW.template_id
             USING ERRCODE = 'check_violation';
     END IF;
+    IF t_suspended IS NOT NULL THEN
+        RAISE EXCEPTION 'plugin_content_template_uses: template % is suspended', NEW.template_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF person IS NULL THEN
+        RAISE EXCEPTION 'plugin_content_template_uses: draft % names no person', NEW.draft_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    NEW.set_id := t_set;
+    NEW.step := t_step;
+    NEW.contact_id := person;
     IF filed_from IS DISTINCT FROM NEW.template_id THEN
         RAISE EXCEPTION 'plugin_content_template_uses: draft % was not filed from template %', NEW.draft_id, NEW.template_id
             USING ERRCODE = 'check_violation';

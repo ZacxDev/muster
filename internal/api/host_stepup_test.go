@@ -136,7 +136,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
 		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
-		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
+		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {
 		t.Errorf("the exempt set = %v\nwant %v", got, exemptWant)

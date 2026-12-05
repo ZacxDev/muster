@@ -136,6 +136,48 @@ func (s *Server) handleContentSetSuspend(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
 }
 
+// handleContentTemplateSuspend is POST /plugins/content-templates/{id}/suspend:
+// the owner suspends one template (switchContentTemplate).
+func (s *Server) handleContentTemplateSuspend(w http.ResponseWriter, r *http.Request) {
+	s.switchContentTemplate(w, r, true)
+}
+
+// handleContentTemplateResume is POST /plugins/content-templates/{id}/resume.
+func (s *Server) handleContentTemplateResume(w http.ResponseWriter, r *http.Request) {
+	s.switchContentTemplate(w, r, false)
+}
+
+// switchContentTemplate is the owner's switch for one template, from the
+// officer page (a form, returning there) or any client holding the
+// operator's session.
+func (s *Server) switchContentTemplate(w http.ResponseWriter, r *http.Request, suspend bool) {
+	{
+		_ = r.ParseForm()
+		back, onOfficer := officerReturn(r)
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		if _, refused := s.suspendContentTemplateAs(r.Context(), id, suspend); refused != nil {
+			if onOfficer && s.renderOfficerReturn(w, r, back, refused.code, refused.msg) {
+				return
+			}
+			s.renderAsksPage(w, r, refused.code, refused.msg, refused.tab, 0)
+			return
+		}
+		notice := "content-template-resumed"
+		if suspend {
+			notice = "content-template-suspended"
+		}
+		if onOfficer {
+			http.Redirect(w, r, withNotice(back, notice)+"#"+officerContentID, http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+	}
+}
+
 // handleContentMediaServe is GET /plugins/content-entries/{id}/media/{n}: the
 // owner's view of an entry's n-th bound medium (0-based). Row-level security
 // decides whose; the bytes are served inert (uploads.SetServeHeaders).
@@ -289,7 +331,7 @@ func contentTemplateRowHTML(t plugins.ContentTemplate) string {
 		slots.WriteString(`<li data-content-template-slot="` + esc(n) + `"><code>{{` + esc(n) + `}}</code>: ` + rule + `</li>`)
 	}
 	return `<li class="` + ui.AsksQuoteClass + `" data-content-template="` + strconv.FormatInt(t.ID, 10) + `">
-<span class="text-sm text-fg"><span class="font-semibold">Opening DM template</span> · ` + esc(t.Venue) + ` · ` + esc(t.Key) + `</span>
+<span class="text-sm text-fg"><span class="font-semibold">Opening DM, step ` + strconv.Itoa(t.Step) + `</span> · ` + esc(t.Venue) + ` · ` + esc(t.Key) + `</span>
 <pre class="whitespace-pre-wrap break-words text-xs text-fg2" data-content-body>` + esc(t.Body) + `</pre>
 <ul class="text-xs text-fg2">` + slots.String() + `</ul></li>
 `
@@ -336,9 +378,10 @@ func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 		` a day per venue; until ` + esc(cs.ExpiresAt.UTC().Format(time.DateOnly)) + `.</span>
 `)
 	if len(cs.Templates) > 0 {
-		b.WriteString(`<span class="break-words text-xs text-fg2" data-content-templates-note>Approving also lets the officer send a person's FIRST DM ` +
-			`from one of these templates with no click, filling only its slots; every later message is yours to approve. At most ` +
-			strconv.Itoa(cs.MaxPerDayPerVenue) + ` a day per venue (UTC days). Suspend the set to stop it at once.</span>
+		b.WriteString(`<span class="break-words text-xs text-fg2" data-content-templates-note>Approving also lets the officer send a person the ` +
+			`opening DMs below with no click, filling only their slots: step 1 as the person's first DM, and step 2 or 3 only after they answered ` +
+			`the step before. Every other message is yours to approve. At most ` + strconv.Itoa(cs.MaxPerDayPerVenue) +
+			` a day per venue, every step together (UTC days). Suspend one template, or the whole set, to stop it at once.</span>
 `)
 	}
 	b.WriteString(`<ul class="flex flex-col gap-2">
@@ -590,12 +633,38 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 		for _, e := range cs.Entries {
 			b.WriteString(contentEntryCardHTML(cs, e, scheds, now))
 		}
-		b.WriteString(`</ul></section>`)
+		b.WriteString(`</ul>`)
+		live := cs.Status == plugins.ContentSetPending || cs.Status == plugins.ContentSetApproved
+		for _, t := range cs.Templates {
+			b.WriteString(officerTemplateRowHTML(t, back, live && sc.Manage))
+		}
+		b.WriteString(`</section>`)
 	}
 	if n == 0 {
 		return `<p class="text-sm text-fg2" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
 	}
 	return `<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">` + b.String() + `</div>`
+}
+
+// officerTemplateRowHTML is one template on the officer page's Content tab:
+// its step, key and venue, its body, whether it is suspended, and — for a
+// manager of a set that can still approve — Suspend or Resume.
+func officerTemplateRowHTML(t plugins.ContentTemplate, back string, manage bool) string {
+	esc := html.EscapeString
+	id := strconv.FormatInt(t.ID, 10)
+	state, verb, label := "live", "suspend", "Suspend"
+	if t.SuspendedAt != nil {
+		state, verb, label = "suspended", "resume", "Resume"
+	}
+	out := `<div class="flex flex-col gap-1" data-officer-content-template="` + id + `" data-content-template-state="` + state + `">
+<div class="flex flex-wrap items-center gap-2"><span class="text-sm text-fg"><span class="font-semibold">Opening DM, step ` + strconv.Itoa(t.Step) +
+		`</span> · ` + esc(t.Venue) + ` · ` + esc(t.Key) + `</span><span class="` + ui.AsksPillClass + `">` + state + `</span>`
+	if manage {
+		out += `<form method="POST" action="` + contentTemplatesPath + `/` + id + `/` + verb + `"><input type="hidden" name="return" value="` + esc(back) + `">` +
+			`<button type="submit" class="` + adminQuiet + `" data-content-template-` + verb + `>` + label + `</button></form>`
+	}
+	return out + `</div>
+<pre class="whitespace-pre-wrap break-words text-xs text-fg2">` + esc(t.Body) + `</pre></div>`
 }
 
 // contentEntryHref is entry id's detail (its page; the card loads it into the

@@ -412,6 +412,15 @@ by muster-server. Only muster-server needs a route to the service (step 2
 above). Each instance's grant is approved once and outlives scale-to-zero (a
 stopped instance keeps its agent row, and the grant is the row's).
 
+An officer that both calls a service and talks to people keeps the two
+apart: the connector is for the service, and a DM to a person goes through
+its bound plugin as a draft — approved on its exact text, or, for the steps
+of a scripted opening its owner approved once, with no click
+([approved message templates](plugins.md#approved-message-templates)). A
+connector call is not a draft: muster approves nothing about what the
+service then does, so a service endpoint that messages people is outside
+that approval path.
+
 ## The kube-read connector
 
 `kube-read` is the grant behind [`officer_kube_read`](officers.md#reading-a-cluster-officer_kube_read).

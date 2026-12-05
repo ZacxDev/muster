@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,7 +97,7 @@ func TestATemplateDMIsApprovedWithNoClickOnlyAsAnOpener(t *testing.T) {
 	// The owner's card shows the template's whole body and every slot's rule.
 	card := contentSetCardHTML(cs, cardPlace{})
 	for _, want := range []string{`data-content-template="` + strconv.FormatInt(tm.ID, 10) + `"`, "Hi {{name}}, thanks for asking about {{topic}}.",
-		"any of: sleep | focus", "at most 20 characters", "1 opening DM templates by " + builtinOfficerID, "FIRST DM"} {
+		"any of: sleep | focus", "at most 20 characters", "1 opening DM templates by " + builtinOfficerID, "step 1 as the person's first DM", "Opening DM, step 1"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the pending set's card does not show %q:\n%s", want, card)
 		}
@@ -227,5 +228,163 @@ func TestTemplateAutoApprovalStopsAtTheCapAndOnSuspension(t *testing.T) {
 	}
 	if due := w.call("officer_content_due", `{}`); strings.Contains(due, `"set_id":`+strconv.FormatInt(other.ID, 10)) {
 		t.Errorf("officer_content_due still lists the suspended set's template: %s", due)
+	}
+}
+
+// followupTemplate is a step-2 template.
+func followupTemplate() map[string]any {
+	return map[string]any{"key": "followup", "venue": outVenue, "target_kind": "dm", "step": 2,
+		"body": "Thanks {{name}}, here is more on {{topic}}.",
+		"slots": map[string]any{"name": map[string]any{"max_len": 20}, "topic": map[string]any{"one_of": []string{"sleep", "focus"}}}}
+}
+
+// sendApproved claims approved draft id and reports it sent.
+func (w *outboundWorld) sendApproved(t *testing.T, id int64) {
+	t.Helper()
+	if rec := w.claim(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"draft_id":`+strconv.FormatInt(id, 10)) {
+		t.Fatalf("claim draft %d: %d %s", id, rec.Code, rec.Body)
+	}
+	if rec := w.result(id, `{"ok":true,"external_ref":"dm-`+strconv.FormatInt(id, 10)+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("result of draft %d: %d %s", id, rec.Code, rec.Body)
+	}
+}
+
+// rejectDraft is the owner's rejection of pending draft id.
+func (w *outboundWorld) rejectDraft(t *testing.T, id int64) {
+	t.Helper()
+	if rec := w.do("POST", "/plugins/drafts/"+strconv.FormatInt(id, 10)+"/reject", url.Values{"reason": {"not now"}}.Encode(), w.operatorForm); rec.Code != http.StatusSeeOther {
+		t.Fatalf("reject draft %d: %d %s", id, rec.Code, rec.Body)
+	}
+}
+
+// TestAScriptedOpeningApprovesEachStepOnlyAfterAnAnswer: step 2 of a set is
+// approved with no click only after its step 1 went out to that person and
+// they answered it with a DM; never by skipping step 1, never on a public
+// reply, and never twice.
+func TestAScriptedOpeningApprovesEachStepOnlyAfterAnAnswer(t *testing.T) {
+	w := newContentWorld(t)
+	// Ada DMs first (so an inbound DM from BEFORE step 1 exists: it never
+	// counts as an answer to it); zed replies in public.
+	w.engagement("ada", "dm_in", "d-ada-0", "how does it work?")
+	w.engagement("zed", "reply", "r-zed", "how does it work?")
+	cs := w.approveSet(t, w.createTemplateSet(t, 10, openerTemplate(), followupTemplate()).ID)
+	var opener, followup int64
+	for _, tm := range cs.Templates {
+		switch tm.Key {
+		case "opener":
+			opener = tm.ID
+		case "followup":
+			followup = tm.ID
+			if tm.Step != 2 {
+				t.Fatalf("the followup template is step %d; want 2", tm.Step)
+			}
+		}
+	}
+
+	// Skipping step 1: zed has had no DM; step 2 waits for the owner.
+	skip, out := w.dmFrom("zed", "r-zed", followup, "Zed")
+	if skip == 0 {
+		t.Fatalf("file step 2 to zed: %s", out)
+	}
+	if st := w.checkedStatus(t, skip); st != "pending" {
+		t.Fatalf("step 2 with no step 1 before it, checked: %s; want pending", st)
+	}
+
+	// Step 1 to ada: approved and sent.
+	first, _ := w.dmFrom("ada", "d-ada-0", opener, "Ada")
+	if st := w.checkedStatus(t, first); st != "approved" {
+		t.Fatalf("step 1 to ada: %s; want approved", st)
+	}
+	w.sendApproved(t, first)
+
+	// No DM answer yet (a public reply only): step 2 waits for the owner.
+	w.engagement("ada", "reply", "r-ada-2", "public: interesting")
+	noAnswer, out := w.dmFrom("ada", "r-ada-2", followup, "Ada")
+	if noAnswer == 0 {
+		t.Fatalf("file step 2 to ada after a public reply: %s", out)
+	}
+	if st := w.checkedStatus(t, noAnswer); st != "pending" {
+		t.Fatalf("step 2 before ada answered step 1 by DM, checked: %s; want pending", st)
+	}
+	w.rejectDraft(t, noAnswer)
+
+	// Ada answers by DM: step 2 is approved with no click.
+	w.engagement("ada", "dm_in", "d-ada-1", "tell me more")
+	second, out := w.dmFrom("ada", "d-ada-1", followup, "Ada")
+	if second == 0 {
+		t.Fatalf("file step 2 to ada after her DM: %s", out)
+	}
+	if st := w.checkedStatus(t, second); st != "approved" {
+		t.Fatalf("step 2 after ada answered step 1, checked: %s; want approved", st)
+	}
+	if d := w.draft(second); d.Body != "Thanks Ada, here is more on sleep." {
+		t.Fatalf("step 2's body: %q", d.Body)
+	}
+	if n := w.auditCount(t, "plugin.content_template.used", plugins.ContentTemplateObject(followup), `"step": 2`); n != 1 {
+		t.Errorf("%d plugin.content_template.used rows for step 2; want 1", n)
+	}
+	w.sendApproved(t, second)
+
+	// The same step again, after another answer: never twice.
+	w.engagement("ada", "dm_in", "d-ada-2", "and one more thing")
+	again, out := w.dmFrom("ada", "d-ada-2", followup, "Ada")
+	if again == 0 {
+		t.Fatalf("file step 2 to ada a second time: %s", out)
+	}
+	if st := w.checkedStatus(t, again); st != "pending" {
+		t.Fatalf("step 2 to ada a second time, checked: %s; want pending", st)
+	}
+	if n := w.templateUses(t, again); n != 0 {
+		t.Errorf("%d uses recorded for a repeated step", n)
+	}
+}
+
+// TestOneTemplateIsSuspendedAndResumedWhileTheSetStaysLive: the owner's
+// switch for one template stops its DMs at once (and officer_content_due
+// stops listing it) while another template of the same set is still
+// approved; resuming it approves again.
+func TestOneTemplateIsSuspendedAndResumedWhileTheSetStaysLive(t *testing.T) {
+	w := newContentWorld(t)
+	for _, h := range []string{"p1", "p2", "p3"} {
+		w.engagement(h, "reply", "r-"+h, "how does it work?")
+	}
+	other := openerTemplate()
+	other["key"] = "opener-b"
+	cs := w.approveSet(t, w.createTemplateSet(t, 10, openerTemplate(), other).ID)
+	ids := map[string]int64{}
+	for _, tm := range cs.Templates {
+		ids[tm.Key] = tm.ID
+	}
+	suspend := func(id int64, verb string) {
+		t.Helper()
+		rec := w.do("POST", "/plugins/content-templates/"+strconv.FormatInt(id, 10)+"/"+verb, "", w.operatorForm)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("%s template %d: %d %s", verb, id, rec.Code, rec.Body)
+		}
+	}
+	suspend(ids["opener"], "suspend")
+	if got, _ := w.ps.ContentSet(w.ctx, cs.ID); got.Status != plugins.ContentSetApproved {
+		t.Fatalf("suspending one template moved the set to %s", got.Status)
+	}
+	if n := w.auditCount(t, "plugin.content_template.suspended", plugins.ContentTemplateObject(ids["opener"]), ""); n != 1 {
+		t.Errorf("%d plugin.content_template.suspended rows; want 1", n)
+	}
+	due := w.call("officer_content_due", `{}`)
+	if strings.Contains(due, `"template":`+strconv.FormatInt(ids["opener"], 10)+`,`) ||
+		!strings.Contains(due, `"template":`+strconv.FormatInt(ids["opener-b"], 10)+`,`) {
+		t.Errorf("officer_content_due with opener suspended: %s", due)
+	}
+	held, _ := w.dmFrom("p1", "r-p1", ids["opener"], "Pat")
+	if st := w.checkedStatus(t, held); st != "pending" {
+		t.Fatalf("a DM from a SUSPENDED template: %s; want pending", st)
+	}
+	live, _ := w.dmFrom("p2", "r-p2", ids["opener-b"], "Sam")
+	if st := w.checkedStatus(t, live); st != "approved" {
+		t.Fatalf("a DM from the set's other, live template: %s; want approved", st)
+	}
+	suspend(ids["opener"], "resume")
+	back, _ := w.dmFrom("p3", "r-p3", ids["opener"], "Kim")
+	if st := w.checkedStatus(t, back); st != "approved" {
+		t.Fatalf("a DM from the RESUMED template: %s; want approved", st)
 	}
 }

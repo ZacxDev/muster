@@ -782,14 +782,17 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    with `officer_post_draft{target: {kind: dm, handle}, because_ref,
    template: {id, vars}}` and no body: muster writes the DM from the
    template, filling only its slots, under each slot's rule. It is approved
-   with no click only as the person's **first** DM, while the set is approved
-   and its daily cap allows; every outreach guard (do-not-contact, cooldown,
-   …) applies at the filing as for any DM. Anything later in the
-   conversation is the owner's: an exact-text DM draft, or a hand-over —
+   with no click only as the right **step** for that person — step 1 as their
+   first DM; step 2 or 3 only after the set's previous step went out to
+   them and they answered it with a DM; each step once — while the set and
+   the template are live and the set's daily cap (all steps together)
+   allows; every outreach guard (do-not-contact, cooldown, …) applies at the
+   filing as for any DM. Anything past the set's steps is the owner's: an exact-text DM draft, or a hand-over —
    `officer_complete` with outcome `escalated`, the conversation's summary in
    `summary` and the decision in `question` (in **Live** mode: Shadow records
    it and asks nobody), or `officer_ask_person` (which asks in either mode).
-   Suspending the set stops it at once.
+   Suspending one template (Suspend beside it on the Content tab) or the
+   whole set stops it at once.
 
 ### When it needs a person or a shell (`officer_task_create`)
 

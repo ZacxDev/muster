@@ -470,6 +470,8 @@ POST /plugins
 POST /plugins/content-entries/{id}/veto
 POST /plugins/content-sets/{id}/decide
 POST /plugins/content-sets/{id}/suspend
+POST /plugins/content-templates/{id}/resume
+POST /plugins/content-templates/{id}/suspend
 POST /plugins/drafts/{id}/approve
 POST /plugins/drafts/{id}/reject
 POST /plugins/drafts/{id}/retry

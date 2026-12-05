@@ -2064,8 +2064,9 @@ From the owner's mirrored sessions:
 A content set may also carry **opening DM templates** (beside its entries,
 or instead of them): DMs the owner writes once, with a few slots the
 officer fills, so the officer can open a conversation with a person who
-engaged — and **only open it** — with no click per message. Everything past
-the opening is an ordinary DM draft, approved on its exact text, or a
+engaged — a scripted opening of up to **3 steps**, each sent only after the
+person answered the one before — with no click per message. Everything past
+the set's steps is an ordinary DM draft, approved on its exact text, or a
 hand-over to the owner. The rules live in
 `internal/plugins/content_templates.go`; the schema is migration 0214.
 
@@ -2080,6 +2081,9 @@ out:
    "slots": {"name": {"max_len": 20}, "topic": {"one_of": ["sleep", "focus"]}}}]}
 ```
 
+- A template's `step` is 1 (the default: the first DM), 2 or 3; any other
+  is refused. A set may hold several templates of one step (alternative
+  wordings); the steps are counted per set.
 - A template's `target_kind` is `dm`; its body is 1-4096 bytes, screened and
   held to its venue's rules like an entry's (its widest rendering: every
   free-text slot at its `max_len`, every `one_of` slot at its longest value).
@@ -2100,7 +2104,7 @@ out:
 
 **The binding.** A set with templates adds, after its entry lines, the line
 `templates` and one line per template in key order: `key`, `venue`, `kind`,
-`body_sha256` and `slots_sha256` (the SHA-256 of the slots' JSON, keys
+`step`, `body_sha256` and `slots_sha256` (the SHA-256 of the slots' JSON, keys
 sorted), joined by a tab. A set with no templates has exactly the binding it
 had before templates existed. The set is approved, rejected, suspended and
 expires as one: the content-set card shows every template's whole body and
@@ -2128,29 +2132,68 @@ engagement, cooldown) refuses it at the filing exactly as for any DM.
 if every rule holds** (else it is an ordinary pending DM, approved on its
 exact text):
 
-- the set is approved (not pending, rejected or suspended) and not expired;
+- the set is approved (not pending, rejected or suspended) and not expired,
+  and the template itself is not suspended;
 - the draft was filed from this template, by the set's officer, through the
   set's plugin, on the template's venue, as a DM, naming no project;
 - its body is exactly the template rendered with the values it was filed
   with, and each value still passes its slot's rule;
-- 🔴 **it is the person's first DM**: no other DM draft to them is approved,
-  sent or unconfirmed. Once they have had one DM from you, every later DM to
-  them — a template's included — waits for you;
-- the set's `max_per_day_per_venue` is not reached: approvals by the set's
-  templates on that venue, counted per **UTC** day (an entry's cap is counted
-  in its own zone; a template has none).
+- this set never approved a DM of this step to this person before (whatever
+  became of it): **each step goes to a person at most once**;
+- 🔴 **the step fits the conversation**. A person's DMs are counted per retry
+  chain, when approved, in flight, sent or unconfirmed:
+  - **step 1**: it is the person's first DM — they have none from you;
+  - **step N (2 or 3)**: their DMs from you are exactly this set's steps
+    1..N-1 (an exact-text DM of yours in between, or another set's, makes
+    it yours to approve), step N-1 went out (`sent`), and **they answered
+    it**: an engagement of kind `dm_in` of that person, both dated (`at`)
+    and recorded after step N-1's send was reported. A public reply, a like
+    or a follow is not an answer; neither is a DM they sent before step N-1,
+    reported late;
+- the set's `max_per_day_per_venue` (1-10) is not reached: approvals by the
+  set's templates on that venue, **every step together**, counted per
+  **UTC** day (an entry's cap is counted in its own zone; a template has
+  none).
+
+So a step 4, a step sent out of order, a repeated step, a DM to someone who
+has not answered, and any text that is not a template's are all ordinary
+drafts that wait for your exact-text approval.
+
+**How an answer is tied to the person.** The bound plugin reports each
+inbound DM as an `engagement` message of kind `dm_in` naming the person's
+handle on the venue. muster records it on the officer's contact for that
+(owner, officer, venue, handle) — the handle normalised as the outreach
+guard normalises a DM's `target.handle` — so a step's DM and the answer to
+it meet on the same contact row. It is as reliable as the plugin's handle:
+a person who changes their handle on the venue becomes a new contact (their
+next step waits for you), and a plugin that reports a handle other than the
+one the DM went to links nothing. `at` is the plugin's time (never later
+than when muster recorded it); the rule needs both it and the recording to
+follow the step's send.
 
 The set's row is locked, a `plugin_content_template_uses` row recorded and
 the draft approved in one transaction; the audit rows are
 `plugin.draft.approved` with `decided_via: content_set <id> template <key>`
-and `plugin.content_template.used` naming the draft and the person. It is
+and `plugin.content_template.used` naming the step, the draft and the person.
+The use row is written by 0214's trigger with the set, step and person from
+the template and the draft, and is UNIQUE per (set, person, step): the
+database refuses a second approval of one step to one person, and refuses
+any use of a suspended template or of a set that is not approved. It is
 claimed, re-checked (the person included: a person who said stop since is
 withdrawn at the claim) and sent like any approved DM.
 
-**Stop switch.** Suspend the set (`plugin_content_set_suspend`, or Suspend on
-the officer's page): its templates approve nothing more, at once, and
-`officer_content_due` stops listing them. A template has no veto of its own:
-suspend its set and create a new one without it.
+**Stop switches.** Suspend **one template** — Suspend beside it on the
+officer's Content tab (`POST /plugins/content-templates/{id}/suspend`, the
+owner's session), or `plugin_content_template_suspend {id}` from the
+owner's mirrored session — and it approves nothing more, at once, while the
+set's other templates and entries stay live; `officer_content_due` stops
+listing it. **Resume** it beside it on the same tab
+(`POST /plugins/content-templates/{id}/resume`; never over MCP, since it
+turns approvals back on). A suspension is not part of the set's binding, so
+neither needs the set approved again, and neither withdraws a DM already
+approved. Suspend the **whole set** (`plugin_content_set_suspend`, or
+Suspend on the officer's page) to stop every template and entry; that is
+final.
 
 ### Chief instructions
 

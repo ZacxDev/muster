@@ -58,6 +58,9 @@ const (
 	MaxTemplateChoices      = 20
 	MaxTemplateChoiceRunes  = 120
 	TemplateSlotAllowedMark = "'’.,-&!?"
+	// MaxTemplateStep is the last step of a scripted opening: a template's
+	// step is 1 (the first DM) to MaxTemplateStep.
+	MaxTemplateStep = 3
 )
 
 // templatePlaceholderRE is one {{slot}} placeholder.
@@ -81,6 +84,9 @@ type NewContentTemplate struct {
 	TargetKind string                  `json:"target_kind"`
 	Body       string                  `json:"body"`
 	Slots      map[string]TemplateSlot `json:"slots"`
+	// Step is which DM of a scripted opening it is, 1-MaxTemplateStep; 0
+	// (left out) is 1.
+	Step int `json:"step,omitempty"`
 }
 
 // ContentTemplate is one row of plugin_content_templates.
@@ -94,7 +100,11 @@ type ContentTemplate struct {
 	Body       string                  `json:"body"`
 	BodySHA256 string                  `json:"body_sha256"`
 	Slots      map[string]TemplateSlot `json:"slots"`
-	CreatedAt  time.Time               `json:"created_at"`
+	Step       int                     `json:"step"`
+	// SuspendedAt is set while the owner has suspended this one template
+	// (SuspendContentTemplate); never part of the set's binding.
+	SuspendedAt *time.Time `json:"suspended_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 // TemplateUse is a draft's naming of a template: the template's id and the
@@ -130,7 +140,7 @@ func SlotsSHA256(slots map[string]TemplateSlot) string {
 // templates keeps the binding it had before templates existed — else the
 // line "templates" (which no entry line can be: an entry line holds tabs)
 // and one line per template in key order, its fields joined by a tab:
-// key, venue, kind, body_sha256, slots_sha256.
+// key, venue, kind, step, body_sha256, slots_sha256.
 func templateLines(ts []ContentTemplate) []string {
 	if len(ts) == 0 {
 		return nil
@@ -139,7 +149,7 @@ func templateLines(ts []ContentTemplate) []string {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Key < sorted[j].Key })
 	lines := []string{"templates"}
 	for _, t := range sorted {
-		lines = append(lines, strings.Join([]string{t.Key, t.Venue, t.TargetKind, t.BodySHA256, SlotsSHA256(t.Slots)}, "\t"))
+		lines = append(lines, strings.Join([]string{t.Key, t.Venue, t.TargetKind, strconv.Itoa(t.Step), t.BodySHA256, SlotsSHA256(t.Slots)}, "\t"))
 	}
 	return lines
 }
@@ -247,6 +257,8 @@ func (t NewContentTemplate) validate() error {
 		return invalid("template %s: body is 1-%d bytes of text", t.Key, MaxTemplateBodyBytes)
 	case len(t.Slots) > MaxTemplateSlots:
 		return invalid("template %s has at most %d slots", t.Key, MaxTemplateSlots)
+	case t.Step < 0 || t.Step > MaxTemplateStep:
+		return invalid("template %s: step is 1-%d (left out: 1)", t.Key, MaxTemplateStep)
 	}
 	used, stray := templateSlotsUsed(t.Body)
 	if stray {
@@ -315,23 +327,46 @@ func RenderTemplate(t ContentTemplate, vars map[string]string) (string, error) {
 	}), nil
 }
 
+// TemplateHistory is what the person of a template DM has had from the
+// owner, as autoApproveTemplateTx reads it in the approval's transaction.
+// A DM is counted per retry chain, and only when it was approved, is in
+// flight, went out or may have (unconfirmed).
+type TemplateHistory struct {
+	// PriorDMs: the person's DMs besides this one.
+	PriorDMs int
+	// ChainDMs: those of PriorDMs that THIS set's templates approved.
+	ChainDMs int
+	// StepUsed: this set already approved a DM of this template's step to
+	// the person (whatever happened to it).
+	StepUsed bool
+	// PrevSent: the DM of step-1 this set approved to the person went out
+	// (status sent). Only read for a step above 1.
+	PrevSent bool
+	// AnsweredPrev: the person sent an inbound DM (an engagement of kind
+	// dm_in) both dated and recorded after that DM went out. Only read for a
+	// step above 1.
+	AnsweredPrev bool
+}
+
 // TemplateAutoApprovalRefusal is why outbound DM d, filed from template t of
 // set cs, may NOT be approved with no click at now — "" when every rule
 // holds. usedToday is how many drafts cs's templates on t's venue already
-// approved today (UTC); priorDMs is how many DMs the owner already sent, or
-// has approved or in flight, to d's person besides d. THE RULES, in the order
-// they are checked:
+// approved today (UTC, every step together); h is the person's history. THE
+// RULES, in the order they are checked:
 //
 //  1. its plugin checked it sendable, and it is still pending;
 //  2. the set is approved (not pending, rejected or suspended) and not
-//     expired;
+//     expired, and the template itself is not suspended;
 //  3. the draft was filed from this template, by the set's officer, through
 //     the set's plugin, on the template's venue, as a dm, naming no project;
 //  4. its body is exactly the template rendered with its stored values, and
 //     each value still passes its slot's rule;
-//  5. it is the person's FIRST DM (the opening stage);
-//  6. the set's per-venue daily cap is not reached.
-func TemplateAutoApprovalRefusal(cs ContentSet, t ContentTemplate, d Draft, vars map[string]string, now time.Time, usedToday, priorDMs int) string {
+//  5. the set never approved this step to this person before;
+//  6. step 1: it is the person's FIRST DM. Step N > 1: the person's DMs are
+//     exactly this set's steps 1..N-1, step N-1 went out, and the person
+//     answered it (an inbound DM after it);
+//  7. the set's per-venue daily cap is not reached.
+func TemplateAutoApprovalRefusal(cs ContentSet, t ContentTemplate, d Draft, vars map[string]string, now time.Time, usedToday int, h TemplateHistory) string {
 	switch {
 	case d.Status != DraftPending || d.CheckState != CheckSendable:
 		return "the draft is not pending with its plugin's check passed"
@@ -339,6 +374,8 @@ func TemplateAutoApprovalRefusal(cs ContentSet, t ContentTemplate, d Draft, vars
 		return "content set " + strconv.FormatInt(cs.ID, 10) + " is " + cs.Status + ", not approved"
 	case !now.Before(cs.ExpiresAt):
 		return "content set " + strconv.FormatInt(cs.ID, 10) + " expired " + cs.ExpiresAt.UTC().Format(time.RFC3339)
+	case t.SuspendedAt != nil:
+		return "template " + t.Key + " is suspended"
 	case t.SetID != cs.ID || d.ContentTemplateID == nil || *d.ContentTemplateID != t.ID:
 		return "the draft is not filed from this template"
 	case d.Officer == nil || *d.Officer != cs.Officer:
@@ -358,8 +395,19 @@ func TemplateAutoApprovalRefusal(cs ContentSet, t ContentTemplate, d Draft, vars
 		return "its values no longer fit the template: " + strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
 	case DraftBodySHA256(d.Body) != DraftBodySHA256(body):
 		return "the draft's body is not template " + t.Key + " rendered with its values"
-	case priorDMs > 0:
-		return "the conversation is past its opening: this person already has " + strconv.Itoa(priorDMs) + " DM(s) from you, so a reply is yours to approve"
+	case t.Step < 1 || t.Step > MaxTemplateStep:
+		return "template " + t.Key + " has no step 1-" + strconv.Itoa(MaxTemplateStep)
+	case h.StepUsed:
+		return "step " + strconv.Itoa(t.Step) + " of this set already went to this person: a second is yours to approve"
+	case t.Step == 1 && h.PriorDMs > 0:
+		return "the conversation is past its opening: this person already has " + strconv.Itoa(h.PriorDMs) + " DM(s) from you, so a reply is yours to approve"
+	case t.Step > 1 && (h.PriorDMs != t.Step-1 || h.ChainDMs != t.Step-1):
+		return fmt.Sprintf("step %d follows exactly steps 1-%d of this set; this person has %d DM(s) from you, %d of them this set's steps, "+
+			"so it is yours to approve", t.Step, t.Step-1, h.PriorDMs, h.ChainDMs)
+	case t.Step > 1 && !h.PrevSent:
+		return fmt.Sprintf("step %d waits for step %d to have gone out to this person", t.Step, t.Step-1)
+	case t.Step > 1 && !h.AnsweredPrev:
+		return fmt.Sprintf("step %d waits for this person to answer step %d", t.Step, t.Step-1)
 	case usedToday >= cs.MaxPerDayPerVenue:
 		return fmt.Sprintf("the set's cap of %d a day on %s is reached", cs.MaxPerDayPerVenue, t.Venue)
 	}
@@ -368,12 +416,12 @@ func TemplateAutoApprovalRefusal(cs ContentSet, t ContentTemplate, d Draft, vars
 
 // --- the store -------------------------------------------------------------------
 
-const contentTemplateCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, slots, created_at`
+const contentTemplateCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, slots, step, suspended_at, created_at`
 
 func scanContentTemplate(row pgx.Row) (ContentTemplate, error) {
 	var t ContentTemplate
 	var slots []byte
-	err := row.Scan(&t.ID, &t.OwnerID, &t.SetID, &t.Key, &t.Venue, &t.TargetKind, &t.Body, &t.BodySHA256, &slots, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.OwnerID, &t.SetID, &t.Key, &t.Venue, &t.TargetKind, &t.Body, &t.BodySHA256, &slots, &t.Step, &t.SuspendedAt, &t.CreatedAt)
 	if err == nil {
 		err = json.Unmarshal(slots, &t.Slots)
 	}
@@ -434,8 +482,12 @@ func (s *PGStore) prepareTemplates(in []NewContentTemplate, publicLinks []string
 		if slots == nil {
 			slots = map[string]TemplateSlot{}
 		}
+		step := nt.Step
+		if step == 0 {
+			step = 1
+		}
 		out = append(out, ContentTemplate{Key: nt.Key, Venue: nt.Venue, TargetKind: nt.TargetKind, Body: body,
-			BodySHA256: DraftBodySHA256(body), Slots: slots})
+			BodySHA256: DraftBodySHA256(body), Slots: slots, Step: step})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
@@ -449,9 +501,9 @@ func insertTemplatesTx(ctx context.Context, tx pgx.Tx, owner int64, cs *ContentS
 			return err
 		}
 		got, err := scanContentTemplate(tx.QueryRow(ctx, `INSERT INTO plugin_content_templates (owner_id, set_id, key, venue, target_kind, body,
-				body_sha256, slots)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING `+contentTemplateCols,
-			owner, cs.ID, t.Key, t.Venue, t.TargetKind, t.Body, t.BodySHA256, string(slots)))
+				body_sha256, slots, step)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9) RETURNING `+contentTemplateCols,
+			owner, cs.ID, t.Key, t.Venue, t.TargetKind, t.Body, t.BodySHA256, string(slots), t.Step))
 		if err != nil {
 			return err
 		}
@@ -486,13 +538,14 @@ type OfficerTemplate struct {
 	Kind       string                  `json:"target_kind"`
 	Body       string                  `json:"body"`
 	Slots      map[string]TemplateSlot `json:"slots"`
+	Step       int                     `json:"step"`
 	SetExpires time.Time               `json:"set_expires_at"`
 	PerDay     int                     `json:"max_per_day_per_venue"`
 }
 
-// ApprovedTemplates is officer's templates in its owner's approved,
-// unexpired sets: the ones a DM may be filed from with a chance of approval
-// with no click. Read as ctx's principal (the officer's owner).
+// ApprovedTemplates is officer's unsuspended templates in its owner's
+// approved, unexpired sets: the ones a DM may be filed from with a chance of
+// approval with no click. Read as ctx's principal (the officer's owner).
 func (s *PGStore) ApprovedTemplates(ctx context.Context, officer string, now time.Time) ([]OfficerTemplate, error) {
 	sets, err := s.ContentSets(ctx, officer, []string{ContentSetApproved}, 200)
 	if err != nil {
@@ -512,11 +565,101 @@ func (s *PGStore) ApprovedTemplates(ctx context.Context, officer string, now tim
 			names[cs.PluginID] = name
 		}
 		for _, t := range cs.Templates {
+			if t.SuspendedAt != nil {
+				continue
+			}
 			out = append(out, OfficerTemplate{TemplateID: t.ID, SetID: cs.ID, Key: t.Key, Plugin: name, Venue: t.Venue, Kind: t.TargetKind,
-				Body: t.Body, Slots: t.Slots, SetExpires: cs.ExpiresAt, PerDay: cs.MaxPerDayPerVenue})
+				Body: t.Body, Slots: t.Slots, Step: t.Step, SetExpires: cs.ExpiresAt, PerDay: cs.MaxPerDayPerVenue})
 		}
 	}
 	return out, nil
+}
+
+// templateHistoryTx reads the person's history for a DM of step `step` of
+// set setID (TemplateHistory), excluding draft self.
+//
+// 🔴 DMs ARE COUNTED PER RETRY CHAIN (coalesce(retry_of, id)): a use names
+// its chain's root, and a failed root whose successor went out is ONE DM.
+// A sent DM's dm_out event is recorded from its draft, so the drafts are the
+// whole outbound record.
+//
+// 🔴 "ANSWERED" IS AN ENGAGEMENT OF KIND dm_in OF THE SAME PERSON (the
+// officer_contacts row the draft's outreach guard resolved: owner, officer,
+// venue and handle) whose `at` (the plugin's time, never after it was
+// recorded) AND recorded_at are both after the step's DM went out
+// (finished_at of the attempt that was sent): a late report of an older DM
+// does not count, and neither does a public reply, a like or a follow.
+func templateHistoryTx(ctx context.Context, tx pgx.Tx, setID int64, step int, contact, self int64) (TemplateHistory, error) {
+	var h TemplateHistory
+	if err := tx.QueryRow(ctx, `SELECT
+		  count(DISTINCT coalesce(d.retry_of, d.id)),
+		  count(DISTINCT coalesce(d.retry_of, d.id)) FILTER (WHERE EXISTS (SELECT 1 FROM plugin_content_template_uses u
+		      WHERE u.draft_id = coalesce(d.retry_of, d.id) AND u.set_id = $3))
+		FROM plugin_reply_drafts d
+		WHERE d.contact_id = $1 AND d.target_kind = 'dm' AND coalesce(d.retry_of, d.id) <> $2
+		  AND d.status IN ('approved', 'sent', 'unconfirmed')`, contact, self, setID).Scan(&h.PriorDMs, &h.ChainDMs); err != nil {
+		return h, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_content_template_uses
+		WHERE set_id = $1 AND contact_id = $2 AND step = $3)`, setID, contact, step).Scan(&h.StepUsed); err != nil {
+		return h, err
+	}
+	if step <= 1 {
+		return h, nil
+	}
+	var sentAt *time.Time
+	if err := tx.QueryRow(ctx, `SELECT max(d.finished_at) FROM plugin_content_template_uses u
+		  JOIN plugin_reply_drafts d ON coalesce(d.retry_of, d.id) = u.draft_id
+		 WHERE u.set_id = $1 AND u.contact_id = $2 AND u.step = $3 AND d.status = 'sent'`, setID, contact, step-1).Scan(&sentAt); err != nil {
+		return h, err
+	}
+	if sentAt == nil {
+		return h, nil
+	}
+	h.PrevSent = true
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_contact_events
+		WHERE contact_id = $1 AND kind = 'dm_in' AND at > $2 AND recorded_at > $2)`, contact, *sentAt).Scan(&h.AnsweredPrev)
+	return h, err
+}
+
+// SuspendContentTemplate is the owner's switch for ONE template: suspend
+// (true) or resume (false) it, while the rest of its set stays as it is. A
+// suspended template approves nothing (TemplateAutoApprovalRefusal, and
+// 0214's use guard). Suspending a suspended template, or resuming a live
+// one, answers it unchanged. It is not part of the set's binding: no
+// re-approval follows. A template of a rejected or suspended set is
+// ErrContentState (its set approves nothing anyway).
+func (s *PGStore) SuspendContentTemplate(ctx context.Context, id int64, suspend bool) (ContentTemplate, error) {
+	var t ContentTemplate
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := scanContentTemplate(tx.QueryRow(ctx, `SELECT `+contentTemplateCols+` FROM plugin_content_templates WHERE id = $1 FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		t = cur
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM plugin_content_sets WHERE id = $1`, cur.SetID).Scan(&status); err != nil {
+			return err
+		}
+		if status != ContentSetPending && status != ContentSetApproved {
+			return ErrContentState
+		}
+		if (cur.SuspendedAt != nil) == suspend {
+			return nil
+		}
+		q, action := `UPDATE plugin_content_templates SET suspended_at = now() WHERE id = $1 RETURNING `+contentTemplateCols, "plugin.content_template.suspended"
+		if !suspend {
+			q, action = `UPDATE plugin_content_templates SET suspended_at = NULL WHERE id = $1 RETURNING `+contentTemplateCols, "plugin.content_template.resumed"
+		}
+		if t, err = scanContentTemplate(tx.QueryRow(ctx, q, id)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, action, ContentTemplateObject(id), map[string]any{"set_id": t.SetID, "key": t.Key})
+	})
+	return t, err
 }
 
 // autoApproveTemplateTx, inside CheckDraft's transaction (in its savepoint),
@@ -551,25 +694,18 @@ func (s *PGStore) autoApproveTemplateTx(ctx context.Context, tx pgx.Tx, d Draft)
 		cs.ID, t.Venue).Scan(&used); err != nil {
 		return d, "", err
 	}
-	// The person's earlier DMs: every other DM draft to them that was
-	// approved, is in flight or went out (unconfirmed counts: it may have).
-	// A sent DM's dm_out event is recorded from its draft, so the drafts are
-	// the whole record.
-	prior := 0
-	if d.ContactID != nil {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM plugin_reply_drafts
-			WHERE contact_id = $1 AND target_kind = 'dm' AND id <> $2 AND status IN ('approved', 'sent', 'unconfirmed')`,
-			*d.ContactID, d.ID).Scan(&prior); err != nil {
-			return d, "", err
-		}
-	} else {
+	if d.ContactID == nil {
 		return d, "the draft names no person", nil
+	}
+	h, err := templateHistoryTx(ctx, tx, cs.ID, t.Step, *d.ContactID, d.ID)
+	if err != nil {
+		return d, "", err
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 		return d, "", err
 	}
-	if why := TemplateAutoApprovalRefusal(cs, t, d, vars, now, used, prior); why != "" {
+	if why := TemplateAutoApprovalRefusal(cs, t, d, vars, now, used, h); why != "" {
 		return d, why, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO plugin_content_template_uses (owner_id, template_id, draft_id) VALUES ($1, $2, $3)`,
@@ -588,7 +724,7 @@ func (s *PGStore) autoApproveTemplateTx(ctx context.Context, tx pgx.Tx, d Draft)
 		return d, "", err
 	}
 	if err := audit(ctx, tx, "plugin.content_template.used", ContentTemplateObject(t.ID), map[string]any{
-		"set_id": cs.ID, "key": t.Key, "draft_id": d.ID, "contact_id": *d.ContactID}); err != nil {
+		"set_id": cs.ID, "key": t.Key, "step": t.Step, "draft_id": d.ID, "contact_id": *d.ContactID}); err != nil {
 		return d, "", err
 	}
 	approved.ContentApproved = true

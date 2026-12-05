@@ -573,9 +573,10 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	if d.ContentTemplateID != nil {
 		out["template"] = *d.ContentTemplateID
 		out["body"] = d.Body
-		out["content_set"] = "filed from an approved template: once its plugin checks it, muster approves it with no click if its set is approved, " +
-			"this is the person's first DM from your owner and the set's daily cap allows; otherwise it waits for your owner like any draft. " +
-			"A conversation past its opening is your owner's: hand it over, do not file another template DM to this person."
+		out["content_set"] = "filed from an approved template: once its plugin checks it, muster approves it with no click if its set and the " +
+			"template are live, it is the right step for this person (step 1: their first DM; step N: they answered your step N-1), that step " +
+			"never went to them before, and the set's daily cap allows; otherwise it waits for your owner like any draft. " +
+			"A conversation past the set's steps is your owner's: hand it over."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))
