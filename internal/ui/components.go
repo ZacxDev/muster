@@ -2908,7 +2908,10 @@ var taskModalScriptSrc = staticJS("task-modal", `
       var t = e.target && e.target.closest && e.target.closest('[data-edit-trigger]');
       if (!t) return;
       var card = t.closest('[id^="task-"]');
-      window.__cgEditTriggerSel = card ? '#' + card.id + ' [data-edit-trigger]' : null;
+      // An Edit in a card's ⋯ menu (taskCardMenu) is in a closed popover by
+      // the time the modal closes, and cannot take focus: the ⋯ takes it.
+      var sel = t.closest('[popover]') ? '[data-task-menu-open]' : '[data-edit-trigger]';
+      window.__cgEditTriggerSel = card ? '#' + card.id + ' ' + sel : null;
     }, true);
   }
 

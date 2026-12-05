@@ -98,6 +98,9 @@ for (const vp of [
     await expect(page.locator('#sidebar')).toHaveCount(1);
     if (vp.width < 1024) await page.locator('#sidebar-open').click();
     await expect(page.locator('#sidebar-agents-list [data-nav-agents-empty]')).toBeVisible();
+    // ...with ONE way on: Start an agent, which is this onboarding page.
+    await expect(page.locator('#sidebar-agents-list [data-nav-agents-start]')).toHaveAttribute('href', '/agents');
+    await expect(page.locator('#sidebar-agents-list [data-nav-agents-start]')).toHaveText('Start an agent');
     await expect(page.locator('#sidebar-agents-list a[data-nav-agent]')).toHaveCount(0);
     if (vp.width < 1024) await page.keyboard.press('Escape');
 
