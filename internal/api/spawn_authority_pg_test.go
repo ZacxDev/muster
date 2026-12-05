@@ -426,7 +426,7 @@ func spawnRefusedTools(s *Server, ctx context.Context, c toolCaller) map[string]
 	m[pluginOutboundBatchGetTool] = func() string { return s.toolOutboundBatchGet(ctx, c, `{"batch_id": 1}`) }
 	m[pluginOutboundBatchDecideTool] = func() string { return s.toolOutboundBatchDecide(ctx, c, `{"batch_id": 1}`) }
 	m[pluginDraftRetryTool] = func() string { return s.toolPluginDraftRetry(ctx, c, `{"id": 1}`) }
-	for _, tool := range []string{pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool} {
+	for _, tool := range []string{pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool} {
 		m[tool] = func() string {
 			out, _ := s.dispatchContentSetTool(ctx, c, tool, `{"set_id": 1, "id": 1, "set_sha256": "x", "decision": "reject"}`)
 			return out

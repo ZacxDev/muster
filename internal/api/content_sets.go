@@ -48,17 +48,22 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	pluginContentSetsGetTool     = "plugin_content_sets_get"
-	pluginContentSetDecideTool   = "plugin_content_set_decide"
-	pluginContentEntryVetoTool   = "plugin_content_entry_veto"
-	pluginContentSetSuspendTool  = "plugin_content_set_suspend"
-	contentSetsAPIPath           = "/api/plugins/{plugin}/content-sets"
-	contentSetsListAPIPath       = "/api/content-sets"
-	contentEntryMediaAPIPath     = "/api/content-entries/{id}/media"
-	maxContentSetRequestBytes    = 8 << 20
-	contentSetsDecidePath        = pluginsPath + "/content-sets"
-	contentEntriesPath           = pluginsPath + "/content-entries"
-	maxContentMediaRequestFactor = 2 // multipart overhead allowance per medium
+	pluginContentSetsGetTool    = "plugin_content_sets_get"
+	pluginContentSetDecideTool  = "plugin_content_set_decide"
+	pluginContentEntryVetoTool  = "plugin_content_entry_veto"
+	pluginContentSetSuspendTool = "plugin_content_set_suspend"
+	// pluginContentTemplateSuspendTool suspends ONE template of a set; it is
+	// a stop switch only — resuming is the owner's browser door (the
+	// officer page), never this tool.
+	pluginContentTemplateSuspendTool = "plugin_content_template_suspend"
+	contentSetsAPIPath               = "/api/plugins/{plugin}/content-sets"
+	contentSetsListAPIPath           = "/api/content-sets"
+	contentEntryMediaAPIPath         = "/api/content-entries/{id}/media"
+	maxContentSetRequestBytes        = 8 << 20
+	contentSetsDecidePath            = pluginsPath + "/content-sets"
+	contentEntriesPath               = pluginsPath + "/content-entries"
+	contentTemplatesPath             = pluginsPath + "/content-templates"
+	maxContentMediaRequestFactor     = 2 // multipart overhead allowance per medium
 )
 
 // ContentSetChanged is the refusal of a decision on a set that changed since
@@ -176,8 +181,9 @@ func pluginContentToolDefs() []agents.ToolDef {
 		{Type: "function", Name: pluginContentSetsGetTool,
 			Description: "Read your owner's APPROVED CONTENT SETS — sets of scheduled posts your owner approves once, which an officer then posts " +
 				"on their days with no click per post — or one of them (set_id): each set's status, officer, plugin, expiry, veto window and daily " +
-				"cap, its set_sha256 (the binding plugin_content_set_decide must repeat) and its entries (key, venue, the exact body, post_on and tz, " +
-				"media hashes or \"later\", the veto window's end, and the entry's state). Read-only.",
+				"cap, its set_sha256 (the binding plugin_content_set_decide must repeat), its entries (key, venue, the exact body, post_on and tz, " +
+				"media hashes or \"later\", the veto window's end, and the entry's state) and its templates (opening DM templates: key, venue, the " +
+				"body with its {{slot}} placeholders, and what each slot takes). Read-only.",
 			Parameters: objSchema(map[string]any{"set_id": intProp("Optional: one set's id.", 1, 1<<53),
 				"status": map[string]any{"type": "string", "enum": []string{"pending", "approved", "rejected", "suspended"},
 					"description": "Optional: only sets in this status."}})},
@@ -204,6 +210,11 @@ func pluginContentToolDefs() []agents.ToolDef {
 			Description: "Suspend one of your owner's APPROVED content sets, as your owner asked: none of its entries is posted with no click from now " +
 				"on. It cannot be undone: a new set replaces it. A draft already approved for one of its entries is not withdrawn: reject it on its own.",
 			Parameters: objSchema(map[string]any{"set_id": intProp("The set's id.", 1, 1<<53)}, "set_id")},
+		{Type: "function", Name: pluginContentTemplateSuspendTool,
+			Description: "Suspend ONE opening DM template of one of your owner's content sets, as your owner asked: no DM from it is approved with " +
+				"no click from now on, while the rest of the set stays live. Your owner resumes it on the officer's page; this tool never does. " +
+				"A DM from it already approved is not withdrawn: reject it on its own.",
+			Parameters: objSchema(map[string]any{"id": intProp("The template's id, as plugin_content_sets_get returns it.", 1, 1<<53)}, "id")},
 	}
 }
 
@@ -239,7 +250,7 @@ func viewContentSet(cs plugins.ContentSet, now time.Time) contentSetView {
 // whether name was one.
 func (s *Server) dispatchContentSetTool(ctx context.Context, c toolCaller, name, arguments string) (string, bool) {
 	switch name {
-	case pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool:
+	case pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool:
 	default:
 		return "", false
 	}
@@ -320,6 +331,12 @@ func (s *Server) dispatchContentSetTool(ctx context.Context, c toolCaller, name,
 			return toolErr("content set %d: %s", in.SetID, refused.msg), true
 		}
 		return toolJSON(map[string]any{"set_id": cs.ID, "status": cs.Status}), true
+	case pluginContentTemplateSuspendTool:
+		t, refused := s.suspendContentTemplateAs(ctx, in.ID, true)
+		if refused != nil {
+			return toolErr("content template %d: %s", in.ID, refused.msg), true
+		}
+		return toolJSON(map[string]any{"id": t.ID, "set_id": t.SetID, "key": t.Key, "suspended_at": t.SuspendedAt}), true
 	}
 	return "", false
 }
@@ -374,6 +391,31 @@ func (s *Server) suspendContentSetAs(ctx context.Context, id int64) (plugins.Con
 	return cs, nil
 }
 
+// suspendContentTemplateAs is the owner's switch for ONE template (suspend
+// true, or resume), for every door. Like the set's, an officer is refused.
+func (s *Server) suspendContentTemplateAs(ctx context.Context, id int64, suspend bool) (plugins.ContentTemplate, *draftRefusal) {
+	ps, ok := s.contentStore()
+	if !ok {
+		return plugins.ContentTemplate{}, &draftRefusal{http.StatusNotFound, "plugins are not configured on this server", asksTabDrafts}
+	}
+	if msg := officerDeciderRefusal(ctx); msg != "" {
+		return plugins.ContentTemplate{}, &draftRefusal{http.StatusForbidden, msg, asksTabDrafts}
+	}
+	t, err := ps.SuspendContentTemplate(ctx, id, suspend)
+	switch {
+	case err == nil:
+	case errors.Is(err, plugins.ErrNotFound):
+		return t, &draftRefusal{http.StatusNotFound, "No such content template.", asksTabDrafts}
+	case errors.Is(err, plugins.ErrContentState):
+		return t, &draftRefusal{http.StatusConflict, "Its content set is rejected or suspended: it approves nothing anyway.", asksTabDrafts}
+	default:
+		s.logger.Printf("plugins: content template %d suspend=%v: %v", id, suspend, err)
+		return t, &draftRefusal{http.StatusInternalServerError, "The change could not be recorded.", asksTabDrafts}
+	}
+	s.attentionChanged(t.OwnerID, contentSetKey(t.SetID))
+	return t, nil
+}
+
 // --- the owner's API -----------------------------------------------------------------
 
 // handleContentSetCreate is POST /api/plugins/{plugin}/content-sets: the
@@ -390,22 +432,23 @@ func (s *Server) handleContentSetCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in struct {
-		Officer           string                    `json:"officer"`
-		Title             string                    `json:"title"`
-		ExpiresAt         *time.Time                `json:"expires_at"`
-		VetoHours         *int                      `json:"veto_hours"`
-		MaxPerDayPerVenue *int                      `json:"max_per_day_per_venue"`
-		Entries           []plugins.NewContentEntry `json:"entries"`
+		Officer           string                       `json:"officer"`
+		Title             string                       `json:"title"`
+		ExpiresAt         *time.Time                   `json:"expires_at"`
+		VetoHours         *int                         `json:"veto_hours"`
+		MaxPerDayPerVenue *int                         `json:"max_per_day_per_venue"`
+		Entries           []plugins.NewContentEntry    `json:"entries"`
+		Templates         []plugins.NewContentTemplate `json:"templates"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxContentSetRequestBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the body is {officer, title, expires_at?, veto_hours?, max_per_day_per_venue?, " +
-			"entries: [{key, venue, target_kind, body, post_on, tz, media_sha256?}]}: " + err.Error()})
+			"entries?: [{key, venue, target_kind, body, post_on, tz, media_sha256?}], templates?: [{key, venue, target_kind: dm, body, slots}]}: " + err.Error()})
 		return
 	}
 	n := plugins.NewContentSet{Plugin: r.PathValue("plugin"), Officer: in.Officer, Title: in.Title, VetoHours: in.VetoHours,
-		MaxPerDayPerVenue: in.MaxPerDayPerVenue, Entries: in.Entries}
+		MaxPerDayPerVenue: in.MaxPerDayPerVenue, Entries: in.Entries, Templates: in.Templates}
 	if in.ExpiresAt != nil {
 		n.ExpiresAt = *in.ExpiresAt
 	}
@@ -670,7 +713,12 @@ func contentDueToolDef() agents.ToolDef {
 			"veto_ends_at). draft is set when a draft is already filed for it: never file a second. To post one, call officer_post_draft with its " +
 			"plugin, venue, target {kind: post}, the body EXACTLY as listed, media as the entry's media refs in order (media[].ref), and content_entry; " +
 			"its plugin reads each medium's bytes from media[].path and uploads them at its check. muster approves it with no click only if " +
-			"it is exactly the entry; otherwise it waits for your owner like any draft. You never choose or change the content.",
+			"it is exactly the entry; otherwise it waits for your owner like any draft. You never choose or change the content. " +
+			"It also lists templates: OPENING DM templates your owner approved, each with its step (1-3), its body's {{slot}} placeholders and what " +
+			"each slot takes (max_len free text, or one_of values). Call officer_post_draft with target {kind: dm, handle}, because_ref, and " +
+			"template {id, vars} — no body: muster writes it. Step 1 is approved with no click only as the person's first DM; step 2 or 3 only " +
+			"when the person's DMs from your owner are exactly the set's earlier steps and they answered the last one with a DM; each step once " +
+			"per person. Anything else is a draft your owner approves on its exact text, or a hand-over to your owner.",
 		Parameters: objSchema(map[string]any{})}
 }
 
@@ -691,8 +739,15 @@ func (s *Server) officerContentDue(ctx context.Context, o officers.Officer) stri
 	if due == nil {
 		due = []plugins.DueContentEntry{}
 	}
-	return toolJSON(map[string]any{"entries": due,
-		"note": "file only state due entries without a draft; use the body exactly as listed. Filing is NOT posting: say so."})
+	templates, err := ps.ApprovedTemplates(s.officerPrincipal(ctx, o.Owner), o.ID, time.Now())
+	if err != nil {
+		s.logger.Printf("officers: %s %s: templates: %v", o.ID, officers.ToolContentDue, err)
+		return toolErr("the approved templates could not be read")
+	}
+	return toolJSON(map[string]any{"entries": due, "templates": templates,
+		"note": "file only state due entries without a draft; use the body exactly as listed. A template's step 1 is a person's FIRST DM; step N " +
+			"follows step N-1 only after the person answered it: file officer_post_draft {target: {kind: dm, handle}, because_ref, " +
+			"template: {id, vars}} with no body. Filing is NOT posting: say so."})
 }
 
 // contentCheckedAftermath is what follows a FRESH sendable verdict on draft d
@@ -700,12 +755,19 @@ func (s *Server) officerContentDue(ctx context.Context, o officers.Officer) stri
 // not approved, it is an ordinary pending draft (the caller notifies the
 // owner as for any).
 func (s *Server) contentCheckedAftermath(d plugins.Draft) {
+	what := ""
+	switch {
+	case d.ContentEntryID != nil:
+		what = "content entry " + strconv.FormatInt(*d.ContentEntryID, 10)
+	case d.ContentTemplateID != nil:
+		what = "content template " + strconv.FormatInt(*d.ContentTemplateID, 10)
+	}
 	if d.ContentApproved {
 		s.draftWake.signal()
-		s.logger.Printf("plugins: draft %d approved by its content set (entry %d)", d.ID, *d.ContentEntryID)
+		s.logger.Printf("plugins: draft %d approved by its content set (%s)", d.ID, what)
 		return
 	}
-	if d.ContentEntryID != nil {
-		s.logger.Printf("plugins: draft %d for content entry %d is not approved by its set: %s", d.ID, *d.ContentEntryID, d.ContentRefusal)
+	if what != "" {
+		s.logger.Printf("plugins: draft %d for %s is not approved by its set: %s", d.ID, what, d.ContentRefusal)
 	}
 }

@@ -119,6 +119,8 @@ type NewContentSet struct {
 	// VetoHours and MaxPerDayPerVenue: nil for the defaults.
 	VetoHours, MaxPerDayPerVenue *int
 	Entries                      []NewContentEntry
+	// Templates are the set's opening DM templates (content_templates.go).
+	Templates []NewContentTemplate
 	// PublicLinks are the officer's public links, as for an outbound draft
 	// (NewOutbound.PublicLinks): set by internal/api, never by the caller.
 	PublicLinks []string
@@ -182,6 +184,9 @@ type ContentSet struct {
 	VetoHours         int            `json:"veto_hours"`
 	MaxPerDayPerVenue int            `json:"max_per_day_per_venue"`
 	Entries           []ContentEntry `json:"entries"`
+	// Templates are its opening DM templates in key order
+	// (content_templates.go); none for a set of posts only.
+	Templates []ContentTemplate `json:"templates,omitempty"`
 }
 
 // ContentObject is the audit_log `object` naming a content set.
@@ -209,7 +214,10 @@ func ContentVia(setID int64, key string) string {
 //
 //	<key> <venue> <kind> <body_sha256> <post_on> <tz> <media>
 //
-// where <media> is the media SHA-256s joined by "," or "later". Keys,
+// where <media> is the media SHA-256s joined by "," or "later"; then, for a
+// set with templates, the line "templates" and one line per template
+// (templateLines: key, venue, kind, body_sha256, slots_sha256). A set with
+// none has exactly the lines it had before templates existed. Keys,
 // venues, kinds, days and zones hold no tab or newline (validated), and a
 // body enters by its hash, so no two sets share a binding.
 func ContentSetSHA256(cs ContentSet) string {
@@ -225,6 +233,7 @@ func ContentSetSHA256(cs ContentSet) string {
 		}
 		lines = append(lines, strings.Join([]string{e.Key, e.Venue, e.TargetKind, e.BodySHA256, e.PostOnText(), e.TZ, media}, "\t"))
 	}
+	lines = append(lines, templateLines(cs.Templates)...)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -412,8 +421,10 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		return ContentSet{}, invalid("plugin is the name of one of your plugins")
 	case title == "" || utf8.RuneCountInString(title) > MaxContentTitleRunes || !utf8.ValidString(title):
 		return ContentSet{}, invalid("title is 1-%d characters", MaxContentTitleRunes)
-	case len(in.Entries) == 0 || len(in.Entries) > MaxContentEntries:
-		return ContentSet{}, invalid("a content set has 1-%d entries", MaxContentEntries)
+	case len(in.Entries) == 0 && len(in.Templates) == 0:
+		return ContentSet{}, invalid("a content set has 1-%d entries, or 1-%d templates, or both", MaxContentEntries, MaxContentTemplates)
+	case len(in.Entries) > MaxContentEntries:
+		return ContentSet{}, invalid("a content set has at most %d entries", MaxContentEntries)
 	}
 	veto, perDay := DefaultVetoHours, DefaultMaxPerDayPerVenue
 	if in.VetoHours != nil {
@@ -470,8 +481,12 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		entries = append(entries, ContentEntry{Key: ne.Key, Venue: ne.Venue, TargetKind: ne.TargetKind, Body: body,
 			BodySHA256: DraftBodySHA256(body), PostOn: day, TZ: ne.TZ, MediaSHA256: ne.Media, MediaPinned: ne.Media != nil})
 	}
+	templates, err := s.prepareTemplates(in.Templates, in.PublicLinks, keys)
+	if err != nil {
+		return ContentSet{}, err
+	}
 	var cs ContentSet
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		p, err := scanPlugin(tx.QueryRow(ctx, `SELECT `+pluginCols+` FROM plugins WHERE name = $1 AND revoked_at IS NULL AND `+ownedByPrincipal+` FOR SHARE`, in.Plugin))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -492,7 +507,8 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		if err := s.officerDefined(ctx, owner, in.Officer); err != nil {
 			return err
 		}
-		probe := ContentSet{PluginID: p.ID, Officer: in.Officer, ExpiresAt: expires, VetoHours: veto, MaxPerDayPerVenue: perDay, Entries: entries}
+		probe := ContentSet{PluginID: p.ID, Officer: in.Officer, ExpiresAt: expires, VetoHours: veto, MaxPerDayPerVenue: perDay, Entries: entries,
+			Templates: templates}
 		if cs, err = scanContentSet(tx.QueryRow(ctx, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256,
 				created_at, expires_at, veto_hours, max_per_day_per_venue)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+contentSetCols,
@@ -510,8 +526,11 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 			cs.Entries = append(cs.Entries, got)
 		}
 		sort.Slice(cs.Entries, func(i, j int) bool { return cs.Entries[i].Key < cs.Entries[j].Key })
+		if err := insertTemplatesTx(ctx, tx, owner, &cs, templates); err != nil {
+			return err
+		}
 		return audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), map[string]any{
-			"plugin_id": p.ID, "officer": in.Officer, "entries": len(entries), "set_sha256": cs.SetSHA256,
+			"plugin_id": p.ID, "officer": in.Officer, "entries": len(entries), "templates": len(templates), "set_sha256": cs.SetSHA256,
 			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay})
 	})
 	if err != nil {
@@ -530,7 +549,7 @@ func (s *PGStore) ContentSet(ctx context.Context, id int64) (ContentSet, error) 
 	if err != nil {
 		return ContentSet{}, err
 	}
-	cs.Entries, err = contentEntriesOf(ctx, s.pool, id)
+	err = setChildrenOf(ctx, s.pool, &cs)
 	return cs, err
 }
 
@@ -555,7 +574,7 @@ func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []st
 		return nil, err
 	}
 	for i := range sets {
-		if sets[i].Entries, err = contentEntriesOf(ctx, s.pool, sets[i].ID); err != nil {
+		if err := setChildrenOf(ctx, s.pool, &sets[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -602,7 +621,7 @@ func (s *PGStore) DecideContentSet(ctx context.Context, id int64, dec ContentSet
 		if err != nil {
 			return err
 		}
-		if cur.Entries, err = contentEntriesOf(ctx, tx, id); err != nil {
+		if err := setChildrenOf(ctx, tx, &cur); err != nil {
 			return err
 		}
 		cs = cur
@@ -626,8 +645,8 @@ func (s *PGStore) DecideContentSet(ctx context.Context, id int64, dec ContentSet
 			WHERE id = $1 RETURNING `+contentSetCols, id, status, via, reasonArg, binding)); err != nil {
 			return err
 		}
-		cs.Entries = cur.Entries
-		detail := map[string]any{"set_sha256": binding, "entries": len(cur.Entries)}
+		cs.Entries, cs.Templates = cur.Entries, cur.Templates
+		detail := map[string]any{"set_sha256": binding, "entries": len(cur.Entries), "templates": len(cur.Templates)}
 		if via != "" {
 			detail["decided_via"] = via
 		}
@@ -663,7 +682,7 @@ func (s *PGStore) SuspendContentSet(ctx context.Context, id int64) (ContentSet, 
 		return audit(ctx, tx, "plugin.content_set.suspended", ContentObject(id), map[string]any{})
 	})
 	if err == nil {
-		cs.Entries, err = contentEntriesOf(ctx, s.pool, id)
+		err = setChildrenOf(ctx, s.pool, &cs)
 	}
 	return cs, err
 }
@@ -999,6 +1018,20 @@ func contentEntryForFiling(ctx context.Context, tx pgx.Tx, owner, pluginID int64
 // exactly one wins; consumed_draft_id's UNIQUE and the conditional update are
 // the second and third guards.
 func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) (Draft, string, error) {
+	// 🔴 NEVER FOR AN OFFICER IN SHADOW MODE (read now, in this
+	// transaction): its draft waits for its owner, and its claim holds it.
+	if d.Officer != nil && s.officers != nil {
+		shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
+		if err != nil {
+			return d, "", err
+		}
+		if shadow {
+			return d, "its officer is in shadow mode: a content set approves nothing for it", nil
+		}
+	}
+	if d.ContentTemplateID != nil {
+		return s.autoApproveTemplateTx(ctx, tx, d)
+	}
 	if d.ContentEntryID == nil {
 		return d, "", nil
 	}

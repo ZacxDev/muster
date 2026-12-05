@@ -734,10 +734,12 @@ var isolationClasses = map[string]routeClass{
 	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": classPlugin,
 	// approved content sets (content_sets.go, content_sets_ui.go); the
 	// owner's API routes are classed with the other hook-tier routes above
-	"POST /plugins/content-sets/{id}/decide":      classParam,
-	"POST /plugins/content-sets/{id}/suspend":     classParam,
-	"POST /plugins/content-entries/{id}/veto":     classParam,
-	"GET /plugins/content-entries/{id}/media/{n}": classParam,
+	"POST /plugins/content-sets/{id}/decide":       classParam,
+	"POST /plugins/content-sets/{id}/suspend":      classParam,
+	"POST /plugins/content-entries/{id}/veto":      classParam,
+	"POST /plugins/content-templates/{id}/suspend": classParam,
+	"POST /plugins/content-templates/{id}/resume":  classParam,
+	"GET /plugins/content-entries/{id}/media/{n}":  classParam,
 	// An entry's detail (content_entry_detail.go): A's entry by id; B's
 	// session reads it as the ghost's 404.
 	"GET /plugins/content-entries/{id}": classParam,

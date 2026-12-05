@@ -54,6 +54,8 @@ var shareClasses = map[string]shareClass{
 	// an owner's approved content sets (0199): a team's are read where its
 	// plugin's drafts are, and written (created, decided) by its managers
 	"plugin_content_sets": {2, 3}, "plugin_content_entries": {2, 3},
+	// their approved message templates (0214), in the same class
+	"plugin_content_templates": {2, 3}, "plugin_content_template_uses": {2, 3},
 	// usage: the budgets a team's spending is checked against. Read at
 	// viewer; written by NO member (4: no role reaches it) — only by the
 	// owner's own recording path or the system scope, so an operator cannot

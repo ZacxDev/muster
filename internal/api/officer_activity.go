@@ -272,7 +272,7 @@ func (s *Server) officerSentDrafts(ctx context.Context, sc officerScope, id stri
 	var out []plugins.Draft
 	for _, c := range cards {
 		d := c.Draft
-		if d.Status == plugins.DraftSent && d.Officer != nil && *d.Officer == id && d.OwnerID == sc.Owner && sentAt(d).Before(before) {
+		if (d.Status == plugins.DraftSent || d.Status == plugins.DraftShadow) && d.Officer != nil && *d.Officer == id && d.OwnerID == sc.Owner && sentAt(d).Before(before) {
 			out = append(out, d)
 		}
 	}
@@ -430,6 +430,11 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	id := "draft-" + strconv.FormatInt(d.ID, 10)
 	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Sent",
 		title: sentWords(d), at: sentAt(d), fresh: fresh}
+	if d.Status == plugins.DraftShadow {
+		// shadow mode: what it WOULD have sent, never sent (DraftShadow)
+		c.attrs = `data-timeline-entry="shadow" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`
+		c.kind, c.title = "Would have sent", "Would have sent (shadow mode): "+sentWords(d)
+	}
 	if body := strings.TrimSpace(d.Body); body != "" {
 		c.summary = textscreen.VisibleEscape(body)
 		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(textscreen.VisibleEscape(body)) + `</p>`

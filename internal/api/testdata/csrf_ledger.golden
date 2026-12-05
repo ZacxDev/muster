@@ -229,6 +229,8 @@ cookie POST /plugins
 cookie POST /plugins/content-entries/{id}/veto
 cookie POST /plugins/content-sets/{id}/decide
 cookie POST /plugins/content-sets/{id}/suspend
+cookie POST /plugins/content-templates/{id}/resume
+cookie POST /plugins/content-templates/{id}/suspend
 cookie POST /plugins/drafts/{id}/approve
 cookie POST /plugins/drafts/{id}/reject
 cookie POST /plugins/drafts/{id}/retry

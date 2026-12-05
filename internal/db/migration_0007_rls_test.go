@@ -67,6 +67,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
 	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet int64
+	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
 		args func() []any
@@ -169,6 +170,11 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO officer_schedules (officer, name, cron, kind, subject_key) VALUES ('conf-' || lower($1) || ':a', 'nightly', '0 6 * * *', 'k', 's')`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO officer_contacts (officer, venue, handle) VALUES ('conf-' || lower($1) || ':a', 'example', 'someone') RETURNING id`, func() []any { return []any{tag} }, &contact},
 		{`INSERT INTO officer_contact_events (contact_id, kind, ref, at) VALUES ($1, 'reply', 'r1', now())`, func() []any { return []any{contact} }, nil},
+		// 0214: an approved set's template, a DM filed from it, and the use that approved it.
+		{`INSERT INTO plugin_content_sets (plugin_id, officer, title, set_sha256, expires_at, status, decided_at) VALUES ($1, 'marketing:example', 'Openers', repeat('d', 64), now() + interval '1 day', 'approved', now()) RETURNING id`, func() []any { return []any{plugin} }, &templateSet},
+		{`INSERT INTO plugin_content_templates (set_id, key, venue, target_kind, body, body_sha256) VALUES ($1, 't-1', 'example', 'dm', 'hi', encode(sha256(convert_to('hi', 'UTF8')), 'hex')) RETURNING id`, func() []any { return []any{templateSet} }, &template},
+		{`INSERT INTO plugin_reply_drafts (agent_id, agent_name, body, expires_at, plugin_id, officer, venue, target_kind, target_ref, because_ref, contact_id, content_template_id, content_template_vars) VALUES ($1, 'a', 'hi', now() + interval '1 day', $2, 'marketing:example', 'example', 'dm', 'someone', 'r1', $3, $4, '{}') RETURNING id`, func() []any { return []any{agent, plugin, contact, template} }, &templateDraft},
+		{`INSERT INTO plugin_content_template_uses (template_id, draft_id) VALUES ($1, $2)`, func() []any { return []any{template, templateDraft} }, nil},
 	}
 	for _, s := range steps {
 		var err error
