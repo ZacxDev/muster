@@ -250,7 +250,7 @@ var teamOfficerConstraints = map[string]string{
 	"officer_types_key_check":        "Use only lower-case letters, numbers and single dashes in the key, at most 54 characters.",
 	"officer_types_name_check":       "Shorten the name to 200 characters or fewer.",
 	"officer_types_charter_check":    "Shorten the charter to 32768 characters or fewer.",
-	"officer_defs_officer_check_PROBE":     "That officer's name cannot be saved: use lower-case letters, numbers and dashes.",
+	"officer_defs_officer_check":     "That officer's name cannot be saved: use lower-case letters, numbers and dashes.",
 	"officer_defs_mode_check":        "Choose Live or Trial run.",
 	"officer_defs_escalate_to_check": "Escalate to holds at most 20 people or teams.",
 	"officer_defs_type_fkey":         TeamOfficerDefineTypeFirst,
