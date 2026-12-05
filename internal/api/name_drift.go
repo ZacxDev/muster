@@ -151,7 +151,7 @@ func (s *Server) handleDriftDismiss(w http.ResponseWriter, r *http.Request) {
 		}
 		sub = focus.MirrorSubject(e.SessionKey())
 	default:
-		http.Error(w, badSessionKindWords, http.StatusBadRequest)
+		s.refuseSessionLink(w, r, http.StatusBadRequest, badSessionKindWords)
 		return
 	}
 	if err := s.ext.Focus.DismissDrift(r.Context(), sub, r.PostFormValue("title")); err != nil {

@@ -36,11 +36,42 @@ const (
 // (writeAuthDocument) whoever asks: this layer sits outside every route's
 // sign-in check, so it does not know who is signed in, and the page names
 // nothing a signed-out visitor should not see.
-const notFoundInner = `<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">` + NotFoundHeading + `</h1>
-<p class="text-sm text-fg2">` + NotFoundBody + `</p>
+var notFoundInner = plainCardHTML(NotFoundHeading, NotFoundBody)
+
+// plainCardHTML is the not-found page's card with heading and body (this
+// package's own constant words, written as they are: never a request's text)
+// and its way back: the one card a browser gets for
+// a page muster cannot draw, whatever the reason.
+func plainCardHTML(heading, body string) string {
+	return `<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<h1 class="text-balance text-base font-semibold text-fg">` + heading + `</h1>
+<p class="text-sm text-fg2">` + body + `</p>
 <a href="/" class="inline-flex min-h-[44px] items-center self-start text-sm text-accent underline">Back to muster</a>
 </section>`
+}
+
+// THE BAD-LINK PAGE (UI audit B1): a pin, tag or title-drift address that
+// names no session — reached only from a hand-typed or broken link — was
+// answered with a bare line of text: no muster around it, no viewport, no way
+// back. A browser's page load now gets the not-found page's card with that
+// sentence; an htmx post, a script and curl keep the plain-text status they
+// may show or parse.
+const (
+	BadLinkHeading = "We couldn't open that link."
+	BadLinkBody    = "It doesn't say which session it is for."
+)
+
+// refuseSessionLink answers a request whose session subject is missing or
+// bad with code: the bad-link page on a browser's page load, else words as
+// plain text. The reader is signed in (every caller is behind the session
+// check), so the page keeps them signed in.
+func (s *Server) refuseSessionLink(w http.ResponseWriter, r *http.Request, code int, words string) {
+	if isDocumentNavigation(r) {
+		writeAuthDocument(w, code, s.uiBrand(r.Context()), BadLinkHeading, plainCardHTML(BadLinkHeading, BadLinkBody), keepSignedIn)
+		return
+	}
+	http.Error(w, words, code)
+}
 
 // wantsPage reports whether r is a browser loading a page.
 func wantsPage(r *http.Request) bool {
