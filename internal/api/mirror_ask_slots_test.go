@@ -20,12 +20,9 @@ func TestTheWatchBudgetLeavesViewsTheirSlots(t *testing.T) {
 	if askViewSlots < 1 {
 		t.Fatalf("askViewSlots = %d: people's views would keep no slot", askViewSlots)
 	}
-	if askInternalWatchesPerHost != askScanPerHost+askWatchPerHost {
-		t.Fatalf("askInternalWatchesPerHost = %d, want the scan's %d + the question watches' %d", askInternalWatchesPerHost, askScanPerHost, askWatchPerHost)
-	}
-	if askInternalWatchesPerHost+askViewSlots > mirror.MaxWatchesPerHost {
+	if askScanPerHost+askWatchPerHost+askViewSlots > mirror.MaxWatchesPerHost {
 		t.Fatalf("the scan (%d) + question watches (%d) + views kept (%d) = %d > a host's %d watch slots",
-			askScanPerHost, askWatchPerHost, askViewSlots, askInternalWatchesPerHost+askViewSlots, mirror.MaxWatchesPerHost)
+			askScanPerHost, askWatchPerHost, askViewSlots, askScanPerHost+askWatchPerHost+askViewSlots, mirror.MaxWatchesPerHost)
 	}
 
 	// Windows @10..@12 are waiting with no question registered — more than

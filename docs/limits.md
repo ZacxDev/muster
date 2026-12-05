@@ -187,9 +187,11 @@ mirror being a shell on its host are under [Deployment](#deployment) and
 - **Per host:** 512 windows, 8 terminals, 8 rendered views. **Per server:** 64
   hosts. muster's own transcript reads use the rendered views' slots, at most
   6 of the 8: 4 sessions watched for an answer to a question (more take turns
-  of 30 seconds) and 2 reads of waiting windows after a restart. So people's
-  views always keep at least 2, and 4 when no such read is running
-  ([mirroring.md](mirroring.md#answering-claudes-questions)).
+  of 30 seconds) and 2 reads of waiting windows after a restart. So at least
+  2 stay free, and 4 when no such read is running
+  ([mirroring.md](mirroring.md#answering-claudes-questions)). Other short reads
+  (the question log, the chief's nudges and tools) share the free slots for up
+  to 30 seconds each, so a view can still be refused while they hold them.
 - **Messages to an existing agent are not step-up gated** (by operator
   decision), and neither is an agent's Stop. **Starting an agent is**: its
   page's Start, and a start the chief makes on a turn you typed (with a stale

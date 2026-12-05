@@ -24,10 +24,20 @@ import (
 //
 //	askScanPerHost (2, the scan) + askWatchPerHost (4, question watches) = 6
 //
-// so people's views always keep at least askViewSlots (2) — and 4 while no
-// scan read is running, which is nearly always (a scan read is one short read
-// of a window that has just started waiting). TestTheWatchBudgetLeavesViewsTheirSlots
-// fails if either constant is raised past that.
+// so those two never take more than mirror.MaxWatchesPerHost - askViewSlots,
+// and at least askViewSlots (2) stay free — 4 while no scan read is running,
+// which is nearly always (a scan read is one short read of a window that has
+// just started waiting). TestTheWatchBudgetLeavesViewsTheirSlots fails if
+// either constant is raised past that.
+//
+// 🔴 NOT EVERY INTERNAL READ IS IN THIS BUDGET. Other short reads of a
+// window's transcript use the same slots uncounted: the question log
+// (ask_log.go), chief nudges (chief_nudge.go) and the chief's tools
+// (focus.go, user_messages.go), each bounded by its own timeout (up to 30 s).
+// So the free slots are shared by people's views AND those reads: while they
+// hold the last ones, a view can still be refused for those seconds. What
+// this budget removes is the refusal that lasted as long as questions stayed
+// open.
 //
 // 🔴 NO QUESTION IS STARVED: SESSIONS TAKE TURNS. Past askWatchPerHost the
 // sessions wanting a watch queue, first come first served, per host. A session
@@ -66,16 +76,12 @@ const (
 	// askWatchTurn is how long a question watch holds its slot before it
 	// gives it up to a queued session (only when one is queued).
 	askWatchTurn = 30 * time.Second
-	// askViewSlots is the least of a host's watch slots that people's views
-	// must keep while the scan and the question watches both use all of
-	// theirs: askScanPerHost + askWatchPerHost + askViewSlots ≤
+	// askViewSlots is the least of a host's watch slots the scan and the
+	// question watches leave free when both use all of theirs (shared by
+	// people's views and the uncounted short reads above): askScanPerHost + askWatchPerHost + askViewSlots ≤
 	// mirror.MaxWatchesPerHost (TestTheWatchBudgetLeavesViewsTheirSlots).
 	askViewSlots = 2
 )
-
-// askInternalWatchesPerHost is the most of one host's watch slots muster's
-// own reads take at once: the scan's and the question watches'.
-const askInternalWatchesPerHost = askScanPerHost + askWatchPerHost
 
 // askSlots is the question watches' share of each host's watch slots: who
 // holds one (and since when), and who is queued for one, first come first

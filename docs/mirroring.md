@@ -602,8 +602,10 @@ transcript file itself is never sent, and nothing is stored on the server. Limit
 terminals, 8 rendered views. Limit per server: 64 hosts. muster's own
 transcript reads share those 8 view slots and take at most 6 of them (4
 [question watches](#answering-claudes-questions), 2 [open-question
-reads](#a-question-survives-a-muster-restart-and-a-host-reconnect)), so people
-always keep at least 2.
+reads](#a-question-survives-a-muster-restart-and-a-host-reconnect)), so at
+least 2 stay free. Other short reads (the question log, the chief's nudges and
+tools) share those for up to 30 seconds each, so a view can still be refused
+while they hold them.
 
 ### A rendered view's snapshot, kept on this device
 
@@ -1357,7 +1359,7 @@ How it works:
   muster learns that a question was answered or dismissed in the terminal by
   reading the session's transcript through the host. That read takes one of
   the host's 8 view slots, so muster reads at most 4 sessions' transcripts on
-  one host at a time. Your views of the host keep the other 4 (at least 2
+  one host at a time. The other 4 stay free for your views (at least 2
   while muster is also reading [waiting windows after a
   restart](#a-question-survives-a-muster-restart-and-a-host-reconnect)). When
   more than 4 sessions on a host have open questions, the rest queue and the
@@ -1513,7 +1515,7 @@ on another tool. These reads use the same host slots as rendered views (8 per
 host), so muster runs at most **2 of one host's reads at a time** and queues
 the rest. With the at most 4 [question
 watches](#answering-claudes-questions), muster's own reads take at most 6 of a
-host's 8 slots, so you can always open at least 2 views while a host with many
+host's 8 slots, so at least 2 stay free for views while a host with many
 waiting windows connects, and 4 once those reads are done. A read counts only when it is complete. If a read fails, is
 refused because the host's slots are full, or is cut short, muster tries again
 after 2 s, then 4, 8, 16 and 30 s, up to 6 reads in all. The retries stop when
