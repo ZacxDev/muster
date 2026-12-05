@@ -1471,7 +1471,7 @@ check the draft on the fields you will act on:
  "origin": {"kind": "exact"}, "approval": "pending"}
 ```
 
-Every outbound entry, here and in [its claim](#post-plugin-v1-drafts-claim-for-an-outbound-draft),
+Every outbound entry, here and in [its claim](#post-pluginv1draftsclaim-for-an-outbound-draft),
 also says where its text came from (`origin`) and how it is approved
 (`approval`): see [What a plugin is told about a draft's
 origin](#what-a-plugin-is-told-about-a-drafts-origin).
