@@ -296,6 +296,19 @@ const sendKeepsFocusJS = `function (b) {
     if (b) b.addEventListener('mousedown', function (e) { if (e.button === 0) e.preventDefault(); });
   }`
 
+// composerCannotSend is whether NOTHING on v can be sent: it is Disabled and
+// offers no chief mode (a chief's Send writes to the chief's chat, which a
+// view-only pane does not stop). ONE predicate for both things such a composer
+// leaves out (mirrorComposer):
+//   - Send itself. A disabled accent Send under a "View only" box read as a
+//     control that was broken, not one that does not apply;
+//   - the outcome of an earlier send (Notice). "Send it again" over a box that
+//     cannot send asks for what the page cannot do.
+//
+// The box stays, disabled, with its "View only" placeholder, and so does the
+// note under it that says why.
+func composerCannotSend(v ComposerView) bool { return v.Disabled != "" && v.Chief == nil }
+
 // disabledNote is a disabled composer's note: why it cannot send, and — with
 // a DisabledSetting or DisabledDetail — the ⓘ beside it (a sibling of the
 // note, never inside a control).
@@ -303,7 +316,7 @@ func disabledNote(v ComposerView) g.Node {
 	var info g.Node
 	switch {
 	case v.DisabledSetting != "":
-		info = HostSettingSheet("mv-readonly-info", v.DisabledSetting, v.DisabledSettingReply, v.Admin).Node()
+		info = HostSettingSheet("mv-readonly-info", v.Host, v.DisabledSetting, v.DisabledSettingReply, v.Admin).Node()
 	case v.DisabledDetail != "":
 		info = HostDetailSheet("mv-readonly-info", "Why sending is off", v.DisabledDetail, v.Admin).Node()
 	default:
@@ -320,6 +333,13 @@ func disabledNote(v ComposerView) g.Node {
 // Terminal view).
 func mirrorComposer(v ComposerView) g.Node {
 	off := v.Disabled != ""
+	// noSend: nothing on this composer can be sent (composerCannotSend) — it
+	// draws no Send and no send's outcome.
+	noSend := composerCannotSend(v)
+	notice := v.Notice
+	if noSend {
+		notice = ""
+	}
 	dictate, upload := v.Dictate, v.Upload
 	if off {
 		dictate, upload = "", ""
@@ -427,9 +447,9 @@ func mirrorComposer(v ComposerView) g.Node {
 		// reached by the redirect that answers a send the browser submitted,
 		// when the server draws the outcome here itself.
 		P(ID("mv-note"), g.Attr("role", "status"), g.Attr("aria-live", "polite"),
-			g.If(v.Notice == "", g.Attr("hidden", "")),
-			g.If(v.Notice != "" && v.NoticeOK, g.Attr("data-ok", "")),
-			Class(noteClass), g.Text(v.Notice)),
+			g.If(notice == "", g.Attr("hidden", "")),
+			g.If(notice != "" && v.NoticeOK, g.Attr("data-ok", "")),
+			Class(noteClass), g.Text(notice)),
 		// The microphone's own status line (dictate.go): kept apart from the
 		// send's, so a recording's timer and a send's outcome never overwrite
 		// each other.
@@ -504,7 +524,9 @@ func mirrorComposer(v ComposerView) g.Node {
 				// else the agent's (dictate.go).
 				dictateSend(dictate, "mv-dictate", DictateSendIcon,
 					[]string{"mv-send-chief", "mv-send"}, []string{"mv-send-group", "mv-send", "mv-send-chief"}),
-				sendSplit(v.Queue, off),
+				// No Send where nothing can be sent (composerCannotSend): a
+				// disabled accent button reads as an action that is broken.
+				g.If(!noSend, sendSplit(v.Queue, off)),
 				// The chief's Send, shown only in chief mode (view_chief.go).
 				g.If(v.Chief != nil, viewChiefSend(v)),
 				// The session switcher's ⋯, in the row with Send (the Rendered

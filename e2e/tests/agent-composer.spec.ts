@@ -196,7 +196,7 @@ for (const vp of [
       const input = term.locator('#mv-input');
       const send = term.locator('#mv-send');
       await expect(input).toBeVisible();
-      for (const el of [input, send]) {
+      for (const el of [input]) {
         const b = (await el.boundingBox())!;
         expect(b.height, 'a 40px target').toBeGreaterThanOrEqual(40);
         expect(b.x + b.width, 'the composer fits the viewport').toBeLessThanOrEqual(vp.use.viewport.width);
@@ -205,7 +205,8 @@ for (const vp of [
       // This agent was only saved: it is not running, so it cannot be sent a
       // message — the box is there, disabled, and says why.
       await expect(input).toBeDisabled();
-      await expect(send).toBeDisabled();
+      // Nothing can be sent, so there is no Send to press (ui's composerCannotSend).
+      await expect(send).toHaveCount(0);
       await expect(term.locator('#mv-readonly')).toContainText('not running');
       await noHorizontalScroll(page);
 

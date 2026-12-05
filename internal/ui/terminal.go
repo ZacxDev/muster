@@ -118,7 +118,7 @@ type AgentTerminalView struct {
 	// ReadOnlyOnly turns the keys off: the far side cannot be typed into (a
 	// mirrored host that did not advertise -interactive). The server refuses an
 	// interactive attach regardless; this keeps the page from asking for one,
-	// and its keys are drawn disabled.
+	// and the quick-key bar is not drawn at all.
 	ReadOnlyOnly bool
 	// InteractiveNote, when set, is the tooltip of the status line and of the
 	// key bar: what typing into this terminal really reaches.
@@ -281,8 +281,8 @@ const AgentSendFromTerminal = "terminal"
 //     sign-in is fresh; otherwise it attaches without and the first key
 //     pressed asks "Confirm it's you" (passkey or password). The server
 //     refuses an interactive attach on a stale sign-in whatever the page does;
-//   - a host that did not advertise -interactive takes no keys: they are drawn
-//     disabled (ReadOnlyOnly), and the hub refuses an interactive attach to it.
+//   - a host that did not advertise -interactive takes no keys: the key bar is
+//     not drawn (ReadOnlyOnly), and the hub refuses an interactive attach to it.
 //
 // A terminal hidden behind the other view (view_swap.go) keeps its attach as
 // it is — its frame is inert there, so nothing can type into it — rather than
@@ -449,7 +449,11 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 						g.Text(ScrollGaveUpNote),
 					)),
 				),
-				quickKeyBar(v.Composer == nil && v.Switcher == nil, displayOr(v.InteractiveNote, liveKeysTitle)),
+				// 🔴 NO KEY BAR WHERE NO KEY CAN BE SENT (ReadOnlyOnly): ↑ ↓ ⏎
+				// drawn disabled over a "View only" box read as keys that were
+				// broken, not keys that do not apply. The status line says typing
+				// is off; the composer's note says why.
+				g.If(!v.ReadOnlyOnly, quickKeyBar(v.Composer == nil && v.Switcher == nil, displayOr(v.InteractiveNote, liveKeysTitle))),
 				// 🔴 NO SCRIPT TAG BEFORE THE COMPOSER. The key bar sits above
 				// the composer in a column whose terminal takes the rest, so
 				// the composer's arrival moves the bar up by its height. A

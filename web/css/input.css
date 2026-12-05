@@ -412,29 +412,44 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
  * Chat bubble clamp (internal/ui/bubble_clamp.go). Outside every @layer on
  * purpose: these are attribute selectors with no class, and only a layer's
  * class candidates are what Tailwind matches against the views.
- * - [data-clamp]          : a bubble the script measured as over ~15 lines;
- *                           its max-height animates between clamped and full.
+ * - [data-clamp]          : a bubble the script measured as over ~15 lines.
+ *                           Its height SNAPS between clamped and full (no
+ *                           transition on max-height: that is layout, and it
+ *                           re-laid out the whole log every frame).
  * - [data-clamp="closed"] : the clamped state; the bottom fades out (a mask,
  *                           so it fades over any bubble's background).
- * - [data-clamp-from="tail"][data-clamp="closed"] : an agent's reply, clamped
- *                           tail-first: its END shows, so the TOP fades in.
+ * - [data-clamp][data-clamp-from="tail"] : an agent's reply, clamped tail-first: its END
+ *                           shows, so the TOP fades in.
+ *
+ * What moves is the FADE: --mu-clamp-fade is the mask's edge alpha (0: none,
+ * 1: the edge fully faded), transitioned over the motion tokens. It changes
+ * only the mask's alpha, never a box. Registered (@property) so it can be
+ * transitioned at all; a browser without @property snaps it, as reduced motion
+ * does on purpose.
  */
+@property --mu-clamp-fade {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
 [data-clamp] {
   overflow: hidden;
   /* overflow:hidden turns a flex item's min-height:auto into 0, and both logs
      are flex columns: without this an opened bubble is SHRUNK to fit the log
      and still shows less than its full height. */
   flex-shrink: 0;
-  transition: max-height var(--mu-dur-base) var(--mu-ease-standard);
+  --mu-clamp-fade: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), rgb(0 0 0 / calc(1 - var(--mu-clamp-fade))));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), rgb(0 0 0 / calc(1 - var(--mu-clamp-fade))));
+  transition: --mu-clamp-fade var(--mu-dur-base) var(--mu-ease-standard);
 }
 [data-clamp="closed"] {
   cursor: pointer;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), transparent);
+  --mu-clamp-fade: 1;
 }
-[data-clamp-from="tail"][data-clamp="closed"] {
-  -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 2.5rem), transparent);
-  mask-image: linear-gradient(to top, #000 calc(100% - 2.5rem), transparent);
+[data-clamp][data-clamp-from="tail"] {
+  -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 2.5rem), rgb(0 0 0 / calc(1 - var(--mu-clamp-fade))));
+  mask-image: linear-gradient(to top, #000 calc(100% - 2.5rem), rgb(0 0 0 / calc(1 - var(--mu-clamp-fade))));
 }
 @media (prefers-reduced-motion: reduce) {
   [data-clamp] {

@@ -413,7 +413,7 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 		case team && !teamOperatorOn(r):
 			c.Disabled, c.DisabledPlaceholder = MirrorTeamComposerNote, "Watching a team session"
 		case !h.Interactive:
-			c.Disabled, c.DisabledPlaceholder, c.DisabledSetting = ui.MirrorReadOnlyNote(h.Host), ui.MirrorReadOnlyPlaceholder, mirror.ViewOnlySetting
+			c.Disabled, c.DisabledPlaceholder, c.DisabledSetting = ui.MirrorViewOnlyComposerNote, ui.MirrorReadOnlyPlaceholder, mirror.ViewOnlySetting
 		case !e.CanPaste():
 			// Plain words; the host's exact refusal (an upgrade) is the ⓘ's.
 			c.Disabled, c.DisabledDetail = mirror.PlainWords(mirror.ErrPanePasteUnsupported, h.Host), mirror.ErrPanePasteUnsupported.Error()
