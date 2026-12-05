@@ -123,8 +123,9 @@ for (const size of sizes) {
       await page.waitForURL((u) => u.searchParams.get('notice') === 'resumed');
       await expect(page.locator('#officer-run button', { hasText: 'Pause' })).toBeVisible();
 
-      // Delete: only with its id typed.
-      await page.fill('#officer-delete-confirm', id);
+      // Delete: folded, and only with its name typed (UI audit B5).
+      await page.locator('#officer-delete > summary').click();
+      await page.fill('#officer-delete-confirm', name);
       await page.click('#officer-delete button[type=submit]');
       await page.waitForURL((u) => u.pathname === '/officers' && u.searchParams.get('notice') === 'deleted');
       await expect(page.locator('#officer-notice')).toBeVisible();

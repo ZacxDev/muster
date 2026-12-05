@@ -448,7 +448,9 @@ func TestTheModeSwitchChangesOnlyTheMode(t *testing.T) {
 }
 
 // TestTheDeleteNeedsItsIDTyped: a delete whose confirmation is not the
-// officer's id deletes nothing; with it, the officer and its schedules go.
+// officer's name deletes nothing (its name in another case is not its name);
+// with its name (UI audit B5: it asked for its id), the officer and its
+// schedules go.
 func TestTheDeleteNeedsItsIDTyped(t *testing.T) {
 	r := newPageRig(t, declRigOpts{pods: true})
 	form := wizardForm()
@@ -464,8 +466,8 @@ func TestTheDeleteNeedsItsIDTyped(t *testing.T) {
 	if _, err := r.store.GetDeclared(sys, 1, declID); err != nil {
 		t.Fatalf("the unconfirmed delete removed it: %v", err)
 	}
-	if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/delete", url.Values{"confirm": {declID}}); rec.Code != http.StatusSeeOther {
-		t.Fatalf("the confirmed delete: %d", rec.Code)
+	if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/delete", url.Values{"confirm": {"Scout"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the delete confirmed by its name: %d", rec.Code)
 	}
 	if _, err := r.store.GetDeclared(sys, 1, declID); !errors.Is(err, builtin.ErrNotFound) {
 		t.Fatalf("after the delete: %v", err)

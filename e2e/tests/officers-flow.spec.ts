@@ -258,6 +258,8 @@ for (const size of sizes) {
       //  Its schedule (on its page: the edit form has no "When it works"):
       //  the wizard's "pass" replaced, every day -> every hour.
       await page.selectOption('#schedule-preset', 'hourly');
+      // The name is under Advanced (UI audit B6).
+      await page.locator('#schedule-advanced > summary').click();
       await page.fill('#schedule-name', 'pass');
       await submitTo(page, '#officer-schedules', '/schedules');
       await expect.poll(() => notice(page)).toBe('schedule-saved');
@@ -266,13 +268,16 @@ for (const size of sizes) {
       await expect(page.locator('#officer-schedules [data-schedule]')).toHaveCount(1);
       await noSidewaysScroll(page);
 
-      // 7. Delete: refused without its id typed; done with it — gone from the
-      // server, then from the list.
-      await page.fill('#officer-delete-confirm', 'not-its-id');
+      // 7. Delete (folded: UI audit B5): refused with a wrong name typed; done
+      // with its name — gone from the server, then from the list.
+      await page.locator('#officer-delete > summary').click();
+      await expect(page.locator('#officer-delete [data-delete-name]')).toHaveText(name);
+      await page.fill('#officer-delete-confirm', 'not its name');
       const refused = await submitTo(page, '#officer-delete', '/delete');
-      expect(refused.status(), 'a delete without its id typed is refused').toBe(400);
+      expect(refused.status(), 'a delete with a wrong name typed is refused').toBe(400);
       expect(await declared(id), 'a refused delete leaves it').not.toBeNull();
-      await page.fill('#officer-delete-confirm', id);
+      await expect(page.locator('#officer-delete')).toHaveAttribute('open', '');
+      await page.fill('#officer-delete-confirm', name);
       await submitTo(page, '#officer-delete', '/delete');
       expect(await declared(id), 'Delete removes it from the server').toBeNull();
       expect((await apiJSON('/api/officers/defs')).defs.map((d: any) => d.officer), 'Delete removes its def').not.toContain(id);
@@ -339,6 +344,7 @@ for (const size of sizes) {
         try {
           const page = await ctx.newPage();
           await page.goto(`/officers/${enc(`e2e-team-minder-${size.name}:main`)}?owner=${team}`);
+          await page.locator('#officer-delete > summary').click();
           await page.fill('#officer-delete-confirm', `e2e-team-minder-${size.name}:main`);
           await submitTo(page, '#officer-delete', '/delete');
         } finally {
@@ -383,6 +389,7 @@ for (const size of sizes) {
       await page.click('#officer-submit');
       await page.waitForURL((u) => u.pathname === `/officers/${tid}` && u.searchParams.get('owner') === team && u.searchParams.get('notice') === 'created');
       expect(mkteam('officers', team), 'without the permission it is created').toBe('1 1');
+      await page.locator('#officer-delete > summary').click();
       await page.fill('#officer-delete-confirm', tid);
       await submitTo(page, '#officer-delete', '/delete');
       expect(mkteam('officers', team), 'and deleted').toBe('0 0');

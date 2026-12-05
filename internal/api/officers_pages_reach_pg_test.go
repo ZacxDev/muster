@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -553,8 +554,10 @@ func TestATeamHostOfficersInstancesShowTheirWindows(t *testing.T) {
 	if !o.OnHost() {
 		t.Fatalf("the team officer %+v; want a host officer", o)
 	}
-	notStarted := `data-instance="` + o.InstanceName(1) + `"><span class="text-sm text-fg">` + o.InstanceName(1) + `</span><span class="text-xs text-fg2">not started`
-	if body := r.page(t, declOther, http.MethodGet, "/officers/"+declID+"?owner="+team, nil).Body.String(); !strings.Contains(body, notStarted) {
+	// None started: the card counts its copies and says so on one line (UI
+	// audit B6: a copy's name is behind the ⓘ, never the top layer).
+	notStarted := regexp.MustCompile(`data-instances-count>\d+ cop(y|ies), not started: it starts when there is work\.</p>`)
+	if body := r.page(t, declOther, http.MethodGet, "/officers/"+declID+"?owner="+team, nil).Body.String(); !notStarted.MatchString(body) {
 		t.Fatalf("control: before any spawn the viewer does not read instance 1 as not started\n%.1500s", body)
 	}
 	octx := r.s.officerPrincipal(context.Background(), declTeam)
@@ -596,7 +599,7 @@ func TestTheWizardRedrawsForTheOwnerChosen(t *testing.T) {
 	f.Set("owner", strconv.FormatInt(declTeam, 10))
 	f.Set("name", "Typed name")
 	f.Set("escalate_to", strconv.FormatInt(reachTeam2Member, 10)) // the person's reach, not the team's
-	f.Set("refresh_owner", "1") // the redraw button's name: the contract
+	f.Set("refresh_owner", "1")                                   // the redraw button's name: the contract
 	rec := r.page(t, 1, http.MethodPost, "/officers/new", f)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `value="Typed name"`) || !strings.Contains(body, `data-first-step="2"`) {

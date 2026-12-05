@@ -471,8 +471,10 @@ shared record of passes exists. Its other actions:
   never drops it; nothing else is accepted. The officer switches to it the
   next time it starts. An officer on one of your machines uses that
   machine's own default, so the save stores no model for it.
-- **Delete** — type its id to confirm. It goes with its queue, schedules and
-  people, and its instances are stopped.
+- **Delete** — folded under *Delete this officer* at the page's end; type
+  its name (the one its page is headed by) to confirm. Its id confirms too,
+  for a script that posts it. It goes with its queue, schedules and people,
+  and its instances are stopped.
 
 Each writes only what it changes: a mode switch writes the mode, a pause the
 switch, and an Edit neither (the mode only when you changed it on the form),

@@ -2017,13 +2017,49 @@ func (s *Server) runOfficerItem(ctx context.Context, owner int64, key string, it
 	return id, created, nil
 }
 
+// DELETE BY NAME (UI audit B5): the delete asked a person to type the
+// officer's id — a code — to confirm. It asks for its NAME now, the one its
+// page is headed by (officerDeleteName); the check stays an exact match of a
+// value only this officer's page shows, so it is no weaker. Its id still
+// confirms too, for a script that posts it.
+const officerDeleteRefused = "To delete it, type its name exactly."
+
+// officerDeleteName is what the delete asks to be typed: the officer's name
+// as its page heads it.
+func officerDeleteName(typeName, id string) string { return ui.OfficerPlainName(typeName, id) }
+
+// officerDeleteConfirmed reports whether typed confirms deleting officer id
+// named typeName: its name, or its id, exactly (around spaces aside).
+func officerDeleteConfirmed(typed, typeName, id string) bool {
+	t := strings.TrimSpace(typed)
+	return t != "" && (t == officerDeleteName(typeName, id) || t == id)
+}
+
+// officerDeleteHTML is the officer page's Delete: folded (a closed
+// disclosure, open again after a refused confirmation: open), asking for its
+// NAME (officerDeleteName), its button quiet danger — not a second filled
+// primary on the page.
+func officerDeleteHTML(sc officerScope, v declaredOfficerView, open bool) string {
+	esc := html.EscapeString
+	o := ""
+	if open {
+		o = " open"
+	}
+	return `<details class="` + adminCard + `" id="officer-delete"` + o + `><summary class="min-h-[44px] cursor-pointer py-2 text-base font-semibold text-fg">Delete this officer</summary>
+<p class="text-sm text-fg2">Deletes it with its queue, schedules and people, and stops its instances. This cannot be undone.</p>
+<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/delete") + `" class="flex flex-col gap-2">` + sc.ownerField() + `
+<label for="officer-delete-confirm" class="text-sm text-fg">To confirm, type its name: <strong data-delete-name>` + esc(officerDeleteName(v.Name, v.ID)) + `</strong></label>
+<input id="officer-delete-confirm" name="confirm" autocomplete="off" class="` + adminInput + `">
+<button type="submit" class="` + ui.QuietDangerButtonClass + ` self-start">Delete officer</button></form></details>`
+}
+
 func (s *Server) handleOfficerDeletePage(w http.ResponseWriter, r *http.Request) {
 	sc, row, ok := s.editableRow(w, r)
 	if !ok {
 		return
 	}
-	if r.FormValue("confirm") != row.Officer {
-		s.renderOfficerDetail(w, r, sc, row.Officer, http.StatusBadRequest, "To delete it, type its id exactly.")
+	if !officerDeleteConfirmed(r.FormValue("confirm"), row.TypeName, row.Officer) {
+		s.renderOfficerDetail(w, r, sc, row.Officer, http.StatusBadRequest, officerDeleteRefused)
 		return
 	}
 	removed, err := s.deleteDeclared(r.Context(), sc.Owner, row.Officer)
@@ -2278,12 +2314,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// details hold the last 7 days' usage (officerUsageWeekHTML).
 
 	if writable {
-		b.WriteString(`<section class="` + adminCard + `" id="officer-delete"><h2 class="text-base font-semibold text-fg">Delete</h2>
-<p class="text-sm text-fg2">Deletes it with its queue, schedules and people, and stops its instances. This cannot be undone.</p>
-<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/delete") + `" class="flex flex-col gap-2">` + sc.ownerField() + `
-<label for="officer-delete-confirm" class="text-sm text-fg">Type <code>` + esc(v.ID) + `</code> to confirm</label>
-<input id="officer-delete-confirm" name="confirm" autocomplete="off" class="` + adminInput + `">
-<button type="submit" class="press min-h-[44px] rounded-md bg-danger px-3 py-2 text-base font-semibold text-on-danger">Delete officer</button></form></section>`)
+		b.WriteString(officerDeleteHTML(sc, v, problem == officerDeleteRefused))
 	}
 	b.WriteString(`</div>`)
 
@@ -2357,7 +2388,15 @@ func truncateRunes(v string, n int) string {
 func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declaredOfficerView) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="officer-instances"><h2 class="text-base font-semibold text-fg">Instances</h2>`)
+	// 🔴 A COPY, NOT ITS ID (UI audit B6): the top layer counts its copies and
+	// says how each is; their names (officer-<id>-<n>) are behind the
+	// heading's ⓘ, and a started one is still its link.
+	b.WriteString(`<section class="` + adminCard + `" id="officer-instances"><div class="flex items-center gap-2"><h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Instances</h2>`)
+	if len(v.Instances) > 0 {
+		b.WriteString(ui.InfoSheetHTML(ui.InfoSheet{ID: "officer-instances-info", Label: "Its copies' names", Heading: "Its copies",
+			Lead: "Each copy's name, as muster records it:", Code: strings.Join(v.Instances, "\n"), Multiline: true}))
+	}
+	b.WriteString(`</div>`)
 	if len(v.Instances) == 0 {
 		b.WriteString(`<p class="text-sm text-fg2">None: it is not running.</p></section>`)
 		return b.String()
@@ -2377,14 +2416,17 @@ func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declar
 			}
 		}
 	}
-	b.WriteString(`<ul class="flex flex-col gap-2">`)
-	for _, name := range v.Instances {
-		b.WriteString(`<li class="flex flex-col" data-instance="` + esc(name) + `"><span class="text-sm text-fg">` + esc(name) + `</span>`)
+	var rows strings.Builder
+	waiting := 0
+	for i, name := range v.Instances {
+		rows.WriteString(`<li class="flex flex-col" data-instance="` + esc(name) + `"><span class="text-sm text-fg">Copy ` + strconv.Itoa(i+1) + `</span>`)
+		b := &rows
 		switch {
 		case v.RunsOn == officers.RuntimeHost:
 			h, ok := spawns[name]
 			switch {
 			case !ok:
+				waiting++
 				b.WriteString(`<span class="text-xs text-fg2">not started: it starts when there is work</span>`)
 			case h.Window != "" && h.MissingListings < officers.HostSpawnMissingToClose:
 				owner := int64(0)
@@ -2400,11 +2442,22 @@ func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declar
 			if a, err := s.ext.Agents.GetByName(ctx, name); err == nil {
 				b.WriteString(`<a class="text-xs text-fg underline underline-offset-2" href="` + esc(s.agentPageHref(ctx, a)) + `">open its agent page</a>`)
 			} else {
+				waiting++
 				b.WriteString(`<span class="text-xs text-fg2">not started: it starts when there is work</span>`)
 			}
 		}
 		b.WriteString(`</li>`)
 	}
-	b.WriteString(`</ul></section>`)
+	n := len(v.Instances)
+	count := strconv.Itoa(n) + " copies"
+	if n == 1 {
+		count = "1 copy"
+	}
+	if waiting == n {
+		// None started: one line says so, no row per copy.
+		b.WriteString(`<p class="text-sm text-fg" data-instances-count>` + count + `, not started: it starts when there is work.</p></section>`)
+		return b.String()
+	}
+	b.WriteString(`<p class="text-sm text-fg" data-instances-count>` + count + `</p><ul class="flex flex-col gap-2">` + rows.String() + `</ul></section>`)
 	return b.String()
 }
