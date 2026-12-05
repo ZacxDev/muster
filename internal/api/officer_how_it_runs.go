@@ -332,9 +332,13 @@ func scheduleAddFormHTML(sc officerScope, officer string) string {
 	for _, p := range schedulePresets {
 		b.WriteString(`<option value="` + p.Key + `">` + esc(presetLabel(p.Cron)) + `</option>`)
 	}
+	// 🔴 THE CRON FIELDS ARE ADVANCED (UI audit B6): a custom schedule's five
+	// fields and the schedule's name fold under one closed disclosure; the
+	// presets above them are the top layer.
 	b.WriteString(`<option value="custom">Custom…</option></select>
-<label for="schedule-cron" class="text-xs text-fg2">Custom: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5">
-<label for="schedule-name" class="text-xs text-fg2">Name (one schedule per name)</label><input id="schedule-name" name="name" class="` + adminInput + `" placeholder="pass">
+<details class="flex flex-col gap-2" id="schedule-advanced"><summary class="min-h-[44px] cursor-pointer py-2 text-sm font-medium text-fg">Advanced</summary>
+<div class="flex flex-col gap-2"><label for="schedule-cron" class="text-xs text-fg2">For Custom…: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5">
+<label for="schedule-name" class="text-xs text-fg2">Name (one schedule per name)</label><input id="schedule-name" name="name" class="` + adminInput + `" placeholder="pass"></div></details>
 <button type="submit" class="` + adminQuiet + `">Save schedule</button></form>`)
 	return b.String()
 }

@@ -37,6 +37,8 @@ type plainFlows struct {
 	flows.Store
 	mu    sync.Mutex
 	calls []string
+	// noRunners: no browser connected (ListRunnerTokens answers none).
+	noRunners bool
 }
 
 func (p *plainFlows) note(m string) {
@@ -70,6 +72,9 @@ func (p *plainFlows) ListRequests(context.Context, int) ([]flows.FlowRequest, er
 
 func (p *plainFlows) ListRunnerTokens(context.Context) ([]flows.RunnerToken, error) {
 	p.note("ListRunnerTokens")
+	if p.noRunners {
+		return nil, nil
+	}
 	return []flows.RunnerToken{{ID: 5, Host: "atlas", CreatedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)}}, nil
 }
 
@@ -532,5 +537,44 @@ func TestFlowProblemCoversEveryCatalogueProblem(t *testing.T) {
 	// The control: an error with no Problem gets the generic sentence.
 	if v := flowProblem(flows.ErrInvalid); v.problem != generic {
 		t.Errorf("CONTROL: a bare ErrInvalid reads %q", v.problem)
+	}
+}
+
+// TestRunTaskNeedsAConnectedBrowser (UI audit B9, B10): with no browser
+// connected the run form's Computer is empty (it said "laptop", a computer
+// never connected), Run task is off with the reason beside it, and Connect a
+// browser is the page's one primary; with one connected, Run task is the
+// primary, its Computer the connected one, and Connect a browser is quiet.
+// Red before: "laptop" filled in, Run task on and two filled primaries.
+func TestRunTaskNeedsAConnectedBrowser(t *testing.T) {
+	primary := regexp.MustCompile(`<button type="submit" class="` + regexp.QuoteMeta(flowsButtonClass) + `"[^>]*>([^<]*)</button>`)
+	for _, c := range []struct {
+		name      string
+		none      bool
+		host      string
+		primaries []string
+	}{
+		{"nothing connected", true, "", []string{"Connect a browser"}},
+		{"a browser connected", false, "atlas", []string{"Run task"}},
+	} {
+		f := newFlowsPage(t)
+		f.store.noRunners = c.none
+		rec := f.do("GET", "/flows", nil, authz.OperatorUserID)
+		page := flowsSection(t, rec.Body.String())
+		var got []string
+		for _, m := range primary.FindAllStringSubmatch(page, -1) {
+			got = append(got, m[1])
+		}
+		if strings.Join(got, "|") != strings.Join(c.primaries, "|") {
+			t.Errorf("%s: the filled primaries are %q, want %q", c.name, got, c.primaries)
+		}
+		if !strings.Contains(page, `<input id="flow-host" name="host" value="`+c.host+`" maxlength="63"`) {
+			t.Errorf("%s: the Computer box is not %q:\n%s", c.name, c.host, page)
+		}
+		off := regexp.MustCompile(`<button type="submit" class="[^"]*" disabled>Run task</button>`).MatchString(page)
+		said := strings.Contains(page, `data-flows-connect-first>`+FlowsConnectFirstText+`</p>`)
+		if off != c.none || said != c.none {
+			t.Errorf("%s: Run task off = %v, its reason shown = %v; want %v", c.name, off, said, c.none)
+		}
 	}
 }

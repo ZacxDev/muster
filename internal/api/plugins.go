@@ -242,6 +242,20 @@ func (s *Server) requirePluginsOn(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requirePluginsOnFor is requirePluginsOn for a page of its own (page, its
+// name): with plugins off, its notice is headed by the page and says it needs
+// plugins (writeFeatureDisabledFor). The handler is the FIRST argument, as
+// every wrapper's is: the route walks follow Args[0].
+func (s *Server) requirePluginsOnFor(next http.HandlerFunc, page string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.ext.Plugins == nil {
+			s.writeFeatureDisabledFor(w, r, features.Plugins, page)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // --- the plugin door --------------------------------------------------------
 
 type pluginCtxKey struct{}

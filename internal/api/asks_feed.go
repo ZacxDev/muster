@@ -355,7 +355,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		if inRow {
 			rowDismiss = dismiss
 		}
-		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true, gated: true}))
+		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true}))
 	case it.openCode != nil:
 		b.WriteString(`<div data-asks-controls>` + openCodeAskHTML(it) + `</div>
 `)
@@ -547,9 +547,16 @@ func askOptionsShort(options []string) bool {
 
 // askDismissButton is an ask card's Dismiss: a small icon button joined by
 // form= to the card's separate /cancel form (so a dismissal never carries the
-// typed answer), named for a screen reader.
-func askDismissButton(form, name string) string {
-	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss>` + ui.AsksDismissIcon + `</button>`
+// typed answer), named for a screen reader. attrs are the place's own markers
+// (the ask page's data-ask-dismiss). 🔴 THE ONE DISMISS OF AN ASK: the feed's
+// card, a list drawn with a return and the ask page all end the answer row
+// with it (UI audit B23: the ask page drew a text link instead).
+func askDismissButton(form, name string, attrs ...string) string {
+	extra := ""
+	for _, a := range attrs {
+		extra += " " + a
+	}
+	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss` + extra + `>` + ui.AsksDismissIcon + `</button>`
 }
 
 // askFormPlace is where an ask's answer form is drawn, and what that place
@@ -557,9 +564,8 @@ func askDismissButton(form, name string) string {
 // attributes: the Asks card's htmx post or step-up, a session page's
 // hx-boost="false" and step-up), dismiss (Dismiss at the end of the answer
 // row, "" when the card's footer holds it) and chips (the suggested replies:
-// only where the Asks feed's script fills the box from them) and gated
-// (Answer drawn aria-disabled while its box is blank: only where the Asks feed's
-// script enables it as the box fills).
+// only where the Asks feed's script fills the box from them). Whether Answer
+// is drawn off while its box is blank is not a place's choice: askSendGated.
 //
 // The ask PAGE (attention_ask_page.go, askPageAnswerHTML) draws this same form
 // and adds: ids (its controls' fixed ids, which its own script and the mic
@@ -568,7 +574,7 @@ func askDismissButton(form, name string) string {
 // form (chips: false).
 type askFormPlace struct {
 	back, attrs, dismiss string
-	chips, gated         bool
+	chips                bool
 	ids                  askFormIDs
 	micOff               bool
 }
@@ -603,6 +609,13 @@ func askSuggestionChipsHTML(suggestions []string) string {
 	b.WriteString("</div>\n")
 	return b.String()
 }
+
+// askSendGated reports whether ask it's Answer is drawn off while its box is
+// empty: THE ONE RULE for the Asks feed's card, the ask page and every
+// surface that draws the queue's card (the morning report, an officer's
+// Needs you) — UI audit B3: the morning report drew it on, the feed off. Only
+// a multi-select ask's one Send is never gated: a tick alone is an answer.
+func askSendGated(it attentionItem) bool { return !it.multi }
 
 // askAnswerFormHTML is THE answer form, on the Asks page's card and on a
 // session page's asks block alike (the design review: the two surfaces drew
@@ -671,13 +684,12 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 		// (ui/asks_card.go, htmx:beforeRequest).
 		sendLabel = "Send answer"
 	}
-	// GATED (the Asks feed, whose script runs here): Answer starts OFF
-	// (aria-disabled: ui.AsksSendDisabledClass says why not disabled) — the box
-	// is empty — and the feed's script turns it on while the box holds text
-	// (ui/asks_card.go). Elsewhere (a morning report, an officer's page:
-	// no feed script) it is drawn enabled, as before.
+	// GATED (askSendGated, THE one rule): Answer starts OFF (aria-disabled:
+	// ui.AsksSendDisabledClass says why not disabled) — the box is empty — and
+	// the shell's answer gate (ui.AskSendGateScript, on every page) turns it
+	// on while the box holds text.
 	sendAttrs := ""
-	if p.gated && !it.multi {
+	if askSendGated(it) {
 		send += " " + ui.AsksSendDisabledClass
 		sendAttrs = ` aria-disabled="true" data-asks-send`
 	}

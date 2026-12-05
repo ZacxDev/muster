@@ -10,6 +10,12 @@ import "html"
 // 🔴 MOBILE FIRST: every row is a column on a phone and a row from sm: up,
 // and every control is at least 44px tall.
 const (
+	// QuietDangerButtonClass is a destructive action that is not the screen's
+	// primary one (UI audit B5, B18): danger text on a danger-tinted ring, no
+	// fill — it reads as "this destroys", without the weight of the screen's
+	// one primary action. The confirm a quiet one opens keeps the filled
+	// danger.
+	QuietDangerButtonClass = "press inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold text-st-error-fg ring-1 ring-inset ring-st-error-fg/40 transition hover:bg-st-error-bg"
 	// OfficerCharterTextClass is the charter read where it cannot be edited:
 	// its own line breaks kept, long words wrapped, never wider than the card.
 	OfficerCharterTextClass = "max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-bg px-3 py-2 text-sm text-fg ring-1 ring-inset ring-edge"

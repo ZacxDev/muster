@@ -1453,6 +1453,8 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		b.WriteString(`</section>
 `)
 	}
+	// "Delete this page" is quiet DANGER (UI audit B18), never Share's quiet
+	// weight: it ends the page, under the rule, apart from Open and Share.
 	// Delete asks in place (pageShareJS): "Delete this page" becomes the
 	// question with Delete and Cancel; Cancel or Escape puts it back. Only
 	// Delete posts. (The wrappers carry hidden: a display utility on the
@@ -1466,7 +1468,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 `)
 	} else {
 		b.WriteString(`<div class="flex flex-wrap items-center gap-1 border-t border-line pt-4" data-page-delete-box>
-<span data-page-delete-ask><button type="button" class="` + pageQuietButton + `">Delete this page</button></span>
+` + pageDeleteAskHTML + `
 <div hidden data-page-delete-confirm><div class="flex flex-wrap items-center gap-2" role="group" aria-label="Delete this page?">
 <span class="text-sm font-semibold text-fg">Delete this page and its responses?</span>
 <form method="POST" action="` + base + `/delete"><button type="submit" class="press inline-flex min-h-[44px] items-center rounded-lg bg-st-error-bg px-4 text-sm font-semibold text-st-error-fg ring-1 ring-inset ring-st-error-fg/40" data-page-delete>Delete</button></form>
@@ -2049,6 +2051,10 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
 }
+
+// pageDeleteAskHTML is the page screen's "Delete this page": quiet DANGER
+// (UI audit B18), never the quiet weight of Share beside Open.
+const pageDeleteAskHTML = `<span data-page-delete-ask><button type="button" class="` + ui.QuietDangerButtonClass + `">Delete this page</button></span>`
 
 // handlePageDelete is the owner's "Delete this page".
 //

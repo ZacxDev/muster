@@ -1276,11 +1276,12 @@ func appScript(feat Features) g.Node {
 // appScripts is what a shell document carries where appScript stood: the app
 // script and, after it, the image viewer (image_viewer.go) and its PDF pages
 // (pdf_viewer.go; pdf.js itself loads only when a PDF is shown), so every
-// document that draws a thumbnail has its viewer. Separate tags, not one Group
+// document that draws a thumbnail has its viewer — and the answer gate
+// (AskSendGateJS), so every document that draws an ask's card gates its Answer. Separate tags, not one Group
 // inside appScript, so a test that reads appScript's code still reads one
 // script.
 func appScripts(feat Features) g.Node {
-	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript()})
+	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript(), askSendGateScript()})
 }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js

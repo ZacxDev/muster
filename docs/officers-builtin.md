@@ -79,11 +79,15 @@ wizard, one step at a time:
    changing it redraws the rest for that owner, keeping what was typed.
 3. **Where it runs** — *Let muster choose* (the default: a pod when this
    muster has the Kubernetes agent plane, else one of your machines that is
-   ready; what it picks right now is shown), *In a pod*, or *On one of my
-   machines* with a machine picker marking each *ready* or *not ready* and
-   why. A choice this install cannot take is disabled with its reason. A
-   repository is optional: without one, each instance starts in an empty
-   scratch directory of its own.
+   ready; what it picks right now is shown), *On muster's servers* (a pod),
+   or *On one of my machines* with a machine picker listing each machine by
+   name, *(not ready)* after one that cannot take it — why in plain words
+   under the picker, the machine's exact reason behind its ⓘ. A choice this
+   install cannot take is disabled with its reason. A repository is optional:
+   without one, each instance starts in an empty scratch directory of its
+   own. On the edit form the id, the repository, the connectors and the
+   public repositories fold under one *Advanced* at the form's end, and
+   *Cancel* beside *Save* goes back to the officer unsaved.
 4. **When it works** — *On a schedule* (every hour; every day, weekdays or
    Mondays at 09:00 UTC; or your own five-field cron, UTC), or *Only when I
    give it work* (Run now, or an item a plugin or the CLI queues). One of the
@@ -467,8 +471,10 @@ shared record of passes exists. Its other actions:
   never drops it; nothing else is accepted. The officer switches to it the
   next time it starts. An officer on one of your machines uses that
   machine's own default, so the save stores no model for it.
-- **Delete** — type its id to confirm. It goes with its queue, schedules and
-  people, and its instances are stopped.
+- **Delete** — folded under *Delete this officer* at the page's end; type
+  its name (the one its page is headed by) to confirm. Its id confirms too,
+  for a script that posts it. It goes with its queue, schedules and people,
+  and its instances are stopped.
 
 Each writes only what it changes: a mode switch writes the mode, a pause the
 switch, and an Edit neither (the mode only when you changed it on the form),

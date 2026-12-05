@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -316,6 +317,12 @@ func TestATeamsOfficerIsChangedOnlyByItsManager(t *testing.T) {
 		dbtest.OwnerExec(t, dsn, `DELETE FROM team_members WHERE team_id = 987302`)
 	})
 	team := strconv.FormatInt(declTeam, 10)
+	// Before it has one, the manager's list names the team in the ONE card of
+	// empty teams (UI audit B16), not a card of its own.
+	before := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
+	if !regexp.MustCompile(`(?s)id="officers-teams-empty">.*data-officers-team="`+team+`"`).MatchString(before) || strings.Contains(before, `id="officers-team-`+team+`"`) {
+		t.Errorf("the manager's empty team is not in the one card of empty teams:\n%.1500s", before)
+	}
 	form := wizardForm()
 	form.Set("owner", team)
 	rec := r.page(t, 1, http.MethodPost, "/officers/new", form)
@@ -381,9 +388,9 @@ func TestTheWizardSaysWhereAnOfficerCanRunAndWhyNot(t *testing.T) {
 		notWant []string
 	}{
 		{"no agent plane, a host that cannot close", declRigOpts{hosts: []mirror.HostView{noClose}}, true,
-			[]string{"no agent provisioner that dispatches agents", hostOffOther + " — not ready: it does not close windows", "Right now: nowhere yet"}, []string{"Right now: in a pod"}},
+			[]string{"no agent provisioner that dispatches agents", hostOffOther + " — not ready: it does not close windows", "Right now: nowhere yet"}, []string{"Right now: on muster&#39;s own servers"}},
 		{"a provisioner", declRigOpts{pods: true}, false,
-			[]string{"Right now: in a pod", "no mirror hub"}, []string{"no agent provisioner"}},
+			[]string{"Right now: on muster&#39;s own servers", "no mirror hub"}, []string{"no agent provisioner"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newDeclRigOn(t, f, c.opts)
@@ -448,7 +455,9 @@ func TestTheModeSwitchChangesOnlyTheMode(t *testing.T) {
 }
 
 // TestTheDeleteNeedsItsIDTyped: a delete whose confirmation is not the
-// officer's id deletes nothing; with it, the officer and its schedules go.
+// officer's name deletes nothing (its name in another case is not its name);
+// with its name (UI audit B5: it asked for its id), the officer and its
+// schedules go.
 func TestTheDeleteNeedsItsIDTyped(t *testing.T) {
 	r := newPageRig(t, declRigOpts{pods: true})
 	form := wizardForm()
@@ -464,8 +473,8 @@ func TestTheDeleteNeedsItsIDTyped(t *testing.T) {
 	if _, err := r.store.GetDeclared(sys, 1, declID); err != nil {
 		t.Fatalf("the unconfirmed delete removed it: %v", err)
 	}
-	if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/delete", url.Values{"confirm": {declID}}); rec.Code != http.StatusSeeOther {
-		t.Fatalf("the confirmed delete: %d", rec.Code)
+	if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/delete", url.Values{"confirm": {"Scout"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the delete confirmed by its name: %d", rec.Code)
 	}
 	if _, err := r.store.GetDeclared(sys, 1, declID); !errors.Is(err, builtin.ErrNotFound) {
 		t.Fatalf("after the delete: %v", err)
@@ -524,7 +533,7 @@ func TestATeamOfficerIsRefusedTheSessionMinderPermission(t *testing.T) {
 	team := strconv.FormatInt(declTeam, 10)
 
 	if body := r.page(t, 1, http.MethodGet, "/officers/new", nil).Body.String(); !strings.Contains(body,
-		"Only one session minder is used per owner (the first by id), and it has no effect on a team's officers.") {
+		"Only one session minder is used per owner, and it has no effect on a team's officers.") {
 		t.Errorf("the permissions step does not note one minder per owner and none on a team")
 	}
 

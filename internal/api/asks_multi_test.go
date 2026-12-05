@@ -27,7 +27,7 @@ import (
 func TestAMultiSelectAskDrawsCheckboxesAndOneSend(t *testing.T) {
 	it := attentionItem{Key: "ask-9", Kind: attentionKindAsk, AskID: 9, Text: "Which ones?",
 		Options: []string{"alpha", "beta", "gamma"}, multi: true}
-	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true, gated: true})
+	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true})
 	for _, want := range []string{
 		`<input type="checkbox" name="option" value="alpha" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>`,
 		`<input type="checkbox" name="option" value="beta"`,
@@ -51,7 +51,7 @@ func TestAMultiSelectAskDrawsCheckboxesAndOneSend(t *testing.T) {
 	// Control: the SAME options, single-select, are what they always were.
 	single := it
 	single.multi = false
-	f := askAnswerFormHTML(single, "9", askFormPlace{chips: true, gated: true})
+	f := askAnswerFormHTML(single, "9", askFormPlace{chips: true})
 	for _, want := range []string{
 		`<button type="submit" name="option" value="alpha" class="` + ui.AsksOptionClass + `" data-attention-option>alpha</button>`,
 		`<button type="submit" id="answer-9-submit" class="` + ui.AsksCardSendQuietClass + ` ` + ui.AsksSendDisabledClass + `" aria-disabled="true" data-asks-send>Answer</button>`,
