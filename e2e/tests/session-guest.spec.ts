@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Page } from '@playwright/test';
 import { headerEntry, openHeaderMenu } from '../lib/agent-menu';
+import { clsInit, readCls, settle } from '../lib/cls';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { binDir, dsn, e2eRoot, gotrueSecret, repoRoot, guestBrowserPort, guestGotruePort, guestMainPort, versionA } from '../lib/env';
@@ -165,6 +166,16 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   await expect(gp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
   await expect(gp.locator('#share-note')).toContainText('You can watch and type in this session until');
   await expect(gp.locator('#sidebar, #sidebar-open, #mv-menu-open')).toHaveCount(0);
+  // Layout shift of the guest's pages (cls.spec.ts names them as measured
+  // here): /shared, which sends a guest with one link on to its page, and
+  // that page, loaded fresh.
+  const sharedURL = gp.url();
+  await gp.addInitScript(clsInit);
+  await gp.goto(new URL('/shared', sharedURL).toString());
+  await expect(gp).toHaveURL(sharedURL);
+  await expect(gp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
+  await settle(gp);
+  expect((await readCls(gp)).total, 'the shared session does not shift on load').toBeLessThan(0.01);
   await expect(gp.locator('#mv-send')).toBeVisible();
   await revealBox(gp);
   await gp.locator('#mv-input').fill('hello from the guest');

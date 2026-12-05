@@ -190,6 +190,10 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /w/{token}/ws': 'websocket',
   'GET /w/{token}/terminal/ws': 'websocket',
   'GET /w/{token}/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
+  // A guest's pages need GoTrue and a guest account: measured where those are.
+  'GET /shared': 'measured in session-guest.spec.ts (a guest with one link is sent on to /shared/{id})',
+  'GET /shared/{id}': 'measured in session-guest.spec.ts (a guest\'s shared session)',
+  'GET /shared/{id}/asks': 'an HTML fragment (the shared session\'s own questions, polled into the page)',
   'GET /send-queue': 'an htmx partial (the queue list)',
   'GET /attention/items': 'an html partial (the attention list)',
   'GET /attention/badge': 'an htmx partial (the attention count badge)',
