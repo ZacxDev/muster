@@ -8,6 +8,13 @@
 //     nice -n19 ionice -c3 npx playwright test uiledger/ui-ledger.spec.ts --workers=1
 //   python3 uiledger/verify.py <run dir>      # the verdicts the ledger records
 //
+// MUSTER_UI_LEDGER_WIDTHS=1 is the responsive pass instead: every view's DEFAULT
+// state only, at four widths — 390 (phone, isMobile), 820 (tablet, touch), 1440
+// (laptop) and 2560 (ultrawide) — written as <view>/default-<width>.png. The
+// sidebar's rail views are shot at the two desktop widths and its drawer views
+// at the two touch widths, the layout each exists in. verify.py reads only the
+// two-viewport run; a widths run is checked by md5 and by eye.
+//
 // Its servers sit at MUSTER_E2E_PORT + 700..707 (lib/env.ts uiLedger*), so
 // MUSTER_E2E_PORT must leave that range free.
 //
@@ -72,8 +79,16 @@ const DT = { width: 1440, height: 900 };
 const MB = { width: 390, height: 844 };
 const DT_USE = { viewport: DT, isMobile: false, hasTouch: false };
 const MB_USE = { viewport: MB, isMobile: true, hasTouch: true };
-type Vp = 'desktop' | 'mobile';
-const VPS: [Vp, typeof DT_USE][] = [['desktop', DT_USE], ['mobile', MB_USE]];
+const TB_USE = { viewport: { width: 820, height: 1180 }, isMobile: false, hasTouch: true };
+const UW_USE = { viewport: { width: 2560, height: 1440 }, isMobile: false, hasTouch: false };
+const WIDTHS = process.env.MUSTER_UI_LEDGER_WIDTHS === '1';
+type Vp = 'desktop' | 'mobile' | '390' | '820' | '1440' | '2560';
+const USE: Record<Vp, typeof DT_USE> = {
+  desktop: DT_USE, mobile: MB_USE, '390': MB_USE, '820': TB_USE, '1440': DT_USE, '2560': UW_USE,
+};
+const VPS: [Vp, typeof DT_USE][] = (WIDTHS ? ['390', '820', '1440', '2560'] as Vp[] : ['desktop', 'mobile'] as Vp[]).map((v) => [v, USE[v]]);
+// touchVp: a viewport with no hover (a phone, a tablet).
+const touchVp = (vp: Vp) => vp === 'mobile' || vp === '390' || vp === '820';
 
 // Every optional subsystem a view needs, on the main and the empty server alike.
 const FEATURES = {
@@ -360,12 +375,20 @@ async function captureView(c: Ctx, raw: View) {
   try {
     partials = await open(c, route, v);
     const missing = v.ready && !(await c.page.locator(v.ready).first().isVisible().catch(() => false));
+    // The widths pass also records what the audit reads: the page's sideways
+    // overflow (scrollWidth past clientWidth) and its <main>'s width.
+    const geo = WIDTHS ? await c.page.evaluate(() => {
+      const d = document.documentElement;
+      const m = document.querySelector('main');
+      return `scrollW=${d.scrollWidth} clientW=${d.clientWidth} mainW=${m ? Math.round(m.getBoundingClientRect().width) : 0}; `;
+    }).catch(() => '') : '';
     await snap(c.page, f('default'));
-    note(v.slug, c.vp, 'default', 'shot', `${missing ? `READY MISSING (${v.ready}); ` : ''}url=${new URL(c.page.url()).pathname}; partials=${partials.join(',') || 'none'}`);
+    note(v.slug, c.vp, 'default', 'shot', `${geo}${missing ? `READY MISSING (${v.ready}); ` : ''}url=${new URL(c.page.url()).pathname}; partials=${partials.join(',') || 'none'}`);
   } catch (e) {
     note(v.slug, c.vp, 'default', 'gap', `default failed: ${msg(e)}`);
     return;
   }
+  if (WIDTHS) return; // the responsive pass shoots the default state only
   const dis = await disabledOnScreen(c.page).catch(() => null);
 
   // focus: the primary control, by keyboard
@@ -390,7 +413,7 @@ async function captureView(c: Ctx, raw: View) {
 
   // hover: desktop only
   await attempt(c, v, 'hover', f('hover'), async () => {
-    if (c.vp === 'mobile') return NA('touch viewport: no hover');
+    if (touchVp(c.vp)) return NA('touch viewport: no hover');
     const sel = v.hover ?? v.focus;
     if (!sel) return NA('the view names no main row or primary action of its own');
     await open(c, route, v);
@@ -553,6 +576,10 @@ const SB: SbView[] = [
   { slug: 'sb-mobile-drawer-asks', vp: 'mobile', drawer: true, tab: 'asks', extras: false },
   { slug: 'sb-mobile-drawer-closed', vp: 'mobile', extras: false },
 ];
+// The widths pass: each rail view at the desktop widths, each drawer view at the touch ones.
+const SBS: SbView[] = WIDTHS
+  ? SB.flatMap((s) => ((s.vp === 'desktop' ? ['1440', '2560'] : ['390', '820']) as Vp[]).map((vp) => ({ ...s, vp })))
+  : SB;
 
 async function sbPrep(page: Page, origin: string, s: SbView, wait = true) {
   await page.goto('about:blank');
@@ -583,6 +610,7 @@ async function captureSidebar(page: Page, s: SbView) {
     await sbPrep(page, P, s);
     return `sidebar ${s.drawer ? 'drawer' : 'rail'}, tab ${s.tab ?? 'none'}`;
   });
+  if (WIDTHS) return;
   note(s.slug, s.vp, 'focus', 'n/a', 'the shell, not a page: focus is captured on each page');
   await attempt(c, v, 'hover', f('hover'), async () => {
     if (!s.hover) return NA(s.vp === 'mobile' ? 'touch viewport: no hover' : 'captured on sb-dt-agents (the rows)');
@@ -768,9 +796,9 @@ test.describe('ui-ledger capture', () => {
     });
   }
 
-  for (const s of SB) {
-    test.describe(`sidebar ${s.slug}`, () => {
-      test.use({ ...(s.vp === 'desktop' ? DT_USE : MB_USE), storageState: EMPTY_STATE });
+  for (const s of SBS) {
+    test.describe(`sidebar ${s.slug} ${s.vp}`, () => {
+      test.use({ ...USE[s.vp], storageState: EMPTY_STATE });
       test(s.slug, async ({ page }) => {
         test.setTimeout(180_000);
         await signIn(page, P);
@@ -850,9 +878,25 @@ test.describe('ui-ledger capture', () => {
       await mp.fill('#muster-password', ADMIN_PW);
       await Promise.all([mp.waitForURL(landedHome(G), { timeout: 30_000 }), mp.click('button[type=submit]')]);
       const admins: [Vp, Page][] = [['desktop', dp], ['mobile', mp]];
+      const extra: import('@playwright/test').BrowserContext[] = [];
+      if (WIDTHS) {
+        // The widths pass: the same admin signed in at every width (dp is 1440, mp 390).
+        admins.length = 0;
+        admins.push(['390', mp], ['1440', dp]);
+        for (const vp of ['820', '2560'] as Vp[]) {
+          const ctx = await browser.newContext({ ...USE[vp], storageState: EMPTY_STATE });
+          extra.push(ctx);
+          const p = await ctx.newPage();
+          await p.goto(G + '/login');
+          await p.fill('#muster-email', adminEmail);
+          await p.fill('#muster-password', ADMIN_PW);
+          await Promise.all([p.waitForURL(landedHome(G), { timeout: 30_000 }), p.click('button[type=submit]')]);
+          admins.push([vp, p]);
+        }
+      }
 
       // 3. The empty states: before the first invite or team exists.
-      for (const [vp, page] of admins) {
+      for (const [vp, page] of WIDTHS ? [] : admins) {
         for (const v of G_ADMIN.filter((x) => x.empty === 'pre')) {
           await attempt({ page, origin: G, vp }, v, 'empty', path.join(vdir(v.slug), `empty-${vp}.png`), async () => {
             await open({ page, origin: G, vp }, v.route, v);
@@ -933,6 +977,7 @@ test.describe('ui-ledger capture', () => {
       }
       await dctx.close();
       await mctx.close();
+      for (const ctx of extra) await ctx.close();
     });
   });
 });
