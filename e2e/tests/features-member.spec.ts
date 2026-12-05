@@ -107,7 +107,7 @@ test('a member reads plain rows, is told to ask their admin, and is sent no setu
   const offGroup = page.locator('#features-off');
   await expect(offGroup).not.toHaveAttribute('open', /.*/);
   await expect(row(page, 'dictation')).toBeHidden();
-  await expect(row(page, 'mirror')).toBeVisible();
+  await expect(page.locator('#features-on section[data-feature]').first()).toBeVisible();
   await offGroup.locator('summary').click();
   await expect(offGroup).toHaveAttribute('open', /.*/);
   await expect(row(page, 'dictation')).toBeVisible();

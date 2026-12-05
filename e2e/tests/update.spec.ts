@@ -609,7 +609,8 @@ const coverageJS = `(() => {
   const t = document.getElementById('sw-update-toast');
   const tb = t.getBoundingClientRect();
   const header = document.querySelector('header');
-  const sel = 'a, button, input, select, textarea, [role=button], [tabindex]';
+  // #main-content is the skip link's target (a region with tabindex="-1"), not a control.
+  const sel = 'a, button, input, select, textarea, [role=button], [tabindex]:not(#main-content)';
   const covered = [];
   let intersecting = 0;
   for (const e of document.querySelectorAll(sel)) {

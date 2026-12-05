@@ -274,6 +274,7 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   await page.fill('#branding-name', BRAND);
   await page.setInputFiles('#branding-logo', { name: 'logo.png', mimeType: 'image/png', buffer: PNG });
   await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
+  await page.goto(origin + '/account');
   // The ask flow is an owner who turned OFF "Let my agents share pages
   // without asking" (Account → Pages; on is every user's default): the owner
   // turns it off here, through the switch, and that is checked, not assumed.

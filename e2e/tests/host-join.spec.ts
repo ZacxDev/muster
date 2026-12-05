@@ -61,7 +61,12 @@ test('an owner approves a machine by its code, and the machine receives its toke
     await signIn(page, origin, { fresh: true });
     await page.goto(origin + '/account');
     await page.locator('#account-hosts-link').click();
-    await expect(page.getByRole('heading', { name: 'Hosts', exact: true })).toBeVisible();
+    // One card, in plain steps; the command is in the first step's ⓘ.
+    await expect(page.getByRole('heading', { name: 'Add a machine', exact: true, level: 1 })).toBeVisible();
+    await expect(page.locator('#host-join-steps li')).toHaveCount(2);
+    await page.locator('#host-join-command-open').click();
+    await expect(page.locator('#host-join-command [data-info-code]')).toContainText('muster host join ');
+    await page.keyboard.press('Escape');
 
     // A code that names nothing is refused, in place.
     await page.locator('#host-join-code').fill('AAAA-AAAA-AAAA');

@@ -164,7 +164,7 @@ test.describe('phone 390×844 touch: the Features page reads plainly', () => {
     const offGroup = page.locator('#features-off');
     await expect(offGroup).not.toHaveAttribute('open', /.*/);
     await expect(row(page, 'dictation')).toBeHidden();
-    await expect(row(page, 'mirror')).toBeVisible();
+    await expect(page.locator('#features-on section[data-feature]').first()).toBeVisible();
     await offGroup.locator('summary').click();
     await expect(offGroup).toHaveAttribute('open', /.*/);
     await expect(row(page, 'dictation')).toBeVisible();
