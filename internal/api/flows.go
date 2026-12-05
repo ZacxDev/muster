@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -746,8 +747,9 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 </div>
 `)
 	}
+	connected := connectedFlowHosts(runners)
 	if admin {
-		s.writeFlowsSetup(&b, r.Context())
+		s.writeFlowsSetup(&b, r.Context(), connected)
 	}
 	// Agent requests waiting on this owner. 🔴 THE CARD IS THE CONTROL: what the
 	// owner approves is exactly what is drawn here (flowRequestCardHTML).
@@ -846,7 +848,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</ul>
 `)
 
-	writeFlowsRunners(&b, runners)
+	writeFlowsRunners(&b, runners, !admin || len(connected) == 0)
 	b.WriteString(`<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section>`)
 	if admin {
@@ -870,10 +872,33 @@ func flowsProblemHTML(v flowsView, admin bool) string {
 `
 }
 
+// connectedFlowHosts is the computers of runners still connected, newest
+// first (the list's own order), each once.
+func connectedFlowHosts(runners []flows.RunnerToken) []string {
+	var out []string
+	for _, t := range runners {
+		if t.RevokedAt == nil && !slices.Contains(out, t.Host) {
+			out = append(out, t.Host)
+		}
+	}
+	return out
+}
+
+// FlowsConnectFirstText is the run form's line while no browser is
+// connected: why Run task is off, and the next step.
+const FlowsConnectFirstText = "Connect a browser below first: a task runs in a connected browser."
+
 // writeFlowsSetup draws an admin's form that runs a task by hand. Each parameter shows its plain Label; the ones
 // that address Muse's internals fold under Advanced, and every parameter's
 // exact description is in that section's ⓘ.
-func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context) {
+//
+// 🔴 ONE PRIMARY, AND NO TASK WITH NOWHERE TO RUN (UI audit B9, B10): with no
+// browser connected (connected empty) Run task is off and says why, the
+// Computer box is empty (it said "laptop", a computer that was never
+// connected), and Connect a browser is the page's primary action; once one
+// is connected Run task is the primary, its Computer the newest connected
+// one, and Connect a browser is quiet.
+func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context, connected []string) {
 	esc := html.EscapeString
 	// One form, every catalogue parameter (each flow uses the ones it names;
 	// the handler reads only those).
@@ -893,7 +918,7 @@ func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context) {
 	}
 	b.WriteString(`</select>
 <label for="flow-host" class="text-sm font-medium text-fg">Computer</label>
-<input id="flow-host" name="host" value="laptop" maxlength="63" class="` + flowsInputClass + `">
+<input id="flow-host" name="host" value="` + esc(firstOr(connected, "")) + `" maxlength="63" class="` + flowsInputClass + `">
 <label for="flow-instance" class="text-sm font-medium text-fg">Browser</label>
 <input id="flow-instance" name="instance" value="personal" maxlength="32" class="` + flowsInputClass + `">
 `)
@@ -955,16 +980,37 @@ func (s *Server) writeFlowsSetup(b *strings.Builder, ctx context.Context) {
 </details>
 `)
 	}
+	if len(connected) == 0 {
+		b.WriteString(`<p class="text-sm text-fg2" data-flows-connect-first>` + FlowsConnectFirstText + `</p>
+<button type="submit" class="` + flowsQuietButton + ` disabled:cursor-not-allowed disabled:opacity-50" disabled>Run task</button>
+</form>
+`)
+		return
+	}
 	b.WriteString(`<button type="submit" class="` + flowsButtonClass + `">Run task</button>
 </form>
 `)
 }
 
+// firstOr is list's first element, or or when it is empty.
+func firstOr(list []string, or string) string {
+	if len(list) == 0 {
+		return or
+	}
+	return list[0]
+}
+
 // writeFlowsRunners draws the viewer's own connected browsers (any owner's:
 // connecting your own browser is personal setup): the connect form and
 // each runner token by its computer, with its exact detail behind the ⓘ.
-func writeFlowsRunners(b *strings.Builder, runners []flows.RunnerToken) {
+// primary: Connect a browser is the page's primary action (no run form, or
+// nothing connected to run on: writeFlowsSetup); else it is quiet.
+func writeFlowsRunners(b *strings.Builder, runners []flows.RunnerToken, primary bool) {
 	esc := html.EscapeString
+	connect := flowsQuietButton
+	if primary {
+		connect = flowsButtonClass
+	}
 	b.WriteString(`<div class="flex items-center gap-2"><h2 class="min-w-0 flex-1 text-sm font-semibold text-fg">Connected browsers</h2>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "flows-runner", Label: "How connecting a browser works", Heading: "Connecting a browser",
 			Lead: "Connecting makes a code for that one computer. It can pick up and report that computer's tasks, and nothing else.",
@@ -973,7 +1019,7 @@ func writeFlowsRunners(b *strings.Builder, runners []flows.RunnerToken) {
 <form method="POST" action="` + flowsPath + `/runner-tokens" class="flex flex-col gap-2" data-testid="runner-token-create" data-step-up-form>
 <label for="runner-host" class="text-sm font-medium text-fg">Computer name</label>
 <input id="runner-host" name="host" maxlength="63" placeholder="laptop" class="` + flowsInputClass + `">
-<button type="submit" class="` + flowsButtonClass + `">Connect a browser</button>
+<button type="submit" class="` + connect + `">Connect a browser</button>
 </form>
 <ul class="flex flex-col gap-2" data-testid="runner-tokens">
 `)
