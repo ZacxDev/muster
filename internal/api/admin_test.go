@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/url"
 	"sort"
@@ -41,6 +42,10 @@ func (m *memAccounts) OpenInvite(context.Context, []byte) (users.Invite, error) 
 }
 func (m *memAccounts) RedeemInvite(context.Context, []byte, string, string, func(context.Context) (string, error), func(string)) (users.User, error) {
 	return users.User{}, users.ErrInvalidInvite
+}
+func (m *memAccounts) CreateGuest(context.Context, string, string, func(context.Context) (string, error), func(string),
+	func(context.Context, pgx.Tx, int64) error) (users.User, error) {
+	return users.User{}, users.ErrEmailTaken
 }
 func (m *memAccounts) ListUsers(context.Context) ([]users.User, error) { return nil, nil }
 func (m *memAccounts) CreateTeam(context.Context, users.Actor, string, int64) (users.Team, error) {

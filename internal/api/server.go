@@ -516,6 +516,11 @@ type Server struct {
 	// sweep's interval (tests; 0 = DisableSweepInterval).
 	teamLive      teamLiveSet
 	teamLiveEvery time.Duration
+	// shareLive is every open view a session share link holds, and the
+	// link lookups' failure counts (session_share.go). shareLiveEvery
+	// overrides its sweep's interval (tests).
+	shareLive      shareLiveSet
+	shareLiveEvery time.Duration
 	// deviceLimits throttle the pairing route and the device tier
 	// (devices.go).
 	deviceLimits deviceLimits
@@ -1120,6 +1125,13 @@ func (s *Server) registerAll(mux Mux) {
 	// Shareable pages (pages.go): the share links a viewer opens, and the
 	// owner's Pages screen.
 	s.registerPageRoutes(mux)
+	// A mirrored session's share links (session_share.go): the owner's Share
+	// page, and the page a link's holder opens.
+	s.registerSessionShareRoutes(mux)
+	// Full-access links and guest accounts (session_guest.go).
+	s.registerSessionGuestRoutes(mux)
+	// A shared session's previews (session_preview.go).
+	s.registerSessionPreviewRoutes(mux)
 	// `muster doctor`'s server half (doctor.go): the armed hook token's read.
 	s.registerDoctorRoutes(mux)
 	// The feature registry (features.go): the Features page.
@@ -2006,6 +2018,9 @@ func (s *Server) BroadcastAgentsChangedFor(owner int64) {
 	// The same nudge is how the attention queue learns a mirrored session
 	// started (or stopped) waiting on the person.
 	s.attentionMirrorChanged(owner)
+	// And how a session share link learns its window closed, or its host came
+	// back under a new tmux server, whether anyone has it open or not.
+	s.sessionSharesHostsChanged(owner)
 }
 
 // agentChangedFor is BroadcastAgentChanged for an owner already known.

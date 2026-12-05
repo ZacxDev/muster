@@ -2451,6 +2451,47 @@ for a bound caller. For example, `attention_answer` records
 `answered_via_host` and `answered_via_session`, and `dispatch_request`'s hold
 row records the host and session.
 
+## Sharing a session
+
+You can let someone who has no muster account **watch one of your mirrored
+sessions**: its screen, or its conversation with everything said so far, live.
+
+1. Open the session, then **⋯ → Share**.
+2. Pick how long the link works: **1 hour**, **8 hours**, **24 hours** (the
+   default) or **7 days**, and **Make a link**.
+3. **Copy link**, and send it to them. It is shown this once; muster keeps
+   only a fingerprint of it.
+
+The Share page lists the session's links that work now, each with what it
+lets someone do, until when, and whether someone is watching it right now,
+and a **Revoke** button.
+
+What the person who opens it sees: the session's name (the one you gave it;
+otherwise just "Shared session"), the conversation, or the terminal's screen
+for a window with no rendered view, live, and when the link stops working.
+There is no message box, no menu, and no way from that page to anything else
+of yours. A link stops working when it expires, when you revoke it, or when the
+window closes, and an open page notices within seconds. A `/clear` or a
+restart of Claude Code in that window keeps the link working. A restart of tmux itself, or of the computer, ends it: tmux numbers its windows
+afresh, and the link was made for the old one. Sharing needs an up-to-date
+`muster-mirror` on that computer; with an older one the Share page says so
+and makes no link. Anyone holding the link can watch until then:
+treat it like the conversation itself.
+
+With GoTrue accounts on, you can choose **Watch and type** instead: only the
+first person to open that link can watch and type in the session, with a guest
+account they make there (or the account they already have). Whoever opens it
+can type anything into this window on your computer, like you can, until the
+link stops working; the Share page says so when you pick it. They type with
+their own "Confirm it's you", only into this window, only while its computer
+runs `muster-mirror -interactive`, and never through the send queue; they can
+also answer the questions this window's conversation asks you. Nothing else of
+yours is open to them.
+
+What a link is as a credential, and the limits on it, are in
+[auth.md](auth.md#sharing-one-session) (and [full-access
+links](auth.md#full-access-links-and-guest-accounts)).
+
 ## Team hosts
 
 A **team host** is a `muster-mirror` connected with a **team host token**: a

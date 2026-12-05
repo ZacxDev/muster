@@ -37,6 +37,7 @@ import (
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
 	"github.com/ZacxDev/muster/internal/sendqueue"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -269,6 +270,10 @@ type Extensions struct {
 	// database): no page tool is offered, the Pages screen answers the typed
 	// feature_disabled 404, and every share link answers 404.
 	Pages pages.Store
+	// SessionShares is a mirrored session's share links (internal/sessionshare,
+	// migration 0211; session_share.go). nil (no database): the Share control
+	// is not drawn and every link answers 404. Served only beside Mirror.
+	SessionShares sessionshare.Store
 	// PagesUploadBytes is MUSTER_PAGES_UPLOAD_BYTES: the bytes one page's
 	// files may hold in all; 0 is pages.DefaultUploadBytesPerPage.
 	PagesUploadBytes int64

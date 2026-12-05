@@ -87,6 +87,9 @@ var browserListenerDoors = map[authz.Via]browserGrant{
 	authz.ViaToken:    browserServed,
 	authz.ViaDevice:   browserServed,
 	authz.ViaPageLink: browserServed,
+	// A mirrored session's share link (session_share.go): its holder opens
+	// it in a browser, with no account.
+	authz.ViaSessionLink: browserServed,
 }
 
 // browserListenerDoorlessRoutes is EVERY route that attaches no principal,
@@ -140,6 +143,10 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"GET /f/{id}": browserServed,
 	// Liveness and the version (the CLI's version-skew check): no data.
 	"GET /health": browserServed,
+	// A new guest account through a full-access session link
+	// (session_guest.go): no account yet; the link in the body is the
+	// authority, as an invite's.
+	"POST /shared/join": browserServed,
 
 	// Machine-only: the mirror hub (it authenticates its own host token,
 	// internal/mirror), a deployment's probe, a plugin pairing itself, and the

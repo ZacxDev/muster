@@ -60,6 +60,9 @@ const (
 type MusterAPI interface {
 	Self(ctx context.Context, token string) (Self, SelfVerdict, error)
 	Redeem(ctx context.Context, token, code string) (Handoff, error)
+	// CheckShares asks which of one owner's admitted session shares are still
+	// live, handing over what the gateway saw of them (shares.go).
+	CheckShares(ctx context.Context, token string, in ShareCheck) (map[int64]bool, error)
 }
 
 // Options are the gateway's collaborators; zero values take real ones.
@@ -122,6 +125,8 @@ type Gateway struct {
 	codes        map[string]entryCode  // sha256(entry code) → what it admits (auth.go)
 	tokens       []tokenState          // parallel to cfg.PluginTokens
 	recheckFails int
+	// shares is every session share the gateway has admitted (shares.go).
+	shares map[int64]*shareState
 }
 
 // New builds a gateway; Start begins its checks.
@@ -174,6 +179,7 @@ func New(cfg Config, o Options) (*Gateway, error) {
 		previews:  map[string]*Preview{},
 		previewBy: map[previewKey]string{},
 		codes:     map[string]entryCode{},
+		shares:    map[int64]*shareState{},
 		tokens:    make([]tokenState, len(cfg.PluginTokens)),
 	}
 	g.proxy = g.newProxy()
@@ -196,7 +202,8 @@ func (g *Gateway) Start(ctx context.Context) {
 	g.stops = append(g.stops,
 		every(g.clock, SelfEvery, func() { g.CheckOwners(g.ctx) }),
 		every(g.clock, RecheckEvery, g.Recheck),
-		every(g.clock, LifecycleEvery, g.sweep))
+		every(g.clock, LifecycleEvery, g.sweep),
+		every(g.clock, ShareEvery, func() { g.CheckShares(g.ctx) }))
 }
 
 // Close stops the checks and ends every tunnel.

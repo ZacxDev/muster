@@ -27,6 +27,8 @@ var navBare = map[string]string{
 		"one-question interstitial shape as StepUpFormPage",
 	"SendAgainPage": "the no-script \"Send it again?\" for a message that may already have been delivered: " +
 		"the same one-question interstitial shape as StepUpFormPage",
+	"SessionLinkPage": "the page a session share link's holder opens, with no account: one session and " +
+		"nothing else of its owner's — a nav there would be the owner's estate",
 }
 
 // navLedgerNav is every document that draws the nav.
@@ -133,6 +135,7 @@ var documentStreams = map[string]int{
 	"SendQueueRetryConfirmPage": 0,
 	"SendAgainPage":             0,
 	"NavDocument":               0,
+	"SessionLinkPage":           0,
 }
 
 // TestTheNavAddsNoStream: the side nav opens no /events stream of its own — its

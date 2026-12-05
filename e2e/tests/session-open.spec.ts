@@ -720,7 +720,7 @@ for (const vp of [
       await expect(index, 'the message index waits in the ⋯ menu').toBeHidden();
       await expect(index).toHaveAttribute('aria-label', 'Your messages and what it worked on');
       expect(await index.evaluate((el) => !!el.closest('[popover]')), 'the message index is an entry of the ⋯ menu').toBe(true);
-      expect(await headerMenu(page).locator('[data-header-entry]').evaluateAll((els) => els.map((e) => e.getAttribute('data-header-entry'))), 'the ⋯ entries').toEqual(['search', 'index', 'terminal']);
+      expect(await headerMenu(page).locator('[data-header-entry]').evaluateAll((els) => els.map((e) => e.getAttribute('data-header-entry'))), 'the ⋯ entries').toEqual(['search', 'index', 'terminal', 'share']);
       // By mouse: the ⋯, then the entry, opens the sheet (and shuts the menu);
       // Escape closes it.
       await openMessageIndex(page);

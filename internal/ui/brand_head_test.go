@@ -59,6 +59,9 @@ func brandedDocuments(b Brand) map[string]func(io.Writer) error {
 		"AppPage": func(w io.Writer) error {
 			return AppPage(sampleAppPageView(NavChrome{Feat: feat})).Render(w)
 		},
+		"SessionLinkPage": func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Brand: b, Self: "/w/x", TerminalWS: "/w/x/terminal/ws"}).Render(w)
+		},
 		"StepUpFormPage": func(w io.Writer) error {
 			return StepUpFormPage(StepUpFormView{Action: "/mirror/confirm-send", BackHref: "/agents", Window: "12 hours", Brand: b}).Render(w)
 		},
@@ -200,7 +203,7 @@ func TestDocumentHeadsHaveOneSpelling(t *testing.T) {
 		// DocHeadHTML: internal/api's hand-written documents (writeAuthDocument),
 		// held from that side by TestEveryHandWrittenDocumentDrawsDocHead.
 		"AgentDetailPage", "AgentTerminalPage", "AppPage", "DocHeadHTML", "MirrorViewPage", "NavDocument", "SendAgainPage",
-		"SendQueueRetryConfirmPage", "StepUpFormPage", "TaskDetailPage", "TaskNotFoundPage", "shell",
+		"SendQueueRetryConfirmPage", "SessionLinkPage", "StepUpFormPage", "TaskDetailPage", "TaskNotFoundPage", "shell",
 	}
 	if got := callersOf(t, ".", "docHead"); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("docHead is called from %v, want %v", got, want)

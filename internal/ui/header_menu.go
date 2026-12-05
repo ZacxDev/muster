@@ -47,6 +47,8 @@ const (
 	HeaderEntryWorkedOn = "worked-on"
 	HeaderEntryIndex    = "index"
 	HeaderEntryTerminal = "terminal"
+	// HeaderEntryShare: the owner's own mirrored session's Share page.
+	HeaderEntryShare = "share"
 )
 
 // headerMenuItemClass is one item's look in a header ⋯ menu (the agent
@@ -63,7 +65,11 @@ const headerMenuDots = `<svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentCo
 
 // mirrorHeaderMenu is a mirrored view's ⋯ trigger and its menu: Search, the
 // message index of the log logID, and Terminal (terminalHref).
-func mirrorHeaderMenu(logID, terminalHref string) g.Node {
+func mirrorHeaderMenu(logID, terminalHref string, share ...string) g.Node {
+	shareHref := ""
+	if len(share) > 0 {
+		shareHref = share[0]
+	}
 	return g.Group{
 		Button(
 			Type("button"),
@@ -87,8 +93,27 @@ func mirrorHeaderMenu(logID, terminalHref string) g.Node {
 			chatSearchMenuItem(),
 			chatIndexMenuItem(chatIndexPageID, logID, chatIndexLabel, false),
 			terminalMenuItem(terminalHref),
+			shareMenuItem(shareHref),
 		),
 	}
+}
+
+// shareMenuItem is the ⋯'s Share entry on the owner's own mirrored session:
+// its Share page (internal/api session_share.go), a plain link. None for "".
+func shareMenuItem(href string) g.Node {
+	if href == "" {
+		return nil
+	}
+	return A(
+		ID("view-share"),
+		Href(href),
+		hx("hx-boost", "false"),
+		g.Attr("role", "menuitem"),
+		g.Attr(HeaderEntryAttr, HeaderEntryShare),
+		Class(headerMenuItemClass),
+		headerMenuIcon(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>`),
+		g.Text("Share"),
+	)
 }
 
 // terminalMenuItem is the Rendered | Terminal switch's link (viewToggle) as a

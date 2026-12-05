@@ -52,6 +52,7 @@ var doorAdmitsATeam = map[authz.Via]bool{
 	authz.ViaRunner:       false, // a host's flow runner
 	authz.ViaMirrorHost:   true,  // a mirror host: a TEAM HOST's token (2b.2) acts as the team, through teamHostTools
 	authz.ViaPageLink:     false, // a page share link
+	authz.ViaSessionLink:  false, // a session share link
 	authz.ViaDevice:       false, // a paired phone
 	authz.ViaPlugin:       true,  // a plugin: a TEAM VIEWER PLUGIN's token (2b.3b) acts as the team, through teamPluginRoutes
 	authz.ViaServerPlugin: false, // a server app acting for one PERSON: never a team (serverGrantLive admits persons only)
@@ -194,6 +195,7 @@ var publicRouteTeamGuard = map[string]string{
 	"POST /login":                guardSignIn,
 	"POST /auth/claim":           guardSignIn,
 	"POST /invite":               guardSignIn,
+	"POST /shared/join":          guardSignIn,
 	"POST /auth/reset":           guardSignIn,
 	"POST /auth/passkey/options": guardSignIn,
 	"POST /auth/passkey/verify":  guardSignIn,
