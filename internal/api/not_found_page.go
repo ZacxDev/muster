@@ -62,12 +62,13 @@ const (
 )
 
 // refuseSessionLink answers a request whose session subject is missing or
-// bad with code: the bad-link page on a browser's page load, else words as
+// bad with code: the bad-link card on a browser's page load, else words as
 // plain text. The reader is signed in (every caller is behind the session
-// check), so the page keeps them signed in.
+// check), so the card is drawn inside the app, with its nav
+// (writeNavDocument), not as a bare signed-out document.
 func (s *Server) refuseSessionLink(w http.ResponseWriter, r *http.Request, code int, words string) {
 	if isDocumentNavigation(r) {
-		writeAuthDocument(w, code, s.uiBrand(r.Context()), BadLinkHeading, plainCardHTML(BadLinkHeading, BadLinkBody), keepSignedIn)
+		s.writeNavDocument(w, r, code, BadLinkHeading, "", false, plainCardHTML(BadLinkHeading, BadLinkBody))
 		return
 	}
 	http.Error(w, words, code)

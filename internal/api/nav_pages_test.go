@@ -31,6 +31,7 @@ var apiNavWriters = []string{
 	"handleAppPage",                // /apps/{id}'s one 404 (the page itself is ui.AppPage)
 	"handleFeaturesPage",           // /account/features
 	"renderFeatureOff",             // a route whose feature is off, as a page (always signed in)
+	"refuseSessionLink",            // a tag, pin or title-drift link naming no session, as a page (always signed in)
 	"handleAccountTeams",           // /account/teams (your teams, each one's notify switch)
 	"handleAccountApps",            // /account/apps (the server's apps, Hide and Show)
 	"handleAppSignInDecide",        // POST /auth/qr signed in (sign in with the muster app: approve or deny)
@@ -413,6 +414,7 @@ var apiNavSecret = map[string]bool{
 	"renderAsksPage":               false, // the queue; the shell beside it has Faro already
 	"renderAskPage":                false, // one ask and its answer box
 	"renderNotice":                 false, // one sentence
+	"refuseSessionLink":            false, // the bad-link card: two sentences and the way back
 	"renderRulesPage":              false, // the owner's rules: matches, actions, counts; no secret
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
