@@ -78,7 +78,7 @@ mode (`internal/api/browser_listener.go`):
 | personal `mst_` tokens (an off-network `muster` CLI) | an agent's own token: `/mcp`, `/agent/*`, `/connect/*`, `/llm/v1/messages`, the approval relay |
 | device `mdv_` tokens (the Android app, `/api/device/*`) | flow runner `mfr_` tokens (`/runner/*`) |
 | share links (`/s/{token}`) and a session's share links (`/w/{token}`: [auth.md](auth.md#sharing-one-session)) | plugin and server-app tokens (`/plugin/v1/*`) |
-| sign-in, invites, the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/connect`, `/mirror/ask`, `/mirror/ask-attachments`, `/mirror/mcp`, `/mirror/host`, `/mirror/pages/*`) |
+| sign-in, invites, a guest account through a full-access session link (`/shared/join`), the admin claim, passkeys, QR sign-in, `/static/`, the manifest and service worker, the brand, the UI kit, `/api/instance`, asset links, device pairing, signed attachment links (`/f/{id}`), `/health` | mirror host tokens and the mirror hub (`/mirror/connect`, `/mirror/ask`, `/mirror/ask-attachments`, `/mirror/mcp`, `/mirror/host`, `/mirror/pages/*`) |
 | a signed-in browser's view of a mirrored session (`/mirror/view*`, `/mirror/terminal*`) | the service tier's job API (`/api/jobs`), `/readyz`, plugin pairing (`/plugin/v1/pair`) |
 
 The rule is decided in three places that are one table each:

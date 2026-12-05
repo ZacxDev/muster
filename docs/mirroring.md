@@ -2478,8 +2478,19 @@ afresh, and the link was made for the old one. Sharing needs an up-to-date
 and makes no link. Anyone holding the link can watch until then:
 treat it like the conversation itself.
 
+With GoTrue accounts on, you can choose **Watch and type** instead: only the
+first person to open that link can watch and type in the session, with a guest
+account they make there (or the account they already have). Whoever opens it
+can type anything into this window on your computer, like you can, until the
+link stops working; the Share page says so when you pick it. They type with
+their own "Confirm it's you", only into this window, only while its computer
+runs `muster-mirror -interactive`, and never through the send queue; they can
+also answer the questions this window's conversation asks you. Nothing else of
+yours is open to them.
+
 What a link is as a credential, and the limits on it, are in
-[auth.md](auth.md#sharing-one-session).
+[auth.md](auth.md#sharing-one-session) (and [full-access
+links](auth.md#full-access-links-and-guest-accounts)).
 
 ## Team hosts
 

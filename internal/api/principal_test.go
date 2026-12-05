@@ -90,6 +90,9 @@ var publicRoutes = []string{
 	// shape — a single-use link held by a visitor with no session yet.
 	"GET /invite",
 	"POST /invite",
+	// A guest account through a full-access session link (session_guest.go):
+	// the link in the body is the authority, as an invite's.
+	"POST /shared/join",
 	"GET /auth/reset",
 	"POST /auth/reset",
 	// Passkey sign-in: like POST /login, how a visitor with no session stops
@@ -233,6 +236,13 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages/{id}/versions/{v}/assets/{asset}",
 		"POST /pages/{id}/links/{link}/revoke",
 		"POST /pages/{id}/share",
+		// A person's shared sessions: their full-access grants (session_guest.go).
+		"GET /shared",
+		"GET /shared/{id}",
+		"GET /shared/{id}/asks",
+		"POST /shared/{id}/asks/{ask}/answer",
+		"POST /shared/redeem",
+		"POST /shared/{id}/preview-handoff",
 		// A mirrored session's share links, the owner's side (session_share.go).
 		"GET /session-shares",
 		"POST /session-shares",
@@ -837,6 +847,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /w/{token}/ws",
 		"GET /w/{token}/terminal/ws",
 		"GET /w/{token}/subagent",
+		"POST /w/{token}/preview-handoff",
 	},
 	// A DEVICE credential (0039) opens exactly the device tier.
 	authz.ViaDevice: {
@@ -873,6 +884,9 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugin/v1/messages/{id}/owner-answered",
 		"POST /plugin/v1/notify",
 		"DELETE /plugin/v1/notify/{ref}",
+		// A preview gateway's pull of the session shares it admitted
+		// (session_preview.go): viewer.
+		"POST /plugin/v1/shares/check",
 	},
 	// A SERVER app's token acting for one person (Muster-Act-For, core PR
 	// 1h): the act-for routes alone. Its other served routes act as NOBODY

@@ -195,6 +195,7 @@ var publicRouteTeamGuard = map[string]string{
 	"POST /login":                guardSignIn,
 	"POST /auth/claim":           guardSignIn,
 	"POST /invite":               guardSignIn,
+	"POST /shared/join":          guardSignIn,
 	"POST /auth/reset":           guardSignIn,
 	"POST /auth/passkey/options": guardSignIn,
 	"POST /auth/passkey/verify":  guardSignIn,

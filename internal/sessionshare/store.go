@@ -85,6 +85,15 @@ const (
 	ActionRevoke = "session.share.revoke"
 	ActionRedeem = "session.share.redeem"
 	ActionEnd    = "session.share.end"
+	// ActionGuestSend and ActionGuestAnswer: a guest typed into the session,
+	// or answered one of its asks (AuditGuest).
+	ActionGuestSend   = "session.share.guest.send"
+	ActionGuestAnswer = "session.share.guest.answer"
+	// ActionGuestPreviewHandoff: muster handed a link's holder a preview
+	// hand-off on the owner's viewer plugin (internal/api session_preview.go),
+	// written by muster itself when it mints one — never from a plugin's
+	// report.
+	ActionGuestPreviewHandoff = "session.share.guest.preview.handoff"
 )
 
 // Create makes a link (see Store).
@@ -155,7 +164,8 @@ func (st *PGStore) Live(ctx context.Context) ([]Share, error) {
 // ListForWindow lists the caller's live links to one window (see Store).
 func (st *PGStore) ListForWindow(ctx context.Context, host, session, window string) ([]Share, error) {
 	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
-		WHERE host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
+		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+		  AND host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere+`
 		ORDER BY created_at DESC, id DESC LIMIT $4`, host, session, window, MaxLivePerWindow)
 	if err != nil {
 		return nil, err
@@ -190,8 +200,11 @@ func (st *PGStore) Revoke(ctx context.Context, id int64) (Share, error) {
 	return s, tx.Commit(ctx)
 }
 
-// End marks the caller's link over (see Store).
+// End marks link id over (see Store), under the system principal: muster saw
+// its window close, which is no one's write — the link's holder (a grant's
+// redeemer) may observe it as well as its owner. The audit row is the owner's.
 func (st *PGStore) End(ctx context.Context, id int64) error {
+	ctx = sys(ctx)
 	tx, err := st.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -205,7 +218,7 @@ func (st *PGStore) End(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := audit(ctx, tx, ActionEnd, s, nil); err != nil {
+	if err := auditAs(ctx, tx, s.OwnerID, "session", ActionEnd, s, nil); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -252,4 +265,154 @@ func (st *PGStore) ByToken(ctx context.Context, token string) (Share, error) {
 	}
 	s.Token = token
 	return s, nil
+}
+
+// --- full-access links --------------------------------------------------------
+
+// Redeem binds a live full link to person (see Store).
+func (st *PGStore) Redeem(ctx context.Context, token string, person int64) (Share, error) {
+	tx, err := st.pool.Begin(sys(ctx))
+	if err != nil {
+		return Share{}, err
+	}
+	defer func() { _ = tx.Rollback(sys(ctx)) }()
+	s, err := st.BindTx(sys(ctx), tx, token, person)
+	if err != nil {
+		return Share{}, err
+	}
+	return s, tx.Commit(sys(ctx))
+}
+
+// BindTx binds a live full link to person in tx (see Store). ctx must act
+// under the system principal (Redeem's, users.CreateGuest's).
+func (st *PGStore) BindTx(ctx context.Context, tx pgx.Tx, token string, person int64) (Share, error) {
+	if !TokenShapeOK(token) || person <= 0 {
+		return Share{}, ErrNotFound
+	}
+	want := TokenHash(token)
+	s, got, err := scanShare(tx.QueryRow(ctx, `SELECT `+shareCols+` FROM session_shares
+		WHERE token_sha256 = $1 AND kind = 'full' AND `+liveWhere+` FOR UPDATE`, want))
+	if err != nil {
+		return Share{}, err
+	}
+	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		return Share{}, ErrNotFound
+	}
+	switch {
+	case s.RedeemedBy == person:
+		s.Token = token
+		return s, nil
+	case s.RedeemedBy != 0:
+		return Share{}, ErrAlreadyRedeemed
+	}
+	s, _, err = scanShare(tx.QueryRow(ctx, `UPDATE session_shares SET redeemed_by = $2, redeemed_at = now()
+		WHERE id = $1 AND redeemed_by IS NULL RETURNING `+shareCols, s.ID, person))
+	if errors.Is(err, ErrNotFound) {
+		return Share{}, ErrAlreadyRedeemed
+	}
+	if err != nil {
+		return Share{}, err
+	}
+	if err := auditAs(ctx, tx, s.OwnerID, "session-link", ActionRedeem, s, map[string]any{"redeemed_by": person}); err != nil {
+		return Share{}, err
+	}
+	s.Token = token
+	return s, nil
+}
+
+// grantWhere is a live full grant redeemed by the caller.
+const grantWhere = `kind = 'full' AND redeemed_by = nullif(current_setting('muster.uid', true), '')::bigint AND ` + liveWhere
+
+// MyGrants is the caller's live full grants (see Store).
+func (st *PGStore) MyGrants(ctx context.Context) ([]Share, error) {
+	return st.grants(ctx, `SELECT `+shareCols+` FROM session_shares WHERE `+grantWhere+` ORDER BY created_at DESC, id DESC LIMIT 100`)
+}
+
+// MyGrantsOn is MyGrants on owner's sessions (see Store).
+func (st *PGStore) MyGrantsOn(ctx context.Context, owner int64) ([]Share, error) {
+	return st.grants(ctx, `SELECT `+shareCols+` FROM session_shares WHERE owner_id = $1 AND `+grantWhere+` ORDER BY id LIMIT 100`, owner)
+}
+
+func (st *PGStore) grants(ctx context.Context, q string, args ...any) ([]Share, error) {
+	rows, err := st.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Share
+	for rows.Next() {
+		s, _, err := scanShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// AuditGuest writes a guest's write's audit row as the link's owner's (see
+// Store).
+func (st *PGStore) AuditGuest(ctx context.Context, id, guest int64, action string, detail map[string]any) error {
+	ctx = sys(ctx)
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	s, _, err := scanShare(tx.QueryRow(ctx, `SELECT `+shareCols+` FROM session_shares WHERE id = $1`, id))
+	if err != nil {
+		return err
+	}
+	// A full link's guest acts through their own session; a read link's
+	// holder (guest 0) has no account, only the link.
+	d, via := map[string]any{}, "session-link"
+	if guest > 0 {
+		d["guest"], via = guest, "session"
+	}
+	for k, v := range detail {
+		d[k] = v
+	}
+	if err := auditAs(ctx, tx, s.OwnerID, via, action, s, d); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// auditAs writes one audit row in tx naming user (not the principal: the
+// system scope writes it, so it lands as that user's own, which they read).
+func auditAs(ctx context.Context, tx pgx.Tx, user int64, via, action string, s Share, extra map[string]any) error {
+	detail := map[string]any{"host": s.Host, "session": s.Session, "window": s.Window, "kind": string(s.Kind),
+		"expires_at": s.ExpiresAt.UTC().Format(time.RFC3339)}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	b, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO audit_log (user_id, via, action, object, detail) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+		user, via, action, Object(s.ID), string(b))
+	return err
+}
+
+// LiveOwnedAmong is which of ids are the caller's live links (see Store).
+func (st *PGStore) LiveOwnedAmong(ctx context.Context, ids []int64) (map[int64]Share, error) {
+	out := make(map[int64]Share, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
+		WHERE id = ANY($1) AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND `+liveWhere, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		s, _, err := scanShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[s.ID] = s
+	}
+	return out, rows.Err()
 }

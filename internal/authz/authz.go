@@ -387,6 +387,11 @@ type Principal struct {
 	// PRINCIPAL (role member, no Teams) through one of teamActingVias, and
 	// internal/api's admit answers 403 on every door but an agent's own token.
 	Team bool
+	// Guest is true when UserID is a GUEST account (users.kind 'guest',
+	// migration 0212): a person who joined through one full-access session
+	// link. internal/api's admit serves a guest only guestRoutes; Postgres
+	// refuses a guest's insert into the estate tables (guest_none).
+	Guest bool
 	// Teams is the acting person's team memberships, read with the role (one
 	// read per request, internal/users Account). Phase 1 of team sharing reads
 	// it for nothing: no row a team owns is visible to a member yet.

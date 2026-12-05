@@ -50,6 +50,8 @@ var noStoreWriters = map[string]string{
 	"sendAgainPage":         "the no-script Send again for a message that may already have been delivered, carrying the message",
 	"sendQueueRetry":        "the send queue's Retry confirm page",
 	"handleSessionLinkPage": "a session share link's page: the token is in its address, and the session's transcript is on it",
+	"handleSharedSession":   "a shared session's page: its transcript, to the one person its grant is bound to",
+	"handleSharedAsks":      "a shared session's own open questions, now",
 	"sendQueueEdit":         "the send queue's edit form, the queued message in it",
 	"handleSendQueueList":   "the send queue: the queued messages",
 }
@@ -135,6 +137,8 @@ var noStoreLiterals = map[string]string{
 	"refusePageLink":            "a refused share link: one answer for unknown, revoked and expired alike",
 	"refuseSessionLink":         "a refused session share link: one answer for unknown, revoked, expired and ended alike",
 	"requireSessionLink":        "a session share link's throttle: an address past its failed-lookup limit, now",
+	"mintSharePreview":          "a session share's preview hand-off: its code, spent once",
+	"handleSharesCheck":         "a preview gateway's share check: which links are live now",
 	"refusePagesPublic":         "the public pages listener's one 404 for every path off its allowlist: no shared proxy keeps it",
 	"handlePageLinkAsset":       "a link past its asset-read cap: the refusal (an asset itself is cached, page_assets.go)",
 	"handlePageShare":           "the Share button's answer: a page's live link, a bearer capability",

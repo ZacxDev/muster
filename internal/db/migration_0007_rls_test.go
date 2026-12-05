@@ -280,6 +280,10 @@ func TestRLSCoversExactlyTheOwnedTables(t *testing.T) {
 		if err := rows.Scan(&tbl, &name, &cmd, &permissive, &qual, &check); err != nil {
 			t.Fatal(err)
 		}
+		// The guest policies (0212): pinned whole by TestTheGuestPoliciesAreExactlyThese.
+		if isGuestPolicy(tbl, name) {
+			continue
+		}
 		if _, page := teamPageTables[tbl]; page {
 			// The team page policies (0165), pinned whole by the share ledger
 			// (teamPagePolicies); here only that each is one of them.
@@ -563,7 +567,11 @@ func TestTheNameTakenCheckSeesEveryUsersAgents(t *testing.T) {
 	// TestADemotedCreatorsRevokeAndDeleteLeaveNothingLive's.
 	// 0190 adds muster_devices_mark_strong_factor, the trigger function that
 	// marks a step-up phone's account (TestMigration0190MarksInTheSameStatement).
+	// 0212 adds two, each a boolean about muster.uid's OWN account or grants
+	// (TestTheGuestPoliciesAreExactlyThese pins the policies that call them):
+	// muster_is_guest and muster_grant_asks.
 	if want := []string{"muster_agent_name_taken", "muster_answer_team_page_card", "muster_cancel_team_page_card", "muster_devices_mark_strong_factor",
+		"muster_grant_asks", "muster_is_guest",
 		"muster_is_team_member", "muster_owner_is_team", "muster_retire_agent_name", "muster_revoke_team_page_uploads"}; !slices.Equal(got, want) {
 		t.Errorf("SECURITY DEFINER functions in public = %v; want exactly %v", got, want)
 	}

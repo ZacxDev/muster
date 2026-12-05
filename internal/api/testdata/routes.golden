@@ -204,6 +204,9 @@ GET /send-queue
 GET /session-shares
 GET /sessions/tags
 GET /share
+GET /shared
+GET /shared/{id}
+GET /shared/{id}/asks
 GET /static/
 GET /sw.js
 GET /tasks
@@ -458,6 +461,7 @@ POST /plugin/v1/owners/check
 POST /plugin/v1/pair
 POST /plugin/v1/readbacks/claim
 POST /plugin/v1/readbacks/{id}/answer
+POST /plugin/v1/shares/check
 POST /plugin/v1/task-writes/claim
 POST /plugin/v1/task-writes/{id}/result
 POST /plugin/v1/tasks
@@ -509,6 +513,10 @@ POST /sessions/name
 POST /sessions/name/drift-dismiss
 POST /sessions/tags
 POST /sessions/tags/delete
+POST /shared/join
+POST /shared/redeem
+POST /shared/{id}/asks/{ask}/answer
+POST /shared/{id}/preview-handoff
 POST /tasks
 POST /tasks/merge
 POST /tasks/{id}/attachments
@@ -545,6 +553,7 @@ POST /ui/connector-requests/{id}/approve
 POST /ui/connector-requests/{id}/deny
 POST /uploads
 POST /uploads/{id}/revoke
+POST /w/{token}/preview-handoff
 PUT /api/device/push
 PUT /api/instance/branding
 PUT /api/instance/theme

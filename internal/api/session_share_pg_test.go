@@ -112,6 +112,13 @@ func (b *shareBackend) Attach(_ context.Context, session string, _ bool, _, _ ui
 	return &sentinelTerm{r: pr, w: pw}, nil
 }
 
+// add lists session too.
+func (b *shareBackend) add(session string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sessions = append(b.sessions, session)
+}
+
 // drop removes session from the list: its window closes.
 func (b *shareBackend) drop(session string) {
 	b.mu.Lock()
@@ -131,15 +138,22 @@ type shareFix struct {
 	svc      *mirror.Service
 	store    *sessionshare.PGStore
 	backendA *shareBackend
+	// backendB is B's own build-01.
+	backendB *shareBackend
 	// shared is the session A shares; sibling another of A's on the same
 	// host; bSession B's own, on B's own build-01.
 	shared, sibling, bSession string
+	// interactive: the build-01s run -interactive.
+	interactive bool
 }
 
-func newShareFix(t *testing.T) *shareFix {
+func newShareFix(t *testing.T) *shareFix { return newShareFixWith(t, false) }
+
+// newShareFixWith is newShareFix with both build-01s -interactive or not.
+func newShareFixWith(t *testing.T, interactive bool) *shareFix {
 	t.Helper()
 	w := newIsoWorld(t)
-	f := &shareFix{w: w, store: sessionshare.NewPG(w.pool)}
+	f := &shareFix{w: w, store: sessionshare.NewPG(w.pool), interactive: interactive}
 	w.srv.ext.SessionShares = f.store
 	w.srv.ext.PublicURL = "https://muster.example.test"
 	w.srv.shareLiveEvery = 100 * time.Millisecond
@@ -161,7 +175,8 @@ func newShareFix(t *testing.T) *shareFix {
 	})
 	f.backendA = &shareBackend{sessions: []string{f.shared, f.sibling}, server: fixtureTmuxServer}
 	f.connect(t, w.a.uid, f.backendA, f.shared)
-	f.connect(t, w.b.uid, &shareBackend{sessions: []string{f.bSession}, server: fixtureTmuxServer}, f.bSession)
+	f.backendB = &shareBackend{sessions: []string{f.bSession}, server: fixtureTmuxServer}
+	f.connect(t, w.b.uid, f.backendB, f.bSession)
 	return f
 }
 
@@ -187,7 +202,7 @@ func (f *shareFix) connectHostCancel(t *testing.T, owner int64, host string, b m
 		t.Fatal(err)
 	}
 	c, err := mirrorhost.New(mirrorhost.Config{URL: f.ts.URL, Token: tok, Host: host, Backend: b,
-		AllowHTTP: true, Refresh: 30 * time.Millisecond, ViewPoll: 20 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
+		Interactive: f.interactive, AllowHTTP: true, Refresh: 30 * time.Millisecond, ViewPoll: 20 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,8 +457,10 @@ func TestAReadOnlyLinkCannotType(t *testing.T) {
 	}
 	screen, _ := f.openScreen(t, tok, "")
 	shareWaitFor(t, "CONTROL: the read-only screen", 5*time.Second, func() bool { return strings.Contains(screen(), "screen of "+f.shared) })
+	// Its one write mints a preview hand-off (session_preview.go): it types
+	// nothing into the session.
 	for route := range sessionLinkRoutes {
-		if !strings.HasPrefix(route, "GET ") {
+		if !strings.HasPrefix(route, "GET ") && route != "POST /w/{token}/preview-handoff" {
 			t.Errorf("the link door opens a write route: %s", route)
 		}
 	}

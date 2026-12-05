@@ -42,6 +42,7 @@ var unauthenticatedWriteReasons = map[string]string{
 		"(refuseCrossOriginWrite) in password mode and isSameOrigin in GoTrue mode, before either read",
 	"POST /auth/claim":           "a single-use claim link, held by a visitor with no session; same-origin checked in the handler",
 	"POST /invite":               "a single-use invite link, held by a visitor with no session; same-origin checked in the handler",
+	"POST /shared/join":          "a full-access session link, held by a visitor with no account yet; same-origin checked in the handler (inviteRefusal)",
 	"POST /auth/reset":           "a single-use reset link, held by a visitor with no session; same-origin checked in the handler",
 	"POST /auth/passkey/options": "passkey sign-in, like POST /login; same-origin checked in the handler",
 	"POST /auth/passkey/verify":  "passkey sign-in, like POST /login; same-origin checked in the handler",

@@ -1128,6 +1128,10 @@ func (s *Server) registerAll(mux Mux) {
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page, and the page a link's holder opens.
 	s.registerSessionShareRoutes(mux)
+	// Full-access links and guest accounts (session_guest.go).
+	s.registerSessionGuestRoutes(mux)
+	// A shared session's previews (session_preview.go).
+	s.registerSessionPreviewRoutes(mux)
 	// `muster doctor`'s server half (doctor.go): the armed hook token's read.
 	s.registerDoctorRoutes(mux)
 	// The feature registry (features.go): the Features page.

@@ -36,13 +36,19 @@ const codeCrossSite = "cross_site"
 // browsers match the `__Host-` prefix in any case). None of them reaches an
 // app, and an app may not set one.
 func gatewayCookie(name string) bool {
-	return strings.EqualFold(name, OwnerCookie) || strings.EqualFold(name, ShareCookie) || strings.HasPrefix(name, "muster_") ||
+	return strings.EqualFold(name, OwnerCookie) || strings.EqualFold(name, ShareCookie) || strings.EqualFold(name, SessionShareCookie) ||
+		strings.HasPrefix(name, "muster_") ||
 		strings.HasPrefix(strings.ToLower(name), "__host-muster_")
 }
 
 // ShareCookie is the phase-3 share-link cookie's name, reserved now so the
-// proxy already keeps it from apps.
+// proxy already keeps it from apps. Nothing sets it yet.
 const ShareCookie = "__Host-mps"
+
+// SessionShareCookie is a muster SESSION share's cookie on one of that
+// session's previews (shares.go): its own name, so ShareCookie stays reserved
+// for phase 3's preview share links.
+const SessionShareCookie = "__Host-mpss"
 
 // previewOrigin is the origin a browser gives p-<id>'s own pages.
 func (g *Gateway) previewOrigin(id string) string {

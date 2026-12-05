@@ -41,6 +41,25 @@ type SessionLinkView struct {
 	ViewWS, SubagentSrc, TerminalWS string
 	// Offline: the session's computer is not connected right now.
 	Offline bool
+
+	// --- a full-access grant's page (internal/api session_guest.go) ---
+
+	// Full: the page of a full-access grant, to the account it is bound to.
+	Full bool
+	// Composer is the message box (nil: the host takes no typing, or a
+	// read-only link); StepUp its "Confirm it's you".
+	Composer *ComposerView
+	StepUp   *StepUpView
+	// LiveKeys: the screen forwards keys (a fresh sign-in, an -interactive
+	// host); the socket path then asks for them.
+	LiveKeys bool
+	// AsksSrc is the session's own open questions (a fragment, polled).
+	AsksSrc string
+	// Note is a plain line under the header ("" for none).
+	Note string
+	// Previews is the owner's Preview button and panel, for this window
+	// only (nil: no viewer plugin).
+	Previews *PluginChips
 }
 
 // The holder's words.
@@ -52,6 +71,13 @@ const (
 	SessionLinkOfflineNote = "The computer this session runs on is not connected right now. The page will catch up when it is."
 	// SessionLinkEndedNote replaces the page once the link stops working.
 	SessionLinkEndedNote = "This link no longer works. Ask the person who shared it for a new one."
+	// SharedFullNote is a full-access grant's line, before its time.
+	SharedFullNote = "You can watch and type in this session"
+	// SharedReadOnlyHostNote: the session's computer does not take typing
+	// from muster (its host runs without -interactive).
+	SharedReadOnlyHostNote = "This session's computer doesn't accept typing from here, so you can't type into it. You can still watch it and answer the questions it asks."
+	// SharedFullWords is what a full-access link lets its first holder do.
+	SharedFullWords = "Only the first person to open this link can watch and type in this session."
 )
 
 // SessionLinkPage is the holder's page: the session's transcript (or, for a
@@ -95,12 +121,16 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 							g.If(v.ViewWS != "", mirrorUpdatingChip()),
 						),
 					),
+					previewButtonSlot(v.Previews),
 				),
+				previewPanel(v.Previews),
 				P(
 					ID("share-note"),
 					Class("border-b border-line px-3 py-2 text-xs text-muted"),
-					g.Text(SessionLinkReadNote+" "), g.Raw(PlainWhenHTML("until ", v.Until, now)), g.Text("."),
+					g.Text(sessionLinkNoteWords(v.Full)+" "), g.Raw(PlainWhenHTML("until ", v.Until, now)), g.Text("."),
 				),
+				g.If(v.Note != "", P(ID("share-host-note"), Class("border-b border-line px-3 py-2 text-xs text-fg"), g.Text(v.Note))),
+				g.If(v.AsksSrc != "", Div(ID("shared-asks"), g.Attr("data-src", v.AsksSrc), Class("border-b border-line px-3 empty:hidden"))),
 				g.If(v.Offline, P(Class("border-b border-line bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(SessionLinkOfflineNote))),
 				Div(
 					ID("mv-error"),
@@ -128,8 +158,11 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 				}),
 				g.If(v.TerminalWS != "", Main(
 					Class("relative min-h-0 flex-1 overflow-hidden bg-black"),
-					Div(ID("share-term"), g.Attr("data-ws", v.TerminalWS), g.Attr("aria-label", "Screen"), Class("h-full w-full")),
+					Div(ID("share-term"), g.Attr("data-ws", v.TerminalWS), g.If(v.LiveKeys, g.Attr("data-keys", "")), g.Attr("aria-label", "Screen"), Class("h-full w-full")),
 				)),
+				sharedComposer(v.Composer),
+				g.If(v.StepUp != nil, confirmDialog(v.StepUp)),
+				g.If(v.StepUp != nil, stepUpScript()),
 				Script(g.Raw(plainWhenJS)),
 				g.If(v.ViewWS != "", g.Group{
 					mirrorViewScript(),
@@ -139,6 +172,8 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 					subagentCardScript(),
 				}),
 				g.If(v.TerminalWS != "", Script(g.Raw(sessionLinkTerminalJS))),
+				g.If(v.Composer != nil, mirrorComposerScript()),
+				g.If(v.AsksSrc != "", Script(g.Raw(sharedAsksJS))),
 				Script(g.Raw(sessionLinkEndJS)),
 				// Every document's: the worker and its update toast.
 				pwaChrome(),
@@ -146,6 +181,71 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 		),
 	)
 }
+
+// sessionLinkNoteWords is the page's line about what the link lets the
+// reader do, before its time.
+func sessionLinkNoteWords(full bool) string {
+	if full {
+		return SharedFullNote
+	}
+	return SessionLinkReadNote
+}
+
+// sharedComposer is a full-access grant's message box, nil for none.
+func sharedComposer(c *ComposerView) g.Node {
+	if c == nil {
+		return nil
+	}
+	return mirrorComposer(*c)
+}
+
+// SharedAsk is one of a shared session's own open questions.
+type SharedAsk struct {
+	ID       int64
+	Question string
+	Options  []string
+	Action   string
+}
+
+// SharedAsksFragment is a shared session's own open questions, each with its
+// options as buttons (or a box to type an answer when it offers none).
+func SharedAsksFragment(asks []SharedAsk) g.Node {
+	var items []g.Node
+	for _, a := range asks {
+		var answer g.Node
+		if len(a.Options) > 0 {
+			var bs []g.Node
+			for _, o := range a.Options {
+				bs = append(bs, Button(Type("submit"), Name("answer"), Value(o),
+					Class("press min-h-[44px] rounded-lg bg-s2 px-3 text-sm font-semibold text-fg ring-1 ring-inset ring-line"), g.Text(o)))
+			}
+			answer = Div(Class("flex flex-wrap gap-2"), g.Group(bs))
+		} else {
+			answer = Div(Class("flex gap-2"),
+				Input(Type("text"), Name("answer"), Required(), g.Attr("aria-label", "Your answer"), Class("min-h-[44px] min-w-0 flex-1 rounded-md bg-bg px-3 text-sm text-fg ring-1 ring-inset ring-edge")),
+				Button(Type("submit"), Class("press min-h-[44px] rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent"), g.Text("Answer")))
+		}
+		items = append(items, Form(Method("post"), Action(a.Action), g.Attr("data-shared-ask", strconv.FormatInt(a.ID, 10)),
+			Class("flex flex-col gap-2 py-2"),
+			P(Class("text-sm font-semibold"), g.Text(a.Question)), answer))
+	}
+	return g.Group(items)
+}
+
+// sharedAsksJS fills #shared-asks from its source, every 10 seconds.
+const sharedAsksJS = `
+(function () {
+  var box = document.getElementById('shared-asks');
+  if (!box || !window.fetch) return;
+  function load() {
+    fetch(box.getAttribute('data-src'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.text() : '';
+    }).then(function (h) { if (typeof h === 'string') box.innerHTML = h; }).catch(function () {});
+  }
+  load();
+  setInterval(load, 10000);
+})();
+`
 
 // sessionLinkBrandLine is the line above the title: whose muster shared it.
 func sessionLinkBrandLine(b Brand) string {
@@ -190,16 +290,19 @@ const sessionLinkTerminalJS = `
   var host = document.getElementById('share-term');
   var status = document.getElementById('mv-status');
   if (!host || !window.Terminal) return;
-  var term = new window.Terminal({ convertEol: false, disableStdin: true, cursorBlink: false, scrollback: 5000 });
+  var keys = host.hasAttribute('data-keys');
+  var term = new window.Terminal({ convertEol: false, disableStdin: !keys, cursorBlink: keys, scrollback: 5000 });
   var fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
   if (fit) term.loadAddon(fit);
   term.open(host);
   if (fit) { try { fit.fit(); } catch (e) {} }
-  var delay = 1000;
+  var delay = 1000, ws = null;
+  if (keys) term.onData(function (d) { if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode(d)); });
   function connect() {
-    var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + host.getAttribute('data-ws') +
-      '?cols=' + term.cols + '&rows=' + term.rows;
-    var ws = new WebSocket(url);
+    var base = host.getAttribute('data-ws');
+    var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + base +
+      (base.indexOf('?') >= 0 ? '&' : '?') + 'cols=' + term.cols + '&rows=' + term.rows + (keys ? '&mode=rw' : '');
+    ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     ws.onopen = function () { delay = 1000; if (status) status.textContent = 'Watching'; };
     ws.onmessage = function (ev) {
@@ -230,6 +333,9 @@ type SessionShareRow struct {
 	Opened   bool
 	Watching int
 	Revoke   string
+	// Guest is the name of the account a full-access link bound to, "" for
+	// none yet (or a read-only link).
+	Guest string
 }
 
 // SessionShareMade is the link just made, shown once.
@@ -252,6 +358,8 @@ type SessionSharesView struct {
 	Notice      string
 	Made        *SessionShareMade
 	Links       []SessionShareRow
+	// FullOffered: full-access links can be made here (GoTrue accounts).
+	FullOffered bool
 	// HostTooOld: the window's host does not report its tmux server (an
 	// older muster-mirror), so no link can be made; the page says so in place
 	// of the form.
@@ -266,6 +374,15 @@ const (
 	// SessionShareReadWords is what a read-only link lets its holder do,
 	// before its time.
 	SessionShareReadWords = "Anyone with this link can watch this session"
+	// SessionShareFullWords is what a full-access link lets its first holder
+	// do.
+	SessionShareFullWords = "Only the first person to open this link can watch and type in this session."
+	// SessionShareFullTypes is what typing means, before its time: anything,
+	// into the owner's own window, on their own computer.
+	SessionShareFullTypes = "Whoever opens this link can type anything into this window on your computer, like you can,"
+	// SessionShareFullWarning is the Share page's warning beside the
+	// full-access choice, before a link (and so its time) exists.
+	SessionShareFullWarning = SessionShareFullTypes + " until the link stops working."
 	// SessionShareIntro heads the Share page.
 	SessionShareIntro = "Make a link that lets someone outside your team watch this session: what's on its screen and everything it has said so far. They don't need an account."
 	// SessionShareHostTooOld is what the Share page says, in place of its
@@ -279,6 +396,9 @@ const (
 // SessionShareWords is the plain sentence for a link of kind until until, as
 // HTML (the time is drawn in the reader's zone).
 func SessionShareWords(kind string, until, now time.Time) string {
+	if kind == "full" {
+		return html.EscapeString(SessionShareFullWords+" "+SessionShareFullTypes) + " " + PlainWhenHTML("until ", until, now) + "."
+	}
 	return html.EscapeString(SessionShareReadWords) + " " + PlainWhenHTML("until ", until, now) + "."
 }
 
@@ -294,6 +414,10 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 	for _, l := range v.Links {
 		state := "Not opened yet"
 		switch {
+		case l.Guest != "" && l.Watching > 0:
+			state = l.Guest + " is here now"
+		case l.Guest != "":
+			state = l.Guest + " joined"
 		case l.Watching == 1:
 			state = "Someone is watching now"
 		case l.Watching > 1:
@@ -333,7 +457,13 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			Method("post"), Action(v.Action), ID("session-share-new"),
 			Class("flex flex-col gap-3 rounded-lg border border-line bg-s1 px-3 py-3"),
 			target,
-			Input(Type("hidden"), Name("kind"), Value("read")),
+			g.If(!v.FullOffered, Input(Type("hidden"), Name("kind"), Value("read"))),
+			g.If(v.FullOffered, FieldSet(Class("flex flex-col gap-2"),
+				Legend(Class("text-sm font-semibold"), g.Text("They can")),
+				Label(Class("flex items-center gap-2 text-sm"), Input(Type("radio"), Name("kind"), Value("read"), Checked()), g.Text("Watch")),
+				Label(Class("flex items-center gap-2 text-sm"), Input(Type("radio"), Name("kind"), Value("full"), g.Attr("aria-describedby", "session-share-full-warning")), g.Text("Watch and type (one person, with an account)")),
+				P(ID("session-share-full-warning"), Class("ml-6 rounded-md bg-danger/15 px-2 py-1 text-xs text-fg"), g.Text(SessionShareFullWarning)),
+			)),
 			hidden("tmux_server", v.TmuxServer),
 			FieldSet(Class("flex flex-col gap-2"),
 				Legend(Class("text-sm font-semibold"), g.Text("The link works for")),

@@ -162,6 +162,9 @@ GET /send-queue	csp1	pp2
 GET /session-shares	csp1	pp2
 GET /sessions/tags	csp1	pp2
 GET /share	csp1	pp2
+GET /shared	csp1	pp2
+GET /shared/{id}	csp1	pp2
+GET /shared/{id}/asks	csp1	pp2
 GET /static/	csp1	pp2
 GET /sw.js	csp1	pp2
 GET /tasks	csp1	pp2
