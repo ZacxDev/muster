@@ -41,6 +41,17 @@ func OfficerPlainName(name, id string) string {
 	return "Officer"
 }
 
+// OfficerAreaName is what an officer is FOR, in words: id's parts after its
+// type ("ledger:billing-eu" → "Billing eu"), "" for an id with no area. It
+// tells apart officers of one type, which share a name ("Ledger Officer").
+func OfficerAreaName(id string) string {
+	w := officerWords(id)
+	if len(w) < 2 {
+		return ""
+	}
+	return strings.Join(w[1:], " — ")
+}
+
 // OfficerSourceName is an officer as the source of an ask or a draft: "<Type>
 // officer (<Area>)" — "Product officer (Acme)" — so a card says it was an
 // officer that asked, by what it is for.

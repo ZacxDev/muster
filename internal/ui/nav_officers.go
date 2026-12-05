@@ -167,6 +167,22 @@ func navOfficerName(o NavOfficer) string {
 	return o.ID
 }
 
+// navOfficerArea is the row's identity word: what the officer is for, in
+// words (OfficerAreaName, the one reading of an id's area) — "" when its id
+// has no area, or when the name it is drawn under already says it (a name
+// that IS its id, or one that names its area), so nothing is said twice.
+func navOfficerArea(o NavOfficer, name string) string {
+	area := OfficerAreaName(o.ID)
+	if area == "" {
+		return ""
+	}
+	n := strings.ToLower(strings.NewReplacer("-", " ", "_", " ").Replace(name))
+	if strings.Contains(n, strings.ToLower(area)) {
+		return ""
+	}
+	return area
+}
+
 // navOfficersGroup is the Officers tab's rows: one per officer
 // (navOfficerRow), its instances (as the list met them) by officer, and how
 // many officers are marked waiting (the tab's count). Nothing when there is no
@@ -204,8 +220,10 @@ func navOfficersGroup(officers []NavOfficer, instances []navOfficerInstance) (g.
 //   - Its link: the live instance's chat (the most recently active awake
 //     instance, its name breaking a tie) while one runs, else Href, the
 //     officer's page.
-//   - Its second line: the team's name (a team's officer), running or asleep
-//     (not for a host officer), and the queued count when known.
+//   - Its second line: who it is — the team's name (a team's officer) and
+//     what it is for (navOfficerArea) — then running, Idle, or asleep with
+//     work queued (not for a host officer), and the queued count when it is
+//     not zero.
 //   - At its end: the spend against the budget, "held", and the waiting
 //     marker when an instance waits on the operator (navOfficerWaiting; no
 //     instance has a row of its own, navOfficerRowStandsIn). waiting reports it.
@@ -240,8 +258,15 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 	}
 	name := navOfficerName(o)
 	var facts []string
+	// WHO IT IS first (the identity line): its team's name (a team's
+	// officer), then what it is for (navOfficerArea) — seven officers of one
+	// type share a name, and "Ledger Officer" ×7 with nothing else told none
+	// of them apart.
 	if o.TeamOwner != 0 && strings.TrimSpace(o.Team) != "" {
 		facts = append(facts, o.Team)
+	}
+	if area := navOfficerArea(o, name); area != "" {
+		facts = append(facts, area)
 	}
 	// The words: an asleep officer with nothing queued reads "Idle"
 	// (data-nav-officer-state keeps "asleep"), and a queue of nothing is not
