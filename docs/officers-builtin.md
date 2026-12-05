@@ -187,7 +187,8 @@ last, and the address carries it (`?tab=overview`, `content`, `activity` or
 `chat`), so a link or a reload opens that tab. A link that names a tab, a
 link into the activity feed (its filters and **Show more**), and the page
 you land on after a form all open their own tab whatever you chose last:
-after sending a chat message, deciding a chat card, the Chat tab; after a
+after sending a chat message, deciding a chat card or answering a question
+on its card in the chat, the Chat tab; after a
 veto or a suspend, the Content tab; after anything else (instructions, the
 daily limit, Run now, a decision in Needs you), the Overview. A form the
 server refuses is drawn on the tab it was sent from, with the reason.
@@ -510,6 +511,39 @@ in), so the chat never waits for an item and an item never waits for the
 chat. When none of its instances is running, muster starts one for the
 message. A turn that cannot be taken yet (its instance starting, its chat
 busy) is retried for up to 5 minutes.
+
+**Its questions to you, and what it did next, are in the chat too.** Its
+queue work runs in its instance's own session, not in your chat, so the chat
+also draws, in time order among the messages:
+
+- **Each question it asks you** about its work (`officer_ask_person`), as a
+  card at the moment it asked: the question, its options as buttons, **Open
+  the question** (the question's own page) and **Show session** (where it
+  asked). A button answers exactly as the Asks page does — the same route,
+  the same checks — and brings you back to the Chat tab. A question with no
+  options, or with several to tick, is answered on its own page (**Answer
+  it**), so nothing you type is lost when the chat refreshes. Answered
+  anywhere — here, on the Asks page, from your phone — the card shows the
+  answer, who gave it (*You*, or a team member's name) and when, and its
+  buttons go. A question it withdrew, or one nobody answered in time, says so.
+- **What it does after your answer**, one short line per item: *Your answer
+  is on its way to it…* and *…picking this back up…* until it takes the item
+  again, *Working on it…* while it works it (only while it really holds the
+  item: one that stopped partway and has not taken it back up — a spent daily
+  budget can hold it off — says so instead), then how it ended — *It
+  finished this.*, *It finished: nothing more to do.* or *It handed this back
+  to you.* — with its own summary; or *It filed a draft for you to approve*,
+  with a link to Needs you. A new question on the same item is the next card.
+  Each line has **Show session**: the whole transcript is one tap away and is
+  never copied into the chat.
+
+These update with no reload: every few seconds while an item is being picked
+up or worked, as soon as a question is answered or asked anywhere, and every
+20 seconds otherwise. Only what you may read is drawn: the officer's own
+items, and only the questions it asked its owner (for a team's officer, the
+team) that your own sign-in can read — never another owner's, nor another
+officer's. The chat draws its 20 newest items with questions; an item older
+than the oldest message it shows is left out.
 
 In the chat the officer reads and acts on **its own state** with four tools
 (nothing else of anyone's — each reads only its own officer's rows):
