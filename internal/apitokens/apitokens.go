@@ -77,6 +77,12 @@ const (
 	// nothing else (migration 0199): what a job that builds and binds a set
 	// holds. A full token reaches them too.
 	ScopeContentSets = "content-sets"
+	// ScopeTaskDelivery reaches a task's delivery writes — POST
+	// /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH
+	// /api/tasks/{id}/status, on its owner's own tasks — and nothing else
+	// (migration 0217): what a session delivering an officer's task's files
+	// holds instead of a full token. A full token reaches them too.
+	ScopeTaskDelivery = "task-delivery"
 )
 
 // MaxNameLen bounds a token's label, in characters.
@@ -101,7 +107,7 @@ var (
 	// with the System principal, which is nobody's).
 	ErrNoUser = errors.New("apitokens: no user principal on this context")
 	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate,
-	// ScopeAccountUsage or ScopeContentSets.
+	// ScopeAccountUsage, ScopeContentSets or ScopeTaskDelivery.
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
@@ -282,6 +288,8 @@ func CleanScope(scope string) (string, error) {
 		return ScopeAccountUsage, nil
 	case ScopeContentSets:
 		return ScopeContentSets, nil
+	case ScopeTaskDelivery:
+		return ScopeTaskDelivery, nil
 	}
 	return "", ErrBadScope
 }

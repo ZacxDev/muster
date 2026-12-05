@@ -926,12 +926,13 @@ officer may hand it to its owner's **chief**:
   / "Don't start", with everything that would start). **Nothing starts until
   the owner taps it**; "Don't start" leaves the task on the board. When the
   task is unclear it puts it to the owner instead (`task_route_attention`):
-  that **releases the hand-off** — the officer is queued a
-  `task.handoff.not_started` item saying the chief asked its owner instead,
-  the released hand-off no longer counts toward its 3 a day, and the officer
-  may hand the task off again, naming a target this time (a targeted
-  hand-off's task routed to the owner keeps its row: its card is the owner's
-  to answer). The chief's own `agent_dispatch` needs the owner's opt-in
+  that **releases the hand-off for a targeted retry** — the officer is
+  queued a `task.handoff.not_started` item saying the chief asked its owner
+  instead, and may hand the task off again **only with a target** (an
+  untargeted retry of that task is refused, saying to name one). The routed
+  hand-off **still counts toward its 3 a day** (no refund), so a task cannot
+  loop through chief turns and owner questions. A targeted hand-off's task
+  routed to the owner keeps its hand-off: its card is the owner's to answer. The chief's own `agent_dispatch` needs the owner's opt-in
   (`MUSTER_CHIEF_DISPATCH_OWNERS`) as always; the start it raises on an
   officer's task counts in the [officer lane](#the-officer-lane-its-own-caps),
   not the chief's caps.
@@ -1072,7 +1073,12 @@ muster task status 42 complete                 # queues the officer its task.don
 
 `task attach` takes only your own `mst_…` token (the shared hook token is
 refused), and checks each file as the task page's **Add a file** does
-([tasks.md](tasks.md#files-on-a-task)).
+([tasks.md](tasks.md#files-on-a-task)). **Give the session a "Task files,
+comments and status only" key** (scope `task-delivery`), minted at
+Account → Access keys with a fresh sign-in, as every key is: it reaches
+exactly these three commands' routes, on your own tasks, and nothing else
+([auth.md](auth.md)). A full-access key works too, but reaches every route
+you can.
 
 ##### Approving an officer's task from the phone
 

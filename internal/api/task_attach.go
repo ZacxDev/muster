@@ -37,8 +37,9 @@ import (
 //	   personal API token (mst_…; `muster task attach`), so a session doing
 //	   the work of an officer's task can deliver its files with no browser:
 //	   the same body reader and checks (readTaskFiles) and the same writer,
-//	   answered in JSON. Only the token's owner's task (or a team's they
-//	   operate); every other credential — the shared hook token, an agent's,
+//	   answered in JSON. Only the token's owner's own task (a personal
+//	   token carries no team memberships, authz teamVias, so a team's task
+//	   is not found to it); every other credential — the shared hook token, an agent's,
 //	   a plugin's, a device's — is refused (requirePersonalTokenOnlySaying).
 //	task_attach{id, attachment_ids? | attachments?}   an agent, on the ONE task
 //	   it was started for (taskAttachScope): a dispatched agent's NoteID, or a

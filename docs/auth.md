@@ -1872,13 +1872,20 @@ Two endpoints help with personal tokens:
   else** (every other route answers **403**): what a job that builds a set and
   binds its media holds instead of a full token. A full-access token reaches
   these routes too.
+- **Task files, comments and status only** (`task-delivery`): `POST
+  /api/tasks/{id}/attachments`, `POST /api/tasks/{id}/comments` and `PATCH
+  /api/tasks/{id}/status`, each on one of your own tasks, and **nothing else**
+  (every other route answers **403**): what a session or script delivering a
+  task's files holds — `muster task attach`, `task comment` and `task status`
+  ([tasks.md](tasks.md#files-on-a-task)). A full-access token reaches these
+  routes too.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and

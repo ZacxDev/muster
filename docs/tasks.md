@@ -69,10 +69,12 @@ four ways:
   empty, a file over the limit refuses the whole request) and the same
   storage, uncapped as your own door is. It answers each stored file with its
   id and media ref (`task-<task>/<attachment>`). It takes only your own
-  `mst_…` token, on your own task or a team's you operate (another user's task
-  is not found); the shared hook token and an agent's own token are refused
-  (403), a plugin's or a device's credential and a browser session (401). An
-  agent adds files to its own task with `task_attach` instead.
+  `mst_…` token, on your own task (another user's task, and a team's task, is not found: a personal token carries no team memberships); the shared hook token and an agent's own token are refused
+  (403), a plugin's or a device's credential and a browser session (401). A
+  `task-delivery` key (**Task files, comments and status only**,
+  [auth.md](auth.md)) reaches this, comments and status and nothing else:
+  give a session that one. An agent adds files to its own task with
+  `task_attach` instead.
 - **By the agent working it:** `task_attach{id, attachment_ids}` adds files
   to the ONE task the agent was started for (a dispatched agent's own task,
   or a host-started session's running dispatch's task) — never another task,
