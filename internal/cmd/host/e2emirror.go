@@ -350,6 +350,14 @@ func (fakeBackend) PastePane(_ context.Context, pane, text string) error {
 	return err
 }
 
+// e2eTmuxServer is the tmux server every e2e fake reports
+// (mirrorhost.TmuxServerReporter, WindowInfo.TmuxServer): a session share
+// link needs one (internal/sessionshare).
+const e2eTmuxServer = "4242:1790000000"
+
+// TmuxServer implements mirrorhost.TmuxServerReporter.
+func (fakeBackend) TmuxServer(context.Context) string { return e2eTmuxServer }
+
 func (fakeBackend) List(context.Context) ([]string, error) {
 	var out []string
 	for _, s := range strings.Split(os.Getenv("MUSTER_MIRROR_E2E_SESSIONS"), ",") {
@@ -547,7 +555,7 @@ func (w windowFake) Windows(context.Context) ([]mirrorhost.WindowInfo, error) {
 		index, _ := strconv.Atoi(f[2])
 		activity, _ := strconv.ParseInt(f[5], 10, 64)
 		info := mirrorhost.WindowInfo{Session: f[0], ID: f[1], Index: index, Active: f[3] == "1", Command: f[4],
-			Activity: activity, Pane: windowFakePane(f[0], f[1]), PanePID: windowFakePanePID(f[1])}
+			Activity: activity, Pane: windowFakePane(f[0], f[1]), PanePID: windowFakePanePID(f[1]), TmuxServer: e2eTmuxServer}
 		if f[6] != "" {
 			st := windowFakeStatus(f[6])
 			status := mirror.NormalizeStatus(st.Status)

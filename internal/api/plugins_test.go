@@ -279,6 +279,8 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	// A hand-off redeem (plugin_handoffs.go) needs viewer: this fixture's
 	// messages token is refused at the capability check.
 	{"/plugin/v1/handoffs/redeem", `{"code":"x"}`, "", http.StatusForbidden, ""},
+	// The share check (session_preview.go) needs viewer too.
+	{"/plugin/v1/shares/check", `{"shares":[]}`, "", http.StatusForbidden, ""},
 	// The pre-approval check (plugin_drafts.go) needs draft_checks: this
 	// fixture's messages token is refused at the capability check.
 	{"/plugin/v1/drafts/checks", "", "", http.StatusForbidden, http.MethodGet},

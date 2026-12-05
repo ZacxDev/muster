@@ -522,7 +522,7 @@ func TestARoutedPasteIsACardOnlyWhenOnRecord(t *testing.T) {
 	}
 	// The one wiring: the view's check is the server's, and the server's ends
 	// in routedPasteMatches.
-	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:serveMirrorViewStream"})
 	assertCallers(t, ".", "routedPasteMatches", []string{"route_answer_cards.go:routedPasteOnRecord"})
 }
 
@@ -755,5 +755,5 @@ func TestAResumedViewStillDrawsAReplayAsABubble(t *testing.T) {
 	if !strings.Contains(draw(bare, fixturePromptAt.Add(time.Hour)), `data-routed-card="prompt"`) {
 		t.Error("CONTROL: with nothing restored the replay is not a card — the test cannot see the checkpoint")
 	}
-	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:serveMirrorViewStream"})
 }

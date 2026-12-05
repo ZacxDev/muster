@@ -119,6 +119,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO plugin_handoffs (plugin_id, code_hash, target, purpose, stepped_up, minted_at, expires_at) VALUES ($1, md5($2) || md5($2), '{"mirror":{}}', 'view', false, now(), now() + interval '1 minute')`, func() []any { return []any{plugin, "handoff-" + tag} }, nil},
 		{`INSERT INTO plugin_server_users (plugin_id, subject, signin_at, granted_at, act_until) VALUES ($1, left(replace(md5($2), 'f', 'g') || 'abcdef', 22), now(), now(), now() + interval '8 hours')`, func() []any { return []any{plugin, "grant-" + tag} }, nil},
 		{`INSERT INTO plugin_server_tasks (plugin_id, key, task_id) VALUES ($1, 'example:' || lower($2), $3)`, func() []any { return []any{plugin, tag, note} }, nil},
+		{`INSERT INTO session_shares (host, session, tmux_server, kind, token_sha256, expires_at) VALUES ('host-a', $1, '1:1', 'read', encode(sha256(convert_to($1, 'UTF8')), 'hex'), now() + interval '1 hour')`, func() []any { return []any{"share-" + tag} }, nil},
 		{`INSERT INTO officer_task_handoffs (officer, task_id, instance, why) VALUES ('marketing:example-' || lower($1), $2, 'officer-marketing-example-1', 'needs a shell')`, func() []any { return []any{tag, note} }, nil},
 		{`INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:example-' || lower($2), 'officer-marketing-example-1', '{"venue":"x"}')`, func() []any { return []any{plugin, tag} }, nil},
 		{`INSERT INTO plugin_chief_instructions (plugin_id, text, sha) VALUES ($1, $2, encode(sha256(convert_to($2, 'UTF8')), 'hex'))`, func() []any { return []any{plugin, "guide-" + tag} }, nil},
@@ -278,6 +279,10 @@ func TestRLSCoversExactlyTheOwnedTables(t *testing.T) {
 		var tbl, name, cmd, permissive, qual, check string
 		if err := rows.Scan(&tbl, &name, &cmd, &permissive, &qual, &check); err != nil {
 			t.Fatal(err)
+		}
+		// The guest policies (0212): pinned whole by TestTheGuestPoliciesAreExactlyThese.
+		if isGuestPolicy(tbl, name) {
+			continue
 		}
 		if _, page := teamPageTables[tbl]; page {
 			// The team page policies (0165), pinned whole by the share ledger
@@ -562,7 +567,11 @@ func TestTheNameTakenCheckSeesEveryUsersAgents(t *testing.T) {
 	// TestADemotedCreatorsRevokeAndDeleteLeaveNothingLive's.
 	// 0190 adds muster_devices_mark_strong_factor, the trigger function that
 	// marks a step-up phone's account (TestMigration0190MarksInTheSameStatement).
+	// 0212 adds two, each a boolean about muster.uid's OWN account or grants
+	// (TestTheGuestPoliciesAreExactlyThese pins the policies that call them):
+	// muster_is_guest and muster_grant_asks.
 	if want := []string{"muster_agent_name_taken", "muster_answer_team_page_card", "muster_cancel_team_page_card", "muster_devices_mark_strong_factor",
+		"muster_grant_asks", "muster_is_guest",
 		"muster_is_team_member", "muster_owner_is_team", "muster_retire_agent_name", "muster_revoke_team_page_uploads"}; !slices.Equal(got, want) {
 		t.Errorf("SECURITY DEFINER functions in public = %v; want exactly %v", got, want)
 	}

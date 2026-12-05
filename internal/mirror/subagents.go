@@ -296,7 +296,7 @@ func (hc *hostConn) subagentTailed(m Msg) {
 // SubagentTail is Hub.SubagentTail for the viewing principal (ctx's). No
 // step-up: it reads, and types nothing.
 func (s *Service) SubagentTail(ctx context.Context, host, session, window, agent string) (SubagentTail, error) {
-	o, err := access(ctx, authz.TeamViewer)
+	o, err := accessWindow(ctx, authz.TeamViewer, host, session, window)
 	if err != nil {
 		return SubagentTail{}, err
 	}
