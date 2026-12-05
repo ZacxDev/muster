@@ -691,6 +691,7 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 			recordDispatchModel(detail, tm)
 		}
 		task = n
+		markDispatchLane(detail, n) // officer_lane.go: an officer's task is refused above
 		return nil
 	}
 	if dispatchApproveBeforeReserve != nil {
@@ -716,6 +717,9 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		return dispatchRefusal(dispatchRequestLiveCap, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(dispatchRequestDailyCap, res.Budget)
+	case isOfficerLaneCap(err):
+		msg, _ := officerLaneCapRefusal(err, res.Budget)
+		return msg
 	default:
 		s.logger.Printf("dispatch_approve: reserve a start (%s, %s): %v", object, id, err)
 		return refuse("the start could not be reserved")

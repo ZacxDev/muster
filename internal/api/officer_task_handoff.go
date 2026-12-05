@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -39,10 +40,13 @@ import (
 //
 // 🔴 THE HAND-OFF STARTS NOTHING AND APPROVES NOTHING. It is a turn to the
 // chief, built from muster's own rows; the officer's why and the task's title
-// are inside the fence (data). Every guard on a start is agent_dispatch's,
-// unchanged: the owner's opt-in, the caps, the approval card bound to the
-// whole request. No officer, and no hand-off, can answer that card
+// are inside the fence (data). Every guard on a start is agent_dispatch's:
+// the caps — the OFFICER LANE's, not the chief's (officer_lane.go) — and the
+// approval card bound to the whole request; the chief's opt-in is needed for
+// the chief's own agent_dispatch, not for a hand-off muster files with a
+// target (officer_lane.go). No officer, and no hand-off, can answer that card
 // (officerDeciderRefusal).
+
 //
 // 🔴 BOUNDED (builtin.RecordHandoff, under one lock per officer): only a live,
 // open task THIS officer filed — another's reads "no such task" — at most
@@ -335,9 +339,19 @@ func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o offic
 	}
 	s.auditOfficerHandoff(octx, a, o, h, map[string]any{"target": target, "repo": repo, "card": askID})
 	s.logger.Printf("officers: %s handed task %d to its owner's approval card %d on %s (hand-off %d)", a.Name, h.TaskID, askID, target, h.ID)
-	return toolJSON(map[string]any{"handoff_id": h.ID, "task_id": h.TaskID, "status": "approval card filed for your owner", "target": target,
+	out := map[string]any{"handoff_id": h.ID, "task_id": h.TaskID, "status": "approval card filed for your owner", "target": target,
 		"note": "your owner decides on the card (Approve and start, or Don't start), from muster or their phone. Nothing has started: do not " +
-			"say it has. When the task is finished muster queues you its " + officers.TaskDoneKind + " item; until then, do not hand it off again."})
+			"say it has. When the task is finished muster queues you its " + officers.TaskDoneKind + " item; until then, do not hand it off again."}
+	// The officer lane NOW (officer_lane.go): a card approved while it is full
+	// starts nothing, and the officer is then told so (handoffNotStarted).
+	if b := s.laneBudgetNow(octx, plugins.LaneOfficer); b != nil {
+		out["officer_lane"] = b
+		if b.Full() {
+			out["lane_full"] = "officers' tasks have their own allowance, and it is full now: if your owner approves before a slot frees, " +
+				"nothing starts and muster tells you so (" + officers.HandoffNotStartedKind + ")"
+		}
+	}
+	return toolJSON(out)
 }
 
 // fileHandoffCard files hand-off h's dispatch on target (repo the officer's)

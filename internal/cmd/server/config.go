@@ -290,6 +290,12 @@ const (
 	// agents. Non-empty (with task routing on) is what offers the chief
 	// agent_dispatch, for the listed owners only; empty, it is not offered.
 	envChiefDispatchOwners = "MUSTER_CHIEF_DISPATCH_OWNERS"
+	// The OFFICER LANE's caps per owner (internal/api officer_lane.go): how
+	// many agents started on officers' tasks may be live at once, and how many
+	// such starts in 24 hours. Separate from the chief's own caps; unset means
+	// plugins.DefaultOfficerLaneLive / DefaultOfficerLanePerDay.
+	envOfficerDispatchLive   = "MUSTER_OFFICER_DISPATCH_LIVE"
+	envOfficerDispatchPerDay = "MUSTER_OFFICER_DISPATCH_PER_DAY"
 	// envTeamsOnServerPool is the TEAMS (ids, comma-separated) whose Claude Code
 	// agents — the team chief first — run on the server's Claude pool
 	// (MUSTER_AGENT_CC_ACCOUNTS), as an admin's do (team sharing phase 4,
@@ -999,6 +1005,10 @@ type config struct {
 	TaskRouting            bool
 	ChiefDispatchOwnersRaw string
 	ChiefDispatchOwners    map[int64]bool
+	// OfficerDispatchLive and OfficerDispatchPerDay are
+	// MUSTER_OFFICER_DISPATCH_LIVE / _PER_DAY (0: the default).
+	OfficerDispatchLive   int
+	OfficerDispatchPerDay int
 	// TeamsOnServerPool is MUSTER_TEAMS_ON_SERVER_POOL, parsed (loadConfig
 	// refuses one that does not parse; boot refuses an id that is not a team,
 	// checkTeamsOnServerPool).
@@ -1706,6 +1716,10 @@ func splitList(v string) []string {
 }
 
 // parseOwnerIDs parses a comma list of positive user ids. Empty is no owners.
+// maxOfficerLaneCap bounds MUSTER_OFFICER_DISPATCH_LIVE and _PER_DAY: the
+// lane is meant to be small.
+const maxOfficerLaneCap = 100
+
 // defaultDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS when it is unset: four
 // coding models, each in OpenRouter's public model list when the design was
 // written. Configuration, not a recommendation: the host still checks each one
@@ -2221,6 +2235,20 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("invalid %s: %v (want user ids, comma-separated)", envChiefDispatchOwners, err)
 	}
 	c.ChiefDispatchOwners = owners
+	for _, lc := range []struct {
+		env string
+		to  *int
+		def int
+	}{{envOfficerDispatchLive, &c.OfficerDispatchLive, plugins.DefaultOfficerLaneLive},
+		{envOfficerDispatchPerDay, &c.OfficerDispatchPerDay, plugins.DefaultOfficerLanePerDay}} {
+		if v := strings.TrimSpace(getenv(lc.env)); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > maxOfficerLaneCap {
+				return config{}, fmt.Errorf("invalid %s %q: want an integer 1-%d (unset means %d)", lc.env, v, maxOfficerLaneCap, lc.def)
+			}
+			*lc.to = n
+		}
+	}
 	if c.TeamsOnServerPool, err = parseOwnerIDs(strings.TrimSpace(getenv(envTeamsOnServerPool))); err != nil {
 		return config{}, fmt.Errorf("invalid %s: %v (want team ids, comma-separated)", envTeamsOnServerPool, err)
 	}

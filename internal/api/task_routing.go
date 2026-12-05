@@ -246,7 +246,7 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 	}
 	// 🔴 RE-CHECKED AT THE CALL, NOT ONLY AT THE LISTING: a gateway runtime can
 	// call a name it was never offered.
-	if name == agentDispatchTool && !chiefDispatchOn(s.ext) {
+	if name == agentDispatchTool && !chiefDispatchOn(s.ext) && !handoffDispatch(ctx, s.ext) {
 		return toolErr("%s", chiefDispatchOffText), true
 	}
 	if !taskRoutingOn(s.ext) {

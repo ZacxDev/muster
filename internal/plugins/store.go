@@ -217,6 +217,9 @@ type PGStore struct {
 	// retryEnded is told, after the sweep commits, of each retry chain that
 	// ended unsent at its expiry (WithRetryEnded; drafts.go).
 	retryEnded func(context.Context, Draft)
+	// officerLane is the officer lane's caps (WithOfficerLaneCaps;
+	// chief_dispatch.go); zero values are the defaults.
+	officerLane LaneCaps
 }
 
 // NewPG returns the Postgres store.
