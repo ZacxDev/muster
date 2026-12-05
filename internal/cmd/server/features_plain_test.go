@@ -201,7 +201,7 @@ func TestEveryHintNamesItsFeatureAsTheFeaturesPageDoes(t *testing.T) {
 	}
 	page := operatorPage(t, a, pw, api.FeaturesPagePath)
 	for _, id := range []string{features.Dictation, features.Attachments, features.Connectors} {
-		if !strings.Contains(page, `<h2 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">`+plain[id]) {
+		if !strings.Contains(page, `<h3 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">`+plain[id]) {
 			t.Errorf("the Features page's %s row is not named %q", id, plain[id])
 		}
 	}

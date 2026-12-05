@@ -145,6 +145,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+contentSetsDecidePath+"/{id}/decide", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentSetDecide)))
 	mux.HandleFunc("POST "+contentSetsDecidePath+"/{id}/suspend", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentSetSuspend)))
 	mux.HandleFunc("POST "+contentEntriesPath+"/{id}/veto", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentEntryVeto)))
+	mux.HandleFunc("POST "+contentTemplatesPath+"/{id}/suspend", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentTemplateSuspend)))
+	mux.HandleFunc("POST "+contentTemplatesPath+"/{id}/resume", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentTemplateResume)))
 	mux.HandleFunc("GET "+contentEntriesPath+"/{id}/media/{n}", s.requirePluginsOn(s.requireSession(s.handleContentMediaServe)))
 	// An entry's detail, which a card on the officer page opens (content_entry_detail.go).
 	mux.HandleFunc("GET "+contentEntriesPath+"/{id}", s.requirePluginsOn(s.requireSession(s.handleContentEntryDetail)))

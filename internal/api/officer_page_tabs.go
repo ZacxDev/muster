@@ -57,12 +57,14 @@ var officerTabs = []struct{ id, label string }{
 // officerNoticeTabs is the tab a notice code lands on, where it is not the
 // Overview (every other notice of the page is: officerPageNotice).
 var officerNoticeTabs = map[string]string{
-	"content-set-suspended": officerTabContent,
-	"content-entry-vetoed":  officerTabContent,
-	"chat-sent":             officerTabChat,
-	"card-approved":         officerTabChat,
-	"card-rejected":         officerTabChat,
-	"card-dismissed":        officerTabChat,
+	"content-set-suspended":      officerTabContent,
+	"content-entry-vetoed":       officerTabContent,
+	"content-template-suspended": officerTabContent,
+	"content-template-resumed":   officerTabContent,
+	"chat-sent":                  officerTabChat,
+	"card-approved":              officerTabChat,
+	"card-rejected":              officerTabChat,
+	"card-dismissed":             officerTabChat,
 }
 
 // validOfficerTab reports whether t names a tab.

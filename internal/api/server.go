@@ -996,6 +996,7 @@ func (s *Server) registerAll(mux Mux) {
 	// logo images, and the admin's writes (requireAdminRole).
 	s.registerBrandingRoutes(mux)
 	s.registerThemeRoutes(mux)
+	s.registerAppearanceRoutes(mux)
 	// Personal API tokens (accounts PR 6): /api/whoami, /api/tokens, /account/tokens.
 	s.registerAPITokenRoutes(mux)
 	// The machine job API (jobs.go): the service tier only.

@@ -1,5 +1,5 @@
 // Package branding is the instance's logo and display name: what an admin
-// uploads on the Account page (docs/branding.md), the images muster serves
+// uploads on Account → Server appearance (docs/branding.md), the images muster serves
 // from /brand/, and the row that keeps them (migration 0105,
 // instance_branding).
 //

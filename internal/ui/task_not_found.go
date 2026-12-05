@@ -60,6 +60,8 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 							sidebarOpenButton(),
 						),
 					),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// contentWidth(): the shell's ONE measure. The sidebar offset is on
 						// the wrapper above (lg:pl-72), not on this column, so widening it

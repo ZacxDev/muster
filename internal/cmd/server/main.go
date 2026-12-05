@@ -733,7 +733,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// by the poller (MUSTER_CC_USAGE_POLL), below.
 		ext.CCUsage = ccusage.NewPG(a.pool)
 		// The instance's logo and name (migration 0105): nothing set until an
-		// admin uploads on the Account page; see internal/api branding.go.
+		// admin uploads on Account → Server appearance; see internal/api branding.go.
 		ext.Branding = branding.NewPG(a.pool)
 		// Session state's episodes (migration 0073): off unless
 		// MUSTER_SESSION_STATE=1, and then independent of the chief's nudges.
@@ -3072,8 +3072,8 @@ func withInternalHTTP(store connectors.Store, list []*connectors.InternalHTTP, l
 	for _, ih := range list {
 		ih.Logger = logger
 		store = connectors.WithVirtual(store, ih, authz.IsAdmin)
-		logger.Printf("internal_http connector %s: %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
-			"per agent)", ih.Name(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
+		logger.Printf("internal_http connector %s: %s %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
+			"per agent)", ih.Name(), ih.MethodsText(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
 	}
 	return store
 }

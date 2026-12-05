@@ -267,13 +267,14 @@ const probe = (page: Page) =>
 test('an agent publishes a page, the owner approves its link, a stranger answers it, and the agent reads the answers', async ({ page, browser }) => {
   test.setTimeout(180_000);
 
-  // The instance's branding, set by the admin on Account (the stranger's shell
+  // The instance's branding, set by the admin on Server appearance (the stranger's shell
   // draws it).
   await signIn(page, origin);
-  await page.goto(origin + '/account#branding');
+  await page.goto(origin + '/account/appearance#branding');
   await page.fill('#branding-name', BRAND);
   await page.setInputFiles('#branding-logo', { name: 'logo.png', mimeType: 'image/png', buffer: PNG });
-  await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+  await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
+  await page.goto(origin + '/account');
   // The ask flow is an owner who turned OFF "Let my agents share pages
   // without asking" (Account → Pages; on is every user's default): the owner
   // turns it off here, through the switch, and that is checked, not assumed.

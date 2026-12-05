@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"strings"
 )
@@ -74,6 +75,13 @@ func (s *Server) refuseSessionLink(w http.ResponseWriter, r *http.Request, code 
 	http.Error(w, words, code)
 }
 
+// notFoundPageInner is the page's body: the server's brand above the card,
+// as the sign-in page draws it (loginBrandHTML — the logo and name when set,
+// else muster's own lockup), so a not-found page reads as this server's.
+func (s *Server) notFoundPageInner(ctx context.Context) string {
+	return s.loginBrandHTML(ctx) + notFoundInner
+}
+
 // wantsPage reports whether r is a browser loading a page.
 func wantsPage(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -99,7 +107,7 @@ func (s *Server) plainNotFound(next http.Handler) http.Handler {
 			h := w.Header()
 			h.Del("Content-Type")
 			h.Del("Content-Length")
-			writeAuthDocument(w, http.StatusNotFound, s.uiBrand(r.Context()), NotFoundHeading, notFoundInner)
+			writeAuthDocument(w, http.StatusNotFound, s.uiBrand(r.Context()), NotFoundHeading, s.notFoundPageInner(r.Context()))
 			return
 		}
 		nf.release()

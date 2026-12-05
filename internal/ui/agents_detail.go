@@ -393,6 +393,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// the failure the Body comment above describes.
 				Div(
 					Class("flex flex-1 flex-col min-h-0 lg:pl-72"),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// pb-3 (not pb-28): the input bar is an IN-FLOW flex child at the
 						// bottom of the chat pane, so #chat-log fills right down to it — no
@@ -417,6 +419,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				previewPanel(v.Open),
 				// The rename form the header's ⋯ menu opens (agent_actions.go).
 				g.If(v.Card.ID != 0, agentRenamePopover(v.Card)),
+				// The model picker the ⋯ menu's "Change model" opens.
+				g.If(!headerFolded(v), agentModelPopover(v)),
 				// Rotate credentials' "Confirm it's you" (agentRotateConfirm).
 				g.If(v.StepUp != nil, g.Group{StepUpDialog(v.StepUp), g.Raw(StepUpFormScript)}),
 				// Places the header's full-title popover (agentTitle) beside its "…"
@@ -507,7 +511,7 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 				// The ⋯'s extra items: a chief's memory line (chiefMemorySlot)
 				// and Search this chat (chat_search.go). Chat history and What
 				// it worked on are the first row's (agentHeaderTools).
-				agentMenuSlotWith(v.Card, g.Group{gatewayChiefMemory(v), chatSearchMenuItem()}),
+				agentMenuSlotWith(v.Card, g.Group{gatewayChiefMemory(v), chatSearchMenuItem(), agentModelItem()}),
 				agentModelControl(v),
 			),
 			// The search bar the ⋯'s Search opens, closed.
@@ -947,50 +951,143 @@ func newChatButton(agentID int64) g.Node {
 	)
 }
 
-// agentModelControl renders the agent's model directly AS the searchable model
-// combobox (no separate badge chip, no "change" expander): the combobox shows the
-// current model as its trimmed display value and hx-posts the chosen model to
-// POST /agents/{id}/model with form field `model` (empty = cluster default). A
-// repo chip sits alongside when the agent is repo-backed. A successful post
-// returns 200 + HX-Trigger: agents:changed; the sidebar/strip refresh via the
-// existing agents:changed/SSE wiring. Changing the model restarts the agent, so a
-// clear hint says so and a brief "restarting…" state is shown after the request.
+// agentModelControl is the header's second-row model line: the model's
+// FRIENDLY name (agentModelFriendly) as plain text, and an ⓘ beside it
+// (agentModelSheet) that holds the exact model id and the agent's GitHub
+// project.
+//
+// 🔴 NO ID IN THE TOP LAYER, NO PICKER IN THE ROW (the operator rule; an audit
+// finding: the row drew the full model id "vendor/model-v2.5" in a combobox
+// that filled the row, and the repository's slug in a chip beside it). The
+// picker is "Change model" in the ⋯ menu (agentModelItem), which opens it in
+// a popover (agentModelPopover).
 func agentModelControl(v AgentDetailView) g.Node {
+	return Span(
+		Class("flex min-w-0 flex-1 items-center gap-1"),
+		Span(
+			g.Attr("data-agent-model-name", ""),
+			g.Attr("title", "Model"),
+			Class("min-w-0 truncate text-xs text-fg2"),
+			g.Text(agentModelFriendly(v.Model)),
+		),
+		agentModelSheet(v).Node(),
+	)
+}
+
+// agentModelFriendly is the model's name as the header shows it: the last
+// part of its id ("vendor/model-v2.5" → "model-v2.5", modelName), or — no
+// model set — the server default's, or "Default model" when the server names
+// none.
+func agentModelFriendly(slug string) string {
+	if n := modelName(slug); n != "" {
+		return n
+	}
+	if n := modelName(agents.DefaultModelOption()); n != "" {
+		return n
+	}
+	return "Default model"
+}
+
+// agentModelSheet is the model line's ⓘ (InfoSheet): the exact model id, which
+// Copy copies, and — for a repo-backed agent — the GitHub project it works in.
+// Neither is drawn in the header itself.
+func agentModelSheet(v AgentDetailView) InfoSheet {
+	lead, code := "The exact model this agent runs:", v.Model
+	if strings.TrimSpace(code) == "" {
+		lead, code = "This agent runs the server's default model:", agents.DefaultModelOption()
+	}
+	var extra g.Node
+	if v.Repo != "" {
+		extra = P(g.Attr("data-agent-model-repo", ""), Class("text-sm text-fg2 [overflow-wrap:anywhere]"),
+			g.Text("It works in the GitHub project "), Span(Class("font-mono"), g.Text(v.Repo)), g.Text("."))
+	}
+	// NOT Inline: the row is already the ⋯'s 44px tall (menuRowMin), so the ⓘ
+	// is the full 44×44 button, its own box the thumb target.
+	return InfoSheet{ID: AgentModelSheetID, Label: "About this agent's model", Heading: "Model",
+		Lead: lead, Code: code, Extra: extra}
+}
+
+// agentModelItem is the ⋯ menu's "Change model": it opens agentModelPopover.
+func agentModelItem() g.Node {
+	return Button(
+		Type("button"),
+		g.Attr("role", "menuitem"),
+		g.Attr("data-agent-action", "model"),
+		g.Attr("popovertarget", AgentModelID),
+		Class("press flex min-h-[44px] w-full items-center rounded-lg px-3 text-sm font-medium text-fg transition hover:bg-s2"),
+		g.Text("Change model"),
+	)
+}
+
+// agentModelPopover is the model picker, in a popover the ⋯ menu's "Change
+// model" opens (the rename dialog's shape, renamePopover): the searchable
+// combobox that hx-posts the chosen model to POST /agents/{id}/model with form
+// field `model` (empty = the server default). Picking autosaves — and restarts
+// the agent, which its dropdown's note and the "Restarting…" line say. A
+// successful post answers 200 + HX-Trigger: agents:changed (the strip
+// refreshes), and the script below writes the new name into the header's model
+// line and its ⓘ, so the page reads the model it now runs without a reload.
+func agentModelPopover(v AgentDetailView) g.Node {
 	ids := strconv.FormatInt(v.ID, 10)
-	// The header's second row (agentDetailHeader) holds these: the model
-	// selector flexes to fill and the repo chip sits alongside it (shrink-0,
-	// truncates) — keeps the header tight instead of spending a row on the repo.
-	return g.Group{
+	return Div(
+		ID(AgentModelID),
+		g.Attr("popover", "auto"),
+		g.Attr("role", "dialog"),
+		g.Attr("aria-label", "Change model"),
+		hx("hx-boost", "false"),
+		// overflow-visible: the combobox's list hangs below its input.
+		Class("inset-x-0 bottom-auto top-[max(0.5rem,10vh)] mx-auto my-0 w-[min(28rem,calc(100vw-1rem))] overflow-visible rounded-xl border-0 bg-s1 p-0 text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/40"),
 		Form(
 			hx("hx-post", "/agents/"+ids+"/model"),
-			// Autosave: picking a model dispatches `change` on the hidden #model
-			// input (cbPick); scope the trigger to that input so typing+blur in the
-			// filter box never submits. Server returns 200 + HX-Trigger:
-			// agents:changed (no body to swap; the trigger drives refreshes).
+			// Autosave: picking a model dispatches `change` on the hidden
+			// [data-combobox-hidden] input (cbPick); scope the trigger to that
+			// input so typing+blur in the filter box never submits.
 			hx("hx-trigger", "change from:[data-combobox-hidden]"),
 			hx("hx-swap", "none"),
 			hx("hx-disabled-elt", "find [data-combobox-input]"),
-			hx("hx-on::after-request", "if(event.detail.successful){var s=this.querySelector('[data-model-saving]');if(s)s.classList.remove('hidden');try{window.cgTrack('model.switch',{agent:this.getAttribute('data-agent')||'',model:(this.querySelector('[data-combobox-hidden]')||{}).value||''});}catch(e){}}"),
+			hx("hx-on::after-request", agentModelSavedJS),
 			g.Attr("data-agent", v.Name),
-			Class("min-w-0 flex-1"),
-			// The searchable select IS the model display; the "restarts the agent"
-			// warning lives inside its dropdown. No Save button — selecting a model
-			// autosaves (and restarts the agent).
-			// Agent-view display shows just the model NAME (last '/'-segment) — e.g.
-			// "deepseek-v4-pro" — while the hidden input still submits the FULL slug
-			// so model switching is unaffected. Empty model ("") → the default label.
+			// What the header's line and the ⓘ read once the server default
+			// ("" ) is picked: the script cannot work out either itself.
+			g.Attr("data-model-default-name", agentModelFriendly("")),
+			g.Attr("data-model-default-code", agents.DefaultModelOption()),
+			Class("flex flex-col gap-3 p-4"),
+			P(Class("text-sm font-semibold text-fg"), g.Text("Change model")),
+			// The visible label is the model's NAME (last '/'-segment); the
+			// hidden input still submits the FULL slug.
 			modelFieldWithDisplay(v.Model, "Selecting a model restarts the agent", modelName(v.Model)),
-			Span(g.Attr("data-model-saving", ""), Class("mt-1 hidden text-[11px] text-st-warning-fg"), g.Text("↳ restarting…")),
+			Span(g.Attr("data-model-saving", ""), Class("hidden text-xs text-st-warning-fg"), g.Text("Restarting the agent…")),
+			Div(
+				Class("flex items-center gap-2"),
+				Button(
+					Type("button"),
+					g.Attr("popovertarget", AgentModelID),
+					g.Attr("popovertargetaction", "hide"),
+					Class("press inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 text-sm font-medium text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2"),
+					g.Text("Close"),
+				),
+			),
 		),
-		// Surface the agent's repo alongside the model, value only (no "repo" label —
-		// the slug speaks for itself). Operator has no repo → omitted. shrink-0 so
-		// the model selector yields width first; truncates if the slug is long.
-		g.If(v.Repo != "", Span(
-			Class("inline-flex max-w-[45%] shrink-0 items-center truncate rounded-full bg-s2/80 px-2.5 py-1 text-[11px] text-muted ring-1 ring-inset ring-line"),
-			g.Text(v.Repo),
-		)),
-	}
+	)
 }
+
+// agentModelSavedJS is the model form's after-request: on success it shows
+// "Restarting…", writes the chosen model's name into the header's model line
+// (agentModelFriendly's rule: the id's last part, or — the server default
+// picked, an empty value — the form's data-model-default-name) and its full id
+// into the ⓘ's code (data-model-default-code for the default), both drawn once
+// with the page, and records the switch for telemetry.
+const agentModelSavedJS = `if(event.detail.successful){var s=this.querySelector('[data-model-saving]');if(s)s.classList.remove('hidden');` +
+	`var h=this.querySelector('[data-combobox-hidden]'),v=((h&&h.value)||'').trim();` +
+	`var n=document.querySelector('[data-agent-model-name]');if(n)n.textContent=v?v.split('/').pop():(this.getAttribute('data-model-default-name')||'');` +
+	`var c=document.querySelector('#` + AgentModelSheetID + ` [data-info-code]');if(c)c.textContent=v||(this.getAttribute('data-model-default-code')||'');` +
+	`try{window.cgTrack('model.switch',{agent:this.getAttribute('data-agent')||'',model:v});}catch(e){}}`
+
+// The agent page's model elements (agentModelControl).
+const (
+	AgentModelID      = "agent-model"
+	AgentModelSheetID = "agent-model-info"
+)
 
 // agentMenuSlot is the header's ⋯ menu (agentActionsMenu) in its own element,
 // drawn once with the page — the strip's refresh never replaces it (its

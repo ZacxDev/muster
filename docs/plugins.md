@@ -1300,6 +1300,7 @@ The rules live in one place, `internal/plugins/venue_rules.go`.
 | `reddit` | `reply` | No media. |
 | `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1**. |
 | `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG**. |
+| `whatsapp` | `dm` | **DMs only**: a `post`, `reply`, `follow` or `like` on `whatsapp` is refused. A DM is at most **300** characters (Unicode code points: the WhatsApp sender's own cap on a draft), with no media. Do-not-contact, cooldown and every other outreach guard apply as on any venue. |
 
 An instagram or facebook **reply** (a comment) has no rule here yet: muster
 files none for them today. The text of a facebook post needs none: an
@@ -1333,6 +1334,20 @@ trailing blank lines dropped. The count errs **long**, never short: X counts a
 whole emoji sequence (a flag, a ZWJ family) as 2 where muster counts each code
 point, and muster takes a word like `file.go` for a link. So a part muster
 passes, X takes; the plugin's check is still the final word.
+
+**WhatsApp handles are JIDs.** On `whatsapp` a person's handle — on an
+engagement the plugin reports, on a DM's `target.handle`, and in the owner's
+contact routes — is their JID, and muster stores ONE canonical form,
+`<digits>@s.whatsapp.net`, so a DM and the answer to it meet on one contact
+whichever way each was spelled: a leading `+` is dropped, a device suffix
+(`15551234567:7@s.whatsapp.net`) is dropped, the legacy server `c.us`
+becomes `s.whatsapp.net`, and a bare number (`15551234567`, `+15551234567`)
+gets the server. The number must be E.164 digits (5-15, no leading 0, no
+spaces). A group (`@g.us`), a linked id (`@lid`), a broadcast or anything
+else that is not one person is refused, and its engagement is not recorded.
+A WhatsApp plugin should report the person's phone-number JID, not a linked
+id (`@lid`): an engagement it cannot name by number is refused, never filed
+under a second contact. The draft the plugin claims names the canonical JID.
 
 Any other venue, or another target kind, has no rule here: muster does not
 guess limits for a venue it does not know.
@@ -1452,8 +1467,14 @@ check the draft on the fields you will act on:
 {"draft_id": 19, "kind": "outbound", "message_external_id": "", "body": "",
  "created_at": "2000-01-02T03:04:05Z", "venue": "example.social",
  "target": {"kind": "follow", "ref": "", "handle": "someone"},
- "because_ref": "c_123", "media": []}
+ "because_ref": "c_123", "media": [],
+ "origin": {"kind": "exact"}, "approval": "pending"}
 ```
+
+Every outbound entry, here and in [its claim](#post-pluginv1draftsclaim-for-an-outbound-draft),
+also says where its text came from (`origin`) and how it is approved
+(`approval`): see [What a plugin is told about a draft's
+origin](#what-a-plugin-is-told-about-a-drafts-origin).
 
 `media` is in the order the officer gave, at most 10 on `instagram` and
 `facebook` and 4 on any other venue ([venue rules](#venue-rules); a post or a
@@ -1570,6 +1591,9 @@ what is stored, records them on the draft, and refuses it outright while any
 ref has no bytes. The 12-hour sign-in rule and the push are as for every draft.
 
 #### `POST /plugin/v1/drafts/claim` for an outbound draft
+
+An outbound claim carries `origin` and `approval` (`auto` or `owner`), as
+[described with templates](#what-a-plugin-is-told-about-a-drafts-origin).
 
 ```json
 {"draft_id": 18, "kind": "outbound", "message_external_id": "",
@@ -2058,6 +2082,200 @@ From the owner's mirrored sessions:
 | `plugin_content_set_decide` | `{set_id, set_sha256, decision, reason?}` | the same decision as the card; on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
 | `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
 | `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
+
+#### Approved message templates
+
+A content set may also carry **opening DM templates** (beside its entries,
+or instead of them): DMs the owner writes once, with a few slots the
+officer fills, so the officer can open a conversation with a person who
+engaged — a scripted opening of up to **3 steps**, each sent only after the
+person answered the one before — with no click per message. Everything past
+the set's steps is an ordinary DM draft, approved on its exact text, or a
+hand-over to the owner. The rules live in
+`internal/plugins/content_templates.go`; the schema is migration 0214.
+
+**Creating one.** In the same `POST /api/plugins/{plugin}/content-sets` (or
+`muster content-set put`), a `templates` list; `entries` may then be left
+out:
+
+```json
+{"officer": "inbox:example", "title": "Openers", "max_per_day_per_venue": 5,
+ "templates": [{"key": "opener", "venue": "example.social", "target_kind": "dm",
+   "body": "Hi {{name}}, thanks for asking about {{topic}}. Happy to help.",
+   "slots": {"name": {"max_len": 20}, "topic": {"one_of": ["sleep", "focus"]}}}]}
+```
+
+- A template's `step` is 1 (the default: the first DM), 2 or 3; any other
+  is refused. A set may hold several templates of one step (alternative
+  wordings); the steps are counted per set.
+- A template's `target_kind` is `dm`; its body is 1-4096 bytes, screened and
+  held to its venue's rules like an entry's (its widest rendering: every
+  free-text slot at its `max_len`, every `one_of` slot at its longest value).
+- A placeholder is `{{name}}`: 1-32 lower-case letters, digits and `_`,
+  starting with a letter. Every placeholder must be a declared slot and every
+  slot must be used; any other `{{` or `}}` is refused. At most 8 slots, 50
+  templates a set, and a template key may not repeat an entry's.
+- A slot is **either** `{"max_len": 1-60}` — free text the officer chooses —
+  **or** `{"one_of": [...]}` — 1-20 values the owner wrote (each 1-120
+  characters, no line break, no `{{`/`}}`).
+- 🔴 **A free-text value is narrow on purpose**: it is the one part of an
+  automatically approved DM the owner did not write. Letters (any script),
+  digits, combining marks, single spaces and `' ’ . , - & ! ?` only; no line
+  break, `@`, `#`, `:`, `/`, `<`, `{` or other symbol, and no dotted word
+  (`example.com`). So a value cannot carry a link, a handle, a hashtag,
+  markup or another placeholder. A `one_of` value must be exactly one of the
+  owner's.
+
+**The binding.** A set with templates adds, after its entry lines, the line
+`templates` and one line per template in key order: `key`, `venue`, `kind`,
+`step`, `body_sha256` and `slots_sha256` (the SHA-256 of the slots' JSON, keys
+sorted), joined by a tab. A set with no templates has exactly the binding it
+had before templates existed. The set is approved, rejected, suspended and
+expires as one: the content-set card shows every template's whole body and
+every slot's rule, and **Approve all** approves them with the entries.
+
+**Sending one.** `officer_content_due` lists the officer's templates in its
+owner's approved, unexpired sets (`templates`: the `template` id, its set,
+plugin, venue, body with its placeholders, and slots). The officer files:
+
+```json
+{"plugin": "example-relay", "venue": "example.social",
+ "target": {"kind": "dm", "handle": "ada"}, "because_ref": "c_123",
+ "template": {"id": 31, "vars": {"name": "Ada", "topic": "sleep"}}}
+```
+
+with **no body**: muster renders it (a `body` beside `template` is refused).
+`vars` must name exactly the template's slots, each value passing its slot's
+rule, or the filing is refused naming the slot; so is a template of another
+plugin or officer, or of another venue, and a rendering that muster's screen
+would change. It is then an ordinary **outreach DM**: every guard above
+(do-not-contact, bot, hostile, `because_ref`, outstanding, twice without
+engagement, cooldown) refuses it at the filing exactly as for any DM.
+
+**At the plugin's sendable check** muster approves it with no click **only
+if every rule holds** (else it is an ordinary pending DM, approved on its
+exact text):
+
+- the set is approved (not pending, rejected or suspended) and not expired,
+  and the template itself is not suspended;
+- the draft was filed from this template, by the set's officer, through the
+  set's plugin, on the template's venue, as a DM, naming no project;
+- its body is exactly the template rendered with the values it was filed
+  with, and each value still passes its slot's rule;
+- this set never approved a DM of this step to this person before (whatever
+  became of it): **each step goes to a person at most once**;
+- 🔴 **the step fits the conversation**. A person's DMs are counted per retry
+  chain, when approved, in flight, sent or unconfirmed:
+  - **step 1**: it is the person's first DM — they have none from you;
+  - **step N (2 or 3)**: their DMs from you are exactly this set's steps
+    1..N-1 (an exact-text DM of yours in between, or another set's, makes
+    it yours to approve), step N-1 went out (`sent`), and **they answered
+    it**: an engagement of kind `dm_in` of that person, both dated (`at`)
+    and recorded after step N-1's send was reported. A public reply, a like
+    or a follow is not an answer; neither is a DM they sent before step N-1,
+    reported late;
+- the set's `max_per_day_per_venue` (1-10) is not reached: approvals by the
+  set's templates on that venue, **every step together**, counted per
+  **UTC** day (an entry's cap is counted in its own zone; a template has
+  none). ⚠ The cap is **per set**: a plugin may have several approved sets,
+  and each has its own cap, so two sets of one plugin approve up to twice
+  it. To hold an officer to one daily number, keep ONE approved set per
+  plugin (suspend a set before approving its replacement). DMs the owner
+  approves by hand are not counted.
+
+So a step 4, a step sent out of order, a repeated step, a DM to someone who
+has not answered, and any text that is not a template's are all ordinary
+drafts that wait for your exact-text approval.
+
+**How an answer is tied to the person.** The bound plugin reports each
+inbound DM as an `engagement` message of kind `dm_in` naming the person's
+handle on the venue. muster records it on the officer's contact for that
+(owner, officer, venue, handle) — the handle normalised as the outreach
+guard normalises a DM's `target.handle` — so a step's DM and the answer to
+it meet on the same contact row. It is as reliable as the plugin's handle:
+a person who changes their handle on the venue becomes a new contact (their
+next step waits for you), and a plugin that reports a handle other than the
+one the DM went to links nothing. `at` is the plugin's time (never later
+than when muster recorded it); the rule needs both it and the recording to
+follow the step's send.
+
+The set's row is locked, a `plugin_content_template_uses` row recorded and
+the draft approved in one transaction; the audit rows are
+`plugin.draft.approved` with `decided_via: content_set <id> template <key>`
+and `plugin.content_template.used` naming the step, the draft and the person.
+The use row is written by 0214's trigger with the set, step and person from
+the template and the draft, and is UNIQUE per (set, person, step): the
+database refuses a second approval of one step to one person, and refuses
+any use of a suspended template or of a set that is not approved. It is
+claimed, re-checked (the person included: a person who said stop since is
+withdrawn at the claim) and sent like any approved DM.
+
+**What a plugin is told about a draft's origin.** <a id="what-a-plugin-is-told-about-a-drafts-origin"></a>
+Every outbound entry of the check listing (`GET /plugin/v1/drafts/checks`)
+and every outbound claim carries two keys, always present:
+
+```json
+"origin": {"kind": "template", "set_id": 12, "template_key": "opener", "step": 1}
+"origin": {"kind": "content_entry", "set_id": 12, "entry_key": "d-001"}
+"origin": {"kind": "exact"}
+
+"approval": "pending" | "auto" | "owner"
+```
+
+- `origin.kind` is `template` for a DM filed from a [template](#approved-message-templates)
+  (its set, key and `step`, 1-3), `content_entry` for a post filed for an
+  [entry](#approved-content-sets), and `exact` for text the officer wrote. A
+  retry names its chain root's origin. It is where the TEXT came from, not
+  how it was approved.
+- `approval` is `pending` in the check listing — always: nothing is approved
+  before its check — and in a claim `auto` (a content set approved it with
+  no click: a template use or a consumed entry) or `owner` (the owner
+  approved its exact text). A `template` draft whose set's rules did not
+  hold (a step its person has not reached, a suspended template, the cap) is
+  claimed with `approval: "owner"`.
+
+So a plugin applies an opening-stage check (is this person eligible for
+this step?) to `origin.kind == "template"` at its check, and never second-
+guesses a claim with `approval: "owner"`: the owner read that exact text.
+
+**An officer in shadow mode** sends nothing: its outbound drafts are stored
+with status `shadow` and never appear in the check listing or a claim, are
+never approved by a set, and cannot be approved by the owner. Its mode is
+read when the draft is filed, again before a set's approval at the check,
+and again at the claim: a draft approved while the officer was live is held
+at its claim (status `shadow`, audited `plugin.draft.shadowed`) if the
+officer is back in shadow mode.
+
+**The order, for each flow.**
+
+1. **A template DM.** Filed → listed for the check (`approval: "pending"`)
+   → the plugin's verdict. **Refused** (`sendable: false`): the draft is
+   rejected, nothing is approved and no use is recorded — a veto stops it
+   before any approval. **Sendable**: in the SAME transaction muster applies
+   the set's rules; every rule holding, it is approved (`auto`) and claimable
+   at once; any rule failing, it is an ordinary pending draft and only now
+   is the owner asked. The owner's approval then makes it `owner`.
+2. **An exact-text draft.** Filed → listed for the check → the plugin's
+   verdict. The owner is not asked, and cannot approve it, until the plugin
+   has said it is sendable (an approval before that is refused); a refusal
+   rejects it and the owner never sees it. The plugin's check is NOT run
+   again at the claim: muster re-checks there only what it owns (the
+   approved bytes, and the person: do-not-contact, block, erasure). A
+   plugin that must refuse at send time reports the claim's result as a
+   failure that sent nothing.
+
+**Stop switches.** Suspend **one template** — Suspend beside it on the
+officer's Content tab (`POST /plugins/content-templates/{id}/suspend`, the
+owner's session), or `plugin_content_template_suspend {id}` from the
+owner's mirrored session — and it approves nothing more, at once, while the
+set's other templates and entries stay live; `officer_content_due` stops
+listing it. **Resume** it beside it on the same tab
+(`POST /plugins/content-templates/{id}/resume`; never over MCP, since it
+turns approvals back on). A suspension is not part of the set's binding, so
+neither needs the set approved again, and neither withdraws a DM already
+approved. Suspend the **whole set** (`plugin_content_set_suspend`, or
+Suspend on the officer's page) to stop every template and entry; that is
+final.
 
 ### Chief instructions
 

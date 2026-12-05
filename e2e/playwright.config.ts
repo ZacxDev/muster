@@ -15,6 +15,10 @@ const capture = process.env.MUSTER_E2E_CAPTURE === '1';
 // capture, it runs only when asked (MUSTER_E2E_DOCSHOTS=1); CI runs it as a
 // check only, its images sent to a temp dir (`make docshots-check`).
 const docshots = process.env.MUSTER_E2E_DOCSHOTS === '1';
+// The `uiledger` project shoots docs/ui-ledger.md's views and states
+// (uiledger/ui-ledger.spec.ts). Its own directory and flag, MUSTER_E2E_UILEDGER=1,
+// so `npm run capture` collects only the manifest screenshots, as before it.
+const uiledger = process.env.MUSTER_E2E_UILEDGER === '1';
 
 // 🔴 CI RUNS THE SUITE IN LEGS: MUSTER_E2E_LEG=N runs only leg N's spec files
 // from legs.json, each leg on its own runner with its own database. Unset, every
@@ -62,6 +66,8 @@ export default defineConfig({
   },
   projects: docshots
     ? [{ name: 'docshots', testMatch: under('docshots'), use: { ...devices['Desktop Chrome'] } }]
+    : uiledger
+    ? [{ name: 'uiledger', testMatch: under('uiledger'), use: { ...devices['Desktop Chrome'] } }]
     : capture
     ? [{ name: 'capture', testMatch: under('capture'), use: { ...devices['Desktop Chrome'] } }]
     : [

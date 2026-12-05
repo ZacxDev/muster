@@ -152,6 +152,45 @@ func NormalizeHandle(handle string) (string, error) {
 	return h, nil
 }
 
+// VenueWhatsApp is the WhatsApp venue (internal/plugins' VenueWhatsApp: the
+// two must agree), whose handles are JIDs (NormalizeVenueHandle).
+const VenueWhatsApp = "whatsapp"
+
+// WhatsAppServer is the server part of a person's canonical WhatsApp JID.
+const WhatsAppServer = "s.whatsapp.net"
+
+// whatsappUserRE is a JID's user part as a phone number in E.164 digits (no
+// "+", no leading 0, 5-15 digits), with an optional device suffix ":<n>".
+var whatsappUserRE = regexp.MustCompile(`^([1-9][0-9]{4,14})(?::[0-9]{1,3})?$`)
+
+// NormalizeVenueHandle is handle as a contact of venue stores it — THE rule
+// both the inbound engagement (RecordEngagementTx) and the outreach guard
+// (a DM's target.handle) apply, so the two meet on one contact.
+//
+// On VenueWhatsApp a handle is a person's JID, canonical as
+// "<digits>@s.whatsapp.net": a leading "+" is dropped, a device suffix
+// (":<n>") is dropped, the legacy server "c.us" becomes "s.whatsapp.net", and
+// a bare phone number gets the server. Anything else — a group (@g.us), a
+// linked id (@lid), a broadcast or newsletter, a number that is not E.164
+// digits — is refused, so no two spellings of one person are two contacts
+// and nothing that is not one person is a contact. Every other venue:
+// NormalizeHandle.
+func NormalizeVenueHandle(venue, handle string) (string, error) {
+	if venue != VenueWhatsApp {
+		return NormalizeHandle(handle)
+	}
+	h := strings.ToLower(strings.TrimSpace(handle))
+	user, server, hasServer := strings.Cut(h, "@")
+	if hasServer && server != WhatsAppServer && server != "c.us" {
+		return "", fmt.Errorf("%w: a whatsapp handle is a person's JID, <digits>@%s (not @%s)", ErrInvalid, WhatsAppServer, server)
+	}
+	m := whatsappUserRE.FindStringSubmatch(strings.TrimPrefix(user, "+"))
+	if m == nil {
+		return "", fmt.Errorf("%w: a whatsapp handle is a person's JID, <digits>@%s, the number in E.164 digits", ErrInvalid, WhatsAppServer)
+	}
+	return m[1] + "@" + WhatsAppServer, nil
+}
+
 // ValidRef reports whether r is an upstream reference: 1-200 bytes of UTF-8
 // with no space, control or invisible character (it is matched exactly).
 func ValidRef(r string) bool {
@@ -384,7 +423,7 @@ type EngagementResult struct {
 func (s *Store) RecordEngagementTx(ctx context.Context, tx pgx.Tx, owner int64, officer, venue string, p Person, e Engagement,
 	src EngagementSource, now time.Time) (EngagementResult, error) {
 	var out EngagementResult
-	handle, err := NormalizeHandle(p.Handle)
+	handle, err := NormalizeVenueHandle(venue, p.Handle)
 	if err != nil {
 		return out, err
 	}
@@ -673,7 +712,7 @@ const MaxContactEvents = 50
 // ContactGet is owner's officer's contact (venue, handle) and its newest n
 // events (at most MaxContactEvents). ErrNotFound when there is none.
 func (s *Store) ContactGet(ctx context.Context, owner int64, officer, venue, handle string, n int) (Contact, []ContactEvent, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, nil, err
 	}
@@ -932,7 +971,7 @@ var ErrMarkOnly = errors.New("builtin: an officer only sets a mark; its owner cl
 // (venue, handle). ErrNotFound when there is none; ErrMarkOnly for a mark set
 // false.
 func (s *Store) NoteContact(ctx context.Context, owner int64, officer, venue, handle string, n ContactNote, now time.Time) (Contact, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, err
 	}
@@ -985,7 +1024,7 @@ type FlagsSet struct {
 // SetContactFlags is the OWNER's change to its officer's contact's marks:
 // do-not-contact on (reason "owner") or off, bot and hostile either way.
 func (s *Store) SetContactFlags(ctx context.Context, owner int64, officer, venue, handle string, f FlagsSet, now time.Time) (Contact, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, err
 	}
@@ -1006,7 +1045,7 @@ func (s *Store) SetContactFlags(ctx context.Context, owner int64, officer, venue
 // draft still naming it can then never be approved or sent
 // (ContactBlockedTx fails closed). ErrNotFound when there is none.
 func (s *Store) DeleteContact(ctx context.Context, owner int64, officer, venue, handle string) error {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return err
 	}
@@ -1116,7 +1155,7 @@ func (s *Store) OutreachGuardTx(ctx context.Context, tx pgx.Tx, owner int64, o O
 		}
 	}
 	if o.Handle != "" {
-		h, err := NormalizeHandle(o.Handle)
+		h, err := NormalizeVenueHandle(o.Venue, o.Handle)
 		if err != nil {
 			return Contact{}, err
 		}

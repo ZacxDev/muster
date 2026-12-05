@@ -1139,23 +1139,22 @@ func noteCard(v TaskCardView) g.Node {
 			// in the action row rather than inside the (detail-only) body.
 			g.Attr("data-task-actions", ""),
 			Class("relative z-10 flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-2"),
-			// 🔴 DELETE IS LAST. It used to be the FIRST child here — hence the first
-			// tab stop of the action row — rendered as a bare ✕ exactly where a
-			// "dismiss this card" affordance lives, ~50px from Edit. DELETE tears down
-			// running agent pods, so it must not sit in the accidental-tap slot: it is
-			// now last in DOM/tab order, moved past the status select (so it is no
-			// longer adjacent to Edit), and draws a TRASH glyph rather than an ✕.
-			// The two-step DOM confirm is unchanged — hx-confirm must never come back
-			// (native confirm() is suppressed in the installed standalone PWA).
+			// 🔴 EDIT AND DELETE ARE IN THE CARD'S ⋯ (taskCardMenu), the row's
+			// last control: the row was Edit, the status glyph and select, a trash
+			// button and the agent's chip and Open chat — five controls of four
+			// kinds on one line. What stays in the row is the status (the card's
+			// state, changed often) and, once an agent works the task, Open chat.
+			// DELETE IS STILL LAST (in the menu, after Edit) and still two steps —
+			// hx-confirm must never come back (native confirm() is suppressed in the
+			// installed standalone PWA).
 			Div(
 				Class("mr-auto flex min-w-0 items-center gap-2"),
 				// Merge checkbox — hidden unless selection mode is on. It leads the row
 				// (a non-destructive control in the leftmost slot) so DELETE keeps its
 				// deliberate LAST position rather than being pushed around.
 				taskSelectControl(n),
-				noteEditButton(n),
 				taskStatusSelect(n.ID, n.Status),
-				noteDeleteButton(n.ID),
+				taskCardMenu(n),
 			),
 			taskActionTrailing(v),
 		),
@@ -1851,42 +1850,65 @@ func taskCommentForm(id int64) g.Node {
 	)
 }
 
-// taskAttachForm is the task page's "Add file": one or more files onto the
-// task (POST /tasks/{id}/attachments, multipart), swapping the refreshed card
-// in place as the comment form does. The create form's caps, said in words.
+// taskAttachForm is the task page's "Attach a file": one or more files onto
+// the task (POST /tasks/{id}/attachments, multipart), swapping the refreshed
+// card in place as the comment form does.
+//
+// 🔴 ONE CONTROL, ONE TAP. It was the browser's own file input ("Choose
+// Files · No file chosen", unstyled) and then a second "Add file" button to
+// send what was chosen. Now the control is a styled button — a <label> for a
+// visually hidden file input — and choosing files IS the upload: the form is
+// sent on the input's change. The cap is said beside it in words.
 func taskAttachForm(id int64) g.Node {
 	ids := strconv.FormatInt(id, 10)
+	inputID := "task-attach-" + ids
 	return Form(
 		g.Attr("data-task-attach", ""),
 		hx("hx-post", "/tasks/"+ids+"/attachments"),
 		hx("hx-encoding", "multipart/form-data"),
+		// Sent when files are chosen: no second button.
+		hx("hx-trigger", "change"),
 		// Its OWN timeout: the task page's 15 s (taskDetailLive's hx-request,
 		// inherited) would abort a 10 MiB upload on a phone.
 		hx("hx-request", `{"timeout":180000}`),
 		hx("hx-target", "#task-"+ids),
 		hx("hx-swap", "morph:outerHTML"),
-		Class("flex flex-wrap items-center gap-2"),
+		// 🔴 THE CHOICE IS CLEARED AFTER EVERY REQUEST, sent or failed: an input
+		// that keeps its files fires no `change` when the same file is chosen
+		// again, so a failed upload could not be retried with it.
+		hx("hx-on::after-request", taskAttachClearJS),
+		// The button reads "Uploading…" and takes no second tap while a
+		// request is in flight (htmx's own htmx-request class on the form).
+		Class("group/attach flex flex-wrap items-center gap-2"),
 		Label(
-			For("task-attach-"+ids),
-			Class("text-xs text-muted"),
-			g.Text("Add a file (up to 10 MiB each)"),
+			For(inputID),
+			g.Attr("data-task-attach-button", ""),
+			// focus-within: the input it labels takes the keyboard's focus.
+			Class("press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-s2 px-3 py-2 text-xs font-medium text-fg ring-1 ring-inset ring-edge transition hover:bg-s3 focus-within:ring-2 focus-within:ring-focus group-[.htmx-request]/attach:pointer-events-none group-[.htmx-request]/attach:opacity-60"),
+			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 11.5l4-4a2 2 0 0 0-3-3l-5 5a3.5 3.5 0 0 0 5 5l4.5-4.5"/></svg>`),
+			Span(Class("group-[.htmx-request]/attach:hidden"), g.Text(TaskAttachLabel)),
+			Span(Class("hidden group-[.htmx-request]/attach:inline"), g.Text("Uploading…")),
+			Input(
+				ID(inputID),
+				Type("file"),
+				Name("file"),
+				g.Attr("multiple", ""),
+				Class("sr-only"),
+			),
 		),
-		Input(
-			ID("task-attach-"+ids),
-			Type("file"),
-			Name("file"),
-			g.Attr("multiple", ""),
-			Required(),
-			Class("min-w-0 max-w-full text-xs text-fg2"),
-		),
-		Button(
-			Type("submit"),
-			Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-s2 px-3 py-2 text-xs font-medium text-fg ring-1 ring-inset ring-edge transition hover:bg-s3"),
-			hx("hx-disabled-elt", "this"),
-			g.Text("Add file"),
-		),
+		Span(Class("text-xs text-muted"), g.Text(TaskAttachCap)),
 	)
 }
+
+// taskAttachClearJS is the attach form's after-request (taskAttachForm): it
+// empties the file input, whatever the answer was.
+const taskAttachClearJS = `var f=this.querySelector('input[type=file]');if(f)f.value='';`
+
+// The task page's attach control's words (taskAttachForm).
+const (
+	TaskAttachLabel = "Attach a file"
+	TaskAttachCap   = "Up to 10 MB"
+)
 
 func noteAttachments(atts []notes.Attachment) g.Node {
 	return Div(
@@ -1928,88 +1950,111 @@ func noteAttachments(atts []notes.Attachment) g.Node {
 // taskAttachmentChipClass is a task attachment's chip.
 const taskAttachmentChipClass = "inline-flex items-center gap-1.5 rounded-lg bg-s2/80 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s3/80 hover:text-fg"
 
-// noteDeleteButton renders an in-app, two-step delete control. The trash button
-// reveals an inline "Confirm ✓ / Cancel ✕" pair (toggling a sibling's `hidden`
-// class) instead of firing a native window.confirm(). Native confirm()/alert()
-// are suppressed/auto-dismissed in installed standalone PWAs, so hx-confirm
-// silently never resolved on mobile and the DELETE never fired — this replaces
-// it with DOM-only confirmation that works in standalone display mode. Confirm
-// fires hx-delete /tasks/{id}; hx-disabled-elt="this" guards against a double-tap.
-func noteDeleteButton(id int64) g.Node {
-	ids := strconv.FormatInt(id, 10)
-	return Div(
-		Class("flex shrink-0 items-center"),
-		g.Attr("data-delete-control", ""),
-		// Trigger: reveals the confirm pair, hides itself.
-		//
-		// 🔴 The glyph is a TRASH CAN, not an ✕. An unlabelled ✕ in a card's action
-		// row reads as "dismiss this card"; this button DELETES the task and tears
-		// down any running agent pod. aria-label stays the verbatim "Delete task"
-		// (pinned by the e2e suite) and title now spells out the consequence.
-		Button(
-			Type("button"),
-			g.Attr("data-delete-trigger", ""),
-			g.Attr("title", "Delete task permanently"),
-			g.Attr("aria-label", "Delete task"),
-			Class("press inline-flex h-11 w-11 items-center justify-center rounded-full text-muted transition hover:bg-s2 hover:text-st-error-fg"),
-			hx("hx-on:click", "var c=this.closest('[data-delete-control]');c.querySelector('[data-delete-trigger]').classList.add('hidden');c.querySelector('[data-delete-confirm]').classList.remove('hidden')"),
-			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M8 6V4.5A.5.5 0 0 1 8.5 4h3a.5.5 0 0 1 .5.5V6M6 6l.7 9a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L14 6M8.5 9v4M11.5 9v4"/></svg>`),
-		),
-		// Confirm pair: hidden until the trash is tapped.
-		Div(
-			g.Attr("data-delete-confirm", ""),
-			Class("hidden flex items-center gap-1"),
-			Button(
-				Type("button"),
-				g.Attr("aria-label", "Confirm delete task"),
-				Class("press inline-flex h-11 items-center justify-center gap-1 rounded-full bg-danger px-3 text-xs font-semibold text-on-danger transition hover:bg-danger/90"),
-				hx("hx-delete", "/tasks/"+ids),
-				hx("hx-target", "#task-"+ids),
-				hx("hx-swap", "outerHTML swap:200ms"),
-				hx("hx-disabled-elt", "this"),
-				g.Text("Confirm ✓"),
-			),
-			Button(
-				Type("button"),
-				g.Attr("aria-label", "Cancel delete task"),
-				Class("press inline-flex h-11 w-11 items-center justify-center rounded-full text-muted ring-1 ring-inset ring-edge transition hover:bg-s2 hover:text-fg"),
-				hx("hx-on:click", "var c=this.closest('[data-delete-control]');c.querySelector('[data-delete-confirm]').classList.add('hidden');c.querySelector('[data-delete-trigger]').classList.remove('hidden')"),
-				g.Text("✕"),
-			),
-		),
-	)
-}
-
-// noteEditButton renders the card's Edit control. When the task is in progress it
-// renders a DISABLED button with a hint (an in-progress task is immutable — the
-// same guard the edit route enforces server-side); otherwise it opens the SHARED
-// task modal pre-filled with the task's current values (mirrors the FAB: hx-get the
-// edit form body into #task-modal-body, then un-hide #task-modal).
-func noteEditButton(n notes.Note) g.Node {
+// taskCardMenu is a task card's ⋯: Edit and Delete, the card's rarer actions,
+// in a menu rather than in its action row (the row keeps the status and Open
+// chat). A native popover (popover="auto": Escape and a tap outside close it,
+// and it renders in the top layer, so the card's overflow-hidden never clips
+// it) drawn as the ⓘ sheet is (info_sheet.go): a bottom sheet the width of a
+// phone, centred from `sm` up. It needs no script of its own.
+//
+// 🔴 IT IS A SHEET (role=dialog), NOT A role=menu: a menu promises arrow, Home
+// and End keys and menuitem children, which a sheet of two plain buttons does
+// not need. Tab moves through it, Escape closes it, and the browser keeps the
+// trigger's expanded state (popovertarget) — as the ⓘ sheet does.
+//
+//   - Edit opens the SHARED task modal pre-filled with the task (the FAB's way:
+//     hx-get the edit form into #task-modal-body, then show #task-modal), and
+//     closes the menu. While the task is in progress it is drawn DISABLED with
+//     its reason under it (an in-progress task is immutable — the same guard
+//     the edit route enforces server-side).
+//   - Delete is LAST and TWO STEPS: a <details> whose summary reveals "Confirm
+//     delete", which fires hx-delete /tasks/{id}. Native confirm()/alert() are
+//     suppressed in installed standalone PWAs, so hx-confirm silently never
+//     resolved on mobile; this is DOM-only. hx-disabled-elt guards a double tap.
+//     It tears down any running agent pod, which its sentence says.
+//
+// The focus return after the modal closes (components.go, data-edit-trigger)
+// lands on this ⋯ (data-task-menu-open): the Edit item is in a closed popover
+// by then and cannot take focus.
+func taskCardMenu(n notes.Note) g.Node {
 	ids := strconv.FormatInt(n.ID, 10)
+	menuID := taskMenuID(n.ID)
+	item := "press flex min-h-[44px] w-full items-center rounded-lg px-3 text-sm font-medium transition hover:bg-s2"
+	var edit g.Node
 	if n.Status == notes.StatusInProgress {
-		return Button(
+		edit = Div(
+			Button(
+				Type("button"),
+				Disabled(),
+				g.Attr("aria-label", "Edit disabled while in progress"),
+				Class(item+" cursor-not-allowed text-muted"),
+				g.Text("Edit"),
+			),
+			P(Class("px-3 pb-1 text-xs text-muted"), g.Text("Can't edit while in progress. Change the status first.")),
+		)
+	} else {
+		edit = Button(
 			Type("button"),
-			Disabled(),
-			g.Attr("title", "Can't edit while in progress — change the status first"),
-			g.Attr("aria-label", "Edit disabled while in progress"),
-			Class("press inline-flex h-11 shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted ring-1 ring-inset ring-line"),
+			g.Attr("data-edit-trigger", ""),
+			g.Attr("aria-label", "Edit task"),
+			Class(item+" text-fg"),
+			hx("hx-get", "/ui/tasks/"+ids+"/edit"),
+			hx("hx-target", "#task-modal-body"),
+			hx("hx-swap", "innerHTML"),
+			hx("hx-on:click", "var m=this.closest('[popover]');if(m&&m.hidePopover)try{m.hidePopover()}catch(e){};"+modalOpenClick("task-modal")),
 			g.Text("Edit"),
 		)
 	}
-	return Button(
-		Type("button"),
-		g.Attr("data-edit-trigger", ""),
-		g.Attr("title", "Edit task"),
-		g.Attr("aria-label", "Edit task"),
-		Class("press inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2 hover:text-fg"),
-		hx("hx-get", "/ui/tasks/"+ids+"/edit"),
-		hx("hx-target", "#task-modal-body"),
-		hx("hx-swap", "innerHTML"),
-		hx("hx-on:click", modalOpenClick("task-modal")),
-		g.Text("Edit"),
-	)
+	return g.Group{
+		Button(
+			Type("button"),
+			ID(menuID+"-open"),
+			g.Attr("data-task-menu-open", ""),
+			g.Attr("aria-label", "Task actions"),
+			g.Attr("title", "Task actions"),
+			g.Attr("aria-haspopup", "dialog"),
+			g.Attr("aria-controls", menuID),
+			g.Attr("popovertarget", menuID),
+			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+			g.Raw(`<svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>`),
+		),
+		Div(
+			ID(menuID),
+			g.Attr("popover", "auto"),
+			g.Attr("role", "dialog"),
+			g.Attr("aria-label", "Task actions"),
+			g.Attr("data-task-menu", ""),
+			Class("hidden [&:popover-open]:flex mx-auto mb-0 mt-auto w-full max-w-sm flex-col gap-1 rounded-t-2xl border-0 bg-s1 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-left text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/40 sm:m-auto sm:rounded-2xl sm:pb-2"),
+			edit,
+			Div(Class("my-0.5 border-t border-line")),
+			Details(
+				g.Attr("data-delete-control", ""),
+				Summary(
+					g.Attr("data-delete-trigger", ""),
+					g.Attr("aria-label", "Delete task"),
+					Class(item+" cursor-pointer list-none text-muted hover:text-st-error-fg [&::-webkit-details-marker]:hidden"),
+					g.Text("Delete"),
+				),
+				P(Class("px-3 py-1 text-xs text-fg2"), g.Text("Deletes the task for good, and stops any agent working on it.")),
+				Button(
+					Type("button"),
+					g.Attr("data-delete-confirm", ""),
+					g.Attr("aria-label", "Confirm delete task"),
+					Class("press mt-1 flex min-h-[44px] w-full items-center justify-center rounded-lg bg-danger px-3 text-sm font-semibold text-on-danger transition hover:bg-danger/90"),
+					hx("hx-delete", "/tasks/"+ids),
+					hx("hx-target", "#task-"+ids),
+					hx("hx-swap", "outerHTML swap:200ms"),
+					hx("hx-disabled-elt", "this"),
+					g.Text("Confirm delete"),
+				),
+			),
+		),
+	}
 }
+
+// taskMenuID is a task card's ⋯ menu's element id (taskCardMenu); its trigger
+// is "<id>-open".
+func taskMenuID(id int64) string { return "card-menu-" + strconv.FormatInt(id, 10) }
 
 // NoteEditView carries everything the edit form needs pre-resolved server-side:
 // the task (its current values) and the directory picker options.

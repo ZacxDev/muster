@@ -235,7 +235,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 		composer.Placeholder, composer.Aria = "Message "+v.Agent+"…", "Message "+v.Agent+" in this session"
 		composer.Suggest, composer.SuggestPaused = "", false
 	case !v.Interactive:
-		composer.Disabled, composer.DisabledSetting = MirrorReadOnlyNote(v.Host), mirror.ViewOnlySetting
+		composer.Disabled, composer.DisabledSetting = MirrorViewOnlyComposerNote, mirror.ViewOnlySetting
 	}
 	if v.Owner != 0 {
 		// A TEAM host's session (team sharing 2b.4): the form names the team
@@ -347,6 +347,8 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// (hostDetailSlot): the line above is plain.
 					hostDetailSlot("mv-error-info", v.Nav.Feat.Setup),
 				),
+				// The skip link's target (#mv-log keeps its id: the view's scripts).
+				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
 					g.Attr("data-ws", ref.ViewWSPath()),

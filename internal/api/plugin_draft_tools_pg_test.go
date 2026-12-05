@@ -57,6 +57,9 @@ func newDraftToolFixture(t *testing.T) *draftToolFixture {
 		f.tok:       mirror.Token{ID: 9, OwnerID: f.owner, Host: "tower"},
 		f.strangers: mirror.Token{ID: 10, OwnerID: f.stranger, Host: "tower"},
 	}
+	// It files officer drafts through the plugin store with no officer store
+	// wired: a link that says the officer is live (liveOfficerLink).
+	f.plugins.WithOfficerLink(liveOfficerLink{})
 	var err error
 	if f.plugTok, f.plugin, err = f.plugins.Create(f.asOwner, "example-inbox", "Example inbox", "example-inbox-data"); err != nil {
 		t.Fatal(err)

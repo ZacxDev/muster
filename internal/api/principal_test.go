@@ -211,6 +211,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/content-sets/{id}/decide",
 		"POST /plugins/content-sets/{id}/suspend",
 		"POST /plugins/content-entries/{id}/veto",
+		"POST /plugins/content-templates/{id}/suspend",
+		"POST /plugins/content-templates/{id}/resume",
 		"POST /plugins/drafts/{id}/approve",
 		"POST /plugins/drafts/{id}/reject",
 		"POST /plugins/drafts/{id}/retry",
@@ -443,6 +445,8 @@ var routeVias = map[authz.Via][]string{
 		"DELETE /api/instance/branding/app-icon",
 		// The server's theme's save (theme.go): requireAdminRole, like the branding.
 		"PUT /api/instance/theme",
+		// …and the page they are set on (appearance.go): requireAdminRole.
+		"GET /account/appearance",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",

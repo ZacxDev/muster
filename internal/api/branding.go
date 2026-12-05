@@ -24,10 +24,10 @@ import (
 // INSTANCE BRANDING — THE SERVER'S LOGO AND DISPLAY NAME (internal/branding,
 // instance_branding, migration 0105; docs/branding.md).
 //
-// An admin uploads a logo and sets a name on the Account page. muster draws
-// them in the header and on the sign-in page, uses the logo's icons for the
-// favicon, the installed app and Web Push, and publishes both at
-// GET /api/instance for the apps' server switcher.
+// An admin uploads a logo and sets a name on Account → Server appearance
+// (appearance.go). muster draws them in the header and on the sign-in page,
+// uses the logo's icons for the favicon, the installed app and Web Push, and
+// publishes both at GET /api/instance for the apps' server switcher.
 //
 // 🔴 THE READS ARE PUBLIC, BY DESIGN, AND HOLD NOTHING PER-USER.
 // GET /api/instance and GET /brand/* are served with no session: the sign-in
@@ -362,7 +362,7 @@ func (s *Server) handleBrandingIconDelete(w http.ResponseWriter, r *http.Request
 }
 
 // brandingApply writes c and answers with the instance document (or, for the
-// Account page's htmx form, a redirect back to it).
+// Server appearance page's htmx form, a redirect back to it).
 func (s *Server) brandingApply(w http.ResponseWriter, r *http.Request, c branding.Change, done string) {
 	b, err := s.ext.Branding.Apply(r.Context(), c)
 	if errors.Is(err, branding.ErrNotAdmin) {
@@ -387,7 +387,7 @@ func (s *Server) brandingApply(w http.ResponseWriter, r *http.Request, c brandin
 	p := authz.MustFrom(r.Context())
 	s.logger.Printf("branding: %s by user %d (logo %s, app icon %t)", done, p.UserID, map[bool]string{true: b.ETag, false: "none"}[b.HasLogo()], b.HasAppIcon)
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", accountPath+"?branding="+done+"#"+brandingAccountID)
+		w.Header().Set("HX-Redirect", appearancePath+"?branding="+done+"#"+brandingAccountID)
 	}
 	d := instanceDoc(b)
 	d.Theme = s.instanceTheme(r.Context())
@@ -401,7 +401,7 @@ const logoShowsNameField = "logo_shows_name"
 var errLogoShowsName = &branding.Error{Code: "logo_shows_name_invalid", Msg: `logo_shows_name must be "true" or "false"`}
 
 // parseLogoShowsName is the field's value: the LAST one sent, each "true" or
-// "false". The Account page's form sends a hidden "false" before the checkbox,
+// "false". The Server appearance page's form sends a hidden "false" before the checkbox,
 // so an unticked box (which a browser does not send) still says false, and a
 // ticked one sends "false" then "true". A client that omits the field leaves
 // the setting as it is.
@@ -467,7 +467,7 @@ func (s *Server) brandingRefuseErr(w http.ResponseWriter, r *http.Request, err e
 		// Which character: it may draw as nothing at all.
 		msg = ce.Error()
 		if r.Header.Get("HX-Request") == "true" {
-			w.Header().Set("HX-Redirect", accountPath+"?branding_error="+url.QueryEscape(e.Code)+
+			w.Header().Set("HX-Redirect", appearancePath+"?branding_error="+url.QueryEscape(e.Code)+
 				"&"+brandingCharParam+"="+strconv.FormatInt(int64(ce.Rune), 16)+"#"+brandingAccountID)
 		}
 		s.writeJSON(w, code, map[string]any{"error": msg, "code": e.Code})
@@ -476,7 +476,7 @@ func (s *Server) brandingRefuseErr(w http.ResponseWriter, r *http.Request, err e
 	s.brandingRefuse(w, r, code, e.Code, msg)
 }
 
-// brandingCharParam names, on the Account page's redirect after a name_control
+// brandingCharParam names, on the Server appearance page's redirect after a name_control
 // refusal, the refused character as hex digits. ⚠ DISPLAY-ONLY like the code:
 // the page draws it only as "U+XXXX", and only for a character the rule
 // refuses (brandingCharNote), never as text from the query.
@@ -501,12 +501,12 @@ func brandingCharNote(hex string) string {
 // page draws (brandingErrorText).
 func (s *Server) brandingRefuse(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", accountPath+"?branding_error="+url.QueryEscape(code)+"#"+brandingAccountID)
+		w.Header().Set("HX-Redirect", appearancePath+"?branding_error="+url.QueryEscape(code)+"#"+brandingAccountID)
 	}
 	s.writeJSON(w, status, map[string]any{"error": msg, "code": code})
 }
 
-// brandingErrorText is what the Account page says for each refusal code a
+// brandingErrorText is what the Server appearance page says for each refusal code a
 // redirect names. ⚠ DISPLAY-ONLY, like ResetDoneNote: the query is not a fact
 // the server checks, so only these fixed sentences can be drawn — an unknown
 // code draws a generic line, never the query's text.
@@ -527,9 +527,9 @@ var brandingErrorText = map[string]string{
 	"empty":                           "Choose a logo file or enter a name.",
 }
 
-// --- the Account page's section -------------------------------------------------
+// --- the Server appearance page's section -------------------------------------------------
 
-// BrandingSectionHeading is the Account page section's heading.
+// BrandingSectionHeading is the Server appearance page section's heading.
 const BrandingSectionHeading = "Server name and logo"
 
 // The logo and app icon fields' labels, in words (the jargon audit's F089):
@@ -545,7 +545,7 @@ const (
 // LogoShowsNameLabel is the label of the section's logo_shows_name checkbox.
 const LogoShowsNameLabel = "The logo already shows the name (hide the name text next to it)"
 
-// accountBrandingSection is the Account page's "Instance branding" section:
+// accountBrandingSection is the Server appearance page's "Instance branding" section:
 // an ADMIN's only (a member's page has none, and the routes refuse a member
 // anyway), and only with a store to keep it in.
 func (s *Server) accountBrandingSection(r *http.Request) string {
@@ -589,9 +589,9 @@ func (s *Server) accountBrandingSection(r *http.Request) string {
 <label for="branding-name" class="text-sm font-medium text-fg">Display name (optional, up to 64 characters)</label>
 <input id="branding-name" name="name" type="text" maxlength="64" autocomplete="off" value="` + html.EscapeString(b.Name) + `" class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
 <label for="branding-logo" class="text-sm font-medium text-fg">` + BrandingLogoLabel + `</label>
-<input id="branding-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" class="text-sm text-fg2">
+<input id="branding-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" class="` + ui.FileInputClass + `">
 <label for="branding-app-icon" class="text-sm font-medium text-fg">` + BrandingAppIconLabel + `</label>
-<input id="branding-app-icon" name="` + appIconField + `" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="branding-app-icon-help" class="text-sm text-fg2">
+<input id="branding-app-icon" name="` + appIconField + `" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="branding-app-icon-help" class="` + ui.FileInputClass + `">
 <p id="branding-app-icon-help" class="text-xs text-fg2">` + BrandingAppIconHelp + `</p>
 <input type="hidden" name="` + logoShowsNameField + `" value="false">
 <label for="branding-logo-shows-name" class="flex min-h-[44px] items-center gap-3 text-sm text-fg">
@@ -624,7 +624,7 @@ func (s *Server) loginBrandHTML(ctx context.Context) string {
 	var sb strings.Builder
 	sb.WriteString(`<div data-testid="login-brand" class="mb-4 flex flex-col items-center gap-2">`)
 	if b.HasLogo() {
-		sb.WriteString(`<img data-brand-logo src="` + b.Versioned(BrandLogoPath) + `" alt="` + html.EscapeString(b.LogoAlt()) + `" class="h-16 w-auto max-w-[12rem] object-contain">`)
+		sb.WriteString(`<img data-brand-logo src="` + b.Versioned(BrandLogoPath) + `" alt="` + html.EscapeString(b.LogoAlt()) + `" class="` + ui.BrandLogoLargeClass + `">`)
 	}
 	if b.DrawsName() {
 		sb.WriteString(`<p data-brand-name class="text-center text-lg font-semibold text-fg">` + html.EscapeString(b.Name) + `</p>`)

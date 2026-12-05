@@ -99,8 +99,8 @@ func (s *Server) navOfficerEntries(ctx context.Context) []navRosterEntry {
 		}
 	}
 	var entries []navRosterEntry
-	add := func(owner int64, id, name, key string, o *officers.Officer, builtinBackend bool) {
-		v := ui.NavOfficer{Key: key, ID: id, Name: name, Href: officerHref(navOfficerScope(owner, viewer), id, "")}
+	add := func(owner int64, id, name, key, repo string, o *officers.Officer, builtinBackend bool) {
+		v := ui.NavOfficer{Key: key, ID: id, Name: name, Repo: repo, Href: officerHref(navOfficerScope(owner, viewer), id, "")}
 		if owner != viewer {
 			v.TeamOwner = owner
 		}
@@ -113,7 +113,7 @@ func (s *Server) navOfficerEntries(ctx context.Context) []navRosterEntry {
 	for i := range rt.env {
 		o := rt.env[i]
 		if visible[o.Owner] {
-			add(o.Owner, o.ID, "", o.Key(), &o, o.IsBuiltin())
+			add(o.Owner, o.ID, "", o.Key(), o.Repo, &o, o.IsBuiltin())
 		}
 	}
 	rt.declMu.Lock()
@@ -133,7 +133,7 @@ func (s *Server) navOfficerEntries(ctx context.Context) []navRosterEntry {
 			c := *st.officer
 			o = &c
 		}
-		add(r.Owner, r.Officer, r.TypeName, r.Fields.InstanceSlug, o, true)
+		add(r.Owner, r.Officer, r.TypeName, r.Fields.InstanceSlug, r.Fields.Repo, o, true)
 	}
 	return entries
 }
