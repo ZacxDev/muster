@@ -243,10 +243,19 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 	if o.TeamOwner != 0 && strings.TrimSpace(o.Team) != "" {
 		facts = append(facts, o.Team)
 	}
-	if state != "" {
+	// The words: an asleep officer with nothing queued reads "Idle"
+	// (data-nav-officer-state keeps "asleep"), and a queue of nothing is not
+	// drawn — "asleep · 0 queued" on every row made the rows
+	// indistinguishable. With work queued it stays "asleep · N queued": "Idle"
+	// beside waiting work would be false.
+	queued := o.Queued != nil && *o.Queued > 0
+	switch {
+	case state == "asleep" && !queued:
+		facts = append(facts, "Idle")
+	case state != "":
 		facts = append(facts, state)
 	}
-	if o.Queued != nil {
+	if queued {
 		facts = append(facts, strconv.Itoa(*o.Queued)+" queued")
 	}
 	tip := "Officer " + o.ID

@@ -218,7 +218,7 @@ func TestTheSummaryIsTheOwnersQueueAndHosts(t *testing.T) {
 }
 
 // TestABarSummaryTokenMintedOnThePageReadsTheSummaryAndNothingElse drives the
-// whole loop over the real stores: mint with "Bar summary only" chosen (stored
+// whole loop over the real stores: mint with "Status counts only" chosen (stored
 // as scope summary, listed as such), read the summary with it, and be refused
 // 403 on a hook-tier read (the task list), on whoami, and revoking itself —
 // after which it is still live. The control: a full token minted on the same
@@ -244,8 +244,8 @@ func TestABarSummaryTokenMintedOnThePageReadsTheSummaryAndNothingElse(t *testing
 	}
 	tok := mint("bar-sum", "summary")
 	full := mint("cli-full", "")
-	if page := f.page(t, accountTokensPath); !strings.Contains(page, `data-token-scope="summary">Bar summary only`) {
-		t.Fatalf("the token page does not list the token as bar summary only")
+	if page := f.page(t, accountTokensPath); !strings.Contains(page, `data-token-scope="summary">Status counts only`) {
+		t.Fatalf("the token page does not list the token as status counts only")
 	}
 	var id int64
 	if err := f.pool.QueryRow(authz.System(f.ctx), `SELECT id FROM api_tokens WHERE token_hash = $1 AND scope = 'summary'`, apitokens.Hash(tok)).Scan(&id); err != nil {

@@ -206,7 +206,7 @@ func ChiefPanel(fleet, propose bool) g.Node {
 		// reader's radar, which `translate-x-full` alone does not do.
 		g.Attr("inert", "inert"),
 		g.Attr("aria-label", "Chief"),
-		Class("fixed inset-y-0 right-0 z-40 flex w-full max-w-full translate-x-full flex-col border-l border-line bg-bg shadow-2xl transition-transform duration-200 sm:w-[28rem]"),
+		Class("fixed inset-y-0 right-0 z-40 flex w-full max-w-full translate-x-full flex-col border-l border-line bg-bg shadow-2xl transition-transform duration-200 motion-reduce:transition-none sm:w-[28rem]"),
 		// The resize grip: a thin strip down the left edge.
 		//
 		// ⚠ `role=separator` + `aria-orientation=vertical` + tabindex is the

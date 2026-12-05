@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ccusage"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // GET /api/cc-accounts/usage: each of the caller's Claude accounts' latest
@@ -253,7 +255,8 @@ func (s *Server) writeCCUsageSection(b *strings.Builder, r *http.Request) {
 		return
 	}
 	if s.ext.CCUsageInterval == 0 {
-		b.WriteString(`<p class="text-xs text-muted" data-cc-usage-off>The usage poller is off (MUSTER_CC_USAGE_POLL), so these readings are not refreshed.</p>`)
+		b.WriteString(`<div class="flex items-center gap-1"><p class="text-xs text-muted" data-cc-usage-off>These readings are not refreshed.</p>` +
+			ui.InfoSheetHTML(ui.SetupSheet("cc-usage-poll", "Why these readings are not refreshed", "The usage poller is off. It is turned on in the server's .env:", "MUSTER_CC_USAGE_POLL=1", authz.IsAdmin(r.Context()))) + `</div>`)
 	}
 	b.WriteString(`<ul class="flex flex-col gap-3">`)
 	for _, a := range accts {
@@ -269,15 +272,21 @@ func (s *Server) writeCCUsageSection(b *strings.Builder, r *http.Request) {
 			w := a.Windows[n]
 			line = append(line, usageWindowText(strings.TrimPrefix(n, "seven_day_"), &w))
 		}
-		b.WriteString(`<span class="text-sm text-fg" data-cc-usage-windows>` + html.EscapeString(strings.Join(line, " · ")) + `</span>`)
-		read := "never read"
-		if a.ReadAt != nil {
-			read = "read " + *a.ReadAt
-			if a.Source != "" {
-				read += " (" + a.Source + ")"
+		// An account never read says so in words, not "5h — · 7d —" over
+		// "never read".
+		if a.ReadAt == nil && usageUnread(a.FiveHour) && usageUnread(a.SevenDay) && len(a.Windows) == 0 {
+			b.WriteString(`<span class="text-sm text-fg2" data-cc-usage-windows>No usage recorded yet</span>`)
+		} else {
+			b.WriteString(`<span class="text-sm text-fg" data-cc-usage-windows>` + html.EscapeString(strings.Join(line, " · ")) + `</span>`)
+			read := "never read"
+			if a.ReadAt != nil {
+				read = "read " + *a.ReadAt
+				if a.Source != "" {
+					read += " (" + a.Source + ")"
+				}
 			}
+			b.WriteString(`<span class="text-xs text-muted">` + html.EscapeString(read) + `</span>`)
 		}
-		b.WriteString(`<span class="text-xs text-muted">` + html.EscapeString(read) + `</span>`)
 		if a.Error != "" {
 			b.WriteString(`<span class="text-xs text-fg2" data-cc-usage-account-error>` + html.EscapeString(a.Error) + `</span>`)
 		}
@@ -286,6 +295,9 @@ func (s *Server) writeCCUsageSection(b *strings.Builder, r *http.Request) {
 	}
 	b.WriteString(`</ul></section>`)
 }
+
+// usageUnread reports whether a window has no reading.
+func usageUnread(w *ccUsageWindow) bool { return w == nil || w.Utilization == nil }
 
 // usageWindowText is "5h 42% (resets 2026-11-10T20:00:00Z)", or "5h —".
 func usageWindowText(label string, w *ccUsageWindow) string {

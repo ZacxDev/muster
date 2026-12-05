@@ -352,7 +352,7 @@ func (s *Server) renderGoTrueLogin(w http.ResponseWriter, code int, next, email,
 <script>` + ui.PasskeyJS + passkeySignInJS + `</script>`
 	}
 	inner := s.loginBrandHTML(context.Background()) + `<form method="POST" action="` + loginPath + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Sign in to muster</h1>
+<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>
 ` + problemNode(problem) + `
 <label for="muster-email" class="text-sm font-medium text-fg">Email</label>
 <input id="muster-email" name="email" type="email" autocomplete="` + emailAutocomplete + `" autofocus required value="` + html.EscapeString(email) + `"
@@ -587,17 +587,17 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 	// Account → Teams (team sharing phase 2b.1): your teams and each one's
 	// notify switch.
 	if s.accountTeams() != nil {
-		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams (your role, and each team's notifications)</a>`
+		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams</a>`
 	}
 	// Account → Hosts (host_join.go): an owner's machines, and adding one by
 	// the code `muster host join` shows.
 	if p, ok := authz.From(r.Context()); ok && p.Role == authz.RoleAdmin && s.hostJoinServed() {
-		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts (add a machine)</a>`
+		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts</a>`
 	}
 	// Account → Apps (server-installed apps, account_apps.go): what each app
 	// installed for everyone may do, and Hide / Show.
 	if s.adminAppsServed() {
-		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps (what each app installed for everyone may do, and hiding one)</a>`
+		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps</a>`
 	}
 	resetNote := ""
 	if r.URL.Query().Get("reset") == "1" {
@@ -619,11 +619,11 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+resetNote+`
 `+signedIn+`
 <form method="POST" action="/logout">
-<button type="submit" class="press min-h-[44px] w-full rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Sign out</button></form>
+<button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge transition hover:bg-s2">Sign out</button></form>
 `+everywhere+`
 `+passkeysLink+`
 <a href="/account/credentials" id="account-credentials" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+CredentialsTitle+`</a>
-<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features (what this server runs, and how to turn the rest on)</a>
+<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features</a>
 <p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted" id="account-advanced">Advanced</p>
 <a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>

@@ -369,7 +369,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					g.Attr("hidden", ""),
 					g.Attr("role", "status"),
 					Class("px-3 pb-1 text-xs text-muted"),
-					Span(Class("animate-pulse"), g.Text(working)),
+					Span(Class("animate-pulse motion-reduce:animate-none"), g.Text(working)),
 				),
 				// The view's one /events stream, before the scripts that share it
 				// (the chief strip's, the succession region's).
@@ -424,7 +424,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 // the header row held three 44px buttons and this 147px switch, leaving the
 // rendered view's title 70px. The current view's segment is `max-sm:hidden`
 // (display:none — no width, not in the accessibility tree) and the link drops
-// its word for an icon, its name ("Show terminal" / "Show rendered view")
+// its word for an icon, its name ("Show terminal" / "Show chat")
 // carried by an sr-only span that is itself display:none at `sm` and up, so a
 // desktop reads exactly the two segments it did. It is CSS only: one element
 // per action at every width, the same ids and the same data-view-swap link,
@@ -437,7 +437,7 @@ func viewToggle(rendered bool, renderedHref, terminalHref string) g.Node {
 		}
 		icon, name := viewIconTerminal, "Show terminal"
 		if view == ViewRendered {
-			icon, name = viewIconRendered, "Show rendered view"
+			icon, name = viewIconRendered, "Show chat"
 		}
 		return A(ID(id), Href(href), hx("hx-boost", "false"), g.Attr("data-view-swap", view), g.Attr("data-view-toggle", ""),
 			// The icon's tooltip for a mouse below `sm` (a 480–639px window).
@@ -452,7 +452,7 @@ func viewToggle(rendered bool, renderedHref, terminalHref string) g.Node {
 	return Nav(
 		g.Attr("aria-label", "View"),
 		Class("inline-flex shrink-0 overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"),
-		seg("view-rendered", ViewRendered, "Rendered", renderedHref, rendered),
+		seg("view-rendered", ViewRendered, "Chat", renderedHref, rendered),
 		seg("view-terminal", ViewTerminal, "Terminal", terminalHref, !rendered),
 		// Every page that draws the switch carries what makes it keep both views.
 		viewFrameScript(),
@@ -861,7 +861,7 @@ func (t *MirrorTranscript) groupStateOps(gid string) []MirrorOp {
 	}
 	st := toolGroupState(states)
 	return []MirrorOp{
-		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st))},
+		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st, toolGroupFailed(states)))},
 		{Op: "attr", ID: gid, Name: "data-tool-status", Value: st},
 	}
 }

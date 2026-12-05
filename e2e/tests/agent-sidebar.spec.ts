@@ -392,7 +392,7 @@ test.describe('the Officers tab', () => {
     await expect(sleeper).toHaveAttribute('data-nav-officer-state', 'asleep');
     await expect(sleeper).toHaveAttribute('href', `/officers/${SLEEPER}`);
     await expect(sleeper.locator('[data-nav-officer-spend]')).toHaveText('$0.00 / $8');
-    await expect(sleeper.locator('[data-nav-officer-facts]')).toHaveText('asleep · 0 queued');
+    await expect(sleeper.locator('[data-nav-officer-facts]')).toHaveText('Idle');
     await expect(sleeper.locator('[data-nav-officer-waiting]')).toHaveCount(0);
     // The waiter: one row, marked waiting with no arrow, opening its running
     // instance's chat.

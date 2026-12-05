@@ -130,7 +130,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `">
 <h1 class="text-balance text-base font-semibold text-fg">Usage</h1>
-<p class="text-sm text-fg2">What your chief cost, and how many plugin messages were placed without it. Tokens are the numbers its runtime reported for each turn.</p>
+<p class="text-sm text-fg2">What your chief cost.</p>
 <nav class="flex flex-wrap gap-2" aria-label="Window">
 `)
 	for _, d := range usageWindows {
@@ -149,9 +149,9 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 		`" data-by-rule="` + strconv.FormatInt(t.ByRule, 10) + `" data-by-muster="` + strconv.FormatInt(t.ByMuster, 10) +
 		`" data-by-chief="` + strconv.FormatInt(t.ByChief, 10) + `" data-turns="` + strconv.FormatInt(t.Turns, 10) +
 		`" data-tokens="` + strconv.FormatInt(t.Tokens.Total(), 10) + `">
-<span class="text-sm font-semibold text-fg">` + num(t.Messages) + ` plugin messages · ` + strconv.FormatInt(t.WithoutChiefPercent(), 10) + `% without your chief</span>
-<span class="text-sm text-fg">` + num(t.ByRule) + ` by a rule · ` + num(t.ByMuster) + ` by muster's own paths · ` + num(t.ByChief) + ` by a chief turn` +
-		ruleFallbackText(t.Fallbacks) + `</span>
+<div class="flex items-center gap-1"><span class="text-sm font-semibold text-fg">` + num(t.Messages) + ` plugin messages · ` + strconv.FormatInt(t.WithoutChiefPercent(), 10) + `% without your chief</span>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "usage-placed", Label: "How the plugin messages were placed", Heading: "How they were placed",
+			Lead: num(t.ByRule) + ` by a rule · ` + num(t.ByMuster) + ` by muster's own paths · ` + num(t.ByChief) + ` by a chief turn` + ruleFallbackText(t.Fallbacks), Inline: true}) + `</div>
 <div class="flex items-center gap-1"><span class="text-sm text-fg" data-usage-replies>` + num(t.Turns) + ` chief ` + replyWord(t.Turns) + `</span>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "usage-tokens", Label: "Your chief's token counts", Heading: "Token counts",
 			Lead: UsageTokensNote, Code: num(t.Turns) + " chief " + replyWord(t.Turns) + " · " + tokensText(t.Tokens), Inline: true}) + `</div>

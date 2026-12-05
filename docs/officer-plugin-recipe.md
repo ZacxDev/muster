@@ -53,7 +53,7 @@ On the **Officers** page, **New officer**:
    it.
 5. **What it may do:** tick *Draft posts and replies for your approval*. That
    is the `outbound_drafts` permission, the only way it can answer a customer.
-6. **Review:** **Start in Shadow**. In Shadow its escalations are recorded and
+6. **Review:** **Trial run**. In a trial run its escalations are recorded and
    ask nobody, so you can read what it would have asked before it asks you.
 
 The charter is the officer's standing instructions. It lives only in

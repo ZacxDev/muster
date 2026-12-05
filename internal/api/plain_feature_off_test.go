@@ -99,15 +99,15 @@ var featureOffSites = []featureOffSite{
 
 // featureOffWant is what each feature's notice says, as literals.
 var featureOffWant = map[string]struct{ name, line, memberNext, adminNext, code, docs string }{
-	features.SessionRouting: {"Hand work to a session", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_ROUTING=1", "docs/features.md#session-routing"},
-	features.Pages:          {"Shareable pages", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_PAGES=1", "docs/features.md#pages"},
-	features.PRMailRouting:  {"Code review mail", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_PR_MAIL=1", "docs/features.md#pr-mail-routing"},
-	features.Dictation:      {"Voice typing", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_STT=1", "docs/features.md#dictation"},
-	features.Plugins:        {"Plugins", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_PLUGINS=1", "docs/features.md#plugins"},
-	features.PluginViewers:  {"Plugin views", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_PLUGIN_ORIGINS=1", "docs/features.md#plugin-viewers"},
-	features.AskLog:         {"Question history", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_ASK_LOG=1", "docs/features.md#ask-log"},
+	features.SessionRouting: {"Hand work to a session", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_ROUTING=1", "docs/features.md#session-routing"},
+	features.Pages:          {"Shareable pages", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_PAGES=1", "docs/features.md#pages"},
+	features.PRMailRouting:  {"Code review mail", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_PR_MAIL=1", "docs/features.md#pr-mail-routing"},
+	features.Dictation:      {"Voice typing", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_STT=1", "docs/features.md#dictation"},
+	features.Plugins:        {"Plugins", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_PLUGINS=1", "docs/features.md#plugins"},
+	features.PluginViewers:  {"Plugin views", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_PLUGIN_ORIGINS=1", "docs/features.md#plugin-viewers"},
+	features.AskLog:         {"Question history", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_ASK_LOG=1", "docs/features.md#ask-log"},
 	features.Attachments:    {"Attach files", "Not fully set up on this server.", "Ask your admin to finish setting it up.", "Something it needs is missing. Its ⓘ says what.", "MUSTER_EXAMPLE_S3_BUCKET=1", "docs/features.md#attachments"},
-	features.MorningReport:  {"While you were away", "Turned off on this server.", "Ask your admin to turn this on.", "To turn it on, open its ⓘ.", "MUSTER_EXAMPLE_MORNING=1", "docs/features.md#morning-report"},
+	features.MorningReport:  {"While you were away", "Turned off.", "Ask your admin to turn this on.", "Tap ⓘ above to see how to turn it on.", "MUSTER_EXAMPLE_MORNING=1", "docs/features.md#morning-report"},
 }
 
 // featureOffJSON is each feature's typed 404 body, byte for byte, as it was

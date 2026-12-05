@@ -77,23 +77,39 @@ func toolGroupLabel(n int) string { return strconv.Itoa(n) + toolGroupNoun }
 // toolGroupNoun follows a group's count, in Go and in the script alike.
 const toolGroupNoun = " steps"
 
+// toolGroupFailed is how many of a group's rows failed.
+func toolGroupFailed(states []string) int {
+	n := 0
+	for _, s := range states {
+		if s == toolStateError {
+			n++
+		}
+	}
+	return n
+}
+
+// toolGroupFailedWords follows a failed group's ✗: "✗ 1 failed", in Go and in
+// the script alike — a red ✗ alone said nothing in words.
+const toolGroupFailedWords = " failed"
+
 // toolGroupStatus is the status glyph a group's summary carries, drawn the
-// rows' way (toolChip).
-func toolGroupStatus(state string) g.Node {
+// rows' way (toolChip); a failed group's carries how many rows failed.
+func toolGroupStatus(state string, failed int) g.Node {
 	glyph, class := "…", "ml-auto shrink-0 text-muted"
 	switch state {
 	case toolStateOK:
 		glyph, class = "✓", "ml-auto shrink-0 font-semibold text-accent"
 	case toolStateError:
-		glyph, class = "✗", "ml-auto shrink-0 font-semibold text-st-error-fg"
+		glyph, class = "✗ "+strconv.Itoa(failed)+toolGroupFailedWords, "ml-auto shrink-0 font-semibold text-st-error-fg"
 	}
 	return Span(g.Attr("data-tool-group-status", ""), g.Attr("aria-label", "status: "+state), Class(class), g.Text(glyph))
 }
 
 // toolGroupSummary is a group's one line: 🔧, "N tool calls", a chevron, and
 // the group's state. id (may be empty) is the group's; the summary is id+"-s",
-// so the mirrored view can redraw it alone as the count ticks up.
-func toolGroupSummary(id string, n int, state string) g.Node {
+// so the mirrored view can redraw it alone as the count ticks up. failed is
+// how many of its rows failed (toolGroupFailed).
+func toolGroupSummary(id string, n int, state string, failed int) g.Node {
 	return Summary(
 		g.If(id != "", ID(id+"-s")),
 		// min-h-[44px]: a thumb target, like every row's summary.
@@ -101,7 +117,7 @@ func toolGroupSummary(id string, n int, state string) g.Node {
 		Span(Class("shrink-0"), g.Attr("aria-hidden", "true"), g.Text("🔧")),
 		Span(g.Attr("data-tool-group-count", strconv.Itoa(n)), Class("min-w-0 truncate"), g.Text(toolGroupLabel(n))),
 		Span(g.Attr("data-tool-group-chevron", ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-muted"), g.Text("›")),
-		toolGroupStatus(state),
+		toolGroupStatus(state, failed),
 	)
 }
 
@@ -114,7 +130,7 @@ func toolGroup(id string, states []string, rows ...g.Node) g.Node {
 		g.Attr("data-tool-group", ""),
 		g.Attr("data-tool-status", state),
 		Class("w-full max-w-[92%] min-w-0 self-start rounded-xl bg-bg/50 text-xs ring-1 ring-inset ring-line"),
-		toolGroupSummary(id, len(states), state),
+		toolGroupSummary(id, len(states), state, toolGroupFailed(states)),
 		Div(
 			g.If(id != "", ID(id+"-b")),
 			g.Attr("data-tool-group-body", ""),
@@ -205,14 +221,15 @@ func toolGroupScript() g.Node {
     var gr = has(el, 'data-tool-group') ? el : groupOf(el);
     if (!gr) return;
     var rows = [].filter.call(body(gr).children, function (c) { return has(c, 'data-tool-row'); });
-    var st = state(rows.map(function (r) { return r.getAttribute('data-tool-status'); }));
+    var sts = rows.map(function (r) { return r.getAttribute('data-tool-status'); });
+    var st = state(sts);
     gr.setAttribute('data-tool-status', st);
     var cnt = gr.querySelector(':scope > summary [data-tool-group-count]');
     cnt.setAttribute('data-tool-group-count', String(rows.length));
     cnt.textContent = rows.length + ` + strconv.Quote(toolGroupNoun) + `;
     var s = gr.querySelector(':scope > summary [data-tool-group-status]');
     s.setAttribute('aria-label', 'status: ' + st);
-    s.textContent = GLYPH[st][0];
+    s.textContent = st === 'error' ? GLYPH[st][0] + ' ' + sts.filter(function (x) { return x === 'error'; }).length + ` + strconv.Quote(toolGroupFailedWords) + ` : GLYPH[st][0];
     s.className = GLYPH[st][1];
   }
   function adopt(row) {

@@ -110,7 +110,8 @@ for (const [name, viewport] of [
       // muster's own, on the Account page.
       await page.goto(origin + '/account');
       const own = {
-        primary: page.locator('form[action="/logout"] button[type="submit"]').first(),
+        // Sign out is secondary now; Save branding wears the primary class.
+        primary: page.locator('#branding-save'),
         secondary: page.locator('#branding-reset'),
         input: page.locator('#branding-name'),
         card: page.locator('main section.rounded-2xl').first(),

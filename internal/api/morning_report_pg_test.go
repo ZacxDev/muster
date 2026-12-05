@@ -330,7 +330,7 @@ func TestEverySectionIsFilledFromItsSource(t *testing.T) {
 		"Approve the lantern budget?", `action="/attention/asks/`, `name="return" value="/morning/` + f.day.Date + `"`,
 		"Hang the lanterns over the gate", "Pull request merged at", "Hang the paper lanterns", "Complete task, changed overnight",
 		"failed: the build broke", "idle, nothing running", "Answer within 3h 30m",
-		"Your chief worked 2m over 2 turns.", "Claude plan 1: this 5-hour period 37% used, this week 62% used",
+		"Your chief worked 2m and replied 2 times.", "Claude plan 1: short-term limit 37% used, weekly limit 62% used",
 		"Cost isn&#39;t tracked for Claude plans.",
 	} {
 		if !strings.Contains(page, strings.ReplaceAll(want, `"`, `"`)) {

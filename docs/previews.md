@@ -33,7 +33,7 @@ counts per window (below).
    while the window has a server to preview or a preview open, the header
    has an **Open** button with that count (plus the session's
    [pages](pages.md#a-sessions-pages), which share the button), beside the
-   header's ⋯ (on the Terminal view, beside the Rendered | Terminal switch);
+   header's ⋯ (on the Terminal view, beside the Chat | Terminal switch);
    the sidebar marks the window's row too (for
    its previews only). The button opens a panel, on its **Previews** tab,
    (a side panel on a wide screen, the screen above the message bar on a

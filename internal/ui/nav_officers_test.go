@@ -272,7 +272,7 @@ func TestAnOfficerRowShowsItsTeamQueueSpendAndHold(t *testing.T) {
 		{navOffDocs, "running · 3 queued", "$6.40 / $7.50", false},
 		{navOffWeb, "asleep · 5 queued", "$13.25 / $12", true},
 		{navOffAudit, "running · 1 queued", "", false},
-		{navOffOps, navOffTName + " · asleep", "", false},
+		{navOffOps, navOffTName + " · Idle", "", false},
 	}
 	for _, c := range cases {
 		if got := facts(c.key); got != c.facts {

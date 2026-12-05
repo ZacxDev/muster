@@ -537,7 +537,9 @@ const BrandingSectionHeading = "Server name and logo"
 // those, when a file breaks one.
 const (
 	BrandingLogoLabel    = "Logo (an image up to 1 MB)"
-	BrandingAppIconLabel = "App icon (optional: a square image for the app's icon and notifications; without one it is made from the logo)"
+	BrandingAppIconLabel = "App icon (optional)"
+	// BrandingAppIconHelp is the line under the app icon field.
+	BrandingAppIconHelp = "A square image for the app's icon and notifications. Without one, it is made from the logo."
 )
 
 // LogoShowsNameLabel is the label of the section's logo_shows_name checkbox.
@@ -589,7 +591,8 @@ func (s *Server) accountBrandingSection(r *http.Request) string {
 <label for="branding-logo" class="text-sm font-medium text-fg">` + BrandingLogoLabel + `</label>
 <input id="branding-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" class="text-sm text-fg2">
 <label for="branding-app-icon" class="text-sm font-medium text-fg">` + BrandingAppIconLabel + `</label>
-<input id="branding-app-icon" name="` + appIconField + `" type="file" accept="image/png,image/jpeg,image/webp" class="text-sm text-fg2">
+<input id="branding-app-icon" name="` + appIconField + `" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="branding-app-icon-help" class="text-sm text-fg2">
+<p id="branding-app-icon-help" class="text-xs text-fg2">` + BrandingAppIconHelp + `</p>
 <input type="hidden" name="` + logoShowsNameField + `" value="false">
 <label for="branding-logo-shows-name" class="flex min-h-[44px] items-center gap-3 text-sm text-fg">
 <input id="branding-logo-shows-name" name="` + logoShowsNameField + `" type="checkbox" value="true"` + map[bool]string{true: " checked", false: ""}[b.LogoShowsName] + ` class="h-5 w-5 shrink-0">

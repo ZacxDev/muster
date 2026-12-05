@@ -93,7 +93,7 @@ test('mint a personal API token on the page, use it, revoke it → 401 (real GoT
 
   // 2. Account → API tokens.
   await page.goto(browserURL + '/account');
-  await Promise.all([page.waitForURL(browserURL + '/account/tokens'), page.getByRole('link', { name: 'Access keys (for apps and scripts)' }).click()]);
+  await Promise.all([page.waitForURL(browserURL + '/account/tokens'), page.getByRole('link', { name: 'Access keys', exact: true }).click()]);
   await expect(page.getByRole('heading', { name: 'Access keys' })).toBeVisible();
   await expect(page.getByText('No access keys yet.')).toBeVisible();
 

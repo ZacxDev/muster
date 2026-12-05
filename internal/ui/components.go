@@ -556,7 +556,7 @@ func notifFAB(lifted bool) g.Node {
 			ID("notif-panel"),
 			g.Attr("role", "dialog"),
 			g.Attr("aria-label", "Agent replies"),
-			Class("hidden fixed "+panel+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition duration-200 ease-out"),
+			Class("hidden fixed "+panel+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"),
 			Div(
 				Class("flex items-center gap-2 border-b border-line px-4 py-2.5"),
 				Span(Class("text-sm font-semibold text-fg"), g.Text("Agent replies")),
@@ -960,14 +960,14 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 		Div(
 			ID("sidebar-backdrop"),
 			g.Attr("aria-hidden", "true"),
-			Class("sidebar-backdrop fixed inset-0 z-30 bg-black/60 opacity-0 transition-opacity duration-300"),
+			Class("sidebar-backdrop fixed inset-0 z-30 bg-black/60 opacity-0 transition-opacity duration-200"),
 		),
 		// Panel: slides in from the left.
 		Nav(
 			ID("sidebar"),
 			g.Attr("role", "navigation"),
 			g.Attr("aria-label", "Main menu"),
-			Class("sidebar-panel fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-300 ease-out"),
+			Class("sidebar-panel fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-200 ease-out"),
 			// Sidebar header: ONE row (server_switcher.go;
 			// docs/design/web-server-switcher.md) — the server in view's logo,
 			// which is the button that opens the list of the other muster
@@ -2703,9 +2703,8 @@ var relTimeScriptSrc = staticJS("rel-time", `
 //     instead of closing. It is DOM-only, never window.confirm(), which is
 //     suppressed in the installed standalone PWA.
 //  2. A successful save gave NO feedback at all — the modal just vanished.
-//     cgTaskModalSaved re-pulses the app's EXISTING .card-enter highlight (the
-//     accent ring already defined in web/css/input.css and already zeroed by the
-//     prefers-reduced-motion block) on the morphed card. No new CSS.
+//     cgTaskModalSaved marks the morphed card data-saved: an accent ring that
+//     fades in over 200ms and stays 1.6s (web/css/input.css, [data-saved]).
 //  3. Focus was dropped on the document body when the modal closed, so a keyboard
 //     user restarted their traversal from the top of the page. A MutationObserver
 //     on the modal's class attribute restores focus to the Edit button that
@@ -2866,14 +2865,16 @@ var taskModalScriptSrc = staticJS("task-modal", `
   window.cgTaskModalClose = function () { window.cgModalClose('task-modal'); };
   window.cgTaskModalDismiss = function () { window.cgModalDismiss('task-modal'); };
 
-  // Success feedback on the card the edit morphed.
+  // Success feedback on the card the edit morphed: data-saved draws an accent
+  // ring that fades in (200ms, opacity only) and stays 1.6s (web/css/input.css,
+  // [data-saved]; at once under prefers-reduced-motion).
   //
   // 🔴 It must paint AFTER the settle, not now: htmx:afterRequest can fire before
-  // idiomorph finishes, and the morph syncs the class attribute from the server's
-  // (highlight-free) card — so a class added here would be silently stripped.
+  // idiomorph finishes, and the morph syncs the attributes from the server's
+  // (unmarked) card — so a mark added here would be silently stripped.
   // Measured: painting inline left the card with no highlight at all. remove ->
-  // reflow -> add so a SECOND save restarts the animation (re-adding a class that
-  // is already present does not).
+  // reflow -> add so a SECOND save restarts the fade (re-adding an attribute
+  // that is already present does not).
   window.cgTaskModalSaved = function (cardId) {
     var done = false;
     function paint() {
@@ -2881,9 +2882,11 @@ var taskModalScriptSrc = staticJS("task-modal", `
       var c = document.getElementById(cardId);
       if (!c) return;
       done = true;
-      c.classList.remove('card-enter');
+      c.removeAttribute('data-saved');
       void c.offsetWidth;
-      c.classList.add('card-enter');
+      c.setAttribute('data-saved', '');
+      clearTimeout(c.__cgSavedT);
+      c.__cgSavedT = setTimeout(function () { c.removeAttribute('data-saved'); }, 1600);
     }
     document.body.addEventListener('htmx:afterSettle', function once() {
       document.body.removeEventListener('htmx:afterSettle', once);

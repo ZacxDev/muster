@@ -86,8 +86,8 @@ test.describe('phone 390×844', () => {
     await expect(page.getByTestId('morning-done')).toContainText('Print the volunteer rota');
     await expect(page.getByTestId('morning-stuck')).toContainText('Ticket scanner');
     await expect(page.getByTestId('morning-stuck')).toContainText('stopped on an error');
-    await expect(page.getByTestId('morning-usage')).toContainText('Your chief worked 47m over 14 turns.');
-    await expect(page.getByTestId('morning-usage')).toContainText('Claude plan 1: this 5-hour period 41% used, this week 73% used');
+    await expect(page.getByTestId('morning-usage')).toContainText('Your chief worked 47m and replied 14 times.');
+    await expect(page.getByTestId('morning-usage')).toContainText('Claude plan 1: short-term limit 41% used, weekly limit 73% used');
     await expect(page.getByTestId('morning-usage')).toContainText("Cost isn't tracked for Claude plans.");
     // How long the question has left, above its card (asks wait 24h).
     await expect(questions.locator('[data-morning-left]')).toContainText(/^Answer within \d+h/);

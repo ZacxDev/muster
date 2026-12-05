@@ -101,7 +101,7 @@ var Fixed = []struct{ Name, Value string }{
 	{"font-mono", `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`},
 	{"dur-fast", "120ms"},
 	{"dur-base", "200ms"},
-	{"dur-slow", "320ms"},
+	{"dur-slow", "200ms"},
 	{"ease-standard", "cubic-bezier(.2, 0, 0, 1)"},
 	{"ease-enter", "cubic-bezier(0, 0, 0, 1)"},
 	{"ease-exit", "cubic-bezier(.3, 0, 1, 1)"},

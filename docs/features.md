@@ -619,7 +619,7 @@ something happened overnight — that opens a page with four parts:
    (the same rule the chief's stall nudges use), and agents you started that
    failed overnight.
 4. **Usage and cost**: how long your chief worked overnight; each Claude
-   plan's latest usage reading ("Claude plan 1: this 5-hour period 37% used");
+   plan's latest usage reading ("Claude plan 1: short-term limit 37% used, weekly limit 62% used");
    and the chief's OpenRouter cost on the last whole UTC day, where its
    OpenRouter sessions are on. A part with no source says so in plain words
    ("Usage isn't tracked on this server", "Cost isn't tracked for Claude
