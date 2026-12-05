@@ -547,9 +547,16 @@ func askOptionsShort(options []string) bool {
 
 // askDismissButton is an ask card's Dismiss: a small icon button joined by
 // form= to the card's separate /cancel form (so a dismissal never carries the
-// typed answer), named for a screen reader.
-func askDismissButton(form, name string) string {
-	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss>` + ui.AsksDismissIcon + `</button>`
+// typed answer), named for a screen reader. attrs are the place's own markers
+// (the ask page's data-ask-dismiss). 🔴 THE ONE DISMISS OF AN ASK: the feed's
+// card, a list drawn with a return and the ask page all end the answer row
+// with it (UI audit B23: the ask page drew a text link instead).
+func askDismissButton(form, name string, attrs ...string) string {
+	extra := ""
+	for _, a := range attrs {
+		extra += " " + a
+	}
+	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss` + extra + `>` + ui.AsksDismissIcon + `</button>`
 }
 
 // askFormPlace is where an ask's answer form is drawn, and what that place

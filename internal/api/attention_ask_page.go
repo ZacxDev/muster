@@ -201,13 +201,11 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 		}
 		where = `<span class="font-semibold text-fg" data-ask-source>` + esc(source) + `</span> ` + verb + ` · ` + where
 	}
-	// With options to tap, they are the primary action: Answer is quiet and
-	// Dismiss is a text link (a step-up card draws neither options nor box).
-	optioned := a.StepUp == nil && !notice && len(it.Options) > 0
-	dismissClass := flowsQuietButton + ` w-full`
-	if optioned {
-		dismissClass = askDismissLinkClass
-	}
+	// An ask answered here ends its answer row with THE ask's Dismiss, the
+	// feed card's ✕ (askDismissButton, joined by form= to the dismiss form
+	// below); a notice, a step-up card and a closed ask have no answer row,
+	// and draw Dismiss in words at the card's end, as the feed's notice does.
+	answerable := a.Status == attention.Open && !notice && a.StepUp == nil
 	// The source chips (askSourceChips), known now: a lone ⓘ (no context
 	// words beside it) goes after them, as on the feed's card
 	// (asksCardContextRow), instead of on an empty row of its own.
@@ -251,12 +249,11 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// rest of the answer area (the style above).
 	liveRegion := `<div id="ask-live" class="flex min-w-0 flex-col gap-4 empty:hidden" aria-live="polite">` + live + `</div>
 `
-	answerable := a.Status == attention.Open && !notice && a.StepUp == nil
 	if answerable {
 		// 🔴 NO ANSWER FORM ON A STEP-UP CARD: only the paired phone, or a
 		// passkey ceremony made for the card, answers it (errHostDecisionNeedsPhone
 		// refuses every other door); its live region draws those.
-		b.WriteString(askPageAnswerHTML(r, it, liveRegion))
+		b.WriteString(askPageAnswerHTML(r, it, liveRegion, askDismissButton(askPageDismissForm, dismiss, "data-ask-dismiss")))
 	} else {
 		b.WriteString(liveRegion)
 	}
@@ -265,10 +262,15 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	b.WriteString(askTailHTML(it))
 	// Dismiss, at the card's end (the way to the session and the task is
 	// the source row, under who).
-	if a.Status == attention.Open {
+	switch {
+	case answerable:
+		b.WriteString(`<form id="` + askPageDismissForm + `" method="POST" action="` + attentionPath + `/asks/` + strconv.FormatInt(a.ID, 10) + `/cancel" hx-boost="false" hidden data-ask-dismiss-form>
+<input type="hidden" name="return" value="` + esc(askPagePath(a.ID)) + `"></form>
+`)
+	case a.Status == attention.Open:
 		b.WriteString(`<form method="POST" action="` + attentionPath + `/asks/` + strconv.FormatInt(a.ID, 10) + `/cancel" hx-boost="false" data-ask-dismiss-form>
 <input type="hidden" name="return" value="` + esc(askPagePath(a.ID)) + `">
-<button type="submit" class="` + dismissClass + `" data-ask-dismiss>` + dismiss + `</button></form>
+<button type="submit" class="` + flowsQuietButton + ` w-full" data-ask-dismiss>` + dismiss + `</button></form>
 `)
 	}
 	b.WriteString(`</article>
@@ -357,9 +359,9 @@ const (
 	// askErrorClass is the inline line under the answer form when an answer
 	// could not be posted (askPageScript).
 	askErrorClass = "px-1 pt-2 text-sm text-st-error-fg"
-	// askDismissLinkClass is Dismiss drawn as a text link, beside options
-	// that are the primary action.
-	askDismissLinkClass = "inline-flex min-h-[44px] items-center self-start rounded-lg px-1 text-sm font-semibold text-fg2 underline transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	// askPageDismissForm is the ask page's dismiss form's id: its answer
+	// row's ✕ posts it (form=).
+	askPageDismissForm = "ask-dismiss"
 )
 
 // askStepUpPhoneHTML is a step-up card's one line in place of its options and
@@ -480,7 +482,7 @@ var askPageFormIDs = askFormIDs{form: "ask-answer", input: "ask-input", send: "a
 // single-select or free-text ask it starts OFF (aria-disabled, data-asks-send:
 // the box is empty) until askPageScript sees text; a multi-select ask's one
 // Send is never gated (a tick alone is an answer).
-func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
+func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss string) string {
 	esc := html.EscapeString
 	note, ok := composerNotice(r)
 	noteAttrs := ` hidden`
@@ -496,8 +498,9 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
 	}
 	form := askAnswerFormHTML(it, strconv.FormatInt(it.AskID, 10), askFormPlace{
 		back:   `<input type="hidden" name="return" value="` + esc(askPagePath(it.AskID)) + `">` + "\n",
-		attrs:  attrs,
-		ids:    askPageFormIDs,
+		attrs:   attrs,
+		dismiss: dismiss,
+		ids:     askPageFormIDs,
 		micOff: true,
 	})
 	return `<div class="flex min-w-0 flex-col gap-2" data-ask-answer-area>

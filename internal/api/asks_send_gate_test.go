@@ -23,7 +23,7 @@ func TestEverySurfaceGatesAnswerByOneRule(t *testing.T) {
 	surfaces := map[string]func(attentionItem) string{
 		"the Asks feed": func(it attentionItem) string { return askFeedCardHTML(it, now) },
 		"the ask page": func(it attentionItem) string {
-			return askPageAnswerHTML(httptest.NewRequest("GET", askPagePath(9), nil), it, "")
+			return askPageAnswerHTML(httptest.NewRequest("GET", askPagePath(9), nil), it, "", "")
 		},
 		"the morning report": func(it attentionItem) string { return attentionItemHTML(it, now, morningDatePath("2026-03-01")) },
 		"an officer's needs": func(it attentionItem) string {

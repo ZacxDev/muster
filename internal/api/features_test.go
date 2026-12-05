@@ -305,11 +305,11 @@ func (fakeTranscriberForFeatures) Transcribe(context.Context, io.Reader, string)
 // disabled mic on every card was noise — and the real one when it is on.
 func TestTheAnswerBoxesShowTheMutedMicWhenDictationIsOff(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/attention/asks/9", nil)
-	off := askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictateOff: true}, "")
+	off := askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictateOff: true}, "", "")
 	if !strings.Contains(off, `id="ask-dictate-off" href="/account/features#dictation-setup"`) || strings.Contains(off, `id="ask-dictate"`) {
 		t.Errorf("ask page, dictation off: %s", off)
 	}
-	on := askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictate: ui.TranscribePath}, "")
+	on := askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictate: ui.TranscribePath}, "", "")
 	if !strings.Contains(on, `id="ask-dictate"`) || strings.Contains(on, "ask-dictate-off") {
 		t.Errorf("ask page, dictation on: %s", on)
 	}
