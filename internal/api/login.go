@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/auth"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/loopback"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/web"
@@ -503,7 +504,21 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // opts lay the page out: a *ui.NavApp (a phone app screen), navWide (the wide
 // column: a page of cards, the Asks page), navFull (the full content width:
 // an officer's page).
+//
+// 🔴 A GUEST IS NEVER DRAWN THE APP'S NAVIGATION. A guest (a session-share
+// account, authz.Principal.Guest) is served guestRoutes and nothing else, so
+// every link the sidebar draws — the tabs, Asks, Pages, Officers, Account,
+// Features, the agent list's own load — is a 404 to them
+// (refuseGuestElsewhere). Their page is the bare document their other pages
+// already are (handleSharedList; the shared session's page draws no sidebar),
+// signed in. This is the ONE place that decides it, for every nav writer: a
+// guest reaches one today through renderNotice (a refused redeem, a failed
+// list), and any later guest page that writes through here is bare too.
 func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code int, title, entry string, secret bool, inner string, opts ...any) {
+	if p, ok := authz.From(r.Context()); ok && p.Guest {
+		writeAuthDocument(w, code, s.uiBrand(r.Context()), title, inner, keepSignedIn)
+		return
+	}
 	v := ui.NavDocumentView{Title: title, Entry: entry, Feat: s.navFeatures(r), Main: inner, Secret: secret}
 	for _, o := range opts {
 		switch o := o.(type) {
