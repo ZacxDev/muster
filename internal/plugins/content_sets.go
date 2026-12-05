@@ -1020,7 +1020,11 @@ func contentEntryForFiling(ctx context.Context, tx pgx.Tx, owner, pluginID int64
 func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) (Draft, string, error) {
 	// 🔴 NEVER FOR AN OFFICER IN SHADOW MODE (read now, in this
 	// transaction): its draft waits for its owner, and its claim holds it.
-	if d.Officer != nil && s.officers != nil {
+	if d.Officer != nil && s.officers == nil {
+		// 🔴 FAIL CLOSED: the mode cannot be read, so nothing is approved.
+		return d, "", ErrOfficerUnavailable
+	}
+	if d.Officer != nil {
 		shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
 		if err != nil {
 			return d, "", err

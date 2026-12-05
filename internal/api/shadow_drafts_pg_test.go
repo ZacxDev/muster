@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
@@ -180,5 +182,59 @@ func TestAnOfficerPutBackInShadowSendsNothingAlreadyApproved(t *testing.T) {
 	}
 	if n := w.templateUses(t, pendingTpl); n != 0 {
 		t.Errorf("%d uses recorded while in shadow mode", n)
+	}
+}
+
+// approvedPost files, checks and approves an exact post from the instance:
+// its draft id.
+func (w *outboundWorld) approvedPost(t *testing.T, body string) int64 {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"plugin": outboundPluginName, "venue": contentVenue, "target": map[string]any{"kind": "post"}, "body": body})
+	id, out := w.postDraft(string(b))
+	if id == 0 {
+		t.Fatalf("file the post: %s", out)
+	}
+	if rec := w.check(w.tok, id, true, ""); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if rec := w.approve(id, bindingForm(body)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	return id
+}
+
+// TestTheModeReadFailsClosed: an approved draft whose officer's def row is
+// gone is held at its claim as "shadow" (a missing def reads as shadow, never
+// live); and a plugin store with no officer link files nothing and claims
+// nothing of an officer's — an error, never a draft silently treated as live.
+func TestTheModeReadFailsClosed(t *testing.T) {
+	w := newContentWorld(t)
+
+	// A store not wired to the officer store: refused both ways, nothing moves.
+	id := w.approvedPost(t, "Unwired store control post.")
+	unwired := plugins.NewPG(w.f.pool)
+	if _, err := unwired.FileOutbound(w.ctx, w.agent.ID, 1, w.agent.Name, plugins.NewOutbound{Officer: builtinOfficerID,
+		Plugin: outboundPluginName, Venue: contentVenue, Target: plugins.OutboundTarget{Kind: plugins.TargetPost}, Body: "A post."}); !errors.Is(err, plugins.ErrOfficerUnavailable) {
+		t.Errorf("an unwired store's filing: %v; want ErrOfficerUnavailable", err)
+	}
+	if c, found, err := unwired.ClaimDraft(w.ctx, w.plugin.ID); !errors.Is(err, plugins.ErrOfficerUnavailable) || found {
+		t.Errorf("an unwired store's claim: %+v found=%v err=%v; want ErrOfficerUnavailable and nothing", c, found, err)
+	}
+	if d := w.draft(id); d.Status != "approved" || d.ClaimedAt != nil {
+		t.Fatalf("after the unwired claim the draft is %q (claimed %v); want approved, unclaimed", d.Status, d.ClaimedAt)
+	}
+
+	// The officer's def row deleted: the claim holds the draft.
+	dsn := dbtest.DSN(t)
+	dbtest.OwnerExec(t, dsn, `DELETE FROM officer_items WHERE officer = '`+builtinOfficerID+`'`)
+	dbtest.OwnerExec(t, dsn, `DELETE FROM officer_schedules WHERE officer = '`+builtinOfficerID+`'`)
+	dbtest.OwnerExec(t, dsn, `DELETE FROM officer_contact_events WHERE contact_id IN (SELECT id FROM officer_contacts WHERE officer = '`+builtinOfficerID+`')`)
+	dbtest.OwnerExec(t, dsn, `DELETE FROM officer_contacts WHERE officer = '`+builtinOfficerID+`'`)
+	dbtest.OwnerExec(t, dsn, `DELETE FROM officer_defs WHERE officer = '`+builtinOfficerID+`'`)
+	if got := w.claimedID(t); got != 0 {
+		t.Fatalf("a claim handed out draft %d of an officer with no def row", got)
+	}
+	if d := w.draft(id); d.Status != "shadow" || d.Detail != plugins.ShadowHeldDetail {
+		t.Fatalf("the draft after the claim: %q %q; want shadow", d.Status, d.Detail)
 	}
 }

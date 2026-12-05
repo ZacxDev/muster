@@ -1571,7 +1571,12 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 		if err != nil {
 			return err
 		}
-		if d.IsOutbound() && d.Officer != nil && s.officers != nil {
+		if d.IsOutbound() && d.Officer != nil && s.officers == nil {
+			// 🔴 FAIL CLOSED: no officer link, no read of its mode — nothing
+			// of an officer's is handed out.
+			return ErrOfficerUnavailable
+		}
+		if d.IsOutbound() && d.Officer != nil {
 			// 🔴 THE OFFICER'S MODE IS RE-CHECKED AT THE CLAIM: an officer put
 			// back in shadow mode after this draft was approved sends
 			// nothing — the draft is held as DraftShadow (what it would have

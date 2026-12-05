@@ -854,12 +854,14 @@ func (s *PGStore) FileOutbound(ctx context.Context, agentID, ownerID int64, agen
 		// no plugin lists it, no content set approves it, the owner cannot
 		// approve it (not pending) and no claim hands it out. Read in this
 		// transaction, now.
-		shadow := false
-		if s.officers != nil {
-			var err error
-			if shadow, err = s.officers.ShadowTx(ctx, tx, ownerID, in.Officer); err != nil {
-				return err
-			}
+		// 🔴 FAIL CLOSED: a store with no officer link cannot read the mode,
+		// so it files nothing (never a draft silently treated as live).
+		if s.officers == nil {
+			return ErrOfficerUnavailable
+		}
+		shadow, err := s.officers.ShadowTx(ctx, tx, ownerID, in.Officer)
+		if err != nil {
+			return err
 		}
 		if pending >= MaxPendingDraftsPerAgent && !shadow {
 			return fmt.Errorf("%w: %d await your owner (the limit is %d); wait for a decision",
