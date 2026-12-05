@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -439,8 +440,10 @@ func TestATeamOfficerRefusalShowsNoDatabaseText(t *testing.T) {
 		t.Helper()
 		rec := w.do(w.h, "POST", path, form.Encode(), cred{sessionUser: w.a.uid})
 		body := rec.Body.String()
-		if rec.Code != http.StatusBadRequest || !strings.Contains(body, want) {
-			t.Errorf("%s: %d, sentence shown %v; want 400 %q\n%.400s", what, rec.Code, strings.Contains(body, want), want, body)
+		// The page escapes the sentence (problemNode): an apostrophe is &#39;.
+		shown := strings.Contains(body, html.EscapeString(want))
+		if rec.Code != http.StatusBadRequest || !shown {
+			t.Errorf("%s: %d, sentence shown %v; want 400 %q\n%.400s", what, rec.Code, shown, want, body)
 		}
 		main := mainOf(t, body)
 		for _, raw := range []string{"violates", "constraint", "relation", "builtin:", "officer_types", "officer_defs"} {
