@@ -201,8 +201,12 @@ func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
 	if !ok || mkt.label != "Marketing — Acme" || mkt.href != "/attention?from=officer%3A1%3Amarketing%3Aacme" || mkt.active {
 		t.Fatalf("the marketing chip: %+v %v", mkt, ok)
 	}
-	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>4</span>`) {
-		t.Errorf("the marketing chip does not count its 4 items: %s", row)
+	// Its NUMBER is its open items (UI audit B25: THE ONE OPEN SET, so it
+	// never reads as disagreeing with "N open"): its open question and its
+	// pending draft — not the answered question, and the step-up card is
+	// counted once with its draft. CHANGED: it showed all 4.
+	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>2</span>`) {
+		t.Errorf("the marketing chip does not count its 2 open items: %s", row)
 	}
 	if first := chipsOf(row); len(first) < 5 || first[4].key != filtMkt {
 		t.Errorf("the busiest source is not the first source chip: %+v", first)
@@ -261,12 +265,14 @@ func TestOneTapOnASourceKeepsOnlyItsItemsOnEveryTab(t *testing.T) {
 	if cs := chipsOf(page); len(cs) == 0 || cs[0].key != filtMkt {
 		t.Errorf("the row does not start with the active chip: %+v", cs)
 	}
-	// The type chips count what the source keeps: Marketing's two questions
-	// (open, answered), its step-up card, its draft.
-	for typ, want := range map[string]int{askTypeQuestion: 2, askTypeConfirm: 1, askTypeDraft: 1} {
+	// The type chips number what the source keeps OPEN (UI audit B25), a part
+	// of the header's 2: Marketing's open question and its draft. Its answered
+	// question is not open, and its step-up card is counted once, with the
+	// draft — so Confirmations draws no number. CHANGED: 2, 1, 1.
+	for typ, want := range map[string]string{askTypeQuestion: "1", askTypeConfirm: "", askTypeDraft: "1"} {
 		m := regexp.MustCompile(`data-asks-chip-key="` + typ + `"><span class="[^"]*">[^<]*</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`).FindStringSubmatch(page)
-		if m == nil || m[1] != strconv.Itoa(want) {
-			t.Errorf("under Marketing the %s chip counts %v, want %d", typ, m, want)
+		if m == nil || m[1] != want {
+			t.Errorf("under Marketing the %s chip counts %v, want %q", typ, m, want)
 		}
 	}
 	if !strings.Contains(page, `href="/attention" class="`+ui.AsksChipsClearClass+`" data-asks-chips-clear>Clear</a>`) {
@@ -330,8 +336,7 @@ func TestATypeChipAloneAndWithASource(t *testing.T) {
 
 // TestAnotherOwnersOfficerIsNeverAChipOrAResult: OWNER SCOPING. The member
 // has a "sales:zeta" officer and their own "marketing:acme"; the operator's
-// page draws no Sales chip, its Marketing chip counts the operator's four
-// items only, and ?from=officer:sales:zeta lists none of the member's items —
+// page draws no Sales chip, its Marketing chip is the operator's items only, and ?from=officer:sales:zeta lists none of the member's items —
 // while the member's own page draws Sales (the control: the chip exists for
 // its owner) and their Marketing lists only their own question.
 func TestAnotherOwnersOfficerIsNeverAChipOrAResult(t *testing.T) {
