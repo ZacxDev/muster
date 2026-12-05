@@ -63,10 +63,12 @@ func PlainWords(err error, host string) string {
 // details: the exact text is an admin's (the ⓘ), and a member has none.
 const PlainUnknown = "Something went wrong with this session."
 
-// ViewOnlyWords is what a page says of host when it takes no typing (it did
-// not advertise -interactive), naming it ("" = "This computer"): the sentence
-// the composer and the refusals share. The setting that changes it is the
-// ⓘ's (ViewOnlySetting).
+// ViewOnlyWords is what a refusal says of host when it takes no typing (it
+// did not advertise -interactive), naming it ("" = "This computer"): a send's
+// or an interactive attach's refusal, and an ask card that cannot be answered
+// (ui.MirrorReadOnlyNote). A composer does NOT say it: its note names no
+// computer (ui.MirrorViewOnlyComposerNote). The setting that changes it is
+// the ⓘ's (ViewOnlySetting).
 func ViewOnlyWords(host string) string {
 	if host == "" {
 		host = "This computer"

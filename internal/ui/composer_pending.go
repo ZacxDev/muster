@@ -236,7 +236,8 @@ var mirrorComposerJS = `
   // message NOW, which is the one thing the person asked not to happen.
   var clicked = null;
   if (queueBtn) queueBtn.addEventListener('click', function () { clicked = queueBtn; });
-  send.addEventListener('click', function () { clicked = null; });
+  // No Send on a composer that cannot send (composerCannotSend).
+  if (send) send.addEventListener('click', function () { clicked = null; });
 
   // ---- The box and its draft. ----
   // (Read when used: the draft script may run after this one.)

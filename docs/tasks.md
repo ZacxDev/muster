@@ -56,8 +56,9 @@ A task's files are listed on its page; each opens the file. Files are added
 three ways:
 
 - **When it is filed:** the new-task form's Attachments.
-- **On its page, any time:** **Add a file** under the task's text — one or
-  more files, each up to 10 MiB, as the new-task form takes them. It needs a
+- **On its page, any time:** **Attach a file** under the task's text — one
+  or more files, each up to 10 MiB, as the new-task form takes them; choosing
+  them is the upload, with no second button to press. It needs a
   signed-in session that may work the task (an operator of a team's task),
   from muster's own page (a form posted from another site is refused). A file
   over the limit refuses the whole request: nothing is added.

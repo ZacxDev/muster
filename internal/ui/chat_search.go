@@ -360,40 +360,16 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     part(bar, 'older').disabled = !(M && st.cur < M - 1);
     part(bar, 'newer').disabled = !(M && st.cur > 0);
   }
-  // settled calls fn once el's clamp is no longer opening (data-clamp is not
-  // "moving" or "closed"): the clamp's open animation grows the bubble for
-  // up to 600ms (bubbleClampScript), so a line centred before then is pushed
-  // out of view by the growth. A 1.2s fallback calls it regardless.
-  function settled(el, fn) {
-    var done = false;
-    function now() { var c = el.getAttribute('data-clamp'); return c !== 'moving' && c !== 'closed'; }
-    function fire() { if (done) return; done = true; if (mo) mo.disconnect(); fn(); }
-    if (now()) { fire(); return; }
-    var mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(function () { if (now()) fire(); }) : null;
-    if (mo) mo.observe(el, { attributes: true, attributeFilter: ['data-clamp'] });
-    setTimeout(fire, 1200);
-  }
-  // go brings match m into view: its bubble opened first if clamped, then
-  // the match's line centred — and centred again once the clamp has finished
-  // opening (settled), if m is still the current match.
+  // go brings match m into view: its bubble opened first if clamped — the
+  // clamp opens at once (bubbleClampScript snaps its height), so the match's
+  // line is where it will stay — then that line centred, once.
   function go(m) {
     if (!m) return;
-    var opening = !!root.muClamp && m.el.getAttribute('data-clamp') === 'closed';
-    if (opening) root.muClamp.expand(m.el, { follow: false });
+    if (root.muClamp && m.el.getAttribute('data-clamp') === 'closed') root.muClamp.expand(m.el, { follow: false });
     var r = rangeOf(m.info, m.spans[0]);
     var target = r && r.startContainer.parentElement && m.el.contains(r.startContainer) ? r.startContainer.parentElement : m.el;
     var how = reduce && reduce.matches ? 'auto' : 'smooth';
     target.scrollIntoView({ block: 'center', behavior: how });
-    // 🔴 "Still current" is by KEY (core.keepAt), not by object: opening the
-    // clamp changes its Show more/less text, which re-runs the search 200ms
-    // later and rebuilds every match object — before the 220ms opening ends.
-    // Compared by identity, the re-centre never ran and the match was left
-    // below the fold (CI e2e chat-search, the clamp case).
-    var key = { id: m.id, el: m.el, at: m.spans[0][0] };
-    if (opening) settled(m.el, function () {
-      var cur = st.ms[st.cur];
-      if (cur && core.keepAt([cur], key) === 0 && target.isConnected) target.scrollIntoView({ block: 'center', behavior: 'auto' });
-    });
     if (!HL) {
       if (st.flash) st.flash.removeAttribute('data-flash');
       m.el.removeAttribute('data-flash');

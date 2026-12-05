@@ -4,7 +4,7 @@ import { baseURL, hookToken } from '../lib/env';
 
 // ADDING A FILE TO A TASK THAT EXISTS (docs/tasks.md "Files on a task"), at a
 // phone and a desktop width, each set explicitly: the task's page has an
-// "Add file" control; choosing a file and tapping Add file puts it on the task,
+// "Attach a file" control; choosing a file puts it on the task (no second tap),
 // and the task page lists it as a link to the file. Every task this spec makes
 // is deleted again, whatever the outcome.
 //
@@ -41,14 +41,21 @@ for (const vp of [
         await expect(form).toBeVisible();
         // Its own timeout, not the page's 15 s.
         await expect(form).toHaveAttribute('hx-request', '{"timeout":180000}');
-        await expect(form.getByText('Add a file (up to 10 MiB each)')).toBeVisible();
-        const name = `capture-${vp.name}-${stamp}.png`;
-        await form.locator('input[type="file"]').setInputFiles({ name, mimeType: 'image/png', buffer: png });
-        const button = form.getByRole('button', { name: 'Add file' });
-        // The button sits inside the card at this width.
+        // ONE styled control, its cap in words, and no second "Add file" step:
+        // choosing the file is the upload.
+        const button = form.locator('[data-task-attach-button]');
+        // innerText: the hidden "Uploading…" is in the same label.
+        await expect(button).toHaveText('Attach a file', { useInnerText: true });
+        await expect(form.getByText('Up to 10 MB')).toBeVisible();
+        await expect(form.locator('button[type="submit"]'), 'no second button to send what was chosen').toHaveCount(0);
+        expect((await button.boundingBox())!.height, 'a 44px target').toBeGreaterThanOrEqual(44);
+        // It sits inside the card at this width.
         const [c, b] = [await page.locator(`#task-${task.id}`).boundingBox(), await button.boundingBox()];
         expect(c && b && b.x >= c.x && b.x + b.width <= c.x + c.width + 0.5, `button ${JSON.stringify(b)} inside card ${JSON.stringify(c)}`).toBe(true);
-        await button.click();
+        // A tap on the control opens the file chooser (the label is the input's).
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+        const name = `capture-${vp.name}-${stamp}.png`;
+        await chooser.setFiles({ name, mimeType: 'image/png', buffer: png });
         // An image is a thumbnail (its name is the image's alt) that opens in
         // the page's viewer (internal/ui image_viewer.go).
         const thumb = (p: typeof page) =>

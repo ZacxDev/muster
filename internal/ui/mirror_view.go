@@ -235,7 +235,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 		composer.Placeholder, composer.Aria = "Message "+v.Agent+"…", "Message "+v.Agent+" in this session"
 		composer.Suggest, composer.SuggestPaused = "", false
 	case !v.Interactive:
-		composer.Disabled, composer.DisabledSetting = MirrorReadOnlyNote(v.Host), mirror.ViewOnlySetting
+		composer.Disabled, composer.DisabledSetting = MirrorViewOnlyComposerNote, mirror.ViewOnlySetting
 	}
 	if v.Owner != 0 {
 		// A TEAM host's session (team sharing 2b.4): the form names the team

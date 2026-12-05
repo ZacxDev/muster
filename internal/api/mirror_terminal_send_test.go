@@ -156,17 +156,21 @@ func TestAReadOnlyHostsTerminalComposerIsDisabledAndSaysWhy(t *testing.T) {
 	if !strings.Contains(page, `id="term"`) {
 		t.Fatal("fixture: not the terminal page")
 	}
-	input, send := tagOf(page, "mv-input"), tagOf(page, "mv-send")
-	if input == "" || send == "" {
+	input := tagOf(page, "mv-input")
+	if input == "" {
 		t.Fatalf("a read-only host's Terminal page has no message box")
 	}
-	if !disabledAttr.MatchString(input) || !disabledAttr.MatchString(send) {
-		t.Errorf("a read-only host's composer is not disabled: %s / %s", input, send)
+	if !disabledAttr.MatchString(input) {
+		t.Errorf("a read-only host's composer is not disabled: %s", input)
+	}
+	// Nothing can be sent, so there is no Send to press (ui.composerCannotSend).
+	if send := tagOf(page, "mv-send"); send != "" {
+		t.Errorf("a read-only host's composer draws a Send: %s", send)
 	}
 	if !strings.Contains(input, `placeholder="`+ui.MirrorReadOnlyPlaceholder+`"`) {
 		t.Errorf("the disabled input's placeholder: %s", input)
 	}
-	if !strings.Contains(page, `<p id="mv-readonly"`) || !strings.Contains(page, ui.MirrorReadOnlyNote("ws")) {
+	if !strings.Contains(page, `<p id="mv-readonly"`) || !strings.Contains(page, html.EscapeString(ui.MirrorViewOnlyComposerNote)) {
 		t.Error("the page does not say why nothing can be sent")
 	}
 }
