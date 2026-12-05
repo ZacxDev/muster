@@ -712,6 +712,11 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 // answers (a dismissed picker) declined it. One watch per session, ended once
 // it has no open question; restarted while it has one (a host reconnect, a
 // window not listed yet).
+//
+// 🔴 A HOST'S QUESTION WATCHES ARE BOUNDED AND TAKE TURNS: at most
+// askWatchPerHost stream at once, the rest queued and rotated so every session
+// is read in turn (mirror_ask_slots.go: the bound, the watch-slot budget, and
+// what a session loses while it waits its turn).
 // ---------------------------------------------------------------------------
 
 type askWatchKey struct {
@@ -742,8 +747,13 @@ const askGoneNote = "Claude's session in this window ended (or the window closed
 type askWatchers struct {
 	mu      sync.Mutex
 	running map[askWatchKey]bool
-	// retry replaces askWatchRetry, grace askGoneGrace (tests; 0 = default).
-	retry, grace time.Duration
+	// retry replaces askWatchRetry, grace askGoneGrace, turn askWatchTurn
+	// (tests; 0 = default); clock the slots' time.Now (tests; nil = default).
+	retry, grace, turn time.Duration
+	clock              func() time.Time
+	// slots is the question watches' share of each host's watch slots
+	// (mirror_ask_slots.go).
+	slots askSlots
 	// subs are the rendered views' sockets listening for k's questions
 	// (askSubscribe).
 	subs map[askWatchKey]map[chan struct{}]bool
@@ -794,7 +804,9 @@ func (s *Server) watchAsks(owner int64, host, claudeSession string) {
 			s.askWatch.mu.Lock()
 			delete(s.askWatch.running, k)
 			s.askWatch.mu.Unlock()
-			// A question opened as this watch was ending: watch again.
+			// A question opened as this watch was ending: watch again — as a
+			// new comer to its host's slots (runAskWatch gave up this one's
+			// slot or queue place as it ended), so the cap holds.
 			if len(s.asks.OpenIn(owner, askSourceMirror, host, claudeSession)) > 0 && s.streams.context().Err() == nil {
 				s.watchAsks(owner, host, claudeSession)
 			}
@@ -823,6 +835,8 @@ func (s *Server) runAskWatch(ctx context.Context, k askWatchKey) {
 	watched := func() bool { return len(s.asks.Watched(k.owner, askSourceMirror, k.host, k.session)) > 0 }
 	var missing time.Duration // online and not listing the session, in all
 	var missingAt time.Time   // when that was last seen (zero: not now)
+	// Its slot, or its place in its host's queue, goes with the watch.
+	defer s.askWatch.slotLeave(k)
 	for ctx.Err() == nil && watched() {
 		e, found := s.askSessionWindow(ctx, k)
 		now := time.Now()
@@ -843,7 +857,17 @@ func (s *Server) runAskWatch(ctx context.Context, k askWatchKey) {
 				}
 			}
 		}
+		// One of its host's askWatchPerHost slots, or a place in its queue
+		// (mirror_ask_slots.go). A session not listed (or its host away) has
+		// nothing to stream, so it holds neither.
+		var granted bool
+		var wake <-chan struct{}
 		if found {
+			granted, wake = s.askWatch.slotWant(k)
+		} else {
+			s.askWatch.slotLeave(k)
+		}
+		if granted {
 			wctx, cancel := context.WithCancel(ctx)
 			// Stop once nothing is open (resolved here, or expired).
 			stop := make(chan struct{})
@@ -856,9 +880,11 @@ func (s *Server) runAskWatch(ctx context.Context, k askWatchKey) {
 						return
 					case <-t.C:
 						// Nothing open any more, or the session left its
-						// window: end this watch (the loop above decides).
+						// window, or its turn is over and another session
+						// of its host is queued: end this watch (the loop
+						// above decides, and queues it again behind them).
 						_, listed := s.askSessionWindow(ctx, k)
-						if !watched() || !listed {
+						if !watched() || !listed || s.askWatch.slotTurnOver(k) {
 							cancel()
 							return
 						}
@@ -879,9 +905,14 @@ func (s *Server) runAskWatch(ctx context.Context, k askWatchKey) {
 			})
 			close(stop)
 			cancel()
+			// Hand the slot on: to the queue's head at once; this session
+			// asks again after the wait below, behind whoever is queued.
+			s.askWatch.slotLeave(k)
+			wake = nil
 		}
 		select {
 		case <-ctx.Done():
+		case <-wake: // given a slot: look again now
 		case <-time.After(s.askWatch.retryEvery()):
 		}
 	}

@@ -599,7 +599,11 @@ knows are the [attention queue's](attention.md#what-is-in-it); it is a
 heuristic, so a secret in a shape it does not know still passes. A host
 running an older `muster-mirror` sends the transcript unredacted. The
 transcript file itself is never sent, and nothing is stored on the server. Limits per host: 8 open
-terminals, 8 rendered views. Limit per server: 64 hosts.
+terminals, 8 rendered views. Limit per server: 64 hosts. muster's own
+transcript reads share those 8 view slots and take at most 6 of them (4
+[question watches](#answering-claudes-questions), 2 [open-question
+reads](#a-question-survives-a-muster-restart-and-a-host-reconnect)), so people
+always keep at least 2.
 
 ### A rendered view's snapshot, kept on this device
 
@@ -1349,6 +1353,25 @@ How it works:
   as its host lists the session asking it. Only a question whose session has
   not been listed for 6 hours (a host that went away for good) expires on its
   own.
+- **At most 4 sessions of a host are watched for an answer at once, in turn.**
+  muster learns that a question was answered or dismissed in the terminal by
+  reading the session's transcript through the host. That read takes one of
+  the host's 8 view slots, so muster reads at most 4 sessions' transcripts on
+  one host at a time. Your views of the host keep the other 4 (at least 2
+  while muster is also reading [waiting windows after a
+  restart](#a-question-survives-a-muster-restart-and-a-host-reconnect)). When
+  more than 4 sessions on a host have open questions, the rest queue and the
+  sessions take turns of 30 seconds, so every one is read in turn: a session
+  queued behind *p* others is read within ⌈(*p*+1)/4⌉ turns (with 9 sessions
+  asking, about a minute at most). While a session waits its turn, an answer
+  typed in the terminal (or one typed from its card, which then says
+  *typing*) is shown once its turn comes. Everything else goes on as before:
+  the question does not age out, and a session that ends still takes its
+  questions with it. An answer is found as long as it is still within what a
+  newly opened view loads when the turn comes (the transcript's newest 300
+  entries, from its last 4 MiB). If the session wrote more than that in the
+  meantime, the card stays open until the session asks a newer question,
+  ends, or you dismiss it.
 - **When Claude Code changes its picker.** If the host cannot read the picker
   — including one showing this question with its rows drawn in a layout muster
   does not know, which is never blamed on someone in the terminal —
@@ -1488,8 +1511,10 @@ Each waiting window is read once while it waits; it is not read while its
 session already has an open question, nor when the host says the session waits
 on another tool. These reads use the same host slots as rendered views (8 per
 host), so muster runs at most **2 of one host's reads at a time** and queues
-the rest. That leaves room to open a view while a host with many waiting
-windows connects. A read counts only when it is complete. If a read fails, is
+the rest. With the at most 4 [question
+watches](#answering-claudes-questions), muster's own reads take at most 6 of a
+host's 8 slots, so you can always open at least 2 views while a host with many
+waiting windows connects, and 4 once those reads are done. A read counts only when it is complete. If a read fails, is
 refused because the host's slots are full, or is cut short, muster tries again
 after 2 s, then 4, 8, 16 and 30 s, up to 6 reads in all. The retries stop when
 the window stops waiting or its host goes. A read that was still running when

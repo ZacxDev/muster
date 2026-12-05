@@ -50,8 +50,10 @@ import (
 // views' and the question watches' too. A host connecting with many waiting
 // windows would otherwise open a read for each AT ONCE, refuse the rest
 // (ErrTooManyWatches), and starve a view being opened. So at most
-// askScanPerHost (2) of one host's reads run at a time, the rest queued,
-// leaving 6 slots for everything else.
+// askScanPerHost (2) of one host's reads run at a time, the rest queued. With
+// the question watches' askWatchPerHost, muster's own reads take at most
+// askInternalWatchesPerHost of a host's slots: the budget is in
+// mirror_ask_slots.go.
 //
 // 🔴 A READ THAT FAILED IS RETRIED ON A TIMER — refused (ErrTooManyWatches,
 // the host busy), failed, or PARTIAL (cut by the quiet timer or the deadline
