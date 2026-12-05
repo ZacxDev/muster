@@ -249,8 +249,9 @@ func navColumnBody(v NavDocumentView) g.Node {
 			header(false, v.Feat.Brand),
 			Main(
 				g.Attr("data-nav-document", ""),
-				mainTarget(),
 				Class(navColumnClass(v)),
+				// After the class: its tests read <main data-nav-document class=…>.
+				mainTarget(),
 				g.Raw(v.Main),
 			),
 		),
