@@ -57,6 +57,9 @@ type SessionLinkView struct {
 	AsksSrc string
 	// Note is a plain line under the header ("" for none).
 	Note string
+	// Previews is the owner's Preview button and panel, for this window
+	// only (nil: no viewer plugin).
+	Previews *PluginChips
 }
 
 // The holder's words.
@@ -118,7 +121,9 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 							g.If(v.ViewWS != "", mirrorUpdatingChip()),
 						),
 					),
+					previewButtonSlot(v.Previews),
 				),
+				previewPanel(v.Previews),
 				P(
 					ID("share-note"),
 					Class("border-b border-line px-3 py-2 text-xs text-muted"),

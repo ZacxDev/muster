@@ -89,6 +89,11 @@ const (
 	// or answered one of its asks (AuditGuest).
 	ActionGuestSend   = "session.share.guest.send"
 	ActionGuestAnswer = "session.share.guest.answer"
+	// ActionGuestPreviewHandoff: muster handed a link's holder a preview
+	// hand-off on the owner's viewer plugin (internal/api session_preview.go),
+	// written by muster itself when it mints one — never from a plugin's
+	// report.
+	ActionGuestPreviewHandoff = "session.share.guest.preview.handoff"
 )
 
 // Create makes a link (see Store).
@@ -358,11 +363,16 @@ func (st *PGStore) AuditGuest(ctx context.Context, id, guest int64, action strin
 	if err != nil {
 		return err
 	}
-	d := map[string]any{"guest": guest}
+	// A full link's guest acts through their own session; a read link's
+	// holder (guest 0) has no account, only the link.
+	d, via := map[string]any{}, "session-link"
+	if guest > 0 {
+		d["guest"], via = guest, "session"
+	}
 	for k, v := range detail {
 		d[k] = v
 	}
-	if err := auditAs(ctx, tx, s.OwnerID, "session", action, s, d); err != nil {
+	if err := auditAs(ctx, tx, s.OwnerID, via, action, s, d); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -383,4 +393,26 @@ func auditAs(ctx context.Context, tx pgx.Tx, user int64, via, action string, s S
 	_, err = tx.Exec(ctx, `INSERT INTO audit_log (user_id, via, action, object, detail) VALUES ($1, $2, $3, $4, $5::jsonb)`,
 		user, via, action, Object(s.ID), string(b))
 	return err
+}
+
+// LiveOwnedAmong is which of ids are the caller's live links (see Store).
+func (st *PGStore) LiveOwnedAmong(ctx context.Context, ids []int64) (map[int64]Share, error) {
+	out := make(map[int64]Share, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
+		WHERE id = ANY($1) AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND `+liveWhere, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		s, _, err := scanShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[s.ID] = s
+	}
+	return out, rows.Err()
 }

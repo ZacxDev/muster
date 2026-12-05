@@ -29,6 +29,7 @@ func TestAGuestReachesOnlyItsRoutes(t *testing.T) {
 		"POST /mirror/view/send",
 		"POST /shared/redeem",
 		"POST /shared/{id}/asks/{ask}/answer",
+		"POST /shared/{id}/preview-handoff",
 	}
 	var got []string
 	for r := range guestRoutes {

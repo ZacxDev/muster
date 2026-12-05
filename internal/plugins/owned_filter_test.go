@@ -131,6 +131,8 @@ var pluginRowReads = map[string]string{
 	// app's own id (or, fork 9, its entry URL).
 	"PGStore.authenticateServerApp": "a server app's token lookup, under System: scope = 'server', no owner",
 	"PGStore.mintServerHandoff":     "the mint's server arm, under System: scope = 'server', the app's id",
+	"PGStore.MintShareHandoff":      "a session share holder's code, under System: owner_id = the share's owner, read live by the caller first (0213)",
+	"PGStore.ViewerPluginsOf":       "a session share holder's Preview control, under System: owner_id = the share's owner (0213)",
 	"PGStore.RedeemServerHandoff":   "the redeem's re-check of its own app, under System, held FOR SHARE: scope = 'server', the app's id",
 	"PGStore.serverAppAtEntry":      "fork 9, under System on its own connection: a live server app's entry URL",
 	"PGStore.InstallServerApp":      "an admin's install, under System: counts live server apps (scope = 'server')",

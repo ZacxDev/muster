@@ -73,6 +73,7 @@ bearer-only POST /plugin/v1/notify
 bearer-only POST /plugin/v1/owners/check
 bearer-only POST /plugin/v1/readbacks/claim
 bearer-only POST /plugin/v1/readbacks/{id}/answer
+bearer-only POST /plugin/v1/shares/check
 bearer-only POST /plugin/v1/task-writes/claim
 bearer-only POST /plugin/v1/task-writes/{id}/result
 bearer-only POST /plugin/v1/tasks
@@ -82,6 +83,7 @@ bearer-only POST /runner/flows/{id}/result
 bearer-only POST /s/{token}/feedback
 bearer-only POST /s/{token}/submit
 bearer-only POST /s/{token}/upload
+bearer-only POST /w/{token}/preview-handoff
 bearer-only PUT /api/device/push
 bearer-only PUT /api/officers/declared/{officer}
 bearer-only PUT /api/officers/defs/{officer}
@@ -267,6 +269,7 @@ cookie POST /sessions/tags
 cookie POST /sessions/tags/delete
 cookie POST /shared/redeem
 cookie POST /shared/{id}/asks/{ask}/answer
+cookie POST /shared/{id}/preview-handoff
 cookie POST /tasks
 cookie POST /tasks/merge
 cookie POST /tasks/{id}/attachments

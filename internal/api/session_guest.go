@@ -62,6 +62,7 @@ var guestRoutes = map[string]string{
 	"GET /shared/{id}/asks":               "that session's own open questions",
 	"POST /shared/{id}/asks/{ask}/answer": "answering one of that session's own questions",
 	"POST /shared/redeem":                 "redeeming another full-access link with this account",
+	"POST /shared/{id}/preview-handoff":   "a hand-off to the owner's preview gateway, for that session's window",
 	// The session's own view and typing, through the team path's route table
 	// (mirrorTeamRoutes) and its grant arm (mirrorGrantGate).
 	"GET /mirror/view/ws":                "the session's Rendered stream",
@@ -361,8 +362,13 @@ func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
 		}
 		v.StepUp = s.stepUpView(r)
 	}
+	var frameSrc string
+	v.Previews, frameSrc = s.sharePreviewChips(ctx, g, e, sharedSessionPath(g.ID)+"/preview-handoff")
 	noStore(w)
 	sessionLinkHeaders(w)
+	if frameSrc != "" {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy("'none'", frameSrc))
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ui.SessionLinkPage(v).Render(w); err != nil {
 		s.logger.Printf("session share: render a shared session's page: %v", err)

@@ -1130,6 +1130,8 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerSessionShareRoutes(mux)
 	// Full-access links and guest accounts (session_guest.go).
 	s.registerSessionGuestRoutes(mux)
+	// A shared session's previews (session_preview.go).
+	s.registerSessionPreviewRoutes(mux)
 	// `muster doctor`'s server half (doctor.go): the armed hook token's read.
 	s.registerDoctorRoutes(mux)
 	// The feature registry (features.go): the Features page.

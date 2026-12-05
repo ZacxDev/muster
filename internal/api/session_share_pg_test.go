@@ -457,8 +457,10 @@ func TestAReadOnlyLinkCannotType(t *testing.T) {
 	}
 	screen, _ := f.openScreen(t, tok, "")
 	shareWaitFor(t, "CONTROL: the read-only screen", 5*time.Second, func() bool { return strings.Contains(screen(), "screen of "+f.shared) })
+	// Its one write mints a preview hand-off (session_preview.go): it types
+	// nothing into the session.
 	for route := range sessionLinkRoutes {
-		if !strings.HasPrefix(route, "GET ") {
+		if !strings.HasPrefix(route, "GET ") && route != "POST /w/{token}/preview-handoff" {
 			t.Errorf("the link door opens a write route: %s", route)
 		}
 	}

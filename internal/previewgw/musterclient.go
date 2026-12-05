@@ -202,9 +202,29 @@ func ResolveOwner(login string, answers []SelfAnswer) (Self, error) {
 // TeamOwnerPrefix names a team owner on `host-token create`: team:<id>.
 const TeamOwnerPrefix = "team:"
 
-// PurposeView is the only hand-off purpose the session page accepts in this
-// phase (share links, purpose "share", are phase 3).
-const PurposeView = "view"
+// PurposeView is an OWNER's hand-off purpose, and the only one a gateway that
+// predates session shares accepts; PurposeShareView is a session share
+// holder's (plugins.PurposeShareView). The session page takes "view" only
+// with no share and "share_view" only with one (redeemedPurposeOK). (A
+// preview's own share links, phase 3, are not built.)
+const (
+	PurposeView      = "view"
+	PurposeShareView = "share_view"
+)
+
+// redeemedPurposeOK reports whether a redeemed hand-off's purpose and share
+// agree: an owner's code ("view") carries no share, a share's code
+// ("share_view") always does. 🔴 Never "view" with a share attached: that is
+// the shape a gateway that predates shares would read as the owner's.
+func redeemedPurposeOK(h Handoff) bool {
+	switch h.Purpose {
+	case PurposeView:
+		return h.Share == nil
+	case PurposeShareView:
+		return h.Share != nil
+	}
+	return false
+}
 
 // ErrHandoffRefused is Redeem's error when muster will not spend the code:
 // unknown, used, expired or another plugin's (404), or the token cannot
@@ -224,6 +244,52 @@ type Handoff struct {
 		} `json:"mirror"`
 	} `json:"target"`
 	Purpose string `json:"purpose"`
+	// Share is the session share a hand-off was minted through (a link's
+	// holder, not its owner): nil for the owner's own.
+	Share *HandoffShare `json:"share,omitempty"`
+}
+
+// HandoffShare is a hand-off's session share: its id, role and expiry.
+type HandoffShare struct {
+	ID        int64     `json:"id"`
+	Role      string    `json:"role"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// CheckShares asks muster which of in.Shares (of token's owner) are live
+// (POST /plugin/v1/shares/check). It tells muster nothing else.
+func (m *MusterClient) CheckShares(ctx context.Context, token string, in ShareCheck) (map[int64]bool, error) {
+	body, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Base+"/plugin/v1/shares/check", strings.NewReader(string(body)))
+	if err != nil {
+		return nil, errors.New("bad muster request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if m.UA != "" {
+		req.Header.Set("User-Agent", m.UA)
+	}
+	resp, err := m.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("muster share check: %s", transportReason(err))
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("muster share check: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Live []int64 `json:"live"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, errors.New("muster share check: the answer does not parse")
+	}
+	live := make(map[int64]bool, len(out.Live))
+	for _, id := range out.Live {
+		live[id] = true
+	}
+	return live, nil
 }
 
 // Redeem spends a hand-off code with token (which must hold viewer).

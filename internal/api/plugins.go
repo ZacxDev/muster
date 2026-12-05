@@ -345,8 +345,11 @@ func (s *Server) refusePluginTokenElsewhere(w http.ResponseWriter, r *http.Reque
 // routes take no token and are not here. TestATeamPluginTokenIsServedOnlyRedeemAndSelf
 // pins this table to routes.golden, failing when it grows or shrinks.
 var teamPluginRoutes = map[string]bool{
-	"POST /plugin/v1/handoffs/redeem":                           true,
-	"GET /plugin/v1/self":                                       true,
+	"POST /plugin/v1/handoffs/redeem": true,
+	"GET /plugin/v1/self":             true,
+	// A team's session is never shared (session_share.go), so a team's
+	// gateway token has no share to check.
+	"POST /plugin/v1/shares/check":                              false,
 	"PUT /plugin/v1/chief/instructions":                         false,
 	"GET /plugin/v1/drafts/checks":                              false,
 	"GET /plugin/v1/tasks":                                      false,
