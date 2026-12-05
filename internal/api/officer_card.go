@@ -371,13 +371,14 @@ func (s *Server) tellHandoffNotStarted(octx context.Context, owner int64, office
 // handoffRoutedToOwner is the reason an officer is told when the chief put its
 // untargeted hand-off to the owner as a question (releaseRoutedHandoff).
 const handoffRoutedToOwner = "your owner's chief put the task to your owner as a question instead of starting an agent, so nothing " +
-	"started. The hand-off is released: you may hand the task off again, naming a target, which puts your owner an approval card directly"
+	"started. You may hand the task off again only by naming a target, which puts your owner an approval card directly; this hand-off " +
+	"still counts toward your day"
 
 // releaseRoutedHandoff is task_route_attention's release of an officer's
 // untargeted hand-off of task n (builtin.ReleaseRoutedHandoff): the chief put
 // the task to its owner as a question instead of starting an agent, so the
-// task's one hand-off is freed (and refunded from the officer's day, as every
-// undone hand-off) and the officer is told it may hand it off again. Nothing
+// task's hand-off is released for a TARGETED retry only — still counted in
+// the officer's day, no refund — and the officer is told so. Nothing
 // for any other task. ctx acts as the owner.
 func (s *Server) releaseRoutedHandoff(ctx context.Context, n notes.Note) {
 	if s.officerStore == nil || !isOfficerTask(n) {

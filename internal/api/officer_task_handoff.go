@@ -95,7 +95,7 @@ func officerTaskHandoffToolDef() agents.ToolDef {
 			"are unsure, leave target out. Either way a person must approve the agent — your owner taps a card — so nothing starts from this " +
 			"call: do not say the work has started. If your owner taps \"Don't start\", the task stays on the board. If they approve a card you " +
 				"filed with a target but muster cannot start the agent, muster queues you a " + officers.HandoffNotStartedKind + " item saying why, " +
-				"and you may hand that task off again; so too when, without a target, the chief put the task to your owner as a question instead. " +
+				"and you may hand that task off again; so too, but only WITH a target, when the chief put an untargeted hand-off to your owner as a question. " +
 			"Otherwise a task is handed off at most once, and at most " + strconv.Itoa(officers.MaxHandoffsPerDay) + " a day.",
 		Parameters: objSchema(map[string]any{
 			"task_id": intProp("The task's id, as officer_task_create or tasks_list gave it.", 1, 1<<53),
@@ -155,6 +155,9 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 		return toolErr("task %d is complete: there is nothing to hand off", in.TaskID)
 	case errors.Is(err, builtin.ErrHandoffTaken):
 		return toolErr("task %d was already handed to the chief: do not hand it off again", in.TaskID)
+	case errors.Is(err, builtin.ErrHandoffNeedsTarget):
+		return toolErr("task %d was handed off without a target and your owner's chief put it to your owner as a question: hand it off "+
+			"again only with a target (host/<host>/claude or pod/claude-code), or leave it on the board", in.TaskID)
 	case errors.Is(err, builtin.ErrHandoffDailyCap):
 		return toolErr("you have handed %d tasks to the chief in the last 24 hours, the most allowed: leave this one on the board", officers.MaxHandoffsPerDay)
 	default:

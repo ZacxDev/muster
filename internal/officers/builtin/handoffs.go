@@ -58,6 +58,10 @@ var (
 	ErrHandoffFinished = errors.New("builtin: the task is complete")
 	// ErrHandoffTaken: the task was already handed to the chief.
 	ErrHandoffTaken = errors.New("builtin: the task was already handed to the chief")
+	// ErrHandoffNeedsTarget: the chief put the task to its owner as a question
+	// after an untargeted hand-off (ReleaseRoutedHandoff), so a new hand-off
+	// of it must name its target.
+	ErrHandoffNeedsTarget = errors.New("builtin: the task was routed to its owner; hand it off again only with a target")
 	// ErrHandoffDailyCap: the officer handed off MaxHandoffsPerDay tasks in
 	// the last 24 hours.
 	ErrHandoffDailyCap = errors.New("builtin: the officer handed off the most tasks allowed in a day")
@@ -136,16 +140,21 @@ func (s *Store) RecordHandoff(ctx context.Context, h Handoff) (Handoff, error) {
 	case status == notes.StatusComplete:
 		return Handoff{}, ErrHandoffFinished
 	}
-	var taken bool
+	// The day counts every hand-off of the officer's in it, a ROUTED one
+	// (ReleaseRoutedHandoff) included: a routed release refunds nothing.
+	var taken, routed bool
 	var day int
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs WHERE owner_id = $1 AND task_id = $2),
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs WHERE owner_id = $1 AND task_id = $2 AND routed_at IS NULL),
+			EXISTS (SELECT 1 FROM officer_task_handoffs WHERE owner_id = $1 AND task_id = $2 AND routed_at IS NOT NULL),
 			(SELECT count(*) FROM officer_task_handoffs WHERE owner_id = $1 AND officer = $3 AND created_at > now() - interval '24 hours')`,
-		h.Owner, h.TaskID, h.Officer).Scan(&taken, &day); err != nil {
+		h.Owner, h.TaskID, h.Officer).Scan(&taken, &routed, &day); err != nil {
 		return Handoff{}, err
 	}
 	switch {
 	case taken:
 		return Handoff{}, ErrHandoffTaken
+	case routed && !h.Targeted:
+		return Handoff{}, ErrHandoffNeedsTarget
 	case day >= MaxHandoffsPerDay:
 		return Handoff{}, ErrHandoffDailyCap
 	}
@@ -234,16 +243,18 @@ func (s *Store) DeleteHandoff(ctx context.Context, id int64) error {
 // ReleaseRoutedHandoff releases task taskID's hand-off when the CHIEF, having
 // been put it as a turn, answered by putting the task to the owner as a
 // question (task_route_attention) instead of starting an agent: the row is
-// removed, so the officer may hand the task off again — with a target, which
-// files the owner's card directly — and, as every undone hand-off, it no
-// longer counts toward the officer's day (#1237's refund). Only a hand-off
+// stamped routed_at and KEPT, so the officer may hand the task off again —
+// but only with a target, which files the owner's card directly
+// (ErrHandoffNeedsTarget refuses an untargeted one) — and it still counts
+// toward the officer's day: a routed release refunds nothing, so an officer
+// cannot loop a task through chief turns and owner asks. Only a hand-off
 // that was put to the chief (chief_turn_at set) and named no target
 // (migration 0216): a targeted one's card is the owner's to answer, and one
 // not yet put to the chief is still on its way. It returns the released row,
 // and whether there was one. Run as the task's owner.
 func (s *Store) ReleaseRoutedHandoff(ctx context.Context, taskID int64) (Handoff, bool, error) {
-	h, err := scanHandoff(s.pool.QueryRow(ctx, `DELETE FROM officer_task_handoffs
-		WHERE task_id = $1 AND NOT targeted AND chief_turn_at IS NOT NULL AND retired_at IS NULL
+	h, err := scanHandoff(s.pool.QueryRow(ctx, `UPDATE officer_task_handoffs SET routed_at = now()
+		WHERE task_id = $1 AND NOT targeted AND chief_turn_at IS NOT NULL AND retired_at IS NULL AND routed_at IS NULL
 		RETURNING `+handoffCols, taskID))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
