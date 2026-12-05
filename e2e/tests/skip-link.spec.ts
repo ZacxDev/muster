@@ -7,7 +7,8 @@ import { signIn } from '../lib/signin';
 // SKIP TO CONTENT (internal/ui/skip_link.go), by keyboard, in a real browser:
 // on a page with the sidebar the FIRST Tab reaches "Skip to content" — hidden
 // until then, shown once focused, 44px tall — and Enter follows its fragment
-// (#main-content, the page's <main>, focusable by tabindex="-1"; no script),
+// (#main-content, an empty element just before the page's <main>, focusable
+// by tabindex="-1"; no script),
 // so the next Tab is the page's own first control, not the menu. On a phone's size and a desktop's (where the sidebar is a rail).
 //
 // 🔴 REGRESSION TEST: on the base branch the first Tab landed in the menu.
@@ -61,7 +62,6 @@ for (const vp of [
         await expect(link).toHaveAttribute('href', '#main-content');
         await page.keyboard.press('Enter');
         await expect.poll(async () => (await focused(page)).id, { message: 'Enter moves focus to #main-content' }).toBe('main-content');
-        expect((await focused(page)).tag, '#main-content is the <main> here').toBe('MAIN');
         // The next Tab is inside the page, not the menu.
         await page.keyboard.press('Tab');
         const next = await focused(page);

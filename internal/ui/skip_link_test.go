@@ -110,8 +110,8 @@ func TestTheSkipLinkDocumentsAreEveryDocumentWithTheSidebar(t *testing.T) {
 // the test above) the FIRST thing a Tab reaches is the "Skip to content" link
 // (before the menu), hidden until focused. Its href is a real fragment,
 // #main-content, and the document has exactly one such element: focusable
-// without joining the Tab order (tabindex="-1"), and either the document's one
-// <main> or the element immediately before it.
+// without joining the Tab order (tabindex="-1"), the same empty element in
+// every document, immediately before the document's one <main>.
 func TestEveryDocumentWithTheSidebarSkipsToItsContent(t *testing.T) {
 	for name, doc := range skipLinkDocuments() {
 		var b strings.Builder
@@ -150,8 +150,14 @@ func TestEveryDocumentWithTheSidebarSkipsToItsContent(t *testing.T) {
 		for next != nil && next.Type != html.ElementNode {
 			next = next.NextSibling
 		}
-		if tgt.Data != "main" && (next == nil || next.Data != "main") {
-			t.Errorf("%s: #main-content is a <%s> that is neither the <main> nor just before it", name, tgt.Data)
+		// Never the <main> itself: htmx settles a same-id element's attributes
+		// across a boosted navigation (skip_link.go), so the target must be an
+		// element whose attributes are the same in every document.
+		if tgt.Data == "main" || next == nil || next.Data != "main" {
+			t.Errorf("%s: #main-content is a <%s>, want the empty element just before <main>", name, tgt.Data)
+		}
+		if got := b.String()[strings.Index(b.String(), `id="main-content"`)-6:]; !strings.HasPrefix(got, `<span id="main-content" tabindex="-1" data-main-start="" class="sr-only"></span>`) {
+			t.Errorf("%s: the target's markup differs from every other document's: %.90s", name, got)
 		}
 		if n := len(ccElems(root, "main")); n != 1 {
 			t.Errorf("%s: %d <main> elements, want 1", name, n)

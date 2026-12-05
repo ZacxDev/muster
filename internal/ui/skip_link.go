@@ -18,11 +18,20 @@ import (
 // Its target is #main-content (MainContentID), a REAL fragment, no script:
 // following it moves focus there because the target carries tabindex="-1"
 // (focusable, never in the Tab order), so the next Tab is the page's first
-// control. The target is the document's <main> itself (mainTarget) — or,
-// where that <main> already has an id another script or test needs (#app-main,
-// #mv-log), an empty element just before it (mainTargetBefore). Exactly one
-// per document (TestEveryDocumentWithTheSidebarSkipsToItsContent). A boosted
-// body does not boost it: htmx never boosts an href that starts with "#".
+// control. The target is an empty element drawn immediately BEFORE the
+// document's <main> (mainTargetBefore), never the <main> itself:
+//   - 🔴 htmx SETTLES ATTRIBUTES BY ID across a boosted navigation: an element
+//     in the new body with the id of one in the old starts with the OLD one's
+//     attributes and takes its own a moment later. Every document's <main> was
+//     #main-content with its own classes, so a boosted agent page → board
+//     drew the board's column with the agent page's width first — a 0.016
+//     layout shift (cls.spec, phone). The empty target's attributes are the
+//     same in every document, so settling it changes nothing.
+//   - several <main>s have ids their scripts need (#app-main, #mv-log).
+// Exactly one per document (TestEveryDocumentWithTheSidebarSkipsToItsContent).
+// A boosted body does not boost the link: htmx never boosts an href that
+// starts with "#". The update pill does not count the target as a control
+// (pwa.go CONTROLS).
 
 // SkipLinkID is the link's id.
 const SkipLinkID = "skip-to-content"
@@ -30,14 +39,8 @@ const SkipLinkID = "skip-to-content"
 // MainContentID is the skip link's target.
 const MainContentID = "main-content"
 
-// mainTarget makes a <main> the skip link's target: its id, and focusable
-// without joining the Tab order.
-func mainTarget() g.Node {
-	return g.Group{ID(MainContentID), g.Attr("tabindex", "-1")}
-}
-
-// mainTargetBefore is the skip link's target for a <main> that has an id of
-// its own: an empty, focusable element drawn immediately before it.
+// mainTargetBefore is the skip link's target: an empty, focusable element
+// drawn immediately before the document's <main>.
 func mainTargetBefore() g.Node {
 	return Span(ID(MainContentID), g.Attr("tabindex", "-1"), g.Attr("data-main-start", ""), Class("sr-only"))
 }
