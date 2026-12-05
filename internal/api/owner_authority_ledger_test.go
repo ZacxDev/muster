@@ -34,7 +34,7 @@ var ownerAuthorityCallers = map[string][]string{
 	"plugin_pairing.go:toolPluginRequestsList":             {pluginRequestsListTool},
 	"route_reply_tool.go:toolRouteReply":                   {routeReplyToolName},
 	"content_sets.go:dispatchContentSetTool": {pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool,
-		pluginContentSetSuspendTool},
+		pluginContentSetSuspendTool, pluginContentTemplateSuspendTool},
 }
 
 // ownerAuthorityNotGated is the owner-authority tools the step-up gate does
@@ -52,7 +52,7 @@ var ownerAuthorityNotGated = []string{agentsListTool, chiefRestartTool, connecto
 	pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
 	// content sets (content_sets.go): the read, and the two stop switches,
 	// which only stop posts (their reasons are in hostStepUpExempt)
-	pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
+	pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
 
 // ownerAuthoritySpawnRefused is the set every caller of ownersOwnSession
 // serves: each refuses a session the server recorded as a host dispatch's
@@ -92,7 +92,7 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 		connectorRequestsListTool, dispatchApproveTool, dispatchRequestTool, pluginDraftDecideTool, pluginDraftRetryTool, pluginDraftsListTool,
 		pluginMessageRouteTool, pluginMessagesListTool, pluginOutboundBatchDecideTool, pluginOutboundBatchGetTool,
 		pluginRequestDecideTool, pluginRequestsListTool, routeReplyToolName, officerItemEnqueueTool,
-		pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
+		pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
 	slices.Sort(refusedWant)
 	if !slices.Equal(refused, refusedWant) {
 		t.Errorf("the refused-to-spawned set = %v\nwant %v", refused, refusedWant)
@@ -127,7 +127,7 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 	}
 	notGatedWant := []string{agentsListTool, chiefRestartTool, connectorRequestsListTool, dispatchRequestTool, pluginDraftRetryTool, pluginDraftsListTool,
 		pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
-		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool}
+		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
 	if !slices.Equal(slices.Sorted(slices.Values(ownerAuthorityNotGated)), slices.Sorted(slices.Values(notGatedWant))) {
 		t.Errorf("the not-gated set = %v, want %v", ownerAuthorityNotGated, notGatedWant)
 	}

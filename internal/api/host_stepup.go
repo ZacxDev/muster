@@ -116,15 +116,16 @@ var hostStepUpExempt = map[string]string{
 	// set approves no more): the worst a header-named caller can do with
 	// them is hold back the owner's own scheduled posts, which the owner
 	// sees on the officer's page. Nothing is sent and nothing is approved.
-	pluginContentEntryVetoTool:  "a stop switch: an entry it vetoes is never posted, and nothing is approved or sent",
-	pluginContentSetSuspendTool: "a stop switch: a set it suspends approves no more posts, and nothing is approved or sent",
-	pluginMessagesListTool:      "a read",
-	dispatchRequestTool:         "files a held start that starts nothing; dispatch_approve is the decision",
-	pageCreateTool:              "the session's own page; a link needs the owner's tap",
-	pageUpdateTool:              "the session's own page",
-	pageGetTool:                 "a read",
-	pageListTool:                "a read",
-	agentReportDoneTool:         "the session's own dispatch",
+	pluginContentEntryVetoTool:       "a stop switch: an entry it vetoes is never posted, and nothing is approved or sent",
+	pluginContentSetSuspendTool:      "a stop switch: a set it suspends approves no more posts, and nothing is approved or sent",
+	pluginContentTemplateSuspendTool: "a stop switch: a template it suspends approves no more DMs, and nothing is approved or sent (resuming is the browser's only)",
+	pluginMessagesListTool:           "a read",
+	dispatchRequestTool:              "files a held start that starts nothing; dispatch_approve is the decision",
+	pageCreateTool:                   "the session's own page; a link needs the owner's tap",
+	pageUpdateTool:                   "the session's own page",
+	pageGetTool:                      "a read",
+	pageListTool:                     "a read",
+	agentReportDoneTool:              "the session's own dispatch",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief
 	// without a phone confirmation. 🔴 THE ACCEPTED RISK: on a machine this

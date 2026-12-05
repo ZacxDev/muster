@@ -109,8 +109,15 @@ restart.
 
 **Trial run** (shadow mode, `mode: shadow`) means its escalations are recorded and ask nobody; it still works
 its queue, and a question it puts to you with `officer_ask_person` still
-reaches you. Watch it, then **Switch to Live**: its escalations then ask you
-(and whoever you picked) at once.
+reaches you. 🔴 **Nothing it drafts goes out**: a post, reply or DM it files
+with `officer_post_draft` is stored with status `shadow` — what it WOULD have
+sent, shown in its Recent activity as *Would have sent (shadow mode)* — and is
+never listed for its plugin's check, never approved by a content set or
+template, never offered for your approval and never claimed. A draft
+approved while it was live is held at its claim if it is back in shadow
+mode by then (status `shadow`, nothing sent). Watch it, then **Switch to
+Live**: its escalations then ask you (and whoever you picked) at once, and
+its drafts follow the ordinary path.
 
 ### Templates
 
@@ -776,6 +783,23 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    muster approves it with no click at the plugin's check when every rule of
    the set holds, and otherwise it waits for the owner like any draft. The
    officer never chooses or changes the content.
+7. **Opening DMs** its owner approved as [templates of a content
+   set](plugins.md#approved-message-templates) are listed by
+   `officer_content_due` too (`templates`). The officer opens a conversation
+   with `officer_post_draft{target: {kind: dm, handle}, because_ref,
+   template: {id, vars}}` and no body: muster writes the DM from the
+   template, filling only its slots, under each slot's rule. It is approved
+   with no click only as the right **step** for that person — step 1 as their
+   first DM; step 2 or 3 only after the set's previous step went out to
+   them and they answered it with a DM; each step once — while the set and
+   the template are live and the set's daily cap (all steps together)
+   allows; every outreach guard (do-not-contact, cooldown, …) applies at the
+   filing as for any DM. Anything past the set's steps is the owner's: an exact-text DM draft, or a hand-over —
+   `officer_complete` with outcome `escalated`, the conversation's summary in
+   `summary` and the decision in `question` (in **Live** mode: Shadow records
+   it and asks nobody), or `officer_ask_person` (which asks in either mode).
+   Suspending one template (Suspend beside it on the Content tab) or the
+   whole set stops it at once.
 
 ### When it needs a person or a shell (`officer_task_create`)
 
@@ -1463,6 +1487,32 @@ one that cannot (flannel with the k3s NetworkPolicy controller). Both, with
 what the address form costs (unfiltered DNS is a channel), are in
 [officers.md](officers.md#the-instances-network) and
 [its section on clusters without FQDN policies](officers.md#on-a-cluster-without-fqdn-policies-muster_officer_egress_).
+
+### Calling a service from a pod officer (`connectors`)
+
+A pod officer is egress-locked, and still calls a service of its owner's —
+an internal API with a bearer token — through an
+[internal_http connector](connectors.md#internal-http-connectors):
+muster-server, not the pod, makes the call, adds the token (the officer
+never holds it) and audits each call. Nothing in the pod's network policy
+changes; only muster-server needs a route to the service.
+
+1. Declare the connector in muster-server's
+   `MUSTER_INTERNAL_HTTP_CONNECTORS`, with its `path_prefix` and, to narrow
+   it, `methods` (e.g. `["GET"]` for a read-only officer), and its token in
+   `MUSTER_INTERNAL_HTTP_TOKEN_<NAME>`. For several officers on one service,
+   declare [one connector per officer](connectors.md#one-service-several-officers),
+   each with its own prefix and token.
+2. List it in the officer's `connectors` (the wizard's *connectors it may
+   ask for*, or `connectors` in `POST /api/officers/declared`). An officer
+   reaches **only** the connectors it declares: any other is refused at
+   every door, whatever grant exists. The owner must be an admin (an
+   internal_http connector is shown to admins' agents only).
+3. Each instance asks once (`connector_request`); approve it on the
+   Connectors tab. The approval is that instance's, never shared, and
+   outlives scale-to-zero. The instance then calls
+   `internal_http_request{connector, method, path, query?, body?}`; a method
+   or a path outside the connector's is refused before anything is sent.
 
 ### Letting it read public repositories (`read_grant: "standing"`)
 

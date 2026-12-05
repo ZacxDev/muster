@@ -416,6 +416,16 @@ BEGIN
         ALTER TABLE public.plugin_content_entries DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_content_entries ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0214 (plugin_content_templates, plugin_content_template_uses), when
+    -- this schema has them; same reason as 0011.
+    IF to_regclass('public.plugin_content_templates') IS NOT NULL THEN
+        ALTER TABLE public.plugin_content_templates NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_templates DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_templates ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.plugin_content_template_uses NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_template_uses DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_template_uses ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0158 (fleet_actions), when this schema has it; same reason as 0011.
     IF to_regclass('public.fleet_actions') IS NOT NULL THEN
         ALTER TABLE public.fleet_actions NO FORCE ROW LEVEL SECURITY;

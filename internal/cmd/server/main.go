@@ -3072,8 +3072,8 @@ func withInternalHTTP(store connectors.Store, list []*connectors.InternalHTTP, l
 	for _, ih := range list {
 		ih.Logger = logger
 		store = connectors.WithVirtual(store, ih, authz.IsAdmin)
-		logger.Printf("internal_http connector %s: %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
-			"per agent)", ih.Name(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
+		logger.Printf("internal_http connector %s: %s %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
+			"per agent)", ih.Name(), ih.MethodsText(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
 	}
 	return store
 }

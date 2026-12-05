@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -133,6 +134,48 @@ func (s *Server) handleContentSetSuspend(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+}
+
+// handleContentTemplateSuspend is POST /plugins/content-templates/{id}/suspend:
+// the owner suspends one template (switchContentTemplate).
+func (s *Server) handleContentTemplateSuspend(w http.ResponseWriter, r *http.Request) {
+	s.switchContentTemplate(w, r, true)
+}
+
+// handleContentTemplateResume is POST /plugins/content-templates/{id}/resume.
+func (s *Server) handleContentTemplateResume(w http.ResponseWriter, r *http.Request) {
+	s.switchContentTemplate(w, r, false)
+}
+
+// switchContentTemplate is the owner's switch for one template, from the
+// officer page (a form, returning there) or any client holding the
+// operator's session.
+func (s *Server) switchContentTemplate(w http.ResponseWriter, r *http.Request, suspend bool) {
+	{
+		_ = r.ParseForm()
+		back, onOfficer := officerReturn(r)
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		if _, refused := s.suspendContentTemplateAs(r.Context(), id, suspend); refused != nil {
+			if onOfficer && s.renderOfficerReturn(w, r, back, refused.code, refused.msg) {
+				return
+			}
+			s.renderAsksPage(w, r, refused.code, refused.msg, refused.tab, 0)
+			return
+		}
+		notice := "content-template-resumed"
+		if suspend {
+			notice = "content-template-suspended"
+		}
+		if onOfficer {
+			http.Redirect(w, r, withNotice(back, notice)+"#"+officerContentID, http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabDrafts, http.StatusSeeOther)
+	}
 }
 
 // handleContentMediaServe is GET /plugins/content-entries/{id}/media/{n}: the
@@ -265,6 +308,57 @@ func contentEntryRowHTML(e plugins.ContentEntry, extra string) string {
 `
 }
 
+// contentTemplateRowHTML is one template as a pending set's card draws it:
+// its key, venue and kind, the WHOLE body with its {{slot}} placeholders, and
+// what each slot may hold — every value of a one_of slot, or a free-text
+// slot's length and alphabet. 🔴 WHAT IS APPROVED IS WHAT IS SEEN: the
+// officer fills only these slots, under exactly these rules.
+func contentTemplateRowHTML(t plugins.ContentTemplate) string {
+	esc := html.EscapeString
+	names := make([]string, 0, len(t.Slots))
+	for n := range t.Slots {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var slots strings.Builder
+	for _, n := range names {
+		sl := t.Slots[n]
+		rule := "any of: " + esc(strings.Join(sl.OneOf, " | "))
+		if len(sl.OneOf) == 0 {
+			rule = "the officer's plain text, at most " + strconv.Itoa(sl.MaxLen) + " characters (letters, digits, spaces and " +
+				esc(plugins.TemplateSlotAllowedMark) + " only: no link, handle or symbol)"
+		}
+		slots.WriteString(`<li data-content-template-slot="` + esc(n) + `"><code>{{` + esc(n) + `}}</code>: ` + rule + `</li>`)
+	}
+	return `<li class="` + ui.AsksQuoteClass + `" data-content-template="` + strconv.FormatInt(t.ID, 10) + `">
+<span class="text-sm text-fg"><span class="font-semibold">Opening DM, step ` + strconv.Itoa(t.Step) + `</span> · ` + esc(t.Venue) + ` · ` + esc(t.Key) + `</span>
+<pre class="whitespace-pre-wrap break-words text-xs text-fg2" data-content-body>` + esc(t.Body) + `</pre>
+<ul class="text-xs text-fg2">` + slots.String() + `</ul></li>
+`
+}
+
+// contentSetWhat is what a set holds, in words: "3 scheduled posts",
+// "2 opening DM templates", or both.
+func contentSetWhat(cs plugins.ContentSet) string {
+	var parts []string
+	if len(cs.Entries) > 0 {
+		parts = append(parts, strconv.Itoa(len(cs.Entries))+" scheduled posts")
+	}
+	if len(cs.Templates) > 0 {
+		parts = append(parts, strconv.Itoa(len(cs.Templates))+" opening DM templates")
+	}
+	return strings.Join(parts, " and ")
+}
+
+// contentSetPushWhat is contentSetWhat for a push: "N posts" for a set of
+// posts only (the wording it always had), else contentSetWhat.
+func contentSetPushWhat(cs plugins.ContentSet) string {
+	if len(cs.Templates) == 0 {
+		return strconv.Itoa(len(cs.Entries)) + " posts"
+	}
+	return contentSetWhat(cs)
+}
+
 // contentSetCardHTML draws pending set cs: EVERY entry with its WHOLE body
 // (the first contentCardShown open, the rest in one collapsible list on the
 // same card, none cut or left out), Approve all and Reject. 🔴 WHAT IS
@@ -278,11 +372,19 @@ func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 	var b strings.Builder
 	b.WriteString(`<li id="` + contentSetKey(cs.ID) + `" class="` + ui.AsksCardClass + `"` + ui.AsksFixedCardAttrs + ` tabindex="-1" data-content-set="` + id + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge("draft", "Content set"), Who: ui.AsksWhoHTML(
-		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, strconv.Itoa(len(cs.Entries))+` scheduled posts by `+esc(cs.Officer))}) + `
+		`<span class="`+ui.AsksTitleClass+`">`+esc(textplain.Title(cs.Title))+`</span>`, contentSetWhat(cs)+` by `+esc(cs.Officer))}) + `
 <span class="break-words text-xs text-fg2">Approving lets the officer post each entry on its day with no click, once its media are bound and ` +
 		strconv.Itoa(cs.VetoHours) + ` hours have passed for you to veto it. At most ` + strconv.Itoa(cs.MaxPerDayPerVenue) +
 		` a day per venue; until ` + esc(cs.ExpiresAt.UTC().Format(time.DateOnly)) + `.</span>
-<ul class="flex flex-col gap-2">
+`)
+	if len(cs.Templates) > 0 {
+		b.WriteString(`<span class="break-words text-xs text-fg2" data-content-templates-note>Approving also lets the officer send a person the ` +
+			`opening DMs below with no click, filling only their slots: step 1 as the person's first DM, and step 2 or 3 only after they answered ` +
+			`the step before. Every other message is yours to approve. At most ` + strconv.Itoa(cs.MaxPerDayPerVenue) +
+			` a day per venue, every step together (UTC days). Suspend one template, or the whole set, to stop it at once.</span>
+`)
+	}
+	b.WriteString(`<ul class="flex flex-col gap-2">
 `)
 	for i, e := range cs.Entries {
 		if i == contentCardShown {
@@ -297,6 +399,15 @@ func contentSetCardHTML(cs plugins.ContentSet, p cardPlace) string {
 	b.WriteString(`</ul>`)
 	if len(cs.Entries) > contentCardShown {
 		b.WriteString(`</details>`)
+	}
+	if len(cs.Templates) > 0 {
+		b.WriteString(`
+<ul class="flex flex-col gap-2">
+`)
+		for _, t := range cs.Templates {
+			b.WriteString(contentTemplateRowHTML(t))
+		}
+		b.WriteString(`</ul>`)
 	}
 	b.WriteString(`
 <div class="` + ui.AsksActionsClass + `">
@@ -339,9 +450,9 @@ func contentAttentionItems(pending []plugins.ContentSet) []attentionItem {
 	var out []attentionItem
 	for _, cs := range pending {
 		out = append(out, attentionItem{Key: contentSetKey(cs.ID), Kind: attentionKindPlugin, Source: cs.Officer,
-			Text: "Content set: " + textplain.Title(cs.Title), Detail: strconv.Itoa(len(cs.Entries)) + " scheduled posts to approve", Since: cs.CreatedAt,
+			Text: "Content set: " + textplain.Title(cs.Title), Detail: contentSetWhat(cs) + " to approve", Since: cs.CreatedAt,
 			Link:     attentionPath + "?" + asksTabParam + "=" + asksTabDrafts + "#" + contentSetKey(cs.ID),
-			pushText: "Content set " + textplain.Title(cs.Title) + ": " + strconv.Itoa(len(cs.Entries)) + " posts to approve"})
+			pushText: "Content set " + textplain.Title(cs.Title) + ": " + contentSetPushWhat(cs) + " to approve"})
 	}
 	return out
 }
@@ -522,12 +633,38 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 		for _, e := range cs.Entries {
 			b.WriteString(contentEntryCardHTML(cs, e, scheds, now))
 		}
-		b.WriteString(`</ul></section>`)
+		b.WriteString(`</ul>`)
+		live := cs.Status == plugins.ContentSetPending || cs.Status == plugins.ContentSetApproved
+		for _, t := range cs.Templates {
+			b.WriteString(officerTemplateRowHTML(t, back, live && sc.Manage))
+		}
+		b.WriteString(`</section>`)
 	}
 	if n == 0 {
 		return `<p class="text-sm text-fg2" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
 	}
 	return `<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">` + b.String() + `</div>`
+}
+
+// officerTemplateRowHTML is one template on the officer page's Content tab:
+// its step, key and venue, its body, whether it is suspended, and — for a
+// manager of a set that can still approve — Suspend or Resume.
+func officerTemplateRowHTML(t plugins.ContentTemplate, back string, manage bool) string {
+	esc := html.EscapeString
+	id := strconv.FormatInt(t.ID, 10)
+	state, verb, label := "live", "suspend", "Suspend"
+	if t.SuspendedAt != nil {
+		state, verb, label = "suspended", "resume", "Resume"
+	}
+	out := `<div class="flex flex-col gap-1" data-officer-content-template="` + id + `" data-content-template-state="` + state + `">
+<div class="flex flex-wrap items-center gap-2"><span class="text-sm text-fg"><span class="font-semibold">Opening DM, step ` + strconv.Itoa(t.Step) +
+		`</span> · ` + esc(t.Venue) + ` · ` + esc(t.Key) + `</span><span class="` + ui.AsksPillClass + `">` + state + `</span>`
+	if manage {
+		out += `<form method="POST" action="` + contentTemplatesPath + `/` + id + `/` + verb + `"><input type="hidden" name="return" value="` + esc(back) + `">` +
+			`<button type="submit" class="` + adminQuiet + `" data-content-template-` + verb + `>` + label + `</button></form>`
+	}
+	return out + `</div>
+<pre class="whitespace-pre-wrap break-words text-xs text-fg2">` + esc(t.Body) + `</pre></div>`
 }
 
 // contentEntryHref is entry id's detail (its page; the card loads it into the
