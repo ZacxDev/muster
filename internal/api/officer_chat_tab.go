@@ -88,7 +88,7 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	// officer_chat_asks.go), every 20 s otherwise while this tab is on
 	// screen, and as soon as an ask is answered or raised anywhere (the
 	// page's event stream); never while the page is hidden.
-	trigger := `every 3s [document.visibilityState==='visible' && !!this.querySelector('[data-chat-working]')], ` +
+	trigger := `every 3s [document.visibilityState==='visible' && !this.closest('[hidden]') && !!this.querySelector('[data-chat-working]')], ` +
 		`every 20s [document.visibilityState==='visible' && !this.closest('[hidden]')], ` +
 		`sse:` + EventAttentionChanged + `[document.visibilityState==='visible' && !this.closest('[hidden]')] from:body delay:500ms`
 	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(trigger) +

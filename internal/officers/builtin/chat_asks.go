@@ -37,20 +37,29 @@ type ItemAsk struct {
 type ChatAskItem struct {
 	ID                                                    int64
 	Kind, SubjectKey, Status, Outcome, Summary, ClaimedBy string
-	ClaimedAt                                             *time.Time
+	ClaimedAt, LeaseExpiresAt                             *time.Time
 	UpdatedAt                                             time.Time
 	Asks                                                  []ItemAsk
 }
 
+// Live reports whether an instance holds it under a lease live at now: THE
+// liveness of a claim (leaseLive, the rule claim-next and every holder check
+// read). A lapsed claim stays `claimed` until something takes it again —
+// which a spent budget can hold off — so `claimed` alone is not "being worked".
+func (it ChatAskItem) Live(now time.Time) bool {
+	return leaseLive(it.Status, it.LeaseExpiresAt, now)
+}
+
 // ChatAskItems is owner's officer's newest items (by their last change, at
-// most limit) that carry at least one ask, newest first.
+// most limit) that carry at least one ask, newest first — by 0215's partial index
+// officer_items_asked, whose predicate this read repeats.
 func (s *Store) ChatAskItems(ctx context.Context, owner int64, officer string, limit int) ([]ChatAskItem, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, kind, subject_key, status, coalesce(outcome, ''), coalesce(summary, ''), coalesce(claimed_by, ''),
-			claimed_at, updated_at, asks
-		FROM officer_items WHERE owner_id = $1 AND officer = $2 AND jsonb_array_length(asks) > 0
+			claimed_at, lease_expires_at, updated_at, asks
+		FROM officer_items WHERE owner_id = $1 AND officer = $2 AND asks <> '[]'::jsonb
 		ORDER BY updated_at DESC, id DESC LIMIT $3`, owner, officer, limit)
 	if err != nil {
 		return nil, err
@@ -58,7 +67,7 @@ func (s *Store) ChatAskItems(ctx context.Context, owner int64, officer string, l
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ChatAskItem, error) {
 		var it ChatAskItem
 		var raw []byte
-		if err := r.Scan(&it.ID, &it.Kind, &it.SubjectKey, &it.Status, &it.Outcome, &it.Summary, &it.ClaimedBy, &it.ClaimedAt, &it.UpdatedAt, &raw); err != nil {
+		if err := r.Scan(&it.ID, &it.Kind, &it.SubjectKey, &it.Status, &it.Outcome, &it.Summary, &it.ClaimedBy, &it.ClaimedAt, &it.LeaseExpiresAt, &it.UpdatedAt, &raw); err != nil {
 			return it, err
 		}
 		var asks []askEntry

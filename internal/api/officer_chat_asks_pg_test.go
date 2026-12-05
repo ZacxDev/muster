@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -129,7 +130,7 @@ func TestAnAnswerFromTheChatCardIsTheAttentionAnswer(t *testing.T) {
 		t.Fatalf("the ask after the chat's answer: %+v %v", got, err)
 	}
 	card := chatCardOf(w.chatLog(), a.ID)
-	if !strings.Contains(card, `data-chat-ask-state="answered"`) || !strings.Contains(card, "You answered: "+tAskPostToday) {
+	if !strings.Contains(card, `data-chat-ask-state="answered"`) || !strings.Contains(card, ">You answered") || !strings.Contains(card, tAskPostToday) {
 		t.Errorf("the answered card does not say who answered what\n%.2000s", card)
 	}
 	if strings.Contains(card, `name="option"`) || strings.Contains(card, "/answer") {
@@ -154,7 +155,7 @@ func TestAnAnswerElsewhereUpdatesTheChatCard(t *testing.T) {
 		t.Fatalf("dismiss on the Asks page: %d", rec.Code)
 	}
 	log := w.chatLog()
-	if c := chatCardOf(log, answered.ID); !strings.Contains(c, `data-chat-ask-state="answered"`) || !strings.Contains(c, "answered: "+tAskKeepHeld) ||
+	if c := chatCardOf(log, answered.ID); !strings.Contains(c, `data-chat-ask-state="answered"`) || !strings.Contains(c, ">You answered") || !strings.Contains(c, tAskKeepHeld) ||
 		strings.Contains(c, `name="option"`) {
 		t.Errorf("the card answered elsewhere does not read answered, without buttons\n%.1500s", c)
 	}
@@ -261,5 +262,105 @@ func TestAnotherOwnersOfficerAsksNeverAppear(t *testing.T) {
 	}
 	if strings.Contains(log, theirs) || chatCardOf(log, other.ID) != "" {
 		t.Errorf("user 2's officer ask is drawn in user 1's chat\n%.2000s", log)
+	}
+}
+
+// TestTheChatDrawsAskTextAsWritten (audit round 1): a question, an answer
+// and the officer's summary with an em dash, a curly apostrophe, an emoji and
+// a line break read as written — never spelled out as \u{…} escapes or a
+// literal backslash-n. RED at 5816b10, which drew them through
+// textscreen.VisibleEscape.
+func TestTheChatDrawsAskTextAsWritten(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	const (
+		question = `Post it today \u2014 or hold?\nI\u2019ll draft it \ud83d\ude80`
+		option   = `Yes \u2014 today \ud83d\ude80`
+		summary  = `Posted it \u2014 at noon.\nThat\u2019s done \ud83d\ude80`
+	)
+	item, _, err := w.store.Enqueue(w.ctx, 1, builtin.NewItem{Officer: builtinOfficerID, Kind: "plugin.plan", SubjectKey: "plan-text-1"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	si := strconv.FormatInt(item, 10)
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
+		t.Fatalf("claim: %s", out)
+	}
+	if out := w.call(officers.ToolAskPerson, `{"item_id":"`+si+`","to":"owner","question":"`+question+`","options":["`+option+`","Hold"]}`); isToolErr(out) {
+		t.Fatalf("ask: %s", out)
+	}
+	asks := officerAsks(t, w.srv)
+	if len(asks) != 1 {
+		t.Fatalf("asks: %+v", asks)
+	}
+	a := asks[0]
+	if rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {a.Options[0]}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("answer: %d", rec.Code)
+	}
+	w.srv.SweepOfficerAttention(context.Background())
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
+		t.Fatalf("claim after the answer: %s", out)
+	}
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
+		t.Fatalf("complete: %s", out)
+	}
+	log := w.chatLog()
+	card := chatCardOf(log, a.ID)
+	work := log[strings.Index(log, `data-chat-work="`+si+`"`):]
+	for name, part := range map[string]string{"the card": card, "the work line": work} {
+		if strings.Contains(part, `\u{`) || strings.Contains(part, `\n`) {
+			t.Errorf("%s spells its text out as escapes\n%.2000s", name, part)
+		}
+	}
+	for _, want := range []string{"Post it today \u2014 or hold?", "I\u2019ll draft it \U0001F680", "Yes \u2014 today \U0001F680"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("the card does not read %q as written\n%.2000s", want, card)
+		}
+	}
+	for _, want := range []string{"Posted it \u2014 at noon.", "That\u2019s done \U0001F680"} {
+		if !strings.Contains(work, want) {
+			t.Errorf("the work line does not read %q as written\n%.2000s", want, work)
+		}
+	}
+}
+
+// TestALapsedClaimIsNotWorkingOnIt (audit round 1): an item claimed after
+// the answer whose lease then ran out (still `claimed`: nothing has taken it
+// again) reads as stopped, not "Working on it…", and is not marked for the
+// fast re-read; the same item under a live lease is. And the fast re-read
+// itself never runs on a hidden tab. RED at 5816b10 (a lapsed claim read
+// "Working on it…" and fast-polled; the 3 s trigger had no hidden guard).
+func TestALapsedClaimIsNotWorkingOnIt(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	item, a := w.askOnItem("plan-lapse-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
+	si := strconv.FormatInt(item, 10)
+	if rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("answer: %d", rec.Code)
+	}
+	w.srv.SweepOfficerAttention(context.Background())
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
+		t.Fatalf("claim after the answer: %s", out)
+	}
+	head := func() string {
+		log := w.chatLog()
+		i := strings.Index(log, `data-chat-work="`+si+`"`)
+		if i < 0 {
+			t.Fatalf("no work line for the item\n%.2000s", log)
+		}
+		return log[i : i+strings.Index(log[i:], "</div></div>")]
+	}
+	// CONTROL: under its live lease it is being worked, fast re-read.
+	if h := head(); !strings.Contains(h, `data-chat-work-state="working"`) || !strings.Contains(h, "data-chat-working") {
+		t.Fatalf("CONTROL: the live claim does not read as worked, live\n%s", h)
+	}
+	if _, err := w.f.pool.Exec(authz.System(context.Background()), `UPDATE officer_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1 AND status = 'claimed'`, item); err != nil {
+		t.Fatal(err)
+	}
+	h := head()
+	if strings.Contains(h, "Working on it") || strings.Contains(h, "data-chat-working") || !strings.Contains(h, `data-chat-work-state="stalled"`) {
+		t.Errorf("a lapsed claim reads as being worked, or fast re-reads\n%s", h)
+	}
+	page := html.UnescapeString(chatSection(w.officerPage()))
+	if !strings.Contains(page, "every 3s [document.visibilityState==='visible' && !this.closest('[hidden]')") {
+		t.Errorf("the 3 s re-read runs on a hidden tab\n%.1500s", page)
 	}
 }

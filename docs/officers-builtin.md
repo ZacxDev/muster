@@ -523,7 +523,9 @@ also draws, in time order among the messages:
   buttons go. A question it withdrew, or one nobody answered in time, says so.
 - **What it does after your answer**, one short line per item: *Your answer
   is on its way to it…* and *…picking this back up…* until it takes the item
-  again, *Working on it…* while it works it, then how it ended — *It
+  again, *Working on it…* while it works it (only while it really holds the
+  item: one that stopped partway and has not taken it back up — a spent daily
+  budget can hold it off — says so instead), then how it ended — *It
   finished this.*, *It finished: nothing more to do.* or *It handed this back
   to you.* — with its own summary; or *It filed a draft for you to approve*,
   with a link to Needs you. A new question on the same item is the next card.

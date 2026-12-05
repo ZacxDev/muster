@@ -14,7 +14,6 @@ import (
 	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -66,6 +65,8 @@ const (
 	// item still reads as "picking it back up" (live); after it, plainly
 	// "not picked up yet", with no fast re-read.
 	operatorChatPickUpLive = 10 * time.Minute
+	// operatorChatAsksRead bounds the Attention reads of one refresh.
+	operatorChatAsksRead = 40
 )
 
 // chatTrailRow is one row of the officer's queue work in the chat: at is
@@ -87,6 +88,11 @@ func officerChatReturn(sc officerScope, id string) string {
 
 // officerChatTrail is the rows of scope sc's officer's asks the viewer may
 // read, and what followed each item's answered asks, oldest first.
+//
+// What one refresh costs: one read of the items (0215's index), one
+// Attention read per ask (at most operatorChatAsksRead), ONE read of where
+// they were all asked (askOrigins), and one agent read per distinct session
+// link (chatLinks).
 func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer string, uid int64, now time.Time) []chatTrailRow {
 	if s.officerStore == nil || s.ext.Attention == nil {
 		return nil
@@ -96,13 +102,21 @@ func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer 
 		s.logger.Printf("officers: read %s's asks for user %d's chat: %v", officer, uid, err)
 		return nil
 	}
-	back := officerChatReturn(sc, officer)
-	first := s.officerFirstInstance(sc.Owner, officer)
-	var rows []chatTrailRow
+	type itemAsks struct {
+		it    builtin.ChatAskItem
+		shown []attention.Ask
+		asked []time.Time
+	}
+	var all []itemAsks
+	var every []attention.Ask
+	reads := 0
 	for _, it := range items {
-		var shown []attention.Ask
-		var asked []time.Time
+		ia := itemAsks{it: it}
 		for _, e := range it.Asks {
+			if reads >= operatorChatAsksRead {
+				break
+			}
+			reads++
 			a, err := s.ext.Attention.Get(ctx, e.AskID)
 			switch {
 			case errors.Is(err, attention.ErrNotFound):
@@ -120,19 +134,27 @@ func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer 
 			if at.IsZero() {
 				at = a.CreatedAt
 			}
-			shown, asked = append(shown, a), append(asked, at)
+			ia.shown, ia.asked = append(ia.shown, a), append(ia.asked, at)
 		}
-		if len(shown) == 0 {
-			continue
+		if len(ia.shown) > 0 {
+			all = append(all, ia)
+			every = append(every, ia.shown...)
 		}
-		origins := s.askOrigins(ctx, sc.Owner, shown)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	origins := s.askOrigins(ctx, sc.Owner, every)
+	links := chatLinks{s: s, ctx: ctx, sc: sc, officer: officer, first: s.officerFirstInstance(sc.Owner, officer), seen: map[string]string{}}
+	back := officerChatReturn(sc, officer)
+	var rows []chatTrailRow
+	for _, ia := range all {
 		open := false
 		var after time.Time
-		for i, a := range shown {
-			link := showSessionHTML(s.officerOriginHref(ctx, sc, officer, origins[a.ID], first), false)
-			rows = append(rows, chatTrailRow{at: asked[i], html: s.chatAskCardHTML(ctx, sc, a, back, uid, link)})
-			if asked[i].After(after) {
-				after = asked[i]
+		for i, a := range ia.shown {
+			rows = append(rows, chatTrailRow{at: ia.asked[i], html: s.chatAskCardHTML(ctx, sc, a, back, uid, links.of(origins[a.ID], ""))})
+			if ia.asked[i].After(after) {
+				after = ia.asked[i]
 			}
 			if a.Status == attention.Open {
 				open = true
@@ -144,12 +166,39 @@ func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer 
 		if open {
 			continue
 		}
-		if row, ok := s.chatWorkRow(ctx, sc, officer, it, after.Add(time.Microsecond), now, first); ok {
+		if row, ok := s.chatWorkRow(sc, officer, ia.it, after.Add(time.Microsecond), now, links); ok {
 			rows = append(rows, row)
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.Before(rows[j].at) })
 	return rows
+}
+
+// chatLinks draws a row's "Show session" (officerOriginHref), each distinct
+// one read once per refresh.
+type chatLinks struct {
+	s       *Server
+	ctx     context.Context
+	sc      officerScope
+	officer string
+	// first is the officer's first instance: the session a row with no
+	// recorded origin and no holder opens.
+	first string
+	seen  map[string]string
+}
+
+// of is the "Show session" of origin o, else of instance (else first).
+func (l chatLinks) of(o itemorigin.Origin, instance string) string {
+	if instance == "" {
+		instance = l.first
+	}
+	key := strconv.FormatInt(o.AgentID, 10) + "/" + strconv.FormatInt(o.SessionID, 10) + "/" + strconv.FormatInt(o.MessageID, 10) + "/" + instance
+	if h, ok := l.seen[key]; ok {
+		return h
+	}
+	h := showSessionHTML(l.s.officerOriginHref(l.ctx, l.sc, l.officer, o, instance), false)
+	l.seen[key] = h
+	return h
 }
 
 // chatAskCardHTML is ask a's card: the question, and — open, single choice —
@@ -171,7 +220,10 @@ func (s *Server) chatAskCardHTML(ctx context.Context, sc officerScope, a attenti
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" data-chat-ask="` + id + `" data-chat-ask-state="` + state + `">`)
 	b.WriteString(`<span class="text-xs font-semibold text-fg2">It asks you</span>`)
-	b.WriteString(`<p class="break-words text-sm text-fg" data-chat-ask-question>` + esc(textscreen.VisibleEscape(a.Question)) + `</p>`)
+	// THE ask text renderer every other ask surface draws with (askTextHTML:
+	// an em dash, an apostrophe, an emoji and a line break read as written; a
+	// hidden character flagged in place).
+	b.WriteString(`<div class="whitespace-pre-wrap break-words text-sm text-fg" data-chat-ask-question>` + askTextHTML(a.Question) + `</div>`)
 	full := `<a href="` + esc(askPagePath(a.ID)) + `" class="text-sm text-fg underline underline-offset-2" data-chat-ask-open>Open the question</a>`
 	switch state {
 	case "open":
@@ -202,8 +254,8 @@ func (s *Server) chatAskCardHTML(ctx context.Context, sc officerScope, a attenti
 		if a.AnsweredVia.Via == attention.ViaDevice {
 			from = " from a phone"
 		}
-		b.WriteString(`<p class="break-words text-sm text-fg" data-chat-ask-answer>` + esc(who) + ` answered` + from + `: ` + esc(textscreen.VisibleEscape(a.Answer)) +
-			`<span class="text-xs text-fg2">` + when + `</span></p>`)
+		b.WriteString(`<div class="flex flex-col gap-1" data-chat-ask-answer><span class="text-xs font-semibold text-fg2" data-chat-ask-answerer>` + esc(who) + ` answered` + from + when + `</span>` +
+			`<div class="whitespace-pre-wrap break-words text-sm text-fg" data-chat-ask-answer-text>` + askTextHTML(a.Answer) + `</div></div>`)
 	case "expired":
 		b.WriteString(`<p class="text-sm text-fg2" data-chat-ask-settled>No answer came in time, so it handed this to you.</p>`)
 	default:
@@ -230,13 +282,9 @@ func (s *Server) chatAskAnswerer(ctx context.Context, sc officerScope, a attenti
 // chatWorkRow is what the officer did with item it after its asks settled
 // (the newest at settled): picked back up, being worked, waiting on a draft
 // it filed, or finished. ok false when there is nothing to say.
-func (s *Server) chatWorkRow(ctx context.Context, sc officerScope, officer string, it builtin.ChatAskItem, settled, now time.Time, first string) (chatTrailRow, bool) {
+func (s *Server) chatWorkRow(sc officerScope, officer string, it builtin.ChatAskItem, settled, now time.Time, links chatLinks) (chatTrailRow, bool) {
 	esc := html.EscapeString
-	instance := it.ClaimedBy
-	if instance == "" {
-		instance = first
-	}
-	link := showSessionHTML(s.officerOriginHref(ctx, sc, officer, itemorigin.Origin{}, instance), false)
+	link := links.of(itemorigin.Origin{}, it.ClaimedBy)
 	live := now.Sub(settled) < operatorChatPickUpLive
 	at := settled
 	var state, title, detail string
@@ -246,7 +294,15 @@ func (s *Server) chatWorkRow(ctx context.Context, sc officerScope, officer strin
 		if it.ClaimedAt != nil && it.ClaimedAt.After(at) {
 			at = *it.ClaimedAt
 		}
-		state, title, working = "working", "Working on it…", true
+		// 🔴 ONLY A LIVE LEASE IS "WORKING" (ChatAskItem.Live, the store's one
+		// rule): a lapsed claim stays `claimed` until something takes it again,
+		// which a spent budget can hold off for hours — never a fast re-read
+		// for it, and never "Working on it…".
+		if it.Live(now) {
+			state, title, working = "working", "Working on it…", true
+		} else {
+			state, title = "stalled", "It stopped before finishing this and has not picked it back up yet."
+		}
 	case officers.StatusOpen:
 		if live {
 			state, title, working = "picking-up", "Your answer is with it. It is picking this back up…", true
@@ -284,7 +340,7 @@ func (s *Server) chatWorkRow(ctx context.Context, sc officerScope, officer strin
 			state, title = "done", "It finished this."
 		}
 		if it.Summary != "" {
-			detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-chat-work-summary>` + esc(textscreen.VisibleEscape(it.Summary)) + `</p>`
+			detail = `<div class="whitespace-pre-wrap break-words text-sm text-fg2" data-chat-work-summary>` + askTextHTML(it.Summary) + `</div>`
 		}
 	default:
 		return chatTrailRow{}, false
@@ -311,15 +367,17 @@ func sepFor(href string) string {
 }
 
 // chatInserts places rows among msgs (the chat's messages, oldest first, as
-// read: chatLinesOf keeps their order) by time: each row before the first
-// message at or after it that is a person's or the officer's TEXT — never
-// between a tool call and what followed it in the same turn — or after the
-// last. rows must be oldest first.
+// read: chatLinesOf keeps their order) by time, BETWEEN TURNS ONLY: each row
+// before the first message at or after it that STARTS a turn (the person's or
+// their chief's message, chatTurnStart), or after the last — never inside a
+// turn, between its tool calls, their results and its closing words. A row
+// whose moment fell mid-turn is drawn after that whole turn. rows must be
+// oldest first.
 func chatInserts(msgs []agents.ChatMessage, rows []chatTrailRow) []ui.ChatInsert {
 	out := make([]ui.ChatInsert, 0, len(rows))
 	i := 0
 	for _, r := range rows {
-		for i < len(msgs) && (msgs[i].CreatedAt.Before(r.at) || !chatTextRow(msgs[i])) {
+		for i < len(msgs) && (msgs[i].CreatedAt.Before(r.at) || !chatTurnStart(msgs[i])) {
 			i++
 		}
 		out = append(out, ui.ChatInsert{Before: i, HTML: r.html})
@@ -327,5 +385,7 @@ func chatInserts(msgs []agents.ChatMessage, rows []chatTrailRow) []ui.ChatInsert
 	return out
 }
 
-// chatTextRow reports whether m is a text message (a turn's words).
-func chatTextRow(m agents.ChatMessage) bool { return m.Kind == "" || m.Kind == "text" }
+// chatTurnStart reports whether m starts a turn: a user text message.
+func chatTurnStart(m agents.ChatMessage) bool {
+	return m.Role == "user" && (m.Kind == "" || m.Kind == "text")
+}
