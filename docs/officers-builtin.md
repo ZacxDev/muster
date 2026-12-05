@@ -862,8 +862,13 @@ officer may hand it to its owner's **chief**:
   raises the owner's existing [approval card](chief.md) ("Approve and start"
   / "Don't start", with everything that would start). **Nothing starts until
   the owner taps it**; "Don't start" leaves the task on the board. When the
-  task is unclear it puts it to the owner instead (`task_route_attention`).
-  The chief's own `agent_dispatch` needs the owner's opt-in
+  task is unclear it puts it to the owner instead (`task_route_attention`):
+  that **releases the hand-off** — the officer is queued a
+  `task.handoff.not_started` item saying the chief asked its owner instead,
+  the released hand-off no longer counts toward its 3 a day, and the officer
+  may hand the task off again, naming a target this time (a targeted
+  hand-off's task routed to the owner keeps its row: its card is the owner's
+  to answer). The chief's own `agent_dispatch` needs the owner's opt-in
   (`MUSTER_CHIEF_DISPATCH_OWNERS`) as always; the start it raises on an
   officer's task counts in the [officer lane](#the-officer-lane-its-own-caps),
   not the chief's caps.
