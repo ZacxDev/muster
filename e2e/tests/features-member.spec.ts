@@ -102,6 +102,14 @@ test('a member reads plain rows, is told to ask their admin, and is sent no setu
   await Promise.all([page.waitForURL(landedHome(browserURL)), page.click('button[type=submit]')]);
 
   await page.goto(browserURL + '/account/features');
+  // What is off is grouped under a disclosure that starts shut (On first,
+  // open); opening it shows every row in it.
+  const offGroup = page.locator('#features-off');
+  await expect(offGroup).not.toHaveAttribute('open', /.*/);
+  await expect(row(page, 'dictation')).toBeHidden();
+  await expect(row(page, 'mirror')).toBeVisible();
+  await offGroup.locator('summary').click();
+  await expect(offGroup).toHaveAttribute('open', /.*/);
   await expect(row(page, 'dictation')).toBeVisible();
   await shot(page, 'features-member-list', true);
   const words = await pageWords(page);

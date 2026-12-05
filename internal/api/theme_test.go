@@ -390,7 +390,7 @@ func TestANonCompliantAccentIsRefusedAtSave(t *testing.T) {
 		t.Fatalf("a refused theme was written (%d writes)", mem.writeCount())
 	}
 	rec = putTheme(h, who{cookie: cookie, htmx: true}, "brass", "#3a2f6b")
-	const redirect = "/account?theme_error=theme_contrast&theme_try_preset=brass&theme_try_accent=%233a2f6b#theme"
+	const redirect = "/account/appearance?theme_error=theme_contrast&theme_try_preset=brass&theme_try_accent=%233a2f6b#theme"
 	if got := rec.Header().Get("HX-Redirect"); got != redirect {
 		t.Errorf("htmx refusal redirect = %q, want %q", got, redirect)
 	}
@@ -405,13 +405,13 @@ func TestANonCompliantAccentIsRefusedAtSave(t *testing.T) {
 	// Tried values that do not parse, or do not fail, draw no list and none of
 	// the query's text.
 	for _, q := range []string{"theme_try_accent=%3Cb%3Ezzq", "theme_try_preset=zzq", "theme_try_accent=%237fd0ff"} {
-		p := get(h, "/account?theme_error=theme_contrast&"+q, cookie, true).Body.String()
+		p := get(h, "/account/appearance?theme_error=theme_contrast&"+q, cookie, true).Body.String()
 		if strings.Contains(p, `data-testid="theme-failures"`) || strings.Contains(p, "zzq") {
 			t.Errorf("?%s: a failure list, or the query's text, was drawn", q)
 		}
 	}
 	// An unknown code draws the generic sentence, never the query's text.
-	if page := get(h, "/account?theme_error=%3Cb%3Ezzq%3C/b%3E", cookie, true).Body.String(); !strings.Contains(page, "The theme could not be saved.") || strings.Contains(page, "zzq") {
+	if page := get(h, "/account/appearance?theme_error=%3Cb%3Ezzq%3C/b%3E", cookie, true).Body.String(); !strings.Contains(page, "The theme could not be saved.") || strings.Contains(page, "zzq") {
 		t.Error("an unknown refusal code is not answered with the generic sentence, or the query's text is drawn")
 	}
 	for _, c := range []struct{ preset, accent, code string }{
@@ -499,20 +499,21 @@ func TestASavedThemeReachesTheInstanceDocumentAndThePages(t *testing.T) {
 }
 
 // TestTheAdminsAccountPageHasTheThemeSectionAndALivePreview: the section and
-// its form are an admin's only; each preset option carries its resolved
+// its form are an admin's only (on Server appearance, which refuses a member;
+// a member's Account has none); each preset option carries its resolved
 // accent, label and focus channels for the browser preview (harbor's, pinned
 // here as literals), and the preview script derives a typed accent with
 // theme.Derive's own factors. There is no server preview route any more.
 func TestTheAdminsAccountPageHasTheThemeSectionAndALivePreview(t *testing.T) {
 	_, h, _, cookie := themeServer(t)
-	admin := get(h, "/account", cookie, true).Body.String()
+	admin := get(h, appearancePath, cookie, true).Body.String()
 	for _, want := range []string{
 		`data-testid="theme"`, `hx-put="` + ThemePath + `"`, `data-testid="theme-preview"`,
 		`<option value="harbor" data-accent="110 176 245" data-on-accent="14 23 32" data-focus="154 200 248">`,
 		"var DARKEN = 0.87, LIGHTEN = 0.3;",
 	} {
 		if !strings.Contains(admin, want) {
-			t.Errorf("the admin's Account page lacks %s", want)
+			t.Errorf("the admin's Server appearance page lacks %s", want)
 		}
 	}
 	if strings.Contains(admin, "/api/instance/theme/preview") {
@@ -521,14 +522,16 @@ func TestTheAdminsAccountPageHasTheThemeSectionAndALivePreview(t *testing.T) {
 	if rec := get(h, "/api/instance/theme/preview?preset=harbor", cookie, false); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET /api/instance/theme/preview: %d, want it gone", rec.Code)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/account", nil)
-	req.AddCookie(cookie)
-	req.Header.Set(testMemberHeader, "2")
-	req.Header.Set("Sec-Fetch-Dest", "document")
-	req.Header.Set("Sec-Fetch-Mode", "navigate")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `data-testid="theme"`) {
-		t.Errorf("a member's Account page (%d) has the theme section", rec.Code)
+	for path, want := range map[string]int{"/account": http.StatusOK, appearancePath: http.StatusForbidden} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(cookie)
+		req.Header.Set(testMemberHeader, "2")
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want || strings.Contains(rec.Body.String(), `data-testid="theme"`) {
+			t.Errorf("a member's %s (%d, want %d) has the theme section", path, rec.Code, want)
+		}
 	}
 }

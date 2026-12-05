@@ -166,7 +166,7 @@ func TestTheBrandingFormHasTheWordmarkCheckbox(t *testing.T) {
 	admin := who{cookie: cookie}
 	ticked := func(when string, want bool) {
 		t.Helper()
-		box, hiddenFirst := wordmarkBox(t, get(h, "/account", cookie, true).Body.String())
+		box, hiddenFirst := wordmarkBox(t, get(h, "/account/appearance", cookie, true).Body.String())
 		if !hiddenFirst {
 			t.Fatalf("%s: the hidden logo_shows_name=false does not come before the checkbox", when)
 		}
@@ -456,7 +456,7 @@ func TestAnAppIconBecomesEveryIconAndRollsTheETag(t *testing.T) {
 		}
 	}
 	linksAt(iconETag)
-	if page := get(h, "/account", cookie, true).Body.String(); !strings.Contains(page, `id="branding-icon-remove" hx-delete="`+BrandingIconPath+`"`) {
+	if page := get(h, "/account/appearance", cookie, true).Body.String(); !strings.Contains(page, `id="branding-icon-remove" hx-delete="`+BrandingIconPath+`"`) {
 		t.Error("the Account page has no Remove app icon button")
 	}
 
@@ -470,7 +470,7 @@ func TestAnAppIconBecomesEveryIconAndRollsTheETag(t *testing.T) {
 		t.Fatal("a refused removal removed the app icon")
 	}
 	rec := brandingDo(h, http.MethodDelete, BrandingIconPath, nil, "", who{cookie: cookie, htmx: true})
-	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account?branding=icon_removed#branding" {
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account/appearance?branding=icon_removed#branding" {
 		t.Fatalf("remove: %d HX-Redirect %q", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
 	if mem.b.ETag != logoETag {
@@ -483,7 +483,7 @@ func TestAnAppIconBecomesEveryIconAndRollsTheETag(t *testing.T) {
 		}
 	}
 	linksAt(logoETag)
-	if page := get(h, "/account", cookie, true).Body.String(); strings.Contains(page, `id="branding-icon-remove"`) {
+	if page := get(h, "/account/appearance", cookie, true).Body.String(); strings.Contains(page, `id="branding-icon-remove"`) {
 		t.Error("the Remove app icon button is still drawn with no app icon")
 	}
 }

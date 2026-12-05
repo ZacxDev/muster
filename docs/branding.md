@@ -27,7 +27,7 @@ set, none of muster's favicons is linked.
 
 ## Setting it
 
-Open **Account** as an admin. The **Server name and logo** section has:
+Open **Account → Server appearance** as an admin. The **Server name and logo** section has:
 
 - **Display name**: optional, up to 64 characters. Surrounding spaces are
   trimmed. Control characters, text-direction controls and invisible
@@ -53,7 +53,8 @@ Open **Account** as an admin. The **Server name and logo** section has:
   are made from the logo again.
 
 The section shows the current logo and the app icon. A member's
-Account page has no such section, and the routes refuse a member.
+Account page has no link to Server appearance, the page refuses them, and
+the routes refuse a member.
 
 The **Theme** section below it sets the server's colours: a preset or an
 accent colour of the admin's own, checked for contrast before it is saved
@@ -161,7 +162,7 @@ The file refusals above apply to the app icon too, with the same codes.
 |---|---|---|
 | `GET /api/instance` | anyone | The [instance document](#the-instance-document). `Cache-Control: public, max-age=300`. No CORS header: another site's script cannot read it. |
 | `GET /brand/logo.png`, `/brand/icon-192.png`, `/brand/icon-512.png` | anyone | The images, cached by URL (below). 404 when no logo is set. No CORS header. Another muster's pages draw `/brand/icon-192.png`, unversioned, as the web app's [server switcher](push.md#several-servers-the-server-switcher) logo. |
-| `PUT /api/instance/branding` | an admin's browser session | `multipart/form-data`, each part optional: `logo` (a file), `app_icon` (a file), `name` (empty clears it) and `logo_shows_name` (`true` or `false`). At least one must be sent. A part left out leaves that setting as it is. `logo_shows_name` may be sent more than once, and the last value counts: the Account page sends a hidden `false` before the checkbox, so an unticked box (which a browser does not send) still saves `false`. Answers with the instance document. |
+| `PUT /api/instance/branding` | an admin's browser session | `multipart/form-data`, each part optional: `logo` (a file), `app_icon` (a file), `name` (empty clears it) and `logo_shows_name` (`true` or `false`). At least one must be sent. A part left out leaves that setting as it is. `logo_shows_name` may be sent more than once, and the last value counts: the Server appearance page sends a hidden `false` before the checkbox, so an unticked box (which a browser does not send) still saves `false`. Answers with the instance document. |
 | `DELETE /api/instance/branding/logo` | an admin's browser session | Removes the logo and the app icon, and keeps the name. Answers with the instance document. |
 | `DELETE /api/instance/branding/app-icon` | an admin's browser session | Removes the app icon: the icons are made from the logo again. Answers with the instance document. |
 

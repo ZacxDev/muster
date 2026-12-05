@@ -29,7 +29,7 @@ func TestAStoredNameTheRuleNowRefusesDoesNotBlockTheSave(t *testing.T) {
 	seedStoredName(mem, storedLRMName)
 	body, ct := brandingForm(t, map[string]string{"name": storedLRMName, logoShowsNameField: "true"}, "", "", nil)
 	rec := brandingDo(h, http.MethodPut, BrandingPath, body, ct, who{cookie: cookie, htmx: true})
-	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account?branding=saved#branding" {
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account/appearance?branding=saved#branding" {
 		t.Fatalf("save with the stored name: %d HX-Redirect %q %s", rec.Code, rec.Header().Get("HX-Redirect"), truncate(rec.Body.String(), 300))
 	}
 	mem.mu.Lock()
@@ -68,7 +68,7 @@ func TestAChangedNameWithARefusedCharacterSaysWhichOne(t *testing.T) {
 	}
 	// A character the rule allows, and junk, draw no code point.
 	for _, q := range []string{"41", "zz", "110000"} {
-		page := get(h, "/account?branding_error=name_control&branding_char="+q, cookie, true).Body.String()
+		page := get(h, "/account/appearance?branding_error=name_control&branding_char="+q, cookie, true).Body.String()
 		if strings.Contains(page, branding.ErrNameControl.Msg+" (U+") {
 			t.Errorf("branding_char=%s drew a code point", q)
 		}

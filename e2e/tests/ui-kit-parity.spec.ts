@@ -107,12 +107,17 @@ for (const [name, viewport] of [
       });
       expect(up.status(), await up.text()).toBe(200);
 
-      // muster's own, on the Account page.
+      // muster's own, on the Account page — and, for the branding form's
+      // controls, on Server appearance (one link from Account), in a second tab
+      // of the same size so both stay open for the comparison.
       await page.goto(origin + '/account');
+      const appearance = await context.newPage();
+      await appearance.setViewportSize(viewport);
+      await appearance.goto(origin + '/account/appearance');
       const own = {
         primary: page.locator('form[action="/logout"] button[type="submit"]').first(),
-        secondary: page.locator('#branding-reset'),
-        input: page.locator('#branding-name'),
+        secondary: appearance.locator('#branding-reset'),
+        input: appearance.locator('#branding-name'),
         card: page.locator('main section.rounded-2xl').first(),
         // The sidebar's Search button (`h-11 w-11 rounded-lg text-muted`). On a
         // phone the sidebar is off screen, not removed: the button is laid out
@@ -158,6 +163,7 @@ for (const [name, viewport] of [
       const del = await page.request.delete(origin + '/api/instance/branding/logo', { headers: { Origin: origin } });
       expect(del.status()).toBe(200);
       await kit.close();
+      await appearance.close();
     });
   });
 }

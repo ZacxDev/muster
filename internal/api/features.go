@@ -386,12 +386,58 @@ func (s *Server) handleFeaturesPage(w http.ResponseWriter, r *http.Request) {
 			` off · ` + strconv.Itoa(n[features.Misconfigured]) + ` ` + needSetup(n[features.Misconfigured]) + `</p>`)
 	}
 	b.WriteString(`</section>`)
-	for _, f := range s.features.All() {
-		b.WriteString(featureRow(f, admin))
-	}
+	b.WriteString(featureGroups(s.features.All(), admin))
 	b.WriteString(`<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
 	b.WriteString(`<script>` + ui.FeaturesSheetJS + `</script>`)
 	s.writeNavDocument(w, r, http.StatusOK, "Features", ui.NavFeatures, false, b.String())
+}
+
+// THE ROWS IN GROUPS (the UI audit: ~45 identical cards made an 8,700px
+// phone page). What needs setup first, open — it is the one thing on the page
+// to act on; then what is on, open; then what is off, in a disclosure that
+// starts shut ("Off (N)"). Collapse only: every row is still in the document,
+// each ⓘ sheet with it, and FeaturesSheetJS opens the disclosure a link names
+// a row inside of (FeatureHref), so every "how to turn it on" hint still lands
+// on its open sheet.
+
+// FeaturesOffGroupID is the Off group's disclosure.
+const FeaturesOffGroupID = "features-off"
+
+// featureGroups is the page's rows, grouped by state; a group with no row is
+// not drawn.
+func featureGroups(all []features.Feature, admin bool) string {
+	var setup, on, off strings.Builder
+	var nSetup, nOn, nOff int
+	for _, f := range all {
+		switch f.State {
+		case features.Misconfigured:
+			setup.WriteString(featureRow(f, admin))
+			nSetup++
+		case features.On:
+			on.WriteString(featureRow(f, admin))
+			nOn++
+		default:
+			off.WriteString(featureRow(f, admin))
+			nOff++
+		}
+	}
+	group := func(id, heading string, n int, rows string) string {
+		if n == 0 {
+			return ""
+		}
+		return `<section id="` + id + `" data-features-group="` + id + `" aria-labelledby="` + id + `-heading" class="flex flex-col gap-3">
+<h2 id="` + id + `-heading" class="` + ui.GroupHeadingClass + `">` + heading + ` <span class="tabular-nums">(` + strconv.Itoa(n) + `)</span></h2>` + rows + `</section>`
+	}
+	var b strings.Builder
+	b.WriteString(group("features-setup", "Needs setup", nSetup, setup.String()))
+	b.WriteString(group("features-on", "On", nOn, on.String()))
+	if nOff > 0 {
+		b.WriteString(`<details id="` + FeaturesOffGroupID + `" data-features-group="` + FeaturesOffGroupID + `" class="` + ui.GroupDisclosureClass + `">
+<summary class="` + ui.GroupSummaryClass + `">` + ui.GroupChevron +
+			`<h2 id="` + FeaturesOffGroupID + `-heading" class="text-xs font-medium uppercase tracking-wide">Off <span class="tabular-nums" data-features-off-count>(` + strconv.Itoa(nOff) + `)</span></h2></summary>
+<div class="mt-3 flex flex-col gap-3">` + off.String() + `</div></details>`)
+	}
+	return b.String()
 }
 
 // featureAskAdmin is a member's next step for a feature in state st that is
@@ -442,11 +488,11 @@ func featureRow(f features.Feature, admin bool) string {
 	var b strings.Builder
 	b.WriteString(`<section id="` + e(f.ID) + `" data-feature="` + e(f.ID) + `" data-state="` + e(string(f.State)) +
 		`" class="flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">`)
-	b.WriteString(`<div class="flex items-center gap-2"><h2 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">` + e(name))
+	b.WriteString(`<div class="flex items-center gap-2"><h3 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">` + e(name))
 	if f.Core {
 		b.WriteString(` <span class="text-xs font-normal text-muted">built in</span>`)
 	}
-	b.WriteString(`</h2><span data-feature-state class="shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ` +
+	b.WriteString(`</h3><span data-feature-state class="shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ` +
 		featureStateTone(f.State) + `">` + featureStateLabel(f.State) + `</span>`)
 	b.WriteString(ui.InfoSheetHTML(featureSheet(f, name, admin)))
 	b.WriteString(`</div>`)

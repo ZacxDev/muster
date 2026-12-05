@@ -267,7 +267,7 @@ func (s *Server) registerAccountRoutes(mux Mux) {
 // extra (at most one) adds to the sentence. Its Sheet, when given, is an ⓘ
 // beside it: where the exact detail (a setting, a variable) goes, never in the
 // sentence itself. Its Action, when given, is the notice's one way on, a link
-// under it.
+// under it; a signed-in reader's notice with none gets "Back to account".
 //
 // 🔴 renderNotice stays the ONE function that writes a notice: the document
 // ledger (TestEveryAPIDocumentIsNavOrNamedBare) names it, so a variant that
@@ -277,6 +277,16 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 	var act noticeAction
 	if len(extra) > 0 {
 		sheet, act = extra[0].Sheet, extra[0].Action
+	}
+	p, ok := authz.From(r.Context())
+	inApp := ok && p.Via == authz.ViaSession
+	// 🔴 NO DEAD END INSIDE THE APP: a notice drawn for a signed-in reader that
+	// names no way on of its own gets one — back to Account (noticeBackToAccount)
+	// — so every refusal, failure and "not available" page says where to go
+	// next. A signed-out reader's notice is left as its caller wrote it: every
+	// link inside the app answers them with the sign-in form.
+	if inApp && act.Href == "" {
+		act = noticeBackToAccount
 	}
 	line := `<p class="text-sm text-fg2">` + html.EscapeString(body) + `</p>`
 	if sheet.ID != "" {
@@ -291,7 +301,7 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 <h1 class="text-balance text-base font-semibold text-fg">` + html.EscapeString(heading) + `</h1>
 ` + line + `
 </section>`
-	if p, ok := authz.From(r.Context()); ok && p.Via == authz.ViaSession {
+	if inApp {
 		s.writeNavDocument(w, r, code, heading, "", false, inner)
 		return
 	}
@@ -303,6 +313,13 @@ type noticeExtra struct {
 	Sheet  ui.InfoSheet
 	Action noticeAction
 }
+
+// noticeBackToAccount is a signed-in reader's notice's way on when its caller
+// names none (renderNotice).
+var noticeBackToAccount = noticeAction{ID: NoticeBackToAccountID, Href: accountPath, Text: "Back to account"}
+
+// NoticeBackToAccountID is that link's id.
+const NoticeBackToAccountID = "notice-back-account"
 
 // noticeAction is a notice's one way on: a plain same-origin link (no script,
 // so the pages' CSP has nothing to allow). The zero value draws none.
@@ -624,6 +641,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+passkeysLink+`
 <a href="/account/credentials" id="account-credentials" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+CredentialsTitle+`</a>
 <a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features</a>
+`+s.accountAppearanceLink(r)+`
 <p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted" id="account-advanced">Advanced</p>
 <a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
@@ -634,9 +652,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+s.accountPagesSection(r)+`
 `+s.accountJobsSection(r)+`
 `+s.accountChiefSection(r)+`
-`+s.accountSuggestSection(r)+`
-`+s.accountBrandingSection(r)+`
-`+s.accountThemeSection(r)+`</div>`)
+`+s.accountSuggestSection(r)+`</div>`)
 }
 
 // resetSignalNode is, on the page a reset that REMOVED passkeys lands on, the

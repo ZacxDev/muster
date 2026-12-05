@@ -301,6 +301,8 @@ var isolationClasses = map[string]routeClass{
 	"DELETE /api/instance/branding/app-icon": classAdminOnly,
 	// The server's theme's save (theme.go, requireAdminRole).
 	"PUT /api/instance/theme": classAdminOnly,
+	// The page those two are set on (appearance.go, requireAdminRole).
+	"GET /account/appearance": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.

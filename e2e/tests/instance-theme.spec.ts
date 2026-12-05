@@ -8,7 +8,7 @@ import { dsn, instanceThemePort, repoRoot, versionA } from '../lib/env';
 // THE SERVER'S THEME (internal/api/theme.go; docs/ui-kit.md#the-theme), in a
 // real browser against a real muster-server, at a phone's size and a desktop's.
 //
-// The admin (password mode: the operator) picks an accent on Account → Theme.
+// The admin (password mode: the operator) picks an accent on Account → Server appearance → Theme.
 // The live preview (drawn in the browser) shows it before anything is saved;
 // an unreadable accent is refused at save, and the page names the failing
 // pairs; a readable one is saved, and muster's OWN pages then draw it — the
@@ -42,7 +42,7 @@ const rootAccent = (page: Page) =>
 const signOut = (page: Page) => page.locator('form[action="/logout"] button[type="submit"]').first();
 
 async function saveTheme(page: Page, preset: string, accent: string, expectUrl: string) {
-  await page.goto(origin + '/account#theme');
+  await page.goto(origin + '/account/appearance#theme');
   await page.selectOption('#theme-preset', preset);
   await page.fill('#theme-accent', accent);
   await Promise.all([page.waitForURL(origin + expectUrl), page.click('#theme-save')]);
@@ -75,6 +75,8 @@ for (const [name, viewport] of [
       expect(await rootAccent(page)).toBe('228 181 86');
       await expect(signOut(page)).toHaveCSS('background-color', BRASS_RGB);
 
+      // The theme is set on Server appearance (one link from Account).
+      await page.goto(origin + '/account/appearance');
       const section = page.locator('[data-testid="theme"]');
       await expect(section).toBeVisible();
       const preview = section.locator('[data-testid="theme-preview"]');
@@ -87,7 +89,7 @@ for (const [name, viewport] of [
       // …and the save refuses it, naming the failing pairs on the page, with
       // nothing changed.
       await saveTheme(page, 'brass', '#3A2F6B',
-        '/account?theme_error=theme_contrast&theme_try_preset=brass&theme_try_accent=%233A2F6B#theme');
+        '/account/appearance?theme_error=theme_contrast&theme_try_preset=brass&theme_try_accent=%233A2F6B#theme');
       await expect(section.getByText('too hard to read')).toBeVisible();
       await expect(section.locator('[data-testid="theme-failures"]').getByText('accent #3A2F6B on bg', { exact: false })).toBeVisible();
       await expect(page.locator('link[data-theme-css]')).toHaveCount(0);
@@ -97,9 +99,9 @@ for (const [name, viewport] of [
       await expect(preview).toHaveAttribute('data-accent', ACCENT);
       await expect(preview.locator('.mu-btn--primary')).toHaveCSS('background-color', ACCENT_RGB);
       // The page itself has not changed yet.
-      await expect(signOut(page)).toHaveCSS('background-color', BRASS_RGB);
+      await expect(page.locator('#branding-save')).toHaveCSS('background-color', BRASS_RGB);
 
-      await saveTheme(page, 'brass', ACCENT, '/account?theme=saved#theme');
+      await saveTheme(page, 'brass', ACCENT, '/account/appearance?theme=saved#theme');
       await expect(section.getByText('Theme saved.')).toBeVisible();
 
       // muster's own pages now draw it: the board and the Account page.
@@ -113,9 +115,10 @@ for (const [name, viewport] of [
       expect(instance.theme.accent).toBe(ACCENT);
 
       // Back to the default preset: nothing linked, brass again.
-      await saveTheme(page, 'brass', '', '/account?theme=saved#theme');
+      await saveTheme(page, 'brass', '', '/account/appearance?theme=saved#theme');
       await expect(page.locator('link[data-theme-css]')).toHaveCount(0);
       expect(await rootAccent(page)).toBe('228 181 86');
+      await page.goto(origin + '/account');
       await expect(signOut(page)).toHaveCSS('background-color', BRASS_RGB);
     });
   });

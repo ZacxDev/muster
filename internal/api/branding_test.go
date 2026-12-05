@@ -335,24 +335,24 @@ func pngHeaderOnly(w, h uint32) []byte {
 func TestTheHtmxFormIsSentBackToTheAccountPage(t *testing.T) {
 	_, h, _, cookie := brandingServer(t)
 	rec := putLogo(t, h, who{cookie: cookie, htmx: true}, "Team Example", testLogoPNG(t, 24, 12))
-	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account?branding=saved#branding" {
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account/appearance?branding=saved#branding" {
 		t.Fatalf("save: %d HX-Redirect %q", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
 	body, ct := brandingForm(t, nil, "x.png", "image/png", []byte("<svg/>"))
 	rec = brandingDo(h, http.MethodPut, BrandingPath, body, ct, who{cookie: cookie, htmx: true})
-	if rec.Code != http.StatusUnsupportedMediaType || rec.Header().Get("HX-Redirect") != "/account?branding_error=svg_refused#branding" {
+	if rec.Code != http.StatusUnsupportedMediaType || rec.Header().Get("HX-Redirect") != "/account/appearance?branding_error=svg_refused#branding" {
 		t.Fatalf("refusal: %d HX-Redirect %q", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
-	page := get(h, "/account?branding_error=svg_refused", cookie, true).Body.String()
+	page := get(h, "/account/appearance?branding_error=svg_refused", cookie, true).Body.String()
 	if !strings.Contains(page, branding.ErrSVG.Msg) {
 		t.Error("the Account page does not say why the upload was refused")
 	}
-	page = get(h, "/account?branding_error=%3Cscript%3Ealert(1)%3C/script%3E", cookie, true).Body.String()
+	page = get(h, "/account/appearance?branding_error=%3Cscript%3Ealert(1)%3C/script%3E", cookie, true).Body.String()
 	if strings.Contains(page, "<script>alert(1)") || !strings.Contains(page, "The branding could not be saved.") {
 		t.Error("an unknown code must draw the generic sentence and never the query")
 	}
 	rec = brandingDo(h, http.MethodDelete, BrandingLogoPath, nil, "", who{cookie: cookie, htmx: true})
-	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account?branding=reset#branding" {
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/account/appearance?branding=reset#branding" {
 		t.Fatalf("reset: %d HX-Redirect %q", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
 }
@@ -549,28 +549,38 @@ func TestTheFaviconAPageLinksIsServed(t *testing.T) {
 }
 
 // TestOnlyAnAdminsAccountPageHasTheBrandingSection: the section, its form and
-// its reset button are on the admin's Account page and not on a member's.
+// its reset button are on the admin's Server appearance page (one link from
+// Account); a member is refused that page and their Account carries neither
+// the link nor the section.
 func TestOnlyAnAdminsAccountPageHasTheBrandingSection(t *testing.T) {
 	_, h, _, cookie := brandingServer(t)
 	putLogo(t, h, who{cookie: cookie}, "", testLogoPNG(t, 24, 12))
-	admin := get(h, "/account", cookie, true).Body.String()
+	admin := get(h, appearancePath, cookie, true).Body.String()
 	for _, want := range []string{`data-testid="branding"`, BrandingSectionHeading, `hx-put="/api/instance/branding"`, `id="branding-reset"`, `data-testid="branding-preview"`} {
 		if !strings.Contains(admin, want) {
-			t.Errorf("the admin's Account page lacks %s", want)
+			t.Errorf("the admin's Server appearance page lacks %s", want)
 		}
 	}
-	req := httptest.NewRequest(http.MethodGet, "/account", nil)
-	req.AddCookie(cookie)
-	req.Header.Set(testMemberHeader, "2")
-	req.Header.Set("Sec-Fetch-Dest", "document")
-	req.Header.Set("Sec-Fetch-Mode", "navigate")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	member := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(cookie)
+		req.Header.Set(testMemberHeader, "2")
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := member("/account")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("CONTROL: the member's Account page: %d", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), BrandingSectionHeading) || strings.Contains(rec.Body.String(), "/api/instance/branding") {
-		t.Error("a member's Account page has the branding section")
+	if strings.Contains(rec.Body.String(), BrandingSectionHeading) || strings.Contains(rec.Body.String(), "/api/instance/branding") ||
+		strings.Contains(rec.Body.String(), `href="`+appearancePath+`"`) {
+		t.Error("a member's Account page has the branding section, or the link to it")
+	}
+	if rec := member(appearancePath); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), BrandingSectionHeading) {
+		t.Errorf("a member's GET %s: %d (want 403 with no branding section)", appearancePath, rec.Code)
 	}
 }
 

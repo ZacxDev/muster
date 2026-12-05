@@ -20,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
+	g "maragu.dev/gomponents"
 )
 
 // ---------------------------------------------------------------------------
@@ -585,9 +586,12 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 	if v.notice != "" {
 		b.WriteString(`<p class="text-sm font-semibold text-fg" role="status" id="hosts-notice">` + html.EscapeString(v.notice) + `</p>`)
 	}
-	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Hosts</h1>
-<p class="text-sm text-fg2">Add a machine whose tmux windows should show in muster as yours. It gets its own key; it joins with <code>` +
-		html.EscapeString(joinCmd) + `</code>, which shows a code to type below.</p></section>`)
+	// The page's one <h1> is the first card's: the asking machine's while one
+	// is shown (it is what the person came back to decide), else Add a machine.
+	addHeading := "h1"
+	if v.attempt != nil {
+		addHeading = "h2"
+	}
 	if v.attempt != nil {
 		a := v.attempt
 		left := a.Expires.Sub(s.now()).Round(time.Minute)
@@ -598,7 +602,7 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 		if agent == "" {
 			agent = "(none given)"
 		}
-		b.WriteString(`<section class="` + adminCard + `" id="host-join-card"><h2 class="text-base font-semibold text-fg">A machine asks to join your muster</h2>
+		b.WriteString(`<section class="` + adminCard + `" id="host-join-card"><h1 class="text-base font-semibold text-fg">A machine asks to join your muster</h1>
 <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
 <dt class="text-fg2">Asking from</dt><dd class="text-fg" id="host-join-ip">` + html.EscapeString(a.IP) + `</dd>
 <dt class="text-fg2">You are at</dt><dd class="text-fg" id="host-join-you">` + html.EscapeString(clientIP(r)) + `</dd>
@@ -615,12 +619,51 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 <form method="POST" action="` + accountHostsDenyPath + `" id="host-join-deny"><input type="hidden" name="code" value="` + html.EscapeString(v.code) + `">
 <button type="submit" class="` + adminQuiet + `">Deny</button></form></section>`)
 	}
+	// ONE card, in plain steps (the operator rule: no command, address or
+	// variable in the top layer). The exact command, and the installer's way,
+	// are behind the step's ⓘ (HostJoinCommandSheet).
 	b.WriteString(`<form method="POST" action="` + accountHostsAddPath + `" class="` + adminCard + `" id="host-join-add">
-<h2 class="text-base font-semibold text-fg">Add a machine</h2>
-<p class="text-sm text-fg2">On the machine, run <code>` + html.EscapeString(joinCmd) + `</code> (or install.sh with MUSTER_JOIN_URL). Type the code it shows.</p>
+<` + addHeading + ` class="text-base font-semibold text-fg">Add a machine</` + addHeading + `>
+<p class="text-sm text-fg2" id="host-join-intro">` + HostJoinIntro + `</p>
+<ol class="` + ui.StepsClass + `" id="host-join-steps">
+<li><div class="flex items-center gap-1"><span>` + HostJoinStepRun + `</span>` + ui.InfoSheetHTML(HostJoinCommandSheet(joinCmd)) + `</div></li>
+<li>` + HostJoinStepType + `</li>
+</ol>
 <label for="host-join-code" class="text-sm font-medium text-fg">The code the machine shows</label>
 <input id="host-join-code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" class="` + adminInput + `">
 <button type="submit" class="` + adminButton + `">Continue</button></form>`)
 	b.WriteString(s.stepUpFormsHTML(r, HostJoinStepUpWhy()))
 	s.writeNavDocument(w, r, status, "Hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+}
+
+// Account → Hosts' "Add a machine" card, in plain steps (the operator rule:
+// muster's top layer carries no command, address or variable). Its tests pin
+// them as literals.
+const (
+	// HostJoinIntro is the card's one sentence of what adding a machine does.
+	HostJoinIntro = "Connect one of your computers so its sessions show in muster as yours. It gets a key of its own."
+	// HostJoinStepRun is the first step; its ⓘ holds the exact command.
+	HostJoinStepRun = "On that computer, run muster's join command."
+	// HostJoinStepType is the second step.
+	HostJoinStepType = "It shows a code. Type that code below."
+	// HostJoinInstallerNote is the command sheet's other way: the installer,
+	// which joins and keeps the key as a service.
+	HostJoinInstallerNote = "Or run muster's installer on that computer with MUSTER_JOIN_URL set to this server's address: it joins the same way and keeps the key for its host service."
+)
+
+// HostJoinCommandSheetID is the ⓘ that holds the join command.
+const HostJoinCommandSheetID = "host-join-command"
+
+// HostJoinCommandSheet is the "Add a machine" step's ⓘ: the exact command
+// (joinCmd, copied whole) and the installer's way. Never withheld: the page
+// is an admin's only (requireHostsOwner).
+func HostJoinCommandSheet(joinCmd string) ui.InfoSheet {
+	return ui.InfoSheet{
+		ID:      HostJoinCommandSheetID,
+		Label:   "The join command",
+		Heading: "The join command",
+		Lead:    "Run this in a terminal on the computer you are adding:",
+		Code:    joinCmd,
+		Extra:   g.Raw(`<p class="text-sm text-fg2" data-host-join-installer>` + html.EscapeString(HostJoinInstallerNote) + `</p>`),
+	}
 }

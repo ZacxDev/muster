@@ -425,6 +425,8 @@ var routeVias = map[authz.Via][]string{
 		"DELETE /api/instance/branding/app-icon",
 		// The server's theme's save (theme.go): requireAdminRole, like the branding.
 		"PUT /api/instance/theme",
+		// …and the page they are set on (appearance.go): requireAdminRole.
+		"GET /account/appearance",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",

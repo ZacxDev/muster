@@ -9,11 +9,34 @@ import (
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
+	g "maragu.dev/gomponents"
 )
 
 // SuggestOffNeedsKey is the Suggested replies section's line when the server
 // has no OpenRouter key: what is missing, never the variable's name.
 const SuggestOffNeedsKey = "Off — needs an OpenRouter key on the server."
+
+// SuggestLead is the Suggested replies section's one plain line. It keeps
+// the one fact a person must know before turning them on — what is sent, and
+// on whose key — in words; the rest is in its ⓘ (SuggestHowItWorks).
+const SuggestLead = "Reply ideas above the message box when a session hands back to you. A tap fills the box and never sends; making them sends the conversation to an AI service on your key."
+
+// SuggestHowItWorks is the ⓘ sheet's lead: the whole of how it works.
+const SuggestHowItWorks = "When a mirrored Claude Code session hands control back, up to three AI-suggested replies appear above the message box. " +
+	"A tap fills the box and never sends. Generating them sends your messages, the session's focus and the end of the conversation to OpenRouter on your key."
+
+// SuggestDetailsSheetID is the section's ⓘ.
+const SuggestDetailsSheetID = "suggest-details"
+
+// suggestDetailsSheet is the section's ⓘ: how suggested replies work, and
+// the caller's counts (suggestUsageReadout) under it when they were read.
+func suggestDetailsSheet(usage string) ui.InfoSheet {
+	sh := ui.InfoSheet{ID: SuggestDetailsSheetID, Label: "How suggested replies work", Heading: "Suggested replies", Lead: SuggestHowItWorks}
+	if usage != "" {
+		sh.Extra = g.Raw(`<p class="text-sm font-medium text-fg">Your counts</p>` + usage)
+	}
+	return sh
+}
 
 // accountSuggestSection is the Account page's "Suggested replies" section:
 // the caller's own toggle (POST /account/suggest, back to this page), saying
@@ -25,10 +48,14 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 	if eng == nil {
 		return ""
 	}
-	head := `<section id="suggest" data-testid="suggest-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	// ONE plain line in the top layer; how it works and the caller's counts
+	// are behind its ⓘ (suggestDetailsSheet).
+	head := func(usage string) string {
+		return `<section id="suggest" data-testid="suggest-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Suggested replies</h2>
-<p class="text-sm text-fg2">When a mirrored Claude Code session hands control back, up to three AI-suggested replies appear above the message box. A tap fills the box and never sends. Generating them sends your messages, the session's focus and the end of the conversation to OpenRouter on your key.</p>
+<div class="flex items-center gap-1"><p class="text-sm text-fg2" id="suggest-lead">` + SuggestLead + `</p>` + ui.InfoSheetHTML(suggestDetailsSheet(usage)) + `</div>
 `
+	}
 	saved := ""
 	if r.URL.Query().Get("suggest") == "saved" {
 		saved = `<p role="status" class="text-sm font-semibold text-fg">Saved.</p>
@@ -48,7 +75,7 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 `
 	}
 	if eng.Off {
-		return head + state("server-off", "Off for everyone on this server (MUSTER_SUGGEST=off).") + `</section>`
+		return head("") + state("server-off", "Off for everyone on this server (MUSTER_SUGGEST=off).") + `</section>`
 	}
 	// 🔴 "On." WITH NO KEY BEHIND IT WAS A FALSE STATE: the engine records "no
 	// OpenRouter key" and makes no call. The registry (internal/cmd/server
@@ -67,7 +94,7 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 		if !admin {
 			words += " Your admin can turn them on."
 		}
-		return head + `<div class="flex items-center gap-1">` + state("off-needs-key", html.EscapeString(words)) +
+		return head("") + `<div class="flex items-center gap-1">` + state("off-needs-key", html.EscapeString(words)) +
 			ui.InfoSheetHTML(ui.SetupSheet("suggest-setup", "What suggested replies need", "What the server reports:", f.Reason, admin)) + `</div>
 ` + link + `</section>`
 	}
@@ -75,20 +102,20 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 	usage := s.suggestUsageReadout(r, owner)
 	outcome := eng.Enabled(r.Context(), owner)
 	if eng.Prefs == nil && outcome == suggest.OutcomeUserOff {
-		return head + state("off", "Off for everyone: this server has no database, so there is no per-user switch here. MUSTER_SUGGEST=on turns them on for everyone.") + usage + `</section>`
+		return head(usage) + state("off", "Off for everyone: this server has no database, so there is no per-user switch here. MUSTER_SUGGEST=on turns them on for everyone.") + `</section>`
 	}
 	if eng.Prefs == nil && outcome != suggest.OutcomePaused {
-		return head + state("on", "On for everyone (MUSTER_SUGGEST=on). This server has no database, so it cannot be turned off per user here.") + usage + `</section>`
+		return head(usage) + state("on", "On for everyone (MUSTER_SUGGEST=on). This server has no database, so it cannot be turned off per user here.") + `</section>`
 	}
 	switch outcome {
 	case suggest.OutcomeUserOff:
-		return head + saved + state("off", "Off. They stay off until you turn them on.") + usage + form(true, "Turn suggested replies on") + `</section>`
+		return head(usage) + saved + state("off", "Off. They stay off until you turn them on.") + form(true, "Turn suggested replies on") + `</section>`
 	case suggest.OutcomePaused:
-		return head + saved + state("paused", "Paused: after "+strconv.Itoa(suggest.AutoPauseMinShown)+" sets were shown, fewer than "+
+		return head(usage) + saved + state("paused", "Paused: after "+strconv.Itoa(suggest.AutoPauseMinShown)+" sets were shown, fewer than "+
 			strconv.Itoa(suggest.AutoPauseRatePercent)+"% of them were tapped. Turning them back on starts the count over.") +
-			usage + form(true, "Turn suggested replies back on") + `</section>`
+			form(true, "Turn suggested replies back on") + `</section>`
 	}
-	return head + saved + state("on", "On.") + usage + form(false, "Turn suggested replies off") + `</section>`
+	return head(usage) + saved + state("on", "On.") + form(false, "Turn suggested replies off") + `</section>`
 }
 
 // suggestUsageReadout is the caller's counts as one short list; "" when they

@@ -344,10 +344,10 @@ func stripSheets(markup string) string {
 // icon names no favicon, pixel count or file format.
 func TestTheBrandingSectionSaysItInWords(t *testing.T) {
 	_, h, _, cookie := brandingServer(t)
-	admin := get(h, "/account", cookie, true).Body.String()
+	admin := get(h, "/account/appearance", cookie, true).Body.String()
 	i := strings.Index(admin, `data-testid="branding"`)
 	if i < 0 {
-		t.Fatal("CONTROL: no branding section on the admin's Account page")
+		t.Fatal("CONTROL: no branding section on the admin's Server appearance page")
 	}
 	sec := admin[i:]
 	sec = sec[:strings.Index(sec, "</section>")]
