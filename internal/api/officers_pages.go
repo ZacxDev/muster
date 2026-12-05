@@ -723,21 +723,9 @@ func hostReasonWords(reason string) string {
 	return "can't start officers"
 }
 
-// autoWords is what "auto" picks now, in words: the wizard's.
-func autoWords(opts runtimeOptions) string {
-	switch opts.Auto.Runtime {
-	case officers.RuntimePod:
-		return "in a pod"
-	case officers.RuntimeHost:
-		return "on " + opts.Auto.Host + ", as a Claude Code window"
-	}
-	// What auto found is the pod and host lines' own reasons together, so
-	// they are not repeated here.
-	return "nowhere yet: neither a pod nor one of your machines is available here"
-}
-
 // autoPlainWords is what "auto" picks now, as the list's "Where officers can
-// run here" says it: no pod, no window (F055). The wizard keeps autoWords.
+// run here" and the form's "Let muster choose" say it: no pod, no window
+// (F055; UI audit B4 brought the form to these words too).
 func autoPlainWords(opts runtimeOptions) string {
 	switch opts.Auto.Runtime {
 	case officers.RuntimePod:
@@ -1338,8 +1326,18 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	}
 	b.WriteString(`<label for="officer-name" class="text-sm font-medium text-fg">Name</label>
 <input id="officer-name" name="name" required maxlength="80" value="` + esc(f.Name) + `" class="` + adminInput + `" placeholder="e.g. Release notes"` + describedBy(errs, "name") + `>` + fieldErrNode(errs, "name"))
+	// THE EDIT FORM'S ADVANCED (UI audit B4): its id, the repository it works
+	// in and what it may ask for or read are technical, so on the edit form
+	// they fold under one Advanced at its end (advanced, below), open only
+	// when one of them needs another look. The wizard keeps them in their
+	// steps: each step is one screen there.
+	var adv strings.Builder
+	advOpen := false
+	for _, k := range []string{"id", "repo", "connectors", "read_repos"} {
+		advOpen = advOpen || errs[k] != ""
+	}
 	if fp.edit {
-		b.WriteString(`<p class="text-xs text-fg2">Id <code>` + esc(fp.id) + `</code> (it never changes).</p>`)
+		adv.WriteString(`<p class="text-xs text-fg2">Its id: <code>` + esc(fp.id) + `</code> (it never changes).</p>`)
 	} else {
 		b.WriteString(`<details class="text-sm"` + map[bool]string{true: " open", false: ""}[errs["id"] != "" || f.ID != ""] + `><summary class="cursor-pointer text-fg2">Its id (made from the name)</summary>
 <label for="officer-id" class="mt-2 block text-sm font-medium text-fg">Id: <span class="font-normal text-fg2">two parts, lowercase, like <code>release-notes:main</code></span></label>
@@ -1355,9 +1353,14 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	if fp.edit {
 		b.WriteString(officerModelPickerHTML(f, errs))
 	}
-	b.WriteString(`<label for="officer-repo" class="text-sm font-medium text-fg">Repository <span class="font-normal text-fg2">(optional)</span></label>
-<p class="text-xs text-fg2">owner/name of a repository it works in. Without one, each instance starts in an empty scratch directory of its own.</p>
-<input id="officer-repo" name="repo" value="` + esc(f.Repo) + `" class="` + adminInput + `" placeholder="example-org/example-repo"` + describedBy(errs, "repo") + `>` + fieldErrNode(errs, "repo"))
+	repo := `<label for="officer-repo" class="text-sm font-medium text-fg">Repository <span class="font-normal text-fg2">(optional)</span></label>
+<p class="text-xs text-fg2">The code it works in, as owner/name. Without one, each copy starts in an empty folder of its own.</p>
+<input id="officer-repo" name="repo" value="` + esc(f.Repo) + `" class="` + adminInput + `" placeholder="example-org/example-repo"` + describedBy(errs, "repo") + `>` + fieldErrNode(errs, "repo")
+	if fp.edit {
+		adv.WriteString(repo)
+	} else {
+		b.WriteString(repo)
+	}
 	b.WriteString(`</fieldset>`)
 	// 4. when
 	if !fp.edit {
@@ -1384,14 +1387,19 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 		}
 		b.WriteString(`<label class="flex items-start gap-2"><input type="checkbox" name="cap" value="` + c.Key + `"` + checkedIf(on) + ` class="mt-1"><span class="text-sm text-fg">` + esc(c.Label) + `</span></label>`)
 		if c.Key == builtin.CapSessionMinder {
-			b.WriteString(`<p class="pl-6 text-xs text-fg2" data-minder-note>Only one session minder is used per owner (the first by id), and it has no effect on a team's officers.</p>`)
+			b.WriteString(`<p class="pl-6 text-xs text-fg2" data-minder-note>Only one session minder is used per owner, and it has no effect on a team's officers.</p>`)
 		}
 	}
 	b.WriteString(fieldErrNode(errs, "cap"))
-	b.WriteString(`<label for="officer-connectors" class="text-sm font-medium text-fg">Connectors it may ask for <span class="font-normal text-fg2">(optional; you approve each request)</span></label>
-<input id="officer-connectors" name="connectors" value="` + esc(f.Connectors) + `" class="` + adminInput + `" placeholder="connector names, comma-separated"` + describedBy(errs, "connectors") + `>` + fieldErrNode(errs, "connectors"))
-	b.WriteString(`<label for="officer-read-repos" class="text-sm font-medium text-fg">Public repositories it reads <span class="font-normal text-fg2">(optional; pods only)</span></label>
-<input id="officer-read-repos" name="read_repos" value="` + esc(f.ReadRepos) + `" class="` + adminInput + `" placeholder="example-org/docs"` + describedBy(errs, "read_repos") + `>` + fieldErrNode(errs, "read_repos"))
+	reach := `<label for="officer-connectors" class="text-sm font-medium text-fg">Connectors it may ask for <span class="font-normal text-fg2">(optional; you approve each request)</span></label>
+<input id="officer-connectors" name="connectors" value="` + esc(f.Connectors) + `" class="` + adminInput + `" placeholder="connector names, comma-separated"` + describedBy(errs, "connectors") + `>` + fieldErrNode(errs, "connectors") +
+		`<label for="officer-read-repos" class="text-sm font-medium text-fg">Public repositories it reads <span class="font-normal text-fg2">(optional; on muster's servers only)</span></label>
+<input id="officer-read-repos" name="read_repos" value="` + esc(f.ReadRepos) + `" class="` + adminInput + `" placeholder="example-org/docs"` + describedBy(errs, "read_repos") + `>` + fieldErrNode(errs, "read_repos")
+	if fp.edit {
+		adv.WriteString(reach)
+	} else {
+		b.WriteString(reach)
+	}
 	b.WriteString(`<fieldset class="flex flex-col gap-2" id="officer-escalate"><legend class="text-sm font-medium text-fg">Who else is asked when it escalates</legend>`)
 	if fp.sc.Team {
 		b.WriteString(`<p class="text-xs text-fg2">Its escalations are the team's.</p>`)
@@ -1415,6 +1423,14 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	b.WriteString(fieldErrNode(errs, "escalate_to") + `</fieldset>`)
 	b.WriteString(`<p class="rounded-lg bg-st-warning-bg px-3 py-2 text-sm text-st-warning-fg" id="host-risk" data-host-risk>` + esc(hostRiskLine) + `</p>`)
 	b.WriteString(`</fieldset>`)
+	if fp.edit {
+		open := ""
+		if advOpen {
+			open = " open"
+		}
+		b.WriteString(`<details class="flex flex-col gap-3" id="officer-advanced"` + open + `><summary class="min-h-[44px] cursor-pointer py-2 text-sm font-semibold text-fg">Advanced</summary>
+<div class="flex flex-col gap-3">` + adv.String() + `</div></details>`)
+	}
 	// 6. review
 	section(6, wizardSteps[5])
 	if !fp.edit {
@@ -1426,13 +1442,17 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	}
 	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="mode" value="shadow"` + checkedIf(mode == "shadow") + ` class="mt-1"><span class="flex flex-col"><span class="text-sm font-semibold text-fg">Trial run</span><span class="text-xs text-fg2">It works its queue, and its escalations are recorded but ask nobody. Watch it, then switch it Live.</span></span></label>
 <label class="flex items-start gap-2"><input type="radio" name="mode" value="live"` + checkedIf(mode == "live") + ` class="mt-1"><span class="flex flex-col"><span class="text-sm font-semibold text-fg">Live</span><span class="text-xs text-fg2">Its escalations ask you (and whoever you chose) at once.</span></span></label>`)
-	submit := "Create officer"
+	// CANCEL ENDS A LONG FORM (UI audit B21): the edit form is one long page,
+	// so beside Save a quiet Cancel goes back to the officer, unsaved. The
+	// wizard has its own Back, step by step.
+	submit, cancel := "Create officer", ""
 	if fp.edit {
 		submit = "Save"
+		cancel = `<a href="` + esc(officerHref(fp.sc, fp.id, "")) + `" class="` + adminQuiet + ` inline-flex items-center" id="officer-cancel">Cancel</a>`
 	}
 	b.WriteString(`</fieldset>
 <div class="flex flex-wrap gap-2" id="wizard-nav"><button type="button" class="` + adminQuiet + `" data-wizard-back hidden>Back</button><button type="button" class="` + adminButton + `" data-wizard-next hidden>Next</button>
-<button type="submit" class="` + adminButton + `" id="officer-submit">` + submit + `</button></div></form></section>`)
+<button type="submit" class="` + adminButton + `" id="officer-submit">` + submit + `</button>` + cancel + `</div></form></section>`)
 	if !fp.edit {
 		b.WriteString(wizardScript)
 	}
@@ -1455,15 +1475,15 @@ func (s *Server) runtimeChoices(fp formPage) string {
 		runtime = officers.RuntimeAuto
 	}
 	var b strings.Builder
-	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="runtime" value="auto"` + checkedIf(runtime == officers.RuntimeAuto) + describedBy(fp.errs, "runtime") + ` class="mt-1" data-auto-runtime="` + esc(opts.Auto.Runtime) + `" data-label="` + esc("Let muster choose (right now: "+autoWords(opts)+")") + `">
-<span class="flex flex-col"><span class="text-sm font-semibold text-fg">Let muster choose <span class="font-normal text-fg2">(recommended)</span></span><span class="text-xs text-fg2" id="runtime-auto-now">Right now: ` + esc(autoWords(opts)) + `. A pod when this muster has the Kubernetes agent plane, else one of your machines that is ready.</span></span></label>`)
+	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="runtime" value="auto"` + checkedIf(runtime == officers.RuntimeAuto) + describedBy(fp.errs, "runtime") + ` class="mt-1" data-auto-runtime="` + esc(opts.Auto.Runtime) + `" data-label="` + esc("Let muster choose (right now: "+autoPlainWords(opts)+")") + `">
+<span class="flex flex-col"><span class="text-sm font-semibold text-fg">Let muster choose <span class="font-normal text-fg2">(recommended)</span></span><span class="text-xs text-fg2" id="runtime-auto-now">Right now: ` + esc(autoPlainWords(opts)) + `. On muster's own servers when it can, else one of your machines that is ready.</span></span></label>`)
 	podOff := ""
-	podWhy := "Each instance in its own locked-down pod."
+	podWhy := "Each copy runs in its own locked-down space."
 	if !opts.Pod.Available {
 		podOff, podWhy = " disabled", "Not available here: "+opts.Pod.Reason+"."
 	}
-	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="runtime" value="pod"` + checkedIf(runtime == officers.RuntimePod) + podOff + ` class="mt-1" data-label="In a pod">
-<span class="flex flex-col"><span class="text-sm font-semibold text-fg">In a pod</span><span class="text-xs text-fg2" id="runtime-pod-why">` + esc(podWhy) + `</span></span></label>`)
+	b.WriteString(`<label class="flex items-start gap-2"><input type="radio" name="runtime" value="pod"` + checkedIf(runtime == officers.RuntimePod) + podOff + ` class="mt-1" data-label="On muster's servers">
+<span class="flex flex-col"><span class="text-sm font-semibold text-fg">On muster's servers</span><span class="text-xs text-fg2" id="runtime-pod-why">` + esc(podWhy) + `</span></span></label>`)
 	// 🔴 THE CHOSEN MACHINE IS ALWAYS AN OPTION (round 0's 🟡). The hub lists
 	// only the hosts connected to THIS server now; a host officer whose machine
 	// is offline, or connected to another replica, is still on it. Its machine
@@ -1471,7 +1491,7 @@ func (s *Server) runtimeChoices(fp formPage) string {
 	// to another machine or to auto.
 	stored := runtime == officers.RuntimeHost && f.Host != "" && !slices.ContainsFunc(opts.Hosts, func(h hostOption) bool { return h.Host == f.Host })
 	hostOff := ""
-	hostWhy := "A Claude Code window on a machine of yours that muster mirrors."
+	hostWhy := "A Claude Code window on one of your connected computers."
 	switch {
 	case stored:
 		hostWhy = f.Host + " is not connected to this server now; it stays on it."
@@ -1493,19 +1513,30 @@ func (s *Server) runtimeChoices(fp formPage) string {
 				}
 			}
 		}
+		// AN OPTION IS THE MACHINE'S NAME (UI audit B20): "— not ready:
+		// <the host's own reason>" cut the option off mid-word. A machine
+		// that cannot take it says so in two words; why, under the picker in
+		// plain words, with the host's exact reason behind its ⓘ.
 		if stored {
-			b.WriteString(`<option value="` + esc(f.Host) + `" selected data-qualifies="false" data-offline>` + esc(f.Host+" — offline: not connected to this server now") + `</option>`)
+			b.WriteString(`<option value="` + esc(f.Host) + `" selected data-qualifies="false" data-offline>` + esc(f.Host+" (offline)") + `</option>`)
 		}
+		var why, exact []string
 		for _, h := range opts.Hosts {
 			label := h.Host
-			if h.Qualifies {
-				label += " — ready"
-			} else {
-				label += " — not ready: " + h.Reason
+			if !h.Qualifies {
+				label += " (not ready)"
+				why = append(why, h.Host+" "+hostReasonWords(h.Reason))
+				exact = append(exact, h.Host+" — not ready: "+h.Reason)
 			}
 			b.WriteString(`<option value="` + esc(h.Host) + `"` + map[bool]string{true: " selected", false: ""}[h.Host == picked] + ` data-qualifies="` + strconv.FormatBool(h.Qualifies) + `">` + esc(label) + `</option>`)
 		}
-		b.WriteString(`</select></div>`)
+		b.WriteString(`</select>`)
+		if len(why) > 0 {
+			b.WriteString(`<div class="flex items-start gap-1"><p class="min-w-0 flex-1 text-xs text-fg2" id="officer-host-not-ready">Not ready: ` + esc(strings.Join(why, "; ")) + `.</p>` +
+				ui.InfoSheetHTML(ui.InfoSheet{ID: "officer-host-why", Label: "Why a machine is not ready", Heading: "Not ready",
+					Lead: "What each machine reported:", Code: strings.Join(exact, "\n"), Multiline: true}) + `</div>`)
+		}
+		b.WriteString(`</div>`)
 	}
 	b.WriteString(fieldErrNode(fp.errs, "runtime") + fieldErrNode(fp.errs, "host"))
 	return b.String()

@@ -381,9 +381,9 @@ func TestTheWizardSaysWhereAnOfficerCanRunAndWhyNot(t *testing.T) {
 		notWant []string
 	}{
 		{"no agent plane, a host that cannot close", declRigOpts{hosts: []mirror.HostView{noClose}}, true,
-			[]string{"no agent provisioner that dispatches agents", hostOffOther + " — not ready: it does not close windows", "Right now: nowhere yet"}, []string{"Right now: in a pod"}},
+			[]string{"no agent provisioner that dispatches agents", hostOffOther + " — not ready: it does not close windows", "Right now: nowhere yet"}, []string{"Right now: on muster&#39;s own servers"}},
 		{"a provisioner", declRigOpts{pods: true}, false,
-			[]string{"Right now: in a pod", "no mirror hub"}, []string{"no agent provisioner"}},
+			[]string{"Right now: on muster&#39;s own servers", "no mirror hub"}, []string{"no agent provisioner"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newDeclRigOn(t, f, c.opts)
@@ -524,7 +524,7 @@ func TestATeamOfficerIsRefusedTheSessionMinderPermission(t *testing.T) {
 	team := strconv.FormatInt(declTeam, 10)
 
 	if body := r.page(t, 1, http.MethodGet, "/officers/new", nil).Body.String(); !strings.Contains(body,
-		"Only one session minder is used per owner (the first by id), and it has no effect on a team's officers.") {
+		"Only one session minder is used per owner, and it has no effect on a team's officers.") {
 		t.Errorf("the permissions step does not note one minder per owner and none on a team")
 	}
 

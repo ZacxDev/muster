@@ -79,11 +79,15 @@ wizard, one step at a time:
    changing it redraws the rest for that owner, keeping what was typed.
 3. **Where it runs** — *Let muster choose* (the default: a pod when this
    muster has the Kubernetes agent plane, else one of your machines that is
-   ready; what it picks right now is shown), *In a pod*, or *On one of my
-   machines* with a machine picker marking each *ready* or *not ready* and
-   why. A choice this install cannot take is disabled with its reason. A
-   repository is optional: without one, each instance starts in an empty
-   scratch directory of its own.
+   ready; what it picks right now is shown), *On muster's servers* (a pod),
+   or *On one of my machines* with a machine picker listing each machine by
+   name, *(not ready)* after one that cannot take it — why in plain words
+   under the picker, the machine's exact reason behind its ⓘ. A choice this
+   install cannot take is disabled with its reason. A repository is optional:
+   without one, each instance starts in an empty scratch directory of its
+   own. On the edit form the id, the repository, the connectors and the
+   public repositories fold under one *Advanced* at the form's end, and
+   *Cancel* beside *Save* goes back to the officer unsaved.
 4. **When it works** — *On a schedule* (every hour; every day, weekdays or
    Mondays at 09:00 UTC; or your own five-field cron, UTC), or *Only when I
    give it work* (Run now, or an item a plugin or the CLI queues). One of the
