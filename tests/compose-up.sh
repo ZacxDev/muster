@@ -632,14 +632,14 @@ echo "ok   /readyz: 200"
 # (muster restart-loops, so `dc logs` writes one line per restart, and how many
 # it has to write is timing).
 login="$(curl -fsS "$base/login")" || fail "/login did not answer 200"
-grep -q 'Sign in to muster' <<<"$login" || fail "/login is not the sign-in page"
+grep -q '>Sign in</h1>' <<<"$login" || fail "/login is not the sign-in page"
 echo "ok   /login: sign-in page"
 
 # The browser listener, the one port the file publishes beyond loopback
 # (tests/compose_ports_test.py pins the ledger): it serves the sign-in page and
 # refuses a machine route with its marker, while the main port serves it.
 blogin="$(curl -fsS "http://127.0.0.1:$BPORT/login")" || fail "the browser listener's /login did not answer 200"
-grep -q 'Sign in to muster' <<<"$blogin" || fail "the browser listener's /login is not the sign-in page"
+grep -q '>Sign in</h1>' <<<"$blogin" || fail "the browser listener's /login is not the sign-in page"
 bready="$(curl -sS -w '\n%{http_code}' "http://127.0.0.1:$BPORT/readyz")"
 [ "$(tail -n 1 <<<"$bready")" = 403 ] && grep -q '"browser_listener_refused":true' <<<"$bready" ||
   fail "the browser listener's /readyz answered $(tr '\n' ' ' <<<"$bready"); want 403 with browser_listener_refused"

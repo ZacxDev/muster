@@ -53,7 +53,7 @@ var actsAsTeam = map[Via]bool{
 	ViaHostJob: false,
 	// Never a team.
 	ViaSession: false, ViaDevice: false, ViaToken: false, ViaHook: false, ViaService: false,
-	ViaRunner: false, ViaPageLink: false,
+	ViaRunner: false, ViaPageLink: false, ViaSessionLink: false,
 	ViaFocus: false,
 }
 

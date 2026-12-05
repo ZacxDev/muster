@@ -388,6 +388,12 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0211 (session_shares), when this schema has it; same reason as 0011.
+    IF to_regclass('public.session_shares') IS NOT NULL THEN
+        ALTER TABLE public.session_shares NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.session_shares DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.session_shares ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0208 (officer_task_handoffs), when this schema has it; same reason as 0011.
     IF to_regclass('public.officer_task_handoffs') IS NOT NULL THEN
         ALTER TABLE public.officer_task_handoffs NO FORCE ROW LEVEL SECURITY;

@@ -160,8 +160,12 @@ GET /s/{token}	csp1	pp2
 GET /s/{token}/assets/{asset}	csp1	pp2
 GET /s/{token}/content	csp1	pp2
 GET /send-queue	csp1	pp2
+GET /session-shares	csp1	pp2
 GET /sessions/tags	csp1	pp2
 GET /share	csp1	pp2
+GET /shared	csp1	pp2
+GET /shared/{id}	csp1	pp2
+GET /shared/{id}/asks	csp1	pp2
 GET /static/	csp1	pp2
 GET /sw.js	csp1	pp2
 GET /tasks	csp1	pp2
@@ -215,4 +219,8 @@ GET /ui/tasks/{id}/card	csp1	pp2
 GET /ui/tasks/{id}/edit	csp1	pp2
 GET /uploads/{id}/file	csp1	pp2
 GET /usage	csp1	pp2
+GET /w/{token}	csp1	pp2
+GET /w/{token}/subagent	csp1	pp2
+GET /w/{token}/terminal/ws	csp1	pp2
+GET /w/{token}/ws	csp1	pp2
 GET /{$}	csp1	pp2

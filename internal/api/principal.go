@@ -142,7 +142,7 @@ func (s *Server) principalFor(ctx context.Context, uid int64, via authz.Via) aut
 	if a.Team {
 		return teamActingPrincipal(uid, via)
 	}
-	return authz.Principal{UserID: uid, Role: a.Role, Via: via, Teams: a.Teams}
+	return authz.Principal{UserID: uid, Role: a.Role, Via: via, Teams: a.Teams, Guest: a.Guest}
 }
 
 // teamActingPrincipal is THE TEAM ACTING PRINCIPAL (team sharing phase 4,
@@ -237,6 +237,11 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, next http.Handler
 		s.logger.Printf("principal: refused a %s request for user %d: the account could not be read", p.Via, p.UserID)
 		w.Header().Set("Retry-After", "5")
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": AccountUnreadableRefusal})
+		return
+	}
+	// 🔴 A GUEST ACCOUNT IS SERVED guestRoutes AND NOTHING ELSE
+	// (session_guest.go), at every door: 404 for any other route.
+	if s.refuseGuestElsewhere(w, r, p) {
 		return
 	}
 	r = r.WithContext(authz.WithPrincipal(r.Context(), p))

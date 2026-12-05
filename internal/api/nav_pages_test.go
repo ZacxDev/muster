@@ -46,6 +46,7 @@ var apiNavWriters = []string{
 	"renderRulesPage",              // /rules (the chief's routing rules)
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
+	"renderSessionShares",          // /session-shares (one mirrored session's share links)
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
 	"handleMorningReport",          // /morning, /morning/{date} (the morning report)
@@ -68,7 +69,10 @@ var apiNavWriters = []string{
 // apiBareWriters are the functions that write through writeAuthDocument — no
 // navigation — and why each is bare.
 var apiBareWriters = map[string]string{
-	"renderLoginPage": "the password sign-in form: shown to someone who is not signed in",
+	"renderLoginPage":       "the password sign-in form: shown to someone who is not signed in",
+	"handleSessionLinkPage": "a full-access session link's join page: its reader has no account here yet, or is about to use the one they have",
+	"handleSharedJoin":      "the join page again, with what was wrong: no account yet",
+	"handleSharedList":      "a guest's list of the sessions shared with them: a guest has no navigation (guestRoutes)",
 	"beginOIDC": "single sign-on's continue page after a Link or Confirm POST: it only moves the browser to the " +
 		"provider, at once (a form POST may not redirect there under form-action 'self'); drawn keepSignedIn, so it " +
 		"purges nothing of the signed-in reader's",
@@ -414,6 +418,7 @@ var apiNavSecret = map[string]bool{
 	"renderRulesPage":              false, // the owner's rules: matches, actions, counts; no secret
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
+	"renderSessionShares":          true,  // shows a new session share link once: a bearer capability
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
 	"handleMorningReport":          false, // the owner's own questions, done and stuck lines, usage; no secret

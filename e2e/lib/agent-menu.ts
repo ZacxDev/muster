@@ -28,7 +28,7 @@ export const headerMenu = (page: Root) => page.locator('#agent-actions, #mv-menu
 
 // headerEntry is the menu's entry for one of the row's tools (its
 // data-header-entry), shown only while the menu is open.
-export const headerEntry = (page: Root, name: 'search' | 'new-chat' | 'chat-history' | 'worked-on' | 'index' | 'terminal') =>
+export const headerEntry = (page: Root, name: 'search' | 'new-chat' | 'chat-history' | 'worked-on' | 'index' | 'terminal' | 'share') =>
   headerMenu(page).locator(`[data-header-entry="${name}"]`);
 
 // openHeaderMenu opens the page's header ⋯ (a tap with touch, else a click)

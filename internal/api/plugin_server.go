@@ -86,6 +86,7 @@ var serverPluginRoutes = map[string]serverRoute{
 	"GET /plugin/v1/self":                                       {served: true, need: pluginCapAny},
 	"POST /plugin/v1/handoffs/redeem":                           {served: true, need: plugins.CapApp},
 	"POST /plugin/v1/owners/check":                              {served: true, need: pluginCapServer},
+	"POST /plugin/v1/shares/check":                              {},
 	"POST /plugin/v1/notify":                                    {served: true, actFor: true, need: plugins.CapApp},
 	"DELETE /plugin/v1/notify/{ref}":                            {served: true, actFor: true, need: plugins.CapApp},
 	"POST /plugin/v1/tasks":                                     {served: true, actFor: true, need: plugins.CapTasks},

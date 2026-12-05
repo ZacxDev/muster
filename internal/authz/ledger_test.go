@@ -261,6 +261,20 @@ var (
 		// request then acts as (authz.ViaPageLink). Only the link row is
 		// handed on.
 		"internal/pages.sys",
+		// A mirrored session's share links (migration 0211): a link's read of
+		// ONE live link by the sha256 of the presented token
+		// (sessionshare.PGStore.ByToken) — the link is the credential, and its
+		// row names the owner the request then acts as (authz.ViaSessionLink);
+		// and a link's end, recorded when muster saw its window close
+		// (PGStore.End: by id, the audit row the owner's).
+		"internal/sessionshare.sys",
+		// A session share's previews (migration 0213): the owner's live viewer
+		// plugins read, and a share hand-off minted ON the owner's plugin, for
+		// a holder who is not the owner (anonymous, or a guest who owns
+		// nothing) — after internal/api read the share live and as the owner's.
+		// Only the plugin rows and the code are handed on.
+		"internal/plugins.(*PGStore).MintShareHandoff",
+		"internal/plugins.(*PGStore).ViewerPluginsOf",
 		// The attention queue (migration 0023): the expiry sweep moves every
 		// owner's lapsed asks and hands each back with its owner, whose devices
 		// alone are then told (attention.PGStore.ExpireDue's one helper) — and,
@@ -524,6 +538,12 @@ var (
 		// person, read as that owner after the hub's nudge named them, through
 		// authz.ViaAttention.
 		"internal/api.(*Server).attentionPrincipal",
+		// A session share link's own checks (internal/api session_share.go):
+		// every live link of an owner checked against their hosts on the
+		// hub's change nudge, as the link door's principal — the owner as a
+		// member with no teams, authz.ViaSessionLink — so it reads exactly what
+		// a lookup of one of those links reads.
+		"internal/api.(*Server).sessionShareOwnerCtx",
 		// A member's preview of a TEAM session (team sharing 2b.3b): the team's
 		// viewer plugins read, and the hand-off written, as the team, through
 		// the team plugin door authz.ViaPlugin, after a fresh viewer read.
@@ -627,6 +647,7 @@ var (
 		"internal/api.(*Server).requireDeviceToken",     // paired device credentials (0039): /api/device/*
 		"internal/api.(*Server).requireRunnerToken",     // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",        // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requireSessionLink",     // a session's share link (0211): /w/{token}/*
 		"internal/api.(*Server).requireSession",
 	}
 	// authzExports is authz's whole exported package scope. A new exported
@@ -635,7 +656,7 @@ var (
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
 		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
-		"ViaSession", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
+		"ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
 	}
 )
 

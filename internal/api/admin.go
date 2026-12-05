@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/jackc/pgx/v5"
+
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -38,6 +40,12 @@ type AccountStore interface {
 	OpenInvite(ctx context.Context, tokenHash []byte) (users.Invite, error)
 	RedeemInvite(ctx context.Context, tokenHash []byte, email, displayName string,
 		create func(context.Context) (string, error), undo func(sub string)) (users.User, error)
+	// CreateGuest makes a guest account through a full-access session link
+	// (session_guest.go handleSharedJoin), bind binding the link in the same
+	// transaction.
+	CreateGuest(ctx context.Context, email, displayName string,
+		create func(context.Context) (string, error), undo func(sub string),
+		bind func(ctx context.Context, tx pgx.Tx, uid int64) error) (users.User, error)
 	ListUsers(ctx context.Context) ([]users.User, error)
 	SetDisabledAs(ctx context.Context, by *users.Actor, id int64, disabled bool) (users.User, error)
 	ResetCredentials(ctx context.Context, id int64) (time.Time, error)

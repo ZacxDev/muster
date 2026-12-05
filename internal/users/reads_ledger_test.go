@@ -38,6 +38,9 @@ import (
 //     mirror token, team sharing 2b.2). Its person arm is EnabledPersonIDs
 //     itself (TestTheTeamArmKeepsThePersonRule), so a disabled person stays
 //     out.
+//   - readSignIn: a user who SIGNS IN — a session being admitted, a sign-in
+//     looked up, an account an admin acts on: a person or a GUEST (migration
+//     0211), never a team, through signInKinds.
 //   - readTeam: it reads teams on purpose (teams.go).
 //   - readByID: it reads one row by an id it was handed (a principal being
 //     built, a row being locked, a disabled check) and returns no new user.
@@ -80,9 +83,10 @@ var usersReads = map[string]string{
 	"internal/users PGStore.Role":                          readByID,
 	"internal/users PGStore.FirstAdmin":                    readPerson, // the server pool's marks owner: the lowest-id enabled admin person (its own SQL drops a disabled one)
 	"internal/users PGStore.Account":                       readByID,   // returns the kind; admit refuses a team
-	"internal/users PGStore.BySub":                         readPerson,
-	"internal/users PGStore.ByID":                          readPerson,
-	"internal/users PGStore.IDByEmail":                     readPerson,
+	"internal/users PGStore.BySub":                         readSignIn,
+	"internal/users PGStore.ByID":                          readSignIn,
+	"internal/users PGStore.IDByEmail":                     readSignIn,
+	"internal/users PGStore.CreateGuest":                   readByID, // RedeemInvite's count by GoTrue subject, for a guest (0211)
 	"internal/users PGStore.SessionStateAmong":             readByID,
 	"internal/users PGStore.CreateClaimInvite":             readPerson,
 	"internal/users PGStore.ClaimInviteLive":               readByID,
@@ -116,6 +120,7 @@ const (
 	// readEnabledPersonOrTeam: see usersReads.
 	readEnabledPersonOrTeam = "enabled persons, or teams"
 	readTeam                = "teams on purpose"
+	readSignIn              = "persons or guests: a sign-in"
 	readByID                = "one row by an id it was handed"
 )
 
@@ -242,6 +247,10 @@ func TestEveryUsersReadIsLedgered(t *testing.T) {
 		case readEnabledPerson:
 			if !strings.Contains(s.body, "users.EnabledPersonIDs") {
 				t.Errorf("%s is ledgered enabled-persons-only but does not filter through users.EnabledPersonIDs", k)
+			}
+		case readSignIn:
+			if !strings.Contains(s.body, "signInKinds") {
+				t.Errorf("%s is ledgered sign-in kinds but does not filter through signInKinds", k)
 			}
 		case readTeam:
 			if !strings.Contains(s.body, "kind = 'team'") {

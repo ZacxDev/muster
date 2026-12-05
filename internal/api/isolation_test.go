@@ -705,6 +705,7 @@ var isolationClasses = map[string]routeClass{
 	"GET /plugin/v1/self": classPlugin,
 	// A hand-off redeem names a code, which RLS and the plugin id confine.
 	"POST /plugin/v1/handoffs/redeem": classPlugin,
+	"POST /plugin/v1/shares/check":    classPlugin,
 	// The knock notification and its withdrawal (plugin_notify.go): they name
 	// a ref in the token's own plugin's tag, and push to the token's owner.
 	"POST /plugin/v1/notify":         classPlugin,
@@ -987,6 +988,25 @@ var isolationClasses = map[string]routeClass{
 	"POST /s/{token}/feedback":                    classPublic,
 	"POST /s/{token}/upload":                      classPublic,
 	"GET /s/{token}/assets/{asset}":               classPublic,
+	// A mirrored session's share links (session_share.go): the owner's Share
+	// page and its writes name a window by host, session and window — another
+	// user's is the ghost's 404 — and a revoke names a link id RLS scopes.
+	"GET /session-shares":              classParam,
+	"POST /session-shares":             classParam,
+	"POST /session-shares/{id}/revoke": classParam,
+	"GET /w/{token}":                   classPublic,
+	"GET /w/{token}/ws":                classPublic,
+	"GET /w/{token}/terminal/ws":       classPublic,
+	"GET /w/{token}/subagent":          classPublic,
+	// Full-access links and guest accounts (session_guest.go).
+	"GET /shared":                         classList,
+	"GET /shared/{id}":                    classParam,
+	"GET /shared/{id}/asks":               classParam,
+	"POST /shared/{id}/asks/{ask}/answer": classParam,
+	"POST /shared/redeem":                 classParam,
+	"POST /shared/join":                   classPublic,
+	"POST /shared/{id}/preview-handoff":   classParam,
+	"POST /w/{token}/preview-handoff":     classPublic,
 
 	// Needs you (officer_needs_you.go): {item} is a refusal of A's officer.
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
@@ -2428,6 +2448,18 @@ var sideEffectControlled = map[string]string{
 	// (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse).
 	"POST /mirror/pages/{id}/assets":              "needs a listed session of the page's host: controlled in TestAMirroredSessionsImageAndVideoReachItsPageThroughItsHost",
 	"GET /pages/{id}/versions/{v}/assets/{asset}": "an asset id the walk cannot name: controlled in TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse",
+	// A session share link's revoke (session_share.go) names a link to a
+	// LISTED mirrored window, which the walk has none of: controlled in
+	// TestAnotherOwnersLinkCannotBeRevokedOrListed (404, and the link stays live).
+	"POST /session-shares/{id}/revoke": "needs a listed session: controlled in TestAnotherOwnersLinkCannotBeRevokedOrListed",
+	// A shared session's routes name a GRANT id (a link the caller redeemed),
+	// which the walk has none of: controlled in session_guest_pg_test.go
+	// (another person's grant, and a grant's other window, are 404).
+	"GET /shared/{id}":                    "a grant id the walk does not hold: controlled in TestAGuestReachesNothingElse",
+	"GET /shared/{id}/asks":               "a grant id the walk does not hold: controlled in TestAGuestReachesNothingElse",
+	"POST /shared/{id}/preview-handoff":   "a grant id the walk does not hold: controlled in TestASharePreviewHandOffCarriesItsShare",
+	"POST /shared/{id}/asks/{ask}/answer": "a grant id the walk does not hold: controlled in TestAGuestAnswersOnlyItsSessionsOwnAsks",
+	"POST /shared/redeem":                 "a link token in the body the walk does not hold: controlled in TestASecondRedeemerOfAFullLinkIsRefused",
 	// 🔴 UPSERTS: a PUT writes the CALLER's own row under the key in the path,
 	// so A's own PUT and a PUT naming a ghost both succeed — there is no
 	// "someone else's object" for the status to tell apart. That B's PUT of A's
@@ -2468,6 +2500,12 @@ var sideEffectControlled = map[string]string{
 	"POST /s/{token}/feedback":      "a share link: its token is the credential no walker holds; controlled in page_feedback_pg_test.go (TestFeedbackThroughARevokedLinkIsRefused)",
 	"POST /s/{token}/upload":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/assets/{asset}": "a share link: its token is the credential no walker holds; controlled in page_assets_pg_test.go (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse)",
+	// 🔴 A BEARER CAPABILITY, AS GET /s/{token}: a session's share link.
+	"GET /w/{token}":                  "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/ws":               "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/terminal/ws":      "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/subagent":         "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"POST /w/{token}/preview-handoff": "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
 	// 🔴 A DOOR NO WALKER HOLDS, AS GET /f/{id}: the job API is the SERVICE tier
 	// only (requireServiceToken), which acts as user 1, so no credential of a
 	// member — A's included — opens it, and A's answer is the ghost's 401. Its

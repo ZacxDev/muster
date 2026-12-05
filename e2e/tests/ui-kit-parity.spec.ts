@@ -107,15 +107,17 @@ for (const [name, viewport] of [
       });
       expect(up.status(), await up.text()).toBe(200);
 
-      // muster's own, on the Account page — and, for the branding form's
-      // controls, on Server appearance (one link from Account), in a second tab
+      // muster's own, on the Account page (the card) and on Server appearance
+      // (the branding form's controls, one link from Account), in a second tab
       // of the same size so both stay open for the comparison.
       await page.goto(origin + '/account');
       const appearance = await context.newPage();
       await appearance.setViewportSize(viewport);
       await appearance.goto(origin + '/account/appearance');
       const own = {
-        primary: page.locator('form[action="/logout"] button[type="submit"]').first(),
+        // Sign out is secondary now; Save branding wears the primary class. It
+        // and the branding form's controls are on Server appearance.
+        primary: appearance.locator('#branding-save'),
         secondary: appearance.locator('#branding-reset'),
         input: appearance.locator('#branding-name'),
         card: page.locator('main section.rounded-2xl').first(),

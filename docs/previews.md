@@ -204,6 +204,85 @@ preview, of every owner: see [Lifecycle](#lifecycle)).
   team's page shows the last 25 rows, so busy previewing pushes older
   entries off that page (the rows stay in the audit log).
 
+## Previews of a shared session
+
+Someone you [shared a session with](mirroring.md#sharing-a-session) gets the
+same **Preview** button and panel on their page as you do, for **that one
+window**, on **your** viewer plugin. Its **New tab** works with no muster
+account. What they can do there depends on the link:
+
+| | read-only link (anyone holding it) | full-access link (its one account) |
+|---|---|---|
+| open and use a preview that is **already open** in that window (any method, WebSockets) | yes | yes |
+| **Open** a new preview from an offer | no (`403 read_only`; offers are not listed) | yes |
+| **Close** a preview | no (`403 read_only`) | yes |
+| another window's, or another session's, previews or offers | no | no |
+
+How it works:
+
+- **The hand-off carries the share.** The holder's page mints a hand-off on the
+  owner's plugin (`POST /w/<token>/preview-handoff`, or
+  `/shared/<id>/preview-handoff` for a guest) whose redeem answers, beside the
+  window, `"share": {"id", "role", "expires_at"}` (migration 0213). A code
+  whose share has stopped working — expired, revoked, or its window closed
+  or now under another tmux server, the one liveness rule every share door
+  uses — redeems to nothing (404), and the guest's mint is refused 404.
+- **🔴 A share's code has its own purpose, `share_view`, never `view`.** A
+  gateway that predates shares accepts only `view`, and would read a share's
+  code as the owner's (the owner's offers, Open, Close, and an 8-hour owner
+  cookie that outlives a revoke); `share_view` is one it refuses outright. The
+  new gateway takes `view` only with no share attached and `share_view` only
+  with one. The database keeps the two together (a CHECK on
+  `plugin_handoffs`).
+- **Budgets of their own.** A link's holder spends the share's budget, never
+  the owner's: 10 hand-offs a minute per share
+  (`HandoffMintsPerSharePerMinute`; the owner's own 60 a minute are counted
+  apart), and on the gateway 8 unspent entry codes per share
+  (`maxEntryCodesPerShare`), apart from the owner's 64. muster writes one audit
+  row per hand-off, so the share's budget also bounds what a holder can add to
+  the owner's audit log (10 rows a minute).
+- **The gateway's cookie for a share** is `__Host-mpss`, its own name and
+  signing kind (`__Host-mps` stays reserved for phase 3's preview share
+  links),
+  bound to the share, the preview and its owner, and expiring at the share's
+  expiry at the latest (and after an hour otherwise). It is **never** the owner
+  cookie: an entry code minted from a share's page sets only it, and it never
+  passes as one. A share's page token never outlives the share either. Every
+  request checks that the preview is in the share's window.
+- **Ending: at the gateway's next check.** Every 10 s (`ShareEvery`) the
+  gateway asks muster, per owner, which of the shares it has admitted are
+  still live (`POST /plugin/v1/shares/check`, the plugin token's own owner's
+  shares only). A revoked share, or one whose window closed, is then dead
+  there: its page and cookie are refused and every request and WebSocket it
+  admitted is cut (a WebSocket closes 1008 `session_expired`). An expiry needs
+  no check: the cookie and page stop at it.
+  - **The measured bound is 10 s plus muster's answer.** On the gateway's own
+    ticker (fake clock, `TestARevokedShareIsCutWithinOneShareEvery`), a share
+    revoked just after a check was still admitted 9.9 s later and was cut by
+    the next check at 10 s. Muster's answer to that check is not in the
+    measurement: the gateway's client waits up to 15 s for it, and a check
+    that fails ends nothing, so while muster does not answer, a revoked share
+    lasts until the next check it does answer, or its expiry.
+  - An expiry 1.5 s out admits at +0.5 s and refuses at +3 s, with no check
+    (`TestARevokedShareIsCutAtTheNextCheck`).
+- **What muster records.** muster writes its own audit row, as the owner's,
+  each time it mints a preview hand-off for a link's holder:
+  `session.share.guest.preview.handoff`, naming the plugin (via
+  `session-link` for a read link's holder, `session` and the guest for a
+  full-access link's). A code whose row cannot be written is not handed out.
+  The gateway's check tells muster nothing else, and muster records nothing
+  a plugin reports: what the holder then opens or closes on the gateway is
+  not in muster's audit log. (Whether muster should take audit events from
+  plugins at all is open, for every plugin, not just this one.)
+- **Your own previews are unchanged**: your hand-off redeems with no share,
+  your cookie is the owner cookie as before.
+
+The gateway needs no new setting, file or restart for this beyond running a
+build that has it: its existing plugin token pulls the new route. **Until it
+runs one**, a share's preview does not open (an older gateway refuses the
+`share_view` code: "Open this from muster"); the owner's own previews are
+unaffected.
+
 ## How it is built
 
 ### The tunnel
@@ -298,7 +377,7 @@ whole (`internal/previewgw/proxy.go`).
 
 - **To the app:** `Host: localhost:<port>`, `X-Forwarded-Host: p-<id>.<zone>`,
   `X-Forwarded-Proto: https`. Removed: the gateway's cookies (`__Host-mp`,
-  `__Host-mps`) and every `muster_*` or `__Host-muster_*` cookie (any case), `Forwarded`, every inbound
+  `__Host-mpss`, and the reserved `__Host-mps`) and every `muster_*` or `__Host-muster_*` cookie (any case), `Forwarded`, every inbound
   `X-Forwarded-*`, `X-Real-IP`, `CF-*`, `True-Client-IP`, `CDN-Loop`,
   `X-Muster-*`. **The viewer's address is not forwarded.** The app's own
   cookies and `Authorization` pass, and so does the browser's `Origin`
@@ -622,7 +701,8 @@ Chromium.
 
 - **Phase 2 (pods)** and **phase 3 (share links)** are not built: no `ccd`
   gate, no `agent_targets` capability, no `/plugin-handoffs/confirm`, no
-  `__Host-mps` (the name is only reserved). The Preview button is on
+  `__Host-mps` (the name is only reserved; a session share's preview cookie is
+  `__Host-mpss`). The Preview button is on
   mirrored windows only.
 - **Off Linux** (macOS) the listener reports and the `foreign_listener` check
   are off, and only the host's log says so: the offer stream does not.

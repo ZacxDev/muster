@@ -45,6 +45,10 @@ func MirrorViewWSPath(host, session string) string {
 
 // MirrorViewView is the data the rendered view's page renders.
 type MirrorViewView struct {
+	// Share is the owner's Share page of this session (internal/api
+	// session_share.go), "" for none: a team's session, or no store. It is
+	// the ⋯'s Share entry.
+	Share string
 	// PlaceAddress is the window's exact tmux target ("tmux fern:1 @ atlas",
 	// mirror.WhereTarget), which the header's ⓘ holds (mirrorViewTitleRow);
 	// "" draws no ⓘ.
@@ -316,7 +320,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// The session's Open button (previews and pages), while it has
 					// something to open (plugin_chip.go).
 					previewButtonSlot(v.Plugins),
-					mirrorHeaderMenu("mv-log", ref.TerminalPath()),
+					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share),
 					// The Terminal entry is a view-swap link: the script that opens
 					// it in the kept frame travels with whatever draws one.
 					viewFrameScript(),
