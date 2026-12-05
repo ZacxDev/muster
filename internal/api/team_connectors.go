@@ -200,7 +200,7 @@ func (s *Server) renderTeamConnectors(w http.ResponseWriter, r *http.Request, tc
 	// Approve and the standing revoke are step-up gated (decideTeamConnector,
 	// handleTeamStandingRevoke): their forms confirm in place (stepUpFormsHTML).
 	b.WriteString(s.stepUpFormsHTML(r, TeamConnectorsApproveWhy()))
-	s.writeNavDocument(w, r, code, "Team connectors", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team connectors", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // TeamConnectorsApproveWhy and TeamConnectorsRevokeWhy are the confirm

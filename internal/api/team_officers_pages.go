@@ -152,7 +152,7 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 		b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">New officer type</h2>` +
 			s.teamTypeForm(id, "", "", "") + `</section>`)
 	}
-	s.writeNavDocument(w, r, code, "Team officers", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team officers", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // teamTypeForm is a manager's form for type key ("" for a new one).

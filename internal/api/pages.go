@@ -869,7 +869,7 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: each row's Share carries its page's live link, a bearer
 	// capability, so the screen loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String(), navWide)
+	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String())
 }
 
 // pagesPanel is the Pages list's mode in a session's Open panel (its Pages
@@ -1130,7 +1130,9 @@ func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPa
 		region = ui.PagesFilterStatusHTML(len(keptPages), clear) + "\n"
 	}
 	if len(keptPages) > 0 {
-		region += `<ul class="flex flex-col divide-y divide-line" data-testid="pages">
+		// The rows flow into columns as the page widens (the card grid's
+		// steps), each with its own rule under it.
+		region += `<ul class="` + ui.PagesRowsClass + `" data-testid="pages">
 ` + rows.String() + `</ul>
 `
 	}
@@ -1482,7 +1484,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String(), navWide)
+	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String())
 }
 
 // pageVersionsFold splits versions (newest first) into the newest

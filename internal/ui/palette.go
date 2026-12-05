@@ -136,8 +136,10 @@ var paletteTypes = []struct{ Key, Label string }{
 // match just above the pills. One markup, so the combobox, the radio group and
 // the listbox are the same elements at every width.
 //
-// pages are the screens it searches (navPages: the sidebar's own list).
-func paletteBox(pages []navPage) g.Node {
+// pages are the screens it searches (navPages: the sidebar's own list);
+// settings the settings pages this viewer is offered (SettingsFor: the
+// settings registry, settings.go), found among the screens as "Setting".
+func paletteBox(pages []navPage, settings []SettingsPage) g.Node {
 	return Div(
 		ID(paletteID),
 		g.Attr("popover", ""),
@@ -200,15 +202,19 @@ func paletteBox(pages []navPage) g.Node {
 			),
 			P(g.Attr("data-switcher-search-empty", ""), g.Attr("hidden", ""), Class("px-4 py-3 text-sm text-muted"), g.Text("No matches")),
 		),
-		palettePagesTemplate(pages),
+		palettePagesTemplate(pages, settings),
 	)
 }
 
 // palettePagesTemplate is the screens the palette searches, inert: one link
-// per nav page — its route, label, icon and words — read by paletteJS.
-func palettePagesTemplate(pages []navPage) g.Node {
+// per nav page — its route, label, icon and words — then one per settings
+// page the viewer is offered (data-palette-setting: its title, its words and
+// its plain line, drawn under it instead of the route) — read by paletteJS.
+func palettePagesTemplate(pages []navPage, settings []SettingsPage) g.Node {
 	return Template(g.Attr(palettePagesAttr, ""), g.Map(pages, func(p navPage) g.Node {
 		return A(Href(p.Href), g.Attr("data-palette-page", p.Entry), g.Attr("data-palette-icon", p.Icon), g.Attr("data-palette-words", p.Words), g.Text(p.Label))
+	}), g.Map(settings, func(p SettingsPage) g.Node {
+		return A(Href(p.Href), g.Attr("data-palette-setting", p.ID), g.Attr("data-palette-words", p.Words), g.Attr("data-palette-line", p.Description), g.Text(p.Title))
 	}))
 }
 
@@ -431,10 +437,10 @@ const paletteJS = `
   function screens() {
     var t = document.querySelector('#' + PAL + ' template[` + palettePagesAttr + `]'), out = [];
     if (!t) return out;
-    var as = t.content.querySelectorAll('a[data-palette-page]');
+    var as = t.content.querySelectorAll('a[data-palette-page], a[data-palette-setting]');
     for (var i = 0; i < as.length; i++) {
       out.push({ href: as[i].getAttribute('href'), label: as[i].textContent, icon: as[i].getAttribute('data-palette-icon') || '',
-        words: as[i].getAttribute('data-palette-words') || '' });
+        words: as[i].getAttribute('data-palette-words') || '', line: as[i].getAttribute('data-palette-line') || '' });
     }
     return out;
   }
@@ -538,7 +544,7 @@ const paletteJS = `
       // A screen, an ask or a page: its name, and its kind with what
       // identifies it ("Screen · /pages", "Ask #12 · Open", "Page #7").
       var label = it.t === 'screen' ? it.p.label : it.t === 'ask' ? it.a.title : it.d.title;
-      var line = it.t === 'screen' ? 'Screen · ' + it.p.href : it.t === 'ask' ? 'Ask #' + it.a.id + ' · ' + it.a.state : 'Page #' + it.d.id;
+      var line = it.t === 'screen' ? (it.p.line ? 'Setting · ' + it.p.line : 'Screen · ' + it.p.href) : it.t === 'ask' ? 'Ask #' + it.a.id + ' · ' + it.a.state : 'Page #' + it.d.id;
       li.setAttribute('data-kind', it.t);
       if (it.t === 'ask') li.setAttribute('data-ask-id', String(it.a.id));
       if (it.t === 'page') li.setAttribute('data-page-id', String(it.d.id));

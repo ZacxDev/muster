@@ -85,7 +85,7 @@ func (s *Server) handleContentEntryDetail(w http.ResponseWriter, r *http.Request
 	back := officerHref(sc, cs.Officer, "") + joinQuery(sc, officerTabParam+"="+officerTabContent)
 	page := `<section class="` + adminCard + `"><p class="text-xs"><a href="` + html.EscapeString(back) + `" class="text-fg2 underline-offset-2 hover:underline">← ` +
 		html.EscapeString(ui.OfficerPlainName("", cs.Officer)) + `</a></p><h1 class="text-base font-semibold text-fg">` + html.EscapeString(heading) + `</h1>` + body + `</section>`
-	s.writeNavDocument(w, r, http.StatusOK, heading, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page+`</div>`, navWide)
+	s.writeNavDocument(w, r, http.StatusOK, heading, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page+`</div>`)
 }
 
 // contentEntryDetailHTML is entry e's detail (of set cs, its officer's

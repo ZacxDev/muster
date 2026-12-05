@@ -64,23 +64,23 @@ func noJargonInTopLayer(t *testing.T, what, markup string) int {
 
 // TestTheAccountPageSaysWhoIsSignedInPlainly (F079, F080, F081): on a
 // password server the Account page says "Signed in with the shared
-// password.", its credentials link is "Your AI accounts", and its API tokens
-// link is "Access keys" under an Advanced heading.
+// password.", its credentials tile is "Your AI accounts", and its API tokens
+// tile is "Access keys", in the Sign-in and security section.
 func TestTheAccountPageSaysWhoIsSignedInPlainly(t *testing.T) {
 	s := plainAccountServer(t)
 	page := pageAs(t, s.handleAccountPage, "/account", authz.RoleAdmin)
 	for _, want := range []string{
 		`<p class="text-sm text-fg2" id="account-who">Signed in with the shared password.</p>`,
-		`class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Your AI accounts</a>`,
-		`id="account-advanced">Advanced</p>`,
-		`class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Access keys</a>`,
+		`<span id="account-credentials-title" class="text-sm font-semibold text-fg">Your AI accounts</span>`,
+		`>Sign-in and security</h2>`,
+		`<span id="account-tokens-title" class="text-sm font-semibold text-fg">Access keys</span>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Account page has no %s", want)
 		}
 	}
-	if a, k := strings.Index(page, ">Advanced</p>"), strings.Index(page, ">Access keys</a>"); a < 0 || k < a {
-		t.Error("Access keys is not under the Advanced heading")
+	if a, k, n := strings.Index(page, ">Sign-in and security</h2>"), strings.Index(page, `id="account-tokens-title"`), strings.Index(page, ">Your setup</h2>"); a < 0 || k < a || (n >= 0 && k > n) {
+		t.Error("Access keys is not in the Sign-in and security section")
 	}
 	for _, gone := range []string{"the operator password", ">API tokens</a>", "Credentials (Claude, OpenRouter)"} {
 		if strings.Contains(page, gone) {

@@ -1080,7 +1080,7 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 		// The command palette (palette.go): one per document, in the root and
 		// not in the panel above, which a transform slides. It searches the
 		// same nav list.
-		paletteBox(pages),
+		paletteBox(pages, SettingsFor(feat)),
 		// The switcher dock (switcher_dock.go): one per document, beside the
 		// palette and for its reason; closed and empty where no bar opens it.
 		switcherDock(),

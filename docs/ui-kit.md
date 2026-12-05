@@ -351,6 +351,64 @@ or `MusterKit.icon("mic")`. An icon is decoration (`aria-hidden`): the button's
 | `search` | a magnifying glass |
 | `chevron-up`, `chevron-down`, `chevron-left`, `chevron-right` | a chevron |
 | `external` | a box with an arrow leaving it: opens elsewhere |
+| `lock` | a padlock: sign-in and passkeys (added in 1.1) |
+| `key` | a key: access keys (1.1) |
+| `spark` | a four-point spark: AI accounts (1.1) |
+| `sliders` | three sliders: features and options (1.1) |
+| `grid` | four squares: apps (1.1) |
+| `user` | one person: users (1.1) |
+| `mail` | an envelope: invites (1.1) |
+| `palette` | a painter's palette: appearance (1.1) |
+| `monitor` | a computer screen: hosts (1.1) |
+| `shield` | a shield: roles and officers (1.1) |
+| `puzzle` | a puzzle piece: plugins (1.1) |
+
+## muster's own pages: settings tiles, the settings filter and the page width
+
+These are **not part of the kit** (a plugin page does not get them): they are
+the components muster's own server-drawn pages share, documented here beside
+the kit because they draw its icons.
+
+**The page width.** Every page inside muster's navigation gets one adaptive
+column by default (`ui.NavDocumentColumnClass`), the same ladder as an
+agent's page: about 576 px on a phone or tablet, 1024 px on a laptop, 1760 px
+on a big desktop, 2400 px on an ultrawide. A page lays its cards out with
+`ui.NavCardGridClass` (one column on a phone or tablet, two on a laptop, three
+on a big desktop, four on an ultrawide); a heading or notice that must span
+the row carries `ui.NavSpanAllClass`. Sentences stay near 70 characters wide
+on their own element, and form fields are held to their card's width. Only a
+page that is one small form or one message by design keeps the narrow column
+(`navNarrow`), and those pages are a ledger in the tests.
+
+**A settings tile** (`ui.SettingsTileNode`) is one whole-card link: a kit
+icon, a title, a one-line plain description and, when the page already knows
+it, a short count or state. The link's accessible name is the title; the
+description and state describe it. It is at least 44 px tall, moves by
+transform only (the `press` motion, stilled by reduced motion), and the page
+being shown is marked `aria-current="page"`.
+
+```html
+<li data-settings-tile data-settings-words="Access keys Let an app or script act as you. api tokens">
+  <a id="account-tokens" href="/account/tokens" data-tile aria-labelledby="account-tokens-title" aria-describedby="account-tokens-desc" class="…">
+    <span …><svg class="mu-icon" aria-hidden="true">…</svg></span>
+    <span …><span id="account-tokens-title">Access keys</span><span id="account-tokens-desc">Let an app or script act as you.</span></span>
+  </a>
+</li>
+```
+
+Tiles come in **sections** (`ui.SettingsSectionNode`: a small heading and a
+grid of tiles, one column on a phone). The tiles, the settings filter and the
+global search all read **one registry** of settings pages
+(`internal/ui/settings.go`): title, description, words it is also found by,
+where it opens, and who may see it. An admin-only page is in no member's or
+guest's tiles or search results.
+
+**The settings filter** (`ui.SettingsFilterHTML`) sits at the top of the
+Account, admin and team pages. Typing narrows the tiles and the page's cards
+(every child of its `[data-settings-cards]` grid) with no page load; it says
+"No settings match" when nothing does, Escape clears it, and the count is
+announced politely. It has a real label. With script off the box is not shown
+and every tile and card stays visible.
 
 ## kit.js
 

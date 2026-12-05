@@ -232,13 +232,13 @@ func TestTeamConnectorsOffSaysItInWords(t *testing.T) {
 }
 
 // TestTheTeamHomeSaysComputersAndActivityInWords (F113, F105): the team page
-// links to "Manage the team's computers", and its activity rows read as the
-// admin's do.
+// links to the team's computers (its "Team computers" tile), and its activity
+// rows read as the admin's do.
 func TestTheTeamHomeSaysComputersAndActivityInWords(t *testing.T) {
 	s := plainAdminServer(t)
 	page := render(t, asAdminOf(), func(w http.ResponseWriter, r *http.Request) { s.renderTeamPage(w, r, 2, http.StatusOK, "") })
 	for _, want := range []string{
-		`href="/teams/2/hosts">Manage the team&#39;s computers</a>`,
+		`<span id="team-hosts-link-title" class="text-sm font-semibold text-fg">Team computers</span>`,
 		`<li><span class="text-fg">Reset link made</span> · member@example.test · by you · `,
 	} {
 		if !strings.Contains(page, want) && !strings.Contains(page, strings.ReplaceAll(want, "&#39;", "'")) {

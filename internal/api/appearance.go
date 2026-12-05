@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -38,26 +37,17 @@ func (s *Server) registerAppearanceRoutes(mux Mux) {
 // store (the sections' own condition).
 func (s *Server) appearanceServed() bool { return s.ext.Branding != nil }
 
-// accountAppearanceLink is Account's link to the page: an admin's only, and
-// only when the page is served.
-func (s *Server) accountAppearanceLink(r *http.Request) string {
-	if !s.appearanceServed() || !authz.IsAdmin(r.Context()) {
-		return ""
-	}
-	return `<a href="` + appearancePath + `" id="account-appearance" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">` + AppearanceHeading + `</a>`
-}
-
 func (s *Server) handleAppearancePage(w http.ResponseWriter, r *http.Request) {
 	if !s.appearanceServed() {
 		http.NotFound(w, r)
 		return
 	}
-	s.writeNavDocument(w, r, http.StatusOK, AppearanceHeading, ui.NavAccount, false, `<div class="flex flex-col gap-4" data-appearance-page>
+	s.writeNavDocument(w, r, http.StatusOK, AppearanceHeading, ui.NavAccount, false, `<div class="flex min-w-0 flex-col gap-4" data-appearance-page><div class="`+ui.NavCardGridClass+`">
 <section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">`+AppearanceHeading+`</h1>
 <p class="text-sm text-fg2">`+AppearanceLead+`</p>
 </section>
 `+s.accountBrandingSection(r)+`
 `+s.accountThemeSection(r)+`
-<a href="`+accountPath+`" id="appearance-back" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
+</div><a href="`+accountPath+`" id="appearance-back" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
 }

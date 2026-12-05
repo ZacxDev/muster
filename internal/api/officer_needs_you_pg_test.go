@@ -648,7 +648,7 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 		strings.Index(page, `id="officer-technical"`) < strings.Index(page, `id="officer-schedules"`) {
 		t.Errorf("the queue is not in a closed Technical details after Schedules")
 	}
-	if !strings.Contains(page, ui.NavDocumentFullClass) {
+	if !strings.Contains(page, ui.NavDocumentColumnClass) {
 		t.Errorf("the officer's page does not take the full content width")
 	}
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()

@@ -511,5 +511,5 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 <a href="` + accountPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a>
 </section>`)
 	b.WriteString(s.stepUpFormsHTML(r, AccessKeyStepUpWhy()))
-	s.writeNavDocument(w, r, code, AccessKeysTitle, ui.NavAccount, true, b.String())
+	s.writeNavDocument(w, r, code, AccessKeysTitle, ui.NavAccount, true, navCards(b.String(), ""))
 }

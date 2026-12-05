@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/auth"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
@@ -309,7 +310,7 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 ` + line + `
 </section>`
 	if inApp {
-		s.writeNavDocument(w, r, code, heading, "", false, inner)
+		s.writeNavDocument(w, r, code, heading, "", false, inner, navNarrow)
 		return
 	}
 	writeAuthDocument(w, code, s.uiBrand(r.Context()), heading, inner)
@@ -608,28 +609,6 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 <button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Sign out everywhere</button></form>
 <p class="text-sm text-fg2">` + SignOutEverywhereTokenNote + `</p>`
 	}
-	// The Passkeys link is there in every gotrue-mode server, whatever
-	// GoTrue's /settings says: a failed or slow read hid it, and the page
-	// itself says when passkeys are off (passkeyAccountCreds).
-	passkeysLink := ""
-	if s.auth.goTrueMode() && s.gt != nil {
-		passkeysLink = `<a href="` + accountPasskeysPath + `" id="account-passkeys" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Passkeys</a>`
-	}
-	// Account → Teams (team sharing phase 2b.1): your teams and each one's
-	// notify switch.
-	if s.accountTeams() != nil {
-		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams</a>`
-	}
-	// Account → Hosts (host_join.go): an owner's machines, and adding one by
-	// the code `muster host join` shows.
-	if p, ok := authz.From(r.Context()); ok && p.Role == authz.RoleAdmin && s.hostJoinServed() {
-		passkeysLink += `<a href="` + AccountHostsPath + `" id="account-hosts-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Hosts</a>`
-	}
-	// Account → Apps (server-installed apps, account_apps.go): what each app
-	// installed for everyone may do, and Hide / Show.
-	if s.adminAppsServed() {
-		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps</a>`
-	}
 	resetNote := ""
 	if r.URL.Query().Get("reset") == "1" {
 		note := ResetDoneNote
@@ -645,20 +624,27 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 	if problem != "" {
 		resetNote = `<p class="text-sm font-semibold text-fg" role="alert" id="account-problem">` + html.EscapeString(problem) + `</p>` + resetNote
 	}
-	s.writeNavDocument(w, r, status, "Account", ui.NavAccount, false, `<div class="flex flex-col gap-4"><section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Account</h1>
+	// The page's links are TILES, in sections, from the settings registry
+	// (ui.SettingsSectionsFor): what this viewer may open, each with what it
+	// is for. Only the Features tile has a number the page already holds
+	// (the feature registry, in memory); no tile reads anything for a count.
+	tileStatus := map[string]string{}
+	if s.features.Len() > 0 {
+		tileStatus["account-features"] = strconv.Itoa(s.features.Counts()[features.On]) + " on"
+	}
+	tiles := ui.SettingsSectionsHTML(ui.SettingsSectionsFor(s.settingsFeatures(r.Context()), tileStatus, ""))
+	s.writeNavDocument(w, r, status, "Account", ui.NavAccount, false, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="account-page">
+<h1 class="text-balance text-lg font-semibold text-fg">Account</h1>
+`+ui.SettingsFilterHTML()+`
+`+tiles+`
+<div class="`+ui.NavCardGridClass+`" data-settings-cards>
+<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="account-signin">
+<h2 class="text-balance text-base font-semibold text-fg">Signed in</h2>
 `+resetNote+`
 `+signedIn+`
 <form method="POST" action="/logout">
 <button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge transition hover:bg-s2">Sign out</button></form>
 `+everywhere+`
-`+passkeysLink+`
-<a href="/account/credentials" id="account-credentials" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+CredentialsTitle+`</a>
-<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features</a>
-`+s.accountAppearanceLink(r)+`
-<p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted" id="account-advanced">Advanced</p>
-<a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
-<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section>
 `+s.accountOIDCSection(r)+`
 `+s.accountDevicesSection(r)+`
@@ -666,7 +652,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+s.accountPagesSection(r)+`
 `+s.accountJobsSection(r)+`
 `+s.accountChiefSection(r)+`
-`+s.accountSuggestSection(r)+`</div>`)
+`+s.accountSuggestSection(r)+`</div></div>`)
 }
 
 // resetSignalNode is, on the page a reset that REMOVED passkeys lands on, the

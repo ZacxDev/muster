@@ -2032,9 +2032,9 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	b.WriteString(attentionNotice(r))
 	// The feed's notice: a card post refused after the card left the page.
 	b.WriteString(ui.AsksFeedNoticeHTML)
-	askList := `<ul id="attention-items" class="` + ui.AsksFeedClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`
+	askList := `<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`
 	// The Done feed keeps its old id (#attention-answered): asks_done.go.
-	answered := `<ul id="attention-answered" class="` + ui.AsksFeedClass + `" data-testid="attention-answered" data-asks-feed>` + doneFeedHTML(done, flt, r.URL.Query(), now) + `</ul>`
+	answered := `<ul id="attention-answered" class="` + ui.AsksFeedGridClass + `" data-testid="attention-answered" data-asks-feed>` + doneFeedHTML(done, flt, r.URL.Query(), now) + `</ul>`
 	// ALWAYS TABS (Open and Done at least). The Log tab
 	// (ask_log_read.go) is drawn only with the ask log on.
 	if !draftsOK && problem == "" {
@@ -2098,7 +2098,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		title = "Search asks"
 	}
 	// The Asks page is a page of cards: the wide column on a desktop.
-	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String(), navWide)
+	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String())
 }
 
 // attentionPageScript keeps the queue's list live (ui.AttentionLiveScript).

@@ -185,28 +185,17 @@ const (
 	adminQuiet  = `press min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge`
 )
 
-// writeAdminDocument is writeNavDocument with the admin sub-tabs, which stay
-// inside the page content (the side nav marks Admin; these pick the page).
+// writeAdminDocument is writeNavDocument with the admin pages' own top: the
+// settings filter, then the Server section's tiles (the settings registry,
+// ui.SettingsSectionsFor) — the admin pages and the server-wide account pages,
+// the one being shown marked current — then the page's cards, which flow into
+// columns as the screen widens and which the filter narrows with the tiles.
 func (s *Server) writeAdminDocument(w http.ResponseWriter, r *http.Request, code int, title, active, inner string) {
-	tab := func(href, label string) string {
-		cls := "inline-flex min-h-[44px] items-center rounded-md px-3 text-sm font-medium text-fg2 hover:bg-s2"
-		cur := ""
-		if href == active {
-			cls = "inline-flex min-h-[44px] items-center rounded-md bg-accent/15 px-3 text-sm font-medium text-fg ring-1 ring-inset ring-accent/30"
-			cur = ` aria-current="page"`
-		}
-		return `<a href="` + href + `"` + cur + ` class="` + cls + `">` + label + `</a>`
-	}
-	// Apps (server-installed app plugins, admin_apps.go): only where served.
-	appsTab := ""
-	if s.adminAppsServed() {
-		appsTab = tab(adminAppsPath, "Apps")
-	}
-	s.writeNavDocument(w, r, code, title, ui.NavAdmin, true, `<nav aria-label="Admin" class="mb-4 flex flex-wrap items-center gap-1">
-<a href="/" class="inline-flex min-h-[44px] items-center px-2 text-sm text-accent underline">← muster</a>
-`+tab("/admin/users", "Users")+tab("/admin/invites", "Invites")+tab("/admin/teams", "Teams")+appsTab+tab("/account", "Account")+`
-</nav>
-<div class="flex flex-col gap-4">`+inner+`</div>`)
+	tiles := ui.SettingsSectionsHTML(ui.SettingsSectionsFor(s.settingsFeatures(r.Context()), nil, active, ui.SettingsSectionServer))
+	s.writeNavDocument(w, r, code, title, ui.NavAdmin, true, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="admin-page">
+`+ui.SettingsFilterHTML()+`
+<nav aria-label="Admin">`+tiles+`</nav>
+<div class="`+ui.NavCardGridClass+`" data-settings-cards>`+inner+`</div></div>`)
 }
 
 // shownOnce renders a link that will never be shown again.
