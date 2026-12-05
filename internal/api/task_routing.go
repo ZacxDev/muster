@@ -246,7 +246,7 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 	}
 	// 🔴 RE-CHECKED AT THE CALL, NOT ONLY AT THE LISTING: a gateway runtime can
 	// call a name it was never offered.
-	if name == agentDispatchTool && !chiefDispatchOn(s.ext) {
+	if name == agentDispatchTool && !chiefDispatchOn(s.ext) && !handoffDispatch(ctx, s.ext) {
 		return toolErr("%s", chiefDispatchOffText), true
 	}
 	if !taskRoutingOn(s.ext) {
@@ -364,6 +364,9 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 		return toolErr("the task could not be put in front of your owner")
 	}
 	s.recordTaskRouted(ctx, n, taskRouteAttentionTool)
+	// An officer's hand-off the chief answered with a question, not a start:
+	// released, so the officer may hand it off again (officer_card.go).
+	s.releaseRoutedHandoff(ctx, n)
 	out := map[string]any{"id": ask.ID, "task_id": n.ID, "status": "pending", "actions_offered": offered,
 		"next": "Your owner has it. Their answer will be delivered to you as a new message in your default session; act on it then " +
 			"(with one of actions_offered when they pick one: an \"agent_dispatch on <target>\" answer means agent_dispatch with this " +

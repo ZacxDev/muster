@@ -149,8 +149,8 @@ func (s *Store) RecordHandoff(ctx context.Context, h Handoff) (Handoff, error) {
 	case day >= MaxHandoffsPerDay:
 		return Handoff{}, ErrHandoffDailyCap
 	}
-	out, err := scanHandoff(tx.QueryRow(ctx, `INSERT INTO officer_task_handoffs (owner_id, officer, task_id, instance, why, chief_turn_at)
-		VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END) RETURNING `+handoffCols,
+	out, err := scanHandoff(tx.QueryRow(ctx, `INSERT INTO officer_task_handoffs (owner_id, officer, task_id, instance, why, chief_turn_at, targeted)
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END, $6::boolean) RETURNING `+handoffCols,
 		h.Owner, h.Officer, h.TaskID, h.Instance, strings.TrimSpace(h.Why), h.Targeted))
 	if err != nil {
 		return Handoff{}, err
@@ -229,6 +229,29 @@ func (s *Store) MarkHandoffTurn(ctx context.Context, id int64) (bool, error) {
 func (s *Store) DeleteHandoff(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM officer_task_handoffs WHERE id = $1`, id)
 	return err
+}
+
+// ReleaseRoutedHandoff releases task taskID's hand-off when the CHIEF, having
+// been put it as a turn, answered by putting the task to the owner as a
+// question (task_route_attention) instead of starting an agent: the row is
+// removed, so the officer may hand the task off again — with a target, which
+// files the owner's card directly — and, as every undone hand-off, it no
+// longer counts toward the officer's day (#1237's refund). Only a hand-off
+// that was put to the chief (chief_turn_at set) and named no target
+// (migration 0214): a targeted one's card is the owner's to answer, and one
+// not yet put to the chief is still on its way. It returns the released row,
+// and whether there was one. Run as the task's owner.
+func (s *Store) ReleaseRoutedHandoff(ctx context.Context, taskID int64) (Handoff, bool, error) {
+	h, err := scanHandoff(s.pool.QueryRow(ctx, `DELETE FROM officer_task_handoffs
+		WHERE task_id = $1 AND NOT targeted AND chief_turn_at IS NOT NULL AND retired_at IS NULL
+		RETURNING `+handoffCols, taskID))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Handoff{}, false, nil
+	case err != nil:
+		return Handoff{}, false, err
+	}
+	return h, true, nil
 }
 
 // UnmarkHandoffTurn gives hand-off id's turn back to the sweep (the chief's

@@ -53,7 +53,7 @@ The task table is called `notes` for historical reasons (see
 ## Files on a task
 
 A task's files are listed on its page; each opens the file. Files are added
-three ways:
+four ways:
 
 - **When it is filed:** the new-task form's Attachments.
 - **On its page, any time:** **Add a file** under the task's text — one or
@@ -61,6 +61,17 @@ three ways:
   signed-in session that may work the task (an operator of a team's task),
   from muster's own page (a form posted from another site is refused). A file
   over the limit refuses the whole request: nothing is added.
+- **With your own personal API token:** `muster task attach <id> <file>
+  [--name N]` (`POST /api/tasks/{id}/attachments`, multipart `file` parts) is
+  **Add a file** for a script or one of your sessions, with no browser: the
+  same reader and checks (each file up to 10 MiB, at most 4 at once, none
+  empty, a file over the limit refuses the whole request) and the same
+  storage, uncapped as your own door is. It answers each stored file with its
+  id and media ref (`task-<task>/<attachment>`). It takes only your own
+  `mst_…` token, on your own task or a team's you operate (another user's task
+  is not found); the shared hook token and an agent's own token are refused
+  (403), a plugin's or a device's credential and a browser session (401). An
+  agent adds files to its own task with `task_attach` instead.
 - **By the agent working it:** `task_attach{id, attachment_ids}` adds files
   to the ONE task the agent was started for (a dispatched agent's own task,
   or a host-started session's running dispatch's task) — never another task,

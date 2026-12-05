@@ -50,11 +50,11 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/ext.go (*Server).requireDispatchServed dispatchServed()":        1, // POST /api/agents' second door
 
 	// --- DISPATCH: must read dispatchServed (the Compose chief answers no) ---
-	"internal/api/agent_dispatch.go (*Server).startReserved dispatchServed()":                1, // agent_dispatch's and dispatch_approve's start
-	"internal/api/task_actions.go (*Server).chiefDispatchDeploymentRefusal dispatchServed()": 1, // agent_dispatch's refusal, the task actions' offer
-	"internal/api/officer_declared.go (*Server).podRuntimeRefusal dispatchServed()":          1, // can a DB-declared officer run in pods (its instances are dispatches)
-	"internal/cmd/server/features.go (*app).featureStatuses Provisioner!=nil":                2, // Dispatch and Claude Code agents, each in the arm AFTER the ComposeChief one
-	"internal/cmd/server/features.go connectorsStatus Provisioner!=nil":                      1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
+	"internal/api/agent_dispatch.go (*Server).startReserved dispatchServed()":           1, // agent_dispatch's and dispatch_approve's start
+	"internal/api/task_actions.go (*Server).dispatchDeploymentRefusal dispatchServed()": 1, // agent_dispatch's refusal (a hand-off's too), the task actions' offer
+	"internal/api/officer_declared.go (*Server).podRuntimeRefusal dispatchServed()":     1, // can a DB-declared officer run in pods (its instances are dispatches)
+	"internal/cmd/server/features.go (*app).featureStatuses Provisioner!=nil":           2, // Dispatch and Claude Code agents, each in the arm AFTER the ComposeChief one
+	"internal/cmd/server/features.go connectorsStatus Provisioner!=nil":                 1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
 
 	// --- LIFECYCLE: a provisioner is enough (the chief's own, or an agent that exists) ---
 	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":                1, // the Chief entry: no runtime at all

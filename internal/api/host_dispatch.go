@@ -1126,6 +1126,11 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		if err := officerStartRule(n, approved, in.RequestKey); err != nil {
 			return err
 		}
+		// The lane the caps are counted in (officer_lane.go), from THIS read.
+		markDispatchLane(detail, n)
+		if why := s.officerLaneSwitchedOffFor(ctx, owner, n); why != "" {
+			return errTaskDispatch(why)
+		}
 		if needCard {
 			return errApprovalNeeded
 		}
@@ -1154,6 +1159,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		return dispatchRefusal(chiefDispatchLiveCap, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
+	case isOfficerLaneCap(err):
+		msg, _ := officerLaneCapRefusal(err, res.Budget)
+		return msg
 	default:
 		s.logger.Printf("agent_dispatch: reserve a host start (%s): %v", object, err)
 		return refuse("the start could not be reserved")

@@ -949,6 +949,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// from the same store's audit rows.
 		if cfg.TaskRouting {
 			ext.TaskRouting = &api.TaskRouting{DispatchOwners: cfg.ChiefDispatchOwners, DispatchModels: cfg.ChiefDispatchModels}
+			// The officer lane's caps (MUSTER_OFFICER_DISPATCH_LIVE / _PER_DAY;
+			// zero keeps the defaults): counted in the same ledger, apart from
+			// the chief's.
+			pluginStore.WithOfficerLaneCaps(plugins.LaneCaps{Live: cfg.OfficerDispatchLive, PerDay: cfg.OfficerDispatchPerDay})
 			ext.ChiefDispatch = pluginStore
 		}
 		// The namespaces POST /plugin/v1/tasks files tasks by; validated at boot
@@ -2339,6 +2343,17 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("task routing: INERT — %s=1 but the plugin interface is off, so nothing is routed", envTaskRouting)
 	default:
 		l.Printf("task routing: OFF — %s is unset, so route_to_chief is ignored and the chief has no task-routing tools", envTaskRouting)
+	}
+	if ext.TaskRouting != nil && ext.ChiefDispatch != nil {
+		live, day := a.cfg.OfficerDispatchLive, a.cfg.OfficerDispatchPerDay
+		if live <= 0 {
+			live = plugins.DefaultOfficerLaneLive
+		}
+		if day <= 0 {
+			day = plugins.DefaultOfficerLanePerDay
+		}
+		l.Printf("officer lane: an officer's task starts only from its owner's approval card, in its own lane: at most %d live and %d a day "+
+			"per owner (%s, %s), apart from the chief's", live, day, envOfficerDispatchLive, envOfficerDispatchPerDay)
 	}
 	switch {
 	case ext.ChiefNudge != nil && chiefNudgesProblem(a.cfg, ext) != "":
