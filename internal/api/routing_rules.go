@@ -371,7 +371,7 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 // --- the Rules page ---------------------------------------------------------------
 
 func (s *Server) registerRoutingRuleRoutes(mux Mux) {
-	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOnFor(RoutingRulesTitle, s.requireSession(s.handleRulesPage)))
+	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOnFor(s.requireSession(s.handleRulesPage), RoutingRulesTitle))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/disable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDisable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/enable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleEnable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/delete", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDelete)))

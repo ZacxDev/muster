@@ -113,7 +113,7 @@ var featureOffSites = []featureOffSite{
 		s.requirePluginsOn(func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
 	}},
 	{fn: "requirePluginsOnFor", feature: features.Plugins, page: RoutingRulesTitle, call: func(s *Server, w http.ResponseWriter, r *http.Request) {
-		s.requirePluginsOnFor(RoutingRulesTitle, func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
+		s.requirePluginsOnFor(func(http.ResponseWriter, *http.Request) { panic("reached past the gate") }, RoutingRulesTitle)(w, r)
 	}},
 	{fn: "handleUpload", feature: features.Attachments, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleUpload(w, r) }},
 	{fn: "handleMorningReport", feature: features.MorningReport, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleMorningReport(w, r) }},
