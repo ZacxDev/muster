@@ -139,7 +139,11 @@ const NavDocumentNarrowClass = "mx-auto w-full max-w-sm px-4 pb-[calc(4rem+env(s
 // narrower than about 340px nor wider than about 600px. items-start: a short
 // card keeps its height beside a tall one. A child that must span the whole
 // row (a page heading, a notice, a filter) carries NavSpanAllClass.
-const NavCardGridClass = "grid min-w-0 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4"
+//
+// [&>*]:min-w-0: a grid item's default minimum is its content's, so a long
+// unbreakable child (a select of email addresses) would widen its card past
+// a phone's screen; with it the card holds to its column.
+const NavCardGridClass = "grid min-w-0 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4 [&>*]:min-w-0"
 
 // NavSpanAllClass makes a NavCardGridClass child take the whole row.
 const NavSpanAllClass = "col-span-full"

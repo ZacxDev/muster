@@ -1052,3 +1052,10 @@ details[data-stepup-details][open] > summary .asks-chevron {
 [data-settings-out] {
   display: none !important;
 }
+
+/* A <select> sizes itself to its longest option; on a page inside the
+ * navigation it never grows past its box (a long email in "First manager"
+ * scrolled the admin Teams page sideways on a phone). */
+[data-nav-document] select {
+  max-width: 100%;
+}
