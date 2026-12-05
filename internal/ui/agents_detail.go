@@ -958,8 +958,7 @@ func newChatButton(agentID int64) g.Node {
 // finding: the row drew the full model id "vendor/model-v2.5" in a combobox
 // that filled the row, and the repository's slug in a chip beside it). The
 // picker is "Change model" in the ⋯ menu (agentModelItem), which opens it in
-// a popover (agentModelPopover); with no ⋯ (a view with no card) a compact
-// "Change" beside the name opens the same popover.
+// a popover (agentModelPopover).
 func agentModelControl(v AgentDetailView) g.Node {
 	return Span(
 		Class("flex min-w-0 flex-1 items-center gap-1"),
@@ -970,13 +969,6 @@ func agentModelControl(v AgentDetailView) g.Node {
 			g.Text(agentModelFriendly(v.Model)),
 		),
 		agentModelSheet(v).Node(),
-		g.If(v.Card.ID == 0, Button(
-			Type("button"),
-			g.Attr("popovertarget", AgentModelID),
-			g.Attr("aria-label", "Change model"),
-			Class("press inline-flex min-h-[44px] shrink-0 items-center rounded-lg px-2 text-xs font-medium text-accent transition hover:bg-s2"),
-			g.Text("Change"),
-		)),
 	)
 }
 
@@ -1051,6 +1043,10 @@ func agentModelPopover(v AgentDetailView) g.Node {
 			hx("hx-disabled-elt", "find [data-combobox-input]"),
 			hx("hx-on::after-request", agentModelSavedJS),
 			g.Attr("data-agent", v.Name),
+			// What the header's line and the ⓘ read once the server default
+			// ("" ) is picked: the script cannot work out either itself.
+			g.Attr("data-model-default-name", agentModelFriendly("")),
+			g.Attr("data-model-default-code", agents.DefaultModelOption()),
 			Class("flex flex-col gap-3 p-4"),
 			P(Class("text-sm font-semibold text-fg"), g.Text("Change model")),
 			// The visible label is the model's NAME (last '/'-segment); the
@@ -1073,13 +1069,15 @@ func agentModelPopover(v AgentDetailView) g.Node {
 
 // agentModelSavedJS is the model form's after-request: on success it shows
 // "Restarting…", writes the chosen model's name into the header's model line
-// and its full id into the ⓘ's code (both drawn once, with the page), and
-// records the switch for telemetry.
+// (agentModelFriendly's rule: the id's last part, or — the server default
+// picked, an empty value — the form's data-model-default-name) and its full id
+// into the ⓘ's code (data-model-default-code for the default), both drawn once
+// with the page, and records the switch for telemetry.
 const agentModelSavedJS = `if(event.detail.successful){var s=this.querySelector('[data-model-saving]');if(s)s.classList.remove('hidden');` +
-	`var h=this.querySelector('[data-combobox-hidden]'),i=this.querySelector('[data-combobox-input]');` +
-	`var n=document.querySelector('[data-agent-model-name]');if(n&&i&&i.value)n.textContent=i.value.split('/').pop();` +
-	`var c=document.querySelector('#` + AgentModelSheetID + ` [data-info-code]');if(c&&h&&h.value)c.textContent=h.value;` +
-	`try{window.cgTrack('model.switch',{agent:this.getAttribute('data-agent')||'',model:(h||{}).value||''});}catch(e){}}`
+	`var h=this.querySelector('[data-combobox-hidden]'),v=((h&&h.value)||'').trim();` +
+	`var n=document.querySelector('[data-agent-model-name]');if(n)n.textContent=v?v.split('/').pop():(this.getAttribute('data-model-default-name')||'');` +
+	`var c=document.querySelector('#` + AgentModelSheetID + ` [data-info-code]');if(c)c.textContent=v||(this.getAttribute('data-model-default-code')||'');` +
+	`try{window.cgTrack('model.switch',{agent:this.getAttribute('data-agent')||'',model:v});}catch(e){}}`
 
 // The agent page's model elements (agentModelControl).
 const (

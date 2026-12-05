@@ -45,7 +45,7 @@ for (const vp of [
         const mb = (await more.boundingBox())!;
         expect(mb.height >= 44 && mb.width >= 44, `the ⋯ is a 44px target: ${JSON.stringify(mb)}`).toBe(true);
         // The row itself shows neither Edit nor Delete.
-        await expect(row.getByRole('menuitem', { name: 'Edit task' })).toBeHidden();
+        await expect(row.getByRole('button', { name: 'Edit task' })).toBeHidden();
         await expect(row.locator('[data-delete-trigger]')).toBeHidden();
         await expect(row.getByLabel('Task status')).toBeVisible();
 
@@ -54,9 +54,11 @@ for (const vp of [
         await more.click();
         const menu = card.locator('[data-task-menu]');
         await expect(menu).toBeVisible();
+        await expect(menu).toHaveAttribute('role', 'dialog');
+        await expect(more).toHaveAttribute('aria-haspopup', 'dialog');
         const box = (await menu.boundingBox())!;
         expect(box.x >= -0.5 && box.x + box.width <= vp.viewport.width + 0.5, 'the menu fits the screen').toBe(true);
-        await menu.getByRole('menuitem', { name: 'Edit task' }).click();
+        await menu.getByRole('button', { name: 'Edit task' }).click();
         await expect(menu).toBeHidden();
         await expect(page.locator('#task-modal')).toBeVisible();
         await expect(page.locator('#task-modal-body form')).toBeVisible();

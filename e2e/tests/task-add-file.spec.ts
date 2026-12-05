@@ -44,7 +44,8 @@ for (const vp of [
         // ONE styled control, its cap in words, and no second "Add file" step:
         // choosing the file is the upload.
         const button = form.locator('[data-task-attach-button]');
-        await expect(button).toHaveText('Attach a file');
+        // innerText: the hidden "Uploading…" is in the same label.
+        await expect(button).toHaveText('Attach a file', { useInnerText: true });
         await expect(form.getByText('Up to 10 MB')).toBeVisible();
         await expect(form.locator('button[type="submit"]'), 'no second button to send what was chosen').toHaveCount(0);
         expect((await button.boundingBox())!.height, 'a 44px target').toBeGreaterThanOrEqual(44);

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/html"
+
+	"github.com/ZacxDev/muster/internal/agents"
 )
 
 // TestAnAgentHeaderShowsTheModelsNameAndHidesItsIdAndRepo (A8): a gateway
@@ -108,21 +110,6 @@ func TestAnAgentHeaderShowsTheModelsNameAndHidesItsIdAndRepo(t *testing.T) {
 	}
 }
 
-// TestTheModelLineKeepsAWayToThePickerWithoutAMenu: a view with no card has
-// no ⋯ menu, so the model line itself carries a "Change" that opens the same
-// popover (the picker is never unreachable).
-func TestTheModelLineKeepsAWayToThePickerWithoutAMenu(t *testing.T) {
-	doc := voDoc(t, renderString(t, agentModelControl(AgentDetailView{ID: 3, Name: "w", Model: "a/b"})))
-	opens := pinFind(doc, func(n *html.Node) bool { v, _ := pinAttr(n, "popovertarget"); return v == AgentModelID })
-	if len(opens) != 1 {
-		t.Fatalf("%d ways to the picker on a card-less view, want 1", len(opens))
-	}
-	with := voDoc(t, renderString(t, agentModelControl(AgentDetailView{ID: 3, Name: "w", Model: "a/b", Card: AgentCardView{ID: 3}})))
-	if n := len(pinFind(with, func(n *html.Node) bool { v, _ := pinAttr(n, "popovertarget"); return v == AgentModelID })); n != 0 {
-		t.Errorf("with a ⋯ menu the line still draws its own Change (%d)", n)
-	}
-}
-
 // TestAgentModelFriendlyIsTheIdsLastPart pins the friendly name literally.
 func TestAgentModelFriendlyIsTheIdsLastPart(t *testing.T) {
 	for in, want := range map[string]string{
@@ -136,5 +123,45 @@ func TestAgentModelFriendlyIsTheIdsLastPart(t *testing.T) {
 	}
 	if got := agentModelFriendly(""); got == "" {
 		t.Error("an unset model has no name")
+	}
+}
+
+// TestPickingTheDefaultModelRewritesTheHeaderAndTheInfo (audit follow-up to
+// A8): the picker's after-request writes the header's name AND the ⓘ's id
+// from the HIDDEN value (the full id), and for an empty value — the server
+// default picked — from the form's own data-model-default-name/-code, which
+// the server fills with agentModelFriendly("") and the default model's id. A
+// script that only acted on a non-empty value left the ⓘ on the old model.
+func TestPickingTheDefaultModelRewritesTheHeaderAndTheInfo(t *testing.T) {
+	v := AgentDetailView{ID: 7, Name: "keen-wren", Model: "vendorqx/modelzk-9", Card: AgentCardView{ID: 7}}
+	doc := voDoc(t, renderString(t, agentModelPopover(v)))
+	forms := pinFind(doc, func(n *html.Node) bool { v, _ := pinAttr(n, "hx-post"); return v == "/agents/7/model" })
+	if len(forms) != 1 {
+		t.Fatal("no model form")
+	}
+	f := forms[0]
+	name, okN := pinAttr(f, "data-model-default-name")
+	code, okC := pinAttr(f, "data-model-default-code")
+	if !okN || name != agentModelFriendly("") || name == "" {
+		t.Errorf("data-model-default-name = %q (present %v), want %q", name, okN, agentModelFriendly(""))
+	}
+	if !okC || code != agents.DefaultModelOption() {
+		t.Errorf("data-model-default-code = %q (present %v), want the default model's id %q", code, okC, agents.DefaultModelOption())
+	}
+	js, _ := pinAttr(f, "hx-on::after-request")
+	for _, want := range []string{
+		"data-model-default-name", "data-model-default-code", // the empty value's words
+		"[data-combobox-hidden]", // read the full id, not the visible label
+		"n.textContent=v?v.split('/').pop():",
+		"c.textContent=v||",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the after-request lacks %q:\n%s", want, js)
+		}
+	}
+	for _, bad := range []string{"if(c&&h&&h.value)", "if(n&&i&&i.value)"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("the after-request still skips an empty value (%s)", bad)
+		}
 	}
 }

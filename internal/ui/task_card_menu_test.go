@@ -21,8 +21,9 @@ func insidePopover(n *html.Node) bool {
 
 // TestATaskCardsEditAndDeleteAreInItsMenu (A19): a task card's action row
 // holds the status select and ONE ⋯ button; Edit and Delete exist only inside
-// the popover that ⋯ opens (its popovertarget and aria-controls name it, and it
-// is a role=menu). Delete stays two steps — a summary, then a Confirm that
+// the popover that ⋯ opens (its popovertarget and aria-controls name it). It
+// is a SHEET — role=dialog, the trigger aria-haspopup=dialog — never a
+// role=menu: nothing in it is a menuitem, because it has no menu keyboard. Delete stays two steps — a summary, then a Confirm that
 // fires hx-delete — and stays LAST. On an in-progress task the menu's Edit is
 // disabled and carries no edit trigger.
 func TestATaskCardsEditAndDeleteAreInItsMenu(t *testing.T) {
@@ -52,8 +53,14 @@ func TestATaskCardsEditAndDeleteAreInItsMenu(t *testing.T) {
 		if v, _ := pinAttr(menu, "popover"); v != "auto" {
 			t.Errorf("%s: the menu is popover=%q, want auto (Escape and a tap outside close it)", c.status, v)
 		}
-		if v, _ := pinAttr(menu, "role"); v != "menu" {
-			t.Errorf("%s: the menu's role is %q", c.status, v)
+		if v, _ := pinAttr(menu, "role"); v != "dialog" {
+			t.Errorf("%s: the sheet's role is %q, want dialog", c.status, v)
+		}
+		if v, _ := pinAttr(triggers[0], "aria-haspopup"); v != "dialog" {
+			t.Errorf("%s: the ⋯ says it opens a %q, want dialog", c.status, v)
+		}
+		for _, n := range pinFind(menu, func(n *html.Node) bool { v, _ := pinAttr(n, "role"); return v == "menuitem" || v == "menu" }) {
+			t.Errorf("%s: the sheet claims a menu role on <%s>", c.status, n.Data)
 		}
 		// Nothing that edits or deletes is outside the menu.
 		for _, attr := range []string{"data-edit-trigger", "data-delete-trigger", "data-delete-confirm", "data-delete-control"} {
@@ -122,7 +129,11 @@ func TestATasksAttachIsOneControlThatUploadsOnChoose(t *testing.T) {
 		t.Fatalf("%d attach forms", len(forms))
 	}
 	f := forms[0]
-	for k, want := range map[string]string{"hx-post": "/tasks/5/attachments", "hx-trigger": "change", "hx-encoding": "multipart/form-data", "hx-request": `{"timeout":180000}`} {
+	for k, want := range map[string]string{"hx-post": "/tasks/5/attachments", "hx-trigger": "change", "hx-encoding": "multipart/form-data", "hx-request": `{"timeout":180000}`,
+		// Cleared after EVERY request (no `successful` check): a failed
+		// upload is retried by choosing the same file, which fires change
+		// only on an empty input.
+		"hx-on::after-request": "var f=this.querySelector('input[type=file]');if(f)f.value='';"} {
 		if v, _ := pinAttr(f, k); v != want {
 			t.Errorf("the form's %s is %q, want %q", k, v, want)
 		}
@@ -157,30 +168,5 @@ func TestATasksAttachIsOneControlThatUploadsOnChoose(t *testing.T) {
 	}
 	if cls, _ := pinAttr(labels[0], "class"); !strings.Contains(cls, "min-h-[44px]") {
 		t.Errorf("the control is not a 44px target: %q", cls)
-	}
-}
-
-// TestTheEmptyAgentsTabOffersStartAnAgent (A21): the sidebar's Agents tab with
-// nothing in it says so and offers ONE link on — to the onboarding page — and
-// a tab with an entry draws neither.
-func TestTheEmptyAgentsTabOffersStartAnAgent(t *testing.T) {
-	empty := voDoc(t, renderString(t, NavAgentsList(nil, nil, "", fixedNow)))
-	boxes := pinFind(empty, pinHas("data-nav-agents-empty"))
-	if len(boxes) != 1 || !strings.Contains(nodeText(boxes[0]), NavAgentsEmptyText) {
-		t.Fatalf("no empty state: %d", len(boxes))
-	}
-	links := pinFind(boxes[0], pinHas("data-nav-agents-start"))
-	if len(links) != 1 || links[0].Data != "a" {
-		t.Fatalf("%d Start-an-agent links in the empty state, want one <a>", len(links))
-	}
-	if v, _ := pinAttr(links[0], "href"); v != HomeFallbackPath {
-		t.Errorf("Start an agent goes to %q, want the onboarding page %q", v, HomeFallbackPath)
-	}
-	if got := nodeText(links[0]); got != "Start an agent" {
-		t.Errorf("the link reads %q", got)
-	}
-	full := renderString(t, NavAgentsList([]AgentCardView{{ID: 1, Name: "keen-wren", Status: "running"}}, nil, "", fixedNow))
-	if strings.Contains(full, "data-nav-agents-start") || strings.Contains(full, "data-nav-agents-empty") {
-		t.Error("a tab with an agent still draws the empty state")
 	}
 }

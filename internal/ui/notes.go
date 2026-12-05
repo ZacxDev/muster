@@ -1873,6 +1873,10 @@ func taskAttachForm(id int64) g.Node {
 		hx("hx-request", `{"timeout":180000}`),
 		hx("hx-target", "#task-"+ids),
 		hx("hx-swap", "morph:outerHTML"),
+		// 🔴 THE CHOICE IS CLEARED AFTER EVERY REQUEST, sent or failed: an input
+		// that keeps its files fires no `change` when the same file is chosen
+		// again, so a failed upload could not be retried with it.
+		hx("hx-on::after-request", taskAttachClearJS),
 		// The button reads "Uploading…" and takes no second tap while a
 		// request is in flight (htmx's own htmx-request class on the form).
 		Class("group/attach flex flex-wrap items-center gap-2"),
@@ -1895,6 +1899,10 @@ func taskAttachForm(id int64) g.Node {
 		Span(Class("text-xs text-muted"), g.Text(TaskAttachCap)),
 	)
 }
+
+// taskAttachClearJS is the attach form's after-request (taskAttachForm): it
+// empties the file input, whatever the answer was.
+const taskAttachClearJS = `var f=this.querySelector('input[type=file]');if(f)f.value='';`
 
 // The task page's attach control's words (taskAttachForm).
 const (
@@ -1949,6 +1957,11 @@ const taskAttachmentChipClass = "inline-flex items-center gap-1.5 rounded-lg bg-
 // it) drawn as the ⓘ sheet is (info_sheet.go): a bottom sheet the width of a
 // phone, centred from `sm` up. It needs no script of its own.
 //
+// 🔴 IT IS A SHEET (role=dialog), NOT A role=menu: a menu promises arrow, Home
+// and End keys and menuitem children, which a sheet of two plain buttons does
+// not need. Tab moves through it, Escape closes it, and the browser keeps the
+// trigger's expanded state (popovertarget) — as the ⓘ sheet does.
+//
 //   - Edit opens the SHARED task modal pre-filled with the task (the FAB's way:
 //     hx-get the edit form into #task-modal-body, then show #task-modal), and
 //     closes the menu. While the task is in progress it is drawn DISABLED with
@@ -1973,7 +1986,6 @@ func taskCardMenu(n notes.Note) g.Node {
 			Button(
 				Type("button"),
 				Disabled(),
-				g.Attr("role", "menuitem"),
 				g.Attr("aria-label", "Edit disabled while in progress"),
 				Class(item+" cursor-not-allowed text-muted"),
 				g.Text("Edit"),
@@ -1983,7 +1995,6 @@ func taskCardMenu(n notes.Note) g.Node {
 	} else {
 		edit = Button(
 			Type("button"),
-			g.Attr("role", "menuitem"),
 			g.Attr("data-edit-trigger", ""),
 			g.Attr("aria-label", "Edit task"),
 			Class(item+" text-fg"),
@@ -2001,7 +2012,7 @@ func taskCardMenu(n notes.Note) g.Node {
 			g.Attr("data-task-menu-open", ""),
 			g.Attr("aria-label", "Task actions"),
 			g.Attr("title", "Task actions"),
-			g.Attr("aria-haspopup", "menu"),
+			g.Attr("aria-haspopup", "dialog"),
 			g.Attr("aria-controls", menuID),
 			g.Attr("popovertarget", menuID),
 			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
@@ -2010,7 +2021,7 @@ func taskCardMenu(n notes.Note) g.Node {
 		Div(
 			ID(menuID),
 			g.Attr("popover", "auto"),
-			g.Attr("role", "menu"),
+			g.Attr("role", "dialog"),
 			g.Attr("aria-label", "Task actions"),
 			g.Attr("data-task-menu", ""),
 			Class("hidden [&:popover-open]:flex mx-auto mb-0 mt-auto w-full max-w-sm flex-col gap-1 rounded-t-2xl border-0 bg-s1 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-left text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/40 sm:m-auto sm:rounded-2xl sm:pb-2"),
