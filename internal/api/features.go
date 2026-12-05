@@ -139,14 +139,22 @@ func (s *Server) featureOff(id string) bool {
 //     never a redirect to a sign-in form a token cannot fill
 //     (TestATokenCallerGetsTheJSONNeverASignInRedirect).
 func (s *Server) writeFeatureDisabled(w http.ResponseWriter, r *http.Request, id string) {
+	s.writeFeatureDisabledFor(w, r, id, "")
+}
+
+// writeFeatureDisabledFor is writeFeatureDisabled for a PAGE that needs the
+// feature: its notice is headed by the page's own name (UI audit B33: Routing
+// rules, off with plugins, was headed "Plugins") and says which feature it
+// needs. page "" heads it by the feature, as writeFeatureDisabled.
+func (s *Server) writeFeatureDisabledFor(w http.ResponseWriter, r *http.Request, id, page string) {
 	if isDocumentNavigation(r) {
 		p, ok := authz.From(r.Context())
 		switch {
 		case !ok:
-			s.requireSession(func(w http.ResponseWriter, r *http.Request) { s.renderFeatureOff(w, r, id) })(w, r)
+			s.requireSession(func(w http.ResponseWriter, r *http.Request) { s.renderFeatureOff(w, r, id, page) })(w, r)
 			return
 		case p.Via == authz.ViaSession:
-			s.renderFeatureOff(w, r, id)
+			s.renderFeatureOff(w, r, id, page)
 			return
 		}
 	}
@@ -186,7 +194,11 @@ const (
 //
 // The reader is always signed in here (writeFeatureDisabled), so the page is
 // always inside the app, with the nav.
-func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id string) {
+//
+// page, when set, is the page the reader opened: the notice is headed by it,
+// and its line names the feature it needs ("It needs Plugins, which is turned
+// off.").
+func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id, page string) {
 	e := html.EscapeString
 	admin := authz.IsAdmin(r.Context())
 	f, known := s.feature(id)
@@ -205,16 +217,24 @@ func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id str
 			next, sheet = FeatureOpenSheetText, ui.InfoSheetHTML(featureSheet(f, name, true))
 		}
 	}
+	heading, state := name, e(line)
+	if page != "" {
+		heading = page
+		state = "It needs " + e(name) + ", which is turned off."
+		if known && f.State == features.Misconfigured {
+			state = "It needs " + e(name) + ", which is not fully set up on this server."
+		}
+	}
 	inner := `<section data-feature-off="` + e(id) + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<div class="flex items-center gap-2"><h1 class="min-w-0 flex-1 text-balance text-base font-semibold text-fg">` + e(name) + `</h1>` + sheet + `</div>
-<p data-feature-off-state class="text-sm text-fg2">` + line + `</p>`
+<div class="flex items-center gap-2"><h1 class="min-w-0 flex-1 text-balance text-base font-semibold text-fg">` + e(heading) + `</h1>` + sheet + `</div>
+<p data-feature-off-state class="text-sm text-fg2">` + state + `</p>`
 	if next != "" {
 		inner += `
 <p data-feature-off-next class="text-sm text-fg">` + next + `</p>`
 	}
 	inner += `
 </section>`
-	s.writeNavDocument(w, r, http.StatusNotFound, name, "", false, inner)
+	s.writeNavDocument(w, r, http.StatusNotFound, heading, "", false, inner)
 }
 
 // --- the MCP doors -------------------------------------------------------------

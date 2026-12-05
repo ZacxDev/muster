@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -322,5 +323,31 @@ func TestTheAnswerBoxesShowTheMutedMicWhenDictationIsOff(t *testing.T) {
 	list = attentionItemsHTMLTo([]attentionItem{item}, time.Now(), "")
 	if !strings.Contains(list, `id="answer-12-dictate"`) || strings.Contains(list, "answer-12-dictate-off") {
 		t.Errorf("Asks list, dictation on: the real mic is missing or the hint is drawn")
+	}
+}
+
+// TestAPageOffWithItsFeatureIsHeadedByThePage (UI audit B33): Routing rules
+// opened while plugins are off is headed "Routing rules" — the page the
+// person opened — and says it needs Plugins, which is off; the feature's own
+// page (/plugins) is still headed by the feature. Red before: the rules page
+// landed on a notice headed "Plugins".
+func TestAPageOffWithItsFeatureIsHeadedByThePage(t *testing.T) {
+	s, h := featureServer(t, Extensions{}, testFeatureSet(t, nil))
+	h1 := regexp.MustCompile(`<h1 class="[^"]*">([^<]*)</h1>`)
+	rules := sessionGet(h, s, routingRulesPath, true)
+	body := rules.Body.String()
+	if m := h1.FindStringSubmatch(body); rules.Code != http.StatusNotFound || m == nil || m[1] != "Routing rules" {
+		t.Fatalf("GET /rules with plugins off: %d, heading %v:\n%s", rules.Code, m, body)
+	}
+	if !strings.Contains(body, `<p data-feature-off-state class="text-sm text-fg2">It needs Plugins, which is turned off.</p>`) ||
+		!strings.Contains(body, `data-feature-off="`+features.Plugins+`"`) || !strings.Contains(body, "EXAMPLE_PLUGINS=1") {
+		t.Errorf("the rules notice does not say it needs plugins, with plugins' own sheet:\n%s", body)
+	}
+	if !strings.Contains(body, "<title>Routing rules") {
+		t.Error("the rules notice's title is not the page's")
+	}
+	plugins := sessionGet(h, s, "/plugins", true).Body.String()
+	if m := h1.FindStringSubmatch(plugins); m == nil || m[1] != "Plugins" || !strings.Contains(plugins, FeatureOffNoticeText) {
+		t.Errorf("the feature's own page lost its heading: %v", m)
 	}
 }

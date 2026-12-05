@@ -58,12 +58,31 @@ func featureOffSet(t *testing.T) features.Set {
 	return set
 }
 
-// featureOffSite is one call of writeFeatureDisabled: the function it is in,
+// featureOffSite is one call of writeFeatureDisabled (or of
+// writeFeatureDisabledFor, for a page: page its name): the function it is in,
 // the feature it names, and how to reach it with a request.
 type featureOffSite struct {
 	fn, feature string
+	page        string
 	viewers     bool // reach it with plugins on and no viewer origins
 	call        func(s *Server, w http.ResponseWriter, r *http.Request)
+}
+
+// heading and line are what the site's notice is headed by and says: the
+// feature's name and its state, or — on a page of its own — the page's name
+// and that it needs the feature (UI audit B33).
+func (c featureOffSite) heading(name string) string {
+	if c.page != "" {
+		return c.page
+	}
+	return name
+}
+
+func (c featureOffSite) line(name, line string) string {
+	if c.page != "" {
+		return "It needs " + name + ", which is turned off."
+	}
+	return line
 }
 
 func (c featureOffSite) key() string { return c.fn + "/" + c.feature }
@@ -92,6 +111,9 @@ var featureOffSites = []featureOffSite{
 	{fn: "handlePageDelete", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageDelete(w, r) }},
 	{fn: "requirePluginsOn", feature: features.Plugins, call: func(s *Server, w http.ResponseWriter, r *http.Request) {
 		s.requirePluginsOn(func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
+	}},
+	{fn: "requirePluginsOnFor", feature: features.Plugins, page: RoutingRulesTitle, call: func(s *Server, w http.ResponseWriter, r *http.Request) {
+		s.requirePluginsOnFor(RoutingRulesTitle, func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
 	}},
 	{fn: "handleUpload", feature: features.Attachments, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleUpload(w, r) }},
 	{fn: "handleMorningReport", feature: features.MorningReport, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleMorningReport(w, r) }},
@@ -185,7 +207,7 @@ func TestAMemberSeesATurnedOffFeatureWithNoSetup(t *testing.T) {
 				}
 			}
 			region := featureOffRegion(t, page, site.feature)
-			if got, w := featureOffTopLayer(t, region), want.name+" | "+want.line+" | "+want.memberNext; got != w {
+			if got, w := featureOffTopLayer(t, region), site.heading(want.name)+" | "+site.line(want.name, want.line)+" | "+want.memberNext; got != w {
 				t.Errorf("member's notice reads\n  %q\nwant\n  %q", got, w)
 			}
 			for _, bad := range []string{"data-info-sheet", "data-info-code", "popovertarget", "data-info-open"} {
@@ -209,7 +231,7 @@ func TestAnAdminSeesATurnedOffFeatureWithTheSettingBehindTheInfo(t *testing.T) {
 			page := featureOffPage(t, site, authz.RoleAdmin)
 			region := featureOffRegion(t, page, site.feature)
 			label := "How to turn on " + want.name
-			if got, w := featureOffTopLayer(t, region), want.name+" | "+label+" | "+label+" | "+want.line+" | "+want.adminNext; got != w {
+			if got, w := featureOffTopLayer(t, region), site.heading(want.name)+" | "+label+" | "+label+" | "+site.line(want.name, want.line)+" | "+want.adminNext; got != w {
 				t.Errorf("admin's notice reads\n  %q\nwant\n  %q", got, w)
 			}
 			texts, _ := plainscan.TopLayerTexts(region)
@@ -334,7 +356,14 @@ func TestEveryFeatureOffSiteIsListed(t *testing.T) {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "writeFeatureDisabled" || len(call.Args) != 3 {
+				switch {
+				case !ok:
+					return true
+				case sel.Sel.Name == "writeFeatureDisabled" && len(call.Args) == 3:
+				case sel.Sel.Name == "writeFeatureDisabledFor" && len(call.Args) == 4 && fd.Name.Name != "writeFeatureDisabled":
+					// A page's own notice; writeFeatureDisabled's own call
+					// of it is the plumbing every site above goes through.
+				default:
 					return true
 				}
 				id := "?"
