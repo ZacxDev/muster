@@ -176,8 +176,11 @@ func sourceChip(t *testing.T, page, key string) (chipSeen, bool) {
 
 // TestTheChipRowNamesTheTypesAndTheSources: the row is under the search box,
 // with the four type chips in order and a chip per source, called by its
-// name, busiest first — the marketing officer (its question, its answered
-// question, its draft and the step-up card for it: 4) ahead of the rest.
+// name, busiest first BY THE NUMBER EACH CHIP SHOWS (its open items; ties by
+// name): the marketing officer's 2 open items put it among the leaders, and
+// no source chip shows more than the one before it. CHANGED (B25 round 2):
+// the row sorted on every item, so marketing's answered question and its
+// card counted (4) and it led alone.
 func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
 	f := newFiltFix(t)
 	page := f.page(t, "/attention")
@@ -208,8 +211,34 @@ func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
 	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>2</span>`) {
 		t.Errorf("the marketing chip does not count its 2 open items: %s", row)
 	}
-	if first := chipsOf(row); len(first) < 5 || first[4].key != filtMkt {
-		t.Errorf("the busiest source is not the first source chip: %+v", first)
+	// The source chips in row order, each with the number it shows (none: 0).
+	srcRe := regexp.MustCompile(`data-asks-chip="from" data-asks-chip-key="([^"]*)"><span class="[^"]*">([^<]*)</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`)
+	type shown struct {
+		key, label string
+		n          int
+	}
+	var srcs []shown
+	for _, m := range srcRe.FindAllStringSubmatch(row, -1) {
+		n, _ := strconv.Atoi(m[3])
+		srcs = append(srcs, shown{m[1], m[2], n})
+	}
+	if len(srcs) < 4 {
+		t.Fatalf("source chips %+v; want marketing, product, the agent and the session", srcs)
+	}
+	for i := 1; i < len(srcs); i++ {
+		a, b := srcs[i-1], srcs[i]
+		if b.n > a.n || (b.n == a.n && strings.ToLower(b.label) < strings.ToLower(a.label)) {
+			t.Errorf("source chip %d (%s, %d) is ordered after %s (%d): not busiest first by the shown number: %+v", i, b.key, b.n, a.key, a.n, srcs)
+		}
+	}
+	lead := -1
+	for i, c := range srcs {
+		if c.key == filtMkt {
+			lead = i
+		}
+	}
+	if lead < 0 || srcs[lead].n != srcs[0].n {
+		t.Errorf("the marketing source (2 open) is not among the busiest: %+v", srcs)
 	}
 	for _, k := range []string{"officer:1:product:acme", "agentid:" + strconv.FormatInt(f.op.ID, 10)} {
 		if _, ok := sourceChip(t, page, k); !ok {
