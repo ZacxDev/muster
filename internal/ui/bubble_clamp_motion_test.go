@@ -39,7 +39,7 @@ func TestACollapsingBubbleSnapsItsHeightAndFadesItsMask(t *testing.T) {
 	if !strings.Contains(css, "@property --mu-clamp-fade {") {
 		t.Error("--mu-clamp-fade is not registered, so it cannot transition")
 	}
-	if !regexp.MustCompile(`(?s)@media \(prefers-reduced-motion: reduce\) \{\s*\[data-clamp\] \{\s*transition: none;`).MatchString(css) {
+	if !regexp.MustCompile(`(?s)@media \(prefers-reduced-motion: reduce\) \{\s*\[data-clamp\] \{\s*transition: none( !important)?;`).MatchString(css) {
 		t.Error("reduced motion does not turn the fade off")
 	}
 	js := renderString(t, bubbleClampScript())
