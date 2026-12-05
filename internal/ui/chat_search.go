@@ -360,13 +360,13 @@ var chatSearchScriptSrc = staticJS("chat-search", `
     part(bar, 'older').disabled = !(M && st.cur < M - 1);
     part(bar, 'newer').disabled = !(M && st.cur > 0);
   }
-  // settled calls fn once el's clamp is no longer opening (data-clamp is not
-  // "moving" or "closed"): the clamp's open animation grows the bubble for
-  // up to 600ms (bubbleClampScript), so a line centred before then is pushed
-  // out of view by the growth. A 1.2s fallback calls it regardless.
+  // settled calls fn once el's clamp is open (data-clamp is not "closed"): a
+  // line centred while the bubble is still clamped is pushed out of view when
+  // it opens. The clamp opens at once (bubbleClampScript snaps its height), so
+  // this usually fires straight away; a 1.2s fallback calls it regardless.
   function settled(el, fn) {
     var done = false;
-    function now() { var c = el.getAttribute('data-clamp'); return c !== 'moving' && c !== 'closed'; }
+    function now() { return el.getAttribute('data-clamp') !== 'closed'; }
     function fire() { if (done) return; done = true; if (mo) mo.disconnect(); fn(); }
     if (now()) { fire(); return; }
     var mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(function () { if (now()) fire(); }) : null;
