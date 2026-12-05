@@ -365,7 +365,13 @@ func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
 	var frameSrc string
 	v.Previews, frameSrc = s.sharePreviewChips(ctx, g, e, sharedSessionPath(g.ID)+"/preview-handoff")
 	noStore(w)
-	sessionLinkHeaders(w)
+	// 🔴 NOT sessionLinkHeaders: its no-referrer is for a path that carries a
+	// link's token, and /shared/{id} carries none. Under no-referrer a browser
+	// sends `Origin: null` on this page's native form POSTs (answering a
+	// question), and where Sec-Fetch-Site does not reach muster the central
+	// origin check (cross_origin.go) refuses that. The app-wide same-origin
+	// (securityHeaders) sends muster's real Origin and still no Referer to any
+	// other origin, such as the preview gateway this page frames.
 	if frameSrc != "" {
 		w.Header().Set("Content-Security-Policy", contentSecurityPolicy("'none'", frameSrc))
 	}

@@ -168,6 +168,12 @@ func TestAGuestReachesNothingElse(t *testing.T) {
 	}
 	if rec := w.do(w.h, "GET", sharedSessionPath(f.grant.ID), "", as); rec.Code != http.StatusOK {
 		t.Errorf("CONTROL: the guest's shared session page: %d; want 200", rec.Code)
+	} else if rp := rec.Header().Get("Referrer-Policy"); rp != "same-origin" {
+		// Under no-referrer the page's own form POSTs (answering a question)
+		// carry `Origin: null`, which the origin check refuses wherever
+		// Sec-Fetch-Site does not reach muster (measured on a deployment
+		// behind proxies: every answer refused).
+		t.Errorf("the guest's shared session page Referrer-Policy %q; want same-origin", rp)
 	}
 	if rec := w.do(w.h, "GET", sharedSessionPath(f.grant.ID), "", cred{sessionUser: w.b.uid}); rec.Code != http.StatusNotFound {
 		t.Errorf("B opens the guest's grant's page: %d; want 404", rec.Code)
