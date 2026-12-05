@@ -706,6 +706,18 @@ export const sidebarTabsConnectPort = port + 686;
 // popovers, on the ask page and the Asks feed — its own server (an officer
 // declared): +695, clear of the blocks above.
 export const askSourcePort = port + 695;
+// uiledger/ui-ledger.spec.ts (the UI ledger capture, never run in CI): the
+// mirror rig's server and connect door, the empty-database server and its
+// connect door, and the gotrue-mode server (main, browser listener, connect
+// door) with its own GoTrue: +700 to +707, clear of the blocks above.
+export const uiLedgerPort = port + 700;
+export const uiLedgerConnectPort = port + 701;
+export const uiLedgerEmptyPort = port + 702;
+export const uiLedgerEmptyConnectPort = port + 703;
+export const uiLedgerGMainPort = port + 704;
+export const uiLedgerGBrowserPort = port + 705;
+export const uiLedgerGConnectPort = port + 706;
+export const uiLedgerGotruePort = Number(process.env.MUSTER_E2E_UILEDGER_GOTRUE_PORT ?? port + 707);
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

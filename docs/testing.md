@@ -213,7 +213,10 @@ with a caption band drawn above each frame.
 
 Then it compresses each PNG with pngquant when it is installed, and fails if a
 PNG is over 200 KB or a GIF over 2 MB. `npm run capture` in `e2e/` is a separate generator, for the
-PWA manifest's install-sheet screenshots.
+PWA manifest's install-sheet screenshots (`e2e/capture/`). The UI ledger's capture
+(`e2e/uiledger/`, `docs/ui-ledger.md`) is a third, its own Playwright project selected
+only by `MUSTER_E2E_UILEDGER=1`, with its verifier `e2e/uiledger/verify.py`; neither
+runs in CI.
 
 `make docshots-check` runs the same spec as a check, with its images written to
 a temp dir so `docs/img/` is untouched, and `node verdict.mjs --docshots` judges

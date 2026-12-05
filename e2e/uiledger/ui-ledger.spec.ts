@@ -1,30 +1,35 @@
 // UI ledger capture (docs/ui-ledger.md): every HTML view at desktop (1440×900)
 // and mobile (390×844, isMobile, hasTouch), and each state the view really has.
-// Runs under MUSTER_E2E_CAPTURE=1 only — never in CI.
+// Its own Playwright project, `uiledger`, selected only by MUSTER_E2E_UILEDGER=1:
+// never in CI, and never collected by `npm run capture` (the manifest shots).
 //
 //   cd e2e && MUSTER_E2E_DATABASE_URL=postgres://root@127.0.0.1:<port>/muster_e2e?sslmode=disable \
-//     MUSTER_E2E_PORT=<free port> MUSTER_UI_LEDGER_RUN_DIR=<run dir> MUSTER_E2E_CAPTURE=1 \
-//     nice -n19 ionice -c3 npx playwright test capture/ui-ledger.spec.ts --workers=1
+//     MUSTER_E2E_PORT=<base port> MUSTER_UI_LEDGER_RUN_DIR=<run dir> MUSTER_E2E_UILEDGER=1 \
+//     nice -n19 ionice -c3 npx playwright test uiledger/ui-ledger.spec.ts --workers=1
+//   python3 uiledger/verify.py <run dir>      # the verdicts the ledger records
 //
-// 🔴 A STATE IS ONLY CAPTURED IF IT IS A DIFFERENT SCREEN. The first pass of
-// this file shot "error" by answering /api/** with 500s — which changes nothing
-// on a server-rendered page — and "empty" by blanking /ui/** — which the pages
-// mostly do not fetch. Both came out byte-identical to the default. So here:
-//   - error is the view's OWN failure: its lazy partial answering 500, a form
-//     submitted with input the server rejects, or the page the server renders
-//     for a failed read (an id that does not exist);
-//   - empty is the same route on a second server over a FRESH database
+// Its servers sit at MUSTER_E2E_PORT + 700..707 (lib/env.ts uiLedger*), so
+// MUSTER_E2E_PORT must leave that range free.
+//
+// 🔴 THIS FILE SHOOTS; IT DOES NOT JUDGE. Each state is ATTEMPTED as the view's
+// own state, and every attempt is written to <run dir>/findings.tsv (shot / n/a /
+// gap, and why). Whether a shot proves its state is decided afterwards by
+// uiledger/verify.py: a shot md5-identical to its view's default, or differing
+// from it only outside the view's own content (the shell), is a gap whatever
+// this file noted. How each state is attempted:
+//   - error: the view's OWN failure: its lazy partial answering 500, a form
+//     submitted with input the server rejects, a token page given a token the
+//     server never issued, or the page rendered for a failed read;
+//   - empty: the same route on a second server over a FRESH database
 //     (e2e/emptydb), or, for the gotrue-mode admin pages, the page before the
 //     first invite/team existed;
-//   - loading holds the view's own lazy partial (or its socket) and shoots
-//     before it resolves;
-//   - focus is the view's primary control reached by keyboard (focused, then
-//     Shift+Tab, Tab, so :focus-visible holds), never the shell's first stop;
-//   - hover is the view's main row or primary action, desktop only (a touch
-//     viewport has no hover).
-// Every attempt is written to <run dir>/findings.tsv (shot / n/a / gap, and
-// why), and the ledger md5s every shot against its default: a shot identical
-// to the default is a gap, whatever this file thought it did.
+//   - loading: the view's own lazy partial (or its socket) held, shot before it
+//     resolves;
+//   - focus: the view's primary control (its `focus` selector) reached by
+//     keyboard (focused, then Shift+Tab, Tab, so :focus-visible holds); a view
+//     with no primary control of its own is n/a, never the shell's first stop;
+//   - hover: the view's main row or primary action, desktop only (a touch
+//     viewport has no hover); n/a when the view names none.
 //
 // Provenance: this file at the commit sha recorded in docs/ui-ledger.md.
 
@@ -34,7 +39,11 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Browser, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
-import { dsn, e2eRoot, gotrueSecret, hookToken, repoRoot, binDir, versionA, versionTerm } from '../lib/env';
+import {
+  dsn, e2eRoot, gotrueSecret, hookToken, repoRoot, binDir, versionA, versionTerm,
+  uiLedgerPort, uiLedgerConnectPort, uiLedgerEmptyPort, uiLedgerEmptyConnectPort,
+  uiLedgerGMainPort, uiLedgerGBrowserPort, uiLedgerGConnectPort, uiLedgerGotruePort,
+} from '../lib/env';
 import { MirrorRig } from '../lib/mirrorhost';
 import { serverBinary, startServer, Running } from '../lib/server';
 import { signIn } from '../lib/signin';
@@ -45,14 +54,14 @@ if (!runDir) throw new Error('MUSTER_UI_LEDGER_RUN_DIR is required');
 
 // --- constants ---------------------------------------------------------------
 
-const PORT = 55610; // the mirror rig's server (password mode): most views
-const CONNECT = 55623;
-const EMPTY_PORT = 55612; // a server over a fresh, empty database: the empty states
-const EMPTY_CONNECT = 55622;
-const G_MAIN = 55613; // a gotrue-mode server: admin, team and token pages
-const G_BROWSER = 55614;
-const G_GOTRUE = 55620;
-const G_CONNECT = 55621;
+const PORT = uiLedgerPort; // the mirror rig's server (password mode): most views
+const CONNECT = uiLedgerConnectPort;
+const EMPTY_PORT = uiLedgerEmptyPort; // a server over a fresh, empty database: the empty states
+const EMPTY_CONNECT = uiLedgerEmptyConnectPort;
+const G_MAIN = uiLedgerGMainPort; // a gotrue-mode server: admin, team and token pages
+const G_BROWSER = uiLedgerGBrowserPort;
+const G_GOTRUE = uiLedgerGotruePort;
+const G_CONNECT = uiLedgerGConnectPort;
 
 const STAMP = Date.now().toString(36);
 const KEY = Buffer.alloc(32, 0x4c).toString('base64');
@@ -152,7 +161,7 @@ interface View {
   route: string;
   ready?: string; // what the view is FOR: waited for, and its absence noted
   pre?: string; // a route opened first (makes a redirecting route land deterministically)
-  focus?: string; // the primary control; the first focusable in the content when unset
+  focus?: string; // the primary control; focus (and hover, without its own) is n/a when unset
   hover?: string; // the main row or primary action; the focus target when unset
   error?: Act | string;
   disabled?: Act | string;
@@ -171,57 +180,70 @@ const SHELL = /^\/(events|attention\/badge|ui\/nav\/|ui\/tasks\/review-count|sta
 
 // open loads route on origin, fresh, and returns the GET partials the page
 // fetched by itself (xhr/fetch, same origin, not the shell's).
+//
+// 🔴 IT WAITS FOR THE PAGE'S REQUESTS TO SETTLE, NOT A FIXED SECOND. A fixed
+// 1 s window once caught agents-home's chat-log partial at desktop and missed
+// it at mobile, where htmx fired it later: the mobile view was then labelled
+// "no lazy partial" (loading n/a, error gap) for a partial it does load. So:
+// until no xhr/fetch of the page's is in flight for QUIET ms (event streams
+// excluded: they never finish), capped at SETTLE_CAP ms.
+const QUIET = 750;
+const SETTLE_CAP = 10_000;
 async function open(c: Ctx, route: string, v?: View, origin = c.origin): Promise<string[]> {
   const page = c.page;
   await page.goto('about:blank');
   if (v?.pre && origin === c.origin) await page.goto(origin + v.pre, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
   const seen: string[] = [];
   const want = new URL(origin).origin;
-  const on = (r: import('@playwright/test').Request) => {
-    if (!['xhr', 'fetch'].includes(r.resourceType()) || r.method() !== 'GET') return;
+  const inflight = new Set<import('@playwright/test').Request>();
+  let last = Date.now();
+  const mine = (r: import('@playwright/test').Request) => {
+    if (!['xhr', 'fetch'].includes(r.resourceType())) return false;
     const u = new URL(r.url());
-    if (u.origin !== want || SHELL.test(u.pathname)) return;
-    seen.push(u.pathname);
+    return u.origin === want && u.pathname !== '/events';
+  };
+  const on = (r: import('@playwright/test').Request) => {
+    if (!mine(r)) return;
+    inflight.add(r);
+    last = Date.now();
+    const u = new URL(r.url());
+    if (r.method() === 'GET' && !SHELL.test(u.pathname)) seen.push(u.pathname);
+  };
+  const done = (r: import('@playwright/test').Request) => {
+    if (inflight.delete(r)) last = Date.now();
   };
   page.on('request', on);
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
   await page.goto(origin + route, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
   if (v?.ready) await page.locator(v.ready).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-  await page.waitForTimeout(1000);
+  const cap = Date.now() + SETTLE_CAP;
+  while (Date.now() < cap && (inflight.size > 0 || Date.now() - last < QUIET)) await page.waitForTimeout(100);
   page.off('request', on);
+  page.off('requestfinished', done);
+  page.off('requestfailed', done);
   return [...new Set(seen)];
 }
 
-// pick marks the element a focus/hover acts on: the first visible match of sel,
-// or (no sel, or no match) the first visible focusable in the page's content —
-// not the sidebar, the top bar, a popover, or anything pinned (the switcher
-// dock, the FABs).
-async function pick(page: Page, sel: string | undefined): Promise<string | null> {
+// pick marks the element a focus/hover acts on: the first visible, enabled
+// match of sel. There is NO fallback: a view that names no primary control is
+// n/a for focus and hover, because "the first focusable in the content" was a
+// guess (a back link, an info button) that the ledger then called the view's
+// state.
+async function pick(page: Page, sel: string): Promise<string | null> {
   return page.evaluate((sel) => {
     document.querySelectorAll('[data-ledger-pick]').forEach((e) => e.removeAttribute('data-ledger-pick'));
-    const FOC = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex]:not([tabindex="-1"])';
     const vis = (e: Element) => {
       const r = e.getBoundingClientRect();
       const s = getComputedStyle(e);
       return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
     };
-    const pinned = (e: Element) => {
-      for (let n: Element | null = e; n && n !== document.body; n = n.parentElement) {
-        const p = getComputedStyle(n).position;
-        if (p === 'fixed' || p === 'sticky') return true;
-      }
-      return false;
-    };
-    const shell = '#sidebar, header, nav, [popover], dialog, [role=dialog], [hidden], [data-brand-mark], #sidebar-open';
-    const usable = (e: Element) => vis(e) && !(e as HTMLButtonElement).disabled;
-    let el: Element | undefined;
-    if (sel) el = [...document.querySelectorAll(sel as string)].find(usable);
-    if (!el) el = [...document.querySelectorAll(FOC)].find((e) => usable(e) && !e.closest(shell) && !pinned(e));
+    const el = [...document.querySelectorAll(sel)].find((e) => vis(e) && !(e as HTMLButtonElement).disabled);
     if (!el) return null;
     el.setAttribute('data-ledger-pick', '');
     const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-    const how = sel && (el as Element).matches(sel as string) ? 'sel' : 'first-in-content';
-    return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${label}" (${how})`;
-  }, sel ?? null);
+    return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${label}"`;
+  }, sel);
 }
 
 // disabledOnScreen names the disabled controls the default screen already shows.
@@ -348,9 +370,10 @@ async function captureView(c: Ctx, raw: View) {
 
   // focus: the primary control, by keyboard
   await attempt(c, v, 'focus', f('focus'), async () => {
+    if (!v.focus) return NA('the view names no primary control of its own');
     await open(c, route, v);
     const what = await pick(c.page, v.focus);
-    if (!what) return GAP('no focusable control in the content');
+    if (!what) return GAP(`its primary control (${v.focus}) is not on screen`);
     const el = c.page.locator('[data-ledger-pick]').first();
     await el.scrollIntoViewIfNeeded().catch(() => {});
     await el.focus();
@@ -368,9 +391,11 @@ async function captureView(c: Ctx, raw: View) {
   // hover: desktop only
   await attempt(c, v, 'hover', f('hover'), async () => {
     if (c.vp === 'mobile') return NA('touch viewport: no hover');
+    const sel = v.hover ?? v.focus;
+    if (!sel) return NA('the view names no main row or primary action of its own');
     await open(c, route, v);
-    const what = await pick(c.page, v.hover ?? v.focus);
-    if (!what) return GAP('nothing in the content to hover');
+    const what = await pick(c.page, sel);
+    if (!what) return GAP(`its main row or primary action (${sel}) is not on screen`);
     await c.page.locator('[data-ledger-pick]').first().hover({ timeout: 10_000 });
     await c.page.waitForTimeout(300);
     return what;
@@ -609,7 +634,9 @@ const G_ADMIN: View[] = [
     empty: NA('always lists at least the signed-in admin') },
   { slug: 'admin-invites', route: '/admin/invites', ready: '#invite-ttl', focus: '#invite-ttl',
     hover: 'form:has(#invite-ttl) button[type=submit]',
-    error: badInput([['#invite-ttl', '0']], 'form:has(#invite-ttl) button[type=submit]', 'an invite lifetime of 0 hours'),
+    // #invite-ttl is a <select> of fixed lifetimes and the form has no other
+    // field: nothing out of range can be submitted.
+    error: NA('the form is one fixed list of lifetimes; no input it takes can be refused'),
     empty: 'pre' },
   { slug: 'admin-teams', route: '/admin/teams', ready: '#team-name', focus: '#team-name', hover: '#admin-teams [data-team-id]',
     error: badInput([['#team-name', teamName]], 'form[action="/admin/teams"] button[type=submit]', 'a team name already taken'),
@@ -681,8 +708,11 @@ function mkTranscript(): string {
 test.describe('ui-ledger capture', () => {
   test.beforeAll(async () => {
     test.setTimeout(300_000);
+    // The same guard as capture/screenshots.spec.ts: every database name the
+    // DSN carries (its path, ?dbname=, ?database=) must be an e2e one.
     const u = new URL(dsn);
-    expect(u.pathname.slice(1), 'must be an _e2e database').toMatch(/_e2e$/);
+    const names = [u.pathname.slice(1), ...u.searchParams.getAll('dbname'), ...u.searchParams.getAll('database')];
+    for (const name of names) expect(name, 'the ledger runs only against an *_e2e database').toMatch(/_e2e$/);
     execFileSync('go', ['build', '-tags', 'e2emirror', '-o', path.join(binDir, 'muster-mirror-e2e'), './cmd/muster-mirror'], {
       cwd: repoRoot, stdio: 'inherit',
     });
