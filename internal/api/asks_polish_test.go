@@ -144,7 +144,7 @@ func TestTheAskPageAnswerIsDisabledWhileBlank(t *testing.T) {
 	for _, want := range []string{
 		`<button type="submit" id="ask-send" class="press min-h-[44px] shrink-0 rounded-lg px-4 text-sm font-semibold text-fg ring-1 ring-inset ring-edge transition hover:bg-s2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled="true" data-asks-send>Answer</button>`,
 		`<button type="submit" class="inline-flex min-h-[44px] items-center self-start rounded-lg px-1 text-sm font-semibold text-fg2 underline transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" data-ask-dismiss>Dismiss without answering</button>`,
-		`function gate(b) { var s = document.getElementById('ask-send'); if (!s || !s.hasAttribute('data-asks-send')) return; if (b.value.trim()) s.removeAttribute('aria-disabled'); else s.setAttribute('aria-disabled', 'true'); }`,
+		`function gate(b) { if (window.muAskSendGate) window.muAskSendGate(b); }`,
 		`if (e.submitter && e.submitter.id === 'ask-send' && !b.value.trim() && !gatePick(f)) { e.preventDefault(); b.focus(); return; }`,
 	} {
 		if !strings.Contains(body, want) {
@@ -197,7 +197,7 @@ func TestTheAskPageAnswerIsDisabledWhileBlank(t *testing.T) {
 // (3:1 in both themes; accent/40 was under it).
 func TestTheFeedsSuggestionsCarryTheAIPill(t *testing.T) {
 	it := attentionItem{Key: "ask-9", Kind: attentionKindAsk, AskID: 9, Text: "ship?", suggestions: []string{"Ship it"}}
-	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true, gated: true})
+	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true})
 	if !strings.Contains(form, `data-asks-suggestions><span class="self-center rounded bg-accent/15 px-1.5 py-0.5 text-xs font-semibold text-fg" data-asks-ai-pill>AI</span><button type="button" class="`+ui.AsksCardChipClass+`"`) {
 		t.Errorf("the feed's chips carry no AI pill:\n%s", form)
 	}

@@ -497,7 +497,6 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
 	form := askAnswerFormHTML(it, strconv.FormatInt(it.AskID, 10), askFormPlace{
 		back:   `<input type="hidden" name="return" value="` + esc(askPagePath(it.AskID)) + `">` + "\n",
 		attrs:  attrs,
-		gated:  true,
 		ids:    askPageFormIDs,
 		micOff: true,
 	})
@@ -542,9 +541,11 @@ const askPageScript = `<script>
     }
     return null;
   }
-  // gate: a GATED Answer (data-asks-send) follows the box. A multi-select
+  // gate: a GATED Answer (data-asks-send) follows the box — the shell's
+  // answer gate (ui.AskSendGateJS), which also follows typing and a restored
+  // box; called here for a chip's fill, which fires no input. A multi-select
   // ask's Send is not gated (a tick alone answers), as on the feed's card.
-  function gate(b) { var s = document.getElementById('ask-send'); if (!s || !s.hasAttribute('data-asks-send')) return; if (b.value.trim()) s.removeAttribute('aria-disabled'); else s.setAttribute('aria-disabled', 'true'); }
+  function gate(b) { if (window.muAskSendGate) window.muAskSendGate(b); }
   function errorLine(text) {
     var el = document.getElementById('ask-error');
     if (!el) return;
@@ -595,16 +596,14 @@ const askPageScript = `<script>
       failed(` + "`" + askPostOfflineText + "`" + `);
     });
   });
-  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'ask-input') { grow(e.target); gate(e.target); } });
-  // A box the browser restored (back, a reload) holds text: Answer follows
-  // it. A page restored from the back-forward cache mid-post (it navigated
-  // away on success) is no longer posting: its form is usable again.
+  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'ask-input') grow(e.target); });
+  // A page restored from the back-forward cache mid-post (it navigated away
+  // on success) is no longer posting: its form is usable again. (A box the
+  // browser restored holds text: the shell's answer gate turns Answer on.)
   window.addEventListener('pageshow', function () {
     posting = false;
     var f = document.getElementById('ask-answer');
     if (f) f.removeAttribute('aria-busy');
-    var b = document.getElementById('ask-input');
-    if (b) gate(b);
   });
   // A suggestion chip (the card's, askSuggestionChipsHTML) FILLS the box.
   document.addEventListener('click', function (e) {
