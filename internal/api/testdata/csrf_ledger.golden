@@ -55,6 +55,7 @@ bearer-only POST /api/plugins/{plugin}/content-sets
 bearer-only POST /api/pr-sessions
 bearer-only POST /api/routes/{id}/reply
 bearer-only POST /api/tasks
+bearer-only POST /api/tasks/{id}/attachments
 bearer-only POST /api/tasks/{id}/comments
 bearer-only POST /llm/v1/messages
 bearer-only POST /mcp

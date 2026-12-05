@@ -67,6 +67,84 @@ const (
 	ActionChiefDispatchFailed = "task.chief_dispatch_failed"
 )
 
+// THE OFFICER LANE (operator decision): a start on a task a built-in officer
+// filed — which only ever starts from its owner's approval card — is counted
+// against its OWN caps, never the chief's, and a chief start never counts
+// against the officer lane. Before it, every officer start spent one of the
+// chief's MaxChiefLiveAgents, so an owner whose own sessions had used the
+// chief's allowance up left an officer's approved task stalled for hours.
+//
+// The lane is DECIDED BY THE CALLER, under the reservation's lock, from the
+// task its check just read (internal/api dispatchLaneOf: the one predicate),
+// and written into the reservation's detail (DetailLane) by that check; the
+// reservation then counts and refuses on that lane's caps alone (laneOf). A
+// reservation with no lane — every row written before the lane existed — is
+// the chief's. Live agents and host dispatches are counted in the lane of the
+// reservation that started them.
+const (
+	// DetailLane is the reservation detail key naming its lane: LaneOfficer, or
+	// absent for the chief's.
+	DetailLane = "lane"
+	// LaneChief is the chief's lane (MaxChiefLiveAgents, MaxChiefDispatchesPerDay).
+	LaneChief = "chief"
+	// LaneOfficer is the officer lane (OfficerLaneCaps).
+	LaneOfficer = "officer"
+	// DefaultOfficerLaneLive and DefaultOfficerLanePerDay are the officer lane's
+	// caps per owner when the deployment sets none
+	// (MUSTER_OFFICER_DISPATCH_LIVE, MUSTER_OFFICER_DISPATCH_PER_DAY).
+	DefaultOfficerLaneLive   = 2
+	DefaultOfficerLanePerDay = 5
+)
+
+// LaneCaps is one lane's caps: at most Live of its starts live at once, at most
+// PerDay starts in any ChiefDispatchWindow.
+type LaneCaps struct {
+	Live   int
+	PerDay int
+}
+
+// WithOfficerLaneCaps sets the officer lane's caps (zero or negative values
+// keep the default). Returns s.
+func (s *PGStore) WithOfficerLaneCaps(c LaneCaps) *PGStore {
+	s.officerLane = c
+	return s
+}
+
+// officerLaneCaps is the officer lane's caps: the deployment's, else the
+// defaults.
+func (s *PGStore) officerLaneCaps() LaneCaps {
+	c := s.officerLane
+	if c.Live <= 0 {
+		c.Live = DefaultOfficerLaneLive
+	}
+	if c.PerDay <= 0 {
+		c.PerDay = DefaultOfficerLanePerDay
+	}
+	return c
+}
+
+// laneOf is the lane a reservation's detail names: LaneOfficer when its
+// DetailLane says so, LaneChief otherwise. THE reading of the key, shared by
+// the reservation (which counts that lane) and every SQL count (laneSQL).
+func laneOf(detail map[string]any) string {
+	if v, _ := detail[DetailLane].(string); v == LaneOfficer {
+		return LaneOfficer
+	}
+	return LaneChief
+}
+
+// laneSQL is laneOf over an audit_log row aliased a: its lane as text.
+func laneSQL(a string) string {
+	return `(CASE WHEN ` + a + `.detail->>'` + DetailLane + `' = '` + LaneOfficer + `' THEN '` + LaneOfficer + `' ELSE '` + LaneChief + `' END)`
+}
+
+var (
+	// ErrOfficerLaneLiveCap: the officer lane's live cap is reached.
+	ErrOfficerLaneLiveCap = errors.New("plugins: the officer lane already has the most live agents it may start")
+	// ErrOfficerLaneDailyCap: the officer lane's starts for the last day are spent.
+	ErrOfficerLaneDailyCap = errors.New("plugins: the officer lane's agent starts for the last day are spent")
+)
+
 var (
 	// ErrChiefLiveCap: MaxChiefLiveAgents agents the chief started are still live.
 	ErrChiefLiveCap = errors.New("plugins: the chief already has the most live agents it may start")
@@ -145,6 +223,13 @@ type ChiefDispatch struct {
 // older conversation (its session survives restarts, and after the live cap
 // was raised it kept quoting the old one, "at most 2").
 type ChiefBudget struct {
+	// Lane is the lane this budget counts: "" for the chief's (its JSON
+	// unchanged), LaneOfficer for the officer lane's.
+	Lane string `json:"lane,omitempty"`
+	// DailyFreesAt is, for the officer lane only, when its daily cap next frees
+	// a start (the oldest start still counted, plus ChiefDispatchWindow); nil
+	// when the day is not full.
+	DailyFreesAt *time.Time `json:"daily_frees_at,omitempty"`
 	// Live is how many chief-started agents count as live now: len(LiveAgents).
 	Live    int `json:"live"`
 	LiveCap int `json:"live_cap"`
@@ -216,6 +301,9 @@ type DispatchStore interface {
 	// ChiefDispatchBudget is the principal's chief-dispatch budget now
 	// (chiefBudget, the count the caps compare). Read-only.
 	ChiefDispatchBudget(ctx context.Context) (ChiefBudget, error)
+	// OfficerLaneBudget is the principal's officer-lane budget now (the same
+	// count, over the officer lane's starts, against its caps). Read-only.
+	OfficerLaneBudget(ctx context.Context) (ChiefBudget, error)
 	// RecordChiefDispatchAgent records the agent a reservation for object
 	// (ReserveChiefDispatch's) started.
 	RecordChiefDispatchAgent(ctx context.Context, object string, agentID int64) error
@@ -364,17 +452,26 @@ func (s *PGStore) reserveChiefDispatch(ctx context.Context, object string, detai
 			}
 		}
 		// The caps are decided on the SAME budget the chief is shown
-		// (chiefBudget): the refusal carries it (out.Budget).
-		b, err := chiefBudget(ctx, tx, p.UserID)
+		// (laneBudget): the refusal carries it (out.Budget). THE LANE IS THE
+		// ONE check just named (laneOf, read after check ran): a start counts
+		// against its own lane's caps only.
+		lane := laneOf(detail)
+		b, err := s.laneBudget(ctx, tx, p.UserID, lane)
 		if err != nil {
 			return err
 		}
 		if b.LiveFull() {
 			out.Budget = &b
+			if lane == LaneOfficer {
+				return ErrOfficerLaneLiveCap
+			}
 			return ErrChiefLiveCap
 		}
 		if b.DailyFull() {
 			out.Budget = &b
+			if lane == LaneOfficer {
+				return ErrOfficerLaneDailyCap
+			}
 			return ErrChiefDailyCap
 		}
 		if detail == nil {
@@ -537,10 +634,35 @@ func (s *PGStore) ChiefDispatchBudget(ctx context.Context) (ChiefBudget, error) 
 	var b ChiefBudget
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		b, err = chiefBudget(ctx, tx, p.UserID)
+		b, err = s.laneBudget(ctx, tx, p.UserID, LaneChief)
 		return err
 	})
 	return b, err
+}
+
+// OfficerLaneBudget: see DispatchStore. A read, as ChiefDispatchBudget.
+func (s *PGStore) OfficerLaneBudget(ctx context.Context) (ChiefBudget, error) {
+	p, ok := authz.From(ctx)
+	if !ok || p.UserID <= 0 {
+		return ChiefBudget{}, errors.New("plugins: reading the officer lane's budget needs a user principal")
+	}
+	var b ChiefBudget
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		b, err = s.laneBudget(ctx, tx, p.UserID, LaneOfficer)
+		return err
+	})
+	return b, err
+}
+
+// laneBudget is owner's budget in lane, with that lane's caps: chiefBudget's
+// one count, over the lane's starts only.
+func (s *PGStore) laneBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string) (ChiefBudget, error) {
+	caps := LaneCaps{Live: MaxChiefLiveAgents, PerDay: MaxChiefDispatchesPerDay}
+	if lane == LaneOfficer {
+		caps = s.officerLaneCaps()
+	}
+	return chiefBudget(ctx, tx, owner, lane, caps)
 }
 
 // chiefBudget is owner's chief-dispatch budget, counted from the ledger: THE
@@ -560,8 +682,16 @@ func (s *PGStore) ChiefDispatchBudget(ctx context.Context) (ChiefBudget, error) 
 //
 // 🔴 EVERY LEDGER READ NAMES THE OWNER (user_id = $n), not only row-level
 // security: see ReserveChiefDispatch.
-func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64) (ChiefBudget, error) {
-	b := ChiefBudget{LiveCap: MaxChiefLiveAgents, DailyCap: MaxChiefDispatchesPerDay, LiveAgents: []ChiefLiveAgent{}}
+//
+// 🔴 PER LANE: every row is counted in the lane of the reservation that made
+// it (laneSQL) — a recorded agent in its start's (the newest reservation of
+// its object before its agent row), a host dispatch in its reservation's —
+// and only rows of lane are counted.
+func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps LaneCaps) (ChiefBudget, error) {
+	b := ChiefBudget{LiveCap: caps.Live, DailyCap: caps.PerDay, LiveAgents: []ChiefLiveAgent{}}
+	if lane == LaneOfficer {
+		b.Lane = LaneOfficer
+	}
 	// 🔴 ONE STATEMENT, SO ONE SNAPSHOT. Under READ COMMITTED each statement
 	// sees its own snapshot, and RecordChiefDispatchAgent (which takes no
 	// reservation lock) can commit between two of them: read as two queries,
@@ -574,13 +704,19 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64) (ChiefBudget, erro
 	// (chief_budget_snapshot_test.go).
 	rows, err := tx.Query(ctx, `SELECT src, id, name, object, kind_or_target FROM (
 		  SELECT 0 AS src, a.id AS id, a.name AS name, l.object AS object, a.kind AS kind_or_target, a.id AS ord FROM agents a
-		    JOIN LATERAL (SELECT object FROM audit_log
+		    JOIN LATERAL (SELECT id, object FROM audit_log
 		                   WHERE action = $1 AND user_id = $3 AND (detail->>'agent_id')::bigint = a.id
 		                   ORDER BY id DESC LIMIT 1) l ON true
 		   WHERE a.status = ANY($2)
+		     -- the lane of the start that made it: its object's newest
+		     -- reservation before its agent row
+		     AND coalesce((SELECT `+laneSQL("q")+` FROM audit_log q
+		                    WHERE q.action = $4 AND q.user_id = $3 AND q.object = l.object AND q.id < l.id
+		                    ORDER BY q.id DESC LIMIT 1), '`+LaneChief+`') = $7
 		  UNION ALL
 		  SELECT 1, NULL, NULL, r.object, coalesce(r.detail->>'target', ''), r.id FROM audit_log r
 		   WHERE r.action = $4 AND r.user_id = $3 AND r.at > now() - make_interval(secs => $5)
+		     AND `+laneSQL("r")+` = $7
 		     -- a HOST reservation is counted by its host_dispatches row (src 2)
 		     -- only, never here: no double count while this window is open
 		     AND coalesce(r.detail->>'target', '') NOT LIKE 'host/%' 
@@ -592,8 +728,10 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64) (ChiefBudget, erro
 		  -- running (status alone decides it, design 2.6 source C)
 		  SELECT 2, h.id, h.tmux_window, coalesce('note:' || h.task_id, 'dispatch:'), 'host/' || h.host || '/' || h.runtime, h.id
 		    FROM host_dispatches h WHERE h.owner_id = $3 AND h.status IN ('pending', 'running')
+		     AND coalesce((SELECT `+laneSQL("q")+` FROM audit_log q
+		                    WHERE q.id = h.reservation_id AND q.user_id = $3 AND q.action = $4), '`+LaneChief+`') = $7
 		) live ORDER BY src, ord`,
-		ActionChiefDispatchAgent, liveAgentStatuses, owner, ActionChiefDispatch, pendingAgentWindow.Seconds(), ActionChiefDispatchReleased)
+		ActionChiefDispatchAgent, liveAgentStatuses, owner, ActionChiefDispatch, pendingAgentWindow.Seconds(), ActionChiefDispatchReleased, lane)
 	if err != nil {
 		return ChiefBudget{}, err
 	}
@@ -634,10 +772,23 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64) (ChiefBudget, erro
 		return ChiefBudget{}, err
 	}
 	b.Live = len(b.LiveAgents)
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM audit_log
-		WHERE action = $1 AND user_id = $3 AND at > now() - make_interval(secs => $2)`,
-		ActionChiefDispatch, ChiefDispatchWindow.Seconds(), owner).Scan(&b.Today); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM audit_log a
+		WHERE a.action = $1 AND a.user_id = $3 AND a.at > now() - make_interval(secs => $2) AND `+laneSQL("a")+` = $4`,
+		ActionChiefDispatch, ChiefDispatchWindow.Seconds(), owner, lane).Scan(&b.Today); err != nil {
 		return ChiefBudget{}, err
+	}
+	if lane == LaneOfficer && b.DailyFull() {
+		// When the day frees a start: the start that must age out for Today
+		// to drop below the cap, plus the window.
+		var at time.Time
+		if err := tx.QueryRow(ctx, `SELECT a.at FROM audit_log a
+			WHERE a.action = $1 AND a.user_id = $3 AND a.at > now() - make_interval(secs => $2) AND `+laneSQL("a")+` = $4
+			ORDER BY a.at, a.id OFFSET $5 LIMIT 1`,
+			ActionChiefDispatch, ChiefDispatchWindow.Seconds(), owner, lane, b.Today-b.DailyCap).Scan(&at); err != nil {
+			return ChiefBudget{}, err
+		}
+		frees := at.Add(ChiefDispatchWindow).UTC()
+		b.DailyFreesAt = &frees
 	}
 	return b, nil
 }

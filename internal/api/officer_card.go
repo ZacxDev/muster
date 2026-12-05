@@ -349,15 +349,52 @@ func (s *Server) handoffNotStarted(ctx context.Context, a attention.Ask, ho hand
 		released = false
 		s.logger.Printf("ERROR officers: hand-off %d: release after a refused start: %v", ho.ID, err)
 	}
-	payload, err := json.Marshal(map[string]any{"task_id": ho.TaskID, "handoff_id": ho.ID, "card": a.ID,
+	s.tellHandoffNotStarted(octx, a.Owner, ho.Officer, ho.ID, ho.TaskID, a.ID, why, released)
+}
+
+// tellHandoffNotStarted queues officer its officers.HandoffNotStartedKind
+// item for hand-off handoffID of task taskID (card: the owner's card, 0 for
+// none), once per hand-off: why nothing started, and whether it may hand the
+// task off again. octx acts as owner.
+func (s *Server) tellHandoffNotStarted(octx context.Context, owner int64, officer string, handoffID, taskID, card int64, why string, released bool) {
+	payload, err := json.Marshal(map[string]any{"task_id": taskID, "handoff_id": handoffID, "card": card,
 		"reason": why, "can_hand_off_again": released})
 	if err != nil {
 		return
 	}
-	if _, _, err := s.officerStore.EnqueueOnce(octx, a.Owner, builtin.NewItem{Officer: ho.Officer, Kind: officers.HandoffNotStartedKind,
-		SubjectKey: "handoff:" + strconv.FormatInt(ho.ID, 10), Payload: payload}, s.officerNow()); err != nil {
-		s.logger.Printf("ERROR officers: hand-off %d: tell officer %s its start was refused: %v", ho.ID, ho.Officer, err)
+	if _, _, err := s.officerStore.EnqueueOnce(octx, owner, builtin.NewItem{Officer: officer, Kind: officers.HandoffNotStartedKind,
+		SubjectKey: "handoff:" + strconv.FormatInt(handoffID, 10), Payload: payload}, s.officerNow()); err != nil {
+		s.logger.Printf("ERROR officers: hand-off %d: tell officer %s nothing started: %v", handoffID, officer, err)
 	}
+}
+
+// handoffRoutedToOwner is the reason an officer is told when the chief put its
+// untargeted hand-off to the owner as a question (releaseRoutedHandoff).
+const handoffRoutedToOwner = "your owner's chief put the task to your owner as a question instead of starting an agent, so nothing " +
+	"started. You may hand the task off again only by naming a target, which puts your owner an approval card directly; this hand-off " +
+	"still counts toward your day"
+
+// releaseRoutedHandoff is task_route_attention's release of an officer's
+// untargeted hand-off of task n (builtin.ReleaseRoutedHandoff): the chief put
+// the task to its owner as a question instead of starting an agent, so the
+// task's hand-off is released for a TARGETED retry only — still counted in
+// the officer's day, no refund — and the officer is told so. Nothing
+// for any other task. ctx acts as the owner.
+func (s *Server) releaseRoutedHandoff(ctx context.Context, n notes.Note) {
+	if s.officerStore == nil || !isOfficerTask(n) {
+		return
+	}
+	octx := s.officerPrincipal(context.WithoutCancel(ctx), n.OwnerID)
+	h, ok, err := s.officerStore.ReleaseRoutedHandoff(octx, n.ID)
+	switch {
+	case err != nil:
+		s.logger.Printf("ERROR officers: task %d: release its hand-off after the chief routed it to its owner: %v", n.ID, err)
+		return
+	case !ok:
+		return
+	}
+	s.logger.Printf("officers: hand-off %d of task %d released: the chief put it to its owner as a question", h.ID, n.ID)
+	s.tellHandoffNotStarted(octx, h.Owner, h.Officer, h.ID, h.TaskID, 0, handoffRoutedToOwner, true)
 }
 
 // handoffOutcome is completeHandoffCard's verdict on a hand-off card's

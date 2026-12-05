@@ -184,6 +184,7 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"nested":{"a":1}}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"nested":{"a":1}}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"nested":{"a":1}}`)
+			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"nested":{"a":1}}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","nested":{"a":1}}`)
 			for _, route := range []string{"GET /api/officers/types", "GET /api/officers/types/marketing", "PUT /api/officers/types/marketing",
 				"DELETE /api/officers/types/marketing", "GET /api/officers/defs", "PUT /api/officers/defs/marketing:example",

@@ -734,6 +734,8 @@ var routeVias = map[authz.Via][]string{
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",
+		// A file added to the owner's task (task_attach.go): the same door.
+		"POST /api/tasks/{id}/attachments",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",

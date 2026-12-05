@@ -177,6 +177,13 @@ const ContentSetsTokenRefusal = "a content-sets token reaches only " + contentSe
 // contentSetsAPIRoutesText is the content-sets scope's routes, as its words name them.
 const contentSetsAPIRoutesText = "POST " + contentSetsAPIPath + ", POST " + contentEntryMediaAPIPath + " and GET " + contentSetsListAPIPath
 
+// TaskDeliveryTokenRefusal is the 403 body a task-delivery token gets on any
+// route other than a task's delivery writes.
+const TaskDeliveryTokenRefusal = "a task-delivery token reaches only " + taskDeliveryAPIRoutesText + "; use a full-access token for anything else"
+
+// taskDeliveryAPIRoutesText is the task-delivery scope's routes, as its words name them.
+const taskDeliveryAPIRoutesText = "POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status"
+
 // scopedTokenRefusal is the 403 body for a token of scope refused on the route
 // matched by pattern: ONE function, so each scope's sentence names what that
 // scope actually reaches and what to mint instead.
@@ -190,6 +197,8 @@ func scopedTokenRefusal(scope, pattern string) string {
 		return AccountUsageTokenRefusal
 	case scope == apitokens.ScopeContentSets:
 		return ContentSetsTokenRefusal
+	case scope == apitokens.ScopeTaskDelivery:
+		return TaskDeliveryTokenRefusal
 	}
 	return ScopedTokenRefusal
 }
@@ -213,6 +222,12 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// that builds the posts holds instead of a full token. A full token
 	// reaches them too.
 	apitokens.ScopeContentSets: {"POST " + contentSetsAPIPath: true, "POST " + contentEntryMediaAPIPath: true, "GET " + contentSetsListAPIPath: true},
+	// The task-delivery scope (migration 0217, task_attach.go): adding a file
+	// to a task, commenting on it and setting its status — what a session
+	// delivering an officer's task's files holds instead of a full token
+	// (`muster task attach|comment|status`). Each route still acts only on a
+	// task of the token's owner's own. A full token reaches them too.
+	apitokens.ScopeTaskDelivery: {"POST /api/tasks/{id}/attachments": true, "POST /api/tasks/{id}/comments": true, "PATCH /api/tasks/{id}/status": true},
 }
 
 // explicitScopeRoutes are the patterns a FULL token does not reach: each is
@@ -389,6 +404,7 @@ const (
 	scopeLabelAgentCreate  = "Start agents only"
 	scopeLabelAccountUsage = "Read Claude usage only"
 	scopeLabelContentSets  = "Content sets only"
+	scopeLabelTaskDelivery = "Task files, comments and status only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -406,7 +422,8 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelSummary + ": GET " + attentionSummaryPath + "\n" +
 	scopeLabelAgentCreate + ": POST /api/agents\n" +
 	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath + "\n" +
-	scopeLabelContentSets + ": " + contentSetsAPIRoutesText
+	scopeLabelContentSets + ": " + contentSetsAPIRoutesText + "\n" +
+	scopeLabelTaskDelivery + ": " + taskDeliveryAPIRoutesText
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -420,6 +437,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelAccountUsage
 	case apitokens.ScopeContentSets:
 		return scopeLabelContentSets
+	case apitokens.ScopeTaskDelivery:
+		return scopeLabelTaskDelivery
 	}
 	return scopeLabelSummary
 }
@@ -471,6 +490,8 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelAccountUsage + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeContentSets + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelContentSets + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeTaskDelivery + `" class="h-5 w-5 shrink-0">
+` + scopeLabelTaskDelivery + `</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",
