@@ -1300,6 +1300,7 @@ The rules live in one place, `internal/plugins/venue_rules.go`.
 | `reddit` | `reply` | No media. |
 | `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1**. |
 | `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG**. |
+| `whatsapp` | `dm` | **DMs only**: a `post`, `reply`, `follow` or `like` on `whatsapp` is refused. A DM is at most **300** characters (Unicode code points: the WhatsApp sender's own cap on a draft), with no media. Do-not-contact, cooldown and every other outreach guard apply as on any venue. |
 
 An instagram or facebook **reply** (a comment) has no rule here yet: muster
 files none for them today. The text of a facebook post needs none: an
@@ -1333,6 +1334,20 @@ trailing blank lines dropped. The count errs **long**, never short: X counts a
 whole emoji sequence (a flag, a ZWJ family) as 2 where muster counts each code
 point, and muster takes a word like `file.go` for a link. So a part muster
 passes, X takes; the plugin's check is still the final word.
+
+**WhatsApp handles are JIDs.** On `whatsapp` a person's handle — on an
+engagement the plugin reports, on a DM's `target.handle`, and in the owner's
+contact routes — is their JID, and muster stores ONE canonical form,
+`<digits>@s.whatsapp.net`, so a DM and the answer to it meet on one contact
+whichever way each was spelled: a leading `+` is dropped, a device suffix
+(`15551234567:7@s.whatsapp.net`) is dropped, the legacy server `c.us`
+becomes `s.whatsapp.net`, and a bare number (`15551234567`, `+15551234567`)
+gets the server. The number must be E.164 digits (5-15, no leading 0, no
+spaces). A group (`@g.us`), a linked id (`@lid`), a broadcast or anything
+else that is not one person is refused, and its engagement is not recorded.
+A WhatsApp plugin should report the person's phone-number JID, not a linked
+id (`@lid`): an engagement it cannot name by number is refused, never filed
+under a second contact. The draft the plugin claims names the canonical JID.
 
 Any other venue, or another target kind, has no rule here: muster does not
 guess limits for a venue it does not know.
@@ -2153,7 +2168,11 @@ exact text):
 - the set's `max_per_day_per_venue` (1-10) is not reached: approvals by the
   set's templates on that venue, **every step together**, counted per
   **UTC** day (an entry's cap is counted in its own zone; a template has
-  none).
+  none). ⚠ The cap is **per set**: a plugin may have several approved sets,
+  and each has its own cap, so two sets of one plugin approve up to twice
+  it. To hold an officer to one daily number, keep ONE approved set per
+  plugin (suspend a set before approving its replacement). DMs the owner
+  approves by hand are not counted.
 
 So a step 4, a step sent out of order, a repeated step, a DM to someone who
 has not answered, and any text that is not a template's are all ordinary

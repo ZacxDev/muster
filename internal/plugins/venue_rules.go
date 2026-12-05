@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // THE VENUE RULES OF AN OUTBOUND DRAFT (docs/plugins.md "Venue rules"): the
@@ -30,6 +31,9 @@ const (
 	VenueReddit    = "reddit"
 	VenueInstagram = "instagram"
 	VenueFacebook  = "facebook"
+	// VenueWhatsApp carries DMs only, to a person's JID (the officer's
+	// contacts normalise its handles: builtin.NormalizeVenueHandle).
+	VenueWhatsApp = "whatsapp"
 )
 
 // MaxMediaRefsWidest is the most media any venue takes on one draft (an
@@ -187,8 +191,19 @@ func XParts(body, targetKind string) []string {
 // (comments) have no rule yet: muster files none for them today.
 //
 // Any other venue or target kind: nil (no rule is known).
+// WhatsAppMaxBody is the longest WhatsApp DM muster files, in characters
+// (Unicode code points): the WhatsApp sender's own cap on a draft, so a DM
+// it would refuse is refused at the filing instead.
+const WhatsAppMaxBody = 300
+
 func CheckVenueRules(venue, targetKind, body string, media int) error {
 	switch {
+	case venue == VenueWhatsApp && targetKind != TargetDM:
+		return invalid("whatsapp carries DMs only: a %s is refused (no posts, replies, follows or likes)", targetKind)
+	case venue == VenueWhatsApp && media > 0:
+		return invalid("a whatsapp DM carries no media")
+	case venue == VenueWhatsApp && utf8.RuneCountInString(body) > WhatsAppMaxBody:
+		return invalid("a whatsapp DM is at most %d characters; this one is %d: shorten it", WhatsAppMaxBody, utf8.RuneCountInString(body))
 	case venue == VenueInstagram && targetKind == TargetPost:
 		const what = "an instagram caption"
 		if n := CaptionLength(body); n > InstagramMaxCaption {
