@@ -999,8 +999,10 @@ func agentModelSheet(v AgentDetailView) InfoSheet {
 		extra = P(g.Attr("data-agent-model-repo", ""), Class("text-sm text-fg2 [overflow-wrap:anywhere]"),
 			g.Text("It works in the GitHub project "), Span(Class("font-mono"), g.Text(v.Repo)), g.Text("."))
 	}
+	// NOT Inline: the row is already the ⋯'s 44px tall (menuRowMin), so the ⓘ
+	// is the full 44×44 button, its own box the thumb target.
 	return InfoSheet{ID: AgentModelSheetID, Label: "About this agent's model", Heading: "Model",
-		Lead: lead, Code: code, Extra: extra, Inline: true}
+		Lead: lead, Code: code, Extra: extra}
 }
 
 // agentModelItem is the ⋯ menu's "Change model": it opens agentModelPopover.

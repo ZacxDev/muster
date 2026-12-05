@@ -70,6 +70,14 @@ func TestAnAgentHeaderShowsTheModelsNameAndHidesItsIdAndRepo(t *testing.T) {
 	if len(sheets) != 1 {
 		t.Fatalf("%d model ⓘ sheets in the header", len(sheets))
 	}
+	// Its trigger is a 44×44 box of its own (e2e layout.spec measures the box).
+	opens := pinFind(headers[0], func(n *html.Node) bool { v, _ := pinAttr(n, "id"); return v == AgentModelSheetID+"-open" })
+	if len(opens) != 1 {
+		t.Fatal("no model ⓘ trigger")
+	}
+	if cls, _ := pinAttr(opens[0], "class"); !strings.Contains(" "+cls+" ", " h-11 ") || !strings.Contains(" "+cls+" ", " w-11 ") {
+		t.Errorf("the model ⓘ is not a 44×44 box: %q", cls)
+	}
 	code := pinFind(sheets[0], pinHas("data-info-code"))
 	if len(code) != 1 || nodeText(code[0]) != slug {
 		t.Errorf("the ⓘ's code is not the exact model id")
