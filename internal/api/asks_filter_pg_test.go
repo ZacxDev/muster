@@ -176,8 +176,11 @@ func sourceChip(t *testing.T, page, key string) (chipSeen, bool) {
 
 // TestTheChipRowNamesTheTypesAndTheSources: the row is under the search box,
 // with the four type chips in order and a chip per source, called by its
-// name, busiest first — the marketing officer (its question, its answered
-// question, its draft and the step-up card for it: 4) ahead of the rest.
+// name, busiest first BY THE NUMBER EACH CHIP SHOWS (its open items; ties by
+// name): the marketing officer's 2 open items put it among the leaders, and
+// no source chip shows more than the one before it. CHANGED (B25 round 2):
+// the row sorted on every item, so marketing's answered question and its
+// card counted (4) and it led alone.
 func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
 	f := newFiltFix(t)
 	page := f.page(t, "/attention")
@@ -201,11 +204,41 @@ func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
 	if !ok || mkt.label != "Marketing — Acme" || mkt.href != "/attention?from=officer%3A1%3Amarketing%3Aacme" || mkt.active {
 		t.Fatalf("the marketing chip: %+v %v", mkt, ok)
 	}
-	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>4</span>`) {
-		t.Errorf("the marketing chip does not count its 4 items: %s", row)
+	// Its NUMBER is its open items (UI audit B25: THE ONE OPEN SET, so it
+	// never reads as disagreeing with "N open"): its open question and its
+	// pending draft — not the answered question, and the step-up card is
+	// counted once with its draft. CHANGED: it showed all 4.
+	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>2</span>`) {
+		t.Errorf("the marketing chip does not count its 2 open items: %s", row)
 	}
-	if first := chipsOf(row); len(first) < 5 || first[4].key != filtMkt {
-		t.Errorf("the busiest source is not the first source chip: %+v", first)
+	// The source chips in row order, each with the number it shows (none: 0).
+	srcRe := regexp.MustCompile(`data-asks-chip="from" data-asks-chip-key="([^"]*)"><span class="[^"]*">([^<]*)</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`)
+	type shown struct {
+		key, label string
+		n          int
+	}
+	var srcs []shown
+	for _, m := range srcRe.FindAllStringSubmatch(row, -1) {
+		n, _ := strconv.Atoi(m[3])
+		srcs = append(srcs, shown{m[1], m[2], n})
+	}
+	if len(srcs) < 4 {
+		t.Fatalf("source chips %+v; want marketing, product, the agent and the session", srcs)
+	}
+	for i := 1; i < len(srcs); i++ {
+		a, b := srcs[i-1], srcs[i]
+		if b.n > a.n || (b.n == a.n && strings.ToLower(b.label) < strings.ToLower(a.label)) {
+			t.Errorf("source chip %d (%s, %d) is ordered after %s (%d): not busiest first by the shown number: %+v", i, b.key, b.n, a.key, a.n, srcs)
+		}
+	}
+	lead := -1
+	for i, c := range srcs {
+		if c.key == filtMkt {
+			lead = i
+		}
+	}
+	if lead < 0 || srcs[lead].n != srcs[0].n {
+		t.Errorf("the marketing source (2 open) is not among the busiest: %+v", srcs)
 	}
 	for _, k := range []string{"officer:1:product:acme", "agentid:" + strconv.FormatInt(f.op.ID, 10)} {
 		if _, ok := sourceChip(t, page, k); !ok {
@@ -261,12 +294,14 @@ func TestOneTapOnASourceKeepsOnlyItsItemsOnEveryTab(t *testing.T) {
 	if cs := chipsOf(page); len(cs) == 0 || cs[0].key != filtMkt {
 		t.Errorf("the row does not start with the active chip: %+v", cs)
 	}
-	// The type chips count what the source keeps: Marketing's two questions
-	// (open, answered), its step-up card, its draft.
-	for typ, want := range map[string]int{askTypeQuestion: 2, askTypeConfirm: 1, askTypeDraft: 1} {
+	// The type chips number what the source keeps OPEN (UI audit B25), a part
+	// of the header's 2: Marketing's open question and its draft. Its answered
+	// question is not open, and its step-up card is counted once, with the
+	// draft — so Confirmations draws no number. CHANGED: 2, 1, 1.
+	for typ, want := range map[string]string{askTypeQuestion: "1", askTypeConfirm: "", askTypeDraft: "1"} {
 		m := regexp.MustCompile(`data-asks-chip-key="` + typ + `"><span class="[^"]*">[^<]*</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`).FindStringSubmatch(page)
-		if m == nil || m[1] != strconv.Itoa(want) {
-			t.Errorf("under Marketing the %s chip counts %v, want %d", typ, m, want)
+		if m == nil || m[1] != want {
+			t.Errorf("under Marketing the %s chip counts %v, want %q", typ, m, want)
 		}
 	}
 	if !strings.Contains(page, `href="/attention" class="`+ui.AsksChipsClearClass+`" data-asks-chips-clear>Clear</a>`) {
@@ -330,8 +365,7 @@ func TestATypeChipAloneAndWithASource(t *testing.T) {
 
 // TestAnotherOwnersOfficerIsNeverAChipOrAResult: OWNER SCOPING. The member
 // has a "sales:zeta" officer and their own "marketing:acme"; the operator's
-// page draws no Sales chip, its Marketing chip counts the operator's four
-// items only, and ?from=officer:sales:zeta lists none of the member's items —
+// page draws no Sales chip, its Marketing chip is the operator's items only, and ?from=officer:sales:zeta lists none of the member's items —
 // while the member's own page draws Sales (the control: the chip exists for
 // its owner) and their Marketing lists only their own question.
 func TestAnotherOwnersOfficerIsNeverAChipOrAResult(t *testing.T) {

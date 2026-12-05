@@ -55,7 +55,7 @@ func (s *Server) handlePinToggle(w http.ResponseWriter, r *http.Request, pin boo
 	case "agent":
 		id, perr := strconv.ParseInt(r.PostFormValue("agent_id"), 10, 64)
 		if perr != nil || id <= 0 {
-			http.Error(w, "bad agent_id", http.StatusBadRequest)
+			s.refuseSessionLink(w, r, http.StatusBadRequest, "bad agent_id")
 			return
 		}
 		if pin {
@@ -68,7 +68,7 @@ func (s *Server) handlePinToggle(w http.ResponseWriter, r *http.Request, pin boo
 	case "mirror":
 		k := pins.MirrorKey{Host: r.PostFormValue("host"), Session: r.PostFormValue("session"), Window: r.PostFormValue("window")}
 		if verr := k.Valid(); verr != nil {
-			http.Error(w, verr.Error(), http.StatusBadRequest)
+			s.refuseSessionLink(w, r, http.StatusBadRequest, verr.Error())
 			return
 		}
 		if pin {
@@ -79,7 +79,7 @@ func (s *Server) handlePinToggle(w http.ResponseWriter, r *http.Request, pin boo
 		fields = [][2]string{{"kind", "mirror"}, {"host", k.Host}, {"session", k.Session}, {"window", k.Window}}
 		cur = ui.SwitcherCurrent{Mirror: ui.MirrorRef{Host: k.Host, Session: k.Session, Window: k.Window}}
 	default:
-		http.Error(w, badSessionKindWords, http.StatusBadRequest)
+		s.refuseSessionLink(w, r, http.StatusBadRequest, badSessionKindWords)
 		return
 	}
 	switch {

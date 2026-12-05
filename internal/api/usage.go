@@ -112,6 +112,14 @@ func tokensText(t chiefusage.Tokens) string {
 		" · cache write " + num(t.CacheCreation) + ")"
 }
 
+// usageRangeClass and usageRangeSegClass are the range switch and each of its
+// segments, in the session view's Chat | Terminal switch's look (ui
+// viewToggle): one rounded track, the shown window filled, 44px tall.
+const (
+	usageRangeClass    = "inline-flex self-start overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"
+	usageRangeSegClass = "press inline-flex min-h-[44px] items-center px-3 text-sm font-semibold transition "
+)
+
 func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.ChiefUsage == nil {
 		http.NotFound(w, r)
@@ -131,14 +139,17 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `">
 <h1 class="text-balance text-base font-semibold text-fg">Usage</h1>
 <p class="text-sm text-fg2">What your chief cost.</p>
-<nav class="flex flex-wrap gap-2" aria-label="Window">
+<nav class="` + usageRangeClass + `" aria-label="Window">
 `)
+	// THE RANGE IS ONE SEGMENTED SWITCH (UI audit B30): two underlined links,
+	// neither marked as the one shown, became the session view's Chat |
+	// Terminal look — the shown window filled, aria-current="page".
 	for _, d := range usageWindows {
-		cur := ""
+		cur, cls := "", usageRangeSegClass+"text-fg2 hover:bg-s3"
 		if d == days {
-			cur = ` aria-current="page"`
+			cur, cls = ` aria-current="page"`, usageRangeSegClass+"bg-accent text-on-accent"
 		}
-		b.WriteString(`<a href="` + usagePath + `?days=` + strconv.Itoa(d) + `"` + cur + ` class="inline-flex min-h-[44px] items-center text-sm text-accent underline" data-usage-window="` +
+		b.WriteString(`<a href="` + usagePath + `?days=` + strconv.Itoa(d) + `"` + cur + ` class="` + cls + `" data-usage-window="` +
 			strconv.Itoa(d) + `">Last ` + strconv.Itoa(d) + ` days</a>
 `)
 	}
@@ -174,7 +185,16 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	section("By day", "usage-days")
-	for i := len(rep.Days) - 1; i >= 0; i-- {
+	// A WINDOW WITH NOTHING IN IT IS ONE LINE (UI audit B11), not a card per
+	// empty day.
+	quiet := true
+	for _, d := range rep.Days {
+		quiet = quiet && d.Messages == 0 && d.Turns == 0
+	}
+	if quiet {
+		b.WriteString(`<li class="text-sm text-fg2" data-usage-days-empty>Nothing in the last ` + strconv.Itoa(days) + ` days.</li>`)
+	}
+	for i := len(rep.Days) - 1; i >= 0 && !quiet; i-- {
 		d := rep.Days[i]
 		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-day="` + d.Day.Format("2006-01-02") + `">
 <span class="text-sm font-semibold text-fg">` + d.Day.Format("Mon 2 Jan") + `</span>

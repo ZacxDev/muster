@@ -4,6 +4,8 @@ import (
 	"html"
 	"strconv"
 	"strings"
+
+	g "maragu.dev/gomponents"
 )
 
 // THE ASKS CARD FEED (operator decision "Vertical card feed", docs/attention.md
@@ -329,6 +331,46 @@ func AsksDraftsMarkerHTML(n int) string {
 func AsksCardErrorHTML(text string) string {
 	return `<p role="alert" class="` + AsksCardErrorClass + `" data-asks-card-refusal>` + html.EscapeString(text) + `</p>`
 }
+
+// AskSendGateJS is THE ANSWER GATE (UI audit B3), the client half of
+// internal/api askSendGated: on every shell page (appScripts) an Answer drawn
+// off (data-asks-send, aria-disabled — AsksSendDisabledClass says why not the
+// disabled attribute) is on while its form's answer box holds text — typed,
+// filled by a chip or the mic (each fires input), or restored by the browser
+// (pageshow) — and a tap on it while it is off posts nothing and puts the
+// caret in the box. A post another script already took (the feed's htmx, the
+// ask page's own submit) is left to it (defaultPrevented). It used to live in
+// the Asks feed's script alone, so the queue's card drawn anywhere else (the
+// morning report, an officer's Needs you) drew Answer on.
+const AskSendGateJS = `(function () {
+  if (window.__muAskSendGate) return;
+  window.__muAskSendGate = true;
+  function gate(box) {
+    var s = box && box.form && box.form.querySelector('[data-asks-send]');
+    if (!s) return;
+    if (box.value.trim()) s.removeAttribute('aria-disabled'); else s.setAttribute('aria-disabled', 'true');
+  }
+  window.muAskSendGate = gate;
+  function answerBox(el) { return el && el.tagName === 'TEXTAREA' && el.name === 'answer'; }
+  document.addEventListener('input', function (e) { if (answerBox(e.target)) gate(e.target); });
+  window.addEventListener('pageshow', function () {
+    var boxes = document.querySelectorAll('textarea[name="answer"]');
+    for (var i = 0; i < boxes.length; i++) gate(boxes[i]);
+  });
+  document.addEventListener('submit', function (e) {
+    var s = e.submitter;
+    if (e.defaultPrevented || !s || !s.hasAttribute('data-asks-send') || s.getAttribute('aria-disabled') !== 'true') return;
+    e.preventDefault();
+    var b = s.form && s.form.querySelector('textarea[name="answer"]');
+    if (b) b.focus();
+  });
+})();`
+
+// askSendGateScriptSrc is AskSendGateJS, a static file (static_script.go).
+var askSendGateScriptSrc = staticJS("ask-send-gate", AskSendGateJS)
+
+// askSendGateScript is the answer gate's tag: appScripts carries it.
+func askSendGateScript() g.Node { return staticScript(askSendGateScriptSrc) }
 
 // asksFeedScriptSrc is the feed's behaviour, a static file (static_script.go).
 var asksFeedScriptSrc = staticJS("asks-feed", asksFeedJS)
@@ -707,17 +749,10 @@ var asksFeedJS = `(function () {
     }, { once: true });
   });
 
-  // ANSWER IS ON ONLY WHILE ITS BOX HOLDS TEXT: a card's Answer
-  // (data-asks-send) is drawn aria-disabled, its box empty (AsksSendDisabledClass
-  // says why not the disabled attribute); a blank answer is not sent
-  // (htmx:beforeRequest above). Typing, a chip's fill and the mic's transcript
-  // all fire input here.
-  document.addEventListener('input', function (e) {
-    var b = e.target;
-    if (!b || b.tagName !== 'TEXTAREA' || !b.form) return;
-    var s = b.form.querySelector('[data-asks-send]');
-    if (s) { if (b.value.trim()) s.removeAttribute('aria-disabled'); else s.setAttribute('aria-disabled', 'true'); }
-  });
+  // ANSWER IS ON ONLY WHILE ITS BOX HOLDS TEXT: the shell's answer gate
+  // (AskSendGateJS, on every page) follows the box; a blank answer is not
+  // sent (htmx:beforeRequest above). Typing, a chip's fill and the mic's
+  // transcript all fire the input it listens for.
   // cardLink: card's own link (AsksHead.Href), null for a card with no page.
   function cardLink(card) {
     var l = card.querySelector('[data-asks-card-link]');

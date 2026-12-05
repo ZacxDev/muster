@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"html"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -169,8 +170,9 @@ func (s *Server) chiefMessagesSince(ctx context.Context, sc officerScope, id str
 
 // howItRunsHTML is the section for officer v: its schedules (with add and
 // delete when writable) and what else wakes it. chat says the page draws a
-// chat with it (which wakes it too).
-func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool) string {
+// chat with it (which wakes it too). form is what its Add a schedule form is
+// drawn with (postedScheduleForm).
+func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool, form scheduleFormState) string {
 	esc := html.EscapeString
 	now := s.officerNow()
 	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
@@ -198,7 +200,7 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 		b.WriteString(`<p class="text-sm text-fg2" data-wakes-scheduled="` + strconv.Itoa(scheduled) + `">In the last 30 days its schedules woke it ` + esc(timesWords(scheduled)) + `.</p>`)
 	}
 	if writable {
-		b.WriteString(scheduleAddFormHTML(sc, v.ID))
+		b.WriteString(scheduleAddFormHTML(sc, v.ID, form))
 	}
 	b.WriteString(`<div class="flex flex-col gap-2" id="officer-wakes"><h3 class="text-sm font-semibold text-fg">What else wakes it</h3>`)
 	switch {
@@ -323,18 +325,95 @@ func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule
 	return b.String()
 }
 
-// scheduleAddFormHTML is the "Add a schedule" form.
-func scheduleAddFormHTML(sc officerScope, officer string) string {
+// scheduleFormState is what the "Add a schedule" form is drawn with: after a
+// refused save (Refused), the preset, five fields and name that were posted,
+// so the redraw keeps the user's choice rather than resetting to the first
+// preset. The zero value is a fresh form.
+type scheduleFormState struct {
+	Refused            bool
+	Preset, Cron, Name string
+}
+
+// postedScheduleForm is r's "Add a schedule" post as the form redraws it,
+// when r is one (renderOfficerDetail answers that post only to refuse it);
+// otherwise the fresh form.
+func postedScheduleForm(r *http.Request) scheduleFormState {
+	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/schedules") {
+		return scheduleFormState{}
+	}
+	return scheduleFormState{Refused: true, Preset: r.FormValue("schedule_preset"),
+		Cron: strings.TrimSpace(r.FormValue("cron")), Name: strings.TrimSpace(r.FormValue("name"))}
+}
+
+// defaultScheduleName is the name a schedule added with none takes: "pass",
+// else the first of "pass-2", "pass-3", … that no schedule in list has. Never
+// an existing name: PutSchedule upserts on the name (and switches the
+// schedule on), so a default that collided would silently replace a
+// schedule — the wizard's "pass", or one switched off.
+func defaultScheduleName(list []builtin.Schedule) string {
+	taken := make(map[string]bool, len(list))
+	for _, x := range list {
+		taken[x.Name] = true
+	}
+	if !taken["pass"] {
+		return "pass"
+	}
+	for n := 2; ; n++ {
+		if c := "pass-" + strconv.Itoa(n); !taken[c] {
+			return c
+		}
+	}
+}
+
+// scheduleAddFormHTML is the "Add a schedule" form, drawn with st.
+func scheduleAddFormHTML(sc officerScope, officer string, st scheduleFormState) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(officer)+"/schedules") + `" class="flex flex-col gap-2" id="officer-schedule-add">` + sc.ownerField() + `
 <label for="schedule-preset" class="text-sm font-medium text-fg">Add a schedule</label><select id="schedule-preset" name="schedule_preset" class="` + adminInput + `">`)
-	for _, p := range schedulePresets {
-		b.WriteString(`<option value="` + p.Key + `">` + esc(presetLabel(p.Cron)) + `</option>`)
+	sel := func(key string) string {
+		if st.Preset == key {
+			return " selected"
+		}
+		return ""
 	}
-	b.WriteString(`<option value="custom">Custom…</option></select>
-<label for="schedule-cron" class="text-xs text-fg2">Custom: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5">
-<label for="schedule-name" class="text-xs text-fg2">Name (one schedule per name)</label><input id="schedule-name" name="name" class="` + adminInput + `" placeholder="pass">
-<button type="submit" class="` + adminQuiet + `">Save schedule</button></form>`)
+	for _, p := range schedulePresets {
+		b.WriteString(`<option value="` + p.Key + `"` + sel(p.Key) + `>` + esc(presetLabel(p.Cron)) + `</option>`)
+	}
+	// 🔴 THE CRON FIELDS ARE ADVANCED (UI audit B6): a custom schedule's five
+	// fields and the schedule's name fold under one disclosure; the presets
+	// above them are the top layer. It is drawn OPEN when Custom… is the
+	// posted choice or a save was refused (its fields are what to fix), and
+	// scheduleFormScript opens it when Custom… is picked — the five fields are
+	// Custom's only input, so a closed disclosure would hide the one thing to
+	// fill in.
+	open := ""
+	if st.Refused || st.Preset == "custom" {
+		open = " open"
+	}
+	b.WriteString(`<option value="custom"` + sel("custom") + `>Custom…</option></select>
+<details class="flex flex-col gap-2" id="schedule-advanced"` + open + `><summary class="min-h-[44px] cursor-pointer py-2 text-sm font-medium text-fg">Advanced</summary>
+<div class="flex flex-col gap-2"><label for="schedule-cron" class="text-xs text-fg2">For Custom…: five fields, in UTC</label><input id="schedule-cron" name="cron" class="` + adminInput + `" placeholder="30 8 * * 1-5" value="` + esc(st.Cron) + `">
+<label for="schedule-name" class="text-xs text-fg2">Name (one schedule per name)</label><input id="schedule-name" name="name" class="` + adminInput + `" placeholder="pass" value="` + esc(st.Name) + `"></div></details>
+<button type="submit" class="` + adminQuiet + `">Save schedule</button></form>` + scheduleFormScript)
 	return b.String()
 }
+
+// scheduleFormScript opens the form's Advanced when Custom… is picked and
+// moves focus to its five fields — Custom's only input.
+const scheduleFormScript = `<script>
+(function () {
+  var f = document.getElementById('officer-schedule-add');
+  if (!f || f.musterScheduleAdd) return;
+  f.musterScheduleAdd = true;
+  var sel = f.elements['schedule_preset'];
+  var adv = document.getElementById('schedule-advanced');
+  if (!sel || !adv) return;
+  sel.addEventListener('change', function () {
+    if (sel.value !== 'custom') return;
+    adv.open = true;
+    var c = document.getElementById('schedule-cron');
+    if (c) c.focus();
+  });
+})();
+</script>`

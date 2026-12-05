@@ -1527,7 +1527,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	// payload, carry the canary — what the /api/officers routes name.
 	ost := builtin.NewStore(pool)
 	aOffType := "iso-" + w.suffix
-	must(ost.PutType(ua, w.a.uid, builtin.Type{Key: aOffType, Name: "iso", Charter: w.canary + " charter"}), "an officer type")
+	must(ost.PutType(ua, w.a.uid, builtin.Type{Key: aOffType, Name: isoOfficerName, Charter: w.canary + " charter"}), "an officer type")
 	must(ost.PutDef(ua, w.a.uid, builtin.Def{Officer: aOffType + ":a", Enabled: true}), "an officer")
 	aOffItem, _, err := ost.Enqueue(ua, w.a.uid, builtin.NewItem{Officer: aOffType + ":a", Kind: "iso", SubjectKey: "iso",
 		Payload: json.RawMessage(`{"note":"` + w.canary + ` item"}`)}, time.Now())
@@ -2190,7 +2190,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// (a whole wizard answer, a mode, the delete's confirmation), so a
 		// refusal is about whose officer, not a missing field.
 		return method, path, url.Values{"template": {"blank"}, "name": {"iso-write"}, "charter": {"iso-write"}, "runtime": {"auto"},
-			"wake": {"manual"}, "mode": {"shadow"}, "confirm": {o.officer}, "schedule_preset": {"hourly"}}.Encode()
+			"wake": {"manual"}, "mode": {"shadow"}, "confirm": {isoOfficerName}, "schedule_preset": {"hourly"}}.Encode()
 	}
 	if strings.HasPrefix(path, "/officers/spawns/") {
 		// A share names a team the ACTOR operates where it has one (A
@@ -3589,3 +3589,8 @@ func (w *isoWorld) teamRoleWalks(t *testing.T, team int64, teamCanary string, ro
 
 // isoMorningDate is the day of A's morning report in the isolation walk.
 const isoMorningDate = "2001-02-03"
+
+// isoOfficerName is A's officer's name: what its delete is confirmed by (the
+// page's Delete takes the officer's name, never its id), so a refused delete
+// is about whose officer, not a wrong confirmation.
+const isoOfficerName = "iso"

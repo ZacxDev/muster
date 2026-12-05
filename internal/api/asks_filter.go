@@ -433,16 +433,65 @@ const asksFilterDraftReads = 50
 // dimension over what the OTHER one keeps (f's source for the type chips, its
 // type for the source chips), so under Marketing the Questions chip counts
 // Marketing's questions: what a tap on it would list.
+//
+// 🔴 THE NUMBER A CHIP SHOWS IS AN OPEN COUNT (UI audit B25): beside the
+// header's "N open" a "Questions 9" that also counted the Done tab read as the
+// two disagreeing. Which chips the row draws is still every item's (types,
+// sources: so a source with only done items keeps its chip), but once the open
+// set is counted (addOpen) each chip's number is how many of THE ONE OPEN
+// SET's items (asksCounted) it holds over the OTHER dimension's filter — the
+// open items a tap on it would list. Unfiltered, that is a part of the
+// header's count. Under ?from= it need not be: the header then counts the
+// chosen source's open items, while another source's chip counts its own.
+// The sources' order and which of them are inline (asksChipsView) go by the
+// same number the chip shows (shownSource), so the busiest-first row never
+// leads with a source whose shown number is smaller than the one after it.
 type asksChipCounts struct {
 	f       asksFilter
 	types   map[string]int
 	sources map[string]int
 	labels  map[string]string
 	order   []string
+	// open, openTypes and openSources: the open set counted (addOpen), and its
+	// counts by type and by source.
+	open                   bool
+	openTypes, openSources map[string]int
 }
 
 func newAsksChipCounts(f asksFilter) *asksChipCounts {
-	return &asksChipCounts{f: f, types: map[string]int{}, sources: map[string]int{}, labels: map[string]string{}}
+	return &asksChipCounts{f: f, types: map[string]int{}, sources: map[string]int{}, labels: map[string]string{},
+		openTypes: map[string]int{}, openSources: map[string]int{}}
+}
+
+// addOpen counts THE ONE OPEN SET's items (asksCounted's) for the chips'
+// numbers, each dimension over what the other one keeps, as add does.
+func (c *asksChipCounts) addOpen(x askSources, items []attentionItem) {
+	c.open = true
+	bs, bt := c.bySource(), c.byType()
+	for _, it := range items {
+		if typ := itemType(it); typ != "" && bs.keepItem(x, it) {
+			c.openTypes[typ]++
+		}
+		if src := x.ofItem(it); src.key != "" && bt.keepItem(x, it) {
+			c.openSources[src.key]++
+		}
+	}
+}
+
+// shownType and shownSource are the number a chip shows: its open count once
+// the open set is counted, else (a search's results) every item's.
+func (c *asksChipCounts) shownType(k string) int {
+	if c.open {
+		return c.openTypes[k]
+	}
+	return c.types[k]
+}
+
+func (c *asksChipCounts) shownSource(k string) int {
+	if c.open {
+		return c.openSources[k]
+	}
+	return c.sources[k]
 }
 
 // bySource is c's filter without its type; byType without its source.
@@ -503,7 +552,8 @@ func asksChipHref(q url.Values, typ, from string) string {
 
 // asksChipsView is the chip row for filter f over the view's counts c (q the
 // request's query, for each link's q and tab). The sources are busiest first
-// (ties: by name); asksChipsShown of them inline, the rest under More — the
+// BY THE NUMBER THEIR CHIP SHOWS (shownSource: off a search, open items;
+// ties: by name); asksChipsShown of them inline, the rest under More — the
 // active one always inline, named even when the view holds none of its items.
 func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsView {
 	var v ui.AsksChipsView
@@ -522,12 +572,12 @@ func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsVi
 		if f.typ == t.key {
 			to = ""
 		}
-		v.Types = append(v.Types, ui.AsksChip{Label: t.label, Href: asksChipHref(q, to, f.from), Active: f.typ == t.key, Count: c.types[t.key], Key: t.key})
+		v.Types = append(v.Types, ui.AsksChip{Label: t.label, Href: asksChipHref(q, to, f.from), Active: f.typ == t.key, Count: c.shownType(t.key), Key: t.key})
 	}
 	keys := append([]string(nil), c.order...)
 	sort.SliceStable(keys, func(i, j int) bool {
-		if c.sources[keys[i]] != c.sources[keys[j]] {
-			return c.sources[keys[i]] > c.sources[keys[j]]
+		if a, b := c.shownSource(keys[i]), c.shownSource(keys[j]); a != b {
+			return a > b
 		}
 		return strings.ToLower(c.labels[keys[i]]) < strings.ToLower(c.labels[keys[j]])
 	})
@@ -536,7 +586,7 @@ func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsVi
 		if f.from == k {
 			to = ""
 		}
-		return ui.AsksChip{Label: label, Href: asksChipHref(q, f.typ, to), Active: f.from == k, Count: c.sources[k], Key: k}
+		return ui.AsksChip{Label: label, Href: asksChipHref(q, f.typ, to), Active: f.from == k, Count: c.shownSource(k), Key: k}
 	}
 	if f.from != "" {
 		label := firstNonBlank(c.labels[f.from], f.label)
