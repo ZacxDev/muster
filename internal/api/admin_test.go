@@ -213,9 +213,12 @@ func TestAMemberCannotReachAnyAdminRoute(t *testing.T) {
 	// TestOnlyAnAdminSavesATheme: this world has no branding store) + single
 	// sign-on's Remove link (oidc_signin.go, off in this world: its admin
 	// control is TestAnAdminRemovesALinkWithAFreshSignIn) + Account → Hosts'
-	// 4 (host_join.go, whose owner controls are host_join_test.go's).
-	if len(routes) != 27 {
-		t.Fatalf("the admin-only class has %d routes, want 27: %v", len(routes), routes)
+	// 4 (host_join.go, whose owner controls are host_join_test.go's) +
+	// Server appearance's page (appearance.go, whose admin controls are
+	// TestServerAppearanceLinkIsAnAdminsOnly: this world has no branding
+	// store).
+	if len(routes) != 28 {
+		t.Fatalf("the admin-only class has %d routes, want 28: %v", len(routes), routes)
 	}
 	cs, ts := strconv.FormatInt(cID, 10), strconv.FormatInt(team.ID, 10)
 	concrete := func(route string) (string, string, string) {
