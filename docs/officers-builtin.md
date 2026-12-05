@@ -887,8 +887,10 @@ officer may hand it to its owner's **chief**:
   / "Don't start", with everything that would start). **Nothing starts until
   the owner taps it**; "Don't start" leaves the task on the board. When the
   task is unclear it puts it to the owner instead (`task_route_attention`).
-  Every limit on the chief's starts (the owner's opt-in, the caps) applies
-  unchanged.
+  The chief's own `agent_dispatch` needs the owner's opt-in
+  (`MUSTER_CHIEF_DISPATCH_OWNERS`) as always; the start it raises on an
+  officer's task counts in the [officer lane](#the-officer-lane-its-own-caps),
+  not the chief's caps.
 - **A task an officer filed always goes to the card.** `agent_dispatch` on
   it raises the approval card even in a message the owner typed: neither
   `owner_asked` nor the owner's own answer on the task starts it, and
@@ -930,8 +932,10 @@ When the officer knows where the work must run, it adds `target` (and
   `target` is refused too.
 - With a target, muster does not put the hand-off to the chief. It files the
   held dispatch and the owner's approval card **directly**, as the chief's
-  `agent_dispatch` on the task would (the same guards: the owner's opt-in,
-  the caps, at most 6 approval cards an hour), with **muster's own brief**:
+  `agent_dispatch` on the task would (the same guards — the
+  [officer lane's](#the-officer-lane-its-own-caps) caps, at most 6 approval
+  cards an hour — except the chief's opt-in, which a hand-off does not
+  need), with **muster's own brief**:
   which officer filed the task and why it needs an agent. The task's title
   and text reach the agent after the brief, as on every start on a task. The
   card says the officer handed it off and shows the task's title, its text
@@ -949,8 +953,8 @@ When the officer knows where the work must run, it adds `target` (and
   every guard of a start). **Change repo** and a clone to choose open their
   card as for the chief's own request, and their answer is completed the
   same way. **Don't start** starts nothing and leaves the task on the board.
-  A start muster cannot make after **Approve and start** (a cap reached
-  since, the opt-in withdrawn, the host gone, the task changed) is shown on
+  A start muster cannot make after **Approve and start** (the officer lane
+  full, the officer switched off since, the host gone, the task changed) is shown on
   the card's answer with why, the hand-off is **released** — the officer may
   hand the task off again, and the released hand-off no longer counts toward
   its 3 a day, as for a card muster could not file — and the officer is
@@ -970,6 +974,41 @@ When the officer knows where the work must run, it adds `target` (and
   owner approved it on the card, which showed both in full, or from the
   phone's notification, which showed a summary.
 - Without a target everything above (the chief's turn) is unchanged.
+
+##### The officer lane: its own caps
+
+Every agent started on a task a built-in officer filed — from a hand-off's
+card or from the chief's card on that task — is counted in the **officer
+lane**, per owner, never against the chief's caps (5 live, 10 a day), and the
+chief's starts are never counted against the lane. Before the lane, an
+officer's approved task was refused whenever the owner's own sessions had
+used the chief's allowance up.
+
+- **At most 2 live and 5 a day** per owner by default
+  (`MUSTER_OFFICER_DISPATCH_LIVE`, `MUSTER_OFFICER_DISPATCH_PER_DAY`,
+  [configuration.md](configuration.md)). A live slot frees when one of the
+  lane's agents ends; the day is the last 24 hours, so a start frees 24
+  hours after the oldest one counted.
+- **Every start still needs the owner's Approve** on the task's card: the
+  lane changes what is counted, never who decides.
+- **The chief's opt-in is not needed for a hand-off.** muster files and
+  completes a hand-off's card itself, and the owner approves every one, which
+  is the say-so `MUSTER_CHIEF_DISPATCH_OWNERS` stands in for when the chief
+  starts on its own. The chief's own `agent_dispatch` is still offered only
+  to opted-in owners. Task routing (`MUSTER_TASK_ROUTING=1`) must be on.
+- **The kill switch holds.** An officer [switched off](#switching-it-off)
+  after handing a task off starts nothing from its card; with the built-in
+  officers off there are no hand-offs at all.
+- **A full lane says so.** The refusal names which cap is full and when it
+  frees ("A slot frees when one of them ends", or "The next start frees at
+  <time, UTC>"); on a hand-off's card it is shown on the answer, the hand-off
+  is released and the officer is queued `task.handoff.not_started` with that
+  reason. A hand-off filed while the lane is full still files its card (a
+  slot may free before the owner answers), and the officer's answer says the
+  lane is full now.
+- Which lane a start counts in is decided from the task muster reads under
+  the start's lock, and recorded on its reservation (`"lane": "officer"` in
+  the `task.chief_dispatch` audit row's detail).
 
 ##### Approving an officer's task from the phone
 
