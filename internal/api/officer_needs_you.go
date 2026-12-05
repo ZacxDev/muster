@@ -120,8 +120,9 @@ func (s *Server) withDictation(p cardPlace) cardPlace {
 const officerNeedsYouID = "officer-needs-you"
 
 // officerPageReturn is an officer page's address as a decision's `return`
-// may name it: /officers/<id>, with owner= for a team's. Nothing else.
-var officerPageReturn = regexp.MustCompile(`^` + officersPagePath + `/[a-z0-9-]+:[a-z0-9-]+(\?owner=[1-9][0-9]{0,18})?$`)
+// may name it: /officers/<id>, with owner= for a team's, and tab=chat for
+// its Chat tab (an ask's card in the chat: officerChatReturn). Nothing else.
+var officerPageReturn = regexp.MustCompile(`^` + officersPagePath + `/[a-z0-9-]+:[a-z0-9-]+(\?owner=[1-9][0-9]{0,18}(&tab=chat)?|\?tab=chat)?$`)
 
 // officerReturn is the form's `return` when it is an officer's page on this
 // origin (safeReturnTo, and officerPageReturn's shape), and whether it is.

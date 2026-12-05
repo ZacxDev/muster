@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -18,8 +19,9 @@ import (
 // THE standard chat log (ui.ChatLogBody: the agent page's bubbles, tool calls
 // as chips) for its chat session (operatorChatSession: the session keyed by
 // officers.ChatSessionKey(OperatorChatID(uid, owner, id)), on one of its own
-// instances), on its own surface (ui.ChatSurfaceOfficer), then its confirm
-// cards and whether it is answering.
+// instances), on its own surface (ui.ChatSurfaceOfficer), with its asks and
+// the work after each answer drawn in time among the messages
+// (officer_chat_asks.go), then its confirm cards and whether it is answering.
 //
 //	GET /officers/{officer}/chat-log   the log's partial (htmx), as the page draws it
 //
@@ -82,10 +84,13 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		return b.String()
 	}
 	src := esc(officerChatLogPath(sc, v.ID))
-	// Re-read every 3 s while it answers, every 20 s otherwise while this tab
-	// is on screen; never while the page is hidden.
-	trigger := `every 3s [document.visibilityState==='visible' && !!this.querySelector('[data-chat-working]')], ` +
-		`every 20s [document.visibilityState==='visible' && !this.closest('[hidden]')]`
+	// Re-read every 3 s while it answers (or works an item after your answer:
+	// officer_chat_asks.go), every 20 s otherwise while this tab is on
+	// screen, and as soon as an ask is answered or raised anywhere (the
+	// page's event stream); never while the page is hidden.
+	trigger := `every 3s [document.visibilityState==='visible' && !this.closest('[hidden]') && !!this.querySelector('[data-chat-working]')], ` +
+		`every 20s [document.visibilityState==='visible' && !this.closest('[hidden]')], ` +
+		`sse:` + EventAttentionChanged + `[document.visibilityState==='visible' && !this.closest('[hidden]')] from:body delay:500ms`
 	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(trigger) +
 		`" hx-swap="innerHTML" data-officer-chat-log="` + src + `">`)
 	b.WriteString(s.officerChatLogHTML(r.Context(), sc, v, o))
@@ -107,13 +112,29 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 	uid := authz.MustFrom(ctx).UserID
 	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
 	lv := ui.AgentDetailView{Status: "running", Surface: ui.ChatSurfaceOfficer}
+	var msgs []agents.ChatMessage
 	if sess, a, octx, ok := s.operatorChatSession(ctx, o, chatID); ok {
-		msgs, err := s.ext.Agents.ListRecentChatMessages(octx, sess.ID, chatHistoryCap)
+		var err error
+		msgs, err = s.ext.Agents.ListRecentChatMessages(octx, sess.ID, chatHistoryCap)
 		if err != nil {
 			s.logger.Printf("officers: %s: read chat %s's messages for its tab: %v", o.ID, chatID, err)
 		}
 		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(msgs))
 	}
+	// Its asks and the work after each answer (officer_chat_asks.go), in time
+	// among the messages. A chat read only to its newest messages draws no
+	// row older than the oldest of them: it would sit above messages not drawn.
+	rows := s.officerChatTrail(ctx, sc, v.ID, uid, s.officerNow())
+	if len(msgs) >= chatHistoryCap && len(msgs) > 0 {
+		kept := rows[:0]
+		for _, r := range rows {
+			if !r.at.Before(msgs[0].CreatedAt) {
+				kept = append(kept, r)
+			}
+		}
+		rows = kept
+	}
+	lv.Inserts = chatInserts(msgs, rows)
 	var b strings.Builder
 	body, _, err := ui.ChatLogBody(lv)
 	if err != nil {

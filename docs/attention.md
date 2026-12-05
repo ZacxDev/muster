@@ -112,18 +112,24 @@ into it ([sending-and-step-up.md](sending-and-step-up.md)).
 A row of chips under the search box filters the page. **Type** chips —
 Questions, Confirmations (step-up cards), Drafts, Notices — and **source**
 chips: each officer, agent or session with items on the page, called by its
-name, busiest first, the rest under **More**. One tap filters; a tap on the
-active chip clears it, and **Clear** clears both. One type and one source at a
-time, alone or together. The row is one line that scrolls sideways; an active
-chip and Clear lead it.
+name, busiest first, the rest under **More**. A chip's number is how many
+**open** items it holds (with a search, how many results); a source whose
+items are all done keeps its chip, with no number. "Busiest first" and which
+sources fit before **More** go by that same number. Unfiltered, a chip's
+number is a part of the heading's *N open*; under a source filter the heading
+counts that source alone, so another source's chip can show more than it.
+One tap filters; a tap on the active chip clears it, and **Clear** clears
+both. One type and one source at a time, alone or together. The row is one
+line that scrolls sideways; an active chip and Clear lead it.
 
 - The filter is the address: `?type=question|confirmation|draft|notice` and
   `?from=<source>`, beside `?q=` and `?tab=`, so a filtered page is a bookmark,
   Back undoes a tap, every chip is a plain link (no script needed), and a
   search keeps the filter (and the filter the search).
 - It applies to the Open, Done and Drafts tabs and to search results; the
-  Log keeps its own filters. Each chip counts what a tap on it would list: the
-  type chips over the active source, the source chips over the active type.
+  Log keeps its own filters. Each chip counts the open items a tap on it
+  would list: the type chips over the active source, the source chips over
+  the active type.
 - **A source is who raised the item.** An officer's chip (`officer:<id>`) holds
   its questions and notices, its drafts, **and the step-up card that confirms
   one of its drafts**, whoever filed the card: a session does, and the card

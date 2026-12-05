@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -37,6 +38,10 @@ type plainFlows struct {
 	flows.Store
 	mu    sync.Mutex
 	calls []string
+	// noRunners: no browser connected (ListRunnerTokens answers none).
+	noRunners bool
+	// runnersErr: ListRunnerTokens fails.
+	runnersErr bool
 }
 
 func (p *plainFlows) note(m string) {
@@ -70,6 +75,12 @@ func (p *plainFlows) ListRequests(context.Context, int) ([]flows.FlowRequest, er
 
 func (p *plainFlows) ListRunnerTokens(context.Context) ([]flows.RunnerToken, error) {
 	p.note("ListRunnerTokens")
+	if p.runnersErr {
+		return nil, errors.New("runner tokens: connection refused")
+	}
+	if p.noRunners {
+		return nil, nil
+	}
 	return []flows.RunnerToken{{ID: 5, Host: "atlas", CreatedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)}}, nil
 }
 
@@ -532,5 +543,83 @@ func TestFlowProblemCoversEveryCatalogueProblem(t *testing.T) {
 	// The control: an error with no Problem gets the generic sentence.
 	if v := flowProblem(flows.ErrInvalid); v.problem != generic {
 		t.Errorf("CONTROL: a bare ErrInvalid reads %q", v.problem)
+	}
+}
+
+// TestRunTaskNeedsAConnectedBrowser (UI audit B9, B10): with no browser
+// connected the run form's Computer is empty (it said "laptop", a computer
+// never connected), Run task is off with the reason beside it, and Connect a
+// browser is the page's one primary; with one connected, Run task is the
+// primary, its Computer the connected one, and Connect a browser is quiet.
+// Red before: "laptop" filled in, Run task on and two filled primaries.
+func TestRunTaskNeedsAConnectedBrowser(t *testing.T) {
+	primary := regexp.MustCompile(`<button type="submit" class="` + regexp.QuoteMeta(flowsButtonClass) + `"[^>]*>([^<]*)</button>`)
+	for _, c := range []struct {
+		name      string
+		none      bool
+		host      string
+		primaries []string
+	}{
+		{"nothing connected", true, "", []string{"Connect a browser"}},
+		{"a browser connected", false, "atlas", []string{"Run task"}},
+	} {
+		f := newFlowsPage(t)
+		f.store.noRunners = c.none
+		rec := f.do("GET", "/flows", nil, authz.OperatorUserID)
+		page := flowsSection(t, rec.Body.String())
+		var got []string
+		for _, m := range primary.FindAllStringSubmatch(page, -1) {
+			got = append(got, m[1])
+		}
+		if strings.Join(got, "|") != strings.Join(c.primaries, "|") {
+			t.Errorf("%s: the filled primaries are %q, want %q", c.name, got, c.primaries)
+		}
+		if !strings.Contains(page, `<input id="flow-host" name="host" value="`+c.host+`" maxlength="63"`) {
+			t.Errorf("%s: the Computer box is not %q:\n%s", c.name, c.host, page)
+		}
+		off := regexp.MustCompile(`<button type="submit" class="[^"]*" disabled>Run task</button>`).MatchString(page)
+		said := strings.Contains(page, `data-flows-connect-first>`+FlowsConnectFirstText+`</p>`)
+		if off != c.none || said != c.none {
+			t.Errorf("%s: Run task off = %v, its reason shown = %v; want %v", c.name, off, said, c.none)
+		}
+	}
+}
+
+// TestRunTaskOffSaysTheListFailed (round 2 of B9): when the connected
+// browsers cannot be read, Run task is off and its reason is THAT failure —
+// never "Connect a browser below first", which may be untrue beside the
+// page's "could not be loaded". CONTROL: with none connected the reason is
+// still "connect one first". Red before: the failed read drew "Connect a
+// browser below first" under the load problem.
+func TestRunTaskOffSaysTheListFailed(t *testing.T) {
+	const connectFirst = `<p class="text-sm text-fg2" data-flows-connect-first>Connect a browser below first: a task runs in a connected browser.</p>`
+	const unread = `<p class="text-sm text-fg2" data-flows-runners-unread>Run task is off: the connected browsers could not be loaded. Reload the page to try again.</p>`
+	off := regexp.MustCompile(`<button type="submit" class="[^"]*" disabled>Run task</button>`)
+	for _, c := range []struct {
+		name                 string
+		fail, none           bool
+		wantUnread, wantConn bool
+	}{
+		{"the list failed", true, false, true, false},
+		{"nothing connected", false, true, false, true},
+	} {
+		f := newFlowsPage(t)
+		f.store.runnersErr, f.store.noRunners = c.fail, c.none
+		page := flowsSection(t, f.do("GET", "/flows", nil, authz.OperatorUserID).Body.String())
+		if !off.MatchString(page) {
+			t.Errorf("%s: Run task is not off:\n%s", c.name, page)
+		}
+		if got := strings.Contains(page, unread); got != c.wantUnread {
+			t.Errorf("%s: the load-failure reason shown = %v, want %v", c.name, got, c.wantUnread)
+		}
+		if got := strings.Contains(page, "data-flows-connect-first"); got != c.wantConn {
+			t.Errorf("%s: \"connect one first\" shown = %v, want %v", c.name, got, c.wantConn)
+		}
+		if c.wantConn && !strings.Contains(page, connectFirst) {
+			t.Errorf("%s: the connect-first reason is not its words:\n%s", c.name, page)
+		}
+		if c.fail && !strings.Contains(page, "The list of connected browsers could not be loaded.") {
+			t.Errorf("%s: control: the page does not say the list failed:\n%s", c.name, page)
+		}
 	}
 }

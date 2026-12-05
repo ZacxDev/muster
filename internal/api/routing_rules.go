@@ -49,6 +49,10 @@ import (
 // A rule fills the gap those leave, and never overrides them.
 // ---------------------------------------------------------------------------
 
+// RoutingRulesTitle is the Routing rules page's name: its heading, and the
+// heading of its notice while plugins are off (requirePluginsOnFor).
+const RoutingRulesTitle = "Routing rules"
+
 const (
 	routingRulesPath     = "/rules"
 	routingRuleProposeTo = chiefusage.RuleProposeTool
@@ -367,7 +371,7 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 // --- the Rules page ---------------------------------------------------------------
 
 func (s *Server) registerRoutingRuleRoutes(mux Mux) {
-	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOn(s.requireSession(s.handleRulesPage)))
+	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOnFor(s.requireSession(s.handleRulesPage), RoutingRulesTitle))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/disable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDisable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/enable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleEnable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/delete", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDelete)))
@@ -469,7 +473,7 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="rules-page">
-<h1 class="text-balance text-base font-semibold text-fg">Routing rules</h1>
+<h1 class="text-balance text-base font-semibold text-fg">` + RoutingRulesTitle + `</h1>
 <p class="text-sm text-fg2">` + RoutingRulesLead + `</p>
 `)
 	b.WriteString(problemNode(problem))
@@ -505,5 +509,5 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 <p class="text-sm text-fg2">How much your chief costs, and what the rules save: <a href="` + usagePath + `" class="text-accent underline">Usage</a>.</p>
 <a href="` + pluginsPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to plugins</a>
 </section>`)
-	s.writeNavDocument(w, r, code, "Routing rules", "", false, b.String())
+	s.writeNavDocument(w, r, code, RoutingRulesTitle, "", false, b.String())
 }

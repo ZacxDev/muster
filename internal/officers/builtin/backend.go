@@ -119,8 +119,12 @@ func scanItem(row pgx.Row) (itemRow, error) {
 }
 
 // live reports whether it is held under an unexpired lease at now.
-func (it itemRow) live(now time.Time) bool {
-	return it.Status == officers.StatusClaimed && it.LeaseExpiresAt != nil && it.LeaseExpiresAt.After(now)
+func (it itemRow) live(now time.Time) bool { return leaseLive(it.Status, it.LeaseExpiresAt, now) }
+
+// leaseLive is THE rule of a live claim: claimed, under a lease that has not
+// run out at now (claimable's `lease_expires_at <= $3` is its negation).
+func leaseLive(status string, leaseExpiresAt *time.Time, now time.Time) bool {
+	return status == officers.StatusClaimed && leaseExpiresAt != nil && leaseExpiresAt.After(now)
 }
 
 // refuse is the contract's decision: status, with body {error, code, …extra}.

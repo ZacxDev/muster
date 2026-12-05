@@ -1996,9 +1996,11 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		// filter rides along on its submit and its live search.
 		ui.AsksSearchFormHTML(attentionPath, searchRaw, asksSearchKeep(flt)...) + `</div>
 `)
-	// THE CHIPS (asks_filter.go), under the search box: counted over what the
+	// THE CHIPS (asks_filter.go), under the search box: drawn for what the
 	// page shows — the search's results while it searches, else the Open,
-	// Done (the page of it read) and Drafts tabs.
+	// Done (the page of it read) and Drafts tabs — and, off a search, each
+	// numbered by the open items it holds (addOpen: THE ONE OPEN SET, the
+	// header's own) and the sources ordered by that number.
 	counts := newAsksChipCounts(flt)
 	if searching {
 		counts.addItems(x, searchItems)
@@ -2008,6 +2010,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		counts.addItems(x, done.read)
 		counts.addDrafts(x, pending)
 		counts.addDrafts(x, archived)
+		counts.addOpen(x, asksCounted(r.Context(), withoutSettled(page)))
 	}
 	b.WriteString(ui.AsksChipsHTML(asksChipsView(flt, counts, r.URL.Query())))
 	b.WriteString(problemNode(problem))
