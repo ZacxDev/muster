@@ -991,6 +991,26 @@ used the chief's allowance up.
   the start's lock, and recorded on its reservation (`"lane": "officer"` in
   the `task.chief_dispatch` audit row's detail).
 
+##### Delivering an officer's task's files from a session
+
+When the work an officer asked for is files (captures, a report), whoever does
+it delivers them **onto the task**, where the officer reads them: its
+`task.done` item lists every file of the task when it completes, and an image
+or video can be its post's media by its media ref
+(`task-<task>/<attachment>`). An agent started for the task uses
+`task_attach`. One of your own sessions, or a script, uses your personal API
+token with the CLI, no browser needed:
+
+```sh
+muster task attach 42 capture-1.png            # once per file; prints its media_ref
+muster task comment 42 --body "Four captures attached."
+muster task status 42 complete                 # queues the officer its task.done item
+```
+
+`task attach` takes only your own `mst_…` token (the shared hook token is
+refused), and checks each file as the task page's **Add a file** does
+([tasks.md](tasks.md#files-on-a-task)).
+
 ##### Approving an officer's task from the phone
 
 The approval card of **any** task a built-in officer

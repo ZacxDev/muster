@@ -238,3 +238,103 @@ func TestAgentsCannotRacePastATasksFileCap(t *testing.T) {
 		t.Fatalf("%d calls said the task is full, want 8", lost)
 	}
 }
+
+// apiAttachRequest is POST /api/tasks/{id}/attachments with `file` parts
+// (name → bytes, in order) and auth set on the request.
+func (w *isoWorld) apiAttachRequest(id int64, files [][2]string, auth func(*http.Request)) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range files {
+		part, _ := mw.CreateFormFile("file", f[0])
+		_, _ = part.Write([]byte(f[1]))
+	}
+	_ = mw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/api/tasks/"+strconv.FormatInt(id, 10)+"/attachments", &buf)
+	r.Host = "muster.test"
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	if auth != nil {
+		auth(r)
+	}
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	return rec
+}
+
+// bearerAuth sets tok as the request's bearer credential.
+func bearerAuth(tok string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+}
+
+// TestTheOwnersTokenAddsAFileToTheirTask: POST /api/tasks/{id}/attachments
+// with the task owner's own personal token stores the file on the task, as
+// the browser's Add file does (the sniffed type, a media ref per file). Every
+// other credential adds nothing: another user's personal token (404, as the
+// browser door answers a task the caller cannot see), the shared hook token
+// and the owner's agent's own token (403), the owner's plugin and device
+// credentials (401) and a browser session (401). The browser door's checks
+// hold: a file over 10 MiB, an empty file and none at all are refused.
+func TestTheOwnersTokenAddsAFileToTheirTask(t *testing.T) {
+	w := newIsoWorld(t)
+	id := w.a.task.ID
+	png := [][2]string{{"capture-api.png", string(askMediaPNG)}}
+	before := len(w.taskFiles(t, id))
+	for _, c := range []struct {
+		who  string
+		auth func(*http.Request)
+		want int
+	}{
+		{"another user's personal token", bearerAuth(w.apiTokens[w.b.uid]), http.StatusNotFound},
+		{"the shared hook token", func(r *http.Request) { r.Header.Set("X-Muster-Token", isoHookToken) }, http.StatusForbidden},
+		{"the owner's agent's own token", func(r *http.Request) { r.Header.Set("X-Muster-Token", w.a.token) }, http.StatusForbidden},
+		{"the owner's plugin token", bearerAuth(w.pluginTokens[w.a.uid]), http.StatusUnauthorized},
+		{"the owner's device credential", bearerAuth(w.deviceTokens[w.a.uid]), http.StatusUnauthorized},
+		{"the owner's browser session", func(r *http.Request) {
+			r.Header.Set("Cookie", sessionCookieFor(w.srv))
+			r.Header.Set("Origin", "http://muster.test")
+			r.Header.Set(isoUserHeader, strconv.FormatInt(w.a.uid, 10))
+		}, http.StatusUnauthorized},
+	} {
+		if rec := w.apiAttachRequest(id, png, c.auth); rec.Code != c.want {
+			t.Errorf("%s: %d %.200s; want %d", c.who, rec.Code, rec.Body, c.want)
+		}
+	}
+	mine := bearerAuth(w.apiTokens[w.a.uid])
+	big := strings.Repeat("a", 10<<20+1)
+	if rec := w.apiAttachRequest(id, [][2]string{{"big.txt", big}}, mine); rec.Code != http.StatusRequestEntityTooLarge ||
+		!strings.Contains(rec.Body.String(), `over the 10 MiB limit for a single file. Nothing was added.`) {
+		t.Errorf("a 10 MiB + 1 file: %d %.200s; want 413 in the browser door's words", rec.Code, rec.Body)
+	}
+	if rec := w.apiAttachRequest(id, [][2]string{{"empty.txt", ""}}, mine); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), `is empty: nothing was added`) {
+		t.Errorf("an empty file: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.apiAttachRequest(id, nil, mine); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "choose a file to add") {
+		t.Errorf("no file: %d %s", rec.Code, rec.Body)
+	}
+	if got := len(w.taskFiles(t, id)); got != before {
+		t.Fatalf("refused requests stored %d files", got-before)
+	}
+	rec := w.apiAttachRequest(id, png, mine)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the owner's token: %d %.300s", rec.Code, rec.Body)
+	}
+	var out struct {
+		TaskID      int64 `json:"task_id"`
+		Attachments []struct {
+			ID          int64  `json:"id"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			MediaRef    string `json:"media_ref"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.TaskID != id || len(out.Attachments) != 1 {
+		t.Fatalf("the answer: %s (%v)", rec.Body, err)
+	}
+	a := out.Attachments[0]
+	if a.Filename != "capture-api.png" || a.ContentType != "image/png" || a.MediaRef != "task-"+strconv.FormatInt(id, 10)+"/"+strconv.FormatInt(a.ID, 10) {
+		t.Fatalf("the stored file: %+v; want capture-api.png, image/png (sniffed), its media ref", a)
+	}
+	if files := w.taskFiles(t, id); files["capture-api.png"] != string(askMediaPNG) || len(files) != before+1 {
+		t.Fatalf("the task's files after the owner's token: %d", len(files))
+	}
+}

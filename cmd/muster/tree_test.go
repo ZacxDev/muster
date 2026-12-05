@@ -86,7 +86,11 @@ import (
 // 61 → 63: `job pause` and `job resume` (job.go), POST
 // /api/host-jobs/{name}/pause|resume — pause or resume a job's schedule
 // without its failure notice (docs/host-jobs.md).
-const wantVerbCount = 63
+//
+// 63 → 64: `task attach` (task.go), POST /api/tasks/{id}/attachments — add a
+// file to a task with your own personal token, as the task page's Add file
+// does (docs/officers-builtin.md: delivering an officer's task's files).
+const wantVerbCount = 64
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -124,6 +128,7 @@ var wiring = []struct {
 	{"task create", []string{"task", "create", "--body", "x"}, "POST /api/tasks"},
 	{"task status", []string{"task", "status", "5", "in_progress"}, "PATCH /api/tasks/5/status"},
 	{"task comment", []string{"task", "comment", "5", "--body", "x"}, "POST /api/tasks/5/comments"},
+	{"task attach", []string{"task", "attach", "5", "/dev/null"}, "POST /api/tasks/5/attachments"},
 	// `chief ask` resolves the agent name over GET /api/agents first, so the
 	// route asserted here is the SECOND of its two requests.
 	{"chief ask", []string{"chief", "ask", "--text", "how are things?"},
@@ -362,6 +367,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"status":"pending","entries":[]}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":2,"size":"1 KiB of 512 KiB"}`)
+			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"attachments":[]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)
 			h.json("GET /api/officers/types", http.StatusOK, `{"types":[]}`)
 			h.json("GET /api/officers/types/marketing", http.StatusOK, `{"key":"marketing"}`)
