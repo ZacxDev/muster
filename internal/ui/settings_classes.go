@@ -29,3 +29,9 @@ const GroupChevron = `<svg class="h-3.5 w-3.5 shrink-0 transition-transform grou
 
 // StepsClass is a short numbered list of plain steps.
 const StepsClass = "flex list-decimal flex-col gap-1 pl-5 text-sm text-fg2"
+
+// BrandLogoLargeClass is the server's logo above the sign-in and not-found
+// cards (internal/api loginBrandHTML): 64px tall, its width following. Written
+// in branding.go only, "h-16" was never emitted, and a square logo drew at its
+// natural 192px.
+const BrandLogoLargeClass = "h-16 w-auto max-w-[12rem] object-contain"

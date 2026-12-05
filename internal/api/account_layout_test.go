@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	stdhtml "html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/suggest"
 	"golang.org/x/net/html"
 )
 
@@ -199,6 +201,54 @@ func TestSuggestedRepliesSayOneLineAndKeepTheirDetailsInTheInfo(t *testing.T) {
 	}
 }
 
+// TestTheSuggestServerSettingIsInTheAdminsInfo (C8, decision 5): a state the
+// server's own setting decides (the kill switch; on or off for everyone with
+// no database) says so in words; the setting's name is only in the ADMIN's
+// setup ⓘ, and a member's section carries it nowhere.
+//
+// 🔴 RED on the base branch: each of the three lines named MUSTER_SUGGEST in
+// the top layer, for anyone.
+func TestTheSuggestServerSettingIsInTheAdminsInfo(t *testing.T) {
+	cases := []struct {
+		name, state, words, code string
+		mutate                   func(*suggest.Engine)
+	}{
+		{"kill switch", "server-off", "Off for everyone on this server.", "MUSTER_SUGGEST=off", func(e *suggest.Engine) { e.Off = true }},
+		{"no database, on", "on", "On for everyone. This server has no database, so it cannot be turned off per user here.", "MUSTER_SUGGEST=on", func(e *suggest.Engine) {}},
+		{"no database, off", "off", "Off for everyone: this server has no database, so there is no per-user switch here.", "MUSTER_SUGGEST=on", func(e *suggest.Engine) { e.On = false }},
+	}
+	for _, c := range cases {
+		f := newSuggestFixture(t, func(_ *fakeMirror, ext *Extensions) { ext.Suggest.Prefs = nil; c.mutate(ext.Suggest) })
+		for _, role := range []authz.Role{authz.RoleAdmin, authz.RoleMember} {
+			r, _ := http.NewRequestWithContext(asRole(role), http.MethodGet, "/account", nil)
+			sec := f.s.accountSuggestSection(r)
+			if !strings.Contains(sec, `<p id="suggest-state" data-state="`+c.state+`" class="text-sm text-fg">`+stdhtml.EscapeString(c.words)+`</p>`) {
+				t.Errorf("%s as %s: the state line is not %q:\n%s", c.name, role, c.words, sec)
+			}
+			if strings.Contains(stripSheets(sec), "MUSTER_") {
+				t.Errorf("%s as %s: the top layer names the setting", c.name, role)
+			}
+			doc := layoutParse(t, sec)
+			sheet := layoutElems(doc, func(n *html.Node) bool { id, _ := layoutAttr(n, "id"); return id == "suggest-server-setup" })
+			if len(sheet) != 1 {
+				t.Errorf("%s as %s: no setup ⓘ #suggest-server-setup", c.name, role)
+				continue
+			}
+			code := layoutElems(sheet[0], func(n *html.Node) bool { _, ok := layoutAttr(n, "data-info-code"); return ok })
+			switch role {
+			case authz.RoleAdmin:
+				if len(code) != 1 || layoutText(code[0]) != c.code {
+					t.Errorf("%s: the admin's ⓘ does not hold %s", c.name, c.code)
+				}
+			default:
+				if len(code) != 0 || strings.Contains(sec, "MUSTER_SUGGEST") {
+					t.Errorf("%s: a member's section carries the setting", c.name)
+				}
+			}
+		}
+	}
+}
+
 // TestServerAppearanceLinkIsAnAdminsOnly (C11): the server-wide cards (name
 // and logo, theme) are on Server appearance, not Account; Account links there
 // for an admin on a server with a branding store, and for no one else; the
@@ -325,8 +375,9 @@ func TestTheFeaturesPageGroupsItsRowsByState(t *testing.T) {
 
 // TestASignedInNoticeAlwaysHasAWayOn (C14): a notice drawn for a signed-in
 // reader that names no way on gets "Back to account"; one that names its own
-// keeps only that; a signed-out reader's notice gets none (every link inside
-// the app answers them with the sign-in form).
+// keeps only that; a guest's goes back to their shared sessions (they have
+// no Account); a signed-out reader's notice gets none (every link inside the
+// app answers them with the sign-in form).
 //
 // 🔴 RED on the base branch: a signed-in notice with no action was a dead end.
 func TestASignedInNoticeAlwaysHasAWayOn(t *testing.T) {
@@ -345,8 +396,20 @@ func TestASignedInNoticeAlwaysHasAWayOn(t *testing.T) {
 	if !strings.Contains(own, `id="retry"`) || strings.Contains(own, "notice-back-account") {
 		t.Error("a notice's own way on was not kept alone")
 	}
-	if out := notice(context.Background()); strings.Contains(out, "notice-back-account") || !strings.Contains(out, "Admins only") {
+	if out := notice(context.Background()); strings.Contains(out, "notice-back-account") || strings.Contains(out, "notice-back-shared") || !strings.Contains(out, "Admins only") {
 		t.Error("a signed-out notice got a link into the app (or is not the notice)")
+	}
+	// A guest (a session-share account) has no Account (/account is a 404 to
+	// them): their notice goes back to their shared sessions, and that page is
+	// one a guest may open.
+	guest := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 9, Role: authz.RoleMember, Via: authz.ViaSession, Guest: true})
+	g := mainOf(t, notice(guest))
+	if !strings.Contains(g, `<a id="notice-back-shared" class="inline-flex min-h-[44px] items-center font-semibold text-accent underline" href="/shared">Back to your shared sessions</a>`) ||
+		strings.Contains(g, `href="/account"`) {
+		t.Error("a guest's notice does not go back to their shared sessions, or links Account")
+	}
+	if _, ok := guestRoutes["GET /shared"]; !ok {
+		t.Error("CONTROL: GET /shared is not a guest's route")
 	}
 }
 
@@ -373,8 +436,22 @@ func TestTheNotFoundPageDrawsTheServersBrand(t *testing.T) {
 		t.Errorf("the not-found page has no brand above its card (mark at %d, heading at %d)", mark, h1)
 	}
 	putLogo(t, h, who{cookie: cookie}, "Team Example", testLogoPNG(t, 24, 12))
-	if page := nf(); !strings.Contains(page, `data-testid="login-brand"`) || !strings.Contains(page, `data-brand-logo`) {
+	page = nf()
+	if !strings.Contains(page, `data-testid="login-brand"`) || !strings.Contains(page, `data-brand-logo`) {
 		t.Error("the not-found page does not draw the server's logo")
+	}
+	// The logo is 64px tall (h-16), and that rule reaches the stylesheet: a
+	// class written only in an unscanned api file is never emitted, and the
+	// logo drew at its natural size.
+	if !strings.Contains(page, `class="h-16 w-auto max-w-[12rem] object-contain"`) {
+		t.Error("the logo is not drawn h-16")
+	}
+	css, err := os.ReadFile("../../web/static/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ".h-16{") {
+		t.Error("app.css has no .h-16 rule")
 	}
 }
 

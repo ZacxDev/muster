@@ -624,7 +624,7 @@ func (s *Server) loginBrandHTML(ctx context.Context) string {
 	var sb strings.Builder
 	sb.WriteString(`<div data-testid="login-brand" class="mb-4 flex flex-col items-center gap-2">`)
 	if b.HasLogo() {
-		sb.WriteString(`<img data-brand-logo src="` + b.Versioned(BrandLogoPath) + `" alt="` + html.EscapeString(b.LogoAlt()) + `" class="h-16 w-auto max-w-[12rem] object-contain">`)
+		sb.WriteString(`<img data-brand-logo src="` + b.Versioned(BrandLogoPath) + `" alt="` + html.EscapeString(b.LogoAlt()) + `" class="` + ui.BrandLogoLargeClass + `">`)
 	}
 	if b.DrawsName() {
 		sb.WriteString(`<p data-brand-name class="text-center text-lg font-semibold text-fg">` + html.EscapeString(b.Name) + `</p>`)

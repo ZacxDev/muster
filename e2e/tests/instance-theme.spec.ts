@@ -13,7 +13,7 @@ import { dsn, instanceThemePort, repoRoot, versionA } from '../lib/env';
 // an unreadable accent is refused at save, and the page names the failing
 // pairs; a readable one is saved, and muster's OWN pages then draw it — the
 // theme stylesheet is linked, the root's --mu-accent is the new channels, and
-// a real accent-filled control (the Account page's Sign out button) paints in
+// a real accent-filled control (Server appearance's Save branding button) paints in
 // it. Back to the default preset, no theme stylesheet is linked and the
 // button paints muster's brass again.
 //
@@ -39,9 +39,10 @@ const rootAccent = (page: Page) =>
 
 // A real accent-filled control. toHaveCSS retries, so a colour transition
 // (the kit's --mu-dur-fast) settles before it is read.
-// muster's own primary button on the Account page (Sign out is secondary
-// now; Save branding wears the primary class and shares the theme's gate).
-const signOut = (page: Page) => page.locator('#branding-save');
+// muster's own primary button: Save branding on Server appearance (Sign out
+// is secondary now; Save branding wears the primary class and shares the
+// theme's gate and page).
+const primary = (page: Page) => page.locator('#branding-save');
 
 async function saveTheme(page: Page, preset: string, accent: string, expectUrl: string) {
   await page.goto(origin + '/account/appearance#theme');
@@ -71,14 +72,13 @@ for (const [name, viewport] of [
       test.setTimeout(90_000);
       await signIn(page, origin);
 
-      // The default: no theme stylesheet, brass everywhere.
-      await page.goto(origin + '/account');
+      // The default: no theme stylesheet, brass everywhere. The theme is set
+      // on Server appearance (one link from Account).
+      await page.goto(origin + '/account/appearance');
       await expect(page.locator('link[data-theme-css]')).toHaveCount(0);
       expect(await rootAccent(page)).toBe('228 181 86');
-      await expect(signOut(page)).toHaveCSS('background-color', BRASS_RGB);
+      await expect(primary(page)).toHaveCSS('background-color', BRASS_RGB);
 
-      // The theme is set on Server appearance (one link from Account).
-      await page.goto(origin + '/account/appearance');
       const section = page.locator('[data-testid="theme"]');
       await expect(section).toBeVisible();
       const preview = section.locator('[data-testid="theme-preview"]');
@@ -101,18 +101,18 @@ for (const [name, viewport] of [
       await expect(preview).toHaveAttribute('data-accent', ACCENT);
       await expect(preview.locator('.mu-btn--primary')).toHaveCSS('background-color', ACCENT_RGB);
       // The page itself has not changed yet.
-      await expect(page.locator('#branding-save')).toHaveCSS('background-color', BRASS_RGB);
+      await expect(primary(page)).toHaveCSS('background-color', BRASS_RGB);
 
       await saveTheme(page, 'brass', ACCENT, '/account/appearance?theme=saved#theme');
       await expect(section.getByText('Theme saved.')).toBeVisible();
 
-      // muster's own pages now draw it: the board and the Account page.
-      for (const path of ['/tasks', '/account']) {
+      // muster's own pages now draw it: the board, Account and Server appearance.
+      for (const path of ['/tasks', '/account', '/account/appearance']) {
         await page.goto(origin + path);
         await expect(page.locator('link[data-theme-css]')).toHaveCount(1);
         expect(await rootAccent(page)).toBe(ACCENT_CHANNELS);
       }
-      await expect(signOut(page)).toHaveCSS('background-color', ACCENT_RGB);
+      await expect(primary(page)).toHaveCSS('background-color', ACCENT_RGB);
       const instance = await (await page.request.get(origin + '/api/instance')).json();
       expect(instance.theme.accent).toBe(ACCENT);
 
@@ -120,8 +120,7 @@ for (const [name, viewport] of [
       await saveTheme(page, 'brass', '', '/account/appearance?theme=saved#theme');
       await expect(page.locator('link[data-theme-css]')).toHaveCount(0);
       expect(await rootAccent(page)).toBe('228 181 86');
-      await page.goto(origin + '/account');
-      await expect(signOut(page)).toHaveCSS('background-color', BRASS_RGB);
+      await expect(primary(page)).toHaveCSS('background-color', BRASS_RGB);
     });
   });
 }

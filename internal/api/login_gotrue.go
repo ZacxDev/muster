@@ -267,7 +267,8 @@ func (s *Server) registerAccountRoutes(mux Mux) {
 // extra (at most one) adds to the sentence. Its Sheet, when given, is an ⓘ
 // beside it: where the exact detail (a setting, a variable) goes, never in the
 // sentence itself. Its Action, when given, is the notice's one way on, a link
-// under it; a signed-in reader's notice with none gets "Back to account".
+// under it; a signed-in reader's notice with none gets "Back to account" (a
+// guest's, "Back to your shared sessions").
 //
 // 🔴 renderNotice stays the ONE function that writes a notice: the document
 // ledger (TestEveryAPIDocumentIsNavOrNamedBare) names it, so a variant that
@@ -283,10 +284,16 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 	// 🔴 NO DEAD END INSIDE THE APP: a notice drawn for a signed-in reader that
 	// names no way on of its own gets one — back to Account (noticeBackToAccount)
 	// — so every refusal, failure and "not available" page says where to go
-	// next. A signed-out reader's notice is left as its caller wrote it: every
-	// link inside the app answers them with the sign-in form.
+	// next. A GUEST (a session-share account) has no Account — /account is a
+	// 404 to them (refuseGuestElsewhere) — so theirs goes back to their shared
+	// sessions (noticeBackToShared). A signed-out reader's notice is left as
+	// its caller wrote it: every link inside the app answers them with the
+	// sign-in form.
 	if inApp && act.Href == "" {
 		act = noticeBackToAccount
+		if p.Guest {
+			act = noticeBackToShared
+		}
 	}
 	line := `<p class="text-sm text-fg2">` + html.EscapeString(body) + `</p>`
 	if sheet.ID != "" {
@@ -320,6 +327,13 @@ var noticeBackToAccount = noticeAction{ID: NoticeBackToAccountID, Href: accountP
 
 // NoticeBackToAccountID is that link's id.
 const NoticeBackToAccountID = "notice-back-account"
+
+// noticeBackToShared is a GUEST's notice's way on when its caller names none:
+// their shared sessions, the one page of theirs (guestRoutes).
+var noticeBackToShared = noticeAction{ID: NoticeBackToSharedID, Href: sharedPath, Text: "Back to your shared sessions"}
+
+// NoticeBackToSharedID is that link's id.
+const NoticeBackToSharedID = "notice-back-shared"
 
 // noticeAction is a notice's one way on: a plain same-origin link (no script,
 // so the pages' CSP has nothing to allow). The zero value draws none.

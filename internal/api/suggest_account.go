@@ -16,6 +16,14 @@ import (
 // has no OpenRouter key: what is missing, never the variable's name.
 const SuggestOffNeedsKey = "Off — needs an OpenRouter key on the server."
 
+// The states the server's own setting decides, in words; the setting's name
+// is in the admin's ⓘ (accountSuggestSection's serverSet).
+const (
+	SuggestServerOffText = "Off for everyone on this server."
+	SuggestNoDBOffText   = "Off for everyone: this server has no database, so there is no per-user switch here."
+	SuggestNoDBOnText    = "On for everyone. This server has no database, so it cannot be turned off per user here."
+)
+
 // SuggestLead is the Suggested replies section's one plain line. It keeps
 // the one fact a person must know before turning them on — what is sent, and
 // on whose key — in words; the rest is in its ⓘ (SuggestHowItWorks).
@@ -74,8 +82,17 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 		return `<p id="suggest-state" data-state="` + id + `" class="text-sm text-fg">` + text + `</p>
 `
 	}
+	// A state the SERVER's setting decides says so in words; the setting's name
+	// is in the admin's ⓘ (SetupSheet: withheld, and absent, for anyone else),
+	// as the no-key state's reason is below.
+	admin := authz.IsAdmin(r.Context())
+	serverSet := func(id, words, lead, code string) string {
+		return `<div class="flex items-center gap-1">` + state(id, html.EscapeString(words)) +
+			ui.InfoSheetHTML(ui.SetupSheet("suggest-server-setup", "How the server sets suggested replies", lead, code, admin)) + `</div>
+`
+	}
 	if eng.Off {
-		return head("") + state("server-off", "Off for everyone on this server (MUSTER_SUGGEST=off).") + `</section>`
+		return head("") + serverSet("server-off", SuggestServerOffText, "The server's setting:", "MUSTER_SUGGEST=off") + `</section>`
 	}
 	// 🔴 "On." WITH NO KEY BEHIND IT WAS A FALSE STATE: the engine records "no
 	// OpenRouter key" and makes no call. The registry (internal/cmd/server
@@ -88,7 +105,6 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 	if f, ok := s.feature(features.SuggestedReplies); ok && f.State == features.Off {
 		// The link is everyone's: the feature's Features sheet is itself
 		// withheld for anyone but an admin, and says to ask their admin.
-		admin := authz.IsAdmin(r.Context())
 		words, link := SuggestOffNeedsKey, `<a href="`+ui.FeatureHref(features.SuggestedReplies)+`" class="text-sm text-accent underline">How to turn them on</a>
 `
 		if !admin {
@@ -102,10 +118,10 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 	usage := s.suggestUsageReadout(r, owner)
 	outcome := eng.Enabled(r.Context(), owner)
 	if eng.Prefs == nil && outcome == suggest.OutcomeUserOff {
-		return head(usage) + state("off", "Off for everyone: this server has no database, so there is no per-user switch here. MUSTER_SUGGEST=on turns them on for everyone.") + `</section>`
+		return head(usage) + serverSet("off", SuggestNoDBOffText, "This setting on the server turns them on for everyone:", "MUSTER_SUGGEST=on") + `</section>`
 	}
 	if eng.Prefs == nil && outcome != suggest.OutcomePaused {
-		return head(usage) + state("on", "On for everyone (MUSTER_SUGGEST=on). This server has no database, so it cannot be turned off per user here.") + `</section>`
+		return head(usage) + serverSet("on", SuggestNoDBOnText, "The server's setting:", "MUSTER_SUGGEST=on") + `</section>`
 	}
 	switch outcome {
 	case suggest.OutcomeUserOff:
