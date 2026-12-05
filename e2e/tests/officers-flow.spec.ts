@@ -345,7 +345,8 @@ for (const size of sizes) {
           const page = await ctx.newPage();
           await page.goto(`/officers/${enc(`e2e-team-minder-${size.name}:main`)}?owner=${team}`);
           await page.locator('#officer-delete > summary').click();
-          await page.fill('#officer-delete-confirm', `e2e-team-minder-${size.name}:main`);
+          // The delete confirms by the NAME its page shows, never the id.
+          await page.fill('#officer-delete-confirm', await page.locator('[data-delete-name]').innerText());
           await submitTo(page, '#officer-delete', '/delete');
         } finally {
           await ctx.close();
@@ -390,7 +391,7 @@ for (const size of sizes) {
       await page.waitForURL((u) => u.pathname === `/officers/${tid}` && u.searchParams.get('owner') === team && u.searchParams.get('notice') === 'created');
       expect(mkteam('officers', team), 'without the permission it is created').toBe('1 1');
       await page.locator('#officer-delete > summary').click();
-      await page.fill('#officer-delete-confirm', tid);
+      await page.fill('#officer-delete-confirm', `E2E team minder ${size.name}`);
       await submitTo(page, '#officer-delete', '/delete');
       expect(mkteam('officers', team), 'and deleted').toBe('0 0');
     });

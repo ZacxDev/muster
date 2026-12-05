@@ -4,20 +4,24 @@ import (
 	"context"
 	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // TestTheDeleteAsksForTheOfficersName (UI audit B5): an officer is deleted by
-// typing its NAME — the one its page is headed by — exactly; a wrong name, its
-// name in another case, a part of it and nothing are refused. Its id still
-// confirms (a script posting it), and neither is weaker than the id alone
-// was: each is a value only this officer's page shows, matched exactly. Red
-// before: only the id confirmed.
+// typing its NAME — the one its page is headed by — with whitespace compared
+// as the page draws it (runs collapsed, none around); a wrong name, its name
+// in another case, a part of it, its id and nothing are refused. Red before:
+// only the id confirmed; then the id still confirmed beside the name, and a
+// name stored with a double space (drawn as one) refused what was shown.
 func TestTheDeleteAsksForTheOfficersName(t *testing.T) {
 	for _, c := range []struct {
 		typed, typeName, id string
@@ -25,8 +29,13 @@ func TestTheDeleteAsksForTheOfficersName(t *testing.T) {
 	}{
 		{"Ledger Officer", "Ledger Officer", "ledger:main", true},
 		{"  Ledger Officer ", "Ledger Officer", "ledger:main", true},
-		{"ledger:main", "Ledger Officer", "ledger:main", true},
-		{"Marketing — Acme", "", "marketing:acme", true}, // no name: the words its page shows
+		{"Ledger  Officer", "Ledger Officer", "ledger:main", true},    // a typed double space
+		{"Ledger Officer", "Ledger  Officer", "ledger:main", true},    // stored with one; drawn as one space
+		{"Ledger\tOfficer", "Ledger \n Officer", "ledger:main", true}, // any whitespace run is one space
+		{"ledger:main", "Ledger Officer", "ledger:main", false},       // its id is not its name
+		{"Marketing — Acme", "", "marketing:acme", true},              // no name: the words its page shows
+		{"marketing:acme", "", "marketing:acme", false},
+		{"LedgerOfficer", "Ledger Officer", "ledger:main", false},
 		{"Ledger", "Ledger Officer", "ledger:main", false},
 		{"ledger officer", "Ledger Officer", "ledger:main", false},
 		{"Other Officer", "Ledger Officer", "ledger:main", false},
@@ -44,6 +53,9 @@ func TestTheDeleteAsksForTheOfficersName(t *testing.T) {
 	for _, want := range []string{
 		`<details class="` + adminCard + `" id="officer-delete"><summary class="min-h-[44px] `,
 		`To confirm, type its name: <strong data-delete-name>Ledger Officer</strong></label>`,
+		// What is typed is a name, verbatim: no capitalising, correcting or
+		// spell-check underline on a phone keyboard.
+		`<input id="officer-delete-confirm" name="confirm" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" class="`,
 		`<button type="submit" class="` + ui.QuietDangerButtonClass + ` self-start">Delete officer</button>`,
 	} {
 		if !strings.Contains(html, want) {
@@ -90,7 +102,7 @@ func TestInstancesAreCopiesNotIDs(t *testing.T) {
 // is its presets; a custom schedule's five fields and the schedule's name
 // fold under one closed Advanced. Red before: both were in the top layer.
 func TestACustomScheduleIsAdvanced(t *testing.T) {
-	form := scheduleAddFormHTML(officerScope{Owner: 1, Manage: true}, "ledger:main")
+	form := scheduleAddFormHTML(officerScope{Owner: 1, Manage: true}, "ledger:main", scheduleFormState{})
 	adv := regexp.MustCompile(`(?s)<details class="[^"]*" id="schedule-advanced"><summary class="[^"]*min-h-\[44px\][^"]*">Advanced</summary>.*?</details>`).FindString(form)
 	if adv == "" {
 		t.Fatalf("no closed Advanced:\n%s", form)
@@ -102,6 +114,122 @@ func TestACustomScheduleIsAdvanced(t *testing.T) {
 	}
 	if !strings.Contains(strings.Replace(form, adv, "", 1), `id="schedule-preset"`) {
 		t.Error("the presets left the top layer")
+	}
+}
+
+// TestCustomOpensItsFields (UI audit B6, round 2): Custom…'s only input is the
+// five fields under Advanced, so the form opens Advanced for it — its script
+// on picking Custom…, and the server when it redraws a refused save, which
+// keeps the posted preset, five fields and name rather than resetting to the
+// first preset. Red before: a refused save drew a closed Advanced with the
+// first preset selected and the fields empty, and nothing opened it on
+// picking Custom….
+func TestCustomOpensItsFields(t *testing.T) {
+	sc := officerScope{Owner: 1, Manage: true}
+	adv := regexp.MustCompile(`<details class="[^"]*" id="schedule-advanced"( open)?>`)
+	selected := regexp.MustCompile(`<option value="([a-z]+)" selected>`)
+	for _, c := range []struct {
+		name          string
+		st            scheduleFormState
+		open          bool
+		selected      []string
+		cron, schName string
+	}{
+		{"fresh", scheduleFormState{}, false, nil, "", ""},
+		{"refused custom", scheduleFormState{Refused: true, Preset: "custom", Cron: "61 * * * *", Name: "nightly"}, true, []string{"custom"}, "61 * * * *", "nightly"},
+		{"refused weekly", scheduleFormState{Refused: true, Preset: "weekly", Name: "pass"}, true, []string{"weekly"}, "", "pass"},
+		{"custom, not refused", scheduleFormState{Preset: "custom"}, true, []string{"custom"}, "", ""},
+	} {
+		form := scheduleAddFormHTML(sc, "ledger:main", c.st)
+		m := adv.FindStringSubmatch(form)
+		if m == nil {
+			t.Fatalf("%s: no Advanced:\n%s", c.name, form)
+		}
+		if got := m[1] == " open"; got != c.open {
+			t.Errorf("%s: Advanced open = %v, want %v", c.name, got, c.open)
+		}
+		var sel []string
+		for _, s := range selected.FindAllStringSubmatch(form, -1) {
+			sel = append(sel, s[1])
+		}
+		if strings.Join(sel, ",") != strings.Join(c.selected, ",") {
+			t.Errorf("%s: selected presets %v, want %v", c.name, sel, c.selected)
+		}
+		if !strings.Contains(form, `id="schedule-cron" name="cron" class="`+adminInput+`" placeholder="30 8 * * 1-5" value="`+c.cron+`">`) ||
+			!strings.Contains(form, `id="schedule-name" name="name" class="`+adminInput+`" placeholder="pass" value="`+c.schName+`">`) {
+			t.Errorf("%s: the fields do not keep %q / %q:\n%s", c.name, c.cron, c.schName, form)
+		}
+	}
+	// The posted state comes from the Add a schedule post only.
+	for _, c := range []struct {
+		method, path string
+		want         scheduleFormState
+	}{
+		{http.MethodPost, "/officers/ledger:main/schedules", scheduleFormState{Refused: true, Preset: "custom", Cron: "1 2 * * *", Name: "nightly"}},
+		{http.MethodGet, "/officers/ledger:main/schedules", scheduleFormState{}},
+		{http.MethodPost, "/officers/ledger:main/schedules/pass/delete", scheduleFormState{}},
+		{http.MethodPost, "/officers/ledger:main/delete", scheduleFormState{}},
+	} {
+		r := httptest.NewRequest(c.method, c.path, strings.NewReader(url.Values{"schedule_preset": {"custom"}, "cron": {" 1 2 * * * "}, "name": {" nightly "}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if got := postedScheduleForm(r); got != c.want {
+			t.Errorf("%s %s: posted form %+v, want %+v", c.method, c.path, got, c.want)
+		}
+	}
+	// SEAM: the script opens what the form draws — every element it looks up
+	// by id is in the form, the select it reads is the form's preset field,
+	// and the value it opens on is the Custom… option's.
+	form := scheduleAddFormHTML(sc, "ledger:main", scheduleFormState{})
+	if !strings.HasSuffix(form, scheduleFormScript) {
+		t.Fatal("the form does not carry its script")
+	}
+	html := strings.TrimSuffix(form, scheduleFormScript)
+	ids := regexp.MustCompile(`getElementById\('([^']+)'\)`).FindAllStringSubmatch(scheduleFormScript, -1)
+	if len(ids) != 3 {
+		t.Fatalf("the script looks up %d ids, want the form, its Advanced and its five fields", len(ids))
+	}
+	for _, id := range ids {
+		if !strings.Contains(html, `id="`+id[1]+`"`) {
+			t.Errorf("the script looks up #%s, which the form does not draw", id[1])
+		}
+	}
+	field := regexp.MustCompile(`f\.elements\['([^']+)'\]`).FindStringSubmatch(scheduleFormScript)
+	if field == nil || !strings.Contains(html, `<select id="schedule-preset" name="`+field[1]+`"`) {
+		t.Errorf("the script reads field %v, not the preset select", field)
+	}
+	opens := regexp.MustCompile(`if \(sel\.value !== '([^']+)'\) return;\s*adv\.open = true;`).FindStringSubmatch(scheduleFormScript)
+	if opens == nil || !strings.Contains(html, `<option value="`+opens[1]+`">Custom…</option>`) {
+		t.Errorf("the script does not open Advanced on the Custom… option's value: %v", opens)
+	}
+}
+
+// TestAnUnnamedScheduleTakesAFreeName (UI audit B6, round 2): a schedule
+// added with no name takes "pass", else the first free "pass-N" — never the
+// name of one that exists, which PutSchedule would replace and switch back
+// on. Red before: it was always "pass".
+func TestAnUnnamedScheduleTakesAFreeName(t *testing.T) {
+	named := func(names ...string) []builtin.Schedule {
+		var out []builtin.Schedule
+		for _, n := range names {
+			out = append(out, builtin.Schedule{Name: n})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		have []string
+		want string
+	}{
+		{nil, "pass"},
+		{[]string{"nightly"}, "pass"},
+		{[]string{"pass"}, "pass-2"},
+		{[]string{"pass", "pass-2"}, "pass-3"},
+		{[]string{"pass-2", "pass"}, "pass-3"},
+		{[]string{"pass", "pass-3"}, "pass-2"},
+		{[]string{"pass-2"}, "pass"},
+	} {
+		if got := defaultScheduleName(named(c.have...)); got != c.want {
+			t.Errorf("with %v the new schedule is named %q, want %q", c.have, got, c.want)
+		}
 	}
 }
 

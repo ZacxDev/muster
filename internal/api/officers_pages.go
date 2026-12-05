@@ -2061,11 +2061,19 @@ const officerDeleteRefused = "To delete it, type its name exactly."
 func officerDeleteName(typeName, id string) string { return ui.OfficerPlainName(typeName, id) }
 
 // officerDeleteConfirmed reports whether typed confirms deleting officer id
-// named typeName: its name, or its id, exactly (around spaces aside).
+// named typeName: its NAME as its page shows it (officerDeleteName), with
+// whitespace compared as the page draws it — runs collapsed to one space,
+// none around (collapseSpace) — so typing what is shown confirms; case and
+// every other character must match. Its id does not confirm: the page never
+// asks for it.
 func officerDeleteConfirmed(typed, typeName, id string) bool {
-	t := strings.TrimSpace(typed)
-	return t != "" && (t == officerDeleteName(typeName, id) || t == id)
+	t := collapseSpace(typed)
+	return t != "" && t == collapseSpace(officerDeleteName(typeName, id))
 }
+
+// collapseSpace is s with each run of whitespace one space and none at
+// either end: the text a browser draws for s.
+func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // officerDeleteHTML is the officer page's Delete: folded (a closed
 // disclosure, open again after a refused confirmation: open), asking for its
@@ -2081,7 +2089,7 @@ func officerDeleteHTML(sc officerScope, v declaredOfficerView, open bool) string
 <p class="text-sm text-fg2">Deletes it with its queue, schedules and people, and stops its instances. This cannot be undone.</p>
 <form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/delete") + `" class="flex flex-col gap-2">` + sc.ownerField() + `
 <label for="officer-delete-confirm" class="text-sm text-fg">To confirm, type its name: <strong data-delete-name>` + esc(officerDeleteName(v.Name, v.ID)) + `</strong></label>
-<input id="officer-delete-confirm" name="confirm" autocomplete="off" class="` + adminInput + `">
+<input id="officer-delete-confirm" name="confirm" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" class="` + adminInput + `">
 <button type="submit" class="` + ui.QuietDangerButtonClass + ` self-start">Delete officer</button></form></details>`
 }
 
@@ -2112,7 +2120,16 @@ func (s *Server) handleOfficerSchedulePage(w http.ResponseWriter, r *http.Reques
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
-		name = "pass"
+		// An unnamed schedule is ADDED, never a replacement: PutSchedule
+		// upserts on the name, so a fixed default would overwrite (and switch
+		// back on) the schedule already holding it (defaultScheduleName).
+		list, err := s.officerStore.ListSchedules(r.Context(), sc.Owner, row.Officer)
+		if err != nil {
+			s.logger.Printf("officers: read %s's schedules to name a new one: %v", row.Officer, err)
+			s.renderOfficerDetail(w, r, sc, row.Officer, http.StatusInternalServerError, "Its schedules could not be read just now, so the schedule was not saved. Try again in a moment.")
+			return
+		}
+		name = defaultScheduleName(list)
 	}
 	cron := presetCron(r.FormValue("schedule_preset"))
 	if r.FormValue("schedule_preset") == "custom" || cron == "" {
@@ -2297,7 +2314,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	chatOn := s.officerChatAvailable(sc, v) && s.officerRT != nil
 	if builtinBackend {
 		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
-		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn))
+		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r)))
 	}
 	// Its page: the newest version of the one page it publishes
 	// (officer_page.go) — nothing when it has published none.

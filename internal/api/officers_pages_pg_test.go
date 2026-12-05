@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
@@ -125,6 +126,60 @@ func TestTheWizardCreatesAnOfficerTheNextWakeRuns(t *testing.T) {
 	}
 }
 
+// TestAnUnnamedScheduleIsAddedNotAReplacement (UI audit B6, round 2): the
+// schedule form's name is under Advanced, so a schedule added with none must
+// not replace one: the wizard's "pass" — switched off here — keeps its cron
+// and stays off, and each unnamed add is a schedule of its own. A refused
+// custom save redraws with Custom… still chosen and its fields open. Red
+// before: the unnamed add replaced "pass" and switched it back on.
+func TestAnUnnamedScheduleIsAddedNotAReplacement(t *testing.T) {
+	r := newPageRig(t, declRigOpts{pods: true})
+	sys := authz.System(context.Background())
+	form := wizardForm()
+	form.Set("wake", "schedule")
+	form.Set("schedule_preset", "daily")
+	if rec := r.page(t, 1, http.MethodPost, "/officers/new", form); rec.Code != http.StatusSeeOther {
+		t.Fatalf("seed: %d", rec.Code)
+	}
+	off := passSchedule("pass", "0 9 * * *")
+	off.Enabled = false
+	if _, err := r.store.PutSchedule(sys, 1, declID, off, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, preset := range []string{"hourly", "weekly"} {
+		if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/schedules", url.Values{"schedule_preset": {preset}}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("the unnamed %s add: %d %.400s", preset, rec.Code, rec.Body.String())
+		}
+	}
+	scheds, err := r.store.ListSchedules(sys, 1, declID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]builtin.Schedule{}
+	for _, x := range scheds {
+		got[x.Name] = x
+	}
+	if len(scheds) != 3 {
+		t.Fatalf("after two unnamed adds: %+v; want pass, pass-2 and pass-3", scheds)
+	}
+	if p := got["pass"]; p.Cron != "0 9 * * *" || p.Enabled {
+		t.Errorf("the wizard's schedule became %+v; want 0 9 * * *, still off", p)
+	}
+	if p := got["pass-2"]; p.Cron != "0 * * * *" || !p.Enabled {
+		t.Errorf("the first unnamed add is %+v; want hourly, on", p)
+	}
+	if p := got["pass-3"]; p.Cron != "0 9 * * 1" || !p.Enabled {
+		t.Errorf("the second unnamed add is %+v; want weekly, on", p)
+	}
+	rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/schedules", url.Values{"schedule_preset": {"custom"}, "cron": {"61 * * * *"}})
+	page := rec.Body.String()
+	if rec.Code != http.StatusBadRequest || !strings.Contains(page, `<option value="custom" selected>`) ||
+		!strings.Contains(page, `id="schedule-advanced" open>`) || !strings.Contains(page, `value="61 * * * *"`) {
+		t.Errorf("the refused custom save: %d; custom kept %v, Advanced open %v, fields kept %v", rec.Code,
+			strings.Contains(page, `<option value="custom" selected>`), strings.Contains(page, `id="schedule-advanced" open>`), strings.Contains(page, `value="61 * * * *"`))
+	}
+}
+
 // TestTheWizardRefusesAnOfficerNothingWakes (F5): a create that chose
 // neither a schedule nor "only when I give it work" is refused on the wake
 // step, and stores nothing. CONTROL: the same form with "manual" is created.
@@ -212,7 +267,7 @@ func TestAnotherOwnerCannotReadOrChangeAnOfficer(t *testing.T) {
 		{http.MethodPost, "/resume", url.Values{}},
 		{http.MethodPost, "/mode", url.Values{"mode": {"live"}}},
 		{http.MethodPost, "/run", url.Values{}},
-		{http.MethodPost, "/delete", url.Values{"confirm": {declID}}},
+		{http.MethodPost, "/delete", url.Values{"confirm": {"Scout"}}},
 		{http.MethodPost, "/schedules", url.Values{"schedule_preset": {"hourly"}, "name": {"x"}}},
 		{http.MethodPost, "/schedules/pass/delete", url.Values{}},
 		// The Instructions section's Save and Save and refresh.
@@ -284,7 +339,7 @@ func TestEnvOfficersAreReadOnlyOnThePages(t *testing.T) {
 		// queue and on-off switch, never its declaration, so an env officer
 		// takes them (TestRunControlsTakeAnEnvOfficerToo).
 	}{{"/edit", wizardForm()}, {"/mode", url.Values{"mode": {"live"}}},
-		{"/delete", url.Values{"confirm": {declID}}}, {"/schedules", url.Values{"schedule_preset": {"hourly"}}}} {
+		{"/delete", url.Values{"confirm": {"Scout"}}}, {"/schedules", url.Values{"schedule_preset": {"hourly"}}}} {
 		if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+c.suffix, c.form); rec.Code != http.StatusConflict {
 			t.Errorf("POST %s on an env officer: %d; want 409", c.suffix, rec.Code)
 		}
@@ -348,7 +403,7 @@ func TestATeamsOfficerIsChangedOnlyByItsManager(t *testing.T) {
 		suffix string
 		form   url.Values
 	}{{"/pause", url.Values{}}, {"/mode", url.Values{"mode": {"live"}}}, {"/run", url.Values{}}, {"/edit", wizardForm()},
-		{"/delete", url.Values{"confirm": {declID}}}, {"/schedules", url.Values{"schedule_preset": {"hourly"}}}} {
+		{"/delete", url.Values{"confirm": {"Scout"}}}, {"/schedules", url.Values{"schedule_preset": {"hourly"}}}} {
 		c.form.Set("owner", team)
 		if rec := r.page(t, declOther, http.MethodPost, "/officers/"+declID+c.suffix, c.form); rec.Code != http.StatusForbidden {
 			t.Errorf("the viewer's POST %s: %d; want 403", c.suffix, rec.Code)
