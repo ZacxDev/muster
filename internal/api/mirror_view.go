@@ -550,7 +550,7 @@ func mirrorSendKind(target mirror.PasteTarget) string {
 // notice, so a guest's carries none. EVERY back link and redirect of a send
 // goes through here.
 func (s *Server) mirrorSendPage(ctx context.Context, e mirror.SessionView, window string, target mirror.PasteTarget, notice string) string {
-	if p, _ := authz.From(ctx); p.Guest && probeOff {
+	if p, _ := authz.From(ctx); p.Guest {
 		return s.guestSendPage(ctx, e, window)
 	}
 	path := mirrorRef(e).TerminalPath()
@@ -582,8 +582,6 @@ func (s *Server) guestSendPage(ctx context.Context, e mirror.SessionView, window
 	}
 	return sharedPath
 }
-
-var probeOff = false // PROBE: guest branch disabled
 
 // mirrorPending is one send as it arrived.
 type mirrorPending struct {
