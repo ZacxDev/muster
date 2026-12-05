@@ -123,3 +123,32 @@ func TestDeletingAPageIsQuietDanger(t *testing.T) {
 		t.Errorf("Delete this page is not quiet danger: %q", btn[1])
 	}
 }
+
+// TestEmptyTeamsAreOneCard (UI audit B16): the teams a manager runs with no
+// officers yet are ONE card naming each (its data-officers-team its id) with
+// ONE New team officer — not a card and a button per team; none, no card.
+func TestEmptyTeamsAreOneCard(t *testing.T) {
+	if got := emptyTeamsHTML(nil); got != "" {
+		t.Errorf("no empty team draws %q", got)
+	}
+	one := emptyTeamsHTML([]officerScope{{Owner: 41, Team: true, Name: "Docs", Manage: true}})
+	if !strings.Contains(one, `<p class="text-sm text-fg2"><span class="font-semibold text-fg" data-officers-team="41">Docs</span> has no officers yet.</p>`) {
+		t.Errorf("one team:\n%s", one)
+	}
+	three := emptyTeamsHTML([]officerScope{{Owner: 41, Team: true, Name: "Docs", Manage: true}, {Owner: 42, Team: true, Name: "Ops", Manage: true},
+		{Owner: 43, Team: true, Name: "Sales <EU>", Manage: true}})
+	if n := strings.Count(three, `id="officers-teams-empty"`); n != 1 {
+		t.Errorf("%d cards for three empty teams", n)
+	}
+	if n := strings.Count(three, ">New team officer</a>"); n != 1 {
+		t.Errorf("%d New team officer buttons for three empty teams", n)
+	}
+	for _, want := range []string{
+		`data-officers-team="41">Docs</span>, <span class="font-semibold text-fg" data-officers-team="42">Ops</span> and <span class="font-semibold text-fg" data-officers-team="43">Sales &lt;EU&gt;</span> have no officers yet.`,
+		`<a href="/officers/new?owner=41" class="` + adminQuiet + ` inline-flex items-center" id="officers-team-new">New team officer</a>`,
+	} {
+		if !strings.Contains(three, want) {
+			t.Errorf("three teams lack %s:\n%s", want, three)
+		}
+	}
+}

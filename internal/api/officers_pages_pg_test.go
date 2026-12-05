@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -316,6 +317,12 @@ func TestATeamsOfficerIsChangedOnlyByItsManager(t *testing.T) {
 		dbtest.OwnerExec(t, dsn, `DELETE FROM team_members WHERE team_id = 987302`)
 	})
 	team := strconv.FormatInt(declTeam, 10)
+	// Before it has one, the manager's list names the team in the ONE card of
+	// empty teams (UI audit B16), not a card of its own.
+	before := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
+	if !regexp.MustCompile(`(?s)id="officers-teams-empty">.*data-officers-team="`+team+`"`).MatchString(before) || strings.Contains(before, `id="officers-team-`+team+`"`) {
+		t.Errorf("the manager's empty team is not in the one card of empty teams:\n%.1500s", before)
+	}
 	form := wizardForm()
 	form.Set("owner", team)
 	rec := r.page(t, 1, http.MethodPost, "/officers/new", form)

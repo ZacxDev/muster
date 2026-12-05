@@ -550,8 +550,21 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(s.officerList(ctx, officerScope{Owner: p.UserID, Manage: true}, mine, open, extra))
 	}
 	b.WriteString(`</section>`)
+	// 🔴 THE EMPTY TEAMS ARE ONE CARD (UI audit B16): a manager of seven teams
+	// with no officers got seven cards, each with its own New team officer.
+	// They are named on one line, with ONE New team officer (its wizard asks
+	// whose officer, for a manager of more than one).
+	var empty []officerScope
+	for _, tl := range teamLists {
+		if len(tl.list) == 0 {
+			empty = append(empty, tl.sc)
+		}
+	}
 	for _, tl := range teamLists {
 		sc, list := tl.sc, tl.list
+		if len(list) == 0 {
+			continue
+		}
 		manage := sc.Manage
 		id := strconv.FormatInt(sc.Owner, 10)
 		b.WriteString(`<section class="` + adminCard + `" id="officers-team-` + id + `" data-officers-team="` + id + `"><div class="flex flex-wrap items-center gap-2"><h2 class="flex-1 text-base font-semibold text-fg">` +
@@ -560,15 +573,34 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 			b.WriteString(`<a href="` + officersPagePath + `/new` + sc.ownerQuery() + `" class="` + adminQuiet + ` inline-flex items-center">New team officer</a>`)
 		}
 		b.WriteString(`</div>`)
-		if len(list) == 0 {
-			b.WriteString(`<p class="text-sm text-fg2">This team has no officers yet.</p>`)
-		} else {
-			b.WriteString(s.officerList(ctx, sc, list, open, extra))
-		}
+		b.WriteString(s.officerList(ctx, sc, list, open, extra))
 		b.WriteString(`</section>`)
 	}
+	b.WriteString(emptyTeamsHTML(empty))
 	b.WriteString(s.runtimeAvailability(ctx, p.UserID, "officers-runtimes"))
 	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`, navWide)
+}
+
+// emptyTeamsHTML is the one card for the teams with no officers yet (only a
+// manager's are listed: a team a person only views and that has none is not
+// drawn at all): each named — its data-officers-team its id — and one New
+// team officer, for the first of them. "" for none.
+func emptyTeamsHTML(empty []officerScope) string {
+	if len(empty) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	names := make([]string, len(empty))
+	for i, sc := range empty {
+		names[i] = `<span class="font-semibold text-fg" data-officers-team="` + strconv.FormatInt(sc.Owner, 10) + `">` + esc(sc.Name) + `</span>`
+	}
+	list, verb := names[0], " has"
+	if n := len(names); n > 1 {
+		list, verb = strings.Join(names[:n-1], ", ")+" and "+names[n-1], " have"
+	}
+	return `<section class="` + adminCard + `" id="officers-teams-empty"><div class="flex flex-wrap items-center gap-2"><h2 class="flex-1 text-base font-semibold text-fg">Team officers</h2>
+<a href="` + officersPagePath + `/new` + empty[0].ownerQuery() + `" class="` + adminQuiet + ` inline-flex items-center" id="officers-team-new">New team officer</a></div>
+<p class="text-sm text-fg2">` + list + verb + ` no officers yet.</p></section>`
 }
 
 // officerListNotices are the words the list's ?notice= shows (a closed set).
