@@ -617,10 +617,10 @@ test.describe('phone 390×844 touch: plain session names', () => {
     // ::before, raised over the title's own hit area). A tap 18px above or below
     // the glyph's centre — outside its 20px box, inside the 44px one — is the
     // ⓘ's and opens the sheet; the title's popover does not open instead.
-    const ib = (await hinfo.boundingBox())!;
-    expect(ib.height, 'the glyph row itself stays 20px (the header does not grow)').toBeLessThan(24);
+    const hb = (await hinfo.boundingBox())!;
+    expect(hb.height, 'the glyph row itself stays 20px (the header does not grow)').toBeLessThan(24);
     for (const dy of [-18, 18]) {
-      const [x, y] = [ib.x + ib.width / 2, ib.y + ib.height / 2 + dy];
+      const [x, y] = [hb.x + hb.width / 2, hb.y + hb.height / 2 + dy];
       expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('#mv-place-open'), [x, y]), `the point ${dy}px from the ⓘ's centre is the ⓘ's`).toBe(true);
       await page.touchscreen.tap(x, y);
       await expect(hsheet, `a tap ${dy}px from the ⓘ's centre opens its sheet`).toBeVisible();
