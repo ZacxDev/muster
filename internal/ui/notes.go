@@ -2123,10 +2123,9 @@ func NotesEditModalBody(v NoteEditView) g.Node {
 			// ENABLED for the whole in-flight window and the POST landed TWICE.
 			hx("hx-disabled-elt", "find button[type='submit']"),
 			// Close only on THIS form's own successful submit (afterRequest bubbles).
-			// cgTaskModalSaved replays the EXISTING .card-enter entrance (a short
-			// fade and lift, web/css/input.css, off under prefers-reduced-motion)
-			// on the morphed card — the save's only success feedback, since the
-			// modal simply vanished before.
+			// cgTaskModalSaved marks the morphed card data-saved (an accent ring
+			// that fades in and stays 1.6s, web/css/input.css) — the save's only
+			// success feedback, since the modal simply vanished before.
 			hx("hx-on::after-request", "if(event.target===this && event.detail.successful){if(window.cgTaskModalSaved)window.cgTaskModalSaved('task-"+ids+"');if(window.cgTaskModalClose){window.cgTaskModalClose()}else{document.getElementById('task-modal').classList.add('hidden')}}"),
 			Class("flex flex-col gap-3"),
 			editTitleBodyFields(n),

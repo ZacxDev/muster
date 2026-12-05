@@ -286,6 +286,18 @@ func officerStatus(v declaredOfficerView) string {
 	return "live"
 }
 
+// officerModeWord is an officer mode in the words the pages use: shadow is
+// "Trial run" (statusChip's badge), live is "Live"; anything else as stored.
+func officerModeWord(mode string) string {
+	switch mode {
+	case "shadow":
+		return "Trial run"
+	case "live":
+		return "Live"
+	}
+	return mode
+}
+
 // statusChip is status drawn as a chip, with the words a person reads.
 func statusChip(status string) string {
 	label, tone := status, "bg-s2 text-fg2"

@@ -170,8 +170,7 @@ test('each sidebar row shows its attention, live, and a tap on the row opens the
   const agentPill = agentRow(page).locator('[data-nav-attention]');
   await expect(agentPill).toHaveAttribute('data-count', '1', { timeout: 20_000 });
   await expect(agentPill).toHaveAttribute('data-kind', 'ask');
-  // The count alone: no kind icon beside it (data-kind names the kind).
-  await expect(agentPill).toHaveText('1');
+  await expect(agentPill).toContainText('❓');
   await expect(row(page, 'fleet:5'), mirrorLog).toBeVisible({ timeout: 30_000 });
   const winPill = row(page, 'fleet:5').locator('[data-nav-attention]');
   await expect(winPill, 'control: an idle window has no count').toHaveCount(0);

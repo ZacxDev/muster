@@ -444,7 +444,7 @@ menu, so the title keeps its room on a phone and more tools fit later:
 - **Search this chat** ([below](#searching-the-chat));
 - **Your messages and what it worked on**, the message index sheet;
 - **Terminal**, which opens the Terminal view over the chat. The Terminal
-  view's header has the **Rendered | Terminal** switch back (on a phone one
+  view's header has the **Chat | Terminal** switch back (on a phone one
   icon button: a speech bubble opens the Rendered view).
 
 A claude-code agent's page has the same row and the same kind of menu. The

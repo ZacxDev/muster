@@ -2703,9 +2703,8 @@ var relTimeScriptSrc = staticJS("rel-time", `
 //     instead of closing. It is DOM-only, never window.confirm(), which is
 //     suppressed in the installed standalone PWA.
 //  2. A successful save gave NO feedback at all — the modal just vanished.
-//     cgTaskModalSaved replays the app's EXISTING .card-enter entrance (a short
-//     fade and lift, web/css/input.css, off under prefers-reduced-motion) on the
-//     morphed card. No new CSS.
+//     cgTaskModalSaved marks the morphed card data-saved: an accent ring that
+//     fades in over 200ms and stays 1.6s (web/css/input.css, [data-saved]).
 //  3. Focus was dropped on the document body when the modal closed, so a keyboard
 //     user restarted their traversal from the top of the page. A MutationObserver
 //     on the modal's class attribute restores focus to the Edit button that
@@ -2866,14 +2865,16 @@ var taskModalScriptSrc = staticJS("task-modal", `
   window.cgTaskModalClose = function () { window.cgModalClose('task-modal'); };
   window.cgTaskModalDismiss = function () { window.cgModalDismiss('task-modal'); };
 
-  // Success feedback on the card the edit morphed.
+  // Success feedback on the card the edit morphed: data-saved draws an accent
+  // ring that fades in (200ms, opacity only) and stays 1.6s (web/css/input.css,
+  // [data-saved]; at once under prefers-reduced-motion).
   //
   // 🔴 It must paint AFTER the settle, not now: htmx:afterRequest can fire before
-  // idiomorph finishes, and the morph syncs the class attribute from the server's
-  // (highlight-free) card — so a class added here would be silently stripped.
+  // idiomorph finishes, and the morph syncs the attributes from the server's
+  // (unmarked) card — so a mark added here would be silently stripped.
   // Measured: painting inline left the card with no highlight at all. remove ->
-  // reflow -> add so a SECOND save restarts the animation (re-adding a class that
-  // is already present does not).
+  // reflow -> add so a SECOND save restarts the fade (re-adding an attribute
+  // that is already present does not).
   window.cgTaskModalSaved = function (cardId) {
     var done = false;
     function paint() {
@@ -2881,9 +2882,11 @@ var taskModalScriptSrc = staticJS("task-modal", `
       var c = document.getElementById(cardId);
       if (!c) return;
       done = true;
-      c.classList.remove('card-enter');
+      c.removeAttribute('data-saved');
       void c.offsetWidth;
-      c.classList.add('card-enter');
+      c.setAttribute('data-saved', '');
+      clearTimeout(c.__cgSavedT);
+      c.__cgSavedT = setTimeout(function () { c.removeAttribute('data-saved'); }, 1600);
     }
     document.body.addEventListener('htmx:afterSettle', function once() {
       document.body.removeEventListener('htmx:afterSettle', once);

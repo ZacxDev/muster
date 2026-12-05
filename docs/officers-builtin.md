@@ -29,7 +29,7 @@ the admin API.
 
 **Officers** in the sidebar (under **More**; shown whenever muster has a
 database) opens `/officers`: your officers, and each team's you belong to, one row each with its id, where it
-runs, its status — **Live**, **Shadow**, **Paused**, or **Not running** with
+runs, its status — **Live**, **Trial run**, **Paused**, or **Not running** with
 the reason — and how many items and asks are open on it, how many decisions
 wait on you (*2 waiting on you*) and how many of its [What it did](#an-officers-page)
 entries are new since you last opened its page (*3 new*). An officer
@@ -100,14 +100,14 @@ wizard, one step at a time:
    and who else an escalation asks, picked from a list
    ([who that can be](#who-an-escalation-can-ask)). The step ends with what a
    machine officer can reach ([below](#-before-you-declare-one-on-a-real-deployment)).
-6. **Review** — your answers, then **Start in Shadow** (the default) or
+6. **Review** — your answers, then **Trial run** (the default) or
    **Live**, and **Create officer**.
 
 The create goes through the same check as the API, so a refused answer is
 shown beside its field and nothing is stored. Once created it runs with no
 restart.
 
-**Shadow** means its escalations are recorded and ask nobody; it still works
+**Trial run** (shadow mode, `mode: shadow`) means its escalations are recorded and ask nobody; it still works
 its queue, and a question it puts to you with `officer_ask_person` still
 reaches you. Watch it, then **Switch to Live**: its escalations then ask you
 (and whoever you picked) at once.

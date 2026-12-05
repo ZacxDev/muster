@@ -352,7 +352,7 @@ func (s *Server) renderGoTrueLogin(w http.ResponseWriter, code int, next, email,
 <script>` + ui.PasskeyJS + passkeySignInJS + `</script>`
 	}
 	inner := s.loginBrandHTML(context.Background()) + `<form method="POST" action="` + loginPath + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Sign in to muster</h1>
+<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>
 ` + problemNode(problem) + `
 <label for="muster-email" class="text-sm font-medium text-fg">Email</label>
 <input id="muster-email" name="email" type="email" autocomplete="` + emailAutocomplete + `" autofocus required value="` + html.EscapeString(email) + `"

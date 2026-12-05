@@ -598,7 +598,7 @@ Where a [hand-off](#viewer-hand-off) starts. (The heading keeps its old name
 so links to it hold; the chip row it named is gone.) On a mirrored window's
 two session views, `/mirror/view` and `/mirror/terminal`, the header carries an
 **Open** button beside the header's ⋯ (the Terminal view's: beside the
-Rendered | Terminal switch), and its panel's
+Chat | Terminal switch), and its panel's
 **Previews** tab opens the owner's live `viewer` plugin. (The same button and
 panel carry the session's [pages](pages.md#a-sessions-pages), in a Pages tab
 that is the Pages screen's own list scoped to the session,
@@ -708,7 +708,7 @@ previews.
   plugin's origin once, on those two views only — whenever the owner has one,
   **not only while the button shows**: the button can appear after the page
   loaded, and its panel must then be allowed to frame the plugin. `'self'`
-  stays: the Rendered | Terminal switch frames the other view of muster's own
+  stays: the Chat | Terminal switch frames the other view of muster's own
   origin. Every other page's CSP is unchanged, and so are the two views' when
   there is no live viewer plugin.
 - **Nothing moves on load.** The button's first state is drawn with the page,

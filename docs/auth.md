@@ -1684,7 +1684,7 @@ Two endpoints help with personal tokens:
 
 - **Full access** (the default): every route a personal token reaches, as
   before scopes existed. Every token minted before them is full access.
-- **Bar summary only**: [`GET /api/attention/summary`](attention.md#the-summary-api)
+- **Status counts only** (scope `summary`): [`GET /api/attention/summary`](attention.md#the-summary-api)
   (and `HEAD` on it) and **nothing else**. Every other route a personal token
   reaches answers **403** before it runs: the task, agent and flow APIs, the
   token API, and `GET /api/whoami` too (the summary's own 200, 401 or 403

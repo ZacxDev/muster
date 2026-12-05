@@ -326,13 +326,42 @@
   }
 }
 
+/*
+ * A SAVED TASK CARD (cgTaskModalSaved, internal/ui/components.go): the edit's
+ * success signal. An accent ring fades in over the base duration and STAYS
+ * while the card carries data-saved — the script removes it after 1.6s. It is
+ * a ring on a pseudo-element whose opacity is the only thing animated: no
+ * pulse, no layout. Outside every @layer: an attribute selector, no class.
+ * Inset and above the card's rows (z-index), so neither the card's own
+ * overflow nor a row's background hides it; it takes no pointer events.
+ */
+[data-saved]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px rgb(var(--mu-accent) / 0.7);
+  animation: card-saved-in var(--mu-dur-base) var(--mu-ease-enter) both;
+}
+@keyframes card-saved-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .card-enter,
-  .htmx-swapping {
-    animation: none;
+  .htmx-swapping,
+  [data-saved]::before {
+    animation: none !important;
   }
   .press {
-    transition: none;
+    transition: none !important;
   }
   .sidebar-panel,
   .sidebar-backdrop {
@@ -409,7 +438,7 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
 }
 @media (prefers-reduced-motion: reduce) {
   [data-clamp] {
-    transition: none;
+    transition: none !important;
   }
 }
 
@@ -530,10 +559,10 @@ body:has(#mv-ccq-fold[open]):has(#mv-queue-items[open]) :is(#mv-ccq-rows, #mv-qu
 }
 @media (prefers-reduced-motion: reduce) {
   [data-tool-group][open] > [data-tool-group-body] {
-    animation: none;
+    animation: none !important;
   }
   [data-tool-group] > summary [data-tool-group-chevron] {
-    transition: none;
+    transition: none !important;
   }
 }
 
@@ -682,7 +711,7 @@ html:has(#global-switcher) #action-toasts {
   #switcher-views,
   #switcher-more,
   #switcher-search {
-    transition: none;
+    transition: none !important;
   }
 }
 
@@ -748,7 +777,7 @@ html:has(#global-switcher) #action-toasts {
 @media (prefers-reduced-motion: reduce) {
   #switcher-dock,
   #switcher-dock::backdrop {
-    transition: none;
+    transition: none !important;
   }
 }
 
@@ -970,10 +999,17 @@ details[data-stepup-details][open] > summary .asks-chevron {
 
 /*
  * THE GLOBAL REDUCED-MOTION FALLBACK. The blocks above switch off the motion
- * they own; this catches the rest — every Tailwind `transition` utility and
- * any animation without a block of its own. Durations go to 0.01ms rather
- * than none, so transitionend / animationend still fire for the scripts that
- * wait on them, and an infinite animation (a pulse, a bounce) runs once.
+ * they own (their `transition: none` / `animation: none` are !important so
+ * they win over this: same importance, higher specificity than `*`, and their
+ * computed duration stays 0s). This catches the rest — every Tailwind
+ * `transition` utility and any animation without a block of its own.
+ *
+ * ⚠ It gives EVERY element a 0.01ms transition and animation duration, so a
+ * property change anywhere on the page fires transitionend (and an animation
+ * fires animationend) almost at once. That is deliberate — 0.01ms rather than
+ * none, so a script waiting on one of those events still gets it — but it is
+ * page-wide, not limited to the elements that had motion. An infinite
+ * animation (a pulse, a bounce) runs once.
  */
 @media (prefers-reduced-motion: reduce) {
   *,
