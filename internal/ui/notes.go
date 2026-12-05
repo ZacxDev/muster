@@ -525,17 +525,13 @@ func NotesCards(v TasksView) g.Node {
 	return Div(
 		projectFilterRow(v.Projects, v.ActiveTags),
 		tagFilterRow(v.Vocabulary, v.ActiveTags),
+		statusFilterRow(v.ActiveStatus),
 		// Merge (supersede) multi-select. Both render nothing below two MERGEABLE
 		// cards — there is nothing to merge — so a single-task queue looks exactly as
 		// before. 🔴 The count is mergeableCards, NOT len(v.Cards): complete cards are
 		// in v.Cards but can be neither side of a merge, so counting them offered
-		// "Select" over a queue with nothing selectable. Its toggle ends the
-		// Status row's line rather than taking a line of its own.
-		Div(
-			Class("flex items-start gap-2"),
-			Div(Class("min-w-0 flex-1"), statusFilterRow(v.ActiveStatus)),
-			taskMergeToolbar(mergeableCards(v.Cards)),
-		),
+		// "Select" over a queue with nothing selectable.
+		taskMergeToolbar(mergeableCards(v.Cards)),
 		taskMergeBar(mergeableCards(v.Cards)),
 		g.If(len(v.Groups) == 0, Div(
 			g.Attr("data-tasks-flat", ""),
