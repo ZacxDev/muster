@@ -8,7 +8,7 @@ import (
 // BUBBLE CLAMP: a chat bubble taller than about fifteen lines is drawn clamped,
 // in one of two directions, with a "Show more" control. A tap on the closed
 // bubble or on "Show more" opens it to its full height at once, and its edge's
-// fade fades away (animate).
+// fade fades away (snapTo).
 //
 //   - HEAD-FIRST (the default: the reader's own messages, kickoffs): its first
 //     fifteen lines, fading out at the BOTTOM, and "Show more" UNDER it.
@@ -17,7 +17,7 @@ import (
 //     usually ends with the thing that matters — the answer, the question, the
 //     next step — so the end is what is shown. Opening it grows the earlier
 //     text UPWARD and the end stays where it was on screen: the log's scroll is
-//     moved by exactly what the bubble grew, in the same task (animate). That
+//     moved by exactly what the bubble grew, in the same task (snapTo). That
 //     holds in a SHORT transcript too, because a log's messages sit at its
 //     bottom (input.css, "Chat logs are bottom-aligned"): the log can always
 //     scroll by what the bubble grew.
@@ -69,7 +69,7 @@ import (
 // (chatLogTrigger), so every bubble is a NEW element after each swap. A bubble
 // carrying data-msg-id (a persisted message's row id, chatBubble) is remembered
 // by that id when it finishes opening or closing, and a new bubble with a
-// remembered-open id is drawn open at once — no animation, no stick-to-bottom.
+// remembered-open id is drawn open at once — no fade, no stick-to-bottom.
 // A bubble with no id (a mirrored one, a live one) is not remembered.
 //
 // 🔴 A TAP ON A CONTROL INSIDE A BUBBLE IS THAT CONTROL'S, NOT THE BUBBLE'S. A
@@ -188,8 +188,8 @@ func bubbleClampScript() g.Node {
     root.querySelectorAll('[data-bubble]').forEach(track);
   }
 
-  // animate SNAPS el's max-height from its current height to target (px, or
-  // null = its full height) and calls done. 🔴 THE HEIGHT IS NEVER ANIMATED:
+  // snapTo sets el's max-height to target (px, or null = its full height) at
+  // once and calls done. 🔴 THE HEIGHT IS NEVER ANIMATED:
   // max-height is layout, and a transition on it re-laid out the whole log on
   // every frame (the motion rule: transform and opacity only). What moves is
   // the edge's fade (input.css, --mu-clamp-fade): it fades out as a bubble
@@ -201,7 +201,7 @@ func bubbleClampScript() g.Node {
   //     and the earlier text opens upward;
   //   - otherwise, stick-to-bottom: kept at its end if it was there.
   // o.noFollow moves the log neither way (the message index's jump).
-  function animate(el, target, done, o) {
+  function snapTo(el, target, done, o) {
     o = o || {};
     var log = logOf(el);
     var anchor = !o.noFollow && !!o.anchorEnd && !!log;
@@ -222,14 +222,14 @@ func bubbleClampScript() g.Node {
   function expand(el, opts) {
     if (el.getAttribute('data-clamp') !== 'closed') return;
     setToggle(el, true);
-    animate(el, null, function () { el.style.maxHeight = 'none'; el.setAttribute('data-clamp', 'open'); },
+    snapTo(el, null, function () { el.style.maxHeight = 'none'; el.setAttribute('data-clamp', 'open'); },
       { noFollow: !!(opts && opts.follow === false), anchorEnd: tail(el) });
   }
   function collapse(el) {
     if (el.getAttribute('data-clamp') !== 'open') return;
     setToggle(el, false);
     var max = limit(el);
-    animate(el, max, function () { el.style.maxHeight = max + 'px'; el.setAttribute('data-clamp', 'closed'); });
+    snapTo(el, max, function () { el.style.maxHeight = max + 'px'; el.setAttribute('data-clamp', 'closed'); });
   }
   // toggle is the CONTROL's action only: Show more opens, Show less closes.
   function toggle(el) {

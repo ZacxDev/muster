@@ -260,31 +260,6 @@ type navLists struct {
 	agentsWaiting, officersWaiting int
 }
 
-// navAgentsEmpty is the Agents tab when it lists nothing: it says so, and
-// offers ONE way on — "Start an agent", the onboarding page (HomeFallbackPath,
-// RenderAgentsHome), which says how for this viewer: the setup steps for an
-// admin, "ask your admin" for anyone else. A link, not an accent button: the
-// page beside the sidebar owns the screen's primary action.
-func navAgentsEmpty() g.Node {
-	return Div(
-		g.Attr("data-nav-agents-empty", ""),
-		Class("flex flex-col items-start gap-2 px-3 py-2"),
-		P(Class("text-xs text-muted"), g.Text(NavAgentsEmptyText)),
-		A(
-			Href(HomeFallbackPath),
-			g.Attr("data-nav-agents-start", ""),
-			Class("press inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium text-accent ring-1 ring-inset ring-line transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-			g.Text(NavAgentsStartText),
-		),
-	)
-}
-
-// The Agents tab's empty state's words (navAgentsEmpty).
-const (
-	NavAgentsEmptyText = "No agents yet"
-	NavAgentsStartText = "Start an agent"
-)
-
 // navBuild is the sidebar's lists over the entries (navLists): the Agents
 // tab's rows in navOrder — the chief and every own session waiting on the
 // operator first (the top rows, NavTopRowsID), then the rest, each team's
@@ -295,7 +270,7 @@ func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOffi
 	if len(es) == 0 {
 		offs, ow := navOfficersGroup(officers, nil)
 		return navLists{
-			agents:          navAgentsEmpty(),
+			agents:          P(g.Attr("data-nav-agents-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No agents yet")),
 			officers:        offs,
 			officersWaiting: ow,
 		}
