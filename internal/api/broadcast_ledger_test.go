@@ -238,6 +238,10 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// is the CONNECTION's owner, whose own record the reply matched.
 		"(*Server).handleAccountChiefHost → agentChangedFor(owner)",
 		"(*Server).applyChiefSpawnReply → agentChangedFor(owner)",
+		// The chief's move from its container to a machine (chief_host_move.go,
+		// three components PR 5c): owner is the Runs on form's own principal,
+		// whose row was swapped.
+		"(*Server).moveChiefToHost → agentChangedFor(owner)",
 		// The host chief's restart (chief_host_turns.go, PR 5b): owner is the
 		// record's own (read as that owner), whose row a is.
 		"(*Server).restartHostChief → agentChangedFor(owner)",

@@ -21,7 +21,8 @@ import (
 // THE CHIEF ON THE DOCKER COMPOSE INSTALL (MUSTER_CHIEF_RUNTIME=compose)
 //
 // The Compose file runs a `chief` container (the claude-code-agent image,
-// `--profile chief`) beside muster. muster configures it through a shared
+// the chief-container add-on, deploy/addons/chief-container.yml) beside muster.
+// muster configures it through a shared
 // volume, using the compose driver (internal/provision/compose), and never
 // starts a container itself: there is no Docker socket.
 //
@@ -56,6 +57,12 @@ const (
 	// or the chief on a machine each user chooses (api chief_host.go).
 	chiefRuntimeCompose = compose.DriverName
 	chiefRuntimeHost    = "host"
+	// chiefRuntimeNone is the chief with no runtime of its own: it runs where
+	// the agent provisioner puts it (a Kubernetes pod), or nowhere when there
+	// is none. It is what an unset MUSTER_CHIEF_RUNTIME meant before three
+	// components PR 5c, and what it still means beside an agent provisioner
+	// (chiefRuntimeDefault).
+	chiefRuntimeNone = "none"
 
 	// provisionerCompose is agentProvisioner()'s answer on a Compose chief. It
 	// is not a MUSTER_AGENT_PROVISIONER value (provisionerChoices does not list
@@ -98,22 +105,65 @@ func (c config) chiefCompose() bool { return c.ChiefRuntime == chiefRuntimeCompo
 // chiefOnHost reports whether this server offers the chief on a host.
 func (c config) chiefOnHost() bool { return c.ChiefRuntime == chiefRuntimeHost }
 
+// chiefRuntimeDefault is what an UNSET MUSTER_CHIEF_RUNTIME means (three
+// components PR 5c, docs/design/three-components.md "As built: PR 5c"):
+//
+//   - with no agent provisioner (MUSTER_AGENT_PROVISIONER unset or none: the
+//     Docker Compose install, a Helm install without agents), host — the chief
+//     runs on a machine each user chooses. Before 5c such an install had no
+//     chief at all (or, on Compose, only with MUSTER_CHIEF_RUNTIME=compose,
+//     which an install that set it keeps), so nobody's chief moves;
+//   - BESIDE an agent provisioner (Kubernetes, or the test noop), none — the
+//     chief runs in a pod as before. Those installs have pod chiefs: making
+//     host their default would, on the next update of every Kubernetes
+//     install, including ones whose operator chose to change nothing, give
+//     every owner the machine picker and the move of their pod chief to a
+//     machine (chief_host_move.go), and open the host chief's door on every
+//     connected machine, all without opting in. So they opt in with
+//     MUSTER_CHIEF_RUNTIME=host, as before.
+//
+// 🔴 THE PROVISIONER DECIDES, NEVER THE DATABASE: the answer is the same at
+// every boot of the same environment, so a restart never flips an install.
+func (c config) chiefRuntimeDefault() string {
+	if c.agentProvisioner() == provisionerNone {
+		return chiefRuntimeHost
+	}
+	return chiefRuntimeNone
+}
+
 // applyComposeChief reads the Compose chief's variables into c and, when it is
 // on, fills in the agent plane (see the header). It runs at the end of
 // loadConfig, after every agent-plane variable was read, so it can refuse the
-// ones that were set.
+// ones that were set. An unset runtime resolves to chiefRuntimeDefault, and
+// ChiefRuntimeDefaulted says so.
 func (c *config) applyComposeChief(getenv func(string) string) error {
 	c.ChiefRuntime = strings.ToLower(strings.TrimSpace(getenv(envChiefRuntime)))
 	c.ChiefSpecDir = strings.TrimSpace(getenv(envChiefSpecDir))
 	c.ChiefClaudeToken = strings.TrimSpace(getenv(envChiefClaudeToken))
 	c.ChiefLLMModel = strings.TrimSpace(getenv(envChiefLLMModel))
-	switch c.ChiefRuntime {
-	case "":
+	// The Compose container's own settings beside no runtime (or none) are
+	// refused with the sentence they always had, whatever an unset runtime
+	// resolves to: an upgraded install that set them reads the same refusal.
+	composeOnly := func() error {
 		if c.ChiefSpecDir != "" || c.ChiefClaudeToken != "" || (c.ChiefLLMModel != "" && !c.chiefLLMOptIn()) {
 			return fmt.Errorf("%s, %s or %s is set but %s is not %s: they configure the chief's Compose "+
 				"container and nothing else would read them (%s is also read with %s=%s). Set %s=%s, or unset them",
 				envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel, envChiefRuntime, chiefRuntimeCompose,
 				envChiefLLMModel, envChiefLLM, chiefLLMOpenRouter, envChiefRuntime, chiefRuntimeCompose)
+		}
+		return nil
+	}
+	c.ChiefRuntimeDefaulted = c.ChiefRuntime == ""
+	if c.ChiefRuntimeDefaulted {
+		if err := composeOnly(); err != nil {
+			return err
+		}
+		c.ChiefRuntime = c.chiefRuntimeDefault()
+	}
+	switch c.ChiefRuntime {
+	case chiefRuntimeNone:
+		if err := composeOnly(); err != nil {
+			return err
 		}
 		if c.chiefLLMOptIn() && c.ChiefLLMModel == "" {
 			c.ChiefLLMModel = api.DefaultChiefLLMModel
@@ -140,8 +190,9 @@ func (c *config) applyComposeChief(getenv func(string) string) error {
 		return nil
 	case chiefRuntimeCompose:
 	default:
-		return fmt.Errorf("invalid %s %q: it takes %s (the chief in the docker compose install's `chief` container) "+
-			"or %s (the chief on a machine each user chooses)", envChiefRuntime, c.ChiefRuntime, chiefRuntimeCompose, chiefRuntimeHost)
+		return fmt.Errorf("invalid %s %q: it takes %s (the chief in the docker compose install's `chief` container), "+
+			"%s (the chief on a machine each user chooses) or %s (only where the agent provisioner runs it)",
+			envChiefRuntime, c.ChiefRuntime, chiefRuntimeCompose, chiefRuntimeHost, chiefRuntimeNone)
 	}
 	if c.ChiefSpecDir == "" {
 		c.ChiefSpecDir = defaultChiefSpecDir
@@ -279,14 +330,25 @@ func (c config) validateComposeChief() error {
 	return nil
 }
 
-// composeChiefCredentialNote is the Chief feature's Note: what turning it on
-// takes beyond its .env lines.
-const composeChiefCredentialNote = "then give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, " +
+// chiefAddonFile is the chief container's Compose add-on, as .env's
+// COMPOSE_FILE names it beside the core file (three components PR 5c).
+const chiefAddonFile = "addons/chief-container.yml"
+
+// chiefAddonComposeFile is the .env line that turns the add-on on.
+const chiefAddonComposeFile = "COMPOSE_FILE=docker-compose.yml:" + chiefAddonFile
+
+// chiefFeatureNote is the Chief feature's Note: on by default (no line to
+// set), and what the container takes instead.
+const chiefFeatureNote = "on by default with no agent provisioner: each user chooses one of their machines under Account → Chief " +
+	"(" + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off). For the chief in a Compose container instead, add the " +
+	"chief-container add-on (" + chiefAddonComposeFile + ", which sets " + envChiefRuntime + "=" + chiefRuntimeCompose + ") and " +
+	envConnectorEncKey + " in .env, and give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, " +
 	"`claude setup-token`) or the OpenRouter key " + envAgentOpenRouterKey + ". On OpenRouter muster adds no budget: set a " +
 	"credit limit on the key itself (" + api.OpenRouterKeySettingsURL + ")"
 
 // composeChiefHint is what an unreachable chief container is reported with.
-const composeChiefHint = "start it: add chief to COMPOSE_PROFILES in .env and run `docker compose up -d --wait` (docs/features.md#chief)"
+const composeChiefHint = "start it: add the chief-container add-on (" + chiefAddonComposeFile + " in .env, with " + chiefAddonFile +
+	" from the release beside docker-compose.yml) and run `docker compose up -d --wait` (docs/features.md#chief)"
 
 // composeAdmit is the compose driver's admission rule: the admin's chief, and
 // nothing else. The Compose file runs one chief container.
@@ -310,6 +372,19 @@ var chiefLLMUpstream string
 
 // buildComposeDriver is buildDriver's compose arm.
 func buildComposeDriver(cfg config, logger *log.Logger) (provision.Provisioner, error) {
+	// 🔴 AN UPGRADE THAT DROPPED THE CONTAINER IS SAID AT BOOT, NOT AT THE
+	// FIRST TURN (three components PR 5c). The chief's container and its spec
+	// volume moved out of docker-compose.yml into the chief-container add-on:
+	// an install that keeps MUSTER_CHIEF_RUNTIME=compose in .env but runs the
+	// new core file alone has no volume here, and no container to read it.
+	// Refused, naming the one line that brings both back, rather than left to
+	// fail on the first spec write with the chief silently gone.
+	if fi, err := os.Stat(cfg.ChiefSpecDir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("%s=%s, but the chief's spec volume is not mounted at %s: the chief's container moved to the "+
+			"chief-container add-on. Add %s to .env (with %s from the release beside docker-compose.yml), or unset %s "+
+			"to run the chief on one of your machines instead (docs/chief.md)", envChiefRuntime, chiefRuntimeCompose,
+			cfg.ChiefSpecDir, chiefAddonComposeFile, chiefAddonFile, envChiefRuntime)
+	}
 	d, err := compose.New(compose.Config{Root: cfg.ChiefSpecDir, Admit: composeAdmit, Hint: composeChiefHint,
 		SpecGroup: composeSpecGroup, FilesGroup: composeFilesGroup, Chown: composeChown})
 	if err != nil {

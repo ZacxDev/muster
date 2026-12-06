@@ -100,8 +100,11 @@ for (const size of [
       const chief = row(page, 'chief');
       await expect(chief).toHaveAttribute('data-state', 'off');
       await expect(chief.locator('[data-feature-kubernetes]')).toHaveCount(0);
-      await expect(chief.locator('[data-info-code]')).toContainText('COMPOSE_PROFILES=chief');
-      await expect(chief.locator('[data-info-code]')).toContainText('MUSTER_CHIEF_RUNTIME=compose');
+      // Three components PR 5c: no line turns the chief on (it is the
+      // default on a machine with no provisioner); the container is the
+      // add-on, which the note names.
+      await expect(chief.locator('[data-feature-note]')).toContainText('COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml');
+      await expect(chief.locator('[data-feature-note]')).toContainText('MUSTER_CHIEF_RUNTIME=none');
       // A Kubernetes-only feature that is off here (no MUSTER_AGENT_GATEWAY;
       // dispatch itself is on, over the rig's noop provisioner): its sheet
       // says the Compose stack cannot run it, and gives the lines for a

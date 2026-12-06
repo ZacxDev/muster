@@ -25,10 +25,10 @@ your plugin --POST /plugin/v1/drafts/{id}/result--> muster
 - muster running on this machine (the one-line install:
   [quickstart-local.md](quickstart-local.md)). This page uses its address,
   `http://localhost:8105`; put yours in `MUSTER` below.
-- **A chief**, to read the message, **with a credential**: a Claude
-  subscription token (`claude setup-token`) or an OpenRouter key. On the
-  Compose install that is the `chief` profile
-  ([features.md](features.md#chief)). Without one, messages wait in a queue
+- **A chief**, to read the message: on the Compose install, the chief on one
+  of your machines (the default) or the chief-container add-on with a
+  credential, a Claude subscription token (`claude setup-token`) or an
+  OpenRouter key ([features.md](features.md#chief)). Without one, messages wait in a queue
   and nothing drafts a reply.
 - **An agent runtime to write the reply.** The loop cannot finish without
   one: something has to write the text you approve. On the Compose install

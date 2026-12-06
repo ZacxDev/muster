@@ -474,6 +474,15 @@ const (
 	// (operator decision, round 0's Q1).
 	ChiefHostBoundary = "The chief there runs as that machine's user and can reach what that user can. Its chief tools are not confirmed again per call: " +
 		"any program of that user can type into its window and act as the chief, and so can anyone holding that machine's muster token who learns the chief's Claude session id."
+	// ChiefHostReach is what the chief inherits from the machine's user
+	// (three components PR 5c, found live): said before the owner chooses.
+	ChiefHostReach = "Before you choose a machine, think about what its user can reach. The chief inherits that user's command-line logins and tokens, " +
+		"environment variables and Claude Code settings and hooks (SessionStart hooks included): if that user is signed in to a cloud account, " +
+		"a production cluster or a password manager, so is the chief."
+	// ChiefHostMoveNote is what moving a chief out of its container does, said
+	// before the owner confirms it (chief_host_move.go).
+	ChiefHostMoveNote = "Moving it removes its container first: its conversation ends there, and its chat history in muster is deleted with it, " +
+		"as replacing the chief does. Then muster starts the chief on the machine you choose, in a new conversation whose first message says who it is."
 )
 
 // ChiefHostStepUpWhy is the confirm dialog's sentence for the Runs on form.
@@ -506,7 +515,19 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		b.WriteString(`<p id="chief-host-state" data-state="` + id + `" class="text-sm text-fg">` + text + `</p>
 `)
 	}
+	// A chief in a container (a pod, or the Compose container): its row is
+	// provisioned. The form then MOVES it (chief_host_move.go), saying first
+	// what happens to it; the spawn record, if any, is an earlier machine's.
+	pod, podErr := s.ownersContainerChief(ctx, owner)
+	moveOK := s.hostChiefMoveOffered()
 	switch {
+	case podErr != nil:
+		s.logger.Printf("chief: account: read the chief's row: %v", podErr)
+		state("unknown", "Which machine runs your chief could not be read. Reload the page to try again.")
+	case pod.ID != 0 && moveOK:
+		state("container", "Your chief runs in a container. To move it to one of your machines, choose one below. "+html.EscapeString(ChiefHostMoveNote))
+	case pod.ID != 0:
+		state("container", "Your chief runs in a container, and this install cannot move it to a machine.")
 	case err != nil:
 		s.logger.Printf("chief: account: read the host chief: %v", err)
 		state("unknown", "Which machine runs your chief could not be read. Reload the page to try again.")
@@ -538,16 +559,24 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		}
 		opts.WriteString(`<option value="` + html.EscapeString(c.Host) + `"` + sel + `>` + html.EscapeString(c.Host) + `</option>`)
 	}
-	if opts.Len() > 0 {
+	switch {
+	case podErr != nil || (pod.ID != 0 && !moveOK):
+		// Nothing this form could do.
+	case opts.Len() > 0:
 		// 🔴 A FRESH SIGN-IN (chiefHostGate, the join approval's gate): the
 		// form asks "Confirm it's you" before it submits on a stale sign-in,
-		// with its own sentence.
+		// with its own sentence. A chief in a container is MOVED (move=1),
+		// with its own button, after the sentence above said what that does.
+		hidden, label := "", "Start the chief there"
+		if pod.ID != 0 {
+			hidden, label = `<input type="hidden" name="move" value="1">`, "Move the chief there"
+		}
 		b.WriteString(`<form method="POST" action="` + accountChiefHostPath + `" class="flex gap-2" id="chief-host-form" data-step-up-form data-step-up-why="` +
-			html.EscapeString(ChiefHostStepUpWhy()) + `">
+			html.EscapeString(ChiefHostStepUpWhy()) + `">` + hidden + `
 <select name="host" id="chief-host-select" class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>
-<button type="submit" id="chief-host-start" class="press min-h-[44px] rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Start the chief there</button></form>
+<button type="submit" id="chief-host-start" class="press min-h-[44px] rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">` + label + `</button></form>
 `)
-	} else {
+	default:
 		b.WriteString(`<p class="text-sm text-fg2">None of your machines can start the chief now. It needs a connected machine running a current muster-mirror with -interactive and -agent-spawn, where claude is found.</p>
 `)
 	}
@@ -555,7 +584,8 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		b.WriteString(`<p class="text-sm text-fg2">Not offered: ` + strings.Join(notReady, "; ") + `.</p>
 `)
 	}
-	b.WriteString(`<p class="text-sm text-fg2" id="chief-host-boundary">` + html.EscapeString(ChiefHostBoundary) + `</p>
+	b.WriteString(`<p class="text-sm text-fg" id="chief-host-reach" role="note">` + html.EscapeString(ChiefHostReach) + `</p>
+<p class="text-sm text-fg2" id="chief-host-boundary">` + html.EscapeString(ChiefHostBoundary) + `</p>
 </div>
 `)
 	// The page's one "Confirm it's you" dialog: the Devices section draws it
@@ -571,8 +601,11 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 func accountChiefHostNotice(code string) string {
 	msg := map[string]string{
 		"hostsaved":     "Starting the chief on that machine.",
+		"hostmovedin":   "Your chief's container was removed, with its conversation and chat history. Starting the chief on that machine.",
 		"hostbad":       "That machine cannot start the chief now (see Not offered below). Nothing was changed.",
 		"hostcontainer": "You already have a chief that runs in a container. It was not moved.",
+		"movebusy":      "Your chief is in the middle of a turn. Nothing was changed: try again in a moment.",
+		"movefailed":    "Your chief could not be moved. Try moving it again: a move cut short finishes from where it stopped.",
 		"hostmoved":     "Your chief is running on another machine. Nothing was changed: close its window there first, then choose this one.",
 		"hostfailed":    "The chief could not be started there. Try again.",
 		"hostrunning":   "Your chief already runs on that machine, or is starting there. Nothing was changed: to start it again, close its window there first.",
@@ -581,7 +614,7 @@ func accountChiefHostNotice(code string) string {
 		return ""
 	}
 	role := "alert"
-	if code == "hostsaved" {
+	if code == "hostsaved" || code == "hostmovedin" {
 		role = "status"
 	}
 	return `<p role="` + role + `" class="text-sm font-semibold text-fg">` + msg + `</p>
@@ -610,6 +643,9 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 	}
 	back := func(code string) { http.Redirect(w, r, accountPath+"?chief="+code+"#chief", http.StatusSeeOther) }
 	host := strings.TrimSpace(r.PostFormValue("host"))
+	// move=1: the owner confirmed moving a chief that runs in a container
+	// (chief_host_move.go); without it such a chief is refused, as before.
+	move := r.PostFormValue("move") == "1"
 	mu := s.chiefSwitchLock(owner)
 	mu.Lock()
 	defer mu.Unlock()
@@ -624,6 +660,23 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	a, err := s.ensureHostChiefRow(ctx, owner, host)
+	saved := "hostsaved"
+	if errors.Is(err, errHostChiefContainer) && move {
+		saved = "hostmovedin"
+		a, err = s.moveChiefToHost(ctx, owner, host)
+		switch {
+		case errors.Is(err, errHostChiefBusy):
+			back("movebusy")
+			return
+		case errors.Is(err, errHostChiefNoMove):
+			back("hostcontainer")
+			return
+		case err != nil && !errors.Is(err, errHostChiefMoved) && !errors.As(err, new(hostChiefShadowed)) && !errors.Is(err, errHostChiefNotOwn):
+			s.logger.Printf("chief: owner %d: move to %s: %v", owner, host, err)
+			back("movefailed")
+			return
+		}
+	}
 	switch {
 	case errors.Is(err, errHostChiefContainer):
 		back("hostcontainer")
@@ -660,5 +713,5 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 		s.logger.Printf("chief: owner %d: turn the chief on: %v", owner, err)
 	}
 	s.agentChangedFor(owner, a.Name)
-	back("hostsaved")
+	back(saved)
 }

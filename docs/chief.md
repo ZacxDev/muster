@@ -104,19 +104,37 @@ at all (not running, no gateway), or an answer that could not be delivered for
 finishing its Start or Stop before the next begins, so a quick Off then On (or
 On then Off) leaves the pod in the state the switch shows.
 
-**Not set up on this install.** The chief runs either in the Compose stack's
-`chief` container ([below](#on-the-docker-compose-install)) or in its own
-Kubernetes pod through the [agent provisioner](provisioner.md). With neither,
-the Account page says how to turn it on instead of drawing a switch that cannot
-work. (An install without either that already holds a chief agent still gets the
-switch, to turn that chief off.)
+**Where it runs.** With no [agent provisioner](provisioner.md) (the Docker
+Compose install, a Helm install without agents) the chief runs **on one of your
+machines** by default ([below](#on-one-of-your-machines)): each user chooses
+the machine under Account → Chief. Beside an agent provisioner (Kubernetes) it
+runs in its own pod, as before, unless the install sets
+`MUSTER_CHIEF_RUNTIME=host`. The Compose container is an add-on
+([below](#on-the-docker-compose-install)). `MUSTER_CHIEF_RUNTIME=none` offers
+no chief of its own; then, with no provisioner either, the Account page says so
+instead of drawing a switch that cannot work. (An install without either that
+already holds a chief agent still gets the switch, to turn that chief off.)
 
 ## On the docker compose install
 
-The `chief` profile runs the chief in a container of its own, from the
-`claude-code-agent` image, beside muster. Turning it on takes four `.env` lines
-([features.md](features.md#chief)): the profile, `MUSTER_CHIEF_RUNTIME=compose`,
-the connector store's key, and a credential.
+The **chief-container add-on** runs the chief in a container of its own, from
+the `claude-code-agent` image, beside muster. It is a second Compose file,
+`addons/chief-container.yml` beside `docker-compose.yml` (a release attaches it
+as `chief-container.yml`). Turning it on takes three `.env` lines
+([features.md](features.md#chief)): `COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml`
+(the add-on sets `MUSTER_CHIEF_RUNTIME=compose` itself), the connector store's
+key, and a credential.
+
+**Upgrading from the `chief` profile.** Before this add-on the container was the
+`chief` profile of `docker-compose.yml`. An install that still says
+`MUSTER_CHIEF_RUNTIME=compose` in `.env` keeps its chief: `install.sh` (and so
+INSTALL.md's update) downloads the add-on into `addons/` and writes the
+`COMPOSE_FILE` line for you, and says so. Updated by hand, muster refuses to
+boot with the core file alone and names that line: save the release's
+`chief-container.yml` as `addons/chief-container.yml`, add the `COMPOSE_FILE`
+line, and take `chief` out of `COMPOSE_PROFILES` (it no longer names anything).
+To move to a chief on one of your machines instead, see
+[below](#from-a-container-to-a-machine).
 
 **How muster runs it without the Docker socket.** muster starts no container
 (the socket is root on the host). The Compose file starts the `chief` container,
@@ -165,7 +183,7 @@ the stop left a process running (["Turning it off"](#turning-the-chief-on-or-off
   port; the Compose file cannot express that.
 - **No resource limits** from muster (none are set on the container).
 - **amd64 only.** The `claude-code-agent` image is published for amd64 (x86_64)
-  alone, so the `chief` profile does not run on an arm64 host (a Raspberry Pi, an
+  alone, so the add-on does not run on an arm64 host (a Raspberry Pi, an
   Apple-silicon Mac without emulation). muster itself runs on both.
 - **No Terminal view**: muster has no exec into the container. Its output is in
   `docker compose logs chief` on the server.
@@ -216,16 +234,15 @@ built-in set of documentation domains. Everything else that would ask is denied.
 
 On Kubernetes those prompts go to the approval relay instead.
 
-**Removing it.** Taking `chief` out of `COMPOSE_PROFILES` does not stop the
-container: Compose leaves a running service of a profile you dropped alone, even
-with `--remove-orphans`, and its spec still holds its credential. To remove the
-chief, from the directory with your `.env`:
+**Removing it.** Its spec holds its credential, so remove the container and its
+volumes, not only the line. From the directory with your `.env`:
 
 1. Turn it **Off** under Account → Chief.
-2. Remove its containers:
-   `docker compose --profile chief rm -sf chief chief-init`
-3. In `.env`, take `chief` out of `COMPOSE_PROFILES` and delete
-   `MUSTER_CHIEF_RUNTIME`, `MUSTER_CHIEF_CLAUDE_TOKEN` and `MUSTER_CHIEF_LLM_MODEL`.
+2. Remove its containers, while `.env` still names the add-on:
+   `docker compose rm -sf chief chief-init`
+3. In `.env`, delete the `COMPOSE_FILE` line (or take
+   `addons/chief-container.yml` out of it), and delete `MUSTER_CHIEF_RUNTIME`,
+   `MUSTER_CHIEF_CLAUDE_TOKEN` and `MUSTER_CHIEF_LLM_MODEL`.
 4. Delete its volumes (the spec, which holds the credential, the instructions and
    its data). muster mounts the spec, so stop the stack first:
 
@@ -238,10 +255,13 @@ chief, from the directory with your `.env`:
    `<project>` is the Compose project name: the directory's name, or
    `COMPOSE_PROJECT_NAME` (`docker compose ls` shows it).
 
-## On one of your machines (preview)
+<a id="on-one-of-your-machines-preview"></a>
 
-With `MUSTER_CHIEF_RUNTIME=host` the chief can run on one of your own
-machines instead of a container: Account → Chief → **Runs on** lists your
+## On one of your machines
+
+This is the default with no agent provisioner (`MUSTER_CHIEF_RUNTIME` unset,
+or `host`; beside a provisioner, `host` turns it on). The chief runs on one of
+your own machines instead of a container: Account → Chief → **Runs on** lists your
 connected machines that can start it, and **Start the chief there** opens it
 as a Claude Code window in that machine's `agents` tmux session, in a scratch
 directory, on that machine's own Claude Code login. Choosing a machine needs
@@ -266,6 +286,66 @@ officers):
 This is the same trust you give a machine when you approve its join, whose
 card says it can act as you. Choose a machine whose user you would let run
 the chief, and revoke its token if it leaks.
+
+🔴 **The chief inherits everything that machine's user has.** It runs as that
+user, so it has that user's command-line logins and tokens (cloud and cluster
+command-line tools, package registries, a password manager's session),
+environment variables, files, and Claude Code settings, including hooks such as
+`SessionStart`, which run in its window as in any other. On a workstation that
+is often signed in to production systems, that means the chief is too. **Before
+you choose a machine, think about what its user can reach.** A machine, or a
+separate user account on it, that holds only what the chief needs is the safer
+choice. Account → Chief says this above the choice.
+
+**Its tools come from that machine's own muster-mirror.** muster-mirror
+starts the chief's Claude Code (and every agent it starts) with its own MCP
+endpoint as `muster` (`--mcp-config`), so this needs `-mcp-listen` on that
+machine (`MUSTER_MIRROR_MCP_LISTEN`), and nothing in Claude Code's own
+configuration (registering the endpoint, [features.md](features.md#agent-ask-tool),
+is for your own sessions). On a tenant's tmux server
+([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
+is the tenant mirror's endpoint, the one that serves a window there.
+
+### From a container to a machine
+
+A chief that runs in a container (a Kubernetes pod, or the Compose add-on's
+container) is not moved by choosing a machine alone: Account → Chief → Runs on
+says it runs in a container and offers **Move the chief there** instead, behind
+the same recent sign-in. Before you confirm, it says what happens:
+
+- its container is removed first (muster stops it and removes its pod or, on
+  Compose, deletes its row, which holds its credentials, so the container can
+  no longer act as the chief: remove the container itself as
+  [above](#on-the-docker-compose-install) says);
+- **its conversation ends there, and its chat history in muster is deleted
+  with it**, as replacing the chief does;
+- then muster starts the chief on the machine you chose, in a new conversation
+  whose first message says who it is.
+
+The owner never has two chiefs or none: the pod is gone before the machine is
+asked to start the chief, and the chief's agent row is replaced in one step.
+Refused, with nothing changed, while the chief is in the middle of a turn. If
+a move is cut short (the cluster could not be reached), the chief stays where it
+was; moving it again finishes from where it stopped.
+
+### Back from a machine to a pod, and unsetting `MUSTER_CHIEF_RUNTIME`
+
+On a Kubernetes install, `muster chief replace` (`POST /api/chief/replace`,
+[below](#replacing-the-chief-on-another-kind)) replaces a chief on a machine with one in a pod:
+it removes the chief's row (never through the provisioner, which has no pod to
+remove), closes its window on the machine when that machine is connected, and
+creates the pod chief. Its chat history is deleted, as for any replacement.
+
+**Unsetting `MUSTER_CHIEF_RUNTIME`** (or setting `none`) on an install with an
+agent provisioner, after it was `host`: the chief on the machine stops being
+the chief. Nothing is sent to it, its window (if still open) has no chief
+tools and is not restarted, and muster does not close it: close it yourself.
+Account → Chief says so, and turning the chief on is refused rather than
+stored over a chief that cannot run. Replace it (above) for a pod chief, or set
+`host` again to keep it on the machine: it is then the chief again, as it was.
+On an install with no provisioner, unsetting it changes nothing: `host` is
+already the default there; `none` turns the chief on a machine off in the same
+way.
 
 **Talking to it.** Its chat is its window: home, its row in the sidebar and
 Account → Chief (**Open the chief**) open the window's Rendered view, where
@@ -305,10 +385,10 @@ of its start; after a restart of muster in between, or later than that, it is
 left open. It holds no chief tools (the chief is the newer window), so close it
 yourself.
 
-What is left ([three-components.md](design/three-components.md#as-built-pr-5b)):
+What is left ([three-components.md](design/three-components.md#as-built-pr-5c)):
 the chief's instructions are only its first message (no instructions file
-yet), and it is not yet the default. Every setting is in
-[configuration.md](configuration.md) (`MUSTER_CHIEF_RUNTIME`).
+yet). Every setting is in [configuration.md](configuration.md)
+(`MUSTER_CHIEF_RUNTIME`).
 
 ## Stall nudges
 

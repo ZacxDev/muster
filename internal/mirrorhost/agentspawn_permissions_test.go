@@ -44,7 +44,7 @@ func TestASpawnsArgvKeepsPermissionPromptsByDefaultAndSkipsThemWhenOn(t *testing
 		if c.opencode {
 			bin, id, ocBin = mm, ocSID, oc
 		}
-		if got := spawnArgv(shell, prompt, bin, id, c.opencode, ocBin, c.skip); !slices.Equal(got, c.want) {
+		if got := spawnArgv(shell, prompt, bin, id, spawnMCPWords{}, c.opencode, ocBin, c.skip); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
@@ -52,7 +52,7 @@ func TestASpawnsArgvKeepsPermissionPromptsByDefaultAndSkipsThemWhenOn(t *testing
 	if zero.SkipPermissionPrompts || zero.ClaudeSkipsPermissions() || zero.spawnSkips(true) {
 		t.Fatal("a zero AgentSpawnConfig skips permission prompts; skipping them must be opt-in")
 	}
-	if got := spawnArgv(shell, prompt, claude, sid, false, "", zero.spawnSkips(false)); slices.Contains(got, "bypassPermissions") {
+	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", zero.spawnSkips(false)); slices.Contains(got, "bypassPermissions") {
 		t.Fatalf("the default claude argv skips permission prompts: %q", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestTheBypassAcceptanceIsTheFlagScopedSetting(t *testing.T) {
 		claude = "/opt/fixture/bin/claude"
 		sid    = "00000000-0000-4000-8000-000000000009"
 	)
-	on := spawnArgv(shell, prompt, claude, sid, false, "", true)
+	on := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", true)
 	i := slices.Index(on, "--settings")
 	if i < 0 || i+2 >= len(on) || on[i-1] != "bypassPermissions" || on[i+2] != "--" {
 		t.Fatalf("the consent is not between the permission mode and --: %q", on)
@@ -102,8 +102,8 @@ func TestTheBypassAcceptanceIsTheFlagScopedSetting(t *testing.T) {
 		t.Fatal("the consent words are not among spawnConstantWords")
 	}
 	for _, off := range [][]string{
-		spawnArgv(shell, prompt, claude, sid, false, "", false),
-		spawnArgv(shell, "", "/opt/fixture/bin/muster-mirror", "ses_fixture9", true, "/opt/fixture/bin/opencode", true),
+		spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", false),
+		spawnArgv(shell, "", "/opt/fixture/bin/muster-mirror", "ses_fixture9", spawnMCPWords{}, true, "/opt/fixture/bin/opencode", true),
 	} {
 		for _, w := range off {
 			if w == "--settings" || strings.Contains(w, "skipDangerousModePermissionPrompt") {
@@ -149,10 +149,10 @@ func TestARootMirrorStartsClaudeWithItsPromptsAndOpenCodeWithout(t *testing.T) {
 	} {
 		euid := c.euid
 		sc := AgentSpawnConfig{SkipPermissionPrompts: c.skip, Geteuid: func() int { return euid }}
-		if got := spawnArgv(shell, prompt, claude, sid, false, "", sc.spawnSkips(false)); !slices.Equal(got, c.claude) {
+		if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", sc.spawnSkips(false)); !slices.Equal(got, c.claude) {
 			t.Errorf("%s: claude\n got %q\nwant %q", c.name, got, c.claude)
 		}
-		if got := spawnArgv(shell, prompt, mm, ocSID, true, oc, sc.spawnSkips(true)); !slices.Equal(got, c.opencode) {
+		if got := spawnArgv(shell, prompt, mm, ocSID, spawnMCPWords{}, true, oc, sc.spawnSkips(true)); !slices.Equal(got, c.opencode) {
 			t.Errorf("%s: opencode\n got %q\nwant %q", c.name, got, c.opencode)
 		}
 		if got := sc.ClaudeSkipsPermissions(); got != c.hello {

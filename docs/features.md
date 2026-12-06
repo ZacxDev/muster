@@ -68,7 +68,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
 | [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
-| [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | the `chief` profile, the connector key, a Claude subscription token or an OpenRouter key | off | `--profile chief` + 2 lines + a credential |
+| [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | one of your machines that may start agents; or the chief-container add-on, the connector key, a Claude subscription token or an OpenRouter key | on (each user chooses a machine) | nothing; or the add-on's `COMPOSE_FILE` line + 1 line + a credential |
 | **Advanced** | | | | |
 | [Dispatch](#dispatch) | muster starts agents in their own pods | **Kubernetes**: muster deployed in a cluster ([the Helm chart](kubernetes.md)) | off | not in the Compose stack |
 | ↳ [Agent gateway](#agent-gateway), [Claude Code agents](#claude-code-agents) | chat with agents; the `claude-code` agent kind | dispatch, an agent image | off | not in the Compose stack |
@@ -473,9 +473,38 @@ on it. Plugin messages and your sessions' `chief_ask` questions go to it, and
 home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
 [chief-cookbook.md](chief-cookbook.md).
 
-- **Needs:** the `chief` profile (a [claude-code-agent](provisioner.md#agent-kinds)
-  container that muster configures through a shared volume, with no Docker
-  socket), the [connector store](#connectors)'s key, and **one credential**:
+- **Default: on one of your machines**, with nothing to set (Compose, and any
+  install with no agent provisioner). Each user chooses one of their connected
+  machines under **Account → Chief → Runs on**, and muster starts the chief
+  there as a Claude Code window, as that machine's user, on its own Claude Code
+  login ([chief.md](chief.md#on-one-of-your-machines)).
+- **Needs, on that machine:** `muster host` with `-interactive` and
+  `-agent-spawn` (the install guide asks about it: "Ask the person, once" in
+  [INSTALL.md](../INSTALL.md)), `-mcp-listen` (the chief's tools come through it), and
+  `claude` installed and logged in.
+- 🔴 **It inherits what that machine's user can reach:** command-line logins and
+  tokens, environment variables, files, and Claude Code hooks. Before you choose
+  a machine, think about what its user can reach
+  ([chief.md](chief.md#on-one-of-your-machines)).
+- `MUSTER_CHIEF_RUNTIME=none` offers no chief at all. Beside an agent
+  provisioner (Kubernetes) the chief runs in its own pod, through the
+  [agent provisioner](#dispatch), unless `MUSTER_CHIEF_RUNTIME=host`.
+- **Routing work to sessions** also needs [session routing](#session-routing):
+  `MUSTER_SESSION_ROUTING=1` (not plugins: an idea you type in the chief's chat
+  and your tasks are routed without them). Account → Chief says whether it is on.
+- **Summaries** of what each session is doing need no key of their own. With
+  [focus](#focus) on, the chief also reads each session's focus title.
+- **Check:** `chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host, the default …)`
+  in `docker compose logs muster`; `muster doctor` lists `chief` on.
+
+**In a container instead: the chief-container add-on.** A
+[claude-code-agent](provisioner.md#agent-kinds) container beside muster, which
+muster configures through a shared volume, with no Docker socket; the admin's
+chief only.
+
+- **Needs:** the add-on file (the release's `chief-container.yml`, saved as
+  `addons/chief-container.yml` beside `docker-compose.yml`), the
+  [connector store](#connectors)'s key, and **one credential**:
   - a Claude subscription token (`claude setup-token`), or
   - an [OpenRouter](https://openrouter.ai) key, through muster's LLM proxy, on
     `deepseek/deepseek-v4.1-flash` unless `MUSTER_CHIEF_LLM_MODEL` names
@@ -485,23 +514,16 @@ home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
 - **`.env`:**
 
   ```sh
-  COMPOSE_PROFILES=chief                 # add it to the one COMPOSE_PROFILES line
-  MUSTER_CHIEF_RUNTIME=compose
+  COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml   # sets MUSTER_CHIEF_RUNTIME=compose
   MUSTER_CONNECTOR_ENCRYPTION_KEY=<openssl rand -base64 32>   # if not set already
   MUSTER_CHIEF_CLAUDE_TOKEN=<claude setup-token>   # OR MUSTER_AGENT_OPENROUTER_KEY=<key>
   ```
 
   Then `docker compose up -d --wait`, and **Account → Chief → Turn the chief
-  on**. The subscription token wins when both are set.
-- **Routing work to sessions** also needs [session routing](#session-routing):
-  `MUSTER_SESSION_ROUTING=1` (not plugins: an idea you type in the chief's chat
-  and your tasks are routed without them). Account → Chief says whether it is on.
-- **Summaries** of what each session is doing need no key of their own. With
-  [focus](#focus) on, the chief also reads each session's focus title.
-- **Default:** off. Without the profile and the runtime, Account → Chief says
-  how to turn it on, and a session's `chief_ask` is told to use
-  `attention_ask` instead.
-- **What it does not do in the Compose stack:**
+  on**. The subscription token wins when both are set. An install from before
+  the add-on (the `chief` profile) is moved to it by `install.sh`
+  ([chief.md](chief.md#on-the-docker-compose-install)).
+- **What it does not do:**
   - one chief per install: the admin's (user 1). Other users' Account page says
     so;
   - no other agents: agent dispatch still needs [Kubernetes](#dispatch);
@@ -515,17 +537,15 @@ home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
   Details are in [chief.md](chief.md#on-the-docker-compose-install).
 - **Turning it off** stops the Claude Code CLI in the container. The container
   stays up and idle.
-- **Removing it:** taking `chief` out of `COMPOSE_PROFILES` does NOT stop its
-  container, even with `--remove-orphans`. Turn it Off, run
-  `docker compose --profile chief rm -sf chief chief-init`, take its lines out of
-  `.env`, and delete its volumes ([chief.md](chief.md#on-the-docker-compose-install)
-  has the commands).
+- **Removing it:** turn it Off, run `docker compose rm -sf chief chief-init`
+  while `.env` still names the add-on, take its lines out of `.env`, and delete
+  its volumes ([chief.md](chief.md#on-the-docker-compose-install) has the
+  commands). Moving it to one of your machines instead is Account → Chief →
+  **Move the chief there** ([chief.md](chief.md#from-a-container-to-a-machine)).
 - **Check:** `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` in
   `docker compose logs muster`; Account → Chief reads **On.** and names its
   credential; `muster doctor` lists `chief` on. With the chief on and the
   container down, Account → Chief says the container is not answering.
-- **On Kubernetes** the chief runs in its own pod instead, through the
-  [agent provisioner](#dispatch) ([chief.md](chief.md)).
 
 ### Session state
 

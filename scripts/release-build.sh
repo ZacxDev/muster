@@ -238,6 +238,10 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH
 
 "$ROOT/scripts/stamp-compose-version.sh" "$VERSION" < "$ROOT/deploy/docker-compose.yml" > "$DIST/docker-compose.yml" ||
   die "could not stamp $VERSION into docker-compose.yml"
+# The chief-container add-on (deploy/addons/chief-container.yml), stamped the
+# same way: its images are this release's.
+"$ROOT/scripts/stamp-compose-version.sh" "$VERSION" < "$ROOT/deploy/addons/chief-container.yml" > "$DIST/chief-container.yml" ||
+  die "could not stamp $VERSION into chief-container.yml"
 grep -q '^RELEASE="@MUSTER_RELEASE@"' "$ROOT/deploy/install.sh" || die "deploy/install.sh has no RELEASE=\"@MUSTER_RELEASE@\" line to stamp"
 sed "s/^RELEASE=\"@MUSTER_RELEASE@\"/RELEASE=\"$VERSION\"/" "$ROOT/deploy/install.sh" > "$DIST/install.sh"
 chmod 755 "$DIST/install.sh"
@@ -284,7 +288,7 @@ expected=(
   muster_linux_amd64.deb            muster_linux_arm64.deb
   muster_linux_amd64.rpm            muster_linux_arm64.rpm
   muster.rb muster-mirror.rb muster.json
-  docker-compose.yml env.example install.sh INSTALL.md checksums.txt
+  docker-compose.yml chief-container.yml env.example install.sh INSTALL.md checksums.txt
   "muster-$VERSION.tgz"
 )
 
@@ -305,6 +309,8 @@ grep -q "^RELEASE=\"$VERSION\"" "$DIST/install.sh" || die "install.sh does not p
 grep -qx "MI_GUIDE_RELEASE=\"$VERSION\"" "$DIST/INSTALL.md" || die "INSTALL.md does not pin $VERSION"
 [ "$("$ROOT/scripts/stamp-compose-version.sh" --current < "$DIST/docker-compose.yml")" = "$VERSION" ] ||
   die "docker-compose.yml does not default to $VERSION in every image"
+[ "$("$ROOT/scripts/stamp-compose-version.sh" --current < "$DIST/chief-container.yml")" = "$VERSION" ] ||
+  die "chief-container.yml does not default to $VERSION in every image"
 # The Windows zips: the CLI and nothing else, and a Windows (PE) program.
 for arch in "${ARCHES[@]}"; do
   z="$DIST/muster_windows_${arch}.zip"

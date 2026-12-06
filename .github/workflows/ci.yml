@@ -1546,8 +1546,10 @@ jobs:
           tests/compose-default-test.sh
           scripts/check-compose-default.sh --images | tee /tmp/compose-default.log
           test "$(grep -c '^ok   ghcr.io/.*:.* exists$' /tmp/compose-default.log)" = 3
-          scripts/stamp-compose-version.sh 0.0.1 < deploy/docker-compose.yml > /tmp/never-released.yml
-          if CHECK_COMPOSE_FILE=/tmp/never-released.yml scripts/check-compose-default.sh --images-only 2> /tmp/never.err; then
+          mkdir -p /tmp/never-released/addons
+          scripts/stamp-compose-version.sh 0.0.1 < deploy/docker-compose.yml > /tmp/never-released/docker-compose.yml
+          scripts/stamp-compose-version.sh 0.0.1 < deploy/addons/chief-container.yml > /tmp/never-released/addons/chief-container.yml
+          if CHECK_COMPOSE_FILE=/tmp/never-released/docker-compose.yml scripts/check-compose-default.sh --images-only 2> /tmp/never.err; then
             echo "negative control FAILED: images at 0.0.1 (never released) were reported present"; exit 1
           fi
           test "$(grep -c 'does not exist' /tmp/never.err)" = 3
