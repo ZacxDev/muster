@@ -224,7 +224,7 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 		if hostBlock != "" {
 			return head + hostNotice + hostBlock + `</section>`
 		}
-		return head + chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
+		return head + s.chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
 	}
 	notice := ""
 	switch r.URL.Query().Get("chief") {
