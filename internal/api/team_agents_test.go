@@ -514,7 +514,7 @@ var agentReadCallers = map[string]string{
 	"Get Server.autostartStopForAnswer": "own: AutostartByAsk reads the auto-start ledger for p.UserID (a person's " +
 		"plugins only), and ag.OwnerID == a.Owner on the ask's own task",
 	"Get Server.awaitChiefRunning":            "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
-	"Get Server.replaceChief":                 "own: the owner's reserved slug; hook-token door",
+	"Get Server.quiesceChief":                 "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
 	"Get Server.deliverAnswer":                "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
 	"Get Server.agentTail":                    "visible: a conversation's last messages (read)",
 	"Get Server.askLogAttentionOpened":        "visible: the asking agent's repo for the ask log (read)",
