@@ -237,7 +237,7 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
@@ -288,8 +288,11 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // `--`; opencode: the launcher (bin, this host's own absolute binary, then
 // launcherArgs: AgentSpawnConfig.LauncherArgs) on openCodeBin and session sid.
 // skip adds the permission words above; without it the argv is byte-identical
-// to the one before the setting existed.
-func spawnArgv(shell, promptFile, bin, sid string, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
+// to the one before the setting existed. mcp, for claude, is this mirror's own
+// MCP endpoint (agentspawn_mcp.go): its secret file follows the prompt file,
+// read by claudeMCPWrapper instead of claudeWrapper, and `--mcp-config
+// <config>` follows the binary; its zero value leaves the argv as it was.
+func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
 		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
 		argv = append(argv, "opencode", "--opencode-bin", openCodeBin, "-s", sid)
@@ -299,6 +302,12 @@ func spawnArgv(shell, promptFile, bin, sid string, opencode bool, openCodeBin st
 		return argv
 	}
 	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin, "--session-id", sid}
+	if mcp.on() {
+		// --mcp-config takes several values: the next word, --session-id,
+		// ends them.
+		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin,
+			spawnMCPConfigFlag, mcp.config, "--session-id", sid}
+	}
 	if skip {
 		argv = append(argv, claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1])
 	}
@@ -1019,7 +1028,9 @@ func newSessionID() string {
 // spawnPlan is what a spawn created, for its cleanup.
 type spawnPlan struct {
 	clone, dir, branch, baseSHA, prompt string
-	worktreeAdded                       bool
+	// mcpSecret: the MCP secret file beside the prompt file ("" = none).
+	mcpSecret     string
+	worktreeAdded bool
 	// scratchMade: this spawn made the scratch directory dir (a scratch
 	// spawn's), which undo removes.
 	scratchMade bool
@@ -1035,6 +1046,9 @@ type spawnPlan struct {
 func (p *spawnPlan) undo(git string) {
 	if p.prompt != "" {
 		_ = os.Remove(p.prompt)
+	}
+	if p.mcpSecret != "" {
+		_ = os.Remove(p.mcpSecret)
 	}
 	if p.session != "" && p.oc != nil {
 		p.oc.removeSession(p.session)
@@ -1351,6 +1365,14 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if opencode {
 		words = append(words, oc.openCodeBin)
 	}
+	// This mirror's own MCP endpoint, once it is up (agentspawn_mcp.go): the
+	// secret file beside the prompt file, the config one per namespace.
+	var mcp spawnMCPWords
+	mcpEP := c.spawnMCP.Load()
+	if mcpEP != nil && !opencode {
+		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName)}
+		words = append(words, mcp.secret, mcp.config)
+	}
 	for _, word := range words {
 		if !hostWordRE.MatchString(word) {
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnFailed, "a spawn word has characters tmux would parse")
@@ -1440,6 +1462,16 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			return fail(refuseSpawn(mirror.SpawnFailed, "the prompt file could not be written"))
 		}
 		plan.prompt = promptFile
+		if mcp.on() {
+			// 🔴 A SECRET THAT CANNOT BE READ REFUSES THE SPAWN rather than
+			// start claude with an empty bearer (every call refused) or with
+			// the user's configuration (no tools on a tenant's server).
+			if err := writeSpawnMCPFiles(sc.RuntimeDir, *mcpEP, mcp.config, mcp.secret); err != nil {
+				c.log.Printf("muster-mirror: spawn for dispatch %d: this mirror's MCP files: %v", dispatch, err)
+				return fail(refuseSpawn(mirror.SpawnFailed, "the MCP secret could not be handed to the agent"))
+			}
+			plan.mcpSecret = mcp.secret
+		}
 	}
 	// 10. THE DEADLINE CHECK, immediately before new-window: the point of no
 	// return.
@@ -1460,7 +1492,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if opencode {
 		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
-	argv := spawnArgv(shell, promptFile, bin, sid, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	argv := spawnArgv(shell, promptFile, bin, sid, mcp, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
 	winID, pane, err := t.newAgentWindow(ctx, winName, dir, argv)
 	if err != nil {
 		return fail(refuseSpawn(mirror.SpawnFailed, "the window could not be started"))

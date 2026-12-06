@@ -293,6 +293,53 @@ func (s *PGStore) MoveHostRow(ctx context.Context, id int64, from, to string) (b
 	return tag.RowsAffected() == 1, nil
 }
 
+// ErrSwapGone is SwapForHostRow's refusal of a row that is no longer the
+// provisioned row it named (gone, moved to a host already, or another
+// owner's or name's).
+var ErrSwapGone = errors.New("agents: the row to swap is no longer that provisioned agent")
+
+// SwapForHostRow replaces the PROVISIONED row id with host row a, in ONE
+// transaction: the delete of id (only while it is a's name and owner and runs
+// on no host) and the insert of a (which must run on a host) commit together
+// or not at all (three components PR 5c: the chief moved from its container to
+// a machine). So a reader sees the old row or the new one, never both and
+// never neither, and a failed insert keeps the old row. The old row's children
+// go with it (its chat history, its secrets), as with Delete.
+func (s *PGStore) SwapForHostRow(ctx context.Context, id int64, a Agent) (Agent, error) {
+	if a.RunsOnHost == "" {
+		return Agent{}, errors.New("agents: SwapForHostRow inserts a host row; this one runs on no host")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Agent{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `DELETE FROM agents WHERE id=$1 AND name=$2 AND owner_id=$3 AND runs_on_host=''`, id, a.Name, a.OwnerID)
+	if err != nil {
+		return Agent{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		return Agent{}, ErrSwapGone
+	}
+	got, err := NewPGTx(tx).Create(ctx, a)
+	if err != nil {
+		return Agent{}, err
+	}
+	return got, tx.Commit(ctx)
+}
+
+// DeleteHostRow deletes row id ONLY while it runs on a host (a host officer
+// instance's, or a host chief's), reporting whether it did: the one delete of
+// a host chief's row, which no provisioner removes (three components PR 5c:
+// the chief back from a machine to a pod).
+func (s *PGStore) DeleteHostRow(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM agents WHERE id=$1 AND runs_on_host <> ''`, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SetDisplayName updates an agent's display name — the person's own name for it,
 // so its source becomes NameManual (migration 0090), which nothing automatic
 // overwrites. A blank name falls back to the agent's immutable slug (the `name`

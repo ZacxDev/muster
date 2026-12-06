@@ -540,10 +540,14 @@ func TestTheDictationHintIsTheComposeOne(t *testing.T) {
 	for _, c := range []struct{ id, want string }{
 		{features.Dictation, "set COMPOSE_PROFILES=stt and " + envSTTToken + " in .env and restart (docs/features.md#dictation)"},
 		{features.Attachments, "set COMPOSE_PROFILES=s3, S3_STORE_SECRET_KEY and " + envUploadSigningKey + " in .env and restart (docs/features.md#attachments)"},
-		{features.Chief, "set COMPOSE_PROFILES=chief, " + envChiefRuntime + "=compose and " + envConnectorEncKey + " in .env and restart; " +
-			"then give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, `claude setup-token`) or the " +
-			"OpenRouter key " + envAgentOpenRouterKey + ". On OpenRouter muster adds no budget: set a credit limit on the key " +
-			"itself (https://openrouter.ai/settings/keys) (docs/features.md#chief)"},
+		// Three components PR 5c: on by default on a machine, nothing to set;
+		// the container is the chief-container add-on's COMPOSE_FILE line.
+		{features.Chief, "on by default with no agent provisioner: each user chooses one of their machines under Account → Chief (" +
+			envChiefRuntime + "=none turns it off). For the chief in a Compose container instead, add the chief-container add-on " +
+			"(COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml, which sets " + envChiefRuntime + "=compose) and " +
+			envConnectorEncKey + " in .env, and give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, " +
+			"`claude setup-token`) or the OpenRouter key " + envAgentOpenRouterKey + ". On OpenRouter muster adds no budget: set a " +
+			"credit limit on the key itself (https://openrouter.ai/settings/keys) (docs/features.md#chief)"},
 	} {
 		if got := get(c.id).EnableHint(); got != c.want {
 			t.Errorf("%s hint\n got %q\nwant %q", c.id, got, c.want)

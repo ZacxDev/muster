@@ -260,6 +260,10 @@ type Client struct {
 	// spawner is this host's agent-spawn state (agentspawn.go): it outlives
 	// each connection.
 	spawner agentSpawner
+	// spawnMCP is this mirror's own MCP endpoint once it is up (SetSpawnMCP,
+	// agentspawn_mcp.go): every claude it spawns is started with it. nil:
+	// spawned claude gets the user's own MCP configuration.
+	spawnMCP atomic.Pointer[spawnMCPEndpoint]
 	// jobs is this host's scheduled-job state (hostjobs.go): it outlives each
 	// connection.
 	jobs jobRunner

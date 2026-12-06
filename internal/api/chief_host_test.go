@@ -913,9 +913,19 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief"})
 	assertCallers(t, ".", "putQuestionToHostChief", []string{"chief_ask_tool.go:putQuestionToChief"})
 	assertCallers(t, ".", "toolChiefRestartOnHost", []string{"chief_restart_tool.go:toolChiefRestart"})
-	assertCallers(t, ".", "ensureHostChiefRow", []string{"chief_host.go:handleAccountChiefHost"})
+	// PR 5c: the move hands a chief no longer in a container back to it.
+	assertCallers(t, ".", "ensureHostChiefRow", []string{"chief_host.go:handleAccountChiefHost", "chief_host_move.go:moveChiefToHost"})
 	assertCallers(t, ".", "hostChiefRunning", []string{"chief_host.go:handleAccountChiefHost", "chief_host.go:ensureHostChiefRow"})
-	// Round 1: the one move of a host row, and the one shadow check.
+	// Round 1: the one move of a host row, and the one shadow check (PR 5c:
+	// and the move out of a container, under the same sentence).
 	assertCallers(t, ".", "MoveHostRow", []string{"chief_host.go:ensureHostChiefRow"})
-	assertCallers(t, ".", "shadowingChiefRefusal", []string{"chief_replace.go:replaceChief", "chief_host.go:ensureHostChiefRow"})
+	assertCallers(t, ".", "shadowingChiefRefusal", []string{"chief_replace.go:replaceChief", "chief_host.go:ensureHostChiefRow", "chief_host_move.go:moveChiefToHost"})
+	// PR 5c: THE move out of a container, from the Runs on form alone (behind
+	// chiefHostGate), and its two irreversible steps from it alone; the one
+	// delete of a host chief's row, from the confirmed replacement alone.
+	assertCallers(t, ".", "moveChiefToHost", []string{"chief_host.go:handleAccountChiefHost"})
+	assertCallers(t, ".", "RetireInstance", []string{"chief_host_move.go:moveChiefToHost"})
+	assertCallers(t, ".", "SwapForHostRow", []string{"chief_host_move.go:moveChiefToHost"})
+	assertCallers(t, ".", "DeleteHostRow", []string{"chief_host_move.go:retireHostChiefRow"})
+	assertCallers(t, ".", "quiesceChief", []string{"chief_replace.go:replaceChief", "chief_host_move.go:moveChiefToHost"})
 }

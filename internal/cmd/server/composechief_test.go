@@ -210,13 +210,85 @@ func TestTheHostChiefRuntimeTouchesNoAgentPlane(t *testing.T) {
 		{envChiefSpecDir, "/run/x", "configure the chief's Compose container"},
 		{envChiefClaudeToken, "x", "configure the chief's Compose container"},
 		{envChiefLLMModel, "vendor/model", "never muster's LLM proxy"},
-		{envChiefRuntime, "pod", `it takes compose (the chief in the docker compose install's ` + "`chief`" + ` container) or host`},
+		{envChiefRuntime, "pod", `it takes compose (the chief in the docker compose install's ` + "`chief`" + ` container), host (the chief on a machine each user chooses) or none`},
 	} {
 		env := base()
 		env[tc.k] = tc.v
 		if _, err := loadEnv(t, env); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s=%s: %v, want %q", tc.k, tc.v, err, tc.want)
 		}
+	}
+}
+
+// TestAnUnsetChiefRuntimeIsHostWithNoProvisionerAndNoneBesideOne (three
+// components PR 5c): what MUSTER_CHIEF_RUNTIME unset resolves to. With no
+// agent provisioner (the Compose install, a Helm install without agents) the
+// chief runs on a machine (host); beside one (Kubernetes, the noop) it stays
+// where the provisioner runs it (none), so a pod chief is never stranded by
+// the default. A value that is set always wins, none included.
+func TestAnUnsetChiefRuntimeIsHostWithNoProvisionerAndNoneBesideOne(t *testing.T) {
+	base := func(kv ...string) map[string]string {
+		env := map[string]string{envDatabase: "postgres://unused", envUIPassword: "a-synthetic-operator-password",
+			envHookToken: "a-synthetic-hook-token-0123456789", envStandalone: "1"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			env[kv[i]] = kv[i+1]
+		}
+		return env
+	}
+	for _, c := range []struct {
+		name      string
+		env       map[string]string
+		runtime   string
+		onHost    bool
+		defaulted bool
+	}{
+		{"unset, no provisioner", base(), chiefRuntimeHost, true, true},
+		{"unset, provisioner none spelled out", base(envAgentProvisioner, "none"), chiefRuntimeHost, true, true},
+		{"unset, beside the kubernetes provisioner", base(envAgentProvisioner, "kubernetes"), chiefRuntimeNone, false, true},
+		{"unset, beside the noop provisioner", base(envAgentProvisioner, "noop"), chiefRuntimeNone, false, true},
+		{"none, no provisioner", base(envChiefRuntime, "none"), chiefRuntimeNone, false, false},
+		{"host, beside the kubernetes provisioner", base(envChiefRuntime, "host", envAgentProvisioner, "kubernetes"), chiefRuntimeHost, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := loadEnv(t, c.env)
+			if err != nil {
+				t.Fatalf("loadConfig: %v", err)
+			}
+			if cfg.ChiefRuntime != c.runtime || cfg.chiefOnHost() != c.onHost || cfg.ChiefRuntimeDefaulted != c.defaulted || cfg.chiefCompose() {
+				t.Fatalf("runtime %q onHost %v defaulted %v compose %v; want %q %v %v false", cfg.ChiefRuntime, cfg.chiefOnHost(),
+					cfg.ChiefRuntimeDefaulted, cfg.chiefCompose(), c.runtime, c.onHost, c.defaulted)
+			}
+		})
+	}
+	// The Compose container's own settings beside an unset runtime keep the
+	// refusal they always had, whatever the default resolves to.
+	if _, err := loadEnv(t, base(envChiefClaudeToken, "x")); err == nil || !strings.Contains(err.Error(), "is not compose") {
+		t.Fatalf("a Compose chief token with the runtime unset: %v, want the old refusal", err)
+	}
+}
+
+// TestAComposeChiefWithoutItsSpecVolumeIsRefusedNamingTheAddOn (three
+// components PR 5c): the chief's container and its volume moved to the
+// chief-container add-on, so an install that keeps MUSTER_CHIEF_RUNTIME=compose
+// but runs the core Compose file alone is refused at boot, naming the add-on's
+// line, never left to fail at the first spec write. Control: the same config
+// with the directory there builds.
+func TestAComposeChiefWithoutItsSpecVolumeIsRefusedNamingTheAddOn(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "not-mounted")
+	cfg, err := loadEnv(t, composeEnv(missing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := log.New(io.Discard, "", 0)
+	if _, err := buildComposeDriver(cfg, logger); err == nil || !strings.Contains(err.Error(), chiefAddonComposeFile) ||
+		!strings.Contains(err.Error(), "not mounted at "+missing) {
+		t.Fatalf("no spec volume: %v; want a refusal naming %s", err, chiefAddonComposeFile)
+	}
+	if err := os.Mkdir(missing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildComposeDriver(cfg, logger); err != nil {
+		t.Fatalf("control, the volume there: %v", err)
 	}
 }
 

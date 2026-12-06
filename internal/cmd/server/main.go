@@ -722,8 +722,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// offered anywhere: the opt-in is this one field.
 		if cfg.chiefOnHost() {
 			ext.ChiefHost = chiefpref.NewPG(a.pool)
-			logger.Printf("chief runtime: HOST (%s=%s) — each user chooses one of their machines under Account → Chief, "+
-				"and muster starts their chief there as a tmux window, as that machine's user", envChiefRuntime, chiefRuntimeHost)
+			how := envChiefRuntime + "=" + chiefRuntimeHost
+			if cfg.ChiefRuntimeDefaulted {
+				how += ", the default with no " + envAgentProvisioner + "; " + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off"
+			}
+			logger.Printf("chief runtime: HOST (%s) — each user chooses one of their machines under Account → Chief, "+
+				"and muster starts their chief there as a tmux window, as that machine's user", how)
 		}
 		// Each user's notification preferences (migration 0094): off for
 		// everyone until they turn one on; see internal/api notify_prefs.go.

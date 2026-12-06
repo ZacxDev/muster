@@ -143,17 +143,18 @@ func featureCatalog() []features.Feature {
 				envOfficerEgressCIDRs, envOfficerEgressDNS, envCheckoutWaitTimeout,
 				envChiefLLM, envCCUsagePoll, envCCUsagePollInterval, envCCUsagePushURL, envCCUsagePushToken, envCCUsagePushInstance,
 				envCCConsumerUsage, envTeamsOnServerPool}},
-		// The documented install: the Compose stack's `chief` profile and the
-		// Compose chief runtime (composechief.go). A Kubernetes deployment runs
-		// it through MUSTER_AGENT_PROVISIONER instead (docs/chief.md).
+		// The documented install: ON BY DEFAULT on a machine each user chooses
+		// (MUSTER_CHIEF_RUNTIME unset with no agent provisioner resolves to host,
+		// three components PR 5c), so there is no line to set. The Compose
+		// container is the chief-container add-on (deploy/addons/chief-container.yml,
+		// composechief.go); a Kubernetes deployment runs it through
+		// MUSTER_AGENT_PROVISIONER instead (docs/chief.md).
 		{ID: features.Chief, Name: "Chief",
 			PlainName:   "Chief",
 			OneLine:     "An assistant that keeps track of your sessions and agents and hands out work.",
-			Description: "A fleet agent that reports on your sessions and agents, and routes work to them; the admin turns it on under Account.",
-			Enable: []features.Var{features.ProfileVar("chief"), is(envChiefRuntime, chiefRuntimeCompose),
-				v(envConnectorEncKey, "32 random bytes, hex or base64")},
-			Note:     composeChiefCredentialNote,
-			Settings: []string{envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel}},
+			Description: "A fleet agent that reports on your sessions and agents, and routes work to them; each user chooses the machine it runs on under Account.",
+			Note:        chiefFeatureNote,
+			Settings:    []string{envChiefRuntime, envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel}},
 		{ID: features.ChiefSessionRuntimes, Kubernetes: true, Name: "Chief session runtimes",
 			PlainName:   "Chief on Claude",
 			OneLine:     "Chat with the chief on Claude, with the model you choose.",
@@ -554,10 +555,17 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	// what it needs missing it is OFF, never MISCONFIGURED.
 	switch {
 	case ext.ChiefHost != nil:
-		st[features.Chief] = on("on a machine each user chooses under Account (" + envChiefRuntime + "=" + chiefRuntimeHost +
-			"); it runs as that machine's user, with its Claude Code login")
+		how := envChiefRuntime + "=" + chiefRuntimeHost
+		if c.ChiefRuntimeDefaulted {
+			how = "the default with no agent provisioner; " + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off"
+		}
+		st[features.Chief] = on("on a machine each user chooses under Account (" + how +
+			"); it runs as that machine's user, with its Claude Code login and whatever else that user can reach")
+	case c.chiefOnHost() && ext.Provisioner == nil:
+		// The host runtime with nothing to keep each user's machine in.
+		st[features.Chief] = off(noDB)
 	case ext.Provisioner == nil:
-		st[features.Chief] = off(envChiefRuntime + " is unset (and there is no agent provisioner, " + envAgentProvisioner + ")")
+		st[features.Chief] = off(envChiefRuntime + "=" + chiefRuntimeNone + " (and there is no agent provisioner, " + envAgentProvisioner + ")")
 	case chiefRuntimeMissing(c, ext):
 		st[features.Chief] = off("there is no runtime a chief can run on (" + envAgentGateway +
 			" is unset and " + envAgentKinds + " does not list claude-code)")
