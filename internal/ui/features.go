@@ -101,6 +101,9 @@ type Features struct {
 	// events (navAgentsSlot). nil — every session page, any page that built
 	// nothing — is the lazy partial, as before.
 	NavFirst *NavFirstPaint
+	// Settings is what the settings registry reads about this server and
+	// viewer (settings.go): which settings pages exist for them.
+	Settings SettingsAccess
 }
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been

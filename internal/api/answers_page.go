@@ -71,7 +71,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`</ol>
 <a href="` + answersPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">All answers</a>
 </section>`)
-		s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, b.String())
+		s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, navCards(b.String(), ""))
 		return
 	}
 	longest := answersWindows[len(answersWindows)-1].d
@@ -143,7 +143,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`</ul>
 <a href="` + usagePath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Usage</a>
 </section>`)
-	s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, b.String())
+	s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, navCards(b.String(), ""))
 }
 
 // answersRateText is a rate as the page says it.

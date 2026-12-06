@@ -633,7 +633,7 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 <input id="host-join-code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" class="` + adminInput + `">
 <button type="submit" class="` + adminButton + `">Continue</button></form>`)
 	b.WriteString(s.stepUpFormsHTML(r, HostJoinStepUpWhy()))
-	s.writeNavDocument(w, r, status, "Hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, status, "Hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`, navNarrow)
 }
 
 // Account → Hosts' "Add a machine" card, in plain steps (the operator rule:

@@ -501,9 +501,11 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // app, when given, lays the page out as a phone app screen (ui.NavApp: the ask
 // page a notification opens).
 //
-// opts lay the page out: a *ui.NavApp (a phone app screen), navWide (the wide
-// column: a page of cards, the Asks page), navFull (the full content width:
-// an officer's page).
+// opts lay the page out: a *ui.NavApp (a phone app screen), or navNarrow (the
+// kept-narrow column: one small form or one message by design). With neither
+// the page has the wide column every page gets by default
+// (ui.NavDocumentColumnClass). Who passes navNarrow is a ledger:
+// TestTheKeptNarrowPagesAreEnumerated.
 //
 // 🔴 A GUEST IS NEVER DRAWN THE APP'S NAVIGATION. A guest (a session-share
 // account, authz.Principal.Guest) is served guestRoutes and nothing else, so
@@ -529,8 +531,7 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 		case *ui.NavApp:
 			v.App = o
 		case navLayout:
-			v.Wide = o == navWide
-			v.Full = o == navFull
+			v.Narrow = o == navNarrow
 		}
 	}
 	writeDocumentHeaders(w, code)
@@ -539,15 +540,11 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 	}
 }
 
-// navLayout is a writeNavDocument option: navWide gives the page the wide
-// column on a desktop (ui.NavDocumentView.Wide), navFull the full content
-// width (ui.NavDocumentView.Full: an officer's page).
+// navLayout is a writeNavDocument option: navNarrow keeps the page in the
+// narrow column (ui.NavDocumentView.Narrow).
 type navLayout int
 
-const (
-	navWide navLayout = 1
-	navFull navLayout = 2
-)
+const navNarrow navLayout = 1
 
 // writeDocumentHeaders is the header set both document writers send, then the
 // status.
@@ -565,4 +562,13 @@ func writeDocumentHeaders(w http.ResponseWriter, code int) {
 	// any other site, which is what no-referrer protects (a token in a URL).
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(code)
+}
+
+// navCards lays a page's cards out in the card grid (ui.NavCardGridClass:
+// one column on a phone, up to four on an ultrawide), with foot — a way back,
+// "" for none — under it across the whole row. A page of cards in the wide
+// default column (ui.NavDocumentColumnClass) uses it so a lone card is a
+// card's width, never the column's.
+func navCards(cards, foot string) string {
+	return `<div class="flex min-w-0 flex-col gap-4"><div class="` + ui.NavCardGridClass + `">` + cards + `</div>` + foot + `</div>`
 }

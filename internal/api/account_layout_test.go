@@ -274,8 +274,8 @@ func TestServerAppearanceLinkIsAnAdminsOnly(t *testing.T) {
 		t.Fatalf("the admin's Account: %d", admin.Code)
 	}
 	acct := admin.Body.String()
-	if !strings.Contains(acct, `<a href="/account/appearance" id="account-appearance" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Server appearance</a>`) {
-		t.Error("the admin's Account has no Server appearance link")
+	if !strings.Contains(acct, `<a id="account-appearance" href="/account/appearance" data-tile=""`) {
+		t.Error("the admin's Account has no Server appearance tile")
 	}
 	for _, gone := range []string{`data-testid="branding"`, `data-testid="theme"`, `id="branding-form"`} {
 		if strings.Contains(acct, gone) {

@@ -728,7 +728,11 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	}
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="flows-page">
+	// CARDS in the card grid (ui.NavCardGridClass): the task form, the
+	// agents' requests, the recent tasks and the connected browsers, side by
+	// side on a wide screen.
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-testid="flows-page"><div class="` + ui.NavCardGridClass + `">
+<section class="` + flowsSectionClass + `">
 <div class="flex items-center gap-2"><h1 class="min-w-0 flex-1 text-balance text-base font-semibold text-fg">` + FlowsTitle + `</h1>`)
 	if admin {
 		b.WriteString(ui.InfoSheetHTML(ui.InfoSheet{ID: "flows-about", Label: "How browser tasks wait their turn", Heading: "How tasks wait",
@@ -758,7 +762,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	}
 	// Agent requests waiting on this owner. 🔴 THE CARD IS THE CONTROL: what the
 	// owner approves is exactly what is drawn here (flowRequestCardHTML).
-	b.WriteString(`<h2 class="text-sm font-semibold text-fg">Agent requests</h2>
+	b.WriteString(`</section><section class="` + flowsSectionClass + `"><h2 class="text-sm font-semibold text-fg">Agent requests</h2>
 <ul class="flex flex-col gap-2" data-testid="flow-requests">
 `)
 	shown := 0
@@ -800,7 +804,7 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 `)
 
 	// The jobs.
-	b.WriteString(`<h2 class="text-sm font-semibold text-fg">Recent tasks</h2>
+	b.WriteString(`</section><section class="` + flowsSectionClass + `"><h2 class="text-sm font-semibold text-fg">Recent tasks</h2>
 <ul class="flex flex-col gap-2" data-testid="flow-jobs">
 `)
 	if len(jobs) == 0 {
@@ -853,9 +857,11 @@ func (s *Server) renderFlowsPage(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</ul>
 `)
 
+	b.WriteString(`</section><section class="` + flowsSectionClass + `">`)
 	writeFlowsRunners(&b, runners, !admin || len(connected) == 0)
-	b.WriteString(`<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
-</section>`)
+	b.WriteString(`</section></div>
+<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
+</div>`)
 	if admin {
 		b.WriteString(s.stepUpFormsHTML(r, RunnerTokenStepUpWhy()))
 	}
@@ -1062,3 +1068,6 @@ func writeFlowsRunners(b *strings.Builder, runners []flows.RunnerToken, primary 
 	b.WriteString(`</ul>
 `)
 }
+
+// flowsSectionClass is one card of the Browser tasks page.
+const flowsSectionClass = "flex min-w-0 flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line"

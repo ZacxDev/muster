@@ -450,18 +450,23 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			Input(Type("radio"), Name("lifetime"), Value(c.Value), g.If(c.Value == v.Default, Checked())),
 			g.Text(c.Words)))
 	}
+	// 🔴 ONE COLUMN, AT A READABLE WIDTH: the page is a sentence, one form and
+	// a list of links, so each is capped at the prose measure (proseWidth) —
+	// on the wide column (every nav page is wide) a form box and its rows at
+	// full width put the Revoke button a screen away from its sentence.
+	pw := " " + proseWidth()
 	return Div(
 		ID("session-shares"),
 		Class("flex flex-col gap-4"),
 		A(Href(v.Back), Class("text-xs text-muted"), g.Text("← Back to the session")),
 		H1(Class("text-lg font-semibold"), g.Text("Share “"+textplain.Title(v.Title)+"”")),
-		P(Class("text-sm text-muted"), g.Text(SessionShareIntro)),
-		g.If(v.Notice != "", P(g.Attr("role", "status"), Class("rounded-lg bg-danger/15 px-3 py-2 text-sm"), g.Text(v.Notice))),
+		P(Class("text-sm text-muted"+pw), g.Text(SessionShareIntro)),
+		g.If(v.Notice != "", P(g.Attr("role", "status"), Class("rounded-lg bg-danger/15 px-3 py-2 text-sm"+pw), g.Text(v.Notice))),
 		sessionShareMadeCard(v.Made, now),
-		g.If(v.HostTooOld, P(ID("session-share-host-too-old"), g.Attr("role", "status"), Class("rounded-lg bg-s2 px-3 py-2 text-sm"), g.Text(SessionShareHostTooOld))),
+		g.If(v.HostTooOld, P(ID("session-share-host-too-old"), g.Attr("role", "status"), Class("rounded-lg bg-s2 px-3 py-2 text-sm"+pw), g.Text(SessionShareHostTooOld))),
 		g.If(!v.HostTooOld, Form(
 			Method("post"), Action(v.Action), ID("session-share-new"),
-			Class("flex flex-col gap-3 rounded-lg border border-line bg-s1 px-3 py-3"),
+			Class("flex flex-col gap-3 rounded-lg border border-line bg-s1 px-3 py-3"+pw),
 			target,
 			g.If(!v.FullOffered, Input(Type("hidden"), Name("kind"), Value("read"))),
 			g.If(v.FullOffered, FieldSet(Class("flex flex-col gap-2"),
@@ -478,8 +483,8 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			Button(Type("submit"), Class("press min-h-[44px] rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent"), g.Text("Make a link")),
 		)),
 		H2(Class("text-sm font-semibold"), g.Text("Links that work now")),
-		g.If(len(rows) == 0, P(Class("text-sm text-muted"), g.Text("None. A link you make shows here until it stops working."))),
-		g.If(len(rows) > 0, Ul(ID("session-share-links"), Class("flex flex-col gap-2"), g.Group(rows))),
+		g.If(len(rows) == 0, P(Class("text-sm text-muted"+pw), g.Text("None. A link you make shows here until it stops working."))),
+		g.If(len(rows) > 0, Ul(ID("session-share-links"), Class("flex flex-col gap-2"+pw), g.Group(rows))),
 	)
 }
 
@@ -492,7 +497,7 @@ func sessionShareMadeCard(m *SessionShareMade, now time.Time) g.Node {
 	return Div(
 		ID("session-share-made"),
 		g.Attr("role", "status"),
-		Class("flex flex-col gap-2 rounded-lg border border-line bg-s1 px-3 py-3"),
+		Class("flex flex-col gap-2 rounded-lg border border-line bg-s1 px-3 py-3 "+proseWidth()),
 		P(Class("text-sm font-semibold"), g.Text("Your link is ready")),
 		P(Class("text-sm"), g.Raw(SessionShareWords(m.Kind, m.Until, now))),
 		P(Class("text-xs text-muted"), g.Text("Copy it now: it is shown only once. You can revoke it below.")),

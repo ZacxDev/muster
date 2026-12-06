@@ -55,7 +55,7 @@ func (s *Server) accountJobsSection(r *http.Request) string {
 	default:
 		body = accountJobsListHTML(jobs, s)
 	}
-	return `<section id="` + accountJobsID + `" data-testid="jobs-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	return `<section id="` + accountJobsID + `" data-testid="jobs-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Scheduled jobs</h2>
 ` + body + `</section>`
 }

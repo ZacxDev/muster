@@ -210,6 +210,12 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 	return out
 }
 
+// PagesRowsClass is the Pages list's rows: they flow into columns as the page
+// widens (the card grid's steps, NavCardGridClass), each with its own rule
+// under it. Here, not in internal/api, because the stylesheet scans only
+// internal/ui.
+const PagesRowsClass = "grid min-w-0 gap-x-8 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4 [&>li]:border-b [&>li]:border-line"
+
 // PagesListRegionHTML is the list region, holding inner (the list, its count
 // line, or the no-match line).
 func PagesListRegionHTML(inner string) string {

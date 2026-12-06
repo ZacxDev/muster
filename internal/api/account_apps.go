@@ -113,7 +113,7 @@ func (s *Server) handleAccountApps(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</section>`)
 	s.writeNavDocument(w, r, http.StatusOK, AccountAppsTitle, ui.NavAccount, false,
-		`<div class="flex flex-col gap-4">`+b.String()+`<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to Account</a></div>`)
+		navCards(b.String(), `<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to Account</a>`))
 }
 
 // handleAccountAppHide and handleAccountAppShow are POST

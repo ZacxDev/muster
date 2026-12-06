@@ -69,7 +69,7 @@ const (
 // (writeNavDocument), not as a bare signed-out document.
 func (s *Server) refuseSessionLink(w http.ResponseWriter, r *http.Request, code int, words string) {
 	if isDocumentNavigation(r) {
-		s.writeNavDocument(w, r, code, BadLinkHeading, "", false, plainCardHTML(BadLinkHeading, BadLinkBody))
+		s.writeNavDocument(w, r, code, BadLinkHeading, "", false, plainCardHTML(BadLinkHeading, BadLinkBody), navNarrow)
 		return
 	}
 	http.Error(w, words, code)
