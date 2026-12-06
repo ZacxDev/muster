@@ -112,6 +112,15 @@ var usersReads = map[string]string{
 	"internal/demoseed Seeder.watch":               readEnabledPerson,
 	"internal/plugins PGStore.LiveServerGrants":    readEnabledPerson,
 	"internal/plugins PGStore.RedeemServerHandoff": readEnabledPerson,
+
+	// Guest removal (0218, internal/sessionshare guests.go): the guests due
+	// for removal, and the one being removed, locked and re-checked. GUESTS
+	// ONLY: a person who redeemed a link with their own account is never one.
+	"internal/sessionshare PGStore.GuestsDue":   readGuest,
+	"internal/sessionshare PGStore.RemoveGuest": readGuest,
+	// A full link's binding holds the redeemer's row FOR KEY SHARE and
+	// refuses a removed guest; it returns no new user.
+	"internal/sessionshare PGStore.BindTx": readByID,
 }
 
 const (
@@ -122,6 +131,9 @@ const (
 	readTeam                = "teams on purpose"
 	readSignIn              = "persons or guests: a sign-in"
 	readByID                = "one row by an id it was handed"
+	// readGuest: it reads GUESTS on purpose (guest removal): its SQL filters
+	// kind = 'guest'.
+	readGuest = "guests on purpose"
 )
 
 var readsUsers = regexp.MustCompile(`(?i)\b(FROM|JOIN)\s+(public\.)?users\b`)
@@ -255,6 +267,10 @@ func TestEveryUsersReadIsLedgered(t *testing.T) {
 		case readTeam:
 			if !strings.Contains(s.body, "kind = 'team'") {
 				t.Errorf("%s is ledgered teams-only but does not filter kind = 'team'", k)
+			}
+		case readGuest:
+			if !strings.Contains(s.body, "kind = 'guest'") {
+				t.Errorf("%s is ledgered guests-only but does not filter kind = 'guest'", k)
 			}
 		}
 	}

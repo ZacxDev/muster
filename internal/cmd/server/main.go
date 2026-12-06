@@ -1700,6 +1700,10 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// Single sign-on's role re-check: each link about daily (returns at once
 	// when single sign-on is off).
 	a.loop(ctx, "a.srv.RunOIDCRecheck", func(ctx context.Context) { a.srv.RunOIDCRecheck(ctx, api.OIDCRecheckInterval) })
+	// Guest accounts whose full-access links have all ended are removed (returns
+	// at once without GoTrue). Unguarded at replicas > 1: each removal locks and
+	// re-checks the guest's row, so two pods remove it once.
+	a.loop(ctx, "a.srv.RunGuestCleanup", func(ctx context.Context) { a.srv.RunGuestCleanup(ctx, api.GuestCleanupInterval) })
 	// Host dispatches whose host was not seen for a day end (and free their slot).
 	a.loop(ctx, "a.srv.RunHostDispatchSweep", func(ctx context.Context) { a.srv.RunHostDispatchSweep(ctx, api.HostDispatchSweepInterval) })
 	// The chief on a host (MUSTER_CHIEF_RUNTIME=host; returns at once when
