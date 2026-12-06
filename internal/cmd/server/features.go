@@ -87,7 +87,9 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Up to three ready-made replies when a session waits for you; each person turns them on in Account.",
 			Description: "Up to three suggested replies when a Claude Code session hands back control. Off for each user until they turn them on in Account (with no database, until MUSTER_SUGGEST=on); needs an OpenRouter key.",
 			Enable:      []features.Var{v(envAgentOpenRouterKey, "OpenRouter key")},
-			Settings:    []string{envSuggest, envSuggestModel}},
+			// An ask's headline summary rides on the same per-person opt-in and
+			// key (internal/api ask_headline.go): its kill switch and model.
+			Settings: []string{envSuggest, envSuggestModel, envAskHeadlines, envAskHeadlineModel}},
 		{ID: features.Focus, Name: "Session focus",
 			PlainName:   "Session summaries",
 			OneLine:     "Gives every session a short title and a summary of what it is doing.",
