@@ -37,6 +37,14 @@ const composeEnv = {
   MUSTER_E2E_GOTRUE_PROJECT: project,
   MUSTER_E2E_GOTRUE_PORT: String(responsiveGotruePort),
   MUSTER_E2E_GOTRUE_SITE: `http://localhost:${responsiveGotrueBrowserPort}`,
+  // Passkeys ON in this spec's GoTrue (the compose file's default is off), so
+  // /account/passkeys is the real page and its width is measured: with them
+  // off it answers 404 "Passkeys are not available" (passkeyAccountCreds,
+  // muster asks GoTrue's /settings), which the walk below refuses as a page
+  // that did not open. The Passkeys link and tile stay drawn on every
+  // gotrue-mode server either way (login_gotrue.go: a slow /settings read must
+  // not hide them).
+  MUSTER_E2E_GOTRUE_PASSKEYS: 'true',
 };
 const browserURL = `http://localhost:${responsiveGotrueBrowserPort}`;
 const gotrueURL = `http://127.0.0.1:${responsiveGotruePort}`;
@@ -136,6 +144,8 @@ for (const { w, use } of WIDTHS) {
       for (const route of routes) {
         const resp = await page.goto(browserURL + route, { waitUntil: 'load' });
         expect(resp?.status(), `${route} opens`).toBeLessThan(400);
+        // The page itself, not a notice drawn at 200 in its place.
+        if (route === '/account/passkeys') await expect(page.getByRole('heading', { level: 1 }), `${route} is the passkeys page`).toHaveText('Passkeys');
         await page.waitForTimeout(250);
         const g = await geometry(page);
         if (g.scrollW > g.clientW) bad.push(`${route}: scrolls sideways (${g.scrollW} > ${g.clientW})`);
