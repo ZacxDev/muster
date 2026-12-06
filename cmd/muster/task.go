@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"mime/multipart"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -26,6 +29,7 @@ const taskGetRoute = "/api/tasks/{id}"
 const (
 	taskStatusRoute  = "/api/tasks/{id}/status"
 	taskCommentRoute = "/api/tasks/{id}/comments"
+	taskAttachRoute  = "/api/tasks/{id}/attachments"
 )
 
 // taskStatuses is the server's vocabulary, IMPORTED — not a copy.
@@ -143,7 +147,7 @@ func newTaskCmd(a *app) *cobra.Command {
 		Use:   "task",
 		Short: "Durable tasks: list, read, create, set status, comment",
 	}
-	cmd.AddCommand(newTaskLsCmd(a), newTaskGetCmd(a), newTaskCreateCmd(a), newTaskStatusCmd(a), newTaskCommentCmd(a))
+	cmd.AddCommand(newTaskLsCmd(a), newTaskGetCmd(a), newTaskCreateCmd(a), newTaskStatusCmd(a), newTaskCommentCmd(a), newTaskAttachCmd(a))
 	return cmd
 }
 
@@ -447,4 +451,58 @@ func readBodyFile(path string, stdin io.Reader) (string, error) {
 		return "", wrapf(exitUsage, err, "reading %s", path)
 	}
 	return string(data), nil
+}
+
+// newTaskAttachCmd wraps POST /api/tasks/{id}/attachments: add one file to a
+// task, as the task page's Add file does, so a session doing an officer's
+// task can deliver its files with no browser. The server checks the file as
+// the browser's door does (the size cap, no empty file) and answers each
+// stored file with its media ref.
+func newTaskAttachCmd(a *app) *cobra.Command {
+	var name string
+	cmd := &cobra.Command{
+		Use:   "attach <id> <file>",
+		Short: "POST /api/tasks/{id}/attachments — add a file to a task (your own personal token)",
+		Long: `Add one file to a task, as the task page's Add file does: it counts as a file
+of the task everywhere (an officer's task.done item lists it, and an officer may
+use it as post media by the media_ref printed). The file is at most 10 MiB.
+--name stores it under another name (the file's own name otherwise).
+MUSTER_TOKEN must be your own personal API token (mst_…); the shared hook
+token is refused. An agent adds files to its own task with task_attach.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			data, err := os.ReadFile(args[1])
+			if err != nil {
+				return wrapf(exitUsage, err, "reading %s", args[1])
+			}
+			filename := strings.TrimSpace(name)
+			if filename == "" {
+				filename = filepath.Base(args[1])
+			}
+			var buf bytes.Buffer
+			mw := multipart.NewWriter(&buf)
+			part, err := mw.CreateFormFile("file", filename)
+			if err != nil {
+				return wrapf(exitUsage, err, "encoding %s", args[1])
+			}
+			if _, err := part.Write(data); err != nil {
+				return wrapf(exitUsage, err, "encoding %s", args[1])
+			}
+			if err := mw.Close(); err != nil {
+				return wrapf(exitUsage, err, "encoding the upload")
+			}
+			path, err := expandPath(taskAttachRoute, map[string]string{"id": args[0]})
+			if err != nil {
+				return err
+			}
+			raw, err := a.call(cmd.Context(), request{method: http.MethodPost, path: path, raw: buf.Bytes(),
+				contentType: mw.FormDataContentType(), headers: a.taskHeadersFor(defaultTaskSource), cred: credHook})
+			if err != nil {
+				return err
+			}
+			return a.emit(raw)
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "the name to store the file under (default: the file's own name)")
+	return cmd
 }

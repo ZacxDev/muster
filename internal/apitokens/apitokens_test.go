@@ -1001,6 +1001,14 @@ func TestATokensScopeIsStoredAndReadBack(t *testing.T) {
 	if got, err := w.s.Authenticate(sysCtx(), cs); err != nil || got.Scope != ScopeContentSets {
 		t.Fatalf("Authenticate a content-sets token: %+v %v", got, err)
 	}
+	// Migration 0217: the task-delivery scope is stored and read back.
+	td, tdRec, err := w.s.Create(as(w.a, authz.RoleMember), "delivery", 0, ScopeTaskDelivery)
+	if err != nil || tdRec.Scope != ScopeTaskDelivery {
+		t.Fatalf("a task-delivery mint: %+v %v", tdRec, err)
+	}
+	if got, err := w.s.Authenticate(sysCtx(), td); err != nil || got.Scope != "task-delivery" {
+		t.Fatalf("Authenticate a task-delivery token: %+v %v", got, err)
+	}
 	// A row written without the column (an older image's INSERT) is full.
 	var dflt string
 	if err := w.pool.QueryRow(sysCtx(), `SELECT column_default || '/' || is_nullable FROM information_schema.columns

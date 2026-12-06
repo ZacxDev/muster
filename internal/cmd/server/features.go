@@ -227,7 +227,7 @@ func featureCatalog() []features.Feature {
 			OneLine:     "A plugin gives a task to the chief, which decides who should do it.",
 			Description: "A plugin hands a task to the chief, which routes it (and may start an agent on it).",
 			Enable:      []features.Var{is(envTaskRouting, "1")},
-			Settings:    []string{envChiefDispatchOwners, envChiefDispatchModels}},
+			Settings:    []string{envChiefDispatchOwners, envChiefDispatchModels, envOfficerDispatchLive, envOfficerDispatchPerDay}},
 		{ID: features.PRMailRouting, Name: "Pull-request review routing",
 			PlainName:   "Code review mail",
 			OneLine:     "Review emails go straight to the session that opened the pull request.",

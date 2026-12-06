@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/authz"
 )
 
@@ -236,5 +237,200 @@ func TestAgentsCannotRacePastATasksFileCap(t *testing.T) {
 	}
 	if lost != 8 {
 		t.Fatalf("%d calls said the task is full, want 8", lost)
+	}
+}
+
+// apiAttachRequest is POST /api/tasks/{id}/attachments with `file` parts
+// (name → bytes, in order) and auth set on the request.
+func (w *isoWorld) apiAttachRequest(id int64, files [][2]string, auth func(*http.Request)) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range files {
+		part, _ := mw.CreateFormFile("file", f[0])
+		_, _ = part.Write([]byte(f[1]))
+	}
+	_ = mw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/api/tasks/"+strconv.FormatInt(id, 10)+"/attachments", &buf)
+	r.Host = "muster.test"
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	if auth != nil {
+		auth(r)
+	}
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	return rec
+}
+
+// bearerAuth sets tok as the request's bearer credential.
+func bearerAuth(tok string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+}
+
+// TestTheOwnersTokenAddsAFileToTheirTask: POST /api/tasks/{id}/attachments
+// with the task owner's own personal token stores the file on the task, as
+// the browser's Add file does (the sniffed type, a media ref per file). Every
+// other credential adds nothing: another user's personal token (404, as the
+// browser door answers a task the caller cannot see), the shared hook token
+// and the owner's agent's own token (403), the owner's plugin and device
+// credentials (401) and a browser session (401). The browser door's checks
+// hold: a file over 10 MiB, an empty file and none at all are refused.
+func TestTheOwnersTokenAddsAFileToTheirTask(t *testing.T) {
+	w := newIsoWorld(t)
+	id := w.a.task.ID
+	png := [][2]string{{"capture-api.png", string(askMediaPNG)}}
+	before := len(w.taskFiles(t, id))
+	for _, c := range []struct {
+		who  string
+		auth func(*http.Request)
+		want int
+	}{
+		{"another user's personal token", bearerAuth(w.apiTokens[w.b.uid]), http.StatusNotFound},
+		{"the shared hook token", func(r *http.Request) { r.Header.Set("X-Muster-Token", isoHookToken) }, http.StatusForbidden},
+		{"the owner's agent's own token", func(r *http.Request) { r.Header.Set("X-Muster-Token", w.a.token) }, http.StatusForbidden},
+		{"the owner's plugin token", bearerAuth(w.pluginTokens[w.a.uid]), http.StatusUnauthorized},
+		{"the owner's device credential", bearerAuth(w.deviceTokens[w.a.uid]), http.StatusUnauthorized},
+		{"the owner's browser session", func(r *http.Request) {
+			r.Header.Set("Cookie", sessionCookieFor(w.srv))
+			r.Header.Set("Origin", "http://muster.test")
+			r.Header.Set(isoUserHeader, strconv.FormatInt(w.a.uid, 10))
+		}, http.StatusUnauthorized},
+	} {
+		if rec := w.apiAttachRequest(id, png, c.auth); rec.Code != c.want {
+			t.Errorf("%s: %d %.200s; want %d", c.who, rec.Code, rec.Body, c.want)
+		}
+	}
+	mine := bearerAuth(w.apiTokens[w.a.uid])
+	big := strings.Repeat("a", 10<<20+1)
+	if rec := w.apiAttachRequest(id, [][2]string{{"big.txt", big}}, mine); rec.Code != http.StatusRequestEntityTooLarge ||
+		!strings.Contains(rec.Body.String(), `over the 10 MiB limit for a single file. Nothing was added.`) {
+		t.Errorf("a 10 MiB + 1 file: %d %.200s; want 413 in the browser door's words", rec.Code, rec.Body)
+	}
+	if rec := w.apiAttachRequest(id, [][2]string{{"empty.txt", ""}}, mine); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), `is empty: nothing was added`) {
+		t.Errorf("an empty file: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.apiAttachRequest(id, nil, mine); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "choose a file to add") {
+		t.Errorf("no file: %d %s", rec.Code, rec.Body)
+	}
+	if got := len(w.taskFiles(t, id)); got != before {
+		t.Fatalf("refused requests stored %d files", got-before)
+	}
+	rec := w.apiAttachRequest(id, png, mine)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the owner's token: %d %.300s", rec.Code, rec.Body)
+	}
+	var out struct {
+		TaskID      int64 `json:"task_id"`
+		Attachments []struct {
+			ID          int64  `json:"id"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			MediaRef    string `json:"media_ref"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.TaskID != id || len(out.Attachments) != 1 {
+		t.Fatalf("the answer: %s (%v)", rec.Body, err)
+	}
+	a := out.Attachments[0]
+	if a.Filename != "capture-api.png" || a.ContentType != "image/png" || a.MediaRef != "task-"+strconv.FormatInt(id, 10)+"/"+strconv.FormatInt(a.ID, 10) {
+		t.Fatalf("the stored file: %+v; want capture-api.png, image/png (sniffed), its media ref", a)
+	}
+	if files := w.taskFiles(t, id); files["capture-api.png"] != string(askMediaPNG) || len(files) != before+1 {
+		t.Fatalf("the task's files after the owner's token: %d", len(files))
+	}
+}
+
+// mintFor mints a personal token of scope for u, as u, through the real store.
+func (w *isoWorld) mintFor(t *testing.T, u isoUser, name, scope string) (string, int64) {
+	t.Helper()
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: u.uid, Role: authz.RoleMember, Via: authz.ViaSession})
+	tok, rec, err := apitokens.NewPG(w.pool).Create(ctx, name, 0, scope)
+	if err != nil {
+		t.Fatalf("mint a %s token for %s: %v", scope, u.name, err)
+	}
+	return tok, rec.ID
+}
+
+// apiJSON is method path with a JSON body (or none) and tok as bearer.
+func (w *isoWorld) apiJSON(method, path, body, tok string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Host = "muster.test"
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	r.Header.Set("Authorization", "Bearer "+tok)
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	return rec
+}
+
+// TestATaskDeliveryTokenAttachesCommentsAndCompletesOnly: a token of scope
+// task-delivery adds a file to its owner's task, comments on it and marks it
+// complete — the three writes a session delivering an officer's task's files
+// makes — and is refused 403 on an unrelated owner route (the task list,
+// whoami, a task's edit). CONTROL: the owner's full token reaches the
+// unrelated route. A revoked token adds nothing (401).
+func TestATaskDeliveryTokenAttachesCommentsAndCompletesOnly(t *testing.T) {
+	w := newIsoWorld(t)
+	id := w.a.task.ID
+	path := "/api/tasks/" + strconv.FormatInt(id, 10)
+	tok, tokID := w.mintFor(t, w.a, "delivery", apitokens.ScopeTaskDelivery)
+	if rec := w.apiAttachRequest(id, [][2]string{{"capture-scope.png", string(askMediaPNG)}}, bearerAuth(tok)); rec.Code != http.StatusOK {
+		t.Fatalf("the task-delivery token's attach: %d %.300s", rec.Code, rec.Body)
+	}
+	if rec := w.apiJSON(http.MethodPost, path+"/comments", `{"body":"four captures attached"}`, tok); rec.Code >= 300 {
+		t.Fatalf("the task-delivery token's comment: %d %.300s", rec.Code, rec.Body)
+	}
+	if rec := w.apiJSON(http.MethodPatch, path+"/status", `{"status":"complete"}`, tok); rec.Code != http.StatusOK {
+		t.Fatalf("the task-delivery token's status: %d %.300s", rec.Code, rec.Body)
+	}
+	var status string
+	if err := w.pool.QueryRow(authz.System(context.Background()), `SELECT status FROM notes WHERE id = $1`, id).Scan(&status); err != nil || status != "complete" {
+		t.Fatalf("the task after the token's status: %q (%v); want complete", status, err)
+	}
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/tasks", ""}, {http.MethodGet, "/api/whoami", ""}, {http.MethodPatch, path, `{"title":"renamed"}`},
+	} {
+		rec := w.apiJSON(c.method, c.path, c.body, tok)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "a task-delivery token reaches only POST /api/tasks/{id}/attachments") {
+			t.Errorf("the task-delivery token on %s %s: %d %.200s; want 403 naming what it reaches", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	if rec := w.apiJSON(http.MethodGet, "/api/tasks", "", w.apiTokens[w.a.uid]); rec.Code != http.StatusOK {
+		t.Fatalf("control: the owner's full token on GET /api/tasks: %d", rec.Code)
+	}
+	if _, _, err := apitokens.NewPG(w.pool).Revoke(authz.WithPrincipal(context.Background(),
+		authz.Principal{UserID: w.a.uid, Role: authz.RoleMember, Via: authz.ViaSession}), tokID); err != nil {
+		t.Fatal(err)
+	}
+	before := len(w.taskFiles(t, id))
+	if rec := w.apiAttachRequest(id, [][2]string{{"after-revoke.png", string(askMediaPNG)}}, bearerAuth(tok)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a revoked token's attach: %d; want 401", rec.Code)
+	}
+	if got := len(w.taskFiles(t, id)); got != before {
+		t.Fatalf("a revoked token stored %d files", got-before)
+	}
+}
+
+// TestATeamTasksFileIsNotReachableWithAPersonalToken (an INVARIANT GUARD of
+// authz's teamVias, green before this route too): a personal token carries
+// none of its owner's team memberships, so a team's task is "no such task"
+// to it — the team's manager's and operator's tokens alike — and nothing is
+// stored. A team task's files are added on its page, in a signed-in session.
+func TestATeamTasksFileIsNotReachableWithAPersonalToken(t *testing.T) {
+	w := newIsoWorld(t)
+	team, _ := w.addTeamOf(t, w.a.uid, w.b.uid)
+	var note int64
+	if err := w.pool.QueryRow(w.sys, `SELECT id FROM notes WHERE owner_id = $1`, team).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	png := [][2]string{{"team-capture.png", string(askMediaPNG)}}
+	for _, u := range []isoUser{w.a, w.b} {
+		if rec := w.apiAttachRequest(note, png, bearerAuth(w.apiTokens[u.uid])); rec.Code != http.StatusNotFound {
+			t.Errorf("%s's token on the team's task: %d %.200s; want 404", u.name, rec.Code, rec.Body)
+		}
+	}
+	if files := w.taskFiles(t, note); len(files) != 0 {
+		t.Fatalf("the team task's files: %d; want none", len(files))
 	}
 }
