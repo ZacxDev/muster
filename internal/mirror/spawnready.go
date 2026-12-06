@@ -73,6 +73,10 @@ type SpawnReadiness struct {
 	// prompt beginning with ChiefSpawnPreface; three components PR 5a). An
 	// older muster-mirror sends false, and refuses such a spawn.
 	Chief bool `json:"chief,omitempty"`
+	// ChiefNoMCP: the host would start the chief but its MCP endpoint
+	// (-mcp-listen) is not up, without which it refuses the chief's spawn
+	// (Chief is false). An older muster-mirror never sends it.
+	ChiefNoMCP bool `json:"chiefNoMCP,omitempty"`
 	// Claude is ClaudeFound or ClaudeMissing; ClaudeDetail why it is missing.
 	Claude       string `json:"claude"`
 	ClaudeDetail string `json:"claudeDetail,omitempty"`
@@ -92,7 +96,7 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if r == nil {
 		return nil
 	}
-	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
+	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, ChiefNoMCP: r.ChiefNoMCP, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
 		Claude: r.Claude, ClaudeDetail: capText(r.ClaudeDetail, MaxReadyDetail), Login: r.Login}
 	for _, e := range r.Repos {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -151,6 +155,6 @@ func (r *SpawnReadiness) Same(o *SpawnReadiness) bool {
 	if r == nil || o == nil {
 		return r == nil && o == nil
 	}
-	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch && r.Chief == o.Chief &&
+	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch && r.Chief == o.Chief && r.ChiefNoMCP == o.ChiefNoMCP &&
 		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login
 }

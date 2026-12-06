@@ -1221,6 +1221,17 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	case !repoAllowed(sc.Repos, req.Repo):
 		return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "repo %s is not on this host's allow-list", req.Repo)
 	}
+	// 🔴 THE CHIEF WITHOUT THIS MIRROR'S MCP ENDPOINT IS REFUSED HERE, before
+	// any git call and BEFORE THE RATE LIMIT'S ADMISSION (agentspawn_mcp.go):
+	// it is a standing state the server's reconciler meets on every retry, and
+	// counted it would spend -agent-spawn-rate (shared with the agents the
+	// chief starts) and keep the chief "rate limited" for up to a day after
+	// the endpoint is fixed. The endpoint read here is the one the spawn uses.
+	mcpEP := c.spawnMCP.Load()
+	if kind == mirror.SpawnKindChief && req.Runtime == mirror.SpawnRuntimeClaude && mcpEP == nil {
+		c.log.Printf("muster-mirror: spawn for dispatch %d refused: %s", m.Dispatch, spawnChiefNoMCP)
+		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", spawnChiefNoMCP)
+	}
 	if err := checkBase(ctx, sc.git(), req.Base); err != nil {
 		return w, false, true, err
 	}
@@ -1254,7 +1265,7 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "audit log unwritable")
 	}
 	admitted = true
-	w, err = c.spawnRuntime(dctx, h, m.Dispatch, req, deadline)
+	w, err = c.spawnRuntime(dctx, h, m.Dispatch, req, mcpEP, deadline)
 	return w, admitted, true, err
 }
 
@@ -1269,8 +1280,10 @@ func spawnRuntimeOf(m mirror.Msg) string {
 // spawnRuntime is steps 7 onwards, ONE spawner for both runtimes with a branch
 // where they differ: the clone, the worktree, then claude's trust entry and
 // prompt file or opencode's session, the window, and for opencode the bind and
-// the first prompt through its API.
-func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, req mirror.AgentSpawnReq, deadline time.Time) (mirror.AgentSpawned, error) {
+// the first prompt through its API. mcpEP is this mirror's MCP endpoint as
+// spawnAgentSteps read it (nil when not up; never nil for the chief's claude,
+// which it refused).
+func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, req mirror.AgentSpawnReq, mcpEP *spawnMCPEndpoint, deadline time.Time) (mirror.AgentSpawned, error) {
 	sc := c.cfg.AgentSpawn
 	git := sc.git()
 	t, ok := tmuxOf(c.cfg.Backend)
@@ -1371,16 +1384,12 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	}
 	// This mirror's own MCP endpoint, once it is up (agentspawn_mcp.go): the
 	// secret file beside the prompt file, the config one per namespace. The
-	// chief's claude loads it ALONE (--strict-mcp-config), and without it is
-	// refused, before any git call: never started on the user's own servers.
+	// chief's claude loads it ALONE (--strict-mcp-config); without it the
+	// chief was refused before admission (spawnAgentSteps): never started on
+	// the user's own servers.
 	var mcp spawnMCPWords
-	mcpEP := c.spawnMCP.Load()
 	kind, _ := mirror.SpawnKindOf(req.Prompt)
 	chief := kind == mirror.SpawnKindChief && !opencode
-	if chief && mcpEP == nil {
-		c.log.Printf("muster-mirror: spawn for dispatch %d refused: %s", dispatch, spawnChiefNoMCP)
-		return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", spawnChiefNoMCP)
-	}
 	if mcpEP != nil && !opencode {
 		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
 		words = append(words, mcp.secret, mcp.config)

@@ -207,6 +207,64 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 	}
 }
 
+// TestTmuxAChiefRefusedForNoMCPEndpointSpendsNoSpawnBudget (audit round 1,
+// F1): the refusal of a chief without this mirror's MCP endpoint comes BEFORE
+// the rate limit's admission. With -agent-spawn-rate 2/10m, two chiefs
+// refused for it write no admit line, and once the endpoint is up the next
+// two chiefs start (strict). Control, that the limit is live at 2: a third
+// admitted chief is answered "rate limited".
+func TestTmuxAChiefRefusedForNoMCPEndpointSpendsNoSpawnBudget(t *testing.T) {
+	const noMCP = "the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up: it is never started with the user's own MCP servers"
+	chief := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: mirror.ChiefSpawnPreface + ".\n\nYou are chief", Name: "chief", Scratch: true}
+	r := newSpawnRig(t)
+	r.mcpStub(t)
+	r.c.cfg.AgentSpawn.Rate, r.c.cfg.AgentSpawn.OfficerRate = "2/10m", "100/10m"
+	admits := func() []int64 {
+		b, err := os.ReadFile(r.c.cfg.AgentSpawn.Log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var l struct {
+				Kind     string `json:"kind"`
+				Dispatch int64  `json:"dispatch"`
+			}
+			if json.Unmarshal([]byte(line), &l) == nil && l.Kind == "admit" {
+				out = append(out, l.Dispatch)
+			}
+		}
+		return out
+	}
+	for _, d := range []int64{831, 832} {
+		if _, e := r.spawn(t, d, chief); e == nil || e.code != mirror.SpawnUnavailable || e.detail != noMCP {
+			t.Fatalf("chief %d with no endpoint: %+v; want unavailable %q", d, e, noMCP)
+		}
+	}
+	if a := admits(); len(a) != 0 {
+		t.Fatalf("refused chiefs were admitted (counted by the rate limit): %v", a)
+	}
+	src := filepath.Join(r.tmp, "mcp-secret")
+	if err := os.WriteFile(src, []byte(mcpFixtureSecret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.c.SetSpawnMCP("http://127.0.0.1:47933/mcp", src)
+	for _, d := range []int64{833, 834} {
+		if _, e := r.spawn(t, d, chief); e != nil {
+			t.Fatalf("chief %d once the endpoint is up: %+v; want started", d, e)
+		}
+		if argv := r.waitArgv(t, d); !slices.Contains(argv, "--strict-mcp-config") {
+			t.Fatalf("chief %d: argv %q; want --strict-mcp-config", d, argv)
+		}
+	}
+	if a := admits(); !slices.Equal(a, []int64{833, 834}) {
+		t.Fatalf("admitted %v; want [833 834]", a)
+	}
+	if _, e := r.spawn(t, 835, chief); e == nil || e.code != mirror.SpawnUnavailable || !strings.HasPrefix(e.detail, "rate limited: 2 spawns") {
+		t.Fatalf("control, a third admitted chief within 2/10m: %+v; want rate limited", e)
+	}
+}
+
 // waitArgv is the mcp stub's argv for dispatch d, once it has run.
 func (r *spawnRig) waitArgv(t *testing.T, d int64) []string {
 	t.Helper()
