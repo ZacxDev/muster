@@ -174,8 +174,9 @@ for (const vp of [
     test('the chevron expands a card in place and collapses it; View in session is in its source row, above the question', async ({ page }) => {
       await openFeed(page);
       const card = page.locator(`#ask-${ids.deploy}`);
-      const toggle = card.locator('[data-asks-toggle]');
-      const question = card.locator('[data-attention-text]');
+      // The chevron (an ask's "Read more" is a second toggle of the card).
+      const toggle = card.locator('[data-asks-toggle]:not([data-ask-read-more])');
+      const question = card.locator('[data-ask-headline]');
       await expect(card).toHaveAttribute('data-expanded', 'false');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       // A tap on the chevron expands it in place (a tap on the rest of an
@@ -206,6 +207,52 @@ for (const vp of [
       await expect(page).toHaveURL(new RegExp(`/agents/${agent}(\\?|$)`));
     });
 
+    // THE SENDER LINE AND THE HEADLINE (internal/api ask_headline.go;
+    // docs/attention.md "The sender line", "The headline"): an ask's card
+    // leads with who asks in its notification's own words, bold, with its
+    // kind's icon, then ONE line of what it needs above its options; the full
+    // question is behind "Read more", which expands the card in place and
+    // reads "Show less" while it is open. The ask's page leads with the same
+    // sender as its heading and the same headline, the full question behind
+    // its own Read more.
+    // RED at origin/main: no sender line, no headline, no Read more.
+    test('a card leads with its sender line and headline; Read more shows the full question', async ({ page }) => {
+      await openFeed(page);
+      const card = page.locator(`#ask-${ids.deploy}`);
+      const sender = card.locator('[data-ask-sender]');
+      await expect(sender).toHaveText(`${agent} asks`);
+      await expect(card.locator('[data-ask-sender-kind="agent"]')).toBeVisible();
+      const headline = card.locator('[data-ask-headline]');
+      await expect(headline).toHaveText('Deploy the importer to staging now?');
+      const full = card.locator('[data-ask-full-question]');
+      await expect(full, 'collapsed, the full question is not shown').toBeHidden();
+      const more = card.locator('[data-ask-read-more]');
+      await expect(more).toHaveText('Read more');
+      // The headline is above the options; Read more between them.
+      const hBox = (await headline.boundingBox())!, mBox = (await more.boundingBox())!;
+      const oBox = (await card.getByRole('button', { name: 'Deploy now', exact: true }).boundingBox())!;
+      expect(hBox.y + hBox.height).toBeLessThanOrEqual(mBox.y + 1);
+      expect(mBox.y + mBox.height).toBeLessThanOrEqual(oBox.y + 1);
+      await more.click();
+      await expect(card).toHaveAttribute('data-expanded', 'true');
+      await expect(page, 'Read more opened the page').toHaveURL(`${origin}/attention`);
+      await expect(full).toBeVisible();
+      await expect(full).toContainText('A rollback is one command.');
+      await expect(more).toHaveText('Show less');
+      await more.click();
+      await expect(card).toHaveAttribute('data-expanded', 'false');
+      // The ask's page: the same sender as its heading, the same headline,
+      // the full question behind its own Read more.
+      await page.goto(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page.locator('h1').first()).toHaveText(`${agent} asks`);
+      await expect(page.locator('[data-ask-headline]')).toHaveText('Deploy the importer to staging now?');
+      const q = page.locator('[data-ask-question]');
+      await expect(q).toBeHidden();
+      await page.locator('[data-ask-read-more] summary').click();
+      await expect(q).toBeVisible();
+      await expect(q).toContainText('A rollback is one command.');
+    });
+
     // NOTHING MORE TO SHOW, NO CHEVRON (the asks audit, #15): a card whose
     // question fits its clamp and that has no more region draws no chevron,
     // and a tap or Enter does not "expand" it to the same thing; a card whose
@@ -226,15 +273,16 @@ for (const vp of [
       await short.focus();
       await page.keyboard.press('Enter');
       await expect(short).toHaveAttribute('data-expanded', 'false');
-      // Control: the cut question's card keeps its chevron and expands to
-      // its last line.
+      // Control: a card whose question says more than its headline keeps its
+      // chevron, and expanding shows the full question (behind Read more).
       await expect(long).not.toHaveAttribute('data-asks-nomore', /.*/);
       await expect(long.locator('.asks-chevron')).toBeVisible();
-      const q = long.locator('[data-attention-text]');
-      const clamped = (await q.boundingBox())!.height;
-      await long.locator('[data-asks-toggle]').click();
+      const q = long.locator('[data-ask-full-question]');
+      await expect(q, 'the full question is behind Read more').toBeHidden();
+      await long.locator('[data-asks-toggle]:not([data-ask-read-more])').click();
       await expect(long).toHaveAttribute('data-expanded', 'true');
-      await expect.poll(async () => (await q.boundingBox())!.height, { message: 'the cut line is shown' }).toBeGreaterThan(clamped + 8);
+      await expect(q).toBeVisible();
+      await expect(q).toContainText('A rollback is one command.');
     });
 
     // 🔴 A DECIDED CARD STAYS PUT (operator report: a decided card vanished
@@ -883,7 +931,7 @@ for (const vp of [
       await expect(link).toHaveAttribute('href', `/attention/asks/${ids.deploy}`);
       expect(await link.evaluate((el) => (el as HTMLElement).tabIndex), 'the link is in the tab order').toBe(0);
       // The chevron expands and collapses the card, and goes nowhere.
-      const toggle = card.locator('[data-asks-toggle]');
+      const toggle = card.locator('[data-asks-toggle]:not([data-ask-read-more])');
       await expect(toggle).toHaveAccessibleName('Expand');
       await press(toggle);
       await page.waitForTimeout(400);
@@ -891,10 +939,10 @@ for (const vp of [
       await expect(card).toHaveAttribute('data-expanded', 'true');
       await press(toggle);
       await expect(card).toHaveAttribute('data-expanded', 'false');
-      // A tap on the question (not a control) opens the ask's page.
-      await press(card.locator('[data-attention-text]'), { x: 6, y: 6 });
+      // A tap on the headline (not a control) opens the ask's page.
+      await press(card.locator('[data-ask-headline]'), { x: 6, y: 6 });
       await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
-      await expect(page.locator('[data-ask-question]')).toBeVisible();
+      await expect(page.locator('[data-ask-headline]')).toBeVisible();
       // The keyboard: the link focused, Enter opens it.
       await page.goto(origin + '/attention');
       await link.focus();
@@ -912,7 +960,10 @@ for (const vp of [
       await openFeed(page);
       await page.context().route('https://youtu.be/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>clip</title>' }));
       const free = page.locator(`#ask-${ids.freetext}`);
-      // The question's link is an anchor, its clip range after it.
+      // The question's link is an anchor, its clip range after it — in the
+      // full question, behind Read more (its headline is plain words).
+      await press(free.locator('[data-ask-read-more]'));
+      await expect(free).toHaveAttribute('data-expanded', 'true');
       const qlink = free.locator('[data-attention-text] a');
       await expect(qlink).toHaveAttribute('href', 'https://youtu.be/dQw4w9WgXcQ?t=120');
       await expect(qlink).toHaveAttribute('target', '_blank');
@@ -933,13 +984,13 @@ for (const vp of [
       await page.waitForTimeout(400);
       await expect(page, 'a control opened the card').toHaveURL(`${origin}/attention`);
       // Control: a tap on the same card's words (not its link) does open it.
-      await press(free.locator('[data-attention-text]'), { x: 6, y: 6 });
+      await press(free.locator('[data-ask-headline]'), { x: 6, y: 6 });
       await expect(page).toHaveURL(`${origin}/attention/asks/${ids.freetext}`);
     });
 
     test('a text selection on the card does not open it; a click does', async ({ page }) => {
       await openFeed(page);
-      const q = page.locator(`#ask-${ids.deploy} [data-attention-text]`);
+      const q = page.locator(`#ask-${ids.deploy} [data-ask-headline]`);
       const b = (await q.boundingBox())!;
       await page.mouse.move(b.x + 4, b.y + 8);
       await page.mouse.down();
@@ -958,7 +1009,7 @@ for (const vp of [
     if (!vp.use.hasTouch) {
       test('a ctrl/cmd click and a middle click on the card open its page in a new tab', async ({ page }) => {
         await openFeed(page);
-        const q = page.locator(`#ask-${ids.deploy} [data-attention-text]`);
+        const q = page.locator(`#ask-${ids.deploy} [data-ask-headline]`);
         for (const click of [{ modifiers: ['ControlOrMeta' as const] }, { button: 'middle' as const }]) {
           const [tab] = await Promise.all([page.context().waitForEvent('page'), q.click({ position: { x: 6, y: 6 }, ...click })]);
           await tab.waitForURL(`${origin}/attention/asks/${ids.deploy}`);

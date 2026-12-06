@@ -146,6 +146,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		CharterSummarizer: &focus.ScaleDown{},
 		FocusRetention:    time.Hour,
 		Suggest:           &suggest.Engine{},
+		AskHeadlines:      &suggest.Headliner{},
 		ChiefPrefs:        &memChiefPrefs{},
 		ChiefHost:         chiefpref.NewMemHost(),
 		NotifyPrefs:       &memNotifyPrefs{},

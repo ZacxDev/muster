@@ -31,7 +31,9 @@ func TestAnAnsweredCardIsTitledByTheSessionsName(t *testing.T) {
 	})
 	a := f.mirrorAsk(t, "Ship the ledger fix?")
 	open := f.page(t, "/attention")
-	if !strings.Contains(itemLi(t, open, attentionAskKey(a.ID)), `data-attention-title data-attention-name>Ledger cleanup</span>`) {
+	// The Open card leads with its sender line (ask_headline.go): the push's
+	// title, the session's name and " asks".
+	if !strings.Contains(itemLi(t, open, attentionAskKey(a.ID)), `data-ask-sender data-attention-title>Ledger cleanup asks</span>`) {
 		t.Fatalf("the Open card is not titled by the name:\n%s", itemLi(t, open, attentionAskKey(a.ID)))
 	}
 	rd, hdr := form(url.Values{"answer": {"Ship it"}})
