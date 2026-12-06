@@ -730,8 +730,10 @@ choice open, these are the ones made:
 - **Designation is Account → Chief → Runs on**, a picker of the owner's
   connected machines that can start the chief (claude found, a current
   `muster-mirror` with `-interactive -agent-spawn` that advertises the chief
-  spawn kind, `SpawnReadiness.Chief`), with why each other one cannot; an
-  older one reads "update muster on this machine". `agent-close` is not required: nothing in 5a
+  spawn kind, `SpawnReadiness.Chief`, which it does only with its MCP
+  endpoint up), with why each other one cannot; an older one reads "update
+  muster on this machine", and one whose endpoint is not up
+  (`SpawnReadiness.ChiefNoMCP`) says so. `agent-close` is not required: nothing in 5a
   closes the chief's window. It posts to `POST /account/chief/host`, which
   takes a browser session **with step-up**: the same gate and window as
   approving a machine's join (`requireFreshSignIn`; operator decision, round

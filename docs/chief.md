@@ -288,7 +288,7 @@ card says it can act as you. Choose a machine whose user you would let run
 the chief, and revoke its token if it leaks.
 
 🔴 **The chief inherits everything that machine's user has, except its MCP
-servers.** It runs as that user, so it has that user's command-line logins and
+servers (which it can still reach, see below).** It runs as that user, so it has that user's command-line logins and
 tokens (cloud and cluster command-line tools, package registries, a password
 manager's session), environment variables, files, and Claude Code settings,
 including hooks such as `SessionStart`, which run in its window as in any
@@ -308,15 +308,31 @@ either: the chief serves no web pages. The agents and officers a machine
 starts are not limited this way: they get that user's MCP servers as well as
 `muster`.
 
+**This limits the chief's own tools, not everything it can reach:**
+
+- An agent it starts on a machine loads that user's MCP servers. The chief
+  cannot start one there by itself: a start on a machine always needs a
+  message you typed in its chat, or your tap on an approval card that shows
+  the agent's brief in full. Read the brief before you approve it. (On one of
+  your own open tasks the chief can start a cluster agent with neither, but
+  that agent runs in a pod, not on your machine.)
+- With `-agent-spawn-skip-permissions`, the chief's own shell commands run
+  without asking you, so it can read that user's MCP configuration files,
+  tokens in them included, or start another Claude Code that loads them.
+
 **Its tools come from that machine's own muster-mirror.** muster-mirror
 starts the chief's Claude Code (and every agent it starts) with its own MCP
 endpoint as `muster` (`--mcp-config`), so this needs `-mcp-listen` on that
 machine (`MUSTER_MIRROR_MCP_LISTEN`), and nothing in Claude Code's own
 configuration (registering the endpoint, [features.md](features.md#agent-ask-tool),
-is for your own sessions). Without it the machine refuses to start the chief
-("the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up"),
-in its log and on Account → Chief ("… refused to start the chief: unavailable:
-…"), rather than start it with that user's MCP servers. On a tenant's tmux server
+is for your own sessions). Without it Account → Chief does not offer the
+machine ("its muster-mirror's MCP endpoint is not up (-mcp-listen) …"), and
+the machine refuses to start the chief ("the chief needs this mirror's MCP
+endpoint (-mcp-listen), which is not up", in its log and on Account → Chief)
+rather than start it with that user's MCP servers. That refusal does not count
+against `-agent-spawn-rate`, so it does not leave the chief rate limited once
+the endpoint is up. The machine is offered again within a minute of its
+endpoint coming up. On a tenant's tmux server
 ([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
 is the tenant mirror's endpoint, the one that serves a window there.
 
