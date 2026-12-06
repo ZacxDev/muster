@@ -29,7 +29,8 @@ import (
 // (an isolated CLAUDE_CONFIG_DIR whose user scope names `muster` at one
 // endpoint, and --mcp-config naming `muster` at another): the --mcp-config
 // entry is the one connected, the user-scope endpoint is never contacted, and
-// the user's OTHER servers are kept (no --strict-mcp-config); `${VAR}` and
+// the user's OTHER servers are kept (no --strict-mcp-config: the chief's
+// spawn alone adds it, below); `${VAR}` and
 // `${VAR:-}` in its headers expand from the process environment.
 //
 // 🔴 THE SECRET IS NEVER AN ARGV WORD, NEVER IN THE CONFIG FILE, AND NEVER IN
@@ -40,6 +41,29 @@ import (
 // it does the prompt. The variable is then in claude's environment, and its
 // children's, as the user's own MUSTER_MIRROR_MCP_SECRET export already is:
 // they run as the user who can read the secret file anyway.
+//
+// 🔴 THE CHIEF GETS MUSTER ONLY. A host chief handles routed plugin messages
+// (text from outside), so every MCP server it loads is reachable by a prompt
+// injection; a live test found one loading every server its machine user had
+// configured (an admin console, the user's live browser driver). So the
+// CHIEF's spawn alone also carries `--strict-mcp-config`. Measured against
+// Claude Code 2.1.289 (`claude -p`, an isolated CLAUDE_CONFIG_DIR and HOME,
+// an HTTP listener per server): without the flag the user-scope servers and
+// an approved project `.mcp.json` server are contacted beside the
+// --mcp-config one; with it, only the --mcp-config server is; with it and no
+// --mcp-config, none. An agent or officer instance keeps the user's servers
+// plus this mirror's `muster` (their owner's tools are their job).
+//
+// The chief's config names `muster` alone, not this mirror's `preview` server
+// (/preview-mcp on the same listener): it is this mirror's own, but the chief
+// serves no web pages, and least reach is the point of the strict config.
+//
+// 🔴 AND FAILS CLOSED: without this mirror's endpoint (no -mcp-listen, or not
+// up yet) the chief is REFUSED (spawnChiefNoMCP), never started on the user's
+// configuration, whose `muster` names another mirror's endpoint or none.
+// Strict with no config would start a chief with no tools at all, which
+// cannot do its job and says nothing about why; the refusal names the cause
+// in the log and the spawn reply.
 //
 // opencode spawns are unchanged (opencode reads its MCP servers from its own
 // configuration, docs/opencode.md).
@@ -66,10 +90,22 @@ const claudeMCPWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm 
 // spawnMCPConfigFlag is claude's flag for an MCP configuration file.
 const spawnMCPConfigFlag = "--mcp-config"
 
-// spawnMCPWords are a claude spawn's two MCP argv words: the secret file the
-// wrapper reads and the config file claude loads. Both are host-built paths
-// in the prompt directory, checked against hostWordRE like every other.
-type spawnMCPWords struct{ secret, config string }
+// spawnMCPStrictFlag is claude's flag for "only the servers --mcp-config
+// names": the chief's spawn carries it (see above).
+const spawnMCPStrictFlag = "--strict-mcp-config"
+
+// spawnChiefNoMCP is the refusal's detail for a chief spawn without this
+// mirror's MCP endpoint.
+const spawnChiefNoMCP = "the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up: it is never started with the user's own MCP servers"
+
+// spawnMCPWords are a claude spawn's MCP argv words: the secret file the
+// wrapper reads and the config file claude loads, both host-built paths in
+// the prompt directory checked against hostWordRE like every other; strict
+// (the chief's) adds spawnMCPStrictFlag.
+type spawnMCPWords struct {
+	secret, config string
+	strict         bool
+}
 
 func (w spawnMCPWords) on() bool { return w.secret != "" && w.config != "" }
 
@@ -83,7 +119,8 @@ type spawnMCPEndpoint struct {
 // http://…/mcp) with its secret in secretFile: from then on every claude it
 // spawns is started with it as `muster` (see above). The host role calls it
 // once the endpoint listens; before that, or without -mcp-listen, a spawned
-// claude gets the user's own MCP configuration, as before.
+// agent or officer gets the user's own MCP configuration, as before, and the
+// chief is refused (spawnChiefNoMCP).
 func (c *Client) SetSpawnMCP(url, secretFile string) {
 	if url == "" || secretFile == "" {
 		c.spawnMCP.Store(nil)
