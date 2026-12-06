@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,9 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM session_shares WHERE owner_id = $1`, w.a.uid)
 	})
+	// Guests another test of this package left due are removed first, so the
+	// counts below are this test's own.
+	w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, guestCleanupBatch)
 	n := 0
 	link := func(holder int64) sessionshare.Share {
 		t.Helper()
@@ -143,7 +147,7 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 		t.Fatalf("CONTROL: B before the pass: %+v; want a signed-in, enabled member", bBefore)
 	}
 
-	removed := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace)
+	removed := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, guestCleanupBatch)
 
 	for _, g := range []struct {
 		name string
@@ -219,7 +223,7 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 	if _, err := store.Redeem(context.Background(), fresh.Token, revokedG); !errors.Is(err, sessionshare.ErrNotFound) {
 		t.Errorf("a removed guest redeems a fresh link: %v; want ErrNotFound", err)
 	}
-	if again := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace); again != 0 {
+	if again := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, guestCleanupBatch); again != 0 {
 		t.Errorf("a second pass removed %d; want 0", again)
 	}
 	// CONTROL: the kept guest's live link is still theirs and live.
@@ -255,5 +259,241 @@ func TestOnlyAGuestCanBeMarkedRemoved(t *testing.T) {
 	}
 	if err := try(`UPDATE users SET disabled_at = NULL WHERE id = $1`, g); err == nil || !strings.Contains(err.Error(), "users_removed_guest") {
 		t.Errorf("enabling a removed guest: %v; want users_removed_guest's refusal", err)
+	}
+}
+
+// guestRig is a world with the session-share store on both servers, links of
+// A's to make, and a guest whose only link ended two hours ago (due).
+type guestRig struct {
+	w     *isoWorld
+	store *sessionshare.PGStore
+	n     int
+}
+
+func newGuestRig(t *testing.T) *guestRig {
+	t.Helper()
+	w := newIsoWorld(t)
+	r := &guestRig{w: w, store: sessionshare.NewPG(w.pool)}
+	w.srv.ext.SessionShares = r.store
+	w.gtSrv.ext.SessionShares = r.store
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM session_shares WHERE owner_id = $1`, w.a.uid)
+	})
+	// Leftovers of other tests in this package's database, out of the way.
+	w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, guestCleanupBatch)
+	return r
+}
+
+// link is a fresh full link of A's, redeemed by holder (0: unredeemed).
+func (r *guestRig) link(t *testing.T, holder int64) sessionshare.Share {
+	t.Helper()
+	r.n++
+	l, err := r.store.Create(ownerCtx(r.w.a.uid), sessionshare.Target{Host: "build-01", Session: "r" + strconv.Itoa(r.n) + r.w.suffix, TmuxServer: fixtureTmuxServer},
+		sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if holder > 0 {
+		if l, err = r.store.Redeem(context.Background(), l.Token, holder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l
+}
+
+// dueGuest is a signed-in guest whose only link was revoked two hours ago.
+func (r *guestRig) dueGuest(t *testing.T, name string) (int64, string) {
+	t.Helper()
+	id, sub := cleanupGuest(t, r.w, name)
+	l := r.link(t, id)
+	if _, err := r.store.Revoke(ownerCtx(r.w.a.uid), l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.pool.Exec(r.w.sys, `UPDATE session_shares SET revoked_at = now() - interval '2 hours' WHERE id = $1`, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	return id, sub
+}
+
+func (r *guestRig) removedAt(t *testing.T, id int64) bool {
+	t.Helper()
+	var removed bool
+	if err := r.w.pool.QueryRow(r.w.sys, `SELECT removed_at IS NOT NULL FROM users WHERE id = $1`, id).Scan(&removed); err != nil {
+		t.Fatal(err)
+	}
+	return removed
+}
+
+// TestRemovingAGuestWithALiveLinkIsRefused: the per-guest removal, handed a
+// guest that holds a LIVE link (as a list read just before that link was
+// redeemed would hand it), re-checks under the row's lock and refuses:
+// nothing changes — the account, its GoTrue user, its session.
+func TestRemovingAGuestWithALiveLinkIsRefused(t *testing.T) {
+	r := newGuestRig(t)
+	w := r.w
+	g, sub := r.dueGuest(t, "Busy Guest")
+	r.link(t, g) // live
+	if got := w.gtSrv.removeGuest(context.Background(), g, GuestCleanupGrace); got {
+		t.Errorf("the removal of a guest holding a live link reports it removed")
+	}
+	called := false
+	if _, err := r.store.RemoveGuest(context.Background(), g, GuestCleanupGrace, func(context.Context, string) error { called = true; return nil }); !errors.Is(err, sessionshare.ErrGuestNotDue) {
+		t.Errorf("RemoveGuest of a guest holding a live link: %v; want ErrGuestNotDue", err)
+	}
+	if called {
+		t.Errorf("RemoveGuest of a guest holding a live link asked for its GoTrue user to be deleted")
+	}
+	if r.removedAt(t, g) {
+		t.Errorf("the guest holding a live link was marked removed")
+	}
+	if _, ok := w.gtFake.User(sub); !ok {
+		t.Errorf("the guest holding a live link: its GoTrue user was deleted")
+	}
+	if rec := w.do(w.gtH, "GET", sharedPath, "", cred{gotrueUser: g}); rec.Code != http.StatusOK && rec.Code != http.StatusSeeOther {
+		t.Errorf("the guest holding a live link, signed in, after the refused removal: %d; want served", rec.Code)
+	}
+}
+
+// TestARemovalWaitsForARedemptionInFlight: a due guest redeeming a new link
+// (BindTx, its transaction still open) holds its row; a removal started then
+// WAITS — it deletes no GoTrue user while the redemption is open — and, once
+// the redemption commits, refuses (the guest holds a live link again).
+func TestARemovalWaitsForARedemptionInFlight(t *testing.T) {
+	r := newGuestRig(t)
+	w := r.w
+	g, _ := r.dueGuest(t, "Returning Guest")
+	fresh := r.link(t, 0)
+	tx, err := w.pool.Begin(w.sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(w.sys) }()
+	if _, err := r.store.BindTx(w.sys, tx, fresh.Token, g); err != nil {
+		t.Fatalf("CONTROL: the redemption in flight: %v", err)
+	}
+	var mu sync.Mutex
+	deleted := 0
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.store.RemoveGuest(context.Background(), g, GuestCleanupGrace, func(context.Context, string) error {
+			mu.Lock()
+			deleted++
+			mu.Unlock()
+			return nil
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the removal returned (%v) while the guest's redemption was still open; want it to wait", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	mu.Lock()
+	if deleted != 0 {
+		t.Errorf("the removal deleted the guest's GoTrue user while its redemption was still open")
+	}
+	mu.Unlock()
+	if err := tx.Commit(w.sys); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, sessionshare.ErrGuestNotDue) {
+			t.Errorf("the removal after the redemption committed: %v; want ErrGuestNotDue", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the removal never returned after the redemption committed")
+	}
+	if r.removedAt(t, g) || deleted != 0 {
+		t.Errorf("the guest that redeemed a new link was removed (removed %v, GoTrue deletes %d)", r.removedAt(t, g), deleted)
+	}
+}
+
+// TestARedemptionWaitsForARemovalInFlight: a removal holds the guest's row
+// from its lock to its commit (here held open inside the GoTrue delete); a
+// redemption of a new link by that guest started then WAITS, and once the
+// removal commits it is refused: the link stays unbound, not spent on an
+// account that can no longer sign in.
+func TestARedemptionWaitsForARemovalInFlight(t *testing.T) {
+	r := newGuestRig(t)
+	g, _ := r.dueGuest(t, "Leaving Guest")
+	fresh := r.link(t, 0)
+	entered, release := make(chan struct{}), make(chan struct{})
+	removed := make(chan error, 1)
+	go func() {
+		_, err := r.store.RemoveGuest(context.Background(), g, GuestCleanupGrace, func(context.Context, string) error {
+			close(entered)
+			<-release
+			return nil
+		})
+		removed <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-removed:
+		t.Fatalf("CONTROL: the removal of a due guest ended before deleting its login: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("CONTROL: the removal never reached the GoTrue delete")
+	}
+	redeemed := make(chan error, 1)
+	go func() {
+		_, err := r.store.Redeem(context.Background(), fresh.Token, g)
+		redeemed <- err
+	}()
+	select {
+	case err := <-redeemed:
+		close(release)
+		t.Fatalf("the redemption returned (%v) while the guest's removal was in flight; want it to wait", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-removed; err != nil {
+		t.Fatalf("the removal: %v", err)
+	}
+	select {
+	case err := <-redeemed:
+		if !errors.Is(err, sessionshare.ErrNotFound) {
+			t.Errorf("the redemption after the removal committed: %v; want ErrNotFound", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the redemption never returned after the removal committed")
+	}
+	var holder int64
+	if err := r.w.pool.QueryRow(r.w.sys, `SELECT coalesce(redeemed_by, 0) FROM session_shares WHERE id = $1`, fresh.ID).Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+	if holder != 0 {
+		t.Errorf("the fresh link is bound to %d after the removal; want unbound (a removed guest binds nothing)", holder)
+	}
+}
+
+// TestAGuestCleanupPassIsNotStarvedByFailingRemovals: GoTrue refuses to delete
+// the two LOWEST-id due guests; one pass, reading one guest at a time, still
+// removes the third, and keeps the two for the next pass, which removes them
+// once GoTrue answers.
+func TestAGuestCleanupPassIsNotStarvedByFailingRemovals(t *testing.T) {
+	r := newGuestRig(t)
+	w := r.w
+	g1, s1 := r.dueGuest(t, "Stuck Guest One")
+	g2, s2 := r.dueGuest(t, "Stuck Guest Two")
+	g3, _ := r.dueGuest(t, "Free Guest")
+	if !(g1 < g2 && g2 < g3) {
+		t.Fatalf("CONTROL: the guests' ids %d, %d, %d are not in creation order", g1, g2, g3)
+	}
+	w.gtFake.FailDeleteUser(s1, true)
+	w.gtFake.FailDeleteUser(s2, true)
+	if n := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, 1); n != 1 {
+		t.Errorf("the pass with two failing removals below a third removed %d; want 1", n)
+	}
+	if !r.removedAt(t, g3) {
+		t.Errorf("the guest above two whose removal fails was not removed: the pass stopped at the failures")
+	}
+	if r.removedAt(t, g1) || r.removedAt(t, g2) {
+		t.Errorf("a guest whose GoTrue user could not be deleted was marked removed")
+	}
+	w.gtFake.FailDeleteUser(s1, false)
+	w.gtFake.FailDeleteUser(s2, false)
+	if n := w.gtSrv.guestCleanupPass(context.Background(), GuestCleanupGrace, 1); n != 2 || !r.removedAt(t, g1) || !r.removedAt(t, g2) {
+		t.Errorf("the next pass, GoTrue answering: removed %d (one %v, two %v); want both", n, r.removedAt(t, g1), r.removedAt(t, g2))
 	}
 }

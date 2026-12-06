@@ -20,7 +20,8 @@ import (
 // written for each owner whose link it held.
 //
 // THE BOUND: a guest is removed within GuestCleanupGrace + GuestCleanupInterval
-// (1 h 10 min) of its last link ending, while GoTrue answers. A window that
+// (1 h 10 min) of its last link ending, while GoTrue answers for it and fewer
+// than guestCleanupPages * guestCleanupBatch (2000) guests are due. A window that
 // closes while its computer is offline is not seen to close (the one liveness
 // rule every share door uses counts an offline host's link as live), so such a
 // link ends at the latest at its expiry, 7 days at most.
@@ -38,6 +39,9 @@ const (
 	GuestCleanupGrace = time.Hour
 	// guestCleanupBatch bounds the guests one read lists.
 	guestCleanupBatch = 100
+	// guestCleanupPages bounds the reads one pass makes: at most
+	// guestCleanupPages * guestCleanupBatch guests are tried per pass.
+	guestCleanupPages = 20
 )
 
 // RunGuestCleanup removes the guests due (guestCleanupPass), at start and
@@ -50,7 +54,7 @@ func (s *Server) RunGuestCleanup(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		s.guestCleanupPass(ctx, GuestCleanupGrace)
+		s.guestCleanupPass(ctx, GuestCleanupGrace, guestCleanupBatch)
 		select {
 		case <-ctx.Done():
 			return
@@ -59,25 +63,27 @@ func (s *Server) RunGuestCleanup(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// guestCleanupPass removes every guest due under grace, a batch at a time, and
-// returns how many it removed. A batch in which nothing could be removed (GoTrue
-// down) ends the pass; the next one tries again.
-func (s *Server) guestCleanupPass(ctx context.Context, grace time.Duration) int {
+// guestCleanupPass removes the guests due under grace, batch at a time in id
+// order, and returns how many it removed. It pages by id (each read starts
+// above the last id tried), so a guest whose removal fails — GoTrue refusing
+// that one user — is passed over until the next pass rather than read again,
+// and never keeps the guests after it waiting. At most guestCleanupPages reads.
+func (s *Server) guestCleanupPass(ctx context.Context, grace time.Duration, batch int) int {
 	n := 0
-	for ctx.Err() == nil {
-		due, err := s.ext.SessionShares.GuestsDue(ctx, grace, guestCleanupBatch)
+	var after int64
+	for page := 0; page < guestCleanupPages && ctx.Err() == nil; page++ {
+		due, err := s.ext.SessionShares.GuestsDue(ctx, grace, after, batch)
 		if err != nil {
 			s.logger.Printf("guest cleanup: listing the guests due: %v", err)
 			return n
 		}
-		removed := 0
 		for _, id := range due {
 			if s.removeGuest(ctx, id, grace) {
-				removed++
+				n++
 			}
+			after = id
 		}
-		n += removed
-		if len(due) < guestCleanupBatch || removed == 0 {
+		if len(due) < batch {
 			return n
 		}
 	}

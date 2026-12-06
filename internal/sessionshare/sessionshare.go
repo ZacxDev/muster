@@ -164,10 +164,11 @@ type Store interface {
 
 	// --- guest removal (migration 0218, guests.go) ---
 
-	// GuestsDue is up to limit GUEST accounts, not yet removed, every one of
-	// whose full links ended at least grace ago (guestDue), under the system
-	// principal.
-	GuestsDue(ctx context.Context, grace time.Duration, limit int) ([]int64, error)
+	// GuestsDue is up to limit GUEST accounts with an id above after, in id
+	// order, not yet removed, every one of whose full links ended at least
+	// grace ago (guestDue), under the system principal. after pages through
+	// them (keyset), so guests whose removal keeps failing never hide the rest.
+	GuestsDue(ctx context.Context, grace time.Duration, after int64, limit int) ([]int64, error)
 	// RemoveGuest removes guest id if it is still due (the row locked and
 	// re-checked first): deleteLogin is handed its GoTrue subject ("" for none)
 	// and must succeed before anything is written; then the row becomes a

@@ -50,9 +50,9 @@ const guestDue = `u.kind = 'guest' AND u.removed_at IS NULL
 		AND ` + guestEnded + ` > now() - make_interval(secs => $1))`
 
 // GuestsDue lists guests due for removal (see Store).
-func (st *PGStore) GuestsDue(ctx context.Context, grace time.Duration, limit int) ([]int64, error) {
-	rows, err := st.pool.Query(sys(ctx), `SELECT u.id FROM users u WHERE `+guestDue+` ORDER BY u.id LIMIT $2`,
-		grace.Seconds(), limit)
+func (st *PGStore) GuestsDue(ctx context.Context, grace time.Duration, after int64, limit int) ([]int64, error) {
+	rows, err := st.pool.Query(sys(ctx), `SELECT u.id FROM users u WHERE `+guestDue+` AND u.id > $2 ORDER BY u.id LIMIT $3`,
+		grace.Seconds(), after, limit)
 	if err != nil {
 		return nil, err
 	}
