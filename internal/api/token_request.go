@@ -417,7 +417,7 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	session := ""
 	if sid := strings.TrimSpace(r.Header.Get(mirrorSessionHeader)); mirror.ValidClaudeSession(sid) {
 		if e, ok := s.mirrorSessionOf(ctx, t.Host, sid); ok {
-			session = s.mirrorLabel(ctx, e)
+			session = s.tokenRequestSessionName(ctx, p.UserID, e)
 		}
 	}
 	secret, err := newRequestSecret()
@@ -466,6 +466,18 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusCreated, map[string]any{"id": id, "secret": secret, "status": tokenReqPending,
 		"card": ask.ID, "expires_at": req.filed.Add(tokenRequestTTL).UTC()})
+}
+
+// tokenRequestSessionName is how a key request's card — a notification —
+// names the calling session e: its HUMAN name through notifyName, the one
+// place the owner's "Show tmux sessions" adds the window's address; a session
+// with no human name is called by its code title (the card names the
+// machine already).
+func (s *Server) tokenRequestSessionName(ctx context.Context, owner int64, e mirror.SessionView) string {
+	if n := s.mirrorName(ctx, e); n.Human() {
+		return notifyName(n.Text, e.Place(), s.notifyTmuxOn(ctx, owner))
+	}
+	return e.CodeTitle()
 }
 
 // tokenRequestCard is request r's confirmation card.
