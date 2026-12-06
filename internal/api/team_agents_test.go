@@ -353,6 +353,8 @@ var agentsListCallers = map[string]string{
 	"Server.mentionAsker":           "own: a.OwnerID == owner",
 	"Server.replaceChief":           "own: by the owner's reserved slug ChiefNameFor(owner); hook-token door",
 	"Server.ensureHostChiefRow":     "own: the reserved slug ChiefNameFor(owner) with a.OwnerID == owner (else refused), and shadowingChiefRefusal's a.OwnerID == owner",
+	"Server.moveChiefToHost":        "own: the reserved slug ChiefNameFor(owner), refused unless old.OwnerID == owner, and shadowingChiefRefusal's a.OwnerID == owner",
+	"Server.ownersContainerChief":   "own: the reserved slug ChiefNameFor(owner) with a.OwnerID == owner",
 	"Server.agentsListEntries":      "visible: the sidebar lists team agents; primaryChief over ownedBy(list, viewer)",
 	"Server.paletteTargets":         "visible: the palette searches team agents",
 	"Server.mentionIndex":           "visible: a team agent's name is linked",
