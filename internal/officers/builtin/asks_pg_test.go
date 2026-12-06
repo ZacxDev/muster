@@ -24,11 +24,12 @@ type fakeAsker struct {
 	mu        sync.Mutex
 	next      int64
 	raised    []string
+	headlines []string
 	withdrawn []int64
 	fail      error
 }
 
-func (f *fakeAsker) Raise(_ context.Context, _ officers.Officer, _ builtin.AskAbout, q string, _ []string, _ bool, _ time.Duration) (int64, error) {
+func (f *fakeAsker) Raise(_ context.Context, _ officers.Officer, _ builtin.AskAbout, q, headline string, _ []string, _ bool, _ time.Duration) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -36,6 +37,7 @@ func (f *fakeAsker) Raise(_ context.Context, _ officers.Officer, _ builtin.AskAb
 	}
 	f.next++
 	f.raised = append(f.raised, q)
+	f.headlines = append(f.headlines, headline)
 	return 900 + f.next, nil
 }
 
@@ -106,7 +108,7 @@ func TestAnAskEndsTheLeaseAndTheAnswerReopensTheItem(t *testing.T) {
 	if _, err := b.CreateAsk(ctx, id, "i1", officers.Ask{Question: "ship?", Images: []string{"img-1"}}); !isStatus(err, http.StatusBadRequest) {
 		t.Fatalf("an ask with images: %v, want 400", err)
 	}
-	raw, err := b.CreateAsk(ctx, id, "i1", officers.Ask{Question: "Post the v1 announcement as drafted?", Options: []string{"yes", "no"}})
+	raw, err := b.CreateAsk(ctx, id, "i1", officers.Ask{Question: "Post the v1 announcement as drafted?", Headline: "Post the v1 announcement?", Options: []string{"yes", "no"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +116,10 @@ func TestAnAskEndsTheLeaseAndTheAnswerReopensTheItem(t *testing.T) {
 	status, asks, _ := w.item(id)
 	if status != officers.StatusWaiting || len(asks) != 1 || asks[0]["status"] != builtin.AskOpen || asker.count() != 1 {
 		t.Fatalf("after the ask: %s %v (raised %d), want waiting with one open ask", status, asks, asker.count())
+	}
+	// The instance's headline reaches the Attention ask (migration 0218).
+	if got := asker.headlines[0]; got != "Post the v1 announcement?" {
+		t.Errorf("the headline raised %q", got)
 	}
 	// The question alone: who asks is the ask's asker, the item its context
 	// (no preamble: the card's headline and the push are the question).

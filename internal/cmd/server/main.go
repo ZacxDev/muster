@@ -712,6 +712,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The counts and the auto-pause survive a restart (migration 0049).
 		ext.Suggest.Usage = suggest.NewPGUsage(a.pool)
 	}
+	// An ask's headline summary (migration 0218; internal/api
+	// ask_headline.go): the same per-owner OpenRouter key, its own (small)
+	// model, and only for an owner who turned suggested replies on — the
+	// question's text leaves muster for OpenRouter just as a suggestion's
+	// input does. MUSTER_ASK_HEADLINES=off kills it everywhere.
+	ext.AskHeadlines = &suggest.Headliner{Off: cfg.AskHeadlinesOff, Logger: logger, OptedIn: ext.Suggest.OwnerOptedIn,
+		Gen: &suggest.OpenRouter{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential, Model: cfg.AskHeadlineModel}}
 	if a.pool != nil {
 		// The chief's per-user on/off toggle (migration 0060). Off by default
 		// for a user with no chief agent; see internal/api chief_toggle.go.

@@ -628,9 +628,13 @@ the CLI or `MUSTER_OFFICERS` declared it.
 ### Asks and escalations, through Attention
 
 - **An instance's question** — `officer_ask_person{item_id, to: "owner",
-  question, options?, deadline_seconds?}` — becomes an Attention ask to the
+  question, headline, options?, deadline_seconds?}` — becomes an Attention ask to the
   officer's owner (the Attention view and their phone), raised by muster
-  itself, labelled `officer <id>`. Asking ends the instance's lease: the item
+  itself, labelled `officer <id>`. `headline` is one plain line (at most 80
+  characters) shown in bold above the options and as the notification's first
+  line ([attention.md](attention.md#the-headline)); required by the schema,
+  and a call without one is still raised. It is muster's own: an HQ officer's
+  `officer_ask_person` does not send it to HQ. Asking ends the instance's lease: the item
   is `waiting`. When the owner answers (or dismisses it), muster's sweep puts
   the answer on the item's `asks[]` and re-opens it once no ask on it is open;
   the next claim reads the answer. An ask that **expires** unanswered (24 h by

@@ -48,7 +48,8 @@ func TestTheRenderedPluginReplyEscalationIsExactlyThis(t *testing.T) {
 	a := fixtureEscalation(t, "Does the queued message still go out\nif the session stops to ask a question?", false,
 		"https://example.test/thread/t1_42")
 	card := attentionItemHTML(askItem(a), a.CreatedAt, "")
-	if h := `<div class="` + ui.AsksCardQuestionClass + `" data-attention-text>Tell the sender queued messages still go out?</div>`; !strings.Contains(card, h) {
+	// The headline (ask_headline.go): this one-line question is its own.
+	if h := `<p class="` + ui.AskHeadlineClass + `" data-ask-headline="question" data-attention-text><span data-ask-headline-text>Tell the sender queued messages still go out?</span></p>`; !strings.Contains(card, h) {
 		t.Fatalf("the card's headline is not the question alone:\n%s", card)
 	}
 	det := strings.Index(card, `<details class="min-w-0 text-sm" data-ask-part="details">`)
@@ -128,10 +129,10 @@ func TestAHostileSourceCannotSpoofTheNoteOrTheCard(t *testing.T) {
 		}
 		// The headline is drawn once, by muster, before the source box —
 		// which is inside the closed Details.
-		if n := strings.Count(card, `data-attention-text`); n != 1 {
+		if n := strings.Count(card, `data-ask-headline=`); n != 1 {
 			t.Errorf("%s: %d headlines in the card, want 1", h.name, n)
 		}
-		if strings.Index(card, `data-attention-text`) > strings.Index(card, `data-ask-part="details"`) ||
+		if strings.Index(card, `data-ask-headline=`) > strings.Index(card, `data-ask-part="details"`) ||
 			strings.Index(card, `data-ask-part="details"`) > strings.Index(card, "data-officer-source>") {
 			t.Errorf("%s: the source box is not after the headline, inside Details", h.name)
 		}

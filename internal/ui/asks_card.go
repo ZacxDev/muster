@@ -511,8 +511,9 @@ var asksFeedJS = `(function () {
   function setExpanded(card, on) {
     if (on && card.hasAttribute('data-asks-nomore')) return;
     card.setAttribute('data-expanded', on ? 'true' : 'false');
-    var t = card.querySelector('[data-asks-toggle]');
-    if (t) t.setAttribute('aria-expanded', on ? 'true' : 'false');
+    // EVERY toggle of the card: its chevron and an ask's "Read more"
+    // (ask_headline.go), whose label follows its own aria-expanded.
+    Array.prototype.forEach.call(card.querySelectorAll('[data-asks-toggle]'), function (t) { t.setAttribute('aria-expanded', on ? 'true' : 'false'); });
     if (card.id) { if (on) expanded[card.id] = true; else delete expanded[card.id]; }
   }
   // count: THE ONE OPEN COUNT (internal/api asksPendingOf), as the page has

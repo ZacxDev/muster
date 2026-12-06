@@ -423,6 +423,15 @@ type attentionItem struct {
 	// withAskSources; not serialised.
 	officerPage, aboutSession string
 	followsAsk                int64
+	// headline and headlineSummary are an ask's asker-given headline and
+	// muster's summary of its question (attention.Ask's, migration 0218):
+	// askHeadline picks what the card, page and push show. Set by askItem.
+	headline, headlineSummary string
+	// sender is the ask's sender line as its reader's push would title it
+	// (askSenderTitle, with the reader's codename-first choice), set by the
+	// pages that draw cards (withAskSenders); "" draws askSenderTitle's
+	// default (no codename first).
+	sender string
 	// settledHTML, when set, is this ask closed by a decision just made,
 	// drawn settled in its old spot on the Open feed (asks_done.go
 	// settledFeedItem) in place of its open card, and not counted.
@@ -587,7 +596,8 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs}
+		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
+		headline: a.Headline, headlineSummary: a.HeadlineSummary}
 	if a.Asker.System {
 		it.systemAsk = true
 		it.officerAsk = officerSystemAsk(a)
@@ -1080,6 +1090,7 @@ func attentionFocusHTML(title string, age ui.FocusAge) string {
 // asks are that very session's, and a link to the page already open is noise.
 func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links bool) {
 	withAskPages(ctx, items)
+	s.withAskSenders(ctx, items)
 	defer s.withAskSources(ctx, items, links)
 	owner := requestOwner(ctx)
 	dict := s.dictatePath()
@@ -1212,8 +1223,9 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 	keep := it.target
 	if it.Name != "" {
 		// The name is plain already (internal/sessionname): kept whole, so
-		// the push's own title rule does not plain it a second time.
-		keep = it.Name
+		// the push's own title rule does not plain it a second time — as the
+		// title names it (itemWho: cut past maxSenderWhoRunes).
+		keep = senderWho(it.Name)
 	}
 	url := attentionOpenURL(it.Key)
 	if it.officerAsk {
@@ -1330,16 +1342,20 @@ func attentionCodenameTitle(it attentionItem) (title, keep string) {
 	case attentionKindQuestion:
 		return codenameTitle(it.human, heldPushTitleSuffix, it.at)
 	}
-	return codenameTitle(it.human, askPushTitleSuffix, it.at)
+	return codenameTitle(senderWho(it.human), askPushTitleSuffix, it.at)
 }
 
 // itemWho is who an item's push title names: the session's stable name when it
 // has a human one (Name), else its Source.
+//
+// A name past maxSenderWhoRunes is cut (senderWho): the push title, the Asks
+// card's sender line and the ask page's heading are one text
+// (askSenderTitle).
 func itemWho(it attentionItem) string {
 	if it.Name != "" {
-		return it.Name
+		return senderWho(it.Name)
 	}
-	return it.Source
+	return senderWho(it.Source)
 }
 
 // noticePushTitleSuffix follows a notice's place in its notification title.
@@ -1435,6 +1451,9 @@ func attentionPushBody(it attentionItem) string {
 			opts = push.CutClusters("Options: "+strings.Join(parts, " · "), attentionPushOptionsMax)
 		}
 	}
+	if it.Kind == attentionKindAsk && it.pushText == "" {
+		return askPushBodyOf(it, opts)
+	}
 	room := attentionPushBodyMax
 	if opts != "" {
 		room -= utf8.RuneCountInString(opts) + 1 // and its line break
@@ -1462,6 +1481,38 @@ func attentionPushBody(it attentionItem) string {
 		return opts
 	}
 	return q + "\n" + opts
+}
+
+// askPushBodyOf is an ask's notification body (operator decision: the
+// headline and the options, the full question after them): its headline
+// (askPushHeadline — "Summary: …" when it is muster's), then its options line
+// (opts, already cut), then — when the question says more than its headline
+// (askPushHasMore) — the question, one line, cut to what is left of
+// attentionPushBodyMax. The phone shows the first line collapsed and the
+// whole body expanded (payload v2's body, BigTextStyle: docs/push.md).
+func askPushBodyOf(it attentionItem, opts string) string {
+	var parts []string
+	if h := askPushHeadline(it); h != "" {
+		parts = append(parts, h)
+	}
+	if opts != "" {
+		parts = append(parts, opts)
+	}
+	// Judged on the redacted text, as the headline was made (askPushHeadline).
+	red := it
+	red.Text, red.headline, red.headlineSummary = redact.Secrets(it.Text), redact.Secrets(it.headline), redact.Secrets(it.headlineSummary)
+	if askPushHasMore(red) || len(parts) == 0 {
+		used := 0
+		for _, p := range parts {
+			used += utf8.RuneCountInString(p) + 1 // and its line break
+		}
+		if room := attentionPushBodyMax - used; room > 1 {
+			if q := push.CutClusters(pushLine(it.Text), room); q != "" {
+				parts = append(parts, q)
+			}
+		}
+	}
+	return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
 }
 
 // noticePushFocusLine is a notice's push line for its session's focus title

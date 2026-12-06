@@ -215,6 +215,13 @@ const (
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
+	// An ask's headline summary (internal/suggest headline.go, internal/api
+	// ask_headline.go): "off" is the kill switch — no summary is asked for,
+	// and an ask with no headline shows its question's first sentence. The
+	// model is MUSTER_ASK_HEADLINE_MODEL (suggest.DefaultHeadlineModel when
+	// unset), spelled as OpenRouter's model list names it.
+	envAskHeadlines     = "MUSTER_ASK_HEADLINES"
+	envAskHeadlineModel = "MUSTER_ASK_HEADLINE_MODEL"
 	// The Idle section (internal/ui/idle_section.go): how long an entry must
 	// have had no activity to be drawn in the sidebar's collapsed "Idle" group. Days ("14d") or a Go duration, 14d when unset, "0"/"off" turns it
 	// off, refused outside 1h–365d otherwise.
@@ -955,6 +962,11 @@ type config struct {
 	UsagePingDeploy string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
+	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
+	// made. AskHeadlineModel is MUSTER_ASK_HEADLINE_MODEL
+	// (suggest.DefaultHeadlineModel unset).
+	AskHeadlinesOff  bool
+	AskHeadlineModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
 	// when unset; 0 = no Idle section). AgentsIdleAfterRaw is the value as
 	// set ("" unset), for the banner.
@@ -2152,6 +2164,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off (the kill switch) or on", envSuggest, v)
 	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv(envAskHeadlines))); v {
+	case "", "on", "1", "true":
+	case "off", "0", "false":
+		c.AskHeadlinesOff = true
+	default:
+		return config{}, fmt.Errorf("invalid %s %q: want off or on", envAskHeadlines, v)
+	}
 	switch v := strings.ToLower(strings.TrimSpace(getenv(envCharterSummary))); v {
 	case "", "on", "1", "true":
 	case "off", "0", "false":
@@ -2178,6 +2197,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.SuggestModel = strings.TrimSpace(getenv(envSuggestModel))
 	if c.SuggestModel == "" {
 		c.SuggestModel = suggest.DefaultModel
+	}
+	c.AskHeadlineModel = strings.TrimSpace(getenv(envAskHeadlineModel))
+	if c.AskHeadlineModel == "" {
+		c.AskHeadlineModel = suggest.DefaultHeadlineModel
 	}
 	// 🔴 A ROUTE MUST OUTLAST ITS OWN PASTE. A routed message is pasted only
 	// once the window has been idle for MUSTER_SEND_QUEUE_IDLE, so a deadline
