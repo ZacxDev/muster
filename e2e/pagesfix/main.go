@@ -25,6 +25,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
 //	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
+//	  go run ./e2e/pagesfix fleet <owner>    the fleet blocks' page (pages-fleet-blocks.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix fleet-clear <owner>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled <owner> <title>   one plain page (palette-everything.spec.ts); prints its id
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled-clear <owner> <title>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search <owner>   the search pages (pages-search.spec.ts), {venue, budget, notes, room, ledger, number}
@@ -91,8 +93,8 @@ func run(args []string) error {
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
 		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
-		args[0] != "display" && args[0] != "display-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -127,7 +129,8 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
 		strings.HasPrefix(args[0], "dictate") ||
-		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") {
+		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
+		strings.HasPrefix(args[0], "fleet") {
 		// Only the phone, theme, feedback, dictation, review, ranking or chat page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
@@ -146,6 +149,8 @@ func run(args []string) error {
 			title = ChatTitle
 		case strings.HasPrefix(args[0], "display"):
 			title = DisplayTitle
+		case strings.HasPrefix(args[0], "fleet"):
+			title = FleetTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
@@ -185,6 +190,9 @@ func run(args []string) error {
 	}
 	if args[0] == "display" {
 		return linkedPage(as, st, DisplayTitle, displayBlocks())
+	}
+	if args[0] == "fleet" {
+		return linkedPage(as, st, FleetTitle, fleetBlocks(time.Now()))
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -485,6 +493,46 @@ func displayBlocks() []pages.Block {
 		{Type: pages.BlockSections, Items: []pages.GalleryItem{
 			{Title: "Open one", Text: "Shown at once.", Open: true},
 			{Title: "Closed one", Text: "Hidden until opened."},
+		}},
+	}
+}
+
+// FleetTitle is the fleet blocks' page's title
+// (e2e/tests/pages-fleet-blocks.spec.ts).
+const FleetTitle = "Fleet check"
+
+// FleetMessages is how many messages the fleet page's waiting session has:
+// enough that its history scrolls inside its own list on a phone.
+const FleetMessages = 30
+
+// fleetBlocks is the fleet blocks' page, its times against now: a fleet of
+// two sessions — "Waiting one with a very long name that cannot fit on a
+// phone screen at all" (waiting, url /agents/101, FleetMessages messages
+// "Message 1" … "Message N", one a minute, the newest "Message N"; every
+// fifth but the newest a nudge "Continue" instead) and "Busy one" (busy, url /agents/202, one
+// message "Ship it") — and an officers block of one officer over its budget.
+func fleetBlocks(now time.Time) []pages.Block {
+	msgs := make([]pages.SessionMessage, 0, FleetMessages)
+	for i := 1; i <= FleetMessages; i++ {
+		at := now.Add(-time.Duration(FleetMessages-i+1) * time.Minute).UTC().Format(time.RFC3339)
+		if i%5 == 0 && i != FleetMessages {
+			msgs = append(msgs, pages.SessionMessage{Text: "Continue", At: at, Nudge: true})
+			continue
+		}
+		msgs = append(msgs, pages.SessionMessage{Text: "Message " + strconv.Itoa(i), At: at})
+	}
+	yes := true
+	spend, budget := 7.5, 5.0
+	return []pages.Block{
+		{Type: pages.BlockFleet, Label: "Sessions", Sessions: []pages.SessionCard{
+			{Name: "Waiting one with a very long name that cannot fit on a phone screen at all", State: pages.SessionWaiting, Host: "laptop",
+				Status: "Waiting for you to answer a question about the migration plan before it goes on", LastActive: now.Add(-time.Minute).UTC().Format(time.RFC3339),
+				URL: "/agents/101", Messages: msgs},
+			{Name: "Busy one", State: pages.SessionBusy, Host: "workbench-box", Status: "Running the tests", URL: "/agents/202",
+				Messages: []pages.SessionMessage{{Text: "Ship it", At: now.Add(-time.Hour).UTC().Format(time.RFC3339)}}},
+		}},
+		{Type: pages.BlockOfficers, Officers: []pages.OfficerCard{
+			{Name: "Ops officer", Mode: pages.OfficerLive, Running: &yes, SpendToday: &spend, BudgetDaily: &budget, Model: "a-model", URL: "/agents/303"},
 		}},
 	}
 }

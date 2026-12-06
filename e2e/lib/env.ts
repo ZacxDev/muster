@@ -690,6 +690,11 @@ export const chatSearchPort = port + 650;
 // listener). +675: clear of the blocks above.
 export const pagesDisplayPort = port + 675;
 export const pagesDisplayConnectPort = port + 676;
+// tests/pages-fleet-blocks.spec.ts: the session, fleet and officers blocks on
+// a phone — its own server (pages on, a link key, so +766 its connect
+// listener). +765: clear of the blocks above.
+export const pagesFleetPort = port + 765;
+export const pagesFleetConnectPort = port + 766;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;

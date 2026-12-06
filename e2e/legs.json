@@ -157,6 +157,7 @@
     "tests/chat-search.spec.ts": 30.0,
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
+    "tests/pages-fleet-blocks.spec.ts": 25.0,
     "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
@@ -285,6 +286,7 @@
       "tests/pages-chat.spec.ts",
       "tests/pages-display-blocks.spec.ts",
       "tests/pages-feedback.spec.ts",
+      "tests/pages-fleet-blocks.spec.ts",
       "tests/pages-phone.spec.ts",
       "tests/passkeys.spec.ts",
       "tests/plugin-chip.spec.ts",
