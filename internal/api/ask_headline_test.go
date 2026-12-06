@@ -13,7 +13,9 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // ---------------------------------------------------------------------------
@@ -105,32 +107,79 @@ func TestAnUnnamedWindowsSenderLineIsWordsOnScreen(t *testing.T) {
 	if got := pushTitleFor(attentionNotification(it, false), false, ""); got != "tmux build:7 @ ws asks" {
 		t.Errorf("the push title %q, want the address", got)
 	}
-	if got := askSenderTitle(it, false); got != "build asks" {
+	if got := askSenderTitle(it, false, ""); got != "build asks" {
 		t.Errorf("the sender line %q, want the window's words", got)
 	}
 }
 
-// TestALongSenderNameWrapsAndIsCutOnlyPastTheCap: a name of 60 characters is
-// shown whole — the card's sender line WRAPS (no truncate class) — and a
-// longer one is cut to 59 and "…", in the push title and on the card alike.
-func TestALongSenderNameWrapsAndIsCutOnlyPastTheCap(t *testing.T) {
+// TestALongSenderNameIsWholeOnScreenAndCutOnlyInThePush: the card's and the
+// ask page's sender line carry the asker's name WHOLE however long (it wraps:
+// no truncate class) — operator decision — while the push title, one lock
+// screen line, cuts a name past 60 to 59 and "…". A name of 60 is whole in
+// both.
+//
+// RED at the first push of #1276, which cut the name on the card too.
+func TestALongSenderNameIsWholeOnScreenAndCutOnlyInThePush(t *testing.T) {
 	sixty := strings.Repeat("n", 60)
 	long := strings.Repeat("n", 100)
-	for _, c := range []struct{ name, want string }{
-		{sixty, sixty + " asks"},
-		{long, strings.Repeat("n", 59) + "… asks"},
+	for _, c := range []struct{ name, push, screen string }{
+		{sixty, sixty + " asks", sixty + " asks"},
+		{long, strings.Repeat("n", 59) + "… asks", long + " asks"},
 	} {
 		it := attentionItem{Key: "ask-5", Kind: attentionKindAsk, AskID: 5, Source: c.name, Text: "Go?", Since: designNow}
-		if got := pushTitleFor(attentionNotification(it, false), false, ""); got != c.want {
-			t.Errorf("%d runes: push title %q, want %q", len(c.name), got, c.want)
+		if got := pushTitleFor(attentionNotification(it, false), false, ""); got != c.push {
+			t.Errorf("%d runes: push title %q, want %q", len(c.name), got, c.push)
 		}
-		h := askFeedCardHTML(it, designNow)
-		if got := cardSender(h); got != c.want {
-			t.Errorf("%d runes: card %q, want %q", len(c.name), got, c.want)
+		if got := cardSender(askFeedCardHTML(it, designNow)); got != c.screen {
+			t.Errorf("%d runes: card %q, want %q", len(c.name), got, c.screen)
 		}
+	}
+	a := attention.Ask{ID: 64, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: long}, Question: "Go?", Status: attention.Open, CreatedAt: time.Now()}
+	m := headingRe.FindStringSubmatch(askPageBody(t, whereServer(t, a), a, askPagePath(a.ID)))
+	if m == nil || html.UnescapeString(m[1]) != long+" asks" {
+		t.Errorf("the ask page's heading %v, want the whole name", m)
+	}
+	// A non-ask push (a held question) keeps its name as it always did.
+	held := attentionItem{Kind: attentionKindQuestion, Source: long}
+	if got := attentionPushTitle(held); got != long+heldPushTitleSuffix {
+		t.Errorf("a held question's title %q: its name was not cut before", got)
 	}
 	if strings.Contains(ui.AskSenderClass, "truncate") || !strings.Contains(ui.AskSenderClass, "break-words") {
 		t.Errorf("the sender line must wrap, never truncate: %q", ui.AskSenderClass)
+	}
+}
+
+// askTeamUsers is a users store whose owner 5 is the team "platform".
+type askTeamUsers struct{ stubUsers }
+
+func (askTeamUsers) TeamPushTargets(_ context.Context, owner int64) (users.TeamPushTargets, error) {
+	if owner == 5 {
+		return users.TeamPushTargets{Team: true, Name: "platform", Notify: []int64{1}, Withdraw: []int64{1}}, nil
+	}
+	return users.TeamPushTargets{}, nil
+}
+
+// TestATeamAsksSenderLineCarriesTheTeamLikeItsPush: a team's ask's card says
+// exactly what its push to a member says — "platform · deploy-bot asks", the
+// prefix goNotify takes from teamPushRecipients — and the reader's own ask
+// carries none.
+//
+// RED at the first push of #1276, whose card passed no prefix.
+func TestATeamAsksSenderLineCarriesTheTeamLikeItsPush(t *testing.T) {
+	s := whereServer(t)
+	s.ext.Users = askTeamUsers{}
+	ctx := operatorCtx()
+	team := askItem(attention.Ask{ID: 71, Owner: 5, Asker: attention.Asker{AgentID: 7, Label: "deploy-bot"}, Question: "Go?", Status: attention.Open, CreatedAt: designNow})
+	own := askItem(attention.Ask{ID: 72, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: "deploy-bot"}, Question: "Go?", Status: attention.Open, CreatedAt: designNow})
+	_, prefix := s.teamPushRecipients(ctx, 5, push.EventAttention, 0, false)
+	pushTitle := pushTitleFor(attentionNotification(team, false), false, prefix)
+	items := []attentionItem{team, own}
+	s.withAskSenders(ctx, items)
+	if pushTitle != "platform · deploy-bot asks" || cardSender(askFeedCardHTML(items[0], designNow)) != pushTitle {
+		t.Errorf("team: push %q, card %q", pushTitle, cardSender(askFeedCardHTML(items[0], designNow)))
+	}
+	if got := cardSender(askFeedCardHTML(items[1], designNow)); got != "deploy-bot asks" {
+		t.Errorf("CONTROL: the reader's own ask: %q", got)
 	}
 }
 

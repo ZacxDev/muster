@@ -321,7 +321,8 @@ card keeps its own card, led by what it asks to do.
 
 A question that is already one plain line is its own headline: nothing is
 behind **Read more**, and no summary is asked for. `MUSTER_ASK_HEADLINES=off`
-turns the summary off everywhere; `MUSTER_ASK_HEADLINE_MODEL` names its model
+turns the summary off everywhere, and so does `MUSTER_SUGGEST=off` (which
+stops all text going to OpenRouter for suggestions); `MUSTER_ASK_HEADLINE_MODEL` names its model
 ([configuration](configuration.md)).
 
 #### Reference cards

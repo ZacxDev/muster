@@ -47,14 +47,15 @@ import (
 // is asked for, and nothing is behind "Read more".
 // ---------------------------------------------------------------------------
 
-// maxSenderWhoRunes cuts an over-long asker's name in the sender line (push
-// title, Asks card, ask page): the name WRAPS on the card, so only a name past
-// this is cut, with "…".
+// maxSenderWhoRunes cuts an over-long asker's name in an ask's PUSH title
+// only (capSenderWho): a lock screen shows one line of it. On the Asks card
+// and the ask page the name is never cut — it wraps (operator decision).
 const maxSenderWhoRunes = 60
 
-// senderWho is w as the sender line names it: cut past maxSenderWhoRunes.
-func senderWho(w string) string {
-	if utf8.RuneCountInString(w) <= maxSenderWhoRunes {
+// capSenderWho is w as ask it's title names its asker: whole on a screen
+// (it.senderFull, askSenderTitle), else cut past maxSenderWhoRunes with "…".
+func capSenderWho(it attentionItem, w string) string {
+	if it.senderFull || utf8.RuneCountInString(w) <= maxSenderWhoRunes {
 		return w
 	}
 	return string([]rune(w)[:maxSenderWhoRunes-1]) + "…"
@@ -79,10 +80,13 @@ func pushTitleFor(n RouterNotification, codenameFirst bool, prefix string) strin
 	return textplain.TitleKeeping(n.Title, n.TitleKeep)
 }
 
-// askSenderTitle is ask it's sender line: its notification's title, exactly
-// (pushTitleFor over attentionNotification) — "Billing migration asks",
-// "Product officer (Acme) asks", "mango:1@atlas · Billing migration asks" for
-// an owner who put the codename first.
+// askSenderTitle is ask it's sender line: its notification's title as
+// goNotify sends it to this reader (pushTitleFor over attentionNotification,
+// with prefix the team's "<team> · " when the ask is a team's:
+// askSenderPrefix) — "Billing migration asks", "platform · Product officer
+// (Acme) asks", "mango:1@atlas · Billing migration asks" for an owner who put
+// the codename first. The asker's NAME IS NEVER CUT here (senderFull): the
+// card wraps it; only the push title caps it (capSenderWho).
 //
 // 🔴 ONE SUBSTITUTION, FOR THE TOP LAYER'S RULE (no tmux address on a
 // screen: TestNoTopLayerOfTheAsksSurfacesSpellsATmuxAddress). A window with
@@ -91,14 +95,15 @@ func pushTitleFor(n RouterNotification, codenameFirst bool, prefix string) strin
 // page call it by the window's own words instead (attentionTitle: "build
 // asks"), the address being the card's ⓘ. Every other sender — a named
 // session, an agent, an officer, muster, and every codename-first title the
-// owner chose — is the push's title, byte for byte.
-func askSenderTitle(it attentionItem, codenameFirst bool) string {
+// owner chose — is the push's title.
+func askSenderTitle(it attentionItem, codenameFirst bool, prefix string) string {
+	it.senderFull = true
 	n := attentionNotification(it, false)
 	if (!codenameFirst || n.CodenameTitle == "") && askSenderByWindowWords(it) {
 		name, _, _ := attentionTitle(it)
-		return senderWho(name) + askPushTitleSuffix
+		return prefix + name + askPushTitleSuffix
 	}
-	return pushTitleFor(n, codenameFirst, "")
+	return pushTitleFor(n, codenameFirst, prefix)
 }
 
 // askSenderByWindowWords reports whether ask it's sender line names its
@@ -162,10 +167,18 @@ func (s *Server) withAskSenders(ctx context.Context, items []attentionItem) {
 			first, read = s.notifyCodenameFirstOn(ctx, requestOwner(ctx)), true
 		}
 	}
+	prefixes := map[int64]string{}
 	for i := range items {
-		if askHeadlined(items[i]) {
-			items[i].sender = askSenderTitle(items[i], first)
+		if !askHeadlined(items[i]) {
+			continue
 		}
+		o := items[i].owner
+		p, ok := prefixes[o]
+		if !ok {
+			p = s.askSenderPrefix(ctx, o)
+			prefixes[o] = p
+		}
+		items[i].sender = askSenderTitle(items[i], first, p)
 	}
 }
 

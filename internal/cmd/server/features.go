@@ -85,7 +85,7 @@ func featureCatalog() []features.Feature {
 		{ID: features.SuggestedReplies, Name: "Suggested replies",
 			PlainName:   "Suggested replies",
 			OneLine:     "Up to three ready-made replies when a session waits for you; each person turns them on in Account.",
-			Description: "Up to three suggested replies when a Claude Code session hands back control. Off for each user until they turn them on in Account (with no database, until MUSTER_SUGGEST=on); needs an OpenRouter key.",
+			Description: "Up to three suggested replies when a Claude Code session hands back control, and a one-line summary of a long ask that came with no headline. Off for each user until they turn them on in Account (with no database, until MUSTER_SUGGEST=on); needs an OpenRouter key. MUSTER_SUGGEST=off turns both off; MUSTER_ASK_HEADLINES=off turns off the ask summaries alone.",
 			Enable:      []features.Var{v(envAgentOpenRouterKey, "OpenRouter key")},
 			// An ask's headline summary rides on the same per-person opt-in and
 			// key (internal/api ask_headline.go): its kill switch and model.

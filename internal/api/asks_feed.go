@@ -434,7 +434,7 @@ func askSenderOf(it attentionItem) string {
 	if it.sender != "" {
 		return it.sender
 	}
-	return askSenderTitle(it, false)
+	return askSenderTitle(it, false, "")
 }
 
 // askCardQuestionHTML is THE body of an ask's card — what it asks, or what a

@@ -712,7 +712,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The counts and the auto-pause survive a restart (migration 0049).
 		ext.Suggest.Usage = suggest.NewPGUsage(a.pool)
 	}
-	// An ask's headline summary (migration 0218; internal/api
+	// An ask's headline summary (migration 0220; internal/api
 	// ask_headline.go): the same per-owner OpenRouter key, its own (small)
 	// model, and only for an owner who turned suggested replies on — the
 	// question's text leaves muster for OpenRouter just as a suggestion's

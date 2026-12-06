@@ -427,6 +427,9 @@ type attentionItem struct {
 	// muster's summary of its question (attention.Ask's, migration 0218):
 	// askHeadline picks what the card, page and push show. Set by askItem.
 	headline, headlineSummary string
+	// senderFull: this item's ask title is drawn on a screen (askSenderTitle),
+	// so its asker's name is never cut (capSenderWho); a push's is.
+	senderFull bool
 	// sender is the ask's sender line as its reader's push would title it
 	// (askSenderTitle, with the reader's codename-first choice), set by the
 	// pages that draw cards (withAskSenders); "" draws askSenderTitle's
@@ -1224,8 +1227,11 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 	if it.Name != "" {
 		// The name is plain already (internal/sessionname): kept whole, so
 		// the push's own title rule does not plain it a second time — as the
-		// title names it (itemWho: cut past maxSenderWhoRunes).
-		keep = senderWho(it.Name)
+		// title names it (an ask's: capSenderWho).
+		keep = it.Name
+		if it.Kind == attentionKindAsk {
+			keep = capSenderWho(it, it.Name)
+		}
 	}
 	url := attentionOpenURL(it.Key)
 	if it.officerAsk {
@@ -1293,7 +1299,7 @@ func attentionPushTitle(it attentionItem) string {
 	case attentionKindQuestion:
 		return itemWho(it) + heldPushTitleSuffix
 	}
-	return itemWho(it) + askPushTitleSuffix
+	return capSenderWho(it, itemWho(it)) + askPushTitleSuffix
 }
 
 // stepUpPushText is step-up card c's push body before its cut: its why, its
@@ -1342,20 +1348,16 @@ func attentionCodenameTitle(it attentionItem) (title, keep string) {
 	case attentionKindQuestion:
 		return codenameTitle(it.human, heldPushTitleSuffix, it.at)
 	}
-	return codenameTitle(senderWho(it.human), askPushTitleSuffix, it.at)
+	return codenameTitle(capSenderWho(it, it.human), askPushTitleSuffix, it.at)
 }
 
 // itemWho is who an item's push title names: the session's stable name when it
 // has a human one (Name), else its Source.
-//
-// A name past maxSenderWhoRunes is cut (senderWho): the push title, the Asks
-// card's sender line and the ask page's heading are one text
-// (askSenderTitle).
 func itemWho(it attentionItem) string {
 	if it.Name != "" {
-		return senderWho(it.Name)
+		return it.Name
 	}
-	return senderWho(it.Source)
+	return it.Source
 }
 
 // noticePushTitleSuffix follows a notice's place in its notification title.

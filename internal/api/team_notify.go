@@ -92,7 +92,38 @@ func (s *Server) teamPushRecipients(ctx context.Context, owner int64, event stri
 			out = append(out, m)
 		}
 	}
-	return out, mirror.OneLine(t.Name, users.TeamNameMax) + teamPushPrefixSep
+	return out, teamPushPrefix(t.Name)
+}
+
+// teamPushPrefix is THE prefix a team's push title takes ("platform · "):
+// teamPushRecipients' for every push, and an ask's sender line's on the
+// Asks card and its page (askSenderPrefix), so the three read the same.
+func teamPushPrefix(name string) string {
+	return mirror.OneLine(name, users.TeamNameMax) + teamPushPrefixSep
+}
+
+// askSenderPrefix is the prefix ask owner's push title takes for its
+// recipients — "<team> · " for a team's, "" for a person's — read for an
+// Asks card or ask page (withAskSenders). "" when the read fails (logged): the
+// card then names the asker without its team.
+func (s *Server) askSenderPrefix(ctx context.Context, owner int64) string {
+	r, ok := s.ext.Users.(teamPushReader)
+	if !ok || owner <= 0 {
+		return ""
+	}
+	if _, person := s.personOwners.Load(owner); person {
+		return ""
+	}
+	t, err := r.TeamPushTargets(ctx, owner)
+	if err != nil {
+		s.logger.Printf("attention: read owner %d's team for an ask's sender line: %v", owner, err)
+		return ""
+	}
+	if !t.Team {
+		s.personOwners.Store(owner, struct{}{})
+		return ""
+	}
+	return teamPushPrefix(t.Name)
 }
 
 // teamAuditor is the users store's team-scoped audit writer
