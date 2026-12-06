@@ -397,6 +397,10 @@ func (s *Server) handleAccountTokenRevoke(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, accountTokensPath, http.StatusSeeOther)
 }
 
+// TokenApprovedForText is how the access keys page says a key was minted for
+// a machine's request approved on the owner's phone.
+func TokenApprovedForText(host string) string { return "Approved on your phone for " + host }
+
 // The scopes as the token page names them.
 const (
 	scopeLabelFull         = "Full access"
@@ -520,6 +524,13 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 <span class="break-all text-sm font-semibold text-fg">` + html.EscapeString(name) + `</span>
 <span class="text-xs text-fg2" data-token-scope="` + html.EscapeString(t.Scope) + `">` + scope + ` · ` + ui.PlainWhenHTML("made ", t.CreatedAt, now) + ` · ` + used + `</span>
 `)
+		if t.ApprovedFor != "" {
+			// How it was minted: a machine asked and the owner approved it on
+			// their phone (token_request.go), not this page.
+			b.WriteString(`<span class="text-xs text-fg2" data-token-approved-for="` + html.EscapeString(t.ApprovedFor) + `">` +
+				html.EscapeString(TokenApprovedForText(t.ApprovedFor)) + `</span>
+`)
+		}
 		if t.Revoked() {
 			b.WriteString(`<span class="text-xs font-semibold text-fg2">revoked</span>`)
 		} else {

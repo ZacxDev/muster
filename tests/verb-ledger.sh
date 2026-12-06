@@ -121,6 +121,8 @@ tenant remove
 tenant use
 token ls
 token revoke
+token request
+token collect
 whoami"
 
 # WANT_COUNT is pinned to the number the split SPECIFIES, not to `wc -l` of
@@ -149,7 +151,9 @@ whoami"
 # 60 -> 61: `page publish` (a page's next version from a script, docs/pages.md).
 # 61 -> 63: `job pause|resume` (pause a scheduled host job, docs/host-jobs.md).
 # 63 -> 64: `task attach` (add a file to a task with your own personal token).
-WANT_COUNT=64
+# 64 -> 66: `token request` and `token collect` (a narrow key a machine asks
+# for with its mirror token and the owner approves on their phone).
+WANT_COUNT=66
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

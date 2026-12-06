@@ -17,7 +17,7 @@ The verb set is pinned in two places:
 | an agent's own task | `agent task get`, `agent task comment`, `agent task status` |
 | agents | `agent ls`, `agent messages`, `agent resolve`, `agent rm` (remove an agent; a [host officer instance](officers-builtin.md#officers-in-the-compose-stack-host-sessions)'s left-over row needs no provisioner), `agent create` ([creating an agent without the chief](provisioner.md#creating-an-agent-without-the-chief)), `chief ask`, `chief replace` ([replacing the chief](chief.md#replacing-the-chief-on-another-kind)) |
 | browser flows | `flow enqueue`, `flow ls`, `flow status`, `flow cancel` |
-| credentials | `token ls`, `token revoke`, `whoami` |
+| credentials | `token ls`, `token revoke`, `whoami`, `token request --scope task-delivery [--name N] [--wait] [--save-env PATH] [--mirror-env PATH]` and `token collect <id> [--wait] [--save-env PATH]` (a narrow key this machine asks for and your phone approves: [below](#a-narrow-key-approved-on-your-phone)) |
 | session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session)) |
 | plugins | `plugins retry <message-id>` ([retry an unconfirmed message](plugins.md#retrying-an-unconfirmed-message)), `plugins deliver-to <plugin-id> officer:<id>` / `--clear` ([bind a plugin to an officer](plugins.md#a-plugin-bound-to-an-officer)) |
 | content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order). Both need `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused |
@@ -62,6 +62,38 @@ The usual credential is a **personal API token** (`mst_…`). Mint it in the
 browser at `/account/tokens`; it acts as you ([auth.md](auth.md)). Tokens cannot
 be minted from the CLI. `muster token ls` and `muster token revoke <id>` manage
 them, and `muster whoami` says who a credential acts as.
+
+### A narrow key approved on your phone
+
+A machine muster mirrors can ASK for one narrow key, which you approve on your
+paired phone instead of opening a browser
+([auth.md](auth.md#a-narrow-key-approved-on-your-phone)):
+
+```sh
+muster token request --scope task-delivery --wait --save-env ~/.config/muster/delivery.env
+```
+
+- **The credential is this machine's mirror token** (`mmt_…`): the configured
+  token when it is one, otherwise muster-mirror's own, read from its settings
+  file (`--mirror-env`, default `~/.config/muster-mirror/env`, the token in
+  `MUSTER_MIRROR_TOKEN`, the file `MUSTER_MIRROR_TOKEN_FILE` names, or `token`
+  beside it) and sent **only** to that file's `MUSTER_MIRROR_URL`. A personal
+  token or the shared hook token cannot request one (exit 3).
+- **Only `task-delivery`** can be requested: any other scope is refused (exit 2)
+  and asks you nothing.
+- **Nothing is minted until you confirm.** Your phone gets the card; without
+  `--wait` the command prints the request (`id`, and the `secret` that collects
+  it) and exits **13**. `token collect <id>` collects it later, the secret on
+  **stdin** (never an argument).
+- **With `--wait`** it polls (every 3 seconds, up to about 20 minutes), then
+  collects the key **once** and prints it on stdout as JSON (`{"token": …}`),
+  never on stderr. With `--save-env PATH` it writes `MUSTER_TOKEN=<key>` to
+  `PATH` (mode 0600; an existing file is narrowed to 0600 first) and prints only
+  where it went. (`--env-file` is the CLI's own config file, so the option has
+  another name.)
+- A refused, expired or already collected request, or too many requests, is
+  **exit 5**. The key shows on your access keys page as *Approved on your phone
+  for &lt;machine&gt;*; revoke it there.
 
 On the machine it installs the server on, `install.sh` writes
 `~/.muster/muster.env` (mode 600) with the local address and the server's

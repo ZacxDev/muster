@@ -575,8 +575,13 @@ var isolationClasses = map[string]routeClass{
 	// security; mirror_mcp_pg_test-style refusal walked in ask_media_mirror_pg_test.go).
 	"DELETE /mirror/ask-attachments/{id}": classMirrorHost,
 	"GET /mirror/host":                    classMirrorHost,
-	"GET /mirror/terminal":                classMirror,
-	"GET /mirror/terminal/ws":             classMirror,
+	// A machine's request for a narrow key and its collect (token_request.go):
+	// the request is in memory, keyed by the presenting mirror token and the
+	// requester's secret.
+	"POST /mirror/token-requests":              classMirrorHost,
+	"POST /mirror/token-requests/{id}/collect": classMirrorHost,
+	"GET /mirror/terminal":                     classMirror,
+	"GET /mirror/terminal/ws":                  classMirror,
 
 	// Browser flows (0012). The page and its forms are the session tier; the
 	// JSON API is a personal token only; the runner door is a runner token
@@ -2442,6 +2447,13 @@ var sideEffectControlled = map[string]string{
 	// host's take-back revokes its owner's upload, and another owner's host
 	// naming that id gets 404 and leaves it live.
 	"DELETE /mirror/ask-attachments/{id}": "needs a listed session: controlled in TestAMirroredSessionsFileGoesFromItsHostIntoTheUploadStoreAndItsAskShowsIt",
+	// A machine's key request's collect (token_request.go): the request lives
+	// in memory, keyed by the mirror token that filed it AND the requester's
+	// secret, which the walk never holds, so A's own call and the ghost's are
+	// both 404. Controlled in TestATokenRequestIsConfirmedOnThePhoneAndCollectedOnce:
+	// another machine's token of the same owner, and a wrong secret, get 404
+	// and mint nothing.
+	"POST /mirror/token-requests/{id}/collect": "needs the requester's secret: controlled in TestATokenRequestIsConfirmedOnThePhoneAndCollectedOnce",
 	// A page's author asset (page_assets.go). The upload route takes a page
 	// THE CALLER MADE (the host whose session is listed), which
 	// the walk's credentials are not; the read names an asset id a version of
