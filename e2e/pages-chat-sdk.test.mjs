@@ -22,7 +22,11 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, 'testdata', 'pages-chat-sdk.js'), 'utf8');
+const read = (f) => fs.readFileSync(path.join(here, 'testdata', f), 'utf8');
+const src = read('pages-chat-sdk.js');
+// The SDK of a script-free page with a field mic in every kind of box
+// (internal/pages TestTheFieldMicSDKFixtureIsCurrent): "Transcribe & send".
+const micSrc = read('pages-field-mic-sdk.js');
 
 // ---- a stub DOM: just enough of an element tree and selectors ------------
 const VOID = new Set(['input', 'br', 'img', 'meta', 'hr', 'source']);
@@ -37,6 +41,12 @@ class Element_ extends Node_ {
   }
   get tagName() { return this.tag.toUpperCase(); }
   get type() { return this.tag === 'button' ? (this.attrs.type ?? 'submit') : this.tag === 'textarea' ? 'textarea' : (this.attrs.type ?? 'text'); }
+  set type(v) { this.attrs.type = String(v); }
+  get parentNode() { return this.parent; }
+  get id() { return this.attrs.id ?? ''; }
+  get isConnected() { let e = this; while (e.parent) e = e.parent; return e.tag === 'main'; }
+  dispatchEvent() { return true; }
+  setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
   get name() { return this.attrs.name ?? ''; }
   get hidden() { return 'hidden' in this.attrs; }
   set hidden(v) { if (v) this.attrs.hidden = ''; else delete this.attrs.hidden; }
@@ -104,7 +114,7 @@ function parse(doc, html) {
 }
 
 // ---- the world: window, document, the shell's port, a clock -------------
-function world() {
+function world(script = src) {
   let now = 0;
   const timers = [];
   const listeners = { window: [], document: [] };
@@ -132,6 +142,7 @@ function world() {
     get _activeElement() { return this.active; },
     querySelector: (s) => (s === 'main.mp' ? main : main.querySelector(s)),
     querySelectorAll: (s) => main.querySelectorAll(s),
+    getElementById: (id) => main.querySelector(`[id="${id}"]`),
     createRange: () => ({ selectNodeContents() {}, createContextualFragment: (h) => parse(doc, h) }),
     createElement: (t) => new Element_(doc, t, {}),
     // a dispatch as the browser's: window's capture listeners, then the
@@ -146,6 +157,7 @@ function world() {
   Object.assign(win, {
     parent, Event: Event_, Promise, Blob: class {}, navigator: { platform: 'Linux' },
     setTimeout: (fn, ms) => { timers.push({ at: now + (ms | 0), fn }); return timers.length; },
+    setInterval: () => 0, clearInterval: () => {},
     requestAnimationFrame: (fn) => fn(),
   });
   // Reflect.apply on an Element getter: only tagName is read.
@@ -160,11 +172,12 @@ function world() {
   Object.defineProperty(NodeProto.prototype, 'parentNode', { get() { return this.parent; } });
   Document_.prototype.querySelectorAll = function (s) { return this.querySelectorAll(s); };
   const sandbox = {
-    window: win, document: doc, Reflect, Object, JSON, String, Array, Date: { now: () => now },
+    window: win, document: doc, Reflect, Object, JSON, String, Array, Number, Math, Date: { now: () => now },
+    setInterval: () => 0, clearInterval: () => {},
     MessagePort: MessagePort_, EventTarget: EventTarget_, Event: Event_, MessageEvent: MessageEvent_, Document: Document_,
     Element: ElementProto, Node: NodeProto, HTMLMediaElement: class { load() {} }, URL: { createObjectURL: () => 'blob:x' },
   };
-  vm.runInNewContext(src, sandbox);
+  vm.runInNewContext(script, sandbox);
   // the shell hands the frame its port: the SDK takes it, then shows the page
   for (const l of listeners.window) if (l.type === 'message') l.fn({ _source: parent, _ports: [port], _data: { muster: 1, op: 'port' } });
   const sec = main.querySelector('section[data-muster-kind="chat"]');
@@ -249,4 +262,139 @@ test('a refused send gives the buttons back at once (control)', () => {
   w.answer(m.id, false);
   assert.ok(w.buttons().every((b) => !b.disabled), 'a refused send held the buttons');
   assert.equal(w.sec.getAttribute('data-muster-decided'), null);
+});
+
+// ---- TRANSCRIBE & SEND (internal/pages field_dictate.go micSend) ----------
+// The shell's half is played by hand: it says {on:true}, then the recorder's
+// states and the transcript as fieldDictateShellJS hands them on.
+const SENDL = 'Transcribe & send';
+function micWorld() {
+  const w = world(micSrc);
+  const say = (d) => w.port.onmessage({ _data: { muster: 1, op: 'dictate', ...d } });
+  say({ on: true });
+  const sec = (id) => w.doc.querySelector(`section[data-muster-component="${id}"]`);
+  const toggles = () => w.sent.filter((m) => m.op === 'dictate' && m.toggle === true).length;
+  return {
+    ...w, say, sec, toggles,
+    mic: (id) => sec(id).querySelector('[data-muster-mic]'),
+    // a person's own tap on a mic (the SDK takes only a trusted click)
+    tap(el) { w.doc.dispatch('click', { isTrusted: true, _target: el, preventDefault() {} }); },
+    // a press of a submit button, as the browser makes it: the form's submit
+    // event with the button as its submitter
+    press(btn) { w.doc.dispatch('submit', { target: btn.closest('form'), submitter: btn, preventDefault() {} }); },
+  };
+}
+
+test('the mic fixture is the SDK with a field mic in every kind of box', () => {
+  assert.match(micSrc, /function dictate\(d\)\{/);
+  const w = micWorld();
+  for (const id of ['ana', 'notes', 'q1', 'ship']) assert.ok(w.mic(id), `no mic in ${id}`);
+});
+
+test("chat: while the note's mic records its Send reads Transcribe & send; pressed, it transcribes, then sends the note once with the transcript", () => {
+  const w = micWorld();
+  const send = w.sec('ana').querySelector('button[name="decision"][value="feedback"]');
+  assert.equal(send.textContent, 'Send feedback', "CONTROL: the chat's own submit_label");
+  w.toggle.click();
+  w.note.value = 'Ask her:';
+  w.tap(w.mic('ana'));
+  assert.equal(w.toggles(), 1, 'the tap started nothing');
+  w.say({ state: 'opening', note: '' });
+  assert.equal(send.textContent, 'Send feedback', 'relabelled before the recording started');
+  w.say({ state: 'recording', note: '' });
+  assert.equal(send.textContent, SENDL, 'Send was not relabelled while recording');
+  assert.equal(send.disabled, false);
+
+  w.press(send);
+  assert.equal(w.submits().length, 0, 'it sent before the transcript was in');
+  assert.equal(w.toggles(), 2, 'the press did not stop the recording');
+  assert.equal(send.disabled, true, 'Send is not held while transcribing');
+  w.press(send);
+  assert.equal(w.toggles(), 2, 'a second press stopped it twice');
+  w.say({ state: 'busy', note: '' });
+  assert.equal(send.textContent, SENDL);
+  w.say({ text: 'say the price first' });
+  assert.equal(w.submits().length, 0, 'it sent before the mic was idle');
+  w.say({ state: 'idle', note: '' });
+  assert.deepEqual(w.submits().map((m) => ({ component: m.component, data: m.data })),
+    [{ component: 'ana', data: { decision: 'feedback', feedback: 'Ask her: say the price first' } }]);
+  assert.deepEqual(w.doc.requested, ['button[value=feedback]'], 'it was not sent through the note\'s own Send');
+  assert.equal(send.textContent, 'Send feedback', "the chat's own label did not come back");
+});
+
+test('no transcript (silence, a failure): nothing is sent, the label and the button come back, the note says why', () => {
+  const w = micWorld();
+  const send = w.sec('ana').querySelector('button[name="decision"][value="feedback"]');
+  w.toggle.click();
+  w.note.value = 'draft';
+  w.tap(w.mic('ana'));
+  w.say({ state: 'recording', note: '' });
+  w.press(send);
+  w.say({ state: 'busy', note: '' });
+  w.say({ state: 'idle', note: 'Nothing was heard.' });
+  assert.equal(w.submits().length, 0, 'it sent without a transcript');
+  assert.deepEqual(w.doc.requested, []);
+  assert.equal(send.textContent, 'Send feedback');
+  assert.equal(send.disabled, false, 'Send stayed disabled');
+  assert.equal(w.note.value, 'draft');
+  assert.equal(w.sec('ana').querySelector('[data-muster-mic-note]').textContent, 'Nothing was heard.');
+});
+
+test("the mic's own second tap still only inserts, and gives Send its words back", () => {
+  const w = micWorld();
+  const send = w.sec('notes').querySelector('button[type="submit"]');
+  const ta = w.sec('notes').querySelector('textarea');
+  w.tap(w.mic('notes'));
+  w.say({ state: 'recording', note: '' });
+  assert.equal(send.textContent, SENDL);
+  w.tap(w.mic('notes'));
+  assert.equal(w.toggles(), 2);
+  w.say({ state: 'busy', note: '' });
+  assert.equal(send.textContent, 'Send', 'the label stayed after the mic itself stopped it');
+  w.say({ text: 'only inserted' });
+  w.say({ state: 'idle', note: '' });
+  assert.equal(ta.value, 'only inserted');
+  assert.equal(w.submits().length, 0, 'the mic sent');
+  assert.equal(send.disabled, false);
+});
+
+test("a form's and a question's own send button, by click and by Ctrl+Enter, send the fields with the transcript after the box's text", () => {
+  const w = micWorld();
+  const send = w.sec('notes').querySelector('button[type="submit"]');
+  w.tap(w.mic('notes'));
+  w.say({ state: 'recording', note: '' });
+  w.press(send);
+  w.say({ state: 'busy', note: '' });
+  w.say({ text: 'form words' });
+  w.say({ state: 'idle', note: '' });
+  assert.deepEqual(w.submits().map((m) => ({ component: m.component, data: m.data })), [{ component: 'notes', data: { fields: { why: 'form words' } } }]);
+  assert.equal(send.textContent, 'Send');
+
+  const v = micWorld();
+  const qs = v.sec('q1').querySelector('button[type="submit"]');
+  const qa = v.sec('q1').querySelector('textarea');
+  qa.value = 'first';
+  qa.setSelectionRange(0, 0); // the caret at the START: the transcript still goes after
+  v.tap(v.mic('q1'));
+  v.say({ state: 'recording', note: '' });
+  assert.equal(qs.textContent, SENDL);
+  v.ctrlEnter(qa);
+  assert.equal(v.submits().length, 0, 'Ctrl+Enter sent before the transcript was in');
+  assert.equal(v.toggles(), 2, 'Ctrl+Enter did not stop the recording');
+  v.say({ state: 'busy', note: '' });
+  v.say({ text: 'second' });
+  v.say({ state: 'idle', note: '' });
+  assert.deepEqual(v.submits().map((m) => m.data), [{ answer: 'first second' }]);
+  assert.equal(qs.textContent, 'Answer', "the question's own submit_label did not come back");
+});
+
+test("an approval's comment has no one send button: Approve and Decline keep their words and send as ever", () => {
+  const w = micWorld();
+  const approve = w.sec('ship').querySelector('button[value="approve"]');
+  w.tap(w.mic('ship'));
+  w.say({ state: 'recording', note: '' });
+  assert.deepEqual(w.sec('ship').querySelectorAll('button[type="submit"]').map((b) => b.textContent), ['Approve', 'Decline']);
+  w.press(approve);
+  assert.deepEqual(w.submits().map((m) => m.data), [{ decision: 'approve' }], 'Approve did not send as ever');
+  assert.equal(w.toggles(), 1, 'Approve stopped the recording');
 });

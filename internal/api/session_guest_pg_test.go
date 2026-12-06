@@ -3,11 +3,15 @@ package api
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/auth"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/sessionshare"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // FULL-ACCESS LINKS AND GUEST ACCOUNTS, end to end (session_guest.go): the
@@ -589,5 +594,108 @@ func TestAGrantSendIsAimedByTheWindowItsBodyNames(t *testing.T) {
 	}
 	if a, b := audits(f.grant.ID), audits(second.ID); a != 1 || b != 0 {
 		t.Errorf("audit rows after the query-named send: %d and %d; want still 1 and 0", a, b)
+	}
+}
+
+// pasteBackend is a shareBackend whose host takes typing into a session's
+// active pane, keeping each paste.
+type pasteBackend struct {
+	*shareBackend
+	pmu    sync.Mutex
+	pastes []string
+}
+
+func (b *pasteBackend) ActivePane(context.Context, string) (string, bool) { return "%9", true }
+
+func (b *pasteBackend) PastePane(_ context.Context, _, text string) error {
+	b.pmu.Lock()
+	defer b.pmu.Unlock()
+	b.pastes = append(b.pastes, text)
+	return nil
+}
+
+func (b *pasteBackend) pasted() []string {
+	b.pmu.Lock()
+	defer b.pmu.Unlock()
+	return append([]string(nil), b.pastes...)
+}
+
+// TestAGuestsSendComesBackToTheirSharedSession: on an -interactive host that
+// takes the paste, a guest's send the browser submitted (no script) is
+// delivered and redirected to the page of the shared session they typed from
+// — a page a guest is served (guestRoutes) — and the plain confirm page's Back
+// link points there too. Before this both pointed at /mirror/terminal, which
+// is 404 to a guest (refuseGuestElsewhere). CONTROL: the owner's same send
+// comes back to her Terminal with notice=sent, and her confirm page's Back
+// link is that Terminal.
+func TestAGuestsSendComesBackToTheirSharedSession(t *testing.T) {
+	f := newGuestFixWith(t, true)
+	w := f.w
+	session := "typed" + w.suffix
+	pb := &pasteBackend{shareBackend: &shareBackend{sessions: []string{session}, server: fixtureTmuxServer}}
+	f.connectHost(t, w.a.uid, "build-02", pb, func() bool { return f.svc.Hub().Online(w.a.uid, "build-02", session) })
+	l, err := f.store.Create(ownerCtx(w.a.uid), sessionshare.Target{Host: "build-02", Session: session, TmuxServer: fixtureTmuxServer}, sessionshare.KindFull, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := f.store.Redeem(context.Background(), l.Token, f.guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.FormatInt(w.a.uid, 10)
+	navSend := func(uid int64, query, text string) *httptest.ResponseRecorder {
+		body := url.Values{"host": {"build-02"}, "session": {session}, "text": {text}, "nonce": {newSendNonce()}}
+		r := httptest.NewRequest("POST", ui.MirrorTerminalSendPath+query, strings.NewReader(body.Encode()))
+		r.Host = "muster.test"
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("Origin", "http://muster.test")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		r.Header.Set(isoUserHeader, strconv.FormatInt(uid, 10))
+		rec := httptest.NewRecorder()
+		w.h.ServeHTTP(rec, r)
+		return rec
+	}
+	backLink := regexp.MustCompile(`id="stepup-cancel" href="([^"]*)"`)
+	confirmBack := func(uid int64, query string) string {
+		t.Helper()
+		form := url.Values{"kind": {"terminal"}, "host": {"build-02"}, "session": {session}, "text": {"confirmed"}, "password": {"not the password"}}
+		rec := w.do(w.h, "POST", "/mirror/confirm-send"+query, form.Encode(), cred{sessionUser: uid})
+		m := backLink.FindStringSubmatch(rec.Body.String())
+		if rec.Code != http.StatusOK || m == nil {
+			t.Fatalf("user %d's confirm page: %d, Back link found %v\n%s", uid, rec.Code, m != nil, truncate(rec.Body.String(), 300))
+		}
+		return html.UnescapeString(m[1])
+	}
+	guestPage := sharedSessionPath(grant.ID)
+	reachable := func(what, loc string) {
+		t.Helper()
+		if loc != guestPage {
+			t.Errorf("%s: %q; want the shared session's page %s", what, loc, guestPage)
+		}
+		if rec := w.do(w.h, "GET", loc, "", cred{sessionUser: f.guest}); rec.Code != http.StatusOK {
+			t.Errorf("%s: the guest's GET %s: %d; want 200 (a page the guest is served)", what, loc, rec.Code)
+		}
+	}
+
+	rec := navSend(f.guest, "?owner="+owner, "from the guest")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the guest's browser-submitted send: %d %q; want 303", rec.Code, truncate(rec.Body.String(), 300))
+	}
+	if got := pb.pasted(); !slices.Equal(got, []string{"from the guest"}) {
+		t.Fatalf("pasted after the guest's send: %q; want the guest's message", got)
+	}
+	reachable("the guest's redirect after a send", rec.Header().Get("Location"))
+	reachable("the guest's confirm page's Back link", confirmBack(f.guest, "?owner="+owner))
+
+	// CONTROL: the owner, on her own host — unchanged.
+	term := ui.MirrorTerminalPath("build-02", session)
+	if rec := navSend(w.a.uid, "", "from the owner"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != term+"&notice=sent" {
+		t.Errorf("CONTROL: the owner's send: %d → %q; want 303 → %s&notice=sent", rec.Code, rec.Header().Get("Location"), term)
+	}
+	if back := confirmBack(w.a.uid, ""); back != term {
+		t.Errorf("CONTROL: the owner's confirm page's Back link: %q; want %s", back, term)
 	}
 }

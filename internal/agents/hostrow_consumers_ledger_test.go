@@ -67,8 +67,10 @@ var hostRowConsumers = map[string]string{
 	// Provisioned); turnChief hands it on only with MUSTER_CHIEF_RUNTIME=host,
 	// to a paste into its window (hostChiefTurn), never to a gateway or a
 	// provisioner (TestTurnChiefIsTheHostChiefOnlyWithTheOptIn).
-	"internal/api/chief_host.go:ensureHostChiefRow": "reads: the chief by name (moved only from a host whose chief is not up), and the labelled-chief shadow check",
-	"internal/api/chief_agent.go:resolveOwnChief":   "reads: the owner's chief by label, host row included; chiefAgent skips it (Provisioned → ErrChiefOnHost), turnChief hands it only to hostChiefTurn",
+	"internal/api/chief_host.go:ensureHostChiefRow":        "reads: the chief by name (moved only from a host whose chief is not up), and the labelled-chief shadow check",
+	"internal/api/chief_host_move.go:moveChiefToHost":      "reads: the chief by name; only a provisioned row is moved (a host row is handed back to ensureHostChiefRow)",
+	"internal/api/chief_host_move.go:ownersContainerChief": "skips: the owner's chief row only when it is provisioned (in a container)",
+	"internal/api/chief_agent.go:resolveOwnChief":          "reads: the owner's chief by label, host row included; chiefAgent skips it (Provisioned → ErrChiefOnHost), turnChief hands it only to hostChiefTurn",
 	// READS: lookups that cannot select a host row, or read it harmlessly.
 	"internal/api/agent_outcome.go:outcomeIsChief":        "reads: the chief by name; a host chief's row is the chief too, rightly",
 	"internal/api/agent_outcome.go:outcomeTaskDone":       "reads: agents on a task; a host row has no note",

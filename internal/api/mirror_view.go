@@ -539,13 +539,48 @@ func mirrorSendKind(target mirror.PasteTarget) string {
 	return mirrorSendKindTerm
 }
 
-// mirrorSendPage is the view a send to e at target came from: where the
-// browser is sent back to.
-func mirrorSendPage(e mirror.SessionView, target mirror.PasteTarget) string {
-	if target == mirror.PasteClaude {
-		return mirrorRef(e).ViewPath()
+// mirrorSendPage is where the browser is sent back to after a send to e at
+// target (window as the request named it, "" for the session's active one),
+// carrying notice ("" for none): the view the send came from.
+//
+// 🔴 NOT FOR A GUEST: a guest reaches none of the mirror's pages (guestRoutes;
+// refuseGuestElsewhere answers them 404), so theirs is the page of the shared
+// session they typed from (sharedSessionPath of the grant on that window), or
+// their shared sessions when no such grant is found. That page shows no
+// notice, so a guest's carries none. EVERY back link and redirect of a send
+// goes through here.
+func (s *Server) mirrorSendPage(ctx context.Context, e mirror.SessionView, window string, target mirror.PasteTarget, notice string) string {
+	if p, _ := authz.From(ctx); p.Guest {
+		return s.guestSendPage(ctx, e, window)
 	}
-	return mirrorRef(e).TerminalPath()
+	path := mirrorRef(e).TerminalPath()
+	if target == mirror.PasteClaude {
+		path = mirrorRef(e).ViewPath()
+	}
+	if notice == "" {
+		return path
+	}
+	return withNotice(path, notice)
+}
+
+// guestSendPage is a guest's mirrorSendPage: the shared session page of their
+// grant on e's owner's host, session and window (matched as mirrorGrantGate
+// matches it), else their shared sessions.
+func (s *Server) guestSendPage(ctx context.Context, e mirror.SessionView, window string) string {
+	if s.ext.SessionShares == nil {
+		return sharedPath
+	}
+	grants, err := s.ext.SessionShares.MyGrantsOn(ctx, e.Owner)
+	if err != nil {
+		s.logger.Printf("session share: read a guest's grants for a send's way back: %v", err)
+		return sharedPath
+	}
+	for _, g := range grants {
+		if g.Host == e.Host && g.Session == e.Session && g.Window == window {
+			return sharedSessionPath(g.ID)
+		}
+	}
+	return sharedPath
 }
 
 // mirrorPending is one send as it arrived.
@@ -572,7 +607,7 @@ type mirrorPending struct {
 // notice code.
 func (s *Server) mirrorRefuse(w http.ResponseWriter, r *http.Request, p mirrorPending, status int, msg, notice string) {
 	if p.nav {
-		http.Redirect(w, r, withNotice(mirrorSendPage(p.e, p.target), notice), http.StatusSeeOther)
+		http.Redirect(w, r, s.mirrorSendPage(r.Context(), p.e, p.window, p.target, notice), http.StatusSeeOther)
 		return
 	}
 	http.Error(w, msg, status)
@@ -590,7 +625,7 @@ func (s *Server) mirrorStepUpPage(ctx context.Context, w http.ResponseWriter, p 
 	// The team (owner=) rides the action's query: only the query aims a
 	// request at a team window (mirrorTeamGate).
 	if err := ui.StepUpFormPage(ui.StepUpFormView{Action: ownerQuery(mirrorConfirmSendPath, p.e.Owner), Fields: fields,
-		BackHref: mirrorSendPage(p.e, p.target), Window: stepup.WindowText(), Error: problem, Brand: s.uiBrand(ctx)}).Render(w); err != nil {
+		BackHref: s.mirrorSendPage(ctx, p.e, p.window, p.target, ""), Window: stepup.WindowText(), Error: problem, Brand: s.uiBrand(ctx)}).Render(w); err != nil {
 		s.logger.Printf("mirror: render confirm page: %v", err)
 	}
 }
@@ -757,7 +792,7 @@ func (s *Server) mirrorSendAgain(w http.ResponseWriter, r *http.Request, target 
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, withNotice(mirrorSendPage(e, target), noticeAgain), http.StatusSeeOther)
+	http.Redirect(w, r, s.mirrorSendPage(r.Context(), e, q.Get("window"), target, noticeAgain), http.StatusSeeOther)
 }
 
 // mirrorDeliver pastes p's text and answers. ctx carries the sign-in time the
@@ -770,7 +805,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	sent := func() {
 		if p.nav {
-			http.Redirect(w, r, withNotice(mirrorSendPage(p.e, p.target), noticeSent), http.StatusSeeOther)
+			http.Redirect(w, r, s.mirrorSendPage(r.Context(), p.e, p.window, p.target, noticeSent), http.StatusSeeOther)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -793,7 +828,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 			return
 		}
 		if errors.Is(err, errUnconfirmedRepeat) && p.nav {
-			s.heldRefusal(r.Context(), w, true, ownerQuery(mirrorSendPath(p.target), p.e.Owner), mirrorSendFields(p, newSendNonce()), p.text, "Send again", mirrorSendPage(p.e, p.target))
+			s.heldRefusal(r.Context(), w, true, ownerQuery(mirrorSendPath(p.target), p.e.Owner), mirrorSendFields(p, newSendNonce()), p.text, "Send again", s.mirrorSendPage(r.Context(), p.e, p.window, p.target, ""))
 			return
 		}
 		// msg is what the composer's script shows inline: a case's own words,

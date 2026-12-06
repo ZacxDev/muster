@@ -224,7 +224,7 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 		if hostBlock != "" {
 			return head + hostNotice + hostBlock + `</section>`
 		}
-		return head + chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
+		return head + s.chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
 	}
 	notice := ""
 	switch r.URL.Query().Get("chief") {
@@ -248,6 +248,14 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	case "stopfailed":
 		notice = `<p role="alert" class="text-sm font-semibold text-fg">The chief is off and gets no work, but its pod could not be stopped. Turn it off again to retry.</p>
 `
+	case "hostoff":
+		notice = `<p role="alert" class="text-sm font-semibold text-fg">Nothing was changed: your chief is set up on a machine this install no longer runs it on.</p>
+`
+	}
+	// A chief left on a machine by an install that no longer offers the chief
+	// on a host (three components PR 5c): said plainly, with the way back.
+	if chief, has := primaryChief(ownedBy(list, owner)); has && !chief.Provisioned() && !s.hostChiefOn() {
+		return head + notice + state("hostoff", html.EscapeString(ChiefHostOffState(chief.RunsOnHost))) + `</section>`
 	}
 	on, err := s.chiefOn(ctx, owner, list)
 	if err != nil {
@@ -343,6 +351,14 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch {
+	case on && has && !chief.Provisioned() && !s.hostChiefOn():
+		// 🔴 A CHIEF LEFT ON A MACHINE BY AN INSTALL THAT NO LONGER OFFERS IT
+		// (MUSTER_CHIEF_RUNTIME unset or none beside a provisioner, three
+		// components PR 5c): its row is no instance's and no window's chief, so
+		// "on" would save a switch over nothing. Refused, saying the way out
+		// (replace it: a pod chief here), and nothing is stored.
+		back("hostoff")
+		return
 	case on && !has:
 		// chiefToggleAvailable already said a provisioner exists when there is
 		// no chief; checked here too, at the call that needs it.

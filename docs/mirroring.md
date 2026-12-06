@@ -2225,9 +2225,19 @@ MUSTER_MIRROR_AGENT_SPAWN_REPOS=acme-org/widgets
   agent's `$TMUX` names that server: its MCP calls (`agent_report_done`,
   `chief_ask`, …) are answered by the tenant mirror's `-mcp-listen` endpoint
   (every other mirror's endpoint gives a session from another tmux server no
-  tools), and its `AskUserQuestion` hook picks the tenant's hook record. Claude
-  Code needs that tenant's MCP server registered, as for any session on the
-  tenant's server.
+  tools), and its `AskUserQuestion` hook picks the tenant's hook record. **The
+  tenant mirror starts it with its own endpoint:** with the tenant unit's
+  `-mcp-listen` up, every Claude Code it spawns (an agent, an officer, the
+  chief) is started with `--mcp-config` naming `muster` at THAT endpoint, its
+  headers carrying `${TMUX_PANE}` and `${TMUX}` and the bearer from the
+  tenant's own secret, which reaches the process as `MUSTER_SPAWN_MCP_SECRET`
+  (read from a 0600 file the window's wrapper deletes, never an argument).
+  Claude Code then uses it instead of the user-level `muster` entry (which names
+  the default mirror's endpoint), and keeps the user's other MCP servers. Give
+  the tenant unit its own `-mcp-listen` port; without one, a spawned agent there
+  has only what Claude Code's own configuration gives it. A session you start
+  yourself on the tenant's server still needs that tenant's endpoint
+  registered, as before.
 - Worktrees, branches and prompt files carry the tenant's namespace:
   `<agent-spawn-dir>/tenant-<tenant>/<owner>__<repo>/<dispatch>` on
   `muster/tenant-<tenant>-<dispatch>-<slug>` (an `-S` server's namespace is a
@@ -2513,7 +2523,11 @@ link stops working; the Share page says so when you pick it. They type with
 their own "Confirm it's you", only into this window, only while its computer
 runs `muster-mirror -interactive`, and never through the send queue; they can
 also answer the questions this window's conversation asks you. Nothing else of
-yours is open to them.
+yours is open to them. A guest account made for your links does not outlive
+them: about an hour after the last link it held stops working, muster removes
+it (its sign-in and email go; your history of what they did stays), and you
+get a line in your audit log saying so. An account a person already had is
+never removed this way.
 
 What a link is as a credential, and the limits on it, are in
 [auth.md](auth.md#sharing-one-session) (and [full-access

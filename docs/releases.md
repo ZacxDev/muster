@@ -43,6 +43,7 @@ Every other asset, once per release:
 |---|---|
 | `docker-compose.yml` | the server, its default image this release ([quickstart-local.md](quickstart-local.md)) |
 | `env.example` | its settings, `MUSTER_VERSION` set to this release (save it as `.env`) |
+| `chief-container.yml` | the chief-container add-on, its default image this release (save it as `addons/chief-container.yml` beside `docker-compose.yml`; [chief.md](chief.md#on-the-docker-compose-install)) |
 | `install.sh` | the one-line installer, this release stamped in |
 | `INSTALL.md` | the agent install guide, this release stamped in |
 | `muster-<version>.tgz` | the Helm chart ([kubernetes.md](kubernetes.md)) |

@@ -681,15 +681,18 @@ jobs:
       # script, e2e/testdata/pages-chat-sdk.js, kept current by internal/pages
       # TestTheChatSDKFixtureIsCurrent): Ctrl+Enter in its feedback note sends
       # the feedback, never Approve, and its buttons hold for the landing
-      # window after a send is answered. Node only, < 1 s.
+      # window after a send is answered. And, on e2e/testdata/pages-field-mic-sdk.js
+      # (TestTheFieldMicSDKFixtureIsCurrent), a box's "Transcribe & send":
+      # it sends once, only with a transcript. Node only, < 1 s.
       - name: a page's chat sends the note's feedback and holds after a send
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/pages-chat-sdk.test.mjs
       # A page's field microphone, the shell's half (the rendered script,
       # e2e/testdata/pages-field-mic-shell.js, kept current by internal/pages
       # TestTheFieldMicShellFixtureIsCurrent): only exactly {toggle:true}
-      # presses the recorder; state, note and transcript go back. Node only,
-      # < 1 s.
+      # presses the recorder; state, note and transcript go back. And the
+      # Feedback panel's "Transcribe & send" (e2e/testdata/pages-feedback-shell.js,
+      # TestTheFeedbackShellFixtureIsCurrent). Node only, < 1 s.
       - name: a page's field mic takes only its toggle
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/pages-field-mic-shell.test.mjs
@@ -1543,8 +1546,10 @@ jobs:
           tests/compose-default-test.sh
           scripts/check-compose-default.sh --images | tee /tmp/compose-default.log
           test "$(grep -c '^ok   ghcr.io/.*:.* exists$' /tmp/compose-default.log)" = 3
-          scripts/stamp-compose-version.sh 0.0.1 < deploy/docker-compose.yml > /tmp/never-released.yml
-          if CHECK_COMPOSE_FILE=/tmp/never-released.yml scripts/check-compose-default.sh --images-only 2> /tmp/never.err; then
+          mkdir -p /tmp/never-released/addons
+          scripts/stamp-compose-version.sh 0.0.1 < deploy/docker-compose.yml > /tmp/never-released/docker-compose.yml
+          scripts/stamp-compose-version.sh 0.0.1 < deploy/addons/chief-container.yml > /tmp/never-released/addons/chief-container.yml
+          if CHECK_COMPOSE_FILE=/tmp/never-released/docker-compose.yml scripts/check-compose-default.sh --images-only 2> /tmp/never.err; then
             echo "negative control FAILED: images at 0.0.1 (never released) were reported present"; exit 1
           fi
           test "$(grep -c 'does not exist' /tmp/never.err)" = 3
