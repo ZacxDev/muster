@@ -164,7 +164,7 @@ func (f flowsPage) do(method, path string, form url.Values, uid int64) *httptest
 	return rec
 }
 
-// flowsSection is the page's own section (the shell's chrome is not this
+// flowsSection is the page's own markup (the shell's chrome is not this
 // page's to pin).
 func flowsSection(t *testing.T, body string) string {
 	t.Helper()
@@ -172,12 +172,14 @@ func flowsSection(t *testing.T, body string) string {
 	if i < 0 {
 		t.Fatalf("no flows page in the response: %.400s", body)
 	}
-	start := strings.LastIndex(body[:i], "<section")
-	end := strings.Index(body[start:], "</section>")
+	// The page is its cards' wrapper (a <div>), closed after its way back.
+	start := strings.LastIndex(body[:i], "<div")
+	const foot = "Back to muster</a>\n</div>"
+	end := strings.Index(body[start:], foot)
 	if end < 0 {
-		t.Fatal("the flows page section is not closed")
+		t.Fatal("the flows page is not closed")
 	}
-	return body[start : start+end+len("</section>")]
+	return body[start : start+end+len(foot)]
 }
 
 func topLayer(t *testing.T, markup string) []string {

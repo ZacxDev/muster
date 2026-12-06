@@ -158,6 +158,15 @@ var uiExempt = map[string]exemption{
 	// label validated at mint, drawn by the sidebar and searched by the palette.
 	"nav_pages.go navPageLink p.Label":        {3, whyStatic + "; or " + whyAppLabel},
 	"palette.go palettePagesTemplate p.Label": {1, whyStatic + "; or " + whyAppLabel},
+	// The settings registry (settings.go): every title and description is a
+	// fixed string in settingsRegistry, drawn by the tiles and searched by
+	// the palette — never author text.
+	"palette.go palettePagesTemplate p.Title":       {1, whyStatic},
+	"palette.go palettePagesTemplate p.Description": {1, whyStatic},
+	"settings.go SettingsTileNode t.Title":          {2, whyStatic},
+	"settings.go SettingsTileNode t.Description":    {2, whyStatic},
+	"settings.go tileOf p.Title":                    {1, whyStatic},
+	"settings.go tileOf p.Description":              {1, whyStatic},
 	"mirror_ask.go askForm o.Description":     {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.

@@ -169,7 +169,7 @@ const CredentialsTitle = "Your AI accounts"
 
 func (s *Server) renderCredentials(w http.ResponseWriter, r *http.Request, code int, notice, problem string) {
 	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-4" data-credentials-page>`)
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-credentials-page><div class="` + ui.NavCardGridClass + `">`)
 	b.WriteString(`<section ` + credCard + `><h1 class="text-balance text-base font-semibold text-fg">` + CredentialsTitle + `</h1>`)
 	if notice != "" {
 		b.WriteString(`<p role="status" class="text-sm text-fg">` + html.EscapeString(notice) + `</p>`)
@@ -196,7 +196,7 @@ func (s *Server) renderCredentials(w http.ResponseWriter, r *http.Request, code 
 		s.writeCredentialSections(&b, r)
 	}
 	s.writeCCUsageSection(&b, r)
-	b.WriteString(`<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
+	b.WriteString(`</div><a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
 	s.writeNavDocument(w, r, code, CredentialsTitle, ui.NavAccount, true, b.String())
 }
 

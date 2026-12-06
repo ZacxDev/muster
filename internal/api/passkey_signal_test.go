@@ -158,7 +158,7 @@ func TestTheAccountPageAlwaysLinksPasskeysInGoTrueMode(t *testing.T) {
 		}
 		page := do(w.edge, "GET", "/account", nil, w.asAdmin())
 		l := elementsByID(t, page.Body.String(), "account-passkeys")
-		if page.Code != 200 || len(l) != 1 || l[0].Data != "a" || attrVal(l[0], "href") != accountPasskeysPath || nodeText(l[0]) != "Passkeys" {
+		if page.Code != 200 || len(l) != 1 || l[0].Data != "a" || attrVal(l[0], "href") != accountPasskeysPath || attrVal(l[0], "aria-labelledby") != "account-passkeys-title" || !strings.HasPrefix(strings.TrimSpace(nodeText(l[0])), "Passkeys") {
 			t.Fatalf("passkeys %s: %d, the link %v", name, page.Code, l)
 		}
 		// CONTROL: muster believes passkeys are off where they are, or failing.

@@ -1214,7 +1214,7 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<ul class="` + ui.AsksFeedClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
+	b.WriteString(`<ul class="` + ui.AsksFeedGridClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
 `)
 	if err != nil {
 		b.WriteString(ui.AsksEmptyHTML(` data-asks-empty="episodes-error" data-attention-episodes-error`, "", "", "The stalled and waiting sessions could not be read.", "") + "\n")

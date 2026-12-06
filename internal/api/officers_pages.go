@@ -578,7 +578,7 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(emptyTeamsHTML(empty))
 	b.WriteString(s.runtimeAvailability(ctx, p.UserID, "officers-runtimes"))
-	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`, navWide)
+	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, navCards(b.String(), ""))
 }
 
 // emptyTeamsHTML is the one card for the teams with no officers yet (only a
@@ -1488,7 +1488,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	if !fp.edit {
 		b.WriteString(wizardScript)
 	}
-	s.writeNavDocument(w, r, code, title, ui.NavOfficers, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, title, ui.NavOfficers, false, navCards(b.String(), ""))
 }
 
 // hostRiskLine is what a host officer is, in one sentence (docs/officers-builtin.md
@@ -2421,7 +2421,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		// The same dialog for a raise of the daily limit alone.
 		page.WriteString(s.stepUpFormsHTML(r, DailyLimitStepUpWhy()))
 	}
-	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`, navFull)
+	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`)
 }
 
 // truncateRunes is v cut to n runes, with an ellipsis when cut.

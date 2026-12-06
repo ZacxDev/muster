@@ -190,7 +190,7 @@ func TestTheFeaturesPageRendersEachRowWithItsState(t *testing.T) {
 	}
 	// The Account page links here.
 	acct := sessionGet(h, s, "/account", true).Body.String()
-	if !strings.Contains(acct, `href="`+FeaturesPagePath+`" id="account-features"`) {
+	if !strings.Contains(acct, `id="account-features" href="`+FeaturesPagePath+`"`) {
 		t.Error("the Account page does not link to the Features page")
 	}
 }

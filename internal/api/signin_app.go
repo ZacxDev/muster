@@ -645,7 +645,7 @@ func (s *Server) handleAppSignInDecide(w http.ResponseWriter, r *http.Request) {
 		s.writeNavDocument(w, r, code, heading, "", true, `<section id="qr-signin-phone" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">`+html.EscapeString(heading)+`</h1>
 <p class="text-sm text-fg2" id="qr-signin-phone-result" role="status">`+html.EscapeString(body)+`</p>
-</section>`)
+</section>`, navNarrow)
 	}
 	// 🔴 A KNOWN DEVICE ONLY: a browser that proved a credential here before
 	// (known_device.go). A session alone — a copied cookie, or a browser this
@@ -693,7 +693,7 @@ func (s *Server) handleAppSignInDecide(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeNavDocument(w, r, http.StatusOK, "Approve a sign-in", "", true,
-			appSignInDetailsHTML(req, code, ip, "")+s.stepUpFormsHTML(r, appSignInStepUpWhy()))
+			appSignInDetailsHTML(req, code, ip, "")+s.stepUpFormsHTML(r, appSignInStepUpWhy()), navNarrow)
 	case "approve", "deny":
 		// 🔴 AN APPROVAL NEEDS A FRESH SIGN-IN. The session it issues is fresh
 		// for the whole step-up window, so a stale one approving (a laptop left
@@ -712,7 +712,7 @@ func (s *Server) handleAppSignInDecide(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.writeNavDocument(w, r, http.StatusForbidden, "Approve a sign-in", "", true,
-				appSignInDetailsHTML(req, code, ip, AppSignInStale)+s.stepUpFormsHTML(r, appSignInStepUpWhy()))
+				appSignInDetailsHTML(req, code, ip, AppSignInStale)+s.stepUpFormsHTML(r, appSignInStepUpWhy()), navNarrow)
 			return
 		}
 		// The approving session's sign-in time is recorded with the approval,

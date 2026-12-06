@@ -25,8 +25,8 @@ func TestTheAsksPageIsACardFeedWithItsCountAndScript(t *testing.T) {
 		`<section class="flex flex-col gap-3" data-testid="attention-page">`,
 		// The ask and the fixture's waiting window; the search box ends the row.
 		`>Asks</h1>` + ui.AsksOpenCountHTML(2) + ui.AsksSearchFormHTML("/attention", "") + `</div>`,
-		`<ul id="attention-items" class="` + ui.AsksFeedClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
-		`<ul id="attention-answered" class="` + ui.AsksFeedClass + `" data-testid="attention-answered" data-asks-feed>`,
+		`<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
+		`<ul id="attention-answered" class="` + ui.AsksFeedGridClass + `" data-testid="attention-answered" data-asks-feed>`,
 		`<template id="asks-empty-tpl">` + ui.AsksAllClearHTML + `</template>`,
 		// A question carries no kind badge (the default card); the waiting
 		// window does.

@@ -497,7 +497,7 @@ func (s *Server) clearPushDeviceCookie(w http.ResponseWriter, r *http.Request) {
 // the caller's devices (row-level security), "send test", remove.
 func (s *Server) accountNotificationsSection(r *http.Request) string {
 	var b strings.Builder
-	b.WriteString(`<section id="notifications" data-testid="push-devices" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section id="notifications" data-testid="push-devices" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Notifications</h2>
 `)
 	b.WriteString(s.accountNotifyTmuxForm(r))
