@@ -139,10 +139,15 @@ func (f *chiefReplyFixture) send(t *testing.T, sess agents.ChatSession, text str
 	f.srv.WaitForPushes()
 }
 
+// post sends text into sess as the chat page's form does: the session in the
+// form BODY (its hidden input) as well as the action's query. handleAgentSend
+// reads only the body (PostFormValue); with the query alone the turn went to
+// the chief's most recently updated chat, which is sess only by luck of timing.
 func (f *chiefReplyFixture) post(t *testing.T, sess agents.ChatSession, text string) {
 	t.Helper()
-	rd, hdr := form(url.Values{"text": {text}, "nonce": {"cr-nonce-" + strconv.FormatInt(time.Now().UnixNano(), 36)}})
-	if w := f.call(t, http.MethodPost, ui.AgentSendPath(f.chief.Name)+"?session="+strconv.FormatInt(sess.ID, 10), rd, merge(f.operator(), hdr)); w.Code != http.StatusNoContent {
+	id := strconv.FormatInt(sess.ID, 10)
+	rd, hdr := form(url.Values{"text": {text}, "session": {id}, "nonce": {"cr-nonce-" + strconv.FormatInt(time.Now().UnixNano(), 36)}})
+	if w := f.call(t, http.MethodPost, ui.AgentSendPath(f.chief.Name)+"?session="+id, rd, merge(f.operator(), hdr)); w.Code != http.StatusNoContent {
 		t.Fatalf("the send: %d %s", w.Code, w.Body)
 	}
 }
@@ -245,6 +250,14 @@ func TestAHiddenTabIsAway(t *testing.T) {
 
 	// A page on another chat: this one is still away, and its push opens it.
 	side := f.newChat(t)
+	// The chat on screen is the chief's most recently updated one, as it is
+	// when the previous turn's late session touch (AddChatMessage's UPDATE,
+	// after the reply row this test waits for) lands after side was created:
+	// the send must reach side by its id, not by being the newest chat.
+	if _, err := f.pool.Exec(authz.System(context.Background()),
+		`UPDATE chat_sessions SET updated_at = now() + interval '1 hour' WHERE id = $1`, f.sess.ID); err != nil {
+		t.Fatal(err)
+	}
 	f.presence(t, f.sess, "tab-d", true)
 	f.send(t, side, "in the side chat")
 	got := f.replyPushes()
