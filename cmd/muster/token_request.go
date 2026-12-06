@@ -39,7 +39,7 @@ const (
 	tokenRequestsRoute = "/mirror/token-requests"
 	tokenCollectRoute  = "/mirror/token-requests/{id}/collect"
 	// mirrorTokenPrefix is a mirror host token's prefix (mirror.TokenPrefix;
-	// TestTheMirrorTokenPrefixMatchesTheServer pins the two).
+	// TestTheTokenRequestSpellingsMatchTheServer pins the two).
 	mirrorTokenPrefix = "mmt_"
 	// tokenRequestWaitMax bounds --wait: the card's own window and the collect's.
 	tokenRequestWaitMax = 21 * time.Minute

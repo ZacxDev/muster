@@ -62,6 +62,7 @@ var sessionNameCallers = []string{
 	"task_actions.go Server.chiefTaskActions",                    // task_forward's label
 	"task_claims.go Server.knownMirrorSession",                   // the name a session claims a task under (the board's claim chip)
 	"task_routing.go Server.handTaskToChief",                     // a task event's agents (plugins)
+	"token_request.go Server.handleTokenRequestCreate",           // the session a machine's key request card names (the machine's claim, Details and why line)
 	"terminal.go Server.handleAgentTerminalPage",                 // an agent's terminal page's header and <title>
 	"view_chief.go Server.sessionSubject",                        // the subject's title: the chief's turn header and session_context
 	"succession.go Server.successionLive",                        // the successor's title on its predecessor's view
