@@ -7,7 +7,7 @@ var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
  gTarget=gd(Event.prototype,"target"),gFocus=gd(Document.prototype,"activeElement"),gTop=gd(Element.prototype,"scrollTop"),gRS=gd(Document.prototype,"readyState"),
  SE=D.scrollingElement||D.documentElement,
- BLOCKS="\u003csection class=\"mp-block mp-chat\" data-muster-component=\"maria\" data-muster-kind=\"chat\" data-muster-decisions=\"approve feedback dont_reply\" aria-label=\"Conversation\"\u003e\u003col class=\"mp-chat-log\" role=\"list\"\u003e\u003cli class=\"mp-chat-msg mp-chat-them\" data-muster-message=\"0\" data-muster-from=\"them\"\u003e\u003cdiv class=\"mp-chat-bubble\" dir=\"auto\"\u003e\u003cspan class=\"mp-sr\"\u003eThey wrote: \u003c/span\u003e\u003cp class=\"mp-chat-text\"\u003ehi\u003c/p\u003e\u003c/div\u003e\u003c/li\u003e\u003cli class=\"mp-chat-msg mp-chat-us mp-chat-draft\" data-muster-draft\u003e\u003cdiv class=\"mp-chat-bubble\" dir=\"auto\"\u003e\u003cspan class=\"mp-chat-tag\"\u003eDraft reply\u003c/span\u003e\u003cp class=\"mp-chat-text\"\u003ehello\u003c/p\u003e\u003c/div\u003e\u003c/li\u003e\u003c/ol\u003e\u003cform data-muster-form class=\"mp-chat-decide\"\u003e\u003cdiv class=\"mp-buttons\" role=\"group\" aria-label=\"Decide\"\u003e\u003cbutton type=\"submit\" name=\"decision\" value=\"approve\"\u003eApprove\u003c/button\u003e\u003cbutton type=\"button\" class=\"mp-secondary\" data-muster-chat-feedback aria-expanded=\"false\" aria-controls=\"maria-f\"\u003eFeedback\u003c/button\u003e\u003cbutton type=\"submit\" class=\"mp-secondary\" name=\"decision\" value=\"dont_reply\"\u003eDon\u0026#39;t reply\u003c/button\u003e\u003c/div\u003e\u003cdiv class=\"mp-chat-feedback\" id=\"maria-f\" hidden\u003e\u003clabel for=\"maria-t\"\u003eYour feedback or question\u003c/label\u003e\u003ctextarea id=\"maria-t\" name=\"feedback\" rows=\"3\" maxlength=\"2000\"\u003e\u003c/textarea\u003e\u003cdiv class=\"mp-send\"\u003e\u003cbutton type=\"submit\" name=\"decision\" value=\"feedback\" aria-keyshortcuts=\"Control+Enter Meta+Enter\"\u003eSend\u003c/button\u003e\u003cspan class=\"mp-kbd\" aria-hidden=\"true\" data-muster-keys\u003eCtrl+Enter\u003c/span\u003e\u003c/div\u003e\u003c/div\u003e\u003cp class=\"mp-status\" role=\"status\" data-muster-status\u003e\u003c/p\u003e\u003c/form\u003e\u003c/section\u003e\n",ASSETS=[],PH="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#muster-asset-",urls=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
+ BLOCKS="\u003csection class=\"mp-block mp-chat\" data-muster-component=\"maria\" data-muster-kind=\"chat\" data-muster-decisions=\"approve feedback dont_reply\" aria-label=\"Conversation\"\u003e\u003col class=\"mp-chat-log\" role=\"list\"\u003e\u003cli class=\"mp-chat-msg mp-chat-them\" data-muster-message=\"0\" data-muster-from=\"them\"\u003e\u003cdiv class=\"mp-chat-bubble\" dir=\"auto\"\u003e\u003cspan class=\"mp-sr\"\u003eThey wrote: \u003c/span\u003e\u003cp class=\"mp-chat-text\"\u003ehi\u003c/p\u003e\u003c/div\u003e\u003c/li\u003e\u003cli class=\"mp-chat-msg mp-chat-us mp-chat-draft\" data-muster-draft\u003e\u003cdiv class=\"mp-chat-bubble\" dir=\"auto\"\u003e\u003cspan class=\"mp-chat-tag\"\u003eDraft reply\u003c/span\u003e\u003cp class=\"mp-chat-text\"\u003ehello\u003c/p\u003e\u003c/div\u003e\u003c/li\u003e\u003c/ol\u003e\u003cform data-muster-form class=\"mp-chat-decide\"\u003e\u003cdiv class=\"mp-buttons\" role=\"group\" aria-label=\"Decide\"\u003e\u003cbutton type=\"submit\" name=\"decision\" value=\"approve\"\u003eApprove\u003c/button\u003e\u003cbutton type=\"button\" class=\"mp-secondary\" data-muster-chat-feedback aria-expanded=\"false\" aria-controls=\"maria-f\"\u003eFeedback\u003c/button\u003e\u003cbutton type=\"submit\" class=\"mp-secondary\" name=\"decision\" value=\"dont_reply\"\u003eDon\u0026#39;t reply\u003c/button\u003e\u003c/div\u003e\u003cdiv class=\"mp-chat-feedback\" id=\"maria-f\" hidden\u003e\u003clabel for=\"maria-t\"\u003eYour feedback or question\u003c/label\u003e\u003ctextarea id=\"maria-t\" name=\"feedback\" rows=\"3\" maxlength=\"2000\"\u003e\u003c/textarea\u003e\u003cdiv class=\"mp-send\"\u003e\u003cbutton type=\"submit\" name=\"decision\" value=\"feedback\" aria-keyshortcuts=\"Control+Enter Meta+Enter\"\u003eSend\u003c/button\u003e\u003cspan class=\"mp-kbd\" aria-hidden=\"true\" data-muster-keys\u003eCtrl+Enter\u003c/span\u003e\u003c/div\u003e\u003c/div\u003e\u003cp class=\"mp-status\" role=\"status\" data-muster-status\u003e\u003c/p\u003e\u003cbutton type=\"button\" class=\"mp-secondary\" data-muster-change hidden\u003eChange\u003c/button\u003e\u003c/form\u003e\u003c/section\u003e\n",ASSETS=[],PH="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#muster-asset-",urls=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
@@ -128,6 +128,11 @@ R(AEL,D,["submit",function(ev){
  // until the transcript is in, then sent through this same path.
  if(micSend(ev.submitter))return;
  var id=sec.getAttribute("data-muster-component"),kind=sec.getAttribute("data-muster-kind");
+ // A DECIDED chat or approval sends nothing more until its Change (decided):
+ // its buttons are hidden and held too, but a press that still reaches here
+ // (a page's own requestSubmit, a stale event) must not record the same
+ // decision twice.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  var status=form.querySelector("[data-muster-status]"),btns=form.querySelectorAll("button");
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(bad?" mp-bad":" mp-good");}}
  var value;
@@ -141,12 +146,45 @@ R(AEL,D,["submit",function(ev){
  if(kind==="chat"&&value.decision==="feedback"&&!String(value.feedback||"").trim()){say("Write your feedback first.",true);if(form.elements.feedback)form.elements.feedback.focus();return;}
  var sub=ev.submitter;
  btns.forEach(function(b){b.disabled=true;});say("Sending…");
+ // The pressed decision itself reads "Sending…" until the answer: the status
+ // line under the buttons can be below the fold on a phone.
+ var pend=decides(kind)&&sub&&sub.closest&&sub.closest(".mp-buttons")?sub:null,plbl="";
+ if(pend){plbl=pend.textContent;pend.textContent="Sending…";pend.setAttribute("aria-busy","true");}
  // Every file goes in one send (the owner confirms them together; the shell
  // sends them in turn and stops at the first refusal).
  send(kind==="upload"?"upload":"submit",id,value,function(ok,x){
+  if(pend){pend.textContent=plbl;pend.removeAttribute("aria-busy");}
   btns.forEach(function(b){b.disabled=false;});
-  if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}else say(x||"It could not be sent.",true);
+  if(ok){say("Sent. Thank you.");form.reset();if(decides(kind))decided(sec,sub,kind);next(sec);}else say(x||"It could not be sent.",true);
  });
+}]);
+// THE DECIDED STATE (docs/pages.md#chat, #approval). A chat's or an
+// approval's decision, once sent, SETTLES: the status names it ("Sent:
+// Approve & send."), the decision buttons are hidden and held, and a Change
+// button stands in their place. Nothing is sent again until Change is pressed
+// (the submit path above refuses a decided component), so a repeat tap — the
+// same decision, seconds later — records nothing; Change gives the buttons
+// back, and the next press records another response, as ever.
+function decides(kind){return kind==="chat"||kind==="approval";}
+function decided(sec,sub,kind){
+ var d=sub&&sub.value||"",form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ var w=kind==="chat"?chatWord(sec,sub):(sub?sub.textContent:"");
+ sec.setAttribute("data-muster-decided",d);
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="Sent: "+w+".";st.className="mp-status mp-good mp-sent";}
+ if(kind==="chat")chatSent(sec,sub);
+ var bt=form.querySelectorAll("button"),ch=form.querySelector("[data-muster-change]"),row=form.querySelector(".mp-buttons");
+ for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=true;
+ if(row)row.hidden=true;
+ if(ch){ch.hidden=false;ch.disabled=false;}
+}
+R(AEL,D,["click",function(ev){
+ var t=R(gTarget,ev,[]),ch=t&&t.closest?t.closest("[data-muster-change]"):null;if(!ch||ev.isTrusted!==true)return;
+ var sec=ch.closest("section[data-muster-component]"),form=sec&&sec.querySelector("form[data-muster-form]");if(!form)return;
+ sec.removeAttribute("data-muster-decided");ch.hidden=true;
+ var row=form.querySelector(".mp-buttons");if(row)row.hidden=false;
+ var bt=form.querySelectorAll("button");for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=false;
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="";st.className="mp-status";}
+ var f=row&&row.querySelector("button");if(f)f.focus();
 }]);
 // THE KEYBOARD (docs/pages.md "Answering by keyboard"). Tab walks every
 // control of the built-in components in document order (native elements:
@@ -167,6 +205,9 @@ R(AEL,D,["keydown",function(ev){
  var kind=sec.getAttribute("data-muster-kind");
  if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ // A decided chat or approval takes no key until its Change (decided): its
+ // "Sent: …" stays as it is.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  // An approval and a chat have no one submit: the decision that has the
  // keyboard, or in a chat's note its Send (never Approve).
  var pick=kind==="approval"||kind==="chat",sub=pick?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
@@ -277,14 +318,15 @@ function chatNote(b,on){
  if(on===null)on=p.hidden;p.hidden=!on;b.setAttribute("aria-expanded",on?"true":"false");
  if(on){var ta=p.querySelector("textarea");if(ta)ta.focus();}
 }
+// chatWord is the decision sub sent, in the chat's own words: Feedback's
+// button's label for the note's Send.
+function chatWord(sec,sub){
+ var d=sub&&sub.value||"",fb=sec.querySelector("[data-muster-chat-feedback]");
+ return d==="feedback"?(fb?fb.textContent:"Feedback"):(sub?sub.textContent:"");
+}
 function chatSent(sec,sub){
- var st=sec.querySelector("[data-muster-status]"),d=sub&&sub.value||"",fb=sec.querySelector("[data-muster-chat-feedback]"),
-  w=d==="feedback"?(fb?fb.textContent:"Feedback"):(sub?sub.textContent:"");
- sec.setAttribute("data-muster-decided",d);
- if(st){st.textContent="Sent: "+w+".";st.className="mp-status mp-good";}
- if(fb&&d==="feedback")chatNote(fb,false);
- var bt=sec.querySelectorAll("button");for(var j=0;j<bt.length;j++)bt[j].disabled=true;
- R(ST,W,[function(){for(var k=0;k<bt.length;k++)bt[k].disabled=false;},500]);
+ var fb=sec.querySelector("[data-muster-chat-feedback]");
+ if(fb&&sub&&sub.value==="feedback")chatNote(fb,false);
 }
 
 // FIELD DICTATION (field_dictate.go): the owner's microphone on each text box.

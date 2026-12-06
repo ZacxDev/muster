@@ -245,6 +245,11 @@ func sendRow(label string) string {
 	return `<div class="mp-send"><button type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">` + html.EscapeString(label) + `</button>` + keysHint + `</div>`
 }
 
+// changeButton is a chat's and an approval's Change, drawn hidden: once a
+// decision is sent the SDK hides the decision buttons and shows it (decided),
+// and pressing it gives them back for another decision.
+const changeButton = `<button type="button" class="mp-secondary" data-muster-change hidden>Change</button>`
+
 func submitLabel(b Block, def string) string {
 	if b.SubmitLabel != "" {
 		return b.SubmitLabel
@@ -320,7 +325,7 @@ func renderBlock(b Block, o RenderOptions) string {
 		}
 		return open + `<form data-muster-form><p class="mp-label">` + esc(b.Label) + `</p>` + comment +
 			`<div class="mp-buttons"><button type="submit" name="decision" value="approve">Approve</button>` +
-			`<button type="submit" name="decision" value="decline" class="mp-secondary">Decline</button></div>` + status + `</form></section>`
+			`<button type="submit" name="decision" value="decline" class="mp-secondary">Decline</button></div>` + status + changeButton + `</form></section>`
 	case BlockGallery:
 		return renderGallery(b)
 	case BlockReview:
@@ -783,6 +788,11 @@ R(AEL,D,["submit",function(ev){
  // until the transcript is in, then sent through this same path.
  if(micSend(ev.submitter))return;
  var id=sec.getAttribute("data-muster-component"),kind=sec.getAttribute("data-muster-kind");
+ // A DECIDED chat or approval sends nothing more until its Change (decided):
+ // its buttons are hidden and held too, but a press that still reaches here
+ // (a page's own requestSubmit, a stale event) must not record the same
+ // decision twice.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  var status=form.querySelector("[data-muster-status]"),btns=form.querySelectorAll("button");
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(bad?" mp-bad":" mp-good");}}
  var value;
@@ -796,12 +806,45 @@ R(AEL,D,["submit",function(ev){
  if(kind==="chat"&&value.decision==="feedback"&&!String(value.feedback||"").trim()){say("Write your feedback first.",true);if(form.elements.feedback)form.elements.feedback.focus();return;}
  var sub=ev.submitter;
  btns.forEach(function(b){b.disabled=true;});say("Sending…");
+ // The pressed decision itself reads "Sending…" until the answer: the status
+ // line under the buttons can be below the fold on a phone.
+ var pend=decides(kind)&&sub&&sub.closest&&sub.closest(".mp-buttons")?sub:null,plbl="";
+ if(pend){plbl=pend.textContent;pend.textContent="Sending…";pend.setAttribute("aria-busy","true");}
  // Every file goes in one send (the owner confirms them together; the shell
  // sends them in turn and stops at the first refusal).
  send(kind==="upload"?"upload":"submit",id,value,function(ok,x){
+  if(pend){pend.textContent=plbl;pend.removeAttribute("aria-busy");}
   btns.forEach(function(b){b.disabled=false;});
-  if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}else say(x||"It could not be sent.",true);
+  if(ok){say("Sent. Thank you.");form.reset();if(decides(kind))decided(sec,sub,kind);next(sec);}else say(x||"It could not be sent.",true);
  });
+}]);
+// THE DECIDED STATE (docs/pages.md#chat, #approval). A chat's or an
+// approval's decision, once sent, SETTLES: the status names it ("Sent:
+// Approve & send."), the decision buttons are hidden and held, and a Change
+// button stands in their place. Nothing is sent again until Change is pressed
+// (the submit path above refuses a decided component), so a repeat tap — the
+// same decision, seconds later — records nothing; Change gives the buttons
+// back, and the next press records another response, as ever.
+function decides(kind){return kind==="chat"||kind==="approval";}
+function decided(sec,sub,kind){
+ var d=sub&&sub.value||"",form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ var w=kind==="chat"?chatWord(sec,sub):(sub?sub.textContent:"");
+ sec.setAttribute("data-muster-decided",d);
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="Sent: "+w+".";st.className="mp-status mp-good mp-sent";}
+ if(kind==="chat")chatSent(sec,sub);
+ var bt=form.querySelectorAll("button"),ch=form.querySelector("[data-muster-change]"),row=form.querySelector(".mp-buttons");
+ for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=true;
+ if(row)row.hidden=true;
+ if(ch){ch.hidden=false;ch.disabled=false;}
+}
+R(AEL,D,["click",function(ev){
+ var t=R(gTarget,ev,[]),ch=t&&t.closest?t.closest("[data-muster-change]"):null;if(!ch||ev.isTrusted!==true)return;
+ var sec=ch.closest("section[data-muster-component]"),form=sec&&sec.querySelector("form[data-muster-form]");if(!form)return;
+ sec.removeAttribute("data-muster-decided");ch.hidden=true;
+ var row=form.querySelector(".mp-buttons");if(row)row.hidden=false;
+ var bt=form.querySelectorAll("button");for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=false;
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="";st.className="mp-status";}
+ var f=row&&row.querySelector("button");if(f)f.focus();
 }]);
 // THE KEYBOARD (docs/pages.md "Answering by keyboard"). Tab walks every
 // control of the built-in components in document order (native elements:
@@ -822,6 +865,9 @@ R(AEL,D,["keydown",function(ev){
  var kind=sec.getAttribute("data-muster-kind");
  if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ // A decided chat or approval takes no key until its Change (decided): its
+ // "Sent: …" stays as it is.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  // An approval and a chat have no one submit: the decision that has the
  // keyboard, or in a chat's note its Send (never Approve).
  var pick=kind==="approval"||kind==="chat",sub=pick?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
@@ -1006,6 +1052,8 @@ button{font:inherit;min-height:44px;padding:8px 18px;border:0;border-radius:10px
 button.mp-secondary{background:transparent;color:var(--fg);border:1px solid var(--line)}button:disabled{opacity:.6}
 .mp-buttons{display:flex;gap:10px;flex-wrap:wrap}.mp-status{margin:0;font-size:14px;color:var(--fg2);min-height:1.5em}
 .mp-status.mp-bad{color:var(--bad)}.mp-status.mp-good{color:var(--good)}
+.mp-status.mp-sent{font-size:16px;font-weight:600}.mp-status.mp-sent::before{content:"\2713  "}
+.mp-buttons[hidden],[data-muster-change][hidden]{display:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mp-option:has(input:focus-visible),.mp-check:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .mp-send{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}

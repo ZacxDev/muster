@@ -155,7 +155,7 @@ naming it.
 | `choice` | `id`, `label`, `options` (≤ 20), `multiple`, `required`, `submit_label` | `{choices}`, each one of the options |
 | `form` | `id`, `label`, `fields` (≤ 30: `name`, `label`, `type` — `text`, `textarea`, `email`, `number`, `date`, `select`, `checkbox` — `required`, `options` for a select), `submit_label` | `{fields}`: known names only, checked by type |
 | `upload` | `id`, `label`, `multiple`, `submit_label` | files |
-| `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}` |
+| `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}`; one press settles it, as a [chat](#chat): *Sent: Approve.* and **Change** |
 | `html` | `html` (≤ 256 KiB) | anything its script sends |
 | `gallery` | `id`, `label`, `items` (1 to 200: `asset`, `caption`, `group`), `pick` (`multiple`, `required`, `submit_label`), `layout` | with `pick`: `{picks: [{index, asset, caption}]}` ([below](#gallery)) |
 | `review` | `id`, `label`, `items` (1 to 200: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `rank`, `required`, `submit_label` | `{decisions: [{id, decision, note?, rank?}]}`, the decided items only ([below](#review)) |
@@ -373,16 +373,18 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
   **Don't reply**.
 - **Approve** and **Don't reply** record on **one press** — no Save. On a
   page without an `html` block your own view sends without
-  [*Send as you?*](#the-owners-view), so one tap is one response. After a
-  press the chat says *Sent: Approve & send.* and its buttons ignore another
-  press for half a second, so a double tap records once. **Feedback**
+  [*Send as you?*](#the-owners-view), so one tap is one response. The
+  pressed button reads *Sending…* until muster answers; then the chat
+  **settles**: its buttons give way to *✓ Sent: Approve & send.* and a
+  **Change** button, so another tap, however much later, records nothing.
+  A send that fails says why and gives the buttons back. **Feedback**
   unfolds a note, *Your feedback or question* (at most 2000 characters),
   with its own **Send** (`submit_label`); an empty note is not sent.
 - Each press is its own response: `{"decision": "approve"}`,
   `{"decision": "dont_reply"}` or `{"decision": "feedback", "feedback":
   "Say the price first."}`, recorded as yours (`by_owner`) from your own view.
-  Pressing again later (after the half second, or on another visit)
-  records **another** response for the same chat, never replacing the first:
+  Deciding again — **Change**, then a decision, or a press on another
+  visit — records **another** response for the same chat, never replacing the first:
   a reader of `page_responses` takes the newest per `component` as the
   current word and drops the older ones, or it acts on one conversation
   twice.
