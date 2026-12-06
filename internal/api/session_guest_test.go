@@ -1,9 +1,14 @@
 package api
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/authz"
 )
 
 // TestAGuestReachesOnlyItsRoutes is the GUEST principal's route LEDGER: the
@@ -88,5 +93,52 @@ func TestAGrantIsRefusedTheWholeSendQueue(t *testing.T) {
 	}
 	if len(queue) != 14 {
 		t.Errorf("the team table has %d /send-queue routes; this ledger knows 14 — read the new one and update the count", len(queue))
+	}
+}
+
+// TestAGuestIsNeverDrawnTheAppsNavigation: a signed-in page drawn for a GUEST
+// (a session-share account) carries no side nav — so no Account link, whose
+// page is a 404 to them, and none of the nav's other links, which are too
+// (refuseGuestElsewhere) — while the same page for a member and an admin
+// carries the nav and its Account link. The page is a notice, the one nav
+// document a guest reaches today (a refused redeem, a failed list).
+//
+// 🔴 RED on the base branch: a guest's notice drew the whole sidebar.
+func TestAGuestIsNeverDrawnTheAppsNavigation(t *testing.T) {
+	s := plainAccountServer(t)
+	notice := func(p authz.Principal) string {
+		rec := httptest.NewRecorder()
+		ctx := authz.WithPrincipal(context.Background(), p)
+		s.renderNotice(rec, httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(ctx), http.StatusNotFound, "This link no longer works", SharedLinkGone)
+		return rec.Body.String()
+	}
+	const accountLink = `<a id="sidebar-account" href="/account"`
+	for _, c := range []struct {
+		what string
+		p    authz.Principal
+	}{
+		{"a member", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaSession}},
+		{"an admin", authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaSession}},
+	} {
+		page := notice(c.p)
+		if !strings.Contains(page, accountLink) {
+			t.Errorf("CONTROL: %s's notice has no sidebar Account link (%s)", c.what, accountLink)
+		}
+		if roots, _ := navCount(page); roots != 1 {
+			t.Errorf("CONTROL: %s's notice draws %d side navs, want 1", c.what, roots)
+		}
+	}
+	page := notice(authz.Principal{UserID: 9, Role: authz.RoleMember, Via: authz.ViaSession, Guest: true})
+	if !strings.Contains(page, SharedLinkGone) {
+		t.Fatalf("the guest's page is not the notice: %.300s", page)
+	}
+	if strings.Contains(page, `id="sidebar-account"`) || strings.Contains(page, `href="/account"`) {
+		t.Error("a guest's page links the Account page, a 404 to them")
+	}
+	if roots, opens := navCount(page); roots != 0 || opens != 0 {
+		t.Errorf("a guest's page draws %d side nav(s) and %d hamburger(s); a guest has no navigation", roots, opens)
+	}
+	if !strings.Contains(page, `href="`+sharedPath+`"`) {
+		t.Error("a guest's page lost its way back to their shared sessions")
 	}
 }

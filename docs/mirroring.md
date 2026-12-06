@@ -2523,7 +2523,11 @@ link stops working; the Share page says so when you pick it. They type with
 their own "Confirm it's you", only into this window, only while its computer
 runs `muster-mirror -interactive`, and never through the send queue; they can
 also answer the questions this window's conversation asks you. Nothing else of
-yours is open to them.
+yours is open to them. A guest account made for your links does not outlive
+them: about an hour after the last link it held stops working, muster removes
+it (its sign-in and email go; your history of what they did stays), and you
+get a line in your audit log saying so. An account a person already had is
+never removed this way.
 
 What a link is as a credential, and the limits on it, are in
 [auth.md](auth.md#sharing-one-session) (and [full-access

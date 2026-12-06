@@ -368,8 +368,9 @@ func (s *Server) handleSharedSession(w http.ResponseWriter, r *http.Request) {
 	// 🔴 NOT sessionLinkHeaders: its no-referrer is for a path that carries a
 	// link's token, and /shared/{id} carries none. Under no-referrer a browser
 	// sends `Origin: null` on this page's native form POSTs (answering a
-	// question), and where Sec-Fetch-Site does not reach muster the central
-	// origin check (cross_origin.go) refuses that. The app-wide same-origin
+	// question), and their routes' requireSameOrigin (requireOperatorWrite)
+	// refuses `Origin: null` whatever Sec-Fetch-Site says, by design (auth.go).
+	// The app-wide same-origin
 	// (securityHeaders) sends muster's real Origin and still no Referer to any
 	// other origin, such as the preview gateway this page frames.
 	if frameSrc != "" {

@@ -189,6 +189,23 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   // Nothing else is theirs: home is their shared session, the board is 404.
   const board = await gp.request.get(browserURL + '/tasks');
   expect(board.status(), "the guest's board").toBe(404);
+  // A notice drawn for the guest — here, a link that does not work, redeemed
+  // with their account — has no side nav: its Account link and every other
+  // one would be a 404 to them. Its one way on is their shared sessions.
+  await gp.evaluate(() => {
+    const f = document.createElement('form');
+    f.method = 'post';
+    f.action = '/shared/redeem';
+    const i = document.createElement('input');
+    i.name = 'token';
+    i.value = 'not-a-working-link';
+    f.appendChild(i);
+    document.body.appendChild(f);
+    f.submit();
+  });
+  await expect(gp.getByRole('heading', { name: 'This link no longer works' })).toBeVisible();
+  await expect(gp.locator('#notice-back-shared')).toBeVisible();
+  await expect(gp.locator('#sidebar-root, #sidebar-account, a[href="/account"]')).toHaveCount(0);
 
   // A second stranger cannot take the link.
   const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });

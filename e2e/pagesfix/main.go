@@ -518,7 +518,8 @@ func feedbackPage(ctx context.Context, st *pages.PGStore) error {
 const DictateTitle = "Dictation check"
 
 // dictatePages publishes the two dictation pages, both titled DictateTitle:
-// "page", with no html block — a chat with a feedback note, a form with a
+// "page", with no html block — a chat with a feedback note (its Send
+// labelled "Send feedback", the label Transcribe & send gives back), a form with a
 // textarea field, an approval with a comment, every box a field mic dictates
 // into — with a live link; and "html", the same approval beside an html
 // block (no field mic is drawn there). Prints {page, html, token}.
@@ -536,7 +537,7 @@ func dictatePages(ctx context.Context, st *pages.PGStore) error {
 	p, err := create([]pages.Block{
 		{Type: pages.BlockMarkdown, Text: "# Dictation check"},
 		{Type: pages.BlockChat, ID: "ana", Label: "Ana (WhatsApp)", Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Hola"}},
-			Draft: &pages.ChatDraft{Text: "Hola Ana"}},
+			Draft: &pages.ChatDraft{Text: "Hola Ana"}, SubmitLabel: "Send feedback"},
 		{Type: pages.BlockForm, ID: "notes", Fields: []pages.Field{{Name: "why", Type: pages.FieldTextarea, Label: "Why"}}},
 		approval,
 	})

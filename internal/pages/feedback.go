@@ -223,6 +223,18 @@ func feedbackHTML(fc *FeedbackChrome, owner bool) string {
 // check), none for a link's viewer (the link in post is the credential) —
 // then the box cleared and the server's own words shown, the panel left open
 // for another message. A refusal shows the server's error and keeps the text.
+//
+// TRANSCRIBE & SEND (the owner's panel, which has the microphone: the
+// box's one [data-dictate], as shut finds it): while the mic records, Send
+// reads MicSendLabel and is enabled even with the box empty. Pressing it (or
+// Ctrl/⌘+Enter) puts the caret at the end (the transcript goes after what the
+// box holds, as the message boxes' ↑ puts it) and clicks the mic — the stop
+// and transcribe its own second tap does — and Send is disabled while that
+// runs; when the mic is idle again the box is posted exactly as Send posts
+// it, ONLY if a transcript changed it. Nothing transcribed (silence, a
+// failure, another mic taking the recorder): nothing is posted, Send's own
+// label comes back, and the mic's note says why. The mic's own second tap,
+// and closing the panel, still only insert.
 func feedbackScript(post string, owner bool) string {
 	creds, refpol := `"omit"`, `"no-referrer"`
 	if owner {
@@ -231,9 +243,15 @@ func feedbackScript(post string, owner bool) string {
 	return `(function(){"use strict";
 var pill=document.querySelector("[data-feedback-pill]"),box=document.getElementById("page-feedback");if(!pill||!box)return;
 var ta=box.querySelector("[data-feedback-text]"),send=box.querySelector("[data-feedback-send]"),x=box.querySelector("[data-feedback-close]"),
-st=box.querySelector("[data-feedback-status]"),cnt=box.querySelector("[data-feedback-count]"),POST=` + jsString(post) + `,MAX=` + strconv.Itoa(MaxFeedbackRunes) + `,busy=false;
+st=box.querySelector("[data-feedback-status]"),cnt=box.querySelector("[data-feedback-count]"),POST=` + jsString(post) + `,MAX=` + strconv.Itoa(MaxFeedbackRunes) + `,busy=false,
+mic=box.querySelector("[data-dictate]"),SL=send.textContent,vs=null;
 function runes(s){var n=0;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);if(c<0xD800||c>0xDBFF||i+1>=s.length)n++;else{n++;i++;}}return n;}
-function sync(){var n=runes(ta.value);cnt.textContent=n>MAX-400?(n+" / "+MAX):"";send.disabled=busy||!ta.value.trim()||n>MAX;}
+function rec(){return !!mic&&mic.getAttribute("data-state")==="recording";}
+function sync(){var n=runes(ta.value),r=rec()||vs!==null;cnt.textContent=n>MAX-400?(n+" / "+MAX):"";send.textContent=r?` + jsString(MicSendLabel) + `:SL;
+send.disabled=busy||vs!==null||(!r&&(!ta.value.trim()||n>MAX));}
+function press(){if(rec()&&vs===null){vs=ta.value;sync();try{ta.setSelectionRange(vs.length,vs.length);}catch(e){}mic.click();return;}post();}
+if(mic)new MutationObserver(function(){if(vs!==null&&mic.getAttribute("data-state")==="idle"){var was=vs;vs=null;sync();if(ta.value!==was&&ta.value.trim())post();return;}sync();})
+.observe(mic,{attributes:true,attributeFilter:["data-state"]});
 function say(m,state){st.textContent=m||"";box.setAttribute("data-feedback-state",state||"");}
 function open(){pill.hidden=true;box.hidden=false;pill.setAttribute("aria-expanded","true");sync();try{ta.focus();}catch(e){}}
 function shut(){var rec=box.querySelector("[data-dictate][data-state=recording]");if(rec)rec.click();
@@ -244,9 +262,9 @@ fetch(POST,{method:"POST",credentials:` + creds + `,referrerPolicy:` + refpol + 
 .then(function(res){if(res.ok){if(ta.value===text)ta.value="";say(String(res.j.message||""),String(res.j.delivery||"sent"));}
 else say(String(res.j.error||` + jsString(FeedbackOffline) + `),"error");},function(){say(` + jsString(FeedbackOffline) + `,"error");})
 .then(function(){busy=false;sync();});}
-pill.addEventListener("click",open);x.addEventListener("click",shut);send.addEventListener("click",post);
+pill.addEventListener("click",open);x.addEventListener("click",shut);send.addEventListener("click",press);
 ta.addEventListener("input",sync);
 box.addEventListener("keydown",function(e){if(e.key==="Escape"){e.preventDefault();shut();}
-else if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&e.target===ta){e.preventDefault();post();}});
+else if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&e.target===ta){e.preventDefault();press();}});
 })();`
 }
