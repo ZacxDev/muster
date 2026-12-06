@@ -568,7 +568,7 @@ func draftsPanelWith(content string, pending, archived []plugins.DraftCard, sub 
 	pendingList := `<p id="asks-drafts-changed" role="status" class="flex flex-wrap items-center gap-2 rounded-md bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line" data-testid="drafts-changed" hidden>
 <span>Drafts changed since you opened this list. The cards below are as you saw them.</span>
 <button type="button" class="` + ui.AsksSecondaryButtonClass + `" data-drafts-show-latest>Show the latest</button></p>
-<ul id="asks-drafts-pending" class="flex flex-col gap-2" data-testid="drafts-pending" data-draft-ids="` + draftIDs(pending) + `">` +
+<ul id="asks-drafts-pending" class="` + ui.AsksGroupListClass + `" data-testid="drafts-pending" data-draft-ids="` + draftIDs(pending) + `">` +
 		draftListHTMLIn(pending, draftsPendingEmpty, p) + `</ul>`
 	open := sub == asksTabArchived
 	expanded, hidden, label := "false", " hidden", draftsShowArchived
@@ -579,7 +579,7 @@ func draftsPanelWith(content string, pending, archived []plugins.DraftCard, sub 
 		`" aria-controls="asks-drafts-archived-section" data-drafts-show-archived>` + label + `</button>`
 	archivedSection := `<section id="asks-drafts-archived-section" class="flex flex-col gap-2" aria-labelledby="asks-drafts-archived-label" data-drafts-archived-section` + hidden + `>` +
 		ui.AsksGroupLabel("asks-drafts-archived-label", "Archived", len(archived)) +
-		`<ul id="asks-drafts-archived" class="flex flex-col gap-2" data-testid="drafts-archived">` + draftListHTMLIn(archived, draftsArchivedEmpty, p) + `</ul></section>`
+		`<ul id="asks-drafts-archived" class="` + ui.AsksGroupListClass + `" data-testid="drafts-archived">` + draftListHTMLIn(archived, draftsArchivedEmpty, p) + `</ul></section>`
 	return g.Raw(`<div class="flex flex-col gap-2 pt-3">` + content + pendingList + toggle + archivedSection + `</div>`)
 }
 

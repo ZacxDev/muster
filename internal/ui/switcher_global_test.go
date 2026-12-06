@@ -21,7 +21,7 @@ var globalBarDocuments = map[string]func(Features) g.Node{
 	"PageWith":    func(f Features) g.Node { return PageWith("tasks", f, ShellData{}) },
 	"ComposePage": func(f Features) g.Node { return ComposePage(f, "") },
 	"NavDocument": func(f Features) g.Node {
-		return NavDocument(NavDocumentView{Title: "Asks", Entry: NavAttention, Feat: f, Wide: true, Main: `<p id="last-line">end</p>`})
+		return NavDocument(NavDocumentView{Title: "Asks", Entry: NavAttention, Feat: f, Main: `<p id="last-line">end</p>`})
 	},
 	// The same document as a phone app screen (the ask page): another body.
 	"NavDocument/app": func(f Features) g.Node {

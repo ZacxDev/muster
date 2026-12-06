@@ -95,7 +95,7 @@ func (s *Server) renderAdminApps(w http.ResponseWriter, r *http.Request, code in
 			html.EscapeString(tokenFor) + `</h2><p class="text-sm text-fg2">Give it to the app as its token. It is shown only this once.</p>` +
 			`<input id="minted-server-app-token" readonly value="` + html.EscapeString(token) + `" class="` + adminInput + ` w-full font-mono text-sm" onclick="this.select()"></section>`)
 	}
-	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Apps for everyone</h1>` +
+	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Apps for everyone</h2>` +
 		`<p class="text-sm text-fg2">An app installed here gets a tab for every person on this server. It learns a person only when they open its tab, and can then notify them and, if it may, file tasks for them for 8 hours. Each person can hide it on Account → Apps.</p>`)
 	if len(apps) == 0 {
 		b.WriteString(`<p class="text-sm text-fg2" id="admin-apps-none">No apps are installed.</p>`)

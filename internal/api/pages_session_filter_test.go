@@ -221,7 +221,7 @@ func sfWindow(w string) string {
 	return "host=" + sfHost + "&session=main&window=" + strings.ReplaceAll(w, "@", "%40")
 }
 
-var sfRowList = regexp.MustCompile(`(?s)<ul class="flex flex-col divide-y divide-line" data-testid="pages">\n(.*?)</ul>`)
+var sfRowList = regexp.MustCompile(`(?s)<ul class="[^"]*" data-testid="pages">\n(.*?)</ul>`)
 
 // sfRows is the rows of the one list in markup, "" for none.
 func sfRows(t *testing.T, markup string) string {

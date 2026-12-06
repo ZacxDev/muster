@@ -21,8 +21,10 @@ import (
 const (
 	// AsksGroupClass is one group's <li> (its label, then its <ul>).
 	AsksGroupClass = "flex flex-col gap-2"
-	// AsksGroupListClass is a group's own <ul> of cards.
-	AsksGroupListClass = "flex flex-col gap-2"
+	// AsksGroupListClass is a group's own <ul> of cards: one column, capped at
+	// the prose measure (ProseWidthClass) — on the wide nav column a
+	// one-column list at full width is a card ~2400px wide on an ultrawide.
+	AsksGroupListClass = "flex flex-col gap-2 " + ProseWidthClass
 	// AsksCardClass is every Asks card that is not the Open/Answered feed's
 	// expandable one — a draft, an outreach batch, a nudge, a log row, a
 	// stalled session — and since the design review it IS the feed card

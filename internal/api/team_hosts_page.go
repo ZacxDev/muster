@@ -139,7 +139,7 @@ func (s *Server) renderTeamHosts(w http.ResponseWriter, r *http.Request, team in
 	if s.ext.MirrorTokens == nil || s.ext.Mirror == nil || !ok1 || !ok2 {
 		// The mirror plugin is off (MUSTER_MIRROR): the page says so, in place.
 		name := s.teamNames(r.Context(), []int64{team})[team]
-		s.writeNavDocument(w, r, code, "Team hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4"><section class="`+adminCard+
+		s.writeNavDocument(w, r, code, "Team hosts", ui.NavAccount, true, `<div class="`+ui.NavCardGridClass+`"><section class="`+adminCard+
 			`" id="team-hosts-off"><h1 class="text-base font-semibold text-fg">Team hosts · `+html.EscapeString(name)+`</h1><p class="text-sm text-fg2">`+
 			html.EscapeString(TeamHostsNoStore)+`</p></section></div>`)
 		return
@@ -232,7 +232,7 @@ func (s *Server) renderTeamHosts(w http.ResponseWriter, r *http.Request, team in
 	// a stale sign-in (stepUpFormsHTML) — without it the only way past the 403
 	// was to sign out and in again.
 	b.WriteString(s.stepUpFormsHTML(r, TeamHostsStepUpWhy()))
-	s.writeNavDocument(w, r, code, "Team hosts", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team hosts", ui.NavAccount, true, navCards(b.String(), ""))
 }
 
 // TeamHostsStepUpWhy is the confirm dialog's sentence on the page.

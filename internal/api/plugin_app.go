@@ -178,7 +178,7 @@ func (s *Server) handleAppPage(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(s.withLiveApps(r.Context()))
 	p, ok := s.liveAppPlugin(r.Context(), r.PathValue("id"))
 	if !ok {
-		s.writeNavDocument(w, r, http.StatusNotFound, "Not found", "", false, `<p class="text-sm text-fg2">`+AppPageNotFound+`</p>`)
+		s.writeNavDocument(w, r, http.StatusNotFound, "Not found", "", false, `<p class="text-sm text-fg2">`+AppPageNotFound+`</p>`, navNarrow)
 		return
 	}
 	origin := appOrigin(*p.EntryURL)

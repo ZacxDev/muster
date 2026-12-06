@@ -588,12 +588,10 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 <p class="text-sm text-fg2" id="chief-host-boundary">` + html.EscapeString(ChiefHostBoundary) + `</p>
 </div>
 `)
-	// The page's one "Confirm it's you" dialog: the Devices section draws it
-	// when it is served (accountDevicesSection); otherwise it is drawn here.
-	// Each form names its own gate (data-step-up-why).
-	if s.ext.Devices == nil {
-		b.WriteString(s.stepUpFormsHTML(r, ChiefHostStepUpWhy()))
-	}
+	// The page's one "Confirm it's you" dialog is NOT drawn here, inside the
+	// card: accountChiefSection draws it after the card when the Devices card
+	// does not (ui.SettingsCardAttr says why). Each form names its own gate
+	// (data-step-up-why).
 	return b.String()
 }
 

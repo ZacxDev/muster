@@ -56,6 +56,8 @@ var ledgerIcons = []string{
 	"signal-0", "signal-1", "signal-2", "signal-3", "signal-4",
 	"record", "stop", "pin", "fullscreen", "fullscreen-exit", "volume", "volume-off", "send", "plus", "minus", "search",
 	"chevron-up", "chevron-down", "chevron-left", "chevron-right", "external",
+	// 1.1: the settings tiles' icons.
+	"lock", "key", "spark", "sliders", "grid", "person", "mail", "palette", "monitor", "shield", "puzzle",
 }
 
 var ledgerJS = []string{"version", "ready", "icon", "tooltip", "toggle", "trapFocus", "openSheet", "closeSheet", "toast", "scan"}

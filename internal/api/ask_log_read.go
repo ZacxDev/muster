@@ -415,7 +415,7 @@ func (s *Server) askLogPanelHTML(ctx context.Context, q url.Values) string {
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-3" data-testid="asklog-panel">`)
 	if st == nil {
-		b.WriteString(`<div class="` + ui.AsksCardClass + `" data-asklog-off>
+		b.WriteString(`<div class="` + ui.AsksCardClass + ` ` + ui.ProseWidthClass + `" data-asklog-off>
 <p class="text-sm font-semibold text-fg">The ask log is off</p>
 <p class="text-sm text-fg2">Turn it on with <code class="font-mono text-xs text-fg">MUSTER_ASK_LOG=1</code> and restart muster. It then records every question your agents ask you, your answer and how long it took (` +
 			`<a class="underline" href="` + esc(features.DocsURL) + `#ask-log">docs</a>).</p></div></div>`)

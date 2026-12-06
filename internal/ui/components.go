@@ -693,8 +693,17 @@ func contentMaxW() string {
 // Apply it to the ELEMENT holding the sentences, never to the column: a column
 // carrying it would re-cap the grids and tables this change exists to widen.
 func proseWidth() string {
-	return "max-w-[70ch]"
+	return ProseWidthClass
 }
+
+// ProseWidthClass is proseWidth for internal/api's pages: a paragraph, or a
+// one-column form or list, at a readable measure.
+const ProseWidthClass = "max-w-[70ch]"
+
+// PageDetailWidthClass caps the page screen (internal/api renderPageDetail):
+// one column of rows, wider than a paragraph (a row holds a sentence and its
+// buttons). Here, not in internal/api, because Tailwind scans this package.
+const PageDetailWidthClass = "max-w-4xl"
 
 // StickyHeaderClass is EVERY page's sticky top bar (the shell's header, an
 // agent's and a task's): one class, so the bars cannot drift apart again.
@@ -1080,7 +1089,7 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 		// The command palette (palette.go): one per document, in the root and
 		// not in the panel above, which a transform slides. It searches the
 		// same nav list.
-		paletteBox(pages),
+		paletteBox(pages, SettingsFor(feat)),
 		// The switcher dock (switcher_dock.go): one per document, beside the
 		// palette and for its reason; closed and empty where no bar opens it.
 		switcherDock(),
