@@ -11,6 +11,10 @@ each one. A later UI/UX audit walks this ledger.
   and give the measurement behind each. `agents-home` was re-shot with the
   committed spec.
 - **Viewports**: desktop 1440×900; mobile 390×844 (isMobile, hasTouch).
+- **Widths pass**: `MUSTER_UI_LEDGER_WIDTHS=1` instead shoots every view's
+  default state at 390, 820, 1440 and 2560 (`<view>/default-<width>.png`) and
+  records each page's sideways overflow and main-column width in
+  `findings.tsv`; it is checked by md5 and by eye, not by verify.py.
 - **Authority for the route set**: `internal/api/testdata/routes.golden`.
 - **Shots** are not committed. A run (`MUSTER_E2E_UILEDGER=1`, its own
   Playwright project) writes `<view>/<state>-<desktop|mobile>.png` and

@@ -869,7 +869,7 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: each row's Share carries its page's live link, a bearer
 	// capability, so the screen loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String(), navWide)
+	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String())
 }
 
 // pagesPanel is the Pages list's mode in a session's Open panel (its Pages
@@ -1130,7 +1130,9 @@ func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPa
 		region = ui.PagesFilterStatusHTML(len(keptPages), clear) + "\n"
 	}
 	if len(keptPages) > 0 {
-		region += `<ul class="flex flex-col divide-y divide-line" data-testid="pages">
+		// The rows flow into columns as the page widens (the card grid's
+		// steps), each with its own rule under it.
+		region += `<ul class="` + ui.PagesRowsClass + `" data-testid="pages">
 ` + rows.String() + `</ul>
 `
 	}
@@ -1275,7 +1277,11 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	}
 	sessHref, sessLabel := s.pageSessionLink(ctx, p)
 	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-6" data-testid="page-detail" data-page-id="` + pid + `">
+	// 🔴 ONE COLUMN AT A READABLE WIDTH (ui.PageDetailWidthClass): the page
+	// screen is a title, a sentence and lists of rows (links, versions,
+	// responses), so it is capped — on the wide nav column its rows and its
+	// bottom row ran ~2400px across an ultrawide.
+	b.WriteString(`<section class="flex flex-col gap-6 ` + ui.PageDetailWidthClass + `" data-testid="page-detail" data-page-id="` + pid + `">
 <div class="flex flex-col gap-2">
 <h1 class="min-w-0 break-words text-lg font-semibold text-fg" data-page-title>` + esc(textplain.Title(p.Title)) + `</h1>
 <p class="text-sm text-fg2" data-page-meta>` + pageMadeBy(esc(pageMakerName(p.Creator.Label, p.Creator.MirrorHost)), sessHref, esc(sessLabel)) + pageDetailVersion(p.CurrentVersion, len(versions)) + `</p>
@@ -1460,14 +1466,18 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// Delete posts. (The wrappers carry hidden: a display utility on the
 	// buttons would win over the attribute.) Drawn only for a reader who may
 	// manage the page (manage); every reader keeps "All pages".
-	allPages := `<a href="` + pagesPath + `" class="ml-auto inline-flex min-h-[44px] items-center text-sm text-accent underline">All pages</a>
+	//
+	// 🔴 THE ROW IS ONE GROUP (pageActionRowClass): "All pages" sits beside
+	// Delete, never pushed to the far edge — on an
+	// ultrawide the wide column put the two ~1750px apart.
+	allPages := `<a href="` + pagesPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline" data-page-all>All pages</a>
 `
 	if !manage {
-		b.WriteString(`<div class="flex flex-wrap items-center gap-1 border-t border-line pt-4">
+		b.WriteString(`<div class="` + pageActionRowClass + `">
 ` + allPages + `</div>
 `)
 	} else {
-		b.WriteString(`<div class="flex flex-wrap items-center gap-1 border-t border-line pt-4" data-page-delete-box>
+		b.WriteString(`<div class="` + pageActionRowClass + `" data-page-delete-box>
 ` + pageDeleteAskHTML + `
 <div hidden data-page-delete-confirm><div class="flex flex-wrap items-center gap-2" role="group" aria-label="Delete this page?">
 <span class="text-sm font-semibold text-fg">Delete this page and its responses?</span>
@@ -1482,7 +1492,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String(), navWide)
+	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String())
 }
 
 // pageVersionsFold splits versions (newest first) into the newest
@@ -2051,6 +2061,11 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
 }
+
+// pageActionRowClass is the page screen's bottom row (Delete, its ⓘ, All
+// pages): one group, left to right, under the rule — no ml-auto, so its
+// actions sit together at every width.
+const pageActionRowClass = "flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-4"
 
 // pageDeleteAskHTML is the page screen's "Delete this page": quiet DANGER
 // (UI audit B18), never the quiet weight of Share beside Open.

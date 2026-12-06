@@ -697,7 +697,9 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	}
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="plugins-page">
+	// Two CARDS in the card grid (ui.NavCardGridClass): making a plugin, and
+	// the plugins there are — side by side on a wide screen.
+	b.WriteString(`<div class="` + ui.NavCardGridClass + `" data-testid="plugins-page"><section class="` + flowsSectionClass + `">
 <h1 class="text-balance text-base font-semibold text-fg">Plugins</h1>
 <div class="flex items-center gap-1"><p class="text-sm text-fg2">` + PluginsLead + `</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "plugins-how", Label: "How plugins work", Heading: "How plugins work", Lead: PluginsHow, Inline: true}) + `</div>
@@ -735,7 +737,8 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 <label for="plugin-scope" class="text-sm font-medium text-fg">Notes topic (optional) <span class="text-xs text-fg2">where your chief keeps notes from these messages (empty: the name)</span></label>
 <input id="plugin-scope" name="data_scope" maxlength="64" placeholder="the name" class="` + flowsInputClass + `">
 ` + pluginViewerFieldsHTML(s.ext.PluginOrigins) + pluginDraftChecksFieldHTML + s.pluginChiefExtensionFieldHTML() + pluginTasksField + pluginThreadsField + s.pluginDeliverToFieldHTML(r) + `<button type="submit" class="` + flowsButtonClass + `">Create plugin token</button>
-</form>
+</form></section>
+<section class="` + flowsSectionClass + `"><h2 class="text-sm font-semibold text-fg">Your plugins</h2>
 <ul class="flex flex-col gap-2" data-testid="plugins">
 `)
 	if len(list) == 0 {
@@ -814,7 +817,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-drafts-moved">Reply drafts are decided on the <a href="` + attentionPath + `?` +
 		asksTabParam + `=` + asksTabDrafts + `" class="text-accent underline">Asks page</a>, under Drafts.</p>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
-</section>
+</section></div>
 <script>
 (function () {
   if (/^#draft-[0-9]+$/.test(window.location.hash)) window.location.replace('` + attentionPath + `?` + asksTabParam + `=` + asksTabDrafts + `' + window.location.hash);

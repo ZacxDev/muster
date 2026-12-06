@@ -136,7 +136,11 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	}
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `">
+	// The page is CARDS in the card grid (ui.NavCardGridClass): the window
+	// and its totals first, then one card per breakdown, so a wide screen
+	// shows them side by side instead of one long column.
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `"><div class="` + ui.NavCardGridClass + `">
+<section class="` + usageCardClass + `">
 <h1 class="text-balance text-base font-semibold text-fg">Usage</h1>
 <p class="text-sm text-fg2">What your chief cost.</p>
 <nav class="` + usageRangeClass + `" aria-label="Window">
@@ -171,10 +175,10 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`<span class="text-xs text-fg2">` + num(t.UnknownTurns) + ` of those turns reported no usage (counted as unknown, not free).</span>
 `)
 	}
-	b.WriteString("</div>\n")
+	b.WriteString("</div>\n</section>\n")
 
 	section := func(title, testid string) {
-		b.WriteString(`<h2 class="text-sm font-semibold text-fg">` + title + `</h2>
+		b.WriteString(`<section class="` + usageCardClass + `"><h2 class="text-sm font-semibold text-fg">` + title + `</h2>
 <ul class="flex flex-col gap-2" data-testid="` + testid + `">
 `)
 	}
@@ -205,7 +209,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Messages by source", "usage-sources")
 	empty(len(rep.Sources), "No plugin messages in this window.")
@@ -216,7 +220,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Chief tokens by source", "usage-by-source")
 	empty(len(rep.BySource), "No chief turns in this window.")
@@ -227,7 +231,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Costliest senders", "usage-senders")
 	empty(len(rep.TopSenders), "No plugin message reached your chief in this window.")
@@ -238,7 +242,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Rules", "usage-rules")
 	empty(len(rep.Rules), "No approved routing rules.")
@@ -254,11 +258,12 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 	s.writeChiefSessionsUsage(r, &b, since)
-	b.WriteString(`<a href="` + routingRulesPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Routing rules</a>
+	b.WriteString(`</div><div class="flex flex-wrap gap-4">
+<a href="` + routingRulesPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Routing rules</a>
 <a href="` + answersPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Answers</a>
-</section>`)
+</div></div>`)
 	s.writeNavDocument(w, r, http.StatusOK, "Usage", "", false, b.String())
 }
 
@@ -273,13 +278,13 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 		return
 	}
 	rep, err := cs.store.SessionLLMReport(r.Context(), since)
-	b.WriteString(`<h2 class="text-sm font-semibold text-fg">Chief sessions on OpenRouter</h2>
+	b.WriteString(`<section class="` + usageCardClass + `"><h2 class="text-sm font-semibold text-fg">Chief sessions on OpenRouter</h2>
 <div class="flex flex-col gap-2" data-testid="usage-chief-sessions">
 `)
 	if err != nil {
 		s.logger.Printf("usage: chief sessions report: %v", err)
 		b.WriteString(problemNode("The chief sessions' spend could not be read."))
-		b.WriteString("</div>\n")
+		b.WriteString("</div></section>\n")
 		return
 	}
 	capText := "no per-session cap"
@@ -317,8 +322,11 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 </li>
 `)
 	}
-	b.WriteString("</ul>\n</div>\n")
+	b.WriteString("</ul>\n</div></section>\n")
 }
+
+// usageCardClass is one card of the Usage page.
+const usageCardClass = "flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line"
 
 // usd is a dollar amount for the page: cents, or four places under a dollar.
 func usd(v float64) string {

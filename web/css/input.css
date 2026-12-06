@@ -1045,3 +1045,17 @@ details[data-stepup-details][open] > summary .asks-chevron {
     scroll-behavior: auto !important;
   }
 }
+
+/* The settings filter (internal/ui settings.go) hides what does not match with
+ * this attribute, not `hidden`: a tile or card's own display utility (flex,
+ * grid) would otherwise win over the [hidden] rule. */
+[data-settings-out] {
+  display: none !important;
+}
+
+/* A <select> sizes itself to its longest option; on a page inside the
+ * navigation it never grows past its box (a long email in "First manager"
+ * scrolled the admin Teams page sideways on a phone). */
+[data-nav-document] select {
+  max-width: 100%;
+}

@@ -13,7 +13,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // AN OFFICER'S PAGE IS FOUR TABS: Overview · Content · Activity · Chat, in the
-// full content width (navFull), with the app's one tabs pattern (ui.Tabs:
+// full content width (every nav page's default column), with the app's one tabs pattern (ui.Tabs:
 // arrow keys, a remembered choice, a sideways swipe as on the Asks page).
 //
 //   - Overview: the head card (who, status, what it does, a preview of its

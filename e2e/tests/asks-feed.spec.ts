@@ -77,6 +77,67 @@ test.afterAll(async () => {
 });
 
 const selectedTab = (page: Page) => page.locator('#asks-tabs [role="tab"][aria-selected="true"]');
+
+// TabSwipeMaxPx (internal/ui/tab_swipe.go): the most travel a tab swipe ever
+// needs, however wide its area. Written here as the literal, not read from the
+// page: the test pins the contract.
+const SWIPE_CAP_PX = 120;
+
+// swipeStart says what a touch landing at (x, y) is, in the page's own terms:
+// the element there and whether the tab swipe takes it (its own predicate,
+// window.musterTabSwipeTakes — the one the swipe runs at touchstart). A drag
+// asserted to swipe must start where the swipe takes it; when it does not,
+// the message names what is under the finger instead of a bare "stayed open".
+const swipeStart = (page: Page, x: number, y: number) =>
+  page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    const takes = (window as unknown as { musterTabSwipeTakes?: (t: Element | null, x: number) => Element | null }).musterTabSwipeTakes;
+    const area = takes ? takes(el, x) : null;
+    const what = el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => `[${a.name}]`).join('')}` : 'nothing';
+    return { takes: area != null && area.hasAttribute('data-asks-swipe'), what };
+  }, { x, y });
+
+// touchTrail records the touch events the document hears (capture phase, so a
+// listener that stops one cannot hide it) and reports them after a drag: the
+// element the touch landed on and whether the tab swipe takes it THERE (its
+// own predicate on the event's own target, as its touchstart runs it), the
+// page scale and any selected text at that moment, how many moves arrived and
+// the travel the last one carried, any cancel, and every click on a tab while
+// the finger was down or just after. A swipe that switches nothing then says
+// which step did not happen.
+type Trail = { target: string; takes: string; scale: number; sel: string; x0: number; dx: number; moves: number; cancel: number; end: number; tabClicks: string[] };
+async function touchTrail(page: Page): Promise<() => Promise<string>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __trail?: Trail; __trailOn?: boolean; musterTabSwipeTakes?: (t: Element | null, x: number) => Element | null };
+    const fresh = (): Trail => ({ target: '', takes: '', scale: 0, sel: '', x0: 0, dx: 0, moves: 0, cancel: 0, end: 0, tabClicks: [] });
+    const desc = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => `[${a.name}]`).join('')}` : 'null');
+    if (!w.__trailOn) {
+      w.__trailOn = true;
+      const on = (type: string, f: (e: Event) => void) => document.addEventListener(type, f, { capture: true, passive: true });
+      on('touchstart', (e) => {
+        const te = e as TouchEvent, t = w.__trail ?? fresh(), x = te.touches[0]?.clientX ?? 0;
+        t.target = desc(te.target as Element);
+        t.takes = w.musterTabSwipeTakes ? desc(w.musterTabSwipeTakes(te.target as Element, x)) : 'no predicate';
+        t.scale = window.visualViewport?.scale ?? 0;
+        t.sel = String(window.getSelection?.() ?? '').slice(0, 40);
+        t.x0 = x;
+        w.__trail = t;
+      });
+      on('touchmove', (e) => { const te = e as TouchEvent; if (w.__trail && te.touches[0]) { w.__trail.moves++; w.__trail.dx = te.touches[0].clientX - w.__trail.x0; } });
+      on('touchend', () => { if (w.__trail) w.__trail.end++; });
+      on('touchcancel', () => { if (w.__trail) w.__trail.cancel++; });
+      on('click', (e) => {
+        const tab = (e.target as Element | null)?.closest?.('[role="tab"]');
+        if (tab && w.__trail) w.__trail.tabClicks.push(`${tab.getAttribute('data-tab')}:${tab.getAttribute('aria-selected')}`);
+      });
+    }
+    w.__trail = fresh();
+  });
+  return async () => {
+    await page.waitForTimeout(100);
+    return JSON.stringify(await page.evaluate(() => (window as unknown as { __trail?: Trail }).__trail));
+  };
+}
 const openCount = (page: Page) => page.locator('[data-asks-open-count]');
 // The open count as a number. The suite's database is shared within a leg, so
 // an earlier spec's open asks may be on the page too: counts are asserted
@@ -100,17 +161,30 @@ for (const vp of [
       await openFeed(page);
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
       // swipe drags across the feed area as it is NOW (measured each time: a
-      // tab change moves the page), at a height inside the viewport.
-      const swipe = async (dir: 'left' | 'right') => {
+      // tab change moves the page), at a height inside the viewport. It
+      // returns the touch trail, for a failure's message.
+      //
+      // The drag starts where the tab swipe TAKES a touch (asserted, with what
+      // is under the finger in the message): the area is a grid of cards on a
+      // wide screen, and a point picked by a fraction of its width can land on
+      // a card's answer box, which the swipe leaves to the box by design.
+      //
+      // travel, when given, is the drag's length in px from the start point;
+      // otherwise it spans 70% of the area.
+      const swipe = async (dir: 'left' | 'right', travel?: number) => {
         const a = (await page.locator('[data-asks-swipe]').boundingBox())!;
         const y = Math.max(140, Math.min(a.y + 150, vp.use.viewport.height - 80));
         const l = a.x + a.width * 0.85, r = a.x + a.width * 0.15;
-        if (dir === 'left') await touchDrag(page, { x: l, y }, { x: r, y: y + 6 });
-        else await touchDrag(page, { x: r, y }, { x: l, y: y - 4 });
+        const [x0, x1] = dir === 'left' ? [l, travel ? l - travel : r] : [r, travel ? r + travel : l];
+        const start = await swipeStart(page, x0, y);
+        expect(start.takes, `the swipe starts where the tab swipe takes a touch (under the finger: ${start.what})`).toBe(true);
+        const trail = await touchTrail(page);
+        await touchDrag(page, { x: x0, y }, { x: x1, y: dir === 'left' ? y + 6 : y - 4 });
+        return trail();
       };
       // Leftwards: the next tab.
-      await swipe('left');
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
+      let trail = await swipe('left');
+      await expect(selectedTab(page), `the swipe switched no tab (touches: ${trail})`).toHaveAttribute('data-tab', 'done');
       await expect(page).toHaveURL(`${origin}/attention?tab=done`);
       await expect(page.locator(`#answered-${ids.answered}`)).toBeVisible();
       // Again: Drafts.
@@ -126,6 +200,16 @@ for (const vp of [
       // On the first tab a rightwards swipe goes nowhere.
       await swipe('right');
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
+
+      // A SHORT swipe switches too, however wide the area: the travel needed
+      // is capped (TabSwipeMaxPx, 120px). 40px over the cap — at 1280×800 the
+      // area is ~960px wide, so an uncapped 18% asked for ~173px and this
+      // drag switched nothing; on a phone (358px, 64px) it always did.
+      trail = await swipe('left', SWIPE_CAP_PX + 40);
+      await expect(selectedTab(page), `a ${SWIPE_CAP_PX + 40}px swipe switched no tab (touches: ${trail})`).toHaveAttribute('data-tab', 'done');
+      trail = await swipe('right', SWIPE_CAP_PX + 40);
+      await expect(selectedTab(page), `a ${SWIPE_CAP_PX + 40}px swipe switched no tab (touches: ${trail})`).toHaveAttribute('data-tab', 'open');
+      await expect(page).toHaveURL(`${origin}/attention`);
 
       // A VERTICAL scroll, drifting LEFT by more than a swipe's minimum (as
       // a thumb does): it is locked vertical at its first moves, so no tab
@@ -823,11 +907,21 @@ for (const vp of [
           const at = (x: number, y: number) => ({ x: (x - v.offsetLeft) * v.scale, y: (y - v.offsetTop) * v.scale });
           const y = r.top + 150, a = r.left + r.width * 0.2, b = r.left + r.width * 0.8;
           const [x0, x1] = d === 'left' ? [b, a] : [a, b];
-          return { from: at(x0, y), to: at(x1, y + 3), hit: document.elementFromPoint(x0, y)?.closest('[data-asks-swipe]') != null };
+          return { from: at(x0, y), to: at(x1, y + 3), x0, y, hit: document.elementFromPoint(x0, y)?.closest('[data-asks-swipe]') != null };
         }, dir);
         expect(pts.hit, 'the drag starts on the swipe area').toBe(true);
+        // At scale 1 (the positive controls) the drag starts where the tab
+        // swipe takes a touch — not on a card's answer box, which the swipe
+        // leaves alone by design (see the swipe test above). Zoomed, it takes
+        // none: that is what is under test.
+        if (await page.evaluate(() => window.visualViewport!.scale === 1)) {
+          const start = await swipeStart(page, pts.x0, pts.y);
+          expect(start.takes, `the drag starts where the tab swipe takes a touch (under the finger: ${start.what})`).toBe(true);
+        }
+        const trail = await touchTrail(page);
         await touchDrag(page, pts.from, pts.to);
         await page.waitForTimeout(300);
+        return trail();
       };
       const zoom = async (f: number) => {
         await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: f });
@@ -835,8 +929,8 @@ for (const vp of [
       };
       // At scale 1, to the Done tab (the positive control: a drag here
       // IS a swipe).
-      await drag('left');
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
+      const trail = await drag('left');
+      await expect(selectedTab(page), `the drag switched no tab (touches: ${trail})`).toHaveAttribute('data-tab', 'done');
       // Zoomed in, the visual viewport at its left edge: a drag RIGHTWARDS has
       // nothing to pan towards, so the browser does not take the gesture —
       // only the feed's zoom guard keeps it from swiping back to Open.

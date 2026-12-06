@@ -85,7 +85,7 @@ func (s *Server) handleContentEntryDetail(w http.ResponseWriter, r *http.Request
 	back := officerHref(sc, cs.Officer, "") + joinQuery(sc, officerTabParam+"="+officerTabContent)
 	page := `<section class="` + adminCard + `"><p class="text-xs"><a href="` + html.EscapeString(back) + `" class="text-fg2 underline-offset-2 hover:underline">← ` +
 		html.EscapeString(ui.OfficerPlainName("", cs.Officer)) + `</a></p><h1 class="text-base font-semibold text-fg">` + html.EscapeString(heading) + `</h1>` + body + `</section>`
-	s.writeNavDocument(w, r, http.StatusOK, heading, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page+`</div>`, navWide)
+	s.writeNavDocument(w, r, http.StatusOK, heading, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page+`</div>`)
 }
 
 // contentEntryDetailHTML is entry e's detail (of set cs, its officer's
@@ -98,7 +98,9 @@ func contentEntryDetailHTML(sc officerScope, cs plugins.ContentSet, e plugins.Co
 	b.WriteString(`<p class="text-sm text-fg2" data-content-when>` + esc(contentWhenWords(cs, e, scheds, now)) + ` · ` + esc(textplain.Title(cs.Title)) + `</p>`)
 	b.WriteString(`<p class="text-sm font-medium text-fg" data-content-state-words>` + esc(capFirst(contentStateWords(st))) + `</p>`)
 	// The whole text, as written (screened when the set was created).
-	b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg" data-content-body>` + esc(e.Body) + `</p>`)
+	// Capped at the prose measure (ui.ProseWidthClass): on a wide screen the
+	// page's card is wide, and a post at full width is unreadable.
+	b.WriteString(`<p class="` + ui.ProseWidthClass + ` whitespace-pre-wrap break-words text-sm text-fg" data-content-body>` + esc(e.Body) + `</p>`)
 	if len(e.Media) == 0 {
 		b.WriteString(`<p class="text-xs text-fg2" data-content-media-later>Its images come later: you can veto it once they are added.</p>`)
 	} else {
