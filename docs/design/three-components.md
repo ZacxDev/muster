@@ -902,7 +902,7 @@ document 3"). Where this section left a choice open, these are the ones made:
   `MUSTER_AGENT_PROVISIONER` is unset or `none` (the Docker Compose install, a
   Helm install without agents), and to the new value `none` beside a
   provisioner (Kubernetes, the test `noop`). **Why not every deployment:** the
-  Helm chart with agents and the workbench-style Kubernetes deployments have
+  Helm chart with agents and the other Kubernetes deployments have
   pod chiefs. With `host` as their default every owner would be offered a
   machine and refused it ("you already have a chief that runs in a
   container"), and an operator who never asked for it would have the host
