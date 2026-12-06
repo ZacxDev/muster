@@ -528,7 +528,7 @@ func fleetBlocks(now time.Time) []pages.Block {
 			{Name: "Waiting one with a very long name that cannot fit on a phone screen at all", State: pages.SessionWaiting, Host: "laptop",
 				Status: "Waiting for you to answer a question about the migration plan before it goes on", LastActive: now.Add(-time.Minute).UTC().Format(time.RFC3339),
 				URL: "/agents/101", Messages: msgs},
-			{Name: "Busy one", State: pages.SessionBusy, Host: "workbench-box", Status: "Running the tests", URL: "/agents/202",
+			{Name: "Busy one", State: pages.SessionBusy, Host: "build-box", Status: "Running the tests", URL: "/agents/202",
 				Messages: []pages.SessionMessage{{Text: "Ship it", At: now.Add(-time.Hour).UTC().Format(time.RFC3339)}}},
 		}},
 		{Type: pages.BlockOfficers, Officers: []pages.OfficerCard{

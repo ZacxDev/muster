@@ -599,7 +599,7 @@ messages yet*.
 {"type": "fleet", "label": "Sessions",
  "sessions": [
    {"name": "api refactor", "state": "waiting", "url": "/agents/12"},
-   {"name": "docs pass", "state": "busy", "host": "workbench-box"},
+   {"name": "docs pass", "state": "busy", "host": "build-box"},
    {"name": "old spike", "state": "idle"}
  ]}
 ```

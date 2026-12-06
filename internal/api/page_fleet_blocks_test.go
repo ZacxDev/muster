@@ -86,7 +86,7 @@ func TestTheFleetSchemasExampleParses(t *testing.T) {
 	raw := `[{"type":"session","session":{"name":"api refactor","state":"waiting","host":"laptop","status":"Asked which migration to run first",` +
 		`"last_active":"2026-12-06T14:05:00Z","url":"/agents/12","messages":[{"text":"Split the PR in two","at":"2026-12-06T13:40:00Z"},` +
 		`{"text":"Continue","at":"2026-12-06T13:55:00Z","nudge":true}]}},` +
-		`{"type":"fleet","label":"Sessions","sessions":[{"name":"api refactor","state":"waiting","url":"/agents/12"},{"name":"docs pass","state":"busy","host":"workbench-box"},{"name":"old spike","state":"idle"}]},` +
+		`{"type":"fleet","label":"Sessions","sessions":[{"name":"api refactor","state":"waiting","url":"/agents/12"},{"name":"docs pass","state":"busy","host":"build-box"},{"name":"old spike","state":"idle"}]},` +
 		`{"type":"officers","label":"Officers","officers":[{"name":"Ops","mode":"live","running":true,"spend_today":2.1,"budget_daily":5,"cost_24h":3.1,"cost_7d":18.4,"tokens_24h":1200000,"model":"a-model","url":"/agents/3"},` +
 		`{"name":"Scout","mode":"shadow","running":false}]}]`
 	if _, _, err := pages.Parse([]byte(raw)); err != nil {
