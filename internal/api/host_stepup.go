@@ -194,6 +194,10 @@ type hostDecision struct {
 	// tool: muster's own decision (adding a passkey, passkey_enrol.go). Its
 	// answer is the outcome's words.
 	confirm func(context.Context) string
+	// refuse, when set, is what a Refuse runs: muster's own bookkeeping of a
+	// decision it owns (a key request marked refused, token_request.go). It
+	// runs nothing of the caller's.
+	refuse func(context.Context)
 	// phoneOnly: only the paired phone decides this card, never a passkey in
 	// the browser (adding a passkey must not be approved by a passkey a
 	// password could have added).
@@ -664,6 +668,9 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	}
 	s.auditStepUpDecision(ctx, p, id, d.tool, answer, door)
 	if answer == hostDecisionRefuse {
+		if d.refuse != nil {
+			d.refuse(ctx)
+		}
 		s.logger.Printf("step-up: card %d refused %s: %s from %s/%s not run", id, stepUpDoorWords(door), d.tool, d.host, d.caller.asker.MirrorSession)
 		s.wakeStepUpDecided(ctx, rec, sessionwake.DecisionRefused)
 		return true, rec, nil
