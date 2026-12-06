@@ -265,7 +265,7 @@ func contentCardsHTML(pending, review []plugins.ContentSet, now time.Time, p car
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<ul id="asks-content-sets" class="flex flex-col gap-2" data-testid="content-sets">`)
+	b.WriteString(`<ul id="asks-content-sets" class="` + ui.AsksGroupListClass + `" data-testid="content-sets">`)
 	for _, cs := range pending {
 		b.WriteString(contentSetCardHTML(cs, p))
 	}
@@ -641,7 +641,7 @@ func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, office
 		b.WriteString(`</section>`)
 	}
 	if n == 0 {
-		return `<p class="text-sm text-fg2" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
+		return `<p class="text-sm text-fg2 ` + ui.ProseWidthClass + `" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
 	}
 	return `<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">` + b.String() + `</div>`
 }
@@ -664,7 +664,7 @@ func officerTemplateRowHTML(t plugins.ContentTemplate, back string, manage bool)
 			`<button type="submit" class="` + adminQuiet + `" data-content-template-` + verb + `>` + label + `</button></form>`
 	}
 	return out + `</div>
-<pre class="whitespace-pre-wrap break-words text-xs text-fg2">` + esc(t.Body) + `</pre></div>`
+<pre class="` + ui.ProseWidthClass + ` whitespace-pre-wrap break-words text-xs text-fg2">` + esc(t.Body) + `</pre></div>`
 }
 
 // contentEntryHref is entry id's detail (its page; the card loads it into the

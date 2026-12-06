@@ -726,6 +726,12 @@ export const skipLinkPort = port + 742;
 // connect door: +750 and +751, clear of the blocks above.
 export const responsivePort = port + 750;
 export const responsiveConnectPort = port + 751;
+// tests/responsive-gotrue.spec.ts: the same widths on the pages only a
+// gotrue-mode server has (/admin/*, /teams/*, /account/passkeys and teams) —
+// its own server, browser origin and real GoTrue: +755..+757.
+export const responsiveGotrueMainPort = port + 755;
+export const responsiveGotrueBrowserPort = port + 756;
+export const responsiveGotruePort = Number(process.env.MUSTER_E2E_RESPONSIVE_GOTRUE_PORT ?? port + 757);
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

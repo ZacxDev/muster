@@ -98,7 +98,9 @@ func contentEntryDetailHTML(sc officerScope, cs plugins.ContentSet, e plugins.Co
 	b.WriteString(`<p class="text-sm text-fg2" data-content-when>` + esc(contentWhenWords(cs, e, scheds, now)) + ` · ` + esc(textplain.Title(cs.Title)) + `</p>`)
 	b.WriteString(`<p class="text-sm font-medium text-fg" data-content-state-words>` + esc(capFirst(contentStateWords(st))) + `</p>`)
 	// The whole text, as written (screened when the set was created).
-	b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg" data-content-body>` + esc(e.Body) + `</p>`)
+	// Capped at the prose measure (ui.ProseWidthClass): on a wide screen the
+	// page's card is wide, and a post at full width is unreadable.
+	b.WriteString(`<p class="` + ui.ProseWidthClass + ` whitespace-pre-wrap break-words text-sm text-fg" data-content-body>` + esc(e.Body) + `</p>`)
 	if len(e.Media) == 0 {
 		b.WriteString(`<p class="text-xs text-fg2" data-content-media-later>Its images come later: you can veto it once they are added.</p>`)
 	} else {

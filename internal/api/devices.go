@@ -532,10 +532,13 @@ func (s *Server) handleDevicePushDelete(w http.ResponseWriter, r *http.Request) 
 // accountDevicesSection renders Account → Devices: the caller's paired phones
 // (row-level security), each with Remove, and — only inside the app's WebView,
 // where ui.AppBridgeName exists — "Pair this phone" and the app's notification
-// settings.
+// settings. Its script and the page's "Confirm it's you" dialog follow the
+// card, never inside it: the settings filter hides a card that does not match
+// (ui.SettingsCardAttr), and the Chief card's Runs on form opens this dialog
+// too.
 func (s *Server) accountDevicesSection(r *http.Request) string {
 	var b strings.Builder
-	b.WriteString(`<section id="devices" data-testid="paired-devices" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section id="devices" data-testid="paired-devices" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Devices</h2>
 `)
 	if s.ext.Devices == nil {
@@ -551,9 +554,9 @@ func (s *Server) accountDevicesSection(r *http.Request) string {
 <button type="button" id="app-notification-settings" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Notification settings</button>
 <p id="pair-status" role="status" class="text-sm text-fg2"></p>
 </div>
+</section>
 <script>` + appBridgeJS + `</script>
-` + s.stepUpFormsHTML(r, DevicePairStepUpWhy()) + `
-</section>`)
+` + s.stepUpFormsHTML(r, DevicePairStepUpWhy()))
 	return b.String()
 }
 

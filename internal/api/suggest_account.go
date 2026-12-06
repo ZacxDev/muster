@@ -59,7 +59,7 @@ func (s *Server) accountSuggestSection(r *http.Request) string {
 	// ONE plain line in the top layer; how it works and the caller's counts
 	// are behind its ⓘ (suggestDetailsSheet).
 	head := func(usage string) string {
-		return `<section id="suggest" data-testid="suggest-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+		return `<section id="suggest" data-testid="suggest-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Suggested replies</h2>
 <div class="flex items-center gap-1"><p class="text-sm text-fg2" id="suggest-lead">` + SuggestLead + `</p>` + ui.InfoSheetHTML(suggestDetailsSheet(usage)) + `</div>
 `

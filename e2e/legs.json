@@ -32,6 +32,7 @@
     "tests/instance-theme.spec.ts": 5.1,
     "tests/skip-link.spec.ts": 6.0,
     "tests/responsive-layout.spec.ts": 40.0,
+    "tests/responsive-gotrue.spec.ts": 60.0,
     "tests/ui-kit-parity.spec.ts": 6.0,
     "tests/byo-credentials.spec.ts": 1.7,
     "tests/chief-end-session.spec.ts": 6.1,
@@ -294,6 +295,7 @@
       "tests/signin-progress.spec.ts",
       "tests/switcher-search.spec.ts",
       "tests/team-ux.spec.ts",
+      "tests/responsive-gotrue.spec.ts",
       "tests/ui-kit-parity.spec.ts",
       "tests/update.spec.ts",
       "tests/view-swap.spec.ts"

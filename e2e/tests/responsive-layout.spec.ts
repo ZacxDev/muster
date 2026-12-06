@@ -13,8 +13,10 @@ import { signIn } from '../lib/signin';
 //     page scrolls sideways, and at 1440 every page's <main> is at least 900px
 //     wide — except the pages kept narrow by design (KEPT_NARROW, the same
 //     pages as internal/api keptNarrowPages);
-//   - the Account page's filter box narrows its tiles and cards, says "No
-//     settings match" when nothing does, and Escape clears it;
+//   - the Account page's filter box narrows its tiles and its marked cards
+//     (never a dialog or a script), says "No settings match" when nothing
+//     does, and Escape clears it;
+//   - on a phone the tiles are compact: two to a row, icon and title only;
 //   - the global search (the sidebar's magnifier) finds a settings page and
 //     opens it.
 //
@@ -89,6 +91,41 @@ for (const { w, use } of WIDTHS) {
   });
 }
 
+// COMPACT TILES ON A PHONE (operator decision): below sm, two tiles to a row,
+// each its icon and title only — the description is not drawn (it is still the
+// link's accessible description); from sm up the description is drawn.
+test.describe('settings tiles at 390 and 1440', () => {
+  for (const { w, use } of [WIDTHS[0], WIDTHS[2]]) {
+    test.describe(`at ${w}px`, () => {
+      test.use(use);
+      test(`the Account tiles are ${w === 390 ? 'compact, two to a row' : 'full, with their description'}`, async ({ page }) => {
+        await signIn(page, origin);
+        await page.goto(origin + '/account');
+        const first = page.locator('#account-tokens');
+        await expect(page.locator('#account-tokens-title')).toBeVisible();
+        const desc = page.locator('#account-tokens-desc');
+        // sr-only: in the accessibility tree, drawn nowhere (1px, clipped) —
+        // Playwright counts a 1px box as visible, so measure it.
+        const drawnW = () => desc.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+        if (w === 390) {
+          expect(await drawnW(), 'the description is not drawn on a phone').toBeLessThanOrEqual(1);
+          // Two to a row: the first two tiles of a section share a row.
+          const section = page.locator('[data-settings-section]', { has: page.locator('#account-credentials') });
+          const boxes = await section.locator('a[data-tile]').evaluateAll((as) =>
+            as.slice(0, 2).map((a) => { const r = a.getBoundingClientRect(); return { top: Math.round(r.top), h: r.height, w: r.width }; }));
+          expect(boxes.length, 'Your setup has at least two tiles').toBe(2);
+          expect(boxes[0].top, 'the first two tiles share a row').toBe(boxes[1].top);
+          for (const b of boxes) expect(b.h, 'a tile is still a 44px tap target').toBeGreaterThanOrEqual(44);
+        } else {
+          await expect(desc).toBeVisible();
+          expect(await drawnW(), 'the description is drawn from sm up').toBeGreaterThan(40);
+        }
+        await expect(first).toHaveAttribute('aria-describedby', 'account-tokens-desc');
+      });
+    });
+  }
+});
+
 test.describe('settings', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -98,7 +135,9 @@ test.describe('settings', () => {
     const box = page.getByRole('searchbox', { name: 'Filter settings' });
     await expect(box).toBeVisible();
     const tiles = page.locator('[data-settings-tile]:visible');
-    const cards = page.locator('[data-settings-cards] > :visible');
+    // The filter's cards are the MARKED ones (data-settings-card), never every
+    // child of the grid: a dialog or a script there is not a card.
+    const cards = page.locator('[data-settings-card]:visible');
     const allTiles = await tiles.count();
     const allCards = await cards.count();
     expect(allTiles, 'tiles before filtering').toBeGreaterThan(3);
@@ -115,12 +154,26 @@ test.describe('settings', () => {
     await expect(page.locator('#settings-filter-empty')).toBeVisible();
     await expect(page.locator('#settings-filter-empty')).toHaveText('No settings match.');
     await expect(page.locator('#settings-filter-count')).toHaveText('No settings match');
+    // Nothing the filter hid is a dialog or a script, or holds one.
+    expect(await page.locator('[data-settings-out] dialog, [data-settings-out] script, dialog[data-settings-out], script[data-settings-out]').count()).toBe(0);
 
     await box.press('Escape');
     await expect(box).toHaveValue('');
     await expect(tiles).toHaveCount(allTiles);
     await expect(cards).toHaveCount(allCards);
     await expect(page.locator('#settings-filter-empty')).toBeHidden();
+  });
+
+  test('a query matching one card counts it once (a script in the page is never counted)', async ({ page }) => {
+    await signIn(page, origin);
+    await page.goto(origin + '/account');
+    const box = page.getByRole('searchbox', { name: 'Filter settings' });
+    // Only the Signed in card says "Signed in with the shared password".
+    await box.fill('shared password');
+    await expect(page.locator('[data-settings-tile]:visible')).toHaveCount(0);
+    await expect(page.locator('[data-settings-card]:visible')).toHaveCount(1);
+    await expect(page.locator('#account-signin')).toBeVisible();
+    await expect(page.locator('#settings-filter-count')).toHaveText('1 setting matches');
   });
 
   test('the global search finds a settings page and opens it', async ({ page }) => {

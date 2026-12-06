@@ -387,28 +387,52 @@ description and state describe it. It is at least 44 px tall, moves by
 transform only (the `press` motion, stilled by reduced motion), and the page
 being shown is marked `aria-current="page"`.
 
+**On a phone a tile is compact.** Below the `sm` breakpoint a tile is its icon
+and its title only, two tiles to a row; its description and state are
+`sr-only` there (`ui.SettingsTileDescClass`: `sr-only … sm:not-sr-only`), so
+they are still the link's accessible description and a screen reader still
+hears what the tile is for. From `sm` up the tile is drawn in full. The tap
+target stays at least 44 px at every width.
+
 ```html
 <li data-settings-tile data-settings-words="Access keys Let an app or script act as you. api tokens">
   <a id="account-tokens" href="/account/tokens" data-tile aria-labelledby="account-tokens-title" aria-describedby="account-tokens-desc" class="…">
     <span …><svg class="mu-icon" aria-hidden="true">…</svg></span>
-    <span …><span id="account-tokens-title">Access keys</span><span id="account-tokens-desc">Let an app or script act as you.</span></span>
+    <span …><span id="account-tokens-title">Access keys</span><span id="account-tokens-desc" class="sr-only … sm:not-sr-only">Let an app or script act as you.</span></span>
   </a>
 </li>
 ```
 
 Tiles come in **sections** (`ui.SettingsSectionNode`: a small heading and a
-grid of tiles, one column on a phone). The tiles, the settings filter and the
-global search all read **one registry** of settings pages
+grid of tiles, two compact tiles to a row on a phone). The tiles, the settings
+filter and the global search all read **one registry** of settings pages
 (`internal/ui/settings.go`): title, description, words it is also found by,
-where it opens, and who may see it. An admin-only page is in no member's or
-guest's tiles or search results.
+where it opens, who may see it and what the server must serve for it. An
+admin-only page is in no member's or guest's tiles or search results; a
+team's page whose subsystem is off (its officers, its connector requests) is
+no tile on the team's page. A setting that a screen already opens (Features)
+is found once in the search, as the screen.
+
+Each settings page opens with **one `<h1>`**, the page's name — Account, an
+admin page's name, the team's name — above the filter and the tiles; its
+cards' titles are `<h2>`s.
 
 **The settings filter** (`ui.SettingsFilterHTML`) sits at the top of the
-Account, admin and team pages. Typing narrows the tiles and the page's cards
-(every child of its `[data-settings-cards]` grid) with no page load; it says
-"No settings match" when nothing does, Escape clears it, and the count is
+Account, admin and team pages. Typing narrows the tiles with no page load; it
+says "No settings match" when nothing does, Escape clears it, and the count is
 announced politely. It has a real label. With script off the box is not shown
 and every tile and card stays visible.
+
+**Only a marked card is a filter target.** On Account the filter also narrows
+the settings cards, and each card carries `data-settings-card`
+(`ui.SettingsCardAttr`) on its own `<section>`. On the admin and team pages no
+card is marked: there the filter narrows the tiles only, never the page's
+working forms and lists. Never mark, or put inside a marked card, a
+`<dialog>`, a `<script>` or a `<template>`: the page's "Confirm it's you"
+dialog (`#term-confirm`) and its scripts sit after the card that draws them.
+Hiding a dialog makes `showModal()` open an invisible modal, and a script's
+source text would match queries. A card's text is read without its scripts,
+styles, templates and dialogs.
 
 ## kit.js
 

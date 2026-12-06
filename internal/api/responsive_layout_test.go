@@ -153,7 +153,9 @@ func TestTheSettingsPagesDrawTilesNotBareLinks(t *testing.T) {
 		{"admin users", render(t, asAdminOf(), func(w http.ResponseWriter, r *http.Request) { adm.renderAdminUsers(w, r, http.StatusOK, "", "") }),
 			[]string{"admin-users-link", "admin-invites-link", "admin-teams-link"}},
 		{"team", render(t, asAdminOf(), func(w http.ResponseWriter, r *http.Request) { adm.renderTeamPage(w, r, 2, http.StatusOK, "") }),
-			[]string{"team-chief-link", "team-hosts-link", "team-plugins-link", "team-officers-link", "team-connectors-link"}},
+			// Officers and connectors are off on this server: their tiles are
+			// not drawn (TestTheTeamPageDrawsATileOnlyWhereItsPageOpens).
+			[]string{"team-chief-link", "team-hosts-link", "team-plugins-link"}},
 	} {
 		ids, bare := settingsLinks(t, c.page)
 		if len(bare) > 0 {

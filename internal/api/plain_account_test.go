@@ -71,9 +71,9 @@ func TestTheAccountPageSaysWhoIsSignedInPlainly(t *testing.T) {
 	page := pageAs(t, s.handleAccountPage, "/account", authz.RoleAdmin)
 	for _, want := range []string{
 		`<p class="text-sm text-fg2" id="account-who">Signed in with the shared password.</p>`,
-		`<span id="account-credentials-title" class="text-sm font-semibold text-fg">Your AI accounts</span>`,
+		`<span id="account-credentials-title" class="break-words text-sm font-semibold text-fg">Your AI accounts</span>`,
 		`>Sign-in and security</h2>`,
-		`<span id="account-tokens-title" class="text-sm font-semibold text-fg">Access keys</span>`,
+		`<span id="account-tokens-title" class="break-words text-sm font-semibold text-fg">Access keys</span>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Account page has no %s", want)

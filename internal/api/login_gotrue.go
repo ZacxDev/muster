@@ -634,11 +634,11 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 	}
 	tiles := ui.SettingsSectionsHTML(ui.SettingsSectionsFor(s.settingsFeatures(r.Context()), tileStatus, ""))
 	s.writeNavDocument(w, r, status, "Account", ui.NavAccount, false, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="account-page">
-<h1 class="text-balance text-lg font-semibold text-fg">Account</h1>
+`+settingsPageHeading("Account")+`
 `+ui.SettingsFilterHTML()+`
 `+tiles+`
 <div class="`+ui.NavCardGridClass+`" data-settings-cards>
-<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="account-signin">
+<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="account-signin" data-settings-card>
 <h2 class="text-balance text-base font-semibold text-fg">Signed in</h2>
 `+resetNote+`
 `+signedIn+`

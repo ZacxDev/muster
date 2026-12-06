@@ -41,13 +41,18 @@ func (s *Server) registerTeamOfficerPages(mux Mux) {
 	mux.HandleFunc("POST /teams/{id}/officers/defs/{officer}", s.requireOperatorWrite(s.handleTeamOfficerDefPut))
 }
 
+// teamOfficersServed reports whether a team's officers page opens at all: the
+// officer store is on. THE ONE predicate: teamOfficerRole guards the route
+// with it and the team page's tiles (teamSettingsServed) read it.
+func (s *Server) teamOfficersServed() bool { return s.officerStore != nil }
+
 // teamOfficerRole is the request principal's role in team {id}, read from the
 // memberships its door carries (TeamScope: a person's own door). It answers
 // the 404 a missing team gets to a non-member, and to everyone while the
-// officer store is off.
+// officer store is off (teamOfficersServed).
 func (s *Server) teamOfficerRole(w http.ResponseWriter, r *http.Request) (int64, authz.TeamRole, bool) {
 	team, ok := pathID(r)
-	if ok && s.officerStore != nil {
+	if ok && s.teamOfficersServed() {
 		if role, in := authz.MustFrom(r.Context()).TeamScope().RoleIn(team); in {
 			return team, role, true
 		}

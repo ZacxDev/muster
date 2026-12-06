@@ -206,6 +206,23 @@ func paletteBox(pages []navPage, settings []SettingsPage) g.Node {
 	)
 }
 
+// settingsNotScreens is settings without the ones a screen already opens: a
+// setting whose href is a screen's (Features, the admin's Users) is found
+// ONCE, as the screen, never twice.
+func settingsNotScreens(pages []navPage, settings []SettingsPage) []SettingsPage {
+	screen := map[string]bool{}
+	for _, p := range pages {
+		screen[p.Href] = true
+	}
+	var out []SettingsPage
+	for _, p := range settings {
+		if !screen[p.Href] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // palettePagesTemplate is the screens the palette searches, inert: one link
 // per nav page — its route, label, icon and words — then one per settings
 // page the viewer is offered (data-palette-setting: its title, its words and
@@ -213,7 +230,7 @@ func paletteBox(pages []navPage, settings []SettingsPage) g.Node {
 func palettePagesTemplate(pages []navPage, settings []SettingsPage) g.Node {
 	return Template(g.Attr(palettePagesAttr, ""), g.Map(pages, func(p navPage) g.Node {
 		return A(Href(p.Href), g.Attr("data-palette-page", p.Entry), g.Attr("data-palette-icon", p.Icon), g.Attr("data-palette-words", p.Words), g.Text(p.Label))
-	}), g.Map(settings, func(p SettingsPage) g.Node {
+	}), g.Map(settingsNotScreens(pages, settings), func(p SettingsPage) g.Node {
 		return A(Href(p.Href), g.Attr("data-palette-setting", p.ID), g.Attr("data-palette-words", p.Words), g.Attr("data-palette-line", p.Description), g.Text(p.Title))
 	}))
 }

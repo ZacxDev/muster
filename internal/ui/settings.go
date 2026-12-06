@@ -48,13 +48,15 @@ const (
 type SettingsNeed int
 
 const (
-	needNothing    SettingsNeed = iota
-	needGoTrue                  // GoTrue accounts (passkeys)
-	needAccounts                // the admin account pages (Features.Admin)
-	needTeams                   // team accounts
-	needHostJoin                // adding a machine by its code
-	needApps                    // server-installed apps
-	needAppearance              // the server's appearance page
+	needNothing        SettingsNeed = iota
+	needGoTrue                      // GoTrue accounts (passkeys)
+	needAccounts                    // the admin account pages (Features.Admin)
+	needTeams                       // team accounts
+	needHostJoin                    // adding a machine by its code
+	needApps                        // server-installed apps
+	needAppearance                  // the server's appearance page
+	needTeamOfficers                // a team's officers (the officer store)
+	needTeamConnectors              // a team's connector requests (the connector store)
 )
 
 // SettingsAccess is what the settings registry reads about this server, on
@@ -143,9 +145,9 @@ var settingsRegistry = []SettingsPage{
 	{ID: "team-plugins-link", Section: SettingsSectionTeam, Title: "Viewer plugins", Description: "Previews team members can open.",
 		Words: "plugins viewers previews", Href: "/teams/{team}/plugins", Icon: "puzzle", Audience: SettingsTeamManager},
 	{ID: "team-officers-link", Section: SettingsSectionTeam, Title: "Team officers", Description: "Officer types the team owns.",
-		Words: "officers charters types", Href: "/teams/{team}/officers", Icon: "shield", Audience: SettingsTeamManager},
+		Words: "officers charters types", Href: "/teams/{team}/officers", Icon: "shield", Audience: SettingsTeamManager, Need: needTeamOfficers},
 	{ID: "team-connectors-link", Section: SettingsSectionTeam, Title: "Connector requests", Description: "What the team's agents asked to reach.",
-		Words: "connectors requests repositories", Href: "/teams/{team}/connectors", Icon: "link", Audience: SettingsTeamManager},
+		Words: "connectors requests repositories", Href: "/teams/{team}/connectors", Icon: "link", Audience: SettingsTeamManager, Need: needTeamConnectors},
 }
 
 // settingsVisible is THE gate: whether viewer feat is offered p.
@@ -246,10 +248,23 @@ func SettingsSectionsFor(feat Features, status map[string]string, current string
 	return out
 }
 
-// TeamSettingsTiles is team's settings tiles (its manager's page), hrefs filled.
-func TeamSettingsTiles(team string) SettingsSection {
+// TeamSettingsServed is which of a team's own pages this server serves. Each
+// field is read from the SAME predicate as the page's own route guard
+// (internal/api teamOfficersServed, teamConnectorsServed): a tile is drawn
+// only where its page opens, never over a "no such team" or a "turned off".
+type TeamSettingsServed struct {
+	Officers   bool
+	Connectors bool
+}
+
+// TeamSettingsTiles is team's settings tiles (its manager's page), hrefs
+// filled: only the pages served says this server serves.
+func TeamSettingsTiles(team string, served TeamSettingsServed) SettingsSection {
 	s := SettingsSection{Heading: SettingsSectionTeam}
 	for _, p := range settingsRegistry {
+		if p.Need == needTeamOfficers && !served.Officers || p.Need == needTeamConnectors && !served.Connectors {
+			continue
+		}
 		if p.Audience == SettingsTeamManager {
 			t := tileOf(p)
 			t.Href = strings.ReplaceAll(t.Href, "{team}", team)
@@ -265,10 +280,20 @@ func IconSVG(name, class string) g.Node {
 	return g.Raw(`<svg class="mu-icon ` + class + `" viewBox="0 0 24 24" aria-hidden="true" focusable="false">` + uikit.Icons[name] + `</svg>`)
 }
 
-// SettingsTileClass is a tile's box: a whole-card link, at least 44px (it is
-// far taller), the card's colours, the press motion (transform only, the
-// motion tokens, so reduced motion stills it).
-const SettingsTileClass = "press flex h-full min-h-[44px] min-w-0 items-start gap-3 rounded-xl border border-line px-4 py-3 text-left ring-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+// SettingsTileClass is a tile's box: a whole-card link, at least 44px tall,
+// the card's colours, the press motion (transform only, the motion tokens, so
+// reduced motion stills it).
+//
+// 🔴 COMPACT ON A PHONE (operator decision): below sm a tile is its icon and
+// its title only, centred, two to a row (SettingsTileGridClass); from sm up it
+// is the full tile, its description and state under its title.
+const SettingsTileClass = "press flex h-full min-h-[44px] min-w-0 items-center gap-2 rounded-xl border border-line px-3 py-2 text-left ring-1 sm:items-start sm:gap-3 sm:px-4 sm:py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+
+// SettingsTileDescClass is a tile's description and state: read out as the
+// link's description at every width (aria-describedby), DRAWN only from sm up
+// — on a phone it is sr-only, so the compact tile is still explained to a
+// screen reader.
+const SettingsTileDescClass = "sr-only text-sm text-fg2 sm:not-sr-only"
 
 // The tile's colours: a resting tile, and the page being shown.
 const (
@@ -276,9 +301,9 @@ const (
 	settingsTileCurrent = " bg-accent/10 ring-accent/40"
 )
 
-// SettingsTileGridClass is a section's tiles: one column on a phone, a grid
-// wider.
-const SettingsTileGridClass = "grid gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[2560px]:grid-cols-4"
+// SettingsTileGridClass is a section's tiles: two compact tiles to a row on a
+// phone, two full ones from sm, then three and four as the screen widens.
+const SettingsTileGridClass = "grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-3 min-[2560px]:grid-cols-4"
 
 // SettingsTileNode is the ONE tile component: a whole-card link with an icon,
 // its title, a one-line description and, when known, a count or state. Its
@@ -301,10 +326,10 @@ func SettingsTileNode(t SettingsTile) g.Node {
 			g.Attr("aria-describedby", did),
 			g.If(t.Current, g.Attr("aria-current", "page")),
 			Class(cls),
-			Span(Class("mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-s2 text-accent"), IconSVG(t.Icon, "h-5 w-5")),
+			Span(Class("inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-s2 text-accent sm:mt-0.5"), IconSVG(t.Icon, "h-5 w-5")),
 			Span(Class("flex min-w-0 flex-1 flex-col"),
-				Span(ID(tid), Class("text-sm font-semibold text-fg"), g.Text(t.Title)),
-				Span(ID(did), Class("text-sm text-fg2"),
+				Span(ID(tid), Class("break-words text-sm font-semibold text-fg"), g.Text(t.Title)),
+				Span(ID(did), Class(SettingsTileDescClass),
 					g.Text(t.Description),
 					g.If(t.Status != "", Span(Class("mt-1 block text-xs font-medium text-muted"), g.Attr("data-tile-status", ""), g.Text(t.Status))),
 				),
@@ -342,11 +367,24 @@ const (
 	SettingsFilterCountID = "settings-filter-count"
 )
 
+// SettingsCardAttr marks a CARD the settings filter narrows: on the Account
+// page each settings card carries it (operator decision: there the filter
+// narrows the cards too). The admin and team pages mark none — there the
+// filter narrows only the tiles, never the working cards.
+//
+// 🔴 ONLY A MARKED ELEMENT IS A FILTER TARGET, never "every child of the
+// grid": a page's step-up dialog (<dialog id="term-confirm">) and its scripts
+// sit in that grid, and hiding the dialog makes showModal() open an invisible
+// modal, while a script's source text matched queries and hid "No settings
+// match". A card's text is read without its scripts, styles, templates and
+// dialogs (settingsFilterJS cardText).
+const SettingsCardAttr = "data-settings-card"
+
 // SettingsFilterHTML is the filter box at the top of a settings page: it
-// narrows the page's tiles ([data-settings-tile]) and its cards (every child
-// of a [data-settings-cards] grid) as it is typed, with no page load, inside
-// the nearest [data-settings-scope]. "No settings match" when nothing does;
-// Escape clears it; the count is announced politely.
+// narrows the page's tiles ([data-settings-tile]) and its marked cards
+// ([data-settings-card], SettingsCardAttr) as it is typed, with no page load,
+// inside the nearest [data-settings-scope]. "No settings match" when nothing
+// does; Escape clears it; the count is announced politely.
 //
 // 🔴 IT WORKS WITH SCRIPT OFF BY NOT BEING THERE: the box is drawn hidden and
 // the script shows it, so a page with no script shows every tile and card and
@@ -366,9 +404,10 @@ func SettingsFilterHTML() string {
 
 // settingsFilterJS runs the filter (SettingsFilterHTML). A query matches an
 // item when every word of it starts a word of the item's text (a tile's
-// data-settings-words, a card's own text). A section whose tiles are all
-// filtered out goes too. data-settings-out hides (input.css), so a utility
-// class's display cannot win over it.
+// data-settings-words, a marked card's own text, read without its scripts,
+// styles, templates and dialogs). A section whose tiles are all filtered out
+// goes too. data-settings-out hides (input.css), so a utility class's display
+// cannot win over it.
 const settingsFilterJS = `(function(){
   var box = document.getElementById('` + SettingsFilterInputID + `');
   if (!box || box.dataset.bound) return;
@@ -381,6 +420,11 @@ const settingsFilterJS = `(function(){
     var ws = words(text);
     return qs.every(function (q) { return ws.some(function (w) { return w.indexOf(q) === 0; }); });
   }
+  function cardText(el) {
+    var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), s = '', n;
+    while ((n = w.nextNode())) { if (!n.parentElement.closest('script,style,template,dialog')) s += ' ' + n.nodeValue; }
+    return s;
+  }
   function out(el, gone) { if (gone) el.setAttribute('data-settings-out', ''); else el.removeAttribute('data-settings-out'); }
   var timer = 0;
   function apply() {
@@ -392,8 +436,8 @@ const settingsFilterJS = `(function(){
     scope.querySelectorAll('[data-settings-section]').forEach(function (s) {
       out(s, !s.querySelector('[data-settings-tile]:not([data-settings-out])'));
     });
-    scope.querySelectorAll('[data-settings-cards] > *').forEach(function (c) {
-      var ok = !qs.length || hits(c.textContent, qs);
+    scope.querySelectorAll('[` + SettingsCardAttr + `]').forEach(function (c) {
+      var ok = !qs.length || hits(cardText(c), qs);
       out(c, !ok); if (ok) shown++;
     });
     out(empty, !qs.length || shown > 0);
