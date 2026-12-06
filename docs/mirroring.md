@@ -2233,9 +2233,12 @@ MUSTER_MIRROR_AGENT_SPAWN_REPOS=acme-org/widgets
   tenant's own secret, which reaches the process as `MUSTER_SPAWN_MCP_SECRET`
   (read from a 0600 file the window's wrapper deletes, never an argument).
   Claude Code then uses it instead of the user-level `muster` entry (which names
-  the default mirror's endpoint), and keeps the user's other MCP servers. Give
+  the default mirror's endpoint), and an agent or officer keeps the user's
+  other MCP servers; the chief does not (`--strict-mcp-config`: muster's
+  server alone, [chief.md](chief.md#on-one-of-your-machines)). Give
   the tenant unit its own `-mcp-listen` port; without one, a spawned agent there
-  has only what Claude Code's own configuration gives it. A session you start
+  has only what Claude Code's own configuration gives it, and the chief is not
+  started there at all. A session you start
   yourself on the tenant's server still needs that tenant's endpoint
   registered, as before.
 - Worktrees, branches and prompt files carry the tenant's namespace:

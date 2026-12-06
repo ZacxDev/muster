@@ -237,7 +237,7 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
@@ -291,7 +291,8 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // to the one before the setting existed. mcp, for claude, is this mirror's own
 // MCP endpoint (agentspawn_mcp.go): its secret file follows the prompt file,
 // read by claudeMCPWrapper instead of claudeWrapper, and `--mcp-config
-// <config>` follows the binary; its zero value leaves the argv as it was.
+// <config>` follows the binary (after `--strict-mcp-config` when mcp.strict,
+// the chief's); its zero value leaves the argv as it was.
 func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
 		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
@@ -305,8 +306,11 @@ func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode b
 	if mcp.on() {
 		// --mcp-config takes several values: the next word, --session-id,
 		// ends them.
-		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin,
-			spawnMCPConfigFlag, mcp.config, "--session-id", sid}
+		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
+		if mcp.strict {
+			argv = append(argv, spawnMCPStrictFlag)
+		}
+		argv = append(argv, spawnMCPConfigFlag, mcp.config, "--session-id", sid)
 	}
 	if skip {
 		argv = append(argv, claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1])
@@ -1366,11 +1370,19 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		words = append(words, oc.openCodeBin)
 	}
 	// This mirror's own MCP endpoint, once it is up (agentspawn_mcp.go): the
-	// secret file beside the prompt file, the config one per namespace.
+	// secret file beside the prompt file, the config one per namespace. The
+	// chief's claude loads it ALONE (--strict-mcp-config), and without it is
+	// refused, before any git call: never started on the user's own servers.
 	var mcp spawnMCPWords
 	mcpEP := c.spawnMCP.Load()
+	kind, _ := mirror.SpawnKindOf(req.Prompt)
+	chief := kind == mirror.SpawnKindChief && !opencode
+	if chief && mcpEP == nil {
+		c.log.Printf("muster-mirror: spawn for dispatch %d refused: %s", dispatch, spawnChiefNoMCP)
+		return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", spawnChiefNoMCP)
+	}
 	if mcpEP != nil && !opencode {
-		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName)}
+		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
 		words = append(words, mcp.secret, mcp.config)
 	}
 	for _, word := range words {

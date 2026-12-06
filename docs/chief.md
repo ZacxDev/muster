@@ -287,22 +287,36 @@ This is the same trust you give a machine when you approve its join, whose
 card says it can act as you. Choose a machine whose user you would let run
 the chief, and revoke its token if it leaks.
 
-🔴 **The chief inherits everything that machine's user has.** It runs as that
-user, so it has that user's command-line logins and tokens (cloud and cluster
-command-line tools, package registries, a password manager's session),
-environment variables, files, and Claude Code settings, including hooks such as
-`SessionStart`, which run in its window as in any other. On a workstation that
-is often signed in to production systems, that means the chief is too. **Before
-you choose a machine, think about what its user can reach.** A machine, or a
-separate user account on it, that holds only what the chief needs is the safer
-choice. Account → Chief says this above the choice.
+🔴 **The chief inherits everything that machine's user has, except its MCP
+servers.** It runs as that user, so it has that user's command-line logins and
+tokens (cloud and cluster command-line tools, package registries, a password
+manager's session), environment variables, files, and Claude Code settings,
+including hooks such as `SessionStart`, which run in its window as in any
+other. On a workstation that is often signed in to production systems, that
+means the chief is too. **Before you choose a machine, think about what its
+user can reach.** A machine, or a separate user account on it, that holds only
+what the chief needs is the safer choice. Account → Chief says this above the
+choice.
+
+**Its MCP servers are muster's alone.** The chief reads messages from outside
+(routed plugin messages), so every tool it has is one a message could try to
+talk it into using. muster-mirror therefore starts the chief's Claude Code with
+`--strict-mcp-config`: the MCP servers that user configured (in user, project
+or local scope, such as an admin console or a browser driver) are not loaded,
+and the chief has only the `muster` server below. Not the `preview` server
+either: the chief serves no web pages. The agents and officers a machine
+starts are not limited this way: they get that user's MCP servers as well as
+`muster`.
 
 **Its tools come from that machine's own muster-mirror.** muster-mirror
 starts the chief's Claude Code (and every agent it starts) with its own MCP
 endpoint as `muster` (`--mcp-config`), so this needs `-mcp-listen` on that
 machine (`MUSTER_MIRROR_MCP_LISTEN`), and nothing in Claude Code's own
 configuration (registering the endpoint, [features.md](features.md#agent-ask-tool),
-is for your own sessions). On a tenant's tmux server
+is for your own sessions). Without it the machine refuses to start the chief
+("the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up"),
+in its log and on Account → Chief ("… refused to start the chief: unavailable:
+…"), rather than start it with that user's MCP servers. On a tenant's tmux server
 ([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
 is the tenant mirror's endpoint, the one that serves a window there.
 
