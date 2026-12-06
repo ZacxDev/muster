@@ -21,7 +21,8 @@ import (
 // THE CHIEF ON THE DOCKER COMPOSE INSTALL (MUSTER_CHIEF_RUNTIME=compose)
 //
 // The Compose file runs a `chief` container (the claude-code-agent image,
-// `--profile chief`) beside muster. muster configures it through a shared
+// the chief-container add-on, deploy/addons/chief-container.yml) beside muster.
+// muster configures it through a shared
 // volume, using the compose driver (internal/provision/compose), and never
 // starts a container itself: there is no Docker socket.
 //

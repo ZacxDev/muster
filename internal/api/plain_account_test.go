@@ -175,7 +175,7 @@ func TestNotSetUpLinesKeepTheirSetupForAnAdmin(t *testing.T) {
 			}
 		}
 	}
-	setup := []string{"MUSTER_VAPID_", "COMPOSE_PROFILES=chief", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
+	setup := []string{"MUSTER_VAPID_", "MUSTER_CHIEF_RUNTIME=none", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
 	for _, n := range setup {
 		if !strings.Contains(admin, n) {
 			t.Errorf("CONTROL: the admin's page has no %q in its sheets", n)

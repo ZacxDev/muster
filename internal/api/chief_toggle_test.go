@@ -251,7 +251,9 @@ func TestAFreshInstallHasNoChiefAndSaysSo(t *testing.T) {
 	// The whole sentence, pinned, and the enable step a Compose user follows
 	// whole in the admin's ⓘ (the jargon audit's F086: never in the top layer).
 	const want = `<p id="chief-state" data-state="unavailable" class="text-sm text-fg">Not set up on this server yet.</p>`
-	const step = "COMPOSE_PROFILES=chief\nMUSTER_CHIEF_RUNTIME=compose\nMUSTER_CONNECTOR_ENCRYPTION_KEY=&lt;32 random bytes&gt;\n\ndocker compose up -d --wait"
+	// Three components PR 5c: there, the chief is off only by
+	// MUSTER_CHIEF_RUNTIME=none, and the step is deleting it.
+	const step = "MUSTER_CHIEF_RUNTIME=none\n\ndocker compose up -d --wait"
 	if state != "unavailable" || !strings.Contains(section, want) || !strings.Contains(section, `data-info-code="">`+step+`</code>`) {
 		t.Errorf("Chief section state %q, want unavailable with the enable step in its ⓘ:\n%s", state, section)
 	}

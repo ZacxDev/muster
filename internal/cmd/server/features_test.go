@@ -865,9 +865,12 @@ func TestABootedServerReadsWhetherAPluginIsBound(t *testing.T) {
 	}
 	state := func() (string, string) {
 		t.Helper()
+		// No chief runtime (none): the case is whether a plugin BOUND TO AN
+		// OFFICER delivers; the chief on a host, the default since three
+		// components PR 5c, would deliver every message itself.
 		env := map[string]string{
 			envDatabase: dsn, envUIPassword: "a-synthetic-operator-password", envHookToken: "a-synthetic-hook-token-0123456789",
-			envStandalone: "1", envPlugins: "1",
+			envStandalone: "1", envPlugins: "1", envChiefRuntime: chiefRuntimeNone,
 		}
 		cfg, err := loadConfig(func(k string) string { return env[k] })
 		if err != nil {

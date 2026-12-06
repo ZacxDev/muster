@@ -338,16 +338,18 @@ func (s *Server) composeChiefKindAccount(ctx context.Context, p dispatchParams) 
 }
 
 // ChiefNotSetUp is the Account page's text where the chief cannot run (no
-// Compose chief runtime and no agent provisioner), for an admin;
+// chief runtime of its own, MUSTER_CHIEF_RUNTIME=none, and no agent
+// provisioner: since three components PR 5c an unset runtime there is the
+// chief on a machine, so the step is deleting that line), for an admin;
 // ChiefNotSetUpAsk is a member's. The enable step — ChiefSetupLead and
 // ChiefSetupCode — is in the admin's ⓘ beside it, never in the top layer
 // (the jargon audit's F086).
 const (
 	ChiefNotSetUp    = "Not set up on this server yet."
 	ChiefNotSetUpAsk = "Not set up on this server yet — your admin can turn it on."
-	ChiefSetupLead   = "Add these lines to the server's .env, run the command, and come back here (docs/features.md#chief). " +
-		"Everything else works without it."
-	ChiefSetupCode = "COMPOSE_PROFILES=chief\nMUSTER_CHIEF_RUNTIME=compose\nMUSTER_CONNECTOR_ENCRYPTION_KEY=<32 random bytes>\n\ndocker compose up -d --wait"
+	ChiefSetupLead   = "The chief runs on one of your machines unless the server's .env turns it off with this line. Delete it, run the " +
+		"command, and come back here to choose the machine (docs/features.md#chief). Everything else works without it."
+	ChiefSetupCode = "MUSTER_CHIEF_RUNTIME=none\n\ndocker compose up -d --wait"
 )
 
 // chiefNotSetUpHTML is the unavailable chief's line and its setup ⓘ, for the

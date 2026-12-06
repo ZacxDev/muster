@@ -1,5 +1,5 @@
 #!/bin/sh
-# capabilities: join adopt approve
+# capabilities: join adopt approve spawn
 # muster on this machine, in one line:
 #
 #   curl -fsSL https://github.com/ZacxDev/muster/releases/latest/download/install.sh | sh
@@ -76,6 +76,12 @@
 # stop waiting for that approval after this long, exit non-zero with "JOIN
 # PENDING", and resume the same code on the next run), MUSTER_MIRROR_INTERACTIVE (0/1:
 # write it into muster-mirror's settings; unset keeps what is there),
+# MUSTER_MIRROR_AGENT_SPAWN (0/1, the same way: may muster start agents here,
+# the chief included; 1 needs MUSTER_MIRROR_INTERACTIVE=1, and also writes
+# MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47823 unless the settings name one, as the
+# spawned agents' tools come through it), MUSTER_MIRROR_AGENT_SPAWN_REPOS
+# (owner/name[,owner/name…]: the repositories agents may be started in; written
+# when given),
 # MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
 # write, keeping every line it does not own), MUSTER_PRINT_PASSWORD=no (print
 # the command that shows the sign-in password, not the password: for an agent,
@@ -86,7 +92,8 @@
 #
 # The capabilities line at the top names the settings above a guide may rely
 # on (join: MUSTER_JOIN_URL; adopt: MUSTER_MIRROR_ADOPT; approve: a join with
-# no token asks for an owner's approval, MUSTER_JOIN_WAIT): INSTALL.md's
+# no token asks for an owner's approval, MUSTER_JOIN_WAIT; spawn:
+# MUSTER_MIRROR_AGENT_SPAWN and MUSTER_MIRROR_AGENT_SPAWN_REPOS): INSTALL.md's
 # "Install muster on this machine" reads it, without running this file, and
 # refuses an installer without them.
 set -eu
@@ -107,6 +114,10 @@ MARK="# written by muster's install.sh; edit freely, lines it does not own are k
 PHONE_DOC="$REPO/blob/main/docs/quickstart-local.md#add-your-phone"
 JOIN="${MUSTER_JOIN_URL:-}"; JOIN="${JOIN%/}"
 case "${MUSTER_MIRROR_INTERACTIVE:-}" in ""|0|1) ;; *) die "MUSTER_MIRROR_INTERACTIVE must be 0 or 1" ;; esac
+case "${MUSTER_MIRROR_AGENT_SPAWN:-}" in ""|0|1) ;; *) die "MUSTER_MIRROR_AGENT_SPAWN must be 0 or 1" ;; esac
+case "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" in *[!A-Za-z0-9._/,-]*) die "MUSTER_MIRROR_AGENT_SPAWN_REPOS is owner/name[,owner/name…]" ;; esac
+[ "${MUSTER_MIRROR_AGENT_SPAWN:-}" != 1 ] || [ "${MUSTER_MIRROR_INTERACTIVE:-}" = 1 ] ||
+  die "MUSTER_MIRROR_AGENT_SPAWN=1 needs MUSTER_MIRROR_INTERACTIVE=1: muster starts agents only on a machine it may type into"
 
 # --- 1. preflight -------------------------------------------------------------
 for t in curl tar uname sed grep; do have "$t" || die "this needs $t; install it and run again"; done
@@ -159,7 +170,13 @@ override() {
 }
 dc() {
   dc_ov=$(override)
-  if [ -n "$dc_ov" ]; then
+  dc_cf=$(env_value COMPOSE_FILE)
+  if [ -n "$dc_cf" ]; then
+    # .env names the Compose files (an add-on, addons/<name>.yml, beside
+    # docker-compose.yml): exactly what `docker compose` run in $DIR reads,
+    # plus the person's override as below. An explicit -f would drop them.
+    (cd "$DIR" && COMPOSE_FILE="$dc_cf${dc_ov:+:$dc_ov}" docker compose -p "$PROJECT" "$@" </dev/null)
+  elif [ -n "$dc_ov" ]; then
     docker compose -f "$DIR/docker-compose.yml" -f "$dc_ov" -p "$PROJECT" "$@" </dev/null
   else
     docker compose -f "$DIR/docker-compose.yml" -p "$PROJECT" "$@" </dev/null
@@ -240,6 +257,7 @@ if [ -n "$fresh" ]; then
   say "wrote MUSTER_PUBLIC_URL=$URL to $DIR/.env (muster's own address; with HTTPS, set it to that address)"
 fi
 printf 'installed-by: install.sh\nrelease: %s\n' "$RELEASE" > "$DIR/.muster-install"
+chief_addon
 say "starting muster $RELEASE in $DIR (compose project $PROJECT)"
 # --quiet-pull: the image downloads' progress bars are hundreds of KB that
 # bury this script's report (onboarding round 3); a failed pull still says why.
@@ -368,6 +386,15 @@ authfile
 # already there (or its absence: read-only) is kept.
 owned='MUSTER_MIRROR_URL|MUSTER_MIRROR_TOKEN_FILE|MUSTER_MIRROR_HOST|MUSTER_MIRROR_WRITE_HOOK_CONFIG|PATH'
 [ -z "${MUSTER_MIRROR_INTERACTIVE:-}" ] || owned="$owned|MUSTER_MIRROR_INTERACTIVE"
+# The same for starting agents and its repositories (INSTALL.md's question 4).
+# Its MCP endpoint is never owned: written only when the settings name none,
+# so a port the person chose is kept.
+[ -z "${MUSTER_MIRROR_AGENT_SPAWN:-}" ] || owned="$owned|MUSTER_MIRROR_AGENT_SPAWN"
+[ -z "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" ] || owned="$owned|MUSTER_MIRROR_AGENT_SPAWN_REPOS"
+mcp_listen=""
+if [ "${MUSTER_MIRROR_AGENT_SPAWN:-}" = 1 ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?MUSTER_MIRROR_MCP_LISTEN[[:space:]]*=' "$CFG/env" 2>/dev/null; then
+  mcp_listen=127.0.0.1:47823
+fi
 tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
 {
   echo "$MARK"
@@ -379,6 +406,9 @@ tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
   echo "MUSTER_MIRROR_HOST=$host"
   echo "MUSTER_MIRROR_WRITE_HOOK_CONFIG=1"
   [ -z "${MUSTER_MIRROR_INTERACTIVE:-}" ] || echo "MUSTER_MIRROR_INTERACTIVE=$MUSTER_MIRROR_INTERACTIVE"
+  [ -z "${MUSTER_MIRROR_AGENT_SPAWN:-}" ] || echo "MUSTER_MIRROR_AGENT_SPAWN=$MUSTER_MIRROR_AGENT_SPAWN"
+  [ -z "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" ] || echo "MUSTER_MIRROR_AGENT_SPAWN_REPOS=$MUSTER_MIRROR_AGENT_SPAWN_REPOS"
+  [ -z "$mcp_listen" ] || echo "MUSTER_MIRROR_MCP_LISTEN=$mcp_listen"
   echo "PATH=$tmux_dir:$BIN:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
 } > "$tmp/mirror-env"
 (umask 077; cp "$tmp/mirror-env" "$CFG/env")
@@ -642,6 +672,28 @@ upgrade_notes() {
       [ -n "$un_mbind" ] ||
         say "WARNING: MUSTER_PUBLIC_URL=$un_pub in $DIR/.env names the main port, which is no longer published beyond this machine: links muster writes there will not open. Point it at the browser listener (MUSTER_BROWSER_HOST_PORT, 8107) or the HTTPS address in front of it (docs/features.md#reaching-muster)." ;;
   esac
+}
+# chief_addon: THE CHIEF'S CONTAINER IS AN ADD-ON (three components PR 5c,
+# addons/chief-container.yml). An install whose .env runs the Compose chief
+# (MUSTER_CHIEF_RUNTIME=compose), or already names the add-on in COMPOSE_FILE,
+# gets this release's copy of it and the COMPOSE_FILE line that turns it on,
+# so its chief keeps running across the update. Every other install is left
+# alone: its chief runs on a machine (docs/chief.md). A release without the
+# asset (older than the add-on) changes nothing.
+chief_addon() {
+  [ -e "$DIR/.env" ] || return 0
+  ca_cf=$(env_value COMPOSE_FILE); ca_on=""
+  case ":$ca_cf:" in *:addons/chief-container.yml:*) ca_on=1 ;; esac
+  [ -n "$ca_on" ] || [ "$(env_value MUSTER_CHIEF_RUNTIME)" = compose ] || return 0
+  grep -q "  chief-container.yml\$" "$tmp/checksums.txt" || return 0
+  fetch chief-container.yml; verify chief-container.yml
+  mkdir -p "$DIR/addons"
+  cp "$tmp/chief-container.yml" "$DIR/addons/chief-container.yml"
+  [ -z "$ca_on" ] || return 0
+  ca_new="${ca_cf:-docker-compose.yml}:addons/chief-container.yml"
+  (umask 077; { grep -v '^COMPOSE_FILE=' "$DIR/.env" || true; echo "COMPOSE_FILE=$ca_new"; } > "$DIR/.env.new") &&
+    cat "$DIR/.env.new" > "$DIR/.env" && rm -f "$DIR/.env.new" || die "could not add COMPOSE_FILE to $DIR/.env"
+  say "your chief runs in its Compose container (MUSTER_CHIEF_RUNTIME=compose), which is an add-on now: wrote $DIR/addons/chief-container.yml and COMPOSE_FILE=$ca_new to $DIR/.env (docs/chief.md)"
 }
 die() { printf 'muster-install: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }

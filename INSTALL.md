@@ -139,10 +139,15 @@ mi_override() {
 }
 # mi_dc ARGS: docker compose on the hub's stack, with that override when there
 # is one (an explicit -f turns Compose's automatic override off; install.sh
-# includes it the same way).
+# includes it the same way), and with the add-ons .env's COMPOSE_FILE names
+# (the chief's container: addons/chief-container.yml), read as Compose itself
+# reads them in that directory.
 mi_dc() {
   mi_ov=$(mi_override)
-  if [ -n "$mi_ov" ]; then
+  mi_cf=$(env_get COMPOSE_FILE)
+  if [ -n "$mi_cf" ]; then
+    (cd "$MUSTER_DIR" && COMPOSE_FILE="$mi_cf${mi_ov:+:$mi_ov}" docker compose -p "${MUSTER_PROJECT:-muster}" "$@")
+  elif [ -n "$mi_ov" ]; then
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -f "$mi_ov" -p "${MUSTER_PROJECT:-muster}" "$@"
   else
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -p "${MUSTER_PROJECT:-muster}" "$@"
@@ -391,7 +396,7 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
      `mi_save ROLE hub`
    - **Yes**: this machine joins it. Ask for the hub's `https://…` URL
      (`mi_save MUSTER_URL https://…`) and `mi_save ROLE join`. This machine
-     needs Tailscale (question 4 covers it). Step 2 connects it: it shows a
+     needs Tailscale (question 5 covers it). Step 2 connects it: it shows a
      code that the person approves in a browser signed in to muster as an
      owner ("Another machine" in Step 3). Nothing runs on the hub.
 2. *(hub only)* **Do you want muster on your phone, or other machines' sessions
@@ -413,7 +418,25 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
    whether the install may take those settings over: every line it does not
    manage (such as a `TMUX_TMPDIR` the person added) is kept. Yes:
    `mi_save ADOPT_MIRROR 1`. No: stop on this machine and say why.
-4. **What needs `sudo` or the person's own hands.** List every line Step 0
+4. *(only when question 3 is yes)* **May muster start agents on this machine
+   (including the chief)?** (asked per machine.) Explain: **yes** lets muster
+   open new Claude Code windows here, in a tmux session named `agents`: your
+   **chief** (the agent that keeps track of your other sessions; you choose
+   which machine runs it under Account → Chief), and agents it starts in
+   repositories you list. They run **as your user**, so they can reach
+   whatever this user can: its logins and tokens (cloud, cluster, registry
+   command-line tools), its files and its Claude Code settings and hooks. Ask
+   the person to think about that before saying yes, and, on a machine signed
+   in to production systems, recommend another machine (or user) for the
+   chief. A machine that starts agents asks for a phone confirmation before
+   its sessions can approve things on the person's behalf
+   ([docs/mirroring.md](docs/mirroring.md#a-machine-that-starts-agents-is-step-up-gated)).
+   **No** starts nothing here. Recommend **yes** on the hub when the person
+   wants the chief and the machine holds nothing they would not hand it.
+   `mi_save SPAWN 1` (yes) or `mi_save SPAWN 0` (no). With yes, ask which
+   repositories agents may be started in (`owner/name`, comma-separated; none
+   is fine, the chief needs none): `mi_save SPAWN_REPOS 'owner/name,…'`.
+5. **What needs `sudo` or the person's own hands.** List every line Step 0
    printed starting `ASK UP FRONT` (leave out the `hub only` ones on a joining
    machine, and the `for the phone and other machines` ones when question 2 is
    no), say what each is for, and ask for `sudo` for all of them at once. Say
@@ -439,7 +462,7 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
 
    If the agent's shell cannot answer a `sudo` password prompt, give the
    person the exact commands to run in their own terminal instead.
-5. *(hub only)* **Any optional feature now?** Point them at
+6. *(hub only)* **Any optional feature now?** Point them at
    <https://github.com/ZacxDev/muster/blob/main/docs/features.md>, which lists
    every one with what it needs. The usual ones are dictation (a microphone in
    every message box: a bundled CPU or GPU service, or their own
@@ -508,7 +531,7 @@ curl -fsSL -o checksums.txt "$MUSTER_RELEASE_BASE/checksums.txt" &&
   mi_verify install.sh || { echo "DOWNLOAD FAILED (see If this fails)"; exit 1; }
 # The installer names what it can do on its "# capabilities:" line (an older
 # release's has none): a join or an adopt it cannot do is refused here.
-for want in $([ "${ROLE:-hub}" = join ] && echo join) ${ADOPT_MIRROR:+adopt}; do
+for want in $([ "${ROLE:-hub}" = join ] && echo join) ${ADOPT_MIRROR:+adopt} ${SPAWN:+spawn}; do
   grep -Eq "^# capabilities:(.* )?$want( |\$)" install.sh ||
     { echo "OLD INSTALLER: release $MUSTER_VERSION's install.sh cannot $want (see If this fails)"; exit 1; }
 done
@@ -528,6 +551,7 @@ fi
 rc=0
 MUSTER_DIR="$MUSTER_DIR" MUSTER_BIN="$MUSTER_BIN" MUSTER_MIRROR_HOST="$MIRROR_HOST" \
   MUSTER_MIRROR_INTERACTIVE="${INTERACTIVE:-0}" MUSTER_LINGER="${LINGER:-}" \
+  MUSTER_MIRROR_AGENT_SPAWN="${SPAWN:-}" MUSTER_MIRROR_AGENT_SPAWN_REPOS="${SPAWN_REPOS:-}" \
   MUSTER_MIRROR_ADOPT="${ADOPT_MIRROR:-}" MUSTER_PRINT_PASSWORD=no \
   sh ./install.sh </dev/null || rc=$?
 if [ "${ROLE:-hub}" != join ] && [ -n "$(mi_local_url)" ]; then
@@ -663,7 +687,7 @@ describes, for that proxy.
   (or has Funnel on). Do not replace it. Show the person the status and ask:
   they can free that port themselves, or put the hub on another machine.
 - "serve is not enabled on your tailnet" or a link to enable HTTPS: MagicDNS
-  and HTTPS Certificates are still off (Step 1, question 4 asked for them).
+  and HTTPS Certificates are still off (Step 1, question 5 asked for them).
   Give the person the link; they turn both on in the Tailscale admin console
   (DNS page). Then re-run this block.
 - "access denied" on Linux: the operator was not set. Run
@@ -804,9 +828,13 @@ and pair this machine: `muster-mirror opencode-pair`
 ([docs/mirroring.md](docs/mirroring.md), "opencode's token"). The pair
 command says which of these is missing.
 
-**No chief, on purpose.** muster's *chief* is an optional agent that reports
-on the rest of the fleet. It is off by default and this guide does not turn it
-on ([docs/features.md](docs/features.md#chief)).
+**The chief.** muster's *chief* is an agent that reports on the rest of the
+fleet. It runs on one of the person's machines that may start agents (Step 1's
+question 4), and nothing starts it until the person chooses one: tell them it
+is **Account → Chief → Runs on**, which needs a recent sign-in, and that it
+runs there as that machine's user, with everything that user can reach. This
+guide chooses no machine for them
+([docs/features.md](docs/features.md#chief)).
 
 ---
 

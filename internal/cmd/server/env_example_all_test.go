@@ -210,25 +210,36 @@ func composeInterpolate(s string, env map[string]string) (string, error) {
 // builds it from dotenv.
 func composeMusterEnv(t *testing.T, dotenv map[string]string) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../deploy/docker-compose.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Services map[string]struct {
-			Environment map[string]string `yaml:"environment"`
-		} `yaml:"services"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
+	// The core file, then each add-on .env's COMPOSE_FILE names after it
+	// (three components PR 5c: addons/chief-container.yml), whose keys win, as
+	// Compose merges a later file's environment over an earlier one's.
+	files := []string{"docker-compose.yml"}
+	for _, f := range strings.Split(dotenv["COMPOSE_FILE"], ":") {
+		if strings.HasPrefix(f, "addons/") {
+			files = append(files, f)
+		}
 	}
 	out := map[string]string{}
-	for k, v := range doc.Services["muster"].Environment {
-		got, err := composeInterpolate(v, dotenv)
+	for _, f := range files {
+		raw, err := os.ReadFile("../../../deploy/" + f)
 		if err != nil {
-			t.Fatalf("compose: %s: %v", k, err)
+			t.Fatal(err)
 		}
-		out[k] = got
+		var doc struct {
+			Services map[string]struct {
+				Environment map[string]string `yaml:"environment"`
+			} `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range doc.Services["muster"].Environment {
+			got, err := composeInterpolate(v, dotenv)
+			if err != nil {
+				t.Fatalf("compose: %s: %s: %v", f, k, err)
+			}
+			out[k] = got
+		}
 	}
 	return out
 }
@@ -271,9 +282,12 @@ func TestComposeInterpolationIsCompose(t *testing.T) {
 // fill, both fail — so neither can drift silently.
 func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 	env, alternatives := readEnvExample(t)
-	if len(env) < 100 || env["MUSTER_BROWSER_PORT"] == "" || env["MUSTER_CHIEF_RUNTIME"] != chiefRuntimeCompose {
-		t.Fatalf("instrument check FAILED: %d example(s) read, browser port %q, chief runtime %q",
-			len(env), env["MUSTER_BROWSER_PORT"], env["MUSTER_CHIEF_RUNTIME"])
+	// The chief's container is the add-on (three components PR 5c): its
+	// COMPOSE_FILE line, and the example's off switch beside it.
+	if len(env) < 100 || env["MUSTER_BROWSER_PORT"] == "" || env["MUSTER_CHIEF_RUNTIME"] != chiefRuntimeNone ||
+		!strings.Contains(env["COMPOSE_FILE"], chiefAddonFile) {
+		t.Fatalf("instrument check FAILED: %d example(s) read, browser port %q, chief runtime %q, compose files %q",
+			len(env), env["MUSTER_BROWSER_PORT"], env["MUSTER_CHIEF_RUNTIME"], env["COMPOSE_FILE"])
 	}
 	vapidPriv, vapidPub, err := push.GenerateVAPIDKeys()
 	if err != nil {
@@ -340,6 +354,10 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 		drop    []string
 		refusal string
 	}{
+		// By design (three components PR 5c): the example's way to offer no
+		// chief, beside the add-on's container and its credential, which then
+		// nothing would read. Dropped, the add-on runs the Compose chief.
+		{[]string{"MUSTER_CHIEF_RUNTIME"}, "is set but MUSTER_CHIEF_RUNTIME is not compose"},
 		// (Fixed in officers O-B: the Compose chief runs beside an all-host
 		// MUSTER_OFFICERS roster, the .env.example's.)
 		// By design: the Compose chief is not offered the task-event tools.
@@ -470,7 +488,9 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 	// they refuse — the exclusive ledger above.) The client-topology
 	// declarations are the other excluded pair: here MUSTER_DIRECT_CLIENTS is
 	// on, so the proxy pair is its off side.
-	chief := []string{"MUSTER_CHIEF_RUNTIME", "MUSTER_CHIEF_CLAUDE_TOKEN", "MUSTER_CHIEF_LLM_MODEL", "MUSTER_FLEET_ORCHESTRATION",
+	// The chief's block is the add-on's COMPOSE_FILE line too (three
+	// components PR 5c); without both, the chief is the default on a machine.
+	chief := []string{"COMPOSE_FILE", "MUSTER_CHIEF_RUNTIME", "MUSTER_CHIEF_CLAUDE_TOKEN", "MUSTER_CHIEF_LLM_MODEL", "MUSTER_FLEET_ORCHESTRATION",
 		"MUSTER_TRUSTED_PROXIES", "MUSTER_CLIENT_IP_HEADER"}
 	app := []string{"MUSTER_GITHUB_APP_ID", "MUSTER_GITHUB_APP_PRIVATE_KEY", "MUSTER_GITHUB_APP_ACCOUNTS", "MUSTER_GITHUB_APP_ACCESS"}
 	if _, err := loadComposeExample(t, without(chief...)); err == nil ||
