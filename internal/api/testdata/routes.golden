@@ -369,6 +369,7 @@ POST /api/push/subscribe
 POST /api/push/unsubscribe
 POST /api/routes/{id}/reply
 POST /api/tasks
+POST /api/tasks/{id}/attachments
 POST /api/tasks/{id}/comments
 POST /attention/asks/{id}/answer
 POST /attention/asks/{id}/cancel

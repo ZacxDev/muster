@@ -290,8 +290,10 @@ func TestTheAccessKeysPageIsPlain(t *testing.T) {
 		// The exact detail, in the sheets.
 		`data-info-code="">MUSTER_TOKEN</code>`,
 		"Start agents only: POST /api/agents\nRead Claude usage only: GET /api/cc-accounts/usage\n" +
-			"Content sets only: POST /api/plugins/{plugin}/content-sets, POST /api/content-entries/{id}/media and GET /api/content-sets</code>",
+			"Content sets only: POST /api/plugins/{plugin}/content-sets, POST /api/content-entries/{id}/media and GET /api/content-sets\n" +
+			"Task files, comments and status only: POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status</code>",
 		"\nContent sets only</label>",
+		"\nTask files, comments and status only</label>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the access keys page has no %q", want)

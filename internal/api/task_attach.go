@@ -33,6 +33,14 @@ import (
 //	POST /tasks/{id}/attachments   the owner's "Add file" on the task's page
 //	   (a signed-in session, same-origin, the task's operator: the create
 //	   form's caps — maxAttachmentBytes a file)
+//	POST /api/tasks/{id}/attachments   the SAME door for the owner's own
+//	   personal API token (mst_…; `muster task attach`), so a session doing
+//	   the work of an officer's task can deliver its files with no browser:
+//	   the same body reader and checks (readTaskFiles) and the same writer,
+//	   answered in JSON. Only the token's owner's own task (a personal
+//	   token carries no team memberships, authz teamVias, so a team's task
+//	   is not found to it); every other credential — the shared hook token, an agent's,
+//	   a plugin's, a device's — is refused (requirePersonalTokenOnlySaying).
 //	task_attach{id, attachment_ids? | attachments?}   an agent, on the ONE task
 //	   it was started for (taskAttachScope): a dispatched agent's NoteID, or a
 //	   host-dispatched session's running dispatch's task — never the chief's
@@ -139,46 +147,10 @@ func (s *Server) handleTaskAttachmentAdd(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "could not load the task", http.StatusInternalServerError)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes*int64(askattach.MaxCount)+1<<20)
-	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
-		http.Error(w, fmt.Sprintf("the file could not be read: each file is at most %d MiB, and at most %d at once", maxAttachmentBytes>>20, askattach.MaxCount), http.StatusBadRequest)
+	files, status, why := readTaskFiles(w, r)
+	if why != "" {
+		http.Error(w, why, status)
 		return
-	}
-	var heads = r.MultipartForm.File["file"]
-	if len(heads) == 0 {
-		http.Error(w, "choose a file to add", http.StatusBadRequest)
-		return
-	}
-	if len(heads) > askattach.MaxCount {
-		http.Error(w, fmt.Sprintf("add at most %d files at once", askattach.MaxCount), http.StatusBadRequest)
-		return
-	}
-	var files []taskFile
-	for _, fh := range heads {
-		if fh.Size == 0 {
-			http.Error(w, fmt.Sprintf("%q is empty: nothing was added", fh.Filename), http.StatusBadRequest)
-			return
-		}
-		if fh.Size > maxAttachmentBytes {
-			http.Error(w, fmt.Sprintf("%q is %.1f MiB, over the %d MiB limit for a single file. Nothing was added.",
-				fh.Filename, float64(fh.Size)/(1<<20), maxAttachmentBytes>>20), http.StatusRequestEntityTooLarge)
-			return
-		}
-		f, err := fh.Open()
-		if err != nil {
-			http.Error(w, "the file could not be read", http.StatusBadRequest)
-			return
-		}
-		data, err := io.ReadAll(io.LimitReader(f, maxAttachmentBytes))
-		f.Close()
-		if err != nil {
-			http.Error(w, "the file could not be read", http.StatusBadRequest)
-			return
-		}
-		ct := taskFileType(fh.Header.Get("Content-Type"), data)
-		// The name as it is shown, reaches an officer's task.done item and an
-		// agent's shell: SafeName's characters, at most 80 of them.
-		files = append(files, taskFile{Name: uploads.SafeName(fh.Filename), ContentType: ct, Data: data})
 	}
 	if _, err := s.addTaskFiles(ctx, id, files, 0); err != nil {
 		s.logger.Printf("notes: attach to %d: %v", id, err)
@@ -332,4 +304,103 @@ func (s *Server) auditTaskAttach(ctx context.Context, c toolCaller, id int64, go
 	if err := au.Audit(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, taskAttachAuditAction, "task:"+strconv.FormatInt(id, 10), detail); err != nil {
 		s.logger.Printf("ERROR audit: %s task:%d: %v", taskAttachAuditAction, id, err)
 	}
+}
+
+// readTaskFiles is THE reader and check of a request adding files to a task
+// (multipart, one or more `file` parts), shared by both owner doors (Add file
+// in the browser, and the owner's token): the create form's caps — at most
+// askattach.MaxCount files, none empty, none over maxAttachmentBytes, which
+// refuses the WHOLE request before anything is stored — and each file's
+// stored type and name (taskFileType, uploads.SafeName). It answers the files,
+// or the status and plain words of a refusal (why non-empty).
+func readTaskFiles(w http.ResponseWriter, r *http.Request) (files []taskFile, status int, why string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes*int64(askattach.MaxCount)+1<<20)
+	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
+		return nil, http.StatusBadRequest, fmt.Sprintf("the file could not be read: each file is at most %d MiB, and at most %d at once", maxAttachmentBytes>>20, askattach.MaxCount)
+	}
+	heads := r.MultipartForm.File["file"]
+	if len(heads) == 0 {
+		return nil, http.StatusBadRequest, "choose a file to add"
+	}
+	if len(heads) > askattach.MaxCount {
+		return nil, http.StatusBadRequest, fmt.Sprintf("add at most %d files at once", askattach.MaxCount)
+	}
+	for _, fh := range heads {
+		if fh.Size == 0 {
+			return nil, http.StatusBadRequest, fmt.Sprintf("%q is empty: nothing was added", fh.Filename)
+		}
+		if fh.Size > maxAttachmentBytes {
+			return nil, http.StatusRequestEntityTooLarge, fmt.Sprintf("%q is %.1f MiB, over the %d MiB limit for a single file. Nothing was added.",
+				fh.Filename, float64(fh.Size)/(1<<20), maxAttachmentBytes>>20)
+		}
+		f, err := fh.Open()
+		if err != nil {
+			return nil, http.StatusBadRequest, "the file could not be read"
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxAttachmentBytes))
+		f.Close()
+		if err != nil {
+			return nil, http.StatusBadRequest, "the file could not be read"
+		}
+		ct := taskFileType(fh.Header.Get("Content-Type"), data)
+		// The name as it is shown, reaches an officer's task.done item and an
+		// agent's shell: SafeName's characters, at most 80 of them.
+		files = append(files, taskFile{Name: uploads.SafeName(fh.Filename), ContentType: ct, Data: data})
+	}
+	return files, 0, ""
+}
+
+// TaskAttachNeedsPersonalToken is POST /api/tasks/{id}/attachments' refusal of
+// any credential but a personal API token: 403 for another bearer, 401 for
+// none (a session cookie included — the browser's door is POST
+// /tasks/{id}/attachments).
+const TaskAttachNeedsPersonalToken = "adding a file to a task over the API takes your own personal API token (mst_…, minted at " +
+	accountTokensPath + "); the shared hook token and agent, plugin, device and session credentials are refused (an agent adds files " +
+	"to its own task with task_attach)"
+
+// requirePersonalTokenToAttach is requirePersonalTokenOnly's door, refusing
+// in this route's own words.
+func (s *Server) requirePersonalTokenToAttach(next http.HandlerFunc) http.HandlerFunc {
+	return s.requirePersonalTokenOnlySaying(TaskAttachNeedsPersonalToken, next)
+}
+
+// handleAPITaskAttachmentAdd is POST /api/tasks/{id}/attachments: the owner's
+// Add file for their own personal token (`muster task attach`). The browser
+// door's reader and checks (readTaskFiles) and writer (addTaskFiles, uncapped
+// as the owner's door is), answered in JSON: the task and each stored file
+// with its media ref (task-<task>/<attachment>, usable in an officer's post
+// draft). A task the token's owner cannot see is 404, as on the browser door.
+func (s *Server) handleAPITaskAttachmentAdd(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad id"})
+		return
+	}
+	ctx := r.Context()
+	if _, err := s.ext.Notes.Get(ctx, id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such task"})
+			return
+		}
+		s.logger.Printf("notes: attach to %d over the API: read the task: %v", id, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not load the task"})
+		return
+	}
+	files, status, why := readTaskFiles(w, r)
+	if why != "" {
+		s.writeJSON(w, status, map[string]any{"error": why})
+		return
+	}
+	stored, err := s.addTaskFiles(ctx, id, files, 0)
+	if err != nil {
+		s.logger.Printf("notes: attach to %d over the API: %v", id, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the file could not be added"})
+		return
+	}
+	out := make([]map[string]any, 0, len(stored))
+	for _, a := range stored {
+		out = append(out, map[string]any{"id": a.ID, "filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes,
+			"media_ref": plugins.TaskMediaRef(id, a.ID)})
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"task_id": id, "attachments": out})
 }

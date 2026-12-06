@@ -616,6 +616,17 @@ agent with no task, nor get its text taken as your wishes. `worker_pool`
 creates a claude-code [machine-job worker](jobs.md) (no task), holding one of
 the chief's live slots for as long as it runs.
 
+**Caps.** The chief's starts are capped per owner at 5 live and 10 a day, and
+its answers carry the budget (`budget`: `live`, `live_cap`, `today`,
+`daily_cap`). A start on a task a **built-in officer filed** is not counted
+there: it counts in the [officer lane](officers-builtin.md#the-officer-lane-its-own-caps)
+(2 live and 5 a day by default, `MUSTER_OFFICER_DISPATCH_LIVE` /
+`_PER_DAY`), so your own starts never stall an officer's approved task, and an
+officer's never spend yours. Such a task still starts only from your Approve
+on its card, and the refusal of a full lane names which cap is full and when
+it frees. On an officer's task the chief's `task_route_attention` offers a
+dispatch on the officer lane's budget, not its own.
+
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is
 [checked against the model catalogue](provisioner.md#models-are-checked-before-a-pod-starts)

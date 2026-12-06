@@ -108,6 +108,7 @@ plugins deliver-to
 plugins retry
 pr-session
 route reply
+task attach
 task comment
 task create
 task get
@@ -147,7 +148,8 @@ whoami"
 # 58 -> 60: `content-set put|media` (approved content sets, docs/plugins.md).
 # 60 -> 61: `page publish` (a page's next version from a script, docs/pages.md).
 # 61 -> 63: `job pause|resume` (pause a scheduled host job, docs/host-jobs.md).
-WANT_COUNT=63
+# 63 -> 64: `task attach` (add a file to a task with your own personal token).
+WANT_COUNT=64
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

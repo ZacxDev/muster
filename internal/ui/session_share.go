@@ -94,7 +94,12 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 				Meta(Charset("utf-8")),
 				Meta(Name("viewport"), Content("width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content")),
 				Meta(Name("color-scheme"), Content("dark light")),
-				Meta(Name("referrer"), Content("no-referrer")),
+				// A link's path carries its token: no Referer anywhere. A full-access
+				// grant's page (/shared/{id}) carries none, and under no-referrer its
+				// native form POSTs (answering a question) send `Origin: null`, which
+				// the origin check refuses where Sec-Fetch-Site does not arrive: it
+				// keeps the app-wide same-origin (the meta tag would override it).
+				g.If(!v.Full, Meta(Name("referrer"), Content("no-referrer"))),
 				ThemeHead(),
 				docHead(v.Brand),
 				TitleEl(g.Text(title)),

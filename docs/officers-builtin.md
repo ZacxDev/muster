@@ -187,7 +187,8 @@ last, and the address carries it (`?tab=overview`, `content`, `activity` or
 `chat`), so a link or a reload opens that tab. A link that names a tab, a
 link into the activity feed (its filters and **Show more**), and the page
 you land on after a form all open their own tab whatever you chose last:
-after sending a chat message, deciding a chat card, the Chat tab; after a
+after sending a chat message, deciding a chat card or answering a question
+on its card in the chat, the Chat tab; after a
 veto or a suspend, the Content tab; after anything else (instructions, the
 daily limit, Run now, a decision in Needs you), the Overview. A form the
 server refuses is drawn on the tab it was sent from, with the reason.
@@ -510,6 +511,39 @@ in), so the chat never waits for an item and an item never waits for the
 chat. When none of its instances is running, muster starts one for the
 message. A turn that cannot be taken yet (its instance starting, its chat
 busy) is retried for up to 5 minutes.
+
+**Its questions to you, and what it did next, are in the chat too.** Its
+queue work runs in its instance's own session, not in your chat, so the chat
+also draws, in time order among the messages:
+
+- **Each question it asks you** about its work (`officer_ask_person`), as a
+  card at the moment it asked: the question, its options as buttons, **Open
+  the question** (the question's own page) and **Show session** (where it
+  asked). A button answers exactly as the Asks page does — the same route,
+  the same checks — and brings you back to the Chat tab. A question with no
+  options, or with several to tick, is answered on its own page (**Answer
+  it**), so nothing you type is lost when the chat refreshes. Answered
+  anywhere — here, on the Asks page, from your phone — the card shows the
+  answer, who gave it (*You*, or a team member's name) and when, and its
+  buttons go. A question it withdrew, or one nobody answered in time, says so.
+- **What it does after your answer**, one short line per item: *Your answer
+  is on its way to it…* and *…picking this back up…* until it takes the item
+  again, *Working on it…* while it works it (only while it really holds the
+  item: one that stopped partway and has not taken it back up — a spent daily
+  budget can hold it off — says so instead), then how it ended — *It
+  finished this.*, *It finished: nothing more to do.* or *It handed this back
+  to you.* — with its own summary; or *It filed a draft for you to approve*,
+  with a link to Needs you. A new question on the same item is the next card.
+  Each line has **Show session**: the whole transcript is one tap away and is
+  never copied into the chat.
+
+These update with no reload: every few seconds while an item is being picked
+up or worked, as soon as a question is answered or asked anywhere, and every
+20 seconds otherwise. Only what you may read is drawn: the officer's own
+items, and only the questions it asked its owner (for a team's officer, the
+team) that your own sign-in can read — never another owner's, nor another
+officer's. The chat draws its 20 newest items with questions; an item older
+than the oldest message it shows is left out.
 
 In the chat the officer reads and acts on **its own state** with four tools
 (nothing else of anyone's — each reads only its own officer's rows):
@@ -891,9 +925,17 @@ officer may hand it to its owner's **chief**:
   raises the owner's existing [approval card](chief.md) ("Approve and start"
   / "Don't start", with everything that would start). **Nothing starts until
   the owner taps it**; "Don't start" leaves the task on the board. When the
-  task is unclear it puts it to the owner instead (`task_route_attention`).
-  Every limit on the chief's starts (the owner's opt-in, the caps) applies
-  unchanged.
+  task is unclear it puts it to the owner instead (`task_route_attention`):
+  that **releases the hand-off for a targeted retry** — the officer is
+  queued a `task.handoff.not_started` item saying the chief asked its owner
+  instead, and may hand the task off again **only with a target** (an
+  untargeted retry of that task is refused, saying to name one). The routed
+  hand-off **still counts toward its 3 a day** (no refund), so a task cannot
+  loop through chief turns and owner questions. A targeted hand-off's task
+  routed to the owner keeps its hand-off: its card is the owner's to answer. The chief's own `agent_dispatch` needs the owner's opt-in
+  (`MUSTER_CHIEF_DISPATCH_OWNERS`) as always; the start it raises on an
+  officer's task counts in the [officer lane](#the-officer-lane-its-own-caps),
+  not the chief's caps.
 - **A task an officer filed always goes to the card.** `agent_dispatch` on
   it raises the approval card even in a message the owner typed: neither
   `owner_asked` nor the owner's own answer on the task starts it, and
@@ -935,8 +977,10 @@ When the officer knows where the work must run, it adds `target` (and
   `target` is refused too.
 - With a target, muster does not put the hand-off to the chief. It files the
   held dispatch and the owner's approval card **directly**, as the chief's
-  `agent_dispatch` on the task would (the same guards: the owner's opt-in,
-  the caps, at most 6 approval cards an hour), with **muster's own brief**:
+  `agent_dispatch` on the task would (the same guards — the
+  [officer lane's](#the-officer-lane-its-own-caps) caps, at most 6 approval
+  cards an hour — except the chief's opt-in, which a hand-off does not
+  need), with **muster's own brief**:
   which officer filed the task and why it needs an agent. The task's title
   and text reach the agent after the brief, as on every start on a task. The
   card says the officer handed it off and shows the task's title, its text
@@ -954,8 +998,8 @@ When the officer knows where the work must run, it adds `target` (and
   every guard of a start). **Change repo** and a clone to choose open their
   card as for the chief's own request, and their answer is completed the
   same way. **Don't start** starts nothing and leaves the task on the board.
-  A start muster cannot make after **Approve and start** (a cap reached
-  since, the opt-in withdrawn, the host gone, the task changed) is shown on
+  A start muster cannot make after **Approve and start** (the officer lane
+  full, the officer switched off since, the host gone, the task changed) is shown on
   the card's answer with why, the hand-off is **released** — the officer may
   hand the task off again, and the released hand-off no longer counts toward
   its 3 a day, as for a card muster could not file — and the officer is
@@ -975,6 +1019,66 @@ When the officer knows where the work must run, it adds `target` (and
   owner approved it on the card, which showed both in full, or from the
   phone's notification, which showed a summary.
 - Without a target everything above (the chief's turn) is unchanged.
+
+##### The officer lane: its own caps
+
+Every agent started on a task a built-in officer filed — from a hand-off's
+card or from the chief's card on that task — is counted in the **officer
+lane**, per owner, never against the chief's caps (5 live, 10 a day), and the
+chief's starts are never counted against the lane. Before the lane, an
+officer's approved task was refused whenever the owner's own sessions had
+used the chief's allowance up.
+
+- **At most 2 live and 5 a day** per owner by default
+  (`MUSTER_OFFICER_DISPATCH_LIVE`, `MUSTER_OFFICER_DISPATCH_PER_DAY`,
+  [configuration.md](configuration.md)). A live slot frees when one of the
+  lane's agents ends; the day is the last 24 hours, so a start frees 24
+  hours after the oldest one counted.
+- **Every start still needs the owner's Approve** on the task's card: the
+  lane changes what is counted, never who decides.
+- **The chief's opt-in is not needed for a hand-off.** muster files and
+  completes a hand-off's card itself, and the owner approves every one, which
+  is the say-so `MUSTER_CHIEF_DISPATCH_OWNERS` stands in for when the chief
+  starts on its own. The chief's own `agent_dispatch` is still offered only
+  to opted-in owners. Task routing (`MUSTER_TASK_ROUTING=1`) must be on.
+- **The kill switch holds.** An officer [switched off](#switching-it-off)
+  after handing a task off starts nothing from its card; with the built-in
+  officers off there are no hand-offs at all.
+- **A full lane says so.** The refusal names which cap is full and when it
+  frees ("A slot frees when one of them ends", or "The next start frees at
+  <time, UTC>"); on a hand-off's card it is shown on the answer, the hand-off
+  is released and the officer is queued `task.handoff.not_started` with that
+  reason. A hand-off filed while the lane is full still files its card (a
+  slot may free before the owner answers), and the officer's answer says the
+  lane is full now.
+- Which lane a start counts in is decided from the task muster reads under
+  the start's lock, and recorded on its reservation (`"lane": "officer"` in
+  the `task.chief_dispatch` audit row's detail).
+
+##### Delivering an officer's task's files from a session
+
+When the work an officer asked for is files (captures, a report), whoever does
+it delivers them **onto the task**, where the officer reads them: its
+`task.done` item lists every file of the task when it completes, and an image
+or video can be its post's media by its media ref
+(`task-<task>/<attachment>`). An agent started for the task uses
+`task_attach`. One of your own sessions, or a script, uses your personal API
+token with the CLI, no browser needed:
+
+```sh
+muster task attach 42 capture-1.png            # once per file; prints its media_ref
+muster task comment 42 --body "Four captures attached."
+muster task status 42 complete                 # queues the officer its task.done item
+```
+
+`task attach` takes only your own `mst_…` token (the shared hook token is
+refused), and checks each file as the task page's **Add a file** does
+([tasks.md](tasks.md#files-on-a-task)). **Give the session a "Task files,
+comments and status only" key** (scope `task-delivery`), minted at
+Account → Access keys with a fresh sign-in, as every key is: it reaches
+exactly these three commands' routes, on your own tasks, and nothing else
+([auth.md](auth.md)). A full-access key works too, but reaches every route
+you can.
 
 ##### Approving an officer's task from the phone
 

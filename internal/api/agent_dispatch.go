@@ -621,7 +621,7 @@ func (e errTaskDispatch) Error() string { return string(e) }
 // task itself, and the two caps.
 func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agentDispatchIn) string {
 	owner := agentOwnerID(a)
-	if why := s.chiefDispatchDeploymentRefusal(owner); why != "" {
+	if why := s.agentDispatchDeploymentRefusal(ctx, owner); why != "" {
 		return toolErr("%s", why)
 	}
 	// A HOST target — or "mirrored", which is host/?/? — is mirrored dispatch
@@ -985,6 +985,12 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		if err := officerStartRule(n, byTap, in.RequestKey); err != nil {
 			return err
 		}
+		// The lane the caps are counted in, from THIS read (officer_lane.go),
+		// and the officer's kill switch for a start in its lane.
+		markDispatchLane(detail, n)
+		if why := s.officerLaneSwitchedOffFor(ctx, owner, n); why != "" {
+			return errTaskDispatch(why)
+		}
 		if needCard {
 			return errApprovalNeeded
 		}
@@ -1010,6 +1016,9 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		return dispatchRefusal(chiefDispatchLiveCap, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
+	case isOfficerLaneCap(err):
+		msg, _ := officerLaneCapRefusal(err, res.Budget)
+		return msg
 	case reservationBusy(err):
 		return refuse(agentDispatchBusy)
 	default:

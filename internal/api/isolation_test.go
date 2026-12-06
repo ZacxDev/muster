@@ -972,7 +972,10 @@ var isolationClasses = map[string]routeClass{
 	// a personal token only; another user's page is a 404.
 	"GET /api/pages/{id}/responses": classAPIToken,
 	// ...and publishes its next version (page_publish_api.go): the same door.
-	"POST /api/pages/{id}/versions":               classAPIToken,
+	"POST /api/pages/{id}/versions": classAPIToken,
+	// The owner's token adds a file to their task (task_attach.go): the same
+	// door; another user's task is a 404.
+	"POST /api/tasks/{id}/attachments":            classAPIToken,
 	"POST /pages/{id}/versions/{v}/submit":        classParam,
 	"POST /pages/{id}/versions/{v}/feedback":      classParam,
 	"POST /pages/{id}/versions/{v}/upload":        classParam,

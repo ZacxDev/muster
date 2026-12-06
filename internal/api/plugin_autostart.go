@@ -206,6 +206,7 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 			return errTaskDispatch(fmt.Sprintf(autostartCapFull, cfg.DailyCap))
 		}
 		task = cur
+		markDispatchLane(detail, cur) // officer_lane.go: an officer's task is refused above
 		return nil
 	}
 	if autostartBeforeReserve != nil {
@@ -217,7 +218,7 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 	case err == nil:
 	case errors.As(err, &refusal):
 		return agents.Agent{}, string(refusal)
-	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap):
+	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
 		return agents.Agent{}, autostartBudget
 	case reservationBusy(err):
 		return agents.Agent{}, autostartBusy

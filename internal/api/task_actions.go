@@ -99,6 +99,24 @@ func (s *Server) chiefDispatchDeploymentRefusal(owner int64) string {
 	if !chiefMayDispatch(s.ext, owner) {
 		return chiefDispatchOptOut
 	}
+	return s.dispatchDeploymentRefusal()
+}
+
+// agentDispatchDeploymentRefusal is agent_dispatch's first refusal for ctx's
+// call as owner: chiefDispatchDeploymentRefusal — except for a hand-off's own
+// dispatch (handoffOriginOf, set only by muster), which is an officer-lane
+// start the owner approves on its card and does not need the chief's opt-in
+// (officer_lane.go): only the deployment's ability to start one.
+func (s *Server) agentDispatchDeploymentRefusal(ctx context.Context, owner int64) string {
+	if handoffDispatch(ctx, s.ext) {
+		return s.dispatchDeploymentRefusal()
+	}
+	return s.chiefDispatchDeploymentRefusal(owner)
+}
+
+// dispatchDeploymentRefusal is whether this deployment can start an agent at
+// all now, "" when it can.
+func (s *Server) dispatchDeploymentRefusal() string {
 	if !s.dispatchServed() {
 		return "this deployment cannot start agents"
 	}
@@ -225,7 +243,9 @@ func (s *Server) chiefTaskActions(ctx context.Context, chief agents.Agent, n not
 	}
 	owner := agentOwnerID(chief)
 	if chiefMayDispatch(s.ext, owner) {
-		budget = s.chiefBudgetNow(ctx)
+		// The budget of the lane a start on n is counted in (officer_lane.go):
+		// an officer's task is offered on the officer lane's, never the chief's.
+		budget = s.laneBudgetNow(ctx, dispatchLaneOf(n))
 	}
 	// 🔴 A GATE THE CHIEF FILED IS THE OWNER'S TO RELEASE FROM THE ASK
 	// (releaseFromAnswer): the dispatch offer is then judged on the task AS IF
