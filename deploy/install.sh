@@ -211,6 +211,7 @@ if [ -n "$JOIN" ]; then
   URL="$JOIN"
 else
 fetch docker-compose.yml; verify docker-compose.yml
+chief_addon_fetch
 # Every host port the release's file publishes; the FIRST is the main port
 # (the file keeps its line first), the address this machine's CLI and
 # muster-mirror dial.
@@ -673,20 +674,28 @@ upgrade_notes() {
         say "WARNING: MUSTER_PUBLIC_URL=$un_pub in $DIR/.env names the main port, which is no longer published beyond this machine: links muster writes there will not open. Point it at the browser listener (MUSTER_BROWSER_HOST_PORT, 8107) or the HTTPS address in front of it (docs/features.md#reaching-muster)." ;;
   esac
 }
-# chief_addon: THE CHIEF'S CONTAINER IS AN ADD-ON (three components PR 5c,
-# addons/chief-container.yml). An install whose .env runs the Compose chief
-# (MUSTER_CHIEF_RUNTIME=compose), or already names the add-on in COMPOSE_FILE,
-# gets this release's copy of it and the COMPOSE_FILE line that turns it on,
-# so its chief keeps running across the update. Every other install is left
-# alone: its chief runs on a machine (docs/chief.md). A release without the
-# asset (older than the add-on) changes nothing.
-chief_addon() {
+# chief_addon_fetch, then chief_addon: THE CHIEF'S CONTAINER IS AN ADD-ON
+# (three components PR 5c, addons/chief-container.yml). An install whose .env
+# runs the Compose chief (MUSTER_CHIEF_RUNTIME=compose), or already names the
+# add-on in COMPOSE_FILE, gets this release's copy of it and the COMPOSE_FILE
+# line that turns it on, so its chief keeps running across the update. Every
+# other install is left alone: its chief runs on a machine (docs/chief.md). A
+# release without the asset (older than the add-on) changes nothing.
+# chief_addon_fetch downloads and verifies it BEFORE anything in $DIR is
+# replaced, so a failed download or checksum really has installed nothing;
+# chief_addon, after the core file is copied, puts it in place.
+chief_addon_fetch() {
+  ca_get=""
   [ -e "$DIR/.env" ] || return 0
   ca_cf=$(env_value COMPOSE_FILE); ca_on=""
   case ":$ca_cf:" in *:addons/chief-container.yml:*) ca_on=1 ;; esac
   [ -n "$ca_on" ] || [ "$(env_value MUSTER_CHIEF_RUNTIME)" = compose ] || return 0
   grep -q "  chief-container.yml\$" "$tmp/checksums.txt" || return 0
   fetch chief-container.yml; verify chief-container.yml
+  ca_get=1
+}
+chief_addon() {
+  [ -n "$ca_get" ] || return 0
   mkdir -p "$DIR/addons"
   cp "$tmp/chief-container.yml" "$DIR/addons/chief-container.yml"
   [ -z "$ca_on" ] || return 0

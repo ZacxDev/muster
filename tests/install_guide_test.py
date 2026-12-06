@@ -886,6 +886,26 @@ class Guide(unittest.TestCase):
         self.step2()
         self.assertEqual(sum(l.startswith("COMPOSE_FILE=") for l in (self.muster / ".env").read_text().splitlines()), 1)
 
+    def test_install_sh_installs_nothing_when_the_add_on_fails_its_checksum(self) -> None:
+        # PR 5c round 1, F2: the add-on is fetched and verified BEFORE the core
+        # file is copied in, so "nothing was installed" is true: the old
+        # docker-compose.yml, .muster-install and .env are as they were, no
+        # addons/ and no `up`. CONTROL: the same install with the release's own
+        # add-on goes through (the test above).
+        self.hub()
+        (self.muster / "docker-compose.yml").write_text("# the old release's\n")
+        env = "MUSTER_PUBLIC_URL=http://localhost:8105\nMUSTER_CHIEF_RUNTIME=compose\n"
+        (self.muster / ".env").write_text(env)
+        marker = (self.muster / ".muster-install").read_text()
+        (self.release() / "chief-container.yml").write_text(CHIEF_ADDON_FIXTURE + "# altered after checksums.txt\n")
+        out = self.step2()
+        self.assertIn("muster-install: chief-container.yml does not match the release's checksums.txt; nothing was installed", out)
+        self.assertEqual((self.muster / "docker-compose.yml").read_text(), "# the old release's\n", "the new compose file went in")
+        self.assertEqual((self.muster / ".muster-install").read_text(), marker, ".muster-install was rewritten")
+        self.assertEqual((self.muster / ".env").read_text(), env)
+        self.assertFalse((self.muster / "addons").exists(), out)
+        self.assertEqual(self.ups(), [], "it started the stack anyway")
+
     def test_install_sh_leaves_an_install_without_the_compose_chief_alone(self) -> None:
         self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
         self.muster.mkdir()
