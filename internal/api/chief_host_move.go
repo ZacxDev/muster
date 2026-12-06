@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 )
@@ -264,15 +265,23 @@ func (s *Server) moveChiefToHost(ctx context.Context, owner int64, host string) 
 	}
 	s.logger.Printf("chief: owner %d: the chief moved from its container (id %d) to %s (id %d); its chat history went with the old row",
 		owner, old.ID, host, a.ID)
+	// 4. A spawn record now is an EARLIER host row's (a pod chief has none):
+	// forgotten, so the caller's "already running there" check never reads
+	// it as this row's chief and starts nothing (round 1's F1).
+	s.clearSupersededHostChief(ctx, owner)
 	s.agentChangedFor(owner, name)
 	return a, nil
 }
 
 // retireHostChiefRow deletes owner's host chief row old (replaceChief's path
-// back to a pod) and, when the chief on a host is still offered and its
-// machine is connected, closes its recorded window, which is no chief's from
-// then on. The row goes first: a window left open (its machine offline, or a
-// close refused) is bound to nothing, so it has no chief tools.
+// back to a pod), forgets its spawn record (clearSupersededHostChief) and,
+// when the chief on a host is still offered and its machine is connected,
+// closes the recorded window, which is no chief's from then on. The row goes
+// first: a window left open (its machine offline, or a close refused) is bound
+// to nothing, so it has no chief tools; and with the record forgotten, a later
+// move back to that machine never reads it as the chief already running there
+// (round 1's F1), and a late reply to a spawn still awaited is a replaced
+// spawn's, whose window is closed (closeReplacedChiefWindow).
 func (s *Server) retireHostChiefRow(ctx context.Context, owner int64, old agents.Agent) error {
 	d, ok := s.ext.Agents.(hostRowDeleter)
 	if !ok {
@@ -286,14 +295,11 @@ func (s *Server) retireHostChiefRow(ctx context.Context, owner int64, old agents
 		return fmt.Errorf("agent %d is no longer a host row", old.ID)
 	}
 	s.logger.Printf("chief: owner %d: the chief on %s (id %d) is removed", owner, old.RunsOnHost, old.ID)
-	if !s.hostChiefOn() {
+	rec, ok := s.clearSupersededHostChief(ctx, owner)
+	if !ok || !s.hostChiefOn() || rec.Host != old.RunsOnHost || rec.Window == "" || rec.Refusal != "" {
 		return nil
 	}
 	pctx := s.hostDispatchPrincipal(ctx, owner)
-	rec, err := s.ext.ChiefHost.HostChief(pctx, owner)
-	if err != nil || rec.Host != old.RunsOnHost || rec.Window == "" || rec.Refusal != "" {
-		return nil
-	}
 	v, online := s.officerHostView(pctx, rec.Host)
 	w, listed := hostSpawnWindow(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session}, v.Windows)
 	closer, ok := s.ext.Mirror.(agentCloser)
@@ -307,4 +313,33 @@ func (s *Server) retireHostChiefRow(ctx context.Context, owner int64, old agents
 		s.logger.Printf("chief: owner %d: close the old chief's window %s on %s: %v (it is no chief's now)", owner, rec.Window, rec.Host, err)
 	}
 	return nil
+}
+
+// clearSupersededHostChief forgets owner's host chief spawn record, returning
+// what it was (ok false: none, or it could not be read). Called once the row
+// that record belonged to is gone: deleted (retireHostChiefRow) or swapped for
+// a new host row (moveChiefToHost). Only that record is cleared: a spawn begun
+// since is kept (ClearHostChief's rule). A failure is logged, never fatal:
+// the row is already gone, so the record binds no window (hostChiefOf needs
+// the row on that host); only the Runs on form's "already running there"
+// check could still read it, until the next spawn replaces it.
+func (s *Server) clearSupersededHostChief(ctx context.Context, owner int64) (chiefpref.HostChief, bool) {
+	if s.ext.ChiefHost == nil {
+		return chiefpref.HostChief{}, false
+	}
+	pctx := s.hostDispatchPrincipal(ctx, owner)
+	rec, err := s.ext.ChiefHost.HostChief(pctx, owner)
+	if err != nil {
+		s.logger.Printf("chief: owner %d: read the chief's spawn record to forget it: %v", owner, err)
+		return chiefpref.HostChief{}, false
+	}
+	if rec.SpawnID <= 0 {
+		return rec, rec.Host != ""
+	}
+	if _, err := s.ext.ChiefHost.ClearHostChief(pctx, owner, rec.SpawnID); err != nil {
+		s.logger.Printf("chief: owner %d: forget spawn %d on %s: %v", owner, rec.SpawnID, rec.Host, err)
+	} else {
+		s.logger.Printf("chief: owner %d: spawn %d on %s is no chief's now (its row is gone): forgotten", owner, rec.SpawnID, rec.Host)
+	}
+	return rec, true
 }

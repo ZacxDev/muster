@@ -419,3 +419,179 @@ func (s chiefHostAgents) SwapForHostRow(_ context.Context, id int64, a agents.Ag
 	}
 	return agents.Agent{}, agents.ErrSwapGone
 }
+
+// waitHostChief polls the spawn record (as the system) until ok accepts it, or
+// fails the test after five seconds.
+func waitHostChief(t *testing.T, st chiefpref.HostStore, owner int64, ok func(chiefpref.HostChief) bool) chiefpref.HostChief {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec, err := st.HostChief(authz.System(context.Background()), owner)
+		if err == nil && ok(rec) {
+			return rec
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the spawn record never settled: %+v %v", rec, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestAChiefReplacedOffAMachineIsStartedAfreshWhenMovedBack (PR 5c round 1,
+// F1; the spawn record on a real Postgres): machine → pod → machine, with the
+// old chief's window NOT closed by the replacement (its machine does not
+// advertise agent-close) and still listed. The replacement forgets the spawn
+// record (no machine, no spawn), so moving the pod chief back to that machine
+// is a move — not "already running there", which would have removed the pod
+// and started nothing — and a NEW spawn is the record: the old window is bound
+// to nothing, the new one is the chief.
+func TestAChiefReplacedOffAMachineIsStartedAfreshWhenMovedBack(t *testing.T) {
+	f := newMoveFixture(t)
+	st := chiefpref.NewPG(f.pool)
+	f.srv.ext.ChiefHost = st
+	spawns := func() int { n, _, _ := f.m.counts(); return n }
+	if back := f.post(t, true); !strings.Contains(back, "chief=hostmovedin") {
+		t.Fatalf("the first move: back to %s", back)
+	}
+	<-f.m.spawned
+	old := waitHostChief(t, st, f.owner, func(r chiefpref.HostChief) bool { return r.Window != "" })
+	f.m.list(hostOffHost, mirror.Window{ID: old.Window, Session: mirror.AgentSpawnSession, Dispatch: old.SpawnID, Claude: true, ClaudeSession: old.Session})
+	f.m.setHost(hostOffHost, func(v *mirror.HostView) { v.AgentClose = false })
+
+	code, out := f.srv.replaceChief(asUser(f.owner), f.owner, chiefReplaceRequest{Confirm: agents.ChiefNameFor(f.owner)})
+	if code != http.StatusOK || out["created"] != true {
+		t.Fatalf("replace the chief on a machine: %d %v", code, out)
+	}
+	select {
+	case <-f.prov.dispatched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pod chief was never dispatched")
+	}
+	if _, closes, _ := f.m.counts(); closes != 0 {
+		t.Fatalf("%d windows closed: the scenario needs the old window left open", closes)
+	}
+	if rec, err := st.HostChief(authz.System(context.Background()), f.owner); err != nil || rec != (chiefpref.HostChief{}) {
+		t.Fatalf("after the replacement the spawn record is %+v %v; want it forgotten", rec, err)
+	}
+	rows := f.chiefRows(t)
+	if len(rows) != 1 || !rows[0].Provisioned() {
+		t.Fatalf("after the replacement the chief rows are %+v; want one pod chief", rows)
+	}
+	pod2 := rows[0]
+
+	// Back to the machine, the old window still listed there.
+	if back := f.post(t, true); !strings.Contains(back, "chief=hostmovedin") {
+		t.Fatalf("moving the pod chief back: back to %s; want hostmovedin (a fresh spawn), not the old window read as running", back)
+	}
+	select {
+	case <-f.m.spawned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("moving back sent no spawn")
+	}
+	if n := spawns(); n != 2 {
+		t.Fatalf("%d spawns after moving back, want 2 (one per move)", n)
+	}
+	if retired, _, _ := f.prov.calls(); len(retired) != 2 || retired[1] != pod2.ID {
+		t.Fatalf("retired %v; want the second pod %d last", retired, pod2.ID)
+	}
+	rows = f.chiefRows(t)
+	if len(rows) != 1 || rows[0].RunsOnHost != hostOffHost || rows[0].Provisioned() {
+		t.Fatalf("after moving back the chief rows are %+v; want one host row on %s", rows, hostOffHost)
+	}
+	cur := waitHostChief(t, st, f.owner, func(r chiefpref.HostChief) bool { return r.Window != "" })
+	if cur.SpawnID == old.SpawnID || cur.Window == old.Window || cur.Host != hostOffHost {
+		t.Fatalf("the record after moving back is %+v; want a new spawn, not the old one %+v", cur, old)
+	}
+	if _, ok := f.srv.hostChiefCaller(chiefHostAsMember(f.owner), hostOffHost, chiefCaller(hostOffHost, old.Session, old.Window)); ok {
+		t.Fatal("the old chief's window is bound as the chief again")
+	}
+	if got, ok := f.srv.hostChiefCaller(chiefHostAsMember(f.owner), hostOffHost, chiefCaller(hostOffHost, cur.Session, cur.Window)); !ok || got.ID != rows[0].ID {
+		t.Fatalf("the new window is not the chief: %+v %v", got, ok)
+	}
+}
+
+// TestAMoveIgnoresASpawnRecordLeftByAnEarlierRow (PR 5c round 1, F1's second
+// half; on a real Postgres): a pod chief, and a spawn record on the machine
+// from an earlier host row whose window is still listed (a record written
+// before replacing forgot it, or one whose forgetting failed). Moving the pod
+// chief there forgets that record after the swap, so the move starts the chief
+// (hostmovedin, one new spawn) and the earlier window is bound to nothing.
+func TestAMoveIgnoresASpawnRecordLeftByAnEarlierRow(t *testing.T) {
+	f := newMoveFixture(t)
+	st := chiefpref.NewPG(f.pool)
+	f.srv.ext.ChiefHost = st
+	stale, err := st.BeginChiefSpawn(asUser(f.owner), f.owner, hostOffHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const staleWindow = "@5"
+	if ok, err := st.RecordChiefSpawnWindow(asUser(f.owner), f.owner, stale.SpawnID, hostOffHost, staleWindow, hostOffSess); err != nil || !ok {
+		t.Fatalf("record the stale window: %v %v", ok, err)
+	}
+	f.m.list(hostOffHost, mirror.Window{ID: staleWindow, Session: mirror.AgentSpawnSession, Dispatch: stale.SpawnID, Claude: true, ClaudeSession: hostOffSess})
+	if back := f.post(t, true); !strings.Contains(back, "chief=hostmovedin") {
+		t.Fatalf("the move over a stale record: back to %s; want hostmovedin", back)
+	}
+	select {
+	case <-f.m.spawned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the move sent no spawn")
+	}
+	cur := waitHostChief(t, st, f.owner, func(r chiefpref.HostChief) bool { return r.Window != "" })
+	if cur.SpawnID == stale.SpawnID || cur.Window == staleWindow {
+		t.Fatalf("the record after the move is %+v; want a new spawn, not the stale %d", cur, stale.SpawnID)
+	}
+	if _, ok := f.srv.hostChiefCaller(chiefHostAsMember(f.owner), hostOffHost, chiefCaller(hostOffHost, hostOffSess, staleWindow)); ok {
+		t.Fatal("the stale window is bound as the chief")
+	}
+}
+
+// TestAReplacementWhileTheHostChiefStartsForgetsItsSpawn (PR 5c round 1, the
+// same family as F1; the spawn record on a real Postgres): the machine has not
+// answered the chief's spawn when the chief is replaced by a pod. The record
+// is forgotten, so the spawn's late reply records nothing (it would otherwise
+// name a window as the chief's on that machine) and the window it names is
+// closed, as any replaced spawn's is.
+func TestAReplacementWhileTheHostChiefStartsForgetsItsSpawn(t *testing.T) {
+	f := newMoveFixture(t)
+	st := chiefpref.NewPG(f.pool)
+	f.srv.ext.ChiefHost = st
+	f.m.mu.Lock()
+	f.m.spawnErr = mirror.ErrSpawnUnconfirmed
+	f.m.mu.Unlock()
+	if back := f.post(t, true); !strings.Contains(back, "chief=hostmovedin") {
+		t.Fatalf("the move: back to %s", back)
+	}
+	<-f.m.spawned
+	pending := waitHostChief(t, st, f.owner, func(r chiefpref.HostChief) bool { return r.SpawnID > 0 })
+	if pending.Window != "" {
+		t.Fatalf("the spawn is answered already: %+v", pending)
+	}
+	code, out := f.srv.replaceChief(asUser(f.owner), f.owner, chiefReplaceRequest{Confirm: agents.ChiefNameFor(f.owner)})
+	if code != http.StatusOK || out["created"] != true {
+		t.Fatalf("replace the starting chief: %d %v", code, out)
+	}
+	if rec, err := st.HostChief(authz.System(context.Background()), f.owner); err != nil || rec != (chiefpref.HostChief{}) {
+		t.Fatalf("after the replacement the spawn record is %+v %v; want it forgotten", rec, err)
+	}
+	late := mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@" + strconv.FormatInt(pending.SpawnID+31, 10), AgentSession: hostOffSess}
+	if !f.srv.applyChiefSpawnReply(context.Background(), f.owner, hostOffHost, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: pending.SpawnID, Spawned: &late}) {
+		t.Fatal("the late reply was not taken as the chief's replaced spawn")
+	}
+	if rec, _ := st.HostChief(authz.System(context.Background()), f.owner); rec != (chiefpref.HostChief{}) {
+		t.Fatalf("the late reply wrote the record: %+v", rec)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f.m.mu.Lock()
+		closes := append([]mirror.AgentCloseReq(nil), f.m.closes...)
+		f.m.mu.Unlock()
+		if len(closes) == 1 && closes[0].Window == late.Window {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("closes %+v; want the late reply's window %s closed", closes, late.Window)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
