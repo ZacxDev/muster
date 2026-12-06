@@ -98,23 +98,45 @@ const swipeStart = (page: Page, x: number, y: number) =>
   }, { x, y });
 
 // touchTrail records the touch events the document hears (capture phase, so a
-// listener that stops one cannot hide it) and reports them after a drag: how
-// many moves arrived, the travel the last one carried, and any cancel. A
-// swipe that switches nothing then says whether the finger's moves reached
-// the page at all.
+// listener that stops one cannot hide it) and reports them after a drag: the
+// element the touch landed on and whether the tab swipe takes it THERE (its
+// own predicate on the event's own target, as its touchstart runs it), the
+// page scale and any selected text at that moment, how many moves arrived and
+// the travel the last one carried, any cancel, and every click on a tab while
+// the finger was down or just after. A swipe that switches nothing then says
+// which step did not happen.
+type Trail = { target: string; takes: string; scale: number; sel: string; x0: number; dx: number; moves: number; cancel: number; end: number; tabClicks: string[] };
 async function touchTrail(page: Page): Promise<() => Promise<string>> {
   await page.evaluate(() => {
-    const w = window as unknown as { __trail?: { x0: number; dx: number; moves: number; cancel: number; end: number } };
-    if (!w.__trail) {
-      const on = (type: string, f: (e: TouchEvent) => void) => document.addEventListener(type, f as EventListener, { capture: true, passive: true });
-      on('touchstart', (e) => { w.__trail = { x0: e.touches[0]?.clientX ?? 0, dx: 0, moves: 0, cancel: 0, end: 0 }; });
-      on('touchmove', (e) => { if (w.__trail && e.touches[0]) { w.__trail.moves++; w.__trail.dx = e.touches[0].clientX - w.__trail.x0; } });
+    const w = window as unknown as { __trail?: Trail; __trailOn?: boolean; musterTabSwipeTakes?: (t: Element | null, x: number) => Element | null };
+    const fresh = (): Trail => ({ target: '', takes: '', scale: 0, sel: '', x0: 0, dx: 0, moves: 0, cancel: 0, end: 0, tabClicks: [] });
+    const desc = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => `[${a.name}]`).join('')}` : 'null');
+    if (!w.__trailOn) {
+      w.__trailOn = true;
+      const on = (type: string, f: (e: Event) => void) => document.addEventListener(type, f, { capture: true, passive: true });
+      on('touchstart', (e) => {
+        const te = e as TouchEvent, t = w.__trail ?? fresh(), x = te.touches[0]?.clientX ?? 0;
+        t.target = desc(te.target as Element);
+        t.takes = w.musterTabSwipeTakes ? desc(w.musterTabSwipeTakes(te.target as Element, x)) : 'no predicate';
+        t.scale = window.visualViewport?.scale ?? 0;
+        t.sel = String(window.getSelection?.() ?? '').slice(0, 40);
+        t.x0 = x;
+        w.__trail = t;
+      });
+      on('touchmove', (e) => { const te = e as TouchEvent; if (w.__trail && te.touches[0]) { w.__trail.moves++; w.__trail.dx = te.touches[0].clientX - w.__trail.x0; } });
       on('touchend', () => { if (w.__trail) w.__trail.end++; });
       on('touchcancel', () => { if (w.__trail) w.__trail.cancel++; });
+      on('click', (e) => {
+        const tab = (e.target as Element | null)?.closest?.('[role="tab"]');
+        if (tab && w.__trail) w.__trail.tabClicks.push(`${tab.getAttribute('data-tab')}:${tab.getAttribute('aria-selected')}`);
+      });
     }
-    w.__trail = { x0: 0, dx: 0, moves: 0, cancel: 0, end: 0 };
+    w.__trail = fresh();
   });
-  return async () => JSON.stringify(await page.evaluate(() => (window as unknown as { __trail?: unknown }).__trail));
+  return async () => {
+    await page.waitForTimeout(100);
+    return JSON.stringify(await page.evaluate(() => (window as unknown as { __trail?: Trail }).__trail));
+  };
 }
 const openCount = (page: Page) => page.locator('[data-asks-open-count]');
 // The open count as a number. The suite's database is shared within a leg, so
