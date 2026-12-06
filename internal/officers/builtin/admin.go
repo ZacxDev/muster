@@ -48,6 +48,10 @@ var ErrInvalid = errors.New("builtin: invalid")
 // there (an officer whose type is missing, an item for an officer not
 // defined) is ErrNotFound; one refusing a delete a child still names is
 // ErrInUse. Anything else is returned as it is.
+//
+// The classified error still unwraps to the *pgconn.PgError (refusal), so a
+// caller that words the refusal for a person reads WHICH constraint refused
+// (its ConstraintName) instead of showing the database's own message.
 func classify(err error) error {
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) {
@@ -55,15 +59,27 @@ func classify(err error) error {
 	}
 	switch pg.Code {
 	case "23514", "22P02", "22007", "22008", "23502":
-		return fmt.Errorf("%w: %s", ErrInvalid, pg.Message)
+		return &refusal{kind: ErrInvalid, pg: pg, text: pg.Message}
 	case "23503":
 		if strings.Contains(pg.Detail, "is still referenced") {
-			return fmt.Errorf("%w: %s", ErrInUse, pg.Detail)
+			return &refusal{kind: ErrInUse, pg: pg, text: pg.Detail}
 		}
-		return fmt.Errorf("%w: %s", ErrNotFound, pg.Detail)
+		return &refusal{kind: ErrNotFound, pg: pg, text: pg.Detail}
 	}
 	return err
 }
+
+// refusal is classify's error: "<kind>: <text>", as fmt.Errorf("%w: %s")
+// spelled it, unwrapping to BOTH the store's error (kind) and the Postgres
+// refusal (pg).
+type refusal struct {
+	kind error
+	pg   *pgconn.PgError
+	text string
+}
+
+func (e *refusal) Error() string   { return e.kind.Error() + ": " + e.text }
+func (e *refusal) Unwrap() []error { return []error{e.kind, e.pg} }
 
 // ListTypes is owner's officer types, by key (no charter).
 func (s *Store) ListTypes(ctx context.Context, owner int64) ([]TypeInfo, error) {

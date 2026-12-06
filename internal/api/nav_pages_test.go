@@ -91,6 +91,9 @@ var apiBareWriters = map[string]string{
 		"(TestANoticeHasTheNavOnlyForASignedInReader)",
 	"refuseLoopbackSignIn": "the sign-in-at-the-public-URL page a loopback http sign-in gets on a __Host- " +
 		"deployment: its reader cannot be signed in here (cookie_names.go)",
+	"writeNavDocument": "a signed-in page drawn for a GUEST (a session-share account): every link the side nav " +
+		"draws is a 404 to them (refuseGuestElsewhere), so theirs is bare, like their other pages " +
+		"(TestAGuestIsNeverDrawnTheAppsNavigation)",
 	"plainNotFound": "the not-found page, swapped in for Go's bare 404 text: it runs outside every route's sign-in " +
 		"check, so it cannot know who is reading, and names nothing a signed-out visitor should not see " +
 		"(TestABrowserNeverSeesGosBareNotFoundText)",
