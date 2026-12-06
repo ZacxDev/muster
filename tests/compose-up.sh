@@ -124,7 +124,8 @@
 #     transcript has its own words and not the other's, so an empty or fixed
 #     answer cannot pass; NEGATIVE CONTROL: the STT service refuses a wrong
 #     bearer token and accepts muster's.
-#   * profile chief (the chief profile, MUSTER_CHIEF_RUNTIME=compose, the
+#   * phase chief (the chief-container add-on, deploy/addons/chief-container.yml,
+#     with no MUSTER_CHIEF_RUNTIME line: the add-on sets compose; the
 #     connector key and an OpenRouter key; the model is a fake behind muster's
 #     LLM proxy, tests/compose-chief.override.yml): `up --wait` succeeds with
 #     the chief off and its supervisor awaiting its spec; the chief reaches
@@ -187,9 +188,9 @@ EOF
 dc() { docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "$tmp/env" -p "$PROJECT" "$@"; }
 # Every profile, so the teardown also removes the optional services and volumes.
 cleanup() {
-  dc --profile stt --profile s3 --profile chief down -v --remove-orphans >/dev/null 2>&1 || true
-  FAKE_LLM_DIR="$ROOT/tests/fake-llm" docker compose -f "$ROOT/deploy/docker-compose.yml" -f "$ROOT/tests/compose-chief.override.yml" \
-    --env-file "$tmp/env" -p "$PROJECT" --profile chief down -v --remove-orphans >/dev/null 2>&1 || true
+  dc --profile stt --profile s3 down -v --remove-orphans >/dev/null 2>&1 || true
+  FAKE_LLM_DIR="$ROOT/tests/fake-llm" docker compose -f "$ROOT/deploy/docker-compose.yml" -f "$ROOT/deploy/addons/chief-container.yml" \
+    -f "$ROOT/tests/compose-chief.override.yml" --env-file "$tmp/env" -p "$PROJECT" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap 'zero_cleanup; cleanup' EXIT
@@ -836,7 +837,7 @@ except urllib.error.HTTPError as e: print(e.code)'
   dc --profile stt down -v --remove-orphans >/dev/null 2>&1
 }
 
-# --- the chief (profile chief) ------------------------------------------------
+# --- the chief (the chief-container add-on) -----------------------------------
 # docs/features.md#chief's lines, on the OpenRouter credential, with muster's
 # LLM proxy pointed at a fake model (tests/compose-chief.override.yml) so the
 # chief's real Claude Code CLI runs real turns and real muster tool calls with
@@ -848,8 +849,8 @@ except urllib.error.HTTPError as e: print(e.code)'
 # then FAIL at the reply check. Run it by hand; it is how the check was seen to
 # go red.
 dcc() {
-  FAKE_LLM_DIR="$ROOT/tests/fake-llm" docker compose -f "$ROOT/deploy/docker-compose.yml" \
-    -f "$ROOT/tests/compose-chief.override.yml" --env-file "$tmp/env" -p "$PROJECT" --profile chief "$@"
+  FAKE_LLM_DIR="$ROOT/tests/fake-llm" docker compose -f "$ROOT/deploy/docker-compose.yml" -f "$ROOT/deploy/addons/chief-container.yml" \
+    -f "$ROOT/tests/compose-chief.override.yml" --env-file "$tmp/env" -p "$PROJECT" "$@"
 }
 hook() { sed -n 's/^MUSTER_HOOK_TOKEN=//p' "$tmp/env"; }
 supervisor_status() { dcc exec -T chief curl -fsS http://127.0.0.1:18789/compose/status 2>/dev/null; }
@@ -877,9 +878,9 @@ phase_chief() {
   cp "$tmp/env.core" "$tmp/env"
   local orkey="sk-or-v1-FAKE-compose-smoke-$RANDOM$RANDOM"
   # Exactly the lines docs/features.md#chief gives (the OpenRouter credential),
-  # and the local image.
+  # and the local image. No MUSTER_CHIEF_RUNTIME line: the add-on sets it (dcc
+  # names the add-on file as COMPOSE_FILE would).
   { echo "CHIEF_IMAGE=$chief_image"
-    echo "MUSTER_CHIEF_RUNTIME=compose"
     echo "MUSTER_CONNECTOR_ENCRYPTION_KEY=$(python3 -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')"
     echo "MUSTER_AGENT_OPENROUTER_KEY=$orkey"; } >> "$tmp/env"
   dcc up -d --wait --wait-timeout 240 || fail "[chief] up --wait did not succeed"
@@ -1063,7 +1064,7 @@ PY
 
   # Removing it, exactly as docs/chief.md "Removing it" says (step 3, the .env
   # edit, is this script's next phase starting from env.core).
-  dcc rm -sf chief chief-init >/dev/null 2>&1 || fail "[chief] docker compose --profile chief rm -sf chief chief-init failed"
+  dcc rm -sf chief chief-init >/dev/null 2>&1 || fail "[chief] docker compose (with the add-on) rm -sf chief chief-init failed"
   [ -z "$(dcc ps -a -q chief chief-init 2>/dev/null)" ] || fail "[chief] the chief's containers are still there after rm -sf"
   dcc down >/dev/null 2>&1
   local v

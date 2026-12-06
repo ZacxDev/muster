@@ -134,7 +134,7 @@ NOT_FORWARDED = {
 
 # Variables .env.example names that compose reads itself rather than
 # interpolating into the file.
-COMPOSE_NATIVE = {"COMPOSE_PROFILES"}
+COMPOSE_NATIVE = {"COMPOSE_PROFILES", "COMPOSE_FILE"}
 
 SLUG_DROP = re.compile(r"[^\w\- ]", re.UNICODE)
 
@@ -304,6 +304,9 @@ class FeaturesConfig(unittest.TestCase):
     def setUp(self) -> None:
         self.features = FEATURES.read_text()
         self.compose = COMPOSE.read_text()
+        # The add-ons (deploy/addons/*.yml, three components PR 5c) are read
+        # beside it: .env.example names what they interpolate too.
+        self.addons = "".join(p.read_text() for p in sorted((ROOT / "deploy/addons").glob("*.yml")))
         self.example = EXAMPLE.read_text()
 
     def test_every_required_anchor_is_a_heading_once(self) -> None:
@@ -329,7 +332,8 @@ class FeaturesConfig(unittest.TestCase):
         self.assertEqual(features_links("see docs/features.md#nope") - slugs, {"nope"}, "control: a bad link went unseen")
 
     def test_example_and_compose_name_the_same_variables(self) -> None:
-        interp = compose_interpolated(self.compose)
+        interp = compose_interpolated(self.compose + self.addons)
+        self.assertIn("CHIEF_IMAGE", compose_interpolated(self.addons), "positive control: the chief add-on was not read")
         named = example_names(self.example) - COMPOSE_NATIVE
         self.assertGreater(len(interp), 60, "positive control: few interpolations found")
         self.assertEqual(sorted(named - interp), [], ".env.example names variables the compose file never reads")

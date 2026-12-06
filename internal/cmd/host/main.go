@@ -589,7 +589,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		mcpSettled = make(chan struct{})
 		go func() {
 			defer close(mcpSettled)
-			if err := startMCP(ctx, *mcpListen, *mcpSecretFile, backend, proxy, logger); err != nil {
+			if err := startMCP(ctx, *mcpListen, *mcpSecretFile, backend, proxy, logger, c.SetSpawnMCP); err != nil {
 				logger.Printf("muster-mirror: the MCP endpoint is OFF, mirroring continues without it: %v", err)
 				return
 			}
@@ -844,7 +844,10 @@ func loadCodenames(path string, logger *log.Logger) map[string]string {
 // startMCP serves the local MCP endpoint (internal/mirrorhost's MCPProxy) on
 // listen until ctx ends, completing proxy with the secret and the backend's
 // window and tmux-server lookups. An error means the endpoint is not served.
-func startMCP(ctx context.Context, listen, secretFile string, backend mirrorhost.Backend, proxy *mirrorhost.MCPProxy, logger *log.Logger) error {
+// up, when set, is told the endpoint's URL and secret file once it listens:
+// the agent spawner starts every claude with them (mirrorhost.SetSpawnMCP).
+func startMCP(ctx context.Context, listen, secretFile string, backend mirrorhost.Backend, proxy *mirrorhost.MCPProxy, logger *log.Logger,
+	up func(url, secretFile string)) error {
 	// A leading ~/ (MUSTER_MIRROR_MCP_SECRET_FILE comes from a settings file
 	// no shell expanded) is this user's home, as for every other path flag —
 	// and as `muster doctor` reads the same line.
@@ -865,6 +868,9 @@ func startMCP(ctx context.Context, listen, secretFile string, backend mirrorhost
 		proxy.OpenCodeDirectory = src.Directory
 	}
 	logger.Printf("muster-mirror: MCP endpoint for this host's Claude Code sessions at http://%s/mcp (secret in %s)", l.Addr(), secretFile)
+	if up != nil {
+		up("http://"+l.Addr().String()+"/mcp", secretFile)
+	}
 	if len(proxy.Extras) > 0 {
 		// Names and URLs only: never a token.
 		var names []string

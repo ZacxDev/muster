@@ -170,7 +170,7 @@ Every release publishes these assets on its
 
 | option | what you download | for | guide |
 |---|---|---|---|
-| **Docker Compose** (recommended) | `install.sh`, or `docker-compose.yml` with `env.example` saved as `.env` | the server on one machine; the images come from GHCR | [docs/quickstart-local.md](docs/quickstart-local.md) |
+| **Docker Compose** (recommended) | `install.sh`, or `docker-compose.yml` with `env.example` saved as `.env` (the chief's container, optional: `chief-container.yml` saved as `addons/chief-container.yml`) | the server on one machine; the images come from GHCR | [docs/quickstart-local.md](docs/quickstart-local.md) |
 | **Helm chart** | `muster-<X.Y.Z>.tgz` | the server on Kubernetes, and dispatched agents | [docs/kubernetes.md](docs/kubernetes.md) |
 | **The muster binary** | `muster_<os>_<arch>.tar.gz` | each machine: the CLI (`muster doctor`, tasks and the rest from a terminal) and `muster host`, the daemon that shows its tmux sessions (also run as `muster-mirror`, a symlink) | [docs/cli.md](docs/cli.md), [docs/mirroring.md](docs/mirroring.md) |
 | **Mirror daemon** (deprecated name) | `muster-mirror_<os>_<arch>.tar.gz` | the same binary under its old name, for older installers; it leaves the release after the deprecation period | [docs/releases.md](docs/releases.md#what-a-release-contains) |

@@ -19,6 +19,7 @@ is published, and if the browser listener goes missing.
 COMPOSE_FILE_UNDER_TEST runs the same cases against another copy of the file
 (that is how each was shown to fail before its fix).
 """
+import glob
 import json
 import os
 import shutil
@@ -28,6 +29,9 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FILE = os.environ.get("COMPOSE_FILE_UNDER_TEST", os.path.join(ROOT, "deploy", "docker-compose.yml"))
+# The add-ons beside it (addons/*.yml: the chief's container, three components
+# PR 5c), read with it, so a port one of them published is seen too.
+ADDONS = sorted(glob.glob(os.path.join(os.path.dirname(FILE), "addons", "*.yml")))
 
 MAIN, BROWSER = 8105, 8107
 
@@ -51,7 +55,8 @@ def compose(env_lines, *args):
         envfile = f.name
     try:
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST") if k in os.environ}
-        p = subprocess.run(["docker", "compose", "-f", FILE, "--env-file", envfile, "-p", "muster-ports-test", *args],
+        files = [a for f in [FILE, *ADDONS] for a in ("-f", f)]
+        p = subprocess.run(["docker", "compose", *files, "--env-file", envfile, "-p", "muster-ports-test", *args],
                            capture_output=True, text=True, env=env)
     finally:
         os.unlink(envfile)
@@ -88,8 +93,9 @@ class OnlyTheBrowserListenerLeavesLoopback(unittest.TestCase):
         for mode, lines in MODES.items():
             with self.subTest(mode=mode, env=extra):
                 cfg, profiles = resolved({**lines, **extra})
-                # Instrument check: every profile was on (their services are in
-                # the resolved file), so a port one of them published is seen.
+                # Instrument check: every profile was on and every add-on read
+                # (their services are in the resolved file), so a port one of
+                # them published is seen.
                 self.assertGreaterEqual(len(profiles), 3, f"only profiles {profiles}")
                 for s in ("chief", "s3"):
                     self.assertIn(s, cfg["services"], f"profile service {s} missing: the walk would not see its ports")

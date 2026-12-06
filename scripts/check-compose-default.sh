@@ -89,9 +89,12 @@ cur="$("$ROOT/scripts/stamp-compose-version.sh" --current < "$COMPOSE")" || exit
 
 images() {
   # Every image the default names: `<repo>:${MUSTER_VERSION:-X.Y.Z}`, whatever
-  # override variable wraps the repository.
-  local repos r ok missing=0
-  repos="$(grep -oE '\$\{[A-Z_]+:-[a-z0-9./-]+\}:\$\{MUSTER_VERSION:-' "$COMPOSE" | sed -E 's/^\$\{[A-Z_]+:-([^}]*)\}.*/\1/' | sort -u)"
+  # override variable wraps the repository — in the file and in the add-ons
+  # beside it (addons/*.yml: the chief's container), which follow its release.
+  local repos r ok missing=0 files
+  files=("$COMPOSE")
+  for r in "$(dirname "$COMPOSE")"/addons/*.yml; do [ -f "$r" ] && files+=("$r"); done
+  repos="$(cat "${files[@]}" | grep -oE '\$\{[A-Z_]+:-[a-z0-9./-]+\}:\$\{MUSTER_VERSION:-' | sed -E 's/^\$\{[A-Z_]+:-([^}]*)\}.*/\1/' | sort -u)"
   [ "$(grep -c . <<<"$repos")" -ge 3 ] || { echo "check-compose-default: read only $(grep -c . <<<"$repos") image(s) from the compose file: $repos" >&2; return 2; }
   for r in $repos; do
     ok=0
@@ -131,8 +134,22 @@ if [ "$mode" = --bump ]; then
   if [ "$cur" = "$bump_to" ]; then echo "check-compose-default: already $bump_to"; exit 0; fi
   tmp="$(mktemp)"
   "$ROOT/scripts/stamp-compose-version.sh" "$bump_to" < "$COMPOSE" > "$tmp" || { rm -f "$tmp"; exit 1; }
+  # The add-ons beside it (deploy/addons/*.yml) follow the same release:
+  # tests/compose-check.sh fails while one differs. Each is stamped into its
+  # own file first, so a failure leaves every file as it was.
+  addons=""
+  for a in "$(dirname "$COMPOSE")"/addons/*.yml; do
+    [ -f "$a" ] || continue
+    "$ROOT/scripts/stamp-compose-version.sh" "$bump_to" < "$a" > "$a.bump" || { rm -f "$tmp" "$(dirname "$COMPOSE")"/addons/*.bump; exit 1; }
+    addons="$addons $a"
+  done
   cat "$tmp" > "$COMPOSE"; rm -f "$tmp"
-  echo "check-compose-default: deploy/docker-compose.yml now defaults to $bump_to (was $cur)"
+  for a in $addons; do cat "$a.bump" > "$a"; rm -f "$a.bump"; done
+  if [ -n "$addons" ]; then
+    echo "check-compose-default: deploy/docker-compose.yml and its add-ons now default to $bump_to (was $cur)"
+  else
+    echo "check-compose-default: deploy/docker-compose.yml now defaults to $bump_to (was $cur)"
+  fi
   exit 0
 fi
 

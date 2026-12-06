@@ -89,6 +89,9 @@ def headings(md: str) -> list[str]:
 
 FAKE_DOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$FAKE_LOG"
+# The files Compose reads from the environment (no -f): logged with the
+# directory it runs in, where it resolves them.
+[ -n "${COMPOSE_FILE:-}" ] && echo "docker env COMPOSE_FILE=$COMPOSE_FILE pwd=$PWD" >> "$FAKE_LOG"
 case "$*" in
   *"mirror token create"*) eval "h=\${$#}"; echo "minted mirror token 9 for host $h" >&2; echo "mmt_token-for-$h"; exit 0 ;;
   *"show-secret ui-password"*) echo "pw-fixture-0123456789"; exit 0 ;;
@@ -103,6 +106,7 @@ case "$*" in
   compose*" up "*)
     # The .env this `up` reads (beside the first -f): its MUSTER_PUBLIC_URL line.
     d=""; for a; do case "$a" in */docker-compose.yml) [ -n "$d" ] || d=${a%/*} ;; esac; done
+    [ -n "$d" ] || [ -z "${COMPOSE_FILE:-}" ] || d=$PWD
     echo "up saw .env: $(grep '^MUSTER_PUBLIC_URL=' "$d/.env" 2>/dev/null)" >> "$FAKE_LOG"
     [ "${FAKE_UP_FAIL:-0}" = 1 ] && { echo "container muster-muster-1 is unhealthy" >&2; exit 1; }; exit 0 ;;
   compose*" logs"*) [ -n "${FAKE_COMPOSE_LOGS:-}" ] && printf '%s\n' "$FAKE_COMPOSE_LOGS"; exit 0 ;;
@@ -119,6 +123,10 @@ case "$1 $2" in
 esac
 exit 0
 """
+
+# The release's chief-container.yml (the add-on): a marker, so a copy of it is
+# told from any other file.
+CHIEF_ADDON_FIXTURE = "# chief-container add-on fixture 7c2e\nservices: {}\n"
 
 # curl: the release's assets come from FAKE_RELEASE_DIR (by file name); the
 # hub, the local stack and the mirror's host route answer as the case says.
@@ -409,6 +417,7 @@ class Guide(unittest.TestCase):
         self.assertIn('RELEASE="@MUSTER_RELEASE@"', src, "deploy/install.sh lost its release stamp line")
         (rel / "install.sh").write_text(src.replace('RELEASE="@MUSTER_RELEASE@"', f'RELEASE="{RELEASE}"', 1))
         (rel / "docker-compose.yml").write_text("name: muster\nservices: {}\n")
+        (rel / "chief-container.yml").write_text(CHIEF_ADDON_FIXTURE)
         # Both OSes, so a macOS run (FAKE_UNAME_S=Darwin) on Linux finds its assets.
         _, arch = host_os_arch()
         for os_, (name, body) in [(o, nb) for o in ("linux", "darwin")
@@ -849,6 +858,95 @@ class Guide(unittest.TestCase):
         self.sh("mi_dc ps")
         self.assertIn(f"-f {self.muster}/compose.override.yml -p muster ps", self.calls())
         self.assertNotIn("docker-compose.override.yaml", self.calls())
+
+    # --- the chief's container is an add-on (three components PR 5c) ---------
+
+    def test_install_sh_moves_a_compose_chief_to_its_add_on(self) -> None:
+        # An install whose .env runs the Compose chief keeps it across the
+        # update: the release's add-on lands in addons/, .env gains the
+        # COMPOSE_FILE line (once, other lines kept), and `up` reads it. A
+        # second run changes nothing more. CONTROL: an install without the
+        # Compose chief gets neither.
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        self.muster.mkdir()
+        (self.muster / ".env").write_text("MUSTER_PUBLIC_URL=http://localhost:8105\nMUSTER_CHIEF_RUNTIME=compose\nCOMPOSE_PROFILES=chief\n")
+        out = self.step2()
+        addon = self.muster / "addons" / "chief-container.yml"
+        self.assertEqual(addon.read_text() if addon.exists() else "", CHIEF_ADDON_FIXTURE, f"the add-on was not written\n{out}")
+        env = (self.muster / ".env").read_text().splitlines()
+        self.assertEqual([l for l in env if l.startswith("COMPOSE_FILE=")], ["COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml"], out)
+        self.assertIn("MUSTER_CHIEF_RUNTIME=compose", env)
+        self.assertIn("your chief runs in its Compose container", out)
+        ups = self.ups()
+        self.assertTrue(ups, out)
+        self.assertIn(f"docker env COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml pwd={self.muster}", self.calls(),
+                      "install.sh's `up` did not read the add-on")
+        self.assertNotIn("-f ", ups[-1], "an explicit -f drops the add-on")
+        self.log.write_text("")
+        self.step2()
+        self.assertEqual(sum(l.startswith("COMPOSE_FILE=") for l in (self.muster / ".env").read_text().splitlines()), 1)
+
+    def test_install_sh_installs_nothing_when_the_add_on_fails_its_checksum(self) -> None:
+        # PR 5c round 1, F2: the add-on is fetched and verified BEFORE the core
+        # file is copied in, so "nothing was installed" is true: the old
+        # docker-compose.yml, .muster-install and .env are as they were, no
+        # addons/ and no `up`. CONTROL: the same install with the release's own
+        # add-on goes through (the test above).
+        self.hub()
+        (self.muster / "docker-compose.yml").write_text("# the old release's\n")
+        env = "MUSTER_PUBLIC_URL=http://localhost:8105\nMUSTER_CHIEF_RUNTIME=compose\n"
+        (self.muster / ".env").write_text(env)
+        marker = (self.muster / ".muster-install").read_text()
+        (self.release() / "chief-container.yml").write_text(CHIEF_ADDON_FIXTURE + "# altered after checksums.txt\n")
+        out = self.step2()
+        self.assertIn("muster-install: chief-container.yml does not match the release's checksums.txt; nothing was installed", out)
+        self.assertEqual((self.muster / "docker-compose.yml").read_text(), "# the old release's\n", "the new compose file went in")
+        self.assertEqual((self.muster / ".muster-install").read_text(), marker, ".muster-install was rewritten")
+        self.assertEqual((self.muster / ".env").read_text(), env)
+        self.assertFalse((self.muster / "addons").exists(), out)
+        self.assertEqual(self.ups(), [], "it started the stack anyway")
+
+    def test_install_sh_leaves_an_install_without_the_compose_chief_alone(self) -> None:
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        self.muster.mkdir()
+        (self.muster / ".env").write_text("MUSTER_PUBLIC_URL=http://localhost:8105\n")
+        out = self.step2()
+        self.assertFalse((self.muster / "addons").exists(), out)
+        self.assertNotIn("COMPOSE_FILE", (self.muster / ".env").read_text())
+        self.assertTrue(self.ups(), out)
+        self.assertIn(f"-f {self.muster}/docker-compose.yml -p muster up", self.ups()[0])
+
+    def test_step2_spawn_answer_writes_the_spawn_settings(self) -> None:
+        # Question 4 (may muster start agents here, the chief included): yes
+        # writes MUSTER_MIRROR_AGENT_SPAWN=1, the repositories named, and an MCP
+        # endpoint (the spawned agents' tools come through it) unless one is
+        # already set, which is kept; no writes 0 and no endpoint.
+        self.joining(SPAWN="1", SPAWN_REPOS="acme/widgets,acme/gadgets")
+        out = self.step2()
+        lines = self.mirror_env()
+        for want in ("MUSTER_MIRROR_AGENT_SPAWN=1", "MUSTER_MIRROR_AGENT_SPAWN_REPOS=acme/widgets,acme/gadgets",
+                     "MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47823", "MUSTER_MIRROR_INTERACTIVE=1"):
+            self.assertIn(want, lines, out)
+        # A port the person chose is kept, and written once.
+        (self.cfg / "env").write_text("\n".join(l for l in lines if not l.startswith("MUSTER_MIRROR_MCP_LISTEN=")) +
+                                      "\nMUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47999\n")
+        self.step2()
+        self.assertEqual([l for l in self.mirror_env() if l.startswith("MUSTER_MIRROR_MCP_LISTEN=")], ["MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47999"])
+        self.sh("mi_save SPAWN 0\nmi_save SPAWN_REPOS ''")
+        self.step2()
+        self.assertIn("MUSTER_MIRROR_AGENT_SPAWN=0", self.mirror_env())
+
+    def test_step2_refuses_to_start_agents_where_muster_may_not_type(self) -> None:
+        self.joining(SPAWN="1", INTERACTIVE="0")
+        out = self.step2()
+        self.assertIn("MUSTER_MIRROR_AGENT_SPAWN=1 needs MUSTER_MIRROR_INTERACTIVE=1", out)
+
+    def test_mi_dc_reads_the_add_ons_compose_file_names(self) -> None:
+        self.hub()
+        (self.muster / ".env").write_text("COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml\n")
+        self.sh("mi_dc ps")
+        self.assertIn(f"docker env COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml pwd={self.muster}", self.calls())
+        self.assertIn("docker compose -p muster ps", self.calls())
 
     def test_install_sh_reads_the_override_and_pulls_quietly(self) -> None:
         for name in self.OVERRIDES:
