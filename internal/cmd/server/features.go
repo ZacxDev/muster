@@ -554,6 +554,10 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	// The chief has no variable of its own, so it is never "asked for": with
 	// what it needs missing it is OFF, never MISCONFIGURED.
 	switch {
+	case ext.ChiefHost != nil && ext.Mirror == nil:
+		// The chief on a machine is started and reached through muster-mirror:
+		// with mirroring off nothing of it is offered (api hostChiefOn).
+		st[features.Chief] = off("the chief runs on one of your machines, through muster-mirror, and " + envMirror + " is off")
 	case ext.ChiefHost != nil:
 		how := envChiefRuntime + "=" + chiefRuntimeHost
 		if c.ChiefRuntimeDefaulted {
