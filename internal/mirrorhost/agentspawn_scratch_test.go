@@ -64,10 +64,12 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 		})
 	}
 	// The controls: an officer's scratch spawn, and THE CHIEF's own (three
-	// components, PR 5a), each get as far as tmux on a host with no allow-list.
+	// components, PR 5a), each get as far as tmux on a host with no allow-list
+	// (and this mirror's MCP endpoint up, without which the chief is refused).
 	for _, prompt := range []string{officerPrompt, chiefPrompt} {
 		u := newSpawnUnit(t)
 		u.c.cfg.AgentSpawn.Repos = nil
+		u.c.SetSpawnMCP("http://127.0.0.1:47936/mcp", filepath.Join(u.tmp, "mcp-secret"))
 		_, e := u.spawn(t, 72, scratchReq(prompt))
 		if e == nil || e.code != mirror.SpawnUnavailable || e.detail != "no tmux server" {
 			t.Fatalf("control: a scratch spawn (%.40q) on a plain -agent-spawn host was refused %+v; want it to get as far as tmux (no tmux server)", prompt, e)
@@ -99,6 +101,7 @@ func TestTheHostChiefsSpawnCountsAgainstTheChiefsRate(t *testing.T) {
 			u := newSpawnUnit(t)
 			u.c.cfg.AgentSpawn.OfficerRate = "2/10m"
 			u.c.cfg.AgentSpawn.Now = func() time.Time { return now }
+			u.c.SetSpawnMCP("http://127.0.0.1:47936/mcp", filepath.Join(u.tmp, "mcp-secret"))
 			for i := 0; i < c.chief; i++ {
 				if err := appendAudit(u.log, spawnAuditAdmit{At: now.Add(-time.Minute), Kind: "admit", Dispatch: int64(10 + i)}); err != nil {
 					t.Fatal(err)
@@ -269,6 +272,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 			u := newSpawnUnit(t)
 			u.c.cfg.AgentSpawn.ClaudeBin = c.bin
 			u.c.cfg.AgentSpawn.Repos = []string{"acme/widgets", "acme/*"}
+			u.c.SetSpawnMCP("http://127.0.0.1:47935/mcp", filepath.Join(u.tmp, "mcp-secret"))
 			h := &hostSide{c: u.c, ctx: context.Background(), version: 2}
 			r := h.spawnReadiness()
 			if r == nil || r.Claude != c.claude || r.Login != c.login || !r.Scratch || !r.Chief || !slices.Equal(r.Repos, []string{"acme/widgets", "acme/*"}) {
@@ -302,7 +306,7 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 	}
 	u = newSpawnUnit(t)
 	u.c.cfg.AgentSpawn.Enabled, u.c.cfg.AgentSpawn.ClaudeBin = false, counting
-	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Chief || r.Login != mirror.LoginUnknown {
+	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Unavailable != "agent spawn is off" || r.Scratch || r.Chief || r.ChiefNoMCP || r.Login != mirror.LoginUnknown {
 		t.Fatalf("a host with spawn off advertised %+v", r)
 	}
 	if n := ran(); n != 0 {
@@ -311,6 +315,39 @@ func TestTheReadinessSaysWhatTheHostCanStart(t *testing.T) {
 	u.c.cfg.AgentSpawn.Enabled = true
 	if r := (&hostSide{c: u.c, ctx: context.Background(), version: 2}).spawnReadiness(); r == nil || r.Login != mirror.LoginYes || ran() != 1 {
 		t.Fatalf("control: a spawning host's readiness %+v after %d run(s); want logged in, from one run", r, ran())
+	}
+}
+
+// TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint (audit round 1, F1): a
+// host with -agent-spawn but without its MCP endpoint up still offers scratch
+// spawns but NOT the chief, whose spawn it would refuse; once the endpoint is
+// up (SetSpawnMCP, which startMCP calls after the mirror has connected), the
+// next re-read offers the chief and the changed readiness is sent.
+func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '{\"loggedIn\":true}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	u := newSpawnUnit(t)
+	u.c.cfg.AgentSpawn.ClaudeBin = bin
+	u.c.cfg.SpawnReadyEvery = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &hostSide{c: u.c, ctx: ctx, version: 2}
+	first := h.spawnReadiness()
+	if first == nil || first.Chief || !first.ChiefNoMCP || !first.Scratch || first.Unavailable != "" || first.Login != mirror.LoginYes {
+		t.Fatalf("no MCP endpoint: readiness %+v; want scratch spawns but not the chief", first)
+	}
+	sent := make(chan mirror.Msg, 8)
+	go h.watchSpawnReady(first, func(m mirror.Msg) error { sent <- m; return nil })
+	u.c.SetSpawnMCP("http://127.0.0.1:47934/mcp", filepath.Join(u.tmp, "mcp-secret"))
+	select {
+	case m := <-sent:
+		if m.Type != mirror.TypeSpawnReady || m.SpawnReady == nil || !m.SpawnReady.Chief || m.SpawnReady.ChiefNoMCP || !m.SpawnReady.Scratch {
+			t.Fatalf("sent %+v; want a spawn-ready offering the chief", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the readiness offering the chief was never sent")
 	}
 }
 

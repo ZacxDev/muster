@@ -752,6 +752,11 @@ func TestTheAccountPageSaysWhereTheChiefRuns(t *testing.T) {
 	r.m.mu.Lock()
 	older := spawnableHost("host-delta", true)
 	r.m.hosts = append(r.m.hosts, older)
+	// host-echo would start the chief but its MCP endpoint is not up (audit
+	// round 1, F1): not offered, with that reason, not "update muster".
+	noMCP := spawnableHost("host-echo", true)
+	noMCP.SpawnReady = &mirror.SpawnReadiness{Claude: mirror.ClaudeFound, Scratch: true, ChiefNoMCP: true}
+	r.m.hosts = append(r.m.hosts, noMCP)
 	r.m.mu.Unlock()
 	page := func() string {
 		req := httptest.NewRequest(http.MethodGet, accountPath, nil)
@@ -760,7 +765,7 @@ func TestTheAccountPageSaysWhereTheChiefRuns(t *testing.T) {
 	}
 	got := page()
 	for _, want := range []string{`id="chief-host"`, `data-state="none"`, `<option value="` + hostOffHost + `"`, `<option value="` + hostOffOther + `"`,
-		"host-delta: " + hostChiefOldMirror,
+		"host-delta: " + hostChiefOldMirror, "host-echo: " + html.EscapeString(hostChiefNoMCP),
 		// The form confirms in place (the join approval's way), with its own
 		// sentence, and the page has the dialog.
 		`id="chief-host-form" data-step-up-form data-step-up-why="` + html.EscapeString(ChiefHostStepUpWhy()) + `"`, `id="term-confirm"`, "window.musterStepUpForms",
@@ -772,6 +777,9 @@ func TestTheAccountPageSaysWhereTheChiefRuns(t *testing.T) {
 	}
 	if strings.Contains(got, `<option value="host-delta"`) {
 		t.Error("an older muster-mirror is offered")
+	}
+	if strings.Contains(got, `<option value="host-echo"`) {
+		t.Error("a host without its MCP endpoint is offered")
 	}
 	rec := r.started(t)
 	if got := page(); !strings.Contains(got, `data-state="running"`) || !strings.Contains(got, rec.Window) {

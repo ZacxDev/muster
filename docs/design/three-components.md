@@ -730,8 +730,10 @@ choice open, these are the ones made:
 - **Designation is Account → Chief → Runs on**, a picker of the owner's
   connected machines that can start the chief (claude found, a current
   `muster-mirror` with `-interactive -agent-spawn` that advertises the chief
-  spawn kind, `SpawnReadiness.Chief`), with why each other one cannot; an
-  older one reads "update muster on this machine". `agent-close` is not required: nothing in 5a
+  spawn kind, `SpawnReadiness.Chief`, which it does only with its MCP
+  endpoint up), with why each other one cannot; an older one reads "update
+  muster on this machine", and one whose endpoint is not up
+  (`SpawnReadiness.ChiefNoMCP`) says so. `agent-close` is not required: nothing in 5a
   closes the chief's window. It posts to `POST /account/chief/host`, which
   takes a browser session **with step-up**: the same gate and window as
   approving a machine's join (`requireFreshSignIn`; operator decision, round
@@ -982,7 +984,9 @@ document 3"). Where this section left a choice open, these are the ones made:
   (`${TMUX_PANE:-}`, `${TMUX:-}`) and the bearer as
   `${MUSTER_SPAWN_MCP_SECRET:-}`. Measured against Claude Code 2.1.289: the
   `--mcp-config` entry wins over a user-scope `muster` (whose endpoint is never
-  contacted), the user's other servers are kept (no `--strict-mcp-config`),
+  contacted), the user's other servers are kept (no `--strict-mcp-config`;
+  the chief's spawn has it since, see "the host chief loads muster's MCP
+  server alone" below),
   and `${VAR}` expands in headers. The secret is never an argv word or in the
   config: it is written 0600 (O_EXCL) beside the prompt file, and the constant
   wrapper (`claudeMCPWrapper`, in `spawnConstantWords`) reads it into the
@@ -1009,6 +1013,49 @@ machine (including the chief)?". The answer sets `MUSTER_MIRROR_AGENT_SPAWN`
 and the repository allow-list in the managed env file. The design depends on
 that question. Without it, turning the chief on means editing a file and
 restarting a service.
+
+### As built: the host chief loads muster's MCP server alone
+
+A live test after 5c found a host chief loading every MCP server its machine
+user had configured (an admin console, the user's live browser driver) beside
+the mirror's `muster`. The chief handles routed plugin messages, text from
+outside, so each of those servers widened what a prompt injection could
+reach. The operator's choice: **host chiefs get muster only**. Made here:
+
+- **The chief's spawn alone carries `--strict-mcp-config`**, immediately
+  before `--mcp-config <file>` (`spawnMCPWords.strict`, set in
+  `spawnRuntime` when `mirror.SpawnKindOf` reads the chief's preface and the
+  runtime is claude). Measured against Claude Code 2.1.289 (`claude -p`, an
+  isolated `CLAUDE_CONFIG_DIR` and `HOME`, one HTTP listener per server, no
+  login): without the flag, the user-scope servers and an approved project
+  `.mcp.json` server are contacted beside the `--mcp-config` one; with it,
+  only the `--mcp-config` server is; with it and no `--mcp-config`, none. An
+  agent the chief starts and an officer instance are unchanged: the user's
+  servers plus the mirror's `muster`. opencode spawns are unchanged.
+- **Not the `preview` server.** `/preview-mcp` is on the same listener, so it
+  would be the spawning mirror's own, never the user's; but the chief serves
+  no web pages, the strict config exists to give it the least reach, and the
+  path is mounted only where `-preview` is on (elsewhere a configured server
+  would fail to connect). The chief's config names `muster` alone.
+- **No endpoint fails closed: the chief is refused.** Without the mirror's
+  endpoint (no `-mcp-listen`, or not up yet) the spawn answers `unavailable`,
+  "the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up:
+  it is never started with the user's own MCP servers", logged on the host and
+  shown on Account → Chief, before any git call or window. The alternatives
+  were worse: the user's configuration would load every server (and a
+  `muster` naming another mirror's endpoint, or none); strict with an empty
+  config would start a chief with no tools, which cannot do its job and says
+  nothing about why. chief.md already said the host chief needs
+  `-mcp-listen`. An agent or officer without the endpoint starts as before.
+- **Not changed:** the environment, logins and Claude Code hooks the chief
+  inherits from the user (`ChiefHostReach` says so, and does not mention MCP
+  servers); a separate configuration directory for the chief may close that
+  later.
+- **Tests:** `TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone` (real
+  tmux, the default server and a tenant's: the chief strict with `muster`
+  alone, an agent and an officer not strict, the chief refused without the
+  endpoint while an officer still starts) and the literal argv in
+  `TestASpawnedClaudesArgvNamesTheMirrorsMCPConfig`.
 
 ### What is lost against the container
 

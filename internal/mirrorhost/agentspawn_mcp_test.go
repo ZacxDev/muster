@@ -41,6 +41,15 @@ func TestASpawnedClaudesArgvNamesTheMirrorsMCPConfig(t *testing.T) {
 	if got := spawnArgv(shell, prompt, claude, sid, mcp, false, "", true); !slices.Equal(got, want) {
 		t.Fatalf("with the endpoint:\n got %q\nwant %q", got, want)
 	}
+	// The chief's: --strict-mcp-config immediately before --mcp-config.
+	chief := spawnMCPWords{secret: secret, config: config, strict: true}
+	wantChief := []string{shell, "-l", "-c", wrapper, shell, prompt, secret, claude, "--strict-mcp-config", "--mcp-config", config, "--session-id", sid, "--"}
+	if got := spawnArgv(shell, prompt, claude, sid, chief, false, "", false); !slices.Equal(got, wantChief) {
+		t.Fatalf("the chief's:\n got %q\nwant %q", got, wantChief)
+	}
+	if !slices.Contains(spawnConstantWords, spawnMCPStrictFlag) {
+		t.Fatal("the strict flag is not in spawnConstantWords, so the ';' check does not cover it")
+	}
 	plain := `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; shift; exec "$@" "$p"`
 	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", false); !slices.Equal(got,
 		[]string{shell, "-l", "-c", plain, shell, prompt, claude, "--session-id", sid, "--"}) {
