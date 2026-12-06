@@ -34,6 +34,9 @@ import { startServer, Running } from '../lib/server';
 // the chat's feedback note, the form's textarea and the approval's comment —
 // tap, speak, tap: the transcript lands AT THE CARET, is edited, and ONE tap
 // of the component's own Send / Approve records it (no Send as you? bar).
+// While a box's mic records, the box's own Send (and the Feedback panel's)
+// reads "Transcribe & send": one tap stops, transcribes and sends; the mic's
+// own second tap still only inserts.
 // A share link's viewer, and the owner's view of the page with an html
 // block, have no mic at all.
 //
@@ -350,6 +353,85 @@ for (const vp of [
       expect(stored.data).toEqual({ decision: 'approve', comment: FAKE_TEXT });
       await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
       expect(submits.length, 'one submit per tap').toBe(3);
+    });
+
+    test("Transcribe & send: while a box's mic records its Send says so, and one tap transcribes and sends; the mic's own tap still only inserts", async ({ page, browser }) => {
+      await signIn(page, origin);
+      const order: string[] = [];
+      page.on('request', (r) => {
+        const p = new URL(r.url()).pathname;
+        if (r.method() === 'POST' && (p === '/transcribe' || p.endsWith('/submit') || p.endsWith('/feedback'))) order.push(p === '/transcribe' ? 'transcribe' : p.endsWith('/submit') ? 'submit' : 'feedback');
+      });
+      await page.goto(`${origin}/pages/${dictateID}/view`);
+      const f = page.frameLocator('iframe#page');
+      const sec = (id: string) => f.locator(`section[data-muster-component="${id}"]`);
+      await expect(f.locator('main h1')).toHaveText('Dictation check');
+
+      // 1. The chat's note: its own label ("Send feedback") while idle, and
+      // back after; "Transcribe & send" while it records.
+      const ana = sec('ana');
+      await ana.locator('[data-muster-chat-feedback]').click();
+      const note = ana.locator('textarea[name="feedback"]');
+      const send = ana.locator('button[name="decision"][value="feedback"]');
+      await expect(send).toHaveText('Send feedback');
+      await note.fill('Ask her:');
+      const mic = ana.locator('[data-muster-mic]');
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      await expect(send).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const transcribed = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      const answered = page.waitForResponse(isSubmit);
+      await (vp.touch ? send.tap() : send.click());
+      expect((await transcribed).status(), 'the transcription answered').toBe(200);
+      const r = await answered;
+      expect(r.status(), 'the note was sent').toBe(200);
+      const stored = await ownerReads(browser, ((await r.json()) as { id: number }).id, dictateID);
+      expect(stored.by_owner).toBe(true);
+      expect(stored.data).toEqual({ decision: 'feedback', feedback: `Ask her: ${FAKE_TEXT}` });
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      await expect(send).toHaveText('Send feedback');
+      await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
+      expect(order, 'transcribed first, then ONE send').toEqual(['transcribe', 'submit']);
+
+      // 2. The form's box: the mic's own second tap inserts and sends nothing.
+      await page.waitForTimeout(700);
+      const notes = sec('notes');
+      const formSend = notes.locator('button[type="submit"]');
+      await expect(formSend).toHaveText('Send');
+      const whyMic = notes.locator('[data-muster-mic]');
+      await (vp.touch ? whyMic.tap() : whyMic.click());
+      await expect(whyMic).toHaveAttribute('data-state', 'recording');
+      await expect(formSend).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await (vp.touch ? whyMic.tap() : whyMic.click());
+      expect((await posted).status()).toBe(200);
+      await expect(notes.locator('textarea[name="why"]')).toHaveValue(FAKE_TEXT);
+      await expect(whyMic).toHaveAttribute('data-state', 'idle');
+      await expect(formSend).toHaveText('Send');
+      await page.waitForTimeout(500);
+      expect(order, "the mic's own tap sent nothing").toEqual(['transcribe', 'submit', 'transcribe']);
+
+      // 3. The Feedback panel: the same, on its own Send.
+      await page.locator('[data-feedback-pill]').click();
+      const fbMic = page.locator('#page-feedback-mic');
+      const fbSend = page.locator('[data-feedback-send]');
+      await expect(fbSend).toHaveText('Send');
+      await expect(fbSend, 'an empty box has no Send').toBeDisabled();
+      await (vp.touch ? fbMic.tap() : fbMic.click());
+      await expect(fbMic).toHaveAttribute('data-state', 'recording');
+      await expect(fbSend).toHaveText('Transcribe & send');
+      await expect(fbSend).toBeEnabled();
+      await page.waitForTimeout(1300);
+      const fbAnswered = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/feedback') && r.request().method() === 'POST');
+      await (vp.touch ? fbSend.tap() : fbSend.click());
+      const fr = await fbAnswered;
+      expect(fr.status(), 'the panel posted').toBe(200);
+      expect(JSON.parse(fr.request().postData() ?? '{}')).toEqual({ text: FAKE_TEXT });
+      await expect(fbSend).toHaveText('Send');
+      await expect(page.locator('#page-feedback-text')).toHaveValue('');
+      expect(order, 'the panel transcribed, then posted once').toEqual(['transcribe', 'submit', 'transcribe', 'transcribe', 'feedback']);
     });
 
     test("a script's click on a field mic records nothing; another mic taking the recorder says so", async ({ page }) => {

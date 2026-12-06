@@ -779,6 +779,9 @@ R(AEL,D,["submit",function(ev){
  var form=ev.target,sec=form.closest&&form.closest("[data-muster-component]");
  if(!sec)return;
  ev.preventDefault();
+ // The recording box's "Transcribe & send" (field_dictate.go micSend): held
+ // until the transcript is in, then sent through this same path.
+ if(micSend(ev.submitter))return;
  var id=sec.getAttribute("data-muster-component"),kind=sec.getAttribute("data-muster-kind");
  var status=form.querySelector("[data-muster-status]"),btns=form.querySelectorAll("button");
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(bad?" mp-bad":" mp-good");}}

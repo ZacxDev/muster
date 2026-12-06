@@ -54,6 +54,11 @@ const (
 	FieldMicBusy      = "Transcribing…"
 	// FieldMicRecording is the note while recording, after "● Recording m:ss".
 	FieldMicRecording = " — tap the mic again to insert the text"
+	// MicSendLabel is a box's own send button while its mic records (a page
+	// box's: fieldDictateFrameJS's micSend; the Feedback panel's:
+	// feedbackScript): pressed, it stops the recording, inserts the
+	// transcript and sends as that button would.
+	MicSendLabel = "Transcribe & send"
 )
 
 // fieldDictation is THE predicate: the shell drives the page's own text
@@ -128,10 +133,26 @@ border:1px solid var(--edge);background:var(--s2);color:var(--fg2);align-self:ce
 // while the microphone is still opening, cancels it). A tap is taken only when it
 // is the person's own (isTrusted). The mic's press never takes the focus from
 // the box, so its caret is where the transcript goes.
+//
+// TRANSCRIBE & SEND (docs/pages.md "Dictating an answer"). A box whose form
+// has ONE send button of its own (micSub: sendRow's, or a chat note's Send —
+// never an approval's Approve / Decline, nor a review's whole-review Save)
+// relabels that button MicSendLabel while its mic records, and gives its
+// own words back (a page's submit_label included) when the recording ends any
+// other way. A send through that button while it records — its click, an
+// Enter or Ctrl+Enter that presses it: anything the SDK's submit path takes —
+// is held (micSend, called by that path before it reads the form): the button
+// is disabled, the shell is told the same {toggle:true} as the mic's second
+// tap, the transcript goes AFTER what the box already holds (as the message
+// boxes' ↑ puts it: docs/dictation.md), and when the mic is idle again the
+// form is sent through the same button (requestSubmit, so the same checks
+// and the same payload) — ONLY if a transcript was inserted. No transcript (nothing heard, a failure, another
+// mic taking the recorder): nothing is sent, the label comes back, and the
+// mic's note says why. The mic's own second tap still only inserts.
 func fieldDictateFrameJS() string {
 	return `
 // FIELD DICTATION (field_dictate.go): the owner's microphone on each text box.
-var dOn=false,dCur=null,MICS=` + jsString(fieldMicSVG+fieldMicCheckSVG) + `;
+var dOn=false,dCur=null,MICS=` + jsString(fieldMicSVG+fieldMicCheckSVG) + `,SENDL=` + jsString(MicSendLabel) + `;
 function mics(){
  if(!dOn||!shown)return;
  var l=D.querySelectorAll("section[data-muster-component] textarea");
@@ -159,14 +180,32 @@ function micInsert(ta,text){
  try{ta.focus({preventScroll:true});}catch(e){}try{ta.setSelectionRange(at,at);}catch(e){}
  ta.dispatchEvent(new Event("input",{bubbles:true}));
 }
+// micSub is the one send button of ta's own form (sendRow's, a chat note's
+// Send), null where there is none of its own (an approval's two decisions).
+function micSub(ta){var f=ta.closest?ta.closest("form[data-muster-form]"):null;return f?f.querySelector('.mp-send button[type="submit"]'):null;}
+// micLabel relabels c's send button (on) or gives it its own words back.
+function micLabel(c,on){
+ var s=c.sub;if(!s)return;
+ if(on){if(!s.hasAttribute("data-muster-mic-send")){c.lbl=s.textContent;s.textContent=SENDL;s.setAttribute("data-muster-mic-send","");}return;}
+ if(s.hasAttribute("data-muster-mic-send")){s.textContent=c.lbl;s.removeAttribute("data-muster-mic-send");}
+}
+// micSend takes a send through the recording box's relabeled button (the
+// SDK's submit path asks first): stop, transcribe, and send at idle. True
+// when it took it (the path then sends nothing now).
+function micSend(sub){
+ var c=dCur;if(!c||!sub||sub!==c.sub||!sub.hasAttribute("data-muster-mic-send"))return false;
+ if(!c.go){c.go=true;sub.disabled=true;R(PM,port,[{muster:1,op:"dictate",toggle:true}]);}
+ return true;
+}
 function dictate(d){
  if(d.on===true){dOn=true;mics();return;}
  var c=dCur;if(!c)return;
- if(typeof d.text==="string"&&d.text){if(c.ta.isConnected)micInsert(c.ta,d.text.slice(0,8000));return;}
+ if(typeof d.text==="string"&&d.text){if(c.ta.isConnected){if(c.go){var n=c.ta.value.length;try{c.ta.setSelectionRange(n,n);}catch(e){}}micInsert(c.ta,d.text.slice(0,8000));c.got=true;}return;}
  if(typeof d.state!=="string")return;
- if(d.state==="idle"){dCur=null;if(c.tick)clearInterval(c.tick);micState(c,"idle",typeof d.note==="string"?d.note.slice(0,400):"");c.b.disabled=false;micLock(false);return;}
- if(d.state==="recording"){if(!c.t0){c.t0=Date.now();c.tick=setInterval(micTick,250);}micState(c,"recording","");c.b.disabled=false;micTick();return;}
- if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?` + jsString(FieldMicBusy) + `:"");c.b.disabled=d.state==="busy";}
+ if(d.state==="idle"){dCur=null;if(c.tick)clearInterval(c.tick);micState(c,"idle",typeof d.note==="string"?d.note.slice(0,400):"");c.b.disabled=false;micLock(false);
+  micLabel(c,false);if(c.go&&c.sub){c.sub.disabled=false;var f=c.got&&c.sub.closest?c.sub.closest("form"):null;if(f)f.requestSubmit(c.sub);}return;}
+ if(d.state==="recording"){if(!c.t0){c.t0=Date.now();c.tick=setInterval(micTick,250);}micState(c,"recording","");c.b.disabled=false;micTick();micLabel(c,true);return;}
+ if(d.state==="busy"||d.state==="opening"){if(c.tick){clearInterval(c.tick);c.tick=0;}micState(c,d.state,d.state==="busy"?` + jsString(FieldMicBusy) + `:"");c.b.disabled=d.state==="busy";if(!c.go)micLabel(c,false);}
 }
 R(AEL,D,["mousedown",function(ev){var t=R(gTarget,ev,[]);if(t&&t.closest&&t.closest("[data-muster-mic]"))ev.preventDefault();}]);
 R(AEL,D,["click",function(ev){
@@ -174,7 +213,7 @@ R(AEL,D,["click",function(ev){
  ev.preventDefault();if(ev.isTrusted!==true||!port||!dOn||b.disabled)return;
  if(dCur&&dCur.b!==b)return;
  if(!dCur){var ta=D.getElementById(b.getAttribute("data-muster-mic"));if(!ta)return;
-  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]")};micLock(true);micState(dCur,"opening","");}
+  dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]"),sub:micSub(ta)};micLock(true);micState(dCur,"opening","");}
  else{var cs=b.getAttribute("data-state");if(cs!=="recording"&&cs!=="opening")return;}
  R(PM,port,[{muster:1,op:"dictate",toggle:true}]);
 }]);
@@ -183,10 +222,11 @@ R(AEL,D,["click",function(ev){
 
 // fieldMicJS is the SDK's field-microphone code for version v: the whole of
 // fieldDictateFrameJS on a version with no html block, and on one with an
-// html block only an inert dictate() (no mic is ever drawn there).
+// html block only an inert dictate() and a micSend() that takes nothing (no
+// mic is ever drawn there).
 func fieldMicJS(v Version) string {
 	if HasHTML(v.Blocks) {
-		return "function mics(){}function dictate(){}"
+		return "function mics(){}function dictate(){}function micSend(){return false;}"
 	}
 	return fieldDictateFrameJS()
 }
