@@ -127,6 +127,9 @@ var (
 	// ErrNotPhoneApprovable: a phone-approved mint named a scope
 	// PhoneApprovable does not allow (a full-access key included).
 	ErrNotPhoneApprovable = errors.New("apitokens: that scope cannot be approved on a phone; mint it in the browser")
+	// ErrMachineRevoked: the mirror token that requested a phone-approved key
+	// is revoked (or not the owner's), so the key is not minted.
+	ErrMachineRevoked = errors.New("apitokens: the machine that requested this key has been revoked")
 )
 
 // Token is one token's record. It never carries the token or its hash.
@@ -146,7 +149,19 @@ type Token struct {
 	// machine requested it and the owner approved it on their phone (migration
 	// 0219, CreateApproved); "" for a key minted in the browser.
 	ApprovedFor string `json:"approvedFor,omitempty"`
+	// ApprovedVia is how the owner approved it: ApprovedViaPhone or
+	// ApprovedViaPasskey; "" for a key minted in the browser.
+	ApprovedVia string `json:"approvedVia,omitempty"`
+	// RevokedWithMachine: the key was revoked because the mirror token that
+	// requested it was (migration 0219's trigger).
+	RevokedWithMachine bool `json:"revokedWithMachine,omitempty"`
 }
+
+// How an approved key's card was confirmed (api_tokens.approved_via).
+const (
+	ApprovedViaPhone   = "phone"
+	ApprovedViaPasskey = "passkey"
+)
 
 // Revoked reports whether the token is revoked.
 func (t Token) Revoked() bool { return t.RevokedAt != nil }
@@ -217,11 +232,13 @@ func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool, now: time.
 
 var _ Store = (*PGStore)(nil)
 
-const cols = `id, user_id, name, created_at, last_used_at, revoked_at, scope, coalesce(approved_for, '')`
+const cols = `id, user_id, name, created_at, last_used_at, revoked_at, scope, coalesce(approved_for, ''),
+	coalesce(approved_via, ''), revoked_with_machine`
 
 func scan(row pgx.Row) (Token, error) {
 	var t Token
-	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor)
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor,
+		&t.ApprovedVia, &t.RevokedWithMachine)
 	return t, err
 }
 
@@ -244,10 +261,10 @@ func (s *PGStore) Authenticate(ctx context.Context, token string) (Token, error)
 	var t Token
 	var disabled bool
 	err := s.pool.QueryRow(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.revoked_at, t.scope,
-			coalesce(t.approved_for, ''), u.disabled_at IS NOT NULL
+			coalesce(t.approved_for, ''), coalesce(t.approved_via, ''), t.revoked_with_machine, u.disabled_at IS NOT NULL
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND u.id IN (`+users.PersonIDs+`)`, Hash(token)).
-		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor, &disabled)
+		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor, &t.ApprovedVia, &t.RevokedWithMachine, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Token{}, ErrBadToken
 	}
@@ -387,6 +404,12 @@ type ApprovedMint struct {
 	// For is the machine the key is for: its mirror host name, stored as
 	// api_tokens.approved_for and shown on the access keys page.
 	For string
+	// MirrorToken is the id of the mirror token that requested it: revoking
+	// that token revokes the key (migration 0219's trigger). It must be live
+	// and the owner's when the key is minted.
+	MirrorToken int64
+	// Via is how the owner approved it: ApprovedViaPhone or ApprovedViaPasskey.
+	Via string
 	// Request is the request's id, written on the audit rows.
 	Request int64
 	// ApprovedAt is when the owner confirmed it: an approval at or before the
@@ -429,8 +452,8 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 		return "", Token{}, err
 	}
 	host := strings.TrimSpace(m.For)
-	if host == "" || m.ApprovedAt.IsZero() {
-		return "", Token{}, errors.New("apitokens: an approved key names its machine and its approval time")
+	if host == "" || m.ApprovedAt.IsZero() || m.MirrorToken <= 0 || (m.Via != ApprovedViaPhone && m.Via != ApprovedViaPasskey) {
+		return "", Token{}, errors.New("apitokens: an approved key names its machine, its mirror token, how and when it was approved")
 	}
 	tok, err := New()
 	if err != nil {
@@ -454,9 +477,20 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 			// The session tier's own rule: at or before the cutoff's second.
 			return ErrSessionEnded
 		}
-		var err error
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope, approved_for)
-			VALUES ($1, $2, $3, $4, $5) RETURNING `+cols, p.UserID, name, Hash(tok), m.Scope, host))
+		// 🔴 THE REQUESTING MIRROR TOKEN, LIVE, AND HELD (FOR SHARE) until this
+		// commits: a revoke racing the mint waits for it, and its trigger then
+		// revokes this key too; a token revoked first mints nothing.
+		var held int64
+		err := tx.QueryRow(ctx, `SELECT id FROM mirror_tokens WHERE id = $1 AND owner_id = $2 AND revoked_at IS NULL
+			FOR SHARE`, m.MirrorToken, p.UserID).Scan(&held)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMachineRevoked
+		}
+		if err != nil {
+			return err
+		}
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope, approved_for, approved_via, approved_mirror_token_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+cols, p.UserID, name, Hash(tok), m.Scope, host, m.Via, m.MirrorToken))
 		if err != nil {
 			return err
 		}

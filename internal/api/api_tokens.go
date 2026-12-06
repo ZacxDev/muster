@@ -398,8 +398,14 @@ func (s *Server) handleAccountTokenRevoke(w http.ResponseWriter, r *http.Request
 }
 
 // TokenApprovedForText is how the access keys page says a key was minted for
-// a machine's request approved on the owner's phone.
-func TokenApprovedForText(host string) string { return "Approved on your phone for " + host }
+// a machine's request: approved on the owner's phone, or with their passkey
+// on the card in muster.
+func TokenApprovedForText(t apitokens.Token) string {
+	if t.ApprovedVia == apitokens.ApprovedViaPasskey {
+		return "Approved with your passkey for " + t.ApprovedFor
+	}
+	return "Approved on your phone for " + t.ApprovedFor
+}
 
 // The scopes as the token page names them.
 const (
@@ -528,10 +534,12 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 			// How it was minted: a machine asked and the owner approved it on
 			// their phone (token_request.go), not this page.
 			b.WriteString(`<span class="text-xs text-fg2" data-token-approved-for="` + html.EscapeString(t.ApprovedFor) + `">` +
-				html.EscapeString(TokenApprovedForText(t.ApprovedFor)) + `</span>
+				html.EscapeString(TokenApprovedForText(t)) + `</span>
 `)
 		}
-		if t.Revoked() {
+		if t.Revoked() && t.RevokedWithMachine {
+			b.WriteString(`<span class="text-xs font-semibold text-fg2" data-token-revoked-with-machine>revoked with ` + html.EscapeString(t.ApprovedFor) + `</span>`)
+		} else if t.Revoked() {
 			b.WriteString(`<span class="text-xs font-semibold text-fg2">revoked</span>`)
 		} else {
 			b.WriteString(`<form method="POST" action="` + accountTokensPath + `/` + strconv.FormatInt(t.ID, 10) + `/revoke">

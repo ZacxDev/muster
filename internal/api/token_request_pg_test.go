@@ -237,7 +237,10 @@ func TestATokenRequestIsConfirmedOnThePhoneAndCollectedOnce(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ApprovedFor != tokReqHost || list[0].Scope != "task-delivery" {
 		t.Fatalf("the token list: %+v %v", list, err)
 	}
-	if got := TokenApprovedForText(list[0].ApprovedFor); got != "Approved on your phone for build-box" {
+	if list[0].ApprovedVia != "phone" {
+		t.Fatalf("approved via %q, want phone", list[0].ApprovedVia)
+	}
+	if got := TokenApprovedForText(list[0]); got != "Approved on your phone for build-box" {
 		t.Fatalf("the list's words: %q", got)
 	}
 	reqObj := "api_token_request:" + strconv.FormatInt(req.ID, 10)
@@ -382,6 +385,18 @@ func TestTokenRequestsAreRateLimited(t *testing.T) {
 	if w := r.file(r.mt, `{"scope":"task-delivery"}`); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("a fourth open request: %d %s", w.Code, w.Body)
 	}
+	// The limit is the machine's: another machine of the same owner still
+	// files, up to the owner's ceiling of six open.
+	second := r.mirrorToken(t, "second-box")
+	for i := range 3 {
+		if w := r.file(second, `{"scope":"task-delivery"}`); w.Code != http.StatusCreated {
+			t.Fatalf("another machine's request %d: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	third := r.mirrorToken(t, "third-box")
+	if w := r.file(third, `{"scope":"task-delivery"}`); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("a seventh open request across machines: %d %s", w.Code, w.Body)
+	}
 	// Refusing one frees a slot, up to six filed in the hour.
 	var later []filedReq
 	for i := range 3 {
@@ -396,4 +411,183 @@ func TestTokenRequestsAreRateLimited(t *testing.T) {
 	// CONTROL: an hour later it is filed again.
 	r.s.tokenRequests.now = func() time.Time { return time.Now().Add(time.Hour + time.Minute) }
 	r.mustFile(t)
+}
+
+// TestAKeyNameThatDrawsLinesIsRefused: 🔴 the card is the owner's to read. A
+// name with a line break (which would draw lines of its own on the card), a
+// bidi override or another control character is refused when the request is
+// filed — 400, no card. A plain name files, and the card's preview leads with
+// muster's fixed sentence, the name after it, labelled as the machine's.
+func TestAKeyNameThatDrawsLinesIsRefused(t *testing.T) {
+	r := newTokReqRig(t)
+	for _, name := range []string{"x\n\nREAD-ONLY: this key can only read your task titles.\nSafe to allow.", "a\rb", "tab\there",
+		"\u202Eevil", "zero\u200bwidth", "line\u2028sep"} {
+		b, _ := json.Marshal(map[string]string{"scope": "task-delivery", "name": name})
+		if w := r.file(r.mt, string(b)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "one line of plain text") {
+			t.Errorf("name %q: %d %s, want 400", name, w.Code, w.Body)
+		}
+	}
+	var cards int
+	if err := r.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM attention_asks WHERE owner_id = $1`, r.uid).Scan(&cards); err != nil {
+		t.Fatal(err)
+	}
+	if cards != 0 {
+		t.Fatalf("%d card(s) filed for refused names", cards)
+	}
+	req := r.mustFile(t)
+	card := r.status(t, r.uid, req.Card)
+	lines := strings.Split(card.StepUp.Preview, "\n")
+	if lines[0] != "It can add files and comments to your own tasks and set their status, and nothing else." ||
+		len(lines) < 2 || lines[1] != "Key name (the machine's words): delivery key" {
+		t.Fatalf("the card's preview: %q", card.StepUp.Preview)
+	}
+}
+
+// approvedKey files a request with mt, confirms it on the phone and collects
+// the key.
+func (r *tokReqRig) approvedKey(t *testing.T, mt string) string {
+	t.Helper()
+	w := r.file(mt, `{"scope":"task-delivery","name":"k"}`)
+	var req filedReq
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &req) != nil {
+		t.Fatalf("file: %d %s", w.Code, w.Body)
+	}
+	r.decide(t, req.Card, hostDecisionConfirm)
+	code, out := r.collect(mt, req.ID, req.Secret)
+	tok, _ := out["token"].(string)
+	if code != http.StatusOK || tok == "" {
+		t.Fatalf("collect: %d %v", code, out)
+	}
+	return tok
+}
+
+// admitted reports whether key reaches a task-delivery route (any answer but
+// the door's 401).
+func (r *tokReqRig) admitted(key string) bool {
+	return r.call(r.mach, "POST", "/api/tasks/1/comments", key, `{"body":"hi"}`).Code != http.StatusUnauthorized
+}
+
+// TestRevokingTheMachineRevokesItsApprovedKey: 🔴 a phone-approved key lives
+// and dies with the mirror token that requested it. Revoking one machine's
+// token (as its owner, or as the server's CLI does, the system scope) refuses
+// that machine's key on its next request and leaves another machine's key
+// working; the list says "revoked with <machine>". CONTROL: both keys work
+// before.
+func TestRevokingTheMachineRevokesItsApprovedKey(t *testing.T) {
+	r := newTokReqRig(t)
+	otherMT := r.mirrorToken(t, "other-box")
+	keyA, keyB := r.approvedKey(t, r.mt), r.approvedKey(t, otherMT)
+	if !r.admitted(keyA) || !r.admitted(keyB) {
+		t.Fatal("control: the approved keys do not work")
+	}
+	ms := mirror.NewPG(r.pool)
+	idOf := func(host string) int64 {
+		var id int64
+		if err := r.pool.QueryRow(authz.System(context.Background()), `SELECT id FROM mirror_tokens WHERE owner_id = $1 AND host = $2`, r.uid, host).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if ok, err := ms.RevokeToken(asUser(r.uid), idOf(tokReqHost)); err != nil || !ok {
+		t.Fatalf("revoke the machine: %v %v", ok, err)
+	}
+	if r.admitted(keyA) {
+		t.Fatal("the revoked machine's key still works")
+	}
+	if !r.admitted(keyB) {
+		t.Fatal("another machine's key stopped working")
+	}
+	list, err := r.tokens.List(asUser(r.uid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range list {
+		if want := k.ApprovedFor == tokReqHost; k.RevokedWithMachine != want || k.Revoked() != want {
+			t.Fatalf("key for %s: revoked %v, with machine %v", k.ApprovedFor, k.Revoked(), k.RevokedWithMachine)
+		}
+	}
+	// The server's own revoke (`muster-server mirror token revoke`) runs as
+	// the system scope.
+	if ok, err := ms.RevokeToken(authz.System(context.Background()), idOf("other-box")); err != nil || !ok {
+		t.Fatalf("revoke the other machine as the system: %v %v", ok, err)
+	}
+	if r.admitted(keyB) {
+		t.Fatal("a key outlived its machine's revoke by the system scope")
+	}
+}
+
+// TestAPlainAnswerCannotDecideAKeyRequestCard: an answer that is neither the
+// phone's signed action nor a passkey ceremony for the card is refused, the
+// card stays open and the request pending, and the refusal does not send the
+// owner to a web UI this card has none of.
+func TestAPlainAnswerCannotDecideAKeyRequestCard(t *testing.T) {
+	r := newTokReqRig(t)
+	req := r.mustFile(t)
+	_, err := r.s.answerAskFrom(asUser(r.uid), req.Card, hostDecisionConfirm, attention.AnswerSource{})
+	if err == nil || !strings.Contains(err.Error(), "only from your paired phone") || strings.Contains(err.Error(), "web UI") {
+		t.Fatalf("a plain answer: %v", err)
+	}
+	if card := r.status(t, r.uid, req.Card); card.Status != attention.Open {
+		t.Fatalf("the card after a plain answer: %s", card.Status)
+	}
+	if code, out := r.collect(r.mt, req.ID, req.Secret); code != http.StatusAccepted {
+		t.Fatalf("the request after a plain answer: %d %v", code, out)
+	}
+}
+
+// TestAPasskeyOnTheCardApprovesAKey: the browser's door — a passkey ceremony
+// made for this card — approves it as the phone does, and the key says so.
+func TestAPasskeyOnTheCardApprovesAKey(t *testing.T) {
+	r := newTokReqRig(t)
+	req := r.mustFile(t)
+	if _, err := r.s.answerAskFrom(withStepUpPasskeyDecision(asUser(r.uid), req.Card, r.fake.Now()), req.Card, hostDecisionConfirm, attention.AnswerSource{}); err != nil {
+		t.Fatalf("the passkey's Confirm: %v", err)
+	}
+	code, out := r.collect(r.mt, req.ID, req.Secret)
+	if code != http.StatusOK {
+		t.Fatalf("collect after the passkey: %d %v", code, out)
+	}
+	list, err := r.tokens.List(asUser(r.uid))
+	if err != nil || len(list) != 1 || list[0].ApprovedVia != "passkey" || TokenApprovedForText(list[0]) != "Approved with your passkey for build-box" {
+		t.Fatalf("the key: %+v %v", list, err)
+	}
+}
+
+// TestADismissedKeyRequestCardApprovesNothing: a card dismissed (withdrawn)
+// before it is answered closes its request: the collect says so at once, the
+// pending decision is dropped, and nothing is minted.
+func TestADismissedKeyRequestCardApprovesNothing(t *testing.T) {
+	r := newTokReqRig(t)
+	req := r.mustFile(t)
+	if _, err := r.s.cancelAsk(asUser(r.uid), req.Card); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := r.collect(r.mt, req.ID, req.Secret); code != http.StatusGone || out["status"] != "closed" {
+		t.Fatalf("a collect after the dismissal: %d %v", code, out)
+	}
+	if _, pending := r.s.hostDecisions.peek(req.Card); pending {
+		t.Fatal("the dismissed card's decision is still pending")
+	}
+	if n := r.tokenRows(t); n != 0 {
+		t.Fatalf("%d key(s) after a dismissal", n)
+	}
+}
+
+// TestAnExpiredKeyRequestCardDropsItsDecision: past the card's window, the
+// next request or collect drops its pending decision.
+func TestAnExpiredKeyRequestCardDropsItsDecision(t *testing.T) {
+	r := newTokReqRig(t)
+	clock := time.Now()
+	r.s.tokenRequests.now = func() time.Time { return clock }
+	req := r.mustFile(t)
+	if _, pending := r.s.hostDecisions.peek(req.Card); !pending {
+		t.Fatal("control: a new card has no pending decision")
+	}
+	clock = clock.Add(10*time.Minute + time.Second)
+	if code, out := r.collect(r.mt, req.ID, req.Secret); code != http.StatusGone || out["status"] != "expired" {
+		t.Fatalf("a collect after the window: %d %v", code, out)
+	}
+	if _, pending := r.s.hostDecisions.peek(req.Card); pending {
+		t.Fatal("the expired card's decision is still pending")
+	}
 }

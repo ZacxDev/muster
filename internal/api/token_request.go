@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/attention"
@@ -101,10 +103,15 @@ const (
 	tokenRequestTTL = 10 * time.Minute
 	// tokenCollectTTL is how long an approved request waits to be collected.
 	tokenCollectTTL = 10 * time.Minute
-	// tokenRequestMaxOpen is how many requests an owner may have open at once.
+	// tokenRequestMaxOpen is how many requests one MACHINE (mirror token) may
+	// have open at once, and tokenRequestPerHour how many it may file in an
+	// hour.
 	tokenRequestMaxOpen = 3
-	// tokenRequestPerHour is how many requests an owner may file in an hour.
 	tokenRequestPerHour = 6
+	// tokenRequestOwnerMaxOpen and tokenRequestOwnerPerHour are the ceiling
+	// across all of an owner's machines.
+	tokenRequestOwnerMaxOpen = 6
+	tokenRequestOwnerPerHour = 12
 	// tokenRequestCardTool is the card's tool name: muster's own decision,
 	// never a mirror door tool (hostStepUpTools does not list it, so a
 	// decision wakes no session).
@@ -130,7 +137,8 @@ const (
 	TokenRequestScopeOnly  = "only a task-delivery key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
 	TokenRequestTeamHost   = "a team host cannot request a key: a team has no phone to approve it on"
 	TokenRequestNoApprover = "no phone with a confirmation key is paired to this account, and this server has no passkeys: pair the muster app first (Account, Devices)"
-	TokenRequestTooMany    = "too many key requests: answer or let the open ones expire first (at most 3 open, 6 an hour)"
+	TokenRequestTooMany    = "too many key requests: answer or let the open ones expire first (at most 3 open and 6 an hour per machine, 6 open and 12 an hour per account)"
+	TokenRequestBadName    = "a key's name is one line of plain text: no line breaks or control or formatting characters"
 )
 
 // tokenRequest is one machine's request for a key.
@@ -146,7 +154,9 @@ type tokenRequest struct {
 	card       int64
 	filed      time.Time
 	approvedAt time.Time
+	via        string // how the card was confirmed: apitokens.ApprovedViaPhone or ApprovedViaPasskey
 	state      string
+	released   bool // its card's pending decision was dropped (expired)
 }
 
 // expired reports whether r is past its window at now: a pending card's, or
@@ -168,11 +178,14 @@ func (r *tokenRequest) open(now time.Time) bool {
 
 // tokenRequests is every open request, by id, and when each owner filed theirs.
 type tokenRequests struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	next  int64
-	byID  map[int64]*tokenRequest
-	filed map[int64][]time.Time
+	mu   sync.Mutex
+	now  func() time.Time
+	next int64
+	byID map[int64]*tokenRequest
+	// filed is when each owner (filedBy: each machine, by mirror token id)
+	// filed its requests in the last hour.
+	filed   map[int64][]time.Time
+	filedBy map[int64][]time.Time
 }
 
 func (q *tokenRequests) clock() time.Time {
@@ -190,19 +203,39 @@ func (q *tokenRequests) prune(now time.Time) {
 			delete(q.byID, id)
 		}
 	}
-	for owner, ts := range q.filed {
-		kept := ts[:0]
-		for _, t := range ts {
-			if now.Sub(t) < time.Hour {
-				kept = append(kept, t)
+	for _, m := range []map[int64][]time.Time{q.filed, q.filedBy} {
+		for k, ts := range m {
+			kept := ts[:0]
+			for _, t := range ts {
+				if now.Sub(t) < time.Hour {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(m, k)
+			} else {
+				m[k] = kept
 			}
 		}
-		if len(kept) == 0 {
-			delete(q.filed, owner)
-		} else {
-			q.filed[owner] = kept
+	}
+}
+
+// expiredCards returns the card of every request whose card window has
+// passed while it was pending, once each: its pending decision is dropped
+// by the caller (Server.releaseTokenRequestCards), so an expired card does
+// not keep a decision in hostDecisions.
+func (q *tokenRequests) expiredCards() []int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := q.clock()
+	var out []int64
+	for _, r := range q.byID {
+		if !r.released && r.card != 0 && (r.state == tokenReqPending || r.state == tokenReqClosed) && now.Sub(r.filed) > tokenRequestTTL {
+			r.released = true
+			out = append(out, r.card)
 		}
 	}
+	return out
 }
 
 // reserve adds r (its id assigned here) when owner is under both limits, and
@@ -213,26 +246,31 @@ func (q *tokenRequests) reserve(r *tokenRequest) bool {
 	defer q.mu.Unlock()
 	now := q.clock()
 	q.prune(now)
-	if len(q.filed[r.owner]) >= tokenRequestPerHour {
+	if len(q.filedBy[r.mirrorTok]) >= tokenRequestPerHour || len(q.filed[r.owner]) >= tokenRequestOwnerPerHour {
 		return false
 	}
-	open := 0
+	open, ownerOpen := 0, 0
 	for _, o := range q.byID {
 		if o.owner == r.owner && o.open(now) {
-			open++
+			ownerOpen++
+			if o.mirrorTok == r.mirrorTok {
+				open++
+			}
 		}
 	}
-	if open >= tokenRequestMaxOpen {
+	if open >= tokenRequestMaxOpen || ownerOpen >= tokenRequestOwnerMaxOpen {
 		return false
 	}
 	if q.byID == nil {
 		q.byID = map[int64]*tokenRequest{}
 		q.filed = map[int64][]time.Time{}
+		q.filedBy = map[int64][]time.Time{}
 	}
 	q.next++
 	r.id, r.filed, r.state = q.next, now, tokenReqPending
 	q.byID[r.id] = r
 	q.filed[r.owner] = append(q.filed[r.owner], now)
+	q.filedBy[r.mirrorTok] = append(q.filedBy[r.mirrorTok], now)
 	return true
 }
 
@@ -255,7 +293,7 @@ func (q *tokenRequests) setCard(id, card int64) {
 // decide moves request id from pending to approved or refused, and reports
 // whether it did: a request that is gone, expired or already decided is not
 // moved.
-func (q *tokenRequests) decide(id int64, approve bool) (tokenRequest, bool) {
+func (q *tokenRequests) decide(id int64, approve bool, via string) (tokenRequest, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	r, ok := q.byID[id]
@@ -264,7 +302,7 @@ func (q *tokenRequests) decide(id int64, approve bool) (tokenRequest, bool) {
 		return tokenRequest{}, false
 	}
 	if approve {
-		r.state, r.approvedAt = tokenReqApproved, now
+		r.state, r.approvedAt, r.via = tokenReqApproved, now, via
 	} else {
 		r.state = tokenReqRefused
 	}
@@ -391,6 +429,14 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	scope := strings.TrimSpace(in.Scope)
+	// 🔴 THE NAME IS THE MACHINE'S WORDS ON THE OWNER'S CARD: one line of
+	// plain text, or refused. A line break would let it draw lines of its
+	// own on the card ("this key can only read …"), and a formatting
+	// character could reorder what the card shows.
+	if !plainKeyName(in.Name) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": TokenRequestBadName})
+		return
+	}
 	name, err := apitokens.CleanName(in.Name)
 	if err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -427,6 +473,7 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	}
 	req := &tokenRequest{owner: p.UserID, mirrorTok: t.ID, host: t.Host, session: session, name: name, scope: scope,
 		secretHash: sha256.Sum256([]byte(secret))}
+	s.releaseTokenRequestCards()
 	if !s.tokenRequests.reserve(req) {
 		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": TokenRequestTooMany})
 		return
@@ -445,17 +492,23 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	}
 	s.tokenRequests.setCard(req.id, ask.ID)
 	id := req.id
+	card := ask.ID
 	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: t.Host, tool: tokenRequestCardTool, question: ask.Question,
+		noWebUI: true,
 		confirm: func(ctx context.Context) string {
-			got, ok := s.tokenRequests.decide(id, true)
+			via := apitokens.ApprovedViaPhone
+			if dp, ok := authz.From(ctx); ok && stepUpDoor(ctx, dp, card) == stepUpDoorPasskey {
+				via = apitokens.ApprovedViaPasskey
+			}
+			got, ok := s.tokenRequests.decide(id, true, via)
 			if !ok {
 				return toolErr("this key request expired or is gone, so nothing was approved; the machine must ask again")
 			}
-			s.tokenRequestAudit(ctx, "api_token_request.approved", id, map[string]any{"host": got.host, "scope": got.scope, "card": got.card})
+			s.tokenRequestAudit(ctx, "api_token_request.approved", id, map[string]any{"host": got.host, "scope": got.scope, "card": got.card, "via": via})
 			return toolJSON(map[string]any{"approved": id})
 		},
 		refuse: func(ctx context.Context) {
-			if got, ok := s.tokenRequests.decide(id, false); ok {
+			if got, ok := s.tokenRequests.decide(id, false, ""); ok {
 				s.tokenRequestAudit(ctx, "api_token_request.refused", id, map[string]any{"host": got.host, "scope": got.scope, "card": got.card})
 			}
 		}})
@@ -480,6 +533,30 @@ func (s *Server) tokenRequestSessionName(ctx context.Context, owner int64, e mir
 	return e.CodeTitle()
 }
 
+// tokenRequestScopeSentence is the first line of every key request card's
+// preview: what the key can do, in muster's words.
+const tokenRequestScopeSentence = "It can add files and comments to your own tasks and set their status, and nothing else."
+
+// plainKeyName reports whether a requested key name is one line of plain
+// text: no control character (a line break included), no formatting
+// character (a bidi override), no line or paragraph separator.
+func plainKeyName(name string) bool {
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || r == utf8.RuneError {
+			return false
+		}
+	}
+	return true
+}
+
+// releaseTokenRequestCards drops the pending decision of every key request
+// card whose window has passed: a Confirm of it could approve nothing.
+func (s *Server) releaseTokenRequestCards() {
+	for _, card := range s.tokenRequests.expiredCards() {
+		s.hostDecisions.take(card)
+	}
+}
+
 // tokenRequestCard is request r's confirmation card.
 func tokenRequestCard(r *tokenRequest, ip string) *attention.StepUpCard {
 	who := r.host
@@ -497,8 +574,10 @@ func tokenRequestCard(r *tokenRequest, ip string) *attention.StepUpCard {
 		Title: "Allow a task delivery key?",
 		Why:   who + " asks for a key that can only add files, comments and status to your tasks. Allow?",
 		Asker: who,
-		Preview: "Key name: " + r.name + "\nIt can add files and comments to your own tasks and set their status, and nothing else. " +
-			"Revoke it any time under Account, Access keys.",
+		// 🔴 THE FIXED SENTENCE FIRST: muster's words, whatever the machine
+		// named the key; the name after it, labelled as the machine's.
+		Preview: tokenRequestScopeSentence + "\nKey name (the machine's words): " + r.name +
+			"\nRevoke it any time under Account, Access keys; revoking this machine revokes it too.",
 		Details: details,
 	}
 }
@@ -524,6 +603,7 @@ func (s *Server) handleTokenRequestCollect(w http.ResponseWriter, r *http.Reques
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": TokenRequestNotFound})
 		return
 	}
+	s.releaseTokenRequestCards()
 	req, ok := s.tokenRequests.lookup(id, t.ID, in.Secret)
 	if !ok {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": TokenRequestNotFound})
@@ -535,6 +615,7 @@ func (s *Server) handleTokenRequestCollect(w http.ResponseWriter, r *http.Reques
 		// nothing: say so rather than make the requester wait out the window.
 		closed := s.tokenRequestCardClosed(ctx, req)
 		if closed && s.tokenRequests.close(id) {
+			s.hostDecisions.take(req.card)
 			s.writeJSON(w, http.StatusGone, map[string]any{"status": tokenReqClosed, "error": tokenRequestGoneWhy(tokenReqClosed)})
 			return
 		}
@@ -556,13 +637,14 @@ func (s *Server) handleTokenRequestCollect(w http.ResponseWriter, r *http.Reques
 	}
 	minter := s.ext.APITokens.(apitokens.ApprovedMinter)
 	tok, rec, err := minter.CreateApproved(ctx, apitokens.ApprovedMint{Name: got.name, Scope: got.scope, For: got.host,
-		Request: got.id, ApprovedAt: got.approvedAt})
+		MirrorToken: got.mirrorTok, Via: got.via, Request: got.id, ApprovedAt: got.approvedAt})
 	switch {
-	case errors.Is(err, apitokens.ErrUserDisabled), errors.Is(err, apitokens.ErrSessionEnded), errors.Is(err, apitokens.ErrNotPhoneApprovable):
+	case errors.Is(err, apitokens.ErrUserDisabled), errors.Is(err, apitokens.ErrSessionEnded), errors.Is(err, apitokens.ErrNotPhoneApprovable),
+		errors.Is(err, apitokens.ErrMachineRevoked):
 		s.tokenRequests.settle(id, tokenReqRefused)
 		s.logger.Printf("token-request: request %d of host %s not minted: %v", id, got.host, err)
 		s.writeJSON(w, http.StatusGone, map[string]any{"status": tokenReqRefused,
-			"error": "the key was not minted: the account was signed out everywhere or disabled after the approval"})
+			"error": "the key was not minted: the account was signed out everywhere or disabled, or this machine's token was revoked, after the approval"})
 		return
 	case err != nil:
 		// Nothing went out: the request is approved again, for the next collect.

@@ -93,7 +93,9 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   another name.)
 - A refused, expired or already collected request, or too many requests, is
   **exit 5**. The key shows on your access keys page as *Approved on your phone
-  for &lt;machine&gt;*; revoke it there.
+  (or with your passkey) for &lt;machine&gt;*; revoke it there, or revoke the
+  machine's mirror token, which revokes it too. `--name` is one line of plain
+  text.
 
 On the machine it installs the server on, `install.sh` writes
 `~/.muster/muster.env` (mode 600) with the local address and the server's

@@ -1539,7 +1539,7 @@ loopback address), and `Origin` on `fetch` and htmx writes.
 
 | credential | acts as | notes |
 |---|---|---|
-| Personal API token (`mst_…`) | you: your user id and role | Minted in the browser at `/account/tokens`, by a session that **signed in recently** (the step-up window; a stale one is asked to confirm it's you), and shown once — or, for the **task-delivery** scope only, at a machine's request that you approve on your paired phone ([below](#a-narrow-key-approved-on-your-phone)). Sign out everywhere does not revoke it: revoke it on `/account/tokens`. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
+| Personal API token (`mst_…`) | you: your user id and role | Minted in the browser at `/account/tokens`, by a session that **signed in recently** (the step-up window; a stale one is asked to confirm it's you), and shown once — or, for the **task-delivery** scope only, at a machine's request that you approve on your paired phone ([below](#a-narrow-key-approved-on-your-phone)); such a key is **revoked with that machine's mirror token**. Sign out everywhere does not revoke it: revoke it on `/account/tokens`. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
 | `MUSTER_HOOK_TOKEN` | user 1, admin | A shared secret, required: muster refuses to boot without it, in both modes. |
 | `MUSTER_SERVICE_TOKEN` | user 1 | It also requires an `X-Muster-Actor` header. It fails closed (503 while unset) and must be at least 32 characters. |
 | Mirror token (`mmt_…`) | the host it was minted for | A **team host token** (owned by a team) is served a reduced tool set and never remotely; see [Teams](#teams) ("Team hosts"). A disabled owner's token is refused, and the owner's open host connections end at the next token recheck (30s). Disabling a user revokes all of their mirror tokens, and re-enabling them brings none back. Opens `GET /mirror/connect`, the `AskUserQuestion` hook's `/mirror/ask` routes, `POST /mirror/mcp`, `POST /mirror/ask-attachments` (a file for one of that host's listed sessions' asks, stored as an upload of its owner: [attention.md](attention.md#attachments-and-context)) and `POST /mirror/pages/{id}/assets` (an image or video for a page made from that host: [pages.md](pages.md#images-and-video)), and `POST /mirror/token-requests` with its collect (a request for a task-delivery key, which mints nothing until its owner confirms it on their phone: [A narrow key approved on your phone](#a-narrow-key-approved-on-your-phone)). Through `/mirror/mcp` a leaked one reaches, beyond the host's tunnel and its questions, the attention asks of that host's own Claude Code sessions (file, wait, cancel), the tasks those sessions created, and — through `attention_answer` — an answer as the operator to any of its owner's open asks not raised by a mirrored session on that host (recorded as via MCP from that host; accepted like any of your answers, **including as `agent_dispatch` instructions** — the accepted risk in [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `connector_request_decide`, an approval as the operator of any of its owner's agents' pending connector requests (recorded and shown as via MCP from that host; the accepted risk in [connectors.md](connectors.md#deciding-a-request-from-your-own-session)), and — through `plugin_drafts_list` — a READ of every one of its owner's pending plugin reply drafts (the inbound message's sender, subject and full text, and the reply), and through `plugin_draft_decide` an approval as the operator of any of them, which sends that text to an outside party with no fresh sign-in (recorded on the audit row as via MCP from that host; any of the owner's mirrored sessions may approve, the one a message was routed to included; the accepted risk in [plugins.md](plugins.md#deciding-a-draft-from-your-own-session)), and — through `plugin_outbound_batch_get` / `plugin_outbound_batch_decide` — a READ of its owner's officers' outreach batches (the people, their engagement excerpts, the officers' reasons) and an approval as the operator of any follows and likes in them (recorded as via MCP from that host; the same accepted risk), and — through `agent_destroy` — the **teardown of any of its owner's agents but the chief** (the tasks are kept; **no audit row**: the host is named only in muster's server log; also an accepted risk, by operator decision — [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `agents_list`, a READ of its owner's agents (name, kind, worker pool, Claude account name but never a token, status, task) — and, through `chief_restart`, a **restart (Stop then Start) of its owner's own chief**, which with `force` cuts off a turn in flight (the same as the agent page's Stop/Start, which need no fresh sign-in either; **no audit row**: the host is named in muster's server log — [chief.md](chief.md#restarting-the-chief)) — and, with the chief's dispatch on, through `dispatch_request` and `dispatch_approve`, the **start of a new agent on its owner's behalf** with a prompt of the caller's choosing, or a **machine-job worker in any pool it names**, on one of its owner's Claude accounts — **including a pool that carries deployment privileges** (`MUSTER_AGENT_CC_BYPASS_POOLS`: the pool's job turns run without permission prompts; `MUSTER_AGENT_CC_POOL_DEPLOY_KEYS`: the worker's pod holds a mirror of that pool's private repository, and must work on that one repository) — but **a pool worker takes no prompt** on this door (refused at the request, and again at the approval), so the token cannot give that worker instructions: its only turns are the jobs submitted to its pool. A worker it adds holds one of the owner's live slots and takes a share of the pool's jobs. All within the chief's caps (each request and approval is an audit row naming the host and session; each start notifies the owner — [chief.md](chief.md#starting-an-agent-from-your-own-session)) — never another task (but for the comment `route_reply` adds to a task the chief [routed](plugins.md#routing-a-task-to-a-session) to one of that host's sessions), another host's session, another owner's ask or request, a secret, or a chief tool — 🔴 **except the token of the machine its owner chose for the chief** (`MUSTER_CHIEF_RUNTIME=host`): through it, a caller naming the chief's window and Claude session reaches the chief's own tools across the owner's fleet, with no confirmation per call, by operator decision ([chief.md](chief.md#on-one-of-your-machines-preview)). 🔴 **With a token whose host has started agents for the chief** (the token is marked the first time its host advertises `-agent-spawn` or has a host dispatch, and stays marked until it is rotated), or from a host running a host officer, every one of those decisions — `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`, `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`, `agent_destroy` — is instead a confirmation card that runs only when the owner confirms it on their paired phone ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)), so such a token alone decides none of them (but for a `route_reply` from the session the route was sent to). It **can still restart its owner's chief**: `chief_restart` is not gated on any machine, so such a token, or any process on that host, can restart the chief and with `force` cut off a turn in flight, by operator decision ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). Rotate a host's token when you turn its `-agent-spawn` off, once the agents it started have ended. See [mirroring.md](mirroring.md) and [attention.md](attention.md#mirrored-claude-code-sessions). |
@@ -1935,9 +1935,12 @@ can **ask** for one, and you approve it on your paired phone
    every other ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)):
    Confirm runs only from the phone's signed action (its step-up key) or a
    passkey ceremony made for that card in muster. An ordinary browser answer
-   and any machine's answer are refused. Its Details name the machine, the
-   address the request came from and, when the machine names one it lists,
-   the session (the machine's claim, shown as such).
+   and any machine's answer are refused. The card's text starts with muster's
+   own sentence of what the key can do; the key's name follows, labelled as
+   the machine's words, and must be one line of plain text (a name with a line
+   break or a control or formatting character is refused, 400). Its Details
+   name the machine, the address the request came from and, when the machine
+   names one it lists, the session (the machine's claim, shown as such).
 3. **The machine collects the key once** (`POST
    /mirror/token-requests/{id}/collect`, `{"secret": …}`), with the **same
    mirror token** and the secret. The key is generated at that moment, only
@@ -1963,14 +1966,20 @@ Rules:
   password reset or a disable after your Confirm stops the collect. Requests
   live in muster's memory: a restart loses an open one (its card is withdrawn;
   the machine asks again), and never mints one.
-- **Rate limits:** at most 3 open requests per account, and 6 in any hour
-  (429).
+- **Revoked with its machine.** The key records the mirror token that asked
+  for it. Revoking that token (Account → Hosts, the server's `mirror token
+  revoke`, a rotation, or disabling the account) revokes the key in the same
+  transaction; the access keys page then says **revoked with
+  &lt;machine&gt;**. Otherwise it does not expire.
+- **Rate limits:** at most 3 open requests and 6 in any hour per machine, and
+  6 open and 12 an hour per account across machines (429).
 - **Audited:** `api_token_request.filed`, `stepup.decided` (your answer and
   its door) with `api_token_request.approved` or `api_token_request.refused`,
   and at the collect `api_token.create` (naming the machine and the request)
   with `api_token_request.collected`.
 - The key is listed on your access keys page with **Approved on your phone
-  for &lt;machine&gt;** (`muster token ls`: `"approvedFor"`), and revoked there like
+  for &lt;machine&gt;** or **Approved with your passkey for &lt;machine&gt;**
+  (`muster token ls`: `"approvedFor"`, `"approvedVia"`), and revoked there like
   any other.
 
 🔴 **The risk, accepted:** any process of your user on that machine can read
@@ -1978,7 +1987,9 @@ its mirror token and ask, and once you confirm, whatever on that machine holds
 the secret collects a key that reaches your own tasks' files, comments and
 status — nothing else (no reads, no other routes). Confirm only a request you
 expect, from the machine you expect. Refuse one you do not, and revoke that
-machine's mirror token if requests keep coming.
+machine's mirror token if requests keep coming — which also revokes every key
+it was approved. The key outlives nothing else: it has no expiry of its own,
+so a machine you keep is a key you keep until you revoke one of them.
 
 ### Mirror tokens on another muster instance
 
