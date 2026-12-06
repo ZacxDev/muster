@@ -56,7 +56,7 @@ import (
 // 🔴 ONLY A NARROW SCOPE: apitokens.PhoneApprovable is the one allowlist
 // (today task-delivery alone), checked when the request is filed and again by
 // the mint; a full-access key is never minted this way, and the database's
-// api_tokens_approved_scope CHECK (0218) is the wall behind both.
+// api_tokens_approved_scope CHECK (0219) is the wall behind both.
 //
 // 🔴 THE KEY IS MINTED WHEN IT IS COLLECTED, AND ONLY ONCE. A Confirm marks the
 // request approved; the token is generated, stored (its sha256 only) and

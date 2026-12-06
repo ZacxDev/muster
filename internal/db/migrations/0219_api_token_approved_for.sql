@@ -1,4 +1,4 @@
--- muster 0218 — A PERSONAL API TOKEN APPROVED ON THE OWNER'S PHONE
+-- muster 0219 — A PERSONAL API TOKEN APPROVED ON THE OWNER'S PHONE
 -- (internal/api token_request.go; internal/apitokens CreateApproved;
 -- docs/auth.md "A narrow key approved on your phone").
 --
@@ -17,7 +17,7 @@
 --
 -- No row-level security change: 0009's user_isolation policy on api_tokens
 -- covers the new column. Every statement is idempotent. Must apply after its
--- predecessor, 0217 (the contiguity test refuses a gap).
+-- predecessor, 0218 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back, which never reads the column, so
@@ -26,7 +26,7 @@
 --   SET LOCAL muster.scope = 'all';
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_approved_scope;
 --   ALTER TABLE public.api_tokens DROP COLUMN IF EXISTS approved_for;
---   DELETE FROM schema_migrations WHERE version = 218;
+--   DELETE FROM schema_migrations WHERE version = 219;
 
 SET LOCAL lock_timeout = '3s';
 

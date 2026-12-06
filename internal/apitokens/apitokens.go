@@ -92,7 +92,7 @@ const (
 // before it inserts, both through this function. Today it is task-delivery
 // alone; a full-access key is never minted this way, and neither is any scope
 // not named here (an allowlist: a scope added later is refused until someone
-// writes it in). The database's api_tokens_approved_scope CHECK (0218) is the
+// writes it in). The database's api_tokens_approved_scope CHECK (0219) is the
 // wall behind it.
 func PhoneApprovable(scope string) bool {
 	return scope == ScopeTaskDelivery
@@ -144,7 +144,7 @@ type Token struct {
 	Scope string `json:"scope"`
 	// ApprovedFor is the machine (mirror host) the key was minted for when that
 	// machine requested it and the owner approved it on their phone (migration
-	// 0218, CreateApproved); "" for a key minted in the browser.
+	// 0219, CreateApproved); "" for a key minted in the browser.
 	ApprovedFor string `json:"approvedFor,omitempty"`
 }
 
