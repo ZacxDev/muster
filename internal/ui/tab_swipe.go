@@ -36,9 +36,16 @@ const TabSwipeTakesJS = "musterTabSwipeTakes"
 // The swipe's thresholds.
 const (
 	// TabSwipeMinPx is the least horizontal travel that switches a tab (the
-	// larger of it and TabSwipeMinFrac of the area's width).
+	// larger of it and TabSwipeMinFrac of the area's width), and TabSwipeMaxPx
+	// the most it ever asks for (TabSwipeMinTravel). The cap is for the wide
+	// column: every nav page is wide now (nav_layout.go), so the Asks page's
+	// swipe area is ~960px on a laptop and ~2400px on an ultrawide, and an
+	// uncapped 18% asked for a 173px and a 430px drag there, where the old
+	// 640px column asked for 115px. A phone's area (358px: 64px) is below the
+	// cap and unchanged.
 	TabSwipeMinPx   = 60
 	TabSwipeMinFrac = 0.18
+	TabSwipeMaxPx   = 120
 	// TabSwipeLockPx is how far a finger moves before the gesture is locked
 	// to one axis; TabSwipeRatio how much more sideways than vertical it
 	// must be to lock horizontal. A vertical lock never switches a tab.
@@ -53,9 +60,23 @@ const (
 	TabSwipeMaxScale = 1.01
 )
 
+// TabSwipeMinTravel is the horizontal travel, in px, a swipe across an area w
+// px wide needs to switch a tab: TabSwipeMinFrac of w, at least TabSwipeMinPx
+// and at most TabSwipeMaxPx. The script's minTravel (tabSwipeMinTravelJS) is
+// the same formula, written from the same constants.
+func TabSwipeMinTravel(w float64) float64 {
+	return min(max(TabSwipeMinPx, w*TabSwipeMinFrac), TabSwipeMaxPx)
+}
+
+// tabSwipeMinTravelJS is TabSwipeMinTravel in the script.
+var tabSwipeMinTravelJS = `function minTravel(w) { return Math.min(Math.max(` + strconv.Itoa(TabSwipeMinPx) + `, w * ` +
+	strconv.FormatFloat(TabSwipeMinFrac, 'f', -1, 64) + `), ` + strconv.Itoa(TabSwipeMaxPx) + `); }`
+
 // tabSwipeScriptSrc is the swipe, a static file (static_script.go), bound
-// once per window by delegation.
-var tabSwipeScriptSrc = staticJS("tab-swipe", `(function () {
+// once per window by delegation; tabSwipeJS is its source.
+var tabSwipeScriptSrc = staticJS("tab-swipe", tabSwipeJS)
+
+var tabSwipeJS = `(function () {
   if (window.__musterTabSwipe) return;
   window.__musterTabSwipe = true;
   var sw = null;
@@ -71,6 +92,7 @@ var tabSwipeScriptSrc = staticJS("tab-swipe", `(function () {
     var l = document.getElementById(area.getAttribute('`+TabSwipeAttr+`') || '');
     return l ? Array.prototype.slice.call(l.querySelectorAll('[role="tab"]')) : [];
   }
+  `+tabSwipeMinTravelJS+`
   function selIndex(ts) { for (var i = 0; i < ts.length; i++) if (ts[i].getAttribute('aria-selected') === 'true') return i; return -1; }
   // takes: the swipe area a touch landing on t at x would be the tab swipe's,
   // or null when the swipe stands down for it. 🔴 THE ONE RULE for "this
@@ -137,8 +159,7 @@ var tabSwipeScriptSrc = staticJS("tab-swipe", `(function () {
     var s = sw; sw = null;
     unbind(s);
     if (!s || s.lock !== 'x') return;
-    var w = s.area.clientWidth || window.innerWidth;
-    if (Math.abs(s.dx || 0) < Math.max(`+strconv.Itoa(TabSwipeMinPx)+`, w * `+strconv.FormatFloat(TabSwipeMinFrac, 'f', -1, 64)+`)) return;
+    if (Math.abs(s.dx || 0) < minTravel(s.area.clientWidth || window.innerWidth)) return;
     var ts = tabsOf(s.area), i = selIndex(ts), n = i + (s.dx < 0 ? 1 : -1);
     if (i < 0 || n < 0 || n >= ts.length) return;
     ts[n].click();
@@ -147,7 +168,7 @@ var tabSwipeScriptSrc = staticJS("tab-swipe", `(function () {
   document.addEventListener('touchend', onEnd, { passive: true });
   document.addEventListener('touchcancel', onCancel, { passive: true });
 })();
-`)
+`
 
 // tabSwipeScript is the swipe's tag.
 func tabSwipeScript() g.Node { return staticScript(tabSwipeScriptSrc) }
