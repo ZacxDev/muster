@@ -903,10 +903,11 @@ document 3"). Where this section left a choice open, these are the ones made:
   Helm install without agents), and to the new value `none` beside a
   provisioner (Kubernetes, the test `noop`). **Why not every deployment:** the
   Helm chart with agents and the other Kubernetes deployments have
-  pod chiefs. With `host` as their default every owner would be offered a
-  machine and refused it ("you already have a chief that runs in a
-  container"), and an operator who never asked for it would have the host
-  chief's door open on every connected machine. A deployment without a
+  pod chiefs. With `host` as their default, every such install, including
+  one whose operator never chose to change anything, would on its next update
+  offer every owner the machine picker and the move of their pod chief to a
+  machine (which this PR adds), and would open the host chief's door on every
+  connected machine, all without opting in. A deployment without a
   provisioner had no chief at all unless it set `compose`, which it keeps, so
   no existing chief changes place. The answer depends only on the environment,
   never on the database, so a restart never flips an install. `none` spells

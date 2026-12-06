@@ -115,8 +115,11 @@ func (c config) chiefOnHost() bool { return c.ChiefRuntime == chiefRuntimeHost }
 //     which an install that set it keeps), so nobody's chief moves;
 //   - BESIDE an agent provisioner (Kubernetes, or the test noop), none — the
 //     chief runs in a pod as before. Those installs have pod chiefs: making
-//     host their default would offer every owner a machine and refuse the
-//     pod chief they already have, so they opt in with
+//     host their default would, on the next update of every Kubernetes
+//     install, including ones whose operator chose to change nothing, give
+//     every owner the machine picker and the move of their pod chief to a
+//     machine (chief_host_move.go), and open the host chief's door on every
+//     connected machine, all without opting in. So they opt in with
 //     MUSTER_CHIEF_RUNTIME=host, as before.
 //
 // 🔴 THE PROVISIONER DECIDES, NEVER THE DATABASE: the answer is the same at
