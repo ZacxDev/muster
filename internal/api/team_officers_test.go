@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -204,3 +206,60 @@ func pgErrWithHint(code, hint string) error { return &pgconn.PgError{Code: code,
 // VisibleServerApps: this fake has no server apps (every page's app tabs read
 // it since core PR 1h.2).
 func (draftOnlyStore) VisibleServerApps(context.Context) ([]plugins.Plugin, error) { return nil, nil }
+
+// TestATeamOfficerRefusalSaysWhatToChange: a team officer write the database
+// refuses shows the sentence for the constraint it broke — never the
+// database's message, the constraint's name or the value — and a refusal it
+// does not know shows a plain sentence. Each error is constraint-shaped as the
+// store returns it: a CHECK classified as builtin.ErrInvalid (still
+// unwrapping to its *pgconn.PgError), a unique violation as Postgres raised
+// it, a foreign key classified as builtin.ErrNotFound.
+//
+// 🔴 RED on the base branch: an ErrInvalid's text — "builtin: invalid: new
+// row for relation … violates check constraint …" — was the page's message.
+func TestATeamOfficerRefusalSaysWhatToChange(t *testing.T) {
+	check := func(constraint, table string) error {
+		pg := &pgconn.PgError{Code: "23514", ConstraintName: constraint, TableName: table,
+			Message: `new row for relation "` + table + `" violates check constraint "` + constraint + `"`}
+		return fmt.Errorf("%w: %s: %w", builtin.ErrInvalid, pg.Message, pg)
+	}
+	unique := func(constraint string) error {
+		return &pgconn.PgError{Code: "23505", ConstraintName: constraint,
+			Message: `duplicate key value violates unique constraint "` + constraint + `"`, Detail: "Key (owner_id, officer)=(41, mk:a) already exists."}
+	}
+	fkey := &pgconn.PgError{Code: "23503", ConstraintName: "officer_defs_type_fkey",
+		Message: `insert or update on table "officer_defs" violates foreign key constraint "officer_defs_type_fkey"`, Detail: `Key (owner_id, type_key)=(41, mk) is not present in table "officer_types".`}
+	for _, c := range []struct {
+		what string
+		err  error
+		code int
+		want string
+	}{
+		{"a key the check refuses", check("officer_types_key_check", "officer_types"), http.StatusBadRequest,
+			"Use only lower-case letters, numbers and single dashes in the key, at most 54 characters."},
+		{"a name too long", check("officer_types_name_check", "officer_types"), http.StatusBadRequest,
+			"Shorten the name to 200 characters or fewer."},
+		{"a mode the check refuses", check("officer_defs_mode_check", "officer_defs"), http.StatusBadRequest,
+			"Choose Live or Trial run."},
+		{"too many escalations", check("officer_defs_escalate_to_check", "officer_defs"), http.StatusBadRequest,
+			"Escalate to holds at most 20 people or teams."},
+		{"an officer whose type is missing", fmt.Errorf("%w: %s: %w", builtin.ErrNotFound, fkey.Detail, fkey), http.StatusBadRequest,
+			"Define that officer's type first."},
+		{"a check this page does not know", check("officer_defs_declared_check", "officer_defs"), http.StatusBadRequest,
+			"That change could not be saved. Check what you typed and try again."},
+		{"a unique violation this page does not know", unique("officer_defs_instance_slug"), http.StatusInternalServerError,
+			"That change could not be made. Try again."},
+		{"a failure that is no refusal", errors.New("conn closed: read tcp: i/o timeout"), http.StatusInternalServerError,
+			"That change could not be made. Try again."},
+	} {
+		code, msg := teamOfficerRefusal(c.err)
+		if code != c.code || msg != c.want {
+			t.Errorf("%s: %d %q; want %d %q", c.what, code, msg, c.code, c.want)
+		}
+		for _, raw := range []string{"violates", "constraint", "relation", "officer_", "builtin", "Key (", "i/o"} {
+			if strings.Contains(msg, raw) {
+				t.Errorf("%s: the sentence %q carries the raw error's %q", c.what, msg, raw)
+			}
+		}
+	}
+}

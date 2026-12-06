@@ -5,9 +5,10 @@
 #   images/claude-code-agent/compose-smoke.sh <image>:<tag>
 #
 # Run on the HOST (it drives `docker compose`), by CI's ccd-image job. The
-# chief-init and chief services are deploy/docker-compose.yml's OWN (profile
-# chief), unchanged: the spec volume, user 0:1001, the capabilities, the
-# instructions volume and the healthcheck all come from that file. The only service
+# chief-init and chief services are the chief-container add-on's OWN
+# (deploy/addons/chief-container.yml), unchanged: the spec volume, user 0:1001,
+# the capabilities, the instructions volume and the healthcheck all come from
+# that file. The only service
 # added here is `writer`, a uid-65532 stand-in for muster that writes the spec
 # as muster's compose driver does (files first, spec.json last, each by
 # rename, 0640), so this script can write specs muster never would.
@@ -53,8 +54,8 @@ fail() {
   exit 1
 }
 dc() {
-  docker compose -p "$project" -f "$ROOT/deploy/docker-compose.yml" -f "$work/writer.yml" \
-    --env-file "$work/env" --profile chief "$@"
+  docker compose -p "$project" -f "$ROOT/deploy/docker-compose.yml" -f "$ROOT/deploy/addons/chief-container.yml" \
+    -f "$work/writer.yml" --env-file "$work/env" "$@"
 }
 cleanup() { dc down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
@@ -71,7 +72,6 @@ ENV
 cat >"$work/writer.yml" <<YAML
 services:
   writer:
-    profiles: ["chief"]
     image: $IMG
     user: "65532:1001"
     entrypoint: ["sleep", "infinity"]

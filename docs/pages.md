@@ -996,6 +996,18 @@ transcribed). A second tap while the microphone is still opening cancels. If not
 not be made or the transcription failed, the box is left as it was and the
 reason shows beside the microphone.
 
+**Transcribe & send.** While a box's microphone records, the component's own
+send button — a form's or a question's **Send**, a chat note's **Send** (its
+`submit_label` too, such as *Send feedback*) — reads **Transcribe & send**.
+Press it (or Ctrl/⌘+Enter) and the recording stops, is transcribed, the
+transcript goes **after** what the box already holds, and the component is
+sent at once, exactly as that button sends it. The button is disabled while
+it transcribes; if nothing was transcribed, nothing is sent, the button gets
+its own words back and the reason shows beside the microphone. Tapping the
+microphone itself still only inserts. An approval's comment (two decisions,
+no one send button) and a review's notes (one Save for the whole review)
+keep only the microphone.
+
 The recording is made by muster's own frame around the page (the shell), with
 the same recorder, limits and `POST /transcribe` as every other microphone
 ([Dictation](dictation.md)): the page itself is still denied the microphone
@@ -1502,7 +1514,10 @@ below the page (so it never covers anything the page draws at its bottom
 edge). Tap it for a small panel: a box
 for a message, **Send**, and (in your own view, on a server with
 [dictation](features.md)) the microphone. **×** or Escape folds it back to
-the pill and keeps what you typed; Ctrl/⌘+Enter sends. On a phone the open
+the pill and keeps what you typed; Ctrl/⌘+Enter sends. While the
+microphone records, Send reads **Transcribe & send**: it stops the recording
+and sends the box with the transcript after your text (nothing is sent if
+nothing was transcribed). On a phone the open
 panel is the screen's full width, the box on its own row and the microphone
 and Send beneath it, below the header and clear of the home indicator.
 

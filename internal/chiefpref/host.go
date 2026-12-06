@@ -27,6 +27,12 @@ import (
 // 🔴 ONLY ONE RECORD PER OWNER. A new spawn replaces the last one, so a window
 // of an earlier spawn is no longer the chief's the moment the next spawn is
 // recorded, and a late reply for the earlier spawn changes nothing.
+//
+// 🔴 A RECORD NEVER OUTLIVES ITS ROW. When the chief's host row is deleted
+// (the chief replaced by a pod) or a new host row replaces a pod chief (the
+// move), ClearHostChief forgets the record, so an earlier window is never
+// read as the running chief, nor bound as it (PR 5c round 1). It too writes
+// only the record whose spawn id matches.
 // ---------------------------------------------------------------------------
 
 // HostChief is an owner's host chief: the machine chosen and the spawn record.
@@ -73,6 +79,11 @@ type HostStore interface {
 	// HostChiefs is every owner's chosen host ("" never listed), for the host
 	// chief's sweep (PR 5b). ctx must see every row (authz.System).
 	HostChiefs(ctx context.Context) (map[int64]string, error)
+	// ClearHostChief forgets owner's host chief (no machine chosen, no spawn
+	// record: the zero value) ONLY while spawn id is still the record,
+	// reporting whether it wrote (PR 5c round 1: the record of a row that is
+	// gone). A spawn begun since is kept.
+	ClearHostChief(ctx context.Context, owner, id int64) (bool, error)
 }
 
 // ErrNotOwnerHost refuses a read whose ctx can see neither owner's row nor
@@ -183,6 +194,17 @@ func (p *PG) HostChiefs(ctx context.Context) (map[int64]string, error) {
 	return out, rows.Err()
 }
 
+// ClearHostChief implements HostStore.
+func (p *PG) ClearHostChief(ctx context.Context, owner, id int64) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET host = '', spawn_id = NULL, spawn_window = '', spawn_session = '',
+			spawn_refusal = '', spawned_at = NULL, updated_at = now()
+		WHERE owner_id = $1 AND spawn_id = $2`, owner, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // MemHost is HostStore in memory, for tests: the same write rules, ids from
 // its own counter (NextID, starting at 9000 so they are distinct from any
 // fixture's dispatch ids).
@@ -258,6 +280,18 @@ func (m *MemHost) HostChiefs(ctx context.Context) (map[int64]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// ClearHostChief implements HostStore.
+func (m *MemHost) ClearHostChief(_ context.Context, owner, id int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.rows[owner]
+	if !ok || h.SpawnID != id {
+		return false, nil
+	}
+	delete(m.rows, owner)
+	return true, nil
 }
 
 func (m *MemHost) record(owner, id int64, host string, set func(*HostChief)) (bool, error) {

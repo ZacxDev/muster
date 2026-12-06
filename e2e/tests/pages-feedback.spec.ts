@@ -34,6 +34,9 @@ import { startServer, Running } from '../lib/server';
 // the chat's feedback note, the form's textarea and the approval's comment —
 // tap, speak, tap: the transcript lands AT THE CARET, is edited, and ONE tap
 // of the component's own Send / Approve records it (no Send as you? bar).
+// While a box's mic records, the box's own Send (and the Feedback panel's)
+// reads "Transcribe & send": one tap stops, transcribes and sends; the mic's
+// own second tap still only inserts.
 // A share link's viewer, and the owner's view of the page with an html
 // block, have no mic at all.
 //
@@ -49,6 +52,8 @@ const FAKE_TEXT = 'feedback from the fake mic';
 // TAKEN is ui.DictateTakenOver: a mic whose recording another mic took.
 const TAKEN = 'Stopped: another mic started, so this recording was not transcribed.';
 const NEUTRAL = 'Sent. Thanks for the feedback.';
+// RATE_LIMITED is api.TranscribeRateLimited: the server's 429 sentence.
+const RATE_LIMITED = 'Too many recordings in a short time. Wait a moment and try again.';
 const UNREACHABLE = "Saved with this page's responses, but the session that made this page isn't reachable, so it was not sent to it.";
 let server: Running | undefined;
 let token = '';
@@ -350,6 +355,140 @@ for (const vp of [
       expect(stored.data).toEqual({ decision: 'approve', comment: FAKE_TEXT });
       await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
       expect(submits.length, 'one submit per tap').toBe(3);
+    });
+
+    test("Transcribe & send: while a box's mic records its Send says so, and one tap transcribes and sends; a refused transcription sends nothing; the mic's own tap still only inserts", async ({ page, browser }) => {
+      await signIn(page, origin);
+      // 🔴 /transcribe IS ANSWERED HERE, not by the server (dictation.spec.ts's
+      // pattern): the route allows twelve recordings per user per minute
+      // (internal/api/transcribe.go), and the other tests in this file already
+      // spend five per viewport as the one signed-in owner, phone and desktop
+      // inside about a minute. The real route is what those tests drive; this
+      // one checks the page — the relabel, the order of transcribe and send,
+      // the payload stored — and so spends none of the budget. Each answer is
+      // played from plan: the transcript as the server sends it (text/plain),
+      // or the server's own 429 (TranscribeRateLimited).
+      const plan: Array<'ok' | '429'> = ['ok', '429', 'ok', '429', 'ok'];
+      await page.route('**/transcribe', async (route) => {
+        const a = plan.shift();
+        expect(a, 'more transcriptions than planned').toBeDefined();
+        if (a === '429') {
+          await route.fulfill({ status: 429, headers: { 'Retry-After': '60' }, contentType: 'text/plain; charset=utf-8', body: RATE_LIMITED });
+          return;
+        }
+        await route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: FAKE_TEXT });
+      });
+      const calls = sttCalls.length;
+      const order: string[] = [];
+      page.on('request', (r) => {
+        const p = new URL(r.url()).pathname;
+        if (r.method() === 'POST' && (p === '/transcribe' || p.endsWith('/submit') || p.endsWith('/feedback'))) order.push(p === '/transcribe' ? 'transcribe' : p.endsWith('/submit') ? 'submit' : 'feedback');
+      });
+      await page.goto(`${origin}/pages/${dictateID}/view`);
+      const f = page.frameLocator('iframe#page');
+      const sec = (id: string) => f.locator(`section[data-muster-component="${id}"]`);
+      await expect(f.locator('main h1')).toHaveText('Dictation check');
+
+      // 1. The chat's note: its own label ("Send feedback") while idle, and
+      // back after; "Transcribe & send" while it records.
+      const ana = sec('ana');
+      await ana.locator('[data-muster-chat-feedback]').click();
+      const note = ana.locator('textarea[name="feedback"]');
+      const send = ana.locator('button[name="decision"][value="feedback"]');
+      await expect(send).toHaveText('Send feedback');
+      await note.fill('Ask her:');
+      const mic = ana.locator('[data-muster-mic]');
+      await (vp.touch ? mic.tap() : mic.click());
+      await expect(mic).toHaveAttribute('data-state', 'recording');
+      await expect(send).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const transcribed = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      const answered = page.waitForResponse(isSubmit);
+      await (vp.touch ? send.tap() : send.click());
+      expect((await transcribed).status(), 'the transcription answered').toBe(200);
+      const r = await answered;
+      expect(r.status(), 'the note was sent').toBe(200);
+      const stored = await ownerReads(browser, ((await r.json()) as { id: number }).id, dictateID);
+      expect(stored.by_owner).toBe(true);
+      expect(stored.data).toEqual({ decision: 'feedback', feedback: `Ask her: ${FAKE_TEXT}` });
+      await expect(mic).toHaveAttribute('data-state', 'idle');
+      await expect(send).toHaveText('Send feedback');
+      await expect(page.locator('[data-send-confirm]'), 'no Send as you? bar').toHaveCount(0);
+      expect(order, 'transcribed first, then ONE send').toEqual(['transcribe', 'submit']);
+
+      // 2. The form's box, the transcription refused (429): nothing is sent,
+      // Send gets its own words back, and the mic's note says why.
+      await page.waitForTimeout(700);
+      const notes = sec('notes');
+      const formSend = notes.locator('button[type="submit"]');
+      await expect(formSend).toHaveText('Send');
+      const whyMic = notes.locator('[data-muster-mic]');
+      await (vp.touch ? whyMic.tap() : whyMic.click());
+      await expect(whyMic).toHaveAttribute('data-state', 'recording');
+      await expect(formSend).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const refused = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await (vp.touch ? formSend.tap() : formSend.click());
+      expect((await refused).status(), 'the planned refusal').toBe(429);
+      await expect(notes.locator('[data-muster-mic-note]')).toHaveText(RATE_LIMITED);
+      await expect(whyMic).toHaveAttribute('data-state', 'idle');
+      await expect(formSend).toHaveText('Send');
+      await expect(formSend).toBeEnabled();
+      await expect(notes.locator('textarea[name="why"]')).toHaveValue('');
+      await page.waitForTimeout(500);
+      expect(order, 'a refused transcription sent nothing').toEqual(['transcribe', 'submit', 'transcribe']);
+
+      // 3. The same box: the mic's own second tap inserts and sends nothing.
+      await (vp.touch ? whyMic.tap() : whyMic.click());
+      await expect(whyMic).toHaveAttribute('data-state', 'recording');
+      await expect(formSend).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await (vp.touch ? whyMic.tap() : whyMic.click());
+      expect((await posted).status()).toBe(200);
+      await expect(notes.locator('textarea[name="why"]')).toHaveValue(FAKE_TEXT);
+      await expect(whyMic).toHaveAttribute('data-state', 'idle');
+      await expect(formSend).toHaveText('Send');
+      await page.waitForTimeout(500);
+      expect(order, "the mic's own tap sent nothing").toEqual(['transcribe', 'submit', 'transcribe', 'transcribe']);
+
+      // 4. The Feedback panel, refused (429): nothing is posted, Send's own
+      // label is back, the panel's note says why.
+      await page.locator('[data-feedback-pill]').click();
+      const fbMic = page.locator('#page-feedback-mic');
+      const fbSend = page.locator('[data-feedback-send]');
+      await expect(fbSend).toHaveText('Send');
+      await expect(fbSend, 'an empty box has no Send').toBeDisabled();
+      await (vp.touch ? fbMic.tap() : fbMic.click());
+      await expect(fbMic).toHaveAttribute('data-state', 'recording');
+      await expect(fbSend).toHaveText('Transcribe & send');
+      await page.waitForTimeout(1300);
+      const fbRefused = page.waitForResponse((r) => new URL(r.url()).pathname === '/transcribe');
+      await (vp.touch ? fbSend.tap() : fbSend.click());
+      expect((await fbRefused).status(), 'the planned refusal').toBe(429);
+      await expect(page.locator('#page-feedback-note')).toHaveText(RATE_LIMITED);
+      await expect(fbMic).toHaveAttribute('data-state', 'idle');
+      await expect(fbSend).toHaveText('Send');
+      await expect(fbSend, 'still an empty box').toBeDisabled();
+      await page.waitForTimeout(500);
+      expect(order, 'a refused transcription posted nothing').toEqual(['transcribe', 'submit', 'transcribe', 'transcribe', 'transcribe']);
+
+      // 5. The Feedback panel: Transcribe & send on its own Send.
+      await (vp.touch ? fbMic.tap() : fbMic.click());
+      await expect(fbMic).toHaveAttribute('data-state', 'recording');
+      await expect(fbSend).toHaveText('Transcribe & send');
+      await expect(fbSend).toBeEnabled();
+      await page.waitForTimeout(1300);
+      const fbAnswered = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/feedback') && r.request().method() === 'POST');
+      await (vp.touch ? fbSend.tap() : fbSend.click());
+      const fr = await fbAnswered;
+      expect(fr.status(), 'the panel posted').toBe(200);
+      expect(JSON.parse(fr.request().postData() ?? '{}')).toEqual({ text: FAKE_TEXT });
+      await expect(fbSend).toHaveText('Send');
+      await expect(page.locator('#page-feedback-text')).toHaveValue('');
+      expect(order, 'the panel transcribed, then posted once').toEqual(['transcribe', 'submit', 'transcribe', 'transcribe', 'transcribe', 'transcribe', 'feedback']);
+      expect(plan, 'every planned answer was played').toEqual([]);
+      expect(sttCalls.length, "none of the owner's transcription budget was spent").toBe(calls);
     });
 
     test("a script's click on a field mic records nothing; another mic taking the recorder says so", async ({ page }) => {
