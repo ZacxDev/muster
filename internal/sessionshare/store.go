@@ -305,6 +305,16 @@ func (st *PGStore) BindTx(ctx context.Context, tx pgx.Tx, token string, person i
 	case s.RedeemedBy != 0:
 		return Share{}, ErrAlreadyRedeemed
 	}
+	// 🔴 A REMOVED GUEST BINDS NOTHING (migration 0218). The row is held FOR
+	// KEY SHARE, so a removal in progress (RemoveGuest, FOR UPDATE) is waited
+	// for and its result read: a link redeemed in that moment is not spent on
+	// an account that can no longer sign in.
+	var person0 int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 AND removed_at IS NULL FOR KEY SHARE`, person).Scan(&person0); errors.Is(err, pgx.ErrNoRows) {
+		return Share{}, ErrNotFound
+	} else if err != nil {
+		return Share{}, err
+	}
 	s, _, err = scanShare(tx.QueryRow(ctx, `UPDATE session_shares SET redeemed_by = $2, redeemed_at = now()
 		WHERE id = $1 AND redeemed_by IS NULL RETURNING `+shareCols, s.ID, person))
 	if errors.Is(err, ErrNotFound) {

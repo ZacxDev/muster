@@ -106,6 +106,9 @@ var (
 	ErrNoTmuxServer = errors.New("sessionshare: the host does not report its tmux server")
 	// ErrAlreadyRedeemed: a full link another account already redeemed.
 	ErrAlreadyRedeemed = errors.New("sessionshare: this link is already in use by someone else")
+	// ErrGuestNotDue: RemoveGuest's account is not a guest, is already
+	// removed, or holds a link that is live or ended within the grace.
+	ErrGuestNotDue = errors.New("sessionshare: this account is not a guest due for removal")
 )
 
 // Store is the session_shares table.
@@ -158,6 +161,20 @@ type Store interface {
 	// anonymous holder — as the link's OWNER's (so the owner reads it), under
 	// the system principal.
 	AuditGuest(ctx context.Context, id, guest int64, action string, detail map[string]any) error
+
+	// --- guest removal (migration 0218, guests.go) ---
+
+	// GuestsDue is up to limit GUEST accounts, not yet removed, every one of
+	// whose full links ended at least grace ago (guestDue), under the system
+	// principal.
+	GuestsDue(ctx context.Context, grace time.Duration, limit int) ([]int64, error)
+	// RemoveGuest removes guest id if it is still due (the row locked and
+	// re-checked first): deleteLogin is handed its GoTrue subject ("" for none)
+	// and must succeed before anything is written; then the row becomes a
+	// tombstone and each owner of a link it held gets one audit row
+	// (ActionGuestRemove), in one transaction. ErrGuestNotDue: not a guest, already
+	// removed, or a link of its is live or ended within grace.
+	RemoveGuest(ctx context.Context, id int64, grace time.Duration, deleteLogin func(ctx context.Context, sub string) error) (RemovedGuest, error)
 }
 
 // NewToken is a fresh link token (256 random bits, base64url): a page link's.

@@ -806,6 +806,30 @@ password mode has one login, the operator's, so it offers read-only links only.)
   lists under another tmux server — is dead; a `/clear` or a Claude Code
   restart in it is not a close. A grant holds at most 3 open views, as a read
   link does.
+- **A guest account is removed once all its links have ended** (migration
+  0218, `RunGuestCleanup`). When every full-access link bound to a guest has
+  ended — expired, revoked, or its window closed — and an hour has passed
+  since the last one did, muster removes the account: its GoTrue user is
+  deleted, its email and sign-in are cleared, it is disabled, and a browser
+  still signed in as it is signed out on its next request. The owner of each
+  link it held gets one audit row, `session.share.guest.remove`, naming the
+  guest. The sweep runs every 10 minutes, so a guest is removed within about
+  1 hour 10 minutes of its last link ending. A link whose window closes while
+  its computer is offline is not seen to end until the computer reports again
+  or the link expires (7 days at most). The hour is there so an owner whose
+  link ended by accident (a tmux restart ends every link on that computer)
+  can send the same person a new link, which they open with the account they
+  have.
+  - **Only guests.** An account made as a guest on a link's page is the only
+    kind ever removed. A member who opened a link with their own account
+    keeps it whatever happens to the link; Postgres refuses to mark any
+    account but a guest removed (`users_removed_guest`).
+  - **What stays.** The account's row stays as a tombstone with the name the
+    guest gave, and no way to sign in, so the owner's history still reads:
+    which link that person held, the audit rows of what they typed or
+    answered, and who answered a question. A removed guest cannot be enabled
+    again, and cannot open a new link; the same person can join again from a
+    new link with a new account, under the same email.
 - **A Share page lists only its owner's links**, even for a person who
   redeemed someone else's link to a window of the same name.
 

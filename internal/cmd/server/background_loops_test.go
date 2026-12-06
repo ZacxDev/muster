@@ -64,6 +64,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunAskLogSweep":           noOwner,
 	"a.srv.RunOIDCRecheck":           rowOwners, // each due single sign-on link's user (users.IdentitiesDue: persons, enabled)
 	"a.usagePing.Run":                noOwner,   // the usage ping's one row, as System
+	"a.srv.RunGuestCleanup":          noOwner,   // guests due for removal, as System (sessionshare RemoveGuest); each owner's audit row is written for that owner
 }
 
 const (
