@@ -189,12 +189,15 @@ function micLabel(c,on){
  if(on){if(!s.hasAttribute("data-muster-mic-send")){c.lbl=s.textContent;s.textContent=SENDL;s.setAttribute("data-muster-mic-send","");}return;}
  if(s.hasAttribute("data-muster-mic-send")){s.textContent=c.lbl;s.removeAttribute("data-muster-mic-send");}
 }
+// micToggle is the frame's one message to the shell's recorder (the mic's
+// tap and micSend both): start, or stop and transcribe.
+function micToggle(){R(PM,port,[{muster:1,op:"dictate",toggle:true}]);}
 // micSend takes a send through the recording box's relabeled button (the
 // SDK's submit path asks first): stop, transcribe, and send at idle. True
 // when it took it (the path then sends nothing now).
 function micSend(sub){
  var c=dCur;if(!c||!sub||sub!==c.sub||!sub.hasAttribute("data-muster-mic-send"))return false;
- if(!c.go){c.go=true;sub.disabled=true;R(PM,port,[{muster:1,op:"dictate",toggle:true}]);}
+ if(!c.go){c.go=true;sub.disabled=true;micToggle();}
  return true;
 }
 function dictate(d){
@@ -215,7 +218,7 @@ R(AEL,D,["click",function(ev){
  if(!dCur){var ta=D.getElementById(b.getAttribute("data-muster-mic"));if(!ta)return;
   dCur={b:b,ta:ta,n:b.parentNode.querySelector("[data-muster-mic-note]"),sub:micSub(ta)};micLock(true);micState(dCur,"opening","");}
  else{var cs=b.getAttribute("data-state");if(cs!=="recording"&&cs!=="opening")return;}
- R(PM,port,[{muster:1,op:"dictate",toggle:true}]);
+ micToggle();
 }]);
 `
 }
