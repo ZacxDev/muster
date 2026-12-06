@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/ZacxDev/muster/internal/atomicfile"
 )
 
 // A SPAWNED CLAUDE IS STARTED WITH THIS MIRROR'S OWN MCP ENDPOINT AS `muster`
@@ -130,21 +132,7 @@ func writeSpawnMCPFiles(runtimeDir string, ep spawnMCPEndpoint, configPath, secr
 	if err := os.Chmod(d, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(d, ".mcp-config-*")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(doc); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), configPath); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := atomicfile.Write(configPath, doc); err != nil {
 		return err
 	}
 	// The secret, as the prompt is written: never one that was there before.
