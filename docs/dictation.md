@@ -7,7 +7,9 @@ question's own page (`/attention/asks/<id>`), each question on the Asks list,
 and the questions shown on a session's page. In your own view of a
 [page](pages.md#dictating-an-answer) with no `html` block, so does every text
 box of the page's own components (a chat's feedback note, a form's textarea,
-an approval's comment), and the page's Feedback panel on every page.
+an approval's comment), and the page's Feedback panel on every page. There
+the box's own send button reads **Transcribe & send** while the mic records,
+in place of the ↑ ([Pages](pages.md#dictating-an-answer)).
 
 To use it, tap the mic and speak. While it records, the box is replaced by a
 **live waveform** of your microphone, the time recorded so far, and a **×**.

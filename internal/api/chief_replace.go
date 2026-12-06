@@ -192,7 +192,9 @@ func (s *Server) replaceChief(ctx context.Context, owner int64, req chiefReplace
 		return refuse(http.StatusConflict, "%s", why)
 	}
 
-	keep := hasOld && agents.ResolveKind(old.Kind) == kind && (req.CCAccount == "" || old.CCAccount == req.CCAccount)
+	// A chief on a host is never kept: the request is for a provisioned chief,
+	// and a host row cannot be started (three components PR 5c).
+	keep := hasOld && old.Provisioned() && agents.ResolveKind(old.Kind) == kind && (req.CCAccount == "" || old.CCAccount == req.CCAccount)
 	// A kept chief is re-applied as it is, so a model it would IGNORE is refused
 	// rather than answered 200 with nothing done. The model has its own writer.
 	if keep && req.Model != "" && req.Model != old.Model {
@@ -257,64 +259,13 @@ func (s *Server) replaceChief(ctx context.Context, owner int64, req chiefReplace
 		return deleted
 	}
 	if hasOld {
-		claimOwner := chiefReplaceClaimPrefix + randomHex(6)
-		won, err := s.ext.Agents.ClaimKickoff(ctx, old.ID, claimOwner, chiefReplaceClaimTTL)
-		if err != nil {
-			return refuse(http.StatusInternalServerError, "could not take the chief's session claim; nothing was changed: %v", err)
+		q := s.quiesceChief(ctx, old)
+		if q.err != nil {
+			return refuse(q.code, "%v", q.err)
 		}
-		if !won {
-			// ClaimKickoff also answers false for a row that is GONE: a second
-			// replacement arriving after the first already destroyed it. Say which.
-			if _, gerr := s.ext.Agents.Get(ctx, old.ID); gerr != nil {
-				return refuse(http.StatusConflict, "the chief %s (id %d) was removed after this call read it — another "+
-					"replacement is running or just finished; nothing was changed here. Re-run to see the current plan.",
-					old.Name, old.ID)
-			}
-			return refuse(http.StatusConflict, "a turn is being delivered to the chief right now (a plugin message, its "+
-				"kickoff or a memo); nothing was changed — retry when it finishes")
-		}
-		release := func() {
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_ = s.ext.Agents.ReleaseKickoffClaim(rctx, old.ID, claimOwner)
-		}
-		// 🔴 AND NO CHAT TURN: an operator's chat does not take the session claim,
-		// so the turn gate (turn_gate.go) is closed too — refused while a chat turn
-		// is running, and no new one starts until the swap is over. Reopened on
-		// every exit; after a destroy the id is gone and reopening is harmless.
-		if ok, why := s.turns.closeFor(old.ID); !ok {
-			release()
-			if why == gateClosed {
-				// Another operation holds the gate (closeFor: one owner): a
-				// chief_restart forced past a delivery's claim, which then ended.
-				return refuse(http.StatusConflict, "the chief is being restarted or replaced right now; nothing was "+
-					"changed — retry when it finishes")
-			}
-			return refuse(http.StatusConflict, "a chat turn to the chief is running right now; nothing was changed — "+
-				"retry when it finishes")
-		}
-		defer s.turns.reopen(old.ID)
-		// 🔴 A ROW STILL `delivering` TO THE CHIEF NOW WAS LEFT BY A DEAD PROCESS.
-		// Every live delivery holds this chief's session claim for its whole turn
-		// and settles its row before releasing it (plugins.Deliverer.Deliver), and
-		// WE hold the claim — so no delivery is in progress, and a `delivering`
-		// row can only be a crashed one's. It is settled exactly as the next
-		// delivery's crash recovery would settle it (unconfirmed, audited, never
-		// resent), and reported. Refusing instead would block the swap until a
-		// delivery to the OLD chief recovered it — possibly forever.
-		var recovered []int64
-		if s.ext.Plugins != nil {
-			ids, err := s.ext.Plugins.DeliveringTo(ctx, old.ID)
-			if err == nil && len(ids) > 0 {
-				_, err = s.ext.Plugins.RecoverDeliveries(ctx, old.ID)
-			}
-			if err != nil {
-				release()
-				return refuse(http.StatusInternalServerError, "could not settle the chief's interrupted plugin deliveries; "+
-					"nothing was changed: %v", err)
-			}
-			recovered = ids
-		}
+		release := q.release
+		defer q.reopen()
+		recovered := q.recovered
 		deleted = chiefReplaceBrief(old)
 		if len(recovered) > 0 {
 			deleted["settledUnconfirmed"] = recovered
@@ -325,7 +276,21 @@ func (s *Server) replaceChief(ctx context.Context, owner int64, req chiefReplace
 			deleted["chatSessions"] = len(sessions)
 		}
 		// 🔴 THE CHIEF GUARD IS BYPASSED HERE AND NOWHERE ELSE, behind confirm.
-		if err := s.ext.Provisioner.Destroy(ctx, old.ID); err != nil {
+		// A chief on a host (RunsOnHost) has no instance: the provisioner
+		// refuses its row (agents.ErrHostRow), so its row is deleted here
+		// (three components PR 5c: back from a machine to a pod). Its window,
+		// when the host chief is still offered, is closed after.
+		if !old.Provisioned() {
+			if err := s.retireHostChiefRow(ctx, owner, old); err != nil {
+				release()
+				s.logger.Printf("chief replace: delete the host chief's row %s (id %d): %v", old.Name, old.ID, err)
+				return http.StatusBadGateway, map[string]any{
+					"error":   fmt.Sprintf("the chief on %s could not be removed, so no new one was created: %v", old.RunsOnHost, err),
+					"deleted": nil,
+					"created": false,
+				}
+			}
+		} else if err := s.ext.Provisioner.Destroy(ctx, old.ID); err != nil {
 			release()
 			s.logger.Printf("chief replace: destroy %s (id %d): %v", old.Name, old.ID, err)
 			return http.StatusBadGateway, map[string]any{

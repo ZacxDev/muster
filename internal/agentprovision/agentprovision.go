@@ -999,6 +999,36 @@ func (a *Adapter) Destroy(ctx context.Context, agentID int64) error {
 	return nil
 }
 
+// RetireInstance removes the instance and KEEPS the stored row, stopped: the
+// first half of the chief's move from its pod to a machine (internal/api
+// chief_host_move.go), whose second half replaces the row in one transaction.
+// Destroy's rule on what counts as removed holds: nil and provision.ErrNotFound
+// (already gone: a retry) are removed; anything else is returned with the row
+// untouched but marked, as Destroy marks it.
+func (a *Adapter) RetireInstance(ctx context.Context, agentID int64) error {
+	ctx, cancel := a.opCtx(ctx)
+	defer cancel()
+	defer a.lockAgent(agentID)()
+
+	ag, err := a.store.Get(ctx, agentID)
+	if err != nil {
+		return fmt.Errorf("agentprovision: retire agent %d: load row: %w", agentID, err)
+	}
+	if err := refuseHostRow(ag, "retire"); err != nil {
+		return err
+	}
+	if a.beforeStop != nil {
+		a.beforeStop(ctx, ag)
+	}
+	if err := a.driver.Destroy(ctx, agents.RefOf(ag)); err != nil && !errors.Is(err, provision.ErrNotFound) {
+		return a.fail(ctx, ag, StepDestroyInstance+" (the stored row was KEPT because the instance was not removed)", err)
+	}
+	if err := a.clearKickoffDelivery(ctx, ag); err != nil {
+		a.log.Printf("agentprovision: retire %s: clear kickoff delivery: %v", ag.Name, err)
+	}
+	return a.setStatus(ctx, ag.ID, agents.StatusStopped)
+}
+
 // deleteRow removes the stored agent on the bookkeeping budget. See bookkeepingCtx.
 func (a *Adapter) deleteRow(ctx context.Context, ag agents.Agent) error {
 	ctx, cancel := a.bookkeepingCtx(ctx)

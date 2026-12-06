@@ -729,8 +729,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// offered anywhere: the opt-in is this one field.
 		if cfg.chiefOnHost() {
 			ext.ChiefHost = chiefpref.NewPG(a.pool)
-			logger.Printf("chief runtime: HOST (%s=%s) — each user chooses one of their machines under Account → Chief, "+
-				"and muster starts their chief there as a tmux window, as that machine's user", envChiefRuntime, chiefRuntimeHost)
+			how := envChiefRuntime + "=" + chiefRuntimeHost
+			if cfg.ChiefRuntimeDefaulted {
+				how += ", the default with no " + envAgentProvisioner + "; " + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off"
+			}
+			logger.Printf("chief runtime: HOST (%s) — each user chooses one of their machines under Account → Chief, "+
+				"and muster starts their chief there as a tmux window, as that machine's user", how)
 		}
 		// Each user's notification preferences (migration 0094): off for
 		// everyone until they turn one on; see internal/api notify_prefs.go.
@@ -1707,6 +1711,10 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// Single sign-on's role re-check: each link about daily (returns at once
 	// when single sign-on is off).
 	a.loop(ctx, "a.srv.RunOIDCRecheck", func(ctx context.Context) { a.srv.RunOIDCRecheck(ctx, api.OIDCRecheckInterval) })
+	// Guest accounts whose full-access links have all ended are removed (returns
+	// at once without GoTrue). Unguarded at replicas > 1: each removal locks and
+	// re-checks the guest's row, so two pods remove it once.
+	a.loop(ctx, "a.srv.RunGuestCleanup", func(ctx context.Context) { a.srv.RunGuestCleanup(ctx, api.GuestCleanupInterval) })
 	// Host dispatches whose host was not seen for a day end (and free their slot).
 	a.loop(ctx, "a.srv.RunHostDispatchSweep", func(ctx context.Context) { a.srv.RunHostDispatchSweep(ctx, api.HostDispatchSweepInterval) })
 	// The chief on a host (MUSTER_CHIEF_RUNTIME=host; returns at once when

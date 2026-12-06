@@ -141,3 +141,65 @@ func TestTheFieldMicShellFixtureIsCurrent(t *testing.T) {
 		t.Errorf("%s is not the current field-mic shell script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run TestTheFieldMicShellFixtureIsCurrent", path, err)
 	}
 }
+
+// TestTheFieldMicSDKFixtureIsCurrent keeps e2e/testdata/pages-field-mic-sdk.js
+// — the content document's SDK for a script-free page whose every kind of
+// box has a field mic (a chat with its own submit_label, a form's textarea, a
+// multi-line question, an approval's comment) — the one Content renders, so
+// the node test that runs it (e2e/pages-chat-sdk.test.mjs, "Transcribe &
+// send") runs the real script. After a change to the SDK:
+//
+//	MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'
+func TestTheFieldMicSDKFixtureIsCurrent(t *testing.T) {
+	blocks, _, err := Parse([]byte(`[{"type":"chat","id":"ana","submit_label":"Send feedback","messages":[{"from":"them","text":"hola"}],"draft":{"text":"hola Ana"}},
+{"type":"form","id":"notes","fields":[{"name":"why","type":"textarea","label":"Why"}]},
+{"type":"question","id":"q1","label":"Anything else?","multiline":true,"submit_label":"Answer"},
+{"type":"approval","id":"ship","label":"Ship it?","comment":true}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := Content(Version{Title: "Dictation", Version: 1, Blocks: blocks}, RenderOptions{})
+	i, j := strings.Index(doc, "<script>"), strings.LastIndex(doc, "</script></head>")
+	if i < 0 || j < i {
+		t.Fatal("no SDK script in the content document")
+	}
+	got := doc[i+len("<script>"):j] + "\n"
+	path := filepath.Join("..", "..", "e2e", "testdata", "pages-field-mic-sdk.js")
+	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Errorf("%s is not the current field-mic SDK script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'", path, err)
+	}
+	if !strings.Contains(got, "function dictate(d){") {
+		t.Error("CONTROL: the fixture's script has no field-mic dictate")
+	}
+}
+
+// TestTheFeedbackShellFixtureIsCurrent keeps e2e/testdata/pages-feedback-shell.js
+// — the owner's Feedback panel script (feedbackScript) — the one Shell writes,
+// so the node test that runs it (e2e/pages-field-mic-shell.test.mjs, the
+// panel's "Transcribe & send") runs the real script. After a change to it:
+//
+//	MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'
+func TestTheFeedbackShellFixtureIsCurrent(t *testing.T) {
+	got := feedbackScript("/pages/7/versions/2/feedback", true) + "\n"
+	if on := fieldShell(true, true, micChrome()); !strings.Contains(on, strings.TrimSuffix(got, "\n")) {
+		t.Fatal("CONTROL: the owner's shell does not carry this feedbackScript")
+	}
+	path := filepath.Join("..", "..", "e2e", "testdata", "pages-feedback-shell.js")
+	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Errorf("%s is not the current Feedback panel script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'", path, err)
+	}
+}

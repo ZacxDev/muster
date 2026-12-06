@@ -11,7 +11,7 @@ import (
 	"github.com/ZacxDev/muster/internal/fence"
 )
 
-// AN ASK'S HEADLINE (migration 0218; docs/attention.md "The headline"): one
+// AN ASK'S HEADLINE (migration 0220; docs/attention.md "The headline"): one
 // plain-text line of at most MaxHeadlineRunes that says what the ask needs,
 // drawn above the options on the Asks card, the top of the ask page and the
 // notification's first line, with the full question behind "Read more".
@@ -27,7 +27,7 @@ import (
 //     (SetHeadlineSummary), only while the ask is open and has no headline of
 //     either kind.
 
-// MaxHeadlineRunes bounds both columns (0218's CHECKs).
+// MaxHeadlineRunes bounds both columns (0220's CHECKs).
 const MaxHeadlineRunes = 80
 
 // CleanHeadline is s as an ask stores it: one line (every run of space and

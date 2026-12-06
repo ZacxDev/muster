@@ -30,7 +30,9 @@ func plainAccountServer(t *testing.T) *Server {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	made := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
 	used := time.Date(2000, 1, 3, 3, 4, 5, 0, time.UTC)
-	s.UseExtensions(Extensions{NotifyPrefs: &memNotifyPrefs{}, Users: stubUsers{},
+	// ChiefPrefs: a server with a database and MUSTER_CHIEF_RUNTIME=none (no
+	// database is another "Not set up" step: chiefSetupStep).
+	s.UseExtensions(Extensions{NotifyPrefs: &memNotifyPrefs{}, Users: stubUsers{}, ChiefPrefs: &memChiefPrefs{},
 		APITokens: listedTokens{list: []apitokens.Token{
 			{ID: 4, Name: "acme laptop", Scope: apitokens.ScopeFull, CreatedAt: made},
 			{ID: 5, Name: "atlas script", Scope: apitokens.ScopeAccountUsage, CreatedAt: made, LastUsedAt: &used},
@@ -175,7 +177,7 @@ func TestNotSetUpLinesKeepTheirSetupForAnAdmin(t *testing.T) {
 			}
 		}
 	}
-	setup := []string{"MUSTER_VAPID_", "COMPOSE_PROFILES=chief", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
+	setup := []string{"MUSTER_VAPID_", "MUSTER_CHIEF_RUNTIME=none", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
 	for _, n := range setup {
 		if !strings.Contains(admin, n) {
 			t.Errorf("CONTROL: the admin's page has no %q in its sheets", n)

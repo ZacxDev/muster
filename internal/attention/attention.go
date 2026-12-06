@@ -323,7 +323,7 @@ type Ask struct {
 	// Refs are the ask's references (New.Refs, migration 0206), nil for none.
 	Refs []askref.Ref `json:"-"`
 	// Headline is the asker's own one-line headline (New.Headline, migration
-	// 0218), "" for none; HeadlineSummary muster's one-line summary of the
+	// 0220), "" for none; HeadlineSummary muster's one-line summary of the
 	// question, made by a model when the asker gave none (SetHeadlineSummary),
 	// "" for none. Untrusted, and always shown marked as a summary
 	// (headline.go).
@@ -428,7 +428,7 @@ type New struct {
 	// is about (migration 0206; internal/askref): pointers only, drawn as
 	// live cards of what they name NOW. Clean checks each (askref.CleanAll).
 	Refs []askref.Ref
-	// Headline is the asker's one-line headline (migration 0218; headline.go):
+	// Headline is the asker's one-line headline (migration 0220; headline.go):
 	// Clean folds it to one line and cuts it to MaxHeadlineRunes. "" for none
 	// (muster then shows the question's first sentence, or its summary).
 	Headline string
@@ -665,7 +665,7 @@ type Store interface {
 	// ErrNotFound for another owner's or a missing one.
 	SetSuggestions(ctx context.Context, id int64, suggestions []string) (a Ask, ok bool, err error)
 	// SetHeadlineSummary stores muster's one-line summary of the caller's ask
-	// id (migration 0218; headline.go) and returns the ask — ONLY while it is
+	// id (migration 0220; headline.go) and returns the ask — ONLY while it is
 	// open, unexpired and has no headline of either kind: ok is false, with
 	// nothing written, otherwise; ErrNotFound for another owner's or a missing
 	// one.

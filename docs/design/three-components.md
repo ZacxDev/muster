@@ -890,6 +890,117 @@ Where this section left a choice open, these are the ones made:
     its permission mode, so the token would reach the machine. It is left
     out: the owner talks to the chief in its Rendered view.
 
+### As built: PR 5c
+
+PR 5c makes the chief on a host the default, moves the Compose chief to an
+add-on, adds INSTALL.md's spawn question, and fixes the two problems a live
+test on a real deployment found (the operator's answer: "fix 1 and 2,
+document 3"). Where this section left a choice open, these are the ones made:
+
+- **"Default" means: with no agent provisioner.** An unset
+  `MUSTER_CHIEF_RUNTIME` resolves (`chiefRuntimeDefault`) to `host` when
+  `MUSTER_AGENT_PROVISIONER` is unset or `none` (the Docker Compose install, a
+  Helm install without agents), and to the new value `none` beside a
+  provisioner (Kubernetes, the test `noop`). **Why not every deployment:** the
+  Helm chart with agents and the other Kubernetes deployments have
+  pod chiefs. With `host` as their default, every such install, including
+  one whose operator never chose to change anything, would on its next update
+  offer every owner the machine picker and the move of their pod chief to a
+  machine (which this PR adds), and would open the host chief's door on every
+  connected machine, all without opting in. A deployment without a
+  provisioner had no chief at all unless it set `compose`, which it keeps, so
+  no existing chief changes place. The answer depends only on the environment,
+  never on the database, so a restart never flips an install. `none` spells
+  out the pre-5c meaning of unset; `host` beside a provisioner still opts in,
+  as before. The boot line and the Features page say when `host` is the
+  default.
+- **The Compose chief is `deploy/addons/chief-container.yml`**, a release
+  asset (`chief-container.yml`, stamped with the release like
+  `docker-compose.yml`; `check-compose-default.sh --bump` stamps both, and
+  `tests/compose-check.sh` fails when their defaults differ). It is turned on
+  with `COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml` and sets
+  `MUSTER_CHIEF_RUNTIME=compose` itself (`${MUSTER_CHIEF_RUNTIME:-compose}`).
+  The core file has no chief service, volume, network or group. **An existing
+  Compose chief keeps running:** `install.sh` sees `MUSTER_CHIEF_RUNTIME=compose`
+  (or the add-on already named) in `.env`, downloads the add-on into
+  `addons/` and writes the `COMPOSE_FILE` line, and its `docker compose` calls
+  honour `COMPOSE_FILE` (an explicit `-f` would drop it). Updated by hand,
+  muster refuses to boot with `compose` and no spec volume, naming that line,
+  rather than fail at the chief's first turn.
+- **Reverting 5c** restores the `chief` profile in the core file and the old
+  default (unset is no chief runtime). An install whose `.env` gained the
+  `COMPOSE_FILE` line then names an add-on that defines the same services as
+  the restored profile; delete the line (the add-on's file can stay).
+- **INSTALL.md's question 4**, "May muster start agents on this machine
+  (including the chief)?", asked only where question 3 is yes. Yes sets
+  `MUSTER_MIRROR_AGENT_SPAWN=1` and, unless the settings already name one,
+  `MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47823` (the chief's tools come through
+  it), through install.sh's new inputs; the repository allow-list
+  (`MUSTER_MIRROR_AGENT_SPAWN_REPOS`) is written when the person names
+  repositories, and empty starts only the chief and repository-less officers.
+- **Live finding 1: a chief in a pod moves to a machine**
+  (`internal/api/chief_host_move.go`). Account → Chief → Runs on, for a chief
+  whose row is provisioned, says so, says what moving does, and offers **Move
+  the chief there**: the same route (`move=1`) and the same fresh sign-in
+  (`chiefHostGate`). The move quiesces the chief (its session claim and turn
+  gate, `quiesceChief`, factored out of `replaceChief`), retires its instance
+  through the provisioner (`agentprovision.Adapter.RetireInstance`: the pod
+  is removed and the row KEPT, stopped), then replaces the row with the host
+  row in ONE transaction (`agents.PGStore.SwapForHostRow`: the provisioned row
+  deleted, the host row of the same reserved name inserted, or neither), and
+  then starts the chief on the machine as choosing one does. The row cannot be
+  converted in place: `kind` and `cc_account` are immutable (0003) and a host
+  row must be `gateway` with no namespace, account or pool (0125). **Kept and
+  lost, as `replaceChief`:** the pod chief's conversation ends, and its chat
+  history (sessions and messages, which cascade with its row) is deleted; what
+  muster keeps by owner is kept. The Account page says this before the owner
+  confirms. Never two chiefs: the pod is gone before the spawn is sent, and the
+  old row's credentials die with it. Never none: the swap is one transaction.
+  Retry-safe by reading state: a retry finds the row still provisioned (the
+  retire answers not-found, which is done) or already the host row (choosing
+  the machine, which starts nothing while it is up). With no provisioner (a
+  Compose install that unset `compose`), there is no instance muster can
+  reach: the row and its credentials go, and the docs say to remove the
+  container.
+- **Back to a pod** is `replaceChief`: a host chief's row is never "kept" as
+  the requested pod chief, and is deleted through the store
+  (`DeleteHostRow`), never the provisioner (which refuses a host row), and its
+  window is closed when its machine is connected. Before 5c both paths were
+  broken: the same kind answered 200 "started" over a row the provisioner
+  refused, and another kind answered 502.
+- **Unsetting `MUSTER_CHIEF_RUNTIME` beside a provisioner** after `host` (so
+  `none`), measured: the host chief's row is "no chief" everywhere (5b), its
+  window is not restarted and not closed, and has no chief tools. Account →
+  Chief now says so and how back (replace it, or set `host` again), and its
+  switch refuses to store "on" over that row (it used to save "on" for a chief
+  nothing could run).
+- **Live finding 2: a spawned claude gets its own mirror's MCP endpoint.**
+  Once the mirror's `-mcp-listen` endpoint is up, every claude it spawns (the
+  chief, an officer instance, an agent the chief starts; the default tmux
+  server and a tenant's alike) is started with `--mcp-config <file>` naming
+  `muster` at THAT endpoint, with the user-level registration's headers
+  (`${TMUX_PANE:-}`, `${TMUX:-}`) and the bearer as
+  `${MUSTER_SPAWN_MCP_SECRET:-}`. Measured against Claude Code 2.1.289: the
+  `--mcp-config` entry wins over a user-scope `muster` (whose endpoint is never
+  contacted), the user's other servers are kept (no `--strict-mcp-config`),
+  and `${VAR}` expands in headers. The secret is never an argv word or in the
+  config: it is written 0600 (O_EXCL) beside the prompt file, and the constant
+  wrapper (`claudeMCPWrapper`, in `spawnConstantWords`) reads it into the
+  variable and deletes the file before it execs claude. opencode spawns are
+  unchanged (their MCP servers are opencode's own configuration). The spawn
+  prompt's `mcp__muster__…` names now hold on a tenant's server, and a machine
+  whose user never registered the endpoint gives its spawned agents muster's
+  tools.
+- **Live finding 3, documented:** a chief on a machine inherits that user's
+  logins, tokens, environment and Claude Code hooks. Account → Chief says so
+  above the choice (`ChiefHostReach`), and so does
+  [chief.md](../chief.md#on-one-of-your-machines), in generic words.
+- **Not in 5c:** the instructions file of point 3 (the first message still
+  says who it is); a "Move back to a pod" button (the replacement is the CLI
+  and API route, as before); the old `chief` profile's volumes, which an
+  install that moved to a machine removes by hand
+  ([chief.md](../chief.md#on-the-docker-compose-install)).
+
 **The hub is the natural default machine.** The default install already runs
 `muster host` on the hub, the machine that is on whenever muster is.
 INSTALL.md's Step 1 question 3 ("May muster type into this machine's
@@ -920,8 +1031,8 @@ three volumes, the `chief` network, and the `muster` service's two extra
 volume mounts and `group_add`) moves to an add-on file,
 `deploy/addons/chief-container.yml` ([Extras](#extras-one-by-one)).
 Kubernetes chiefs are unchanged. The default runtime becomes `host` for an
-install that sets no runtime. An install that sets `MUSTER_CHIEF_RUNTIME`
-keeps it.
+install that sets no runtime and has no agent provisioner (as built,
+[5c](#as-built-pr-5c)). An install that sets `MUSTER_CHIEF_RUNTIME` keeps it.
 
 ## Extras, one by one
 
@@ -996,7 +1107,7 @@ and can run alongside them.
 | 2 | **One binary with role subcommands and aliases.** Move `cmd/muster-server` and `cmd/muster-mirror` to `internal/cmd/{server,host}`. Add `muster server` and `muster host`, argv[0] dispatch, and the `/muster` image with the `/muster-server` symlink. `/agent-cli/muster` is built `-tags muster_client_only`. The migrator binary leaves the image; `/muster-migrate` stays as a symlink to `/muster`, because live deployments' migrate init containers run it. `muster server db rls-off/on` arrives (with schema.md). Thin `cmd/muster-server` and `cmd/muster-mirror` shims stay. Because the release's `muster_*` archives are built from `cmd/muster`, from this PR they carry all three roles (about 29 MB compressed instead of about 3 MB) until PR 3 reworks the release. | none (1 is independent) | L (mostly moves) | Revert. Externally visible: the image's entrypoint and its `/muster-server` and `/muster-migrate` symlinks, the client-only `/agent-cli/muster`, and the larger `muster_*` release archives |
 | 3 | **Releases and the host install use the one binary.** release-build.sh's literal asset list. `muster-mirror_*` tarballs hold the one binary under the old name. One deb/rpm with `Provides`/`Replaces`. `muster.rb` depends on tmux; `muster-mirror.rb` becomes an alias. install.sh installs `muster` and the symlink and writes `ExecStart=… muster host`. The doctor's `mirror-service` check accepts both. The flake gets `muster` plus aliases. | 2 | M | Revert. The next release republishes the two-binary layout. Archive installs: install.sh rewrites the unit on its next run. **Package installs (deb/rpm) need a step by hand:** the one `muster` package Conflicts with (rpm: Obsoletes) `muster-mirror`, so the reverted install.sh, which installs `muster-mirror` first, is refused by dpkg/rpm. Remove the `muster` package first (`sudo dpkg -r muster` / `sudo rpm -e muster`) and run it again, or install both old packages in one command (`sudo apt install ./muster_….deb ./muster-mirror_….deb` / `sudo dnf install ./muster_….rpm ./muster-mirror_….rpm`) |
 | 4 | **Built.** **Join a machine from the browser.** `muster host join <url>` shows a short code and waits. Settings → Hosts → **Add a machine** (owner, step-up, browser session only, never the hook token) approves the code and hands that host a token over the waiting connection (the pattern [qr-sign-in.md](qr-sign-in.md) built for phones, with its threat model; the team-host attempt code is the precedent on hosts). install.sh's join path uses it, and INSTALL.md's "Another machine" section shrinks to "approve the code". | 2 (for the subcommand; could ship on `muster-mirror` first) | M | Revert. Minting on the hub's terminal keeps working throughout |
-| 5 | **The chief on a host**, as three PRs: (5a, **built**, [as built](#as-built-pr-5a)) designation, the `chief` spawn kind, spawn-row binding, the `runs_on_host` chief row, and chief tools on the mirror door with the seam test; (5b, **built**, [as built](#as-built-pr-5b)) turns, the chat as the Rendered view, async `chief_ask`, and the reconciler restart; (5c) the default runtime becomes `host`, INSTALL.md's spawn question, and the Compose chief moves to `deploy/addons/chief-container.yml`. | none (uses the shipped host-officer code) | L (5a M, 5b L, 5c S) | 5a and 5b are opt-in until 5c. Reverting 5c restores the container as the only Compose chief |
+| 5 | **The chief on a host**, as three PRs: (5a, **built**, [as built](#as-built-pr-5a)) designation, the `chief` spawn kind, spawn-row binding, the `runs_on_host` chief row, and chief tools on the mirror door with the seam test; (5b, **built**, [as built](#as-built-pr-5b)) turns, the chat as the Rendered view, async `chief_ask`, and the reconciler restart; (5c, **built**, [as built](#as-built-pr-5c)) the default runtime becomes `host` (with no agent provisioner), INSTALL.md's spawn question, the Compose chief moves to `deploy/addons/chief-container.yml`, a pod chief moves to a machine, and a spawned claude gets its own mirror's MCP endpoint. | none (uses the shipped host-officer code) | L (5a M, 5b L, 5c S) | 5a and 5b are opt-in until 5c. Reverting 5c restores the container as the only Compose chief |
 | 6 | **Extras out of the default.** `deploy/addons/{stt,stt-cohere,s3,chief-container}.yml` as release assets. The profiles leave `docker-compose.yml`. features.md and INSTALL.md Step 6 use `COMPOSE_FILE`. Tailscale's Step 3 moves to `docs/remote-access.md`. `tests/features_config_test.py` and `tests/compose-check.sh` follow the variables into the add-on files. Helm: no change unless open question 6 says otherwise. Plus whatever the operator chooses for the drop candidates. | 5c (for the chief file) | M | Revert. An install that used a profile keeps its `COMPOSE_PROFILES` line, which the add-on file honours for one release |
 | 7 | **Remove the deprecations** after N releases: the shims, the legacy tarballs, the `muster-mirror` formula, the `compose-init` alias, the `/muster-server` symlink (Compose and Helm both use `/muster server` by then), INSTALL.md's mint-on-the-hub path for a hub older than PR 4 (the ssh and paste token blocks under "Another machine", and the `NO TOKEN` fallback in Step 2) and, if chosen, the unit rename. **The `muster-mirror` symlink on hosts stays** (it lives in users' Claude Code hook settings). | 1–6, plus N releases | S | Revert |
 

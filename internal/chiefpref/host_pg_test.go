@@ -104,3 +104,47 @@ func TestAChosenMachineKeepsAnEarlierOff(t *testing.T) {
 		t.Fatal("a spawn with no host was stored")
 	}
 }
+
+// TestClearingTheHostChiefForgetsOnlyThatSpawn (PR 5c round 1, F1): the
+// record of a row that is gone is forgotten — no machine, no spawn, the zero
+// value — ONLY while its spawn id is still the record: an earlier id, or
+// another user naming this one's row, clears nothing. The chief's on/off is
+// not the record's and stays; and a new spawn can be begun after.
+func TestClearingTheHostChiefForgetsOnlyThatSpawn(t *testing.T) {
+	p := pgStore(t)
+	first, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.BeginChiefSpawn(asUser(2), 2, pgHostB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := p.RecordChiefSpawnWindow(asUser(2), 2, second.SpawnID, pgHostB, pgWindow, pgSessB); err != nil || !ok {
+		t.Fatalf("record the window: %v %v", ok, err)
+	}
+	if ok, err := p.ClearHostChief(asUser(2), 2, first.SpawnID); err != nil || ok {
+		t.Fatalf("clearing an earlier spawn wrote: %v %v", ok, err)
+	}
+	if ok, _ := p.ClearHostChief(asUser(3), 2, second.SpawnID); ok {
+		t.Fatal("user 3 cleared user 2's record")
+	}
+	if got, _ := p.HostChief(asUser(2), 2); got.SpawnID != second.SpawnID || got.Window != pgWindow || got.Host != pgHostB {
+		t.Fatalf("a refused clear moved the record: %+v", got)
+	}
+	if ok, err := p.ClearHostChief(asUser(2), 2, second.SpawnID); err != nil || !ok {
+		t.Fatalf("clear the record's own spawn: %v %v", ok, err)
+	}
+	if got, err := p.HostChief(asUser(2), 2); err != nil || got != (HostChief{}) {
+		t.Fatalf("after the clear the record is %+v %v; want the zero value", got, err)
+	}
+	if chose, on, _ := p.Choice(asUser(2), 2); !chose || !on {
+		t.Fatalf("the clear moved the chief's switch: chose=%v on=%v", chose, on)
+	}
+	if ok, _ := p.ClearHostChief(asUser(2), 2, second.SpawnID); ok {
+		t.Fatal("a second clear wrote")
+	}
+	if third, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA); err != nil || third.SpawnID <= 0 || third.Host != pgHostA {
+		t.Fatalf("a spawn after the clear: %+v %v", third, err)
+	}
+}

@@ -1,4 +1,4 @@
--- muster 0218 — AN ASK'S HEADLINE (internal/attention headline.go;
+-- muster 0220 — AN ASK'S HEADLINE (internal/attention headline.go;
 -- internal/api ask_headline.go; docs/attention.md "The headline").
 --
 --   attention_asks.headline          the ASKER's own one-line headline:
@@ -18,14 +18,14 @@
 -- New columns on a table under FORCE row-level security (0025): its
 -- owner_isolation policy covers them and nothing re-applies it here. Not
 -- re-applied by db.RLSOn (no policy, grant or default changes). Must apply
--- after 0217 (the contiguity test refuses a gap). Idempotent.
+-- after 0219 (the contiguity test refuses a gap; 0219 is another pull request's, merged first). Idempotent.
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads or
 -- writes the columns, and shows the question as it did):
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS headline_summary;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS headline;
---   DELETE FROM schema_migrations WHERE version = 218;
+--   DELETE FROM schema_migrations WHERE version = 220;
 
 SET LOCAL lock_timeout = '3s';
 

@@ -305,7 +305,7 @@ on the ask's page it opens under the headline). The line is, in order:
    for it — on the ask owner's OpenRouter key, only for an owner who turned
    **suggested replies** on (the question's text goes to OpenRouter just as a
    suggestion's input does). It is stored apart from the asker's words
-   (`attention_asks.headline_summary`, migration 0218) and always marked
+   (`attention_asks.headline_summary`, migration 0220) and always marked
    **Summary**, on the card, the page and the phone ("Summary: …"), so it is
    never read as the asker's. It is untrusted text: escaped, one line, and a
    line carrying a link, code, an options list or anything shaped like a

@@ -570,7 +570,8 @@ var bannerExempt = map[string]string{
 		"log off, whose OFF line names " + envAskLog,
 	envChiefRuntime: "set, the compose driver logs `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` at boot " +
 		"(buildComposeDriver, pinned by TestTheComposeChiefIsWrittenWhereItsContainerReadsIt); set to host, buildApp logs " +
-		"`chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host) — …`; unset there is no Compose " +
+		"`chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host) — …` (unset with no agent provisioner, the default since three " +
+		"components PR 5c, the same line says it is the default); none, and unset beside a provisioner, there is no Compose " +
 		"chief, and the Features page and `muster doctor` report the chief's state with its reason. It is not on the " +
 		"shared ON fixture because it refuses that fixture's own agent-plane variables",
 	envChiefSpecDir: "printed with its value on the `chief runtime: COMPOSE` line; it means nothing without " +

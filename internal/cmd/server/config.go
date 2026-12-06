@@ -1200,15 +1200,21 @@ type config struct {
 	// as it did before this knob existed.
 	AgentProvisioner string
 
-	// ChiefRuntime is MUSTER_CHIEF_RUNTIME: "" or "compose" (composechief.go),
-	// which runs the chief in the docker compose install's `chief` container
-	// and sets the agent plane above itself. ChiefSpecDir is the shared
-	// volume's mount point (MUSTER_CHIEF_SPEC_DIR); ChiefClaudeToken is the
-	// chief's Claude subscription token (MUSTER_CHIEF_CLAUDE_TOKEN), "" for the
-	// OpenRouter key through the LLM proxy.
-	ChiefRuntime     string
-	ChiefSpecDir     string
-	ChiefClaudeToken string
+	// ChiefRuntime is MUSTER_CHIEF_RUNTIME (composechief.go): "compose", which
+	// runs the chief in the docker compose install's `chief` container and sets
+	// the agent plane above itself; "host", the chief on a machine each user
+	// chooses; or "none", the chief only where the agent provisioner runs it.
+	// After loadConfig it is never "": an unset value is resolved by
+	// chiefRuntimeDefault (host with no agent provisioner, none beside one;
+	// three components PR 5c), and ChiefRuntimeDefaulted records that it was.
+	// ChiefSpecDir is the shared volume's mount point (MUSTER_CHIEF_SPEC_DIR);
+	// ChiefClaudeToken is the chief's Claude subscription token
+	// (MUSTER_CHIEF_CLAUDE_TOKEN), "" for the OpenRouter key through the LLM
+	// proxy.
+	ChiefRuntime          string
+	ChiefRuntimeDefaulted bool
+	ChiefSpecDir          string
+	ChiefClaudeToken      string
 	// ChiefLLMModel is MUSTER_CHIEF_LLM_MODEL: the OpenRouter model the
 	// chief's requests are pinned to when it runs on the OpenRouter key
 	// (api.DefaultChiefLLMModel when unset).

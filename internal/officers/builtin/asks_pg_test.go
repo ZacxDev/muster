@@ -117,7 +117,7 @@ func TestAnAskEndsTheLeaseAndTheAnswerReopensTheItem(t *testing.T) {
 	if status != officers.StatusWaiting || len(asks) != 1 || asks[0]["status"] != builtin.AskOpen || asker.count() != 1 {
 		t.Fatalf("after the ask: %s %v (raised %d), want waiting with one open ask", status, asks, asker.count())
 	}
-	// The instance's headline reaches the Attention ask (migration 0218).
+	// The instance's headline reaches the Attention ask (migration 0220).
 	if got := asker.headlines[0]; got != "Post the v1 announcement?" {
 		t.Errorf("the headline raised %q", got)
 	}

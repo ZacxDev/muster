@@ -18,7 +18,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // AN ASK'S SENDER LINE AND HEADLINE (docs/attention.md "The sender line" and
-// "The headline"; migration 0218).
+// "The headline"; migration 0220).
 //
 // THE SENDER LINE is who asks, as the ask's notification titles it: one
 // function (askSenderTitle) over the push's own title rule (pushTitleFor, the
