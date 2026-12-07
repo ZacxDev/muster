@@ -103,8 +103,11 @@ const SCREENS: { name: string; open: (page: Page) => Promise<Composer> }[] = [
   {
     name: 'the chief panel over the shell',
     open: async (page) => {
-      await page.goto(origin + '/');
+      // The shell's Tasks tab: the shell document is what draws the panel
+      // (components.go), and "/" is not that document.
+      await page.goto(origin + '/tasks');
       await page.waitForLoadState('load');
+      await expect(page.locator('#chief-panel'), 'the shell draws the chief panel').toHaveCount(1);
       if ((await page.locator('#chief-panel').getAttribute('data-chief-panel-open')) !== '1') {
         await page.evaluate(() => {
           const b = document.createElement('button');
