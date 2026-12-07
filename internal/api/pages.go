@@ -433,6 +433,16 @@ func (p pageResponder) rateKey() string {
 	return strconv.FormatInt(p.link.ID, 10)
 }
 
+// tooMany is the responder's 429 for what ("responses", "files"): a link's
+// viewer is told it is the link that is held; the owner, who is using no
+// link, that it is their own sends.
+func (p pageResponder) tooMany(what string) string {
+	if p.owner {
+		return "You have sent a lot of " + what + " in the last minute. Try again in a minute."
+	}
+	return "Too many " + what + " through this link for now. Try again in a minute."
+}
+
 // slotKey is the responder's key in the page upload slots: a link id, or for
 // the owner the page id negated (link and page ids are both positive, so the
 // two never meet).
@@ -535,7 +545,7 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 	if !s.pageState.submits.take(p.rateKey(), s.now(), pageLimitWindow, pageSubmitLimit) {
 		metrics.PageResponses.WithLabelValues(string(pages.KindSubmit), "throttled").Inc()
 		w.Header().Set("Retry-After", "60")
-		s.pageWriteError(w, http.StatusTooManyRequests, "Too many responses through this link for now. Try again in a minute.")
+		s.pageWriteError(w, http.StatusTooManyRequests, p.tooMany("responses"))
 		return
 	}
 	// 🔴 A BOUNDED READ: a body that trickles in is cut off at its deadline
@@ -609,7 +619,7 @@ func (s *Server) pageUpload(w http.ResponseWriter, r *http.Request, p pageRespon
 	}
 	if !s.pageState.uploads.take(p.rateKey(), s.now(), pageLimitWindow, pageUploadLimit) {
 		w.Header().Set("Retry-After", "60")
-		fail(http.StatusTooManyRequests, "Too many files through this link for now. Try again in a minute.", "throttled")
+		fail(http.StatusTooManyRequests, p.tooMany("files"), "throttled")
 		return
 	}
 	limit := svc.MaxBytes + 64<<10

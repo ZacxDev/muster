@@ -278,13 +278,16 @@ func TestFeedbackIsBoundedInCharactersAndRefusedBlank(t *testing.T) {
 }
 
 // TestFeedbackIsRateLimitedPerViewerAndPerLinkAndRecovers: one VIEWER (a
-// client address) of a link takes 5 messages a minute (pageFeedbackLimit,
-// lowered here; its real value is pinned through the routes by
-// TestAViewerTakes300FeedbackMessagesAMinute) — the 6th is 429 and stored
-// nowhere — while another viewer of the SAME link is not held by it; all of a
-// link's viewers together take 30 a minute (pageFeedbackLinkLimit, lowered
-// here), the 31st refused from a viewer who sent nothing yet; another link is
-// not held; once the minute turns the first viewer sends again.
+// client address) of a link takes 5 messages a minute here (pageFeedbackLimit,
+// set to 5 for this test: the defaults, 30 per viewer and 300 per link, are
+// pinned through the routes without a database by
+// TestOneViewerTakes30FeedbackMessagesAMinute and
+// TestALinksViewersTake300FeedbackMessagesAMinute) — the 6th is 429 and
+// stored nowhere — while another viewer of the SAME link is not held by it;
+// all of a link's viewers together take 30 a minute here
+// (pageFeedbackLinkLimit, set to 30), the 31st refused from a viewer who sent
+// nothing yet; another link is not held; once the minute turns the first
+// viewer sends again.
 func TestFeedbackIsRateLimitedPerViewerAndPerLinkAndRecovers(t *testing.T) {
 	defer func(v, l int) { pageFeedbackLimit, pageFeedbackLinkLimit = v, l }(pageFeedbackLimit, pageFeedbackLinkLimit)
 	pageFeedbackLimit, pageFeedbackLinkLimit = 5, 30
@@ -477,8 +480,8 @@ func (f *wakeFixture) linkSubmit(t *testing.T, token, answer string) *httptest.R
 // TestFeedbackHasItsOwnBudgetApartFromTheForms: a link at its FEEDBACK cap
 // refuses feedback (409, saying it is feedback that is full) while a form
 // submit through the same link is still taken; a link at its FORM cap still
-// takes feedback. The caps are lowered to 2 each (distinct from the rate
-// limit's 5, so neither refusal can be the throttle's); the owner's own
+// takes feedback. The caps are lowered to 2 each (below the per-viewer rate
+// limit's 30, so neither refusal can be the throttle's); the owner's own
 // feedback is not held by the link cap.
 func TestFeedbackHasItsOwnBudgetApartFromTheForms(t *testing.T) {
 	defer func(fb, rs int) { pages.MaxFeedbackPerLink, pages.MaxResponsesPerLink = fb, rs }(pages.MaxFeedbackPerLink, pages.MaxResponsesPerLink)

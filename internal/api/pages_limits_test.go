@@ -31,15 +31,29 @@ func (oneLinkStore) LinkByToken(context.Context, string) (pages.Link, error) {
 	return pages.Link{ID: 7101, PageID: 7202, OwnerID: 7303}, nil
 }
 
+// Version admits every page and version: the owner's routes read it
+// (ownerResponder) before their limit is taken.
+func (oneLinkStore) Version(_ context.Context, id int64, v int) (pages.Version, error) {
+	return pages.Version{PageID: id, Version: v}, nil
+}
+
 // limitsServer is a Server with pages and uploads on over oneLinkStore, its
 // clock fixed at *now.
 func limitsServer(t *testing.T, now *time.Time) http.Handler {
+	t.Helper()
+	h, _ := limitsServerWith(t, now)
+	return h
+}
+
+// limitsServerWith is limitsServer and the Server itself (for its session
+// cookie).
+func limitsServerWith(t *testing.T, now *time.Time) (http.Handler, *Server) {
 	t.Helper()
 	var buf bytes.Buffer
 	s := New(nil, AuthConfig{HookToken: tokTestHook, UIPassword: "page-limits-operator-pw"}, log.New(&buf, "", 0))
 	s.UseExtensions(Extensions{Pages: oneLinkStore{}, Uploads: &uploads.Service{MaxBytes: 1 << 20}})
 	s.now = func() time.Time { return *now }
-	return s.Handler()
+	return s.Handler(), s
 }
 
 // limitPost POSTs body to the link's route suffix from addr and returns the
@@ -90,40 +104,96 @@ func TestALinkTakes100FilesAMinute(t *testing.T) {
 	}
 }
 
-// TestAViewerTakes300FeedbackMessagesAMinute: one viewer (a client address) of
-// a link sends 300 feedback messages within a minute, the 301st is 429; and a
-// link's viewers TOGETHER take 300 (three viewers of 100 each), the 301st
-// refused from a fresh viewer who sent nothing yet.
-func TestAViewerTakes300FeedbackMessagesAMinute(t *testing.T) {
-	feedback := func(h http.Handler, addr string) int {
-		code, _ := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, addr)
-		return code
+// TestALinksViewersTake300FeedbackMessagesAMinute: a link's viewers TOGETHER
+// take 300 feedback messages a minute (ten viewers of 30 each, inside each
+// viewer's own 30); the 301st is refused from a fresh viewer who sent nothing
+// yet.
+func TestALinksViewersTake300FeedbackMessagesAMinute(t *testing.T) {
+	now := time.Now()
+	h := limitsServer(t, &now)
+	for v := 1; v <= 10; v++ {
+		addr := "198.51.100." + strconv.Itoa(20+v)
+		for i := 1; i <= 30; i++ {
+			if code, _ := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, addr); code != http.StatusBadRequest {
+				t.Fatalf("viewer %d message %d (under the link's 300): %d", v, i, code)
+			}
+		}
 	}
-	t.Run("one viewer", func(t *testing.T) {
-		now := time.Now()
-		h := limitsServer(t, &now)
-		for i := 1; i <= 300; i++ {
-			if code := feedback(h, "198.51.100.12"); code != http.StatusBadRequest {
-				t.Fatalf("message %d of 300 within the minute: %d; want past the limit (400)", i, code)
-			}
+	if code, _ := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, "198.51.100.40"); code != http.StatusTooManyRequests {
+		t.Fatalf("the link's 301st message this minute, from a fresh viewer: %d; want 429", code)
+	}
+}
+
+// TestOneViewerTakes30FeedbackMessagesAMinute: ONE viewer (a client address)
+// of a link takes 30 feedback messages a minute — the default, through the
+// routes — and the 31st is 429 while another viewer of the same link is not
+// held. The link's own ceiling is raised out of the way, so the 429 can only
+// be the viewer's.
+func TestOneViewerTakes30FeedbackMessagesAMinute(t *testing.T) {
+	defer func(l int) { pageFeedbackLinkLimit = l }(pageFeedbackLinkLimit)
+	pageFeedbackLinkLimit = 100000
+	now := time.Now()
+	h := limitsServer(t, &now)
+	for i := 1; i <= 30; i++ {
+		if code, _ := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, "198.51.100.12"); code != http.StatusBadRequest {
+			t.Fatalf("message %d of 30 within the minute: %d; want past the limit (400)", i, code)
 		}
-		if code := feedback(h, "198.51.100.12"); code != http.StatusTooManyRequests {
-			t.Fatalf("the viewer's 301st message within the minute: %d; want 429", code)
+	}
+	if code, ra := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, "198.51.100.12"); code != http.StatusTooManyRequests || ra != "60" {
+		t.Fatalf("the viewer's 31st message within the minute: %d (Retry-After %q); want 429, 60", code, ra)
+	}
+	if code, _ := limitPost(h, pages.FeedbackPathSuffix, "application/json", `{}`, "198.51.100.13"); code != http.StatusBadRequest {
+		t.Fatalf("another viewer of the same link, while the first is held: %d; want past the limit (400)", code)
+	}
+}
+
+// ownerPost POSTs body to the OWNER's route suffix of page 7202, version 1,
+// as the signed-in operator from muster's own origin, and returns the status,
+// Retry-After and body.
+func ownerPost(h http.Handler, s *Server, suffix, contentType, body string) (int, string, string) {
+	r := httptest.NewRequest(http.MethodPost, "/pages/7202/versions/1"+suffix, strings.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Cookie", sessionCookieFor(s))
+	r.Header.Set("Origin", "http://"+r.Host)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code, w.Header().Get("Retry-After"), w.Body.String()
+}
+
+// TestTheOwnerTakes300ResponsesAMinute: the OWNER's own submit route (their
+// view, signed in) takes 300 submits a minute and refuses the 301st with a
+// 429 that speaks to them — not "through this link", which they are not
+// using. Their feedback takes 300 a minute too (its own key, not a viewer's
+// 30), and their files 100.
+func TestTheOwnerTakes300ResponsesAMinute(t *testing.T) {
+	now := time.Now()
+	h, s := limitsServerWith(t, &now)
+	for i := 1; i <= 300; i++ {
+		if code, _, body := ownerPost(h, s, "/submit", "application/json", `{}`); code != http.StatusBadRequest {
+			t.Fatalf("the owner's submit %d of 300 within the minute: %d %s; want past the limit (400)", i, code, body)
 		}
-	})
-	t.Run("the link's viewers together", func(t *testing.T) {
-		now := time.Now()
-		h := limitsServer(t, &now)
-		for v := 1; v <= 3; v++ {
-			addr := "198.51.100." + strconv.Itoa(20+v)
-			for i := 1; i <= 100; i++ {
-				if code := feedback(h, addr); code != http.StatusBadRequest {
-					t.Fatalf("viewer %d message %d (under the link's 300): %d", v, i, code)
-				}
-			}
+	}
+	code, ra, body := ownerPost(h, s, "/submit", "application/json", `{}`)
+	if code != http.StatusTooManyRequests || ra != "60" || strings.Contains(body, "link") ||
+		!strings.Contains(body, "You have sent a lot of responses in the last minute. Try again in a minute.") {
+		t.Fatalf("the owner's 301st submit within the minute: %d (Retry-After %q) %s", code, ra, body)
+	}
+	for i := 1; i <= 300; i++ {
+		if code, _, body := ownerPost(h, s, pages.FeedbackPathSuffix, "application/json", `{}`); code != http.StatusBadRequest {
+			t.Fatalf("the owner's feedback %d of 300 within the minute: %d %s", i, code, body)
 		}
-		if code := feedback(h, "198.51.100.30"); code != http.StatusTooManyRequests {
-			t.Fatalf("the link's 301st message this minute, from a fresh viewer: %d; want 429", code)
+	}
+	if code, _, _ := ownerPost(h, s, pages.FeedbackPathSuffix, "application/json", `{}`); code != http.StatusTooManyRequests {
+		t.Fatalf("the owner's 301st feedback within the minute: %d; want 429", code)
+	}
+	for i := 1; i <= 100; i++ {
+		if code, _, body := ownerPost(h, s, "/upload", "text/plain", "x"); code != http.StatusBadRequest {
+			t.Fatalf("the owner's upload %d of 100 within the minute: %d %s", i, code, body)
 		}
-	})
+	}
+	code, _, body = ownerPost(h, s, "/upload", "text/plain", "x")
+	if code != http.StatusTooManyRequests || strings.Contains(body, "link") ||
+		!strings.Contains(body, "You have sent a lot of files in the last minute. Try again in a minute.") {
+		t.Fatalf("the owner's 101st upload within the minute: %d %s", code, body)
+	}
 }
