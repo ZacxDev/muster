@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -296,103 +294,6 @@ func TestAnUnsentMessageGivesNoLinkBackToTheBox(t *testing.T) {
 	}
 	if c := wsTurnError(busy, "plain words"); c["text"] != "plain words" {
 		t.Fatalf("CONTROL: a message with no attachment came back as %q", c["text"])
-	}
-}
-
-// TestOnlyTheChiefsOwnerAttachesItsOwnFiles: the chief's send door refuses a
-// message carrying an attachment line when the sender is not the chief's
-// owner, when the line names another user's upload, and when it names a
-// revoked one (× before Send revokes it) — with a plain sentence, and no turn
-// runs. Another user cannot read the owner's file through the owner's route
-// either. Controls: the owner's own live upload is sent, and an agent that is
-// not the chief is not held to the chief's rule.
-func TestOnlyTheChiefsOwnerAttachesItsOwnFiles(t *testing.T) {
-	w := chiefAttachServer(t, 1<<20)
-	const other = 2
-	_, _, mine := w.upload(t, "mine.png", pngBytes, 0)
-	_, _, theirs := w.upload(t, "theirs.png", pngBytes, other)
-	_, _, cancelled := w.upload(t, "cancelled.png", pngBytes, 0)
-	if mine.ID == "" || theirs.ID == "" || cancelled.ID == "" {
-		t.Fatal("the fixture's uploads were not stored")
-	}
-	if st, body := w.req(t, http.MethodPost, cancelled.Revoke, nil, "", 0); st != http.StatusNoContent {
-		t.Fatalf("× (revoke) before Send: %d %q", st, body)
-	}
-	session := strconv.Itoa(chiefAttachSession)
-	// The plain sentences, pinned as written (not read from the constants).
-	const (
-		notOwner = "Only the chief's owner can attach files to its chat, so nothing was sent."
-		notYours = "That attachment is not one of your files, so nothing was sent. Attach it again with the paperclip."
-	)
-	for name, c := range map[string]struct {
-		text string
-		user int64
-		want string
-	}{
-		"another user's own file":           {"from someone else\n" + theirs.Line, other, notOwner},
-		"another user's file, by the owner": {"not mine\n" + theirs.Line, 0, notYours},
-		"a file removed before Send":        {"cancelled\n" + cancelled.Line, 0, notYours},
-		"the owner's file, by another user": {"copied\n" + mine.Line, other, notOwner},
-	} {
-		if st, body := w.send(t, "chief", session, c.text, c.user); st != http.StatusForbidden || body != c.want {
-			t.Errorf("%s: %d %q; want 403 %q", name, st, body, c.want)
-		}
-	}
-	time.Sleep(100 * time.Millisecond)
-	if got := w.gw.seen(); len(got) != 0 {
-		t.Fatalf("a refused attachment reached the chief: %q", got)
-	}
-	// Another user cannot open the owner's file through the owner's view.
-	if st, _ := w.req(t, http.MethodGet, mine.Preview, nil, "", other); st != http.StatusNotFound {
-		t.Errorf("another user's GET of the owner's file: %d; want 404", st)
-	}
-	if st, _ := w.req(t, http.MethodGet, mine.Preview, nil, "", 0); st != http.StatusOK {
-		t.Errorf("CONTROL: the owner's GET of their file: %d; want 200", st)
-	}
-	// CONTROL: the owner's own live file goes.
-	if st, body := w.send(t, "chief", session, "mine\n"+mine.Line, 0); st != http.StatusNoContent {
-		t.Fatalf("CONTROL: the owner's own file: %d %q", st, body)
-	}
-	eventuallyAPI(t, "CONTROL: the owner's turn", func() bool { return len(w.gw.seen()) == 1 })
-	// An agent that is not the chief is not held to the chief's rule.
-	if st, body := w.send(t, "keen-wren", "41", "theirs\n"+theirs.Line, 0); st != http.StatusNoContent {
-		t.Fatalf("an agent's send was held to the chief's rule: %d %q", st, body)
-	}
-}
-
-// TestTheChiefChatSocketRefusesAForeignAttachment: the chat page's own door
-// (its socket) holds a message to the same rule: an attachment that is not the
-// sender's is answered with the refusal, and no turn runs. Control: the
-// owner's own file on the same socket runs one.
-func TestTheChiefChatSocketRefusesAForeignAttachment(t *testing.T) {
-	w := chiefAttachServer(t, 1<<20)
-	_, _, mine := w.upload(t, "mine.png", pngBytes, 0)
-	_, _, theirs := w.upload(t, "theirs.png", pngBytes, 2)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	h := http.Header{}
-	h.Set("Cookie", sessionCookieFor(w.s))
-	h.Set("Origin", w.ts.URL)
-	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(w.ts.URL, "http")+"/agents/chief/ws?session="+strconv.Itoa(chiefAttachSession),
-		&websocket.DialOptions{HTTPHeader: h})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.CloseNow()
-	sendChat(t, ctx, c, "not mine\n"+theirs.Line)
-	msgs := readUntilEnd(t, ctx, c)
-	if last := msgs[len(msgs)-1]; last["type"] != "error" || last["content"] != ChiefAttachNotYours {
-		t.Fatalf("the socket answered %v; want the refusal %q", msgs, ChiefAttachNotYours)
-	}
-	if got := w.gw.seen(); len(got) != 0 {
-		t.Fatalf("a refused attachment reached the chief: %q", got)
-	}
-	sendChat(t, ctx, c, "mine\n"+mine.Line)
-	if msgs := readUntilEnd(t, ctx, c); msgs[len(msgs)-1]["type"] != "done" {
-		t.Fatalf("CONTROL: the owner's own file on the socket: %v", msgs)
-	}
-	if got := w.gw.seen(); len(got) != 1 {
-		t.Fatalf("CONTROL: %d turns; want the owner's one", len(got))
 	}
 }
 

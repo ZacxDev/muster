@@ -242,18 +242,12 @@ Where the chief runs decides only how it reaches that URL:
 | in the Compose add-on's container | over the network its container is on, which is not confined: it needs to reach `MUSTER_PUBLIC_URL` from that container. |
 | on one of your machines | its chat is that window's Rendered view, whose composer already had the paperclip; the machine fetches the link as any of your sessions there does. |
 
-Only the chief's **owner** gets the paperclip, and the chief's send doors (its
-chat's socket, the chat form's post, and the chief mode of a session's view)
-refuse a message carrying an attachment line unless:
-
-- the sender is the chief's own owner: a person's own chief, typed by that
-  person. A team's chief has no paperclip, and a member's message carrying a
-  line is refused ("Only the chief's owner can attach files to its chat, so
-  nothing was sent.");
-- every upload the message names is the sender's own and not revoked. A line
-  copied from someone else's message, or one whose file was taken off with ×,
-  is refused ("That attachment is not one of your files, so nothing was sent.
-  Attach it again with the paperclip.").
+Only the chief's **owner** gets the paperclip. This is a deliberate
+difference from an agent's composer: a team's chief is a room every member of
+the team reads, so its chat draws no paperclip for anyone, and neither does
+anyone else's view of a person's chief. Sending is otherwise the same as an
+agent's: the chief's send doors take a message with attachment lines as they
+take any other, and the signed link in the line is what grants the file.
 
 A guest account reaches none of these routes. The file itself is served to
 people only through its owner's session (thumbnails, Open), as for every

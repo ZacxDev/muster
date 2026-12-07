@@ -246,8 +246,8 @@ type AgentDetailView struct {
 	// elements (chatAttach). 🔴 internal/api sets them on the CHIEF's chat
 	// only, and only for the chief's own owner (chiefAttach): nobody else's
 	// chat with it — a team's members', anyone's on another agent — draws a
-	// paperclip, and the chief's send doors refuse an attachment from anyone
-	// but its owner whatever the page drew.
+	// paperclip. That owner-only paperclip is a deliberate departure from an
+	// agent's composer; what a sent line carries is the same as there.
 	Upload    string
 	UploadOff bool
 	// FocusHistory is the agent's focus history, the newest page

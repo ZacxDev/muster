@@ -125,12 +125,6 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, AgentSendEmpty, noticeEmpty)
 		return
 	}
-	// An attachment to the chief from anyone but its owner, or of a file that
-	// is not the sender's (chief_attach.go).
-	if msg := s.chiefAttachRefusal(ctx, a, text); msg != "" {
-		refuse(http.StatusForbidden, msg, noticeFailed)
-		return
-	}
 	// 🔴 ONLY A RUNNING AGENT. A turn handed to an agent that is stopped, failed
 	// or still starting is not queued anywhere: the gateway refuses it, in the
 	// background, after this request has answered "sent". Refusing here is the

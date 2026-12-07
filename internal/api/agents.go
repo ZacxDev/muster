@@ -2245,13 +2245,6 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// its html (agentChatScript's 'sent'), sent for every message read, so the
 		// page's queue of waiting bubbles and these echoes stay one to one.
 		_ = wsWriteJSON(ctx, c, wsSentEcho(in.Text, echoTyper))
-		// An attachment to the chief from anyone but its owner, or of a file
-		// that is not the sender's (chief_attach.go): refused, nothing stored.
-		if msg := s.chiefAttachRefusal(ctx, a, in.Text); msg != "" {
-			endCount()
-			_ = wsWriteJSON(ctx, c, map[string]string{"type": "error", "content": msg})
-			continue
-		}
 		// 🔴 THE TURN GATE FIRST, THEN THE ASKS (chief replacement × #134): a
 		// message the gate refuses (the agent is being replaced) starts no turn,
 		// so it must not answer the agent's asks either.

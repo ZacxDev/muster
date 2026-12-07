@@ -301,13 +301,6 @@ func (s *Server) handleViewChief(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusInternalServerError, "could not read your chief", noticeFailed)
 		return
 	}
-	// The composer's paperclip sends to the chief from here too: an
-	// attachment of a file that is not the sender's is refused
-	// (chief_attach.go).
-	if msg := s.chiefAttachRefusal(ctx, chief, text); msg != "" {
-		refuse(http.StatusForbidden, msg, noticeFailed)
-		return
-	}
 	// A turn handed to a chief that is not running is not queued anywhere
 	// (handleAgentSend's rule): refused here, where the owner can be told.
 	if !agentCanBeSent(s.liveStatus(ctx, chief)) {
