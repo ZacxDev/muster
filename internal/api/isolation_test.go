@@ -409,6 +409,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/sessions/{sid}/read":         classParam,
 	"POST /agents/{id}/model":                  classParam,
 	"POST /agents/{id}/name":                   classParam,
+	"POST /agents/{id}/outcome/dismiss":        classParam,
 	"POST /agents/{id}/sessions":               classParam,
 	"POST /agents/{id}/sessions/{sid}/default": classParam,
 	// The chief's primary and side chats (chief_chats.go): A's chief, A's chat.

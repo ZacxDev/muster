@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strconv"
+
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 )
@@ -29,8 +31,10 @@ const (
 	outcomeStuck  = "stuck"
 )
 
+// outcomeShown: the outcome is drawn — stuck, or failed (not a first turn's,
+// which has its own notice) and not dismissed by the owner (OutcomeDismissed).
 func outcomeShown(a AgentCardView) bool {
-	return a.Outcome == outcomeStuck || a.Outcome == outcomeFailed && !a.KickoffFailed
+	return a.Outcome == outcomeStuck || a.Outcome == outcomeFailed && !a.KickoffFailed && !a.OutcomeDismissed
 }
 
 // outcomeBadge is the strip's badge for a failed or stuck agent.
@@ -64,7 +68,26 @@ func outcomeVerb(outcome string) string {
 	return "failed"
 }
 
+// OutcomeDismissLabel is the chief's failed-turn notice's × (its accessible
+// name and title).
+const OutcomeDismissLabel = "Dismiss this notice"
+
+// ChiefFailedMove is what the chief's failed-turn notice says to do: nothing
+// but wait — a chief is never stopped by a failed turn, and its next turn that
+// answers clears the notice (internal/api agent_outcome_dismiss.go).
+const ChiefFailedMove = " Your chief is still on: this notice clears by itself when a later turn of its answers."
+
+// AgentOutcomeDismissPath is where the chief's failed-turn × posts:
+// POST /agents/{id}/outcome/dismiss.
+func AgentOutcomeDismissPath(id int64) string {
+	return "/agents/" + strconv.FormatInt(id, 10) + "/outcome/dismiss"
+}
+
 // outcomeNotice is the notice above the transcript: the reason, and the move.
+//
+// The CHIEF's failed-turn notice also carries a × (outcomeDismiss): a chief's
+// failure is often transient (a provider's rate limit), and the owner can put
+// it away before the chief's recovery clears it.
 func outcomeNotice(a AgentCardView) g.Node {
 	if !outcomeShown(a) {
 		return nil
@@ -75,23 +98,60 @@ func outcomeNotice(a AgentCardView) g.Node {
 		head, move = "Stuck: ", " It has shown no activity muster can see. Send it a message, or Stop and Start it from ⋯."
 		tone = "bg-st-warning-bg text-st-warning-fg ring-st-warning-fg/40"
 	}
+	dismissible := a.IsChief && a.Outcome == outcomeFailed && a.OutcomeAt > 0
+	if dismissible {
+		move = ChiefFailedMove
+	}
 	reason := a.OutcomeReason
 	if reason == "" {
 		reason = "no reason was recorded."
 	}
-	return P(
-		g.Attr("data-agent-outcome-notice", a.Outcome),
-		Class("break-words rounded-lg px-3 py-2 text-xs ring-1 ring-inset "+tone),
+	text := g.Group{
 		Span(Class("font-semibold"), g.Text(head)),
 		Span(g.Attr("data-agent-outcome-reason", ""), g.Text(reason)),
 		g.Text(move),
+	}
+	if !dismissible {
+		return P(
+			g.Attr("data-agent-outcome-notice", a.Outcome),
+			Class("break-words rounded-lg px-3 py-2 text-xs ring-1 ring-inset "+tone),
+			text,
+		)
+	}
+	return Div(
+		g.Attr("data-agent-outcome-notice", a.Outcome),
+		Class("flex items-start gap-1 rounded-lg py-0.5 pl-3 pr-0.5 text-xs ring-1 ring-inset "+tone),
+		P(Class("min-w-0 flex-1 break-words py-1.5"), text),
+		outcomeDismiss(a),
+	)
+}
+
+// outcomeDismiss is the chief's failed-turn ×: a real form posting the
+// failure's key (OutcomeAt), so it works without script and dismisses only
+// the failure it was drawn for; hx-boost off, so it is a plain navigation (the
+// route answers with a 303 back to the page).
+func outcomeDismiss(a AgentCardView) g.Node {
+	return Form(
+		Method("post"),
+		Action(AgentOutcomeDismissPath(a.ID)),
+		hx("hx-boost", "false"),
+		Class("shrink-0"),
+		Input(Type("hidden"), Name("at"), Value(strconv.FormatInt(a.OutcomeAt, 10))),
+		Button(
+			Type("submit"),
+			g.Attr("data-agent-outcome-dismiss", ""),
+			g.Attr("aria-label", OutcomeDismissLabel),
+			g.Attr("title", OutcomeDismissLabel),
+			Class("press inline-flex h-11 min-w-[44px] items-center justify-center rounded-md text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+			Span(g.Attr("aria-hidden", "true"), g.Text("×")),
+		),
 	)
 }
 
 // navOutcome is the sidebar row's marker for a failed or stuck agent: the word,
 // muted like "offline", the reason its tooltip.
 func navOutcome(a *AgentCardView) g.Node {
-	if a == nil || a.Outcome != outcomeStuck && a.Outcome != outcomeFailed {
+	if a == nil || a.Outcome != outcomeStuck && a.Outcome != outcomeFailed || a.OutcomeDismissed {
 		return nil
 	}
 	title := "This agent " + outcomeVerb(a.Outcome)

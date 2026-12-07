@@ -48,6 +48,18 @@ type Store interface {
 	// Clear makes the agent untracked again ("" outcome) when its outcome is one
 	// of from: a restart after a failure, or a chief's own recovery.
 	Clear(ctx context.Context, id int64, from []string) (bool, error)
+	// ClearFailedBefore makes the agent untracked again when it is failed and
+	// that failure was recorded at or before started: a turn that STARTED
+	// after the failure and answered is the agent's recovery. A failure
+	// recorded while that turn ran is newer than its evidence and stays.
+	// ⚠ outcome_at is when the agent ENTERED failed (Fail keeps it across a
+	// run of failures), so a repeat failure inside a run is not compared.
+	ClearFailedBefore(ctx context.Context, id int64, started time.Time) (bool, error)
+	// Dismiss records now as the owner's dismissal of the agent's failure when
+	// — and only when — it is still failed at seen, the outcome_at the
+	// dismissing page showed (migration 0219). Fail clears the mark, so a new
+	// failure is shown again.
+	Dismiss(ctx context.Context, id int64, seen, now time.Time) (bool, error)
 }
 
 // PGStore is the Postgres Store.
@@ -126,6 +138,7 @@ func (s *PGStore) Fail(ctx context.Context, id int64, reason string, setStatus b
 	err := s.pool.QueryRow(ctx, `UPDATE agents a SET
 			outcome = 'failed', outcome_reason = $2,
 			outcome_at = CASE WHEN old.outcome = 'failed' THEN a.outcome_at ELSE $4 END,
+			outcome_dismissed_at = NULL,
 			status = CASE WHEN $3 THEN 'error' ELSE a.status END,
 			error_message = CASE WHEN $3 THEN $2 ELSE a.error_message END,
 			updated_at = CASE WHEN $3 AND a.status <> 'error' THEN now() ELSE a.updated_at END
@@ -140,6 +153,24 @@ func (s *PGStore) Fail(ctx context.Context, id int64, reason string, setStatus b
 
 func (s *PGStore) Clear(ctx context.Context, id int64, from []string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE agents SET outcome = '', outcome_reason = '' WHERE id = $1 AND outcome = ANY($2)`, id, from)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s *PGStore) ClearFailedBefore(ctx context.Context, id int64, started time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agents SET outcome = '', outcome_reason = ''
+		WHERE id = $1 AND outcome = 'failed' AND outcome_at <= $2`, id, started)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s *PGStore) Dismiss(ctx context.Context, id int64, seen, now time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agents SET outcome_dismissed_at = $3
+		WHERE id = $1 AND outcome = 'failed' AND outcome_at = $2`, id, seen, now)
 	if err != nil {
 		return false, err
 	}

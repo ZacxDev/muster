@@ -172,6 +172,9 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/credentials/rotate", s.requireOperatorWrite(s.handleAgentRotateCredentials))
 	mux.HandleFunc("POST /agents/{id}/name", s.requireSession(s.handleAgentName))
 	mux.HandleFunc("POST /agents/{id}/model", s.requireSession(s.handleAgentModel))
+	// The × on the chief's failed-turn notice (agent_outcome_dismiss.go):
+	// same-origin, the owner's own chief only.
+	mux.HandleFunc("POST /agents/{id}/outcome/dismiss", s.requireOperatorWrite(s.handleAgentOutcomeDismiss))
 	// Same-origin, like every other form that changes where the chief's turns
 	// go (requireOperatorWrite): a cross-site POST could otherwise open sessions
 	// or move the default session plugin deliveries and `chief ask` land in.
@@ -562,8 +565,12 @@ func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Insta
 		// The outcome and its reason (agent_outcome.go), scrubbed of the note.
 		Outcome:       a.Outcome,
 		OutcomeReason: agents.ScrubNote(a.OutcomeReason, a.PendingNote),
-		Namespace:     a.Namespace,
-		NoteID:        a.NoteID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		// The failure's key for its × (agent_outcome_dismiss.go), and whether
+		// the owner dismissed THIS failure (Fail clears the mark).
+		OutcomeAt:        outcomeAtKey(a),
+		OutcomeDismissed: outcomeDismissed(a),
+		Namespace:        a.Namespace,
+		NoteID:           a.NoteID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 		LastActiveAt: agents.LastActivity(a, lastMsg),
 		// The ONE chief predicate's answer (chief_agent.go), so the menu never
 		// offers a Delete the server would refuse.

@@ -1,0 +1,122 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agentoutcome"
+	"github.com/ZacxDev/muster/internal/agents"
+)
+
+// chiefRateLimitFailure is a failed chief turn's reason in the shape a
+// provider's rate limit leaves it (the runtime's own sentence; synthetic).
+const chiefRateLimitFailure = "a turn failed: runtime turn failed (rate_limit): API Error: 429 rate limited"
+
+// scriptedChatGateway answers Chat with chat() — a turn that can fail, answer,
+// or do something (move the clock, record a failure) while it runs.
+type scriptedChatGateway struct {
+	stubGateway
+	chat func() (string, error)
+}
+
+func (g scriptedChatGateway) Chat(context.Context, agents.Agent, string, string, func(string)) (string, error) {
+	return g.chat()
+}
+
+// chiefHeader is the chief page's strip and notices (GET /ui/agents/{id}/header),
+// rendered by its real handler as ctx's principal.
+func chiefHeader(t *testing.T, o *outcomeFixture, ctx context.Context, id int64) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/ui/agents/"+strconv.FormatInt(id, 10)+"/header", nil).WithContext(ctx)
+	r.SetPathValue("id", strconv.FormatInt(id, 10))
+	rec := httptest.NewRecorder()
+	o.srv.handleAgentHeader(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("instrument check: the header answered %d: %s", rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+// stallCheck runs one stall check (askChiefForNudge) of the chief: a chief
+// turn that does NOT pass chatTurn's outcome bracket.
+func stallCheck(o *outcomeFixture, chief agents.Agent) error {
+	_, err := o.srv.askChiefForNudge(o.asOwner, chief, "nudge-recovery-"+strconv.FormatInt(chief.ID, 10), "is anything stalled?")
+	return err
+}
+
+// TestAChiefTurnFromAnyDoorThatAnswersClearsItsFailedNotice: the chief's
+// failed turn (a provider's 429) draws a "failed" notice on its page; a later
+// chief turn that answers — here the stall check, which calls the gateway
+// directly and never passes chatTurn's outcome bracket — clears it, from the
+// database, so the page draws no notice. A turn that FAILS clears nothing, and
+// a failure recorded while a turn ran is newer than that turn's answer and
+// stays.
+//
+// 🔴 RED BEFORE THE FIX: only chatTurn's bracket (outcomeAnswered) cleared a
+// chief's failure, so a chief that recovered through any other door kept the
+// notice until its owner chatted with it.
+func TestAChiefTurnFromAnyDoorThatAnswersClearsItsFailedNotice(t *testing.T) {
+	o := newOutcomeFixture(t, stubModelCatalog{})
+	// The chief's status is its stored one (no instance index), so the stall
+	// check is not refused as "not running".
+	o.srv.ext.Provisioner = nil
+	failed := func() bool {
+		t.Helper()
+		return o.agent(t, o.chief.ID).Outcome == agentoutcome.Failed
+	}
+
+	o.srv.outcomeFailed(o.asOwner, o.chief, chiefRateLimitFailure)
+	if !failed() {
+		t.Fatal("instrument check: the chief's failure was not recorded")
+	}
+	if h := chiefHeader(t, o, o.asOwner, o.chief.ID); !strings.Contains(h, `data-agent-outcome-notice="failed"`) ||
+		!strings.Contains(h, "API Error: 429") {
+		t.Fatalf("the failed chief's page draws no failed notice with its reason:\n%s", h)
+	}
+
+	// A turn that fails is no recovery.
+	o.clock.Add(time.Minute)
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "", errors.New("provider unavailable") }}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err == nil {
+		t.Fatal("instrument check: the failing stall check answered")
+	}
+	if !failed() {
+		t.Fatal("a failed turn cleared the chief's failure")
+	}
+
+	// A failure recorded WHILE a turn runs is newer than the turn's answer.
+	o.clock.Add(time.Minute)
+	if _, err := o.srv.ext.Outcomes.Clear(o.asOwner, o.chief.ID, []string{agentoutcome.Failed}); err != nil {
+		t.Fatal(err)
+	}
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) {
+		o.clock.Add(time.Second)
+		o.srv.outcomeFailed(o.asOwner, o.agent(t, o.chief.ID), chiefRateLimitFailure)
+		return "nothing is stalled", nil
+	}}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err != nil {
+		t.Fatalf("instrument check: the stall check: %v", err)
+	}
+	if !failed() {
+		t.Fatal("a turn that began BEFORE the failure cleared it")
+	}
+
+	// A turn that begins after the failure and answers is the recovery.
+	o.clock.Add(time.Minute)
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "nothing is stalled", nil }}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err != nil {
+		t.Fatalf("instrument check: the stall check: %v", err)
+	}
+	if got := o.agent(t, o.chief.ID); got.Outcome != "" {
+		t.Fatalf("after a chief turn that answered: outcome %q (%q); want cleared", got.Outcome, got.OutcomeReason)
+	}
+	if h := chiefHeader(t, o, o.asOwner, o.chief.ID); strings.Contains(h, "data-agent-outcome") {
+		t.Fatalf("the recovered chief's page still draws an outcome:\n%s", h)
+	}
+}

@@ -221,7 +221,7 @@ var (
 	// 4.7). The walk's sessions are fresh, so A and B pass the gate.
 	teamTerminalRoutes = []string{"GET /agents/{name}/terminal/ws"}
 	teamRefusedRoutes  = []string{
-		"POST /agents/{id}/model", "POST /agents/{id}/name",
+		"POST /agents/{id}/model", "POST /agents/{id}/name", "POST /agents/{id}/outcome/dismiss",
 		"POST /agents/{id}/sessions", "POST /agents/{id}/sessions/side", "POST /agents/{id}/sessions/fresh-primary",
 		"POST /agents/{id}/sessions/{sid}/continue", "POST /agents/{id}/sessions/{sid}/default", "POST /agents/{id}/sessions/{sid}/archive",
 		"POST /agents/{id}/sessions/{sid}/unarchive",

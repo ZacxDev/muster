@@ -158,7 +158,8 @@
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
     "tests/pages-fleet-blocks.spec.ts": 25.0,
-    "tests/sidebar-tabs.spec.ts": 95.0
+    "tests/sidebar-tabs.spec.ts": 95.0,
+    "tests/chief-failed-notice.spec.ts": 25.0
   },
   "legs": {
     "1": [
@@ -243,7 +244,8 @@
       "tests/tail-clamp.spec.ts",
       "tests/team-pages.spec.ts",
       "tests/title-room.spec.ts",
-      "tests/waiting-composer.spec.ts"
+      "tests/waiting-composer.spec.ts",
+      "tests/chief-failed-notice.spec.ts"
     ],
     "3": [
       "tests/agent-chat-markdown.spec.ts",

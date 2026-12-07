@@ -35,6 +35,10 @@ type chiefTurnUsage struct {
 	trigger chiefusage.Trigger
 	usage   *agents.TurnUsage
 	start   time.Time
+	// began is when the turn began on the server's clock (Server.now), the
+	// clock an outcome's outcome_at is written on: what a recovery compares
+	// (outcomeChiefRecovered).
+	began time.Time
 	// session and model: the turn's chat session (0: none stored) and the
 	// model it runs on (beginChiefTurnUsage).
 	session int64
@@ -56,7 +60,7 @@ func (s *Server) beginChiefTurnUsage(ctx context.Context, a agents.Agent, sessio
 	if s.ext.ChiefUsage == nil || !s.isChiefAgent(ctx, a) {
 		return ctx, nil
 	}
-	u := &chiefTurnUsage{s: s, chief: a, trigger: chiefusage.TriggerFrom(ctx), start: time.Now(), model: chiefTurnModel(a, agents.ChatSession{})}
+	u := &chiefTurnUsage{s: s, chief: a, trigger: chiefusage.TriggerFrom(ctx), start: time.Now(), began: s.now(), model: chiefTurnModel(a, agents.ChatSession{})}
 	if st, ok := s.sessionRuntimeStore(); ok && sessionKey != "" {
 		if sess, err := st.SessionByKey(ctx, a.ID, sessionKey); err == nil {
 			u.session, u.model = sess.ID, chiefTurnModel(a, sess)
@@ -101,9 +105,18 @@ func (u *chiefTurnUsage) observe(emit agents.StreamEmit) agents.StreamEmit {
 // finish records the turn, which ended with err (nil for an answer). A turn
 // the runtime refused as busy (another holds the session) ran nothing and is
 // not recorded: the wait sends it again, and that send is the turn.
+//
+// 🔴 AN ANSWER IS ALSO THE CHIEF'S RECOVERY (outcomeChiefRecovered): this is
+// the one recorder every door's chief turn passes — the stall check and the
+// machine door included, which never reach chatTurn's outcome bracket — so a
+// failed-turn notice left by an earlier failure is cleared here by the first
+// turn that began after it and answered, from whichever door.
 func (u *chiefTurnUsage) finish(ctx context.Context, err error) {
 	if _, busy := agentgateway.TurnInFlight(err); busy {
 		return
+	}
+	if err == nil {
+		u.s.outcomeChiefRecovered(ctx, u.chief, u.began)
 	}
 	in, out, read, create, known := u.usage.Snapshot()
 	fill, _ := u.usage.Context()

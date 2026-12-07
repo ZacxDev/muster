@@ -83,6 +83,14 @@ type AgentCardView struct {
 	// above the transcript and a marker on the sidebar row (agent_outcome.go).
 	Outcome       string
 	OutcomeReason string
+	// OutcomeAt is when the outcome last changed, in microseconds since the
+	// epoch (0: never): the key the chief's failed-turn × posts back, so it
+	// dismisses only the failure it was drawn for.
+	OutcomeAt int64
+	// OutcomeDismissed: the owner dismissed the failure shown now (migration
+	// 0219), so neither the notice, the badge nor the sidebar marker is drawn.
+	// A newer failure clears it.
+	OutcomeDismissed bool
 	// Namespace is the agent's stored namespace, used only to spell the log command
 	// in the failed-kickoff remedy.
 	Namespace string
