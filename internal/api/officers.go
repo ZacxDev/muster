@@ -2225,6 +2225,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// officer_ask_person's.
 		To              string          `json:"to"`
 		Question        string          `json:"question"`
+		Headline        string          `json:"headline"`
 		Options         []string        `json:"options"`
 		Multi           bool            `json:"multi"`
 		ImageIDs        []string        `json:"image_ids"`
@@ -2460,7 +2461,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := needItem(); bad != "" {
 			return bad, true
 		}
-		ask := officers.Ask{To: in.To, Question: in.Question, Options: in.Options, Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
+		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
 		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask), true
 	case officers.ToolReleaseEvaluation:
 		post, perr := officers.ParseCaptainPost([]byte(orEmptyJSON(arguments)))

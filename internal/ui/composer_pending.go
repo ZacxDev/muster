@@ -869,7 +869,7 @@ var mirrorComposerJS = `
     // From here on a failure of THIS handler leaves the event alone, and the
     // browser submits the form itself.
     if (input.disabled) { e.preventDefault(); return; }
-    var att = window.musterAttach;
+    var att = form.musterAttach;
     if (att && att.pending()) { e.preventDefault(); say(att.pendingMessage); return; }
     if (!input.value.trim() && !(att && att.count())) { e.preventDefault(); say(form.getAttribute('data-empty')); focusBox(); return; }
     if (typeof fetch !== 'function' || typeof URLSearchParams !== 'function' || typeof Promise !== 'function') return;

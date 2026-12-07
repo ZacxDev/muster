@@ -64,7 +64,6 @@ import (
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/stepup"
-	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/web"
 )
@@ -1930,16 +1929,12 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			// Each recipient decides on its own copy (a declared
 			// RouterNotification, so the push-title ledgers see it).
 			var m RouterNotification = n
-			if m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to) {
-				m.Title, m.TitleKeep = m.CodenameTitle, m.CodenameKeep
-			}
 			// The team's prefix goes on whichever title that member's switch
 			// picked (the same as prefixing both), and before the title rule.
-			// A withdrawal has no title, and gets none.
-			if m.Title != "" {
-				m.Title = prefix + m.Title
-			}
-			m.Title = textplain.TitleKeeping(m.Title, m.TitleKeep)
+			// A withdrawal has no title, and gets none. pushTitleFor is the
+			// one rule (ask_headline.go): an ask's sender line on the Asks
+			// card and its page is this same title.
+			m.Title = pushTitleFor(m, m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to), prefix)
 			// drop is this recipient's reason for getting nothing from
 			// muster's own push ("" when it was delivered, or not ours to
 			// send); it is logged only if the router does not take it either.

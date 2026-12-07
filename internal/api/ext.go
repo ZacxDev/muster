@@ -379,6 +379,13 @@ type Extensions struct {
 	// read. nil: no set is ever generated and the routes answer 404. Its Off
 	// (MUSTER_SUGGEST=off) keeps the routes and generates nothing.
 	Suggest *suggest.Engine
+	// AskHeadlines is AN ASK'S HEADLINE SUMMARY (suggest.Headliner;
+	// ask_headline.go): the one-line summary muster makes of a question whose
+	// asker gave no headline, on the owner's OpenRouter key and only for an
+	// owner who turned suggested replies on. nil: none is ever made, and an
+	// ask with no headline shows its question's first sentence. Its Off
+	// (MUSTER_ASK_HEADLINES=off) is the kill switch.
+	AskHeadlines *suggest.Headliner
 
 	// ChiefPrefs is each user's chief on/off toggle (internal/chiefpref,
 	// migration 0060; chief_toggle.go). nil (no database): no user has a

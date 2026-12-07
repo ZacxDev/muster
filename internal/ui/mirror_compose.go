@@ -458,7 +458,7 @@ func mirrorComposer(v ComposerView) g.Node {
 		// The `/` and `:` menu: over the composer, never over its input.
 		composerMenuBox(menu),
 		// The attachments' chips (attach.go): above the input, hidden while empty.
-		attachBox(upload),
+		attachBox(composerAttach, upload),
 		Form(
 			ID("mv-form"),
 			// 🔴 method + action: without the script this is still a form the
@@ -507,7 +507,7 @@ func mirrorComposer(v ComposerView) g.Node {
 				g.If(v.Chief != nil, viewChiefToggle(v.Chief)),
 				// The paperclip: a button of the row, never inside the box
 				// (attach.go), shown collapsed and open alike.
-				attachControlOrOff(upload, uploadOff),
+				attachControlOrOff(composerAttach, upload, uploadOff),
 				// One row: the box, between the paperclip and the mic — and,
 				// while recording, the waveform in its place (dictate.go).
 				g.If(!twoRows, box),
@@ -553,7 +553,7 @@ func mirrorComposer(v ComposerView) g.Node {
 		g.If(v.Queue != nil && !off, sendQueueScript()),
 		g.If(v.Queue != nil && !off, sendMenuScript()),
 		dictateScript(dictate),
-		attachScript(upload),
+		attachScript(composerAttach, upload),
 		composerMenuScript(menu),
 		g.If(suggest != "", suggestRowScript()),
 		g.If(v.Chief != nil, viewChiefScript()),

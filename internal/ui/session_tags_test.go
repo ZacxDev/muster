@@ -229,7 +229,7 @@ func TestEveryWriterOfTheBoxReveals(t *testing.T) {
 		// The insert, and the row's × (which only focuses the box).
 		"the suggested replies (suggest_row.go)":  {renderString(t, suggestRowScript()), 2},
 		"the send queue's kept edit (send_queue)": {renderString(t, sendQueueScript()), 1},
-		"an attached file (attach.go)":            {renderString(t, attachScript(UploadPath)), 1},
+		"an attached file (attach.go)":            {renderString(t, attachScript(composerAttach, UploadPath)), 1},
 	} {
 		if n := strings.Count(c.src, call); n != c.writes {
 			t.Errorf("%s calls the reveal %d time(s), want %d", name, n, c.writes)

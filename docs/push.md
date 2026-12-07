@@ -396,12 +396,26 @@ as **payload v2**:
 ```
 
 - `title` and `body` are the browser notification's own lines. For most
-  events that is WHO and WHERE, a waiting session included; an ask's and a held
+  events that is WHO and WHERE, a waiting session included; a held
   question's lines carry the question and its options (operator decision "Full
   text always", [attention.md](attention.md#what-is-in-it)). They are cut to
   100 and 200 characters — the Android app's own limits, so it cuts nothing
   more — and never in the middle of a character a reader sees as one (an
   accent, an emoji, a flag).
+- An attention **ask**'s `title` is who asks (`<who> asks`: the same words its
+  Asks card and its page lead with, [attention.md](attention.md#the-sender-line)),
+  and its `body` is, one line each: its **headline**
+  ([attention.md](attention.md#the-headline); `Summary: …` when it is muster's
+  summary rather than the asker's words), its options (`Options: a · b`),
+  then the question itself — only when it says more than the headline — cut
+  to what is left of the 200 characters. Payload v2 has no separate
+  expanded-text field, and none was added: the app already draws the whole
+  body with `BigTextStyle` (muster-android #16), so the collapsed
+  notification shows the headline and the expanded one shows the options and
+  as much of the question as fits. Secrets are redacted before the headline
+  is cut. When muster's summary arrives after the first push, the ask is
+  pushed again under the same tag with `"update": true` (below), once,
+  together with any suggested replies: no second alert.
 - `url` is always a path on muster, never another origin's address: an
   agent's link to an allowed external host is sent as muster's own
   `/notify/open?to=<address>` ([above](#an-agent-notifies-you)). The browser's

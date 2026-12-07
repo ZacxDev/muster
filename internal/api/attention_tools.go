@@ -289,6 +289,13 @@ func (s *Server) mirrorAttentionInstructionFor(openCode bool) string {
 	return mirrorAttentionInstructionFor(openCode, s.askUploadsOff() == "")
 }
 
+// askHeadlineProp is the `headline` argument of every muster ask tool
+// (attention_ask, officer_ask_person): one line that says what the question
+// needs, drawn above its options on the owner's card and phone. Required in
+// the schema; a call without one is accepted (ask_headline.go falls back).
+var askHeadlineProp = map[string]any{"type": "string", "maxLength": attention.MaxHeadlineRunes,
+	"description": "ONE plain line, at most 80 characters, saying what you need decided or provided (e.g. \"Deploy the importer tonight or Monday?\"). Shown in bold above your options on your owner's card and as the first line of their phone notification; the full question is one tap away. No markdown."}
+
 // attentionToolDefs are the all-agents attention tools; files: attention_ask
 // offers its attachment arguments (uploads are on). Their descriptions name
 // no runtime's verb: how a caller uploads is its own paragraph's to say.
@@ -302,6 +309,7 @@ func attentionToolDefs(files bool) []agents.ToolDef {
 				"a mirrored Claude Code session gets it ONLY through attention_wait, so it must call attention_wait with the id." + attentionToolNote,
 			Parameters: objSchema(map[string]any{
 				"question": strProp("The question, self-contained: your owner may read it on a lock screen without context."),
+				"headline": askHeadlineProp,
 				"options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": attention.MaxOptions,
 					"description": "Optional answers to offer as buttons, e.g. [\"deploy now\", \"wait until Monday\"]."},
 				"multi": map[string]any{"type": "boolean",
@@ -315,7 +323,7 @@ func attentionToolDefs(files bool) []agents.ToolDef {
 						"At most " + strconv.Itoa(askattach.MaxCount) + ", " + strconv.FormatInt(askattach.MaxBytes>>20, 10) + " MiB each: PNG, JPEG, GIF, WebP, PDF, text, XML/SVG or ZIP; no hidden file."},
 				"attachment_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": askattach.MaxCount,
 					"description": "Optional: ids of files already uploaded for this ask, when your instructions say how to upload one."},
-			}, "question")},
+			}, "question", "headline")},
 		{Type: "function", Name: attentionWaitTool,
 			Description: "Wait for the answer to one of your asks. Returns as soon as it is answered (status \"answered\" with the answer), " +
 				"answered in the session (status \"answered_in_session\": " + answeredInSessionNote + "), " +
@@ -567,6 +575,7 @@ func (s *Server) dispatchCallerTool(ctx context.Context, c toolCaller, name, arg
 func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments string) string {
 	var in struct {
 		Question       string   `json:"question"`
+		Headline       string   `json:"headline"`
 		Options        []string `json:"options"`
 		Multi          bool     `json:"multi"`
 		TimeoutSeconds int      `json:"timeout_seconds"`
@@ -575,7 +584,7 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 		AttachmentIDs  []string `json:"attachment_ids"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {question, options?, multi?, timeout_seconds?, context?, attachments?, attachment_ids?}")
+		return toolErr("arguments are {question, headline, options?, multi?, timeout_seconds?, context?, attachments?, attachment_ids?}")
 	}
 	// Paths reaching muster itself: it cannot read the caller's files
 	// (ask_media.go, askPathsRefusal).
@@ -593,7 +602,11 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	if c.agent != nil {
 		about = s.chiefAskSubject(ctx, *c.agent)
 	}
-	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: in.Question, Options: in.Options, Multi: in.Multi,
+	// The headline is REQUIRED in the schema, and a call without one is
+	// still filed (ask_headline.go: the question's first sentence, then
+	// muster's summary, stand in): a missing headline never costs the
+	// asker its question.
+	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi,
 		Timeout: time.Duration(in.TimeoutSeconds) * time.Second, SubjectKey: about,
 		Attachments: files, Why: s.askWhyFor(ctx, c, in.Context)})
 	switch {
