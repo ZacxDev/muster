@@ -246,6 +246,16 @@ type AgentDetailView struct {
 	// DictateOff: the server has no dictation, so the chat form draws the
 	// muted mic linking to its Features ⓘ sheet (dictateOffControl) instead.
 	DictateOff bool
+	// Upload is where the chat form's paperclip posts a file (UploadPath), or
+	// "" for none; UploadOff draws the muted paperclip in its place (the
+	// feature is off on this server). attach.go, on the chat form's own
+	// elements (chatAttach). 🔴 internal/api sets them on the CHIEF's chat
+	// only, and only for the chief's own owner (chiefAttach): nobody else's
+	// chat with it — a team's members', anyone's on another agent — draws a
+	// paperclip. That owner-only paperclip is a deliberate departure from an
+	// agent's composer; what a sent line carries is the same as there.
+	Upload    string
+	UploadOff bool
 	// FocusHistory is the agent's focus history, the newest page
 	// (FocusHistoryPath); "" = no focus store, and no header control for it.
 	FocusHistory string
@@ -1171,6 +1181,15 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// an overgrown column carry the composer down under it. (The asks block
 		// that grew the column is gone: the asks are a badge in the header.)
 		Class("flex flex-1 flex-col gap-2 min-h-0"+classIf(withSwitcher, " relative "+switcherRoom(false))),
+		// 🔴 AND THE ROOM IS MARKED, SO THE BAR STEPS ASIDE FOR THE KEYBOARD
+		// (switcherRoomPane): while <html data-keyboard> is set the bar is
+		// hidden and this padding given back. Unmarked, the bar stayed over a
+		// keyboard that resizes the page (the Android shell): the column's floor
+		// (the header, the transcript's 7.5rem, a composer grown to its cap)
+		// outgrew the shortened page, the composer was pushed down into this
+		// room, and the bar — absolute, painted after it — covered its foot and
+		// Send (an operator report, on the chief's chat).
+		g.If(withSwitcher, switcherRoomMarkPane()),
 		// 🔴 THE DRAWER IS OMITTED ON THE PANEL SURFACE AND THAT IS NOT A TIDY-UP.
 		// sessionDrawer is `fixed inset-y-0 right-0`, and ChiefPanel's
 		// `translate-x-full` makes the panel the containing block for every fixed
@@ -1349,8 +1368,15 @@ func agentChatPane(v AgentDetailView) g.Node {
 				g.If(v.SendNoticeOK, g.Attr("data-ok", "")),
 				Class("pb-2 text-xs break-words "+chatNoteTone(v.SendNoticeOK)), g.Text(v.SendNotice))),
 			dictateNote(v.Dictate, "chat-dictate-note", "pb-2"),
+			// The attachments' status line and chips (attach.go), above the
+			// row; hidden while empty.
+			attachNote(chatAttach, v.Upload),
+			attachBox(chatAttach, v.Upload),
 			Div(
 				Class("flex w-full items-end gap-2"),
+				// The paperclip: the row's first control, as on a Terminal
+				// view's one-row composer ("[📎][box][🎤][Send]").
+				attachControlOrOff(chatAttach, v.Upload, v.UploadOff),
 				// The SAME look as every other message box (composerInputClass,
 				// composerSendIconClass): a 16px input — iOS zooms the page on focusing
 				// a smaller one, and this one was 14px — and 44px targets; Send is
@@ -1411,6 +1437,9 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// which renders this pane into another page — gets it too. It is built
 		// to run again on every swap (dictate.go).
 		dictateScript(v.Dictate),
+		// The paperclip's script travels with the pane too (the chief panel):
+		// it binds once per #chat-form, so a swapped-in form is bound again.
+		attachScript(chatAttach, v.Upload),
 		// The live stream's tool-call grouping (tool_groups.go): with the pane, so
 		// the chief panel's copy of it groups too.
 		toolGroupScript(),
@@ -3256,10 +3285,23 @@ func agentChatScript(name string) g.Node {
   // the form itself (POST, a redirect back here): the same turn, by the door
   // that needs no socket. The form's nonce is renewed after a socket send, so
   // that message and the next are never taken for one.
-  function nativeSend() {
+  //
+  // composed, when given, is the message with its attachment lines
+  // (attach.go): it is posted in a hidden field of the box's name, and the box
+  // keeps only what was typed — its draft too — so the signed link is never
+  // put where it is seen.
+  function nativeSend(composed) {
     // The draft (composer_draft.go) is cleared by the page this comes back to,
     // if it says the message went.
     if (window.musterDraft) window.musterDraft.pending(input);
+    if (composed != null) {
+      var h = document.createElement('input');
+      h.type = 'hidden';
+      h.name = input.getAttribute('name') || 'text';
+      h.value = composed;
+      input.removeAttribute('name');
+      form.appendChild(h);
+    }
     HTMLFormElement.prototype.submit.call(form);
   }
   function renewNonce() {
@@ -3275,10 +3317,21 @@ func agentChatScript(name string) g.Node {
   // sentBubble draws the owner's own message the moment it is sent, as plain
   // text (its line breaks kept), and queues it for the server's 'sent' echo,
   // which replaces the text with the message's rendered html.
-  function sentBubble(t) {
+  //
+  // chips are the transcript's chips (attach.go's uploadReply.Chip, the
+  // server's own markup) of the attachments sent with it, drawn under the
+  // text in place of their lines, as the echo that replaces it will.
+  function sentBubble(t, chips) {
     var ub = bubble('user');
     ub.classList.add('whitespace-pre-wrap');
     ub.textContent = t;
+    if (chips && chips.length) {
+      var row = document.createElement('div');
+      row.setAttribute('data-attachments', '');
+      row.className = 'my-1 flex flex-wrap gap-2';
+      row.innerHTML = chips.join('');
+      ub.appendChild(row);
+    }
     pendingSent.push(ub);
     // Its time, under it (chat_time.go), until the refetch draws the stored
     // row's own.
@@ -3286,12 +3339,21 @@ func agentChatScript(name string) g.Node {
     return ub;
   }
   function send() {
-    var t = input.value.trim();
+    // The chief's paperclip (attach.go): a Send while a file is still
+    // uploading waits, and the message is the text, then a line per
+    // attachment — composed once, here, and that one text is what goes.
+    var att = form.musterAttach;
+    if (att && att.pending()) { att.say(att.pendingMessage); return; }
+    var typed = input.value.trim();
+    var t = att ? att.compose(typed) : typed;
     if (!t) return;
-    if (!ws || ws.readyState !== 1 || silent()) { nativeSend(); return; }
-    sentBubble(t);
+    if (!ws || ws.readyState !== 1 || silent()) { nativeSend(t !== typed ? t : null); return; }
+    var chips = att ? att.chips() : null;
+    sentBubble(typed, chips);
     forceScroll(); // his own send always brings the latest into view
     ws.send(JSON.stringify({ type: 'message', text: t }));
+    // Sent with the message: off the composer (one attached meanwhile stays).
+    if (att) att.sent();
     try { window.cgTrack('chat.sent', { agent: (form.getAttribute('data-agent') || '') }); } catch (e) {}
     input.value = '';
     if (window.musterComposerFit) window.musterComposerFit(input);

@@ -703,6 +703,16 @@ export const chatTimePort = port + 770;
 // back — its own server (mirror plugin on), a Claude Code window and a shell
 // one. +775: clear of the blocks above.
 export const termBackPort = port + 775;
+// tests/chief-chat-attach.spec.ts: attaching a file in the chief's chat — its
+// own e2eterm server with an upload store (+840), the fake chief runtime its
+// turns go to (+841) and its fake S3 (+842): clear of the blocks above.
+export const chiefAttachPort = port + 840;
+export const chiefAttachFakePort = port + 841;
+export const chiefAttachS3Port = port + 842;
+// tests/chat-keyboard-bar.spec.ts: the recent-sessions strip steps aside for
+// the keyboard on every chat screen — its own mirror rig's server. +788: clear
+// of the blocks above (and of the next free offsets a parallel spec would take).
+export const chatKeyboardBarPort = port + 788;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;
