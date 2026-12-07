@@ -159,6 +159,9 @@ func (s *Server) writeChiefPanelBodyWith(ctx context.Context, w http.ResponseWri
 	// The chat bar (chief_chats.go): the panel is the chief's by construction.
 	chat.ChiefChat = s.chiefChatBarFor(ctx, a, active)
 	chat.ChiefChat.SessionsFailed = listErr != nil
+	// The panel's message box has the paperclip too: the owner's only
+	// (chief_attach.go).
+	chat.Upload, chat.UploadOff = s.chiefAttach(ctx, a)
 	chat.FocusComposer = focus
 	write(ui.ChiefPanelView{
 		Configured: true,
