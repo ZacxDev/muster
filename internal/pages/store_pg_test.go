@@ -295,9 +295,9 @@ func TestResponsesNeedALiveLinkAndStopAtTheCaps(t *testing.T) {
 
 // TestTheOwnersOwnResponses: the owner's own response (AddOwnerResponse) is
 // recorded with no link and by_owner; NO link cap applies to it (the caps are
-// lowered to 2 responses, 1 file and 64 bytes here: the owner records 4
-// responses, 2 files and past the bytes, while the link beside it is still
-// refused at each of its own); another owner's page reads as missing and
+// lowered to 2 responses, 1 file and 64 bytes here: the owner records 5
+// responses, 3 submits and 2 files, and past the bytes, while the link beside
+// it is still refused at its 3rd response); another owner's page reads as missing and
 // records nothing; a page whose delete has begun takes none; and a link's
 // response beside it still names its link and is not the owner's.
 func TestTheOwnersOwnResponses(t *testing.T) {
@@ -342,11 +342,11 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 	long := []byte(`{"answer":"` + strings.Repeat("y", 26) + `"}`)
 	for i := 3; i <= 4; i++ {
 		if _, err := s.AddOwnerResponse(two, p.ID, 1, "q1", KindSubmit, long, ""); err != nil {
-			t.Errorf("the owner's response %d, past a link's 2 and its 64 bytes: %v", i, err)
+			t.Errorf("the owner's response %d, past a link's 2 and its 64 bytes: %v", i+1, err)
 		}
 	}
-	// The link keeps every cap: its second submit fits the 64 bytes and the
-	// 2 responses, its third is refused; a file past its bytes is refused too.
+	// The link keeps its caps: its second submit fits the 64 bytes and the 2
+	// responses, its third is refused.
 	if _, err := s.AddResponse(two, l, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); err != nil {
 		t.Errorf("the link's own second response: %v", err)
 	}
@@ -354,8 +354,8 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 		t.Errorf("the link's third response past MaxResponsesPerLink (2): %v", err)
 	}
 	rs, err := s.Responses(two, p.ID, 0, 10)
-	if err != nil || len(rs) != 6 {
-		t.Fatalf("responses: %d %+v %v; want 6 (the link's 2, the owner's 4)", len(rs), rs, err)
+	if err != nil || len(rs) != 7 {
+		t.Fatalf("responses: %d %+v %v; want 7 (the link's 2, the owner's 5)", len(rs), rs, err)
 	}
 	owners := 0
 	for _, r := range rs {
@@ -366,8 +366,8 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 			owners++
 		}
 	}
-	if owners != 4 {
-		t.Errorf("%d owner responses, want 4", owners)
+	if owners != 5 {
+		t.Errorf("%d owner responses, want 5", owners)
 	}
 	// Another owner: missing, nothing recorded.
 	if _, err := s.AddOwnerResponse(three, p.ID, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); !errors.Is(err, ErrNotFound) {
