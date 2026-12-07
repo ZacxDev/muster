@@ -695,6 +695,12 @@ export const pagesDisplayConnectPort = port + 676;
 // listener). +765: clear of the blocks above.
 export const pagesFleetPort = port + 765;
 export const pagesFleetConnectPort = port + 766;
+// tests/chief-chat-attach.spec.ts: attaching a file in the chief's chat — its
+// own e2eterm server with an upload store (+840), the fake chief runtime its
+// turns go to (+841) and its fake S3 (+842): clear of the blocks above.
+export const chiefAttachPort = port + 840;
+export const chiefAttachFakePort = port + 841;
+export const chiefAttachS3Port = port + 842;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;

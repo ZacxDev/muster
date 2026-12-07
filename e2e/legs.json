@@ -158,6 +158,7 @@
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
     "tests/pages-fleet-blocks.spec.ts": 25.0,
+    "tests/chief-chat-attach.spec.ts": 30.0,
     "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
@@ -212,6 +213,7 @@
       "tests/badge.spec.ts",
       "tests/board-first-paint.spec.ts",
       "tests/byo-credentials.spec.ts",
+      "tests/chief-chat-attach.spec.ts",
       "tests/chief-fold-in.spec.ts",
       "tests/chief-succession.spec.ts",
       "tests/composer-menu.spec.ts",

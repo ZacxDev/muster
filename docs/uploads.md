@@ -1,7 +1,8 @@
 # File attachments
 
-The composer on a mirrored window's Rendered and Terminal views, and on a
-dispatched agent's Terminal view, can attach files: tap the paperclip, paste an
+The composer on a mirrored window's Rendered and Terminal views, on a
+dispatched agent's Terminal view, and in your chief's chat
+([below](#the-chiefs-chat)) can attach files: tap the paperclip, paste an
 image, or drop a file on the composer. The file is uploaded at once and shows
 above the input as a chip (a thumbnail for an image, an icon for anything else,
 its name and size). × takes it off again and ends its link.
@@ -225,8 +226,45 @@ post goes out. Expiry does not change what is approved: the approval binds
 the media's SHA-256s, and the plugin uploads its own bytes at its check, which
 must hash to them. It only removes the owner's thumbnails.
 
+## The chief's chat
+
+Your chief's chat, on its page and in its panel, has the same paperclip: the
+same button, the same upload route and store, the same limits, chips, × and
+refusal messages. Its Send adds the same line to the message, so the chief
+gets a file exactly as an agent does: a short-lived signed link on muster's
+public URL, which it downloads with the `curl` the line spells out.
+
+Where the chief runs decides only how it reaches that URL:
+
+| The chief runs | How it fetches the file |
+|---|---|
+| in a pod (Kubernetes) | over public HTTPS (443), the egress its NetworkPolicy allows, as a dispatched agent's pod does. It works when `MUSTER_PUBLIC_URL` resolves to a public address; one that resolves to a private address is outside that policy, for the chief and agents alike. |
+| in the Compose add-on's container | over the network its container is on, which is not confined: it needs to reach `MUSTER_PUBLIC_URL` from that container. |
+| on one of your machines | its chat is that window's Rendered view, whose composer already had the paperclip; the machine fetches the link as any of your sessions there does. |
+
+Only the chief's **owner** gets the paperclip, and the chief's send doors (its
+chat's socket, the chat form's post, and the chief mode of a session's view)
+refuse a message carrying an attachment line unless:
+
+- the sender is the chief's own owner: a person's own chief, typed by that
+  person. A team's chief has no paperclip, and a member's message carrying a
+  line is refused ("Only the chief's owner can attach files to its chat, so
+  nothing was sent.");
+- every upload the message names is the sender's own and not revoked. A line
+  copied from someone else's message, or one whose file was taken off with ×,
+  is refused ("That attachment is not one of your files, so nothing was sent.
+  Attach it again with the paperclip.").
+
+A guest account reaches none of these routes. The file itself is served to
+people only through its owner's session (thumbnails, Open), as for every
+upload; the signed link in the message is what the chief uses.
+
+A message the chief's chat gives back to the box unsent (the chief stayed
+busy) comes back without its attachment lines: the box never shows a signed
+link. Attach the files again.
+
 ## Not done
 
-- The agent chat page's own message form (and the chief panel's) has no
-  paperclip; attach from the agent's Terminal view.
+- A dispatched agent's chat page (not the chief's) has no paperclip; attach
+  from the agent's Terminal view.
 - Thumbnails are the original image scaled by the browser, not a resized copy.
