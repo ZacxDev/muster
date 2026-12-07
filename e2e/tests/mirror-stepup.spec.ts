@@ -698,7 +698,7 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     await page.fill('#term-confirm-password', adminPW);
     await page.locator('#term-confirm-submit').tap();
     await expect(dialog(page)).toBeHidden();
-    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 twenty minutes in\n%9 past the window\n');
+    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 fifty minutes in\n%9 past the window\n');
     await expect(v.input).toHaveValue('');
     expect(v.sends).toEqual([403, 204]);
   });
