@@ -701,6 +701,10 @@ export const pagesFleetConnectPort = port + 766;
 export const chiefAttachPort = port + 840;
 export const chiefAttachFakePort = port + 841;
 export const chiefAttachS3Port = port + 842;
+// tests/chat-keyboard-bar.spec.ts: the recent-sessions strip steps aside for
+// the keyboard on every chat screen — its own mirror rig's server. +788: clear
+// of the blocks above (and of the next free offsets a parallel spec would take).
+export const chatKeyboardBarPort = port + 788;
 // tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
 // its own mirror server (+660: clear of the blocks above).
 export const hostJoinPort = port + 660;

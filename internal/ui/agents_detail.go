@@ -1173,6 +1173,15 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// an overgrown column carry the composer down under it. (The asks block
 		// that grew the column is gone: the asks are a badge in the header.)
 		Class("flex flex-1 flex-col gap-2 min-h-0"+classIf(withSwitcher, " relative "+switcherRoom(false))),
+		// 🔴 AND THE ROOM IS MARKED, SO THE BAR STEPS ASIDE FOR THE KEYBOARD
+		// (switcherRoomPane): while <html data-keyboard> is set the bar is
+		// hidden and this padding given back. Unmarked, the bar stayed over a
+		// keyboard that resizes the page (the Android shell): the column's floor
+		// (the header, the transcript's 7.5rem, a composer grown to its cap)
+		// outgrew the shortened page, the composer was pushed down into this
+		// room, and the bar — absolute, painted after it — covered its foot and
+		// Send (an operator report, on the chief's chat).
+		g.If(withSwitcher, switcherRoomMarkPane()),
 		// 🔴 THE DRAWER IS OMITTED ON THE PANEL SURFACE AND THAT IS NOT A TIDY-UP.
 		// sessionDrawer is `fixed inset-y-0 right-0`, and ChiefPanel's
 		// `translate-x-full` makes the panel the containing block for every fixed
