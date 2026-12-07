@@ -57,7 +57,7 @@ type Store interface {
 	ClearFailedBefore(ctx context.Context, id int64, started time.Time) (bool, error)
 	// Dismiss records now as the owner's dismissal of the agent's failure when
 	// — and only when — it is still failed at seen, the outcome_at the
-	// dismissing page showed (migration 0219). Fail clears the mark, so a new
+	// dismissing page showed (migration 0220). Fail clears the mark, so a new
 	// failure is shown again.
 	Dismiss(ctx context.Context, id int64, seen, now time.Time) (bool, error)
 }

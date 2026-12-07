@@ -88,7 +88,7 @@ type AgentCardView struct {
 	// dismisses only the failure it was drawn for.
 	OutcomeAt int64
 	// OutcomeDismissed: the owner dismissed the failure shown now (migration
-	// 0219), so neither the notice, the badge nor the sidebar marker is drawn.
+	// 0220), so neither the notice, the badge nor the sidebar marker is drawn.
 	// A newer failure clears it.
 	OutcomeDismissed bool
 	// Namespace is the agent's stored namespace, used only to spell the log command
