@@ -1248,7 +1248,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 				envChiefSessionsOpenRouter)
 		}
 		if err := srv.EnableChiefSessionsLLM(api.ChiefSessionsLLM{Key: cs.Key, DailyUSD: cs.DailyUSD, SessionUSD: cs.SessionUSD,
-			Store: chiefusage.NewPG(a.pool)}); err != nil {
+			Store: chiefusage.NewPG(a.pool), FallbackModel: cs.FallbackModel}); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("%s=1: %w", envChiefSessionsOpenRouter, err)
 		}

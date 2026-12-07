@@ -175,6 +175,11 @@ func (s *Server) hostChiefTurn(ctx context.Context, chief agents.Agent, text str
 	}
 	err = s.ext.Mirror.PasteWindow(stepup.WithAuthTime(pctx, s.stepUpNow()), rec.Host, mirror.AgentSpawnSession, rec.Window, text,
 		mirror.PasteClaude, mirror.ForDispatch(rec.SpawnID))
+	if err == nil || errors.Is(err, mirror.ErrPasteUnconfirmed) {
+		// What a usage limit may refuse: carried once if it does
+		// (chief_limit_host.go).
+		s.noteHostChiefPaste(pctx, owner, rec.Host, mirror.AgentSpawnSession, rec.Window, text)
+	}
 	if errors.Is(err, mirror.ErrBadPaste) {
 		return fmt.Errorf("%w: %v", errHostChiefTurnRefused, err)
 	}
@@ -416,6 +421,9 @@ func (s *Server) reconcileHostChief(ctx context.Context, owner int64) string {
 			o.streak = 0
 		}
 		s.hostChief.mu.Unlock()
+		// Its window's latest turn hit the Claude usage limit: move it to
+		// another account (chief_limit_host.go), once per limit record.
+		s.checkHostChiefLimit(pctx, owner, rec)
 		s.retryHostChiefTurns(pctx, owner, rec)
 		return hostChiefUp
 	}

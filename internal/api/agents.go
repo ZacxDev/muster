@@ -2425,7 +2425,23 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	// waits for that turn and sends again, rather than failing (chat_busy.go).
 	// On a team agent, the runtime is told who typed (teamTurnHeader): its one
 	// shared room has several people in it. In memory only, like the view's.
-	reply, err := s.chatTurnWhenFree(ctx, a, session.SessionKey, s.teamTurnHeader(ctx, a, typedBy)+viewChiefTurnText(about, text), collect)
+	sent := s.teamTurnHeader(ctx, a, typedBy) + viewChiefTurnText(about, text)
+	reply, err := s.chatTurnWhenFree(ctx, a, session.SessionKey, sent, collect)
+	// 🔴 THE CHIEF AT ITS CLAUDE ACCOUNT'S LIMIT (chief_limit.go): moved to
+	// another account and the SAME text sent again once, or answered with the
+	// limit card. Only the chief, only a chat on a Claude account (an
+	// OpenRouter chat's failure is not a Claude limit), only the usage limit.
+	var lead []agents.TurnPart
+	if err != nil && session.Runtime != agents.SessionRuntimeOpencode && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
+		out := s.recoverChiefLimit(ctx, a, err, func(ctx context.Context, next agents.Agent) (string, error) {
+			return s.chatTurnWhenFree(ctx, next, session.SessionKey, sent, collect)
+		})
+		if out.final {
+			s.markAgentIdle(a.Name)
+			return out.lead, nil
+		}
+		lead, reply, err = out.lead, out.reply, out.err
+	}
 	// The turn ended (reply or error): drop the live phase. The entry lingers
 	// as "recently active" until activeAgentWindow lapses.
 	s.markAgentIdle(a.Name)
@@ -2441,6 +2457,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	if len(parts) == 0 && reply != "" {
 		parts = []agents.TurnPart{{Kind: "text", Content: reply}} // fallback
 	}
+	parts = append(lead, parts...)
 	// The turn ENDED with a reply: the owner, away from this chat, is told
 	// (chief_reply_push.go) — once per turn, never per streamed part.
 	s.chiefReplied(ctx, a, session, ownerTypedTurn(a, typedBy, about), started, parts)

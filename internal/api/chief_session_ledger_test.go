@@ -98,6 +98,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/chief_chats.go (*Server).handleChiefFreshPrimary → primarySession":    "OWNER (elects the primary first)",
 		"internal/api/chief_chats.go (*Server).handleChiefFreshPrimary → FreshPrimary":      "OWNER (a fresh primary)",
 		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":     "OWNER (elects the primary first, so it is refused as a source)",
+		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":        "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
 
 		// --- not a delivery into a chief's chat
 		"internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → LatestOrCreateSession": "NOT-A-DELIVERY (a new agent's first turn: its first session)",
@@ -165,6 +166,10 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 		// chat writes its handover, so a page on it shows "working…" from the
 		// first moment (chief_continue.go).
 		"internal/api/chief_continue.go (*Server).continueSession → countSessionTurn",
+		// Not a turn door either: the chat a conversation is carried into
+		// (Continue on OpenRouter, Switch back) is working from the tap
+		// (chief_limit.go carryConversation).
+		"internal/api/chief_limit.go (*Server).carryConversation → countSessionTurn",
 	}
 	got := callSites(t, map[string]bool{"countSessionTurn": true, "beginEdge": true, "begin": false})
 	var calls []string

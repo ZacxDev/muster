@@ -412,24 +412,26 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/{id}/sessions":               classParam,
 	"POST /agents/{id}/sessions/{sid}/default": classParam,
 	// The chief's primary and side chats (chief_chats.go): A's chief, A's chat.
-	"POST /agents/{id}/sessions/side":            classParam,
-	"POST /agents/{id}/sessions/fresh-primary":   classParam,
-	"POST /agents/{id}/sessions/{sid}/continue":  classParam,
-	"POST /agents/{id}/sessions/{sid}/archive":   classParam,
-	"POST /agents/{id}/sessions/{sid}/unarchive": classParam,
-	"GET /ui/agents/{name}/chat-context":         classParam,
-	"POST /ui/agents/{name}/chat-presence":       classParam,
-	"POST /agents/{id}/start":                    classParam,
-	"POST /agents/{id}/stop":                     classParam,
-	"POST /connectors/{name}/rotate":             classParam,
-	"POST /tasks/{id}/comments":                  classParam,
-	"POST /tasks/{id}/edit":                      classParam,
-	"POST /tasks/{id}/complete":                  classParam,
-	"POST /tasks/{id}/attachments":               classParam,
-	"POST /tasks/{id}/tags":                      classParam,
-	"POST /ui/connector-grants/{id}/rerun":       classParam,
-	"POST /ui/connector-requests/{id}/approve":   classParam,
-	"POST /ui/connector-requests/{id}/deny":      classParam,
+	"POST /agents/{id}/sessions/side":              classParam,
+	"POST /agents/{id}/sessions/fresh-primary":     classParam,
+	"POST /agents/{id}/sessions/{sid}/continue":    classParam,
+	"POST /agents/{id}/sessions/{sid}/fallback":    classParam,
+	"POST /agents/{id}/sessions/{sid}/switch-back": classParam,
+	"POST /agents/{id}/sessions/{sid}/archive":     classParam,
+	"POST /agents/{id}/sessions/{sid}/unarchive":   classParam,
+	"GET /ui/agents/{name}/chat-context":           classParam,
+	"POST /ui/agents/{name}/chat-presence":         classParam,
+	"POST /agents/{id}/start":                      classParam,
+	"POST /agents/{id}/stop":                       classParam,
+	"POST /connectors/{name}/rotate":               classParam,
+	"POST /tasks/{id}/comments":                    classParam,
+	"POST /tasks/{id}/edit":                        classParam,
+	"POST /tasks/{id}/complete":                    classParam,
+	"POST /tasks/{id}/attachments":                 classParam,
+	"POST /tasks/{id}/tags":                        classParam,
+	"POST /ui/connector-grants/{id}/rerun":         classParam,
+	"POST /ui/connector-requests/{id}/approve":     classParam,
+	"POST /ui/connector-requests/{id}/deny":        classParam,
 	// A failed reference write's Retry and Dismiss (0076): {id} is A's
 	// reference, {wid} A's write on it (fill).
 	"POST /tasks/{id}/ref-writes/{wid}/retry":   classParam,
@@ -2025,7 +2027,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 	// The chief's chats (chief_chats.go): A's CHIEF and its side chat, named
 	// before the generic /agents/{id} below, which names A's worker.
 	case strings.HasSuffix(path, "/sessions/side") || strings.HasSuffix(path, "/sessions/fresh-primary") ||
-		strings.HasSuffix(path, "/sessions/{sid}/continue") ||
+		strings.HasSuffix(path, "/sessions/{sid}/continue") || strings.HasSuffix(path, "/sessions/{sid}/fallback") ||
+		strings.HasSuffix(path, "/sessions/{sid}/switch-back") ||
 		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
 	case path == "/ui/agents/{name}/chat-context" || path == "/ui/agents/{name}/chat-presence":

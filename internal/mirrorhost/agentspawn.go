@@ -237,7 +237,7 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, claudeMCPCredWrapper, "--resume", "respawn-pane", "-k", spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
@@ -307,10 +307,17 @@ func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode b
 		// --mcp-config takes several values: the next word, --session-id,
 		// ends them.
 		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
+		if mcp.cred != "" {
+			argv = []string{shell, "-l", "-c", claudeMCPCredWrapper, shell, promptFile, mcp.secret, mcp.cred, bin}
+		}
 		if mcp.strict {
 			argv = append(argv, spawnMCPStrictFlag)
 		}
-		argv = append(argv, spawnMCPConfigFlag, mcp.config, "--session-id", sid)
+		sessionWord := "--session-id"
+		if mcp.resume {
+			sessionWord = "--resume"
+		}
+		argv = append(argv, spawnMCPConfigFlag, mcp.config, sessionWord, sid)
 	}
 	if skip {
 		argv = append(argv, claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1])
@@ -720,6 +727,13 @@ type spawnAuditRequest struct {
 	Prompt       string    `json:"prompt"`
 	// Clone is muster's clone hint (AgentSpawnReq.Clone), "" for none.
 	Clone string `json:"clone,omitempty"`
+	// Credential: the chief was sent a Claude account token
+	// (AgentSpawnReq.Credential) — that it was, never the token.
+	Credential bool `json:"credential,omitempty"`
+	// Relaunch and Resume: a restart of the chief's window in place
+	// (AgentSpawnReq.Relaunch), resuming that Claude session.
+	Relaunch bool   `json:"relaunch,omitempty"`
+	Resume   string `json:"resume,omitempty"`
 }
 
 // spawnAuditAdmit is the line the rate limit counts: written UNDER the
@@ -1033,7 +1047,9 @@ func newSessionID() string {
 type spawnPlan struct {
 	clone, dir, branch, baseSHA, prompt string
 	// mcpSecret: the MCP secret file beside the prompt file ("" = none).
-	mcpSecret     string
+	mcpSecret string
+	// cred: the chief's credential file beside it ("" = none).
+	cred          string
 	worktreeAdded bool
 	// scratchMade: this spawn made the scratch directory dir (a scratch
 	// spawn's), which undo removes.
@@ -1053,6 +1069,9 @@ func (p *spawnPlan) undo(git string) {
 	}
 	if p.mcpSecret != "" {
 		_ = os.Remove(p.mcpSecret)
+	}
+	if p.cred != "" {
+		_ = os.Remove(p.cred)
 	}
 	if p.session != "" && p.oc != nil {
 		p.oc.removeSession(p.session)
@@ -1149,7 +1168,8 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	f := func(v string) string { return capField(v, auditFieldMax) }
 	line := spawnAuditRequest{At: received, Kind: "request", Dispatch: m.Dispatch, Server: f(sc.Server), Runtime: f(req.Runtime),
 		Repo: f(req.Repo), Base: f(req.Base), Model: f(req.Model), Name: f(req.Name), PromptSHA256: hex.EncodeToString(sum[:]),
-		PromptBytes: len(req.Prompt), Prompt: capField(req.Prompt, mirror.MaxSpawnPrompt), Clone: f(req.Clone)}
+		PromptBytes: len(req.Prompt), Prompt: capField(req.Prompt, mirror.MaxSpawnPrompt), Clone: f(req.Clone),
+		Credential: req.Credential != "", Relaunch: req.Relaunch, Resume: f(req.Resume)}
 	if sc.Log == "" {
 		return w, false, false, refuseSpawn(mirror.SpawnUnavailable, "audit log unwritable")
 	}
@@ -1221,6 +1241,22 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	case !repoAllowed(sc.Repos, req.Repo):
 		return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "repo %s is not on this host's allow-list", req.Repo)
 	}
+	// 🔴 A CREDENTIAL OR A RELAUNCH IS THE CHIEF'S ALONE (its account
+	// failover, mirror.AgentSpawnReq): an agent the chief starts or an officer
+	// instance never runs on a token muster hands over, and nothing but the
+	// chief's own window is ever restarted in place.
+	if req.Credential != "" || req.Relaunch {
+		switch {
+		case kind != mirror.SpawnKindChief || !req.Scratch || req.Runtime != mirror.SpawnRuntimeClaude:
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "only the chief's own claude is started on an account muster sends, or restarted in place (a muster bug)")
+		case req.Credential != "" && !mirror.ValidSpawnCredential(req.Credential):
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "the credential is outside the limits (a muster bug)")
+		case req.Relaunch && !mirror.ValidClaudeSession(req.Resume):
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a relaunch names no Claude session to resume (a muster bug)")
+		case !req.Relaunch && req.Resume != "":
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "only a relaunch resumes a session (a muster bug)")
+		}
+	}
 	// 🔴 THE CHIEF WITHOUT THIS MIRROR'S MCP ENDPOINT IS REFUSED HERE, before
 	// any git call and BEFORE THE RATE LIMIT'S ADMISSION (agentspawn_mcp.go):
 	// it is a standing state the server's reconciler meets on every retry, and
@@ -1265,6 +1301,10 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "audit log unwritable")
 	}
 	admitted = true
+	if req.Relaunch {
+		w, err = c.relaunchChief(dctx, h, m.Dispatch, req, mcpEP)
+		return w, admitted, true, err
+	}
 	w, err = c.spawnRuntime(dctx, h, m.Dispatch, req, mcpEP, deadline)
 	return w, admitted, true, err
 }
@@ -1393,6 +1433,10 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if mcpEP != nil && !opencode {
 		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
 		words = append(words, mcp.secret, mcp.config)
+		if chief && req.Credential != "" {
+			mcp.cred = promptFile + ".cred"
+			words = append(words, mcp.cred)
+		}
 	}
 	for _, word := range words {
 		if !hostWordRE.MatchString(word) {
@@ -1492,6 +1536,14 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 				return fail(refuseSpawn(mirror.SpawnFailed, "the MCP secret could not be handed to the agent"))
 			}
 			plan.mcpSecret = mcp.secret
+			if mcp.cred != "" {
+				// 🔴 THE CHIEF'S ACCOUNT TOKEN, as the prompt is written: 0600,
+				// never one that was there before, deleted by the wrapper.
+				if err := writePromptFile(sc.RuntimeDir, mcp.cred, req.Credential); err != nil {
+					return fail(refuseSpawn(mirror.SpawnFailed, "the Claude account could not be handed to the chief"))
+				}
+				plan.cred = mcp.cred
+			}
 		}
 	}
 	// 10. THE DEADLINE CHECK, immediately before new-window: the point of no
