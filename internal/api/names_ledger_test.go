@@ -62,6 +62,7 @@ var sessionNameCallers = []string{
 	"task_actions.go Server.chiefTaskActions",                    // task_forward's label
 	"task_claims.go Server.knownMirrorSession",                   // the name a session claims a task under (the board's claim chip)
 	"task_routing.go Server.handTaskToChief",                     // a task event's agents (plugins)
+	"token_request.go Server.tokenRequestSessionName",            // the session a machine's key request card (a push) names
 	"terminal.go Server.handleAgentTerminalPage",                 // an agent's terminal page's header and <title>
 	"view_chief.go Server.sessionSubject",                        // the subject's title: the chief's turn header and session_context
 	"succession.go Server.successionLive",                        // the successor's title on its predecessor's view
@@ -72,8 +73,9 @@ var sessionNameCallers = []string{
 // call notifyName, the one place "Show tmux sessions" adds the
 // window's codename and host (notify_prefs.go).
 var tmuxAddressSurfaces = []string{
-	"attention.go Server.withNamesFrom", // every attention item's Name — a mirrored session's ask included: its push title, the Asks list, the summary (and attention_list)
-	"session_push.go Server.episodeWho", // a stalled / waiting session's push title and its "Stalled / waiting" row
+	"attention.go Server.withNamesFrom",               // every attention item's Name — a mirrored session's ask included: its push title, the Asks list, the summary (and attention_list)
+	"session_push.go Server.episodeWho",               // a stalled / waiting session's push title and its "Stalled / waiting" row
+	"token_request.go Server.tokenRequestSessionName", // the session a machine's key request card (a push) names
 }
 
 // tmuxListSurfaces are the ledgered surfaces that put "Show tmux sessions"'
