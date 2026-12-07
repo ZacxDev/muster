@@ -51,7 +51,7 @@ type HostChief struct {
 	// SpawnedAt is when the spawn was recorded (zero for none).
 	SpawnedAt time.Time
 	// Account is the Claude account (a pool NAME, never a token) the chief
-	// runs on, "" for the machine's own Claude Code login (migration 0219).
+	// runs on, "" for the machine's own Claude Code login (migration 0220).
 	// muster moves it when the chief's window hits its usage limit
 	// (internal/api chief_limit_host.go); a new spawn keeps it.
 	Account string

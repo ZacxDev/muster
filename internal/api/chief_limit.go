@@ -292,7 +292,7 @@ func (s *Server) chatHandover(ctx context.Context, sess agents.ChatSession, pref
 	return text, n, nil
 }
 
-// fallbackChats is the agents store's fallback record (migration 0219).
+// fallbackChats is the agents store's fallback record (migration 0220).
 func (s *Server) fallbackChats() (agents.FallbackChatStore, bool) {
 	st, ok := s.ext.Agents.(agents.FallbackChatStore)
 	return st, ok
