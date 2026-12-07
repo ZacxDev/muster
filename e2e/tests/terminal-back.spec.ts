@@ -1,6 +1,7 @@
 import { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
-import { termBackPort } from '../lib/env';
+import { password, termBackPort } from '../lib/env';
+import { noteFormSignIn } from '../lib/server';
 import { cc, entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
 import { toTerminal } from '../lib/agent-menu';
 
@@ -126,6 +127,38 @@ for (const mode of ['navigation API', 'referrer fallback'] as const) {
       await page.locator('#term-back').click();
       await expect.poll(() => new URL(page.url()).pathname).toBe('/tasks');
       expect(await entries(page)).toBe(m);
+    });
+
+    // A signed-out reader opening a terminal link signs in first: the tab's
+    // history is [/login?next=…, the terminal]. The sign-in page is not where
+    // they were, so Back opens the window's Rendered view. REGRESSION TEST
+    // (round-1 audit F1): Back went to /login, which signed in again into the
+    // terminal (or showed its form from the back/forward cache).
+    test('a terminal reached through a sign-in: Back opens its Rendered view, never the sign-in page', async ({ page, browser }) => {
+      await ready(page);
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+      if (mode === 'referrer fallback') {
+        await ctx.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined, configurable: true }));
+      }
+      const p = await ctx.newPage();
+      await p.goto(origin + termOf('work', '@1'));
+      await expect.poll(() => new URL(p.url()).pathname, 'signed out: the link asks for a sign-in').toBe('/login');
+      await p.fill('#muster-password', password);
+      await Promise.all([p.waitForURL((u) => u.pathname === '/mirror/terminal'), p.click('button[type=submit]')]);
+      noteFormSignIn(origin);
+      await expect(p.locator('#term-status')).toHaveText(/Connected/);
+      await apiIs(p);
+      // Control: the sign-in page IS the entry before (what Back used to take).
+      const before = await p.evaluate(() => {
+        const nav = (window as unknown as { navigation?: { entries(): { url: string | null }[]; currentEntry: { index: number } } }).navigation;
+        if (nav) return new URL(nav.entries()[nav.currentEntry.index - 1].url!).pathname;
+        return document.referrer ? new URL(document.referrer).pathname : '(none)';
+      });
+      expect(before, 'control: the entry before the terminal is the sign-in page').toBe('/login');
+      await p.locator('#term-back').click();
+      await expect.poll(() => where(p)).toBe('/mirror/view?window=@1');
+      await expect(p.locator('#mv-log [data-bubble="user"]')).toContainText('the prompt of the claude window');
+      await ctx.close();
     });
 
     test('a terminal opened with nothing before it: Back opens its Rendered view; a window with none goes home, leaving it', async ({ page }) => {

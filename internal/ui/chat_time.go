@@ -119,6 +119,10 @@ var chatTimeText = regexp.MustCompile(`(<time ` + chatTimeAttr + `[^>]*>)[^<]*(<
 // per window, whichever surfaces the page holds.
 func chatTimeScript() g.Node { return staticScript(chatTimeScriptSrc, Defer()) }
 
+// ChatTimeScriptHTML is chatTimeScript's tag, for a page internal/api writes
+// as a string: an officer's Chat tab.
+func ChatTimeScriptHTML() string { return nodeString(chatTimeScript()) }
+
 // chatTimeScriptSrc is chatTimeScript's code, /static/js/chat-time.js. With no
 // `document` (e2e/chat-time.test.mjs runs it in node) it only publishes its
 // pure core, globalThis.musterChatTimeCore, and stops.

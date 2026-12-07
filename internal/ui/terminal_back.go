@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"encoding/json"
+
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 )
@@ -28,7 +30,9 @@ import (
 // this origin's contiguous entries, so any entry before the current one is a
 // muster page. Entries that are THIS view again (the same address, give or
 // take a ?notice= a browser-submitted send redirected back with) are skipped,
-// so Back never just reloads the terminal. Where the API is missing, the
+// so Back never just reloads the terminal. A SIGN-IN PAGE ENDS THE SEARCH
+// (TermBackAuthPaths): a terminal reached through /login?next=… has nothing
+// before it, and its href is followed. Where the API is missing, the
 // document's referrer stands in: same origin, not this view, and a history
 // with more than this page in it.
 
@@ -48,6 +52,20 @@ func MirrorTerminalBack(r MirrorRef, rendered bool) (href, label string) {
 		return r.ViewPath(), TermBackToChat
 	}
 	return HomeLeavingMirrorPath(r), TermBackToHome
+}
+
+// TermBackAuthPaths are the sign-in pages: an entry on one of them is never
+// where Back goes (a signed-out reader opening a terminal link is sent to
+// /login?next=…, and Back to it would sign in again or redraw its form). A
+// path ending in "/" is a prefix; any other is that page and the pages under
+// it. internal/api TestTermBackAuthPathsCoverTheSignInRoutes holds the set to
+// the routes.
+var TermBackAuthPaths = []string{"/login", "/logout", "/auth/", "/invite", "/account/oidc/"}
+
+// termBackAuthJSON is TermBackAuthPaths as a JS array literal.
+func termBackAuthJSON() string {
+	b, _ := json.Marshal(TermBackAuthPaths)
+	return string(b)
 }
 
 // termBackScript upgrades #term-back's plain click to a step back through
@@ -72,18 +90,33 @@ var termBackScriptSrc = staticJS("term-back", `
   }
   // target is where Back lands: {key} (Navigation API), {back} (history), or
   // null for nowhere of this origin's.
+  // auth: whether a view is a sign-in page (TermBackAuthPaths), which is
+  // never "where the reader was": a terminal reached through a sign-in has
+  // nothing before it.
+  var AUTH = `+termBackAuthJSON()+`;
+  function auth(v) {
+    var p = v.split('?')[0];
+    for (var i = 0; i < AUTH.length; i++) {
+      var a = AUTH[i];
+      if (a.charAt(a.length - 1) === '/' ? p.indexOf(a) === 0 : (p === a || p.indexOf(a + '/') === 0)) return true;
+    }
+    return false;
+  }
   function target() {
     var here = view(location.href), nav = window.navigation;
     if (nav && typeof nav.entries === 'function' && nav.currentEntry) {
       var es = nav.entries();
       for (var j = nav.currentEntry.index - 1; j >= 0; j--) {
         // A null url is still this origin's entry (entries() holds no other).
-        if (!es[j].url || view(es[j].url) !== here) return { key: es[j].key };
+        if (!es[j].url) return { key: es[j].key };
+        var v = view(es[j].url);
+        if (v && auth(v)) return null;
+        if (v !== here) return { key: es[j].key };
       }
       return null;
     }
     var r = document.referrer ? view(document.referrer) : null;
-    return (history.length > 1 && r && r !== here) ? { back: true } : null;
+    return (history.length > 1 && r && r !== here && !auth(r)) ? { back: true } : null;
   }
   a.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

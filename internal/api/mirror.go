@@ -361,7 +361,7 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 		// same name — the sidebar row's own qualifier (mirror.Qualified).
 		TitleQualifier: e.Qualifier,
 		RawName:        rawName,
-		Badge:         ui.MirrorBadgeText(h.Host),
+		Badge:          ui.MirrorBadgeText(h.Host),
 		BadgeHost:      h.Host,
 		BadgeHostIcon:  s.mirrorHostIcon(r.Context(), h.Host),
 		WSPath:         mirrorRef(e).TerminalWSPath(),
