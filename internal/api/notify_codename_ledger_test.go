@@ -36,6 +36,7 @@ var codenameFirstSurfaces = map[string]string{
 var noCodenameFirst = map[string]string{
 	"fleet_actions.go fleetPushNotification":                 "the fleet's batched push: its title \"N proposals waiting\" names no session (its body names the newest proposal's, by its card's name)",
 	"server.go Server.goNotify":                              "the sink: it sends a declared CodenameTitle in place of Title (and plains the title), never declares one",
+	"ask_headline.go pushTitleFor":                           "the sink's rule (goNotify calls it, and an ask's sender line draws it): it picks a declared CodenameTitle in place of Title, never declares one",
 	"agent_outcome.go Server.pushOutcome":                    "an agent's outcome: an agent has no tmux window",
 	"chief_owner_release.go Server.applyGateRelease":         "a task's gate: names a task, not a session",
 	"chief_reply_push.go Server.chiefReplied":                "the chief's reply: the chief's chat has no tmux window",
@@ -222,8 +223,8 @@ func TestEveryPushTitleIsClassifiedForCodenameFirst(t *testing.T) {
 			}
 			return true
 		})
-		if name == "server.go Server.goNotify" {
-			continue // the sink: it assigns Title FROM CodenameTitle
+		if name == "server.go Server.goNotify" || name == "ask_headline.go pushTitleFor" {
+			continue // the sink and its rule: it assigns Title FROM CodenameTitle
 		}
 		for v, p := range lastTitle {
 			if lastCodename[v] < p {

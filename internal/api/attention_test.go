@@ -37,7 +37,7 @@ func TestTheAttentionPayloadsAreWhatTheWorkerReads(t *testing.T) {
 		got = append(got, string(b))
 	}
 	want := []string{
-		`{"type":"attention","id":"ask-41","title":"worker-7 asks","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/attention/open/ask-41"},"icon":"/static/icons/icon-192.png"}`,
+		`{"type":"attention","id":"ask-41","title":"worker-7 asks","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/attention/open/ask-41"},"icon":"/static/icons/icon-192.png","kind":"ask","badge":"/static/badges/ask-96.png","actions":[{"action":"open","title":"Open"}]}`,
 		`{"type":"resolved","id":"ask-41","tag":"attention-ask-41"}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

@@ -1447,7 +1447,7 @@ func fleetPushNotification(n int, newest fleet.Action) RouterNotification {
 		title = strconv.Itoa(n) + " proposals waiting"
 	}
 	return RouterNotification{Type: attentionNotificationType, ID: fleetPushTag, Title: title,
-		Body: fleetPushBody(n, newest), Tag: fleetPushTag, Data: map[string]string{"url": ui.FleetProposalsURL(newest.ID)}}
+		Body: fleetPushBody(n, newest), Tag: fleetPushTag, Data: map[string]string{"url": ui.FleetProposalsURL(newest.ID)}, pushKind: push.KindFleet}
 }
 
 // fleetPushGeneric is the push's body when the newest proposal could not be

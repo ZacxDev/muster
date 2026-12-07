@@ -172,7 +172,12 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// A notice (attention.KindNotice) is drawn as one: no options, no answer
 	// box, only its session and Dismiss.
 	notice := a.Kind == attention.KindNotice
-	heading, dismiss := source+askPushTitleSuffix, "Dismiss without answering"
+	// 🔴 AN OPEN ASK'S HEADING IS ITS SENDER LINE (askSenderTitle): the
+	// title its notification carries and its Asks card leads with, with the
+	// reader's codename-first choice (withAskSenders) — one text, three places.
+	senderItem := []attentionItem{slot[0]}
+	s.withAskSenders(r.Context(), senderItem)
+	heading, dismiss := askSenderOf(senderItem[0]), "Dismiss without answering"
 	switch {
 	case a.Status != attention.Open:
 		// A settled ask is not asking any more: its state is the heading.
@@ -334,11 +339,25 @@ func askQuestionHTML(a attention.Ask) string {
 
 // askPageQuestionHTML is the ask page's question: a scheduled job's notice
 // draws its job's card (hostJobCardHTML), every other ask its question.
+//
+// An ask (askHeadlined) leads with its HEADLINE (ask_headline.go), large;
+// when the full question says more, it is behind "Read more" — a disclosure
+// that opens in place on a tap (ui.AskPageReadMoreHTML), the question as
+// filed inside it.
 func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
 	if it.hostJob != nil {
 		return hostJobCardHTML(it.hostJob)
 	}
-	return askQuestionHTML(a)
+	// A question that is its own headline (nothing behind Read more) is
+	// drawn as it always was: the question, large.
+	if !askHeadlined(it) || a.StepUp != nil || !askHasMore(it) {
+		return askQuestionHTML(a)
+	}
+	out := askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
+	if askHasMore(it) {
+		out += ui.AskPageReadMoreHTML(askQuestionHTML(a)) + "\n"
+	}
+	return out
 }
 
 // The ask page's own words and classes.

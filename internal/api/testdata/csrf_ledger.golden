@@ -169,6 +169,7 @@ cookie POST /agents/{id}/sessions/{sid}/unarchive
 cookie POST /agents/{id}/start
 cookie POST /agents/{id}/stop
 cookie POST /agents/{name}/send
+cookie POST /api/push/stale-tags
 cookie POST /api/push/subscribe
 cookie POST /api/push/unsubscribe
 cookie POST /attention/asks/{id}/answer

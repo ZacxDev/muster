@@ -156,20 +156,25 @@ func TestTheAskPushTitleNamesTheAsker(t *testing.T) {
 }
 
 // TestALongAskBodyIsCutOnACharacterAndKeepsItsOptions: a question longer than
-// the body is cut — on a character boundary (a skin-toned emoji straddling the
-// cut goes whole), with a visible "…" — to leave room for the options line,
-// and the whole body is attentionPushBodyMax characters. The control is a
-// question that fits: untouched, no ellipsis. RED at origin/main.
+// a headline leads its body with its headline (ask_headline.go: no asker
+// headline, so the question's first sentence — here none, so the start of the
+// question, cut to 80 with "…"), then its options line, then the question cut
+// to what is left — on a character boundary (a skin-toned emoji straddling
+// the cut goes whole), with a visible "…" — and the whole body is at most
+// attentionPushBodyMax characters. The control is a question that is its own
+// headline: its body is the question and its options, untouched. Whole
+// bodies pinned.
 func TestALongAskBodyIsCutOnACharacterAndKeepsItsOptions(t *testing.T) {
 	opts := "Options: yes · no"
-	room := attentionPushBodyMax - utf8.RuneCountInString(opts) - 1
-	// The cut (room-1 runes, then "…") falls INSIDE the 👍🏽 cluster.
-	pad := strings.Repeat("q", room-2)
+	// 80 (the headline) + 1 + 17 (the options) + 1 = 99: the question gets
+	// the remaining 101 characters, so its cut (100 runes, then "…") falls
+	// INSIDE the 👍🏽 cluster that starts at rune 99.
+	pad := strings.Repeat("q", 99)
 	it := attentionItem{Kind: attentionKindAsk, Source: "chief", Text: pad + "\U0001F44D\U0001F3FD" + strings.Repeat(" more", 100), Options: []string{"yes", "no"}}
 	got := attentionPushBody(it)
-	want := pad + "…\n" + opts
+	want := strings.Repeat("q", 79) + "…\n" + opts + "\n" + pad + "…"
 	if got != want {
-		t.Fatalf("body = %q…%q, want %q…%q", got[:10], got[len(got)-30:], want[:10], want[len(want)-30:])
+		t.Fatalf("body = %q\nwant   %q", got, want)
 	}
 	if n := utf8.RuneCountInString(got); n > attentionPushBodyMax {
 		t.Fatalf("the body is %d characters, over %d", n, attentionPushBodyMax)
@@ -183,8 +188,9 @@ func TestALongAskBodyIsCutOnACharacterAndKeepsItsOptions(t *testing.T) {
 // TestTheAskBodySurvivesTheAppsCut: the Android app as shipped cuts a body at
 // 200 characters (muster-android PayloadV2.MAX_BODY), so the body is at most
 // that long — the phone shows exactly the lines the browser does — and a long
-// question is cut to leave the options line whole within it. Measured at two
-// lengths: a question far over (1000 runes) and one just over the room.
+// question is cut so its headline and its options line stay whole within it
+// (the question follows them). Measured at two lengths: a question far over
+// (1000 runes) and one just over a headline's room.
 // RED at the first #313 head, whose 400-character body lost its options to the
 // app's cut.
 func TestTheAskBodySurvivesTheAppsCut(t *testing.T) {
@@ -195,8 +201,9 @@ func TestTheAskBodySurvivesTheAppsCut(t *testing.T) {
 		if r := utf8.RuneCountInString(body); r > appMaxBody {
 			t.Errorf("a %d-rune question: the body is %d runes, over the app's %d", n, r, appMaxBody)
 		}
-		if !strings.HasSuffix(push.CutClusters(body, appMaxBody), "\nOptions: ship it · wait for Monday") {
-			t.Errorf("a %d-rune question: the app's cut loses the options line: %q", n, body[len(body)-40:])
+		lines := strings.Split(push.CutClusters(body, appMaxBody), "\n")
+		if len(lines) != 3 || lines[0] != strings.Repeat("q", 79)+"…" || lines[1] != "Options: ship it · wait for Monday" {
+			t.Errorf("a %d-rune question: the app's cut loses the headline or the options line: %q", n, lines)
 		}
 	}
 }
