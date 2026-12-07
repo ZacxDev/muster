@@ -1294,7 +1294,7 @@ func appScript(feat Features) g.Node {
 // inside appScript, so a test that reads appScript's code still reads one
 // script.
 func appScripts(feat Features) g.Node {
-	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript(), askSendGateScript()})
+	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript(), askSendGateScript(), askMentionScript()})
 }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js

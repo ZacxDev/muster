@@ -126,9 +126,6 @@ var sessionCardDotClass = map[string]string{
 }
 
 var (
-	// sessionCardMarkerRe is a marker, in ESCAPED inline text (no character of
-	// it is one mdEscape changes).
-	sessionCardMarkerRe = regexp.MustCompile(`\[\[session:([^\]\s\x00]{1,300})\]\]`)
 	// sessionCardTmuxRe is a raw tmux target as mirror.WhereTarget spells it,
 	// in escaped text; its host may carry the sentence's punctuation.
 	sessionCardTmuxRe = regexp.MustCompile(`tmux ([^\s\x00]{1,200}) @ ([^\s\x00]{1,200})`)
@@ -139,6 +136,20 @@ var (
 // sessionCardTrail is what a raw reference may end with that belongs to the
 // sentence, not the reference.
 const sessionCardTrail = `.,;:!?)]}"'’`
+
+// THE CHAT CARDS' SHARED LOOK: a session card's pill and an ask card
+// (ask_mention_card.go) are one shell, so a change to the one's outline
+// (another ring, another radius) is a change to both.
+const (
+	// chatCardShellClass is a card's outline: phrasing content, in a sentence.
+	chatCardShellClass = "mx-0.5 inline-flex max-w-full items-center gap-0.5 rounded-xl bg-bg/60 align-middle ring-1 ring-inset ring-line"
+)
+
+// chatCardOpenClass is a card's tap target (the link that opens what it
+// names), minH tall.
+func chatCardOpenClass(minH string) string {
+	return "press inline-flex " + minH + " min-w-0 items-center gap-1.5 rounded-xl py-0.5 pl-2 pr-1 text-fg no-underline hover:bg-s2"
+}
 
 // sessionCardSeq numbers the cards' ⓘ sheets, process-wide, so two renders on
 // one page (the log and a streamed reply) never share an element id.
@@ -184,18 +195,16 @@ func (it sessionCardItem) block() string {
 }
 
 // sessionCardCode is the card a code span's ESCAPED content stands for: a
-// marker (a card, or the plain words for one that does not resolve), or a raw
-// reference that resolves exactly. ok false: the span stays code.
+// marker of any kind (chatCardMarkerRe: a card, or the plain words for one
+// that does not resolve), or a raw session reference that resolves exactly.
+// ok false: the span stays code.
 func sessionCardCode(content string, v *mdVault, mc *mentionCtx) (string, bool) {
 	if mc == nil || mc.mx == nil || !mc.mx.cardsOn() {
 		return "", false
 	}
 	raw := strings.TrimSpace(html.UnescapeString(content))
-	if m := sessionCardMarkerRe.FindStringSubmatch(raw); m != nil && m[0] == raw {
-		if c, ok := mc.card(m[1]); ok {
-			return mc.stashCard(c, v), true
-		}
-		return sessionCardUnknown, true
+	if m := chatCardMarkerRe.FindStringSubmatch(raw); m != nil && m[0] == raw {
+		return mc.markerCard(m[1], m[2], v), true
 	}
 	if c, ok := mc.card(raw); ok && (strings.HasPrefix(raw, "tmux ") || strings.HasPrefix(raw, "mirror:")) {
 		return mc.stashCard(c, v), true
@@ -203,18 +212,16 @@ func sessionCardCode(content string, v *mdVault, mc *mentionCtx) (string, bool) 
 	return "", false
 }
 
-// mdSessionCards replaces s's markers and the raw references that resolve
-// exactly with cards. s is escaped inline text with code spans stashed.
+// mdSessionCards replaces s's markers — every kind (chatCardMarkerRe) — and
+// the raw session references that resolve exactly with cards. s is escaped
+// inline text with code spans stashed.
 func mdSessionCards(s string, v *mdVault, mc *mentionCtx) string {
 	if mc == nil || mc.mx == nil || !mc.mx.cardsOn() {
 		return s
 	}
-	s = sessionCardMarkerRe.ReplaceAllStringFunc(s, func(m string) string {
-		id := sessionCardMarkerRe.FindStringSubmatch(m)[1]
-		if c, ok := mc.card(html.UnescapeString(id)); ok {
-			return mc.stashCard(c, v)
-		}
-		return sessionCardUnknown
+	s = chatCardMarkerRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := chatCardMarkerRe.FindStringSubmatch(m)
+		return mc.markerCard(g[1], html.UnescapeString(g[2]), v)
 	})
 	s = sessionCardRaw(s, sessionCardTmuxRe, v, mc)
 	return sessionCardRaw(s, sessionCardSubjectRe, v, mc)
@@ -275,7 +282,7 @@ func sessionCardLineCandidate(l string, mc *mentionCtx) bool {
 	if len(l) > 2 && strings.HasPrefix(l, "`") && strings.HasSuffix(l, "`") {
 		l = strings.TrimSpace(strings.Trim(l, "`"))
 	}
-	for _, re := range []*regexp.Regexp{sessionCardMarkerRe, sessionCardTmuxRe, sessionCardSubjectRe} {
+	for _, re := range []*regexp.Regexp{chatCardMarkerRe, sessionCardTmuxRe, sessionCardSubjectRe} {
 		if loc := re.FindStringIndex(l); loc != nil && loc[0] == 0 {
 			return true
 		}
@@ -319,7 +326,7 @@ func sessionCardInfo(c SessionCard, id string) InfoSheet {
 const (
 	// The pill is phrasing content (a span holding the link and the ⓘ), so
 	// it sits inside a sentence; align-middle centres its 44px on the line.
-	sessionCardInlineClass     = "mx-0.5 inline-flex max-w-full items-center rounded-xl bg-bg/60 align-middle ring-1 ring-inset ring-line"
+	sessionCardInlineClass     = chatCardShellClass
 	sessionCardInlineOpenClass = "press inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl py-1 pl-3 pr-2 text-base leading-snug text-fg no-underline hover:bg-s2"
 	sessionCardInlineDotClass  = "inline-block h-2.5 w-2.5 shrink-0 rounded-full "
 	// The block card fills its grid cell; the name may take two lines, then

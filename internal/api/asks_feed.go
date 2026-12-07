@@ -449,7 +449,7 @@ func asksCardFormAttrs(key, action string) string {
 // asksCardHeader marks a card form's htmx post (asksCardFormAttrs). HX-Request
 // alone cannot: htmx sets it on every request it makes, a boosted plain form
 // included, and every other caller of these routes wants its redirect.
-const asksCardHeader = "X-Muster-Asks-Card"
+const asksCardHeader = ui.AsksCardHeader
 
 // asksCardRequest reports whether r is a card form's htmx post from the Asks
 // page (asksCardFormAttrs): HX-Request AND its asksCardHeader, not a boosted
@@ -633,7 +633,7 @@ func askSendGated(it attentionItem) bool { return !it.multi }
 func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	action := attentionPath + `/asks/` + id + `/answer`
+	action := askAnswerPath(id)
 	ids := p.ids
 	if ids == (askFormIDs{}) {
 		ids = askCardFormIDs(id)
