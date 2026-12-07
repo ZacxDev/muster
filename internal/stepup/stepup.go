@@ -489,6 +489,24 @@ func FreshStamp(ctx context.Context, now time.Time) (time.Time, bool) {
 	return Until(auth, since).Add(-Window()), true
 }
 
+// GateStamp is FreshStamp read on the SAME clock reading as the request's
+// gate: at the instant Admit admitted it, when it did, so a gate that let the
+// request through cannot be followed by "no stamp" because the clock moved
+// past the window's edge in between (audit round 2); FreshStamp at now when
+// nothing was admitted (a decision with no gate of its own, a context with no
+// Session).
+func GateStamp(ctx context.Context, now time.Time) (time.Time, bool) {
+	if s := sessionOf(ctx); s != nil {
+		s.mu.Lock()
+		at := s.at
+		s.mu.Unlock()
+		if !at.IsZero() {
+			return FreshStamp(ctx, at)
+		}
+	}
+	return FreshStamp(ctx, now)
+}
+
 // WithinWindow reports whether a stored stamp still authorizes at now: THE rule
 // for a stored stamp (a queued message's, a wake's). A stamp is FreshStamp's
 // (the cap already in it) or a server-stamped instant of its own; a zero stamp

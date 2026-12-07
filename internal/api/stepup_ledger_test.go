@@ -68,7 +68,7 @@ var stepUpChannels = map[string]stepUpChannel{
 	"team_connectors.go:handleTeamStandingRevoke":         {how: "form", proof: "TestTheTeamConnectorsPageConfirmsInPlace"},
 	"team_hosts_page.go:teamHostsFresh":                   {how: "form", proof: "TestTheTeamHostsPageConfirmsInPlace"},
 	"team_plugins_page.go:teamPluginsFresh":               {how: "form", proof: "TestTheTeamPluginsPageConfirmsInPlace"},
-	"team_agents.go:teamAgentGate":                        {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator", reads: "the terminal socket it lets through admits the interactive attach itself (handleAgentTerminalWS)"},
+	"team_agents.go:teamAgentGate":                        {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator", reads: attachReads},
 	"mirror.go:handleMirrorTerminalWS":                    {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts", reads: attachReads},
 	// A shared session's page draws its screen with live keys only on a fresh
 	// sign-in; else read-only, and its composer's script asks (mirrorSend).

@@ -247,6 +247,14 @@ func (s *Server) sendQueueAdd(w http.ResponseWriter, r *http.Request, ctx contex
 	}
 	_, err := s.enqueueSend(ctx, q, text)
 	switch {
+	case errors.Is(err, errSendQueueStampStale):
+		stepup.Abandon(r.Context())
+		if nav {
+			s.sendQueueStepUpPage(r.Context(), w, sendQueueConfirmPath, q, sendQueueAddFields(q, text, again), q.back, "")
+		} else {
+			refuseStale(w)
+		}
+		return
 	case errors.Is(err, sendqueue.ErrFull):
 		refuse(http.StatusConflict, strings.TrimPrefix(err.Error(), "sendqueue: "), noticeQueueFull)
 		return
@@ -267,13 +275,24 @@ func (s *Server) sendQueueAdd(w http.ResponseWriter, r *http.Request, ctx contex
 // delivery), the hub's last paste, the window addressed, the dispatcher
 // kicked. Its callers: a queue post (sendQueueAdd), and a failed question
 // card's "Send as a message" (handleMirrorAskMessage).
+// errSendQueueStampStale is enqueueSend's refusal when the request has no
+// fresh stamp to queue under (stepup.GateStamp): the step-up refusal, never a
+// failure to queue.
+var errSendQueueStampStale = errors.New("send queue: the sign-in is not fresh")
+
 func (s *Server) enqueueSend(ctx context.Context, q sendQueueTarget, text string) (sendqueue.Item, error) {
 	// The session the message is written for: the row is delivered only while
 	// the window still holds it (mirror.ShownSession, Window.ShownSessionRefusal).
 	it := sendqueue.Item{Target: q.t, Body: text, AgentSession: queuedForSession(q)}
 	// The instant the session's window runs from (its sign-in, or its last
 	// step-up action: the sliding window), so the row is judged as the gate was.
-	it.StepUpAt, _ = stepup.FreshStamp(ctx, s.stepUpNow())
+	stamp, ok := stepup.GateStamp(ctx, s.stepUpNow())
+	if !ok {
+		// The gate read freshness on one clock reading; this is the same
+		// rule, so it refuses as the gate would (the caller asks to step up).
+		return sendqueue.Item{}, errSendQueueStampStale
+	}
+	it.StepUpAt = stamp
 	// A paste the hub remembers (a Send just now) holds this message too, and
 	// is stored with it so that a restart does not forget it.
 	it.AfterSince = s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted
@@ -896,7 +915,11 @@ func (s *Server) sendQueueRetry(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 		return
 	}
-	at, _ := stepup.FreshStamp(ctx, s.stepUpNow())
+	at, fresh := stepup.GateStamp(ctx, s.stepUpNow())
+	if !fresh {
+		refuseStale(w)
+		return
+	}
 	stored, err := s.ext.SendQueue.Retry(ctx, id, at, s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):

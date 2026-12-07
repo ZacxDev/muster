@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -753,6 +754,51 @@ func TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn(t *testing.T) {
 		f.answer(t, b.ID, "rebase it")
 		f.tick(t)
 		f.onePaste(t)
+	})
+	// Audit round 2: a decision made FRESH at 11h40m (its last action at that
+	// instant) whose wake is handed over after the 12-hour cap — the queue's
+	// clock 30 minutes on, inside the window from the action — is held: its
+	// stamp carries the cap. Control: a decision from a sign-in 10 minutes old,
+	// handed over on the same moved clock, goes at once.
+	t.Run("decided fresh at 11h40m, handed over past the cap, is held", func(t *testing.T) {
+		for _, nearCap := range []bool{true, false} {
+			f := newWakeFixture(t)
+			a := f.ask(t, routeSID, "Merge?")
+			now := time.Now()
+			signedIn := now.Add(-10 * time.Minute)
+			if nearCap {
+				signedIn = now.Add(-11*time.Hour - 40*time.Minute)
+			}
+			sess := stepup.NewSession(&f.srv.stepUpActivity, "gt:near-cap-"+strconv.FormatBool(nearCap))
+			ctx := stepup.WithSession(stepup.WithAuthTime(authz.WithPrincipal(context.Background(),
+				authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaSession}), signedIn), sess)
+			if nearCap {
+				for d := 50 * time.Minute; d <= 11*time.Hour+40*time.Minute; d += 50 * time.Minute {
+					if !stepup.Admit(ctx, signedIn.Add(d)) {
+						t.Fatalf("FIXTURE: the slide at %v was refused", d)
+					}
+					sess.Commit()
+				}
+			}
+			if !stepup.Fresh(ctx, time.Now()) {
+				t.Fatalf("FIXTURE nearCap=%v: the deciding session is not fresh", nearCap)
+			}
+			f.srv.sendQueueClock = func() time.Time { return time.Now().Add(30 * time.Minute) }
+			if _, err := f.srv.answerAsk(ctx, a.ID, "merge it"); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.WaitForAttentionDeliveries()
+			f.sweep()
+			f.tick(t)
+			w := f.askWake(t, a.ID)
+			if nearCap {
+				if n := len(f.host.taken()); n != 0 || w.Detail != sessionwake.HeldForSignIn {
+					t.Errorf("decided fresh at 11h40m, handed over at 12h10m: pasted %d, wake %s %q; want held for a sign-in", n, w.State, w.Detail)
+				}
+				continue
+			}
+			f.onePaste(t)
+		}
 	})
 	t.Run("a stale row is refused at the paste", func(t *testing.T) {
 		f := newWakeFixture(t)

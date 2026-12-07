@@ -280,7 +280,11 @@ func (s *Server) sendQueueEditSave(w http.ResponseWriter, r *http.Request, ctx c
 		}
 		return
 	}
-	at, _ := stepup.FreshStamp(ctx, s.stepUpNow())
+	at, fresh := stepup.GateStamp(ctx, s.stepUpNow())
+	if !fresh {
+		refuseStale(w)
+		return
+	}
 	saved, err := s.ext.SendQueue.SaveEdit(ctx, id, hold, text, at)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):

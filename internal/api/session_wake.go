@@ -667,9 +667,9 @@ func (s *Server) wakeHostHere(ctx context.Context, host string) bool {
 // (withStepUpPasskeyDecision) — the moment of that verification, the latest. Zero for neither: a phone request with no verified signature, a
 // session's MCP call. The door a principal came through proves nothing here.
 func wakeDecisionSignIn(ctx context.Context, now time.Time) time.Time {
-	// The browser sign-in's stamp, the cap in it (stepup.FreshStamp); none
+	// The browser sign-in's stamp, the cap in it (stepup.GateStamp); none
 	// when it was not fresh at the decision.
-	at, _ := stepup.FreshStamp(ctx, now)
+	at, _ := stepup.GateStamp(ctx, now)
 	if dv, ok := verifiedDeviceActionAt(ctx); ok && dv.After(at) {
 		at = dv
 	}
@@ -1415,7 +1415,7 @@ func (s *Server) retryWake(ctx context.Context, cur sessionwake.Wake) (sessionwa
 	}
 	var at time.Time
 	if wakeCarriesOwnerText(cur) {
-		at, _ = stepup.FreshStamp(ctx, s.stepUpNow())
+		at, _ = stepup.GateStamp(ctx, s.stepUpNow())
 	}
 	w, err := s.ext.SessionWakes.Retry(ctx, cur.ID, at)
 	if err != nil {

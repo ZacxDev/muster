@@ -15,9 +15,10 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE SLIDING STEP-UP WINDOW: a browser session's step-up action that SUCCEEDED
-// resets its window to a full stepup.Window from that action (never past
-// stepup.MaxAge of its last real sign-in or confirm). internal/stepup holds the
+// THE SLIDING STEP-UP WINDOW: a browser session's step-up ACTION that SUCCEEDED
+// — a gate that admits through stepup.Admit; an interactive terminal attach is
+// gated but is not one (below) — resets its window to a full stepup.Window from
+// that action (never past stepup.MaxAge of its last real sign-in or confirm). internal/stepup holds the
 // rule and the record; this file is where a request's session is keyed and
 // where "succeeded" is decided.
 //
