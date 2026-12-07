@@ -825,7 +825,7 @@ var asksFeedJS = `(function () {
     var np = document.getElementById('notif-panel');
     if (np && !np.classList.contains('hidden')) return true;
     var sb = document.getElementById('sidebar-root');
-    if (sb && sb.getAttribute('data-open') === 'true' && window.innerWidth < 1024) return true;
+    if (sb && sb.getAttribute('data-open') === 'true' && window.musterNavDrawer && musterNavDrawer()) return true;
     return false;
   }
   document.addEventListener('keydown', function (e) {
