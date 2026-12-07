@@ -1499,9 +1499,9 @@ func (a *Adapter) buildSpec(ctx context.Context, ag agents.Agent) (provision.Spe
 // kickoff turn. A claude-code worker prose is its own change.
 //
 // 🔴 THE CHIEF (the reserved slug) GETS ChiefInstructionsClaudeCode AND IS NEVER
-// CairnEligible. The subsystem-store client is a Python program installed by an
-// Init step, and a claude-code spec carries no Init (the image's apt list has no
-// python3 either); the instance's network policy admits public 443 only, so the
+// CairnEligible. The subsystem-store client is a Go program BUILT by an Init step
+// (internal/agentspec/cairn.go), and a claude-code spec carries no Init; the
+// instance's network policy admits public 443 only, so the
 // store would be out of reach regardless — the credential would
 // be a secret placed for nothing, and agentspec refuses CairnEligible for this
 // kind anyway. When the deployment HAS a store configured that is a capability the

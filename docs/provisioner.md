@@ -763,7 +763,11 @@ user 1 and `chief-<id>` for any other user, so each user has their own.
   panel.
 - `muster chief ask` sends it a question from the CLI.
 - Only a `gateway` chief receives the cairn coordinates (`MUSTER_AGENT_CAIRN_URL` and
-  `MUSTER_AGENT_CAIRN_TOKEN`).
+  `MUSTER_AGENT_CAIRN_TOKEN`). Its pod's init container then builds the cairn client
+  from source at a pinned revision, so the agent image must have `curl`, `tar`,
+  `sha256sum`, `uname` and a `timeout` that accepts `-k`, and the pod needs egress
+  on 443 to the Go download host and the Go module proxy and checksum database. A
+  failed build stops the pod.
 - It can run on either kind, and `muster chief replace` moves it from one kind
   to another. See [chief.md](chief.md).
 
