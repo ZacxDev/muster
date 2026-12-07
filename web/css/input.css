@@ -625,6 +625,15 @@ html[data-keyboard] [data-switcher-room] {
 html[data-keyboard] [data-switcher-room] > #session-switcher {
   display: none;
 }
+/*
+ * The agent chat pane's room (data-switcher-room="pane": an agent's page, the
+ * chief's, a side chat's) is inside the page's already-inset column, so it
+ * gives back all of it, not down to the inset. After the rule above, which it
+ * ties on specificity.
+ */
+html[data-keyboard] [data-switcher-room="pane"] {
+  padding-bottom: 0;
+}
 @media (max-height: 30rem) {
   html [data-switcher-room="flow"] {
     padding-bottom: env(safe-area-inset-bottom);
