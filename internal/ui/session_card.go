@@ -115,7 +115,7 @@ const (
 // (its data-chief-panel attribute, chiefPanelAttr) the grid keeps one column.
 // The variant is spelled out here, not built from the constant, because
 // Tailwind reads the class from this file's text;
-// TestTheCardGridKeepsOneColumnInTheChiefPanel ties the two together.
+// TestTheCardGridIsTheNavCardGridLadder ties the two together.
 const sessionCardGridClass = "my-2 list-none pl-0 " + NavCardGridClass + " [[data-chief-panel]_&]:grid-cols-1"
 
 // sessionCardDotClass is each status's dot colour.
