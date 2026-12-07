@@ -279,12 +279,15 @@ func TestFeedbackIsBoundedInCharactersAndRefusedBlank(t *testing.T) {
 
 // TestFeedbackIsRateLimitedPerViewerAndPerLinkAndRecovers: one VIEWER (a
 // client address) of a link takes 5 messages a minute (pageFeedbackLimit,
-// unlowered) — the 6th is 429 and stored nowhere — while another viewer of
-// the SAME link is not held by it; all of a link's viewers together take 30
-// a minute (pageFeedbackLinkLimit, unlowered), the 31st refused from a viewer
-// who sent nothing yet; another link is not held; once the minute turns the
-// first viewer sends again.
+// lowered here; its real value is pinned through the routes by
+// TestAViewerTakes300FeedbackMessagesAMinute) — the 6th is 429 and stored
+// nowhere — while another viewer of the SAME link is not held by it; all of a
+// link's viewers together take 30 a minute (pageFeedbackLinkLimit, lowered
+// here), the 31st refused from a viewer who sent nothing yet; another link is
+// not held; once the minute turns the first viewer sends again.
 func TestFeedbackIsRateLimitedPerViewerAndPerLinkAndRecovers(t *testing.T) {
+	defer func(v, l int) { pageFeedbackLimit, pageFeedbackLinkLimit = v, l }(pageFeedbackLimit, pageFeedbackLinkLimit)
+	pageFeedbackLimit, pageFeedbackLinkLimit = 5, 30
 	f := newWakeFixture(t)
 	now := time.Now()
 	f.srv.now = func() time.Time { return now }

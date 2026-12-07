@@ -1650,12 +1650,12 @@ A share link's viewer can **type only**: the microphone posts to
 goes through the link like a submit (`POST /s/<token>/feedback`, no cookie):
 a revoked, pending, denied or expired link takes none. Each viewer of a link
 (by client address, read by the same trusted-proxy rule as every other
-limit) may send **5 messages a minute**, and all of a link's viewers together
-**30 a minute**. A link takes at most **200 feedback messages in any 24
+limit) may send **300 messages a minute**, and all of a link's viewers
+together **300 a minute**. A link takes at most **200 feedback messages in any 24
 hours** (a rolling window, so one viewer cannot close a shared link for
 good), a budget of its own: feedback never counts toward the link's 1000 form
 responses, nor they toward it. Yours goes to `POST
-/pages/{id}/versions/{v}/feedback` with your session: **5 a minute** per page,
+/pages/{id}/versions/{v}/feedback` with your session: **300 a minute** per page,
 no count cap. Every message is refused over **4000 characters** (refused
 whole, never cut). A [team's
 page](#a-teams-pages) draws no pill in a member's own view (a team's pages
@@ -1733,9 +1733,9 @@ means a push service accepted it, not that the device showed it.
 | one author asset | 15 MiB; PNG, JPEG, WebP, GIF, MP4 or WebM |
 | a page's author assets | 100 MiB and 200 assets in all |
 | page uploads in flight | 2 per link, 8 on the server (apart from the composer's), 1 minute each |
-| submits per link | 20 a minute |
-| [feedback](#feedback) messages | 5 a minute per viewer (client address) of a link, 30 a minute per link, 200 per link in any 24 hours (not counted in its 1000 responses); yours 5 a minute per page, no count cap; each at most 4000 characters |
-| uploads per link | 10 a minute |
+| submits per link | 300 a minute (yours: per page) |
+| [feedback](#feedback) messages | 300 a minute per viewer (client address) of a link, 300 a minute per link, 200 per link in any 24 hours (not counted in its 1000 responses); yours 300 a minute per page, no count cap; each at most 4000 characters |
+| uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute |
 | failed link lookups per client address | 60 a minute, then 429 |

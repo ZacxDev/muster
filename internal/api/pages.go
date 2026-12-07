@@ -73,9 +73,13 @@ var (
 	// so a guesser there cannot make the database work; on muster's own
 	// listeners the lookup comes first (requirePageLink says why).
 	pageMissLimit = 60
-	// pageSubmitLimit and pageUploadLimit: per link per pageLimitWindow.
-	pageSubmitLimit = 20
-	pageUploadLimit = 10
+	// pageSubmitLimit and pageUploadLimit: per link per pageLimitWindow (the
+	// owner's own view: per page), one limit for everyone. Room for a person
+	// answering a page as fast as they can click, and still a bound on a
+	// script; what a link may store overall is bounded apart
+	// (pages.MaxResponsesPerLink, MaxUploadsPerLink and the byte caps).
+	pageSubmitLimit = 300
+	pageUploadLimit = 100
 	// pageAssetLimit: one viewer's reads of a page's images and video through
 	// a link (page_assets.go), keyed by link and client address. A view reads
 	// each asset once, and a repeat view comes from the browser's cache, so

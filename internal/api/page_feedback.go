@@ -55,12 +55,14 @@ import (
 
 // pageFeedbackLimit is how many feedback messages one responder (a link, or
 // the owner on one page) may send per pageLimitWindow (a minute): a burst of
-// that many, then 429 until the window turns. A var so a test can lower it.
-var pageFeedbackLimit = 5
+// that many, then 429 until the window turns. The same 300 as a link's
+// submits, so a person writing quickly is never held by it. A var so a test
+// can lower it.
+var pageFeedbackLimit = 300
 
 // pageFeedbackLinkLimit is how many feedback messages ALL of one link's
 // viewers together may send per pageLimitWindow. A var so a test can lower it.
-var pageFeedbackLinkLimit = 30
+var pageFeedbackLinkLimit = 300
 
 // pageFeedbackAllowed takes one message from p's rate limits: the owner's per
 // page; a link viewer's per (link, client address) and then the link's own
