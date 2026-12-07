@@ -1836,10 +1836,14 @@ It updates when a turn of the chief ends.
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
-tools give it (`mirror:…`, `agent:…`). The chat draws it as a compact card —
-the session's name, its computer and a status dot (busy, idle, waiting on
-you) — that opens the session on a tap; its terminal address is behind the
-card's ⓘ. The marker is resolved on the server against YOUR OWN sessions only:
+tools give it (`mirror:…`, `agent:…`). The chat draws it as a card — the
+session's name, its computer and its status as a dot and in words ("Busy",
+"Idle", "Waiting on you") — that opens the session on a tap; its terminal
+address is behind the card's ⓘ. A marker on a line of its own or a list item
+of its own (the usual fleet report) is a full card, and consecutive ones flow
+into the card grid (one column on a phone, more on a wide screen, one in the
+chief panel); a marker inside a sentence is a pill in the line. Which form is
+decided by where the marker sits in the reply, never by its words. The marker is resolved on the server against YOUR OWN sessions only:
 a marker naming anything else (another person's or a team's session, an ended
 one) is drawn as the words "a session", never as a card. An older reply's raw
 `tmux <session>:<index> @ <host>` or `mirror:<id>` becomes the same card only

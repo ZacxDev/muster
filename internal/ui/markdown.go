@@ -144,7 +144,11 @@ const mdVaultSep = "\x00"
 // i.e. any two links in one paragraph destroyed each other's attributes, and a
 // single `_` in an href paired with the `_` in target="_blank". Emitted markup is
 // not author text and must never be re-parsed as markdown.
-type mdVault struct{ items []string }
+type mdVault struct {
+	items []string
+	// cards is which placeholders stand for a session card (stashCard).
+	cards map[string]sessionCardItem
+}
 
 // stash returns an inert placeholder standing in for html until restore.
 func (v *mdVault) stash(html string) string {
@@ -225,6 +229,17 @@ func (o mdOpts) esc(s string) string {
 // URLs are vaulted, so none of those is looked inside, and BEFORE emphasis,
 // which then sees each link only as a placeholder. A nil o.mc links none.
 func mdInlineOpts(escaped string, o mdOpts) string {
+	html, _ := mdInlineParts(escaped, o)
+	return html
+}
+
+// mdInlineParts is mdInlineOpts, and — when what escaped draws is ONE session
+// card and nothing else (white space aside) — that card: the structural test
+// for a marker on a line of its own (markdownRenderOpts draws it as a block
+// card). It is read off the render, not the text: the card is a vault item,
+// so a line whose marker resolved to nothing ("a session"), a marker beside
+// any other word, or one inside emphasis or a link is never lone.
+func mdInlineParts(escaped string, o mdOpts) (string, *sessionCardItem) {
 	mc := o.mc
 	// Defence in depth: mdEscape already strips NUL from all author text, but this
 	// function is package-visible and takes an "already-escaped" string on trust,
@@ -262,7 +277,10 @@ func mdInlineOpts(escaped string, o mdOpts) string {
 	s = mdAutolink(s, v, o)
 	s = mdMention(s, v, mc)
 	s = mdEmphasis(s)
-	return v.restore(s)
+	if it, ok := v.cards[strings.TrimSpace(s)]; ok {
+		return v.restore(s), &it
+	}
+	return v.restore(s), nil
 }
 
 // mdAnchor renders ONE anchor. Both link paths — `[text](url)` and a bare URL —
@@ -550,19 +568,41 @@ func snippetPlain(src string, n int) string {
 // mdOut is markdownRenderOpts' output: blocks written as they are, and ask
 // text's paragraphs and blank lines (text) joined by a real line break when
 // one follows another — never beside a block, which breaks the line itself.
+//
+// cards is the block session cards (session_card.go) written since the last
+// other block: consecutive ones — across blank lines, paragraphs and list
+// items — are ONE grid, written when anything else is (flush).
 type mdOut struct {
 	b        strings.Builder
 	lastText bool
+	cards    []string
 }
 
 // WriteString writes (part of) a block.
 func (o *mdOut) WriteString(s string) {
+	o.flush()
 	o.b.WriteString(s)
+	o.lastText = false
+}
+
+// card adds one block session card to the grid being gathered.
+func (o *mdOut) card(it *sessionCardItem) {
+	o.cards = append(o.cards, it.block())
+}
+
+// flush writes the gathered block cards as their grid.
+func (o *mdOut) flush() {
+	if len(o.cards) == 0 {
+		return
+	}
+	o.b.WriteString(sessionCardGrid(o.cards))
+	o.cards = nil
 	o.lastText = false
 }
 
 // text writes one ask-text line: a paragraph, or "" for a blank line.
 func (o *mdOut) text(s string) {
+	o.flush()
 	if o.lastText {
 		o.b.WriteString("\n")
 	}
@@ -570,7 +610,10 @@ func (o *mdOut) text(s string) {
 	o.lastText = true
 }
 
-func (o *mdOut) String() string { return o.b.String() }
+func (o *mdOut) String() string {
+	o.flush()
+	return o.b.String()
+}
 
 // --- GFM pipe tables ---------------------------------------------------------
 //
@@ -738,25 +781,23 @@ func markdownRenderOpts(src string, o mdOpts) string {
 
 		// Bullet list.
 		if mdBulletRe.MatchString(line) {
-			out.WriteString(`<ul class="my-1 list-disc space-y-0.5 pl-5">`)
+			var items []string
 			for i < len(lines) && mdBulletRe.MatchString(lines[i]) {
-				item := mdBulletRe.ReplaceAllString(lines[i], "")
-				out.WriteString(`<li>` + mdInlineOpts(o.esc(item), o) + `</li>`)
+				items = append(items, mdBulletRe.ReplaceAllString(lines[i], ""))
 				i++
 			}
-			out.WriteString(`</ul>`)
+			mdWriteList(&out, `<ul class="my-1 list-disc space-y-0.5 pl-5">`, items, o)
 			continue
 		}
 
 		// Ordered list.
 		if mdOrderedRe.MatchString(line) {
-			out.WriteString(`<ol class="my-1 list-decimal space-y-0.5 pl-5">`)
+			var items []string
 			for i < len(lines) && mdOrderedRe.MatchString(lines[i]) {
-				item := mdOrderedRe.ReplaceAllString(lines[i], "")
-				out.WriteString(`<li>` + mdInlineOpts(o.esc(item), o) + `</li>`)
+				items = append(items, mdOrderedRe.ReplaceAllString(lines[i], ""))
 				i++
 			}
-			out.WriteString(`</ol>`)
+			mdWriteList(&out, `<ol class="my-1 list-decimal space-y-0.5 pl-5">`, items, o)
 			continue
 		}
 
@@ -821,7 +862,7 @@ func markdownRenderOpts(src string, o mdOpts) string {
 			out.text(mdInlineOpts(strings.Join(para, "\n"), o))
 			continue
 		}
-		out.WriteString(`<p class="my-1">` + mdInlineOpts(strings.Join(para, "<br>"), o) + `</p>`)
+		mdWriteParagraph(&out, para, o)
 	}
 	// The session cards' ⓘ sheets, after the message: each is a <div>, which
 	// may not sit inside the paragraph its card is in (session_card.go).
@@ -829,4 +870,78 @@ func markdownRenderOpts(src string, o mdOpts) string {
 		out.WriteString(strings.Join(mc.sheets, ""))
 	}
 	return out.String()
+}
+
+// mdWriteList writes a list's items (each without its bullet) as the list
+// opened by open (`<ul …>` or `<ol …>`, its class spelled out where it is
+// called, so the content document's class check reads it). An item that is ONLY a session card (mdInlineParts) is drawn
+// as a block card in the card grid instead of as a bullet, so a list of
+// sessions is a grid of cards; the items around a run of cards stay a list
+// (an ordered one keeps counting: start).
+func mdWriteList(out *mdOut, open string, items []string, o mdOpts) {
+	tag := span(open, 1, 3) // "ul" or "ol"
+	inList := false
+	for n, item := range items {
+		html, card := mdInlineParts(o.esc(item), o)
+		if card != nil && !o.ask {
+			if inList {
+				out.WriteString(`</` + tag + `>`)
+				inList = false
+			}
+			out.card(card)
+			continue
+		}
+		if !inList {
+			if tag == "ol" && n > 0 {
+				out.WriteString(`<ol start="` + strconv.Itoa(n+1) + `"` + strings.TrimPrefix(open, `<ol`))
+			} else {
+				out.WriteString(open)
+			}
+			inList = true
+		}
+		out.WriteString(`<li>` + html + `</li>`)
+	}
+	if inList {
+		out.WriteString(`</` + tag + `>`)
+	}
+}
+
+// mdWriteParagraph writes a paragraph's (escaped) lines as a <p>, its lines
+// joined by line breaks. A line that is ONLY a session card (mdInlineParts) is
+// drawn as a block card in the card grid instead, splitting the paragraph
+// around it: a fleet report's "Your sessions:" then one marker per line.
+//
+// Only a line that could be one (sessionCardLineCandidate) is drawn on its
+// own; every other run of lines is drawn together, as before, so a paragraph
+// with no such line is exactly the one <p> it always was.
+func mdWriteParagraph(out *mdOut, para []string, o mdOpts) {
+	var run, drawn []string
+	draw := func() {
+		if len(run) > 0 {
+			drawn = append(drawn, mdInlineOpts(strings.Join(run, "<br>"), o))
+			run = nil
+		}
+	}
+	end := func() {
+		draw()
+		if len(drawn) > 0 {
+			out.WriteString(`<p class="my-1">` + strings.Join(drawn, "<br>") + `</p>`)
+			drawn = nil
+		}
+	}
+	for _, l := range para {
+		if o.ask || !sessionCardLineCandidate(l, o.mc) {
+			run = append(run, l)
+			continue
+		}
+		html, card := mdInlineParts(l, o)
+		if card == nil {
+			draw()
+			drawn = append(drawn, html)
+			continue
+		}
+		end()
+		out.card(card)
+	}
+	end()
 }

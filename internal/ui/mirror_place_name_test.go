@@ -77,7 +77,7 @@ func TestTheHeaderInfoSheetIsHeadedByTheStableNameNotTheTmuxTitle(t *testing.T) 
 // session card's ⓘ follows the same rule (sessionPlaceHeading). Red at
 // origin/main ("Where it runs").
 func TestAChiefChatSessionCardsInfoSheetIsHeadedByItsName(t *testing.T) {
-	_, sheet := sessionCardHTML(SessionCard{Title: "**Invoice** export", Href: "/x", Address: "tmux vqz:2 @ hostmu", Computer: "hostmu"}, "sc-q")
+	_, sheet := sessionCardHTML(SessionCard{Title: "**Invoice** export", Href: "/x", Address: "tmux vqz:2 @ hostmu", Computer: "hostmu"}, "sc-q", SessionCardInline)
 	if !strings.Contains(sheet, `<p id="sc-q-title" class="flex-1 text-sm font-semibold text-fg">Invoice export</p>`) {
 		t.Errorf("the card's ⓘ sheet is not headed by its plained name:\n%s", sheet)
 	}

@@ -737,8 +737,16 @@ for (const vp of [
       await expect(reply).toBeVisible({ timeout: 20_000 });
       const card = reply.locator('[data-session-card]');
       await expect(card).toHaveCount(1);
+      // Named inside a sentence: the pill form (a marker on its own line or in
+      // a list item is the block card; the Go tests pin which is which).
+      await expect(card).toHaveAttribute('data-session-card-form', 'inline');
       await expect(card.locator('[data-session-card-title]')).toHaveText(name);
       await expect(card.locator('[data-session-status]')).toHaveCount(1);
+      // The status in words, not colour alone: in the link's accessible name.
+      await expect(card.locator('[data-session-card-open]')).toHaveAttribute('aria-label', /, (Busy|Idle|Waiting on you)$/);
+      // The whole pill is one tap target at least 44px tall, as drawn.
+      const box = await card.locator('[data-session-card-open]').boundingBox();
+      expect(box?.height ?? 0, 'the card\'s tap target is at least 44px tall').toBeGreaterThanOrEqual(44);
       await expect(reply).not.toContainText('[[session:');
       await expect(reply).not.toContainText(`agent:${id}`);
       await card.locator('[data-session-card-open]').click();
