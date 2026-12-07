@@ -314,12 +314,6 @@ func (p Place) Codename() string {
 // row under its codename). An unlabelled window's codename IS its address.
 func (p Place) Labelled() bool { return p.Addr != "" && p.Addr != p.Code }
 
-// HostOfflineMark follows a window's place whose host has dropped and the hub
-// still lists (Offline): " (host offline)". One spelling for a text's where
-// (internal/api whereHostOffline), a codename-first title (codenamePlace) and
-// a place sheet's codename.
-const HostOfflineMark = " (host offline)"
-
 // Place is the entry's Place: Title and Host (and its Address, and whether its
 // host is offline).
 func (s SessionView) Place() Place {

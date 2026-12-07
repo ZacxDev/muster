@@ -79,17 +79,13 @@ type InfoSheet struct {
 	// Extra is more of the technical detail, drawn under the code: absent,
 	// like the code, when the sheet is withheld.
 	Extra g.Node
-	// Codename is a session's codename as its notifications spell it
+	// Codename is a session's codename as a codename-first push spells it
 	// (mirror.Place.Codename: "mango:1@laptop"), drawn FIRST — above Lead and
 	// Code — with its own Copy; "" draws no codename row. Set only by
 	// sessionPlaceCodename, for a session's place sheet.
 	Codename string
 	// CodenameLead is the plain words above Codename.
 	CodenameLead string
-	// Mark follows the sheet's first code row (the codename's, else Code's),
-	// outside the <code> so Copy never copies it: mirror.HostOfflineMark for
-	// a window whose host has dropped.
-	Mark string
 	// Inline draws the ⓘ for a 16px text line (a header's status row): a
 	// 20px-tall glyph whose 44px thumb target is its ::before, raised above a
 	// title's hit area (z-20) — the Preview button's in-row shape
@@ -203,7 +199,6 @@ func (s InfoSheet) sheet() g.Node {
 		code = Div(
 			Class(rowClass),
 			Code(Class(codeClass), g.Attr("data-info-code", ""), g.Text(s.Code)),
-			g.If(s.Codename == "" && s.Mark != "", infoMark(s.Mark)),
 			Button(
 				Type("button"),
 				g.Attr("data-info-copy", ""),
@@ -264,7 +259,6 @@ func (s InfoSheet) codenameRow() g.Node {
 		Div(
 			Class("flex items-center gap-2 rounded-lg bg-s2 px-3 py-2"),
 			Code(Class("min-w-0 flex-1 "+infoCodeWrap+" font-mono text-base font-semibold text-fg"), g.Attr("data-info-codename", ""), g.Text(s.Codename)),
-			g.If(s.Mark != "", infoMark(s.Mark)),
 			Button(
 				Type("button"),
 				g.Attr("data-info-copy-codename", ""),
@@ -275,11 +269,6 @@ func (s InfoSheet) codenameRow() g.Node {
 			),
 		),
 	)
-}
-
-// infoMark is a code row's mark (InfoSheet.Mark), beside the code, not in it.
-func infoMark(mark string) g.Node {
-	return Span(g.Attr("data-info-mark", ""), Class("shrink-0 text-sm text-muted"), g.Text(strings.TrimSpace(mark)))
 }
 
 // InfoSheetHTML is s.Node() as HTML, for a surface built as a string.
@@ -325,7 +314,7 @@ func SessionPlaceSheet(id, name string, at mirror.Place, where string) InfoSheet
 }
 
 // sessionPlaceCodename leads session place sheet s with the window's CODENAME
-// as its notifications spell it (an operator report: the ⓘ showed only the
+// as a codename-first push spells it (an operator report: the ⓘ showed only the
 // raw tmux target, so its owner could not tell which session a push about
 // "mango:1@laptop" was). ONE RULE FOR EVERY PLACE SHEET — SessionPlaceSheet
 // (the Rendered view header's, every Asks card's) and the chief chat's
@@ -338,31 +327,22 @@ func SessionPlaceSheet(id, name string, at mirror.Place, where string) InfoSheet
 //   - an UNLABELLED window: its codename IS its tmux address ("main:1@laptop";
 //     a push's codename-first title says it alone, with no " · tmux …", for
 //     the same reason: internal/api codenamePlace), so the sheet does not say
-//     it twice. No codename row: the lead says notifications call it by its
-//     tmux address, and the one address row stays the Copy target;
-//   - a window whose host has dropped: mirror.HostOfflineMark beside the
-//     sheet's first row (codenamePlace carries the same mark);
+//     it twice. No codename row: the one address row, shown once, is enough;
 //   - no window (at's zero value: an agent's card): s unchanged.
+//
+// The words say "codename", never "as notifications show it": codename-first
+// titles are opt-in, so for an owner with them off no push spells it so.
 func sessionPlaceCodename(s *InfoSheet, at mirror.Place) {
 	codename := at.Codename()
-	if codename == "" {
-		return
-	}
-	if at.Offline {
-		s.Mark = mirror.HostOfflineMark
-	}
-	if !at.Labelled() {
-		s.Lead = sessionPlaceUnlabelledLead + " " + s.Lead
+	if codename == "" || !at.Labelled() {
 		return
 	}
 	s.Codename, s.CodenameLead = codename, sessionPlaceCodenameLead
 }
 
-// The place sheet's words about the codename (sessionPlaceCodename).
-const (
-	sessionPlaceCodenameLead   = "Its codename, as notifications show it:"
-	sessionPlaceUnlabelledLead = "Notifications call it by its tmux address."
-)
+// sessionPlaceCodenameLead is the words above a place sheet's codename
+// (sessionPlaceCodename).
+const sessionPlaceCodenameLead = "Its codename:"
 
 // mirrorPlaceSheet is the Rendered view header's ⓘ (mirrorPlaceInfo) as v
 // names it — false when v has no address (a team host's session), which

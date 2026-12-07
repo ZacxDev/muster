@@ -62,7 +62,7 @@ func placeView(at mirror.Place) MirrorViewView {
 func TestTheRenderedViewsPlaceSheetLeadsWithTheCodename(t *testing.T) {
 	labelled := mirror.Place{Code: "quartzfern:4", Host: "hostkappa", Addr: "zqsess:4"}
 	sheet := placeSheetIn(t, renderString(t, MirrorViewPage(placeView(labelled))), MirrorPlaceSheetID)
-	const want = "Ledger reconcile sweep | Its codename, as notifications show it: | quartzfern:4@hostkappa | Copy | " +
+	const want = "Ledger reconcile sweep | Its codename: | quartzfern:4@hostkappa | Copy | " +
 		"This session runs in a tmux window on hostkappa. To open it in a terminal on that computer, use this address: | tmux zqsess:4 @ hostkappa | Copy"
 	if got := sheetWords(sheet); got != want {
 		t.Errorf("the ⓘ sheet says\n  %q\nwant\n  %q", got, want)
@@ -91,15 +91,16 @@ func TestTheRenderedViewsPlaceSheetLeadsWithTheCodename(t *testing.T) {
 // TestAnUnlabelledWindowsPlaceSheetDoesNotSayItsAddressTwice: a window its
 // host gives no label is called by its tmux address — its codename IS
 // "zqsess:4@hostkappa" — so the sheet draws no codename row beside the address
-// (a push's codename-first title likewise says it once: codenamePlace), and
-// says notifications call it by that address.
+// (a push's codename-first title likewise says it once: codenamePlace): the
+// address, shown once, is enough.
 //
-// REGRESSION TEST: red against origin/main's behaviour (no lead about notifications). The
-// one-occurrence count is an invariant guard (origin/main said it once too).
+// An INVARIANT GUARD, not a regression test: origin/main's sheet read exactly
+// so. It fails when the codename rule starts drawing an unlabelled window's
+// codename beside its address.
 func TestAnUnlabelledWindowsPlaceSheetDoesNotSayItsAddressTwice(t *testing.T) {
 	unlabelled := mirror.Place{Code: "zqsess:4", Host: "hostkappa", Addr: "zqsess:4"}
 	sheet := placeSheetIn(t, renderString(t, MirrorViewPage(placeView(unlabelled))), MirrorPlaceSheetID)
-	const want = "Ledger reconcile sweep | Notifications call it by its tmux address. This session runs in a tmux window on hostkappa. " +
+	const want = "Ledger reconcile sweep | This session runs in a tmux window on hostkappa. " +
 		"To open it in a terminal on that computer, use this address: | tmux zqsess:4 @ hostkappa | Copy"
 	if got := sheetWords(sheet); got != want {
 		t.Errorf("the ⓘ sheet says\n  %q\nwant\n  %q", got, want)
@@ -109,35 +110,6 @@ func TestAnUnlabelledWindowsPlaceSheetDoesNotSayItsAddressTwice(t *testing.T) {
 	}
 	if strings.Contains(sheet, "data-info-codename") || strings.Contains(sheet, "data-info-copy-codename") {
 		t.Errorf("an unlabelled window's sheet draws a codename row:\n%s", sheet)
-	}
-}
-
-// TestAnOfflineHostsPlaceSheetMarksItsFirstRow: a window whose host has
-// dropped (the hub still lists it) carries mirror.HostOfflineMark — as a
-// push's codenamePlace does — beside the sheet's FIRST row (the codename's;
-// an unlabelled window's address row), outside the <code>, so Copy never
-// copies it.
-//
-// REGRESSION TEST: red against origin/main's behaviour (no mark).
-func TestAnOfflineHostsPlaceSheetMarksItsFirstRow(t *testing.T) {
-	for _, c := range []struct {
-		at   mirror.Place
-		want string
-	}{
-		{mirror.Place{Code: "quartzfern:4", Host: "hostkappa", Addr: "zqsess:4", Offline: true},
-			"Ledger reconcile sweep | Its codename, as notifications show it: | quartzfern:4@hostkappa | (host offline) | Copy | " +
-				"This session runs in a tmux window on hostkappa. To open it in a terminal on that computer, use this address: | tmux zqsess:4 @ hostkappa | Copy"},
-		{mirror.Place{Code: "zqsess:4", Host: "hostkappa", Addr: "zqsess:4", Offline: true},
-			"Ledger reconcile sweep | Notifications call it by its tmux address. This session runs in a tmux window on hostkappa. " +
-				"To open it in a terminal on that computer, use this address: | tmux zqsess:4 @ hostkappa | (host offline) | Copy"},
-	} {
-		sheet := placeSheetIn(t, renderString(t, MirrorViewPage(placeView(c.at))), MirrorPlaceSheetID)
-		if got := sheetWords(sheet); got != c.want {
-			t.Errorf("%s: the ⓘ sheet says\n  %q\nwant\n  %q", c.at.Code, got, c.want)
-		}
-		if strings.Contains(sheet, "offline)</code>") {
-			t.Errorf("%s: the mark is inside a <code> (Copy would copy it):\n%s", c.at.Code, sheet)
-		}
 	}
 }
 
@@ -169,7 +141,7 @@ func TestAChiefChatSessionCardsSheetLeadsWithTheCodename(t *testing.T) {
 	win := SessionCard{Title: "Invoice export", Href: "/x", Address: "tmux vqz:2 @ hostmu", Computer: "hostmu",
 		Place: mirror.Place{Code: "wrenbolt:2", Host: "hostmu", Addr: "vqz:2"}}
 	_, sheet := sessionCardHTML(win, "sc-q", SessionCardInline)
-	const want = "Invoice export | Its codename, as notifications show it: | wrenbolt:2@hostmu | Copy | " +
+	const want = "Invoice export | Its codename: | wrenbolt:2@hostmu | Copy | " +
 		"Its address, for a terminal on its computer: | tmux vqz:2 @ hostmu | Copy"
 	if got := sheetWords(sheet); got != want {
 		t.Errorf("the card's ⓘ says\n  %q\nwant\n  %q", got, want)

@@ -164,7 +164,7 @@ codename-first push spells it (`mango:1@atlas`,
 [below](#tmux-name-first-in-push-titles)), with its own **Copy**, so you can
 tell which session a notification was about; the tmux address is under it. A
 window its host gives no label is called by its tmux address, so its sheet
-shows that address once and says notifications call it by it. Its codename is
+shows that address once, with no codename row. Its codename is
 still what the palette finds the session by (first). An agent's slug stays its
 tooltip.
 

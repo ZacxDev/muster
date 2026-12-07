@@ -509,8 +509,7 @@ const askNotShown = " (not shown in any mirrored window now)"
 
 // whereHostOffline follows a where whose host has dropped: the hub still
 // lists its windows for a grace period, so the target is the last one known.
-// Spelled once, in package mirror: a place sheet marks its codename with it too.
-const whereHostOffline = mirror.HostOfflineMark
+const whereHostOffline = " (host offline)"
 
 // entryWhere is the words an attention surface names a resolved mirrored
 // window by: mirror.Where, and whereHostOffline when its host has dropped and

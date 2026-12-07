@@ -22,8 +22,6 @@ var (
 	// sheetAddressRe is a place sheet's address row's text (a tmux target: a page may
 	// hold other ⓘs, with codes of their own).
 	sheetAddressRe = regexp.MustCompile(`data-info-code="">(tmux [^<]*)</code>`)
-	// sheetMarkRe is a place sheet's host-offline mark.
-	sheetMarkRe = regexp.MustCompile(`data-info-mark="" class="[^"]*">([^<]*)</span>`)
 )
 
 // sheetPart is re's first group in sheet, "" for none.
@@ -62,11 +60,11 @@ func placeSheetHosts() []mirror.HostView {
 //     a named push and an unnamed one (" · tmux <address>" after it);
 //   - unlabelled: no codename row (its codename is its address); the push's
 //     front is the sheet's address row, "tmux main:2 @ atlas" → "main:2@atlas";
-//   - offline: the same, and the sheet's mark is the mark the unnamed
-//     push ends with.
+//   - offline: the same codename; the sheet carries no host-offline mark (the
+//     unnamed push's " (host offline)" is the push's own).
 //
-// REGRESSION TEST: red against origin/main's behaviour (the sheet had no codename row, no
-// mark, and SessionPlaceSheet took no place).
+// REGRESSION TEST: red against origin/main's behaviour (the sheet had no
+// codename row, and SessionPlaceSheet took no place).
 func TestThePlaceSheetsCodenameIsThePushTitles(t *testing.T) {
 	s := codenameServer(t, false)
 	items := s.waitingSessionsIn(operatorCtx(), placeSheetHosts())
@@ -79,14 +77,14 @@ func TestThePlaceSheetsCodenameIsThePushTitles(t *testing.T) {
 	}
 	for _, c := range []struct {
 		code                      string
-		codename, address, mark   string
+		codename, address         string
 		front, unnamed, namedKeep string
 	}{
-		{"mango:1", "mango:1@atlas", "tmux scratch13:1 @ atlas", "",
+		{"mango:1", "mango:1@atlas", "tmux scratch13:1 @ atlas",
 			"mango:1@atlas", "mango:1@atlas · tmux scratch13:1", "mango:1@atlas · Billing migration"},
-		{"main:2", "", "tmux main:2 @ atlas", "",
+		{"main:2", "", "tmux main:2 @ atlas",
 			"main:2@atlas", "main:2@atlas", "main:2@atlas · Billing migration"},
-		{"fern:3", "fern:3@laptop", "tmux work:3 @ laptop", "(host offline)",
+		{"fern:3", "fern:3@laptop", "tmux work:3 @ laptop",
 			"fern:3@laptop", "fern:3@laptop · tmux work:3 (host offline)", "fern:3@laptop · Billing migration"},
 	} {
 		it, ok := byCode[c.code]
@@ -94,7 +92,7 @@ func TestThePlaceSheetsCodenameIsThePushTitles(t *testing.T) {
 			t.Fatalf("no item for %s", c.code)
 		}
 		sheet := attentionPlaceSheetHTML(it, it.Key)
-		codename, address, mark := sheetPart(sheetCodenameRe, sheet), sheetPart(sheetAddressRe, sheet), sheetPart(sheetMarkRe, sheet)
+		codename, address := sheetPart(sheetCodenameRe, sheet), sheetPart(sheetAddressRe, sheet)
 		_, front := attentionCodenameTitle(it)
 		named := it
 		named.Kind, named.human = attentionKindQuestion, "Billing migration"
@@ -104,8 +102,8 @@ func TestThePlaceSheetsCodenameIsThePushTitles(t *testing.T) {
 		_, unnamedKeep := attentionCodenameTitle(unnamed)
 
 		// Each side against its literal.
-		if codename != c.codename || address != c.address || mark != c.mark {
-			t.Errorf("%s: the sheet's codename %q address %q mark %q, want %q %q %q", c.code, codename, address, mark, c.codename, c.address, c.mark)
+		if codename != c.codename || address != c.address {
+			t.Errorf("%s: the sheet's codename %q address %q, want %q %q", c.code, codename, address, c.codename, c.address)
 		}
 		if front != c.front || unnamedKeep != c.unnamed || namedKeep != c.namedKeep {
 			t.Errorf("%s: the push's front %q unnamed %q named %q, want %q %q %q", c.code, front, unnamedKeep, namedKeep, c.front, c.unnamed, c.namedKeep)
@@ -115,18 +113,12 @@ func TestThePlaceSheetsCodenameIsThePushTitles(t *testing.T) {
 		if codename == "" {
 			// An unlabelled window: its codename is its address row's.
 			sheetFront = strings.Replace(strings.TrimPrefix(address, "tmux "), " @ ", "@", 1)
-			if !strings.Contains(sheet, "Notifications call it by its tmux address.") {
-				t.Errorf("%s: an unlabelled window's sheet does not say notifications call it by its address:\n%s", c.code, sheet)
-			}
 		}
 		if sheetFront != front {
 			t.Errorf("%s: the sheet names the window %q; its push %q", c.code, sheetFront, front)
 		}
 		if !strings.HasPrefix(namedKeep, sheetFront+mirror.QualifierSep) || !strings.HasPrefix(unnamedKeep, sheetFront) {
 			t.Errorf("%s: a push titled %q / %q does not lead with the sheet's %q", c.code, namedKeep, unnamedKeep, sheetFront)
-		}
-		if mark != "" && !strings.HasSuffix(unnamedKeep, " "+mark) {
-			t.Errorf("%s: the sheet's mark %q is not the push's (%q)", c.code, mark, unnamedKeep)
 		}
 	}
 }
