@@ -6,11 +6,16 @@ import { mkchat } from '../lib/mirrorhost';
 // browser on the shared server, on a phone and a desktop:
 //
 //   - the chief's chat opens at its end — however it was left, and with content
-//     that grows after it was drawn (a late image);
+//     that grows after it was drawn (a late image in the newest message, and
+//     one in an older message still on screen);
+//   - growth the READER causes (opening a <details> in the newest message) is
+//     not followed: the log stays where they are;
 //   - at the end, a new message and a streamed reply keep it there;
 //   - scrolled up to read, a new message or a streamed reply does NOT move it,
 //     and the "New messages" button (ui.ChatNewMessagesID) shows; a press goes
-//     back to the end and follows again — instantly under reduced motion;
+//     back to the end at once (as opening does) and follows again; keyboard
+//     focus on it moves to the composer as it hides, and a polite live region
+//     says when it appears;
 //   - the same on the chief panel and on a worker agent's chat, which share the
 //     pane and its script (agentChatPane, agentChatScript).
 //
@@ -28,6 +33,52 @@ import { mkchat } from '../lib/mirrorhost';
 // socket's own `delta` frames). Every value is invented fixture data.
 
 const ID = 'chat-new-messages';
+const SAYS = 'chat-new-messages-status';
+
+// lateImage routes /e2e-scroll-late-<h>.svg: an image <h>px tall, answered only
+// after the chat has been drawn and scrolled.
+async function lateImages(page: Page) {
+  await page.route(/\/e2e-scroll-late-\d+\.svg$/, async (r) => {
+    const h = Number(/late-(\d+)\.svg$/.exec(r.request().url())![1]);
+    await new Promise((res) => setTimeout(res, 1200));
+    await r.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="${h}"><rect width="300" height="${h}" fill="#777"/></svg>`,
+    });
+  });
+}
+
+// growLate puts a late image of h px into a message: the newest one, or (older)
+// the first one wholly on screen that is not the newest. It returns how much
+// the message grew, and whether its bottom was still on screen the moment the
+// image laid out (before anything could follow it).
+async function growLate(log: Locator, older: boolean, h: number) {
+  return log.evaluate(async (el, a) => {
+    const lr = el.getBoundingClientRect();
+    const ms = Array.from(el.querySelectorAll('[data-msg-id]')) as HTMLElement[];
+    const m = a.older
+      ? ms.slice(0, -1).find((x) => x.getBoundingClientRect().top >= lr.top && x.getBoundingClientRect().bottom <= lr.bottom)
+      : ms[ms.length - 1];
+    if (!m) return { grew: -1, bottomOnScreen: false, found: false };
+    const h0 = m.getBoundingClientRect().height;
+    const img = document.createElement('img');
+    img.src = `/e2e-scroll-late-${a.h}.svg`;
+    img.alt = '';
+    let bottomOnScreen = false;
+    await new Promise<void>((res) => {
+      img.onload = () => { bottomOnScreen = m.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom; res(); };
+      img.onerror = () => res();
+      m.appendChild(img);
+    });
+    await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    return { grew: m.getBoundingClientRect().height - h0, bottomOnScreen, found: true };
+  }, { older, h });
+}
+
+// toEndByHand scrolls the log to its end as a reader would.
+async function toEndByHand(log: Locator) {
+  await log.evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
+}
 
 const talk = (tag: string, n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -109,7 +160,7 @@ async function stream(page: Page, s: { ws: WebSocketRoute | null }, log: Locator
 // The checks every chat shares once it is open and at its end: follows a
 // stored and a streamed message; read back, neither moves it and the button
 // shows; the button goes back to the end and follows again.
-async function followsAndOffersTheButton(page: Page, name: string, log: Locator, scope: Locator, s: { ws: WebSocketRoute | null }, touch: boolean, reduced: boolean) {
+async function followsAndOffersTheButton(page: Page, name: string, log: Locator, scope: Locator, s: { ws: WebSocketRoute | null }, touch: boolean) {
   const btn = scope.locator('#' + ID);
   await expect(btn, 'the button starts hidden').toBeHidden();
 
@@ -124,17 +175,28 @@ async function followsAndOffersTheButton(page: Page, name: string, log: Locator,
   await page.waitForTimeout(300);
   const before = await place(log);
   expect(before.gap, 'control: read back, away from the end').toBeGreaterThan(200);
+  await expect(btn, 'control: reading back alone does not show the button').toBeHidden();
   await arrive(page, name, log, `${name} stored while reading back`);
   await expect(btn, 'a new message while reading back shows the button').toBeVisible();
   expect(Math.abs((await place(log)).top - before.top), 'a new message does not move a reader who scrolled up').toBeLessThanOrEqual(1);
+
+  // The same for a streamed reply, from a hidden button: back to the end (it
+  // hides), read back again (still hidden), and only then the stream.
+  await toEndByHand(log);
+  await expect(btn, 'reaching the end by hand hides the button').toBeHidden();
+  await readBack(log);
+  await page.waitForTimeout(300);
+  const before2 = await place(log);
+  expect(before2.gap, 'control: read back again').toBeGreaterThan(200);
+  await expect(btn, 'control: hidden before the stream').toBeHidden();
   await stream(page, s, log, `${name} stream while reading`, 3);
-  expect(Math.abs((await place(log)).top - before.top), 'a streamed reply does not move them either').toBeLessThanOrEqual(1);
-  await expect(btn).toBeVisible();
+  await expect(btn, 'a streamed reply while reading back shows the button').toBeVisible();
+  expect(Math.abs((await place(log)).top - before2.top), 'a streamed reply does not move them either').toBeLessThanOrEqual(1);
 
   // Where the press left the log, read in the same click dispatch, right after
-  // the page's own handler (a listener added later runs later): instant under
-  // reduced motion, a glide that has not moved yet otherwise. (A tap's click is
-  // synthesized after tap() returns, so reading it from here would race it.)
+  // the page's own handler (a listener added later runs later): at the end at
+  // once, as opening is. (A tap's click is synthesized after tap() returns, so
+  // reading it from here would race it.)
   await btn.evaluate((b, logEl) => {
     (window as any).__e2eGapAtClick = undefined;
     b.addEventListener('click', () => {
@@ -145,8 +207,7 @@ async function followsAndOffersTheButton(page: Page, name: string, log: Locator,
   await (touch ? btn.tap() : btn.click());
   await expect.poll(() => page.evaluate(() => (window as any).__e2eGapAtClick), { message: 'the press reached the button' }).not.toBeUndefined();
   const gapAtClick = await page.evaluate(() => (window as any).__e2eGapAtClick as number);
-  if (reduced) expect(gapAtClick, 'under reduced motion the jump is instant').toBeLessThanOrEqual(4);
-  else expect(gapAtClick, 'with motion allowed it glides: not there yet in the same task').toBeGreaterThan(4);
+  expect(gapAtClick, 'the jump is instant').toBeLessThanOrEqual(4);
   await expect.poll(() => atEnd(log), { message: 'the button goes back to the end' }).toBe(true);
   await expect(btn).toBeHidden();
   await stream(page, s, log, `${name} stream after the button`, 3);
@@ -172,26 +233,16 @@ async function openPanel(page: Page) {
 }
 
 for (const vp of [
-  { name: 'phone', reduced: true, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
-  { name: 'desktop', reduced: false, use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
 ]) {
   test.describe(`on a ${vp.name}`, () => {
     test.use(vp.use);
-    test.beforeEach(async ({ page }) => {
-      await page.emulateMedia({ reducedMotion: vp.reduced ? 'reduce' : 'no-preference' });
-    });
 
     test('the chief chat opens at its newest message, follows it, and offers New messages when read back', async ({ page }) => {
       test.setTimeout(120_000);
       const s = await fakeSocket(page);
-      // A late image: answered only after the chat has been drawn and scrolled.
-      await page.route('**/e2e-scroll-late.svg', async (r) => {
-        await new Promise((res) => setTimeout(res, 1200));
-        await r.fulfill({
-          contentType: 'image/svg+xml',
-          body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="900"><rect width="300" height="900" fill="#777"/></svg>',
-        });
-      });
+      await lateImages(page);
       const name = makeAgent(true);
       const log = page.locator('#chat-log');
       const ready = () => page.waitForSelector('#chat-form[data-cg-chat]');
@@ -211,23 +262,41 @@ for (const vp of [
       expect(opened.lastInView, 'the newest message is on screen').toBe(true);
 
       // Content that grows after the open: an image in the newest message.
-      const grew = await log.evaluate(async (el) => {
-        const ms = el.querySelectorAll('[data-msg-id]');
-        const last = ms[ms.length - 1] as HTMLElement;
-        const h0 = last.getBoundingClientRect().height;
-        const img = document.createElement('img');
-        img.src = '/e2e-scroll-late.svg';
-        img.alt = '';
-        last.appendChild(img);
-        await new Promise<void>((res) => { img.onload = () => res(); img.onerror = () => res(); });
-        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-        return last.getBoundingClientRect().height - h0;
-      });
-      expect(grew, 'control: the newest message grew after the open').toBeGreaterThan(200);
+      const g1 = await growLate(log, false, 900);
+      expect(g1.grew, 'control: the newest message grew after the open').toBeGreaterThan(200);
       await expect.poll(() => atEnd(log), { message: 'content that grew after the open is followed' }).toBe(true);
       expect((await place(log)).lastInView).toBe(true);
 
-      await followsAndOffersTheButton(page, name, log, page.locator('body'), s, !!vp.use.hasTouch, vp.reduced);
+      // …and in an OLDER message still on screen, whose own end stays on
+      // screen: the transcript's end is pushed away all the same.
+      const g2 = await growLate(log, true, 160);
+      expect(g2.found, 'control: an older message is wholly on screen').toBe(true);
+      expect(g2.grew, 'control: the older message grew').toBeGreaterThan(80);
+      expect(g2.bottomOnScreen, 'control: its own end stayed on screen as it grew').toBe(true);
+      await expect.poll(() => atEnd(log), { message: 'growth in an older message is followed too' }).toBe(true);
+
+      // Growth the READER causes is not followed: a <details> in the newest
+      // message, opened by them, stays where they opened it.
+      await log.evaluate((el) => {
+        const ms = el.querySelectorAll('[data-msg-id]');
+        const d = document.createElement('details');
+        d.setAttribute('data-e2e-reader', '');
+        d.innerHTML = '<summary style="min-height:44px">Open me</summary><div style="height:600px">opened</div>';
+        ms[ms.length - 1].appendChild(d);
+      });
+      await expect.poll(() => atEnd(log), { message: 'control: at the end with the closed details' }).toBe(true);
+      const summary = log.locator('[data-e2e-reader] > summary');
+      await summary.scrollIntoViewIfNeeded();
+      const beforeOpen = await place(log);
+      await (vp.use.hasTouch ? summary.tap() : summary.click());
+      await expect(log.locator('[data-e2e-reader]')).toHaveAttribute('open', '');
+      await page.waitForTimeout(400);
+      const afterOpen = await place(log);
+      expect(afterOpen.gap, 'control: opening it grew the log below the reader').toBeGreaterThan(200);
+      expect(Math.abs(afterOpen.top - beforeOpen.top), 'a details the reader opened does not move the log').toBeLessThanOrEqual(1);
+      await toEndByHand(log);
+
+      await followsAndOffersTheButton(page, name, log, page.locator('body'), s, !!vp.use.hasTouch);
 
       // The chief panel: the same chat, opened at its end, the same follow.
       await page.goto('/tasks');
@@ -235,7 +304,7 @@ for (const vp of [
       const plog = panel(page).locator('#chat-log');
       await expect.poll(() => atEnd(plog), { message: 'the panel opens at the end' }).toBe(true);
       expect((await place(plog)).lastInView).toBe(true);
-      await followsAndOffersTheButton(page, name, plog, panel(page), s, !!vp.use.hasTouch, vp.reduced);
+      await followsAndOffersTheButton(page, name, plog, panel(page), s, !!vp.use.hasTouch);
     });
 
     test('an agent chat that shares the pane: opens at its end, follows, offers New messages when read back', async ({ page }) => {
@@ -249,7 +318,27 @@ for (const vp of [
       const opened = await place(log);
       expect(opened.scrollable, 'control: the transcript is taller than its log').toBe(true);
       expect(opened.lastInView).toBe(true);
-      await followsAndOffersTheButton(page, name, log, page.locator('body'), s, !!vp.use.hasTouch, vp.reduced);
+      await followsAndOffersTheButton(page, name, log, page.locator('body'), s, !!vp.use.hasTouch);
+
+      // By keyboard: the button says it appeared (a polite live region), and
+      // pressed with the focus on it, the focus goes to the composer as it
+      // hides rather than falling to the page.
+      const btn = page.locator('#' + ID);
+      const says = page.locator('#' + SAYS);
+      await readBack(log);
+      await page.waitForTimeout(300);
+      await expect(btn).toBeHidden();
+      await expect(says, 'control: says nothing while hidden').toHaveText('');
+      await arrive(page, name, log, `${name} stored for the keyboard`);
+      await expect(btn).toBeVisible();
+      await expect(says, 'the live region says it appeared').toHaveText('New messages');
+      await btn.focus();
+      await page.keyboard.press('Enter');
+      await expect(btn).toBeHidden();
+      await expect.poll(() => atEnd(log)).toBe(true);
+      const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      expect(['chat-input', 'chat-log'], `the focus went to the composer (or the log), not the page: ${focused}`).toContain(focused);
+      await expect(says).toHaveText('');
     });
   });
 }

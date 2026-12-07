@@ -120,6 +120,24 @@ func TestEveryChatPaneDrawsTheNewMessagesButton(t *testing.T) {
 			if !(logAt[0] < at[0] && at[0] < formAt[0]) {
 				t.Errorf("document order: #chat-log %d, button %d, #chat-form %d; want the button between them", logAt[0], at[0], formAt[0])
 			}
+			// The polite live region that says the button appeared: one, a
+			// status, empty on open (nothing new yet), and outside #chat-log.
+			says, _ := withID(els, ChatNewMessagesStatusID)
+			if len(says) != 1 {
+				t.Fatalf("want one #%s, got %d", ChatNewMessagesStatusID, len(says))
+			}
+			if role, _ := nodeAttr(says[0], "role"); role != "status" {
+				t.Errorf("live region role=%q, want status", role)
+			}
+			if live, _ := nodeAttr(says[0], "aria-live"); live != "polite" {
+				t.Errorf("live region aria-live=%q, want polite", live)
+			}
+			if says[0].FirstChild != nil {
+				t.Error("the live region says something on open")
+			}
+			if insideID(says[0], "chat-log") {
+				t.Error("the live region is inside #chat-log, whose refetch swaps every child")
+			}
 		})
 	}
 }

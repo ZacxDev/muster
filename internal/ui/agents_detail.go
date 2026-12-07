@@ -1476,9 +1476,12 @@ const ChatLogVersionHeader = "Muster-Chat-Log-Version"
 // end. Scrolled up to read, it stops following, and this button shows once
 // something new arrives; a press goes back to the end and follows again.
 const (
-	ChatNewMessagesID    = "chat-new-messages"
-	ChatNewMessagesLabel = "New messages: go to the latest"
-	ChatNewMessagesText  = "New messages"
+	ChatNewMessagesID = "chat-new-messages"
+	// ChatNewMessagesStatusID is the polite live region that says the button
+	// appeared (empty while it is hidden).
+	ChatNewMessagesStatusID = "chat-new-messages-status"
+	ChatNewMessagesLabel    = "New messages: go to the latest"
+	ChatNewMessagesText     = "New messages"
 )
 
 // chatNewMessages is the button, over the transcript's bottom edge. Its
@@ -1496,6 +1499,7 @@ const (
 func chatNewMessages() g.Node {
 	return Div(
 		Class("relative -mt-2 h-0 flex-none"),
+		Span(ID(ChatNewMessagesStatusID), Role("status"), g.Attr("aria-live", "polite"), Class("sr-only")),
 		Div(
 			Class("pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center"),
 			Button(
@@ -2554,21 +2558,6 @@ func agentChatScript(name string) g.Node {
   // first. A single global htmx:beforeSwap listener (guarded) disposes on
   // navigate-away. window.__cgChat holds the live session.
 ` + ChatPresenceJS + `
-  // grewAtEnd: whether a ResizeObserver batch on a chat log is one the follow
-  // should answer — the log's own box changed (the composer, the keyboard), or
-  // a message now reaches below what is on screen (a late image, a streamed
-  // reply). 🔴 NOT a message that grew with its end still on screen: that is a
-  // tail-first bubble opening upward, which bubble_clamp.go holds in place by
-  // moving the log itself, and a jump to the end would move it again by
-  // however far the reader stood from the end (tail-clamp.spec.ts).
-  function grewAtEnd(log, entries) {
-    var bottom = log.getBoundingClientRect().bottom + 1;
-    for (var i = 0; i < entries.length; i++) {
-      var el = entries[i].target;
-      if (el === log || el.getBoundingClientRect().bottom > bottom) return true;
-    }
-    return false;
-  }
   function disposeChat() {
     var c = window.__cgChat;
     if (!c) return;
@@ -2650,33 +2639,64 @@ func agentChatScript(name string) g.Node {
   var pendingSent = [];
 
   // FOLLOWING THE END. A chat opens at its newest message (below) and follows
-  // what arrives while its reader is there (session.stick); scrolled up to
-  // read, it stops, and the "New messages" button (ChatNewMessagesID) shows
-  // once something new arrives. Reaching the end again — by hand or by the
-  // button — follows again.
-  //
-  // 🔴 stick GOES FALSE ONLY WHEN THE LOG MOVED UP. It used to be re-read from
-  // the distance to the end on EVERY scroll event — and the event of the
-  // follow's own jump to the end is dispatched at the next frame, so content
-  // that grew past the margin in between (a streamed delta, a late image)
-  // could read as "scrolled away" and stop the follow (reasoned from the event
-  // order, not observed). Content growing below never moves scrollTop up; a
-  // reader scrolling to read always does.
+  // what arrives while its reader is there (session.stick: within 48px of
+  // the end); scrolled up to read, it stops, and the "New messages" button
+  // (ChatNewMessagesID) shows once something new arrives. Reaching the end
+  // again — by hand or by the button — follows again.
   session.stick = true;
-  function nearBottom() { return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48; }
+  function gap() { return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight; }
+  function nearBottom() { return gap() < 48; }
+  // lastGap: the distance to the end at the last check (a scroll, a follow, a
+  // resize batch). The follow answers growth that pushed the end AWAY — the
+  // distance grew — wherever it happened: a late image in the newest message
+  // or in an older one still on screen, a streamed reply, the log's box
+  // shrinking under the keyboard. 🔴 Growth that does NOT move the end away is
+  // left alone: bubble_clamp.go opens a tail-first bubble upward by moving
+  // scrollTop by exactly what it grew (tail-clamp.spec.ts), so the distance
+  // is unchanged and a jump would move the reader by however far they stood
+  // from the end.
+  var lastGap = gap();
   var newBtn = logEl.parentNode ? logEl.parentNode.querySelector('#` + ChatNewMessagesID + `') : null;
+  var newSays = logEl.parentNode ? logEl.parentNode.querySelector('#` + ChatNewMessagesStatusID + `') : null;
   function setNew(on) {
-    if (!newBtn) return;
-    if (on) newBtn.removeAttribute('hidden'); else newBtn.setAttribute('hidden', '');
+    if (!newBtn || on === !newBtn.hasAttribute('hidden')) return;
+    if (on) {
+      newBtn.removeAttribute('hidden');
+      // Said once, politely, as it appears.
+      if (newSays) newSays.textContent = ` + strconv.Quote(ChatNewMessagesText) + `;
+      return;
+    }
+    // 🔴 A FOCUSED BUTTON HANDS ITS FOCUS ON BEFORE IT HIDES: hidden with the
+    // focus on it, the focus fell to <body>. The composer's box takes it (a
+    // keyboard press of the button is the only way it holds focus: a tap
+    // keeps the focus where it was, sendKeepsFocusJS), or the log.
+    if (document.activeElement === newBtn) {
+      if (input && !input.disabled) input.focus({ preventScroll: true });
+      else { logEl.setAttribute('tabindex', '-1'); logEl.focus({ preventScroll: true }); }
+    }
+    newBtn.setAttribute('hidden', '');
+    if (newSays) newSays.textContent = '';
   }
-  var lastTop = logEl.scrollTop;
   logEl.addEventListener('scroll', function () {
-    var top = logEl.scrollTop;
-    if (nearBottom()) { session.stick = true; setNew(false); }
-    else if (top < lastTop) session.stick = false;
-    lastTop = top;
+    session.stick = nearBottom();
+    if (session.stick) setNew(false);
+    lastGap = gap();
   }, { passive: true });
-  function scroll() { if (session.stick) logEl.scrollTop = logEl.scrollHeight; }
+  function scroll() { if (session.stick) logEl.scrollTop = logEl.scrollHeight; lastGap = gap(); }
+  // 🔴 GROWTH THE READER CAUSED IS NOT FOLLOWED. Opening a <details> (a tool
+  // row, the thinking, a code block) or a "Show more" in the newest message
+  // grows the log under them: following it would jump the log to the new end
+  // and carry away what they just opened. A press inside the log marks the
+  // next resize batch as theirs; two frames later the mark lapses, so a press
+  // that grew nothing cannot swallow a later reply's growth. (A click, not a
+  // toggle: Enter or Space on a <summary> is a click too, and the stream's own
+  // re-render reopens details — a toggle — while it must still be followed.)
+  var readerActed = false;
+  function readerPress() {
+    readerActed = true;
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { requestAnimationFrame(function () { readerActed = false; }); });
+  }
+  logEl.addEventListener('click', readerPress, true);
   // 🔴 THE OBSERVER WATCHES THE MESSAGES, NOT ONLY THE LOG'S BOX. A
   // ResizeObserver on #chat-log alone fires when the BOX changes (the composer
   // grows, the keyboard opens) and never when its CONTENT does: an image, a
@@ -2695,7 +2715,11 @@ func agentChatScript(name string) g.Node {
   }
   var seen = newest();
   if (typeof ResizeObserver !== 'undefined') {
-    session.ro = new ResizeObserver(function (es) { if (grewAtEnd(logEl, es)) scroll(); });
+    session.ro = new ResizeObserver(function () {
+      var g = gap();
+      if (session.stick && !readerActed && g > lastGap + 1) scroll();
+      else lastGap = g;
+    });
     session.ro.observe(logEl);
     for (var ci = 0; ci < logEl.children.length; ci++) session.ro.observe(logEl.children[ci]);
   }
@@ -2718,28 +2742,25 @@ func agentChatScript(name string) g.Node {
     });
     session.mo.observe(logEl, { childList: true });
   }
-  // The button: back to the end, following again. A jump the reader asked for
-  // glides, unless they asked for less motion.
+  // The button: back to the end, at once (as opening does), following again.
   if (newBtn && !newBtn.hasAttribute('data-cg-bound')) {
     newBtn.setAttribute('data-cg-bound', '');
     (` + sendKeepsFocusJS + `)(newBtn);
     newBtn.addEventListener('click', function () {
       var c = window.__cgChat;
-      if (!c || !c.toEnd) return;
-      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      c.toEnd(!reduce);
+      if (c && c.toEnd) c.toEnd();
     });
   }
-  session.toEnd = function (smooth) {
+  session.toEnd = function () {
     session.stick = true;
+    logEl.scrollTop = logEl.scrollHeight;
+    lastGap = gap();
     setNew(false);
-    if (smooth && logEl.scrollTo) logEl.scrollTo({ top: logEl.scrollHeight, behavior: 'smooth' });
-    else logEl.scrollTop = logEl.scrollHeight;
   };
   // forceScroll jumps to the bottom and re-engages stick — used when the user's
   // OWN message is (re)rendered (kickoff after provisioning, or a sent message):
   // their turn should always bring the latest into view regardless of prior scroll.
-  function forceScroll() { session.toEnd(false); }
+  function forceScroll() { session.toEnd(); }
   // Keep the working indicator pinned to the bottom of the log while visible.
   function showWorking() {
     var working = workingEl();
@@ -3465,18 +3486,19 @@ func agentChatScript(name string) g.Node {
     }
     log.removeAttribute('data-cg-unlaid');
     if (cf) cf.removeAttribute('data-cg-unlaid');
-    // away: as start()'s stick, only a move UP counts as scrolling away (see
-    // "FOLLOWING THE END"), and the messages are observed as well as the box.
-    var pre = { log: log, away: !!moment, ro: null, top: log.scrollTop };
-    pre.onScroll = function () {
-      var t = log.scrollTop;
-      if (log.scrollHeight - t - log.clientHeight < 48) pre.away = false;
-      else if (t < pre.top) pre.away = true;
-      pre.top = t;
-    };
+    // away: scrolled more than 48px from the end, as start()'s stick; the
+    // follow answers growth that pushed the end away (start()'s lastGap), and
+    // the messages are observed as well as the box.
+    function gapOf() { return log.scrollHeight - log.scrollTop - log.clientHeight; }
+    var pre = { log: log, away: !!moment, ro: null, gap: gapOf() };
+    pre.onScroll = function () { pre.away = gapOf() >= 48; pre.gap = gapOf(); };
     log.addEventListener('scroll', pre.onScroll, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
-      pre.ro = new ResizeObserver(function (es) { if (!pre.away && grewAtEnd(log, es)) log.scrollTop = log.scrollHeight; });
+      pre.ro = new ResizeObserver(function () {
+        var g = gapOf();
+        if (!pre.away && g > pre.gap + 1) log.scrollTop = log.scrollHeight;
+        pre.gap = gapOf();
+      });
       pre.ro.observe(log);
       for (var i = 0; i < log.children.length; i++) pre.ro.observe(log.children[i]);
     }
@@ -3554,12 +3576,14 @@ func agentChatScript(name string) g.Node {
         if (window.__cgChat && window.__cgChat.streaming && window.__cgChat.showWorking) window.__cgChat.showWorking();
         // Respect sticky scroll: only pin to bottom if the user hasn't scrolled up
         // (stick !== false). Default to pinning when there's no live chat session.
-        // 🔴 A READER SCROLLED UP IS PUT BACK EXACTLY WHERE THE SWAP FOUND THEM.
-        // htmx's innerHTML swap inserts the new children before it removes the
-        // old ones, and the browser's scroll anchoring can then move the log to
-        // keep a node that is about to go (the mechanism components.go's
-        // [overflow-anchor:none] note describes for the shell): a new message
-        // must not move them.
+        // A PROTECTIVE GUARD, NOT A MEASURED FIX: a reader scrolled up is put
+        // back exactly where the swap found them. htmx's innerHTML swap inserts
+        // the new children before it removes the old ones, and scroll anchoring
+        // CAN then move the log to keep a node that is about to go (the
+        // mechanism components.go's [overflow-anchor:none] note describes for
+        // the shell; not observed on #chat-log). [overflow-anchor:none] on the
+        // log is not used instead: it would also turn off the anchoring that
+        // keeps a reader's place while an image or card ABOVE them grows.
         if (!window.__cgChat || window.__cgChat.stick !== false) t.scrollTop = t.scrollHeight;
         else if (typeof t.__cgTop === 'number') t.scrollTop = t.__cgTop;
       }
