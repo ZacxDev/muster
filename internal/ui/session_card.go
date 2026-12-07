@@ -89,17 +89,23 @@ var sessionCardStatusWords = map[string]string{
 // (markdownRenderOpts):
 //
 //   - SessionCardBlock: the marker is the whole of a paragraph line or of a
-//     list item (white space and the bullet aside) — the usual fleet report, a
-//     list of sessions. A full card: a large dot, the name on up to two lines,
-//     the computer and the status in words under it. Consecutive block cards
-//     flow into one grid (sessionCardGridClass).
+//     list item (white space and the bullet aside) — a list of sessions — OR
+//     it STARTS the line or item and is followed by a separator (an em or en
+//     dash, a colon, a spaced hyphen) and words: the usual fleet report,
+//     "- [[session:x]] — what it's doing" (sessionCardCaptionRe). A full card:
+//     a large dot, the name on up to two lines, the computer and the status in
+//     words under it, and those words, when there are any, as its caption — a
+//     readable line under the card's head, up to three lines, its inline
+//     markdown drawn as anywhere else (a marker in it is a pill). Consecutive
+//     block cards flow into one grid (sessionCardGridClass).
 //   - SessionCardInline: the marker is inside a sentence. A pill that sits in
-//     the line: the dot, the name, the computer, and the status in words where
-//     there is room (sm and up; on a phone it is in the link's accessible
-//     name).
+//     the line: the dot, the name, the computer and the status in words. When
+//     the line is short the status gives way first, then the computer, the
+//     name last (sessionCardInline*Class's shrink weights).
 //
-// Both open the session on one tap anywhere on the card (a link at least
-// 44px tall), and both keep the address behind a separate 44px ⓘ.
+// Both open the session on one tap on the card's head (a link at least 44px
+// tall), and both keep the address behind a separate 44px ⓘ. A caption is
+// outside the link: it may hold links of its own.
 const (
 	SessionCardBlock  = "block"
 	SessionCardInline = "inline"
@@ -110,19 +116,23 @@ const (
 // 2xl), as a list with no bullets.
 //
 // 🔴 THE CHIEF PANEL IS NOT A PAGE COLUMN. The ladder steps on the WINDOW's
-// width, and the panel is a fixed 28rem drawer at any window width, so the
-// ladder would cut a card there to a third of 28rem at 2xl. Inside the panel
-// (its data-chief-panel attribute, chiefPanelAttr) the grid keeps one column.
+// width, and the panel is a drawer the owner resizes between 320 and 900px
+// (full width on a phone) whatever the window's width, so the ladder would
+// cut a card there to a third of the panel at 2xl. Inside the panel (its
+// data-chief-panel attribute, chiefPanelAttr) the grid keeps one column: even
+// at its widest a card per row reads better than three squeezed ones.
 // The variant is spelled out here, not built from the constant, because
 // Tailwind reads the class from this file's text;
 // TestTheCardGridIsTheNavCardGridLadder ties the two together.
 const sessionCardGridClass = "my-2 list-none pl-0 " + NavCardGridClass + " [[data-chief-panel]_&]:grid-cols-1"
 
-// sessionCardDotClass is each status's dot colour.
+// sessionCardDotClass is each status's dot. Busy's and waiting's colours are
+// close, so waiting is also a different SHAPE — a ring, not a filled dot —
+// beside the status's words, which every card draws.
 var sessionCardDotClass = map[string]string{
 	SessionCardBusy:    "bg-accent",
 	SessionCardIdle:    "bg-idle-5",
-	SessionCardWaiting: "bg-st-warning-fg",
+	SessionCardWaiting: "ring-2 ring-inset ring-st-warning-fg",
 }
 
 var (
@@ -131,6 +141,13 @@ var (
 	sessionCardTmuxRe = regexp.MustCompile(`tmux ([^\s\x00]{1,200}) @ ([^\s\x00]{1,200})`)
 	// sessionCardSubjectRe is a raw mirrored session id.
 	sessionCardSubjectRe = regexp.MustCompile(`mirror:[A-Za-z0-9][A-Za-z0-9:_-]{0,200}`)
+	// sessionCardCaptionRe is what follows a card that starts a line for the
+	// line to be that card and its caption (mdInlineParts), in the RENDERED
+	// line: a separator — an em or en dash (spaced or not), a colon then a
+	// space, or a hyphen with a space each side — then the caption, which
+	// starts with something other than white space. Anything else after the
+	// card ("is busy", ".", a bare "—") keeps it a pill.
+	sessionCardCaptionRe = regexp.MustCompile(`^(?s)(?:[ \t]*[—–][ \t]*|:[ \t]+|[ \t]+-[ \t]+)(\S.*)$`)
 )
 
 // sessionCardTrail is what a raw reference may end with that belongs to the
@@ -182,15 +199,18 @@ func (mc *mentionCtx) stashCard(c SessionCard, v *mdVault) string {
 }
 
 // sessionCardItem is one card a render drew, and its ⓘ sheet's element id.
+// caption is the rendered words a line gave it after a separator
+// (mdInlineParts), "" for none.
 type sessionCardItem struct {
-	card SessionCard
-	id   string
+	card    SessionCard
+	id      string
+	caption string
 }
 
 // block is the item's block form (its sheet is already written: stashCard).
 func (it sessionCardItem) block() string {
 	var b strings.Builder
-	_ = sessionCardNode(it.card, it.id, SessionCardBlock).Render(&b)
+	_ = sessionCardBlockNode(it.card, it.id, it.caption).Render(&b)
 	return b.String()
 }
 
@@ -270,17 +290,16 @@ func sessionCardRaw(s string, re *regexp.Regexp, v *mdVault, mc *mentionCtx) str
 }
 
 // sessionCardLineCandidate is whether the escaped paragraph line l could be a
-// session card and nothing else — a marker or a raw reference, bare or alone
-// in a code span — so mdWriteParagraph draws it on its own and asks the
-// render (mdInlineParts) whether it IS one. Only a pre-filter: the render
-// decides.
+// block session card — it starts with a marker or a raw reference, bare or in
+// a code span — so mdWriteParagraph asks the render (mdInlineParts) whether
+// it IS one. Only a pre-filter: the render decides.
 func sessionCardLineCandidate(l string, mc *mentionCtx) bool {
 	if mc == nil || !mc.mx.cardsOn() {
 		return false
 	}
 	l = strings.TrimSpace(l)
-	if len(l) > 2 && strings.HasPrefix(l, "`") && strings.HasSuffix(l, "`") {
-		l = strings.TrimSpace(strings.Trim(l, "`"))
+	if strings.HasPrefix(l, "`") {
+		l = strings.TrimSpace(strings.TrimLeft(l, "`"))
 	}
 	for _, re := range []*regexp.Regexp{chatCardMarkerRe, sessionCardTmuxRe, sessionCardSubjectRe} {
 		if loc := re.FindStringIndex(l); loc != nil && loc[0] == 0 {
@@ -321,23 +340,50 @@ func sessionCardInfo(c SessionCard, id string) InfoSheet {
 }
 
 // The cards' classes, by form. The link is the card's one tap target: at
-// least 44px tall in both forms (min-h-[44px]). press is the app's press
-// effect (web/css/input.css), which honours reduced motion.
+// least 44px tall in both forms (min-h-[44px]; the pill's 44px is the owner's
+// choice, kept). press is the app's press effect (web/css/input.css), which
+// honours reduced motion.
 const (
 	// The pill is phrasing content (a span holding the link and the ⓘ), so
 	// it sits inside a sentence; align-middle centres its 44px on the line.
 	sessionCardInlineClass     = chatCardShellClass
 	sessionCardInlineOpenClass = "press inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl py-1 pl-3 pr-2 text-base leading-snug text-fg no-underline hover:bg-s2"
 	sessionCardInlineDotClass  = "inline-block h-2.5 w-2.5 shrink-0 rounded-full "
-	// The block card fills its grid cell; the name may take two lines, then
-	// clamps.
-	sessionCardBlockClass     = "flex min-w-0 items-center rounded-xl bg-bg/60 ring-1 ring-inset ring-line"
-	sessionCardBlockOpenClass = "press flex min-h-[44px] min-w-0 flex-1 items-start gap-3 rounded-xl py-2.5 pl-3 pr-2 text-fg no-underline hover:bg-s2"
-	sessionCardBlockDotClass  = "mt-1.5 inline-block h-3 w-3 shrink-0 rounded-full "
+	// The pill's parts' shrink weights: when the line is too short for the
+	// whole pill, the status words give way first (10000), then the computer
+	// (1000), and the name last (flex-shrink's default 1) — flex-shrink is
+	// weighted by size too, so the factors are far apart to make the order
+	// hold for any name's length. Each is min-w-0, so it can give way to
+	// nothing.
+	sessionCardInlineTitleClass    = "min-w-0 truncate font-medium"
+	sessionCardInlineComputerClass = "min-w-0 shrink-[1000] truncate text-sm text-muted"
+	sessionCardInlineStatusClass   = "min-w-0 shrink-[10000] truncate text-sm text-muted"
+	// The block card fills its grid cell: its head (the link and the ⓘ), and
+	// its caption under it. The name may take two lines, then clamps; the
+	// caption three, its left edge under the name's.
+	sessionCardBlockClass        = "min-w-0 rounded-xl bg-bg/60 ring-1 ring-inset ring-line"
+	sessionCardBlockHeadClass    = "flex min-w-0 items-center"
+	sessionCardBlockOpenClass    = "press flex min-h-[44px] min-w-0 flex-1 items-start gap-3 rounded-xl py-2.5 pl-3 pr-2 text-fg no-underline hover:bg-s2"
+	sessionCardBlockDotClass     = "mt-1.5 inline-block h-3 w-3 shrink-0 rounded-full "
+	sessionCardBlockCaptionClass = "-mt-1 line-clamp-3 break-words pb-2.5 pl-9 pr-3 text-sm leading-snug text-fg"
 )
 
-// sessionCardNode is card c in form; id is its ⓘ sheet's element id.
+// sessionCardNode is card c in form, with no caption; id is its ⓘ sheet's
+// element id.
 func sessionCardNode(c SessionCard, id, form string) g.Node {
+	if form == SessionCardBlock {
+		return sessionCardBlockNode(c, id, "")
+	}
+	return sessionCardFormNode(c, id, SessionCardInline, "")
+}
+
+// sessionCardBlockNode is card c's block form, caption (rendered inline HTML,
+// "" for none) under its head.
+func sessionCardBlockNode(c SessionCard, id, caption string) g.Node {
+	return sessionCardFormNode(c, id, SessionCardBlock, caption)
+}
+
+func sessionCardFormNode(c SessionCard, id, form, caption string) g.Node {
 	status := c.Status
 	if sessionCardStatusWords[status] == "" {
 		status = SessionCardIdle
@@ -377,18 +423,21 @@ func sessionCardNode(c SessionCard, id, form string) g.Node {
 			g.Attr("data-session-card", status),
 			g.Attr("data-session-card-form", SessionCardBlock),
 			Class(sessionCardBlockClass),
-			open(sessionCardBlockOpenClass,
-				dot(sessionCardBlockDotClass),
-				Span(Class("flex min-w-0 flex-col gap-0.5"),
-					Span(g.Attr("data-session-card-title", ""), Class("line-clamp-2 break-words text-base font-medium leading-snug"), g.Text(title)),
-					Span(Class("text-sm text-muted"),
-						computer,
-						g.If(c.Computer != "", g.Text(" · ")),
-						Span(g.Attr("data-session-card-status", status), g.Text(words)),
+			Div(Class(sessionCardBlockHeadClass),
+				open(sessionCardBlockOpenClass,
+					dot(sessionCardBlockDotClass),
+					Span(Class("flex min-w-0 flex-col gap-0.5"),
+						Span(g.Attr("data-session-card-title", ""), Class("line-clamp-2 break-words text-base font-medium leading-snug"), g.Text(title)),
+						Span(Class("text-sm text-muted"),
+							computer,
+							g.If(c.Computer != "", g.Text(" · ")),
+							Span(g.Attr("data-session-card-status", status), g.Text(words)),
+						),
 					),
 				),
+				info,
 			),
-			info,
+			g.If(caption != "", Div(g.Attr("data-session-card-caption", ""), Class(sessionCardBlockCaptionClass), g.Raw(caption))),
 		)
 	}
 	return Span(
@@ -398,11 +447,11 @@ func sessionCardNode(c SessionCard, id, form string) g.Node {
 		open(sessionCardInlineOpenClass,
 			dot(sessionCardInlineDotClass),
 			// When the line is short the status words give way first, then
-			// the computer, and the name last (flex-shrink weights): the name
-			// is what the pill is for.
-			Span(g.Attr("data-session-card-title", ""), Class("min-w-0 truncate font-medium"), g.Text(title)),
-			g.If(c.Computer != "", Span(Class("min-w-0 shrink-[4] truncate text-sm text-muted"), computer)),
-			Span(g.Attr("data-session-card-status", status), Class("hidden min-w-0 shrink-[8] truncate text-sm text-muted sm:inline"), g.Text(words)),
+			// the computer, and the name last: the name is what the pill is
+			// for (sessionCardInline*Class).
+			Span(g.Attr("data-session-card-title", ""), Class(sessionCardInlineTitleClass), g.Text(title)),
+			g.If(c.Computer != "", Span(Class(sessionCardInlineComputerClass), computer)),
+			Span(g.Attr("data-session-card-status", status), Class(sessionCardInlineStatusClass), g.Text(words)),
 		),
 		info,
 	)

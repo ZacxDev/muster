@@ -746,8 +746,12 @@ for (const vp of [
       await expect(card).toHaveAttribute('data-session-card-form', 'inline');
       await expect(card.locator('[data-session-card-title]')).toHaveText(name);
       await expect(card.locator('[data-session-status]')).toHaveCount(1);
-      // The status in words, not colour alone: in the link's accessible name.
-      await expect(card.locator('[data-session-card-open]')).toHaveAttribute('aria-label', /, (Busy|Idle|Waiting on you)$/);
+      // The status in words, not colour alone: drawn beside the dot (on a
+      // phone too) and in the link's accessible name. The fixture is an agent
+      // with no turn running, so its status is Idle — the words for exactly
+      // that, not any of the three.
+      await expect(card.locator('[data-session-card-status]')).toHaveText('Idle');
+      await expect(card.locator('[data-session-card-open]')).toHaveAttribute('aria-label', `Open ${name}, Idle`);
       // The whole pill is one tap target at least 44px tall, as drawn.
       const box = await card.locator('[data-session-card-open]').boundingBox();
       expect(box?.height ?? 0, 'the card\'s tap target is at least 44px tall').toBeGreaterThanOrEqual(44);
