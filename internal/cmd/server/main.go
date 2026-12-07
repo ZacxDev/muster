@@ -894,6 +894,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			return nil, err
 		}
 	}
+	// The sliding window's cap, after the window (SetMaxAge refuses one
+	// shorter than it). Zero keeps stepup.MaxAge's default.
+	if cfg.StepUpMaxAge != 0 {
+		if err := stepup.SetMaxAge(cfg.StepUpMaxAge); err != nil {
+			return nil, err
+		}
+	}
 	// The live heartbeat (internal/ui/live.go) is process-wide too: every
 	// stream's server beats at it and every page derives its staleness bounds
 	// from it. Zero keeps the default.
@@ -2252,8 +2259,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("mirrored sessions: ENABLED (%s=1) — hosts running muster-mirror dial GET %s with a "+
 			"per-host mirror token (mint one with `muster-server mirror token create <host>`), and their "+
 			"tmux sessions are shown (in memory, to the token owner only) as Mirrored cards whose terminal attaches through that tunnel. "+
-			"Typing into one needs a sign-in from the last %s in that same browser session (%s)",
-			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow)
+			"Typing into one needs a sign-in, or a step-up action, from the last %s in that same browser session (%s), "+
+			"and a sign-in from the last %s whatever it did since (%s)",
+			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow, stepup.HumanDuration(stepup.MaxAge()), envStepUpMaxAge)
 	} else {
 		l.Printf("mirrored sessions: OFF — %s is unset (or there is no database), so GET %s answers 404, "+
 			"no mirrored session is listed and the plugin's UI is not drawn", envMirror, mirror.ConnectPath)

@@ -617,8 +617,11 @@ var bannerExempt = map[string]string{
 	envChiefDispatchModels: "a list of OpenRouter ids for a card's options with no OFF state: unset is the default list, a " +
 		"malformed entry refuses to boot in loadConfig, and it turns nothing on — mirrored opencode dispatch is on per host (its hello)",
 	envStepUpWindow: "printed with its VALUE on the `mirrored sessions: ENABLED` line, the one plugin whose " +
-		"writes it gates; it has no OFF state (unset is the 30m default, an out-of-bounds value refuses to " +
+		"writes it gates; it has no OFF state (unset is the 1h default, an out-of-bounds value refuses to " +
 		"boot in loadConfig), and with the plugin off nothing reads it",
+	envStepUpMaxAge: "printed with its VALUE on the `mirrored sessions: ENABLED` line beside " + envStepUpWindow +
+		"; it has no OFF state (unset is the 12h default, an out-of-bounds value or one below the window " +
+		"refuses to boot in loadConfig), and with the plugin off nothing reads it",
 	envLiveHeartbeat: "a tuning interval with no OFF state: unset is ui.DefaultLiveHeartbeat (15s), an " +
 		"out-of-bounds value refuses to boot in loadConfig, and it turns no feature on or off — it sets how " +
 		"often live streams beat and so how soon a page notices a dead one",

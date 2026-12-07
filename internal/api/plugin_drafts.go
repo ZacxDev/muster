@@ -625,7 +625,7 @@ func (s *Server) decideDraft(w http.ResponseWriter, r *http.Request, how string)
 	// page as `return`: the decision is THIS one, and only where the browser
 	// lands differs.
 	back, onOfficer := officerReturn(r)
-	if how != "reject" && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if how != "reject" && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			if onOfficer && s.renderOfficerReturn(w, r, back, http.StatusForbidden, DraftStepUpRequired) {

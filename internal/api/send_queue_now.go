@@ -146,7 +146,7 @@ func (s *Server) sendQueueSendNow(w http.ResponseWriter, r *http.Request, ctx co
 	case !q.h.Interactive:
 		refuse(http.StatusConflict, notSent(mirror.ErrInteractiveRefused, q.h.Host), noticeReadOnly)
 		return
-	case !stepup.Fresh(ctx, s.stepUpNow()):
+	case !stepup.Admit(ctx, s.stepUpNow()):
 		if nav {
 			s.sendQueueStepUpPage(r.Context(), w, sendQueueSendNowConfirmPath(id), q, sendNowAgainFields(r), q.back, "")
 		} else {

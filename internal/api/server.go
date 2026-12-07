@@ -63,6 +63,7 @@ import (
 	"github.com/ZacxDev/muster/internal/repeatlog"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sse"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/web"
@@ -356,6 +357,13 @@ type Server struct {
 	// freshTurns: which owner turns were typed on a fresh sign-in
 	// (stepup_gate.go, dispatchTurnFor).
 	freshTurns freshOwnerTurns
+	// stepUpActivity is the step-up window's sliding record: per browser
+	// session, its last step-up action that succeeded (stepup.Activity,
+	// stepup_slide.go). In memory, like freshTurns.
+	stepUpActivity stepup.Activity
+	// stepUpClock is the password-mode step-up clock (stepUpNow; nil:
+	// time.Now). A test sets it to walk a session through its window.
+	stepUpClock func() time.Time
 	// features is the evaluated feature registry (features.go; UseFeatures).
 	features features.Set
 

@@ -152,7 +152,7 @@ func (s *Server) sendQueueEdit(w http.ResponseWriter, r *http.Request, ctx conte
 		refuse(http.StatusConflict, msg, notice)
 		return
 	}
-	if !stepup.Fresh(ctx, s.stepUpNow()) {
+	if !stepup.Admit(ctx, s.stepUpNow()) {
 		if nav {
 			s.sendQueueStepUpPage(r.Context(), w, ui.SendQueueEditPath(id)+"/confirm", q, nil, q.back, "")
 		} else {
@@ -270,7 +270,7 @@ func (s *Server) sendQueueEditSave(w http.ResponseWriter, r *http.Request, ctx c
 		refuse(http.StatusBadRequest, err.Error(), noticeBadText, it.Held)
 		return
 	}
-	if !stepup.Fresh(ctx, s.stepUpNow()) {
+	if !stepup.Admit(ctx, s.stepUpNow()) {
 		if nav {
 			s.sendQueueStepUpPage(r.Context(), w, ui.SendQueueEditSavePath(id)+"/confirm", q, sendQueueEditFields(r), q.back, "")
 		} else {
@@ -278,7 +278,7 @@ func (s *Server) sendQueueEditSave(w http.ResponseWriter, r *http.Request, ctx c
 		}
 		return
 	}
-	at, _ := stepup.AuthTime(ctx)
+	at, _ := stepup.FreshSince(ctx)
 	saved, err := s.ext.SendQueue.SaveEdit(ctx, id, hold, text, at)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):

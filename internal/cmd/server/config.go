@@ -352,9 +352,15 @@ const (
 	// unknown entry still refuses to boot.
 	envChiefSessionRuntimes = "MUSTER_CHIEF_SESSION_RUNTIMES"
 	// How long a sign-in stays fresh enough to TYPE into a mirrored session
-	// (internal/stepup): a Go duration, 30m when unset, refused outside
-	// 1m–24h. Freshness is per browser session, never per user.
+	// (internal/stepup): a Go duration, 1h when unset, refused outside
+	// 1m–24h. It slides: every step-up action that succeeds resets it.
+	// Freshness is per browser session, never per user.
 	envStepUpWindow = "MUSTER_STEPUP_WINDOW"
+	// The hard cap on the sliding step-up window (internal/stepup MaxAge): how
+	// long after a sign-in or confirm a step-up action can still be fresh,
+	// however busy the session. A Go duration, 12h when unset (or the window,
+	// if that is longer), refused outside 1m–168h or below the window.
+	envStepUpMaxAge = "MUSTER_STEPUP_MAX_AGE"
 	// How often every live socket and event stream a page holds sends a
 	// heartbeat (internal/ui/live.go): a Go duration, 15s when unset, refused
 	// outside 250ms–5m. A page replaces a stream silent for about two of them.
@@ -1087,6 +1093,10 @@ type config struct {
 	// StepUpWindow is internal/stepup's freshness window (MUSTER_STEPUP_WINDOW;
 	// stepup.DefaultWindow when unset). loadConfig refuses an out-of-bounds one.
 	StepUpWindow time.Duration
+	// StepUpMaxAge is the sliding window's hard cap (MUSTER_STEPUP_MAX_AGE; 0
+	// when unset: stepup.MaxAge's default). loadConfig refuses one out of
+	// bounds or shorter than the window.
+	StepUpMaxAge time.Duration
 	// LiveHeartbeat is MUSTER_LIVE_HEARTBEAT (0 when unset: ui's default).
 	// loadConfig refuses an out-of-bounds one.
 	LiveHeartbeat time.Duration
@@ -2068,6 +2078,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("invalid %s: %w", envStepUpWindow, err)
 	}
 	c.StepUpWindow = w
+	ma, err := stepup.ParseMaxAge(getenv(envStepUpMaxAge), w)
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %s: %w", envStepUpMaxAge, err)
+	}
+	c.StepUpMaxAge = ma
 	hb, err := ui.ParseLiveHeartbeat(strings.TrimSpace(getenv(envLiveHeartbeat)))
 	if err != nil {
 		return config{}, fmt.Errorf("invalid %s: %w", envLiveHeartbeat, err)

@@ -247,7 +247,7 @@ func (s *Server) decideTeamConnector(w http.ResponseWriter, r *http.Request, app
 	}
 	// 🔴 THE STEP-UP FIRST, before the request is even read: a stale sign-in
 	// learns nothing and changes nothing.
-	if approve && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if approve && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderTeamConnectors(w, r, tctx, team, http.StatusForbidden, TeamConnectorsStepUp, "")
 		return
@@ -328,7 +328,7 @@ func (s *Server) handleTeamStandingRevoke(w http.ResponseWriter, r *http.Request
 	}
 	// 🔴 THE STEP-UP FIRST, before the standing grant is even read: a revoke
 	// ends a credential the team's running agents hold.
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderTeamConnectors(w, r, tctx, team, http.StatusForbidden, TeamConnectorsRevokeStale, "")
 		return

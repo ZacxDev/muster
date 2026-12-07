@@ -194,13 +194,22 @@ Typing into a mirrored session can run commands on a host, so it needs a recent
 sign-in. Here is how that rule settled:
 
 - **The window.** It was first a fixed five minutes, then 12 hours by default.
-  It is now **30 minutes** by default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h),
+  It was then **30 minutes** by default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h),
   with a passkey as the fast way to confirm: the same window now also gates
   creating an access key, pairing a phone, approving a connector request and
   typing into an agent's terminal, so a default of hours made a stolen session
   cookie worth a shell and a lasting credential for that long. A deployment
   that wants fewer prompts sets a longer window on purpose. A sign-in by "Sign
   in with the muster app" never counts as fresh.
+- **One hour, sliding, under a 12-hour cap** (operator decision, 2026-12). A
+  fixed window asked again in the middle of a working session. The default is
+  now **1 hour**, and every step-up action the session performs and that
+  succeeds restarts it from that action; reads, polling, refused or failed
+  actions and anything an agent does on its own do not. However busy the
+  session, it must sign in or confirm again **12 hours** after its last real
+  authorization (`MUSTER_STEPUP_MAX_AGE`). Adding a passkey keeps its fixed 5
+  minutes. The slides are kept in memory, so a restart only shortens a window
+  ([auth.md](auth.md#the-step-up-window-slides-under-a-hard-cap)).
 - **What counts as the sign-in time.** It is the sign-in's own `amr` timestamp,
   which a token refresh does not move. Otherwise a refresh would renew freshness
   forever. Only a password or a passkey counts (an allowlist): a link, a

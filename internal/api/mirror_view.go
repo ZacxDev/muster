@@ -706,7 +706,7 @@ func (s *Server) mirrorSend(w http.ResponseWriter, r *http.Request, target mirro
 		s.mirrorRefuse(w, r, p, http.StatusConflict, noticeText(noticeReadOnly, h.Host), noticeReadOnly)
 		return
 	}
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if p.nav {
 			s.mirrorStepUpPage(r.Context(), w, p, "")
 			return

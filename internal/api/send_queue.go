@@ -270,7 +270,9 @@ func (s *Server) enqueueSend(ctx context.Context, q sendQueueTarget, text string
 	// The session the message is written for: the row is delivered only while
 	// the window still holds it (mirror.ShownSession, Window.ShownSessionRefusal).
 	it := sendqueue.Item{Target: q.t, Body: text, AgentSession: queuedForSession(q)}
-	it.StepUpAt, _ = stepup.AuthTime(ctx)
+	// The instant the session's window runs from (its sign-in, or its last
+	// step-up action: the sliding window), so the row is judged as the gate was.
+	it.StepUpAt, _ = stepup.FreshSince(ctx)
 	// A paste the hub remembers (a Send just now) holds this message too, and
 	// is stored with it so that a restart does not forget it.
 	it.AfterSince = s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted
@@ -328,7 +330,7 @@ func (s *Server) sendQueueGate(ctx context.Context, q sendQueueTarget) sendQueue
 	switch {
 	case !q.h.Interactive:
 		return sendQueueGateResult{status: http.StatusConflict, msg: mirror.ErrInteractiveRefused.Error(), notice: noticeReadOnly}
-	case !stepup.Fresh(ctx, s.stepUpNow()):
+	case !stepup.Admit(ctx, s.stepUpNow()):
 		return sendQueueGateResult{status: http.StatusForbidden, stale: true}
 	case !q.listed:
 		return sendQueueGateResult{status: http.StatusConflict, msg: mirror.ErrWindowGone.Error(), notice: noticeWindowGone}
@@ -892,7 +894,7 @@ func (s *Server) sendQueueRetry(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 		return
 	}
-	at, _ := stepup.AuthTime(ctx)
+	at, _ := stepup.FreshSince(ctx)
 	stored, err := s.ext.SendQueue.Retry(ctx, id, at, s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):
@@ -1465,11 +1467,11 @@ var (
 // seconds between them is immaterial at either bound.
 func sendQueueAuthorization(it sendqueue.Item, now time.Time) string {
 	switch {
-	case it.CreatedAt.Sub(it.StepUpAt) > stepup.Window():
+	case !stepup.WithinWindow(it.StepUpAt, it.CreatedAt):
 		return SendQueueNotFreshWhenQueued
 	// An EDITED message's text was written by its Save, under the Save's own
 	// sign-in (edit_stepup_at): that one must have been fresh when it saved.
-	case !it.EditedAt.IsZero() && it.EditedAt.Sub(it.EditStepUpAt) > stepup.Window():
+	case !it.EditedAt.IsZero() && !stepup.WithinWindow(it.EditStepUpAt, it.EditedAt):
 		return SendQueueNotFreshWhenEdited
 	case now.Sub(it.CreatedAt) > sendqueue.AuthorizedFor:
 		return SendQueueExpired

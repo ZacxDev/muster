@@ -667,7 +667,7 @@ func (s *Server) wakeHostHere(ctx context.Context, host string) bool {
 // (withStepUpPasskeyDecision) — the moment of that verification, the latest. Zero for neither: a phone request with no verified signature, a
 // session's MCP call. The door a principal came through proves nothing here.
 func wakeDecisionSignIn(ctx context.Context) time.Time {
-	at, _ := stepup.AuthTime(ctx)
+	at, _ := stepup.FreshSince(ctx)
 	if dv, ok := verifiedDeviceActionAt(ctx); ok && dv.After(at) {
 		at = dv
 	}
@@ -915,7 +915,7 @@ func wakeCarriesViewerFeedback(w sessionwake.Wake) bool {
 // send queue's rule for the owner's own message (sendQueueAuthorization's
 // "fresh when queued"), measured at the moment it would be queued.
 func wakeNeedsSignIn(w sessionwake.Wake, now time.Time) bool {
-	return wakeCarriesOwnerText(w) && (w.StepUpAt.IsZero() || now.Sub(w.StepUpAt) > stepup.Window())
+	return wakeCarriesOwnerText(w) && !stepup.WithinWindow(w.StepUpAt, now)
 }
 
 // handWake hands queued wake w to its window's send queue.
@@ -1387,7 +1387,7 @@ const WakeStepUpRequired = "Confirm it's you first: muster types your own words 
 // marker (the form is a data-step-up-form, so the page's script asks first);
 // any other request the plain 403 the script reads.
 func (s *Server) wakeRetryStale(w http.ResponseWriter, r *http.Request, cur sessionwake.Wake) bool {
-	if !wakeCarriesOwnerText(cur) || stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !wakeCarriesOwnerText(cur) || stepup.Admit(r.Context(), s.stepUpNow()) {
 		return false
 	}
 	if isDocumentNavigation(r) {
@@ -1413,7 +1413,7 @@ func (s *Server) retryWake(ctx context.Context, cur sessionwake.Wake) (sessionwa
 	}
 	var at time.Time
 	if wakeCarriesOwnerText(cur) {
-		at, _ = stepup.AuthTime(ctx)
+		at, _ = stepup.FreshSince(ctx)
 	}
 	w, err := s.ext.SessionWakes.Retry(ctx, cur.ID, at)
 	if err != nil {

@@ -613,7 +613,8 @@ otherwise turn into something that outlives it, or into a shell:
   ([chief.md](chief.md#on-one-of-your-machines-preview)).
 
 An interactive terminal (a mirrored host's or an agent's) that was opened
-inside the window **loses its live keys when the window ends**: muster closes
+inside the window **loses its live keys when the window ends** (opening it is
+the step-up action; keys typed into an open terminal do not slide it): muster closes
 it, the page attaches again to watch, and the next key you press asks "Confirm
 it's you". Sign out everywhere, a password reset and a disable end every open
 terminal at once.
@@ -621,10 +622,17 @@ terminal at once.
 Messages to an existing agent's chat are not step-up gated (an operator
 decision). Watching read-only never is.
 
-- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `30m`
-  (it was `12h`: inside the window a stolen session can do all of the above, so
-  a deployment that sets nothing gets the short one). The server refuses to
-  start with a value outside `1m`–`24h`.
+- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `1h`
+  (it was a fixed `30m`, and `12h` before that). The server refuses to start
+  with a value outside `1m`–`24h`.
+- **It slides, under a hard cap.** Each of the actions above that this browser
+  session performs and that succeeds restarts the window: a full hour from
+  that action. Reading a page, a page's live updates, a refused or failed
+  action, a request merely shown to you and anything an agent or the queue
+  does on its own move nothing. However busy the session, it must sign in or
+  confirm again `MUSTER_STEPUP_MAX_AGE` (default `12h`) after its last sign-in
+  or confirm. Adding a passkey keeps its fixed 5 minutes. Details:
+  [auth.md](auth.md#the-step-up-window-slides-under-a-hard-cap).
 - **What "signed in" means.** A credential presented by this browser: a
   password or a passkey.
   - In gotrue mode it is the time of the sign-in itself: the access token's `amr`

@@ -543,7 +543,7 @@ func (s *Server) handleMirrorTerminalWS(w http.ResponseWriter, r *http.Request) 
 	// in-socket error, so nothing is attached and the refusal has a status a
 	// test (or a proxy log) can read. internal/mirror's Attach checks the same
 	// context again, independently.
-	if !readOnly && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !readOnly && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		op.finish("step_up")
 		viewEnded(r, openViewTerminal, "step_up", since)
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": stepup.ErrStale.Error()})

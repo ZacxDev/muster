@@ -562,7 +562,7 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64, answer st
 		if err != nil || (card && !phoneAnswerable(d, answer)) {
 			return errReleaseRefused(approvalNotOnTheCard)
 		}
-	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
+	case p.Via == authz.ViaSession && !stepup.Admit(ctx, s.stepUpNow()):
 		// 🔴 A SIGNED-IN BROWSER APPROVES AN AGENT START ONLY ON A FRESH
 		// SIGN-IN (operator decision "Gate dispatch only"; stepup_gate.go). The
 		// reader's OWN chief's approval card: a team's dispatch card never gets
