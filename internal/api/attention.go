@@ -509,7 +509,8 @@ const askNotShown = " (not shown in any mirrored window now)"
 
 // whereHostOffline follows a where whose host has dropped: the hub still
 // lists its windows for a grace period, so the target is the last one known.
-const whereHostOffline = " (host offline)"
+// Spelled once, in package mirror: a place sheet marks its codename with it too.
+const whereHostOffline = mirror.HostOfflineMark
 
 // entryWhere is the words an attention surface names a resolved mirrored
 // window by: mirror.Where, and whereHostOffline when its host has dropped and
@@ -2483,6 +2484,16 @@ func attentionPlaceHost(it attentionItem) string {
 	return it.at.Host
 }
 
+// attentionPlace is the place of the window an item names (its host, and the
+// codename its ⓘ leads with: ui.SessionPlaceSheet), the zero value for an
+// item that names none.
+func attentionPlace(it attentionItem) mirror.Place {
+	if it.target == "" {
+		return mirror.Place{}
+	}
+	return it.at
+}
+
 // windowDisplayName is the plain name the session lists give the window at
 // (mirror.Ordered's DisplayTitle, qualified over the whole list), found by
 // its host and tmux address; "" when hosts does not list it.
@@ -2506,7 +2517,7 @@ func attentionPlaceSheetHTML(it attentionItem, key string) string {
 		return ""
 	}
 	name, _, _ := attentionTitle(it)
-	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlaceHost(it), it.target))
+	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlace(it), it.target))
 }
 
 // attentionPlaceSheetID is the ⓘ sheet's element id for an item keyed key: an

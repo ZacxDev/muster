@@ -7,6 +7,8 @@ import (
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
+
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // THE ⓘ DETAILS SHEET (the operator rule): muster is for people who are
@@ -77,6 +79,17 @@ type InfoSheet struct {
 	// Extra is more of the technical detail, drawn under the code: absent,
 	// like the code, when the sheet is withheld.
 	Extra g.Node
+	// Codename is a session's codename as its notifications spell it
+	// (mirror.Place.Codename: "mango:1@laptop"), drawn FIRST — above Lead and
+	// Code — with its own Copy; "" draws no codename row. Set only by
+	// sessionPlaceCodename, for a session's place sheet.
+	Codename string
+	// CodenameLead is the plain words above Codename.
+	CodenameLead string
+	// Mark follows the sheet's first code row (the codename's, else Code's),
+	// outside the <code> so Copy never copies it: mirror.HostOfflineMark for
+	// a window whose host has dropped.
+	Mark string
 	// Inline draws the ⓘ for a 16px text line (a header's status row): a
 	// 20px-tall glyph whose 44px thumb target is its ::before, raised above a
 	// title's hit area (z-20) — the Preview button's in-row shape
@@ -190,6 +203,7 @@ func (s InfoSheet) sheet() g.Node {
 		code = Div(
 			Class(rowClass),
 			Code(Class(codeClass), g.Attr("data-info-code", ""), g.Text(s.Code)),
+			g.If(s.Codename == "" && s.Mark != "", infoMark(s.Mark)),
 			Button(
 				Type("button"),
 				g.Attr("data-info-copy", ""),
@@ -225,11 +239,47 @@ func (s InfoSheet) sheet() g.Node {
 		),
 		Div(
 			Class("flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3"),
+			s.codenameRow(),
 			g.If(s.Lead != "", P(Class("text-sm text-fg2"), g.Text(s.Lead))),
 			code,
 			g.If(!s.Withheld && s.Extra != nil, s.Extra),
 		),
 	)
+}
+
+// codenameRow is the sheet's codename (Codename) under its words, with its own
+// Copy, nil for none. It is the sheet's FIRST row and its largest text: what
+// the owner reads to tell which session this is. Its Copy is not
+// data-info-copy (that is the code row's: cgCopy copies [data-info-code]); it
+// carries data-info-copy-codename, and cgCopy copies the sheet's
+// [data-info-codename] for it — the codename is never drawn a second time in
+// an attribute either.
+func (s InfoSheet) codenameRow() g.Node {
+	if s.Codename == "" || s.Withheld {
+		return nil
+	}
+	return Div(
+		Class("flex flex-col gap-1"),
+		g.If(s.CodenameLead != "", P(Class("text-sm text-fg2"), g.Text(s.CodenameLead))),
+		Div(
+			Class("flex items-center gap-2 rounded-lg bg-s2 px-3 py-2"),
+			Code(Class("min-w-0 flex-1 "+infoCodeWrap+" font-mono text-base font-semibold text-fg"), g.Attr("data-info-codename", ""), g.Text(s.Codename)),
+			g.If(s.Mark != "", infoMark(s.Mark)),
+			Button(
+				Type("button"),
+				g.Attr("data-info-copy-codename", ""),
+				g.Attr("aria-label", "Copy codename"),
+				g.Attr("onclick", "window.cgCopy && window.cgCopy(this)"),
+				Class("press inline-flex min-h-[44px] shrink-0 items-center rounded-lg px-4 text-sm font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s2"),
+				g.Text("Copy"),
+			),
+		),
+	)
+}
+
+// infoMark is a code row's mark (InfoSheet.Mark), beside the code, not in it.
+func infoMark(mark string) g.Node {
+	return Span(g.Attr("data-info-mark", ""), Class("shrink-0 text-sm text-muted"), g.Text(strings.TrimSpace(mark)))
 }
 
 // InfoSheetHTML is s.Node() as HTML, for a surface built as a string.
@@ -245,8 +295,9 @@ func InfoSheetHTML(s InfoSheet) string {
 // rule is applied once; internal/textplain's sink ledger) — (in the ⓘ's
 // accessible name, so a screen reader moving between cards
 // hears whose place each one is: "Where Billing migration runs"; "" for "this
-// session"), host the computer it runs on and where its exact tmux target
-// ("tmux fern:1 @ atlas"), copied whole.
+// session"), at the window's place (mirror.SessionView.Place: the computer it
+// runs on, at.Host, and the codename sessionPlaceCodename leads the sheet
+// with) and where its exact tmux target ("tmux fern:1 @ atlas"), copied whole.
 // Callers draw it only when they hold an address.
 //
 // 🔴 THE SHEET IS HEADED BY THE SESSION'S NAME (sessionPlaceHeading), not by
@@ -258,28 +309,75 @@ func InfoSheetHTML(s InfoSheet) string {
 // address stays under it, the technical detail the ⓘ exists to hold.
 //
 // Never withheld: a session's own address is its owner's to see.
-func SessionPlaceSheet(id, name, host, where string) InfoSheet {
+func SessionPlaceSheet(id, name string, at mirror.Place, where string) InfoSheet {
 	lead := "This session runs in a tmux window"
-	if host != "" {
-		lead += " on " + host
+	if at.Host != "" {
+		lead += " on " + at.Host
 	}
 	lead += ". To open it in a terminal on that computer, use this address:"
 	label := "Where this session runs"
 	if name != "" {
 		label = "Where " + name + " runs"
 	}
-	return InfoSheet{ID: id, Label: label, Heading: sessionPlaceHeading(name), Lead: lead, Code: where}
+	s := InfoSheet{ID: id, Label: label, Heading: sessionPlaceHeading(name), Lead: lead, Code: where}
+	sessionPlaceCodename(&s, at)
+	return s
 }
+
+// sessionPlaceCodename leads session place sheet s with the window's CODENAME
+// as its notifications spell it (an operator report: the ⓘ showed only the
+// raw tmux target, so its owner could not tell which session a push about
+// "mango:1@laptop" was). ONE RULE FOR EVERY PLACE SHEET — SessionPlaceSheet
+// (the Rendered view header's, every Asks card's) and the chief chat's
+// session cards (sessionCardInfo) — and the codename is mirror.Place.Codename,
+// the rule a push title's front is spelled by, so the two cannot drift:
+//
+//   - a LABELLED window (mirror.Place.Labelled): its codename first
+//     ("mango:1@laptop", with its own Copy), the tmux address under it as
+//     before — the line for opening it in a terminal;
+//   - an UNLABELLED window: its codename IS its tmux address ("main:1@laptop";
+//     a push's codename-first title says it alone, with no " · tmux …", for
+//     the same reason: internal/api codenamePlace), so the sheet does not say
+//     it twice. No codename row: the lead says notifications call it by its
+//     tmux address, and the one address row stays the Copy target;
+//   - a window whose host has dropped: mirror.HostOfflineMark beside the
+//     sheet's first row (codenamePlace carries the same mark);
+//   - no window (at's zero value: an agent's card): s unchanged.
+func sessionPlaceCodename(s *InfoSheet, at mirror.Place) {
+	codename := at.Codename()
+	if codename == "" {
+		return
+	}
+	if at.Offline {
+		s.Mark = mirror.HostOfflineMark
+	}
+	if !at.Labelled() {
+		s.Lead = sessionPlaceUnlabelledLead + " " + s.Lead
+		return
+	}
+	s.Codename, s.CodenameLead = codename, sessionPlaceCodenameLead
+}
+
+// The place sheet's words about the codename (sessionPlaceCodename).
+const (
+	sessionPlaceCodenameLead   = "Its codename, as notifications show it:"
+	sessionPlaceUnlabelledLead = "Notifications call it by its tmux address."
+)
 
 // mirrorPlaceSheet is the Rendered view header's ⓘ (mirrorPlaceInfo) as v
 // names it — false when v has no address (a team host's session), which
 // draws none. The page and a rename's in-place answer (MirrorViewRenamed)
-// both build it here.
+// both build it here. Its place is v.PlaceAt (its host v.Host when the view
+// set none).
 func mirrorPlaceSheet(v MirrorViewView) (InfoSheet, bool) {
 	if v.PlaceAddress == "" {
 		return InfoSheet{}, false
 	}
-	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), v.Host, v.PlaceAddress)
+	at := v.PlaceAt
+	if at.Host == "" {
+		at.Host = v.Host
+	}
+	s := SessionPlaceSheet(MirrorPlaceSheetID, mirrorViewName(v), at, v.PlaceAddress)
 	s.Inline = true
 	return s, true
 }

@@ -10,6 +10,8 @@ import (
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
+
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // SESSION CARDS IN THE CHIEF'S CHAT (operator decision, #871). When the
@@ -57,6 +59,10 @@ type SessionCard struct {
 	// Address is the session's technical address (its tmux target, an
 	// agent's slug): shown only in the card's ⓘ.
 	Address string
+	// Place is a mirrored window's place (mirror.SessionView.Place), whose
+	// codename leads the card's ⓘ (sessionPlaceCodename); the zero value for
+	// an agent, which has no tmux window.
+	Place mirror.Place
 }
 
 // The card's statuses.
@@ -332,11 +338,14 @@ func sessionCardHTML(c SessionCard, id, form string) (card, sheet string) {
 
 // sessionCardInfo is card c's ⓘ: headed by the session's name
 // (sessionPlaceHeading, SessionPlaceSheet's rule), never by its address
-// alone. Its trigger is the full 44px control in both forms (not Inline's
-// 20px glyph with a widened hit area): the card is 44px tall itself.
+// alone, and led by a mirrored window's codename (sessionPlaceCodename, every
+// place sheet's rule). Its trigger is the full 44px control in both forms (not
+// Inline's 20px glyph with a widened hit area): the card is 44px tall itself.
 func sessionCardInfo(c SessionCard, id string) InfoSheet {
-	return InfoSheet{ID: id, Label: "Where this session runs", Heading: sessionPlaceHeading(plainOr(c.Title, "")),
+	s := InfoSheet{ID: id, Label: "Where this session runs", Heading: sessionPlaceHeading(plainOr(c.Title, "")),
 		Lead: "Its address, for a terminal on its computer:", Code: c.Address}
+	sessionPlaceCodename(&s, c.Place)
+	return s
 }
 
 // The cards' classes, by form. The link is the card's one tap target: at

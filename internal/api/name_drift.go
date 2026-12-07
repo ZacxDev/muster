@@ -295,9 +295,10 @@ func (s *Server) answerMirrorRenamed(w http.ResponseWriter, r *http.Request, h m
 			Switcher: s.switcher(ctx, ui.SwitcherCurrent{Mirror: ref, Back: mirrorRef(e).TerminalPath()})}))
 		return
 	}
-	s.answerRenamed(w, ui.MirrorViewRenamed(ui.MirrorViewView{Host: h.Host, Session: e.Session, Window: e.Window, Title: mirrorTitle(e),
-		Label: e.Label, Qualifier: e.Qualifier, SessionName: n, HostIcon: icon, Switcher: s.switcher(ctx, ui.SwitcherCurrent{Mirror: ref}),
-		// The header's ⓘ is renamed too (ui.MirrorViewRenamed): its address,
-		// as the page's own handler sets it.
-		PlaceAddress: placeAddressUnlessTeam(onTeamHost(r), e)}))
+	v := ui.MirrorViewView{Host: h.Host, Session: e.Session, Window: e.Window, Title: mirrorTitle(e),
+		Label: e.Label, Qualifier: e.Qualifier, SessionName: n, HostIcon: icon, Switcher: s.switcher(ctx, ui.SwitcherCurrent{Mirror: ref})}
+	// The header's ⓘ is renamed too (ui.MirrorViewRenamed): its address and
+	// place, as the page's own handler sets them.
+	v.PlaceAddress, v.PlaceAt = placeUnlessTeam(onTeamHost(r), e)
+	s.answerRenamed(w, ui.MirrorViewRenamed(v))
 }

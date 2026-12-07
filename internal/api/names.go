@@ -188,26 +188,15 @@ func tmuxPlace(name string, at mirror.Place, tmux bool) string {
 	return at.String()
 }
 
-// codenameFront is THE RULE for "Start notification titles with the tmux
-// name" (notify_prefs.go): what a push title starts with — the window's
-// codename (the host's label for it, else its tmux address: at.Code, as "Show
-// tmux sessions" falls back) and its host, compact: "mango:1@laptop",
-// "scratch3:5@laptop". The host is in it because hosts build their labels from
-// one shared slot table, so "mango:1" alone can be two windows. "" for no
-// window (an agent, a session no window shows now).
-func codenameFront(at mirror.Place) string {
-	if at.Code == "" {
-		return ""
-	}
-	if at.Host == "" {
-		return at.Code
-	}
-	return at.Code + "@" + at.Host
-}
+// THE CODENAME ITSELF — "mango:1@laptop", what a codename-first push title
+// starts with — is mirror.Place.Codename: one rule for these titles and every
+// session place sheet (ui.SessionPlaceSheet), so the sheet the owner opens
+// names the window exactly as the push did.
 
 // codenamePlace is how a codename-first title names a window by no human
-// name: codenameFront, then — when the front's codename is the host's label,
-// not the tmux address itself — " · tmux <address>", so the title still
+// name: its codename (mirror.Place.Codename), then — when the codename is
+// the host's label, not the tmux address itself (mirror.Place.Labelled) —
+// " · tmux <address>", so the title still
 // carries a typeable target (mirror.Where's rule: a label is never a window's
 // only name), then the host-offline mark when its host has dropped:
 //
@@ -216,11 +205,11 @@ func codenameFront(at mirror.Place) string {
 //
 // "" for no window.
 func codenamePlace(at mirror.Place) string {
-	front := codenameFront(at)
+	front := at.Codename()
 	if front == "" {
 		return ""
 	}
-	if at.Addr != "" && at.Addr != at.Code {
+	if at.Labelled() {
 		front += mirror.QualifierSep + "tmux " + at.Addr
 	}
 	if at.Offline {
@@ -231,9 +220,9 @@ func codenamePlace(at mirror.Place) string {
 
 // codenameTitle is a push title that names a mirrored session by words — its
 // HUMAN name, never notifyName's decorated one, so with "Show tmux sessions"
-// on too the place is said ONCE, at the front — followed by rest, with
-// codenameFront and " · " IN FRONT; keep is the part the title rule keeps
-// verbatim (goNotify's TitleKeep for it):
+// on too the place is said ONCE, at the front — followed by rest, with the
+// codename (mirror.Place.Codename) and " · " IN FRONT; keep is the part the
+// title rule keeps verbatim (goNotify's TitleKeep for it):
 //
 //	mango:1@laptop · Billing migration needs you
 //
@@ -243,7 +232,7 @@ func codenamePlace(at mirror.Place) string {
 // asking"). "" (the push keeps its title) for no window — at must be a window
 // a host lists NOW: the front is what the owner jumps to.
 func codenameTitle(words, rest string, at mirror.Place) (title, keep string) {
-	front := codenameFront(at)
+	front := at.Codename()
 	switch {
 	case front == "":
 		return "", ""
@@ -259,8 +248,8 @@ func codenameTitle(words, rest string, at mirror.Place) (title, keep string) {
 
 // codenameLed is a push title about a tmux window that names it by no human
 // name — the waiting window's fixed title, a host dispatch's outcome, a
-// successor's start — with codenameFront and " · " in front, and keep the
-// front alone (the rest of title is plained as before):
+// successor's start — with the codename (mirror.Place.Codename) and " · " in
+// front, and keep the front alone (the rest of title is plained as before):
 //
 //	mango:1@laptop · A session is waiting on you
 //	agents:3@atlas · Claude Code is waiting for you: …
@@ -273,7 +262,7 @@ func codenameTitle(words, rest string, at mirror.Place) (title, keep string) {
 // owner turned the switch on. Every push title is classified
 // (TestEveryPushTitleIsClassifiedForCodenameFirst).
 func codenameLed(title string, at mirror.Place) (string, string) {
-	front := codenameFront(at)
+	front := at.Codename()
 	if front == "" {
 		return "", ""
 	}

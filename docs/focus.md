@@ -158,8 +158,14 @@ tmux address and host — are off those main surfaces. A mirrored window says
 where it runs in words, **on &lt;host&gt;** (its tooltip, the line under its
 name on an Asks card); its exact tmux address (`tmux fern:1 @ atlas`) is
 behind the **ⓘ** beside it — on its Asks card, its ask's page and its page's
-header — in a details sheet with a **Copy** button. Its codename is still
-what the palette finds the session by (first). An agent's slug stays its
+header, and a chief chat's session card — in a details sheet with a **Copy**
+button. That sheet leads with the window's codename exactly as a
+codename-first push spells it (`mango:1@atlas`,
+[below](#tmux-name-first-in-push-titles)), with its own **Copy**, so you can
+tell which session a notification was about; the tmux address is under it. A
+window its host gives no label is called by its tmux address, so its sheet
+shows that address once and says notifications call it by it. Its codename is
+still what the palette finds the session by (first). An agent's slug stays its
 tooltip.
 
 **No window index in a name.** tmux numbers a window (`:1`); that number is
@@ -276,9 +282,11 @@ window (a task, a page, a connector request). Off — or with no database, or
 when the switch cannot be read — every push title is byte for byte what it
 was.
 
-The rule is `codenameFront` / `codenameTitle` / `codenameLed`
-(`internal/api/names.go`); the push sink (`goNotify`) sends the declared
-title, and `TestEveryPushTitleIsClassifiedForCodenameFirst` classifies every
+The codename itself is `mirror.Place.Codename` (`internal/mirror/order.go`),
+the one rule a session's place sheet (the ⓘ beside a session) also spells it
+by, so the sheet names the window exactly as the push did. The titles are
+`codenameTitle` / `codenameLed` (`internal/api/names.go`); the push sink
+(`goNotify`) sends the declared title, and `TestEveryPushTitleIsClassifiedForCodenameFirst` classifies every
 push title in the package.
 
 ### The name bar

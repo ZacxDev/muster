@@ -284,6 +284,42 @@ type Place struct {
 // String is the place as it is shown: "mango:1 @ atlas" (TitleAt).
 func (p Place) String() string { return p.Code + " @ " + p.Host }
 
+// Codename is THE RULE for a window's codename as a notification spells it
+// ("Start notification titles with the tmux name", internal/api
+// notify_prefs.go): the window's codename (the host's label for it, else its
+// tmux address: Code, as "Show tmux sessions" falls back) and its host,
+// compact: "mango:1@laptop", "scratch3:5@laptop". The host is in it because
+// hosts build their labels from one shared slot table, so "mango:1" alone can
+// be two windows. "" for no window (an agent, a session no window shows now).
+//
+// 🔴 ONE RULE, TWO PACKAGES: a push title's front (internal/api codenameTitle,
+// codenameLed, codenamePlace) and every session place sheet (internal/ui
+// SessionPlaceSheet, the chief chat's session cards) spell the codename from
+// here, so the sheet the owner opens names the window exactly as the push
+// that sent them there did (internal/api TestThePlaceSheetsCodenameIsThePushTitles).
+func (p Place) Codename() string {
+	if p.Code == "" {
+		return ""
+	}
+	if p.Host == "" {
+		return p.Code
+	}
+	return p.Code + "@" + p.Host
+}
+
+// Labelled reports whether the window's codename is the host's LABEL for it,
+// not its tmux address itself: then the codename and the address are two
+// different names, and a text that must carry a typeable target names both
+// (internal/api codenamePlace's " · tmux <address>", the place sheet's address
+// row under its codename). An unlabelled window's codename IS its address.
+func (p Place) Labelled() bool { return p.Addr != "" && p.Addr != p.Code }
+
+// HostOfflineMark follows a window's place whose host has dropped and the hub
+// still lists (Offline): " (host offline)". One spelling for a text's where
+// (internal/api whereHostOffline), a codename-first title (codenamePlace) and
+// a place sheet's codename.
+const HostOfflineMark = " (host offline)"
+
 // Place is the entry's Place: Title and Host (and its Address, and whether its
 // host is offline).
 func (s SessionView) Place() Place {
