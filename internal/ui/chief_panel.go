@@ -357,6 +357,8 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 			// end. Re-executable like it: a second open only rescans, and its
 			// observers (bound once, on <body>) clamp every #chat-log refresh.
 			bubbleClampScript(),
+			// The messages' time labels, kept current (chat_time.go).
+			chatTimeScript(),
 			agentChatScript(v.Chat.Name),
 			DispatchCardGuard(),
 			chiefPrefill(v.Prefill),

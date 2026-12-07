@@ -30,7 +30,9 @@ func chatLinesOf(msgs []agents.ChatMessage) []ui.ChatLine {
 	lines := make([]ui.ChatLine, 0, len(msgs))
 	for _, m := range msgs {
 		lines = append(lines, ui.ChatLine{Role: m.Role, Content: m.Content, Kind: m.Kind, ToolID: m.ToolID, ToolName: m.ToolName,
-			ToolOK: m.ToolOK, ID: m.ID, Typed: m.TypedBy > 0, TypedBy: m.TypedBy, Relay: relayOf(m), Terminal: m.TerminalTurn != ""})
+			ToolOK: m.ToolOK, ID: m.ID, Typed: m.TypedBy > 0, TypedBy: m.TypedBy, Relay: relayOf(m), Terminal: m.TerminalTurn != "",
+			// Its time label (ui chat_time.go).
+			At: m.CreatedAt})
 	}
 	return lines
 }

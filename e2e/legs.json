@@ -158,6 +158,8 @@
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
     "tests/pages-fleet-blocks.spec.ts": 25.0,
+    "tests/chat-time.spec.ts": 25.0,
+    "tests/terminal-back.spec.ts": 30.0,
     "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
@@ -212,6 +214,7 @@
       "tests/badge.spec.ts",
       "tests/board-first-paint.spec.ts",
       "tests/byo-credentials.spec.ts",
+      "tests/chat-time.spec.ts",
       "tests/chief-fold-in.spec.ts",
       "tests/chief-succession.spec.ts",
       "tests/composer-menu.spec.ts",
@@ -242,6 +245,7 @@
       "tests/sw.spec.ts",
       "tests/tail-clamp.spec.ts",
       "tests/team-pages.spec.ts",
+      "tests/terminal-back.spec.ts",
       "tests/title-room.spec.ts",
       "tests/waiting-composer.spec.ts"
     ],

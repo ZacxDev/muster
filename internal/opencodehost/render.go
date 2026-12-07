@@ -15,7 +15,8 @@ import (
 //	user (text)                       → prompt (Line and PromptAt = its
 //	                                    time.created, Unix ms: how recent a
 //	                                    message the person typed is)
-//	assistant text                    → text, once the item is FINAL
+//	assistant text                    → text, once the item is FINAL (TextAt
+//	                                    = its message's time.created)
 //	assistant reasoning               → nothing: thinking is never drawn
 //	                                    (cctranscript's rule; it may be opaque)
 //	assistant tool, running or later  → tool_call: the tool's NAME and TARGET
@@ -100,7 +101,10 @@ func renderAssistant(m Message) []Keyed {
 		switch c.Type {
 		case "text":
 			if final && strings.TrimSpace(c.Text) != "" {
-				out = append(out, Keyed{"t" + strconv.Itoa(i), cctranscript.Event{Kind: cctranscript.KindText, Text: cctranscript.Cap(c.Text, cctranscript.MaxText)}})
+				// TextAt: the message's time.created, which never changes, so
+				// the event does not either (see above).
+				out = append(out, Keyed{"t" + strconv.Itoa(i), cctranscript.Event{Kind: cctranscript.KindText, Text: cctranscript.Cap(c.Text, cctranscript.MaxText),
+					TextAt: int64(m.Time.Created)}})
 			}
 		case "tool":
 			if c.ID == "" || c.Name == "" {
