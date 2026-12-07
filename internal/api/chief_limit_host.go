@@ -31,7 +31,7 @@ import (
 //  2. THE ACCOUNT IS MARKED AND ANOTHER CHOSEN by the account pool's own rules
 //     (ChiefAccountSwitch: ccpool.MarkFailure and ChooseFailover over the
 //     owner's accounts). The chief's current account is muster's record
-//     (chiefpref.HostChief.Account, migration 0220): "" is the machine's own
+//     (chiefpref.HostChief.Account, migration 0221): "" is the machine's own
 //     login, which is no pool account and is not marked.
 //
 //  3. THE CHIEF IS RESTARTED IN PLACE ON THE NEW ACCOUNT (a Relaunch spawn,

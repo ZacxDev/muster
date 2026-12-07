@@ -224,7 +224,7 @@ func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, ru
 }
 
 // FallbackChatStore is the record of a chief chat opened by "Continue on
-// OpenRouter" (migration 0220, chat_sessions.fallback_of): which Claude chat
+// OpenRouter" (migration 0221, chat_sessions.fallback_of): which Claude chat
 // it continues, so it can offer to carry the conversation back once a Claude
 // account is usable again (internal/api chief_limit.go). PGStore implements
 // it; every statement runs under the caller's principal, so the table's own

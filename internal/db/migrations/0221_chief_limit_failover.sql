@@ -1,4 +1,4 @@
--- muster 0220 — THE CHIEF'S CLAUDE ACCOUNT AT ITS LIMIT: THE HOST CHIEF'S
+-- muster 0221 — THE CHIEF'S CLAUDE ACCOUNT AT ITS LIMIT: THE HOST CHIEF'S
 -- ACCOUNT AND THE OPENROUTER FALLBACK CHAT (internal/api chief_limit.go,
 -- chief_limit_host.go; docs/chief.md "When the chief's Claude account reaches
 -- its limit").
@@ -18,7 +18,7 @@
 -- No row-level security change: columns on owned tables under their existing
 -- owner isolation (0060's for chief_preferences, chat_sessions' own). Not
 -- re-applied by db.RLSOn. Every statement is idempotent. Must apply after its
--- predecessor, 0219 (the contiguity test refuses a gap).
+-- predecessor, 0220 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads either
@@ -27,7 +27,7 @@
 --   ALTER TABLE public.chat_sessions DROP COLUMN IF EXISTS fallback_of;
 --   ALTER TABLE public.chief_preferences DROP CONSTRAINT IF EXISTS chief_preferences_cc_account_shape;
 --   ALTER TABLE public.chief_preferences DROP COLUMN IF EXISTS cc_account;
---   DELETE FROM schema_migrations WHERE version = 220;
+--   DELETE FROM schema_migrations WHERE version = 221;
 
 SET LOCAL lock_timeout = '3s';
 
