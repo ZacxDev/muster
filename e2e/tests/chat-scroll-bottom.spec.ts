@@ -261,19 +261,23 @@ for (const vp of [
       expect(opened.scrollable, 'control: the transcript is taller than its log').toBe(true);
       expect(opened.lastInView, 'the newest message is on screen').toBe(true);
 
-      // Content that grows after the open: an image in the newest message.
+      // Content that grows after the open, in an OLDER message still on
+      // screen whose own end stays on screen: the transcript's end is pushed
+      // away all the same. (First: the newest message's tall image below
+      // fills the screen, leaving no older message wholly on it.)
+      // 100px: small enough that the bubble stays under the clamp's 15 lines
+      // (bubble_clamp.go), which would otherwise fold the growth away.
+      const g2 = await growLate(log, true, 100);
+      expect(g2.found, 'control: an older message is wholly on screen').toBe(true);
+      expect(g2.grew, 'control: the older message grew').toBeGreaterThan(60);
+      expect(g2.bottomOnScreen, 'control: its own end stayed on screen as it grew').toBe(true);
+      await expect.poll(() => atEnd(log), { message: 'growth in an older message is followed too' }).toBe(true);
+
+      // …and in the newest message.
       const g1 = await growLate(log, false, 900);
       expect(g1.grew, 'control: the newest message grew after the open').toBeGreaterThan(200);
       await expect.poll(() => atEnd(log), { message: 'content that grew after the open is followed' }).toBe(true);
       expect((await place(log)).lastInView).toBe(true);
-
-      // …and in an OLDER message still on screen, whose own end stays on
-      // screen: the transcript's end is pushed away all the same.
-      const g2 = await growLate(log, true, 160);
-      expect(g2.found, 'control: an older message is wholly on screen').toBe(true);
-      expect(g2.grew, 'control: the older message grew').toBeGreaterThan(80);
-      expect(g2.bottomOnScreen, 'control: its own end stayed on screen as it grew').toBe(true);
-      await expect.poll(() => atEnd(log), { message: 'growth in an older message is followed too' }).toBe(true);
 
       // Growth the READER causes is not followed: a <details> in the newest
       // message, opened by them, stays where they opened it.
