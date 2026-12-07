@@ -131,11 +131,22 @@ async function followsAndOffersTheButton(page: Page, name: string, log: Locator,
   expect(Math.abs((await place(log)).top - before.top), 'a streamed reply does not move them either').toBeLessThanOrEqual(1);
   await expect(btn).toBeVisible();
 
+  // Where the press left the log, read in the same click dispatch, right after
+  // the page's own handler (a listener added later runs later): instant under
+  // reduced motion, a glide that has not moved yet otherwise. (A tap's click is
+  // synthesized after tap() returns, so reading it from here would race it.)
+  await btn.evaluate((b, logEl) => {
+    (window as any).__e2eGapAtClick = undefined;
+    b.addEventListener('click', () => {
+      const l = logEl as HTMLElement;
+      (window as any).__e2eGapAtClick = l.scrollHeight - l.clientHeight - l.scrollTop;
+    }, { once: true });
+  }, await log.elementHandle());
   await (touch ? btn.tap() : btn.click());
-  if (reduced) {
-    // Reduced motion: the jump is instant, so it is at the end at once.
-    expect((await place(log)).gap, 'under reduced motion the jump is instant').toBeLessThanOrEqual(4);
-  }
+  await expect.poll(() => page.evaluate(() => (window as any).__e2eGapAtClick), { message: 'the press reached the button' }).not.toBeUndefined();
+  const gapAtClick = await page.evaluate(() => (window as any).__e2eGapAtClick as number);
+  if (reduced) expect(gapAtClick, 'under reduced motion the jump is instant').toBeLessThanOrEqual(4);
+  else expect(gapAtClick, 'with motion allowed it glides: not there yet in the same task').toBeGreaterThan(4);
   await expect.poll(() => atEnd(log), { message: 'the button goes back to the end' }).toBe(true);
   await expect(btn).toBeHidden();
   await stream(page, s, log, `${name} stream after the button`, 3);

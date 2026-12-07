@@ -2533,6 +2533,21 @@ func agentChatScript(name string) g.Node {
   // first. A single global htmx:beforeSwap listener (guarded) disposes on
   // navigate-away. window.__cgChat holds the live session.
 ` + ChatPresenceJS + `
+  // grewAtEnd: whether a ResizeObserver batch on a chat log is one the follow
+  // should answer — the log's own box changed (the composer, the keyboard), or
+  // a message now reaches below what is on screen (a late image, a streamed
+  // reply). 🔴 NOT a message that grew with its end still on screen: that is a
+  // tail-first bubble opening upward, which bubble_clamp.go holds in place by
+  // moving the log itself, and a jump to the end would move it again by
+  // however far the reader stood from the end (tail-clamp.spec.ts).
+  function grewAtEnd(log, entries) {
+    var bottom = log.getBoundingClientRect().bottom + 1;
+    for (var i = 0; i < entries.length; i++) {
+      var el = entries[i].target;
+      if (el === log || el.getBoundingClientRect().bottom > bottom) return true;
+    }
+    return false;
+  }
   function disposeChat() {
     var c = window.__cgChat;
     if (!c) return;
@@ -2659,7 +2674,7 @@ func agentChatScript(name string) g.Node {
   }
   var seen = newest();
   if (typeof ResizeObserver !== 'undefined') {
-    session.ro = new ResizeObserver(function () { scroll(); });
+    session.ro = new ResizeObserver(function (es) { if (grewAtEnd(logEl, es)) scroll(); });
     session.ro.observe(logEl);
     for (var ci = 0; ci < logEl.children.length; ci++) session.ro.observe(logEl.children[ci]);
   }
@@ -3440,7 +3455,7 @@ func agentChatScript(name string) g.Node {
     };
     log.addEventListener('scroll', pre.onScroll, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
-      pre.ro = new ResizeObserver(function () { if (!pre.away) log.scrollTop = log.scrollHeight; });
+      pre.ro = new ResizeObserver(function (es) { if (!pre.away && grewAtEnd(log, es)) log.scrollTop = log.scrollHeight; });
       pre.ro.observe(log);
       for (var i = 0; i < log.children.length; i++) pre.ro.observe(log.children[i]);
     }
