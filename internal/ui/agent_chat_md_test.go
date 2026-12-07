@@ -242,11 +242,15 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 	// 3. The server.
 	// ChatStreamHTML is ChatMessageHTML for a reply still streaming, with a
 	// mentions index (mentions.go): it links what the stored reply will.
-	got := goCallers(t, []string{".", "../api"}, "ChatMessageHTML", "ChatStreamHTML", "chatMessageBody")
+	// ChatStreamEndHTML is the same for a streamed bubble that has ended: its
+	// last line is drawn as closed (a session card on it is a block card).
+	got := goCallers(t, []string{".", "../api"}, "ChatMessageHTML", "ChatStreamHTML", "ChatStreamEndHTML", "chatMessageBody")
 	want := []string{ // sorted
 		"ChatMessageHTML <- api.wsSentEcho",
+		"ChatStreamEndHTML <- api.wsChatStream.endBubbleLocked",
 		"ChatStreamHTML <- api.wsChatStream.sendHTMLLocked",
 		"chatMessageBody <- ui.ChatMessageHTML",
+		"chatMessageBody <- ui.ChatStreamEndHTML",
 		"chatMessageBody <- ui.ChatStreamHTML",
 		"chatMessageBody <- ui.chatBubbleUnfolded",
 	}
