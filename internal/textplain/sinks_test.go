@@ -872,10 +872,12 @@ func helperProblems(fn *ast.FuncDecl, positions []int) []string {
 }
 
 // checkPushEmitters: the functions that call a push service or the router are
-// exactly pushEmitters, and goNotify applies Title.
+// exactly pushEmitters, goNotify calls pushTitleFor once, and pushTitleFor
+// applies Title to the title once (never to the body).
 func checkPushEmitters(t *testing.T) {
 	_, files := parseDir(t, "../api")
 	got := map[string]bool{}
+	foundTitleSink := false
 	for name, f := range files {
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
@@ -909,9 +911,27 @@ func checkPushEmitters(t *testing.T) {
 				return true
 			})
 			if funcName(fn) == "Server.goNotify" {
+				// goNotify plains the title through pushTitleFor (api
+				// ask_headline.go: the one title rule an ask's sender line
+				// shares), and calls it exactly once.
+				calls := 0
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok {
+						if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "pushTitleFor" {
+							calls++
+						}
+					}
+					return true
+				})
+				if calls != 1 {
+					t.Errorf("goNotify calls pushTitleFor %d time(s), want 1: it is where a push's title is plained", calls)
+				}
+			}
+			if funcName(fn) == "pushTitleFor" {
 				// The title is plained here; the body is NOT (it is plained
 				// upstream where it is a title-like line, and verbatim where it
 				// is not) — applying the rule to it again is a double.
+				foundTitleSink = true
 				fields := map[string]int{}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					// len(c.Args) >= 1: TitleKeeping's second argument is the
@@ -931,6 +951,9 @@ func checkPushEmitters(t *testing.T) {
 				}
 			}
 		}
+	}
+	if !foundTitleSink {
+		t.Fatal("positive control FAILED: no pushTitleFor in package api — the push title is plained nowhere this check can see")
 	}
 	if len(got) == 0 {
 		t.Fatal("positive control FAILED: no push emitter found at all — the walk is matching nothing")
