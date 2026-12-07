@@ -270,6 +270,7 @@ var isolationClasses = map[string]routeClass{
 	"GET /api/push/vapid-public-key":                            classList,
 	"POST /api/push/subscribe":                                  classList,
 	"POST /api/push/unsubscribe":                                classList,
+	"POST /api/push/stale-tags":                                 classList,
 	"POST /account/push/test":                                   classList,
 	"POST /account/push/{id}/remove":                            classParam,
 	"POST /account/push/preferences":                            classList,

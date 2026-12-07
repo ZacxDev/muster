@@ -24,13 +24,14 @@ const ORIGIN = 'https://muster.test';
 
 // load runs sw.js. tabs is the open windows (each controlled); reply is what
 // the answer route answers ({status, json} or a function of the request).
-function load({ tabs = 1, reply = { status: 200, json: { state: 'answered' } } } = {}) {
+function load({ tabs = 1, reply = { status: 200, json: { state: 'answered' } }, showing = [] } = {}) {
   const src = raw
     .replace('"__MUSTER_BUILD__"', '"build-a"')
     .replace('"__MUSTER_APP_CSS__"', '"/static/app.css?v=aaaaaaaaaaaa"')
     .replace('"__MUSTER_SHELL_JS__"', '[]');
   const handlers = {};
-  const seen = { navigated: [], opened: [], focused: 0, shown: [], fetched: [] };
+  const seen = { navigated: [], opened: [], focused: 0, shown: [], fetched: [], closed: [] };
+  const notes = showing.map((tag) => ({ tag, close: () => seen.closed.push(tag) }));
   const open = [];
   for (let i = 0; i < tabs; i++) {
     const tab = {
@@ -67,7 +68,7 @@ function load({ tabs = 1, reply = { status: 200, json: { state: 'answered' } } }
         showNotification: async (title, options) => {
           seen.shown.push({ title, options });
         },
-        getNotifications: async () => [],
+        getNotifications: async (f) => notes.filter((n) => !f || !f.tag || n.tag === f.tag),
       },
     },
     caches: { open: async () => cache, keys: async () => [], delete: async () => true },
@@ -77,6 +78,7 @@ function load({ tabs = 1, reply = { status: 200, json: { state: 'answered' } } }
       if (r instanceof Error) throw r;
       return {
         status: r.status,
+        ok: r.status >= 200 && r.status < 300,
         type: r.type || 'basic',
         json: async () => {
           if (r.json === undefined) throw new Error('not json');
@@ -237,4 +239,52 @@ test('a notify-type push draws its buttons and badge too', async () => {
   assert.equal(shown.options.badge, '/static/badges/officer-96.png');
   await click(env, shown, 'open');
   assert.deepEqual(env.seen.navigated, ['/officers/a']);
+});
+
+async function message(env, data) {
+  let p;
+  env.handlers.message({ data, waitUntil: (x) => (p = x) });
+  await p;
+}
+
+test('a withdrawal closes exactly the notification under its tag', async () => {
+  const env = load({ showing: ['attention-ask-12', 'attention-ask-13', 'task-4-done'] });
+  let p;
+  env.handlers.push({
+    data: { json: () => ({ type: 'resolved', id: 'ask-12', tag: 'attention-ask-12' }) },
+    waitUntil: (x) => (p = x),
+  });
+  await p;
+  assert.deepEqual(env.seen.closed, ['attention-ask-12']);
+  assert.deepEqual(env.seen.shown, [], 'a withdrawal shows nothing');
+});
+
+test("a page's sweep asks the server about the attention notifications showing and closes only the stale ones", async () => {
+  const env = load({
+    showing: ['attention-ask-12', 'attention-ask-13', 'attention-episode-7', 'task-4-done', 'attention-ask-12'],
+    reply: (url, init) => ({ status: 200, json: { stale: ['attention-ask-12', 'attention-episode-7', 'attention-ask-999'] } }),
+  });
+  await message(env, { type: 'SWEEP_NOTIFICATIONS' });
+  assert.equal(env.seen.fetched.length, 1);
+  const { url, init } = env.seen.fetched[0];
+  assert.equal(url, '/api/push/stale-tags');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.credentials, 'include');
+  assert.deepEqual(JSON.parse(init.body), { tags: ['attention-ask-12', 'attention-ask-13', 'attention-episode-7'] });
+  assert.deepEqual(env.seen.closed.sort(), ['attention-ask-12', 'attention-ask-12', 'attention-episode-7'],
+    'the stale ones close (both copies of 12); 13, the task and a tag not showing are kept');
+  // A second sweep at once is skipped (one per SWEEP_EVERY_MS).
+  await message(env, { type: 'SWEEP_NOTIFICATIONS' });
+  assert.equal(env.seen.fetched.length, 1);
+});
+
+test('a sweep with nothing of attention showing asks nothing; a failed answer closes nothing', async () => {
+  const quiet = load({ showing: ['task-4-done'] });
+  await message(quiet, { type: 'SWEEP_NOTIFICATIONS' });
+  assert.deepEqual(quiet.seen.fetched, []);
+  for (const reply of [{ status: 401, json: { stale: ['attention-ask-12'] } }, { status: 200 }, new Error('offline')]) {
+    const env = load({ showing: ['attention-ask-12'], reply });
+    await message(env, { type: 'SWEEP_NOTIFICATIONS' });
+    assert.deepEqual(env.seen.closed, [], JSON.stringify(String(reply)));
+  }
 });

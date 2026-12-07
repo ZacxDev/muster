@@ -76,6 +76,7 @@ func (s *Server) registerPushRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pushKeyPath, s.requireSession(s.handlePushKey))
 	mux.HandleFunc("POST "+pushSubscribePath, s.requireOperatorWrite(s.handlePushSubscribe))
 	mux.HandleFunc("POST "+pushUnsubscribePath, s.requireOperatorWrite(s.handlePushUnsubscribe))
+	mux.HandleFunc("POST "+pushStaleTagsPath, s.requireOperatorWrite(s.handlePushStaleTags))
 	mux.HandleFunc("POST "+accountPushTestPath, s.requireOperatorWrite(s.handlePushTest))
 	mux.HandleFunc("POST /account/push/{id}/remove", s.requireOperatorWrite(s.handlePushRemove))
 	mux.HandleFunc("POST "+accountPushPrefsPath, s.requireOperatorWrite(s.handlePushPreferences))

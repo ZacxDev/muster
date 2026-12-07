@@ -1502,8 +1502,29 @@ func pushLine(s string) string {
 }
 
 // attentionClear closes an item's notification on owner's devices.
+//
+// 🔴 THE ONE WITHDRAWAL OF AN ATTENTION ITEM, whatever settled it: every path
+// that answers, decides, cancels, expires or withdraws an ask reaches it
+// through askSettled, and an ended episode through clearEpisode
+// (TestEveryAttentionSettleReachesTheOneWithdrawal holds the callers). It goes
+// to every device of the owner's (goNotify's fan-out) and is never muted (a
+// withdrawal is not a notification; the `resolved` toggle is a task's own).
+// An ask's is sent in order with its tag's other ordered sends and AGAIN after
+// one fan-out while the ask is still settled (withdrawSettled,
+// attentionKeySettled), so one that overtook its own push, or was lost on the
+// way, does not leave the notification up for good. An episode's is sent once:
+// clearEpisode already holds it until its push has landed, claims it, and the
+// state pass's backstop retries it.
 func (s *Server) attentionClear(owner int64, key string) {
-	s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key)}, nil)
+	if episodeKeyID(key) > 0 {
+		s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key), unmuted: true}, nil)
+		return
+	}
+	s.withdrawSettled(context.Background(), owner, key, attentionTag(key), func(rctx context.Context) bool {
+		// Read as the owner, at the re-check (no read on the caller's path).
+		settled, known := s.attentionKeySettled(s.attentionPrincipal(rctx, owner), key)
+		return known && settled
+	})
 }
 
 // attentionTag is an item's notification tag.

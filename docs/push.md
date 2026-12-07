@@ -298,6 +298,32 @@ opens "that is no longer waiting". Each kind, and what withdraws it:
 | a plugin pairing request (`pair-<id>`) | it is approved or denied, or it expires undecided (10 minutes): the Attention sweep notices, within 30 seconds, and withdraws it once |
 | "N proposals waiting" (`fleet-proposals`) | no proposal waits any more; when a proposal it counted stops waiting while others still wait, it is **replaced quietly** instead — never for a new proposal alone, which waits for the next alert ([chief.md](chief.md#fleet-proposals)) |
 
+**An Attention item's withdrawal reaches every device, whatever settled it.**
+Every path that settles an ask — answered on the Attention view, an ask card
+in a chat, a notification's button, the Android app, the chief or the
+session; confirmed or refused; cancelled by its agent; expired; withdrawn by
+a proposal — goes through one hook (`askSettled` → `attentionClear`), and so
+does an ended session episode (`clearEpisode`); a test reads the source and
+fails on a settling write that does not. The withdrawal goes to every one of
+the owner's devices (browsers and paired phones), is never muted (the
+`resolved` toggle is a task's own, "Clear a task's notification when it
+leaves review"). An ask's is sent again 15 seconds later while the ask is
+still settled, so one that overtook its own push or was lost on the way does
+not leave the notification up; an episode's is sent once, held until its push
+has landed and retried by the state pass (above).
+
+**The sweep: a page that opens closes what is stale.** A withdrawal is a push
+like any other and can still be lost (a browser offline longer than the push
+service keeps a message). So whenever a muster page opens or comes back to
+the front, the browser's service worker lists the `attention-…` notifications
+it is showing and asks `POST /api/push/stale-tags` (`{"tags": [...]}`, your
+session, same origin) which of them are about an item that is no longer
+open; it closes those (`{"stale": [...]}`). Only asks and episodes are
+judged, under your own row-level security; a waiting session's tag (which can
+wait again under the same tag) and every other family are never reported, so
+a sweep can only close too little. At most one sweep per 10 seconds. The
+Android app does not run this sweep: it gets the re-sent withdrawal above.
+
 Every other notification only reports something (a page published, an agent
 finished, the morning report, a routed message, `notify_owner`, a new session
 started) and stays until you clear it.

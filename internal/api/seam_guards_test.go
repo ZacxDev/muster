@@ -495,11 +495,12 @@ func TestServiceWorkerOffersNoDecisionButtons(t *testing.T) {
 				"approval)", gone)
 		}
 	}
-	// Its one POST: the ask's own answer route, marked as a push answer.
-	if got := strings.Count(src, "method: 'POST'"); got != 1 {
-		t.Errorf("the worker POSTs from %d places, want 1 (answerFromShade)", got)
+	// Its two POSTs: an ask's own answer route, marked as a push answer, and
+	// the stale-notification sweep's question (push_sweep.go).
+	if got := strings.Count(src, "method: 'POST'"); got != 2 {
+		t.Errorf("the worker POSTs from %d places, want 2 (answerFromShade, sweepStale)", got)
 	}
-	for _, want := range []string{"fetch('/attention/asks/' + a.ask + '/answer'", "'" + pushAnswerHeader + "': '1'"} {
+	for _, want := range []string{"fetch('/attention/asks/' + a.ask + '/answer'", "'" + pushAnswerHeader + "': '1'", "fetch('" + pushStaleTagsPath + "'"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the worker's answer does not contain %q", want)
 		}

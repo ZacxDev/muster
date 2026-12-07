@@ -150,6 +150,13 @@ self.addEventListener('message', (event) => {
     self.skipWaiting();
     return;
   }
+  // A muster page opened or came to the front: close what it shows about
+  // items no longer open (sweepStale).
+  if (msg.type === 'SWEEP_NOTIFICATIONS') {
+    const p = sweepStale();
+    if (event.waitUntil) event.waitUntil(p);
+    return;
+  }
   // Lets a page (and the e2e suite) ask which build a worker is. The update
   // pill asks the WAITING worker this to show "Update <current> → <new>"
   // (internal/ui/pwa.go, workerVersion); a waiting worker answers too.
@@ -414,6 +421,50 @@ function shadeActions(list) {
     }
   }
   return { actions, answers };
+}
+
+// --- The stale-notification sweep -------------------------------------------
+//
+// A withdrawal is a push and can be lost (a device offline past its TTL, a
+// push service that dropped it). So when a muster page opens or comes to the
+// front it asks for a sweep: the attention notifications showing are sent to
+// the server, which answers — for the signed-in owner only — which are about
+// something no longer open (internal/api push_sweep.go), and those close.
+// Nothing else is closed; a failed request closes nothing. At most one sweep
+// per SWEEP_EVERY_MS.
+const SWEEP_EVERY_MS = 10000;
+let lastSweep = 0;
+async function sweepStale() {
+  const now = Date.now();
+  if (now - lastSweep < SWEEP_EVERY_MS) return;
+  lastSweep = now;
+  let notes = [];
+  try {
+    notes = await self.registration.getNotifications();
+  } catch (e) {
+    return;
+  }
+  const tags = [];
+  for (const n of notes) {
+    if (n && typeof n.tag === 'string' && n.tag.startsWith('attention-') && !tags.includes(n.tag)) tags.push(n.tag);
+  }
+  if (!tags.length) return;
+  try {
+    const res = await fetch('/api/push/stale-tags', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ tags: tags }),
+    });
+    if (!res.ok) return;
+    const reply = await res.json();
+    const stale = reply && Array.isArray(reply.stale) ? reply.stale : [];
+    for (const t of stale) {
+      if (tags.includes(t)) await closeByTag(t);
+    }
+  } catch (e) {
+    console.warn('muster sw: the stale-notification sweep failed', e);
+  }
 }
 
 async function closeByTag(tag) {

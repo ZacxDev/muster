@@ -344,6 +344,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/push/vapid-public-key",
 		"POST /api/push/subscribe",
 		"POST /api/push/unsubscribe",
+		"POST /api/push/stale-tags",
 		"POST /account/push/test",
 		"POST /account/push/{id}/remove",
 		"POST /account/push/preferences",

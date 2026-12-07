@@ -725,6 +725,9 @@ type RouterNotification struct {
 	// recipient's devices (or refused): the disable sweep waits on it before
 	// the disable deletes the person's phones (team_withdraw.go).
 	wait *sync.WaitGroup
+	// unmuted: a withdrawal no toggle can silence (withdrawSettled). Read
+	// only for push.EventResolved.
+	unmuted bool
 	// pushKind is the notification's kind (push.Kinds) when its event's
 	// default (push.EventKinds) is not it: set by the attention sends, whose
 	// one event carries asks, confirmations, waiting sessions and officers'
@@ -1942,7 +1945,12 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			// send); it is logged only if the router does not take it either.
 			drop := ""
 			if s.pushServed() {
-				if drop = s.pushAllowed(ctx, to, event); drop == "" {
+				if m.unmuted && event == push.EventResolved {
+					drop = ""
+				} else {
+					drop = s.pushAllowed(ctx, to, event)
+				}
+				if drop == "" {
 					p := push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
 						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Silent: m.Silent}
 					if p.Type != push.TypeResolved {
