@@ -238,8 +238,7 @@ for (const vp of [
     test('the chevron expands a card in place and collapses it; View in session is in its source row, above the question', async ({ page }) => {
       await openFeed(page);
       const card = page.locator(`#ask-${ids.deploy}`);
-      // The chevron (an ask's "Read more" is a second toggle of the card).
-      const toggle = card.locator('[data-asks-toggle]:not([data-ask-read-more])');
+      const toggle = card.locator('[data-asks-toggle]');
       const question = card.locator('[data-ask-headline]');
       await expect(card).toHaveAttribute('data-expanded', 'false');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -275,38 +274,36 @@ for (const vp of [
     // docs/attention.md "The sender line", "The headline"): an ask's card
     // leads with who asks in its notification's own words, bold, with its
     // kind's icon, then ONE line of what it needs above its options; the full
-    // question is behind "Read more", which expands the card in place and
-    // reads "Show less" while it is open. The ask's page leads with the same
-    // sender as its heading and the same headline, the full question behind
-    // its own Read more.
-    // RED at origin/main: no sender line, no headline, no Read more.
-    test('a card leads with its sender line and headline; Read more shows the full question', async ({ page }) => {
+    // question is behind the card's own expand (its "Read more"). The ask's
+    // page leads with the same sender as its heading and the same headline,
+    // the full question behind its Read more disclosure.
+    // RED at origin/main: no sender line, no headline.
+    test('a card leads with its sender line and headline; its expand shows the full question', async ({ page }) => {
       await openFeed(page);
       const card = page.locator(`#ask-${ids.deploy}`);
-      const sender = card.locator('[data-ask-sender]');
-      await expect(sender).toHaveText(`${agent} asks`);
+      await expect(card.locator('[data-ask-sender]')).toHaveText(`${agent} asks`);
       await expect(card.locator('[data-ask-sender-kind="agent"]')).toBeVisible();
       const headline = card.locator('[data-ask-headline]');
       await expect(headline).toHaveText('Deploy the importer to staging now?');
       const full = card.locator('[data-ask-full-question]');
       await expect(full, 'collapsed, the full question is not shown').toBeHidden();
-      const more = card.locator('[data-ask-read-more]');
-      await expect(more).toHaveText('Read more');
-      // The headline is above the options; Read more between them.
-      const hBox = (await headline.boundingBox())!, mBox = (await more.boundingBox())!;
+      // The headline is above the options.
+      const hBox = (await headline.boundingBox())!;
       const oBox = (await card.getByRole('button', { name: 'Deploy now', exact: true }).boundingBox())!;
-      expect(hBox.y + hBox.height).toBeLessThanOrEqual(mBox.y + 1);
-      expect(mBox.y + mBox.height).toBeLessThanOrEqual(oBox.y + 1);
-      await more.click();
+      expect(hBox.y + hBox.height).toBeLessThanOrEqual(oBox.y + 1);
+      const chevron = card.locator('[data-asks-toggle]');
+      await chevron.click();
       await expect(card).toHaveAttribute('data-expanded', 'true');
-      await expect(page, 'Read more opened the page').toHaveURL(`${origin}/attention`);
+      await expect(page, 'the expand opened the page').toHaveURL(`${origin}/attention`);
       await expect(full).toBeVisible();
       await expect(full).toContainText('A rollback is one command.');
-      await expect(more).toHaveText('Show less');
-      await more.click();
+      // ... and the full question sits right under the headline, above the options.
+      const fBox = (await full.boundingBox())!;
+      expect(fBox.y).toBeGreaterThanOrEqual(hBox.y + hBox.height - 1);
+      await chevron.click();
       await expect(card).toHaveAttribute('data-expanded', 'false');
       // The ask's page: the same sender as its heading, the same headline,
-      // the full question behind its own Read more.
+      // the full question behind its Read more.
       await page.goto(`${origin}/attention/asks/${ids.deploy}`);
       await expect(page.locator('h1').first()).toHaveText(`${agent} asks`);
       await expect(page.locator('[data-ask-headline]')).toHaveText('Deploy the importer to staging now?');
@@ -338,12 +335,12 @@ for (const vp of [
       await page.keyboard.press('Enter');
       await expect(short).toHaveAttribute('data-expanded', 'false');
       // Control: a card whose question says more than its headline keeps its
-      // chevron, and expanding shows the full question (behind Read more).
+      // chevron, and expanding shows the full question.
       await expect(long).not.toHaveAttribute('data-asks-nomore', /.*/);
       await expect(long.locator('.asks-chevron')).toBeVisible();
       const q = long.locator('[data-ask-full-question]');
-      await expect(q, 'the full question is behind Read more').toBeHidden();
-      await long.locator('[data-asks-toggle]:not([data-ask-read-more])').click();
+      await expect(q, 'collapsed, the full question is not shown').toBeHidden();
+      await long.locator('[data-asks-toggle]').click();
       await expect(long).toHaveAttribute('data-expanded', 'true');
       await expect(q).toBeVisible();
       await expect(q).toContainText('A rollback is one command.');
@@ -455,7 +452,9 @@ for (const vp of [
     test('an accepted answer shows "Sent to <session>"; a dismissal does not', async ({ page }) => {
       await openFeed(page);
       const rotate = page.locator(`#ask-${ids.rotate}`);
-      const name = ((await rotate.locator('[data-attention-title]').textContent()) ?? '').trim();
+      // The session's name as the toast says it (data-asks-who: the card's
+      // sender line is "<name> asks").
+      const name = ((await rotate.getAttribute('data-asks-who')) ?? '').trim();
       expect(name, 'the card is titled').toBeTruthy();
       const info = page.locator('#action-toasts [data-toast-tone="info"]');
       await expect(info).toHaveCount(0);
@@ -991,7 +990,7 @@ for (const vp of [
       await expect(link).toHaveAttribute('href', `/attention/asks/${ids.deploy}`);
       expect(await link.evaluate((el) => (el as HTMLElement).tabIndex), 'the link is in the tab order').toBe(0);
       // The chevron expands and collapses the card, and goes nowhere.
-      const toggle = card.locator('[data-asks-toggle]:not([data-ask-read-more])');
+      const toggle = card.locator('[data-asks-toggle]');
       await expect(toggle).toHaveAccessibleName('Expand');
       await press(toggle);
       await page.waitForTimeout(400);
@@ -1021,8 +1020,9 @@ for (const vp of [
       await page.context().route('https://youtu.be/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>clip</title>' }));
       const free = page.locator(`#ask-${ids.freetext}`);
       // The question's link is an anchor, its clip range after it — in the
-      // full question, behind Read more (its headline is plain words).
-      await press(free.locator('[data-ask-read-more]'));
+      // full question, which the card's expand shows (its headline is plain
+      // words).
+      await press(free.locator('[data-asks-toggle]'));
       await expect(free).toHaveAttribute('data-expanded', 'true');
       const qlink = free.locator('[data-attention-text] a');
       await expect(qlink).toHaveAttribute('href', 'https://youtu.be/dQw4w9WgXcQ?t=120');

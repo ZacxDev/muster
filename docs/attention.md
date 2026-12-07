@@ -243,7 +243,8 @@ alike, its parts in this order (each marked `data-ask-part`):
    and the card (a click pins it as the sheet). An officer's own page's
    **Needs you** draws no **Officer's page** chip;
 3. the **headline**: one line that says what the ask needs
-   ([below](#the-headline)), with the full question behind **Read more** — or
+   ([below](#the-headline)), with the full question behind the card's
+   expand (the page's **Read more**) — or
    the kind's own body in its place (a step-up card's post preview, a
    scheduled job's card);
 4. **why**: one line of why it is here;
@@ -293,9 +294,10 @@ name an ask differently:
 #### The headline
 
 Under the sender line, an ask shows **one line** (at most 80 characters) that
-says what it needs, above its option buttons; the full question is behind
-**Read more** (on the card it expands the card in place, as its chevron does;
-on the ask's page it opens under the headline). The line is, in order:
+says what it needs, above its option buttons; the full question is one tap
+away: on the card, the card's own expand (its chevron) shows it in place
+under the headline, with no extra button; on the ask's page, a **Read more**
+disclosure opens it under the headline. The line is, in order:
 
 1. the asker's own **`headline`**, which `attention_ask` and a builtin
    officer's `officer_ask_person` take ([the agent tools](#the-agent-tools));
@@ -319,8 +321,8 @@ An officer item's subject is not used: what the ask stores is the item's
 internal subject key, which the screen's top layer does not spell. A step-up
 card keeps its own card, led by what it asks to do.
 
-A question that is already one plain line is its own headline: nothing is
-behind **Read more**, and no summary is asked for. `MUSTER_ASK_HEADLINES=off`
+A question that is already one plain line is its own headline: there is no
+more to show, and no summary is asked for. `MUSTER_ASK_HEADLINES=off`
 turns the summary off everywhere, and so does `MUSTER_SUGGEST=off` (which
 stops all text going to OpenRouter for suggestions); `MUSTER_ASK_HEADLINE_MODEL` names its model
 ([configuration](configuration.md)).

@@ -2,7 +2,7 @@ package ui
 
 import "html"
 
-// AN ASK'S SENDER LINE, HEADLINE AND "READ MORE" (internal/api
+// AN ASK'S SENDER LINE, HEADLINE AND THE ASK PAGE'S "READ MORE" (internal/api
 // ask_headline.go; docs/attention.md "The sender line" and "The headline").
 // The classes live here because the stylesheet scans internal/ui, not
 // internal/api. Every class below is one the stylesheet already carries.
@@ -24,10 +24,8 @@ const (
 	// AskSummaryPillClass marks a headline that is muster's SUMMARY of the
 	// question, not the asker's words (the suggested replies' AI pill's look).
 	AskSummaryPillClass = "inline-flex rounded bg-accent/15 px-1.5 py-0.5 align-middle text-xs font-semibold text-fg"
-	// AskReadMoreClass is "Read more": a quiet text button under the
-	// headline. group/bar: its two labels follow its aria-expanded.
-	AskReadMoreClass = "group/bar press inline-flex min-h-[44px] items-center gap-1 self-start rounded-lg px-1 text-sm font-semibold text-accent transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-	// AskFullQuestionClass is the full question behind "Read more".
+	// AskFullQuestionClass is the full question: in an Asks card's more
+	// region (its expand), and behind the ask page's "Read more".
 	AskFullQuestionClass = "whitespace-pre-wrap break-words text-[15px] leading-snug text-fg"
 )
 
@@ -38,11 +36,8 @@ const (
 	AskSummaryPrefix = "Summary: "
 )
 
-// AskReadMoreLabel and AskShowLessLabel are "Read more"'s two labels.
-const (
-	AskReadMoreLabel = "Read more"
-	AskShowLessLabel = "Show less"
-)
+// AskReadMoreLabel is the ask page's "Read more".
+const AskReadMoreLabel = "Read more"
 
 // The sender kinds' accessible names (internal/api askSenderKind's keys).
 var askSenderKindNames = map[string]string{
@@ -117,15 +112,6 @@ func AskHeadlineHTML(text, from, cls string, whole bool) string {
 		q = ` data-attention-text`
 	}
 	return `<p class="` + cls + `" data-ask-headline="` + html.EscapeString(from) + `"` + q + `>` + mark + `<span` + gap + ` data-ask-headline-text>` + html.EscapeString(text) + `</span></p>`
-}
-
-// AskReadMoreHTML is "Read more", a toggle of the region controls (an Asks
-// card's more region: the feed's script expands the card on it, as on its
-// chevron — data-asks-toggle). Its label turns to "Show less" while expanded.
-func AskReadMoreHTML(controls string) string {
-	return `<button type="button" class="` + AskReadMoreClass + `" aria-expanded="false" aria-controls="` + html.EscapeString(controls) +
-		`" data-asks-toggle data-ask-read-more><span class="group-aria-expanded/bar:hidden">` + AskReadMoreLabel +
-		`</span><span class="hidden group-aria-expanded/bar:block">` + AskShowLessLabel + `</span></button>`
 }
 
 // AskPageReadMoreHTML is the ask page's "Read more": a disclosure, closed,

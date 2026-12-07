@@ -249,31 +249,29 @@ func TestASummaryIsEscapedAndCannotPassAsTheAskers(t *testing.T) {
 	}
 }
 
-// TestAnAsksCardLeadsWithItsHeadlineAndReadMore: a long question's card
-// draws its headline, then "Read more" (a toggle of the card's more region,
-// whose first part is the full question), then its options; the full
-// question is NOT in the collapsed text above the options. A question that is
-// its own headline has no Read more.
-func TestAnAsksCardLeadsWithItsHeadlineAndReadMore(t *testing.T) {
+// TestAnAsksCardLeadsWithItsHeadlineAndItsExpandHoldsTheQuestion: a long
+// question's card draws its headline, then its more region — whose first part
+// is the full question, shown only expanded, the card's chevron controlling
+// it — then its options: the list's "Read more" is the card's own expand
+// (operator decision), so the card draws no button of its own for it. A
+// question that is its own headline has nothing in the region.
+func TestAnAsksCardLeadsWithItsHeadlineAndItsExpandHoldsTheQuestion(t *testing.T) {
 	q := "I found two buckets in the export job. Which one holds the nightly export, the old one or the new one?"
 	it := askItem(attention.Ask{ID: 61, Owner: 1, Asker: attention.Asker{AgentID: 3, Label: "importer"}, Question: q, Headline: "Which bucket holds the export?",
 		Options: []string{"Old", "New"}, Status: attention.Open, CreatedAt: designNow})
 	h := askFeedCardHTML(it, designNow)
-	head, more, opts := strings.Index(h, `data-ask-headline="asker"`), strings.Index(h, `data-ask-read-more`), strings.Index(h, `data-attention-option`)
+	head, opts := strings.Index(h, `data-ask-headline="asker"`), strings.Index(h, `data-attention-option`)
+	region := strings.Index(h, `<div id="ask-61-more" class="asks-more" data-asks-card-more>`)
 	full := strings.Index(h, `data-ask-full-question data-attention-text>`+q+`</div>`)
-	if head < 0 || more < head || full < more || opts < full {
-		t.Fatalf("headline %d, Read more %d, full question %d, options %d: want them in that order\n%s", head, more, full, opts, h)
+	if head < 0 || region < head || full < region || opts < full {
+		t.Fatalf("headline %d, more region %d, full question %d, options %d: want them in that order\n%s", head, region, full, opts, h)
 	}
-	region := regexp.MustCompile(`<div id="ask-61-more" class="asks-more" data-asks-card-more>`).FindStringIndex(h)
-	if region == nil || region[0] > full {
-		t.Errorf("the full question is not inside the card's more region (shown only expanded):\n%s", h)
-	}
-	if !strings.Contains(h, `aria-controls="ask-61-more" data-asks-toggle data-ask-read-more>`) {
-		t.Errorf("Read more does not toggle the more region:\n%s", h)
+	if !strings.Contains(h, `aria-controls="ask-61-more"`) || strings.Count(h, "data-asks-toggle") != 1 {
+		t.Errorf("the card's one toggle (its chevron) does not control the region holding the question:\n%s", h)
 	}
 	short := askItem(attention.Ask{ID: 62, Owner: 1, Asker: attention.Asker{AgentID: 3, Label: "importer"}, Question: "Ship it?", Status: attention.Open, CreatedAt: designNow})
-	if h := askFeedCardHTML(short, designNow); strings.Contains(h, "data-ask-read-more") || !strings.Contains(h, `data-ask-headline-text>Ship it?</span>`) {
-		t.Errorf("CONTROL: a question that is its own headline draws Read more, or no headline:\n%s", h)
+	if h := askFeedCardHTML(short, designNow); strings.Contains(h, "data-ask-full-question") || !strings.Contains(h, `data-ask-headline-text>Ship it?</span>`) {
+		t.Errorf("CONTROL: a question that is its own headline draws it again, or no headline:\n%s", h)
 	}
 }
 

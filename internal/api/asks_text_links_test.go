@@ -247,23 +247,7 @@ func TestACardWithAPageIsOneLinkToIt(t *testing.T) {
 		if strings.TrimSpace(l.text()) == "" {
 			t.Errorf("%s: the card link has no accessible name", c.view)
 		}
-		// The chevron; an ask's "Read more" (ask_headline.go) is a second
-		// toggle of the same region, a button outside the link too.
-		var toggles []asksNode
-		for _, tg := range cards[0].all("data-asks-toggle") {
-			if !tg.has("data-ask-read-more") {
-				toggles = append(toggles, tg)
-				continue
-			}
-			if tg.Data != "button" {
-				t.Errorf("%s: Read more is a <%s>, want a <button>", c.view, tg.Data)
-			}
-			for p := tg.Parent; p != nil; p = p.Parent {
-				if p.Data == "a" {
-					t.Errorf("%s: Read more sits inside a link", c.view)
-				}
-			}
-		}
+		toggles := cards[0].all("data-asks-toggle")
 		if c.toggle {
 			if len(toggles) != 1 || toggles[0].Data != "button" {
 				t.Fatalf("%s: %d toggles (want one <button>):\n%s", c.view, len(toggles), c.frag)

@@ -29,7 +29,8 @@ import (
 // maxSenderWhoRunes is cut there, once, for all three.
 //
 // THE HEADLINE is ONE line that says what the ask needs (askHeadline), drawn
-// above the options; the full question is behind "Read more". In order:
+// above the options; the full question is behind the card's own expand (the
+// ask page's "Read more" disclosure). In order:
 //
 //  1. the asker's own `headline` (attention_ask, officer_ask_person);
 //  2. muster's one-line SUMMARY of the question (suggest.Headliner, made in
@@ -44,7 +45,7 @@ import (
 // must not spell. A step-up card keeps its own card, led by its title.
 //
 // A question that is ALREADY one short line is its own headline: no summary
-// is asked for, and nothing is behind "Read more".
+// is asked for, and there is no more to show.
 // ---------------------------------------------------------------------------
 
 // maxSenderWhoRunes cuts an over-long asker's name in an ask's PUSH title
@@ -220,7 +221,7 @@ func askQuestionIsHeadline(q string) bool {
 }
 
 // askHasMore reports whether ask it's card and page have a full question to
-// show behind "Read more": the question as filed is not, character for
+// show (the card's expand, the page's "Read more"): the question as filed is not, character for
 // character, its headline. A question with any markup, a link, a path, a
 // hidden character or a line break is drawn whole there (askTextHTML: links,
 // flags), even when its plain words fit the headline.

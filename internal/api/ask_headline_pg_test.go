@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/push"
@@ -219,6 +220,12 @@ func TestAnOfficersAskCarriesItsHeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// muster's own ask (no agent): the fixture's cleanup, which deletes its
+	// agents' asks, never reaches it, and an open one left behind would be
+	// counted on every later test's Asks page.
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, id)
+	})
 	f.settle()
 	a, err := f.attn.Get(asUser(1), id)
 	if err != nil || a.Headline != "Which export bucket?" {

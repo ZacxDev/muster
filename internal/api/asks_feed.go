@@ -238,8 +238,9 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// THE MORE REGION's content, drawn below — known now, so the toggle names
 	// it only when there is one (no empty region, no dangling aria-controls).
 	var m strings.Builder
-	// An ask's FULL QUESTION is the more region's first part, behind "Read
-	// more", when it says more than the headline (askHasMore).
+	// An ask's FULL QUESTION is the more region's first part — what the
+	// card's expand reveals — when it says more than the headline
+	// (askHasMore).
 	readMore := plain && askHasMore(it)
 	if readMore {
 		m.WriteString(`<div class="` + ui.AskFullQuestionClass + `" data-ask-full-question data-attention-text>` + text + `</div>`)
@@ -304,14 +305,13 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	}
 	b.WriteString(askSourceRowHTML(sources, ""))
 	// THE QUESTION (what a waiting session waits on: its pending call). An
-	// ask draws its HEADLINE instead, then "Read more" and the more region —
-	// the full question first — right under it, so the full question opens
-	// where the headline is (the card's own expand).
+	// ask draws its HEADLINE instead, then the more region — the full
+	// question first — right under it: the card's OWN expand (its chevron, a
+	// tap on Enter) is its "Read more" (operator decision: "on the list the
+	// existing expand"), so the full question opens where the headline is and
+	// the card gains no row (the phone's fold, e2e asks-feed).
 	if plain {
 		b.WriteString(askHeadlineHTML(it, ui.AskHeadlineClass) + "\n")
-		if readMore {
-			b.WriteString(ui.AskReadMoreHTML(more) + "\n")
-		}
 		if m.Len() > 0 {
 			b.WriteString(askCardMoreHTML(more, m.String()))
 		}
