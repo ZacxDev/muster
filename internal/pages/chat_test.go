@@ -355,7 +355,8 @@ func TestAChatsSDKAndKeys(t *testing.T) {
 		` gal();rev();chat();toc();keyHints();`,
 		`if(kind==="chat"){var cd={decision:submitter&&submitter.value||""};if(cd.decision==="feedback")cd.feedback=form.elements.feedback?form.elements.feedback.value:"";return cd;}`,
 		`if(!sub&&kind==="chat"&&t.getAttribute("name")==="feedback")sub=form.querySelector('button[name="decision"][value="feedback"]');`,
-		`if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}`,
+		`if(ok){say("Sent. Thank you.");form.reset();if(decides(kind))decided(sec,sub,kind);next(sec);}`,
+		`function decides(kind){return kind==="chat"||kind==="approval";}`,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the content lacks %q", want)
