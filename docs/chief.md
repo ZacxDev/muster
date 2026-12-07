@@ -1836,12 +1836,29 @@ It updates when a turn of the chief ends.
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
-tools give it (`mirror:…`, `agent:…`). The chat draws it as a compact card —
-the session's name, its computer and a status dot (busy, idle, waiting on
-you) — that opens the session on a tap; its terminal address is behind the
-card's ⓘ. The marker is resolved on the server against YOUR OWN sessions only:
+tools give it (`mirror:…`, `agent:…`). The chat draws it as a card — the
+session's name, its computer and its status as a dot and in words ("Busy",
+"Idle", "Waiting on you") — that opens the session on a tap; its terminal
+address is behind the card's ⓘ. A marker on a line of its own or a list item
+of its own is a full card, and consecutive ones flow into the card grid (one
+column on a phone, more on a wide screen, one in the chief panel). So is the
+usual fleet report's line, a marker that STARTS a line or list item followed
+by a separator — an em or en dash, a colon, or a hyphen with a space each
+side — and words: `- [[session:<id>]] — rewriting the ledger` is a full card
+with "rewriting the ledger" as its caption, a readable line under the session's
+name and status (up to three lines; bold, code and links in it render as
+anywhere else, and a marker in it is a pill). A marker anywhere else in a
+sentence is a pill in the line: the dot, the name, the computer and the status
+in words, on a phone too; when the line is short the status gives way first,
+then the computer, and the name last. The "Waiting on you" dot is a ring, not a
+filled dot, so it is told from "Busy" by its shape as well as its colour. Which
+form is decided by where the marker sits in the reply, never by its words.
+While a reply streams in, its last line stays a pill until the line ends, so a
+card does not flip between the two forms as each word arrives. The chief is
+told to write its fleet report this way. The marker is resolved on the server against YOUR OWN sessions only:
 a marker naming anything else (another person's or a team's session, an ended
-one) is drawn as the words "a session", never as a card. An older reply's raw
+one) is drawn as the words "a session", never as a card — a fleet report's
+line for it is those words and its caption as plain text. An older reply's raw
 `tmux <session>:<index> @ <host>` or `mirror:<id>` becomes the same card only
 when it is exactly one of your sessions.
 
