@@ -835,6 +835,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /mirror/pages/{id}/assets",
 		// `muster doctor`'s this-host check (doctor.go): the token's own host.
 		"GET /mirror/host",
+		// A machine's request for a narrow key, and its one collect
+		// (token_request.go).
+		"POST /mirror/token-requests",
+		"POST /mirror/token-requests/{id}/collect",
 	},
 	// A page's SHARE LINK (0116) opens exactly the six share-link routes; the
 	// token is in the path (credential rewrites the path's placeholder).

@@ -90,7 +90,12 @@ import (
 // 63 → 64: `task attach` (task.go), POST /api/tasks/{id}/attachments — add a
 // file to a task with your own personal token, as the task page's Add file
 // does (docs/officers-builtin.md: delivering an officer's task's files).
-const wantVerbCount = 64
+//
+// 64 → 66: `token request` and `token collect` (token_request.go), POST
+// /mirror/token-requests and …/{id}/collect — a machine asks, with its own
+// mirror token, for a narrow key its owner approves on their phone, and
+// collects it once (docs/auth.md, "A narrow key approved on your phone").
+const wantVerbCount = 66
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -139,6 +144,10 @@ var wiring = []struct {
 	// Accounts PR 6: personal API tokens and the identity probe.
 	{"token ls", []string{"token", "ls"}, "GET /api/tokens"},
 	{"token revoke", []string{"token", "revoke", "9"}, "DELETE /api/tokens/9"},
+	// A narrow key requested with this machine's mirror token (a later --token
+	// overrides the runner's), approved on the owner's phone, collected once.
+	{"token request", []string{"token", "request", "--scope", "task-delivery", "--wait", "--token", testMirrorToken}, "POST /mirror/token-requests"},
+	{"token collect", []string{"token", "collect", "3", "--token", testMirrorToken}, "POST /mirror/token-requests/3/collect"},
 	{"whoami", []string{"whoami"}, "GET /api/whoami"},
 	// Browser flows (muster 0012): a personal token's queue and read verbs.
 	{"flow enqueue", []string{"flow", "enqueue", "muse.poll", "--param", "thread=Side chat"}, "POST /api/flows/jobs"},
@@ -357,6 +366,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/tokens", http.StatusOK, `[]`)
 			h.json("DELETE /api/tokens/9", http.StatusOK, `{"id":9,"revoked":true}`)
 			h.json("GET /api/whoami", http.StatusOK, `{"userId":7,"role":"member","via":"api-token"}`)
+			tokenRequestRoutes(h)
 			h.json("POST /api/flows/jobs", http.StatusCreated, `{"id":9,"flow":"muse.poll","status":"queued"}`)
 			h.json("GET /api/flows/jobs", http.StatusOK, `[]`)
 			h.json("GET /api/flows/jobs/9", http.StatusOK, `{"id":9,"status":"done"}`)
@@ -403,7 +413,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/doctor", http.StatusOK, `{"auth_mode":"password","hook_token_armed":true,`+
 				`"push":true,"dictation":true,"mirror":{"enabled":true,"hosts":[{"host":"alpha","token":true,"online":true}]}}`)
 
-			got := h.runCLI(w.args...)
+			got := h.runCLIStdin(wiringStdin(w.name), w.args...)
 			if got.code != exitOK {
 				t.Fatalf("exit = %d, stderr=%q", got.code, got.stderr)
 			}

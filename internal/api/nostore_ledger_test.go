@@ -66,6 +66,8 @@ var noStoreLiterals = map[string]string{
 	"handlePluginTaskMedia":     "a task's file served to a draft's plugin: muster re-checks it on every read, so a copy is never reused",
 	"handlePaletteFind":         "the command palette's search: the caller's asks and pages by title",
 	"handleAccountApps":         "Account → Apps: whether each server app may act for you now",
+	"handleTokenRequestCreate":  "a machine's key request: its answer carries the requester's secret",
+	"handleTokenRequestCollect": "a key request's collect: its answer carries the key, once",
 	"handleAppSignInStart":      "sign in with the muster app: a fresh single-use code and its QR",
 	"handleAppSignInStatus":     "sign in with the muster app: the request's state now",
 	"handleHostJoinStart":       "muster host join: a fresh single-use code and its binding",
