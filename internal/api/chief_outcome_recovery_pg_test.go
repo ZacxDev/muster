@@ -83,8 +83,10 @@ func TestAChiefTurnFromAnyDoorThatAnswersClearsItsFailedNotice(t *testing.T) {
 	// A turn that fails is no recovery.
 	o.clock.Add(time.Minute)
 	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "", errors.New("provider unavailable") }}
-	if err := stallCheck(o, o.agent(t, o.chief.ID)); err == nil {
-		t.Fatal("instrument check: the failing stall check answered")
+	// The runtime's own error, so the turn RAN and failed (not refused as busy
+	// before it was sent, which would prove nothing here).
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err == nil || !strings.Contains(err.Error(), "provider unavailable") {
+		t.Fatalf("instrument check: the failing stall check returned %v; want the runtime's failure", err)
 	}
 	if !failed() {
 		t.Fatal("a failed turn cleared the chief's failure")
