@@ -803,10 +803,15 @@ func switcherRoom(pinned bool) string {
 // smallest portrait phone's page (≈550px on a 667px-tall phone, its browser
 // chrome taken), so no phone held upright loses the bar without a keyboard.
 //
-// The agent chat page's bar (pinned false, inside its pane) is not affected:
-// it carries no room mark.
+// The agent chat page's bar (pinned false, inside its pane — the chief's page
+// and every side chat's too) steps aside for the KEYBOARD only: its pane's
+// room is marked "pane" (switcherRoomMarkPane), whose padding collapses to
+// nothing rather than to the safe-area inset — the pane is already inside the
+// page's inset column. Not by the short-screen query: the pane's room is not
+// "flow".
 const (
 	switcherRoomAttr     = "data-switcher-room"
+	switcherRoomPane     = "pane"
 	switcherKeyboardDrop = 150
 	switcherShortMax     = "30rem"
 )
@@ -820,6 +825,10 @@ func switcherRoomMark(pinned bool) g.Node {
 	}
 	return g.Attr(switcherRoomAttr, "flow")
 }
+
+// switcherRoomMarkPane marks the agent chat pane whose bottom padding is its
+// bar's room (switcherRoom(false)).
+func switcherRoomMarkPane() g.Node { return g.Attr(switcherRoomAttr, switcherRoomPane) }
 
 // classIf is s when ok, "" otherwise: an optional class suffix.
 func classIf(ok bool, s string) string {
