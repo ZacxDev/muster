@@ -31,6 +31,8 @@
     "tests/branding.spec.ts": 5.6,
     "tests/instance-theme.spec.ts": 5.1,
     "tests/skip-link.spec.ts": 6.0,
+    "tests/responsive-layout.spec.ts": 40.0,
+    "tests/responsive-gotrue.spec.ts": 60.0,
     "tests/ui-kit-parity.spec.ts": 6.0,
     "tests/byo-credentials.spec.ts": 1.7,
     "tests/chief-end-session.spec.ts": 6.1,
@@ -155,6 +157,7 @@
     "tests/chat-search.spec.ts": 30.0,
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
+    "tests/pages-fleet-blocks.spec.ts": 25.0,
     "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
@@ -199,7 +202,8 @@
       "tests/task-card-menu.spec.ts",
       "tests/task-claims.spec.ts",
       "tests/terminal-overflow.spec.ts",
-      "tests/theme.spec.ts"
+      "tests/theme.spec.ts",
+      "tests/responsive-layout.spec.ts"
     ],
     "2": [
       "tests/agent-cards-work.spec.ts",
@@ -282,6 +286,7 @@
       "tests/pages-chat.spec.ts",
       "tests/pages-display-blocks.spec.ts",
       "tests/pages-feedback.spec.ts",
+      "tests/pages-fleet-blocks.spec.ts",
       "tests/pages-phone.spec.ts",
       "tests/passkeys.spec.ts",
       "tests/plugin-chip.spec.ts",
@@ -292,6 +297,7 @@
       "tests/signin-progress.spec.ts",
       "tests/switcher-search.spec.ts",
       "tests/team-ux.spec.ts",
+      "tests/responsive-gotrue.spec.ts",
       "tests/ui-kit-parity.spec.ts",
       "tests/update.spec.ts",
       "tests/view-swap.spec.ts"

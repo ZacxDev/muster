@@ -22,7 +22,7 @@ import (
 
 // Version is the kit's full version (docs/ui-kit.md#versioning); kit.js
 // reports the same string as MusterKit.version.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // The routes, under the major version's prefix.
 const (

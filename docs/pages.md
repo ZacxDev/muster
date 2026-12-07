@@ -151,11 +151,14 @@ naming it.
 | `callout` | `tone`, `title`, `text` ([below](#callout)) | — |
 | `stats` | `label`, `items` (1 to 6: `value`, `label`, `change`, `tone`), `layout` ([below](#stats)) | — |
 | `sections` | `items` (1 to 30: `title`, `text`, `open`) ([below](#sections)) | — |
+| `session` | `session` (`name`, `state`, `host`, `status`, `last_active`, `url`, `messages` ≤ 200: `text`, `at`, `nudge`) ([below](#session)) | — |
+| `fleet` | `label`, `sessions` (≤ 200, each a `session`'s object) ([below](#fleet)) | — |
+| `officers` | `label`, `officers` (≤ 50: `name`, `mode`, `running`, `spend_today`, `budget_daily`, `cost_24h`, `cost_7d`, `tokens_24h`, `model`, `url`) ([below](#officers)) | — |
 | `question` | `id`, `label`, `required`, `multiline`, `submit_label` | `{answer}`, at most 4000 characters |
 | `choice` | `id`, `label`, `options` (≤ 20), `multiple`, `required`, `submit_label` | `{choices}`, each one of the options |
 | `form` | `id`, `label`, `fields` (≤ 30: `name`, `label`, `type` — `text`, `textarea`, `email`, `number`, `date`, `select`, `checkbox` — `required`, `options` for a select), `submit_label` | `{fields}`: known names only, checked by type |
 | `upload` | `id`, `label`, `multiple`, `submit_label` | files |
-| `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}` |
+| `approval` | `id`, `label`, `comment` | `{decision: approve\|decline, comment?}`; one press settles it, as a [chat](#chat): *Sent: Approve.* and **Change** |
 | `html` | `html` (≤ 256 KiB) | anything its script sends |
 | `gallery` | `id`, `label`, `items` (1 to 200: `asset`, `caption`, `group`), `pick` (`multiple`, `required`, `submit_label`), `layout` | with `pick`: `{picks: [{index, asset, caption}]}` ([below](#gallery)) |
 | `review` | `id`, `label`, `items` (1 to 200: `id`, `group`, `title`, `body`, `meta`), `variants` (2 to 6), `decisions`, `rank`, `required`, `submit_label` | `{decisions: [{id, decision, note?, rank?}]}`, the decided items only ([below](#review)) |
@@ -373,16 +376,18 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
   **Don't reply**.
 - **Approve** and **Don't reply** record on **one press** — no Save. On a
   page without an `html` block your own view sends without
-  [*Send as you?*](#the-owners-view), so one tap is one response. After a
-  press the chat says *Sent: Approve & send.* and its buttons ignore another
-  press for half a second, so a double tap records once. **Feedback**
+  [*Send as you?*](#the-owners-view), so one tap is one response. The
+  pressed button reads *Sending…* until muster answers; then the chat
+  **settles**: its buttons give way to *✓ Sent: Approve & send.* and a
+  **Change** button, so another tap, however much later, records nothing.
+  A send that fails says why and gives the buttons back. **Feedback**
   unfolds a note, *Your feedback or question* (at most 2000 characters),
   with its own **Send** (`submit_label`); an empty note is not sent.
 - Each press is its own response: `{"decision": "approve"}`,
   `{"decision": "dont_reply"}` or `{"decision": "feedback", "feedback":
   "Say the price first."}`, recorded as yours (`by_owner`) from your own view.
-  Pressing again later (after the half second, or on another visit)
-  records **another** response for the same chat, never replacing the first:
+  Deciding again — **Change**, then a decision, or a press on another
+  visit — records **another** response for the same chat, never replacing the first:
   a reader of `page_responses` takes the newest per `component` as the
   current word and drops the older ones, or it acts on one conversation
   twice.
@@ -538,6 +543,100 @@ answer a version that reads as a wall of text with `layout_notes`, beside
 Words are counted on the markdown source, leaving out fenced code. A block
 gets one note at most, and a version at most 4, then one line saying how many
 more. A version with nothing to say has no `layout_notes`.
+
+## Sessions and officers
+
+Three more read-only blocks draw a fleet report as cards a phone can scan,
+instead of a markdown list per session and a table of officers: a
+**session** card, a **fleet** of them grouped by state, and **officers**.
+Like the display blocks they take no `id`, send nothing and run no script
+(a page of them is script-free), are drawn in the theme's tokens (light and
+dark), and every word on them is plain text, escaped. A state, a mode and
+whether an officer runs are said in words on a chip, never by colour alone.
+
+A card's `url` is where its **Open session** (or **Open officer**) goes: a
+path naming one of this server's screens, such as `/agents/12`, or an
+`http(s)` address. Anything else — `javascript:`, `data:`, `//host`, a
+relative name, a path this server has no screen for — is refused when the
+version is written. A tap opens it in a new tab, as a markdown link does.
+
+Times (`last_active`, a message's `at`) are RFC 3339 (`2026-12-06T14:05:00Z`)
+and are drawn as how long ago, as the Pages list draws them (*5 min ago*,
+*3 h ago*, then the day), against the moment the page is opened.
+
+### Session
+
+```json
+{"type": "session",
+ "session": {"name": "api refactor", "state": "waiting", "host": "laptop",
+   "status": "Asked which migration to run first",
+   "last_active": "2026-12-06T14:05:00Z", "url": "/agents/12",
+   "messages": [
+     {"text": "Split the PR in two", "at": "2026-12-06T13:40:00Z"},
+     {"text": "Continue", "at": "2026-12-06T13:55:00Z", "nudge": true}
+   ]}}
+```
+
+One session's card. `name` (one line, 120 characters) and `state` are
+required; `state` is `waiting` (drawn **Waiting on you**), `busy` or `idle`,
+and anything else is refused. `host` is one line (80), `status` one line
+(200). `messages` are the session's owner's messages, at most 200, in any
+order: each `text` is plain words with its line breaks (at most 4000
+characters) and `at` is required; `nudge: true` marks an automatic nudge
+such as "Continue".
+
+The card shows the name (cut with an ellipsis when it is too long; the whole
+name is its tooltip), the state's chip, the host and how long ago it was
+active, the status (at most two lines), the newest message that is not a
+nudge (the newest nudge when every one is), and **Open session**. A tap on
+the message opens the history — a native `<details>`, so the keyboard opens
+it too — listing every message newest first in a list that scrolls on its
+own; a nudge is dimmed and tagged **Nudge**. While it is open its row reads
+**Close**, and a tap there closes it. A session without messages says *No
+messages yet*.
+
+### Fleet
+
+```json
+{"type": "fleet", "label": "Sessions",
+ "sessions": [
+   {"name": "api refactor", "state": "waiting", "url": "/agents/12"},
+   {"name": "docs pass", "state": "busy", "host": "build-box"},
+   {"name": "old spike", "state": "idle"}
+ ]}
+```
+
+Up to 200 sessions, each the same object as a session block's `session`
+and drawn as the very same card. They are grouped by state in a fixed
+order — **Waiting on you**, **Busy**, **Idle** — each group headed by its
+count, and each group keeps the order you wrote. A state with no sessions
+has no heading (it is left out, not drawn as a zero). A fleet with no
+sessions (`sessions` left out or `[]`) says *No sessions*. `label` is an
+optional heading (120 characters).
+
+### Officers
+
+```json
+{"type": "officers", "label": "Officers",
+ "officers": [
+   {"name": "Ops", "mode": "live", "running": true,
+    "spend_today": 2.10, "budget_daily": 5, "cost_24h": 3.10, "cost_7d": 18.40,
+    "tokens_24h": 1200000, "model": "a-model", "url": "/agents/3"},
+   {"name": "Scout", "mode": "shadow", "running": false}
+ ]}
+```
+
+Up to 50 officer cards, in the order written. `name`, `mode` (`live` or
+`shadow`) and `running` (`true` draws **Running**, `false` **Held**) are
+required — `running` left out is refused rather than drawn as Held. The
+money fields are US dollars (numbers, not negative); `tokens_24h` is a
+count, drawn short (*1.2M tokens (24h)*); `model` is one line (80).
+
+`spend_today` against `budget_daily` is a bar: filled to the share spent
+(*$2.10 of $5.00 today*); past the budget it is full, in the bad colour, and
+says **Over budget**. With no budget (left out or `0`) there is no bar, only
+*$2.10 today · no daily budget*; with a budget and no spend, *Budget $5.00 a
+day*. An empty `officers` says *No officers*.
 
 ## Images and video
 
@@ -1623,7 +1722,7 @@ means a push service accepted it, not that the device showed it.
 |---|---|
 | pages per owner | 200 |
 | versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
-| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters; a `callout` title 120 characters and text 8 KiB; a `stats` 6 items, its label 120 characters, each value 24, label 80 and change 24 characters; a `sections` 30 items, each title 120 characters and text 64 KiB |
+| a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters; a `callout` title 120 characters and text 8 KiB; a `stats` 6 items, its label 120 characters, each value 24, label 80 and change 24 characters; a `sections` 30 items, each title 120 characters and text 64 KiB; a `session` 200 messages, each 4000 characters; a `fleet` 200 sessions; an `officers` block 50 officers |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |
 | responses' data per link | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |

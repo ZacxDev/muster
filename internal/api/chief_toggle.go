@@ -182,7 +182,7 @@ func (s *Server) chiefToggleAvailable(owner int64, list []agents.Agent) bool {
 func (s *Server) accountChiefSection(r *http.Request) string {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
-	head := `<section id="chief" data-testid="chief-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	head := `<section id="chief" data-testid="chief-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Chief</h2>
 <div class="flex items-center gap-1"><p class="text-sm text-fg2">Optional: an agent that reports on and manages your other agents.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "chief-about", Label: "What the chief does", Heading: "What the chief does",
@@ -217,12 +217,21 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	// MUSTER_CHIEF_RUNTIME=host only ("" otherwise).
 	hostBlock := s.accountChiefHostBlock(r, owner)
 	hostNotice := ""
+	// end closes the card. The Runs on form's "Confirm it's you" dialog is
+	// drawn AFTER it, outside the card, never in it: the settings filter hides
+	// a card that does not match, and a dialog inside a hidden card opens
+	// invisible (ui.SettingsCardAttr). The Devices card draws the page's one
+	// dialog when it is served (accountDevicesSection); otherwise it is here.
+	end := `</section>`
 	if hostBlock != "" {
 		hostNotice = accountChiefHostNotice(r.URL.Query().Get("chief"))
+		if s.ext.Devices == nil {
+			end += s.stepUpFormsHTML(r, ChiefHostStepUpWhy())
+		}
 	}
 	if owner <= 0 || !s.chiefToggleAvailable(owner, list) {
 		if hostBlock != "" {
-			return head + hostNotice + hostBlock + `</section>`
+			return head + hostNotice + hostBlock + end
 		}
 		return head + s.chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
 	}
@@ -260,7 +269,7 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	on, err := s.chiefOn(ctx, owner, list)
 	if err != nil {
 		s.logger.Printf("chief: account: read the toggle: %v", err)
-		return head + state("unknown", "Your chief setting could not be read. Reload the page to try again.") + `</section>`
+		return head + state("unknown", "Your chief setting could not be read. Reload the page to try again.") + end
 	}
 	details := ""
 	if s.ext.ComposeChief != nil {
@@ -268,9 +277,9 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 		details = s.composeChiefDetails(ctx, owner, chief, has, on)
 	}
 	if on {
-		return head + notice + hostNotice + state("on", "On.") + details + hostBlock + form(false, "Turn the chief off") + `</section>`
+		return head + notice + hostNotice + state("on", "On.") + details + hostBlock + form(false, "Turn the chief off") + end
 	}
-	return head + notice + hostNotice + state("off", "Off.") + details + hostBlock + form(true, "Turn the chief on") + `</section>`
+	return head + notice + hostNotice + state("off", "Off.") + details + hostBlock + form(true, "Turn the chief on") + end
 }
 
 // chiefSwitchLock is owner's switch lock: every POST /account/chief of one

@@ -55,7 +55,7 @@ func (s *Server) accountPagesSection(r *http.Request) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<section id="pages" data-testid="pages-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section id="pages" data-testid="pages-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Pages</h2>
 `)
 	on, err := sw.get(r.Context(), owner)

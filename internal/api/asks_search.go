@@ -220,7 +220,7 @@ func asksSearchHTML(raw string, res asksSearchResult, now time.Time) string {
 	}
 	b.WriteString(`<p class="` + ui.AsksSearchStatusClass + `" role="status" data-asks-search-count="` + strconv.Itoa(res.count()) + `"><span>` +
 		esc(asksSearchCountText(res.count(), res.truncated)) + `</span> ` + clear + `</p>
-<ul class="` + ui.AsksFeedClass + `" data-testid="asks-search-list">`)
+<ul class="` + ui.AsksFeedGridClass + `" data-testid="asks-search-list">`)
 	// Newest first across both kinds.
 	type row struct {
 		at   time.Time

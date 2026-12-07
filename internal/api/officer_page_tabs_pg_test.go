@@ -145,27 +145,27 @@ func TestATabIsChosenByTheURLAndARedirectLandsOnIt(t *testing.T) {
 }
 
 // TestTheOfficerPageTakesTheFullWidth (i): its column is the agent page's
-// ladder (ui.NavDocumentFullClass), not the Asks page's max-w-2xl, with the
-// 16px gutter (px-4) on a phone.
+// ladder (ui.NavDocumentColumnClass, every nav page's default), not a narrow
+// one, with the 16px gutter (px-4) on a phone.
 func TestTheOfficerPageTakesTheFullWidth(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	main := regexp.MustCompile(`<main data-nav-document="" class="([^"]*)"`).FindStringSubmatch(page)
-	if main == nil || main[1] != ui.NavDocumentFullClass {
-		t.Fatalf("the officer page's column: %q, want %q", main, ui.NavDocumentFullClass)
+	if main == nil || main[1] != ui.NavDocumentColumnClass {
+		t.Fatalf("the officer page's column: %q, want %q", main, ui.NavDocumentColumnClass)
 	}
 	for _, want := range []string{"px-4", "lg:max-w-5xl", "min-w-0"} {
 		if !strings.Contains(main[1], want) {
 			t.Errorf("the column lacks %q", want)
 		}
 	}
-	if strings.Contains(main[1], "md:max-w-2xl") {
-		t.Error("the column is still the wide (max-w-2xl) one")
+	if strings.Contains(main[1], "md:max-w-2xl") || strings.Contains(main[1], "max-w-sm") {
+		t.Error("the column is still a narrow one")
 	}
-	// CONTROL: the Officers list keeps the wide column.
+	// The Officers list takes the same default column.
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
-	if !strings.Contains(list, `class="`+ui.NavDocumentWideClass+`"`) {
-		t.Error("control: the Officers list does not take the wide column")
+	if !strings.Contains(list, `class="`+ui.NavDocumentColumnClass+`"`) {
+		t.Error("the Officers list does not take the default column")
 	}
 }
 

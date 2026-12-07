@@ -287,22 +287,52 @@ This is the same trust you give a machine when you approve its join, whose
 card says it can act as you. Choose a machine whose user you would let run
 the chief, and revoke its token if it leaks.
 
-🔴 **The chief inherits everything that machine's user has.** It runs as that
-user, so it has that user's command-line logins and tokens (cloud and cluster
-command-line tools, package registries, a password manager's session),
-environment variables, files, and Claude Code settings, including hooks such as
-`SessionStart`, which run in its window as in any other. On a workstation that
-is often signed in to production systems, that means the chief is too. **Before
-you choose a machine, think about what its user can reach.** A machine, or a
-separate user account on it, that holds only what the chief needs is the safer
-choice. Account → Chief says this above the choice.
+🔴 **The chief inherits everything that machine's user has, except its MCP
+servers (which it can still reach, see below).** It runs as that user, so it has that user's command-line logins and
+tokens (cloud and cluster command-line tools, package registries, a password
+manager's session), environment variables, files, and Claude Code settings,
+including hooks such as `SessionStart`, which run in its window as in any
+other. On a workstation that is often signed in to production systems, that
+means the chief is too. **Before you choose a machine, think about what its
+user can reach.** A machine, or a separate user account on it, that holds only
+what the chief needs is the safer choice. Account → Chief says this above the
+choice.
+
+**Its MCP servers are muster's alone.** The chief reads messages from outside
+(routed plugin messages), so every tool it has is one a message could try to
+talk it into using. muster-mirror therefore starts the chief's Claude Code with
+`--strict-mcp-config`: the MCP servers that user configured (in user, project
+or local scope, such as an admin console or a browser driver) are not loaded,
+and the chief has only the `muster` server below. Not the `preview` server
+either: the chief serves no web pages. The agents and officers a machine
+starts are not limited this way: they get that user's MCP servers as well as
+`muster`.
+
+**This limits the chief's own tools, not everything it can reach:**
+
+- An agent it starts on a machine loads that user's MCP servers. The chief
+  cannot start one there by itself: a start on a machine always needs a
+  message you typed in its chat, or your tap on an approval card that shows
+  the agent's brief in full. Read the brief before you approve it. (On one of
+  your own open tasks the chief can start a cluster agent with neither, but
+  that agent runs in a pod, not on your machine.)
+- With `-agent-spawn-skip-permissions`, the chief's own shell commands run
+  without asking you, so it can read that user's MCP configuration files,
+  tokens in them included, or start another Claude Code that loads them.
 
 **Its tools come from that machine's own muster-mirror.** muster-mirror
 starts the chief's Claude Code (and every agent it starts) with its own MCP
 endpoint as `muster` (`--mcp-config`), so this needs `-mcp-listen` on that
 machine (`MUSTER_MIRROR_MCP_LISTEN`), and nothing in Claude Code's own
 configuration (registering the endpoint, [features.md](features.md#agent-ask-tool),
-is for your own sessions). On a tenant's tmux server
+is for your own sessions). Without it Account → Chief does not offer the
+machine ("its muster-mirror's MCP endpoint is not up (-mcp-listen) …"), and
+the machine refuses to start the chief ("the chief needs this mirror's MCP
+endpoint (-mcp-listen), which is not up", in its log and on Account → Chief)
+rather than start it with that user's MCP servers. That refusal does not count
+against `-agent-spawn-rate`, so it does not leave the chief rate limited once
+the endpoint is up. The machine is offered again within a minute of its
+endpoint coming up. On a tenant's tmux server
 ([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
 is the tenant mirror's endpoint, the one that serves a window there.
 
@@ -1806,14 +1836,41 @@ It updates when a turn of the chief ends.
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
-tools give it (`mirror:…`, `agent:…`). The chat draws it as a compact card —
-the session's name, its computer and a status dot (busy, idle, waiting on
-you) — that opens the session on a tap; its terminal address is behind the
-card's ⓘ. The marker is resolved on the server against YOUR OWN sessions only:
+tools give it (`mirror:…`, `agent:…`). The chat draws it as a card — the
+session's name, its computer and its status as a dot and in words ("Busy",
+"Idle", "Waiting on you") — that opens the session on a tap; its terminal
+address is behind the card's ⓘ. A marker on a line of its own or a list item
+of its own is a full card, and consecutive ones flow into the card grid (one
+column on a phone, more on a wide screen, one in the chief panel). So is the
+usual fleet report's line, a marker that STARTS a line or list item followed
+by a separator — an em or en dash, a colon, or a hyphen with a space each
+side — and words: `- [[session:<id>]] — rewriting the ledger` is a full card
+with "rewriting the ledger" as its caption, a readable line under the session's
+name and status (up to three lines; bold, code and links in it render as
+anywhere else, and a marker in it is a pill). A marker anywhere else in a
+sentence is a pill in the line: the dot, the name, the computer and the status
+in words, on a phone too; when the line is short the status gives way first,
+then the computer, and the name last. The "Waiting on you" dot is a ring, not a
+filled dot, so it is told from "Busy" by its shape as well as its colour. Which
+form is decided by where the marker sits in the reply, never by its words.
+While a reply streams in, its last line stays a pill until the line ends, so a
+card does not flip between the two forms as each word arrives. The chief is
+told to write its fleet report this way. The marker is resolved on the server against YOUR OWN sessions only:
 a marker naming anything else (another person's or a team's session, an ended
-one) is drawn as the words "a session", never as a card. An older reply's raw
+one) is drawn as the words "a session", never as a card — a fleet report's
+line for it is those words and its caption as plain text. An older reply's raw
 `tmux <session>:<index> @ <host>` or `mirror:<id>` becomes the same card only
 when it is exactly one of your sessions.
+
+**Asks the chief names are cards too.** When the chief names one of your
+asks it writes `[[ask:<id>]]` (or `[[attention:ask-<id>]]`, by the ask's
+Attention key), with the id as `attention_list` gives it. The chat draws it as
+a card — the question, who asked, how long ago and whether it is open,
+answered, expired or cancelled — that opens the ask on the Attention view on a
+tap; a plain open question's options can be pressed on the card, answering it
+once through the Attention view's own route. Like a session marker it is
+resolved against YOUR OWN asks only, and anything else is drawn as the words
+"an ask" ([attention.md](attention.md#asks-the-chief-names)).
 
 **A routed answer is shown once.** A session's answer to a request the chief
 routed is its "From <session>" card; the chief is told not to repeat it, and a

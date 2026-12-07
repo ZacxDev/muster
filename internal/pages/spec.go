@@ -28,6 +28,11 @@ const (
 	BlockCallout  = "callout"
 	BlockStats    = "stats"
 	BlockSections = "sections"
+	// The fleet blocks (fleet.go): read-only cards of a session, of a fleet
+	// of sessions grouped by state, and of officers.
+	BlockSession  = "session"
+	BlockFleet    = "fleet"
+	BlockOfficers = "officers"
 )
 
 // A review's decisions (Block.Decisions; review.go), in the order its
@@ -121,6 +126,19 @@ const (
 	MaxStatLabelRunes    = 80
 	MaxStatChangeRunes   = 24
 	MaxSectionItems      = 30
+	// The fleet blocks' bounds (fleet.go): MaxFleetSessions a fleet's
+	// sessions (a review's and a gallery's items' bound), MaxSessionMessages
+	// one session's messages (a chat's), MaxSessionMessageRunes a message's
+	// text (a chat message's: chatText checks it), MaxOfficers an officers
+	// block's officers, MaxCardLineRunes a session's status line,
+	// maxCardShortRunes a host or a model, MaxCardURLBytes a card's url.
+	MaxFleetSessions       = 200
+	MaxSessionMessages     = 200
+	MaxSessionMessageRunes = MaxChatTextRunes
+	MaxOfficers            = 50
+	MaxCardLineRunes       = 200
+	maxCardShortRunes      = 80
+	MaxCardURLBytes        = 2048
 )
 
 // Block is one block of a version. Which fields a block reads depends on its
@@ -185,6 +203,14 @@ type Block struct {
 	Tone string `json:"tone,omitempty"`
 	// Title is a callout's optional one-line title (plain text).
 	Title string `json:"title,omitempty"`
+	// Session is a session block's one session (fleet.go).
+	Session *SessionCard `json:"session,omitempty"`
+	// Sessions are a fleet block's sessions (fleet.go), drawn grouped by
+	// state; none draws "No sessions".
+	Sessions []SessionCard `json:"sessions,omitempty"`
+	// Officers are an officers block's officers (fleet.go), in order; none
+	// draws "No officers".
+	Officers []OfficerCard `json:"officers,omitempty"`
 }
 
 // GalleryItem is one item of a gallery or a review (Block.Items): a block's
@@ -404,9 +430,9 @@ func validateBlock(b *Block) error {
 	}
 	switch b.Type {
 	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat,
-		BlockCallout, BlockStats, BlockSections:
+		BlockCallout, BlockStats, BlockSections, BlockSession, BlockFleet, BlockOfficers:
 	default:
-		return invalid("unknown block type %q (want markdown, callout, stats, sections, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
+		return invalid("unknown block type %q (want markdown, callout, stats, sections, session, fleet, officers, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -451,6 +477,9 @@ func validateBlock(b *Block) error {
 		"draft":           b.Draft != nil,
 		"tone":            b.Tone != "",
 		"title":           b.Title != "",
+		"session":         b.Session != nil,
+		"sessions":        len(b.Sessions) > 0,
+		"officers":        len(b.Officers) > 0,
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -466,9 +495,12 @@ func validateBlock(b *Block) error {
 		BlockCallout:  {"tone", "title", "text"},
 		BlockStats:    {"label", "items", "layout"},
 		BlockSections: {"items"},
+		BlockSession:  {"session"},
+		BlockFleet:    {"label", "sessions"},
+		BlockOfficers: {"label", "officers"},
 	}[b.Type]
 	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank",
-		"decision_labels", "header", "messages", "draft", "tone", "title"} {
+		"decision_labels", "header", "messages", "draft", "tone", "title", "session", "sessions", "officers"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -515,6 +547,12 @@ func validateBlock(b *Block) error {
 		return validateStats(b)
 	case BlockSections:
 		return validateSections(b)
+	case BlockSession:
+		return validateSessionBlock(b)
+	case BlockFleet:
+		return validateFleet(b)
+	case BlockOfficers:
+		return validateOfficers(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")

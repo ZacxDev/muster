@@ -217,7 +217,7 @@ func (s *Server) handleAgentRotateCredentials(w http.ResponseWriter, r *http.Req
 			s.writeNavDocument(w, actor, code, "Rotate credentials", "", false,
 				`<section class="`+adminCard+`" id="rotate-outcome" data-code="`+strconv.Itoa(code)+`"><h1 class="text-base font-semibold text-fg">Rotate credentials</h1>`+
 					`<p class="text-sm text-fg2">`+html.EscapeString(msg)+`</p>`+
-					`<p class="text-sm"><a class="text-accent underline" href="/agents/`+url.PathEscape(a.Name)+`">Back to the agent</a></p></section>`)
+					`<p class="text-sm"><a class="text-accent underline" href="/agents/`+url.PathEscape(a.Name)+`">Back to the agent</a></p></section>`, navNarrow)
 			return
 		}
 		http.Error(w, msg, code)
@@ -466,7 +466,7 @@ func (s *Server) renderTeamChief(w http.ResponseWriter, r *http.Request, team in
 		}
 		b.WriteString(`</section>`)
 	}
-	s.writeNavDocument(w, r, code, "Team chief", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team chief", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // teamChiefWrite is a manager write's gate: team {id}, the caller manages it

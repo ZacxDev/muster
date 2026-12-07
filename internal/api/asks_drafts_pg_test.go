@@ -538,7 +538,7 @@ func TestTheAskTabWithOnlyDraftsWaitingSaysNothingIsWaitingThere(t *testing.T) {
 		t.Fatalf("draft: %s", out)
 	}
 	page := d.do("GET", "/attention", "", d.session(d.a, false, true)).Body.String()
-	want := `<ul id="attention-items" class="` + ui.AsksFeedClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` +
+	want := `<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` +
 		ui.AsksDraftsWaitHTML(1) + ui.AsksDraftsMarkerHTML(1) + `</ul>`
 	if got := askList(page); got != want {
 		t.Fatalf("the Ask tab's list:\n%s\nwant exactly:\n%s", got, want)

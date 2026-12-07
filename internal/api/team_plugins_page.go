@@ -91,7 +91,7 @@ func (s *Server) renderTeamPlugins(w http.ResponseWriter, r *http.Request, team 
 		}
 		b.WriteString(`<section class="` + adminCard + `" id="team-plugins-off"><div class="flex items-center gap-1"><p class="text-sm text-fg2">` + html.EscapeString(words) + `</p>` +
 			ui.InfoSheetHTML(ui.SetupSheet("team-plugins-setup", "Why viewer plugins are off", "What the server says:", teamPluginsOffSetup, admin)) + `</div></section>`)
-		s.writeNavDocument(w, r, code, "Team plugins", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+		s.writeNavDocument(w, r, code, "Team plugins", ui.NavAccount, true, navCards(b.String(), ""))
 		return
 	}
 	if minted != "" {
@@ -146,7 +146,7 @@ func (s *Server) renderTeamPlugins(w http.ResponseWriter, r *http.Request, team 
 	// sign-in (stepUpFormsHTML) — without it the only way past the 403 was to
 	// sign out and in again.
 	b.WriteString(s.stepUpFormsHTML(r, TeamPluginsStepUpWhy()))
-	s.writeNavDocument(w, r, code, "Team plugins", ui.NavAccount, true, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team plugins", ui.NavAccount, true, navCards(b.String(), ""))
 }
 
 // TeamPluginsStepUpWhy is the confirm dialog's sentence on the page.

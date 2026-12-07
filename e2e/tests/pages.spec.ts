@@ -1481,7 +1481,7 @@ for (const vp of ROUND_VIEWPORTS) {
       await page.goto(origin + `/pages/${id}/view`);
       const a0 = frame.locator('[data-muster-component="a0"]');
       await a0.getByRole('button', { name: 'Approve' }).click();
-      await expect(a0.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a0.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       await expect(confirmBar(page), 'a script-free page drew the bar').toHaveCount(0);
       expect(await rowsOf(id)).toBe(1);
       const read = await call('page_responses', { page_id: id });
@@ -1491,7 +1491,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // Sending the LAST ask moves nowhere (nothing after it), and an ask
       // already sent is skipped: send a1, then q1 — focus does not go back to a1.
       await frame.locator('[data-muster-component="a1"]').getByRole('button', { name: 'Approve' }).click();
-      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent: Approve.');
       await frame.locator('[data-muster-component="q1"] textarea').fill('late note');
       await frame.locator('[data-muster-component="q1"]').getByRole('button', { name: 'Send note' }).click();
       await expect(frame.locator('[data-muster-component="q1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
@@ -1554,7 +1554,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // does nothing: "a second press" below.)
       await page.waitForTimeout(700);
       await page.keyboard.press('Space');
-      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent: Approve.');
       await expect(confirmBar(page)).toHaveCount(0);
       const fenced = (await call('page_responses', { page_id: id })).body.responses as string;
       expect(fenced).toContain('"component":"c1","data":{"choices":["Tuesday"]}');
@@ -1747,7 +1747,7 @@ for (const vp of ROUND_VIEWPORTS) {
         return ms < 400;
       };
       await page.keyboard.press('Enter');
-      await expect(a1.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a1.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       // A second, separate Enter right after focus moved to a2's Approve.
       const t0 = Date.now();
       await expect(a2.getByRole('button', { name: 'Approve' })).toBeFocused();
@@ -1768,7 +1768,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // The control: a press after the window answers it.
       await page.waitForTimeout(700);
       await page.keyboard.press('Enter');
-      await expect(a2.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a2.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       expect(await rowsOf(id)).toBe(2);
     });
   });

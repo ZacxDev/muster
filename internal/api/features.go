@@ -234,7 +234,7 @@ func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id, pa
 	}
 	inner += `
 </section>`
-	s.writeNavDocument(w, r, http.StatusNotFound, heading, "", false, inner)
+	s.writeNavDocument(w, r, http.StatusNotFound, heading, "", false, inner, navNarrow)
 }
 
 // --- the MCP doors -------------------------------------------------------------
@@ -391,7 +391,7 @@ func (s *Server) handleFeaturesPage(w http.ResponseWriter, r *http.Request) {
 	admin := s.shellFeatures(r.Context()).Setup
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-4" data-features-page>`)
-	b.WriteString(`<section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section class="flex max-w-[70ch] flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">Features</h1>`)
 	if admin {
 		b.WriteString(`<p class="text-sm text-fg2" data-features-intro>What this server can do. Some features come built in; the rest are optional. To turn one on, open its ⓘ: it has the exact setting to copy.</p>`)
@@ -446,7 +446,7 @@ func featureGroups(all []features.Feature, admin bool) string {
 			return ""
 		}
 		return `<section id="` + id + `" data-features-group="` + id + `" aria-labelledby="` + id + `-heading" class="flex flex-col gap-3">
-<h2 id="` + id + `-heading" class="` + ui.GroupHeadingClass + `">` + heading + ` <span class="tabular-nums">(` + strconv.Itoa(n) + `)</span></h2>` + rows + `</section>`
+<h2 id="` + id + `-heading" class="` + ui.GroupHeadingClass + `">` + heading + ` <span class="tabular-nums">(` + strconv.Itoa(n) + `)</span></h2><div class="` + ui.NavCardGridClass + `">` + rows + `</div></section>`
 	}
 	var b strings.Builder
 	b.WriteString(group("features-setup", "Needs setup", nSetup, setup.String()))
@@ -455,7 +455,7 @@ func featureGroups(all []features.Feature, admin bool) string {
 		b.WriteString(`<details id="` + FeaturesOffGroupID + `" data-features-group="` + FeaturesOffGroupID + `" class="` + ui.GroupDisclosureClass + `">
 <summary class="` + ui.GroupSummaryClass + `">` + ui.GroupChevron +
 			`<h2 id="` + FeaturesOffGroupID + `-heading" class="text-xs font-medium uppercase tracking-wide">Off <span class="tabular-nums" data-features-off-count>(` + strconv.Itoa(nOff) + `)</span></h2></summary>
-<div class="mt-3 flex flex-col gap-3">` + off.String() + `</div></details>`)
+<div class="mt-3 ` + ui.NavCardGridClass + `">` + off.String() + `</div></details>`)
 	}
 	return b.String()
 }

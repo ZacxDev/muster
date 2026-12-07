@@ -81,9 +81,10 @@ func (s *Server) renderTeamPage(w http.ResponseWriter, r *http.Request, team int
 	}
 	me := authz.MustFrom(ctx).UserID
 	id := strconv.FormatInt(team, 10)
+	names := s.teamNames(ctx, []int64{team})
 	var b strings.Builder
 	b.WriteString(problemNode(problem))
-	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Team members</h1>
+	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Team members</h2>
 <p class="text-sm text-fg2">Viewers watch, operators type and answer, managers manage the team. A team always keeps at least one manager.</p>
 <ul class="flex flex-col gap-2" id="team-members">`)
 	for _, m := range members {
@@ -117,16 +118,9 @@ func (s *Server) renderTeamPage(w http.ResponseWriter, r *http.Request, team int
 		b.WriteString(`<option value="` + string(role) + `">` + string(role) + `</option>`)
 	}
 	b.WriteString(`</select><button type="submit" class="` + adminButton + `">Add</button></form>`)
-	// The team's chief (team_admin.go): where a manager turns it on and off.
-	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Team chief</h2>` +
-		`<p class="text-sm"><a class="text-accent underline" id="team-chief-link" href="/teams/` + id + `/chief">Open the team's chief</a></p></section>`)
-	// The team's host tokens (team_hosts_page.go, team sharing 2b.2).
-	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Team hosts</h2>` +
-		`<p class="text-sm"><a class="text-accent underline" id="team-hosts-link" href="/teams/` + id + `/hosts">Manage the team's computers</a></p>` +
-		`<p class="text-sm"><a class="text-accent underline" id="team-plugins-link" href="/teams/` + id + `/plugins">Manage the team's viewer plugins</a></p></section>`)
 	if entries, err := s.gt.Accounts.TeamAudit(ctx, team, 25); err == nil && len(entries) > 0 {
 		// Each line in words, as the admin's activity list (plain_audit.go).
-		people := auditPeople{me: me, users: map[int64]string{}, teams: s.teamNames(ctx, []int64{team})}
+		people := auditPeople{me: me, users: map[int64]string{}, teams: names}
 		for _, m := range members {
 			people.users[m.UserID] = personLabel(m.Email, m.DisplayName, m.UserID)
 		}
@@ -137,7 +131,24 @@ func (s *Server) renderTeamPage(w http.ResponseWriter, r *http.Request, team int
 		}
 		b.WriteString(`</ul></section>`)
 	}
-	s.writeNavDocument(w, r, code, "Team", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	// The team's own pages — its chief, computers, viewer plugins, officer
+	// types and connector requests, each only where this server serves it
+	// (teamSettingsServed) — are TILES from the settings registry
+	// (ui.TeamSettingsTiles), under the team's name and above the members and
+	// the activity, which flow into columns. The filter narrows the TILES ONLY
+	// (operator decision): the cards are working forms, never marked
+	// ui.SettingsCardAttr.
+	s.writeNavDocument(w, r, code, "Team", ui.NavAccount, false, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="team-page">
+`+settingsPageHeading(names[team])+`
+`+ui.SettingsFilterHTML()+ui.SettingsSectionsHTML([]ui.SettingsSection{ui.TeamSettingsTiles(id, s.teamSettingsServed())})+`
+<div class="`+ui.NavCardGridClass+`" data-settings-cards>`+b.String()+`</div></div>`)
+}
+
+// teamSettingsServed is which of a team's own pages this server serves, read
+// from the predicates those pages' own guards read (teamOfficersServed,
+// teamConnectorsServed): one rule, one place.
+func (s *Server) teamSettingsServed() ui.TeamSettingsServed {
+	return ui.TeamSettingsServed{Officers: s.teamOfficersServed(), Connectors: s.teamConnectorsServed()}
 }
 
 // teamPageDone answers a manager's write: back to the page on success, the

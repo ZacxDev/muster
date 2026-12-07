@@ -949,7 +949,7 @@ func (s *Server) accountOIDCSection(r *http.Request) string {
 		s.logger.Printf("oidc: account page: %v", err)
 		body = `<p class="text-sm text-fg2">Could not read your ` + label + ` link right now.</p>`
 	}
-	return `<section id="account-oidc" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	return `<section id="account-oidc" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-balance text-base font-semibold text-fg">` + label + `</h2>
 ` + note + body + `
 </section>` + s.stepUpFormsHTML(r, OIDCLinkWhy())

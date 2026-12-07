@@ -2755,7 +2755,7 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		}
 	}
 	w.checkCounts(t)
-	w.srv.WaitForPushes()
+	w.waitForPushes()
 	if got := w.router.snapshot(); len(got) != 0 {
 		t.Errorf("a MEMBER's walk reached the operator's router %d time(s): %v", len(got), got)
 	}
@@ -2796,7 +2796,7 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 	}
 	w.checkOutsider(t, "admin (user 1)", opOutsider)
 	w.sameRows(t, "the admin walk", before)
-	w.srv.WaitForPushes()
+	w.waitForPushes()
 	if got := w.pusher.sentTo(w.aEndpoint); got != 0 {
 		t.Errorf("the admin's walk delivered %d notification(s) to member A's device", got)
 	}
@@ -2843,7 +2843,7 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 	aResults = append(aResults, w.walkAs(w.a, w.objA, []cred{{pluginToken: w.pluginTokens[w.a.uid]}}, pluginRoutes)...)
 	// The push legs above are only facts about B and the admin if A's own walk
 	// DID reach A's device (its "send test").
-	w.srv.WaitForPushes()
+	w.waitForPushes()
 	if w.pusher.sentTo(w.aEndpoint) == 0 {
 		t.Error("CONTROL: A's own walk never delivered to A's device — the push assertions above are vacuous")
 	}
@@ -2955,6 +2955,25 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		!strings.Contains(rec.Body.String(), w.opCanary) {
 		t.Errorf("CONTROL: the hook token could not read user 1's own task: %d %s", rec.Code, truncate(rec.Body.String(), 200))
 	}
+}
+
+// waitForPushes waits out the walk's notification fan-outs the way the
+// shutdown drain does (cmd/server): answer deliveries FIRST, then the pushes.
+//
+// 🔴 NOT a bare w.srv.WaitForPushes(). An ask answered during a walk starts an
+// answer delivery that fires after its grace (seconds later, mid-walk or after
+// it), and that delivery's turn publishes an event whose router mirror does
+// pushInFlight.Add(1). An Add from zero concurrent with WaitForPushes' Wait is
+// a WaitGroup misuse: the race detector flagged it (CI run 47581634105: the
+// delivery's publish against the Wait before the A-walk's push check, where a
+// delivery was in flight on every local run measured), and a Wait that
+// returns before that push lets the checks after it read counts still moving.
+// Waiting for the deliveries first means no delivery can register a fan-out
+// once the Wait starts: the walk drives its requests synchronously and runs no
+// attention sweep, so nothing starts a new delivery between the two waits.
+func (w *isoWorld) waitForPushes() {
+	w.srv.WaitForAttentionDeliveries()
+	w.srv.WaitForPushes()
 }
 
 // checkCounts: a COUNT aggregate must be the caller's own — nothing in its

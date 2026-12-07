@@ -241,7 +241,7 @@ func (s *Server) renderOfficerSpawns(w http.ResponseWriter, r *http.Request, cod
 		}
 		b.WriteString(`</ul></section>`)
 	}
-	s.writeNavDocument(w, r, code, "Officer sessions", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Officer sessions", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // spawnLine is spawn h's officer, instance, host, state and time, drawn.

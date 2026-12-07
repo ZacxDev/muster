@@ -587,6 +587,10 @@ func TestTheReconcilerRestartsAGoneChiefWithoutALoop(t *testing.T) {
 	if got := r.s.reconcileHostChief(context.Background(), chiefHostOwner); !strings.Contains(got, hostChiefOldMirror) {
 		t.Errorf("its machine unable to start it: %q", got)
 	}
+	r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.SpawnReady.ChiefNoMCP = true })
+	if got := r.s.reconcileHostChief(context.Background(), chiefHostOwner); !strings.Contains(got, hostChiefNoMCP) {
+		t.Errorf("its machine without its MCP endpoint: %q", got)
+	}
 	r.m.setHost(hostOffHost, chiefReadyHost)
 	r.rows.mu.Lock()
 	for i := range r.rows.rows {

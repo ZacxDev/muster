@@ -100,6 +100,13 @@ func pageBlocksSchema() map[string]any {
 			"{type:\"stats\", label?, items:[{value, label, change?, tone?}], layout?} — 1 to " + strconv.Itoa(pages.MaxStatsItems) + " number tiles: value big (\"42\", \"$1.2k\"), " +
 			"label what it counts, change a short line (\"+12%\") that tone good, bad or neutral colours; layout \"list\" draws key/value rows instead; " +
 			"{type:\"sections\", items:[{title, text, open?}]} — collapsible sections, closed unless open: title a plain line, text markdown; " +
+			"{type:\"session\", session:{name, state, host?, status?, last_active?, url?, messages?:[{text, at, nudge?}]}} — ONE session's card: state waiting (on the owner), busy or idle as a chip; " +
+			"status one plain line; last_active and each message's at an RFC 3339 time (drawn \"5 min ago\"); url where \"Open session\" goes (a path of this server such as /agents/12, or an http(s) address); " +
+			"messages are the owner's messages (plain words, any order: the card shows the newest that is not a nudge, and a tap opens all of them newest first; nudge marks an automatic \"Continue\", drawn dimmed); " +
+			"{type:\"fleet\", label?, sessions:[ …the session object above… ]} — up to " + strconv.Itoa(pages.MaxFleetSessions) + " sessions grouped waiting on you, busy, idle, each group headed by its count and each session the same card; " +
+			"{type:\"officers\", label?, officers:[{name, mode, running, spend_today?, budget_daily?, cost_24h?, cost_7d?, tokens_24h?, model?, url?}]} — up to " + strconv.Itoa(pages.MaxOfficers) +
+			" officer cards: mode live or shadow and running true (Running) or false (Held) as chips; spend_today against budget_daily (US dollars, numbers) as a bar; costs in dollars, tokens_24h a count. " +
+			"A fleet report is a fleet block and an officers block, never a markdown list or table of them; " +
 			"{type:\"question\", id, label, required?, multiline?, submit_label?} — a short or long answer; " +
 			"{type:\"choice\", id, label, options, multiple?, required?, submit_label?} — pick one (or several); " +
 			"{type:\"form\", id, label?, fields:[{name, label?, type, required?, options?}], submit_label?} — typed fields; " +
@@ -139,16 +146,16 @@ func pageBlocksSchema() map[string]any {
 			"A share link's viewer who is not signed in cannot open a /pages/N/view path: to send them another page, link that page's share link. " +
 			"Limits: the whole page " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB as JSON, " + strconv.Itoa(pages.MaxBlocks) + " blocks, a markdown block " +
 			strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) + " KiB, a review " + strconv.Itoa(pages.MaxReviewItems) +
-			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items, a chat " + strconv.Itoa(pages.MaxChatMessages) + " messages. " +
+			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items, a chat " + strconv.Itoa(pages.MaxChatMessages) + " messages, a fleet " + strconv.Itoa(pages.MaxFleetSessions) + " sessions (each " + strconv.Itoa(pages.MaxSessionMessages) + " messages), an officers block " + strconv.Itoa(pages.MaxOfficers) + " officers. " +
 			"Make it scannable: lead with the takeaway (a callout or stats first); headings and short paragraphs; a list or table for anything list- or grid-shaped; " +
 			"long detail in sections; one idea per block; a built-in block over html (the result's layout_notes names a wall of text). " +
 			"Write it for a phone: tables of " + strconv.Itoa(ui.PhoneMaxTableColumns) + " columns or fewer, short inline code, " +
 			"and a long URL linked once rather than repeated (the result's phone_notes names a block to change).",
 		"items": map[string]any{"type": "object", "required": []string{"type"},
 			"properties": map[string]any{
-				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockCallout, pages.BlockStats, pages.BlockSections, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
+				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockCallout, pages.BlockStats, pages.BlockSections, pages.BlockSession, pages.BlockFleet, pages.BlockOfficers, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
 				"id":           strProp("A component's id (every type but markdown and html)."),
-				"label":        strProp("The component's label or question, or a stats block's heading."),
+				"label":        strProp("The component's label or question, or a stats, fleet or officers block's heading."),
 				"text":         strProp("A markdown block's or a callout's text (markdown)."),
 				"tone":         map[string]any{"type": "string", "enum": []string{pages.CalloutInfo, pages.CalloutSuccess, pages.CalloutWarning, pages.CalloutDanger}, "description": "A callout's tone."},
 				"title":        strProp("A callout's optional title: one plain line, at most " + strconv.Itoa(pages.MaxDisplayTitleRunes) + " characters."),
@@ -210,8 +217,45 @@ func pageBlocksSchema() map[string]any {
 						"required":     map[string]any{"type": "boolean", "description": "At least one pick to save."},
 						"submit_label": strProp("The save button's text (\"Save\")."),
 					}},
-				"layout": map[string]any{"type": "string", "enum": []string{pages.GalleryGrid, pages.GalleryRows, pages.StatsList}, "description": "A gallery's layout (grid or rows) or a stats block's (grid or list)."},
+				"layout":   map[string]any{"type": "string", "enum": []string{pages.GalleryGrid, pages.GalleryRows, pages.StatsList}, "description": "A gallery's layout (grid or rows) or a stats block's (grid or list)."},
+				"session":  sessionCardSchema("A session block's one session."),
+				"sessions": map[string]any{"type": "array", "maxItems": pages.MaxFleetSessions, "description": "A fleet's sessions (each as a session block's session); none draws \"No sessions\".", "items": sessionCardSchema("One session.")},
+				"officers": map[string]any{"type": "array", "maxItems": pages.MaxOfficers, "description": "An officers block's officers, in order; none draws \"No officers\".",
+					"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "mode", "running"},
+						"properties": map[string]any{
+							"name":         strProp("The officer's name: one plain line, at most " + strconv.Itoa(pages.MaxDisplayTitleRunes) + " characters."),
+							"mode":         map[string]any{"type": "string", "enum": []string{pages.OfficerLive, pages.OfficerShadow}, "description": "live (acts) or shadow (only proposes)."},
+							"running":      map[string]any{"type": "boolean", "description": "true: Running; false: Held."},
+							"spend_today":  map[string]any{"type": "number", "minimum": 0, "description": "US dollars spent today."},
+							"budget_daily": map[string]any{"type": "number", "minimum": 0, "description": "Its daily budget in US dollars; 0 or left out: none (no bar)."},
+							"cost_24h":     map[string]any{"type": "number", "minimum": 0, "description": "US dollars over the last 24 hours."},
+							"cost_7d":      map[string]any{"type": "number", "minimum": 0, "description": "US dollars over the last 7 days."},
+							"tokens_24h":   map[string]any{"type": "integer", "minimum": 0, "description": "Tokens over the last 24 hours."},
+							"model":        strProp("Its model: one plain line."),
+							"url":          strProp("Where \"Open officer\" goes: a path of this server or an http(s) address."),
+						}}},
 			}}}
+}
+
+// sessionCardSchema is a session block's session and a fleet's item: one
+// session card (pages.SessionCard).
+func sessionCardSchema(desc string) map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "state"}, "description": desc,
+		"properties": map[string]any{
+			"name":        strProp("The session's name: one plain line, at most " + strconv.Itoa(pages.MaxDisplayTitleRunes) + " characters."),
+			"state":       map[string]any{"type": "string", "enum": []string{pages.SessionWaiting, pages.SessionBusy, pages.SessionIdle}, "description": "waiting (on its owner), busy or idle."},
+			"host":        strProp("The computer it runs on: one plain line."),
+			"status":      strProp("What it is doing: one plain line, at most " + strconv.Itoa(pages.MaxCardLineRunes) + " characters."),
+			"last_active": strProp("When it last did anything: an RFC 3339 time such as 2026-12-06T14:05:00Z."),
+			"url":         strProp("Where \"Open session\" goes: a path of this server such as /agents/12, or an http(s) address."),
+			"messages": map[string]any{"type": "array", "maxItems": pages.MaxSessionMessages, "description": "Its owner's messages, any order (drawn newest first).",
+				"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"text", "at"},
+					"properties": map[string]any{
+						"text":  strProp("The message: plain words, line breaks kept, at most " + strconv.Itoa(pages.MaxSessionMessageRunes) + " characters."),
+						"at":    strProp("When it was sent: an RFC 3339 time."),
+						"nudge": map[string]any{"type": "boolean", "description": "An automatic nudge such as \"Continue\": drawn dimmed."},
+					}}},
+		}}
 }
 
 // pageCapsLine is every limit a page writer meets, said once for the two
