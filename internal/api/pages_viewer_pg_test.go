@@ -280,6 +280,47 @@ func TestTheOwnersResponsesHaveALinksLimits(t *testing.T) {
 	}
 }
 
+// TestTheOwnerAnswersPastEveryLinkCap: the OWNER's own view, through its real
+// routes and store, takes 300 submits in a minute and refuses the 301st (429,
+// spoken to the owner, never "through this link"), and no lifetime cap holds
+// it: with a link's caps lowered to 2 responses and 1 file, the owner records
+// 300 responses and 2 files, while a share link of the same page is still
+// refused at its 3rd response (409).
+func TestTheOwnerAnswersPastEveryLinkCap(t *testing.T) {
+	defer func(a, u int) { pages.MaxResponsesPerLink, pages.MaxUploadsPerLink = a, u }(pages.MaxResponsesPerLink, pages.MaxUploadsPerLink)
+	pages.MaxResponsesPerLink, pages.MaxUploadsPerLink = 2, 1
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Fast answers", formBlocks)
+	for i := 1; i <= 300; i++ {
+		if w := f.ownerSubmit(t, id, 1, "q1", `{"answer":"a"}`, f.ownerHdr()); w.Code != http.StatusOK {
+			t.Fatalf("the owner's submit %d of 300 within the minute: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	w := f.ownerSubmit(t, id, 1, "q1", `{"answer":"a"}`, f.ownerHdr())
+	if w.Code != http.StatusTooManyRequests || strings.Contains(w.Body.String(), "link") {
+		t.Fatalf("the owner's 301st submit within the minute: %d %s; want 429 not naming a link", w.Code, w.Body.String())
+	}
+	for i := 1; i <= 2; i++ {
+		if w := f.ownerUpload(t, id, 1, "u1", "mine.txt", []byte("owner file"), f.ownerHdr()); w.Code != http.StatusOK {
+			t.Fatalf("the owner's file %d, past a link's 1: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	rs, err := f.pages.Responses(f.as(f.owner, authz.ViaSession), id, 0, 500)
+	if err != nil || len(rs) != 302 {
+		t.Fatalf("%d responses stored (%v); want the owner's 300 submits and 2 files", len(rs), err)
+	}
+	// The control: a share link of the same page keeps every cap.
+	l := f.liveLink(t, f.owner, id)
+	for i := 1; i <= 2; i++ {
+		if w := f.submit(t, l.Token, "q1", `{"answer":"a"}`); w.Code != http.StatusOK {
+			t.Fatalf("the link's submit %d under its cap: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	if w := f.submit(t, l.Token, "q1", `{"answer":"a"}`); w.Code != http.StatusConflict {
+		t.Fatalf("the link's 3rd submit, past its cap of 2: %d %s; want 409", w.Code, w.Body.String())
+	}
+}
+
 // TestAnOldVersionsSubmitAnswersThatVersion: the owner viewing ?v=1 of a page
 // whose current version is 2 sends against version 1 — checked against ITS
 // components and recorded with its number (the old-version rule: record, as

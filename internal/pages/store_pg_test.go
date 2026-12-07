@@ -294,19 +294,22 @@ func TestResponsesNeedALiveLinkAndStopAtTheCaps(t *testing.T) {
 }
 
 // TestTheOwnersOwnResponses: the owner's own response (AddOwnerResponse) is
-// recorded with no link and by_owner; its caps are a link's, counted over the
-// owner's rows only (a link's rows do not use them up, nor the other way);
-// another owner's page reads as missing and records nothing; a page whose
-// delete has begun takes none; and a link's response beside it still names
-// its link and is not the owner's.
+// recorded with no link and by_owner; NO link cap applies to it (the caps are
+// lowered to 2 responses, 1 file and 64 bytes here: the owner records 4
+// responses, 2 files and past the bytes, while the link beside it is still
+// refused at each of its own); another owner's page reads as missing and
+// records nothing; a page whose delete has begun takes none; and a link's
+// response beside it still names its link and is not the owner's.
 func TestTheOwnersOwnResponses(t *testing.T) {
 	s, pool := pgStore(t)
 	two, three := asUser(2), asUser(3)
 	b, n := blocksOf(t, qBlocks)
 	p, _, _ := s.Create(two, agentA, "Mine", b, n)
 	l, _ := s.CreateLink(two, p.ID, LinkLive, "you", false)
-	defer func(a, f int) { MaxResponsesPerLink, MaxUploadsPerLink = a, f }(MaxResponsesPerLink, MaxUploadsPerLink)
-	MaxResponsesPerLink, MaxUploadsPerLink = 2, 1
+	defer func(a, f int, by int64) {
+		MaxResponsesPerLink, MaxUploadsPerLink, MaxResponseBytesPerLink = a, f, by
+	}(MaxResponsesPerLink, MaxUploadsPerLink, MaxResponseBytesPerLink)
+	MaxResponsesPerLink, MaxUploadsPerLink, MaxResponseBytesPerLink = 2, 1, 64
 
 	viewer, err := s.AddResponse(two, l, 1, "q1", KindSubmit, []byte(`{"answer":"theirs"}`), "")
 	if err != nil {
@@ -330,20 +333,29 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 		Scan(&nullLink, &byOwner); err != nil || !nullLink || !byOwner {
 		t.Fatalf("the stored row: link_id NULL %v, by_owner %v (%v)", nullLink, byOwner, err)
 	}
-	// The owner's caps: 2 responses, 1 file, of their own.
-	if _, err := s.AddOwnerResponse(two, p.ID, 1, "u1", KindUpload, nil, "owner-file-2"); !errors.Is(err, ErrTooMany) {
-		t.Errorf("a second owner file past MaxUploadsPerLink: %v", err)
+	// No cap holds the owner: a second file past MaxUploadsPerLink (1), and
+	// submits past MaxResponsesPerLink (2) and MaxResponseBytesPerLink (64
+	// bytes: each of these is 40).
+	if _, err := s.AddOwnerResponse(two, p.ID, 1, "u1", KindUpload, nil, "owner-file-2"); err != nil {
+		t.Errorf("the owner's second file, past a link's 1: %v", err)
 	}
-	if _, err := s.AddOwnerResponse(two, p.ID, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); !errors.Is(err, ErrTooMany) {
-		t.Errorf("a third owner response past MaxResponsesPerLink: %v", err)
+	long := []byte(`{"answer":"` + strings.Repeat("y", 26) + `"}`)
+	for i := 3; i <= 4; i++ {
+		if _, err := s.AddOwnerResponse(two, p.ID, 1, "q1", KindSubmit, long, ""); err != nil {
+			t.Errorf("the owner's response %d, past a link's 2 and its 64 bytes: %v", i, err)
+		}
 	}
-	// …which are not the link's: it still has room for its second.
+	// The link keeps every cap: its second submit fits the 64 bytes and the
+	// 2 responses, its third is refused; a file past its bytes is refused too.
 	if _, err := s.AddResponse(two, l, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); err != nil {
 		t.Errorf("the link's own second response: %v", err)
 	}
+	if _, err := s.AddResponse(two, l, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); !errors.Is(err, ErrTooMany) {
+		t.Errorf("the link's third response past MaxResponsesPerLink (2): %v", err)
+	}
 	rs, err := s.Responses(two, p.ID, 0, 10)
-	if err != nil || len(rs) != 4 {
-		t.Fatalf("responses: %+v %v", rs, err)
+	if err != nil || len(rs) != 6 {
+		t.Fatalf("responses: %d %+v %v; want 6 (the link's 2, the owner's 4)", len(rs), rs, err)
 	}
 	owners := 0
 	for _, r := range rs {
@@ -354,8 +366,8 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 			owners++
 		}
 	}
-	if owners != 2 {
-		t.Errorf("%d owner responses, want 2", owners)
+	if owners != 4 {
+		t.Errorf("%d owner responses, want 4", owners)
 	}
 	// Another owner: missing, nothing recorded.
 	if _, err := s.AddOwnerResponse(three, p.ID, 1, "q1", KindSubmit, []byte(`{"answer":"x"}`), ""); !errors.Is(err, ErrNotFound) {
