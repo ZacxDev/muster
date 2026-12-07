@@ -390,6 +390,9 @@ type attentionItem struct {
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
 	// nudge's is found through its decision (nudgeSessionPath).
 	systemAsk bool
+	// ask is the ask this item was made from (askItem), nil for any other
+	// item: its notification asks askAnswersInline of it (push_kinds.go).
+	ask *attention.Ask
 	// officerAsk: an ask muster raised for a builtin officer
 	// (officerSystemAsk): its push opens officerDecisionCard's card.
 	officerAsk bool
@@ -628,6 +631,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 		it.subject = focus.MirrorSubject(a.Asker.MirrorSession)
 		it.card.ref.Host, it.card.claudeSession = a.Asker.MirrorHost, a.Asker.MirrorSession
 	}
+	it.ask = &a
 	return it
 }
 
@@ -1256,6 +1260,8 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// An officer's task's dispatch card: its two buttons only.
 		n.AskOptionsOnly = it.optionsOnly
 	}
+	// Its kind and, for a plain ask, the ask its buttons may answer.
+	n.pushKind, n.inlineAsk = attentionPushKind(it)
 	return n
 }
 
@@ -1549,8 +1555,29 @@ func pushLine(s string) string {
 }
 
 // attentionClear closes an item's notification on owner's devices.
+//
+// 🔴 THE ONE WITHDRAWAL OF AN ATTENTION ITEM, whatever settled it: every path
+// that answers, decides, cancels, expires or withdraws an ask reaches it
+// through askSettled, and an ended episode through clearEpisode
+// (TestEveryAttentionSettleReachesTheOneWithdrawal holds the callers). It goes
+// to every device of the owner's (goNotify's fan-out) and is never muted (a
+// withdrawal is not a notification; the `resolved` toggle is a task's own).
+// An ask's is sent in order with its tag's other ordered sends and AGAIN after
+// one fan-out while the ask is still settled (withdrawSettled,
+// attentionKeySettled), so one that overtook its own push, or was lost on the
+// way, does not leave the notification up for good. An episode's is sent once:
+// clearEpisode already holds it until its push has landed, claims it, and the
+// state pass's backstop retries it.
 func (s *Server) attentionClear(owner int64, key string) {
-	s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key)}, nil)
+	if episodeKeyID(key) > 0 {
+		s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key), unmuted: true}, nil)
+		return
+	}
+	s.withdrawSettled(context.Background(), owner, key, attentionTag(key), func(rctx context.Context) bool {
+		// Read as the owner, at the re-check (no read on the caller's path).
+		settled, known := s.attentionKeySettled(s.attentionPrincipal(rctx, owner), key)
+		return known && settled
+	})
 }
 
 // attentionTag is an item's notification tag.
@@ -2829,6 +2856,12 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 	id, ok := askIDParam(r)
 	if !ok {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
+		return
+	}
+	if pushAnswerRequest(r) {
+		// A notification's button (push_answer.go): its own checks, then
+		// the same answerAsk.
+		s.handlePushAnswer(w, r, id)
 		return
 	}
 	// 🔴 AN OPTION WINS OVER THE FREE TEXT: a tapped button — or, on a

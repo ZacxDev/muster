@@ -80,6 +80,7 @@ var notOfficerRouted = map[string]string{
 	"attention_suggest.go Server.startAskSuggestions -> repushAsk":        "the one re-push of a filed ask once its headline summary or suggestions are stored (repushAsk)",
 	"push_task.go Server.pushTask -> goNotify":                            "a wrapper: its callers are on this ledger",
 	"attention.go Server.attentionClear -> goNotify":                      "a withdrawal (resolved), never a new notification",
+	"attention.go Server.attentionClear -> withdrawSettled":               "a withdrawal (resolved), never a new notification",
 	"attention_drafts.go Server.clearDraftNote -> goNotify":               "a withdrawal (resolved), never a new notification",
 	"outreach_batch.go Server.clearBatchNote -> goNotify":                 "a withdrawal (resolved), never a new notification",
 	"team_withdraw.go Server.withdrawTeamItemsNow -> goNotify":            "a withdrawal (resolved), never a new notification",

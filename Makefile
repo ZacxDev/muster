@@ -285,6 +285,11 @@ icons:
 	cp $(ICON_SRC)/lockup-horizontal.svg $(ICON_OUT)/lockup-horizontal.svg
 	$(RSVG) -w 96 -h 96 $(ICON_SRC)/shortcut-new.svg -o $(ICON_OUT)/shortcut-new-96.png
 	$(RSVG) -w 96 -h 96 $(ICON_SRC)/shortcut-tasks.svg -o $(ICON_OUT)/shortcut-tasks-96.png
+	@# The notification kind badges (internal/push/kinds.go Kinds): white glyphs
+	@# on transparent, 96 px; Android draws a badge from its alpha only.
+	@# Their own directories, apart from the brand pack's (brand_assets_test.go).
+	mkdir -p web/static/badges
+	for f in web/badge-src/*.svg; do $(RSVG) -w 96 -h 96 "$$f" -o web/static/badges/$$(basename "$$f" .svg)-96.png; done
 
 # Rebuild the stylesheet from the Go views.
 css:

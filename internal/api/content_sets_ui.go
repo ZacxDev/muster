@@ -549,6 +549,8 @@ func (s *Server) notifyContentReview(ctx context.Context, id int64) {
 		n := attentionNotification(it, false)
 		n.Tag = contentReviewTag(cs.ID)
 		n.Data = map[string]string{"url": it.Link}
+		// A content set waits for its owner's approval: never a button.
+		n.pushKind, n.inlineAsk = push.KindConfirm, nil
 		s.goNotify(cs.OwnerID, push.EventAttention, n, nil)
 	}
 }
