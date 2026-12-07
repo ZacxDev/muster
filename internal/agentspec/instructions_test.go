@@ -352,7 +352,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefLiveReads",
 			text: chiefLiveReads,
-			want: "ab20eca67eebf7ee9dfad9457855833d56b24c8bd2319d5b44d8c5334a6a6ae6",
+			want: "8e06d269aad609cb4f2daecccd84e1bc01f348314596e544a0d2d1be12670f04",
 			min:  150,
 		},
 		{

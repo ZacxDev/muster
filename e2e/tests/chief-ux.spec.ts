@@ -141,6 +141,10 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   }
   // A reply naming one of the owner's sessions by the marker the chief's tools
   // teach it: muster draws it as a session card (ui/session_card.go).
+  // A reply naming one of the owner's ASKS by its marker: muster draws it as
+  // an ask card (ui/ask_mention_card.go).
+  const askNamed = /ASKCARD-ME (\d+)/.exec(first);
+  if (askNamed) return { text: `Please answer [[ask:${askNamed[1]}]] when you can.` };
   const named = /CARD-ME agent:(\d+)/.exec(first);
   if (named) return { text: `Ask [[session:agent:${named[1]}]] about the retry logging.` };
   if (first.includes('SIDE-USAGE')) {
@@ -1081,3 +1085,106 @@ for (const vp of [
     });
   });
 }
+
+// AN ASK THE CHIEF NAMES IS A CARD (ui/ask_mention_card.go, internal/api
+// ask_mention_cards.go), at a narrow phone's width: an agent asks with options
+// over the real /mcp door; the chief's reply names it as [[ask:<id>]]; the
+// chat draws the ask's card — its question, who asked, its state in words, no
+// raw marker — a tap on it opens the ask on the Attention view, and an option
+// pressed on the card answers it ONCE through the Attention view's own route:
+// the asker reads that one answer, the card says answered and offers nothing
+// more, and a second post of the same route is refused.
+test.describe('an ask the chief names, at 360px', () => {
+  test.use({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+  const askerName = 'e2e-ux-asker-' + stamp;
+  const askerToken = 'e2e-ux-asker-token-not-a-real-one-' + stamp;
+
+  test.beforeAll(() => {
+    fix('agent', '1', askerName, askerToken);
+    agentsMade.add(askerName);
+  });
+
+  async function mcp(name: string, args: Record<string, unknown>): Promise<string> {
+    const r = await fetch(connectURL + '/mcp', {
+      method: 'POST',
+      headers: { 'X-Muster-Token': askerToken, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    expect(r.status, 'the /mcp door answered').toBe(200);
+    const j = (await r.json()) as { result: { content: { text: string }[]; isError?: boolean } };
+    expect(j.result.isError, j.result.content[0].text).toBeFalsy();
+    return j.result.content[0].text;
+  }
+  const askWith = async (question: string, options: string[]) => (JSON.parse(await mcp('attention_ask', { question, options })) as { id: number }).id;
+
+  // The chief's reply naming ask id, and its card.
+  async function cardFor(page: Page, id: number) {
+    await openChiefPage(page);
+    await sendOnPage(page, `which one? ASKCARD-ME ${id}`);
+    const reply = pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: 'when you can' }).last();
+    await expect(reply).toBeVisible({ timeout: 20_000 });
+    await expect(reply).not.toContainText('[[ask:');
+    const card = reply.locator(`[data-ask-card-id="${id}"]`);
+    await expect(card).toHaveCount(1);
+    return card;
+  }
+
+  async function noSideScroll(page: Page) {
+    const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    expect(sw, 'the page does not scroll sideways').toBeLessThanOrEqual(cw);
+  }
+
+  test('a tap on the card opens the ask on the Attention view', async ({ page }) => {
+    test.setTimeout(90_000);
+    const question = `Ship the retry fix tonight? (${stamp}-open)`;
+    const id = await askWith(question, ['Ship it', 'Hold']);
+    const card = await cardFor(page, id);
+    await expect(card).toHaveAttribute('data-ask-card', 'open');
+    await expect(card.locator('[data-ask-card-title]')).toHaveText(question);
+    await expect(card.locator('[data-ask-card-source]')).toContainText(askerName);
+    await expect(card.locator('[data-ask-card-state]')).toHaveText('open');
+    const open = card.locator('[data-ask-card-open]');
+    expect((await open.boundingBox())!.height, 'the card is a 44px tap target').toBeGreaterThanOrEqual(44);
+    await noSideScroll(page);
+    await open.tap();
+    await page.waitForURL((u) => u.pathname === `/attention/asks/${id}`);
+    await expect(page.getByText(question).first()).toBeVisible();
+  });
+
+  test('a plain ask is answered once from its card, and the asker gets that one answer', async ({ page }) => {
+    test.setTimeout(90_000);
+    const question = `Which region for the replica? (${stamp}-answer)`;
+    const id = await askWith(question, ['east', 'west']);
+    const card = await cardFor(page, id);
+    const east = card.locator('[data-ask-card-option]', { hasText: 'east' });
+    await expect(card.locator('[data-ask-card-option]')).toHaveCount(2);
+    expect((await east.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
+    await noSideScroll(page);
+    // The card's form posts to the Attention view's own answer route.
+    const formId = await card.getAttribute('data-ask-card-form-ref');
+    await expect(page.locator(`form#${formId}`)).toHaveAttribute('action', `/attention/asks/${id}/answer`);
+
+    await east.tap();
+    await expect(card).toHaveAttribute('data-ask-card', 'answered');
+    await expect(card.locator('[data-ask-card-state]')).toHaveText('answered');
+    await expect(card.locator('[data-ask-card-option]'), 'nothing more to press').toHaveCount(0);
+
+    // The asker gets the one answer.
+    const waited = JSON.parse(await mcp('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
+    expect(waited).toMatchObject({ status: 'answered', answer: 'east' });
+    // A second post of the same route is refused, and the answer stands.
+    const again = await page.request.post(origin + `/attention/asks/${id}/answer`, {
+      form: { option: 'west' },
+      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    });
+    expect(again.status(), 'a second answer is refused').toBe(409);
+    const after = JSON.parse(await mcp('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
+    expect(after).toMatchObject({ status: 'answered', answer: 'east' });
+
+    // Drawn again from the server: still answered, still no control.
+    await page.reload();
+    const redrawn = pageLog(page).locator(`[data-ask-card-id="${id}"]`).last();
+    await expect(redrawn).toHaveAttribute('data-ask-card', 'answered');
+    await expect(redrawn.locator('[data-ask-card-option]')).toHaveCount(0);
+  });
+});

@@ -1845,6 +1845,16 @@ one) is drawn as the words "a session", never as a card. An older reply's raw
 `tmux <session>:<index> @ <host>` or `mirror:<id>` becomes the same card only
 when it is exactly one of your sessions.
 
+**Asks the chief names are cards too.** When the chief names one of your
+asks it writes `[[ask:<id>]]` (or `[[attention:ask-<id>]]`, by the ask's
+Attention key), with the id as `attention_list` gives it. The chat draws it as
+a card — the question, who asked, how long ago and whether it is open,
+answered, expired or cancelled — that opens the ask on the Attention view on a
+tap; a plain open question's options can be pressed on the card, answering it
+once through the Attention view's own route. Like a session marker it is
+resolved against YOUR OWN asks only, and anything else is drawn as the words
+"an ask" ([attention.md](attention.md#asks-the-chief-names)).
+
 **A routed answer is shown once.** A session's answer to a request the chief
 routed is its "From <session>" card; the chief is told not to repeat it, and a
 reply after the card that repeats it anyway has the repeat collapsed to "See
