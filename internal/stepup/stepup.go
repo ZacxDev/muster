@@ -469,22 +469,44 @@ func FreshWithin(ctx context.Context, now time.Time, maxAge time.Duration) bool 
 	return ok && now.Sub(t) <= maxAge
 }
 
-// FreshSince is the instant the request's window runs from (its last real
-// authorization, or its session's last step-up action under it, the later),
-// and false when there is no authorization. A record that stamps "the sign-in
-// this was decided on" for a later check against the window (a queued message,
-// a held wake) stamps this, so a session the sliding window kept fresh is not
-// judged by its older sign-in.
-func FreshSince(ctx context.Context) (time.Time, bool) {
-	since, _, ok := freshness(ctx)
-	return since, ok
+// FreshStamp is what a record keeps as "the sign-in this was decided on", for
+// a LATER check against the window (WithinWindow: a queued message, a held
+// wake): false, and no stamp, when the request is not fresh at now (Fresh).
+//
+// 🔴 THE STAMP CARRIES THE CAP. It is Until(auth, since) − Window, so that
+// WithinWindow(stamp, t) holds exactly while t ≤ Until — the instant Fresh
+// stops holding for this session with nothing more done — and a check of a
+// stored stamp can never pass where Fresh would refuse: not past the window
+// from the last action, and not past MaxAge from the last real authorization
+// (TestAStampAgreesWithFreshEverywhere). It is never earlier than the
+// authorization nor later than the last action, so a sign-out cutoff compared
+// with it is judged as with either.
+func FreshStamp(ctx context.Context, now time.Time) (time.Time, bool) {
+	since, auth, ok := freshness(ctx)
+	if !ok || now.Sub(since) > Window() || now.Sub(auth) > MaxAge() {
+		return time.Time{}, false
+	}
+	return Until(auth, since).Add(-Window()), true
 }
 
-// WithinWindow reports whether a stamp taken by FreshSince was still within
-// the window at now: THE rule for a stored stamp (a queued message's, a wake's).
-// A zero stamp is not.
-func WithinWindow(since, now time.Time) bool {
-	return !since.IsZero() && now.Sub(since) <= Window()
+// WithinWindow reports whether a stored stamp still authorizes at now: THE rule
+// for a stored stamp (a queued message's, a wake's). A stamp is FreshStamp's
+// (the cap already in it) or a server-stamped instant of its own; a zero stamp
+// never authorizes.
+func WithinWindow(stamp, now time.Time) bool {
+	return !stamp.IsZero() && now.Sub(stamp) <= Window()
+}
+
+// Abandon drops the step-up action the request's gate admitted (Admit), so the
+// request slides nothing whatever status it answers with: for a refusal that
+// answers a navigation with a redirect (a 3xx, which the session layer would
+// otherwise read as success).
+func Abandon(ctx context.Context) {
+	if s := sessionOf(ctx); s != nil {
+		s.mu.Lock()
+		s.auth, s.at = time.Time{}, time.Time{}
+		s.mu.Unlock()
+	}
 }
 
 // FreshUntil is the instant the request's session stops being fresh (Until) —

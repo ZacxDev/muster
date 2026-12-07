@@ -46,7 +46,7 @@ func fresh(a *Activity, key string, auth, now time.Time) bool {
 // full hour from THAT action. Without the action, 1h01m is stale (the
 // control); after an action at 59m, 1h58m is fresh, 1h59m (exactly an hour
 // after the action) is fresh, and a second past is stale. FreshUntil and
-// FreshSince follow the action.
+// FreshStamp follow the action.
 func TestAnActionAt59MinutesExtendsTheWindowAFullHour(t *testing.T) {
 	var a Activity
 	t0 := time.Unix(1_800_000_000, 0)
@@ -69,8 +69,8 @@ func TestAnActionAt59MinutesExtendsTheWindowAFullHour(t *testing.T) {
 	if got := FreshUntil(ctx); !got.Equal(at.Add(time.Hour)) {
 		t.Errorf("FreshUntil = %v, want an hour after the action (%v)", got, at.Add(time.Hour))
 	}
-	if got, ok := FreshSince(ctx); !ok || !got.Equal(at) {
-		t.Errorf("FreshSince = %v, %v; want the action (%v)", got, ok, at)
+	if got, ok := FreshStamp(ctx, at); !ok || !got.Equal(at) {
+		t.Errorf("FreshStamp = %v, %v; want the action (%v): the cap is 11 hours away", got, ok, at)
 	}
 }
 
@@ -287,5 +287,111 @@ func TestTheRecordIsBounded(t *testing.T) {
 	last := "k" + time.Duration(activityCap+49).String()
 	if !fresh(&a, last, t0, t0.Add(61*time.Minute)) {
 		t.Error("the newest entry was dropped")
+	}
+}
+
+// TestAStampAgreesWithFreshEverywhere is the property the stored-stamp rule
+// must keep (audit round 1): for a session with a given history of actions, a
+// stamp taken at n0 (FreshStamp) exists exactly when Fresh holds at n0, and
+// WithinWindow(stamp, t) holds exactly when Fresh holds at t, for every later t
+// with nothing more done — so a deferred check (a held wake, a queued message)
+// can never authorize past the window OR past the cap. Swept over: the default
+// cap and a configured 90-minute one (which binds inside a single window);
+// histories of no action, one at 59m, and one every 50m to the cap; stamp and
+// check instants on grids of odd steps (7m13s, 3m17s) that overshoot the cap by
+// two windows, plus each history's exact boundaries and a second either side.
+func TestAStampAgreesWithFreshEverywhere(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	checked, binding := 0, 0
+	for _, capAt := range []time.Duration{0, 90 * time.Minute} {
+		if capAt != 0 {
+			withMaxAge(t, capAt)
+		}
+		limit, win := MaxAge(), Window()
+		var every []time.Duration
+		for d := 50 * time.Minute; d < limit; d += 50 * time.Minute {
+			every = append(every, d)
+		}
+		for _, hist := range [][]time.Duration{nil, {59 * time.Minute}, every} {
+			var a Activity
+			last := time.Duration(0)
+			for _, d := range hist {
+				if d > limit {
+					continue
+				}
+				act(&a, "s1", t0, t0.Add(d))
+				last = d
+			}
+			ctx, _ := slideCtx(&a, "s1", t0)
+			end := limit + 2*win
+			var points []time.Duration
+			for d := last; d <= end; d += 7*time.Minute + 13*time.Second {
+				points = append(points, d)
+			}
+			for _, b := range []time.Duration{last + win, limit} {
+				points = append(points, b-time.Second, b, b+time.Second)
+			}
+			for _, n0 := range points {
+				if n0 < last {
+					continue
+				}
+				now := t0.Add(n0)
+				stamp, ok := FreshStamp(ctx, now)
+				if ok != Fresh(ctx, now) {
+					t.Fatalf("cap %v, history %v: at %v FreshStamp ok=%v but Fresh=%v", limit, hist, n0, ok, Fresh(ctx, now))
+				}
+				if !ok {
+					continue
+				}
+				if Until(t0, t0.Add(last)).Before(t0.Add(last).Add(win)) {
+					binding++
+				}
+				checks := []time.Duration{}
+				for d := n0; d <= end; d += 3*time.Minute + 17*time.Second {
+					checks = append(checks, d)
+				}
+				for _, b := range []time.Duration{last + win, limit} {
+					checks = append(checks, b-time.Second, b, b+time.Second)
+				}
+				for _, c := range checks {
+					if c < n0 {
+						continue
+					}
+					at := t0.Add(c)
+					checked++
+					if got, want := WithinWindow(stamp, at), Fresh(ctx, at); got != want {
+						t.Fatalf("cap %v, history %v: stamp taken at %v, checked at %v: WithinWindow=%v, Fresh=%v", limit, hist, n0, c, got, want)
+					}
+				}
+			}
+		}
+	}
+	// CONTROL: the sweep reached stamps where the cap, not the window, ends
+	// freshness, and checked thousands of instants.
+	if binding == 0 || checked < 1000 {
+		t.Fatalf("CONTROL: %d stamps where the cap binds, %d checks", binding, checked)
+	}
+}
+
+// TestAbandonDropsTheAdmission: a refusal answered with a redirect calls
+// Abandon, after which the session layer's Commit records nothing. Control:
+// the same admission without Abandon is recorded.
+func TestAbandonDropsTheAdmission(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	for _, abandon := range []bool{true, false} {
+		var a Activity
+		ctx, s := slideCtx(&a, "s1", t0)
+		if !Admit(ctx, t0.Add(30*time.Minute)) {
+			t.Fatal("CONTROL: the admission was refused")
+		}
+		if abandon {
+			Abandon(ctx)
+		}
+		if got := s.Commit(); got == abandon {
+			t.Errorf("abandon=%v: Commit recorded %v", abandon, got)
+		}
+		if got := fresh(&a, "s1", t0, t0.Add(61*time.Minute)); got == abandon {
+			t.Errorf("abandon=%v: fresh at 61 minutes = %v", abandon, got)
+		}
 	}
 }

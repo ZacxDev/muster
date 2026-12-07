@@ -119,6 +119,7 @@ func (s *Server) sendQueueSendNow(w http.ResponseWriter, r *http.Request, ctx co
 	}
 	nav := confirmed || isDocumentNavigation(r)
 	refuse := func(status int, msg, notice string) {
+		stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 		if nav {
 			http.Redirect(w, r, withNotice(q.back, notice), http.StatusSeeOther)
 			return

@@ -38,6 +38,12 @@ type stepUpChannel struct {
 	reads string
 }
 
+// attachReads is why an interactive terminal's attach reads freshness rather
+// than admitting: the page re-attaches by itself (on load, on a reconnect, on
+// a back-forward restore), so an attach is not a performed action and must not
+// slide the window (TestAnInteractiveAttachDoesNotSlideTheWindow).
+const attachReads = "an attach is automatic, not a performed action: gated, never sliding"
+
 // stepUpChannels is EVERY function in internal/api that calls stepup.Fresh or
 // stepup.Admit, as <file>:<func>, and how its refusal is confirmed. 🔴 IT FAILS WHEN THE SET
 // GROWS OR SHRINKS: a new step-up gate must say how its person confirms, and
@@ -63,7 +69,7 @@ var stepUpChannels = map[string]stepUpChannel{
 	"team_hosts_page.go:teamHostsFresh":                   {how: "form", proof: "TestTheTeamHostsPageConfirmsInPlace"},
 	"team_plugins_page.go:teamPluginsFresh":               {how: "form", proof: "TestTheTeamPluginsPageConfirmsInPlace"},
 	"team_agents.go:teamAgentGate":                        {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator", reads: "the terminal socket it lets through admits the interactive attach itself (handleAgentTerminalWS)"},
-	"mirror.go:handleMirrorTerminalWS":                    {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts"},
+	"mirror.go:handleMirrorTerminalWS":                    {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts", reads: attachReads},
 	// A shared session's page draws its screen with live keys only on a fresh
 	// sign-in; else read-only, and its composer's script asks (mirrorSend).
 	"session_guest.go:handleSharedSession":       {how: "none"},
@@ -97,7 +103,7 @@ var stepUpChannels = map[string]stepUpChannel{
 	"connectors.go:handleConnectorCreate": {how: "form", proof: "TestTheConnectorAndPairConfirmsAreOnTheirPages"},
 	// An agent's live keys (terminal.go): the page attaches read-only on a
 	// stale sign-in and the first key asks.
-	"terminal.go:handleAgentTerminalWS": {how: "terminal", proof: "TestTypingIntoAnAgentTerminalNeedsAFreshSignIn"},
+	"terminal.go:handleAgentTerminalWS": {how: "terminal", proof: "TestTypingIntoAnAgentTerminalNeedsAFreshSignIn", reads: attachReads},
 	// Starting an agent (operator decision "Gate dispatch only"): a chief's
 	// approval card answered in the browser — the Asks list draws its form
 	// data-step-up-form (approvalCardStepUpWhy, as a team's card) — and the

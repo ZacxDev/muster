@@ -24,15 +24,21 @@ import (
 // 🔴 ONE PLACE DECIDES SUCCESS: THE RESPONSE STATUS. Every step-up gate admits
 // through stepup.Admit, which only NOTES the action on the request's
 // stepup.Session. withStepUpSlide commits that note when the response is
-// decided with a status below 400 (the first WriteHeader or Write — a socket's
-// 101 included, so an interactive terminal's lapse, computed after its
-// upgrade, already runs from the slid window) or, for a handler that wrote
-// nothing, when it returns. A refused request (403 + X-Muster-Step-Up) never
-// admitted; an action that failed answers 4xx/5xx and is not committed.
+// decided with a status below 400 (the first WriteHeader or Write) or, for a
+// handler that wrote nothing, when it returns. A refused request (403 +
+// X-Muster-Step-Up) never admitted; an action that failed answers 4xx/5xx and
+// is not committed.
 //
-// ⚠ A 3xx IS SUCCESS. A gated form that answers its own failure with a
-// redirect would slide the window; the gated forms here answer failures with a
-// 4xx page, and a new one must too.
+// 🔴 AN INTERACTIVE ATTACH NEVER SLIDES. The terminal sockets are gated with
+// stepup.Fresh, not Admit: the page re-attaches by itself (on load, on a
+// reconnect, on a back-forward restore), so an idle open tab would otherwise
+// keep its session fresh up to the cap (audit round 1).
+//
+// ⚠ A 3xx IS SUCCESS, so a successful form post that redirects (the usual
+// post-redirect-get) slides. A refusal answered to a navigation with a
+// redirect must call stepup.Abandon first: the shared refusal helpers do
+// (mirrorRefuse, attentionFormFailed, the send queue's refuse closures); a new
+// one must too, or answer with a 4xx page.
 //
 // 🔴 THE KEY IS THE SESSION, NEVER THE USER: the GoTrue session id, or in
 // password mode a hash of the session cookie (stepUpSessionKey). A confirm

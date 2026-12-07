@@ -212,6 +212,7 @@ func (s *Server) sendQueueAdd(w http.ResponseWriter, r *http.Request, ctx contex
 	again := r.PostFormValue(ui.SendAgainField) == "1"
 	nav := confirmed || isDocumentNavigation(r)
 	refuse := func(status int, msg, notice string) {
+		stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 		if nav {
 			http.Redirect(w, r, withNotice(q.back, notice), http.StatusSeeOther)
 			return
@@ -272,7 +273,7 @@ func (s *Server) enqueueSend(ctx context.Context, q sendQueueTarget, text string
 	it := sendqueue.Item{Target: q.t, Body: text, AgentSession: queuedForSession(q)}
 	// The instant the session's window runs from (its sign-in, or its last
 	// step-up action: the sliding window), so the row is judged as the gate was.
-	it.StepUpAt, _ = stepup.FreshSince(ctx)
+	it.StepUpAt, _ = stepup.FreshStamp(ctx, s.stepUpNow())
 	// A paste the hub remembers (a Send just now) holds this message too, and
 	// is stored with it so that a restart does not forget it.
 	it.AfterSince = s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted
@@ -853,6 +854,7 @@ func (s *Server) sendQueueRetry(w http.ResponseWriter, r *http.Request, ctx cont
 	}
 	nav := confirmed || isDocumentNavigation(r)
 	refuse := func(status int, msg, notice string) {
+		stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 		if nav {
 			http.Redirect(w, r, withNotice(q.back, notice), http.StatusSeeOther)
 			return
@@ -894,7 +896,7 @@ func (s *Server) sendQueueRetry(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 		return
 	}
-	at, _ := stepup.FreshSince(ctx)
+	at, _ := stepup.FreshStamp(ctx, s.stepUpNow())
 	stored, err := s.ext.SendQueue.Retry(ctx, id, at, s.ext.Mirror.AgentState(ctx, q.t.Host, q.t.Session, q.t.Window).Pasted)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):

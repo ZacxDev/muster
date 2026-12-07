@@ -857,9 +857,11 @@ a passkey) first.
   - anything done without your browser: an agent's tool call, a retry, the
     send queue delivering a message you queued earlier.
 
-  Keys typed into an already-open interactive terminal do not slide the
-  window; opening it does. The terminal loses its live keys when the window
-  it was opened in ends.
+  Opening an interactive terminal needs a recent session but does not slide
+  it (the page re-opens its terminal by itself on load and on reconnect, so an
+  idle open tab would otherwise stay recent), and keys typed into an open
+  terminal do not either. The terminal loses its live keys when the window
+  ends. Sending a message from the message box does slide it.
 - **The hard cap** (`MUSTER_STEPUP_MAX_AGE`, default `12h`, `1m`–`168h`, never
   shorter than the window): however busy the session has been, once this long
   has passed since its last real authorization the next action asks again.
@@ -876,6 +878,10 @@ a passkey) first.
   muster app" is never recent, so nothing it does slides. A step-up action
   your paired phone signs counts as a fresh authorization at that moment, as
   before.
+- **A decision checked later is held to the same rule.** An answer to an Ask
+  or a queued message records when it was decided, with the cap folded in,
+  so a line held for delivery cannot be typed into a session past the cap any
+  more than a direct send could.
 - **Durability.** The sign-in time itself is in the session's credential (the
   GoTrue token's `amr`, or the password-mode session cookie), so it survives a
   restart as it always did. ⚠ **The slides are in muster's memory**: after a

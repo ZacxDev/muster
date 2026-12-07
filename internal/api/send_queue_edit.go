@@ -140,6 +140,7 @@ func (s *Server) sendQueueEdit(w http.ResponseWriter, r *http.Request, ctx conte
 	}
 	nav := confirmed || isDocumentNavigation(r)
 	refuse := func(status int, msg, notice string) {
+		stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 		if nav {
 			http.Redirect(w, r, withNotice(q.back, notice), http.StatusSeeOther)
 			return
@@ -247,6 +248,7 @@ func (s *Server) sendQueueEditSave(w http.ResponseWriter, r *http.Request, ctx c
 	// editing: come back with the form still open, under the hold this
 	// device presented — only for what the person can fix.
 	refuse := func(status int, msg, notice string, editing bool) {
+		stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 		back := ""
 		if editing {
 			back = hold
@@ -278,7 +280,7 @@ func (s *Server) sendQueueEditSave(w http.ResponseWriter, r *http.Request, ctx c
 		}
 		return
 	}
-	at, _ := stepup.FreshSince(ctx)
+	at, _ := stepup.FreshStamp(ctx, s.stepUpNow())
 	saved, err := s.ext.SendQueue.SaveEdit(ctx, id, hold, text, at)
 	switch {
 	case errors.Is(err, sendqueue.ErrNotFound):

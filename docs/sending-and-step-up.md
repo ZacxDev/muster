@@ -613,8 +613,9 @@ otherwise turn into something that outlives it, or into a shell:
   ([chief.md](chief.md#on-one-of-your-machines-preview)).
 
 An interactive terminal (a mirrored host's or an agent's) that was opened
-inside the window **loses its live keys when the window ends** (opening it is
-the step-up action; keys typed into an open terminal do not slide it): muster closes
+inside the window **loses its live keys when the window ends** (opening or
+re-opening a terminal does not slide the window, and neither do keys typed
+into it): muster closes
 it, the page attaches again to watch, and the next key you press asks "Confirm
 it's you". Sign out everywhere, a password reset and a disable end every open
 terminal at once.

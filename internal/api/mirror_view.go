@@ -606,6 +606,7 @@ type mirrorPending struct {
 // status and the reason, to the browser a redirect back to the view with the
 // notice code.
 func (s *Server) mirrorRefuse(w http.ResponseWriter, r *http.Request, p mirrorPending, status int, msg, notice string) {
+	stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 	if p.nav {
 		http.Redirect(w, r, s.mirrorSendPage(r.Context(), p.e, p.window, p.target, notice), http.StatusSeeOther)
 		return

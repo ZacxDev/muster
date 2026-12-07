@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/ZacxDev/muster/internal/auth"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // The sliding step-up window end to end, through the real session wrapper
@@ -175,5 +181,63 @@ func TestAnotherSessionsWindowDoesNotSlide(t *testing.T) {
 	}
 	if !admitted(t, mint(h, laptop)) {
 		t.Error("CONTROL: the laptop's own session did not slide")
+	}
+}
+
+// TestAnInteractiveAttachDoesNotSlideTheWindow (audit round 1, 🟡): opening
+// an interactive terminal is GATED on freshness but is not an action that
+// slides the window — the page re-attaches rw by itself (on load, on a
+// reconnect, on a restore from the back-forward cache), so an idle open tab
+// would otherwise keep its session fresh up to the cap. A session signed in at
+// t0 attaches rw at 50 and 55 minutes; at 61 minutes the attach is refused.
+// Control: the same session with a step-up ACTION committed at 50 minutes
+// (the record the session layer writes for a performed action) attaches at 61.
+func TestAnInteractiveAttachDoesNotSlideTheWindow(t *testing.T) {
+	for _, acted := range []bool{false, true} {
+		s, ts := terminalServer(t, newFakeTerminal())
+		t0 := time.Unix(time.Now().Unix(), 0)
+		clk := &slideClock{t: t0}
+		s.stepUpClock = clk.now
+		value := auth.SignSession(s.auth.uiSessionSecret(), t0, sessionTTL)
+		dial := func() (*websocket.Conn, *http.Response, error) {
+			h := http.Header{}
+			h.Set("Cookie", sessionCookieName+"="+value)
+			h.Set("Origin", ts.URL)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return websocket.Dial(ctx, "ws"+ts.URL[len("http"):]+"/agents/keen-wren/terminal/ws?mode=rw", &websocket.DialOptions{HTTPHeader: h})
+		}
+		for _, at := range []time.Duration{50 * time.Minute, 55 * time.Minute} {
+			clk.set(t0.Add(at))
+			c, _, err := dial()
+			if err != nil {
+				t.Fatalf("acted=%v: the rw attach at %v was refused: %v", acted, at, err)
+			}
+			if m, _ := readUntil(t, c, "ready"); m["mode"] != "rw" {
+				t.Fatalf("acted=%v: attached %q at %v, want rw", acted, m["mode"], at)
+			}
+			c.Close(websocket.StatusNormalClosure, "")
+		}
+		if acted {
+			sess := stepup.NewSession(&s.stepUpActivity, stepUpCookieKey(value))
+			ctx := stepup.WithSession(stepup.WithAuthTime(context.Background(), t0), sess)
+			if !stepup.Admit(ctx, t0.Add(50*time.Minute)) || !sess.Commit() {
+				t.Fatal("FIXTURE: the control's action was not recorded")
+			}
+		}
+		clk.set(t0.Add(61 * time.Minute))
+		c, resp, err := dial()
+		switch {
+		case acted && err != nil:
+			t.Errorf("CONTROL: after an action at 50 minutes, the attach at 61 was refused: %v", err)
+		case !acted && err == nil:
+			c.CloseNow()
+			t.Error("rw attaches at 50 and 55 minutes slid the window: the attach at 61 minutes was let through")
+		case !acted && (resp == nil || resp.StatusCode != http.StatusForbidden):
+			t.Errorf("the attach at 61 minutes failed, but not as a 403 refusal: %v", err)
+		}
+		if err == nil {
+			c.CloseNow()
+		}
 	}
 }

@@ -619,7 +619,7 @@ func (s *Server) fileWakeRow(ctx context.Context, owner int64, n sessionwake.New
 	octx := s.queuedPrincipal(context.WithoutCancel(ctx), owner)
 	// The sign-in that decided it (its freshness is judged when the line is
 	// queued: wakeNeedsSignIn, the one rule).
-	n.StepUpAt = wakeDecisionSignIn(ctx)
+	n.StepUpAt = wakeDecisionSignIn(ctx, s.stepUpNow())
 	w, fresh, err := s.ext.SessionWakes.Create(octx, n)
 	if err != nil {
 		s.logger.Printf("session wake: %s for owner %d: %v", n.Kind, owner, err)
@@ -666,8 +666,10 @@ func (s *Server) wakeHostHere(ctx context.Context, host string) bool {
 // signature checked out), or a step-up card decided with a passkey ceremony
 // (withStepUpPasskeyDecision) — the moment of that verification, the latest. Zero for neither: a phone request with no verified signature, a
 // session's MCP call. The door a principal came through proves nothing here.
-func wakeDecisionSignIn(ctx context.Context) time.Time {
-	at, _ := stepup.FreshSince(ctx)
+func wakeDecisionSignIn(ctx context.Context, now time.Time) time.Time {
+	// The browser sign-in's stamp, the cap in it (stepup.FreshStamp); none
+	// when it was not fresh at the decision.
+	at, _ := stepup.FreshStamp(ctx, now)
 	if dv, ok := verifiedDeviceActionAt(ctx); ok && dv.After(at) {
 		at = dv
 	}
@@ -1413,7 +1415,7 @@ func (s *Server) retryWake(ctx context.Context, cur sessionwake.Wake) (sessionwa
 	}
 	var at time.Time
 	if wakeCarriesOwnerText(cur) {
-		at, _ = stepup.FreshSince(ctx)
+		at, _ = stepup.FreshStamp(ctx, s.stepUpNow())
 	}
 	w, err := s.ext.SessionWakes.Retry(ctx, cur.ID, at)
 	if err != nil {

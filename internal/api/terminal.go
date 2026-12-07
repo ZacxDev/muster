@@ -247,7 +247,7 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// the first key pressed asks "Confirm it's you" (AgentTerminalView.StepUp).
 	// Refused before anything is started or upgraded (an opencode chat's TUI
 	// included, below), while a status can still say so.
-	if q.Get("mode") == terminalModeInteractive && !stepup.Admit(r.Context(), s.stepUpNow()) {
+	if q.Get("mode") == terminalModeInteractive && !stepup.Fresh(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
 		http.Error(w, AgentTerminalStepUp, http.StatusForbidden)
 		return

@@ -696,7 +696,7 @@ func (s *Server) fleetDeliver(ctx context.Context, a fleet.Action, body string, 
 			// 🔴 THE OWNER'S OWN TEXT: a person's row, gated as one — the
 			// sign-in of the request that sent it (the caller checked it is
 			// fresh), no origin, editable and retryable like any other.
-			it.StepUpAt, _ = stepup.FreshSince(ctx)
+			it.StepUpAt, _ = stepup.FreshStamp(ctx, s.stepUpNow())
 		} else {
 			// 🔴 A FLEET ROW: its origin gates it (sendQueueFleetGate), with
 			// a server-stamped sign-in time; never edited, never retried.
