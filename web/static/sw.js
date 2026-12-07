@@ -24,8 +24,15 @@
  * Carrying the branch across would give the worker a button that POSTs to a
  * 404: a tap that reports nothing, changes nothing, and reads as "the approval
  * did not go through" with no error anywhere. (A privilege-request decision
- * branch was carried here until the privilege subsystem was removed; with it
- * gone NO push this worker renders carries an action button.)
+ * branch was carried here until the privilege subsystem was removed.)
+ *
+ * The buttons this worker draws are the SERVER'S (payload.actions, from the
+ * one kind table: internal/push/kinds.go): Open on most, and — only on a
+ * plain ask its owner may answer in place — one button per option, which
+ * posts that option to the ask's own answer route, /attention/asks/<id>/answer
+ * (answerFromShade). Nothing else here POSTs. A confirmation, an approval or a
+ * proposal never has a button that acts: the server draws none, and the route
+ * refuses one anyway.
  *
  * ⚠ THE DECISION ROUTE'S PATH IS DELIBERATELY NOT SPELLED ANYWHERE IN THIS
  * FILE. A test asserts this file does not contain it, and a string check on
@@ -289,6 +296,10 @@ self.addEventListener('fetch', (event) => {
 
 // --- Web Push ---
 
+// muster's own notification icon and badge, when a payload names none.
+const DEFAULT_ICON = '/static/icons/icon-192.png';
+const DEFAULT_BADGE = '/static/icons/badge-72.png';
+
 self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
@@ -314,15 +325,18 @@ self.addEventListener('push', (event) => {
   if (payload.type === 'notify') {
     const data = Object.assign({ type: 'notify' }, payload.data || {});
     if (!data.url) data.url = '/';
+    const shown = shadeActions(payload.actions);
+    data.answers = shown.answers;
     event.waitUntil(
       forgetDismissed(payload.tag).then(() =>
         self.registration.showNotification(payload.title || 'muster', {
           body: payload.body || '',
-          icon: payload.icon || '/static/icons/icon-192.png',
-          badge: '/static/icons/badge-72.png',
+          icon: payload.icon || DEFAULT_ICON,
+          badge: badgeOf(payload),
           tag: payload.tag || undefined,
           data: data,
           requireInteraction: false,
+          actions: shown.actions,
         })
       )
     );
@@ -341,18 +355,18 @@ self.addEventListener('push', (event) => {
   // agent-ready push.
   const data = Object.assign({ type: payload.type, id: payload.id }, payload.data || {});
   if (!data.url) data.url = '/#' + (payload.id || '');
-  // Every push here is informational (task created / agent ready / ready for
-  // review / connector request): title + body, no action buttons, not pinned —
-  // a body tap focuses/opens data.url. This service has no decision route a
-  // button could POST to.
+  // Title + body, not pinned: a body tap focuses/opens data.url. Its buttons
+  // are the server's (shadeActions): Open, or a plain ask's options.
+  const shown = shadeActions(payload.actions);
+  data.answers = shown.answers;
   const options = {
     body: payload.body || '',
-    icon: payload.icon || '/static/icons/icon-192.png',
-    badge: '/static/icons/badge-72.png',
+    icon: payload.icon || DEFAULT_ICON,
+    badge: badgeOf(payload),
     tag: tag,
     data: data,
     requireInteraction: false,
-    actions: [],
+    actions: shown.actions,
     // A re-show of a notification this device already alerted for (the
     // server sends it only to browsers that honour it): no sound, no
     // vibration, and no re-alert under the tag.
@@ -371,6 +385,36 @@ self.addEventListener('push', (event) => {
   }
   event.waitUntil(forgetDismissed(tag).then(() => self.registration.showNotification(title, options)));
 });
+
+// badgeOf is the notification's small monochrome badge: its kind's
+// (payload.badge, a path on this origin), else muster's mark.
+function badgeOf(payload) {
+  const b = payload && typeof payload.badge === 'string' ? payload.badge : '';
+  return /^\/static\/badges\/[a-z_]+-96\.png$/.test(b) ? b : DEFAULT_BADGE;
+}
+
+// MAX_SHADE_ACTIONS is the most buttons drawn: the server sends at most two.
+const MAX_SHADE_ACTIONS = 2;
+
+// shadeActions is the server's buttons (payload.actions) as the Notifications
+// API takes them, and what each answer button answers, by its action id:
+// {actions: [{action, title}], answers: {'answer-0': {ask, answer}}}. Only an
+// 'open' or an 'answer-<n>' button with a numeric ask id and an answer is
+// drawn; anything else is left out.
+function shadeActions(list) {
+  const actions = [];
+  const answers = {};
+  for (const a of Array.isArray(list) ? list : []) {
+    if (actions.length >= MAX_SHADE_ACTIONS || !a || typeof a.title !== 'string' || !a.title) continue;
+    if (a.action === 'open') {
+      actions.push({ action: 'open', title: a.title });
+    } else if (/^answer-[0-9]$/.test(a.action) && /^[1-9][0-9]*$/.test(String(a.ask)) && typeof a.answer === 'string' && a.answer) {
+      actions.push({ action: a.action, title: a.title });
+      answers[a.action] = { ask: String(a.ask), answer: a.answer };
+    }
+  }
+  return { actions, answers };
+}
 
 async function closeByTag(tag) {
   if (!tag) return;
@@ -426,11 +470,17 @@ self.addEventListener('notificationclick', (event) => {
   const id = data.id || note.tag;
   note.close();
 
-  // An action button (only a notification shown by an OLDER worker build can
-  // still carry one) has no decision endpoint on this service. Open the app
-  // rather than POSTing somewhere that would 404.
+  // An answer button: post its option to the ask's own answer route, and
+  // replace the notification with what happened. Never opens a window.
+  const answer = event.action && data.answers ? data.answers[event.action] : null;
+  if (answer) {
+    event.waitUntil(answerFromShade(note, data, answer));
+    return;
+  }
+  // Open, or a button this build does not know (one an OLDER worker drew):
+  // open the item, as a body tap does.
   if (event.action) {
-    event.waitUntil(focusOrOpen(sameOriginPath(data.url)));
+    event.waitUntil(focusOrOpen(sameOriginPath(data.url || '/#' + (id || ''))));
     return;
   }
 
@@ -446,6 +496,70 @@ self.addEventListener('notificationclick', (event) => {
   }
   event.waitUntil(focusOrOpen(target));
 });
+
+// --- Answering an ask from its notification --------------------------------
+//
+// SHADE_TEXT is what replaces the notification, by the state the answer
+// route reports (internal/api push_answer.go). Every replacement keeps the
+// item's url, so a tap still opens it.
+const SHADE_TEXT = {
+  answered: (a) => 'Answered: ' + a,
+  already_answered: () => 'Already answered.',
+  expired: () => 'This question expired.',
+  closed: () => 'This question is closed.',
+  open_it: () => 'Open muster to answer this one.',
+  gone: () => 'This question is not there any more.',
+  invalid: () => 'That answer was not taken. Open muster to answer.',
+  signin: () => 'Sign in to muster to answer. Tap to open.',
+  failed: () => 'Could not answer. Tap to open.',
+};
+
+// answerFromShade posts a.answer as ask a.ask's option to its own answer
+// route — the Attention view's, with this origin's session cookie
+// (credentials: 'include'; a worker's fetch is same-origin) — and shows the
+// outcome under the same tag, quietly. 🔴 IT ANSWERS ONCE: the route refuses a
+// second press (already_answered), and the replacement has no buttons.
+async function answerFromShade(note, data, a) {
+  let state = 'failed';
+  try {
+    const res = await fetch('/attention/asks/' + a.ask + '/answer', {
+      method: 'POST',
+      credentials: 'include',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Muster-Push-Answer': '1',
+        Accept: 'application/json',
+      },
+      body: 'option=' + encodeURIComponent(a.answer),
+    });
+    let reply = null;
+    try {
+      reply = await res.json();
+    } catch (e) {
+      reply = null;
+    }
+    if (reply && typeof reply.state === 'string' && SHADE_TEXT[reply.state]) {
+      state = reply.state;
+    } else if (res.status === 401 || res.type === 'opaqueredirect') {
+      state = 'signin';
+    }
+  } catch (e) {
+    console.warn('muster sw: could not answer ask ' + a.ask, e);
+  }
+  const keep = { type: data.type, id: data.id, url: data.url };
+  return self.registration.showNotification(note.title || 'muster', {
+    body: SHADE_TEXT[state](a.answer),
+    icon: note.icon || DEFAULT_ICON,
+    badge: note.badge || DEFAULT_BADGE,
+    tag: note.tag || undefined,
+    data: keep,
+    requireInteraction: false,
+    actions: [],
+    silent: true,
+    renotify: false,
+  });
+}
 
 // sameOriginPath is u as a path on THIS origin, or '/' when it is anything
 // else. 🔴 A NOTIFICATION NEVER STEERS A MUSTER TAB OFF MUSTER: an absolute

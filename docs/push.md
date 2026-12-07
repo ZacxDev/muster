@@ -93,6 +93,109 @@ Claude Code is waiting for you: …`
 only, on the browser and on the paired phone alike; its POST is
 `/account/notifications/codename` (`on=1|0`).
 
+### Notification kinds
+
+Every notification a browser shows is of one **kind**, which picks its small
+type badge (Android draws it beside the time, from its alpha only, tinted for
+a light or a dark shade; the large `icon` stays muster's logo, or the
+server's) and the buttons it may carry. One table in the server says both,
+`internal/push/kinds.go` (`Kinds`): the payload builder reads it, and a test
+fails when an event or a kind has no entry in it, and when the table below is
+not the server's.
+
+<!-- push-kinds:start (generated from internal/push/kinds.go: KindsMarkdown) -->
+| kind | covers | badge | buttons |
+|---|---|---|---|
+| `ask` | an agent's or a session's question | `/static/badges/ask-96.png` | its options (at most 2), when answerable in place; else Open |
+| `confirm` | a step-up confirmation, a content set, a proposal, a dispatch approval | `/static/badges/confirm-96.png` | Open |
+| `session` | a session waiting at a prompt, stalled, or noticed by the chief | `/static/badges/session-96.png` | Open |
+| `attention` | anything else in the attention queue | `/static/badges/attention-96.png` | Open |
+| `task` | a task ready for review, created, commented on, or its agent up | `/static/badges/task-96.png` | Open |
+| `agent` | an agent finished, failed, went quiet, or notified you | `/static/badges/agent-96.png` | Open |
+| `chief` | your chief replied while you were away | `/static/badges/chief-96.png` | Open |
+| `connector` | an agent asks for a connector | `/static/badges/connector-96.png` | Open |
+| `plugin` | a reply draft awaits approval, or the chief routed something | `/static/badges/plugin-96.png` | Open |
+| `page` | a page published, updated, shared or answered | `/static/badges/page-96.png` | Open |
+| `report` | the morning report | `/static/badges/report-96.png` | Open |
+| `app` | an app needs you (a knock) | `/static/badges/app-96.png` | Open |
+| `officer` | an officer's own notice (a cap hold, a held restart) | `/static/badges/officer-96.png` | Open |
+| `fleet` | fleet proposals are waiting | `/static/badges/fleet-96.png` | Open |
+| `resolved` | a withdrawal: closes a notification, shows nothing | — | none (shows nothing) |
+
+| event (toggle) | default kind |
+|---|---|
+| `review` | `task` |
+| `resolved` | `resolved` |
+| `connector` | `connector` |
+| `agent` | `task` |
+| `created` | `task` |
+| `comment` | `task` |
+| `plugin` | `plugin` |
+| `attention` | `attention` |
+| `agent_outcome` | `agent` |
+| `page` | `page` |
+| `page_published` | `page` |
+| `page_shared` | `page` |
+| `morning_report` | `report` |
+| `page_updated` | `page` |
+| `agent_notify` | `agent` |
+| `app` | `app` |
+| `chief_reply` | `chief` |
+<!-- push-kinds:end -->
+
+An event's push is its default kind unless it names a finer one: an
+`attention` push is an `ask`, a `confirm` (a step-up card, an owner card such
+as a chief's proposal or a dispatch approval, an officer's task's dispatch
+card, a content set waiting for review), a `session` (a waiting or stalled
+session's episode, a notice), an `officer` notice or `fleet` proposals.
+
+- **Buttons.** Every notification opens its item when its body is tapped, on
+  every browser. Chrome on Android also draws its buttons: **Open** (the same
+  as a tap), or — on an `ask` only — its options. iOS draws no buttons, so the
+  tap is always the way in.
+- **Which asks get option buttons.** Exactly the asks the chief chat's ask
+  cards answer in place (`askAnswersInline`, the one rule): a plain, open,
+  single-choice ask of your own, from an agent or a session — never a
+  multi-select ask, a step-up card, a proposal or any other owner card, a
+  task's ask, a team's ask, one put to the chief or one muster raised itself.
+  It is decided for **each** recipient, so a team's ask shows Open to its
+  members. It also needs **one or two** options, each at most 140 characters
+  and none a secret scan would redact: an ask with three or more shows Open
+  alone rather than two of its choices, since the shade would hide the rest.
+  A notification too large to fit one push record with its option buttons is
+  sent with Open instead.
+- **Nothing that needs confirming acts from the shade.** A `confirm`
+  notification carries Open alone whatever ask it is about. A paired phone's
+  signed buttons ([below](#paired-phones-payload-v2)) are another matter: each
+  is confirmed with the phone's step-up key.
+
+### Answering from the notification
+
+An option button posts that option to the ask's own answer route,
+`POST /attention/asks/<id>/answer` — the Attention view's — from the browser's
+service worker, with your session cookie (a worker's request to its own
+origin carries it) and the same origin check every page's form passes. It
+sends `X-Muster-Push-Answer: 1`, so the route answers one word of JSON
+(`{"state": …}`) instead of a page, and the worker replaces the notification
+under the same tag, quietly and without buttons:
+
+| state | the notification then says |
+|---|---|
+| `answered` (200) | `Answered: <option>` (withdrawn shortly after, as every answered ask's is) |
+| `already_answered` (409) | `Already answered.` — a second press, or an answer from elsewhere first |
+| `expired` (409) | `This question expired.` |
+| `closed` (409) | `This question is closed.` (dismissed or withdrawn) |
+| `open_it` (409) | `Open muster to answer this one.` — it no longer passes the rule above |
+| `gone` (404) | `This question is not there any more.` — also another person's or a team's ask: told exactly as one that does not exist |
+| `invalid` (400) | not one of the ask's own options, exactly |
+| no session (401) | `Sign in to muster to answer. Tap to open.` |
+
+The route checks again, for the person pressing, everything the button was
+drawn on: their own ask, still open, still passing `askAnswersInline`, and one
+of its options word for word. Then it answers through the same `answerAsk`
+as the Attention view, so the asker is told exactly as if you had tapped there.
+A tap on the replaced notification still opens the ask.
+
 ### An agent notifies you
 
 Any of your agents can send you a notification of its own with the MCP tool
@@ -501,7 +604,8 @@ as **payload v2**:
   nothing. Phones always get it; Safari browsers are still spared it.
 - Which payload a device gets depends on the kind recorded with its
   subscription, not on its push host.
-- `actions` are sent only for an ask and a connector request (above). There
+- Payload v2's `actions` are sent only for an ask and a connector request (above); a
+  browser's buttons are its own ([Notification kinds](#notification-kinds)). There
   are no `conv` or `state` fields yet: they come with the phases that add the
   widgets that use them.
 - ⚠ **ntfy does not check VAPID** on UnifiedPush (`up*`) topics, so anyone who
@@ -515,8 +619,9 @@ as **payload v2**:
 
 - **The manifest** (`/manifest.webmanifest`) declares a standalone display, any
   and maskable icons at 192 and 512 px (muster's mark, [brand.md](brand.md)),
-  and two narrow screenshots. A notification's small badge is the mark in
-  white, `badge-72.png`. Neither the
+  and two narrow screenshots. A notification's small badge is its kind's
+  ([above](#notification-kinds), `/static/badges/<kind>-96.png`), or the mark
+  in white, `badge-72.png`, for one that names none. Neither the
   manifest nor `/sw.js` needs a session. On a server with a [logo](branding.md) its icons are the logo's
   192 and 512 px squares (purpose `any`, no maskable icon), and every
   Web Push notification's `icon` is the logo's too. The Android payload (v2)

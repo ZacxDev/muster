@@ -468,10 +468,12 @@ func TestDirectoryReadDistinguishesFailureFromEmptiness(t *testing.T) {
 // nobody serves.
 //
 // ⚠ THIS IS A TEXT CHECK ON JAVASCRIPT AND IT SAYS SO. It cannot prove the
-// worker behaves. It replaces a check that the Approve/Deny buttons were gated on
-// the privilege push type; with the privilege subsystem removed this service has
-// NO decision route at all, so the worker must render no action buttons and POST
-// to neither the privilege route nor the permission router's decision route.
+// worker behaves (e2e/sw-notify-actions.test.mjs runs it). This service has no
+// permission-decision route, so the worker must POST to neither the privilege
+// route nor the permission router's decision route. Its only buttons are the
+// server's (payload.actions: Open, or a plain ask's options), and the only
+// POST it makes is an ask's option to the ask's own answer route
+// (push_answer.go), which re-checks everything the button was drawn on.
 func TestServiceWorkerOffersNoDecisionButtons(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "web", "static", "sw.js"))
 	if err != nil {
@@ -480,7 +482,7 @@ func TestServiceWorkerOffersNoDecisionButtons(t *testing.T) {
 	src := string(b)
 	// Positive control: this is the worker (it handles push and clicks), so the
 	// absences below are not a file this test failed to read.
-	for _, want := range []string{"addEventListener('push'", "addEventListener('notificationclick'", "actions: [],"} {
+	for _, want := range []string{"addEventListener('push'", "addEventListener('notificationclick'", "actions: shown.actions,"} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("the shipped worker does not contain %q; this test is reading the wrong file "+
 				"or the push handler changed shape", want)
@@ -491,6 +493,15 @@ func TestServiceWorkerOffersNoDecisionButtons(t *testing.T) {
 			t.Errorf("the service worker still contains %q — a decision button or a POST to a "+
 				"route this service does not register (a tap that 404s and reads as a failed "+
 				"approval)", gone)
+		}
+	}
+	// Its one POST: the ask's own answer route, marked as a push answer.
+	if got := strings.Count(src, "method: 'POST'"); got != 1 {
+		t.Errorf("the worker POSTs from %d places, want 1 (answerFromShade)", got)
+	}
+	for _, want := range []string{"fetch('/attention/asks/' + a.ask + '/answer'", "'" + pushAnswerHeader + "': '1'"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the worker's answer does not contain %q", want)
 		}
 	}
 }

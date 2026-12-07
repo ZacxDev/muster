@@ -390,6 +390,9 @@ type attentionItem struct {
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
 	// nudge's is found through its decision (nudgeSessionPath).
 	systemAsk bool
+	// ask is the ask this item was made from (askItem), nil for any other
+	// item: its notification asks askAnswersInline of it (push_kinds.go).
+	ask *attention.Ask
 	// officerAsk: an ask muster raised for a builtin officer
 	// (officerSystemAsk): its push opens officerDecisionCard's card.
 	officerAsk bool
@@ -615,6 +618,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 		it.subject = focus.MirrorSubject(a.Asker.MirrorSession)
 		it.card.ref.Host, it.card.claudeSession = a.Asker.MirrorHost, a.Asker.MirrorSession
 	}
+	it.ask = &a
 	return it
 }
 
@@ -1238,6 +1242,8 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// An officer's task's dispatch card: its two buttons only.
 		n.AskOptionsOnly = it.optionsOnly
 	}
+	// Its kind and, for a plain ask, the ask its buttons may answer.
+	n.pushKind, n.inlineAsk = attentionPushKind(it)
 	return n
 }
 
@@ -2776,6 +2782,12 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 	id, ok := askIDParam(r)
 	if !ok {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
+		return
+	}
+	if pushAnswerRequest(r) {
+		// A notification's button (push_answer.go): its own checks, then
+		// the same answerAsk.
+		s.handlePushAnswer(w, r, id)
 		return
 	}
 	// 🔴 AN OPTION WINS OVER THE FREE TEXT: a tapped button — or, on a

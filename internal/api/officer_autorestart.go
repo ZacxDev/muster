@@ -154,7 +154,7 @@ func (s *Server) officerAutoRestartNotice(o officers.Officer, e officers.AutoRes
 		if !s.officerPushSends(officerPushRestartHeld, o.Owner, tag) {
 			return
 		}
-		s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag,
+		s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 			Title: fmt.Sprintf("Officer %s: instance %s held in error", o.ID, e.Instance),
 			Body:  restartHeldBody(e),
 			Data:  map[string]string{"url": officerDecisionCard(officerPushRestartHeld, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
