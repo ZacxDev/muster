@@ -1486,18 +1486,28 @@ const (
 // a gap-2 column, so -mt-2 takes back the gap it adds): nothing in the
 // column moves for it. It is drawn hidden; agentChatScript shows it. Outside
 // #chat-log, whose refetch swaps every child.
+//
+// 🔴 CENTRED BY A FLEX ROW, NEVER BY A TRANSLATE ON THE BUTTON. `.press:active`
+// is `transform: scale(.97)` (input.css), and it outranks a translate utility
+// on the same element: pressed, a `-translate-x-1/2` button lost its offset
+// and jumped half its width sideways under the finger, and a phone's tap then
+// landed beside it — no click (e2e chat-scroll-bottom on a phone). The row
+// lets taps through (pointer-events-none) except on the button.
 func chatNewMessages() g.Node {
 	return Div(
 		Class("relative -mt-2 h-0 flex-none"),
-		Button(
-			ID(ChatNewMessagesID),
-			Type("button"),
-			g.Attr("hidden", ""),
-			g.Attr("aria-controls", "chat-log"),
-			g.Attr("aria-label", ChatNewMessagesLabel),
-			Class("press absolute bottom-2 left-1/2 z-10 inline-flex min-h-[44px] -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-accent px-4 text-sm font-semibold text-on-accent shadow-lg"),
-			g.Text(ChatNewMessagesText),
-			Span(g.Attr("aria-hidden", "true"), g.Text("↓")),
+		Div(
+			Class("pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center"),
+			Button(
+				ID(ChatNewMessagesID),
+				Type("button"),
+				g.Attr("hidden", ""),
+				g.Attr("aria-controls", "chat-log"),
+				g.Attr("aria-label", ChatNewMessagesLabel),
+				Class("press pointer-events-auto inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-full bg-accent px-4 text-sm font-semibold text-on-accent shadow-lg"),
+				g.Text(ChatNewMessagesText),
+				Span(g.Attr("aria-hidden", "true"), g.Text("↓")),
+			),
 		),
 	)
 }

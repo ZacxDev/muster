@@ -98,6 +98,17 @@ func TestEveryChatPaneDrawsTheNewMessagesButton(t *testing.T) {
 			if _, hidden := nodeAttr(b, "hidden"); !hidden {
 				t.Error("the button is drawn shown: it must start hidden (nothing new has arrived on open)")
 			}
+			// .press:active is transform: scale(.97), which replaces any
+			// transform utility on the same element: a press would move it
+			// out from under the finger (a phone's tap then misses it).
+			if cls, _ := nodeAttr(b, "class"); hasClass(cls, "press") {
+				for _, c := range strings.Fields(cls) {
+					c = strings.TrimPrefix(strings.TrimPrefix(c, "-"), "!")
+					if strings.HasPrefix(c, "translate-") || strings.HasPrefix(c, "scale-") || strings.HasPrefix(c, "rotate-") || strings.HasPrefix(c, "transform") {
+						t.Errorf("a .press button carries the transform utility %q, which its :active scale replaces", c)
+					}
+				}
+			}
 			if insideID(b, "chat-log") {
 				t.Error("the button is inside #chat-log, whose refetch swaps every child")
 			}
