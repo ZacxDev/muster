@@ -53,7 +53,7 @@ func officerPageToolDef() agents.ToolDef {
 			"replaces what it shows with a new version (the older versions stay, newest " + strconv.Itoa(pages.MaxRollingVersions) + " kept, and your owner can open them). " +
 			"It is yours whichever of your instances calls, so publish the WHOLE page each time, never a change to it. Publishing notifies nobody: your owner reads it " +
 			"when they look. Use it when your charter asks you to keep a page or a dashboard; for anything that needs your owner's answer, ask instead. " +
-			"title is the page's heading. blocks are a page's blocks, as page_create documents them (markdown, callout, stats, sections, the built-in components, and html): " +
+			"title is the page's heading. blocks are a page's blocks, as page_create documents them (markdown, callout, stats, sections, session, fleet, officers, the built-in components, and html): " +
 			"a dashboard leads with a stats block.",
 		Parameters: objSchema(map[string]any{
 			"title":  strProp("The page's title: one line."),

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/siteroutes"
 )
@@ -170,6 +171,11 @@ type RenderOptions struct {
 	// contentThemeCSS, so the tenant's palette is the page's: its rules are
 	// on `:root:root`, which out-rank the embedded palette's.
 	ThemeCSS string
+	// When writes a time of a fleet block (a session's last activity, a
+	// message's time) in words: the server's is ui.RelativeWhen against the
+	// request's now ("5 min ago"; the content document is no-store, so the
+	// words are as fresh as the load). nil writes the day ("on Dec 6, 2026").
+	When func(time.Time) string
 	// chatLangs are the page's chat languages (ChatVariants), set by Content:
 	// each chat draws one text per language, and the page one switch.
 	chatLangs []string
@@ -206,8 +212,12 @@ func Content(v Version, o RenderOptions) string {
 	if HasChat(v.Blocks) {
 		b.WriteString("\n" + chatCSS)
 	}
-	if HasDisplay(v.Blocks) {
+	if HasDisplay(v.Blocks) || HasFleet(v.Blocks) {
+		// The fleet blocks use its .mp-sr too.
 		b.WriteString("\n" + displayCSS)
+	}
+	if HasFleet(v.Blocks) {
+		b.WriteString("\n" + fleetCSS)
 	}
 	if !HasHTML(v.Blocks) {
 		// The owner's field microphones (field_dictate.go): never on a
@@ -333,6 +343,12 @@ func renderBlock(b Block, o RenderOptions) string {
 		return renderStats(b)
 	case BlockSections:
 		return renderSections(b, o)
+	case BlockSession:
+		return renderSessionBlock(b, o)
+	case BlockFleet:
+		return renderFleet(b, o)
+	case BlockOfficers:
+		return renderOfficers(b)
 	}
 	return ""
 }

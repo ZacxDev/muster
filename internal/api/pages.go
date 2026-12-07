@@ -260,7 +260,10 @@ func (s *Server) requirePageLink(next http.HandlerFunc) http.HandlerFunc {
 // A failed read is logged and renders with none (each reference left as it
 // was written, which loads nothing).
 func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.RenderOptions {
-	o := pages.RenderOptions{Markdown: ui.MarkdownHTML, Uploads: s.ext.Uploads != nil, ThemeCSS: s.pageThemeCSS(ctx)}
+	now := time.Now()
+	o := pages.RenderOptions{Markdown: ui.MarkdownHTML, Uploads: s.ext.Uploads != nil, ThemeCSS: s.pageThemeCSS(ctx),
+		// A fleet block's times, as the Pages list tells them ("5 min ago").
+		When: func(t time.Time) string { return ui.RelativeWhen(t, now) }}
 	if s.ext.Uploads != nil {
 		a, err := s.ext.Pages.VersionAssets(ctx, v.PageID, v.Version)
 		if err != nil {
