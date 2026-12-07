@@ -230,3 +230,56 @@ for (const mode of ['resize', 'overlay'] as KeyboardMode[]) {
     }
   });
 }
+
+// A FIELD INSIDE THE STRIP KEEPS ITS STRIP. The ⋯ menu's Tags… editor (and
+// its Rename dialog) are drawn inside #session-switcher: were the keyboard to
+// hide the strip while its own field has focus, the field would lose its box
+// and its focus, the keyboard mark would clear, the strip would come back,
+// and round again. With the keyboard up the field stays focused and shown.
+test('a field inside the strip (⋯ → Tags…) stays focused and shown with the keyboard up', async ({ page }) => {
+  test.setTimeout(90_000);
+  await rig.login(page);
+  await page.goto(origin + '/agents/' + AGENT);
+  await page.waitForURL((u) => u.pathname === '/agents/' + AGENT && u.searchParams.has('session'));
+  await expect(strip(page)).toBeVisible();
+  await page.locator('#switcher-more-btn').tap();
+  await expect(page.locator('#switcher-more')).toBeVisible();
+  await page.locator('#switcher-tags').tap();
+  const field = page.locator('#session-tags-input');
+  await expect(field).toBeFocused();
+  // REACHED: the field is inside the strip (the case the hiding rule meets).
+  expect(await field.evaluate((el) => !!el.closest('#session-switcher')), 'the Tags field is inside the strip').toBe(true);
+  await keyboardUp(page, 'resize', 500);
+  // Let a hide/blur/show cycle, were there one, run a few rounds.
+  await page.waitForTimeout(500);
+  await expect(field, 'the Tags field keeps focus with the keyboard up').toBeFocused();
+  await expect(field, 'the Tags field is still shown').toBeVisible();
+  await expect(strip(page), 'the strip holding it is shown').toBeVisible();
+  await keyboardDown(page, 'resize', FULL);
+  await page.keyboard.press('Escape');
+});
+
+// NO SOFT KEYBOARD WITHOUT A TOUCH SCREEN. With a fine pointer, a focused box
+// and a same-width height drop of 150px or more is a window split or docked
+// developer tools: the strip stays. (The touch cases above are the positive
+// control: there the same kind of drop sets the mark.)
+test.describe('a fine pointer', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+
+  test("a height drop with the box focused is not a keyboard: the agent page's strip stays", async ({ page }) => {
+    test.setTimeout(90_000);
+    await rig.login(page);
+    await page.goto(origin + '/agents/' + AGENT);
+    await page.waitForURL((u) => u.pathname === '/agents/' + AGENT && u.searchParams.has('session'));
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'CONTROL: a fine pointer').toBe(false);
+    await expect(strip(page)).toBeVisible();
+    await page.locator('#chat-input').click();
+    await expect(page.locator('#chat-input')).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect.poll(() => page.evaluate(() => window.innerHeight), { message: 'the window is 240px shorter' }).toBe(560);
+    await page.waitForTimeout(300);
+    await expect(page.locator('html'), 'no keyboard mark with a fine pointer').not.toHaveAttribute('data-keyboard', /.*/);
+    await expect(strip(page), 'the strip stays').toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+});

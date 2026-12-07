@@ -80,23 +80,36 @@ func TestEveryComposerDocumentsBarStepsAsideForTheKeyboard(t *testing.T) {
 
 // cssRule is selector's declaration block in css, whitespace-free and with
 // attribute quotes dropped (so the source and the minified build compare
-// alike), or "" when css has no such rule. Its index is returned too.
-func cssRule(css, selector string) (string, int) {
+// alike), its index, and how many rules in css have exactly that selector —
+// at the top level or inside an at-rule — so a caller can require ONE: a
+// second rule for the same selector later in the file would win the cascade
+// while the first still read as the answer.
+func cssRule(css, selector string) (body string, at, n int) {
 	norm := func(s string) string {
 		s = regexp.MustCompile(`/\*[\s\S]*?\*/`).ReplaceAllString(s, "")
 		s = strings.ReplaceAll(s, `"`, "")
 		return regexp.MustCompile(`\s+`).ReplaceAllString(s, "")
 	}
 	c, sel := norm(css), norm(selector)+"{"
-	at := strings.Index(c, "}"+sel)
-	if at < 0 {
-		if !strings.HasPrefix(c, sel) {
-			return "", -1
+	at = -1
+	for i := 0; ; {
+		j := strings.Index(c[i:], sel)
+		if j < 0 {
+			break
 		}
-		at = -1
+		j += i
+		// A whole selector starts the file or follows the end of a rule or
+		// the opening of an at-rule's block — not mid-way through a longer one.
+		if j == 0 || c[j-1] == '}' || c[j-1] == '{' {
+			n++
+			if at < 0 {
+				b := c[j+len(sel):]
+				body, at = strings.TrimSuffix(b[:strings.Index(b, "}")], ";"), j
+			}
+		}
+		i = j + len(sel)
 	}
-	body := c[at+1+len(sel):]
-	return strings.TrimSuffix(body[:strings.Index(body, "}")], ";"), at + 1
+	return body, at, n
 }
 
 // TestTheKeyboardRuleHidesThePanesBarAndGivesBackItsRoom: in the stylesheet
@@ -114,14 +127,26 @@ func TestTheKeyboardRuleHidesThePanesBarAndGivesBackItsRoom(t *testing.T) {
 				t.Fatal(err)
 			}
 			css := string(raw)
-			if got, _ := cssRule(css, `html[data-keyboard] [data-switcher-room] > #session-switcher`); got != "display:none" {
+			one := func(sel string, n int) {
+				if n != 1 {
+					t.Errorf("%d rules for %s, want exactly one", n, sel)
+				}
+			}
+			barSel := `html[data-keyboard] [data-switcher-room] > #session-switcher`
+			got, _, n := cssRule(css, barSel)
+			one(barSel, n)
+			if got != "display:none" {
 				t.Errorf("a marked room's bar under the keyboard: {%s}, want {display:none}", got)
 			}
-			room, roomAt := cssRule(css, `html[data-keyboard] [data-switcher-room]`)
+			roomSel := `html[data-keyboard] [data-switcher-room]`
+			room, roomAt, n := cssRule(css, roomSel)
+			one(roomSel, n)
 			if room != "padding-bottom:env(safe-area-inset-bottom)" {
 				t.Errorf("CONTROL: the generic room rule is {%s}", room)
 			}
-			pane, paneAt := cssRule(css, `html[data-keyboard] [data-switcher-room="`+switcherRoomPane+`"]`)
+			paneSel := `html[data-keyboard] [data-switcher-room="` + switcherRoomPane + `"]`
+			pane, paneAt, n := cssRule(css, paneSel)
+			one(paneSel, n)
 			if pane != "padding-bottom:0" {
 				t.Errorf("the pane's room under the keyboard: {%s}, want {padding-bottom:0}", pane)
 			}
@@ -129,5 +154,35 @@ func TestTheKeyboardRuleHidesThePanesBarAndGivesBackItsRoom(t *testing.T) {
 				t.Errorf("the pane's rule (at %d) is before the generic room rule (at %d), which ties it and so wins", paneAt, roomAt)
 			}
 		})
+	}
+}
+
+// TestTheKeyboardMarkNeedsATouchScreenAndAFieldOutsideTheBar pins two clauses
+// of the keyboard predicate (switcherKeyboardJS), as the script's own text —
+// a STRUCTURAL pin of the source, not a behaviour test: the behaviour is
+// e2e/tests/chat-keyboard-bar.spec.ts's ("a fine pointer", "⋯ → Tags…").
+//
+//   - the mark is gated on the touch layout's query (DockTouchQuery), read
+//     live: a fine pointer has no soft keyboard, and a height drop there is a
+//     window split or docked developer tools;
+//   - a focused field INSIDE the bar (its Tags… editor, its Rename dialog) is
+//     not typing for the mark: hiding the bar would take that field's box
+//     away and cycle.
+func TestTheKeyboardMarkNeedsATouchScreenAndAFieldOutsideTheBar(t *testing.T) {
+	js := switcherKeyboardJS
+	for _, want := range []string{
+		`var touch = window.matchMedia ? window.matchMedia('` + DockTouchQuery + `') : null;`,
+		`var up = !!touch && touch.matches && typing() && tallest - h >= `,
+		`if (a.closest && a.closest('#` + SwitcherID + `')) return false;`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the keyboard predicate lost a clause: %s", want)
+		}
+	}
+	// The in-bar clause is inside typing(), before any field counts as typing.
+	ty := js[strings.Index(js, "function typing()"):]
+	ty = ty[:strings.Index(ty, "function kbCheck()")]
+	if c, f := strings.Index(ty, "a.closest('#"+SwitcherID+"')"), strings.Index(ty, "a.tagName === 'TEXTAREA'"); c < 0 || f < 0 || c > f {
+		t.Errorf("typing() does not rule out a field in the bar before it counts a field (closest at %d, textarea at %d)", c, f)
 	}
 }

@@ -784,11 +784,14 @@ func switcherRoom(pinned bool) string {
 // view's — is hidden and its room given back:
 //
 //   - while a soft keyboard is up: <html data-keyboard>, set by
-//     switcherKeyboardJS when a text field has focus AND the visual viewport
-//     is at least switcherKeyboardDrop px shorter than the tallest it has been
-//     at this width. The bar comes back when the keyboard goes (or the field
-//     loses focus). Hiding it answers the reader's own input — focusing the
-//     box — never a page load;
+//     switcherKeyboardJS on a touch screen (DockTouchQuery) when a text field
+//     has focus AND the visual viewport is at least switcherKeyboardDrop px
+//     shorter than the tallest it has been at this width. The bar comes back
+//     when the keyboard goes (or the field loses focus). Hiding it answers the
+//     reader's own input — focusing the box — never a page load. 🔴 NOT FOR A
+//     FIELD INSIDE THE BAR (its Tags… editor, its Rename dialog): hiding the
+//     bar would take that field's box away, blur it, clear the mark, show the
+//     bar, and go round again — so a focused field in the bar never sets it;
 //   - on a screen at most switcherShortMax tall (a landscape phone): by a CSS
 //     media query (web/css/input.css), so it is decided before the first
 //     paint and moves nothing. Only an IN-FLOW room ("flow": a Terminal
@@ -1189,7 +1192,9 @@ var switcherOOBJS = `if (!window.__musterSwitcherOOB || window.__musterSwitcherO
   }`
 
 // switcherKeyboardJS sets <html data-keyboard> while a soft keyboard is up
-// (see switcherRoomMark): a text field has focus and the visual viewport is
+// (see switcherRoomMark): on a touch screen (DockTouchQuery — a fine pointer
+// has no soft keyboard, and its height drops are window splits and docked
+// developer tools), a text field has focus and the visual viewport is
 // switcherKeyboardDrop px or more shorter than the tallest it has been at this
 // width (a new width — a rotation — starts afresh). Bound once per window. In
 // the view switch's frame (view_swap.go) the viewport measured is the TOP
@@ -1201,9 +1206,18 @@ var switcherKeyboardJS = `if (!window.__musterSwitcherKb) {
 ` + keyboardViewportJS + `
     var root = document.documentElement, vw = kbWin();
     var kbWidth = -1, tallest = 0;
+    // A SOFT KEYBOARD NEEDS A TOUCH SCREEN: the touch layout's own query
+    // (DockTouchQuery), read live. With a fine pointer a same-width height
+    // drop is a window split or docked developer tools, never a keyboard.
+    var touch = window.matchMedia ? window.matchMedia('` + DockTouchQuery + `') : null;
     function typing() {
       var a = document.activeElement;
       if (!a || a.disabled || a.readOnly) return false;
+      // A field INSIDE the bar (its Tags… editor, its Rename dialog: popovers
+      // and a dialog drawn in the bar) is not a reason to hide the bar: that
+      // would take the field's own box away, blur it, clear the mark, show the
+      // bar, and go round again.
+      if (a.closest && a.closest('#` + SwitcherID + `')) return false;
       if (a.isContentEditable || a.tagName === 'TEXTAREA') return true;
       return a.tagName === 'INPUT' && /^(text|search|email|url|tel|password|number)$/.test(a.type);
     }
@@ -1213,7 +1227,7 @@ var switcherKeyboardJS = `if (!window.__musterSwitcherKb) {
       var w = vw.innerWidth, h = m.h;
       if (w !== kbWidth) { kbWidth = w; tallest = h; }
       if (h > tallest) tallest = h;
-      var up = typing() && tallest - h >= ` + strconv.Itoa(switcherKeyboardDrop) + `;
+      var up = !!touch && touch.matches && typing() && tallest - h >= ` + strconv.Itoa(switcherKeyboardDrop) + `;
       if (up !== root.hasAttribute('data-keyboard')) root.toggleAttribute('data-keyboard', up);
     }
     kbCheck();
