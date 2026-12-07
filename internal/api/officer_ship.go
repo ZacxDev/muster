@@ -336,8 +336,8 @@ func itemGone(ctx context.Context, c officers.Backend, item int) (officers.Item,
 	if err != nil {
 		return officers.Item{}, false, "", fmt.Errorf("HQ's items could not be read: %v", err)
 	}
-	if _, ok := read.Of[id]; ok {
-		return read.Item[id], false, "", nil
+	if it, ok := read.Item[id]; ok {
+		return it, false, "", nil
 	}
 	if len(read.Bounded) > 0 {
 		return officers.Item{}, false, "", fmt.Errorf("%w: item %d is in none of HQ's lists, but the %s list(s) still had pages after muster's bound of %d pages, "+

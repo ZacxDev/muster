@@ -233,6 +233,41 @@ func TestRateLimitsInABusyRepository(t *testing.T) {
 	}
 }
 
+// TestThePerItemCountReadsAnHourBeforeTheItem: the per-item list reads back
+// to the item's creation LESS itemClockSlack (an hour), never more and never
+// less. Entry 400 opens page 5; entry 399, which closes page 4, is 47 minutes
+// newer. Each case puts the item's one pull request at entry 400, where the
+// bound alone decides whether page 5 is read:
+//   - created 5 minutes BEFORE that pull request: a bound an hour AFTER the
+//     item (the slack's sign flipped) is newer than page 4's last entry, so
+//     page 5 would not be read and the pull request not counted;
+//   - created 50 minutes AFTER it (GitHub's clock behind HQ's, within the
+//     slack): a bound AT the item (no slack) is newer than page 4's last
+//     entry too.
+//
+// Both are refused with the per-item limit, reading 5 pages.
+func TestThePerItemCountReadsAnHourBeforeTheItem(t *testing.T) {
+	for name, created := range map[string]time.Time{
+		"the pull request 5 minutes after the item":                bigAt(400).Add(-5 * time.Minute),
+		"the pull request 50 minutes before the item (clock skew)": bigAt(400).Add(50 * time.Minute),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newBigRig(t, timePtr(created))
+			r.under()
+			r.repo.own(r.infra.slug, 400, 17, "closed")
+			err := r.create(goodCreate())
+			if want := "item 17 already has 1 pull request(s) (any state); the limit is 1 per item"; !isGateRefusal(err) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v; want the refusal %q", err, want)
+			}
+			r.repo.mu.Lock()
+			defer r.repo.mu.Unlock()
+			if r.repo.pages["all"] != 5 {
+				t.Errorf("pages read: %v; want all:5 (page 5 holds the item's pull request)", r.repo.pages)
+			}
+		})
+	}
+}
+
 // TestRateLimitsInABusyRepositoryStayFailClosed: a window that is itself
 // past maxPages — an item created so long ago that 3,000+ pull requests have
 // been opened since, or an item whose creation HQ does not give (read back to
