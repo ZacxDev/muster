@@ -9,9 +9,12 @@
 //     (Approve is the chat's first submit button, the one a plain form's
 //     Ctrl+Enter presses); on Approve it sends Approve; anywhere else in the
 //     chat it sends nothing and asks for a decision.
-//   - After a send is answered, the chat's buttons stay disabled for the
-//     landing window (landMs, 500 ms) and only then come back, so a double
-//     tap records once.
+//   - One press SETTLES a chat (and an approval): the pressed decision reads
+//     "Sending…" until the answer, then the status says "Sent: …", the
+//     decision buttons are hidden and held, and a Change stands in their
+//     place. A repeat press — seconds later, by tap or Ctrl+Enter — sends
+//     nothing; Change gives the buttons back. A refused send gives them back
+//     at once.
 //
 //   node --test e2e/pages-chat-sdk.test.mjs
 import { test } from 'node:test';
@@ -238,30 +241,97 @@ test('Ctrl+Enter on Approve sends Approve; elsewhere in the chat it asks for a d
   assert.equal(v.status.textContent, 'Choose a decision.');
 });
 
-test('after a send is answered the chat holds its buttons for the landing window', () => {
+// ---- ONE PRESS SETTLES (render.go decided) --------------------------------
+// press is a press of a submit button as the browser makes it: the form's
+// submit event with the button as its submitter. tap is a person's own click
+// (the SDK's Change takes only a trusted one).
+const press = (w, btn) => w.doc.dispatch('submit', { target: btn.closest('form'), submitter: btn, preventDefault() {} });
+const tap = (w, el) => w.doc.dispatch('click', { isTrusted: true, _target: el, preventDefault() {} });
+const decisionButtons = (sec) => sec.querySelectorAll('button').filter((b) => !b.hasAttribute('data-muster-change'));
+
+test('one press settles the chat: the decision reads Sending… while it is sent, then Sent, its buttons hidden and held, a Change in their place', () => {
   const w = world();
-  w.doc.dispatch('submit', { target: w.approve.closest('form'), submitter: w.approve, preventDefault() {} });
+  const change = w.sec.querySelector('[data-muster-change]');
+  assert.ok(change && change.hidden, 'CONTROL: the Change button is drawn, hidden');
+  press(w, w.approve);
   const [m] = w.submits();
   assert.deepEqual(m.data, { decision: 'approve' });
-  assert.ok(w.buttons().length === 4 && w.buttons().every((b) => b.disabled), 'the buttons were not held while sending');
+  assert.equal(w.approve.textContent, 'Sending…', 'the pressed decision does not say it is sending');
+  assert.equal(w.approve.getAttribute('aria-busy'), 'true');
+  assert.ok(decisionButtons(w.sec).every((b) => b.disabled), 'the buttons were not held while sending');
   w.answer(m.id);
+  assert.equal(w.approve.textContent, 'Approve', "the decision's own words did not come back");
+  assert.equal(w.approve.getAttribute('aria-busy'), null);
   assert.equal(w.status.textContent, 'Sent: Approve.');
+  assert.match(w.status.className, /\bmp-sent\b/);
   assert.equal(w.sec.getAttribute('data-muster-decided'), 'approve');
-  assert.ok(w.buttons().every((b) => b.disabled), 'a button came back as soon as the send was answered');
-  w.advance(499);
-  assert.ok(w.buttons().every((b) => b.disabled), 'a button came back before the landing window ended');
-  w.advance(1);
-  assert.ok(w.buttons().every((b) => !b.disabled), 'the buttons did not come back after the landing window');
+  assert.equal(w.sec.querySelector('.mp-buttons').hidden, true, 'the decision buttons are still shown');
+  assert.equal(change.hidden, false, 'no Change in their place');
+  assert.equal(change.disabled, false);
+  w.advance(60_000);
+  assert.ok(decisionButtons(w.sec).every((b) => b.disabled), 'a decision button came back on its own');
+  assert.equal(w.sec.querySelector('.mp-buttons').hidden, true, 'the buttons came back on their own');
 });
 
-test('a refused send gives the buttons back at once (control)', () => {
+test('a repeat press of the settled decision, seconds later, sends nothing (by press and by Ctrl+Enter)', () => {
   const w = world();
-  w.doc.dispatch('submit', { target: w.dontReply.closest('form'), submitter: w.dontReply, preventDefault() {} });
+  press(w, w.approve);
+  w.answer(w.submits()[0].id);
+  for (const ms of [2000, 3000, 8000]) {
+    w.advance(ms);
+    press(w, w.approve);
+    w.ctrlEnter(w.approve);
+  }
+  press(w, w.dontReply);
+  assert.equal(w.submits().length, 1, 'a settled chat sent again');
+  assert.equal(w.status.textContent, 'Sent: Approve.', 'the Sent line was overwritten');
+});
+
+test('Change gives the buttons back, and the next press records another response', () => {
+  const w = world();
+  press(w, w.approve);
+  w.answer(w.submits()[0].id);
+  const change = w.sec.querySelector('[data-muster-change]');
+  tap(w, change);
+  assert.equal(w.sec.getAttribute('data-muster-decided'), null);
+  assert.equal(w.sec.querySelector('.mp-buttons').hidden, false);
+  assert.equal(change.hidden, true);
+  assert.ok(decisionButtons(w.sec).every((b) => !b.disabled), 'Change did not give the buttons back');
+  assert.ok(w.doc.active === w.approve, 'the first decision did not take the keyboard');
+  press(w, w.dontReply);
+  assert.deepEqual(w.submits().map((m) => m.data), [{ decision: 'approve' }, { decision: 'dont_reply' }]);
+  w.answer(w.submits()[1].id);
+  assert.equal(w.status.textContent, "Sent: Don't reply.");
+  assert.equal(w.sec.getAttribute('data-muster-decided'), 'dont_reply');
+});
+
+test('a refused send gives the buttons and their words back at once, and says why (control)', () => {
+  const w = world();
+  press(w, w.dontReply);
   const [m] = w.submits();
   assert.deepEqual(m.data, { decision: 'dont_reply' });
+  assert.equal(w.dontReply.textContent, 'Sending…');
   w.answer(m.id, false);
-  assert.ok(w.buttons().every((b) => !b.disabled), 'a refused send held the buttons');
+  assert.ok(decisionButtons(w.sec).every((b) => !b.disabled), 'a refused send held the buttons');
+  assert.equal(w.dontReply.textContent, "Don't reply");
   assert.equal(w.sec.getAttribute('data-muster-decided'), null);
+  assert.equal(w.sec.querySelector('[data-muster-change]').hidden, true);
+  assert.match(w.status.className, /\bmp-bad\b/);
+  press(w, w.dontReply);
+  assert.equal(w.submits().length, 2, 'a refused send blocked the retry');
+});
+
+test('a feedback sent settles too: the note folds, Sent names Feedback', () => {
+  const w = world();
+  w.toggle.click();
+  w.note.value = 'Say the price first.';
+  press(w, w.send);
+  assert.equal(w.send.textContent, 'Send', "the note's Send is not relabelled (a field mic owns its label)");
+  w.answer(w.submits()[0].id);
+  assert.equal(w.status.textContent, 'Sent: Feedback.');
+  assert.equal(w.sec.querySelector('.mp-chat-feedback').hidden, true);
+  press(w, w.send);
+  assert.equal(w.submits().length, 1);
 });
 
 // ---- TRANSCRIBE & SEND (internal/pages field_dictate.go micSend) ----------
@@ -397,4 +467,22 @@ test("an approval's comment has no one send button: Approve and Decline keep the
   w.press(approve);
   assert.deepEqual(w.submits().map((m) => m.data), [{ decision: 'approve' }], 'Approve did not send as ever');
   assert.equal(w.toggles(), 1, 'Approve stopped the recording');
+});
+
+test('an approval settles on one press too: Sent, Change, and a repeat press sends nothing', () => {
+  const w = micWorld();
+  const ship = w.sec('ship');
+  const approve = ship.querySelector('button[value="approve"]');
+  w.press(approve);
+  assert.equal(approve.textContent, 'Sending…');
+  w.answer(w.submits()[0].id);
+  assert.equal(ship.querySelector('[data-muster-status]').textContent, 'Sent: Approve.');
+  assert.equal(ship.getAttribute('data-muster-decided'), 'approve');
+  assert.equal(ship.querySelector('.mp-buttons').hidden, true);
+  w.advance(10_000);
+  w.press(approve);
+  assert.equal(w.submits().length, 1, 'a settled approval sent again');
+  w.tap(ship.querySelector('[data-muster-change]'));
+  w.press(ship.querySelector('button[value="decline"]'));
+  assert.deepEqual(w.submits().map((m) => m.data), [{ decision: 'approve' }, { decision: 'decline' }]);
 });
