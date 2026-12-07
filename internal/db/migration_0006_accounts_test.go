@@ -229,6 +229,9 @@ var wantForeignKeys = []string{
 	"cc_account_failovers|cc_account_failovers_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"cc_account_marks|cc_account_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"api_tokens|api_tokens_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id)",
+	// 0219: the mirror token that requested a phone-approved key (revoking it
+	// revokes the key; a deleted token leaves the key, already revoked, unlinked).
+	"api_tokens|api_tokens_approved_mirror_token_id_fkey|FOREIGN KEY (approved_mirror_token_id) REFERENCES mirror_tokens(id) ON DELETE SET NULL",
 	"audit_log|audit_log_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id)",
 	"chat_messages|chat_messages_agent_owner_fkey|FOREIGN KEY (agent_id, owner_id) REFERENCES agents(id, owner_id) ON DELETE CASCADE",
 	"chat_messages|chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

@@ -345,6 +345,9 @@ type Server struct {
 	stepUpCards stepUpCardWeb
 	// passkeyEnrol is the enrolment gate's tickets (passkey_enrol.go).
 	passkeyEnrol passkeyEnrolState
+	// tokenRequests are the machines' open requests for a narrow key, each
+	// waiting for its owner's card or its one collect (token_request.go).
+	tokenRequests tokenRequests
 	// passkeyMeta serialises each account's read-modify-write of its passkey
 	// records (passkeyMetaKey is ONE app_metadata value: two writers each
 	// reading the map and writing it back lose one's change). In process:
@@ -999,6 +1002,9 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerAppearanceRoutes(mux)
 	// Personal API tokens (accounts PR 6): /api/whoami, /api/tokens, /account/tokens.
 	s.registerAPITokenRoutes(mux)
+	// A narrow key a machine requests and its owner approves on their phone
+	// (token_request.go): a mirror host token's own door.
+	s.registerTokenRequestRoutes(mux)
 	// The machine job API (jobs.go): the service tier only.
 	s.registerJobRoutes(mux)
 	// Claude account utilization (cc_usage.go): the service tier or an

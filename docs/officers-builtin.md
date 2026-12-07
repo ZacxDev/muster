@@ -1080,6 +1080,22 @@ exactly these three commands' routes, on your own tasks, and nothing else
 ([auth.md](auth.md)). A full-access key works too, but reaches every route
 you can.
 
+**Or let the session ask for the key, and approve it on your phone.** On a
+machine muster mirrors, the session runs
+
+```sh
+muster token request --scope task-delivery --wait --save-env ~/.config/muster/delivery.env
+set -a; . ~/.config/muster/delivery.env; set +a   # MUSTER_TOKEN for the commands above
+```
+
+with the machine's own mirror token. Your phone gets a card, *Allow a task
+delivery key?* ("&lt;machine&gt; asks for a key that can only add files, comments
+and status to your tasks. Allow?"); Confirm it, and the session collects one
+task-delivery key, once, within ten minutes. No browser and no full-access key
+are involved, and nothing else can be requested this way
+([auth.md](auth.md#a-narrow-key-approved-on-your-phone),
+[cli.md](cli.md#a-narrow-key-approved-on-your-phone)).
+
 ##### Approving an officer's task from the phone
 
 The approval card of **any** task a built-in officer
