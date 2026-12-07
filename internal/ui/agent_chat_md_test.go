@@ -223,6 +223,10 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 		".innerHTML = html.trim()",
 		// A sent message's echo.
 		".innerHTML = msg.html",
+		// A sent message's attachments, in its pending bubble: the server's
+		// own chip markup for each (POST /uploads answers it as "chip",
+		// ui.AttachmentChipHTML), never the file's name or link.
+		".innerHTML = chips.join('')",
 	}
 	if strings.Join(gotSinks, "\n") != strings.Join(wantSinks, "\n") {
 		t.Errorf("agentChatScript's HTML sinks changed:\n got:\n  %s\nwant:\n  %s",
