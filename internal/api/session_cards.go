@@ -32,7 +32,8 @@ import (
 // a session's id (fleet_list, focus_search, sessions_overview): how to name
 // one to the owner. The system prompt says the same (agentspec chiefLiveReads).
 const sessionCardToolNote = " To name a session to your owner, write [[session:<its id>]]: muster draws it as a card " +
-	"they tap to open it. Never write its where, tmux address or id bare."
+	"they tap to open it. Never write its where, tmux address or id bare. In a fleet report, put each session " +
+	"on a line or list item of its own, optionally followed by \" — \" and what it is doing."
 
 // chatMentionIndex is mentionIndex for an agent's chat: the chief's replies
 // draw session and ask cards (withChiefCards); other agents' replies link

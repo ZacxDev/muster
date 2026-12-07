@@ -32,6 +32,7 @@ func TestASessionMarkerDrawsTheOwnersCard(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-session-card="busy"`,
+		`data-session-card-form="inline"`,
 		`data-session-status="busy"`,
 		`<span data-session-card-title="" class="min-w-0 truncate font-medium">Billing migration</span>`,
 		`>studio-mac</span>`,
@@ -120,7 +121,7 @@ func TestCardsAreTheChiefsOnly(t *testing.T) {
 func TestACardsStatusDotSaysEachStatus(t *testing.T) {
 	seen := map[string]bool{}
 	for st, want := range map[string]string{SessionCardBusy: "busy", SessionCardIdle: "idle", SessionCardWaiting: "waiting", "weird": "idle"} {
-		inline, _ := sessionCardHTML(SessionCard{Title: "T", Href: "/x", Status: st}, "sc-t")
+		inline, _ := sessionCardHTML(SessionCard{Title: "T", Href: "/x", Status: st}, "sc-t", SessionCardInline)
 		if !strings.Contains(inline, `data-session-status="`+want+`"`) {
 			t.Errorf("%s: no %s dot: %s", st, want, inline)
 		}

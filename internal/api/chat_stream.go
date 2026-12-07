@@ -71,6 +71,7 @@ type wsChatStream struct {
 	mu    sync.Mutex
 	text  strings.Builder // the current bubble's text
 	sent  time.Time       // when its html was last sent
+	html  string          // the html last sent
 	owed  bool            // text arrived since then
 	timer *time.Timer
 }
@@ -97,10 +98,15 @@ func (w *wsChatStream) delta(s string) {
 	w.sendHTMLLocked(s)
 }
 
-// sendHTMLLocked sends content with the bubble's whole text rendered.
+// sendHTMLLocked sends content with the bubble's whole text so far rendered.
 func (w *wsChatStream) sendHTMLLocked(content string) {
-	w.write(map[string]any{"type": "delta", "content": content, "html": ui.ChatStreamHTML("assistant", w.text.String(), w.mentions)})
-	w.sent, w.owed = time.Now(), false
+	w.sendLocked(content, ui.ChatStreamHTML("assistant", w.text.String(), w.mentions))
+}
+
+// sendLocked sends content and html, the bubble's whole text rendered.
+func (w *wsChatStream) sendLocked(content, html string) {
+	w.write(map[string]any{"type": "delta", "content": content, "html": html})
+	w.sent, w.html, w.owed = time.Now(), html, false
 	if w.timer != nil {
 		w.timer.Stop()
 		w.timer = nil
@@ -124,11 +130,22 @@ func (w *wsChatStream) flushLocked() {
 	}
 }
 
-// endBubbleLocked finishes the current bubble: its owed html, then a fresh one.
+// endBubbleLocked finishes the current bubble: its html as a FINISHED text
+// (ui.ChatStreamEndHTML — its last line drawn as closed, so a session card
+// alone on it becomes the block card it stayed a pill for while it streamed)
+// when that is owed or differs from what was sent, then a fresh one.
 func (w *wsChatStream) endBubbleLocked() {
-	w.flushLocked()
+	if w.text.Len() > 0 || w.owed {
+		if html := ui.ChatStreamEndHTML("assistant", w.text.String(), w.mentions); w.owed || html != w.html {
+			w.sendLocked("", html)
+		}
+	}
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
 	w.text.Reset()
-	w.sent = time.Time{}
+	w.sent, w.html, w.owed = time.Time{}, "", false
 }
 
 // event writes a non-text message, ending the current bubble first when the
