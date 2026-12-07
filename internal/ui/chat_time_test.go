@@ -89,8 +89,8 @@ func TestNoTimeDrawsNoLabel(t *testing.T) {
 // The labels as the server draws them, by side, for a message at
 // 2000-06-15 11:57 read at 12:00 (3m) and one at 10:00 (2h).
 const (
-	wantUserTime3m      = `<time data-chat-time="" datetime="2000-06-15T11:57:00Z" title="15 Jun 2000, 11:57 am UTC" class="-mt-2 px-1 text-[11px] leading-4 tabular-nums text-muted self-end">3m ago</time>`
-	wantAssistantTime2h = `<time data-chat-time="" datetime="2000-06-15T10:00:00Z" title="15 Jun 2000, 10:00 am UTC" class="-mt-2 px-1 text-[11px] leading-4 tabular-nums text-muted self-start">2h ago</time>`
+	wantUserTime3m      = `<time data-chat-time="" datetime="2000-06-15T11:57:00Z" title="15 Jun 2000, 11:57 am UTC" class="-mt-2 w-[12ch] shrink-0 overflow-visible whitespace-nowrap px-1 text-[11px] leading-4 tabular-nums text-muted [&amp;[data-chat-time-abs]]:w-auto self-end text-right">3m ago</time>`
+	wantAssistantTime2h = `<time data-chat-time="" datetime="2000-06-15T10:00:00Z" title="15 Jun 2000, 10:00 am UTC" class="-mt-2 w-[12ch] shrink-0 overflow-visible whitespace-nowrap px-1 text-[11px] leading-4 tabular-nums text-muted [&amp;[data-chat-time-abs]]:w-auto self-start text-left">2h ago</time>`
 )
 
 // TestTheChatLogDrawsEachMessagesTime: the server-rendered history (the agent

@@ -100,10 +100,25 @@ test('the labels move with the clock, with no reload', async ({ page }) => {
   const asked = timeAfter(page, 'user');
   await expect(asked).toHaveText('3m ago');
   await page.evaluate(() => ((window as unknown as { __sameDoc: number }).__sameDoc = 1));
+  // Every layout shift from here on, with what moved.
+  await page.evaluate(() => {
+    const w = window as unknown as { __shifts: string[] };
+    w.__shifts = [];
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries() as unknown as { value: number; sources?: { node?: Node }[] }[]) {
+        w.__shifts.push(`${e.value.toFixed(5)}:${(e.sources || []).map((s) => (s.node && (s.node as Element).tagName) || '?').join(',')}`);
+      }
+    }).observe({ type: 'layout-shift' });
+  });
   // 31 minutes on: the page's ticker (every 30 s) redraws every label.
   await page.clock.fastForward('31:00');
   await expect(asked).toHaveText('34m ago');
   await expect(timeAfter(page, 'assistant')).toHaveText('33m ago');
+  // A redraw to a longer text moves nothing (the label's box is fixed).
+  // REGRESSION TEST: "3m ago" → "34m ago" moved the right-aligned label's
+  // left edge — a layout shift on every tick.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await page.evaluate(() => (window as unknown as { __shifts: string[] }).__shifts), 'no layout shift from the redraw').toEqual([]);
   // And a day on.
   await page.clock.fastForward('24:00:00');
   await expect(asked).toHaveText('1d ago');

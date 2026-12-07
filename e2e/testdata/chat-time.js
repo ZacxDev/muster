@@ -50,7 +50,7 @@
     var t = document.createElement('time');
     t.setAttribute('data-chat-time', '');
     t.setAttribute('datetime', new Date(ms).toISOString());
-    t.className = role === 'user' ? '-mt-2 px-1 text-[11px] leading-4 tabular-nums text-muted self-end' : '-mt-2 px-1 text-[11px] leading-4 tabular-nums text-muted self-start';
+    t.className = role === 'user' ? '-mt-2 w-[12ch] shrink-0 overflow-visible whitespace-nowrap px-1 text-[11px] leading-4 tabular-nums text-muted [&[data-chat-time-abs]]:w-auto self-end text-right' : '-mt-2 w-[12ch] shrink-0 overflow-visible whitespace-nowrap px-1 text-[11px] leading-4 tabular-nums text-muted [&[data-chat-time-abs]]:w-auto self-start text-left';
     one(t, Date.now());
     return t;
   }

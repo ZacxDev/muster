@@ -48,10 +48,20 @@ const chatTimeTickMS = 30000
 
 // The label's classes, by the side its bubble is on. -mt-2 tucks it under
 // its bubble across the log's gap-3.
+//
+// 🔴 ITS BOX NEVER CHANGES SIZE WHEN ITS TEXT DOES, so a redraw ("now" → "1m
+// ago", the server's UTC date → the reader's) moves nothing: a FIXED width
+// (w-[12ch], room for the longest label, "31 Dec 1999") and one fixed line
+// (leading-4, nowrap), the text aligned inside it to its bubble's side. A box
+// sized by its text, at the right edge, moved its left edge with every new
+// width: a layout shift on every tick (cls-long-transcript.spec caught one).
+// The text node itself is replaced on a redraw, never moved. A tapped label
+// (its date and time in words, chatTimeAbsAttr) widens to its text: that
+// one follows the reader's own tap.
 const (
-	chatTimeClass      = "-mt-2 px-1 text-[11px] leading-4 tabular-nums text-muted "
-	chatTimeClassMine  = chatTimeClass + "self-end"
-	chatTimeClassTheir = chatTimeClass + "self-start"
+	chatTimeClass      = "-mt-2 w-[12ch] shrink-0 overflow-visible whitespace-nowrap px-1 text-[11px] leading-4 tabular-nums text-muted [&[data-chat-time-abs]]:w-auto "
+	chatTimeClassMine  = chatTimeClass + "self-end text-right"
+	chatTimeClassTheir = chatTimeClass + "self-start text-left"
 )
 
 // chatMonths are the ladder's month names (time's own, which the script
