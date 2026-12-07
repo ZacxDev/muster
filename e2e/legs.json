@@ -153,11 +153,13 @@
     "tests/waiting-composer.spec.ts": 7.8,
     "tests/pages-review.spec.ts": 30.0,
     "tests/session-place-name.spec.ts": 20.0,
+    "tests/chat-keyboard-bar.spec.ts": 40.0,
     "tests/chat-queued-preview.spec.ts": 15.0,
     "tests/chat-search.spec.ts": 30.0,
     "tests/pages-chat.spec.ts": 25.0,
     "tests/pages-display-blocks.spec.ts": 25.0,
     "tests/pages-fleet-blocks.spec.ts": 25.0,
+    "tests/chief-chat-attach.spec.ts": 30.0,
     "tests/sidebar-tabs.spec.ts": 95.0
   },
   "legs": {
@@ -212,6 +214,8 @@
       "tests/badge.spec.ts",
       "tests/board-first-paint.spec.ts",
       "tests/byo-credentials.spec.ts",
+      "tests/chat-keyboard-bar.spec.ts",
+      "tests/chief-chat-attach.spec.ts",
       "tests/chief-fold-in.spec.ts",
       "tests/chief-succession.spec.ts",
       "tests/composer-menu.spec.ts",

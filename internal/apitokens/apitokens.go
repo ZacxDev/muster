@@ -85,6 +85,19 @@ const (
 	ScopeTaskDelivery = "task-delivery"
 )
 
+// PhoneApprovable reports whether a key of scope may be minted by a machine's
+// REQUEST approved on the owner's phone (internal/api token_request.go)
+// rather than in the browser. 🔴 THE ONE ALLOWLIST: the request route refuses
+// any other scope before it files a card, and CreateApproved refuses it again
+// before it inserts, both through this function. Today it is task-delivery
+// alone; a full-access key is never minted this way, and neither is any scope
+// not named here (an allowlist: a scope added later is refused until someone
+// writes it in). The database's api_tokens_approved_scope CHECK (0219) is the
+// wall behind it.
+func PhoneApprovable(scope string) bool {
+	return scope == ScopeTaskDelivery
+}
+
 // MaxNameLen bounds a token's label, in characters.
 const MaxNameLen = 100
 
@@ -111,6 +124,12 @@ var (
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
+	// ErrNotPhoneApprovable: a phone-approved mint named a scope
+	// PhoneApprovable does not allow (a full-access key included).
+	ErrNotPhoneApprovable = errors.New("apitokens: that scope cannot be approved on a phone; mint it in the browser")
+	// ErrMachineRevoked: the mirror token that requested a phone-approved key
+	// is revoked (or not the owner's), so the key is not minted.
+	ErrMachineRevoked = errors.New("apitokens: the machine that requested this key has been revoked")
 )
 
 // Token is one token's record. It never carries the token or its hash.
@@ -126,7 +145,23 @@ type Token struct {
 	// a token minted before 0068 is ScopeFull. Which routes a scope reaches is
 	// decided at the door (internal/api.admitAPIToken), not here.
 	Scope string `json:"scope"`
+	// ApprovedFor is the machine (mirror host) the key was minted for when that
+	// machine requested it and the owner approved it on their phone (migration
+	// 0219, CreateApproved); "" for a key minted in the browser.
+	ApprovedFor string `json:"approvedFor,omitempty"`
+	// ApprovedVia is how the owner approved it: ApprovedViaPhone or
+	// ApprovedViaPasskey; "" for a key minted in the browser.
+	ApprovedVia string `json:"approvedVia,omitempty"`
+	// RevokedWithMachine: the key was revoked because the mirror token that
+	// requested it was (migration 0219's trigger).
+	RevokedWithMachine bool `json:"revokedWithMachine,omitempty"`
 }
+
+// How an approved key's card was confirmed (api_tokens.approved_via).
+const (
+	ApprovedViaPhone   = "phone"
+	ApprovedViaPasskey = "passkey"
+)
 
 // Revoked reports whether the token is revoked.
 func (t Token) Revoked() bool { return t.RevokedAt != nil }
@@ -197,11 +232,13 @@ func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool, now: time.
 
 var _ Store = (*PGStore)(nil)
 
-const cols = `id, user_id, name, created_at, last_used_at, revoked_at, scope`
+const cols = `id, user_id, name, created_at, last_used_at, revoked_at, scope, coalesce(approved_for, ''),
+	coalesce(approved_via, ''), revoked_with_machine`
 
 func scan(row pgx.Row) (Token, error) {
 	var t Token
-	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope)
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor,
+		&t.ApprovedVia, &t.RevokedWithMachine)
 	return t, err
 }
 
@@ -224,10 +261,10 @@ func (s *PGStore) Authenticate(ctx context.Context, token string) (Token, error)
 	var t Token
 	var disabled bool
 	err := s.pool.QueryRow(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.revoked_at, t.scope,
-			u.disabled_at IS NOT NULL
+			coalesce(t.approved_for, ''), coalesce(t.approved_via, ''), t.revoked_with_machine, u.disabled_at IS NOT NULL
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND u.id IN (`+users.PersonIDs+`)`, Hash(token)).
-		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &disabled)
+		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor, &t.ApprovedVia, &t.RevokedWithMachine, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Token{}, ErrBadToken
 	}
@@ -350,6 +387,119 @@ func (s *PGStore) Create(ctx context.Context, name string, sessionIssuedAt int64
 			return err
 		}
 		return audit(ctx, tx, p, "api_token.create", t.ID, map[string]any{"name": t.Name, "scope": t.Scope})
+	})
+	if err != nil {
+		return "", Token{}, err
+	}
+	return tok, t, nil
+}
+
+// ApprovedMint is one key a machine requested and its owner approved on their
+// phone (internal/api token_request.go): what CreateApproved mints.
+type ApprovedMint struct {
+	// Name is the key's label (CleanName).
+	Name string
+	// Scope must be PhoneApprovable.
+	Scope string
+	// For is the machine the key is for: its mirror host name, stored as
+	// api_tokens.approved_for and shown on the access keys page.
+	For string
+	// MirrorToken is the id of the mirror token that requested it: revoking
+	// that token revokes the key (migration 0219's trigger). It must be live
+	// and the owner's when the key is minted.
+	MirrorToken int64
+	// Via is how the owner approved it: ApprovedViaPhone or ApprovedViaPasskey.
+	Via string
+	// Request is the request's id, written on the audit rows.
+	Request int64
+	// ApprovedAt is when the owner confirmed it: an approval at or before the
+	// owner's session cutoff (a Sign out everywhere, a password reset since)
+	// is refused ErrSessionEnded.
+	ApprovedAt time.Time
+}
+
+// ApprovedMinter is the store's mint of a phone-approved key. It is not part
+// of Store: only internal/api's collect route calls it.
+type ApprovedMinter interface {
+	CreateApproved(ctx context.Context, m ApprovedMint) (string, Token, error)
+}
+
+var _ ApprovedMinter = (*PGStore)(nil)
+
+// RequestObject is the audit_log `object` a key request's rows carry.
+func RequestObject(id int64) string { return "api_token_request:" + strconv.FormatInt(id, 10) }
+
+// CreateApproved mints the key m describes for ctx's user — the moment its
+// requester collects it — and returns it ONCE. Only its sha256 is stored, as
+// for every key. The token row, its "created" audit row and the request's
+// "collected" row are one transaction.
+//
+// 🔴 THE SCOPE IS CHECKED AGAIN HERE (PhoneApprovable), whatever the caller
+// checked: a full-access key is never minted by this path. Then the same
+// lock and the same refusals as Create: a disabled owner (ErrUserDisabled),
+// and an approval at or before the owner's session cutoff (ErrSessionEnded) —
+// a Sign out everywhere after the Confirm ends what it approved.
+func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, Token, error) {
+	p, err := user(ctx)
+	if err != nil {
+		return "", Token{}, err
+	}
+	if !PhoneApprovable(m.Scope) {
+		return "", Token{}, ErrNotPhoneApprovable
+	}
+	name, err := CleanName(m.Name)
+	if err != nil {
+		return "", Token{}, err
+	}
+	host := strings.TrimSpace(m.For)
+	if host == "" || m.ApprovedAt.IsZero() || m.MirrorToken <= 0 || (m.Via != ApprovedViaPhone && m.Via != ApprovedViaPasskey) {
+		return "", Token{}, errors.New("apitokens: an approved key names its machine, its mirror token, how and when it was approved")
+	}
+	tok, err := New()
+	if err != nil {
+		return "", Token{}, err
+	}
+	var t Token
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := users.LockCredentialsTx(ctx, tx, p.UserID); err != nil {
+			return err
+		}
+		var disabled bool
+		var cutoff *time.Time
+		if err := tx.QueryRow(ctx, `SELECT disabled_at IS NOT NULL, sessions_not_before FROM users WHERE id = $1`,
+			p.UserID).Scan(&disabled, &cutoff); err != nil {
+			return err
+		}
+		if disabled {
+			return ErrUserDisabled
+		}
+		if cutoff != nil && m.ApprovedAt.Unix() <= cutoff.Unix() {
+			// The session tier's own rule: at or before the cutoff's second.
+			return ErrSessionEnded
+		}
+		// 🔴 THE REQUESTING MIRROR TOKEN, LIVE, AND HELD (FOR SHARE) until this
+		// commits: a revoke racing the mint waits for it, and its trigger then
+		// revokes this key too; a token revoked first mints nothing.
+		var held int64
+		err := tx.QueryRow(ctx, `SELECT id FROM mirror_tokens WHERE id = $1 AND owner_id = $2 AND revoked_at IS NULL
+			FOR SHARE`, m.MirrorToken, p.UserID).Scan(&held)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMachineRevoked
+		}
+		if err != nil {
+			return err
+		}
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope, approved_for, approved_via, approved_mirror_token_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+cols, p.UserID, name, Hash(tok), m.Scope, host, m.Via, m.MirrorToken))
+		if err != nil {
+			return err
+		}
+		if err := audit(ctx, tx, p, "api_token.create", t.ID, map[string]any{"name": t.Name, "scope": t.Scope,
+			"approved_for": host, "request": m.Request}); err != nil {
+			return err
+		}
+		return users.AuditTx(ctx, tx, users.Actor{UserID: p.UserID, Via: p.Via}, "api_token_request.collected",
+			RequestObject(m.Request), map[string]any{"token": t.ID, "host": host, "scope": t.Scope})
 	})
 	if err != nil {
 		return "", Token{}, err

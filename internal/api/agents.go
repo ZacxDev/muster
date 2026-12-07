@@ -1677,6 +1677,8 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	if s.isChiefAgent(ctx, a) {
 		view.ChiefChat = s.chiefChatBarFor(ctx, a, active)
 		view.ChiefChat.SessionsFailed = listErr != nil
+		// Its paperclip: the owner's only (chief_attach.go).
+		view.Upload, view.UploadOff = s.chiefAttach(ctx, a)
 		// The side chat route's answer lands here asking for the cursor in
 		// the message box (answerSideChatOpened).
 		view.FocusComposer = r.URL.Query().Get(ui.ComposerFocusParam) == "1"
@@ -2310,11 +2312,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 // wsTurnError is the socket's message for a turn that failed. A message that
 // waited out the turn in flight and was never sent (chat_busy.go) says so in
 // words, marked `unsent` and carrying the text, so the page shows it as a notice
-// rather than an "[error]" and gives the text back to the composer.
+// rather than an "[error]" and gives the text back to the composer — without
+// its attachment lines (ui.WithoutAttachmentLines): the box never shows a
+// signed link, and the files are attached again.
 func wsTurnError(err error, text string) map[string]any {
 	var busy *chatBusyError
 	if errors.As(err, &busy) {
-		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": text}
+		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
 	}
 	return map[string]any{"type": "error", "content": err.Error()}
 }
