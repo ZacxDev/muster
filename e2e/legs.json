@@ -242,6 +242,7 @@
       "tests/session-routing.spec.ts",
       "tests/session-tags.spec.ts",
       "tests/session-wake.spec.ts",
+      "tests/sidebar-edge-swipe.spec.ts",
       "tests/suggested-replies.spec.ts",
       "tests/sw.spec.ts",
       "tests/tail-clamp.spec.ts",
