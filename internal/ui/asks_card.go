@@ -48,6 +48,12 @@ const (
 	AsksSwipeAreaClass = "flex min-h-[60dvh] min-w-0 flex-col"
 	// AsksFeedClass is a tab's feed: the <ul> of cards.
 	AsksFeedClass = "asks-feed flex flex-col gap-2"
+	// AsksFeedGridClass is the Asks page's own feeds: the same feed, its cards
+	// flowing into columns as the page widens (the card grid's steps,
+	// NavCardGridClass) — one on a phone or tablet, up to four on an
+	// ultrawide. A feed of one card inside another card (the morning report's)
+	// keeps AsksFeedClass.
+	AsksFeedGridClass = "asks-feed grid min-w-0 items-start gap-2 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4"
 	// AsksFeedCardClass is one card (an <li>). data-expanded drives the more
 	// region and the clamp (input.css).
 	AsksFeedCardClass = "asks-card relative flex min-w-0 flex-col gap-1.5 rounded-2xl bg-s1 p-3 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus data-[expanded=true]:ring-edge"

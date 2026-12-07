@@ -367,6 +367,44 @@ and a screen reader hears *Copied Ask #859* (a polite live region). It is a
 real button named *Copy Ask #859*, keeps that name while it says Copied, and
 never expands its card. Without JavaScript it is plain text.
 
+### Asks the chief names
+
+When the chief names one of your asks in its chat it writes a marker, and the
+chat draws the ask as a compact card:
+
+| Marker | Names |
+|---|---|
+| `[[ask:<id>]]` | the ask by its id (`attention_list`'s `ask_id`, the **Ask #** on its card) |
+| `[[attention:ask-<id>]]` | the same ask by its Attention key (`attention_list`'s `key`) |
+
+The card shows the ask's question (its first line; a step-up card's title),
+who asked as the card's head here names them, how long ago, and its state in
+words: **open**, **answered**, **expired** or **cancelled**. A tap opens the
+ask on this view (`/attention/open/ask-<id>`, which resolves when tapped: an
+open ask's own page, otherwise its card here). The card and each option are
+44 px tall and wrap on a phone.
+
+The marker is resolved on the server against YOUR OWN asks only. Anything else
+— another person's ask, a team's, a question a session put to the chief, an
+id that does not exist, a malformed id, an Attention key that is not an ask's
+(a waiting window's `session-…`, a draft's) — is drawn as the words "an ask",
+the same words whatever the reason, so the chat never says whether such an ask
+exists. Session and ask markers follow one rule: alone in a code span a
+marker is still a card; inside longer code or a fenced block it stays as
+written.
+
+**Answering from the card.** Only a plain open question draws its options as
+buttons on the card: an agent's or a session's ask, with options, one pick.
+A press posts that option to this view's own route,
+`POST /attention/asks/{id}/answer`, with every check an answer here has
+(signed in, same origin, your own ask, still open); the first press turns the
+card's buttons off and, once accepted, the card says **answered** and offers
+nothing more. A second press — or a second post — is refused, so the asker
+gets one answer. Everything else is a card that only OPENS the ask, never acts
+in place: a step-up confirmation card (a content-set approval is one), a
+chief's proposal or dispatch approval, a task's ask, a multi-select ask, a
+notice, and any ask that is not open.
+
 ### Searching your asks
 
 (From any page, the search box behind the magnifier or `/` finds an ask too,

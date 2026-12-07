@@ -397,6 +397,16 @@ func (s *Server) handleAccountTokenRevoke(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, accountTokensPath, http.StatusSeeOther)
 }
 
+// TokenApprovedForText is how the access keys page says a key was minted for
+// a machine's request: approved on the owner's phone, or with their passkey
+// on the card in muster.
+func TokenApprovedForText(t apitokens.Token) string {
+	if t.ApprovedVia == apitokens.ApprovedViaPasskey {
+		return "Approved with your passkey for " + t.ApprovedFor
+	}
+	return "Approved on your phone for " + t.ApprovedFor
+}
+
 // The scopes as the token page names them.
 const (
 	scopeLabelFull         = "Full access"
@@ -520,7 +530,16 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 <span class="break-all text-sm font-semibold text-fg">` + html.EscapeString(name) + `</span>
 <span class="text-xs text-fg2" data-token-scope="` + html.EscapeString(t.Scope) + `">` + scope + ` · ` + ui.PlainWhenHTML("made ", t.CreatedAt, now) + ` · ` + used + `</span>
 `)
-		if t.Revoked() {
+		if t.ApprovedFor != "" {
+			// How it was minted: a machine asked and the owner approved it on
+			// their phone (token_request.go), not this page.
+			b.WriteString(`<span class="text-xs text-fg2" data-token-approved-for="` + html.EscapeString(t.ApprovedFor) + `">` +
+				html.EscapeString(TokenApprovedForText(t)) + `</span>
+`)
+		}
+		if t.Revoked() && t.RevokedWithMachine {
+			b.WriteString(`<span class="text-xs font-semibold text-fg2" data-token-revoked-with-machine>revoked with ` + html.EscapeString(t.ApprovedFor) + `</span>`)
+		} else if t.Revoked() {
 			b.WriteString(`<span class="text-xs font-semibold text-fg2">revoked</span>`)
 		} else {
 			b.WriteString(`<form method="POST" action="` + accountTokensPath + `/` + strconv.FormatInt(t.ID, 10) + `/revoke">
@@ -532,5 +551,5 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 <a href="` + accountPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a>
 </section>`)
 	b.WriteString(s.stepUpFormsHTML(r, AccessKeyStepUpWhy()))
-	s.writeNavDocument(w, r, code, AccessKeysTitle, ui.NavAccount, true, b.String())
+	s.writeNavDocument(w, r, code, AccessKeysTitle, ui.NavAccount, true, navCards(b.String(), ""))
 }

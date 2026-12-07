@@ -143,6 +143,10 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 			return why
 		}
 		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
+	case v.SpawnReady != nil && !v.SpawnReady.Chief && v.SpawnReady.ChiefNoMCP:
+		// It would, but its MCP endpoint is not up: it refuses the chief's
+		// spawn without it.
+		return hostChiefNoMCP
 	case v.SpawnReady == nil || !v.SpawnReady.Chief:
 		// 🔴 A HOST THAT DOES NOT SAY IT STARTS THE CHIEF IS NOT OFFERED: an
 		// older muster-mirror refuses the chief's spawn preface, and choosing
@@ -155,6 +159,10 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 // hostChiefOldMirror is why a host whose muster-mirror does not advertise
 // the chief spawn kind (mirror.SpawnReadiness.Chief) is not offered.
 const hostChiefOldMirror = "its muster-mirror predates the chief on a host: update muster on this machine"
+
+// hostChiefNoMCP is why a host whose muster-mirror would start the chief but
+// has no MCP endpoint up (mirror.SpawnReadiness.ChiefNoMCP) is not offered.
+const hostChiefNoMCP = "its muster-mirror's MCP endpoint is not up (-mcp-listen), and the chief starts only with it: set -mcp-listen, or see the mirror's log for why it did not start"
 
 // hostOnline reports whether owner's host is connected now (ctx acts as the
 // owner).
@@ -588,12 +596,10 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 <p class="text-sm text-fg2" id="chief-host-boundary">` + html.EscapeString(ChiefHostBoundary) + `</p>
 </div>
 `)
-	// The page's one "Confirm it's you" dialog: the Devices section draws it
-	// when it is served (accountDevicesSection); otherwise it is drawn here.
-	// Each form names its own gate (data-step-up-why).
-	if s.ext.Devices == nil {
-		b.WriteString(s.stepUpFormsHTML(r, ChiefHostStepUpWhy()))
-	}
+	// The page's one "Confirm it's you" dialog is NOT drawn here, inside the
+	// card: accountChiefSection draws it after the card when the Devices card
+	// does not (ui.SettingsCardAttr says why). Each form names its own gate
+	// (data-step-up-why).
 	return b.String()
 }
 

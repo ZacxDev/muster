@@ -459,6 +459,14 @@ as **payload v2**:
   ([what a card shows](mirroring.md#what-a-card-shows)). A
   browser's notification of it has no buttons that decide anything: a tap
   opens muster.
+- A **key request card** (*Allow a task delivery key?*) is such a step-up
+  card, filed when one of your machines asks for a narrow key
+  (`muster token request`, [auth.md](auth.md#a-narrow-key-approved-on-your-phone)).
+  Its body is "&lt;machine&gt; asks for a key that can only add files, comments and
+  status to your tasks. Allow?"; **Confirm** lets that machine collect one
+  task-delivery key, once, within ten minutes, and **Refuse** mints nothing. It
+  expires after ten minutes. Like every card it is decided only by the phone's
+  signed tap or a passkey on the card in muster.
 - An **officer's task's approval card** (the approval card of an agent start
   on a task a built-in officer filed: the chief's own, or one muster filed for
   an officer's hand-off that named its target,

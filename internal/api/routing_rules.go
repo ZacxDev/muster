@@ -509,5 +509,5 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 <p class="text-sm text-fg2">How much your chief costs, and what the rules save: <a href="` + usagePath + `" class="text-accent underline">Usage</a>.</p>
 <a href="` + pluginsPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to plugins</a>
 </section>`)
-	s.writeNavDocument(w, r, code, RoutingRulesTitle, "", false, b.String())
+	s.writeNavDocument(w, r, code, RoutingRulesTitle, "", false, navCards(b.String(), ""))
 }

@@ -133,7 +133,7 @@ func (s *Server) renderAdminTeams(w http.ResponseWriter, r *http.Request, code i
 	var b strings.Builder
 	b.WriteString(problemNode(problem))
 	b.WriteString(`<form method="POST" action="/admin/teams" class="` + adminCard + `">
-<h1 class="text-base font-semibold text-fg">New team</h1>
+<h2 class="text-base font-semibold text-fg">New team</h2>
 <div class="flex items-center gap-1"><p class="text-sm text-fg2" id="admin-teams-shares">` + AdminTeamsShares + `</p>` +
 		ui.InfoSheetHTML(ui.SetupSheet("admin-teams-setup", "Which settings list a team", "A team is listed in these server settings:", AdminTeamsSetup, true)) + `</div>
 <label for="team-name" class="text-sm font-medium text-fg">Name</label>

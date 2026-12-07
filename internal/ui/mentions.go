@@ -84,9 +84,13 @@ type MentionIndex struct {
 	// loadCards is the session cards a chief's reply can draw
 	// (session_card.go), keyed by every key that names one; nil: none.
 	loadCards func() map[string]SessionCard
+	// loadAsk is the ask card a chief's reply can draw for ask id
+	// (ask_mention_card.go), false for none the viewer may see; nil: none.
+	loadAsk func(id int64) (AskMentionCard, bool)
 
 	mu      sync.Mutex
 	cards   map[string]SessionCard   // nil until loaded
+	asks    map[int64]askMentionAns  // every ask id asked about, and its answer
 	names   map[string]mentionTarget // nil until loaded
 	tasks   map[int64]bool           // every id asked about, and its answer
 	pending []int64                  // primed, not yet asked
@@ -114,12 +118,26 @@ func (mx *MentionIndex) WithSessionCards(load func() map[string]SessionCard) *Me
 	return mx
 }
 
-// cardsOn reports whether mx draws session cards.
-func (mx *MentionIndex) cardsOn() bool { return mx != nil && mx.loadCards != nil }
+// WithAskCards turns ask cards on (ask_mention_card.go): load is the viewer's
+// own ask id's card, false for any other id; called once per distinct id, on
+// the first marker naming it, for at most askMentionLookupCap ids. It returns
+// mx. Only the chief's chat turns them on.
+func (mx *MentionIndex) WithAskCards(load func(id int64) (AskMentionCard, bool)) *MentionIndex {
+	if mx != nil {
+		mx.loadAsk = load
+	}
+	return mx
+}
+
+// cardsOn reports whether mx draws cards for markers (session_card.go,
+// ask_mention_card.go): session cards, ask cards or both.
+func (mx *MentionIndex) cardsOn() bool {
+	return mx != nil && (mx.loadCards != nil || mx.loadAsk != nil)
+}
 
 // sessionCard is key's card, loading the cards on first use.
 func (mx *MentionIndex) sessionCard(key string) (SessionCard, bool) {
-	if !mx.cardsOn() {
+	if mx == nil || mx.loadCards == nil {
 		return SessionCard{}, false
 	}
 	mx.mu.Lock()
@@ -312,6 +330,11 @@ type mentionCtx struct {
 	// sheets is the ⓘ sheets of the session cards drawn so far, written after
 	// the message (markdownRender).
 	sheets []string
+	// open: the text is a streamed reply so far, so its last line may still
+	// be arriving — it is not drawn as a block session card until it ends
+	// (markdownRenderOpts), or a line would flip between a card and a pill as
+	// each word arrives.
+	open bool
 }
 
 // mentionFor is the context for rendering src with mx (nil for none),
@@ -320,7 +343,7 @@ func mentionFor(mx *MentionIndex, src string, partial bool) *mentionCtx {
 	if mx == nil {
 		return nil
 	}
-	c := &mentionCtx{mx: mx}
+	c := &mentionCtx{mx: mx, open: partial}
 	if partial {
 		c.tail = mentionTailRe.FindString(src)
 		src = strings.TrimSuffix(src, c.tail)

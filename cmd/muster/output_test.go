@@ -174,6 +174,7 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 			h.json("GET /api/tokens", http.StatusOK, `[{"id":9,"nested":{"a":1}}]`)
 			h.json("DELETE /api/tokens/9", http.StatusOK, `{"id":9,"revoked":true}`)
 			h.json("GET /api/whoami", http.StatusOK, `{"userId":7,"nested":{"a":1}}`)
+			tokenRequestRoutes(h)
 			h.json("POST /api/flows/jobs", http.StatusCreated, `{"id":9,"params":{"thread":"x"}}`)
 			h.json("GET /api/flows/jobs", http.StatusOK, `[{"id":9,"nested":{"a":1}}]`)
 			h.json("GET /api/flows/jobs/9", http.StatusOK, `{"id":9,"nested":{"a":1}}`)
@@ -209,7 +210,7 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)
 			h.json("GET /api/doctor", http.StatusOK, `{"hook_token_armed":true,"push":true,"dictation":true,"mirror":{"enabled":true,"hosts":[{"host":"alpha","token":true,"online":true}]}}`)
 
-			got := h.runCLI(w.args...)
+			got := h.runCLIStdin(wiringStdin(w.name), w.args...)
 			if got.code != exitOK {
 				t.Fatalf("exit = %d, stderr=%q", got.code, got.stderr)
 			}

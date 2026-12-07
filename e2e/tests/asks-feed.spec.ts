@@ -77,6 +77,60 @@ test.afterAll(async () => {
 });
 
 const selectedTab = (page: Page) => page.locator('#asks-tabs [role="tab"][aria-selected="true"]');
+
+// TabSwipeMaxPx (internal/ui/tab_swipe.go): the most travel a tab swipe ever
+// needs, however wide its area. Written here as the literal, not read from the
+// page: the test pins the contract.
+const SWIPE_CAP_PX = 120;
+
+// swipePoints picks where a sideways drag across the feed starts and ends,
+// BY ELEMENT, never by a fraction of the area's width: on a wide screen the
+// area is a grid of cards, and a point picked by width landed beside a card's
+// answer box — close enough that the browser's touch targeting put the
+// touch IN the box (CI, 1280×800: the touchstart's target was
+// textarea#answer-…, with elementFromPoint at the same point naming the
+// card's text), and a drag that starts in a text field is the field's,
+// never a tab swipe (tab_swipe.go; the last check in the swipe test below
+// pins that rule).
+//
+// The start is the middle of a line of the shown tab's own text — an element
+// with a text node of its own, inside no link, button, form or field — that
+// is at least FIELD_CLEARANCE_PX from every field, control and answer row on
+// the page, inside the viewport, and has room for the drag in its direction.
+// travel is the drag's length; without it, the drag runs to 20px short of
+// the far side of the area's on-screen part. Layout coordinates are mapped through the visual
+// viewport (offset, scale) to the window coordinates a touch is given in, so
+// a zoomed page's drag starts on the same text.
+const FIELD_CLEARANCE_PX = 40;
+const swipePoints = (page: Page, dir: 'left' | 'right', travel?: number) =>
+  page.locator('[data-asks-swipe]').evaluate(
+    (area, { dir, travel, clear }) => {
+      const a = area.getBoundingClientRect(), v = window.visualViewport!;
+      const panel = area.querySelector(':scope > [role="tabpanel"]:not([hidden])');
+      const fields = Array.from(document.querySelectorAll('input,textarea,select,button,[contenteditable],[data-asks-answer-row],[data-asks-media],[data-own-swipe]'))
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      const gap = (x: number, y: number, r: DOMRect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      // What is on screen, in layout coordinates (visualViewport's offset and
+      // size are in CSS px): the start and the end must both be on it.
+      const lo = Math.max(a.top, v.offsetTop + 120), hi = Math.min(a.bottom, v.offsetTop + v.height - 60);
+      const left = Math.max(a.left + 10, v.offsetLeft + 10), right = Math.min(a.right - 10, v.offsetLeft + v.width - 10);
+      for (const el of Array.from(panel?.querySelectorAll('*') ?? [])) {
+        if (el.closest('a,button,form,label,input,textarea,select,[contenteditable],[data-asks-media],[data-asks-answer-row],[data-own-swipe]')) continue;
+        if (!Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim())) continue;
+        const r = el.getBoundingClientRect();
+        const x0 = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 10);
+        if (r.width === 0 || y < lo || y > hi) continue;
+        if (fields.some((f) => gap(x0, y, f) < clear)) continue;
+        const x1 = dir === 'left' ? (travel ? x0 - travel : left + 10) : travel ? x0 + travel : right - 10;
+        if (x0 < left || x0 > right || x1 < left || x1 > right || Math.abs(x1 - x0) < 140) continue;
+        const at = (x: number, yy: number) => ({ x: (x - v.offsetLeft) * v.scale, y: (yy - v.offsetTop) * v.scale });
+        return { from: at(x0, y), to: at(x1, y + (dir === 'left' ? 6 : -4)) };
+      }
+      return null;
+    },
+    { dir, travel, clear: FIELD_CLEARANCE_PX },
+  );
 const openCount = (page: Page) => page.locator('[data-asks-open-count]');
 // The open count as a number. The suite's database is shared within a leg, so
 // an earlier spec's open asks may be on the page too: counts are asserted
@@ -99,14 +153,14 @@ for (const vp of [
     test('a sideways swipe switches tabs and the address; a vertical scroll does not', async ({ page }) => {
       await openFeed(page);
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
-      // swipe drags across the feed area as it is NOW (measured each time: a
-      // tab change moves the page), at a height inside the viewport.
-      const swipe = async (dir: 'left' | 'right') => {
-        const a = (await page.locator('[data-asks-swipe]').boundingBox())!;
-        const y = Math.max(140, Math.min(a.y + 150, vp.use.viewport.height - 80));
-        const l = a.x + a.width * 0.85, r = a.x + a.width * 0.15;
-        if (dir === 'left') await touchDrag(page, { x: l, y }, { x: r, y: y + 6 });
-        else await touchDrag(page, { x: r, y }, { x: l, y: y - 4 });
+      // swipe drags across the feed as it is NOW (measured each time: a tab
+      // change moves the page), from a line of the shown tab's own text clear
+      // of every field (swipePoints). travel, when given, is the drag's
+      // length in px; otherwise it runs to near the area's far side.
+      const swipe = async (dir: 'left' | 'right', travel?: number) => {
+        const pts = await swipePoints(page, dir, travel);
+        expect(pts, `a line of the shown tab's text, clear of every field, to start a ${dir} swipe on`).not.toBeNull();
+        await touchDrag(page, pts!.from, pts!.to);
       };
       // Leftwards: the next tab.
       await swipe('left');
@@ -126,6 +180,16 @@ for (const vp of [
       // On the first tab a rightwards swipe goes nowhere.
       await swipe('right');
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
+
+      // A SHORT swipe switches too, however wide the area: the travel needed
+      // is capped (TabSwipeMaxPx, 120px). 30px over the cap — at 1280×800 the
+      // area is ~960px wide, so an uncapped 18% asked for ~173px and this
+      // drag switched nothing; on a phone (358px, 64px) it always did.
+      await swipe('left', SWIPE_CAP_PX + 30);
+      await expect(selectedTab(page), `a ${SWIPE_CAP_PX + 30}px swipe`).toHaveAttribute('data-tab', 'done');
+      await swipe('right', SWIPE_CAP_PX + 30);
+      await expect(selectedTab(page), `a ${SWIPE_CAP_PX + 30}px swipe`).toHaveAttribute('data-tab', 'open');
+      await expect(page).toHaveURL(`${origin}/attention`);
 
       // A VERTICAL scroll, drifting LEFT by more than a swipe's minimum (as
       // a thumb does): it is locked vertical at its first moves, so no tab
@@ -862,19 +926,15 @@ for (const vp of [
       await openFeed(page);
       expect(await page.locator('[data-asks-swipe]').evaluate((el) => getComputedStyle(el).touchAction)).toBe('auto');
       const cdp = await page.context().newCDPSession(page);
-      // drag across the swipe area as it is on screen: its layout rect mapped
-      // through the visual viewport (offset, scale) to the window coordinates
-      // a touch is given in — so a zoomed drag does start on it.
+      // drag across the feed from a line of the shown tab's own text, clear
+      // of every field (swipePoints: picked by element, mapped through the
+      // visual viewport to the window coordinates a touch is given in — so a
+      // zoomed drag starts on the same text, on the swipe area, and its "no
+      // switch" is the zoom guard's, never a field's).
       const drag = async (dir: 'left' | 'right') => {
-        const pts = await page.locator('[data-asks-swipe]').evaluate((el, d) => {
-          const r = el.getBoundingClientRect(), v = window.visualViewport!;
-          const at = (x: number, y: number) => ({ x: (x - v.offsetLeft) * v.scale, y: (y - v.offsetTop) * v.scale });
-          const y = r.top + 150, a = r.left + r.width * 0.2, b = r.left + r.width * 0.8;
-          const [x0, x1] = d === 'left' ? [b, a] : [a, b];
-          return { from: at(x0, y), to: at(x1, y + 3), hit: document.elementFromPoint(x0, y)?.closest('[data-asks-swipe]') != null };
-        }, dir);
-        expect(pts.hit, 'the drag starts on the swipe area').toBe(true);
-        await touchDrag(page, pts.from, pts.to);
+        const pts = await swipePoints(page, dir);
+        expect(pts, `a line of the shown tab's text, clear of every field, to start a ${dir} drag on`).not.toBeNull();
+        await touchDrag(page, pts!.from, pts!.to);
         await page.waitForTimeout(300);
       };
       const zoom = async (f: number) => {

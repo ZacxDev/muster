@@ -39,10 +39,16 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 		return nil
 	}
 	sc := h.c.cfg.AgentSpawn
+	mcpUp := h.c.spawnMCP.Load() != nil
 	r := &mirror.SpawnReadiness{Unavailable: agentSpawnUnavailable(h.c.cfg), Repos: slices.Clone(sc.Repos), Scratch: sc.Enabled,
 		// The chief kind (mirror.ChiefSpawnPreface) is started where a
-		// scratch spawn is: on with -agent-spawn itself.
-		Chief:  sc.Enabled,
+		// scratch spawn is, on with -agent-spawn itself, but ONLY with this
+		// mirror's MCP endpoint up: without it the chief's spawn is refused
+		// (spawnChiefNoMCP), so muster neither offers this host nor retries
+		// the chief here. The endpoint can come up after the hello (startMCP
+		// runs on its own goroutine); the next re-read (spawnReadyEvery)
+		// sends the change.
+		Chief: sc.Enabled && mcpUp, ChiefNoMCP: sc.Enabled && !mcpUp,
 		Claude: mirror.ClaudeMissing, Login: mirror.LoginUnknown}
 	if r.Repos == nil {
 		r.Repos = []string{}

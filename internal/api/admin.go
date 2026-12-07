@@ -185,28 +185,30 @@ const (
 	adminQuiet  = `press min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge`
 )
 
-// writeAdminDocument is writeNavDocument with the admin sub-tabs, which stay
-// inside the page content (the side nav marks Admin; these pick the page).
+// writeAdminDocument is writeNavDocument with the admin pages' own top: the
+// page's heading (title, the page's one <h1>, as the Account page's), the
+// settings filter, then the Server section's tiles (the settings registry,
+// ui.SettingsSectionsFor) — the admin pages and the server-wide account pages,
+// the one being shown marked current — then the page's cards, which flow into
+// columns as the screen widens.
+//
+// 🔴 THE FILTER NARROWS THE TILES ONLY (operator decision): the cards are the
+// page's working forms and lists, and none carries ui.SettingsCardAttr — nor
+// does the page's "Confirm it's you" dialog or its scripts, which sit in the
+// same grid (ui.SettingsCardAttr says what hiding them broke).
 func (s *Server) writeAdminDocument(w http.ResponseWriter, r *http.Request, code int, title, active, inner string) {
-	tab := func(href, label string) string {
-		cls := "inline-flex min-h-[44px] items-center rounded-md px-3 text-sm font-medium text-fg2 hover:bg-s2"
-		cur := ""
-		if href == active {
-			cls = "inline-flex min-h-[44px] items-center rounded-md bg-accent/15 px-3 text-sm font-medium text-fg ring-1 ring-inset ring-accent/30"
-			cur = ` aria-current="page"`
-		}
-		return `<a href="` + href + `"` + cur + ` class="` + cls + `">` + label + `</a>`
-	}
-	// Apps (server-installed app plugins, admin_apps.go): only where served.
-	appsTab := ""
-	if s.adminAppsServed() {
-		appsTab = tab(adminAppsPath, "Apps")
-	}
-	s.writeNavDocument(w, r, code, title, ui.NavAdmin, true, `<nav aria-label="Admin" class="mb-4 flex flex-wrap items-center gap-1">
-<a href="/" class="inline-flex min-h-[44px] items-center px-2 text-sm text-accent underline">← muster</a>
-`+tab("/admin/users", "Users")+tab("/admin/invites", "Invites")+tab("/admin/teams", "Teams")+appsTab+tab("/account", "Account")+`
-</nav>
-<div class="flex flex-col gap-4">`+inner+`</div>`)
+	tiles := ui.SettingsSectionsHTML(ui.SettingsSectionsFor(s.settingsFeatures(r.Context()), nil, active, ui.SettingsSectionServer))
+	s.writeNavDocument(w, r, code, title, ui.NavAdmin, true, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="admin-page">
+`+settingsPageHeading(title)+`
+`+ui.SettingsFilterHTML()+`
+<nav aria-label="Admin">`+tiles+`</nav>
+<div class="`+ui.NavCardGridClass+`" data-settings-cards>`+inner+`</div></div>`)
+}
+
+// settingsPageHeading is a settings page's one <h1>: the Account page's, the
+// admin pages' and a team's, one spelling.
+func settingsPageHeading(title string) string {
+	return `<h1 class="text-balance text-lg font-semibold text-fg">` + html.EscapeString(title) + `</h1>`
 }
 
 // shownOnce renders a link that will never be shown again.
@@ -240,7 +242,7 @@ func (s *Server) renderAdminUsers(w http.ResponseWriter, r *http.Request, code i
 	gated := false
 	b.WriteString(once)
 	b.WriteString(problemNode(problem))
-	b.WriteString(`<section class="` + adminCard + `"><h1 class="text-base font-semibold text-fg">Users</h1><ul class="flex flex-col gap-3" id="admin-users">`)
+	b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">Everyone with an account</h2><ul class="flex flex-col gap-3" id="admin-users">`)
 	for _, u := range list {
 		id := strconv.FormatInt(u.ID, 10)
 		// The role shown is roleOf's — the ONE role read every principal uses
@@ -505,7 +507,7 @@ func (s *Server) renderAdminInvites(w http.ResponseWriter, r *http.Request, code
 	b.WriteString(once)
 	b.WriteString(problemNode(problem))
 	b.WriteString(`<form method="POST" action="/admin/invites" class="` + adminCard + `" data-step-up-form>
-<h1 class="text-base font-semibold text-fg">New invite link</h1>
+<h2 class="text-base font-semibold text-fg">New invite link</h2>
 <label for="invite-email" class="text-sm font-medium text-fg">Email (optional — binds the link to it)</label>
 <input id="invite-email" name="email" type="email" autocomplete="off" class="` + adminInput + `">
 <p class="text-sm text-fg2">The new account is a <span class="font-semibold text-fg">member</span>. To make an admin, promote them on Users after they join.</p>

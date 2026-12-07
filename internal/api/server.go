@@ -344,6 +344,9 @@ type Server struct {
 	stepUpCards stepUpCardWeb
 	// passkeyEnrol is the enrolment gate's tickets (passkey_enrol.go).
 	passkeyEnrol passkeyEnrolState
+	// tokenRequests are the machines' open requests for a narrow key, each
+	// waiting for its owner's card or its one collect (token_request.go).
+	tokenRequests tokenRequests
 	// passkeyMeta serialises each account's read-modify-write of its passkey
 	// records (passkeyMetaKey is ONE app_metadata value: two writers each
 	// reading the map and writing it back lose one's change). In process:
@@ -998,6 +1001,9 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerAppearanceRoutes(mux)
 	// Personal API tokens (accounts PR 6): /api/whoami, /api/tokens, /account/tokens.
 	s.registerAPITokenRoutes(mux)
+	// A narrow key a machine requests and its owner approves on their phone
+	// (token_request.go): a mirror host token's own door.
+	s.registerTokenRequestRoutes(mux)
 	// The machine job API (jobs.go): the service tier only.
 	s.registerJobRoutes(mux)
 	// Claude account utilization (cc_usage.go): the service tier or an
@@ -1253,7 +1259,29 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest, FleetPropose: s.fleetProposeOn(),
 		// The app tabs (plugin_app.go): read only while plugins are on and
 		// MUSTER_PLUGIN_ORIGINS is set.
-		Apps: s.appTabs(ctx)}
+		Apps: s.appTabs(ctx),
+		// The settings registry's facts (internal/ui settings.go): which
+		// settings pages exist here, all from memory. A session-share guest
+		// has no account page, so no settings at all.
+		Settings: s.settingsAccess(p)}
+}
+
+// settingsAccess is the settings registry's facts for principal p (internal/ui
+// settings.go): which settings pages exist here, all from memory. A
+// session-share guest has no account page, so no settings at all.
+func (s *Server) settingsAccess(p authz.Principal) ui.SettingsAccess {
+	return ui.SettingsAccess{Guest: p.Guest, GoTrue: s.auth.goTrueMode() && s.gt != nil, Teams: s.accountTeams() != nil,
+		HostJoin: s.hostJoinServed(), Apps: s.adminAppsServed(), Appearance: s.appearanceServed()}
+}
+
+// settingsFeatures is the part of shellFeatures the settings tiles read —
+// the role and the registry's facts — without the nav's reads (the app tabs).
+// The SAME predicates as shellFeatures (authz.IsAdmin, adminPagesServed,
+// settingsAccess), so a tile and a search result cannot disagree.
+func (s *Server) settingsFeatures(ctx context.Context) ui.Features {
+	p, _ := authz.From(ctx)
+	setup := authz.IsAdmin(ctx)
+	return ui.Features{Setup: setup, Admin: setup && s.adminPagesServed(), Settings: s.settingsAccess(p)}
 }
 
 // handleIndex serves the document shell. The active tab is derived from the

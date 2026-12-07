@@ -277,7 +277,7 @@ func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Requ
 var browserListenerMachinePrefixes = []string{
 	"/agent", "/connect", "/llm", "/mcp",
 	"/mirror/connect", "/mirror/ask", "/mirror/ask-attachments", "/mirror/mcp", "/mirror/host", "/mirror/pages",
-	"/mirror/join",
+	"/mirror/join", "/mirror/token-requests",
 	"/plugin/v1", "/runner",
 }
 

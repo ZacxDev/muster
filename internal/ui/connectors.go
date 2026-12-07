@@ -239,11 +239,12 @@ func Connectors(c ConnectorsContent) g.Node {
 	}
 	return Div(
 		ID("connectors-content"),
-		// The Wide pages' column (NavDocumentWideClass's md:max-w-2xl), not
-		// the board's full width: cards of this kind read in a column.
-		Class("mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4"),
-		g.If(c.Notice != "", P(ID("connectors-notice"), Class("rounded-xl bg-st-done-bg px-3 py-2 text-xs text-st-done-fg ring-1 ring-inset ring-st-done-fg/40"), g.Text(c.Notice))),
-		g.If(c.Error != "", P(ID("connectors-error"), g.Attr("role", "alert"), Class("rounded-xl bg-st-error-bg px-3 py-2 text-xs text-st-error-fg ring-1 ring-inset ring-st-error-fg/40"), g.Text(c.Error))),
+		// The board's full width (every page's default, contentWidth); the
+		// requests, the editor, the connectors and their activity are cards
+		// in the card grid's columns (NavCardGridClass) below.
+		Class("grid w-full min-w-0 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4"),
+		g.If(c.Notice != "", P(ID("connectors-notice"), Class("col-span-full rounded-xl bg-st-done-bg px-3 py-2 text-xs text-st-done-fg ring-1 ring-inset ring-st-done-fg/40"), g.Text(c.Notice))),
+		g.If(c.Error != "", P(ID("connectors-error"), g.Attr("role", "alert"), Class("col-span-full rounded-xl bg-st-error-bg px-3 py-2 text-xs text-st-error-fg ring-1 ring-inset ring-st-error-fg/40"), g.Text(c.Error))),
 		Div(
 			ID("connector-requests"),
 			Class("empty:hidden"),

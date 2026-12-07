@@ -69,7 +69,9 @@ func officerChatLogPath(sc officerScope, id string) string {
 func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declaredOfficerView) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>`)
+	// One column (a conversation and its box), capped at the prose measure:
+	// on the wide nav column a chat at full width is unreadable.
+	b.WriteString(`<section class="` + adminCard + ` ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>`)
 	switch {
 	case v.Backend != officers.BackendBuiltin:
 		b.WriteString(`<p class="text-sm text-fg2" data-chat-unavailable>Its queue is in its HQ: chat with it there.</p></section>`)

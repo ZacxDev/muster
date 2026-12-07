@@ -289,16 +289,34 @@ for (const [size, viewport] of sizes) {
       // Each word that fits on a line is drawn on ONE line (a word split across
       // two lines has two boxes); the one unbroken run longer than a line may
       // break — but stays inside the title's box.
-      const { split, broke } = await h1.evaluate((el) => {
+      //
+      // The run is made longer than THIS title's line before it is measured:
+      // the fixture's run (76 letters) was wider than the old narrow column,
+      // but fits on one line of the wide one at a desktop, where it then broke
+      // nothing and the control below went red with the product right. So
+      // the property is exercised at whatever width the title is drawn:
+      // the run is repeated until it is half again as wide as the line
+      // (runWider, asserted).
+      const { split, broke, runWider } = await h1.evaluate((el) => {
         const node = el.firstChild as Text;
-        const text = node.data;
-        const split: string[] = [];
-        const broke: string[] = [];
         const width = el.clientWidth;
         // A word's own width, on one line, in the title's font.
         const probe = document.createElement('span');
         probe.style.whiteSpace = 'nowrap';
         el.appendChild(probe);
+        const words0 = node.data.split(' ');
+        const seed = words0.pop() ?? '';
+        let run = seed;
+        probe.textContent = run;
+        while (probe.getBoundingClientRect().width <= width * 1.5 && run.length < 5000) {
+          run += seed;
+          probe.textContent = run;
+        }
+        node.data = [...words0, run].join(' ');
+        const runWider = probe.getBoundingClientRect().width > width;
+        const text = node.data;
+        const split: string[] = [];
+        const broke: string[] = [];
         let at = 0;
         for (const w of text.split(' ')) {
           const r = document.createRange();
@@ -311,8 +329,9 @@ for (const [size, viewport] of sizes) {
           if (lines > 1) (fits ? split : broke).push(w);
         }
         probe.remove();
-        return { split, broke };
+        return { split, broke, runWider };
       });
+      expect(runWider, 'CONTROL: the unbroken run is wider than the title\'s line').toBe(true);
       expect(split, 'words that fit on a line, split across two').toEqual([]);
       // CONTROL: the run wider than a line is the one thing that breaks — the
       // measure sees a break when there is one.
