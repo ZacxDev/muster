@@ -415,6 +415,8 @@ POST /mirror/mcp
 POST /mirror/pages/{id}/assets
 POST /mirror/terminal/scroll
 POST /mirror/terminal/send
+POST /mirror/token-requests
+POST /mirror/token-requests/{id}/collect
 POST /mirror/view/ask
 POST /mirror/view/ask/cancel
 POST /mirror/view/ask/message
