@@ -62,6 +62,7 @@ var officerRouted = map[string]string{
 // notOfficerRouted: every other call site, with why the table does not apply.
 var notOfficerRouted = map[string]string{
 	"passkey_enrol.go Server.handlePasskeyProofPhone -> askFiled":         "the owner's own browser asking their phone to confirm adding a passkey (a signed-in session's POST); no officer reaches it",
+	"token_request.go Server.handleTokenRequestCreate -> askFiled":        "a machine's key request: the owner's step-up card, filed through the mirror host door, never an officer's push path. Any process on the machine (a host officer's window included) can file one, which is the accepted risk in docs/auth.md; it is bounded by the request's own rate limit (3 open, 6 an hour per owner), not an officer's budget",
 	"plugin_server.go Server.uninstallServerApp -> goNotify":              "an admin's uninstall withdrawing each server-app knock still out (a resolved to the person it was for); no officer reaches an uninstall",
 	"fleet_actions.go Server.fleetPushWaiting -> goNotifyOrdered":         "the batched \"N proposals waiting\" push: fleet actions are filed only by the chief's chief-only fleet tools (agentTool chiefOnly); no officer can file one",
 	"fleet_actions.go Server.fleetPushReplace -> goNotifyOrdered":         "the same push replaced in place (Update, Silent) when a proposal it counted left: never a new alert, and no officer can file a fleet action",
