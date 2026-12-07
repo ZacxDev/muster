@@ -19,15 +19,26 @@ import { touchDrag } from '../lib/touch';
 // sidebar is a drawer (appScript's musterNavDrawer, TestSidebarDrawerOneAnswer),
 // and a sideways scroller gives up an open swipe while it is at scrollLeft 0.
 //
-// Each case runs at 1280×800 and 820×1180 (tablets, the bug) and at 390×844
-// (a phone, the control that always worked), all with touch. The swipe is a
-// real one (lib/touch.ts: CDP touch events, through the browser's own gesture
-// handling): from x=4 to x=220, flat.
+// WHICH CASE IS WHICH, by what it did BEFORE the fix (each test's name says
+// so too):
+//
+//   - REGRESSION (red before the fix): the chat at 1280×800 (the width rule),
+//     and the wide terminal at 1280×800, 820×1180 and 390×844 (the scroller
+//     rule: it blocked the swipe at every width, a phone's included).
+//   - CONTROL (green before the fix, and must stay green): the chat at
+//     820×1180 and 390×844, both below 1024px, where the swipe always armed;
+//     the terminal scrolled right, where the swipe is still the terminal's.
+//   - GUARDS for the new rules' edges: an open image viewer (a modal dialog
+//     whose strip sits at scrollLeft 0 on its first image) keeps the swipe off
+//     the sidebar; a page with the persistent rail at 1280×800 arms no swipe.
+//
+// All with touch. The swipe is a real one (lib/touch.ts: CDP touch events,
+// through the browser's own gesture handling): from x=4 to x=220, flat.
 //
 // Two servers of this file's own: a mirror rig (a fake host with a Claude Code
 // session, for the Rendered view) and an e2eterm server whose fake pod reports
 // a 300-column session window — wider than every size here, so its terminal
-// scrolls sideways at all three.
+// scrolls sideways at all three. The rail case uses the shared server.
 
 const WIN = { cols: 300, rows: 30 };
 const rig = new MirrorRig(edgeSwipeMirrorPort, 'e2e-edge');
@@ -76,20 +87,28 @@ async function ready(page: Page, width: number) {
 // The swipe, from the left edge rightwards at height y.
 const edgeSwipe = (page: Page, y: number) => touchDrag(page, { x: 4, y }, { x: 220, y: y + 4 });
 
+// openChat opens the mirrored Rendered view (a chat) and checks ready.
+async function openChat(page: Page, width: number) {
+  await rig.login(page);
+  await rig.waitListed(page, 'data-mirror-claude');
+  await page.goto(rig.origin + rig.viewPath('main'));
+  await expect(page.locator('#mv-log')).toBeVisible({ timeout: 20_000 });
+  await ready(page, width);
+}
+
+// chat says whether the chat case at this size is a REGRESSION case (red
+// before the fix: at ≥1024px the swipe never armed) or a CONTROL (below
+// 1024px it always did). The terminal case is a regression case at all three.
 for (const vp of [
-  { width: 1280, height: 800, label: 'a landscape tablet (1280×800)' },
-  { width: 820, height: 1180, label: 'a portrait tablet (820×1180)' },
-  { width: 390, height: 844, label: 'a phone (390×844), the control' },
+  { width: 1280, height: 800, label: 'a landscape tablet (1280×800)', chat: 'REGRESSION' },
+  { width: 820, height: 1180, label: 'a portrait tablet (820×1180)', chat: 'CONTROL' },
+  { width: 390, height: 844, label: 'a phone (390×844)', chat: 'CONTROL' },
 ]) {
   test.describe(vp.label, () => {
     test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true });
 
-    test('a left-edge swipe in the mirrored chat opens the sidebar', async ({ page }) => {
-      await rig.login(page);
-      await rig.waitListed(page, 'data-mirror-claude');
-      await page.goto(rig.origin + rig.viewPath('main'));
-      await expect(page.locator('#mv-log')).toBeVisible({ timeout: 20_000 });
-      await ready(page, vp.width);
+    test(`${vp.chat}: a left-edge swipe in the mirrored chat opens the sidebar`, async ({ page }) => {
+      await openChat(page, vp.width);
 
       // Instrument check: the swipe starts on the chat, not on a control that
       // swipes sideways itself (the switcher bar at the bottom is one).
@@ -103,7 +122,7 @@ for (const vp of [
       expect(await page.evaluate(() => document.body.style.overflow), 'the page under the open drawer is locked').toBe('hidden');
     });
 
-    test('a left-edge swipe on a terminal wider than the page opens the sidebar; one that can scroll left keeps it', async ({ page }) => {
+    test('REGRESSION: a left-edge swipe on a terminal wider than the page, at its left edge, opens the sidebar; CONTROL: scrolled right, the swipe stays the terminal\'s', async ({ page }) => {
       await signIn(page, termOrigin);
       await page.goto(termOrigin + '/agents/' + termAgent + '/terminal');
       await expect(page.locator('#term .xterm-rows')).toContainText('FAKE-TUI', { timeout: 20_000 });
@@ -142,3 +161,111 @@ for (const vp of [
     });
   });
 }
+
+// A two-image group drawn into the chat, for the image viewer. ⚠ INJECTED: no
+// chat view draws viewer thumbnails today; the viewer's script is delegated
+// from the document (image_viewer.go), so a trigger added to the page is
+// wired exactly as a drawn one is. Everything from the tap on is the shipped
+// code. The images are inline SVGs, two colours, so the strip has two slides.
+const svg = (fill: string) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${fill}"/></svg>`);
+async function injectGallery(page: Page) {
+  await page.evaluate(([a, b]) => {
+    const g = document.createElement('div');
+    g.setAttribute('data-image-viewer-group', '');
+    g.id = 'e2e-edge-gallery';
+    for (const [i, src] of [a, b].entries()) {
+      const link = document.createElement('a');
+      link.setAttribute('data-image-viewer', src);
+      link.href = src;
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = 'test image ' + (i + 1);
+      img.style.cssText = 'width:120px;height:90px;display:inline-block';
+      link.appendChild(img);
+      g.appendChild(link);
+    }
+    document.getElementById('mv-log')!.prepend(g);
+  }, [svg('#3366cc'), svg('#cc6633')]);
+}
+
+for (const vp of [
+  { width: 390, height: 844, label: 'a phone (390×844)' },
+  { width: 1280, height: 800, label: 'a landscape tablet (1280×800)' },
+]) {
+  test.describe(`${vp.label}, the image viewer`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true });
+
+    // 🔴 GUARD: with a scroller at scrollLeft 0 no longer owning the swipe, an
+    // edge swipe on the viewer's FIRST image (its strip at scrollLeft 0)
+    // opened the sidebar BEHIND the modal viewer. A modal over the page now
+    // arms no open swipe (musterModalOpen), and the strip is data-own-swipe.
+    test('GUARD: a left-edge swipe on the first image of an open viewer leaves the sidebar shut; closed, the same swipe opens it', async ({ page }) => {
+      await openChat(page, vp.width);
+      await injectGallery(page);
+      await page.locator('#e2e-edge-gallery [data-image-viewer]').first().tap();
+      const viewer = page.locator('[data-image-viewer-dialog]');
+      await expect(viewer).toBeVisible();
+      await expect(viewer.locator('[data-image-viewer-count]')).toHaveText('1 / 2');
+
+      // Instrument checks: the viewer is modal over the page, on its first
+      // image (the strip at scrollLeft 0, with somewhere to scroll), and the
+      // swipe starts on the strip — clear of the arrows, centred at mid-height.
+      expect(await viewer.evaluate((d) => (d as HTMLDialogElement).open && d.matches(':modal')), 'a modal dialog').toBe(true);
+      const strip = await viewer.evaluate((d) => {
+        let s: HTMLElement | null = null;
+        for (const c of Array.from(d.children)) if (getComputedStyle(c).overflowX === 'auto') s = c as HTMLElement;
+        return s ? { left: s.scrollLeft, room: s.scrollWidth - s.clientWidth, top: s.getBoundingClientRect().top, h: s.clientHeight } : null;
+      });
+      expect(strip, 'the viewer has its sideways strip').not.toBeNull();
+      expect(strip!.left, 'on the first image').toBe(0);
+      expect(strip!.room, 'with a second image to scroll to').toBeGreaterThan(100);
+      const y = Math.round(strip!.top + strip!.h * 0.25);
+      expect(
+        await page.evaluate(([x, yy]) => {
+          const e = document.elementFromPoint(x, yy);
+          return !!e?.closest('[data-image-viewer-dialog]') && !e.closest('button');
+        }, [4, y]),
+        'the swipe starts on the strip, not on a button',
+      ).toBe(true);
+
+      await edgeSwipe(page, y);
+      await page.waitForTimeout(250);
+      await expect(root(page), 'the sidebar stayed shut behind the viewer').toHaveAttribute('data-open', 'false');
+      await expect(viewer, 'and the viewer is still open').toBeVisible();
+
+      // POSITIVE CONTROL: with the viewer closed, the same swipe opens the
+      // sidebar — so "stayed shut" above was the modal, not a dead swipe.
+      await page.keyboard.press('Escape');
+      await expect(viewer).toBeHidden();
+      await edgeSwipe(page, y);
+      await expect(root(page), 'with the viewer closed, the swipe opens the sidebar').toHaveAttribute('data-open', 'true');
+    });
+  });
+}
+
+test.describe('a page with the persistent sidebar', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true });
+
+  // GUARD: the swipe's "is it a drawer" is narrow OR data-overlay, never
+  // always. At 1280×800 /tasks draws the sidebar as a persistent rail (no
+  // data-overlay): an edge swipe there opens nothing.
+  test('GUARD: at 1280×800 an edge swipe on /tasks (the rail) arms nothing; below 1024px it opens the drawer', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/tasks');
+    await expect(page.locator('#sidebar')).toBeVisible();
+    expect(await page.evaluate(() => window.innerWidth), 'the layout viewport is 1280px').toBe(1280);
+    expect(await root(page).evaluate((el) => 'overlay' in (el as HTMLElement).dataset), 'no data-overlay: the rail').toBe(false);
+    await expect(root(page)).toHaveAttribute('data-open', 'false');
+
+    await edgeSwipe(page, 400);
+    await page.waitForTimeout(250);
+    await expect(root(page), 'the rail page armed no swipe').toHaveAttribute('data-open', 'false');
+
+    // POSITIVE CONTROL: the same page and swipe below 1024px, where the
+    // sidebar is a drawer, opens it — the swipe itself is live here.
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(900);
+    await edgeSwipe(page, 400);
+    await expect(root(page), 'below 1024px the swipe opens the drawer').toHaveAttribute('data-open', 'true');
+  });
+});

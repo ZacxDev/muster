@@ -1678,6 +1678,18 @@ var appScriptSrc = staticJS("app", `
     return window.innerWidth < 1024 || 'overlay' in root.dataset;
   };
 
+  // musterModalOpen: is something modal over the page — an open <dialog> (the
+  // image viewer, the switcher dock: showModal) or a shown aria-modal element
+  // (a task's sheet, the chat index)? THE ONE ANSWER: the edge swipe arms no
+  // open under one (the sidebar would slide out BEHIND it), and the Asks
+  // feed's overlayOpen stands its keys down under one.
+  window.musterModalOpen = function () {
+    if (document.querySelector('dialog[open]')) return true;
+    var m = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true;
+    return false;
+  };
+
   // initPage (re)wires the per-page elements (sidebar buttons + tabs). It is
   // idempotent: each element is marked data-cg-bound once so firing on both
   // DOMContentLoaded and htmx:load (boost swaps) never double-binds.
@@ -2392,7 +2404,7 @@ var appScriptSrc = staticJS("app", `
     if (window.musterNavDrawer()) {
       if (sbIsOpen()) {
         if (t && t.closest && t.closest('#sidebar') && !sbTabSwipe(t, x)) sbMode = 'close';
-      } else if (x <= SB_EDGE && !ownsSideways(t)) {
+      } else if (x <= SB_EDGE && !window.musterModalOpen() && !ownsSideways(t)) {
         sbMode = 'open';
       }
     }

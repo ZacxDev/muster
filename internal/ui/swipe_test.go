@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/web"
 )
 
 // touchListenerBodies returns the source of every document-level touch
@@ -365,4 +368,62 @@ func TestSidebarDrawerOneAnswer(t *testing.T) {
 			t.Errorf("%s: ownsSideways =\n%q\nwant\n%q\n(a scroller at scrollLeft 0 cannot take a rightward swipe; data-own-swipe always can)", shape, got, wantOwns)
 		}
 	})
+}
+
+// TestEdgeSwipeStandsDownUnderAModal: the sidebar's open swipe never arms
+// while something modal is over the page. musterModalOpen is the one answer
+// (an open <dialog>, or a shown aria-modal element), asked by the swipe's
+// touchstart and by the Asks feed's overlayOpen; and the image viewer's photo
+// strip is marked data-own-swipe.
+//
+// 🔴 A REGRESSION TEST. Once a sideways scroller at scrollLeft 0 stopped
+// owning the open swipe, a left-edge swipe on the image viewer's FIRST image
+// (its strip at scrollLeft 0) opened the sidebar BEHIND the modal viewer.
+// Either half alone closes that case; both are pinned, because each also
+// covers what the other cannot: the modal check covers every dialog, the
+// strip's mark covers the strip wherever it is drawn.
+//
+// The behaviour is pinned in a browser too (sidebar-edge-swipe.spec.ts).
+func TestEdgeSwipeStandsDownUnderAModal(t *testing.T) {
+	viewerSrc, err := fs.ReadFile(web.Files, strings.TrimPrefix(imageViewerScriptSrc, "/"))
+	if err != nil {
+		t.Fatalf("reading the image viewer's script: %v", err)
+	}
+	viewer := mustStripJSComments(t, string(viewerSrc))
+	asks := mustStripJSComments(t, asksFeedJS)
+	forEachFeatureShape(t, func(t *testing.T, shape string, feat Features) {
+		js := mustStripJSComments(t, jsSource(t, appScript(feat)))
+
+		const wantModal = "{ if (document.querySelector('dialog[open]')) return true; " +
+			"var m = document.querySelectorAll('[aria-modal=\"true\"]'); " +
+			"for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true; " +
+			"return false; }"
+		if got := jsBlock(js, "window.musterModalOpen = function"); got != wantModal {
+			t.Errorf("%s: musterModalOpen =\n%q\nwant\n%q", shape, got, wantModal)
+		}
+
+		// The open swipe arms only with no modal showing.
+		start := strings.Join(strings.Fields(touchListenerBodies(t, js)["touchstart"]), " ")
+		if !strings.Contains(start, "} else if (x <= SB_EDGE && !window.musterModalOpen() && !ownsSideways(t)) { sbMode = 'open'; }") {
+			t.Errorf("%s: the open swipe arms without asking musterModalOpen():\n%s", shape, start)
+		}
+
+		// THE LEDGER: the modal test is written once, in appScript.
+		if n := strings.Count(js, "dialog[open]") + strings.Count(asks, "dialog[open]"); n != 1 {
+			t.Errorf("%s: dialog[open] is written %d times across appScript and the Asks feed, want 1 (musterModalOpen's)", shape, n)
+		}
+		if got := jsBlock(asks, "function overlayOpen()"); !strings.Contains(got, "if (window.musterModalOpen && musterModalOpen()) return true;") {
+			t.Errorf("%s: the Asks feed's overlayOpen does not ask musterModalOpen:\n%s", shape, got)
+		}
+	})
+
+	// The strip: built as `tr`, the scroll-snap track, and marked at once.
+	strip := "var tr = el('div', 'flex:1;min-height:0;display:flex;overflow-x:auto;"
+	at := strings.Index(viewer, strip)
+	if at < 0 {
+		t.Fatalf("the image viewer's strip (%q) was not found: nothing below is a claim about it", strip)
+	}
+	if next := viewer[at:min(len(viewer), at+400)]; !strings.Contains(next, "tr.setAttribute('data-own-swipe', '');") {
+		t.Errorf("the image viewer's strip is not marked data-own-swipe right where it is built:\n%s", next)
+	}
 }
