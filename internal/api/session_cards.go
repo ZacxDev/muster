@@ -35,11 +35,12 @@ const sessionCardToolNote = " To name a session to your owner, write [[session:<
 	"they tap to open it. Never write its where, tmux address or id bare."
 
 // chatMentionIndex is mentionIndex for an agent's chat: the chief's replies
-// draw session cards; other agents' replies link mentions only.
+// draw session and ask cards (withChiefCards); other agents' replies link
+// mentions only.
 func (s *Server) chatMentionIndex(ctx context.Context, chief bool) *ui.MentionIndex {
 	mx := s.mentionIndex(ctx)
 	if chief {
-		mx.WithSessionCards(func() map[string]ui.SessionCard { return s.sessionCards(ctx) })
+		s.withChiefCards(ctx, mx)
 	}
 	return mx
 }

@@ -85,9 +85,6 @@ var sessionCardDotClass = map[string]string{
 }
 
 var (
-	// sessionCardMarkerRe is a marker, in ESCAPED inline text (no character of
-	// it is one mdEscape changes).
-	sessionCardMarkerRe = regexp.MustCompile(`\[\[session:([^\]\s\x00]{1,300})\]\]`)
 	// sessionCardTmuxRe is a raw tmux target as mirror.WhereTarget spells it,
 	// in escaped text; its host may carry the sentence's punctuation.
 	sessionCardTmuxRe = regexp.MustCompile(`tmux ([^\s\x00]{1,200}) @ ([^\s\x00]{1,200})`)
@@ -98,6 +95,22 @@ var (
 // sessionCardTrail is what a raw reference may end with that belongs to the
 // sentence, not the reference.
 const sessionCardTrail = `.,;:!?)]}"'’`
+
+// THE CHAT CARDS' SHARED LOOK: a session card and an ask card
+// (ask_mention_card.go) are one shell and one tap target, so a change to the
+// one (a bigger card, another ring) is a change to both.
+const (
+	// chatCardShellClass is a card's outline: phrasing content, in a sentence.
+	chatCardShellClass = "mx-0.5 inline-flex max-w-full items-center gap-0.5 rounded-xl bg-bg/60 align-middle ring-1 ring-inset ring-line"
+	// sessionCardMinH is a session card's tap target's height.
+	sessionCardMinH = "min-h-[32px]"
+)
+
+// chatCardOpenClass is a card's tap target (the link that opens what it
+// names), minH tall.
+func chatCardOpenClass(minH string) string {
+	return "press inline-flex " + minH + " min-w-0 items-center gap-1.5 rounded-xl py-0.5 pl-2 pr-1 text-fg no-underline hover:bg-s2"
+}
 
 // sessionCardSeq numbers the cards' ⓘ sheets, process-wide, so two renders on
 // one page (the log and a streamed reply) never share an element id.
@@ -122,18 +135,16 @@ func (mc *mentionCtx) stashCard(c SessionCard, v *mdVault) string {
 }
 
 // sessionCardCode is the card a code span's ESCAPED content stands for: a
-// marker (a card, or the plain words for one that does not resolve), or a raw
-// reference that resolves exactly. ok false: the span stays code.
+// marker of any kind (chatCardMarkerRe: a card, or the plain words for one
+// that does not resolve), or a raw session reference that resolves exactly.
+// ok false: the span stays code.
 func sessionCardCode(content string, v *mdVault, mc *mentionCtx) (string, bool) {
 	if mc == nil || mc.mx == nil || !mc.mx.cardsOn() {
 		return "", false
 	}
 	raw := strings.TrimSpace(html.UnescapeString(content))
-	if m := sessionCardMarkerRe.FindStringSubmatch(raw); m != nil && m[0] == raw {
-		if c, ok := mc.card(m[1]); ok {
-			return mc.stashCard(c, v), true
-		}
-		return sessionCardUnknown, true
+	if m := chatCardMarkerRe.FindStringSubmatch(raw); m != nil && m[0] == raw {
+		return mc.markerCard(m[1], m[2], v), true
 	}
 	if c, ok := mc.card(raw); ok && (strings.HasPrefix(raw, "tmux ") || strings.HasPrefix(raw, "mirror:")) {
 		return mc.stashCard(c, v), true
@@ -141,18 +152,16 @@ func sessionCardCode(content string, v *mdVault, mc *mentionCtx) (string, bool) 
 	return "", false
 }
 
-// mdSessionCards replaces s's markers and the raw references that resolve
-// exactly with cards. s is escaped inline text with code spans stashed.
+// mdSessionCards replaces s's markers — every kind (chatCardMarkerRe) — and
+// the raw session references that resolve exactly with cards. s is escaped
+// inline text with code spans stashed.
 func mdSessionCards(s string, v *mdVault, mc *mentionCtx) string {
 	if mc == nil || mc.mx == nil || !mc.mx.cardsOn() {
 		return s
 	}
-	s = sessionCardMarkerRe.ReplaceAllStringFunc(s, func(m string) string {
-		id := sessionCardMarkerRe.FindStringSubmatch(m)[1]
-		if c, ok := mc.card(html.UnescapeString(id)); ok {
-			return mc.stashCard(c, v)
-		}
-		return sessionCardUnknown
+	s = chatCardMarkerRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := chatCardMarkerRe.FindStringSubmatch(m)
+		return mc.markerCard(g[1], html.UnescapeString(g[2]), v)
 	})
 	s = sessionCardRaw(s, sessionCardTmuxRe, v, mc)
 	return sessionCardRaw(s, sessionCardSubjectRe, v, mc)
@@ -231,13 +240,13 @@ func sessionCardHTML(c SessionCard, id string) (inline, sheet string) {
 		Lead: "Its address, for a terminal on its computer:", Code: c.Address, Inline: true}
 	card := Span(
 		g.Attr("data-session-card", status),
-		Class("mx-0.5 inline-flex max-w-full items-center gap-0.5 rounded-xl bg-bg/60 align-middle ring-1 ring-inset ring-line"),
+		Class(chatCardShellClass),
 		A(
 			Href(c.Href),
 			hx("hx-boost", "false"),
 			g.Attr("data-session-card-open", ""),
 			g.Attr("aria-label", "Open "+name+", "+sessionCardStatusWords[status]),
-			Class("press inline-flex min-h-[32px] min-w-0 items-center gap-1.5 rounded-xl py-0.5 pl-2 pr-1 text-fg no-underline hover:bg-s2"),
+			Class(chatCardOpenClass(sessionCardMinH)),
 			Span(
 				g.Attr("data-session-status", status),
 				g.Attr("aria-hidden", "true"),

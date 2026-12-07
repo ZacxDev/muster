@@ -295,6 +295,12 @@ busy, which they tap to open the session; its terminal address is on the card. D
 not write a session's ` + "`where`" + `, its terminal address or a bare id: your owner reads
 plain words, not addresses.
 
+When you name one of your owner's asks — a question waiting on them in Attention —
+write ` + "`[[ask:<ask_id>]]`" + ` with its ` + "`ask_id`" + ` exactly as attention_list gives it (or
+` + "`[[attention:<key>]]`" + ` with an ask's ` + "`key`" + `). muster draws it as a card with its question,
+who asked, how long ago and whether it is open, answered or expired; they tap it to
+open the ask, and a plain question's options can be answered on the card itself.
+
 `
 
 // chiefOwnerMessagesSection (gateway) and chiefOwnerMessagesSectionClaudeCode
