@@ -397,8 +397,21 @@ func (g *PushGate) limitCounts(ctx context.Context, sr officers.ShipRepo, item i
 	} else if c := created.Add(-itemClockSlack); c.Before(back) {
 		back = c
 	}
-	return g.countSince(ctx, sr, &item, back, midnight)
+	open, today, forItem, err = g.countSince(ctx, sr, &item, back, midnight)
+	if errors.Is(err, ErrTooManyPRs) && back.Before(midnight) {
+		// The list read back to the item's creation (or the App's) is what
+		// ran past maxPages: a refusal for THIS item, not for the repository.
+		err = fmt.Errorf("%w: %w", ErrItemWindowBounded, err)
+	}
+	return open, today, forItem, err
 }
+
+// ErrItemWindowBounded is limitCounts' error when the list read back to the
+// item's creation (or, without one, the App's) has more than maxPages pages:
+// the per-item count cannot be vouched for, so the create is refused (fail
+// closed) — but the item is the cause, not the repository: the drain keeps
+// that queued create in its place and goes on to the ones behind it.
+var ErrItemWindowBounded = errors.New("the item is older than the pull requests muster can read back to")
 
 // roomCounts is limitCounts' open and daily counts, without an item's: each
 // repository's list read back to today's UTC midnight only.
@@ -451,7 +464,7 @@ func (g *PushGate) countSince(ctx context.Context, sr officers.ShipRepo, item *i
 		}
 		prs, err := g.officerPRs(ctx, r, gh, login, "all", back)
 		if err != nil {
-			return 0, 0, 0, fmt.Errorf("could not list %s's pull requests by this officer: %v", r.Repo, err)
+			return 0, 0, 0, fmt.Errorf("could not list %s's pull requests by this officer: %w", r.Repo, err)
 		}
 		for _, p := range prs {
 			n, ok := own(p)

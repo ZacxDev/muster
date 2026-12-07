@@ -68,10 +68,12 @@ type bigRepo struct {
 	mu    sync.Mutex
 	pulls []bigPull
 	pages map[string]int // pages served, per state asked
+	// at is entry k's creation time (bigAt unless a test sets another).
+	at func(k int) time.Time
 }
 
 func newBigRepo() *bigRepo {
-	b := &bigRepo{pages: map[string]int{}}
+	b := &bigRepo{pages: map[string]int{}, at: bigAt}
 	for k := 0; k < bigTotal; k++ {
 		st := "closed"
 		if k%9 == 4 {
@@ -104,6 +106,7 @@ func (b *bigRepo) serve(t *testing.T) *httptest.Server {
 		page, _ := strconv.Atoi(q.Get("page"))
 		b.mu.Lock()
 		b.pages[state]++
+		at := b.at
 		var match []bigPull
 		for _, p := range b.pulls {
 			if state == "all" || p.state == state {
@@ -115,7 +118,7 @@ func (b *bigRepo) serve(t *testing.T) *httptest.Server {
 		for i := (page - 1) * 100; i < page*100 && i < len(match); i++ {
 			p := match[i]
 			out = append(out, map[string]any{"number": bigNum(p.k), "state": p.state, "draft": true, "title": "t" + strconv.Itoa(p.k),
-				"body": p.body, "created_at": bigAt(p.k).Format(time.RFC3339),
+				"body": p.body, "created_at": at(p.k).Format(time.RFC3339),
 				"user": map[string]any{"login": p.author, "type": p.typ},
 				"head": map[string]any{"ref": p.head, "sha": "s", "repo": map[string]any{"full_name": dInfra}}})
 		}
@@ -284,8 +287,8 @@ func TestRateLimitsInABusyRepositoryStayFailClosed(t *testing.T) {
 			r.under()
 			err := r.create(goodCreate())
 			if err == nil || !strings.Contains(err.Error(), "more than 3000 pull requests in "+dInfra) ||
-				!strings.Contains(err.Error(), "too many to vouch for") {
-				t.Fatalf("err = %v; want the refusal to vouch past maxPages", err)
+				!strings.Contains(err.Error(), "too many to vouch for") || !errors.Is(err, ErrItemWindowBounded) {
+				t.Fatalf("err = %v; want the refusal to vouch past maxPages, as the item's (ErrItemWindowBounded)", err)
 			}
 		})
 	}
@@ -295,7 +298,8 @@ func TestRateLimitsInABusyRepositoryStayFailClosed(t *testing.T) {
 // repository is opened by the drain once there is room — its per-item count
 // read back to the item's creation as HQ lists it (ItemGone). Without HQ's
 // created_at the count reads back to the App's creation, past maxPages: the
-// drain waits with that error (fail closed), nothing opened.
+// create is NOT opened (fail closed) and keeps its place, the drain is not
+// stopped (no error, no wait), and HQ is told once, at the first drain only.
 func TestTheDrainOpensInABusyRepository(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -324,10 +328,93 @@ func TestTheDrainOpensInABusyRepository(t *testing.T) {
 				}
 				return
 			}
-			if !wait || err == nil || !strings.Contains(err.Error(), "too many to vouch for") || len(r.infra.openedDrafts) != 0 {
-				t.Fatalf("wait %v, err %v, opened %v; want a wait past maxPages, nothing opened", wait, err, r.infra.openedDrafts)
+			if wait || err != nil || len(r.infra.openedDrafts) != 0 {
+				t.Fatalf("wait %v, err %v, opened %v; want it kept unopened, the drain going on", wait, err, r.infra.openedDrafts)
+			}
+			if _, err := r.g.drainOne(ctx, r.g.Ship.Repos[1], r.g.ghFor(dInfra), row); err != nil || len(r.infra.openedDrafts) != 0 {
+				t.Fatalf("second drain: err %v, opened %v; want it kept unopened again", err, r.infra.openedDrafts)
+			}
+			left, _ := q.List(ctx, dInfra)
+			if len(left) != 1 || left[0].ID != row.ID {
+				t.Fatalf("queue %+v; want the row kept in its place", left)
+			}
+			if len(r.notices) != 1 || !strings.Contains(r.notices[0].Summary, "WAITS: its item is so old that more than 3000 pull requests were opened in "+dInfra) {
+				t.Fatalf("notices %+v; want ONE saying it waits for its item's age", r.notices)
 			}
 		})
+	}
+}
+
+// TestAnOldItemsQueuedCreateDoesNotHoldBackTheQueue: the queue holds item
+// 19's create (its item so old its per-item count is past maxPages) ahead of
+// item 17's. The drain keeps 19's in its place, unopened, and opens 17's.
+// And a NEW create of 17 that finds only 19's queued is queued behind it (no
+// queue-jumping) and opened by the drain that create runs.
+func TestAnOldItemsQueuedCreateDoesNotHoldBackTheQueue(t *testing.T) {
+	const oldBranch = "bot/engineering-example-web/19-old-work"
+	setup := func(t *testing.T) (*bigRig, memQueue, officers.QueuedPR) {
+		r := newBigRig(t, timePtr(bigItemOld))
+		r.under()
+		r.claims[19] = dInstance
+		r.infra.branches[oldBranch] = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d19"
+		q := memQueue{st: officers.NewMemPRQueueStore(), officer: dOfficer}
+		r.g.Queue = q
+		r.g.ItemGone = (&hqItems{gone: map[int]string{}, created: map[int]time.Time{19: bigItemAncient, 17: bigItemOld}}).itemGone
+		old, err := q.Add(context.Background(), officers.QueuedPR{Repo: dInfra, Branch: oldBranch, HeadSHA: r.infra.branches[oldBranch],
+			Title: "Old work", Body: goodBody(19), Item: 19, Instance: dInstance})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, q, old
+	}
+	check := func(t *testing.T, r *bigRig, q memQueue, old officers.QueuedPR) {
+		t.Helper()
+		if len(r.infra.openedDrafts) != 1 || r.infra.openedDrafts[0] != dBranch {
+			t.Fatalf("opened %v; want item 17's create opened, behind item 19's", r.infra.openedDrafts)
+		}
+		left, _ := q.List(context.Background(), dInfra)
+		if len(left) != 1 || left[0].ID != old.ID || left[0].Branch != oldBranch {
+			t.Fatalf("queue %+v; want item 19's create kept, alone, in its place", left)
+		}
+	}
+	t.Run("the drain goes past it", func(t *testing.T) {
+		r, q, old := setup(t)
+		if _, err := q.Add(context.Background(), officers.QueuedPR{Repo: dInfra, Branch: dBranch, HeadSHA: fxHead, Title: "Raise the limit",
+			Body: goodBody(17), Item: 17, Instance: dInstance}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.g.drainQueue(context.Background(), r.g.Ship.Repos[1], r.g.ghFor(dInfra)); err != nil {
+			t.Fatalf("drain: %v; want no error (item 19's wait is its own)", err)
+		}
+		check(t, r, q, old)
+	})
+	t.Run("a new create queued behind it is opened", func(t *testing.T) {
+		r, q, old := setup(t)
+		if err := r.create(goodCreate()); !isQueued(err) {
+			t.Fatalf("create: %v; want it queued behind item 19's (no queue-jumping)", err)
+		}
+		check(t, r, q, old)
+	})
+}
+
+// TestATodayWindowPastTheBoundIsTheRepositorys: when the list read back only
+// to today's UTC midnight is itself past maxPages, the error is the
+// repository's, NOT ErrItemWindowBounded (which would let the drain go past
+// the row, as though only that item were the cause).
+func TestATodayWindowPastTheBoundIsTheRepositorys(t *testing.T) {
+	created := time.Date(2000, 1, 5, 13, 7, 0, 0, time.UTC) // today: its bound is midnight
+	r := newBigRig(t, &created)
+	r.repo.mu.Lock()
+	r.repo.at = func(k int) time.Time { return bigNewest.Add(-time.Duration(k) * 9 * time.Second) } // all 3742 today
+	r.repo.mu.Unlock()
+	_, _, _, err := r.g.limitCounts(context.Background(), r.g.Ship.Repos[1], 17, created)
+	if !errors.Is(err, ErrTooManyPRs) || errors.Is(err, ErrItemWindowBounded) {
+		t.Fatalf("err = %v; want past maxPages, and not the item's", err)
+	}
+	// Control: the same list with the item created long before: the item's.
+	_, _, _, err = r.g.limitCounts(context.Background(), r.g.Ship.Repos[1], 17, bigItemOld)
+	if !errors.Is(err, ErrItemWindowBounded) {
+		t.Fatalf("control: err = %v; want ErrItemWindowBounded", err)
 	}
 }
 
@@ -370,5 +457,62 @@ func TestOfficerPRsStopsAtSince(t *testing.T) {
 	// and this list is past maxPages back to it.
 	if got, pages := read(BotLogin("fixture-lister-3"), bigApp.Add(-time.Hour)); !strings.Contains(got, "too many to vouch for") || pages != maxPages {
 		t.Errorf("since before the App: got %q in %d pages; want the refusal after %d", got, pages, maxPages)
+	}
+}
+
+// TestAPullRequestAtMidnightIsToday: one created at exactly 00:00:00 UTC
+// counts toward today's limit (the day starts AT midnight): with two more
+// today, a fourth create is refused with the daily limit. Control: one
+// second before midnight it is yesterday's, and the create is admitted.
+func TestAPullRequestAtMidnightIsToday(t *testing.T) {
+	midnight := time.Date(2000, 1, 5, 0, 0, 0, 0, time.UTC) // dNow's day
+	for _, c := range []struct {
+		at      time.Time
+		refused bool
+	}{{midnight, true}, {midnight.Add(-time.Second), false}} {
+		r := newDraftRig()
+		own := func(n, item int, at time.Time) PR {
+			return PR{Number: n, State: "closed", Author: BotLogin(r.web.slug), AuthorType: "Bot",
+				HeadRef: "officer/engineering-example-web/" + itoa(item) + "-x", CreatedAt: at, Body: goodBody(item)}
+		}
+		r.web.all = []PR{own(611, 61, c.at), own(612, 62, dNow.Add(-2*time.Hour)), own(613, 63, dNow.Add(-7*time.Hour))}
+		err := r.create(goodCreate())
+		if c.refused && (!isGateRefusal(err) || !strings.Contains(err.Error(), "this officer opened 3 pull request(s) today (UTC); the limit is 3 a day")) {
+			t.Errorf("one at %s: err = %v; want the daily limit (it is today's)", c.at.Format(time.RFC3339), err)
+		}
+		if !c.refused && err != nil {
+			t.Errorf("one at %s: err = %v; want admitted (it is yesterday's)", c.at.Format(time.RFC3339), err)
+		}
+	}
+}
+
+// TestOfficerPRsReadsPastAPageEndingExactlyAtSince: page 1's last entry and
+// page 2's first are BOTH created exactly at since; the read does not stop
+// at an entry equal to its bound, so page 2 is read and the officer's pull
+// request there (at since) is in the answer.
+func TestOfficerPRsReadsPastAPageEndingExactlyAtSince(t *testing.T) {
+	const slug = "fixture-lister-7"
+	b := newBigRepo()
+	since := bigAt(99)
+	b.at = func(k int) time.Time {
+		if k == 100 {
+			return since
+		}
+		return bigAt(k)
+	}
+	b.own(slug, 100, 64, "closed")
+	srv := b.serve(t)
+	defer srv.Close()
+	rest := restFor(srv)
+	rest.Slug = func(context.Context) (string, error) { return slug, nil }
+	rest.Created = func(context.Context) (time.Time, error) { return bigApp, nil }
+	prs, err := rest.OfficerPRs(context.Background(), BotLogin(slug), "all", since)
+	if err != nil || len(prs) != 1 || prs[0].Number != bigNum(100) {
+		t.Fatalf("got %+v, %v; want #%d (created exactly at since, on page 2)", prs, err, bigNum(100))
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pages["all"] != 2 {
+		t.Fatalf("read %d pages; want 2", b.pages["all"])
 	}
 }

@@ -254,6 +254,11 @@ const maxGitHubBody = 8 << 20
 // maxPages bounds every paginated read (100 per page).
 const maxPages = 30
 
+// ErrTooManyPRs is OfficerPRs' error for a pulls list with more than
+// maxPages pages within its bound: too many to vouch for, never a truncated
+// answer.
+var ErrTooManyPRs = errors.New("too many to vouch for")
+
 type httpError struct {
 	status int
 	body   string
@@ -1075,7 +1080,7 @@ func (g *REST) OfficerPRs(ctx context.Context, login, state string, since time.T
 			return out, nil
 		}
 	}
-	return nil, fmt.Errorf("more than %d pull requests in %s (anyone's) to find %s's among: too many to vouch for", maxPages*100, g.Repo, login)
+	return nil, fmt.Errorf("more than %d pull requests in %s (anyone's) to find %s's among: %w", maxPages*100, g.Repo, login, ErrTooManyPRs)
 }
 
 // DeleteBranch implements GitHub.
