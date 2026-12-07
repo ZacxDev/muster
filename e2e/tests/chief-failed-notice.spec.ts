@@ -105,6 +105,8 @@ test.afterEach(async ({}, info) => {
 // Every trace of the outcome: the notice, the strip's badge and the sidebar's
 // marker (three attributes, so one attribute selector would see one of them).
 const TRACES = '[data-agent-outcome-notice], [data-agent-outcome], [data-nav-outcome]';
+// The chief's page, with or without the query its redirect may add.
+const chiefPage = new RegExp(`/agents/${chiefName}(\\?.*)?$`);
 const notice = (page: Page) => page.locator('#agent-notices [data-agent-outcome-notice="failed"]');
 const dismiss = (page: Page) => notice(page).getByRole('button', { name: 'Dismiss this notice' });
 
@@ -138,7 +140,7 @@ test("the chief's failed-turn notice: dismissed with or without script, back on 
     await p.goto(origin + '/agents/' + chiefName);
     await expect(dismiss(p)).toBeVisible();
     await dismiss(p).click();
-    await expect(p).toHaveURL(origin + '/agents/' + chiefName);
+    await expect(p).toHaveURL(chiefPage);
     await expect(p.locator(TRACES)).toHaveCount(0);
   } finally {
     await noJS.close();
@@ -163,7 +165,7 @@ test("the chief's failed-turn notice: dismissed with or without script, back on 
   await dismiss(page).focus();
   await expect(dismiss(page)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(origin + '/agents/' + chiefName);
+  await expect(page).toHaveURL(chiefPage);
   await expect(page.locator('#chat-form')).toBeVisible();
   await expect(page.locator(TRACES)).toHaveCount(0);
   await page.reload();
