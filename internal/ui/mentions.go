@@ -330,6 +330,11 @@ type mentionCtx struct {
 	// sheets is the ⓘ sheets of the session cards drawn so far, written after
 	// the message (markdownRender).
 	sheets []string
+	// open: the text is a streamed reply so far, so its last line may still
+	// be arriving — it is not drawn as a block session card until it ends
+	// (markdownRenderOpts), or a line would flip between a card and a pill as
+	// each word arrives.
+	open bool
 }
 
 // mentionFor is the context for rendering src with mx (nil for none),
@@ -338,7 +343,7 @@ func mentionFor(mx *MentionIndex, src string, partial bool) *mentionCtx {
 	if mx == nil {
 		return nil
 	}
-	c := &mentionCtx{mx: mx}
+	c := &mentionCtx{mx: mx, open: partial}
 	if partial {
 		c.tail = mentionTailRe.FindString(src)
 		src = strings.TrimSuffix(src, c.tail)

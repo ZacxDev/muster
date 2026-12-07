@@ -2356,6 +2356,17 @@ func ChatStreamHTML(role, content string, mx *MentionIndex) string {
 	return b.String()
 }
 
+// ChatStreamEndHTML is ChatStreamHTML for a streamed bubble that has ENDED
+// (internal/api wsChatStream, at a bubble's end): its text is all there, so
+// its last token and its last line are drawn as the stored transcript will
+// draw them — a session card on a line of its own is a block card now, not
+// the pill it stayed while the line was still arriving.
+func ChatStreamEndHTML(role, content string, mx *MentionIndex) string {
+	var b strings.Builder
+	_ = chatMessageBody(role, content, mx, false).Render(&b)
+	return b.String()
+}
+
 // chatBubbleOf is the chat bubble's frame — a user's on the right, an
 // assistant's on the left — around body. Both the agent chat and the mirrored
 // view fill it with server-rendered markdown.

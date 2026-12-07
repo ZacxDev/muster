@@ -293,7 +293,9 @@ the fleet gives it (` + "`mirror:…`" + ` for a mirrored session, ` + "`agent:�
 muster draws it as a card with the session's name, its computer and whether it is
 busy, which they tap to open the session; its terminal address is on the card. Do
 not write a session's ` + "`where`" + `, its terminal address or a bare id: your owner reads
-plain words, not addresses.
+plain words, not addresses. In a fleet report, put each session on a line or list
+item of its own, optionally followed by " — " and what it is doing:
+` + "`- [[session:<id>]] — <what it is doing>`" + `.
 
 When you name one of your owner's asks — a question waiting on them in Attention —
 write ` + "`[[ask:<ask_id>]]`" + ` with its ` + "`ask_id`" + ` exactly as attention_list gives it (or
