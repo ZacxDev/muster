@@ -168,8 +168,12 @@ func (s *Server) EnableChiefSessionsLLM(c ChiefSessionsLLM) error {
 	if c.SessionUSD > 0 {
 		per = fmt.Sprintf("$%.2f a session", c.SessionUSD)
 	}
+	fallback := "the chief's last used"
+	if m := strings.TrimSpace(c.FallbackModel); m != "" {
+		fallback = m
+	}
 	s.logger.Printf("chief sessions: the admin's chief's OpenRouter side chats may reach their models through the LLM proxy "+
-		"on %s, $%.2f a UTC day, %s", envChiefSessionsKeyName, c.DailyUSD, per)
+		"on %s, $%.2f a UTC day, %s; Continue on OpenRouter starts on %s", envChiefSessionsKeyName, c.DailyUSD, per, fallback)
 	return nil
 }
 

@@ -40,7 +40,7 @@ import (
 //
 //     🔴 ONCE, BY CONSTRUCTION, NOT BY A COUNTER: the resend is one call in a
 //     function that does not recurse. If it fails on a limit too, the turn ends
-//     with the card below; nothing loops (TestALimitedChiefTurnIsSentAgainOnce).
+//     with the card below; nothing loops (TestALimitedResendIsNotSentAThirdTime).
 //
 //  2. NO ACCOUNT LEFT: A CARD AND A NOTICE. With no other account usable (or a
 //     chief pinned to its one account), the turn's answer is the limit card
@@ -459,6 +459,21 @@ func (s *Server) claudeUsableFor(ctx context.Context, a agents.Agent) bool {
 	}
 	for _, st := range states {
 		if usable(st) {
+			return true
+		}
+	}
+	return false
+}
+
+// chatLogNeedsBar reports whether a chat-log refetch of sess, holding msgs,
+// draws a card that reads the chat's bar: an OpenRouter chat (the Switch back
+// offer, the budget card), or a usage-limit or budget card in the log.
+func chatLogNeedsBar(sess agents.ChatSession, msgs []agents.ChatMessage) bool {
+	if sess.Runtime == agents.SessionRuntimeOpencode {
+		return true
+	}
+	for _, m := range msgs {
+		if m.Kind == ui.ChatKindClaudeLimit || m.Kind == ui.ChatKindSpendCap {
 			return true
 		}
 	}

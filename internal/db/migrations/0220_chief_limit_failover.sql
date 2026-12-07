@@ -39,5 +39,8 @@ ALTER TABLE public.chief_preferences ADD CONSTRAINT chief_preferences_cc_account
     cc_account = '' OR cc_account ~ '^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'
 );
 
-ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS fallback_of BIGINT
-    REFERENCES public.chat_sessions (id) ON DELETE SET NULL;
+-- A plain id, not a foreign key: the store writes it only when both chats are
+-- the same agent's (agents.PGStore.MarkFallbackChat, under the owner's row
+-- security), and a chat it names that is gone is read as "nothing to carry
+-- back" (internal/api handleChiefSwitchBack answers 409).
+ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS fallback_of BIGINT;

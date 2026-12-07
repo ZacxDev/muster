@@ -1772,6 +1772,14 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	// "working…" and the dispatched agents' cards, as the page draws them.
 	s.withChatLogLive(ctx, &lv, active)
+	// The chief's cards that act (chief_limit.go): the usage-limit card's
+	// Continue on OpenRouter, the budget card's Continue, and Switch back to
+	// Claude read the chat's bar. A refetch drew them without it, so their
+	// actions were gone the moment the log was re-read. Only for a log that
+	// can hold one, so every other refetch reads nothing more.
+	if chatLogNeedsBar(active, msgs) && s.isChiefAgent(ctx, a) {
+		lv.ChiefChat = s.chiefChatBarFor(ctx, a, active)
+	}
 	body, version, err := ui.ChatLogBody(lv)
 	if err != nil {
 		s.logger.Printf("agents: render chat-log: %v", err)

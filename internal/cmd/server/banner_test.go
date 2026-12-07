@@ -592,6 +592,8 @@ var bannerExempt = map[string]string{
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envChiefSessionsSessionUSD: "printed on the `chief sessions:` ON line in both its states (its value, or `no per-session " +
 		"cap`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
+	envChiefFallbackModel: "printed on the `chief sessions:` ON line in both its states (the model Continue on OpenRouter " +
+		"starts on, or `the chief's last used`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envTestLLMUpstream: "TEST ONLY: announced on its own loud `llm proxy: 🔴 the chief's upstream is OVERRIDDEN …` line " +
 		"when set; unset (every real deployment) there is nothing to announce, and it is refused without the Compose chief runtime",
 	envChiefClaudeToken: "a secret, never printed; which credential the chief runs on is the Account page's to say, " +

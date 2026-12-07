@@ -105,6 +105,23 @@ func TestContinueOnOpenRouterAndBack(t *testing.T) {
 	add(src, "assistant", "tool_call", `{"q":"reviews"}`)
 	add(src, "assistant", "tool_result", "RAW TOOL OUTPUT 7731")
 	add(src, "assistant", "text", "two reviews, both on the api change")
+	add(src, "assistant", ui.ChatKindClaudeLimit, `{}`)
+
+	// The chat-log REFETCH draws the card's action too (it used to draw the
+	// card with no bar, so the action vanished on the first re-read).
+	chatLog := func(sid int64) string {
+		t.Helper()
+		chief := p.agent(t, p.adminChief)
+		req := httptest.NewRequest(http.MethodGet, "/ui/agents/x/chat-log?surface=chief-panel&session="+strconv.FormatInt(sid, 10), nil)
+		req.SetPathValue("name", chief.Name)
+		req = req.WithContext(admin)
+		rec := httptest.NewRecorder()
+		s.handleAgentChatLog(rec, req)
+		return rec.Body.String()
+	}
+	if got := chatLog(src); !strings.Contains(got, ui.ClaudeFallbackFormAttr) {
+		t.Fatalf("the refetched log draws the limit card without Continue on OpenRouter:\n%s", got)
+	}
 
 	// A member's chief: refused, nothing made.
 	var before int
@@ -153,6 +170,9 @@ func TestContinueOnOpenRouterAndBack(t *testing.T) {
 	s.ext.Kinds = limitKinds{states: map[string]ccpool.AccountState{"acct-one": {}}}
 	if b := s.chiefChatBarFor(admin, chief, fbSess); !b.ClaudeBack {
 		t.Fatal("Switch back is not offered once an account is usable")
+	}
+	if got := chatLog(fb); !strings.Contains(got, ui.ClaudeBackAttr) {
+		t.Fatalf("the refetched OpenRouter chat does not offer Switch back:\n%s", got)
 	}
 	add(fb, "user", "", "and now the docs review")
 	add(fb, "assistant", "text", "docs review approved")
