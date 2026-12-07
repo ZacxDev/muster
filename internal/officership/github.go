@@ -193,11 +193,14 @@ type GitHub interface {
 	PRsForBranch(ctx context.Context, branch, state string) ([]PR, error)
 	// OfficerPRs is every pull request login opened in this repository
 	// (GitHub's pulls list, every page, newest created first, kept when its
-	// author is login), in state "open", "closed" or "all", with its Body and
-	// head. For the App's own login the read stops at the App's creation;
-	// otherwise the list is read whole. More than maxPages pages read is an
-	// error, never a truncated answer.
-	OfficerPRs(ctx context.Context, login, state string) ([]PR, error)
+	// author is login) created at or after since, in state "open", "closed"
+	// or "all", with its Body and head. since is the caller's word that it
+	// needs nothing older (zero: no such bound); for the App's own login the
+	// read also stops at the App's creation, whichever of the two is later.
+	// With neither, the list is read whole. Pull requests older than the
+	// bound may be in the answer too (the last page read reaches past it).
+	// More than maxPages pages read is an error, never a truncated answer.
+	OfficerPRs(ctx context.Context, login, state string, since time.Time) ([]PR, error)
 	// DeleteBranch deletes refs/heads/<branch> (the draft gate, after it
 	// closed a pull request whose branch holds a refused change).
 	DeleteBranch(ctx context.Context, branch string) error
@@ -1016,26 +1019,30 @@ func (g *REST) PRsForBranch(ctx context.Context, branch, state string) ([]PR, er
 // has no author filter, so it is read newest created first and only login's
 // pull requests are kept, compared case-insensitively.
 //
-// 🔴 When login is this App's own bot (Slug) and Created is set, the read
-// stops after the first page that reaches back past the App's creation: the
-// App's bot cannot have opened a pull request before the App existed, so
-// every one of its pull requests is on that page or an earlier one. The cost
-// is then the repository's pull requests since the App was created, not its
-// whole history. Any other login reads the whole list. A list that is not
-// newest-created first is an error (the stop would be a guess), and so is an
-// unreadable slug or creation time, or (when stopping) a listed pull request
-// without a created_at. A pull request created at exactly the App's creation
-// time does not stop the read; the next page is read too.
-func (g *REST) OfficerPRs(ctx context.Context, login, state string) ([]PR, error) {
-	var since time.Time
+// 🔴 The read stops after the first page that reaches back past its bound:
+// since (the caller's: e.g. today's UTC midnight for a daily count), or, when
+// login is this App's own bot (Slug) and Created is set, the App's creation
+// if that is later — the App's bot cannot have opened a pull request before
+// the App existed. Every pull request at or after the bound is on that page
+// or an earlier one. The cost is then the repository's pull requests since
+// the bound, not its whole history. With no bound the whole list is read. A
+// list that is not newest-created first is an error (the stop would be a
+// guess), and so is an unreadable slug or creation time, or (when stopping)
+// a listed pull request without a created_at. A pull request created at
+// exactly the bound does not stop the read; the next page is read too.
+func (g *REST) OfficerPRs(ctx context.Context, login, state string, since time.Time) ([]PR, error) {
 	if g.Created != nil && g.Slug != nil {
 		slug, err := g.Slug(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if strings.EqualFold(login, BotLogin(slug)) {
-			if since, err = g.Created(ctx); err != nil {
+			created, err := g.Created(ctx)
+			if err != nil {
 				return nil, err
+			}
+			if created.After(since) {
+				since = created
 			}
 		}
 	}

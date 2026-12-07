@@ -64,23 +64,29 @@ type hqItems struct {
 	bounded map[int]bool
 	err     error
 	reads   map[int]int
+	// created is each item's created_at as HQ lists it (unset: absent).
+	created map[int]time.Time
 }
 
-func (h *hqItems) itemGone(_ context.Context, item int) (bool, string, error) {
+func (h *hqItems) itemGone(_ context.Context, item int) (officers.Item, bool, string, error) {
 	if h.reads == nil {
 		h.reads = map[int]int{}
 	}
 	h.reads[item]++
 	if h.bounded[item] {
-		return false, "", fmt.Errorf("%w: item %d is in none of HQ's lists read", ErrItemStateBounded, item)
+		return officers.Item{}, false, "", fmt.Errorf("%w: item %d is in none of HQ's lists read", ErrItemStateBounded, item)
 	}
 	if h.err != nil {
-		return false, "", h.err
+		return officers.Item{}, false, "", h.err
 	}
 	if why, ok := h.gone[item]; ok {
-		return true, why, nil
+		return officers.Item{}, true, why, nil
 	}
-	return false, "", nil
+	it := officers.Item{ID: officers.ItemID(itoa(item))}
+	if c, ok := h.created[item]; ok {
+		it.CreatedAt = &c
+	}
+	return it, false, "", nil
 }
 
 // newQueueRig is the draft rig with a queue, items 17 and 19 claimed, the
@@ -812,7 +818,7 @@ func TestTwoDrainsOfOneRowOpenOnePullRequestAndTellNoDrop(t *testing.T) {
 			t.Fatal(err)
 		}
 		reached := make(chan struct{}, 1)
-		r.g.ItemGone = func(c context.Context, item int) (bool, string, error) {
+		r.g.ItemGone = func(c context.Context, item int) (officers.Item, bool, string, error) {
 			select {
 			case reached <- struct{}{}:
 			default:

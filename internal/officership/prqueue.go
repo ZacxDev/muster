@@ -231,7 +231,7 @@ func (g *PushGate) queueCreate(ctx context.Context, sr officers.ShipRepo, gh Git
 	// (q.Fresh) closes a draft; a repeat create of a queued branch would
 	// otherwise close one more each time it is asked.
 	if capped && q.Fresh {
-		if closed, ok := g.closeOldestDraftIfUsable(ctx, sr, gh, item); ok {
+		if closed, ok := g.closeOldestDraftIfUsable(ctx, sr, gh); ok {
 			freed = fmt.Sprintf(" muster closed your oldest idle draft, #%d, to free a slot, so the queue is opened now.", closed.Number)
 		}
 	}
@@ -311,13 +311,14 @@ func (g *PushGate) drainOne(ctx context.Context, sr officers.ShipRepo, gh GitHub
 	// history, so it runs only for a row that could open NOW. With the open
 	// cap or the daily limit full the drain waits here having read nothing
 	// from HQ (this runs on the create path too, before its 202). The
-	// per-item limit is left to the check under the lock below.
-	if err := g.rateLimits(ctx, sr, q.Item); isLimit(err, limitOpen) || isLimit(err, limitDay) {
+	// per-item limit is left to the check under the lock below, once HQ
+	// has said when the item was created (its count reads back that far).
+	if err := g.roomLimits(ctx, sr); isLimit(err, limitOpen) || isLimit(err, limitDay) {
 		return true, nil
-	} else if err != nil && !isLimit(err, limitItem) {
+	} else if err != nil {
 		return true, err
 	}
-	gone, why, err := g.ItemGone(ctx, q.Item)
+	it, gone, why, err := g.ItemGone(ctx, q.Item)
 	if errors.Is(err, ErrItemStateBounded) {
 		// Not known, so never opened or dropped — but not a wait for the
 		// rows behind it either: it keeps its place, is read again at every
@@ -352,7 +353,7 @@ func (g *PushGate) drainOne(ctx context.Context, sr officers.ShipRepo, gh GitHub
 		g.skipQueued(ctx, sr, q, fmt.Sprintf("a pull request is already open from its branch (#%d)", open[0].Number), nil, false)
 		return false, nil
 	}
-	if err := g.rateLimits(ctx, sr, q.Item); err != nil {
+	if err := g.rateLimits(ctx, sr, q.Item, itemCreated(it)); err != nil {
 		switch {
 		case isLimit(err, limitOpen), isLimit(err, limitDay):
 			return true, nil
@@ -503,11 +504,11 @@ func IdleDraftComment(days int) string {
 
 // closeOldestDraftIfUsable is closeOldestDraft, unless the daily limit is full
 // too (the freed slot could not open anything today) or it cannot be read.
-func (g *PushGate) closeOldestDraftIfUsable(ctx context.Context, sr officers.ShipRepo, gh GitHub, item int) (PR, bool) {
+func (g *PushGate) closeOldestDraftIfUsable(ctx context.Context, sr officers.ShipRepo, gh GitHub) (PR, bool) {
 	if g.Ship.CloseOldestDraft == nil {
 		return PR{}, false
 	}
-	_, today, _, err := g.limitCounts(ctx, sr, item)
+	_, today, err := g.roomCounts(ctx, sr)
 	switch {
 	case err != nil:
 		g.logf("officers: %s: no idle draft closed in %s: the daily count could not be read: %v", g.OfficerID, sr.Repo, err)
@@ -537,7 +538,7 @@ func (g *PushGate) closeOldestDraft(ctx context.Context, sr officers.ShipRepo, g
 		return PR{}, false
 	}
 	login := BotLogin(slug)
-	prs, err := g.officerPRs(ctx, sr, gh, login, "open")
+	prs, err := g.officerPRs(ctx, sr, gh, login, "open", time.Time{})
 	if err != nil {
 		g.logf("officers: %s: no idle draft closed in %s: its open pull requests could not be listed: %v", g.OfficerID, sr.Repo, err)
 		return PR{}, false

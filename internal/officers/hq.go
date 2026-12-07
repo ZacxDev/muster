@@ -117,6 +117,11 @@ type Item struct {
 	// muster. Absent (an HQ without it): the item has no clock, and is not
 	// capped.
 	ClaimedAt *time.Time `json:"claimed_at"`
+	// CreatedAt is HQ's `created_at`: when the item was created. No pull
+	// request for the item can be older, so the draft gate's per-item count
+	// reads back only that far (officership.limitCounts). Absent: nil, and
+	// that count reads back to the officer App's creation.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 	// Payload is HQ's `payload`, raw: what the item's producer attached. A
 	// pull-request loop item carries `pr_loop` (and a findings item `from`,
 	// the auditor's report written by HQ): officership.LoopPayload reads it.

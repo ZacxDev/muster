@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officership"
@@ -88,7 +90,7 @@ func TestTheQueueDrainSkipsOnlyAGoneItem(t *testing.T) {
 		"completed (done)":   {officers.StatusOpen: others, officers.StatusDone: {qItem(19, "", "")}},
 		"live, and done too": {officers.StatusOpen: {qItem(19, "", "")}, officers.StatusDone: {qItem(19, "", "")}},
 	} {
-		gone, why, err := itemGone(ctx, &itemsBackend{by: by}, 19)
+		_, gone, why, err := itemGone(ctx, &itemsBackend{by: by}, 19)
 		if err != nil || gone {
 			t.Errorf("%s: gone %v (%q), err %v; want not gone", name, gone, why, err)
 		}
@@ -100,12 +102,12 @@ func TestTheQueueDrainSkipsOnlyAGoneItem(t *testing.T) {
 		"nowhere, the done list is 500": {officers.StatusOpen: others, officers.StatusDone: full},
 		"no list names any":             {},
 	} {
-		gone, why, err := itemGone(ctx, &itemsBackend{by: by}, 19)
+		_, gone, why, err := itemGone(ctx, &itemsBackend{by: by}, 19)
 		if err != nil || !gone || why != goneWhy {
 			t.Errorf("%s: gone %v (%q), err %v; want gone saying %q", name, gone, why, err, goneWhy)
 		}
 	}
-	if _, _, err := itemGone(ctx, &itemsBackend{err: errors.New("fake HQ: 503")}, 19); err == nil {
+	if _, _, _, err := itemGone(ctx, &itemsBackend{err: errors.New("fake HQ: 503")}, 19); err == nil {
 		t.Error("HQ unreadable: no error, want one (the drain waits)")
 	}
 }
@@ -120,7 +122,7 @@ func TestACancelledItemPastFiveHundredDoneIsGone(t *testing.T) {
 		officers.StatusOpen: {qItem(7, "", "")},
 		officers.StatusDone: qItems(1234),
 	}}
-	gone, why, err := itemGone(context.Background(), b, 19)
+	_, gone, why, err := itemGone(context.Background(), b, 19)
 	if err != nil || !gone || why != goneWhy {
 		t.Fatalf("gone %v (%q), err %v; want gone saying %q", gone, why, err, goneWhy)
 	}
@@ -141,7 +143,7 @@ func TestTheNewestDoneItemPastTheFirstPagesIsNotGone(t *testing.T) {
 		reads int
 	}{"oldest first": {oldestFirst, 54}, "newest first": {newestFirst, 5}} {
 		b := &itemsBackend{by: map[string][]officers.Item{officers.StatusOpen: {qItem(7, "", "")}, officers.StatusDone: c.done}}
-		gone, why, err := itemGone(context.Background(), b, 19)
+		_, gone, why, err := itemGone(context.Background(), b, 19)
 		if err != nil || gone {
 			t.Errorf("%s: gone %v (%q), err %v; want not gone (the create opens)", name, gone, why, err)
 		}
@@ -160,7 +162,7 @@ func TestAReadErrorOnALaterPageWaits(t *testing.T) {
 		officers.StatusOpen: {qItem(7, "", "")},
 		officers.StatusDone: qItems(1234),
 	}}
-	gone, why, err := itemGone(context.Background(), b, 19)
+	_, gone, why, err := itemGone(context.Background(), b, 19)
 	if err == nil || gone || !strings.Contains(err.Error(), "fake HQ: 503 on page from 600") {
 		t.Fatalf("gone %v (%q), err %v; want an error naming the failed page (the drain waits)", gone, why, err)
 	}
@@ -175,7 +177,7 @@ func TestAListPastThePageBoundWaits(t *testing.T) {
 	b := &itemsBackend{by: map[string][]officers.Item{
 		officers.StatusDone: qItems(officers.MaxStatusPages*officers.StatusPageLimit + 7),
 	}}
-	gone, why, err := itemGone(context.Background(), b, 19)
+	_, gone, why, err := itemGone(context.Background(), b, 19)
 	want := "an item list is longer than muster's page bound: item 19 is in none of HQ's lists, but the done list(s) still had pages after muster's bound of " +
 		strconv.Itoa(officers.MaxStatusPages) + " pages, so whether it is gone is not known: the queued pull request waits"
 	if err == nil || gone || err.Error() != want {
@@ -187,7 +189,31 @@ func TestAListPastThePageBoundWaits(t *testing.T) {
 	if !errors.Is(err, officership.ErrItemStateBounded) {
 		t.Errorf("the page-bound error %v is not officership.ErrItemStateBounded", err)
 	}
-	if _, _, err := itemGone(context.Background(), &itemsBackend{err: errors.New("fake HQ: 503")}, 19); errors.Is(err, officership.ErrItemStateBounded) {
+	if _, _, _, err := itemGone(context.Background(), &itemsBackend{err: errors.New("fake HQ: 503")}, 19); errors.Is(err, officership.ErrItemStateBounded) {
 		t.Errorf("an unreadable list reads as the page bound: %v", err)
+	}
+}
+
+// TestItemGoneAnswersTheItemsCreation: an item not gone is answered as HQ
+// listed it, its created_at included — the drain's per-item count reads back
+// to it (officership.limitCounts). HQ's JSON `created_at` is what fills it;
+// an item listed without one answers none (the count then reads back to the
+// officer App's creation).
+func TestItemGoneAnswersTheItemsCreation(t *testing.T) {
+	var it19 officers.Item
+	if err := json.Unmarshal([]byte(`{"id":19,"status":"done","created_at":"1999-11-23T04:17:00Z"}`), &it19); err != nil {
+		t.Fatal(err)
+	}
+	b := &itemsBackend{by: map[string][]officers.Item{
+		officers.StatusOpen: {qItem(7, "", "")},
+		officers.StatusDone: append(qItems(61), it19),
+	}}
+	it, gone, _, err := itemGone(context.Background(), b, 19)
+	if err != nil || gone || it.CreatedAt == nil || !it.CreatedAt.Equal(time.Date(1999, 11, 23, 4, 17, 0, 0, time.UTC)) {
+		t.Fatalf("item %+v, gone %v, err %v; want item 19 with its created_at 1999-11-23T04:17:00Z", it, gone, err)
+	}
+	b = &itemsBackend{by: map[string][]officers.Item{officers.StatusOpen: {qItem(19, "", "")}}}
+	if it, gone, _, err := itemGone(context.Background(), b, 19); err != nil || gone || it.ID != "19" || it.CreatedAt != nil {
+		t.Fatalf("item %+v, gone %v, err %v; want item 19 without a created_at", it, gone, err)
 	}
 }
