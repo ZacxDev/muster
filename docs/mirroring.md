@@ -1928,6 +1928,27 @@ is never gated ([its own section](#chief_restart-is-not-gated)).
   is carded while any agent muster started there is running. A reply naming a
   route sent to another session, or to the same session on another host, is
   carded (and then refused).
+- **Replies that stay inside muster are not carded at all, by your own
+  switch.** With **Let sessions answer routed requests without confirming**
+  on (Account → Sessions; on by default, never for a team), `route_reply`
+  from the very session and host a route was sent to files no card on ANY
+  covered machine — a host officer's, or one with spawned agents running —
+  when its answer stays inside muster: your request or a one-way heads-up
+  (the answer goes to your chief's chat), or a task that is not a reference
+  (the answer becomes a comment on it). Every such skip writes an
+  `audit_log` row, `stepup.route_reply_auto_confirmed` (the route, the
+  destination kind, the session and host, and that the switch allowed it);
+  a skip whose row cannot be written is carded instead. Still carded: a
+  reply to an outside sender's plugin message, a comment on a reference task
+  (synced from a tracker: it goes upstream), a remote caller, and every
+  other owner-authority tool. If the task becomes synced from a tracker after
+  the reply but before muster relays it, the answer stays on the task in
+  muster only and you get a card to send it to the tracker. ⚠ The accepted
+  risk: on a machine that also runs host officers or other agents, one of
+  them could answer in the session's place, and that answer reaches your
+  chief as input (or a local task's comments) with no card. Turn the switch
+  off to confirm each one
+  ([decisions.md](decisions.md#a-routed-reply-that-stays-inside-muster-skips-the-card-by-your-own-switch)).
 - **A held start's card shows the start.** `dispatch_approve`'s card names
   the target, the runtime and model, the task, the pool and the Claude
   account, then the instructions with their length and the SHA-256 of the

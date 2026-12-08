@@ -241,3 +241,37 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
   }).toString();
   expect((JSON.parse(repeat) as { draft_id: number }).draft_id).toBe(answered.draft_id);
 });
+
+// ACCOUNT → SESSIONS (internal/api/route_reply_pref.go): "Let sessions answer
+// routed requests without confirming" is ON for an owner who never chose
+// (migration 0223's default), turns off and stays off across a reload, and
+// turns back on. It is drawn only on a server with session routing on, which
+// this one is. The owner's stored choice is cleared before and after, so no
+// other spec on the shared database sees one.
+//
+// 🔴 REGRESSION TEST: on origin/main the Account page has no such switch and
+// POST /account/sessions/route-reply does not exist.
+test('Account → Sessions: answering routed requests without confirming is on by default, turns off and back on', async ({ page }) => {
+  fix('notifypref', '1', 'clear');
+  try {
+    await signIn(page, origin);
+    await page.goto(origin + '/account#route-reply-no-confirm');
+    const sw = page.locator('#route-reply-no-confirm');
+    const toggle = page.locator('#route-reply-no-confirm-toggle');
+    await expect(page.getByTestId('sessions-settings').getByRole('heading', { name: 'Sessions' })).toBeVisible();
+    await expect(sw).toHaveAttribute('data-state', 'on');
+    await expect(page.locator('#route-reply-no-confirm-state')).toHaveText('On.');
+    await expect(toggle).toHaveText('Turn off');
+    await toggle.click();
+    await expect(sw).toHaveAttribute('data-state', 'off');
+    await expect(page.getByTestId('sessions-settings')).toContainText('Saved.');
+    await page.reload();
+    await expect(sw).toHaveAttribute('data-state', 'off');
+    await expect(toggle).toHaveText('Turn on');
+    await toggle.click();
+    await expect(sw).toHaveAttribute('data-state', 'on');
+    await expect(page.locator('#route-reply-no-confirm-state')).toHaveText('On.');
+  } finally {
+    fix('notifypref', '1', 'clear');
+  }
+});

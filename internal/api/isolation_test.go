@@ -848,6 +848,9 @@ var isolationClasses = map[string]routeClass{
 	// caller's own row (list).
 	"POST /account/notifications/codename": classList,
 	"POST /account/pages/agent-share":      classList,
+	// "Let sessions answer routed requests without confirming"
+	// (route_reply_pref.go): the caller's own row (list).
+	"POST /account/sessions/route-reply": classList,
 	// The chip row's reports (numbers only): the window's address in the
 	// form — B naming A's window must 404.
 	"POST /mirror/view/suggest/event": classMirror,

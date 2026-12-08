@@ -87,7 +87,7 @@ func TestTheSettingsTileIsOneWholeCardLink(t *testing.T) {
 var adminOnlyHrefs = []string{"/admin/users", "/admin/invites", "/admin/teams", "/admin/apps", "/account/appearance", "/account/hosts"}
 
 // everyServed is a server where every settings page exists.
-var everyServed = SettingsAccess{GoTrue: true, Teams: true, HostJoin: true, Apps: true, Appearance: true}
+var everyServed = SettingsAccess{GoTrue: true, Teams: true, HostJoin: true, Apps: true, Appearance: true, Routing: true}
 
 // paletteSettings is the settings results the palette's template holds in
 // page h (data-palette-setting), as hrefs.
@@ -314,6 +314,34 @@ func TestTheSharePageIsOneReadableColumn(t *testing.T) {
 		}
 		if !strings.Contains(" "+m[1]+" ", " max-w-[70ch] ") {
 			t.Errorf("%s is not capped at the prose measure: %q", c.what, m[1])
+		}
+	}
+}
+
+// TestTheSessionsSettingIsOfferedOnlyWithRouting: the Account page's
+// Sessions card ("Let sessions answer routed requests without confirming") is
+// found by the search on a server with session routing on, and not on one
+// without it (where the card is not drawn); it is a card, never a tile.
+func TestTheSessionsSettingIsOfferedOnlyWithRouting(t *testing.T) {
+	find := func(a SettingsAccess) bool {
+		for _, p := range SettingsFor(Features{Settings: a}) {
+			if p.Href == "/account#sessions" {
+				return true
+			}
+		}
+		return false
+	}
+	if !find(SettingsAccess{Routing: true}) {
+		t.Error("with routing on, the search does not find the Sessions card")
+	}
+	if find(SettingsAccess{}) {
+		t.Error("with routing off, the search offers the Sessions card")
+	}
+	for _, s := range SettingsSectionsFor(Features{Settings: SettingsAccess{Routing: true}}, nil, "") {
+		for _, tl := range s.Tiles {
+			if tl.Href == "/account#sessions" {
+				t.Error("the Sessions card is drawn as a tile")
+			}
 		}
 	}
 }

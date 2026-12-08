@@ -133,6 +133,7 @@ cookie POST /account/passkeys/{id}/delete
 cookie POST /account/push/preferences
 cookie POST /account/push/test
 cookie POST /account/push/{id}/remove
+cookie POST /account/sessions/route-reply
 cookie POST /account/suggest
 cookie POST /account/teams/{id}/notify
 cookie POST /account/tokens

@@ -61,6 +61,7 @@ var officerRouted = map[string]string{
 
 // notOfficerRouted: every other call site, with why the table does not apply.
 var notOfficerRouted = map[string]string{
+	"route_reply_pref.go Server.fileRouteUpstreamCard -> askFiled":        "the owner's step-up card for a routed session's answer kept in muster because its task became synced from a tracker after the switch let it through; filed by the route relay (route_reply or the sweep), once per route answer, never an officer's push path",
 	"passkey_enrol.go Server.handlePasskeyProofPhone -> askFiled":         "the owner's own browser asking their phone to confirm adding a passkey (a signed-in session's POST); no officer reaches it",
 	"token_request.go Server.handleTokenRequestCreate -> askFiled":        "a machine's key request: the owner's step-up card, filed through the mirror host door, never an officer's push path. Any process on the machine (a host officer's window included) can file one, which is the accepted risk in docs/auth.md; it is bounded by the request's own rate limit (3 open, 6 an hour per owner), not an officer's budget",
 	"plugin_server.go Server.uninstallServerApp -> goNotify":              "an admin's uninstall withdrawing each server-app knock still out (a resolved to the person it was for); no officer reaches an uninstall",
