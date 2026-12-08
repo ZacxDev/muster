@@ -2549,6 +2549,7 @@ var sideEffectControlled = map[string]string{
 	"GET /w/{token}/ws":               "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
 	"GET /w/{token}/terminal/ws":      "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
 	"GET /w/{token}/subagent":         "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/watch":            "a session share link: its token is the credential no walker holds; controlled in session_share_repoint_pg_test.go",
 	"POST /w/{token}/preview-handoff": "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
 	// 🔴 A DOOR NO WALKER HOLDS, AS GET /f/{id}: the job API is the SERVICE tier
 	// only (requireServiceToken), which acts as user 1, so no credential of a
