@@ -645,12 +645,25 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 	}
 }
 
+// stepUpCapAt configures the sliding window's hard cap for one test and
+// restores the default (no test in this package runs in parallel).
+func stepUpCapAt(t *testing.T, d time.Duration) {
+	t.Helper()
+	if err := stepup.SetMaxAge(d); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stepup.SetMaxAge(0) })
+}
+
 // TestLiveKeysEndWithTheStepUpWindow: an INTERACTIVE terminal socket — a
 // mirrored host's, on the fake GoTrue's clock, and an agent's, on a password
-// cookie — is ended with a step_up frame the moment its sign-in stops being
+// cookie — is ended with a step_up frame the moment its session stops being
 // fresh (withStepUpLapse), instead of keeping the shell for as long as the
-// browser holds it. Control: a READ-ONLY attach of the same sessions outlives
-// the window.
+// browser holds it. The first two sessions are opened `margin` before the
+// hard cap (set to the window, so cap and sign-in window coincide) and end
+// there; the last is opened under the default cap and ends at the sign-in's
+// window, because opening a terminal does not slide it. Control: a READ-ONLY
+// attach of the same sessions outlives it.
 func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	const margin = 2 * time.Second
 	expectLapse := func(t *testing.T, what string, c *websocket.Conn) {
@@ -685,6 +698,7 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	}
 
 	t.Run("mirror terminal", func(t *testing.T) {
+		stepUpCapAt(t, stepup.Window())
 		r := newStepUpRig(t)
 		at, rt, _ := r.fake.Mint(r.owner)
 		r.fake.Advance(stepup.Window() - margin)
@@ -707,6 +721,7 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	})
 
 	t.Run("agent terminal", func(t *testing.T) {
+		stepUpCapAt(t, stepup.Window())
 		s, ts := terminalServer(t, newFakeTerminal())
 		cookie := sessionCookieName + "=" + auth.SignSession(s.auth.uiSessionSecret(), time.Now().Add(-stepup.Window()+margin), sessionTTL)
 		dial := func(q string) *websocket.Conn {
@@ -731,5 +746,24 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 		readUntil(t, ro, "ready")
 		expectLapse(t, "agent terminal", rw)
 		stillOpen(t, "agent terminal", ro)
+	})
+
+	// Under the default cap the same attach `margin` before the sign-in's
+	// window ends still lapses at that window's end: opening a terminal is
+	// gated, but it does not slide the window (the page re-attaches by itself,
+	// audit round 1), so the cap is not what ends it here.
+	t.Run("the attach does not slide its own lapse", func(t *testing.T) {
+		r := newStepUpRig(t)
+		at, rt, _ := r.fake.Mint(r.owner)
+		r.fake.Advance(stepup.Window() - margin)
+		rw, _, err := r.dial(t, at, rt, "rw")
+		if err != nil {
+			t.Fatalf("a sign-in still fresh for %v: the rw attach was refused: %v", margin, err)
+		}
+		defer rw.CloseNow()
+		if m, _ := readUntil(t, rw, "ready"); m["mode"] != "rw" {
+			t.Fatalf("attached %q, want rw", m["mode"])
+		}
+		expectLapse(t, "an attach under the default cap", rw)
 	})
 }

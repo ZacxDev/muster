@@ -27,8 +27,9 @@ import (
 //   - approving an agent's connector request (it hands the agent a platform
 //     credential).
 //
-// 🔴 ONE WRAPPER, ONE PREDICATE: requireFreshSignIn runs stepup.Fresh before the
-// handler, for every route in freshGates, and answers every refusal with 403 and
+// 🔴 ONE WRAPPER, ONE PREDICATE: requireFreshSignIn runs stepup.Admit (the
+// gate's form of stepup.Fresh: it also lets the action slide the window when
+// it succeeds, stepup_slide.go) before the handler, for every route in freshGates, and answers every refusal with 403 and
 // X-Muster-Step-Up (the header each page's script reads to ask and retry). The
 // set is a LEDGER: a gate not in freshGates panics at registration, and
 // TestEveryFreshGateRefusesAStaleSession drives each listed route with a stale
@@ -162,8 +163,8 @@ var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApprove
 	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate,
 	hostJoinApproveGate, chiefHostGate}
 
-// requireFreshSignIn runs next only when the request's sign-in is fresh
-// (stepup.Fresh, on the gate's clock stepUpNow). It goes INSIDE requireSession
+// requireFreshSignIn runs next only when the request's session is fresh
+// (stepup.Admit, on the gate's clock stepUpNow; a success slides its window). It goes INSIDE requireSession
 // (which puts the sign-in time on the context): a request without one is
 // refused here as stale, never let through.
 func (s *Server) requireFreshSignIn(next http.HandlerFunc, g freshGate) http.HandlerFunc {
@@ -177,7 +178,7 @@ func (s *Server) requireFreshSignIn(next http.HandlerFunc, g freshGate) http.Han
 		panic("api: requireFreshSignIn on " + g.route + ", which is not in freshGates")
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		if stepup.Fresh(r.Context(), s.stepUpNow()) {
+		if stepup.Admit(r.Context(), s.stepUpNow()) {
 			next(w, r)
 			return
 		}

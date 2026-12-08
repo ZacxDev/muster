@@ -456,7 +456,7 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, mirror.ViewOnlyWords(h.Host), http.StatusConflict)
 		return
 	}
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		att.end("step-up")
 		refuseStale(w)
 		return
