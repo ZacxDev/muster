@@ -1462,10 +1462,16 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 	var reply string
 	for retry := 0; ; retry++ {
 		var err error
+		began := s.now()
 		reply, err = func() (string, error) {
 			defer s.OutcomeHold(a)()
 			return s.ext.Gateway.Chat(turnCtx, a, sess.SessionKey, j.Prompt, nil)
 		}()
+		// A job is a chief turn that never passes the chief turn recorder:
+		// its answer is the chief's recovery all the same (chiefTurnAnswered).
+		if err == nil {
+			s.jobChiefAnswered(store, a, began, reply)
+		}
 		if reply != "" {
 			_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant", Content: reply})
 		}

@@ -979,7 +979,7 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	var emit agents.StreamEmit
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(nil)
-		defer func() { usage.finish(ctx, err) }()
+		defer func() { usage.finish(ctx, reply, err) }()
 	}
 	ctx, endRecord := s.beginTurnRecord(ctx, a.ID)
 	defer endRecord()

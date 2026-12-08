@@ -54,8 +54,9 @@ import (
 // 🔴 THE CHIEF IS NOT SET TO `error` BY A FAILED TURN. Its status gates every
 // delivery muster makes to it (agentCanBeSent: answers, task events, nudges), so
 // one failed turn would cut its owner's whole interface off until a restart. Its
-// failure is still pushed once and shown as its outcome; its next good turn
-// clears it.
+// failure is still pushed once and shown as its outcome; the next chief turn
+// that began after it and answered clears it (chiefTurnAnswered, its one
+// recovery point).
 // ---------------------------------------------------------------------------
 
 // outcomeActivityEvery bounds how often one agent's activity is WRITTEN: a stream
@@ -336,12 +337,10 @@ func (s *Server) outcomeAnswered(ctx context.Context, a agents.Agent, reply stri
 			s.logger.Printf("outcomes: agent %d: record reply: %v", a.ID, err)
 		}
 	}
-	// A failure is cleared by the next good turn (only the chief, whose status a
-	// failure leaves alone, can have one).
-	if cleared, err := s.ext.Outcomes.Clear(octx, a.ID, []string{agentoutcome.Failed}); err == nil && cleared {
-		s.outcomeChanged(a)
-		return
-	}
+	// 🔴 A CHIEF'S FAILURE IS NOT CLEARED HERE: only the chief can have one
+	// (its status is left alone), and its ONE recovery point is chiefTurnAnswered
+	// (agent_outcome_dismiss.go), which the chief's turn recorder calls for every
+	// door — this chat door included, before this judgement runs.
 	// A reply while its pod still reports subagents or background shells is a
 	// progress report mid-work: it is not waiting yet (outcomeWorkReported).
 	if !s.AgentWork(a.ID).IsZero() {

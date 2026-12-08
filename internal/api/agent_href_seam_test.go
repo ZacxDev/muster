@@ -315,6 +315,9 @@ var agentHrefCallLedger = map[string]int{
 	// the agent's BARE page, which opens its latest session — as the push
 	// targets above.
 	"AgentPath ← internal/api/agents.go:Server.handleAgentName": 1,
+	// The chief's failed-turn × (agent_outcome_dismiss.go), a plain form post,
+	// is sent back to the chief's BARE page, as the rename above.
+	"AgentPath ← internal/api/agent_outcome_dismiss.go:Server.handleAgentOutcomeDismiss": 1,
 	// A mention of an agent in a chat reply (ui/mentions.go) links the BARE
 	// page, which opens the session that is right at CLICK time (the chief's
 	// primary chat, else the latest): the index is built on every #chat-log
@@ -353,7 +356,7 @@ var agentHrefCallLedger = map[string]int{
 	"AgentSessionHref ← internal/ui/agent_href.go:AgentMomentHref":               1,
 	"AgentSessionHref ← internal/api/officer_origin.go:Server.officerOriginHref": 1,
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefChip":                    1,
-	// The Sessions tab's message search, on the chief page: a match's link.
+	// The sessions dropdown's message search, on the chief page: a match's link.
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefMessageMatches": 1,
 	"AgentSessionHref ← internal/ui/notifications.go:activeRow":         1,
 	"AgentSessionHref ← internal/ui/notifications.go:notifRow":          1,

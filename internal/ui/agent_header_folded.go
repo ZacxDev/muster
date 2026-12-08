@@ -93,10 +93,10 @@ func foldedHeader(v AgentDetailView) g.Node {
 			// (plugin_chip.go).
 			previewButtonSlot(v.Open),
 			// The ⋯, LAST: every other tool of the row is an entry of it
-			// (foldedMenuItems). relative: the chief's unread dot sits over it.
+			// (foldedMenuItems). (A chief's unread chats are counted on the
+			// sessions dropdown's trigger under the header, chiefCurrentChat.)
 			g.If(v.Card.ID != 0, Span(ID(AgentMenuSlot), Class("relative inline-flex shrink-0"),
-				agentActionsMenuWith(v.Card, "", foldedMenuItems(v)),
-				g.If(foldedIndexUnread(v), headerMenuUnreadDot()))),
+				agentActionsMenuWith(v.Card, "", foldedMenuItems(v)))),
 		),
 		// The search bar the ⋯'s Search opens (chat_search.go), closed: under
 		// the row, in the header, so it stays in view over the transcript.
@@ -172,22 +172,17 @@ func foldedMenuItems(v AgentDetailView) g.Node {
 }
 
 // foldedToolItems is the row's former tools as menu entries: a chief chat's
-// message index (the sheet with its Sessions first, chiefIndexSheet), or every
+// message index (Your messages and What it worked on, chiefIndexSheet — its
+// sessions are the dropdown under the header, chiefCurrentChat), or every
 // other agent's New chat, Chat history and — when it has focus history — What
 // it worked on. Each is the control the row drew, with its id and wiring.
 func foldedToolItems(v AgentDetailView) g.Node {
 	if v.ChiefChat != nil {
-		return chatIndexMenuItem(chatIndexPageID, "chat-log", chiefIndexLabel, foldedIndexUnread(v))
+		return chatIndexMenuItem(chatIndexPageID, "chat-log", chatIndexLabel)
 	}
 	return g.Group{
 		newChatMenuItem(v.ID),
 		chatHistoryMenuItem(sessionDrawerID),
 		g.If(v.FocusHistory != "", focusHistoryMenuItem()),
 	}
-}
-
-// foldedIndexUnread: a chief chat's other chats have an unread reply — the
-// dot its list icon carried, now on its menu entry and over the ⋯.
-func foldedIndexUnread(v AgentDetailView) bool {
-	return v.ChiefChat != nil && chiefUnreadElsewhere(v.Sessions) > 0
 }

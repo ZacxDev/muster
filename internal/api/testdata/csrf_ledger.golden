@@ -158,6 +158,7 @@ cookie POST /agents/sessions/{sid}/read
 cookie POST /agents/{id}/credentials/rotate
 cookie POST /agents/{id}/model
 cookie POST /agents/{id}/name
+cookie POST /agents/{id}/outcome/dismiss
 cookie POST /agents/{id}/sessions
 cookie POST /agents/{id}/sessions/fresh-primary
 cookie POST /agents/{id}/sessions/side

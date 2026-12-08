@@ -57,7 +57,8 @@ import (
 //     OpenRouter" with the picker on its default (chieflimit.DefaultModel). A
 //     notice is filed for the owner (askFiled: it reaches the phone), one at a
 //     time, withdrawn as soon as the chief completes any turn normally
-//     (settleChiefLimitAfterTurn, from chatTurn: every chat door).
+//     (settleChiefLimitAfterTurn, from chiefTurnAnswered: every door's chief
+//     turn, and a scheduled job's).
 //
 //  3. CONTINUE ON OPENROUTER (handleChiefFallback). A new opencode chat on the
 //     model picked, through createRuntimeSession — the same admin-only gate,
@@ -260,18 +261,22 @@ func (s *Server) raiseChiefLimitNotice(ctx context.Context, owner int64, q strin
 }
 
 // settleChiefLimitAfterTurn withdraws a's owner's open limit notice when a,
-// whose turn just completed normally, is that owner's chief. chatTurn calls it
-// after every completed turn of every agent, so it reads nothing unless a
+// whose turn just completed normally, is that owner's chief. chiefTurnAnswered
+// calls it after every completed chief turn, so it reads nothing unless a
 // notice is open for that owner.
 func (s *Server) settleChiefLimitAfterTurn(ctx context.Context, a agents.Agent) {
-	st := &s.chiefLimit
-	st.mu.Lock()
-	open := st.notices[a.OwnerID] > 0
-	st.mu.Unlock()
-	if !open || !s.isChiefAgent(ctx, a) {
+	if !s.chiefLimitNoticeOpen(a.OwnerID) || !s.isChiefAgent(ctx, a) {
 		return
 	}
 	s.settleChiefLimitNotice(ctx, a.OwnerID)
+}
+
+// chiefLimitNoticeOpen is whether owner has an open usage-limit notice.
+func (s *Server) chiefLimitNoticeOpen(owner int64) bool {
+	st := &s.chiefLimit
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.notices[owner] > 0
 }
 
 // settleChiefLimitNotice withdraws owner's open limit notice: the chief

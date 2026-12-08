@@ -543,7 +543,12 @@ completed turn. **Only a dispatched agent is set to `error`** (one started by
 `POST /api/agents` with `start: true` or by the chief's `agent_dispatch`); an
 officer's instance or a stopped agent you Started keeps its status. **The chief is never set to
 `error` by a failed turn**: its status gates every delivery muster makes to
-it, so its failure is pushed and shown, and its next good turn clears it.
+it, so its failure is pushed and shown, and its next good turn clears it —
+from any door: its chat, the machine door, the stall check or a scheduled
+job, whichever first answers in a turn that began after the failure was
+recorded (the same turn also withdraws an open usage-limit notice). Its notice
+also carries a **×** that dismisses that failure for its owner (stored, so it
+stays dismissed across reloads); the next failure shows a notice again.
 
 **One push per change.** Every change of outcome is a database write
 conditional on the outcome it leaves, so of two writers (two replicas, a turn

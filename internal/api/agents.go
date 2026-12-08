@@ -172,6 +172,9 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/credentials/rotate", s.requireOperatorWrite(s.handleAgentRotateCredentials))
 	mux.HandleFunc("POST /agents/{id}/name", s.requireSession(s.handleAgentName))
 	mux.HandleFunc("POST /agents/{id}/model", s.requireSession(s.handleAgentModel))
+	// The × on the chief's failed-turn notice (agent_outcome_dismiss.go):
+	// same-origin, the owner's own chief only.
+	mux.HandleFunc("POST /agents/{id}/outcome/dismiss", s.requireOperatorWrite(s.handleAgentOutcomeDismiss))
 	// Same-origin, like every other form that changes where the chief's turns
 	// go (requireOperatorWrite): a cross-site POST could otherwise open sessions
 	// or move the default session plugin deliveries and `chief ask` land in.
@@ -562,8 +565,12 @@ func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Insta
 		// The outcome and its reason (agent_outcome.go), scrubbed of the note.
 		Outcome:       a.Outcome,
 		OutcomeReason: agents.ScrubNote(a.OutcomeReason, a.PendingNote),
-		Namespace:     a.Namespace,
-		NoteID:        a.NoteID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		// The failure's key for its × (agent_outcome_dismiss.go), and whether
+		// the owner dismissed THIS failure (Fail clears the mark).
+		OutcomeAt:        outcomeAtKey(a),
+		OutcomeDismissed: outcomeDismissed(a),
+		Namespace:        a.Namespace,
+		NoteID:           a.NoteID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 		LastActiveAt: agents.LastActivity(a, lastMsg),
 		// The ONE chief predicate's answer (chief_agent.go), so the menu never
 		// offers a Delete the server would refuse.
@@ -600,6 +607,10 @@ func (s *Server) agentPageCard(ctx context.Context, a agents.Agent, idx map[stri
 	v := s.cardViewIndexed(a, idx, time.Time{}, 0, chiefPredicate(list), pins.Set{}, nil)
 	v.DeleteProtected = s.deleteProtection(list)(a)
 	v.CanRotateCredentials = s.canRotateCredentials(ctx, a)
+	// The viewer is this agent's person-owner (a team's agent has none): what
+	// the chief's failed-turn × needs, since only its owner can use it
+	// (agent_outcome_dismiss.go).
+	v.ViewerOwns = requestOwner(ctx) > 0 && a.OwnerID == requestOwner(ctx)
 	return v
 }
 
@@ -1584,7 +1595,7 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	// ⚠ THE LIST-READ FAILURE IS DROPPED FOR A WORKER'S PAGE, AND THAT IS ITS
 	// EXISTING BEHAVIOUR RATHER THAN AN OVERSIGHT: sessionDrawer renders no failure
 	// state, so there is nothing to hand it. A CHIEF's page hands it to its
-	// Sessions tab (ChiefChatBar.SessionsFailed, below), which says the list may be
+	// sessions dropdown (ChiefChatBar.SessionsFailed, below), which says the list may be
 	// incomplete. resolveSessions logs the read for every caller.
 	ctx = op.begin("sessions")
 	active, sessions, listErr := s.resolveSessions(ctx, a, sessionParam)
@@ -2611,12 +2622,9 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx, turn := s.outcomeTurn(ctx, a)
 	defer turn.close(&reply, &err)
 	// A turn of the chief that COMPLETED withdraws its owner's open "every
-	// Claude account at its limit" notice (chief_limit.go): Claude answered.
-	defer func() {
-		if err == nil && strings.TrimSpace(reply) != "" {
-			s.settleChiefLimitAfterTurn(context.WithoutCancel(ctx), a)
-		}
-	}()
+	// Claude account at its limit" notice (chief_limit.go): through the chief
+	// turn recorder below (chief_usage.go finish → chiefTurnAnswered), the one
+	// recovery point every door's chief turn passes.
 	// "working…" for any page that opens this conversation while the turn runs.
 	// 🔴 DEFERRED BEFORE THE TELEMETRY BELOW, SO IT ENDS AFTER IT: the end tells
 	// open pages (EventChatTurn), and the context chip they then re-read is the
@@ -2627,7 +2635,7 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	// (the tools it called) and the tokens its runtime reported.
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(emit)
-		defer func() { usage.finish(ctx, err) }()
+		defer func() { usage.finish(ctx, reply, err) }()
 	}
 	// The session's runtime and model ride on the requests (session_runtime.go);
 	// a legacy session carries nothing, exactly as before.

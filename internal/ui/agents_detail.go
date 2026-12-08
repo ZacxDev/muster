@@ -101,8 +101,8 @@ type ChatRelay struct {
 // Inside the panel the drawer therefore sits at the panel's own right edge, and
 // when the panel is shut it is translated off-screen and `inert` along with it:
 // unreachable, with nothing on screen saying so. The panel draws no drawer: its
-// chats are the Sessions tab of its own sheet, absolute in its own column
-// (chiefIndexSheet), which is what this field selects.
+// chats are its own sessions dropdown, absolute in its own column
+// (chiefCurrentChat), which is what this field selects.
 //
 // ⚠ THE ZERO VALUE IS THE PAGE, DELIBERATELY. AgentDetailPage and OperatorPage
 // construct this view in several places and none of them may change behaviour;
@@ -297,11 +297,11 @@ type SessionView struct {
 	// Title is the session's name, derived by the store from its first user message.
 	//
 	// 🔴 AN EMPTY TITLE RENDERS AS "New chat" WHEREVER THESE ROWS ARE DRAWN:
-	// sessionDrawer (the agent-detail and operator pages), and the chief's Sessions
-	// tab on its page and in its panel (chiefChip, chiefCurrentChat,
+	// sessionDrawer (the agent-detail and operator pages), and the chief's sessions
+	// dropdown on its page and in its panel (chiefChip, chiefCurrentChat,
 	// chiefMessageMatches: ChiefNewChatLabel). The chief panel's thread list, which
 	// rendered "New thread" to match its own "Threads" heading, was folded into the
-	// Sessions tab, so no surface names an untitled chat differently any more. This
+	// chief's one list of sessions, so no surface names an untitled chat differently any more. This
 	// comment is the only written answer to "what does an untitled session show";
 	// the renderers are pinned by ui.TestAnUntitledSessionsPlaceholderIsPerSurfaceAndLedgered.
 	//
@@ -385,8 +385,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// mirroring Page's content column. The header and the main column each
 				// carry lg:pl-72 so nothing sits under the sidebar.
 				agentDetailHeader(v),
-				// A chief's chat on screen, named under the header (chief_chats.go);
-				// its chats are the Sessions tab of the header's list icon's sheet.
+				// A chief's chat on screen, named under the header — the trigger of
+				// its sessions dropdown (chief_chats.go chiefCurrentChat).
 				chiefPageStrip(v),
 				// 🔴 BEFORE THE CHAT PANE, NOT AT THE END OF <body>: the pane calls
 				// window.__cgLayoutLog (agentChatScript) right after #chat-form, so
@@ -440,8 +440,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				Div(ID("task-modal")),
 				// The agent's focus history (focus_history.go): a dialog the header's
 				// focusHistoryButton opens. The chief's page has the mirrored
-				// session's sheet instead (chat_index.go), with its chats as the
-				// FIRST tab: Sessions, Your messages and Focus history.
+				// session's sheet instead (chat_index.go): Your messages and Focus
+				// history (its chats are the dropdown under the header).
 				g.If(v.ChiefChat == nil && v.FocusHistory != "", focusHistoryDialog(v.FocusHistory)),
 				g.If(v.ChiefChat == nil && v.FocusHistory != "", focusHistoryScript()),
 				chiefIndexSheet(v),
@@ -583,11 +583,10 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 // — and a unit test pins it against the rendered children.
 func agentHeaderTools(v AgentDetailView) g.Node {
 	// 🔴 A CHIEF'S CHAT HAS ONE CONTROL HERE: the list icon a mirrored session's
-	// header has (chiefIndexButton), opening the same sheet with the chief's
-	// Sessions as its first tab — then Your messages and Focus history. No ＋, no
-	// clock, no target: the operator asked for the same icons a mirrored session
-	// has, and for the chats in that sheet ("just make it another tab"). The
-	// icon carries the dot that says another chat has an unread reply. Every
+	// header has (chiefIndexButton), opening the same sheet — Your messages and
+	// Focus history. No ＋, no clock, no target: the operator asked for the same
+	// icons a mirrored session has. The chief's chats are the dropdown on the bar
+	// under the header (chiefCurrentChat), which counts the unread ones. Every
 	// other agent is unchanged.
 	//
 	// ⚠ ONLY A GATEWAY AGENT'S FIRST ROW DRAWS THESE: a claude-code agent's
@@ -596,7 +595,7 @@ func agentHeaderTools(v AgentDetailView) g.Node {
 		return Div(
 			g.Attr("data-header-tools", ""),
 			Class("flex shrink-0 items-center gap-3 "+agentHeaderToolsWidth(1)),
-			chiefIndexButton(chatIndexPageID, chiefUnreadElsewhere(v.Sessions) > 0),
+			chiefIndexButton(chatIndexPageID),
 		)
 	}
 	n := 2
@@ -1195,13 +1194,12 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// `translate-x-full` makes the panel the containing block for every fixed
 		// descendant — so inside the panel the drawer renders at the PANEL's right
 		// edge and, when the panel is shut, is translated off-screen and inert with
-		// it. The panel's chats are the Sessions tab of its own sheet instead
-		// (chiefIndexSheet), absolute in the panel's OWN column, which needs no
+		// it. The panel's chats are its own sessions dropdown instead
+		// (chiefCurrentChat), absolute in the panel's OWN column, which needs no
 		// viewport-relative positioning at all. See ChatSurface.
 		//
-		// ⚠ NOR ON A CHIEF'S PAGE: its chats are the Sessions tab of the sheet the
-		// header's list icon opens (chiefIndexSheet), and nothing there opens a
-		// drawer.
+		// ⚠ NOR ON A CHIEF'S PAGE: its chats are the sessions dropdown on the bar
+		// under the header (chiefCurrentChat), and nothing there opens a drawer.
 		g.If(v.Surface != ChatSurfaceChiefPanel && v.ChiefChat == nil, sessionDrawer(v)),
 		// The header's asks badge's live refresh, which must sit INSIDE this
 		// SSE section (askerAsksRefresh). No asks block: the asks are the
@@ -1211,10 +1209,9 @@ func agentChatPane(v AgentDetailView) g.Node {
 		g.If(v.Surface == ChatSurfacePage && v.Card.ID != 0, agentNotices(v.Card)),
 		// The rename offer, when the agent's work has moved on from its name.
 		g.If(v.Surface == ChatSurfacePage, driftBanner(v.Drift)),
-		// 🔴 NO CHAT BAR IN A CHIEF'S CHAT PANE: its chats are the Sessions tab of
-		// the list icon's sheet (chiefIndexSheet) — the page's header's, the
-		// panel's title bar's — the chat on screen is named in the bar over the
-		// pane (chiefCurrentChat), and its memory line is in the header's ⋯ menu
+		// 🔴 NO CHAT BAR IN A CHIEF'S CHAT PANE: its chats are the sessions
+		// dropdown on the bar over the pane (chiefCurrentChat), whose trigger
+		// names the chat on screen, and its memory line is in the header's ⋯ menu
 		// (chief_chats.go).
 		Div(
 			ID("chat-log"),

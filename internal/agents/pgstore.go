@@ -57,7 +57,7 @@ const agentCols = `id, name, namespace, display_name, repo, repo_branch, note_id
 	kickoff_pod, kickoff_restarts, kickoff_attempts, kickoff_error, kind, cc_account, owner_id, worker_pool,
 	cc_account_pinned, cc_failover,
 	outcome, outcome_reason, outcome_at, activity_at, first_reply_at, dispatched_by, outcome_told_at, display_name_source,
-	display_name_at, runs_on_host`
+	display_name_at, runs_on_host, outcome_dismissed_at`
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -69,7 +69,7 @@ func scanAgent(row interface {
 		&a.KickoffPod, &a.KickoffRestarts, &a.KickoffAttempts, &a.KickoffError, &a.Kind, &a.CCAccount, &a.OwnerID, &a.WorkerPool,
 		&a.CCAccountPinned, &a.CCFailover,
 		&a.Outcome, &a.OutcomeReason, &a.OutcomeAt, &a.ActivityAt, &a.FirstReplyAt, &a.DispatchedBy, &a.OutcomeToldAt,
-		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost)
+		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt)
 	return a, err
 }
 
