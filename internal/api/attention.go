@@ -2563,6 +2563,16 @@ func attentionPlaceHost(it attentionItem) string {
 	return it.at.Host
 }
 
+// attentionPlace is the place of the window an item names (its host, and the
+// codename its ⓘ leads with: ui.SessionPlaceSheet), the zero value for an
+// item that names none.
+func attentionPlace(it attentionItem) mirror.Place {
+	if it.target == "" {
+		return mirror.Place{}
+	}
+	return it.at
+}
+
 // windowDisplayName is the plain name the session lists give the window at
 // (mirror.Ordered's DisplayTitle, qualified over the whole list), found by
 // its host and tmux address; "" when hosts does not list it.
@@ -2586,7 +2596,7 @@ func attentionPlaceSheetHTML(it attentionItem, key string) string {
 		return ""
 	}
 	name, _, _ := attentionTitle(it)
-	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlaceHost(it), it.target))
+	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlace(it), it.target))
 }
 
 // attentionPlaceSheetID is the ⓘ sheet's element id for an item keyed key: an

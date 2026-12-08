@@ -98,11 +98,11 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == "",
 		FocusHistory: s.mirrorFocusHistoryPath(e.SessionKey()), DraftUser: draftUser(ctx),
 		LiveCopy: e.LiveCopyWarning(),
-		// The header's ⓘ: the window's exact tmux target, its owner's (none
-		// on a team host's session, as no name is).
-		PlaceAddress: placeAddressUnlessTeam(team, e),
 		// What the retired list's card said: "offline", and the host's note.
 		Offline: !h.Online, Note: e.AgentNote}
+	// The header's ⓘ: the window's exact tmux target and its codename, its
+	// owner's (none on a team host's session, as no name is).
+	v.PlaceAddress, v.PlaceAt = placeUnlessTeam(team, e)
 	// 🔴 A WINDOW OF A RUNTIME MUSTER ONLY VIEWS (Caps.Send off) has its
 	// composer drawn disabled, with no queue; every send is refused again at
 	// the hub (lookupAgent) and on the host (the paste guard).
@@ -1056,12 +1056,15 @@ func (s *Server) mirrorPasteOnce(ctx context.Context, host, session, window, tex
 	return false, err
 }
 
-// placeAddressUnlessTeam is the tmux target (mirror.WhereTarget: "tmux
-// fern:1 @ atlas") the Rendered view header's ⓘ holds, "" on a team host's
-// session.
-func placeAddressUnlessTeam(team bool, e mirror.SessionView) string {
+// placeUnlessTeam is what the Rendered view header's ⓘ holds: the tmux target
+// (mirror.WhereTarget: "tmux fern:1 @ atlas") and the window's place, whose
+// codename leads its sheet (ui.SessionPlaceSheet) — neither on a team host's
+// session. Withheld TOGETHER, in one place: an unlabelled window's codename
+// IS its tmux address ("fern:1@atlas"), so a sheet given one but not the
+// other would show the team's address after all.
+func placeUnlessTeam(team bool, e mirror.SessionView) (string, mirror.Place) {
 	if team {
-		return ""
+		return "", mirror.Place{}
 	}
-	return e.WhereTarget()
+	return e.WhereTarget(), e.Place()
 }

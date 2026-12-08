@@ -112,7 +112,7 @@ func TestHostDispatchPlaceIsOnlyAListedWindowOfThatDispatch(t *testing.T) {
 		{"nothing listed", nil, ""},
 	} {
 		s, _ := sinkServer(t, c.windows, false)
-		if got := codenameFront(s.hostDispatchPlace(operatorCtx(), h)); got != c.want {
+		if got := s.hostDispatchPlace(operatorCtx(), h).Codename(); got != c.want {
 			t.Errorf("%s: front %q, want %q", c.what, got, c.want)
 		}
 	}

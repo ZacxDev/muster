@@ -1625,11 +1625,12 @@ var appScriptSrc = staticJS("app", `
   window.cgCopy = function (btn) {
     if (!btn) return;
     // A button's data-copy-text; an ⓘ sheet's Copy (data-info-copy) carries
-    // none and copies its sheet's <code> as it reads now.
+    // none and copies its sheet's <code> as it reads now; a place sheet's
+    // codename Copy (data-info-copy-codename) copies its codename.
     var text = btn.getAttribute('data-copy-text');
     if (text === null) {
       var sheet = btn.closest('[data-info-sheet]');
-      var code = sheet && sheet.querySelector('[data-info-code]');
+      var code = sheet && sheet.querySelector(btn.hasAttribute('data-info-copy-codename') ? '[data-info-codename]' : '[data-info-code]');
       text = code ? code.textContent : '';
     }
     window.cgCopyText(text).then(function () {

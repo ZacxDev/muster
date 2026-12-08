@@ -1838,8 +1838,9 @@ It updates when a turn of the chief ends.
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
 tools give it (`mirror:…`, `agent:…`). The chat draws it as a card — the
 session's name, its computer and its status as a dot and in words ("Busy",
-"Idle", "Waiting on you") — that opens the session on a tap; its terminal
-address is behind the card's ⓘ. A marker on a line of its own or a list item
+"Idle", "Waiting on you") — that opens the session on a tap; its codename (as
+a push spells it, [focus.md](focus.md#a-sessions-name)) and its terminal
+address are behind the card's ⓘ. A marker on a line of its own or a list item
 of its own is a full card, and consecutive ones flow into the card grid (one
 column on a phone, more on a wide screen, one in the chief panel). So is the
 usual fleet report's line, a marker that STARTS a line or list item followed

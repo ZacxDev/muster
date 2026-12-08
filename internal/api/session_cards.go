@@ -76,7 +76,7 @@ func (s *Server) sessionCards(ctx context.Context) map[string]ui.SessionCard {
 			c := ui.SessionCard{Title: title, Computer: e.Host, Status: sessionCardStatus(e.Status),
 				Href: ui.MirrorCardHref(ui.MirrorCardView{Host: e.Host, Session: e.Session, Window: e.Window,
 					Claude: e.Claude, AgentView: e.AgentView()}),
-				Address: e.WhereTarget()}
+				Address: e.WhereTarget(), Place: e.Place()}
 			add(e.WhereTarget(), c)
 			if key := e.SessionKey(); key != "" {
 				add(focus.MirrorSubject(key).String(), c)

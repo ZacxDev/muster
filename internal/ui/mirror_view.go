@@ -53,6 +53,10 @@ type MirrorViewView struct {
 	// mirror.WhereTarget), which the header's ⓘ holds (mirrorViewTitleRow);
 	// "" draws no ⓘ.
 	PlaceAddress string
+	// PlaceAt is the window's place (mirror.SessionView.Place), whose codename
+	// leads the ⓘ's sheet (sessionPlaceCodename); the zero value on a team
+	// host's session, as PlaceAddress is "".
+	PlaceAt mirror.Place
 	// DraftUser is the signed-in user, the first part of the message box's
 	// draft key (composer_draft.go).
 	DraftUser int64
