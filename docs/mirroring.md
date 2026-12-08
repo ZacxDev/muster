@@ -1941,10 +1941,13 @@ is never gated ([its own section](#chief_restart-is-not-gated)).
   a skip whose row cannot be written is carded instead. Still carded: a
   reply to an outside sender's plugin message, a comment on a reference task
   (synced from a tracker: it goes upstream), a remote caller, and every
-  other owner-authority tool. ⚠ The accepted risk is the bullet above's: an
-  agent on that machine naming your routed pane could answer that one route
-  in its place; the answer reaches only your chief or a local task. Turn the
-  switch off to confirm each one
+  other owner-authority tool. If the task becomes synced from a tracker after
+  the reply but before muster relays it, the answer stays on the task in
+  muster only and you get a card to send it to the tracker. ⚠ The accepted
+  risk: on a machine that also runs host officers or other agents, one of
+  them could answer in the session's place, and that answer reaches your
+  chief as input (or a local task's comments) with no card. Turn the switch
+  off to confirm each one
   ([decisions.md](decisions.md#a-routed-reply-that-stays-inside-muster-skips-the-card-by-your-own-switch)).
 - **A held start's card shows the start.** `dispatch_approve`'s card names
   the target, the runtime and model, the task, the pool and the Claude

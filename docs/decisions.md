@@ -217,13 +217,25 @@ to a routed request became a phone confirmation.
   `stepup.route_reply_auto_confirmed`: the owner, the route, the destination
   kind, the session and host, and that the switch allowed it. A skip whose
   row cannot be written is not made; the card is filed.
-- 🔴 **The accepted risk.** On a covered machine the session a call names is
-  the caller's claim, so a host officer or a spawned agent there that names
-  the routed session's pane can answer that one route in its place. The
-  answer only reaches the owner's own chief or a local task's comments, never
-  anyone outside muster, and a session muster recorded as a spawned agent is
-  still refused by the tool. An owner who does not accept it turns the switch
-  off and confirms each answer.
+- 🔴 **The accepted risk, plainly.** On a machine that also runs host
+  officers or other agents, one of them could answer in the session's place:
+  the door names its caller by a pane, and any process of that machine's user
+  can name the routed session's pane. That answer reaches the owner's chief as
+  input (or becomes a comment on a local task), and no card stops it. It never
+  reaches anyone outside muster, and a session muster recorded as an agent it
+  started is still refused by the tool. The Account page says so in the
+  switch's own words ("Another agent on the same computer could answer in a
+  session's place."). An owner who does not accept it turns the switch off
+  and confirms each answer.
+- **A task that becomes synced afterwards.** The gate decides "internal" when
+  the call is made, but the answer can be relayed later (the sweep's deferred
+  path), after a plugin sync turned the task into a reference. So the answer
+  is recorded as one no card confirmed (`session_routes.answered_unconfirmed`),
+  and the relay never queues such an answer upstream: it keeps it on the task
+  in muster only and files the step-up card that would have been asked
+  ("Send this answer to the task's tracker?"). Confirm sends it, once.
+- **Only a route still waiting.** A reply to a route that is no longer waiting
+  is carded (and then refused by the tool); it writes no audit row.
 - **One rule, one place.** The gate asks one predicate
   (`routeReplySpared`, `internal/api/host_stepup.go`), which holds both this
   rule and the older one for a machine that only starts agents and runs none.

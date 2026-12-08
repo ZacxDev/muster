@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/notifypref"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -111,6 +112,12 @@ func TestTheSwitchSparesARequestAndALocalTaskOnACoveredHost(t *testing.T) {
 	if a := f.noConfirmAudits(t, taskID); len(a) != 1 || a[0] != "task/route_reply_no_confirm/"+routeSID {
 		t.Fatalf("the task reply's audit rows: %v", a)
 	}
+	// Both answers are recorded as ones no card confirmed.
+	for _, id := range []string{reqID, taskID} {
+		if !f.routeState(t, id).AnsweredUnconfirmed {
+			t.Fatalf("route %s: the spared answer is not recorded as unconfirmed", id)
+		}
+	}
 }
 
 // TestTheSwitchOffCardsARequestOnACoveredHost: the owner turned it off — the
@@ -170,5 +177,107 @@ func TestTheSwitchStillCardsAReferenceTaskAndAnotherSession(t *testing.T) {
 	// Control: the routed session's own request reply is spared.
 	if text, isErr := f.routeReplyCall(t, tok, routeSID, map[string]any{"route_id": reqID, "body": "Added the migration numbers."}); isErr || carded(text) {
 		t.Fatalf("CONTROL: the routed session's request reply: %s, want no card", text)
+	}
+}
+
+// refWrites is how many upstream writes are queued for task id.
+func (f *routeFixture) refWrites(t *testing.T, id int64) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM task_ref_writes WHERE note_id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// makeReference turns task id into a reference of a plugin of the owner's,
+// as a plugin sync converting a tagged local task does.
+func (f *routeFixture) makeReference(t *testing.T, id int64, external string) {
+	t.Helper()
+	p, _ := f.pluginMessage(t, "example-tracker", external, "tracker@example.test", true)
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE notes SET ext_key = $3, ext_plugin_id = $2,
+		ext_snapshot = '{}'::jsonb WHERE id = $1`, id, p.ID, "tracker:KEY-"+external); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.srv.ext.Notes.Get(f.asOwner, id); err != nil || !n.IsReference() {
+		t.Fatalf("CONTROL: task %d is not read as a reference: %v", id, err)
+	}
+}
+
+// TestAnUnconfirmedAnswerIsNeverQueuedUpstreamWhenItsTaskBecameAReference
+// (the TOCTOU the switch opens): a task route is answered as the switch's gate
+// answers it — marked as confirmed by no card — while its task is LOCAL; a
+// plugin sync then makes the task a REFERENCE before the relay runs (the
+// sweep's deferred path). The relay queues NOTHING upstream: the answer is
+// kept on the task in muster only, the route ends relayed, and the owner gets
+// a step-up card to send it upstream.
+//
+// The control, through the same relay: the same flow answered WITHOUT the mark
+// (a carded, confirmed reply) queues exactly one upstream write — so the
+// count can move.
+func TestAnUnconfirmedAnswerIsNeverQueuedUpstreamWhenItsTaskBecameAReference(t *testing.T) {
+	f := newRouteFixture(t)
+	f.srv.ext.Attention = attention.NewPG(f.pool)
+	run := func(marked bool, external string) (int64, string) {
+		t.Helper()
+		task := f.newTask(t, f.owner, "Synced later "+external)
+		id := f.routeTask(t, task)
+		ctx := f.asOwner
+		if marked {
+			ctx = plugins.WithAnswerUnconfirmed(ctx)
+		}
+		if _, _, err := f.plugins.AnswerRoute(ctx, id, "Fixed in the draft PR ("+external+")."); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.routeState(t, id); got.State != plugins.RouteAnswered || got.AnsweredUnconfirmed != marked {
+			t.Fatalf("route %s answered: state %s unconfirmed %v, want answered %v", id, got.State, got.AnsweredUnconfirmed, marked)
+		}
+		f.makeReference(t, task.ID, external)
+		for i := 0; i < 2; i++ {
+			if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st := f.routeState(t, id).State; st != plugins.RouteRelayed {
+			t.Fatalf("route %s after the sweep: %s, want relayed", id, st)
+		}
+		return task.ID, id
+	}
+
+	taskID, routeID := run(true, "31")
+	if n := f.refWrites(t, taskID); n != 0 {
+		t.Fatalf("an unconfirmed answer queued %d upstream write(s) on a task that became a reference", n)
+	}
+	n, err := f.srv.ext.Notes.Get(f.asOwner, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := 0
+	for _, c := range n.Comments {
+		if c.Body == "Fixed in the draft PR (31)." {
+			local++
+		}
+	}
+	if local != 1 {
+		t.Fatalf("the unconfirmed answer is on the task %d time(s) in muster, want 1: %+v", local, n.Comments)
+	}
+	asks, err := f.srv.ext.Attention.Open(f.asOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := 0
+	for _, a := range asks {
+		if a.StepUp != nil && a.StepUp.Tool == routeUpstreamCardTool && strings.Contains(a.StepUp.Details, routeID) {
+			cards++
+		}
+	}
+	if cards != 1 {
+		t.Fatalf("%d card(s) ask the owner to send the answer upstream, want 1", cards)
+	}
+
+	// Control: a confirmed (unmarked) answer through the same relay is queued.
+	ctrlTask, _ := run(false, "32")
+	if n := f.refWrites(t, ctrlTask); n != 1 {
+		t.Fatalf("CONTROL: a confirmed answer queued %d upstream write(s), want 1", n)
 	}
 }

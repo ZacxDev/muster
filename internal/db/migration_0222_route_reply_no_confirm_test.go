@@ -51,9 +51,18 @@ func TestMigration0222RouteReplyNoConfirmIsOnForEveryOwner(t *testing.T) {
 		t.Fatal("a stored false reads true")
 	}
 
+	// session_routes.answered_unconfirmed: NOT NULL, false unless an answer
+	// sets it (every existing route reads false).
+	var def, nullable string
+	if err := pool.QueryRow(ctx, `SELECT column_default, is_nullable FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'session_routes' AND column_name = 'answered_unconfirmed'`).Scan(&def, &nullable); err != nil ||
+		def != "false" || nullable != "NO" {
+		t.Fatalf("session_routes.answered_unconfirmed: default %q nullable %q err %v; want false, NO", def, nullable, err)
+	}
+
 	rb := asksRollbackSQL(t, fmt.Sprintf("%04d_route_reply_no_confirm.sql", v))
-	if len(rb) != 2 {
-		t.Fatalf("the ROLLBACK block has %d statement(s), want 2: %q", len(rb), rb)
+	if len(rb) != 3 {
+		t.Fatalf("the ROLLBACK block has %d statement(s), want 3: %q", len(rb), rb)
 	}
 	for _, q := range rb {
 		if _, err := pool.Exec(ctx, q); err != nil {
@@ -63,6 +72,10 @@ func TestMigration0222RouteReplyNoConfirmIsOnForEveryOwner(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name = 'notify_preferences' AND column_name = 'route_reply_no_confirm'`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("after the rollback the column is still there (%d, %v)", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'session_routes' AND column_name = 'answered_unconfirmed'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("after the rollback session_routes.answered_unconfirmed is still there (%d, %v)", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE version = $1`, v).Scan(&n); err != nil || n != 0 {
 		t.Errorf("after the rollback schema_migrations still records %d (%d row(s), err %v)", v, n, err)

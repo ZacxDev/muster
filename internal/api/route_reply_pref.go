@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -22,6 +26,12 @@ import (
 // predicate is routeReplySpared (host_stepup.go); every skip it makes because
 // of this switch writes an audit_log row (auditRouteReplyNoConfirm). Off, such
 // a reply is carded as before.
+//
+// 🔴 THE ACCEPTED RISK, plainly: on a machine that also runs host officers or
+// other agents, one of them could answer in the routed session's place (the
+// door names its caller by a pane any process of that machine's user can
+// name), and that answer reaches the owner's chief as input, or a local
+// task's comments — no card stops it. The switch's help text says so.
 //
 // 🔴 NEVER FOR A TEAM: a team owner reads off whatever is stored (the store's
 // own rule, notifypref.PG.RouteReplyNoConfirm, and ownerIsTeam here): nobody
@@ -43,7 +53,8 @@ const routeReplyNoConfirmID = "route-reply-no-confirm"
 const (
 	routeReplyNoConfirmLabel = "Let sessions answer routed requests without confirming"
 	routeReplyNoConfirmHelp  = "On, when your chief hands one of your requests or tasks to a session, that session's answer goes straight back to your chief or the task, " +
-		"without asking you first. Replies to people outside muster still wait for you. Off, you confirm each answer."
+		"without asking you first. Another agent on the same computer could answer in a session's place. " +
+		"Replies to people outside muster still wait for you. Off, you confirm each answer."
 )
 
 // routeReplyNoConfirmSwitch is the switch in notifySwitch's shape (drawn by
@@ -122,6 +133,10 @@ func (s *Server) handleAccountRouteReplyNoConfirm(w http.ResponseWriter, r *http
 // read (logged) — the card is filed. ctx acts as owner (the mirror door's
 // principal); the store refuses any other principal, which reads as off.
 func (s *Server) routeReplyNoConfirmOn(ctx context.Context, owner int64) bool {
+	// ⚠ ownerIsTeam is an INVARIANT GUARD: no team reaches here through the
+	// mirror door today (teamHostTools refuses route_reply to a team token
+	// before the step-up gate), and the store reads a team off anyway. It
+	// keeps the switch off for a team if that filter ever changes.
 	if owner <= 0 || s.ext.NotifyPrefs == nil || s.ownerIsTeam(ctx, owner) {
 		return false
 	}
@@ -164,3 +179,60 @@ func (s *Server) auditRouteReplyNoConfirm(ctx context.Context, c toolCaller, sp 
 
 // routeReplyNoConfirmSetting names the switch in its audit rows.
 const routeReplyNoConfirmSetting = "route_reply_no_confirm"
+
+// routeUpstreamCardTool is the card fileRouteUpstreamCard files: muster's
+// own, never a mirror door tool (hostStepUpTools does not list it).
+const routeUpstreamCardTool = "route_answer_upstream"
+
+// routeUpstreamPreviewRunes is how much of the answer the card shows.
+const routeUpstreamPreviewRunes = 2000
+
+// fileRouteUpstreamCard asks route r's owner, with a step-up card like the one
+// a reply to a reference task's route gets, whether to send r's answer to the
+// task's tracker: r was answered with NO card (the switch) while its task was
+// local, and the task has since become a reference (relayTaskRoute kept the
+// answer local). Confirm queues the answer upstream once (the route's dedupe
+// key); Refuse leaves it in muster only. A card that cannot be filed is
+// logged: the answer stays local, never upstream.
+func (s *Server) fileRouteUpstreamCard(ctx context.Context, r plugins.Route) {
+	if s.ext.Attention == nil {
+		s.logger.Printf("routes: %s: task %d became a reference; no attention store to ask the owner, so its answer stays in muster only", r.RouteID, r.TaskID)
+		return
+	}
+	body := []rune(r.ReplyBody)
+	preview, excerpt := r.ReplyBody, ""
+	if len(body) > routeUpstreamPreviewRunes {
+		preview = string(body[:routeUpstreamPreviewRunes]) + "…"
+		excerpt = "⚠ AN EXCERPT: the answer is longer than this card shows; read it in full on the task."
+	}
+	task := strconv.FormatInt(r.TaskID, 10)
+	card := &attention.StepUpCard{Tool: routeUpstreamCardTool, Title: "Send this answer to the task's tracker?",
+		Why: "A session answered task #" + task + " without asking you (your Sessions setting). The task has since been linked " +
+			"to its tracker, so the answer was kept in muster only.",
+		About:   "Task #" + task,
+		Preview: preview, Excerpt: excerpt,
+		Details: "Route " + r.RouteID + ", answered by session " + r.TargetKey + " on " + firstNonBlank(r.TargetHost, "an unrecorded host") +
+			". Confirming adds the answer to the task's tracker as a comment, once; refusing keeps it in muster only."}
+	ask, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, r.OwnerID), attention.New{
+		Asker:   attention.Asker{System: true, Label: hostDecisionLabel},
+		StepUp:  card,
+		Options: []string{hostDecisionConfirm, hostDecisionRefuse},
+	})
+	if err != nil {
+		s.logger.Printf("routes: %s: file the card to send its answer upstream: %v; it stays in muster only", r.RouteID, err)
+		return
+	}
+	s.hostDecisions.put(ask.ID, hostDecision{owner: r.OwnerID, host: r.TargetHost, tool: routeUpstreamCardTool, question: ask.Question,
+		noWebUI: true,
+		confirm: func(ctx context.Context) string {
+			_, queued, err := s.addTaskCommentOnce(withRefOrigin(ctx, refOrigin{Session: r.TargetKey}), commentByActor,
+				notes.Comment{NoteID: r.TaskID, Author: routeCommentAuthor(r), Body: r.ReplyBody}, "route:"+r.RouteID)
+			if err != nil {
+				s.logger.Printf("routes: %s: send the confirmed answer upstream: %v", r.RouteID, err)
+				return toolErr("the answer could not be sent to the task's tracker")
+			}
+			return toolJSON(map[string]any{"route_id": r.RouteID, "task_id": r.TaskID, "sent_upstream": queued})
+		}})
+	s.askFiled(ask)
+	s.logger.Printf("routes: %s: task %d became a reference after an unconfirmed answer; card %d asks the owner to send it upstream", r.RouteID, r.TaskID, ask.ID)
+}

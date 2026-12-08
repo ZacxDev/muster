@@ -44,6 +44,8 @@ var (
 	spareFar    = plugins.Route{RouteID: "rt_aaaaaaaaaaaaaaaaaaaaaa07", RequestMessageID: 9107}
 	// A task route whose task cannot be read (deleted): the card is filed.
 	spareGone = plugins.Route{RouteID: "rt_aaaaaaaaaaaaaaaaaaaaaa08", TaskID: 9108}
+	// A request route already answered: no longer waiting.
+	spareDone = plugins.Route{RouteID: "rt_aaaaaaaaaaaaaaaaaaaaaa09", RequestMessageID: 9109}
 )
 
 // spareRoutes is a plugins.RouteStore serving Route by id.
@@ -87,6 +89,11 @@ type spareAudit struct {
 	fail bool
 }
 
+// Account answers a person (the officer machinery reads its owner's).
+func (spareAudit) Account(context.Context, int64) (users.Account, error) {
+	return users.Account{Role: authz.RoleAdmin}, nil
+}
+
 func (a spareAudit) Audit(_ context.Context, by users.Actor, action, object string, detail map[string]any) error {
 	if a.fail {
 		return errors.New("audit store down")
@@ -113,7 +120,7 @@ type spareRig struct {
 func newSpareRig(t *testing.T) *spareRig {
 	t.Helper()
 	to := func(r plugins.Route, sid, host string) plugins.Route {
-		r.TargetKind, r.TargetKey, r.TargetHost = plugins.RouteTargetMirror, sid, host
+		r.TargetKind, r.TargetKey, r.TargetHost, r.State = plugins.RouteTargetMirror, sid, host, plugins.RouteRouted
 		return r
 	}
 	m := map[string]plugins.Route{}
@@ -122,6 +129,9 @@ func newSpareRig(t *testing.T) *spareRig {
 	}
 	m[spareElse.RouteID] = to(spareElse, spareOther, spareHost)
 	m[spareFar.RouteID] = to(spareFar, spareSID, "other-host")
+	done := to(spareDone, spareSID, spareHost)
+	done.State = plugins.RouteAnswered
+	m[spareDone.RouteID] = done
 	rows := &[]spareAuditRow{}
 	prefs := &memNotifyPrefs{}
 	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
@@ -141,7 +151,7 @@ func spareArgs(r plugins.Route) string {
 
 // spared calls the predicate as c, on a machine with a host officer.
 func (r *spareRig) spared(c toolCaller, rt plugins.Route) bool {
-	return r.s.routeReplySpared(r.ctx, c, spareArgs(rt), true)
+	return r.s.routeReplySpared(r.ctx, c, spareArgs(rt), true) == routeSparedBySwitch
 }
 
 // TestTheSwitchSparesAnInternalReplyAndAuditsIt: with the switch at its
@@ -225,6 +235,7 @@ func TestTheSwitchNeverSparesWhatLeavesMusterOrAnotherCaller(t *testing.T) {
 		{"the routed session naming another session", spareCaller(spareOther), spareReq},
 		{"a route sent to another host", spareCaller(spareSID), spareFar},
 		{"an invalid route id", spareCaller(spareSID), plugins.Route{RouteID: "rt_" + strings.Repeat("0", 32)}},
+		{"a route no longer waiting", spareCaller(spareSID), spareDone},
 	} {
 		if r.spared(c.c, c.rt) {
 			t.Errorf("%s: spared, want the card", c.what)
@@ -252,11 +263,19 @@ func TestTheSwitchNeverSparesWhatLeavesMusterOrAnotherCaller(t *testing.T) {
 // TestTheSwitchIsNeverOnForATeam: a team principal is carded even with a
 // store that reads the switch ON for everyone (the store's own team rule
 // taken away), while a person through the same store is spared (control).
+//
+// ⚠ THE DIRECT-CALL HALF IS AN INVARIANT GUARD, not regression coverage of a
+// reachable path: through the mirror door a team host never reaches the
+// step-up gate with route_reply (teamHostTools refuses every owner-authority
+// tool to a team token first), so routeReplyNoConfirmOn's ownerIsTeam check
+// is unreachable there today. It pins that the switch stays off for a team if
+// that filter ever changes. The store's own rule (the second half) is the
+// notifypref Postgres test's too.
 func TestTheSwitchIsNeverOnForATeam(t *testing.T) {
 	r := newSpareRig(t)
 	r.s.ext.NotifyPrefs = alwaysOnRoutedPrefs{r.prefs}
 	team := authz.WithPrincipal(context.Background(), authz.Principal{UserID: spareOwner, Team: true, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
-	if r.s.routeReplySpared(team, spareCaller(spareSID), spareArgs(spareReq), true) {
+	if r.s.routeReplySpared(team, spareCaller(spareSID), spareArgs(spareReq), true) != routeCarded {
 		t.Fatal("a team's route_reply was spared")
 	}
 	if len(*r.rows) != 0 {
@@ -291,5 +310,69 @@ func TestTheGateSparesOnlyRouteReply(t *testing.T) {
 		// Rule 1 (no agent muster started runs there: this rig has no
 		// host-dispatch store) spares any destination, as before.
 		t.Fatalf("rule 1 no longer spares a plugin message reply on a machine that runs no spawned agent: %s", out)
+	}
+}
+
+// answerRecorder is spareRoutes whose AnswerRoute records whether the answer
+// came marked as one no card confirmed (plugins.AnswerUnconfirmed), then
+// refuses it as missing (nothing further is exercised).
+type answerRecorder struct {
+	spareRoutes
+	marked *[]bool
+}
+
+func (a answerRecorder) AnswerRoute(ctx context.Context, _ string, _ string) (plugins.Route, bool, error) {
+	*a.marked = append(*a.marked, plugins.AnswerUnconfirmed(ctx))
+	return plugins.Route{}, false, plugins.ErrRouteNotFound
+}
+
+// TestOnAHostOfficerMachineTheSwitchSparesOnlyAnInternalReply: through
+// hostStepUpGate on a machine that RUNS A HOST OFFICER (newHostOfficerRig: no
+// host-dispatch store, so rule 1 would spare anything it were asked about),
+// with the switch at its default:
+//   - a reply to an outside sender's plugin message route bound to the
+//     calling session IS carded (with no attention store: the card's refusal
+//     naming the web UI), and audits nothing;
+//   - a reply to that session's own request route is spared by the switch:
+//     the gate runs the tool itself, the answer reaches the store MARKED as
+//     unconfirmed, and one audit row is written.
+//
+// 🔴 RED if the gate's call site passes hostOfficers false (rule 1 then spares
+// the message reply on this machine).
+func TestOnAHostOfficerMachineTheSwitchSparesOnlyAnInternalReply(t *testing.T) {
+	r := newHostOfficerRig(t, false)
+	const sid = "3c2b1a09-8f7e-4d6c-b5a4-938271605f4e"
+	at := func(rt plugins.Route) plugins.Route {
+		rt.TargetKind, rt.TargetKey, rt.TargetHost, rt.State = plugins.RouteTargetMirror, sid, hostOffHost, plugins.RouteRouted
+		return rt
+	}
+	marked := &[]bool{}
+	rows := &[]spareAuditRow{}
+	r.s.ext.Routes = answerRecorder{spareRoutes: spareRoutes{m: map[string]plugins.Route{
+		spareReq.RouteID: at(spareReq), spareMsg.RouteID: at(spareMsg)}}, marked: marked}
+	r.s.ext.Routing, r.s.ext.NotifyPrefs, r.s.ext.Notes, r.s.ext.Users = &Routing{}, &memNotifyPrefs{}, spareNotes{}, spareAudit{rows: rows}
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: hostOffOwner, Role: authz.RoleAdmin, Via: authz.ViaMirrorHost})
+	c := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: sid}}
+	if ids, _, covered := r.s.stepUpCoverage(ctx, hostOffHost, c); !covered || len(ids) == 0 {
+		t.Fatalf("CONTROL: the machine is not covered by its host officer (%v %v)", ids, covered)
+	}
+
+	out, gated := r.s.hostStepUpGate(ctx, hostOffHost, c, routeReplyToolName, spareArgs(spareMsg))
+	if !gated || !strings.Contains(out, "web UI") {
+		t.Fatalf("an outside sender's reply on a host officer's machine: gated %v %s, want the card", gated, out)
+	}
+	if len(*rows) != 0 || len(*marked) != 0 {
+		t.Fatalf("the carded reply audited %d row(s) and recorded %v", len(*rows), *marked)
+	}
+
+	out, gated = r.s.hostStepUpGate(ctx, hostOffHost, c, routeReplyToolName, spareArgs(spareReq))
+	if !gated || strings.Contains(out, "web UI") || !strings.Contains(out, "no such route") {
+		t.Fatalf("the session's own request reply on a host officer's machine: gated %v %s, want the tool run by the gate", gated, out)
+	}
+	if len(*marked) != 1 || !(*marked)[0] {
+		t.Fatalf("the spared answer reached the store marked %v, want [true]", *marked)
+	}
+	if len(*rows) != 1 || (*rows)[0].detail["destination"] != "request" {
+		t.Fatalf("the spared reply's audit rows: %+v", *rows)
 	}
 }

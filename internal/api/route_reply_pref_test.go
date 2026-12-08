@@ -41,7 +41,7 @@ func TestTheSessionsSwitchRendersOnAndSaves(t *testing.T) {
 		`<h2 class="text-base font-semibold text-fg">Sessions</h2>`,
 		`<div id="route-reply-no-confirm" data-testid="route-reply-no-confirm" data-state="on"`,
 		`<p class="text-sm font-medium text-fg">Let sessions answer routed requests without confirming: <span id="route-reply-no-confirm-state">On.</span></p>`,
-		`<p class="text-sm text-fg2">On, when your chief hands one of your requests or tasks to a session, that session's answer goes straight back to your chief or the task, without asking you first. Replies to people outside muster still wait for you. Off, you confirm each answer.</p>`,
+		`<p class="text-sm text-fg2">On, when your chief hands one of your requests or tasks to a session, that session's answer goes straight back to your chief or the task, without asking you first. Another agent on the same computer could answer in a session's place. Replies to people outside muster still wait for you. Off, you confirm each answer.</p>`,
 		`<form method="POST" action="/account/sessions/route-reply"><input type="hidden" name="on" value="0">`,
 		`aria-label="Turn off: Let sessions answer routed requests without confirming"`,
 	} {

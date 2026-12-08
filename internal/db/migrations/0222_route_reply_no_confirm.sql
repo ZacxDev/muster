@@ -9,6 +9,12 @@
 --       routeReplySpared) — even on a machine the step-up gate covers. Every
 --       skip writes an audit_log row (stepup.route_reply_auto_confirmed).
 --       OFF, such a reply is carded as before.
+--   session_routes.answered_unconfirmed   set with an answer that switch let
+--       through without a card (plugins.Route.AnsweredUnconfirmed). A task
+--       route's relay reads it: if the task became a REFERENCE (synced from a
+--       tracker) after the gate looked, the answer is kept on the task in muster
+--       only and the owner gets a card to send it upstream — it is never queued
+--       upstream unconfirmed. false for every existing route.
 --
 -- 🔴 ON FOR EVERY OWNER, NEW AND EXISTING: NOT NULL DEFAULT true, so an
 -- existing row reads true once this applies, and a person with NO row reads on
@@ -27,9 +33,13 @@
 --
 -- ROLLBACK (after rolling the image back: an older image never reads it):
 --   ALTER TABLE public.notify_preferences DROP COLUMN IF EXISTS route_reply_no_confirm;
+--   ALTER TABLE public.session_routes DROP COLUMN IF EXISTS answered_unconfirmed;
 --   DELETE FROM schema_migrations WHERE version = 222;
 
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE public.notify_preferences
     ADD COLUMN IF NOT EXISTS route_reply_no_confirm BOOLEAN NOT NULL DEFAULT true;
+
+ALTER TABLE public.session_routes
+    ADD COLUMN IF NOT EXISTS answered_unconfirmed BOOLEAN NOT NULL DEFAULT false;

@@ -445,9 +445,17 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// The one carve-out, and its one predicate (routeReplySpared): a
 	// route_reply to a route the chief sent to THIS session, on a machine
 	// that only starts agents and runs none now, or — the owner's switch —
-	// whose answer stays inside muster.
-	if name == routeReplyToolName && s.routeReplySpared(ctx, c, args, len(ids) > 0) {
-		return "", false
+	// whose answer stays inside muster. 🔴 A reply the SWITCH spares runs here,
+	// under WithAnswerUnconfirmed, so the answer it records is marked as one no
+	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
+	// queues such an answer upstream (relayTaskRoute).
+	if name == routeReplyToolName {
+		switch s.routeReplySpared(ctx, c, args, len(ids) > 0) {
+		case routeSparedNoAgentRunning:
+			return "", false
+		case routeSparedBySwitch:
+			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
+		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
 	held := ""
@@ -833,6 +841,19 @@ const (
 	routeDestTask    = "task"    // a comment on a task that is not a reference
 )
 
+// routeSpared is routeReplySpared's answer: carded, or which rule spares it.
+type routeSpared int
+
+const (
+	// routeCarded: the gate files its card, as for every other call.
+	routeCarded routeSpared = iota
+	// routeSparedNoAgentRunning: rule 1 — the call runs as any uncovered call.
+	routeSparedNoAgentRunning
+	// routeSparedBySwitch: rule 2 — the gate runs the call itself, its answer
+	// marked as one no card confirmed (plugins.WithAnswerUnconfirmed).
+	routeSparedBySwitch
+)
+
 // routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
 // on a machine the step-up gate covers (hostOfficers: the machine runs a host
 // officer). Both rules need the same binding first: args name a route still
@@ -859,19 +880,19 @@ const (
 // upstream). NEVER SPARED BY EITHER: a remote caller, a route sent to another
 // session or another host, and every other gated tool (only route_reply
 // reaches here).
-func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) bool {
+func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) routeSpared {
 	if c.remote || !routesOn(s.ext) {
-		return false
+		return routeCarded
 	}
 	var in struct {
 		RouteID string `json:"route_id"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
-		return false
+		return routeCarded
 	}
 	r, err := s.ext.Routes.Route(ctx, in.RouteID)
 	if err != nil || !r.SentToMirrorSessionOn(c.asker.MirrorHost, c.asker.MirrorSession) {
-		return false
+		return routeCarded
 	}
 	// Rule 1. 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The
 	// session a caller names is its claim, and a spawned agent on this very
@@ -880,32 +901,39 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 	if !hostOfficers {
 		st := s.hostDispatches()
 		if st == nil {
-			return true
+			return routeSparedNoAgentRunning
 		}
 		if open, err := st.OpenHostDispatchesOnHost(ctx, c.asker.MirrorHost); err == nil && len(open) == 0 {
-			return true
+			return routeSparedNoAgentRunning
 		}
 	}
-	// Rule 2. 🔴 THE ACCEPTED RISK (operator decision): on a covered machine,
-	// a process that names the routed session's pane (a host officer, a
-	// spawned agent) can answer this one route in its place. The answer only
-	// reaches the owner's own chief or a local task's comments — no one
-	// outside muster — and is audited.
+	// Rule 2. 🔴 THE ACCEPTED RISK (operator decision): on a machine that also
+	// runs host officers or other agents, one of them could answer in the
+	// routed session's place (it can name the session's pane), and that answer
+	// reaches the owner's chief as input, or a local task's comments, with no
+	// card. Never anyone outside muster; audited. A task that becomes a
+	// reference before the relay keeps the answer local (relayTaskRoute).
+	//
+	// Only a route still WAITING: one that is not would be refused by the tool,
+	// and must leave no audit row of a card skipped.
+	if r.State != plugins.RouteRouted {
+		return routeCarded
+	}
 	dest := s.routeReplyInternalDest(ctx, r)
 	if dest == "" {
-		return false
+		return routeCarded
 	}
 	p, _ := authz.From(ctx)
 	if !s.routeReplyNoConfirmOn(ctx, p.UserID) {
-		return false
+		return routeCarded
 	}
 	sp := routeReplySpare{route: r, dest: dest}
 	if !s.auditRouteReplyNoConfirm(ctx, c, sp) {
-		return false
+		return routeCarded
 	}
 	s.logger.Printf("step-up: route %s: route_reply from %s/%s files no card (%s; the owner's answer-without-confirming switch is on)",
 		r.RouteID, c.asker.MirrorHost, c.asker.MirrorSession, dest)
-	return true
+	return routeSparedBySwitch
 }
 
 // routeReplyInternalDest is where r's answer goes when it stays inside muster
