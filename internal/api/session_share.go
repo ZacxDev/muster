@@ -62,8 +62,18 @@ import (
 // muster then records the link as ended, for good. The same check runs on
 // EVERY live link of an owner whenever one of their hosts connects, changes
 // its list or drops (sessionSharesHostsChanged) — opened or not — and on
-// every lookup. A link holds at most sessionLinkMaxViews open views at once,
-// so its holder cannot take the host's view slots from its owner.
+// every lookup. A link holds at most sessionLinkMaxViews open views at once
+// (a full link's account and its anonymous watchers each), so its holder
+// cannot take the host's view slots from its owner.
+//
+// A link that ended because its window went away is not lost: its owner can
+// point it at the session's current window (session_share_repoint.go), which
+// writes a new row for it, so a link's id still names one window for good.
+//
+// A FULL-ACCESS link is watched here too, read-only and without an account
+// (its join page's "Continue without an account"): the door hands every
+// handler its read-only view (sessionshare.Share.ReadOnlyView), which binds
+// nothing.
 // ---------------------------------------------------------------------------
 
 // The owner's routes.

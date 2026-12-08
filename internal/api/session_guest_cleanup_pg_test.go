@@ -37,15 +37,17 @@ func cleanupGuest(t *testing.T, w *isoWorld, name string) (int64, string) {
 }
 
 // TestAGuestIsRemovedOnceEveryLinkHasEnded: one pass of the guest cleanup
-// removes exactly the guests every one of whose links ended over the grace
-// ago — revoked, expired, or its window closed — and nobody else:
+// removes exactly the guests every one of whose links ended for good over
+// the grace ago — revoked or expired — and nobody else:
 //
 //   - removed: the account is a tombstone (removed, disabled, no email, no
 //     GoTrue subject), its GoTrue user is deleted, and its signed-in browser is
 //     refused on its next request (the session tier's own read, through a user
 //     cache the pass must clear);
 //   - KEPT: a guest with one live link of two (the "all links ended" guard), a
-//     guest whose only link ended inside the grace, and B — a MEMBER who
+//     guest whose only link ended inside the grace, a guest whose only link's
+//     window closed two hours ago but which has not expired (its owner can
+//     still point it at the window again, migration 0224), and B — a MEMBER who
 //     redeemed a link with their own account, every link of theirs ended (the
 //     "only guests" guard);
 //   - the owner reads one audit row per removed guest;
@@ -153,7 +155,7 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 		name string
 		id   int64
 		sub  string
-	}{{"revoked", revokedG, revokedSub}, {"expired", expiredG, expiredSub}, {"window-closed", closedG, closedSub}} {
+	}{{"revoked", revokedG, revokedSub}, {"expired", expiredG, expiredSub}} {
 		if r := read(g.id); r != (row{removed: true, disabled: true}) {
 			t.Errorf("the %s guest after the pass: %+v; want removed and disabled, with no GoTrue subject and no email", g.name, r)
 		}
@@ -170,7 +172,8 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 		name string
 		id   int64
 		sub  string
-	}{{"guest with one live link of two", liveG, liveSub}, {"guest whose link ended inside the grace", recentG, recentSub}} {
+	}{{"guest with one live link of two", liveG, liveSub}, {"guest whose link ended inside the grace", recentG, recentSub},
+		{"guest whose link's window closed, still re-pointable", closedG, closedSub}} {
 		if r := read(g.id); r != (row{hasSub: true, hasEmail: true}) {
 			t.Errorf("the %s after the pass: %+v; want kept (not removed, enabled, its sign-in intact)", g.name, r)
 		}
@@ -188,8 +191,8 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 	if _, ok := w.gtFake.User(w.bSub); !ok {
 		t.Errorf("B, a MEMBER: their GoTrue user was deleted")
 	}
-	if removed != 3 {
-		t.Errorf("the pass reports %d removed; want 3", removed)
+	if removed != 2 {
+		t.Errorf("the pass reports %d removed; want 2", removed)
 	}
 
 	// The owner's audit: one row per removed guest, naming it.
@@ -212,9 +215,9 @@ func TestAGuestIsRemovedOnceEveryLinkHasEnded(t *testing.T) {
 	}
 	rows.Close()
 	sort.Slice(named, func(i, j int) bool { return named[i] < named[j] })
-	want := []int64{revokedG, expiredG, closedG}
+	want := []int64{revokedG, expiredG}
 	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
-	if len(named) != len(want) || named[0] != want[0] || named[1] != want[1] || named[2] != want[2] {
+	if len(named) != len(want) || named[0] != want[0] || named[1] != want[1] {
 		t.Errorf("the owner's guest-removal audit rows name %v; want one each for %v", named, want)
 	}
 

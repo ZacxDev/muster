@@ -660,11 +660,12 @@ what the link is as a credential.
   session's **owner** through its own door (`authz.ViaSessionLink`), with role
   **member** and no team memberships whatever the owner is. Every route under
   `/w/` takes the window from the link, never from the request: a query naming
-  another host, session or window is overwritten. The door opens four routes,
-  all reads (`sessionLinkRoutes`, pinned by
-  `TestTheSessionLinkDoorOpensExactlyItsRoutes`): the page, its transcript
-  stream, its read-only screen and an opened subagent card's steps. Asking the
-  screen for live keys is refused 403.
+  another host, session or window is overwritten. The door opens six routes
+  (`sessionLinkRoutes`, pinned by
+  `TestTheSessionLinkDoorOpensExactlyItsRoutes`): the page, the same page as
+  `/w/<token>/watch`, its transcript stream, its read-only screen, an opened
+  subagent card's steps, and a [preview hand-off](previews.md#previews-of-a-shared-session).
+  None of them types: asking the screen for live keys is refused 403.
 - **One answer for a link that does not work.** Unknown, malformed, expired,
   revoked, or ended (its window closed): the same 404 and body, byte for byte.
 - **Guessing is throttled before the lookup.** Past 30 failed lookups a minute
@@ -688,8 +689,10 @@ what the link is as a credential.
   the tmux server the page was drawn under; if the window's host has since
   restarted tmux, the post makes no link and the page says "This window
   changed since you opened this page. Open Share again."
-- **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default) or 7
-  days; nothing else is accepted. The link ends at whichever comes first: its
+- **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default), 7
+  days or 14 days, for either kind of link; nothing else is accepted, by the
+  route, by the store, and by Postgres (`session_shares_window`: no more than
+  14 days and a minute). The link ends at whichever comes first: its
   expiry, its revoke, or its **window closing** — its host is online and no
   longer lists the window, or lists it under another tmux server. The link
   follows the window, not the conversation in it: a `/clear` or a restart of
@@ -698,6 +701,38 @@ what the link is as a credential.
   on every open view every 4 seconds, and on **every live link** of the owner
   whenever one of their hosts connects, changes its window list or drops —
   whether or not anyone has the link open.
+- **Pointing an ended link at the window again.** A link that ended because
+  its window went away (not revoked, not expired) stays on the Share page of
+  its session, under "Links that stopped when their window went away", until
+  its expiry. On the Share page of the window it should show now, its owner
+  presses **Point at this window**, and the same address works again: for the
+  same account (a full-access link stays bound to whoever claimed it), until
+  the same expiry (re-pointing never extends a link). The rules
+  (`session_share_repoint.go`):
+  - **the owner only**, and **only a window of the same host and tmux session
+    name**: the page lists only the links made on its own host and session,
+    and the store refuses any other (404). A restart recreates a session
+    under its name; the person holding the link was given that session, never
+    one on another computer;
+  - **a fresh sign-in**, the same step-up as minting an access key ("Confirm
+    it's you" on the page; a stale press is refused 403 and points nothing):
+    it hands a window, and for a full-access link typing into it, to whoever
+    holds an old link;
+  - **the window the owner saw**: the form carries the tmux server its page
+    was drawn under, as making a link does;
+  - **never a revoked, expired or already re-pointed link** (404). Revoke on
+    such a row drops it from the page.
+  - 🔴 **A new row, not a moved one.** Re-pointing writes a new
+    `session_shares` row for the new window (the token's hash moves to it)
+    and retires the old one (`repointed_at`, its hash replaced by one nobody
+    holds); Postgres refuses any change to a row's window in place
+    (`session_shares_binding_fixed`). So a link's id names one window for
+    good, and nothing issued for the old window — a preview code or cookie,
+    an open view, a guest's `/shared/<id>` page — reaches the new one. Every
+    door that reads a link (the token's lookup, a grant's, the preview
+    gateway's liveness check) reads the new row; the ledger of those doors is
+    `shareDoors` (`TestTheShareDoorsAreExactlyThese`), and
+    `TestEveryShareDoorFollowsARepoint` drives each.
 - **Open views end within 10 seconds.** A view's stream ends at the link's
   expiry exactly, at once on a revoke (muster runs as one replica), and
   within a sweep (every 4 seconds) of its window closing. The page then says
@@ -705,15 +740,19 @@ what the link is as a credential.
 - **At most 3 open views per link.** A fourth tab is refused (429, "This link
   is already open in 3 places. Close one of them, then try again."), so a
   link's holder can never use up the host's own view slots (8 per host) and
-  lock its owner out.
+  lock its owner out. A full-access link counts its account's views and those
+  watching it without an account apart, 3 each, so people watching without an
+  account never take the account's.
 - **Never the host's name.** What the holder's page and its streams say about
   the computer — "this computer is not connected", "the connection to this
   computer dropped" — never names the host.
-- **Audit.** Making, revoking and the first open of a link, and muster
-  recording its end, each write an `audit_log` row
-  (`session.share.create`, `.revoke`, `.redeem`, `.end`) naming
-  `session-share:<id>`, in the same transaction as the change. The first open's
-  row is the owner's (the holder is anonymous), through `session-link`.
+- **Audit.** Making, revoking and the first open of a link, muster
+  recording its end, and pointing it at another window each write an
+  `audit_log` row (`session.share.create`, `.revoke`, `.redeem`, `.end`,
+  `.repoint`) naming `session-share:<id>`, in the same transaction as the
+  change. The first open's row is the owner's (the holder is anonymous),
+  through `session-link`. A re-point's row names the new link's id and, in its
+  detail, the one it replaced (`repointed_from`) and the window it was on.
 - **A team's session is not shared this way.** The Share page answers 404 for
   a team host's session (`owner=`).
 - **Served on the browser listener**, beside a page's share links
@@ -733,6 +772,22 @@ password mode has one login, the operator's, so it offers read-only links only.)
   so GoTrue's own sign-up can stay off), or signs in with the account they
   have and presses **Continue with my account**. A member who redeems one keeps
   everything they had; the grant attaches to their account.
+- **Watching without an account.** The join page's third choice, **Continue
+  without an account** (`/w/<token>/watch`), shows the session **read-only**,
+  exactly as a read-only link does: no message box, no answering its
+  questions, no live keys, and previews only as a read-only link has them
+  ([previews.md](previews.md#previews-of-a-shared-session)). 🔴 It **binds
+  nothing**: the link door hands every route the link's read-only view
+  (`Share.ReadOnlyView`: kind read, bound to nobody), so `redeemed_by` is never
+  written there, and anyone holding the link may watch this way while it
+  works — the same exposure as a read-only link. Typing stays with the one
+  account that claims it, and a link nobody has claimed can still be claimed
+  afterwards (the page says "Make an account to type"). The first watch
+  without an account is audited once, as the owner's row
+  (`session.share.watch`, `"anonymous": true`); a preview hand-off minted that
+  way is the owner's `session.share.guest.preview.handoff` row through
+  `session-link` with no guest, where the claimed account's names the guest
+  through `session`.
 - **A second redeemer is refused**: "This link is already in use by someone
   else." The first account redeeming it again is fine.
 - **A guest account** (`users.kind = 'guest'`, migration 0212) is a person who
@@ -795,7 +850,8 @@ password mode has one login, the operator's, so it offers read-only links only.)
   `/clear` in the window, the new conversation's). The answer goes through the
   one answer path and records who answered (`answered_by_user`).
 - **The owner sees** each guest by name on the Share page ("<name> joined", "is
-  here now"), and an audit row, as the owner's own, for every guest write:
+  here now"), and apart from them the people watching without an account
+  ("1 person is watching without an account"), and an audit row, as the owner's own, for every guest write:
   `session.share.guest.send` for each send or confirm (written as it is
   attempted, naming the route), `session.share.guest.answer` for an answer,
   and `session.share.guest.preview.handoff` each time muster hands the holder
@@ -806,20 +862,24 @@ password mode has one login, the operator's, so it offers read-only links only.)
   lists under another tmux server — is dead; a `/clear` or a Claude Code
   restart in it is not a close. A grant holds at most 3 open views, as a read
   link does.
-- **A guest account is removed once all its links have ended** (migration
-  0218, `RunGuestCleanup`). When every full-access link bound to a guest has
-  ended — expired, revoked, or its window closed — and an hour has passed
-  since the last one did, muster removes the account: its GoTrue user is
-  deleted, its email and sign-in are cleared, it is disabled, and a browser
-  still signed in as it is signed out on its next request. The owner of each
-  link it held gets one audit row, `session.share.guest.remove`, naming the
-  guest. The sweep runs every 10 minutes, so a guest is removed within about
-  1 hour 10 minutes of its last link ending. A link whose window closes while
-  its computer is offline is not seen to end until the computer reports again
-  or the link expires (7 days at most). The hour is there so an owner whose
-  link ended by accident (a tmux restart ends every link on that computer)
-  can send the same person a new link, which they open with the account they
-  have.
+- **A guest account is removed once all its links have ended for good**
+  (migrations 0218 and 0224, `RunGuestCleanup`). When every full-access link
+  bound to a guest has expired, been revoked, or been pointed at another
+  window (its new row then holds the guest), and an hour has passed since the
+  last of those, muster removes the account: its GoTrue user is deleted, its
+  email and sign-in are cleared, it is disabled, and a browser still signed
+  in as it is signed out on its next request. The owner of each link it held
+  gets one audit row, `session.share.guest.remove`, naming the guest. The
+  sweep runs every 10 minutes, so a guest is removed within about 1 hour 10
+  minutes of its last link ending for good.
+  - **A link whose window went away does not count as ended here.** Its
+    owner can still point it at the session's window (above) until it
+    expires, and the account bound to it must still be there to type through
+    it, so the guest is kept until that link expires (14 days at most) or is
+    revoked. Revoking it on the Share page is how its owner lets the guest go
+    sooner (removed about an hour later). The hour after a revoke or expiry is
+    there so an owner can send the same person a new link, which they open
+    with the account they have.
   - **Only guests.** An account made as a guest on a link's page is the only
     kind ever removed. A member who opened a link with their own account
     keeps it whatever happens to the link; Postgres refuses to mark any

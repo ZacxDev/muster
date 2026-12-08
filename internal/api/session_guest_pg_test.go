@@ -210,9 +210,14 @@ func TestASecondRedeemerOfAFullLinkIsRefused(t *testing.T) {
 	if g, err := f.store.Redeem(context.Background(), l.Token, first); err != nil || g.RedeemedBy != first {
 		t.Errorf("the first account again: %+v, %v; want its own binding", g, err)
 	}
-	// And a full link is not a bearer link: its holder watches nothing by it.
-	if rec := f.anon("GET", sessionshare.Path(l.Token)+"/ws"); rec.Code != http.StatusNotFound {
-		t.Errorf("a full link's stream with no account: %d; want 404", rec.Code)
+	// And a full link is a bearer link for WATCHING only: with no account its
+	// holder gets the read-only screen (TestAFullLinkWatchedWithoutAnAccount…),
+	// never live keys, and the binding is still the first account's.
+	if rec := f.anon("GET", sessionshare.Path(l.Token)+"/terminal/ws?mode="+terminalModeInteractive); rec.Code != http.StatusForbidden {
+		t.Errorf("a full link's live keys with no account: %d; want 403", rec.Code)
+	}
+	if g, err := f.store.ByToken(context.Background(), l.Token); err != nil || g.RedeemedBy != first {
+		t.Errorf("the binding after an anonymous request: %+v, %v; want still the first account's", g, err)
 	}
 }
 

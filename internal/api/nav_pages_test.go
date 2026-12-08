@@ -47,7 +47,7 @@ var apiNavWriters = []string{
 	"renderRulesPage",              // /rules (the chief's routing rules)
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
-	"renderSessionShares",          // /session-shares (one mirrored session's share links)
+	"renderSessionSharesStatus",    // /session-shares (one mirrored session's share links)
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
 	"handleMorningReport",          // /morning, /morning/{date} (the morning report)
@@ -423,7 +423,7 @@ var apiNavSecret = map[string]bool{
 	"renderRulesPage":              false, // the owner's rules: matches, actions, counts; no secret
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
-	"renderSessionShares":          true,  // shows a new session share link once: a bearer capability
+	"renderSessionSharesStatus":    true,  // shows a new session share link once: a bearer capability
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
 	"handleMorningReport":          false, // the owner's own questions, done and stuck lines, usage; no secret

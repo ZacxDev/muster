@@ -200,8 +200,10 @@ func (f *shareFix) waitEnded(t *testing.T, id int64) {
 // refused by the route (400), by the store (ErrBadLifetime) and — past both —
 // by Postgres (session_shares_window), whose bound is 14 days and a minute.
 //
-// 🔴 RED at the base (origin/main): the 14-day choice was refused 400, and
-// Postgres refused a 14-day row.
+// 🔴 RED at the base: there the 14-day choice was refused 400 (the same case
+// in TestALinkLastsOnlyAChosenWindow, run at origin/main) and Postgres refused
+// a 14-day row (0211's session_shares_window). The store half is RED with 14
+// days dropped from sessionshare.Lifetimes.
 func TestALinkLastsFourteenDaysAndNoMore(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
@@ -260,7 +262,9 @@ func TestALinkLastsFourteenDaysAndNoMore(t *testing.T) {
 // the new one is listed live; one audit row names both. A second press on the
 // old id is refused.
 //
-// 🔴 RED at the base: there was no re-point; the link stayed a 404 for good.
+// 🔴 At the base there is no re-point: the link stays a 404 for good. RED
+// with the old row kept (its token hash not replaced) and with the expiry
+// extended.
 func TestAnEndedLinkIsPointedAtThisWindow(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
@@ -439,8 +443,9 @@ func (f *shareFix) guestSend(uid int64, host, session, window, text string) *htt
 // the same account, while the old row's page is 404. CONTROL: once the owner
 // revokes the link, the guest is due.
 //
-// 🔴 RED at the base: the guest was due an hour after its link ended
-// (guestEnded counted ended_at), and nothing could bring the link back.
+// 🔴 RED with the base's guestEnded (it counted ended_at): the guest was due
+// as soon as its window went away; and RED with the binding not copied to the
+// new row.
 func TestAGuestKeepsItsAccountAndTypesAgainAfterARepoint(t *testing.T) {
 	f := newShareFixWith(t, true)
 	w := f.w
@@ -612,8 +617,10 @@ func (f *shareFix) fullLink(t *testing.T) sessionshare.Share {
 // redeem binds it), after which watching without an account still works and
 // no longer offers to make an account.
 //
-// 🔴 RED at the base: /w/<token>/watch and every link route but the join
-// page answered a full link 404.
+// 🔴 RED with the base's door rule restored (a full link opened its join page
+// and nothing else): watching was 404. RED too with watching writing
+// redeemed_at, and with the read-only view keeping the full kind (the
+// preview hand-off then carried role full).
 func TestAFullLinkWatchedWithoutAnAccountIsReadOnlyAndBindsNothing(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
