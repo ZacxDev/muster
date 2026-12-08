@@ -2034,6 +2034,11 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		strings.HasSuffix(path, "/sessions/{sid}/continue") ||
 		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
+	// The failed-turn notice's × (agent_outcome_dismiss.go) names a CHIEF:
+	// any other agent is a 404 even to its owner, so A's own answer would not
+	// differ from the ghost's.
+	case path == "/agents/{id}/outcome/dismiss":
+		id = strconv.FormatInt(o.chief, 10)
 	case path == "/ui/agents/{name}/chat-context" || path == "/ui/agents/{name}/chat-presence":
 		name = o.chiefName
 		path += "?" + url.Values{"session": {strconv.FormatInt(o.chiefChat, 10)}}.Encode()
@@ -2248,6 +2253,11 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		if method == http.MethodGet {
 			return method, path + "?" + url.Values{"kind": {"agent"}, "agent_id": {strconv.FormatInt(o.agent, 10)}}.Encode(), ""
 		}
+	}
+	// The × posts the failure's key: a valid one, so A's own chief answers its
+	// 303 and a refusal is about WHOSE chief, not a missing field.
+	if pattern == "POST /agents/{id}/outcome/dismiss" {
+		f.Set("at", "1")
 	}
 	// "Keep the name" names o's agent the same way.
 	if pattern == "POST /sessions/name/drift-dismiss" {
