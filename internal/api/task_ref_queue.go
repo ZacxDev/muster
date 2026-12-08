@@ -144,6 +144,12 @@ const (
 	// commentByPlugin: a plugin relaying its upstream (POST /plugin/v1/tasks'
 	// comment). The upstream talking about itself: always local.
 	commentByPlugin commentOrigin = "plugin"
+	// commentByUnconfirmedAnswer: a session's answer to a task route that the
+	// owner's "answer without confirming" switch let through with no step-up
+	// card (plugins.Route.AnsweredUnconfirmed). 🔴 NEVER QUEUED: always local
+	// (on a reference, muster-only history); only the owner's card sends it
+	// upstream (fileRouteUpstreamCard).
+	commentByUnconfirmedAnswer commentOrigin = "unconfirmed-answer"
 )
 
 // addTaskComment is the ONE place in this package that calls

@@ -689,7 +689,15 @@ muster with a passkey ceremony made for that one decision
 ([mirroring.md](mirroring.md#confirming-a-card-in-the-browser-with-a-passkey)) —
 never by this window: a fresh sign-in alone decides no card. One tool is the exception on every machine: `chief_restart` runs at
 once, `force` included, and asks no phone, like the browser's Stop and Start
-([mirroring.md](mirroring.md#chief_restart-is-not-gated)).
+([mirroring.md](mirroring.md#chief_restart-is-not-gated)). And one answer is
+the exception by your own switch: with **Let sessions answer routed requests
+without confirming** on (Account → Sessions; on by default, never for a
+team), a session's `route_reply` to a request or task your chief routed to
+it, from that session on that host, asks no phone when the answer stays inside
+muster — your chief's chat, or a comment on a task that is not synced from a
+tracker. Each one is recorded in the audit log. A reply to someone outside
+muster, a comment on a synced task, and a session mirrored to another muster
+are still confirmed ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)).
 
 The Interactive choice is remembered per host for the browser session. Adding a
 passkey has its own fixed window of five minutes, separate from the step-up

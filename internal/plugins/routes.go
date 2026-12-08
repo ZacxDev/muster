@@ -231,6 +231,13 @@ type Route struct {
 	// TargetHost is the mirror host the target session ran on when the route
 	// was sent (0151); "" for a route made before it.
 	TargetHost string
+	// AnsweredUnconfirmed marks an answer the owner's "Let sessions answer
+	// routed requests without confirming" switch let through WITHOUT a step-up
+	// card (migration 0222; internal/api host_stepup.go routeReplySpared): set
+	// with the answer, from the context the answer was recorded under
+	// (WithAnswerUnconfirmed). A task route's relay reads it: such an answer
+	// is never queued to a reference's upstream without the owner's card.
+	AnsweredUnconfirmed bool
 	// PasteSHA256 is the SHA-256 of the block muster pasted into the target
 	// session (RoutedPasteSHA256; migration 0155), set with SendQueueID; ""
 	// for a route that pasted nothing or was made before 0155. A mirrored
@@ -437,14 +444,15 @@ func RouteObject(routeID string) string { return "session_route:" + routeID }
 const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coalesce(task_id, 0),
 	coalesce(request_text, ''), coalesce(request_message_id, 0), coalesce(chief_session_id, 0), agent_id, target_kind, target_key, target_label, send_queue_id,
 	state, created_at, timeout_at, answered_at, finished_at, coalesce(reply_body, ''), draft_id, error, owner_replied_at,
-	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, '')`
+	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
+	answered_unconfirmed`
 
 func scanRoute(row pgx.Row) (Route, error) {
 	var r Route
 	var st string
 	err := row.Scan(&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
 		&r.SendQueueID, &st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256)
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed)
 	r.State = RouteState(st)
 	return r, err
 }
@@ -841,6 +849,23 @@ func failRouteTx(ctx context.Context, tx pgx.Tx, cur Route, why, handBack string
 	return r, audit(ctx, tx, "session_route.failed", RouteObject(cur.RouteID), map[string]any{"from": string(cur.State), "why": clampRouteError(why)})
 }
 
+// answerUnconfirmedKey marks a context whose route answer the owner's switch
+// let through without a step-up card (WithAnswerUnconfirmed).
+type answerUnconfirmedKey struct{}
+
+// WithAnswerUnconfirmed is ctx marked so that AnswerRoute records the answer it
+// takes as Route.AnsweredUnconfirmed. Only the step-up gate's switch rule sets
+// it (internal/api host_stepup.go).
+func WithAnswerUnconfirmed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, answerUnconfirmedKey{}, true)
+}
+
+// AnswerUnconfirmed reports whether ctx carries WithAnswerUnconfirmed's mark.
+func AnswerUnconfirmed(ctx context.Context) bool {
+	on, _ := ctx.Value(answerUnconfirmedKey{}).(bool)
+	return on
+}
+
 // AnswerRoute records body as routeID's answer. fresh is false when the route
 // was ALREADY answered with exactly this body (a retried reply: the stored
 // route is the answer, and nothing changes); any other answer to a route that
@@ -868,12 +893,13 @@ func (s *PGStore) AnswerRoute(ctx context.Context, routeID, body string) (r Rout
 		default:
 			return ErrRouteClosed
 		}
-		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'answered', answered_at = now(), reply_body = $2
-			WHERE route_id = $1 RETURNING `+routeCols, routeID, body)); err != nil {
+		unconfirmed := AnswerUnconfirmed(ctx)
+		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'answered', answered_at = now(), reply_body = $2,
+			answered_unconfirmed = $3 WHERE route_id = $1 RETURNING `+routeCols, routeID, body, unconfirmed)); err != nil {
 			return err
 		}
 		fresh = true
-		return audit(ctx, tx, "session_route.answered", RouteObject(routeID), map[string]any{"bytes": len(body)})
+		return audit(ctx, tx, "session_route.answered", RouteObject(routeID), map[string]any{"bytes": len(body), "unconfirmed": unconfirmed})
 	})
 	return r, fresh, err
 }

@@ -1359,10 +1359,30 @@ func (s *Server) relayTaskRoute(ctx context.Context, r plugins.Route) (plugins.R
 	}
 	relayedAs := "its answer was added to the task as a comment."
 	if r.State == plugins.RouteAnswered {
-		// On a reference the answer is queued for the upstream instead, once per
-		// route (the dedupe key), so a retried relay queues it once.
-		wrote, queued, err := s.addTaskCommentOnce(withRefOrigin(ctx, refOrigin{Session: r.TargetKey}), commentByActor,
-			notes.Comment{NoteID: r.TaskID, Author: routeCommentAuthor(r), Body: r.ReplyBody}, "route:"+r.RouteID)
+		comment := notes.Comment{NoteID: r.TaskID, Author: routeCommentAuthor(r), Body: r.ReplyBody}
+		var wrote, queued bool
+		var err error
+		if r.AnsweredUnconfirmed {
+			// 🔴 AN ANSWER NO CARD CONFIRMED IS NEVER QUEUED UPSTREAM. The gate
+			// let it through because the task was local then; a plugin sync
+			// may have made it a reference since (the relay can run much
+			// later, from the sweep). So it is written locally, whatever the
+			// task is now, and on a reference the owner gets the card that
+			// would have been asked for it (fileRouteUpstreamCard).
+			wrote, _, err = s.addTaskCommentOnce(ctx, commentByUnconfirmedAnswer, comment, "")
+			if err == nil && wrote {
+				if n, gerr := s.ext.Notes.Get(ctx, r.TaskID); gerr == nil && n.IsReference() {
+					relayedAs = "its answer was kept on the task in muster only: the task is now synced from its tracker, " +
+						"so your owner is asked before it is sent there."
+					s.fileRouteUpstreamCard(ctx, r)
+				}
+			}
+		} else {
+			// On a reference the answer is queued for the upstream instead, once per
+			// route (the dedupe key), so a retried relay queues it once.
+			wrote, queued, err = s.addTaskCommentOnce(withRefOrigin(ctx, refOrigin{Session: r.TargetKey}), commentByActor,
+				comment, "route:"+r.RouteID)
+		}
 		if queued {
 			relayedAs = "its answer was sent to the task's upstream as a comment."
 		}
