@@ -145,6 +145,15 @@ type ChiefChatBar struct {
 	// box filters the rows by title only: that route would answer the VIEWER's
 	// chief's messages, not this one's.
 	MessageSearch bool
+	// FallbackModel is the OpenRouter model the "Continue on OpenRouter"
+	// card's picker starts on (chief_limit.go): MUSTER_CHIEF_FALLBACK_MODEL,
+	// else the chief's most recently used OpenRouter model, else "" (internal/api
+	// chiefChatBarFor, chieflimit.DefaultModel). Set only with OpenRouter.
+	FallbackModel string
+	// ClaudeBack: this chat was opened by "Continue on OpenRouter" and a Claude
+	// account this chief can run on is usable again, so the chat offers
+	// "Switch back to Claude" (chief_limit.go). Never switched on its own.
+	ClaudeBack bool
 }
 
 // The chats' data attributes: what both test tiers read.

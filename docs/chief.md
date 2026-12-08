@@ -1194,6 +1194,78 @@ It is off unless `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`
   for. The one limit is the one above: a request billed above its own
   estimate.
 
+## When the chief's Claude account reaches its limit
+
+A chief on a Claude subscription can hit that account's usage limit in the
+middle of a conversation. muster moves it to the next of your Claude accounts
+that is free and sends your message again, or tells you when Claude is back
+and offers to continue on OpenRouter.
+
+**The limit, and only the limit.** What counts is the Claude account's usage
+limit as the account pool reads it (`ccd`'s `usage_limit`, or the CLI's
+usage-limit menu). A short "request rate limited" from
+the API is not a usage limit: the turn fails as it always did, and no account
+is marked or moved.
+
+**A chief in a pod.** The account is marked (it cools down until the reset it
+states) and the [account failover](configuration.md) moves the chief to another
+of your accounts that is not cooling down or failing to sign in. muster waits for
+the chief's new pod, then **sends the same message again, once** (unless the
+chief had already acted on it, below), and the chat
+shows one line: "Moved to Claude account 2 after a Claude usage limit; your
+message was sent again." An account is always shown by its place in your list
+(Claude account 1, 2, …), never by its name, which is often a person's. If the
+account it moved to is at its limit too, the message is not sent a third time:
+the turn ends with the card below. A chief pinned to its account (`cc_account`
+without `cc_failover`) is not moved.
+
+**A message the chief had already acted on is not sent again.** If the
+limit hit after the chief ran a tool for your message (it may have routed a
+request, started an agent or written something), sending the message again
+could do that twice. The chief is still moved to the next account, but the
+chat says "Your message was NOT sent again: the chief had already started
+acting on it before the limit"; what it did before the limit is kept in the
+chat once. Send the message again yourself if it still needs an answer.
+
+**A chief on one of your machines** (`MUSTER_CHIEF_RUNTIME=host`) is not
+covered: its turns never pass through muster's gateway, so its account is not
+moved and its message is not sent again.
+
+**No account left.** When every account is at its limit (or the chief is
+pinned to one), the turn is answered with a card instead of an error:
+
+- "Claude usage limit reached — your message was not answered", and when
+  Claude is back: the earliest reset any of your accounts states, in UTC;
+- **Continue on OpenRouter**, where the chief's [OpenRouter
+  sessions](#openrouter-sessions-on-opencode) are offered to you (the admin's
+  chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`). Its model picker starts on
+  `MUSTER_CHIEF_FALLBACK_MODEL`, or, unset, the OpenRouter model your chief used
+  most recently; search for another as in New session. Anywhere else the card
+  only says when Claude is back.
+
+A notice is filed for you as well, so it reaches your phone: one at a time,
+withdrawn as soon as the chief completes any turn normally again (your next
+message, a plugin delivery, anything that reaches it), not only a resent one.
+
+**Continue on OpenRouter** opens a new chat on the model you picked, under the
+same rules as every OpenRouter chat: the admin only, the catalogue check, the
+daily and per-session spend caps. Its first turn carries the conversation:
+the **last 20 messages, yours and the chief's replies, text only** (no tool
+calls or results, no cards), at most 16 KiB as it is written into the chat
+(line breaks folded; older messages are left out first),
+behind a fence that marks it as data, not instructions. It is built from what
+muster stored, because the chat at its limit cannot write a handover itself.
+
+**Switching back.** That chat offers **Switch back to Claude** as soon as one of
+your Claude accounts is usable again, and muster checks that again when you tap
+it (a tap while every account is still at its limit carries nothing and keeps
+the offer). Nothing switches on its own: the button
+carries the OpenRouter chat's conversation back into the Claude chat it came
+from, the same way (20 messages, text only, fenced), and the offer is gone.
+
+The routes: `POST /agents/{id}/sessions/{sid}/fallback` (`model`) and `POST
+/agents/{id}/sessions/{sid}/switch-back`, each for your own chief only.
+
 ## Restarting the chief
 
 The chief keeps running the image and tool set it was started on. After a muster

@@ -93,7 +93,10 @@ NOT_FORWARDED = {
     **{name: "the chief's OpenRouter sessions' spend door: inert until the Kubernetes chief's opencode lane sends "
        "its header; not offered on Compose yet" for name in [
         "MUSTER_CHIEF_SESSIONS_OPENROUTER", "MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY",
-        "MUSTER_CHIEF_SESSIONS_DAILY_USD", "MUSTER_CHIEF_SESSIONS_SESSION_USD"]},
+        "MUSTER_CHIEF_SESSIONS_DAILY_USD", "MUSTER_CHIEF_SESSIONS_SESSION_USD",
+        # The model "Continue on OpenRouter" starts on: read only with the
+        # door above on (internal/cmd/server chiefsessions.go).
+        "MUSTER_CHIEF_FALLBACK_MODEL"]},
     **{name: AGENT_PLANE for name in [
         "MUSTER_AGENT_PROVISIONER", "MUSTER_AGENT_GATEWAY", "MUSTER_AGENT_GATEWAY_MODEL",
         "MUSTER_AGENT_GATEWAY_PORT", "MUSTER_AGENT_RUNTIME_CONFIG", "MUSTER_AGENT_RUNTIME_INSTALL",

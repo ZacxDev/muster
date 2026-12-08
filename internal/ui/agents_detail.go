@@ -1848,6 +1848,13 @@ func chatLogInner(v AgentDetailView) g.Node {
 				models = v.ChiefChat.NewChatModels
 			}
 			items = append(items, logItem{node: spendCapCard(m.Content, v.ChiefChat, models)})
+		case ChatKindClaudeLimit:
+			// The chief's Claude accounts at their limit (chief_limit.go): a
+			// card, with Continue on OpenRouter where it is offered.
+			items = append(items, logItem{node: claudeLimitCard(m.Content, v.ChiefChat, v.Surface)})
+		case ChatKindAccountMoved:
+			// The chief moved to another Claude account mid-turn: one line.
+			items = append(items, logItem{node: accountMovedNote(m.Content)})
 		default:
 			// Skip an assistant "no reply" sentinel (or an empty bubble): the agent
 			// gateway emits a marker (e.g. NO_REPLY) when the turn finished via tool
@@ -1972,6 +1979,10 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// sse:chat.reply / task:changed re-fetch of this partial re-evaluates the
 		// task status server-side — a just-finished task reveals its banner live.
 		agentTaskBanner(v),
+		// A chat continued on OpenRouter whose Claude account is back: the
+		// offer to carry it back (chief_limit.go). Inside #chat-log, so the
+		// re-fetch after each reply re-reads it from the server.
+		claudeBackCard(v.ChiefChat, v.Surface),
 		// Provisioning indicator: shown on first paint (and after a refresh) while the
 		// agent is still provisioning/pending, so a chat opened DURING provisioning
 		// isn't an empty void. It self-clears: when the agent's status moves (the

@@ -222,3 +222,56 @@ func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, ru
 	}
 	return old, fresh, nil
 }
+
+// FallbackChatStore is the record of a chief chat opened by "Continue on
+// OpenRouter" (migration 0221, chat_sessions.fallback_of): which Claude chat
+// it continues, so it can offer to carry the conversation back once a Claude
+// account is usable again (internal/api chief_limit.go). PGStore implements
+// it; every statement runs under the caller's principal, so the table's own
+// row-level security confines it to the caller's chats.
+type FallbackChatStore interface {
+	// MarkFallbackChat records that agentID's chat sessionID continues its
+	// chat of, ONLY when both are agentID's: reporting whether it wrote.
+	MarkFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error)
+	// FallbackOf is the Claude chat agentID's chat sessionID continues, 0 for
+	// none (or a chat that is not agentID's).
+	FallbackOf(ctx context.Context, agentID, sessionID int64) (int64, error)
+	// ClearFallbackChat forgets it once the conversation is carried back,
+	// ONLY while it is still of: reporting whether it wrote (one switch-back
+	// per tap, however many land).
+	ClearFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error)
+}
+
+// MarkFallbackChat implements FallbackChatStore.
+func (s *PGStore) MarkFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE chat_sessions SET fallback_of = $3
+		WHERE id = $2 AND agent_id = $1 AND id <> $3
+		  AND EXISTS (SELECT 1 FROM chat_sessions o WHERE o.id = $3 AND o.agent_id = $1)`, agentID, sessionID, of)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// FallbackOf implements FallbackChatStore.
+func (s *PGStore) FallbackOf(ctx context.Context, agentID, sessionID int64) (int64, error) {
+	var of *int64
+	err := s.pool.QueryRow(ctx, `SELECT fallback_of FROM chat_sessions WHERE id = $2 AND agent_id = $1`, agentID, sessionID).Scan(&of)
+	if errors.Is(err, pgx.ErrNoRows) || of == nil {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return *of, nil
+}
+
+// ClearFallbackChat implements FallbackChatStore.
+func (s *PGStore) ClearFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE chat_sessions SET fallback_of = NULL
+		WHERE id = $2 AND agent_id = $1 AND fallback_of = $3`, agentID, sessionID, of)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}

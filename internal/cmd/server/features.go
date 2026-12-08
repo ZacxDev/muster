@@ -163,7 +163,7 @@ func featureCatalog() []features.Feature {
 			Description: "Start a chief chat session on Claude Code, with its own model.",
 			Enable:      []features.Var{is(envChiefSessionRuntimes, "claude-code")},
 			Settings: []string{envChiefSessionsOpenRouter, envChiefSessionsKey, envChiefSessionsDailyUSD,
-				envChiefSessionsSessionUSD}},
+				envChiefSessionsSessionUSD, envChiefFallbackModel}},
 		{ID: features.ChiefNudges, Kubernetes: true, Name: "Chief stall nudges",
 			PlainName:   "Chief check-ins",
 			OneLine:     "The chief watches for sessions that have gone quiet; your admin can let it nudge them or ask you.",

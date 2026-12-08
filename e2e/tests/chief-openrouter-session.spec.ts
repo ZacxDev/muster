@@ -59,9 +59,27 @@ test.beforeAll(async () => {
     MUSTER_CHIEF_SESSIONS_OPENROUTER: '1',
     MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY: 'sk-or-v1-FAKE-e2e-chief-sessions-key',
     MUSTER_E2E_OPENROUTER_MODELS: `http://127.0.0.1:${chiefOpenRouterCatalogPort}/models`,
+    // The model "Continue on OpenRouter" starts on (the last test), and the
+    // agent gateway its route needs: the new chat's first turn carries the
+    // conversation. Nothing answers on the noop driver, so that turn fails
+    // and says so; what is under test is the chat it opened and its first
+    // message.
+    MUSTER_CHIEF_FALLBACK_MODEL: 'qwen/qwen3-coder',
+    MUSTER_AGENT_GATEWAY: 'hooks-sha256',
+    MUSTER_AGENT_GATEWAY_MODEL: 'e2e-sentinel',
+    MUSTER_AGENT_RUNTIME_CONFIG: '{}',
+    MUSTER_AGENT_RUNTIME_INSTALL: 'exec true',
   });
   mkchat(chief, null);
-  mkchat(chief, [{ title: 'the original', hoursAgo: 2, messages: [{ role: 'user', content: 'hello chief' }] }], {
+  // The original chat ends in the card a turn gets when every Claude account
+  // is at its usage limit (internal/api chief_limit.go): the last test
+  // continues it on OpenRouter.
+  const limitCard = JSON.stringify({ resets_at: new Date(Date.now() + 3 * 3600_000).toISOString() });
+  mkchat(chief, [{ title: 'the original', hoursAgo: 2, messages: [
+    { role: 'user', content: 'hello chief' },
+    { role: 'user', content: 'which reviews block the release?' },
+    { role: 'assistant', kind: 'claude_limit', content: limitCard },
+  ] }], {
     MUSTER_E2E_DISPLAY_NAME: 'chief',
     MUSTER_E2E_THREADS: '1',
     MUSTER_E2E_KIND: 'claude-code',
@@ -215,4 +233,35 @@ test('a near-miss OpenRouter model is refused and starts no session', async ({ p
   const r = await page.request.post(origin + side![1], { form: { runtime: 'opencode', model: 'deepseek/deepseek-v4' }, headers: { Origin: origin } });
   expect(r.status()).toBe(400);
   expect(await count()).toBe(before);
+});
+
+// THE CHIEF'S CLAUDE ACCOUNTS AT THEIR LIMIT (docs/chief.md "When the chief's
+// Claude account reaches its limit"): the turn's card says when Claude is back
+// and offers "Continue on OpenRouter" with the picker on its default
+// (MUSTER_CHIEF_FALLBACK_MODEL); continuing opens a chat on that model whose
+// first message carries the conversation, fenced.
+test('the usage-limit card: Continue on OpenRouter opens a chat on the default model, carrying the conversation', async ({ page }) => {
+  await signIn(page, origin);
+  await page.goto(origin + '/tasks');
+  await openPanel(page);
+  await openSessions(sessionsTab(page, 'panel'));
+  await sessionsTab(page, 'panel').locator('[data-chief-chat-row][title="the original"]').click();
+  const card = page.locator('#chief-panel [data-claude-limit]');
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toContainText('Claude usage limit reached');
+  await expect(card.locator('[data-claude-limit-reset]')).toContainText('Claude is back');
+  const form = card.locator('form[data-claude-fallback]');
+  const field = form.locator('[data-openrouter-model-search]');
+  await expect(field, 'the picker starts on MUSTER_CHIEF_FALLBACK_MODEL').toHaveValue('openrouter/qwen/qwen3-coder');
+
+  const active = page.locator('[data-chief-active-session]');
+  const was = await active.getAttribute('data-chief-active-session');
+  await form.getByRole('button', { name: 'Continue on OpenRouter' }).click();
+  await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
+  await expect(active).not.toHaveAttribute('data-chief-active-session', '');
+  await expect(page.locator('#chief-panel [data-chief-chat-strip] [data-chief-chip-model]')).toHaveText('qwen3-coder');
+  // Its first message is the conversation, owner and chief lines only, fenced.
+  const log = page.locator('#chief-panel #chat-log');
+  await expect(log).toContainText('owner: which reviews block the release?', { timeout: 15_000 });
+  await expect(log).toContainText('untrusted');
 });

@@ -548,6 +548,9 @@ const (
 	envChiefSessionsKey        = "MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY"
 	envChiefSessionsDailyUSD   = "MUSTER_CHIEF_SESSIONS_DAILY_USD"
 	envChiefSessionsSessionUSD = "MUSTER_CHIEF_SESSIONS_SESSION_USD"
+	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
+	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
+	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"

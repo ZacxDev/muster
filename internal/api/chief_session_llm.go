@@ -109,6 +109,11 @@ type ChiefSessionsLLM struct {
 	// Store is the spend book (chief_session_llm_usage). Required: a budget
 	// that a restart resets is not a budget.
 	Store chiefusage.SessionLLMStore
+	// FallbackModel is MUSTER_CHIEF_FALLBACK_MODEL: the OpenRouter model the
+	// "Continue on OpenRouter" card's picker starts on when the chief's Claude
+	// accounts are all at their limit (chief_limit.go), "" for the chief's
+	// most recently used OpenRouter model. Stored form, openrouter/<id>.
+	FallbackModel string
 	// Upstream replaces the provider's API base, HTTP its transport, Now the
 	// clock: tests.
 	Upstream string
@@ -125,6 +130,8 @@ type chiefSessionsRuntime struct {
 	sessionUSD float64
 	store      chiefusage.SessionLLMStore
 	now        func() time.Time
+	// fallbackModel is ChiefSessionsLLM.FallbackModel.
+	fallbackModel string
 }
 
 // EnableChiefSessionsLLM opens the spend door. Call it after UseExtensions.
@@ -155,13 +162,18 @@ func (s *Server) EnableChiefSessionsLLM(c ChiefSessionsLLM) error {
 	if err != nil {
 		return err
 	}
-	s.chiefSessions = &chiefSessionsRuntime{px: px, key: key, dailyUSD: c.DailyUSD, sessionUSD: c.SessionUSD, store: c.Store, now: now}
+	s.chiefSessions = &chiefSessionsRuntime{px: px, key: key, dailyUSD: c.DailyUSD, sessionUSD: c.SessionUSD, store: c.Store, now: now,
+		fallbackModel: strings.TrimSpace(c.FallbackModel)}
 	per := "no per-session cap"
 	if c.SessionUSD > 0 {
 		per = fmt.Sprintf("$%.2f a session", c.SessionUSD)
 	}
+	fallback := "the chief's last used"
+	if m := strings.TrimSpace(c.FallbackModel); m != "" {
+		fallback = m
+	}
 	s.logger.Printf("chief sessions: the admin's chief's OpenRouter side chats may reach their models through the LLM proxy "+
-		"on %s, $%.2f a UTC day, %s", envChiefSessionsKeyName, c.DailyUSD, per)
+		"on %s, $%.2f a UTC day, %s; Continue on OpenRouter starts on %s", envChiefSessionsKeyName, c.DailyUSD, per, fallback)
 	return nil
 }
 

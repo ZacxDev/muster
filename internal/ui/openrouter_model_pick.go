@@ -49,13 +49,19 @@ const OpenRouterRuntime = "opencode"
 
 // openRouterModelField is the model field and its matches. id makes the
 // results container's id unique in the document (one per form).
-func openRouterModelField(id string) g.Node {
+func openRouterModelField(id string) g.Node { return openRouterModelFieldWith(id, "") }
+
+// openRouterModelFieldWith is openRouterModelField with value already in the
+// field: the "Continue on OpenRouter" card's default (chief_limit.go), which
+// the owner may keep or search over.
+func openRouterModelFieldWith(id, value string) g.Node {
 	results := "openrouter-models-" + id
 	return Div(
 		Class("flex min-w-0 flex-1 flex-col gap-1"),
 		Input(
 			Type("text"),
 			Name("model"),
+			g.If(value != "", Value(value)),
 			g.Attr(openRouterSearchAttr, ""),
 			// Its search fills the "+" menu it may sit in: the menu stays open.
 			g.Attr(MenuKeepOpenAttr, ""),

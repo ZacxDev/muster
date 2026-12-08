@@ -65,3 +65,33 @@ func TestTheChiefSessionsSwitchAndItsRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestTheChiefFallbackModelSetting: MUSTER_CHIEF_FALLBACK_MODEL is stored as
+// openrouter/<id> whether or not it is written with the prefix, is refused in
+// a shape that is no OpenRouter id, and — like every setting of the door — is
+// refused with the door off (nothing would read it).
+func TestTheChiefFallbackModelSetting(t *testing.T) {
+	const sessKey = "sk-or-v1-FAKE-sessions-5e6f70"
+	read := func(env map[string]string) (config, error) {
+		c := config{}
+		err := c.applyChiefSessions(func(k string) string { return env[k] })
+		return c, err
+	}
+	on := func(v string) map[string]string {
+		return map[string]string{envChiefSessionsOpenRouter: "1", envChiefSessionsKey: sessKey, envChiefFallbackModel: v}
+	}
+	for in, want := range map[string]string{"vendor-k/model-k4": "openrouter/vendor-k/model-k4", "openrouter/vendor-k/model-k4": "openrouter/vendor-k/model-k4", "": ""} {
+		c, err := read(on(in))
+		if err != nil || c.ChiefSessions.FallbackModel != want {
+			t.Errorf("%q: %q %v, want %q", in, c.ChiefSessions.FallbackModel, err, want)
+		}
+	}
+	for _, bad := range []string{"model-without-vendor", "a/b/c", "openrouter/", "vendor k/model"} {
+		if _, err := read(on(bad)); err == nil || !strings.Contains(err.Error(), "invalid MUSTER_CHIEF_FALLBACK_MODEL") {
+			t.Errorf("%q: %v, want refused", bad, err)
+		}
+	}
+	if _, err := read(map[string]string{envChiefFallbackModel: "vendor-k/model-k4"}); err == nil || !strings.Contains(err.Error(), "MUSTER_CHIEF_FALLBACK_MODEL is set but") {
+		t.Errorf("with the door off: %v, want refused", err)
+	}
+}
