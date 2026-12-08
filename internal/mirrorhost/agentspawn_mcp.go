@@ -87,6 +87,20 @@ const spawnMCPConfigName = "mcp-config.json"
 const claudeMCPWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; ` +
 	spawnMCPSecretEnv + `=$(cat -- "$2") || exit 96; rm -f -- "$2"; export ` + spawnMCPSecretEnv + `; shift 2; exec "$@" "$p"`
 
+// chiefCredentialEnv is the variable Claude Code reads its account token from
+// (the same one ccd's pods are given, internal/agentspec): the chief on a
+// Claude account muster chose (mirror.AgentSpawnReq.Credential).
+const chiefCredentialEnv = "CLAUDE_CODE_OAUTH_TOKEN"
+
+// claudeMCPCredWrapper is claudeMCPWrapper with the chief's Claude account
+// token: $3 the credential file, read into chiefCredentialEnv and deleted
+// before claude starts like the other two; a failed read exits 95. 🔴 The
+// token is never an argv word (ps would show it) nor in tmux's environment
+// (show-environment would): only the exec'd claude's own environment holds it.
+const claudeMCPCredWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; ` +
+	spawnMCPSecretEnv + `=$(cat -- "$2") || exit 96; rm -f -- "$2"; export ` + spawnMCPSecretEnv + `; ` +
+	chiefCredentialEnv + `=$(cat -- "$3") || exit 95; rm -f -- "$3"; export ` + chiefCredentialEnv + `; shift 3; exec "$@" "$p"`
+
 // spawnMCPConfigFlag is claude's flag for an MCP configuration file.
 const spawnMCPConfigFlag = "--mcp-config"
 
@@ -105,6 +119,11 @@ const spawnChiefNoMCP = "the chief needs this mirror's MCP endpoint (-mcp-listen
 type spawnMCPWords struct {
 	secret, config string
 	strict         bool
+	// cred is the chief's credential file (claudeMCPCredWrapper's $3), ""
+	// for the machine's own login; resume makes the session word
+	// `--resume` (a chief relaunch) instead of `--session-id`.
+	cred   string
+	resume bool
 }
 
 func (w spawnMCPWords) on() bool { return w.secret != "" && w.config != "" }

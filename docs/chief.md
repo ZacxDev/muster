@@ -1227,9 +1227,23 @@ chat says "Your message was NOT sent again: the chief had already started
 acting on it before the limit"; what it did before the limit is kept in the
 chat once. Send the message again yourself if it still needs an answer.
 
-**A chief on one of your machines** (`MUSTER_CHIEF_RUNTIME=host`) is not
-covered: its turns never pass through muster's gateway, so its account is not
-moved and its message is not sent again.
+**A chief on one of your machines** (`MUSTER_CHIEF_RUNTIME=host`). Its turns
+never pass through muster, so muster watches its window: when the machine
+reports that the window's latest turn ended in a usage limit, muster marks the
+account it runs on (the machine's own Claude Code login is not a pool account
+and is not marked), picks the next free one, and asks the machine to **restart
+the chief in place** on it: the same tmux window and directory, `claude
+--resume` of the same conversation, the account's token handed over as
+`CLAUDE_CODE_OAUTH_TOKEN` through a file only that window's start reads and
+deletes (it is never a command-line word, never in tmux's environment, and
+never logged by either side). The restarted chief's first message says it moved
+to "Claude account N" and, when muster typed the message the limit refused,
+carries it again, once. Every later start of the chief on that machine uses the
+same account. The restart counts against the machine's `-agent-spawn-rate`,
+like any start of the chief. It needs a muster-mirror that says it can take an
+account (`chiefAccount` in its readiness); an older one is never sent a token,
+and the notice below asks you to update it. A chief on a machine gets the
+notice but no card (its chat is its window).
 
 **No account left.** When every account is at its limit (or the chief is
 pinned to one), the turn is answered with a card instead of an error:

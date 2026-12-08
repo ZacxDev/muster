@@ -204,6 +204,58 @@ type AgentSpawnReq struct {
 	// refuses it (an older one refuses the empty Repo: no_repo), never
 	// guessing a repo.
 	Scratch bool `json:"scratch,omitempty"`
+	// Credential is, for THE CHIEF only (a ChiefSpawnPreface prompt), the
+	// Claude account token its claude is started on (CLAUDE_CODE_OAUTH_TOKEN),
+	// "" for the machine's own Claude Code login: muster moves the chief to
+	// another of its owner's accounts when its window hits the usage limit
+	// (internal/api chief_limit_host.go). Sent only to a host that advertised
+	// SpawnReadiness.ChiefAccount: an older host ignores the field and would
+	// start the chief on its own login.
+	//
+	// 🔴 A SECRET ON THE WIRE. The host writes it to a 0600 file the chief's
+	// constant wrapper reads into the variable and deletes before claude starts
+	// (never an argv word, never the tmux environment), and never logs or
+	// audits it; muster never logs or stores it (String).
+	Credential string `json:"credential,omitempty"`
+	// Relaunch is, for THE CHIEF only, a restart IN PLACE of the chief's window
+	// of this spawn's dispatch: its pane is respawned in the same scratch
+	// directory running `claude --resume Resume` on Credential, with Prompt as
+	// the resumed conversation's next message. The window, its dispatch tag and
+	// its directory stay; the conversation goes on. Sent only to a host that
+	// advertised SpawnReadiness.ChiefAccount.
+	Relaunch bool `json:"relaunch,omitempty"`
+	// Resume is the Claude session id a Relaunch resumes (ValidClaudeSession).
+	Resume string `json:"resume,omitempty"`
+}
+
+// String is r without its Credential, for a log line: a %v of the request
+// never prints the token.
+func (r AgentSpawnReq) String() string {
+	cred := ""
+	if r.Credential != "" {
+		cred = " credential=[set]"
+	}
+	return fmt.Sprintf("{runtime=%s repo=%s base=%s name=%q scratch=%v relaunch=%v resume=%s prompt=%dB%s}",
+		r.Runtime, r.Repo, r.Base, r.Name, r.Scratch, r.Relaunch, r.Resume, len(r.Prompt), cred)
+}
+
+// MaxSpawnCredential bounds AgentSpawnReq.Credential, in bytes.
+const MaxSpawnCredential = 4 << 10
+
+// ValidSpawnCredential reports whether c is a credential a chief spawn may
+// carry: printable ASCII with no space, at most MaxSpawnCredential bytes. It
+// is only ever the value of a variable, so this bounds what the host writes,
+// not what a shell parses.
+func ValidSpawnCredential(c string) bool {
+	if c == "" || len(c) > MaxSpawnCredential {
+		return false
+	}
+	for i := 0; i < len(c); i++ {
+		if c[i] <= ' ' || c[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // AgentSpawned is a successful agent-spawned's window (Msg.Spawned).

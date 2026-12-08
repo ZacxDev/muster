@@ -912,7 +912,15 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "restartHostChief", []string{"chief_host_turns.go:reconcileHostChief", "chief_host_turns.go:toolChiefRestartOnHost"})
 	assertCallers(t, ".", "reconcileHostChief", []string{"chief_host_turns.go:hostChiefListing", "chief_host_turns.go:sweepHostChiefs"})
 	assertCallers(t, ".", "hostChiefListing", []string{"host_dispatch_reconcile.go:HostDispatchListing"})
-	assertCallers(t, ".", "RecordChiefSpawnSession", []string{"chief_host_turns.go:followHostChiefSession"})
+	assertCallers(t, ".", "RecordChiefSpawnSession", []string{"chief_host_turns.go:followHostChiefSession", "chief_limit_host.go:checkHostChiefLimit"})
+	// The chief's account failover on a machine (chief_limit_host.go): from
+	// the reconciler alone; the account is written by it and by a spawn
+	// forgetting an account gone from the pool; the token is read by those
+	// two only.
+	assertCallers(t, ".", "checkHostChiefLimit", []string{"chief_host_turns.go:reconcileHostChief"})
+	assertCallers(t, ".", "RecordChiefAccount", []string{"chief_limit_host.go:checkHostChiefLimit", "chief_limit_host.go:hostChiefCredential"})
+	assertCallers(t, ".", "ClaudeAccountToken", []string{"chief_limit_host.go:checkHostChiefLimit", "chief_limit_host.go:hostChiefCredential"})
+	assertCallers(t, ".", "hostChiefCredential", []string{"chief_host.go:startHostChief"})
 	assertCallers(t, ".", "followHostChiefSession", []string{"chief_host_turns.go:reconcileHostChief"})
 	// PR 5b: THE turn into the chief's window, from the two delivery paths
 	// alone: the plugin deliverer (wired in UseExtensions, a method value) and
