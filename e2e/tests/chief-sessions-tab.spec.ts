@@ -425,6 +425,8 @@ for (const vp of [
       await expect(panel(page).locator('button[data-chief-sessions-open], [data-chief-sessions-drawer]')).toHaveCount(0);
       await expect(tr).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      // The panel slides in sideways, so the bar's own vertical place and
+      // height are what an overlay must not move.
       const barBox = (await bar(page, 'panel').boundingBox())!;
       const logTop = (await plog.boundingBox())!.y;
       await tap(tr);
@@ -432,7 +434,8 @@ for (const vp of [
       await expect(tab).toBeVisible();
       await shot(page, `sessions-dropdown-panel-open-${vp.name}.png`);
       // It overlays the panel's transcript, inside the panel.
-      expect((await bar(page, 'panel').boundingBox())!, 'opening the list moves nothing under the bar').toEqual(barBox);
+      const barNow = (await bar(page, 'panel').boundingBox())!;
+      expect({ y: barNow.y, h: barNow.height }, 'opening the list moves nothing under the bar').toEqual({ y: barBox.y, h: barBox.height });
       expect((await plog.boundingBox())!.y, 'the panel\'s transcript does not move').toBeCloseTo(logTop, 0);
       const pb = (await panel(page).boundingBox())!;
       const lb = (await list.boundingBox())!;
@@ -539,7 +542,7 @@ for (const vp of [
       await tap(matches);
       await page.waitForURL((u) => sessionOf(u.toString()) === unrelated);
       await expect(tab).toBeHidden();
-      await expect(trigger(page, 'page')).toHaveAccessibleName(/^Session: unrelated/);
+      await expect(trigger(page, 'page')).toHaveAccessibleName(/^Session: unrelated\b/);
 
       // The panel: the same search, and a match switches the panel's chat, in the grid.
       await page.goto('/tasks');
@@ -706,7 +709,8 @@ test.describe('two sheets (invariant guard)', () => {
   await page.keyboard.press('Escape');
   await expect(panelPicker).not.toHaveAttribute('open', '');
   await expect(trigger(page, 'panel')).toBeFocused();
-  await page.evaluate(() => document.getElementById('e2e-panel-copy')!.style.setProperty('z-index', '0'));
+  // The copy covers the page's bar: take it off the screen (its dropdown stays in the document).
+  await page.evaluate(() => document.getElementById('e2e-panel-copy')!.style.setProperty('display', 'none'));
   await trigger(page, 'page').click();
   await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'true');
   await expect(panelPicker, 'the page\'s trigger opens the page\'s dropdown only').not.toHaveAttribute('open', '');
