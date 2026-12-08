@@ -695,6 +695,14 @@ export const pagesDisplayConnectPort = port + 676;
 // listener). +765: clear of the blocks above.
 export const pagesFleetPort = port + 765;
 export const pagesFleetConnectPort = port + 766;
+// tests/chat-time.spec.ts: a Rendered view's messages' time labels, live —
+// its own server (mirror plugin on) and one mirrored Claude Code window.
+// +780: clear of the blocks above.
+export const chatTimePort = port + 780;
+// tests/terminal-back.spec.ts: a mirrored window's terminal back arrow going
+// back — its own server (mirror plugin on), a Claude Code window and a shell
+// one. +775: clear of the blocks above.
+export const termBackPort = port + 775;
 // tests/chief-chat-attach.spec.ts: attaching a file in the chief's chat — its
 // own e2eterm server with an upload store (+840), the fake chief runtime its
 // turns go to (+841) and its fake S3 (+842): clear of the blocks above.

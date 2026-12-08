@@ -265,4 +265,18 @@ func TestTheChatTabEmbedsTheStandardChatLog(t *testing.T) {
 	if strings.Contains(body, "[muster] This is a chat") || strings.Contains(body, "data-chat-empty") || strings.Contains(body, "<html") {
 		t.Errorf("the chat log draws muster's header, the empty line or a whole document:\n%.2000s", body)
 	}
+	// Each message's time label (ui chat_time.go), in the log and in the
+	// tab, and the script that keeps them current, in the reader's zone, and
+	// answers a tap. REGRESSION TEST (round-1 audit F2): the tab drew the
+	// labels but never loaded the script.
+	if n := strings.Count(body, "<time data-chat-time="); n != 2 {
+		t.Errorf("the chat log has %d time labels, want 2 (its message and the reply):\n%.2000s", n, body)
+	}
+	chat = chatSection(w.officerPage())
+	if !strings.Contains(chat, "<time data-chat-time=") {
+		t.Errorf("the Chat tab draws no time label:\n%.2000s", chat)
+	}
+	if !strings.Contains(chat, `src="/static/js/chat-time.js?v=`) {
+		t.Errorf("the Chat tab does not load chat-time.js:\n%.3000s", chat)
+	}
 }

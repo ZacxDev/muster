@@ -361,7 +361,6 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 		// same name — the sidebar row's own qualifier (mirror.Qualified).
 		TitleQualifier: e.Qualifier,
 		RawName:        rawName,
-		BackHref:       ui.HomeLeavingMirrorPath(mirrorRef(e)),
 		Badge:          ui.MirrorBadgeText(h.Host),
 		BadgeHost:      h.Host,
 		BadgeHostIcon:  s.mirrorHostIcon(r.Context(), h.Host),
@@ -423,6 +422,10 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 	if e.HasRenderedView() {
 		v.RenderedHref = mirrorRef(e).ViewPath()
 	}
+	// The back arrow goes back (ui.termBackScript): to where the reader was,
+	// else the window's Rendered view, else home leaving the window.
+	v.BackHref, v.BackLabel = ui.MirrorTerminalBack(mirrorRef(e), e.HasRenderedView())
+	v.BackHistory = true
 	v.TerminalOnly = e.TerminalOnlyReason()
 	v.LiveCopy = e.LiveCopyWarning()
 	// What the retired list's card said: "offline", and the host's note —

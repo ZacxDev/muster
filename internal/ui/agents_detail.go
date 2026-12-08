@@ -74,6 +74,9 @@ type ChatLine struct {
 	// stored row's terminal_turn (migration 0197). Its user line is drawn
 	// with a "Typed in the Terminal" label (terminalLabel).
 	Terminal bool
+	// At is when the message was written (the stored row's created_at): its
+	// time label under the bubble (chat_time.go). Zero draws none.
+	At time.Time
 }
 
 // ChatRelay is what a relay row names: the plugin it came through and the
@@ -196,6 +199,9 @@ type AgentDetailView struct {
 	// #871). Set by internal/api withChatLogLive, so the page, the
 	// panel and the chat-log refetch agree.
 	UnfoldNewest bool
+	// Now is the clock the messages' time labels are drawn against
+	// (chat_time.go); zero is time.Now(). A test's fixed clock.
+	Now time.Time
 	// DispatchCards is each agent_dispatch call's card, by its tool id
 	// (internal/api dispatchCardsFor); a call with none draws as a plain tool row.
 	DispatchCards map[string]DispatchCard
@@ -390,6 +396,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				// needs anything later in the document:
 				// agentChatScript's start() still waits for DOMContentLoaded.
 				bubbleClampScript(),
+				// The messages' time labels, kept current (chat_time.go).
+				chatTimeScript(),
 				agentChatScript(v.Name),
 				DispatchCardGuard(),
 				// The detail page IS the chat: a single full-height chat pane between the
@@ -1574,7 +1582,11 @@ var dispatchVersionInLog = regexp.MustCompile(` data-dispatch-version="[0-9]+"`)
 // (it is the render's clock), so hashing it made every refetch a 200 and a
 // re-render; it orders card swaps (dispatchCardGuardJS), it is not content.
 func chatLogVersionOf(body []byte) string {
-	sum := sha256.Sum256(dispatchVersionInLog.ReplaceAll(body, nil))
+	body = dispatchVersionInLog.ReplaceAll(body, nil)
+	// A time label's "3m ago" is the clock's too (chat_time.go): its datetime
+	// stays in, so a message's time still counts.
+	body = chatTimeText.ReplaceAll(body, []byte("$1$2"))
+	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:12])
 }
 
@@ -1772,6 +1784,10 @@ func chatLogInner(v AgentDetailView) g.Node {
 	// the item. Its marker goes BEFORE it — before the first message at or
 	// past it, or at the end when none is — so the whole turn follows.
 	marked := v.MomentID <= 0
+	now := v.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	// The caller's rows (Inserts), each before its message: a row of its own
 	// in the log, never folded into a run of tool rows.
 	ins := 0
@@ -1868,6 +1884,10 @@ func chatLogInner(v AgentDetailView) g.Node {
 				typer = m.Typer
 			}
 			items = append(items, logItem{node: chatBubbleUnfolded(m.Role, content, m.ID, v.Mentions, i == newest, typer, m.Role == "user" && m.Terminal)})
+			// Its time, under it (chat_time.go): a row of its own, never folded.
+			if lbl := chatTime(m.Role, m.At, now); lbl != nil {
+				items = append(items, logItem{node: lbl})
+			}
 		}
 	}
 	if !marked && len(v.Messages) > 0 {
@@ -3368,6 +3388,9 @@ func agentChatScript(name string) g.Node {
       ub.appendChild(row);
     }
     pendingSent.push(ub);
+    // Its time, under it (chat_time.go), until the refetch draws the stored
+    // row's own.
+    if (window.musterChatTime) { var lt = window.musterChatTime.el(Date.now(), 'user'); lt.setAttribute('data-chat-local', ''); ub.after(lt); }
     return ub;
   }
   function send() {

@@ -684,6 +684,14 @@ jobs:
       - name: the chat search matcher folds, orders and bounds its typos
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/chat-search.test.mjs
+      # A chat message's time label (the rendered script,
+      # e2e/testdata/chat-time.js, kept current by internal/ui
+      # TestTheChatTimeScriptFixtureIsCurrent): the server's ladder table at
+      # its boundaries, the title, and no label for a missing or garbage
+      # time. Node only, < 1 s.
+      - name: the chat time label reads the server's ladder
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/chat-time.test.mjs
       # A page's chat block in the content document's SDK (the rendered
       # script, e2e/testdata/pages-chat-sdk.js, kept current by internal/pages
       # TestTheChatSDKFixtureIsCurrent): Ctrl+Enter in its feedback note sends
