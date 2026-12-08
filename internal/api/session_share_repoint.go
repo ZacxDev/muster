@@ -71,6 +71,10 @@ const (
 	// SessionShareRepointGone is the answer for a link that is not one of the
 	// caller's re-pointable links on this session.
 	SessionShareRepointGone = "This link can no longer be pointed at this window: it was revoked, it expired, or it already works again."
+	// SessionShareRepointBoundRemoved: the link was bound to an account muster
+	// has removed (a guest, after its links ended under the old rule), so
+	// nobody could type through it again.
+	SessionShareRepointBoundRemoved = "This link can't be pointed at this window: the account it was made for no longer exists. Revoke it and make a new link."
 	// SessionShareRepointTooMany: the window already has as many live links
 	// as it can.
 	SessionShareRepointTooMany = "This window already has as many links as it can. Revoke one first."
@@ -123,6 +127,9 @@ func (s *Server) handleSessionShareRepoint(w http.ResponseWriter, r *http.Reques
 		// Not the caller's, revoked, expired, already re-pointed, or made for
 		// another session: one answer.
 		s.renderSessionSharesStatus(w, r, http.StatusNotFound, SessionShareRepointGone, nil)
+		return
+	case errors.Is(err, sessionshare.ErrBoundAccountRemoved):
+		s.renderSessionSharesStatus(w, r, http.StatusConflict, SessionShareRepointBoundRemoved, nil)
 		return
 	case errors.Is(err, sessionshare.ErrTooMany):
 		s.renderSessionSharesStatus(w, r, http.StatusConflict, SessionShareRepointTooMany, nil)

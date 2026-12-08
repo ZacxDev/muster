@@ -60,6 +60,7 @@ var shareDoors = map[string]shareDoor{
 	// Lists and lookups that reach no window by themselves.
 	"session_share.go:renderSessionSharesStatus:ListForWindow":   {why: "the owner's Share page of their own window"},
 	"session_share.go:renderSessionSharesStatus:ListRepointable": {why: "the owner's Share page of their own window"},
+	"session_share.go:sessionSharesGone:ListRepointableAll":      {why: "the owner's stopped links, offered to Revoke only"},
 	"session_guest.go:handleSharedList:MyGrants":                 {why: "lists links; each one's page is grantOfRequest"},
 	"session_guest.go:handleSharedRedeem:Redeem":                 {why: "binds; lands on grantOfRequest's page"},
 	"session_guest.go:handleSharedJoin:BindTx":                   {why: "binds; lands on grantOfRequest's page"},

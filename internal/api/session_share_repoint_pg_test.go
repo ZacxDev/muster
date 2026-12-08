@@ -740,50 +740,6 @@ func TestTheSharePageTellsTheGuestFromAnonymousWatchers(t *testing.T) {
 	}
 }
 
-// TestAnonymousViewsNeverTakeTheAccountsSlots: three views of a full link
-// without an account fill the anonymous quota (a fourth is refused); the
-// bound account's own view still opens, and its three are its own.
-//
-// 🔴 RED with one shared quota: the account's view was refused while three
-// strangers watched.
-func TestAnonymousViewsNeverTakeTheAccountsSlots(t *testing.T) {
-	s := &Server{}
-	s.shareLive.sweep.Do(func() {}) // no sweep: this test opens views by hand
-	full := sessionshare.Share{ID: 7, Kind: sessionshare.KindFull, ExpiresAt: time.Now().Add(time.Hour), RedeemedBy: 9}
-	anon := full.ReadOnlyView()
-	var dones []func()
-	defer func() {
-		for _, d := range dones {
-			d()
-		}
-	}()
-	open := func(l sessionshare.Share) bool {
-		_, done, ok := s.shareLiveOpen(context.Background(), l)
-		if ok {
-			dones = append(dones, done)
-		}
-		return ok
-	}
-	for i := 0; i < sessionLinkMaxViews; i++ {
-		if !open(anon) {
-			t.Fatalf("anonymous view %d refused", i+1)
-		}
-	}
-	if open(anon) {
-		t.Errorf("a fourth anonymous view opened")
-	}
-	for i := 0; i < sessionLinkMaxViews; i++ {
-		if !open(full) {
-			t.Errorf("🔴 the bound account's view %d was refused while %d anonymous views were open", i+1, sessionLinkMaxViews)
-		}
-	}
-	if open(full) {
-		t.Errorf("a fourth view of the bound account opened")
-	}
-	if v := s.shareWatching([]int64{7})[7]; v != (shareViews{Account: 3, Anonymous: 3}) {
-		t.Errorf("the link's views: %+v; want 3 and 3", v)
-	}
-}
 
 // TestEveryShareDoorFollowsARepoint is the behavioural half of the share-door
 // ledger (TestTheShareDoorsAreExactlyThese): a guest's full link and a read

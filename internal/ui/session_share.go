@@ -389,6 +389,9 @@ type SessionSharesView struct {
 	// Ended is the session's links that stopped when their window went away
 	// (a tmux restart, a reboot) and can still be pointed at this window.
 	Ended []SessionShareRow
+	// Gone is the owner's other stopped links whose session is not there now
+	// (closed for good, or its computer gone): offered to Revoke only.
+	Gone []SessionShareRow
 	// FullOffered: full-access links can be made here (GoTrue accounts).
 	FullOffered bool
 	// HostTooOld: the window's host does not report its tmux server (an
@@ -428,6 +431,11 @@ const (
 	SessionShareEndedIntro = "The window these links showed is gone (its computer or tmux restarted). Point one at this window and the same link works again, for the same person, until the same time."
 	// SessionShareRepointWords is the button.
 	SessionShareRepointWords = "Point at this window"
+	// SessionShareGoneHeading heads the owner's stopped links on sessions
+	// that are not there now.
+	SessionShareGoneHeading = "Stopped links on sessions that aren't there now"
+	// SessionShareGoneIntro says why they are here.
+	SessionShareGoneIntro = "Their session is gone, so they can't be pointed at it again from its own page. Revoke one you won't use again; the account of whoever joined through it is then removed about an hour later."
 )
 
 // sessionShareState is a live link's line on the Share page: who is there.
@@ -523,6 +531,27 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			),
 		))
 	}
+	var gone []g.Node
+	for _, l := range v.Gone {
+		who := "Nobody had joined it"
+		if l.Kind != "full" {
+			who = "Anyone with it could watch"
+		} else if l.Guest != "" {
+			who = l.Guest + " had joined it"
+		}
+		gone = append(gone, Li(
+			g.Attr("data-share-gone", strconv.FormatInt(l.ID, 10)),
+			Class("flex flex-wrap items-center gap-3 rounded-lg border border-line bg-s1 px-3 py-2"),
+			Div(Class("min-w-0 flex-1"),
+				P(Class("text-sm"), g.Raw(SessionShareWords(l.Kind, l.Until, now))),
+				P(Class("text-xs text-muted"), g.Text(who+".")),
+			),
+			Form(Method("post"), Action(l.Revoke), Class("contents"),
+				target,
+				Button(Type("submit"), Class("press min-h-[44px] shrink-0 rounded-lg bg-s2 px-3 text-xs font-semibold text-fg ring-1 ring-inset ring-line"), g.Text("Revoke")),
+			),
+		))
+	}
 	var choices []g.Node
 	for _, c := range v.Choices {
 		choices = append(choices, Label(Class("flex items-center gap-2 text-sm"),
@@ -568,6 +597,11 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 			H2(Class("text-sm font-semibold"), g.Text(SessionShareEndedHeading)),
 			P(Class("text-sm text-muted"+pw), g.Text(SessionShareEndedIntro)),
 			Ul(ID("session-share-ended"), Class("flex flex-col gap-2"+pw), g.Group(ended)),
+		}),
+		g.If(len(gone) > 0, g.Group{
+			H2(Class("text-sm font-semibold"), g.Text(SessionShareGoneHeading)),
+			P(Class("text-sm text-muted"+pw), g.Text(SessionShareGoneIntro)),
+			Ul(ID("session-share-gone"), Class("flex flex-col gap-2"+pw), g.Group(gone)),
 		}),
 	)
 }

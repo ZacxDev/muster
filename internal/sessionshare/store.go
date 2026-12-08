@@ -200,13 +200,50 @@ func (st *PGStore) ListForWindow(ctx context.Context, host, session, window stri
 	return out, rows.Err()
 }
 
+// callerOwner is the id of the person ctx acts as, for the reads and writes
+// below that run under the system principal and so name their owner
+// explicitly; false for no principal, the system itself, or nobody.
+func callerOwner(ctx context.Context) (int64, bool) {
+	p, ok := authz.From(ctx)
+	if !ok || p.All() || p.UserID <= 0 {
+		return 0, false
+	}
+	return p.UserID, true
+}
+
+// boundAccountLive is the SQL that a re-pointable link's bound account, if it
+// has one, is not removed (migration 0218): a full link bound to a guest that
+// was removed — under the pre-0224 rule, which counted a window's end, or by
+// an older replica during a rolling deploy — can bind nobody again, so it is
+// neither listed nor re-pointed.
+const boundAccountLive = `(redeemed_by IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = redeemed_by AND u.removed_at IS NULL))`
+
 // ListRepointable lists the caller's re-pointable links on one session (see
-// Store).
+// Store). It reads under the system principal (users' row-level security
+// shows nobody another person's row, and whether the bound account was
+// removed is part of the answer), naming the caller as the owner.
 func (st *PGStore) ListRepointable(ctx context.Context, host, session string) ([]Share, error) {
-	rows, err := st.pool.Query(ctx, `SELECT `+shareCols+` FROM session_shares
-		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-		  AND host = $1 AND session = $2 AND `+repointableWhere+`
-		ORDER BY created_at DESC, id DESC LIMIT $3`, host, session, MaxLivePerWindow)
+	owner, ok := callerOwner(ctx)
+	if !ok {
+		return nil, nil
+	}
+	return st.repointable(ctx, owner, `AND host = $2 AND session = $3`, host, session)
+}
+
+// ListRepointableAll lists every re-pointable link of the caller's, on any
+// host and session (see Store).
+func (st *PGStore) ListRepointableAll(ctx context.Context) ([]Share, error) {
+	owner, ok := callerOwner(ctx)
+	if !ok {
+		return nil, nil
+	}
+	return st.repointable(ctx, owner, ``)
+}
+
+func (st *PGStore) repointable(ctx context.Context, owner int64, where string, args ...any) ([]Share, error) {
+	rows, err := st.pool.Query(sys(ctx), `SELECT `+shareCols+` FROM session_shares
+		WHERE owner_id = $1 `+where+` AND `+repointableWhere+` AND `+boundAccountLive+`
+		ORDER BY created_at DESC, id DESC LIMIT 100`, append([]any{owner}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -224,27 +261,43 @@ func (st *PGStore) ListRepointable(ctx context.Context, host, session string) ([
 
 // Repoint points the caller's re-pointable link at t (see Store).
 //
+// 🔴 IT RUNS UNDER THE SYSTEM PRINCIPAL, NAMING THE OWNER EXPLICITLY, as
+// BindTx does: the bound account's users row is another person's, which
+// row-level security never shows the owner, and it must be read and held.
+// Every statement names owner_id = the caller, so another owner's link is not
+// found exactly as under row-level security.
+//
 // 🔴 THE OLD ROW IS LOCKED AND RE-CHECKED (repointableWhere, FOR UPDATE)
-// BEFORE ANYTHING IS WRITTEN, as the caller: row-level security hides another
-// owner's link, so it is ErrNotRepointable exactly as a revoked or expired
-// one is. Its token hash moves to the new row in the same transaction (the
-// old row's is replaced first, so the unique index never sees two).
+// BEFORE ANYTHING IS WRITTEN, and its bound account is held FOR KEY SHARE and
+// must not be removed (ErrBoundAccountRemoved): a removal in progress
+// (RemoveGuest, FOR UPDATE) is waited for and its result read, and a removal
+// after this commits re-checks and finds the new live link holding the guest.
+// The token hash moves to the new row in the same transaction (the old row's
+// is replaced first, so the unique index never sees two).
 func (st *PGStore) Repoint(ctx context.Context, id int64, t Target) (Share, error) {
 	if t.TmuxServer == "" || mirror.CleanTmuxServer(t.TmuxServer) != t.TmuxServer {
 		return Share{}, ErrNoTmuxServer
+	}
+	owner, ok := callerOwner(ctx)
+	if !ok {
+		return Share{}, ErrNotRepointable
+	}
+	via := "session"
+	if p, ok := authz.From(ctx); ok {
+		via = string(p.Via)
 	}
 	dead, err := NewToken()
 	if err != nil {
 		return Share{}, err
 	}
+	ctx = sys(ctx)
 	tx, err := st.pool.Begin(ctx)
 	if err != nil {
 		return Share{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	old, hash, err := scanShare(tx.QueryRow(ctx, `SELECT `+shareCols+` FROM session_shares
-		WHERE id = $1 AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-		  AND `+repointableWhere+` FOR UPDATE`, id))
+		WHERE id = $1 AND owner_id = $2 AND `+repointableWhere+` FOR UPDATE`, id, owner))
 	if errors.Is(err, ErrNotFound) {
 		return Share{}, ErrNotRepointable
 	}
@@ -254,10 +307,17 @@ func (st *PGStore) Repoint(ctx context.Context, id int64, t Target) (Share, erro
 	if old.Host != t.Host || old.Session != t.Session {
 		return Share{}, ErrOtherSession
 	}
+	if old.RedeemedBy > 0 {
+		var bound int64
+		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 AND removed_at IS NULL FOR KEY SHARE`, old.RedeemedBy).Scan(&bound); errors.Is(err, pgx.ErrNoRows) {
+			return Share{}, ErrBoundAccountRemoved
+		} else if err != nil {
+			return Share{}, err
+		}
+	}
 	var n int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM session_shares
-		WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-		  AND host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere, t.Host, t.Session, t.Window).Scan(&n); err != nil {
+		WHERE owner_id = $4 AND host = $1 AND session = $2 AND window_id = $3 AND `+liveWhere, t.Host, t.Session, t.Window, owner).Scan(&n); err != nil {
 		return Share{}, err
 	}
 	if n >= MaxLivePerWindow {
@@ -280,14 +340,14 @@ func (st *PGStore) Repoint(ctx context.Context, id int64, t Target) (Share, erro
 	// The binding, the expiry and the creation are the old row's: re-pointing
 	// never extends a link, and the account it was bound to keeps it.
 	s, _, err := scanShare(tx.QueryRow(ctx, `INSERT INTO session_shares
-		(host, session, window_id, tmux_server, kind, token_sha256, created_by, created_at, expires_at, redeemed_at, redeemed_by, anon_opened_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		(owner_id, host, session, window_id, tmux_server, kind, token_sha256, created_by, created_at, expires_at, redeemed_at, redeemed_by, anon_opened_at)
+		VALUES ($13, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING `+shareCols, t.Host, t.Session, t.Window, t.TmuxServer, string(old.Kind), hash, old.CreatedBy, old.CreatedAt, old.ExpiresAt,
-		redeemedAt, redeemedBy, anonAt))
+		redeemedAt, redeemedBy, anonAt, owner))
 	if err != nil {
 		return Share{}, err
 	}
-	if err := audit(ctx, tx, ActionRepoint, s, map[string]any{"repointed_from": old.ID, "from_window": old.Window,
+	if err := auditAs(ctx, tx, owner, via, ActionRepoint, s, map[string]any{"repointed_from": old.ID, "from_window": old.Window,
 		"from_tmux_server": old.TmuxServer, "tmux_server": s.TmuxServer, "redeemed_by": old.RedeemedBy}); err != nil {
 		return Share{}, err
 	}

@@ -153,6 +153,11 @@ var (
 	// window went away and is still within its lifetime (Repoint) — revoked,
 	// expired, already re-pointed, still live, or another owner's.
 	ErrNotRepointable = errors.New("sessionshare: this link cannot be pointed at another window")
+	// ErrBoundAccountRemoved: Repoint's link is bound to an account muster
+	// has removed (a guest, migration 0218), which can never type through it
+	// again: it is not re-pointed (nor listed as re-pointable). Revoke it and
+	// make a new link.
+	ErrBoundAccountRemoved = errors.New("sessionshare: the account this link was bound to has been removed; revoke it and make a new link")
 	// ErrOtherSession: Repoint's target is not on the link's host and session.
 	ErrOtherSession = errors.New("sessionshare: a link is pointed only at a window of the session it was made for")
 )
@@ -176,6 +181,11 @@ type Store interface {
 	// on one host and session, whichever window of it they were made for,
 	// newest first: what its Share page offers to point at its window now.
 	ListRepointable(ctx context.Context, host, session string) ([]Share, error)
+	// ListRepointableAll is every re-pointable link of the caller's, on any
+	// host and session (at most 100), newest first: what a Share page offers
+	// to revoke when the session a link was made on is gone. Neither list
+	// names a link bound to a removed account (ErrBoundAccountRemoved).
+	ListRepointableAll(ctx context.Context) ([]Share, error)
 	// Repoint points the caller's re-pointable link id at t, a window of the
 	// SAME host and session (ErrOtherSession otherwise), and writes its audit
 	// row (ActionRepoint), in one transaction. 🔴 THE ROW'S WINDOW IS NEVER
@@ -184,7 +194,8 @@ type Store interface {
 	// account — and the old one is retired (repointed_at, its token hash
 	// replaced by one nobody holds). The answer is the new row.
 	// ErrNotRepointable: not the caller's, never ended, revoked, expired or
-	// already re-pointed; ErrTooMany and ErrNoTmuxServer as Create's.
+	// already re-pointed; ErrBoundAccountRemoved: bound to a removed account;
+	// ErrTooMany and ErrNoTmuxServer as Create's.
 	Repoint(ctx context.Context, id int64, t Target) (Share, error)
 	// Revoke revokes the caller's link id (audited): a live one, or a
 	// re-pointable one (it then leaves the Share page). Any other is

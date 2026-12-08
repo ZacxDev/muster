@@ -722,6 +722,13 @@ what the link is as a credential.
     was drawn under, as making a link does;
   - **never a revoked, expired or already re-pointed link** (404). Revoke on
     such a row drops it from the page.
+  - **never a link bound to a removed account.** A guest removed before this
+    rule existed (its link's window had gone away more than an hour earlier),
+    or by an older muster during an upgrade, can never type again, so its link
+    is not listed as re-pointable and pointing it is refused (409, "the
+    account it was made for no longer exists"); the store holds the account
+    (`FOR KEY SHARE`, as a redemption does) so a removal running at the same
+    moment is waited for. Revoke it and make a new link.
   - 🔴 **A new row, not a moved one.** Re-pointing writes a new
     `session_shares` row for the new window (the token's hash moves to it)
     and retires the old one (`repointed_at`, its hash replaced by one nobody
@@ -737,12 +744,16 @@ what the link is as a credential.
   expiry exactly, at once on a revoke (muster runs as one replica), and
   within a sweep (every 4 seconds) of its window closing. The page then says
   the link no longer works.
-- **At most 3 open views per link.** A fourth tab is refused (429, "This link
-  is already open in 3 places. Close one of them, then try again."), so a
-  link's holder can never use up the host's own view slots (8 per host) and
-  lock its owner out. A full-access link counts its account's views and those
-  watching it without an account apart, 3 each, so people watching without an
-  account never take the account's.
+- **At most 3 open views per link**, its anonymous watchers and its account
+  together. A fourth tab is refused (429, "This link is already open in 3
+  places. Close one of them, then try again."). Once a full-access link is
+  bound to an account, one of the 3 is kept for that account: people watching
+  without an account get at most 2, and the account can always open its view.
+  (If 3 people were already watching when someone claimed the link, the
+  account's first view still opens, so for a while that link holds 4.) This is
+  a bound per link, under the host's own caps (8 views per host): one link's
+  holders cannot take all of them, though several links to one host's windows
+  together can.
 - **Never the host's name.** What the holder's page and its streams say about
   the computer — "this computer is not connected", "the connection to this
   computer dropped" — never names the host.
@@ -876,10 +887,14 @@ password mode has one login, the operator's, so it offers read-only links only.)
     owner can still point it at the session's window (above) until it
     expires, and the account bound to it must still be there to type through
     it, so the guest is kept until that link expires (14 days at most) or is
-    revoked. Revoking it on the Share page is how its owner lets the guest go
-    sooner (removed about an hour later). The hour after a revoke or expiry is
-    there so an owner can send the same person a new link, which they open
-    with the account they have.
+    revoked. Revoking it is how its owner lets the guest go sooner (removed
+    about an hour later): on the Share page of its session, or — when that
+    session, or its whole computer, is gone for good, so its own page can no
+    longer be opened — on **any** Share page, which lists the owner's stopped
+    links on sessions that aren't there now, with Revoke
+    (`sessionSharesGone`). The hour after a revoke or expiry is there so an
+    owner can send the same person a new link, which they open with the
+    account they have.
   - **Only guests.** An account made as a guest on a link's page is the only
     kind ever removed. A member who opened a link with their own account
     keeps it whatever happens to the link; Postgres refuses to mark any
