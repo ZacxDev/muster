@@ -256,6 +256,9 @@ var isolationClasses = map[string]routeClass{
 	"GET /api/device/config":            classDevice,
 	"PUT /api/device/push":              classDevice,
 	"DELETE /api/device/push":           classDevice,
+	// The stale-notification sweep's device door (push_sweep.go): the tags
+	// are judged under the device owner's principal (row-level security).
+	"POST /api/device/push/stale-tags": classDevice,
 	// The signed ask actions (device_actions.go): {id} names an ask, answered
 	// under the device owner's principal (row-level security), and nothing
 	// is done without a challenge THIS device asked for and signed.
@@ -2749,9 +2752,11 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, three claim routes, its drafts awaiting a check and its self", plugAdmitted)
 	}
 	// The device-credential leg: B's device must have been ADMITTED on its own
-	// tier (its config read, its own unpair) and nowhere else. The push PUT is
-	// a 400 (the walk's body is no subscription) and the push DELETE runs after
-	// the unpair, so neither is among them.
+	// tier (its config read, its stale-notification sweep, its own unpair)
+	// and nowhere else. The push PUT is a 400 (the walk's body is no
+	// subscription) and the push DELETE runs after the unpair, so neither is
+	// among them. The sweep's answer is judged under B's own principal (A's
+	// tags under B's device: TestAPhoneSweepsOnlyItsOwnersSettledNotifications).
 	devAdmitted := 0
 	for _, res := range bResults {
 		if strings.HasPrefix(res.via, "device-token") && is2xx(res.status) && isolationClasses[res.route] != classPublic {
@@ -2761,8 +2766,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if devAdmitted != 2 {
-		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read and its own unpair", devAdmitted)
+	if devAdmitted != 3 {
+		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read, its sweep and its own unpair", devAdmitted)
 	}
 	if len(bResults) < 5*len(isolationClasses) {
 		t.Fatalf("the walk drove %d requests for %d routes", len(bResults), len(isolationClasses))
