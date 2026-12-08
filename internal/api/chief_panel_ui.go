@@ -17,7 +17,7 @@ import (
 // so the panel's #chat-log is fed by the same GET /ui/agents/{name}/chat-log on
 // the same `sse:chat.reply`, and its #chat-form opens the same WebSocket. A
 // second chat surface would mean a second transcript, a second unread ledger and
-// a second place for a streaming bug to live — and the chats' Sessions tab, the
+// a second place for a streaming bug to live — and the chats' sessions dropdown, the
 // markdown pass and the kickoff-stream reveal would all have to be re-derived.
 //
 // 🔴 EVERY FAILURE HERE RENDERS AS PROSE, NOT AS AN HTTP ERROR. This partial is
@@ -110,7 +110,7 @@ func (s *Server) writeChiefPanelBodyWith(ctx context.Context, w http.ResponseWri
 	// 🔴 AND A FAILED SESSION-LIST READ IS CARRIED TO THE VIEW, NOT DROPPED. This is
 	// the FREQUENT path — #chief-panel-body refetches on every open — and it rendered
 	// "No threads yet." whenever ListSessions failed, which tells the operator their
-	// entire thread history is gone because one read broke. The Sessions tab says
+	// entire thread history is gone because one read broke. The sessions dropdown says
 	// the list may be incomplete (ui.ChiefChatBar.SessionsFailed), here and on the
 	// page.
 	// The chief's DEFAULT session is elected here if it has none yet, so the list
@@ -142,7 +142,7 @@ func (s *Server) writeChiefPanelBodyWith(ctx context.Context, w http.ResponseWri
 		// transform makes the panel its containing block — so inside the panel it
 		// would render at the panel's own right edge and go off-screen and inert
 		// with it. This field is what keeps the drawer out of the panel (its chats
-		// are the Sessions tab of the panel's own sheet, absolute in its column),
+		// are its own sessions dropdown, absolute in its column),
 		// and it is also what puts the zero-message intro on screen. See
 		// ui.ChatSurface.
 		Surface: ui.ChatSurfaceChiefPanel,

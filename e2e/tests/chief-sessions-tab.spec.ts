@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { mkchat } from '../lib/mirrorhost';
-import { bar, icon, openSessions, sessionsTab, sheet } from '../lib/chief-sessions';
+import { bar, icon, openSessions, picker, sessionsTab, sheet, trigger, triggerVisible } from '../lib/chief-sessions';
 
 // THE CHIEF'S SESSIONS, AS THE OPERATOR ASKED FOR THEM (docs/chief.md
 // "Primary and side chats"), in a real browser on the shared server:
@@ -12,16 +12,17 @@ import { bar, icon, openSessions, sessionsTab, sheet } from '../lib/chief-sessio
 //      `/` and the chief panel all open on the chat viewed last, on either
 //      surface; an explicit ?session= still wins; an archived one falls back
 //      to the primary.
-//   2. "make it part of the same button that opens the slide up that shows the
-//      focus and the user messages, and just make it another tab … we could
-//      probably add like a search filter controls" — the Sessions tab, FIRST in
-//      the sheet the list icon opens (the page's header, the panel's title
-//      bar): every chat, a search and filter chips, a pick that switches and
-//      shuts the sheet, a ⋯ action whose answer opens it again on Sessions, a
-//      dialog by keyboard (focus in, Tab kept in, Escape out — but an open ⋯
-//      menu's Escape is the menu's, and the sheet's is not the panel's); the
-//      chat on screen named in plain text where the Sessions button was, the
-//      unread dot on the list icon. On a phone and a desktop.
+//   2. The sessions in a section of their own (an operator ask; they were the
+//      first tab of the list icon's sheet, beside "Your messages" and "What it
+//      worked on"): a dropdown on the bar naming the chat on screen, on the
+//      page and in the panel. The trigger names the chat and counts the unread
+//      ones elsewhere; the open list OVERLAYS the transcript (its top does not
+//      move); every chat, a search and filter chips, a pick that switches,
+//      shuts the list and renames the trigger, a ⋯ action whose answer opens
+//      it again; Escape shuts it and puts the focus back on the trigger (but an
+//      open ⋯ menu's Escape is the menu's, and the list's is not the panel's),
+//      and a click outside shuts it. The list icon's sheet keeps two tabs. On a
+//      phone (390x844) and a desktop (1280x800).
 //   3. Superseded by a later owner decision: every chat opens at its newest
 //      message, however it was left — on the page and in the panel (the per-chat
 //      scroll memory that answered "restore my scroll position" opened the
@@ -32,11 +33,10 @@ import { bar, icon, openSessions, sessionsTab, sheet } from '../lib/chief-sessio
 // closing and reopening the panel), so each fails there for its own reason: main opened
 // the sidebar row and home on the chat touched last, the bare page and the
 // panel on the primary. Test 3 fails on the scroll memory this replaced: a chat
-// read back to its middle reopened there. The Sessions tab tests fail
-// on main because there is no Sessions tab (the sheet was Your messages and
-// What it worked on; the chats were a drawer), and the two-sheets test because
-// the panel had no sheet. The message-search tests fail before the fold of the
-// panel's thread list into the tab: the tab's search filtered titles only.
+// read back to its middle reopened there. The dropdown tests fail on main
+// because the bar was plain text and the chats were the sheet's first tab
+// (three tabs). The message-search tests fail before the fold of the panel's
+// thread list into the chief's one list: its search filtered titles only.
 //
 // The chief is an agent of this spec's own (display name "chief", e2e/mkchat's
 // threads mode, the primary elected as the oldest), removed afterwards. Each
@@ -81,14 +81,14 @@ async function makeChief(page: Page): Promise<Chief> {
     { MUSTER_E2E_DISPLAY_NAME: 'chief', MUSTER_E2E_THREADS: '1' },
   );
   made.push(name);
-  // The ids, from the chief page's Sessions tab: each row links its chat and
+  // The ids, from the chief page's sessions dropdown: each row links its chat and
   // carries its title. (The bare page opens — and so views — the primary, which
   // is what a never-opened chief opens on anyway.)
   const html = await (await page.request.get('/agents/' + name)).text();
   const rows = Array.from(html.matchAll(/data-chief-chat-row="(\d+)" title="([^"]*)"/g));
   const idOf = (title: string) => {
     const row = rows.find((r) => r[2] === title);
-    expect(row, `the Sessions tab names "${title}"`).toBeTruthy();
+    expect(row, `the sessions dropdown names "${title}"`).toBeTruthy();
     return row![1];
   };
   return { name, primary: idOf('the primary'), alpha: idOf('side alpha'), beta: idOf('side beta') };
@@ -182,7 +182,7 @@ test.describe('reopening the chief', () => {
     await page.goto('/tasks');
     await openPanel(page);
     await expect(panelOn(page), 'the panel opens on the chat viewed on the page').toHaveAttribute('data-chief-active-session', c.alpha);
-    // Picked in the panel (its Sessions tab): beta.
+    // Picked in the panel (its sessions dropdown): beta.
     await openSessions(sessionsTab(page, 'panel'));
     await sessionsTab(page, 'panel').locator(`[data-chief-chat-row="${c.beta}"]`).click();
     await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.beta);
@@ -257,7 +257,7 @@ for (const vp of [
       await expect.poll(async () => (await place(log)).atEnd, { message: 'the page is at its end, wherever the panel was left' }).toBe(true);
     });
 
-    test('the Sessions tab on the page: first in the list icon\'s sheet, search, chips, a pick switches, a ⋯ action reopens it, Escape', async ({ page }) => {
+    test('the sessions dropdown on the page: the bar opens it over the transcript, search, chips, a pick switches and renames it, a ⋯ action reopens it, Escape and a click outside shut it', async ({ page }) => {
       test.setTimeout(120_000);
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       const c = await makeChief(page);
@@ -267,29 +267,32 @@ for (const vp of [
       await onPage(page, `/agents/${c.name}`);
       expect(sessionOf(page.url())).toBe(c.primary);
       const b = bar(page, 'page');
-      const ic = icon(page, 'page');
-      const sh = sheet(page, 'page');
+      const tr = trigger(page, 'page');
+      const dd = picker(page, 'page');
       const tab = sessionsTab(page, 'page');
-      // The bar is plain text where the Sessions button was; the dot is on the
-      // header's list icon, which says so in its name.
-      await expect(b).toHaveText('Session: ★Primary');
-      await expect(b.locator('button, a, input')).toHaveCount(0);
+      const list = dd.locator('[data-chief-sessions-list]');
+      const log = page.locator('#chat-log');
+      // The bar is the dropdown's trigger, named for the chat on screen and
+      // counting the unread chat elsewhere; shut as drawn.
+      await expect(tr).toHaveAccessibleName(/^Session: Primary\b/);
+      await expect(tr).toHaveAccessibleName(/1 unread in other sessions/);
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      await expect(tr.locator('[data-chief-sessions-count]')).toHaveAttribute('data-chief-sessions-count', '1');
+      await expect(tab).toBeHidden();
       await expect(page.locator('button[data-chief-sessions-open], [data-chief-sessions-drawer]')).toHaveCount(0);
-      await expect(page.locator('header #chat-index-open')).toHaveCount(1);
-      await expect(ic.locator('[data-chief-sessions-unread]')).toHaveCount(1);
-      await expect(ic).toHaveAccessibleName('Sessions, your messages and what it worked on, unread replies in other sessions');
+      // The list icon holds its svg alone and says nothing of sessions.
+      await expect(icon(page, 'page').locator(':scope > *')).toHaveCount(1);
+      await expect(icon(page, 'page').locator(':scope > svg')).toHaveCount(1);
+      await expect(icon(page, 'page')).toHaveAccessibleName('Your messages and what it worked on');
       const barBox = (await b.boundingBox())!;
-      await shot(page, `sessions-tab-page-shut-${vp.name}.png`);
+      const logTop = (await log.boundingBox())!.y;
+      await shot(page, `sessions-dropdown-page-shut-${vp.name}.png`);
 
-      // Open: Sessions is the first tab and selected (a first use), its label
-      // counts the unread chat, the focus is on the chat on screen's row.
-      await tap(ic);
-      await expect(sh).toBeVisible();
-      await expect(ic).toHaveAttribute('aria-expanded', 'true');
-      await expect(sh.locator('[role="tab"]')).toHaveText(['Sessions1, 1 unread', 'Your messages', 'What it worked on']);
-      await expect(sh.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
+      // Open, from the title bar.
+      await tap(tr);
+      await expect(tr).toHaveAttribute('aria-expanded', 'true');
+      await expect(dd).toHaveAttribute('open', '');
       await expect(tab).toBeVisible();
-      await expect(tab.locator(`[data-chief-chat-row="${c.primary}"]`)).toBeFocused();
       const ids = await tab.locator('[data-chief-chip]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip')));
       expect(ids).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.locator(`[data-chief-chat-row="${c.primary}"]`)).toContainText('★Primary');
@@ -297,10 +300,19 @@ for (const vp of [
       await expect(tab.getByRole('button', { name: 'New session' })).toBeVisible();
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       expect(sw, 'the page does not scroll sideways').toBeLessThanOrEqual(cw);
-      // The sheet moved nothing outside it; it is a fixed height.
-      expect((await b.boundingBox())!, 'opening the sheet moves nothing under it').toEqual(barBox);
-      const sheetBox = (await sh.locator('[data-chat-index-close] + div').boundingBox())!;
-      await shot(page, `sessions-tab-page-open-${vp.name}.png`);
+      // 🔴 IT OVERLAYS: the bar and the transcript's top did not move, the list
+      // lies over the transcript, on top of it, and ends on the screen.
+      expect((await b.boundingBox())!, 'opening the list moves nothing under the bar').toEqual(barBox);
+      expect((await log.boundingBox())!.y, 'the transcript\'s top does not move').toBeCloseTo(logTop, 0);
+      const lb = (await list.boundingBox())!;
+      expect(lb.y + lb.height, 'the list lies over the transcript').toBeGreaterThan(logTop + 20);
+      expect(lb.y + lb.height, 'the list ends on the screen').toBeLessThanOrEqual(page.viewportSize()!.height);
+      expect(await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.bottom - 8);
+        return !!at && el.contains(at);
+      }), 'the list is painted over the transcript').toBe(true);
+      await shot(page, `sessions-dropdown-page-open-${vp.name}.png`);
 
       // The search: by title, instant; the chips: toggle buttons.
       const search = tab.getByRole('searchbox', { name: 'Search sessions' });
@@ -310,7 +322,7 @@ for (const vp of [
       await search.fill('no such chat at all');
       await expect.poll(visibleRows).toEqual([]);
       await expect(tab.getByText('No sessions match')).toBeVisible();
-      expect((await sh.locator('[data-chat-index-close] + div').boundingBox())!.height, 'the sheet keeps its height').toBeCloseTo(sheetBox.height, 0);
+      expect((await log.boundingBox())!.y, 'a filter moves nothing under the list').toBeCloseTo(logTop, 0);
       await search.fill('');
       await expect.poll(visibleRows).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.getByText('No sessions match')).toBeHidden();
@@ -326,54 +338,75 @@ for (const vp of [
       await expect(allChip).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(visibleRows).toEqual([c.primary, c.beta, c.alpha]);
 
-      // Tab stays inside the sheet.
-      await tab.locator(`[data-chief-chat-row="${c.primary}"]`).focus();
-      for (let i = 0; i < 14; i++) {
-        await page.keyboard.press('Tab');
-        expect(await page.evaluate(() => !!document.activeElement?.closest('#chat-index')), `Tab ${i + 1} stays in the sheet`).toBe(true);
-      }
-      // Escape on an open ⋯ menu closes the MENU; the next shuts the sheet,
-      // the focus back on the icon.
+      // A row's ⋯ menu layers over the list and works; Escape on it closes the
+      // MENU, the next shuts the list, the focus back on the trigger.
       await tap(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`));
-      await expect(page.locator(`#chief-chat-menu-${c.alpha}`)).toBeVisible();
+      const menu = page.locator(`#chief-chat-menu-${c.alpha}`);
+      await expect(menu).toBeVisible();
+      expect(await menu.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!at && el.contains(at);
+      }), 'the ⋯ menu is on top').toBe(true);
       await page.keyboard.press('Escape');
-      await expect(page.locator(`#chief-chat-menu-${c.alpha}`)).toBeHidden();
-      await expect(sh, 'Escape on a menu leaves the sheet open').toBeVisible();
+      await expect(menu).toBeHidden();
+      await expect(tab, 'Escape on a menu leaves the list open').toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(sh).toBeHidden();
-      await expect(ic).toHaveAttribute('aria-expanded', 'false');
-      await expect(ic).toBeFocused();
+      await expect(tab).toBeHidden();
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      await expect(tr).toBeFocused();
 
-      // A pick switches through the same link, and shuts the sheet.
-      await tap(ic);
+      // A click outside shuts it.
+      await tap(tr);
+      await expect(tab).toBeVisible();
+      await page.locator('#chat-input').click();
+      await expect(tab).toBeHidden();
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+
+      // 🔴 ESCAPE IS THE DROPDOWN'S ONLY WHEN PRESSED INSIDE IT. With the list
+      // open, an Escape aimed at the composer (as its own handlers, or the chat
+      // search's, receive one) is not taken: it reaches the composer, not
+      // prevented, and the list stays as it was. (The chief's composer has no
+      // slash menu — that is the mirrored view's — so the key is sent at the
+      // composer itself, without moving the focus, which would shut the list.)
+      await tap(tr);
+      await expect(tab).toBeVisible();
+      const esc = await page.locator('#chat-input').evaluate((el) => {
+        let reached = false;
+        const mine = () => { reached = true; };
+        el.addEventListener('keydown', mine);
+        const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        el.removeEventListener('keydown', mine);
+        return { reached, prevented: ev.defaultPrevented };
+      });
+      expect(esc, 'an Escape outside the dropdown is the composer\'s').toEqual({ reached: true, prevented: false });
+      await expect(tab, 'and the list is left as it was').toBeVisible();
+      // Focus that leaves for a control outside (Tab on to the composer) shuts it.
+      await tab.getByRole('searchbox', { name: 'Search sessions' }).focus();
+      await page.locator('#chat-input').focus();
+      await expect(tab).toBeHidden();
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+
+      // A pick switches through the same link, shuts the list and renames the
+      // trigger.
+      await tap(tr);
       await tap(tab.locator(`[data-chief-chat-row="${c.alpha}"]`));
       await page.waitForURL((u) => sessionOf(u.toString()) === c.alpha);
-      await expect(b).toHaveText('Session: side alpha');
-      await expect(sh).toBeHidden();
-      // The tab is remembered: the next open is on Sessions again.
-      await tap(ic);
-      await expect(sh.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
-      // Switching tabs moves nothing outside the sheet, and the sheet keeps
-      // its height.
-      const onAlpha = (await b.boundingBox())!;
-      const box = sh.locator('[data-chat-index-close] + div');
-      const h0 = (await box.boundingBox())!.height;
-      await tap(sh.locator('[role="tab"][data-tab="messages"]'));
-      await expect(sh.locator('#chat-index-tabs-panel-messages')).toBeVisible();
-      expect((await b.boundingBox())!, 'switching tabs moves nothing under the sheet').toEqual(onAlpha);
-      expect((await box.boundingBox())!.height, 'switching tabs keeps the sheet\'s height').toBeCloseTo(h0, 0);
-      await tap(sh.locator('[role="tab"][data-tab="sessions"]'));
+      await expect(tr).toHaveAccessibleName(/^Session: side alpha\b/);
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      await expect(tab).toBeHidden();
 
-      // A row's ⋯ action (Archive beta) answers with the sheet open again on
-      // Sessions, beta behind "Archived (1)" — and the Archived chip and the
-      // search both reach it.
+      // A row's ⋯ action (Archive beta) answers with the list open again,
+      // beta behind "Archived (1)" — and the Archived chip and the search both
+      // reach it.
+      await tap(tr);
       await tap(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`));
       const reloaded = page.waitForEvent('load');
       await page.locator(`#chief-chat-menu-${c.beta}`).getByRole('menuitem', { name: 'Archive' }).click();
       await reloaded;
-      await expect(sh).toBeVisible();
-      await expect(ic).toHaveAttribute('aria-expanded', 'true');
-      await expect(sh.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(tab).toBeVisible();
+      await expect(tr).toHaveAttribute('aria-expanded', 'true');
       expect(sessionOf(page.url()), 'archiving another chat leaves you on yours').toBe(c.alpha);
       const toggle = tab.locator('button[data-chief-archived]');
       await expect(toggle).toHaveText('Archived (1)');
@@ -390,74 +423,111 @@ for (const vp of [
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
       await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toBeVisible();
-      await shot(page, `sessions-tab-page-archived-${vp.name}.png`);
+      await shot(page, `sessions-dropdown-page-archived-${vp.name}.png`);
+      await page.keyboard.press('Escape');
+      await expect(tab).toBeHidden();
+
+      // The list icon's sheet: two tabs, and none of the chats.
+      const sh = sheet(page, 'page');
+      await tap(icon(page, 'page'));
+      await expect(sh).toBeVisible();
+      await expect(sh.locator('[role="tab"]')).toHaveText(['Your messages', 'What it worked on']);
+      await expect(sh.locator('[data-chief-chats], [data-chief-chip]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(sh).toBeHidden();
     });
 
-    test('the Sessions tab in the panel: the title bar\'s list icon, a sheet in the panel\'s column, a pick and a ⋯ action stay in the grid, Escape shuts the sheet and not the panel', async ({ page }) => {
+    test('the sessions dropdown in the panel: the bar opens it over the panel\'s transcript, a pick and a ⋯ action stay in the grid, Escape shuts the list and not the panel', async ({ page }) => {
       test.setTimeout(120_000);
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       const c = await makeChief(page);
       await page.goto('/tasks');
       await openPanel(page);
       const grid = page.url();
-      const ic = icon(page, 'panel');
-      const sh = sheet(page, 'panel');
+      const tr = trigger(page, 'panel');
       const tab = sessionsTab(page, 'panel');
+      const list = picker(page, 'panel').locator('[data-chief-sessions-list]');
+      const plog = panel(page).locator('#chat-log');
       await expect(panel(page).locator('button[data-chief-sessions-open], [data-chief-sessions-drawer]')).toHaveCount(0);
-      await expect(bar(page, 'panel')).toHaveText('Session: ★Primary');
-      await expect(ic).toBeVisible();
-      await tap(ic);
-      await expect(sh).toBeVisible();
-      await expect(sh.locator('[role="tab"]')).toHaveText(['Sessions', 'Your messages', 'What it worked on']);
-      await expect(tab.locator(`[data-chief-chat-row="${c.primary}"]`)).toBeFocused();
-      await shot(page, `sessions-tab-panel-open-${vp.name}.png`);
-      // Inside the panel's column.
+      await expect(tr).toHaveAccessibleName(/^Session: Primary\b/);
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      // 🔴 THE PANEL BODY'S COLUMN CLIPS ITS OVERFLOW: the whole 44px trigger is
+      // inside it, nothing laid over its edges.
+      // (Polled: the panel may still be sliding in.)
+      await expect.poll(async () => {
+        const tv = await triggerVisible(page, 'panel');
+        return tv.h >= 44 && tv.topOwn && tv.bottomOwn;
+      }, { message: 'the panel\'s trigger is a 44px target, unclipped, nothing over its edges' }).toBe(true);
+      // The panel slides in sideways, so the bar's own vertical place and
+      // height are what an overlay must not move.
+      const barBox = (await bar(page, 'panel').boundingBox())!;
+      const logTop = (await plog.boundingBox())!.y;
+      await tap(tr);
+      await expect(tr).toHaveAttribute('aria-expanded', 'true');
+      await expect(tab).toBeVisible();
+      await shot(page, `sessions-dropdown-panel-open-${vp.name}.png`);
+      // It overlays the panel's transcript, inside the panel.
+      const barNow = (await bar(page, 'panel').boundingBox())!;
+      expect({ y: barNow.y, h: barNow.height }, 'opening the list moves nothing under the bar').toEqual({ y: barBox.y, h: barBox.height });
+      expect((await plog.boundingBox())!.y, 'the panel\'s transcript does not move').toBeCloseTo(logTop, 0);
       const pb = (await panel(page).boundingBox())!;
-      const sb = (await sh.boundingBox())!;
-      expect(sb.x, 'inside the panel').toBeGreaterThanOrEqual(pb.x - 0.5);
-      expect(sb.x + sb.width, 'inside the panel').toBeLessThanOrEqual(pb.x + pb.width + 0.5);
+      const lb = (await list.boundingBox())!;
+      expect(lb.x, 'inside the panel').toBeGreaterThanOrEqual(pb.x - 0.5);
+      expect(lb.x + lb.width, 'inside the panel').toBeLessThanOrEqual(pb.x + pb.width + 0.5);
+      expect(lb.y + lb.height, 'the list lies over the transcript').toBeGreaterThan(logTop + 20);
       // The search, in the panel too.
       const search = tab.getByRole('searchbox', { name: 'Search sessions' });
       await search.fill('beta');
       await expect.poll(() => tab.locator('[data-chief-chip]:visible').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip')))).toEqual([c.beta]);
       await search.fill('');
-      // Escape: the sheet shuts, the panel stays.
+      // Escape: the list shuts, the focus on its trigger, the panel stays.
       await page.keyboard.press('Escape');
-      await expect(sh).toBeHidden();
-      await expect(ic).toBeFocused();
+      await expect(tab).toBeHidden();
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      await expect(tr).toBeFocused();
       await page.waitForTimeout(300);
-      await expect(panel(page), 'Escape on the sheet leaves the panel open').toHaveAttribute('data-chief-panel-open', '1');
-      // A pick switches the panel's chat, in the grid.
-      await tap(ic);
+      await expect(panel(page), 'Escape on the list leaves the panel open').toHaveAttribute('data-chief-panel-open', '1');
+      // A pick switches the panel's chat, in the grid, and renames the trigger.
+      await tap(tr);
       await tap(tab.locator(`[data-chief-chat-row="${c.alpha}"]`));
       await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.alpha);
-      await expect(bar(page, 'panel')).toHaveText('Session: side alpha');
-      await expect(sh).toBeHidden();
+      await expect(tr).toHaveAccessibleName(/^Session: side alpha\b/);
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      await expect(tab).toBeHidden();
       expect(page.url(), 'the grid stays').toBe(grid);
-      // A ⋯ action (Archive beta): the panel body answers, the sheet open again
-      // on Sessions, the panel on alpha.
-      await tap(ic);
+      // A ⋯ action (Archive beta): the panel body answers, the list open again,
+      // the panel on alpha.
+      await tap(tr);
       await tap(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`));
       await page.locator(`#chief-panel-chat-menu-${c.beta}`).getByRole('menuitem', { name: 'Archive' }).click();
       await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
-      await expect(sh, 'the sheet is open again').toBeVisible();
-      await expect(sh.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(tab, 'the list is open again').toBeVisible();
+      await expect(tr).toHaveAttribute('aria-expanded', 'true');
+      await expect(tr, 'the focus is back on the trigger, so Escape is the list\'s').toBeFocused();
       await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.alpha);
       expect(page.url(), 'the grid stays').toBe(grid);
-      // Escape with the sheet open is the sheet's; then the panel's again.
+      // Escape with the list open is the list's; then the panel's again.
+      await page.keyboard.press('Escape');
+      await expect(tab).toBeHidden();
+      await expect(panel(page)).toHaveAttribute('data-chief-panel-open', '1');
+      // The panel's sheet: two tabs, none of the chats.
+      const sh = sheet(page, 'panel');
+      await tap(icon(page, 'panel'));
+      await expect(sh).toBeVisible();
+      await expect(sh.locator('[role="tab"]')).toHaveText(['Your messages', 'What it worked on']);
+      await expect(sh.locator('[data-chief-chats], [data-chief-chip]')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(sh).toBeHidden();
-      await expect(panel(page)).toHaveAttribute('data-chief-panel-open', '1');
       await page.keyboard.press('Escape');
       await expect(panel(page)).toHaveAttribute('data-chief-panel-open', '0');
     });
 
     // THE MESSAGE SEARCH, folded in from the chief panel's thread list (an
-    // operator decision: one list of the chief's chats). The tab's box filters
+    // operator decision: one list of the chief's chats). The list's box filters
     // the rows by title at once, and the words in the chats' MESSAGES come from
     // the server under "Matches in messages" — a chat whose title matches is a
     // row already, so it is listed there only when its messages match too.
-    test('the Sessions tab searches the chats\' messages too, on the page and in the panel; a match switches', async ({ page }) => {
+    test('the sessions dropdown searches the chats\' messages too, on the page and in the panel; a match switches', async ({ page }) => {
       test.setTimeout(90_000);
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       for (const n of made.splice(0)) mkchat(n, null);
@@ -499,14 +569,14 @@ for (const vp of [
       await search.fill('zqxj-nowhere');
       await expect(matches).toHaveCount(0, { timeout: 10_000 });
       await expect(none).toBeVisible();
-      // A match switches through its link, and shuts the sheet.
+      // A match switches through its link, and shuts the list.
       await search.fill('came back');
       await expect(matches).toHaveCount(1, { timeout: 10_000 });
       const unrelated = (await matches.getAttribute('data-chief-message-match'))!;
       await tap(matches);
       await page.waitForURL((u) => sessionOf(u.toString()) === unrelated);
-      await expect(sheet(page, 'page')).toBeHidden();
-      await expect(bar(page, 'page')).toHaveText('Session: unrelated');
+      await expect(tab).toBeHidden();
+      await expect(trigger(page, 'page')).toHaveAccessibleName(/^Session: unrelated\b/);
 
       // The panel: the same search, and a match switches the panel's chat, in the grid.
       await page.goto('/tasks');
@@ -523,7 +593,7 @@ for (const vp of [
       await shot(page, `message-search-panel-${vp.name}.png`);
       await tap(pmatch);
       await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', kestrel);
-      await expect(sheet(page, 'panel')).toBeHidden();
+      await expect(ptab).toBeHidden();
       expect(page.url(), 'the grid stays').toBe(grid);
     });
   });
@@ -593,11 +663,12 @@ test.describe('the message search\'s answers', () => {
   });
 });
 
-// 🔴 SHUTTING THE PANEL SHUTS ITS SHEET. The panel's sheet left open inside a
-// panel shut by its toggle (or ✕) was still "open" to the sheet's keyboard
-// handling: Tab was trapped into the now-inert panel (focus stuck) and the
-// first Escape was taken. Shut with the sheet open, the page's Tab moves the
-// focus out, and Escape is nobody's.
+// 🔴 SHUTTING THE PANEL SHUTS ITS SHEET AND ITS SESSIONS DROPDOWN. The panel's
+// sheet left open inside a panel shut by its toggle (or ✕) was still "open" to
+// the sheet's keyboard handling: Tab was trapped into the now-inert panel
+// (focus stuck) and the first Escape was taken. Shut with the sheet open, the
+// page's Tab moves the focus out, and Escape is nobody's; shut with the
+// dropdown open, Escape is nobody's either, and the dropdown is shut.
 test.describe('the panel shut with its sheet open', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
   test('Tab and Escape are the page\'s again', async ({ page }) => {
@@ -621,6 +692,15 @@ test.describe('the panel shut with its sheet open', () => {
     await page.keyboard.press('Escape');
     expect(await page.evaluate(() => (window as any).__esc?.defaultPrevented), 'Escape was not taken').toBe(false);
     await expect(sheet(page, 'panel'), 'the shut panel\'s sheet is shut too').toBeHidden();
+    // The dropdown, the same way.
+    await openPanel(page);
+    await trigger(page, 'panel').click();
+    await expect(sessionsTab(page, 'panel')).toBeVisible();
+    await closePanel(page);
+    await page.evaluate(() => { (window as any).__esc = null; });
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => (window as any).__esc?.defaultPrevented), 'Escape was not taken by the shut panel\'s dropdown').toBe(false);
+    await expect(picker(page, 'panel'), 'the shut panel\'s dropdown is shut too').not.toHaveAttribute('open', '');
   });
 });
 
@@ -651,5 +731,22 @@ test.describe('two sheets (invariant guard)', () => {
   await expect(panelSheet, 'the page\'s icon opens the page\'s sheet only').toBeHidden();
   await pageSheet.locator('[role="tab"][data-tab="messages"]').click();
   await expect(pageSheet.locator('#chat-index-list > li').first(), 'the page\'s messages are built into the page\'s sheet').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pageSheet).toBeHidden();
+  // The two sessions dropdowns, each its own.
+  const pagePicker = picker(page, 'page');
+  const panelPicker = picker(page, 'panel');
+  await page.evaluate(() => document.getElementById('e2e-panel-copy')!.style.setProperty('z-index', '60'));
+  await trigger(page, 'panel').click();
+  await expect(trigger(page, 'panel')).toHaveAttribute('aria-expanded', 'true');
+  await expect(pagePicker, 'the panel\'s trigger opens the panel\'s dropdown only').not.toHaveAttribute('open', '');
+  await page.keyboard.press('Escape');
+  await expect(panelPicker).not.toHaveAttribute('open', '');
+  await expect(trigger(page, 'panel')).toBeFocused();
+  // The copy covers the page's bar: take it off the screen (its dropdown stays in the document).
+  await page.evaluate(() => document.getElementById('e2e-panel-copy')!.style.setProperty('display', 'none'));
+  await trigger(page, 'page').click();
+  await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'true');
+  await expect(panelPicker, 'the page\'s trigger opens the page\'s dropdown only').not.toHaveAttribute('open', '');
   });
 });

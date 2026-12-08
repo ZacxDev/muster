@@ -17,7 +17,7 @@ import (
 )
 
 // TestTheChiefPagesStripIsTheSwitcherOrder: the chief page's strip of chips
-// (ui chiefSessionsTab) places the chats in agents.SwitcherOrder — the primary
+// (ui chiefSessionsPanel) places the chats in agents.SwitcherOrder — the primary
 // first, then the side chats by last activity, newest first, then the archived
 // ones, newest first — as the server reads them (chiefChatViews), the seam
 // between the store's order and the renderer.
@@ -161,7 +161,7 @@ func mustID(t *testing.T, s string) int64 {
 }
 
 // TestThePanelsSheetLoadsTheChiefsFocusHistory: the chief PANEL's body carries
-// its own sheet (#chief-panel-index: Sessions, Your messages, What it worked on)
+// its own sheet (#chief-panel-index: Your messages, What it worked on)
 // and, with a focus store, its "What it worked on" tab loads the chief's own
 // history (subject agent:<id>), as the chief page's does; with none, the tab is
 // the empty state and loads nothing. RED at main: the panel had no sheet, and
@@ -197,7 +197,7 @@ func TestThePanelsSheetLoadsTheChiefsFocusHistory(t *testing.T) {
 }
 
 // TestTheMessageSearchAnswersTheSessionsTab: GET /ui/chief/threads/search (the
-// Sessions tab's message search, folded in from the panel's thread list)
+// sessions dropdown's message search, folded in from the panel's thread list)
 // answers the chats whose MESSAGES hold the words — not a chat matched by its
 // title alone, which is already a row of the tab — under "Matches in messages",
 // with the words around the match, linked the way the asking surface switches:

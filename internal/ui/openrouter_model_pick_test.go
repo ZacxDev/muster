@@ -40,7 +40,7 @@ func TestTheOpenRouterRuntimeIsPickedBySearch(t *testing.T) {
 	}
 }
 
-// TestThePlusMenuOffersOpenRouterWhereOffered: the Sessions tab's "+" menu carries
+// TestThePlusMenuOffersOpenRouterWhereOffered: the sessions dropdown's "+" menu carries
 // an OpenRouter form (runtime=opencode, the search field, Start) posting to
 // the side chat route only when the bar says OpenRouter is offered.
 func TestThePlusMenuOffersOpenRouterWhereOffered(t *testing.T) {

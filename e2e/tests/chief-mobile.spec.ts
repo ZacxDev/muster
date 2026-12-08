@@ -6,6 +6,7 @@ import { chiefMobilePort, dsn, repoRoot, sttToken, versionA } from '../lib/env';
 import { Running, startServer } from '../lib/server';
 import { signIn } from '../lib/signin';
 import { agentMenu, openAgentMenu, openMessageIndex } from '../lib/agent-menu';
+import { triggerVisible } from '../lib/chief-sessions';
 
 // A CLAUDE-CODE AGENT'S PAGE ON A PHONE (an operator report: "the layout is
 // unintuitive and looks broken on mobile"). The agent the chief usually is: a
@@ -394,14 +395,14 @@ for (const vp of [
   test.describe(`the chief's chats on a ${vp.name}`, () => {
     test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
 
-    // The chats are the FIRST tab of the header's list icon's sheet (operator:
-    // "make it part of the same button that opens the slide up that shows the
-    // focus and the user messages, and just make it another tab"), and the bar
-    // under the header names the chat on screen in plain text. The header keeps
-    // its one row; the sheet's opener is the ⋯ menu's message index entry
-    // (header_menu.go). (e2e chief-ux drives the tab's +, rows and ⋯ menus on
-    // a gateway chief; chief-sessions-tab the tab itself.)
-    test('the bar is one row of plain text under the one-row header; the ⋯ entry\'s sheet is Sessions first, every target 44px', async ({ page }) => {
+    // The chats are a dropdown on the bar under the header (an operator ask: a
+    // section of their own, not a tab of the message index's sheet); the bar
+    // is the dropdown's trigger, naming the chat on screen. The header keeps
+    // its one row; the message index's opener is the ⋯ menu's entry
+    // (header_menu.go), and its sheet has two tabs. (e2e chief-ux drives the
+    // list's +, rows and ⋯ menus on a gateway chief; chief-sessions-tab the
+    // dropdown itself.)
+    test('the bar under the one-row header opens the sessions over the transcript; the ⋯ entry\'s sheet has two tabs; every target 44px', async ({ page }) => {
       test.setTimeout(120_000);
       setChiefAsks(0);
       await signIn(page, origin);
@@ -424,25 +425,33 @@ for (const vp of [
       await expect(page.locator('[data-chief-chat-bar]')).toHaveCount(0);
       expect.soft((await page.locator('header').boundingBox())!.height, 'the header is the one row (+1px border)').toBeLessThanOrEqual(57);
 
-      // The bar: under the header, one 40px row naming the chat on screen
-      // (★ Primary), no control in it.
+      // The bar: under the header, one 44px row whose one control is the
+      // dropdown's trigger, named for the chat on screen (★ Primary), shut.
       const hb = (await page.locator('header').boundingBox())!;
       const sb = (await strip.boundingBox())!;
       expect.soft(sb.y, 'the bar starts under the header').toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
-      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(40.5);
-      await expect(strip).toHaveText('Session: ★Primary');
-      await expect(strip.locator('button, a')).toHaveCount(0);
+      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
+      const trig = page.locator('#chief-sessions-picker-open');
+      await expect(strip.locator('summary')).toHaveCount(1);
+      await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
+      await expect(trig).toHaveAttribute('aria-expanded', 'false');
+      // What of it can be seen and tapped: nothing clipped, nothing over it.
+      const tb = await triggerVisible(page, 'page');
+      expect.soft(tb.h, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.w, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.topOwn && tb.bottomOwn, 'nothing is laid over the trigger\'s edges').toBe(true);
       await shot(page, `chief-chips-${vp.name}.png`);
 
-      // The sheet: Sessions first and selected, then the two it had; on it the
-      // ★ Primary row current with its ⋯, and "+ New session"; every target
-      // 44px, on screen.
-      await openMessageIndex(page);
-      const sheet = page.locator('#chat-index');
-      await expect(sheet).toBeVisible();
-      await expect(sheet.locator('[role="tab"]')).toHaveText(['Sessions', 'Your messages', 'What it worked on']);
-      await expect(sheet.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
-      const tab = sheet.locator('[data-chief-chats]');
+      // Open: the ★ Primary row current with its ⋯, and "+ New session"; every
+      // target 44px, on screen; the transcript's top where it was.
+      const log = page.locator('#chat-log');
+      const logTop = (await log.boundingBox())!.y;
+      if (vp.use.hasTouch) await trig.tap(); else await trig.click();
+      await expect(trig).toHaveAttribute('aria-expanded', 'true');
+      const tab = page.locator('#chief-sessions-picker [data-chief-chats]');
+      await expect(tab).toBeVisible();
+      expect((await log.boundingBox())!.y, 'the open list overlays the transcript').toBeCloseTo(logTop, 0);
+      expect((await strip.boundingBox())!.height, 'the bar keeps its height').toBeCloseTo(sb.height, 0);
       await expect(tab.locator('[data-chief-chat-row][aria-current="true"]')).toContainText('★Primary');
       const vw = page.viewportSize()!.width;
       const targets = await tab
@@ -457,6 +466,17 @@ for (const vp of [
       }
       await noSideScroll(page);
       await shot(page, `chief-sessions-${vp.name}.png`);
+      await page.keyboard.press('Escape');
+      await expect(tab).toBeHidden();
+      await expect(trig).toHaveAttribute('aria-expanded', 'false');
+      await expect(trig).toBeFocused();
+
+      // The ⋯ entry's sheet: two tabs, none of the chats.
+      await openMessageIndex(page);
+      const sheet = page.locator('#chat-index');
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('[role="tab"]')).toHaveText(['Your messages', 'What it worked on']);
+      await expect(sheet.locator('[data-chief-chats]')).toHaveCount(0);
       await sheet.locator('[role="tab"][data-tab="focus"]').click();
       await expect(sheet.locator('#chat-index-tabs-panel-focus [data-focus-history-list]')).toBeVisible();
       await page.keyboard.press('Escape');
