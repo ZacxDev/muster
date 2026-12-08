@@ -26,6 +26,9 @@ import (
 //	POST /agents/{id}/sessions/fresh-primary     a fresh primary, with a handover
 //	POST /agents/{id}/sessions/{sid}/continue    a side chat continued in a new
 //	                                             session (chief_continue.go)
+//	POST /agents/{id}/sessions/{sid}/fallback    Continue on OpenRouter after a
+//	                                             Claude usage limit (chief_limit.go)
+//	POST /agents/{id}/sessions/{sid}/switch-back that chat carried back to Claude
 //	GET  /ui/agents/{name}/chat-context          the chat's context chip
 //
 // 🔴 OWNER ISOLATION IS THE AGENT READ: every route reads the agent (and the
@@ -47,6 +50,10 @@ func (s *Server) registerChiefChatRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/sessions/fresh-primary", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefFreshPrimary))))
 	// So does continuing a side chat in a new session (chief_continue.go).
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/continue", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefContinue))))
+	// The chief's Claude accounts at their limit (chief_limit.go): Continue on
+	// OpenRouter, and back.
+	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/fallback", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefFallback))))
+	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/switch-back", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefSwitchBack))))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/archive", s.requireOperatorWrite(s.handleChiefChatArchive))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/unarchive", s.requireOperatorWrite(s.handleChiefChatUnarchive))
 	mux.HandleFunc("GET /ui/agents/{name}/chat-context", s.requireSession(s.handleChiefChatContext))
@@ -529,6 +536,9 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 	if own, err := s.chiefAgent(ctx); err == nil && own.ID == a.ID {
 		b.MessageSearch = true
 	}
+	// The usage-limit card's picker default, and the switch-back offer
+	// (chief_limit.go).
+	s.limitBarFor(ctx, a, sess, b)
 	return b
 }
 

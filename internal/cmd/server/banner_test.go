@@ -592,6 +592,8 @@ var bannerExempt = map[string]string{
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envChiefSessionsSessionUSD: "printed on the `chief sessions:` ON line in both its states (its value, or `no per-session " +
 		"cap`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
+	envChiefFallbackModel: "printed on the `chief sessions:` ON line in both its states (the model Continue on OpenRouter " +
+		"starts on, or `the chief's last used`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envTestLLMUpstream: "TEST ONLY: announced on its own loud `llm proxy: 🔴 the chief's upstream is OVERRIDDEN …` line " +
 		"when set; unset (every real deployment) there is nothing to announce, and it is refused without the Compose chief runtime",
 	envChiefClaudeToken: "a secret, never printed; which credential the chief runs on is the Account page's to say, " +
@@ -617,8 +619,11 @@ var bannerExempt = map[string]string{
 	envChiefDispatchModels: "a list of OpenRouter ids for a card's options with no OFF state: unset is the default list, a " +
 		"malformed entry refuses to boot in loadConfig, and it turns nothing on — mirrored opencode dispatch is on per host (its hello)",
 	envStepUpWindow: "printed with its VALUE on the `mirrored sessions: ENABLED` line, the one plugin whose " +
-		"writes it gates; it has no OFF state (unset is the 30m default, an out-of-bounds value refuses to " +
+		"writes it gates; it has no OFF state (unset is the 1h default, an out-of-bounds value refuses to " +
 		"boot in loadConfig), and with the plugin off nothing reads it",
+	envStepUpMaxAge: "printed with its VALUE on the `mirrored sessions: ENABLED` line beside " + envStepUpWindow +
+		"; it has no OFF state (unset is the 12h default, an out-of-bounds value or one below the window " +
+		"refuses to boot in loadConfig), and with the plugin off nothing reads it",
 	envLiveHeartbeat: "a tuning interval with no OFF state: unset is ui.DefaultLiveHeartbeat (15s), an " +
 		"out-of-bounds value refuses to boot in loadConfig, and it turns no feature on or off — it sets how " +
 		"often live streams beat and so how soon a page notices a dead one",
@@ -717,6 +722,11 @@ var bannerExempt = map[string]string{
 		"a value it refuses stops the boot",
 	envSuggestModel: "a tuning value with no OFF state, listed among suggested replies' settings on the Features page; " +
 		"an unknown model shows up as a failed generation, not at boot",
+	envAskHeadlines: "an ask's headline summary switch, listed among suggested replies' settings on the Features page " +
+		"(the summary rides on that opt-in); off only stops a background model call, an ask still shows its " +
+		"first sentence, and a value it refuses stops the boot",
+	envAskHeadlineModel: "a tuning value with no OFF state, listed among suggested replies' settings on the Features page; " +
+		"an unknown model shows up as a failed summary (logged), not at boot",
 	envFocusModel: "a tuning value with no OFF state, listed among session focus's settings on the Features page; " +
 		"an unknown model shows up as a failed refresh recorded on each session's focus, not at boot",
 	envFocusInterval: "the focus refresher announces its own state with the VALUE when it starts " +

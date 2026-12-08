@@ -1684,6 +1684,8 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	if s.isChiefAgent(ctx, a) {
 		view.ChiefChat = s.chiefChatBarFor(ctx, a, active)
 		view.ChiefChat.SessionsFailed = listErr != nil
+		// Its paperclip: the owner's only (chief_attach.go).
+		view.Upload, view.UploadOff = s.chiefAttach(ctx, a)
 		// The side chat route's answer lands here asking for the cursor in
 		// the message box (answerSideChatOpened).
 		view.FocusComposer = r.URL.Query().Get(ui.ComposerFocusParam) == "1"
@@ -1779,6 +1781,14 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	// "working…" and the dispatched agents' cards, as the page draws them.
 	s.withChatLogLive(ctx, &lv, active)
+	// The chief's cards that act (chief_limit.go): the usage-limit card's
+	// Continue on OpenRouter, the budget card's Continue, and Switch back to
+	// Claude read the chat's bar. A refetch drew them without it, so their
+	// actions were gone the moment the log was re-read. Only for a log that
+	// can hold one, so every other refetch reads nothing more.
+	if chatLogNeedsBar(active, msgs) && s.isChiefAgent(ctx, a) {
+		lv.ChiefChat = s.chiefChatBarFor(ctx, a, active)
+	}
 	body, version, err := ui.ChatLogBody(lv)
 	if err != nil {
 		s.logger.Printf("agents: render chat-log: %v", err)
@@ -2317,11 +2327,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 // wsTurnError is the socket's message for a turn that failed. A message that
 // waited out the turn in flight and was never sent (chat_busy.go) says so in
 // words, marked `unsent` and carrying the text, so the page shows it as a notice
-// rather than an "[error]" and gives the text back to the composer.
+// rather than an "[error]" and gives the text back to the composer — without
+// its attachment lines (ui.WithoutAttachmentLines): the box never shows a
+// signed link, and the files are attached again.
 func wsTurnError(err error, text string) map[string]any {
 	var busy *chatBusyError
 	if errors.As(err, &busy) {
-		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": text}
+		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
 	}
 	return map[string]any{"type": "error", "content": err.Error()}
 }
@@ -2432,7 +2444,30 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	// waits for that turn and sends again, rather than failing (chat_busy.go).
 	// On a team agent, the runtime is told who typed (teamTurnHeader): its one
 	// shared room has several people in it. In memory only, like the view's.
-	reply, err := s.chatTurnWhenFree(ctx, a, session.SessionKey, s.teamTurnHeader(ctx, a, typedBy)+viewChiefTurnText(about, text), collect)
+	sent := s.teamTurnHeader(ctx, a, typedBy) + viewChiefTurnText(about, text)
+	reply, err := s.chatTurnWhenFree(ctx, a, session.SessionKey, sent, collect)
+	// 🔴 THE CHIEF AT ITS CLAUDE ACCOUNT'S LIMIT (chief_limit.go): moved to
+	// another account and the SAME text sent again once, or answered with the
+	// limit card. Only the chief, only a chat on a Claude account (an
+	// OpenRouter chat's failure is not a Claude limit), only the usage limit.
+	var lead []agents.TurnPart
+	if err != nil && session.Runtime != agents.SessionRuntimeOpencode && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
+		// What the limited attempt already did: a tool call means it acted, so
+		// it is not sent again (chief_limit.go).
+		tried := pc.Parts()
+		out := s.recoverChiefLimit(ctx, a, err, partsCallTools(tried), func(ctx context.Context, next agents.Agent) (string, error) {
+			// The resend's parts alone are the turn's: the limited attempt
+			// ran no tool, and its words (if any) are not stored twice.
+			pc = &agents.PartCollector{}
+			return s.chatTurnWhenFree(ctx, next, session.SessionKey, sent, collect)
+		})
+		if out.final {
+			s.markAgentIdle(a.Name)
+			// The limited attempt's own parts (once), then muster's note or card.
+			return append(tried, out.lead...), nil
+		}
+		lead, reply, err = out.lead, out.reply, out.err
+	}
 	// The turn ended (reply or error): drop the live phase. The entry lingers
 	// as "recently active" until activeAgentWindow lapses.
 	s.markAgentIdle(a.Name)
@@ -2448,6 +2483,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	if len(parts) == 0 && reply != "" {
 		parts = []agents.TurnPart{{Kind: "text", Content: reply}} // fallback
 	}
+	parts = append(lead, parts...)
 	// The turn ENDED with a reply: the owner, away from this chat, is told
 	// (chief_reply_push.go) — once per turn, never per streamed part.
 	s.chiefReplied(ctx, a, session, ownerTypedTurn(a, typedBy, about), started, parts)
@@ -2581,6 +2617,13 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx, emit = addressAskerOnAccept(ctx, emit)
 	ctx, turn := s.outcomeTurn(ctx, a)
 	defer turn.close(&reply, &err)
+	// A turn of the chief that COMPLETED withdraws its owner's open "every
+	// Claude account at its limit" notice (chief_limit.go): Claude answered.
+	defer func() {
+		if err == nil && strings.TrimSpace(reply) != "" {
+			s.settleChiefLimitAfterTurn(context.WithoutCancel(ctx), a)
+		}
+	}()
 	// "working…" for any page that opens this conversation while the turn runs.
 	// 🔴 DEFERRED BEFORE THE TELEMETRY BELOW, SO IT ENDS AFTER IT: the end tells
 	// open pages (EventChatTurn), and the context chip they then re-read is the

@@ -1625,11 +1625,12 @@ var appScriptSrc = staticJS("app", `
   window.cgCopy = function (btn) {
     if (!btn) return;
     // A button's data-copy-text; an ⓘ sheet's Copy (data-info-copy) carries
-    // none and copies its sheet's <code> as it reads now.
+    // none and copies its sheet's <code> as it reads now; a place sheet's
+    // codename Copy (data-info-copy-codename) copies its codename.
     var text = btn.getAttribute('data-copy-text');
     if (text === null) {
       var sheet = btn.closest('[data-info-sheet]');
-      var code = sheet && sheet.querySelector('[data-info-code]');
+      var code = sheet && sheet.querySelector(btn.hasAttribute('data-info-copy-codename') ? '[data-info-codename]' : '[data-info-code]');
       text = code ? code.textContent : '';
     }
     window.cgCopyText(text).then(function () {
@@ -1648,8 +1649,8 @@ var appScriptSrc = staticJS("app", `
     root.setAttribute('data-open', open ? 'true' : 'false');
     var openBtn = document.getElementById('sidebar-open');
     if (openBtn) openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    // Only lock scroll for the mobile overlay (desktop sidebar is persistent).
-    document.body.style.overflow = (open && window.innerWidth < 1024) ? 'hidden' : '';
+    // Only lock scroll while it is a drawer (the desktop rail is persistent).
+    document.body.style.overflow = (open && window.musterNavDrawer()) ? 'hidden' : '';
     // An overlay page's agent list loads on this (nav_agents.go).
     if (open) document.dispatchEvent(new CustomEvent('`+NavOpenEvent+`'));
   }
@@ -1662,7 +1663,32 @@ var appScriptSrc = staticJS("app", `
     var root = document.getElementById('sidebar-root');
     if (!root) return false;
     if (root.getAttribute('data-open') === 'true') return true;
-    return !('overlay' in root.dataset) && window.innerWidth >= 1024;
+    return !window.musterNavDrawer();
+  };
+
+  // musterNavDrawer: is the sidebar a slide-out drawer right now, rather than
+  // the desktop rail? Below the lg breakpoint input.css uses, always; at any
+  // width on a page that keeps it an overlay (data-overlay: the mirrored
+  // views, the terminal, an app's page — sidebarIn). THE ONE ANSWER: the edge
+  // swipe, setOpen's scroll lock, musterNavShown and the Asks feed's
+  // overlayOpen all ask it, never the width alone — a width-only copy is how
+  // a tablet's edge swipe went dead inside a chat (TestSidebarDrawerOneAnswer).
+  window.musterNavDrawer = function () {
+    var root = document.getElementById('sidebar-root');
+    if (!root) return false;
+    return window.innerWidth < 1024 || 'overlay' in root.dataset;
+  };
+
+  // musterModalOpen: is something modal over the page — an open <dialog> (the
+  // image viewer, the switcher dock: showModal) or a shown aria-modal element
+  // (a task's sheet, the chat index)? THE ONE ANSWER: the edge swipe arms no
+  // open under one (the sidebar would slide out BEHIND it), and the Asks
+  // feed's overlayOpen stands its keys down under one.
+  window.musterModalOpen = function () {
+    if (document.querySelector('dialog[open]')) return true;
+    var m = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true;
+    return false;
   };
 
   // initPage (re)wires the per-page elements (sidebar buttons + tabs). It is
@@ -2299,8 +2325,9 @@ var appScriptSrc = staticJS("app", `
     }
   });
 
-  // --- Touch gesture: the mobile sidebar's edge-swipe ---
-  // Below lg the sidebar is a slide-out overlay: an edge-swipe from the left
+  // --- Touch gesture: the sidebar drawer's edge-swipe ---
+  // Below lg — and at every width on an overlay page (musterNavDrawer) — the
+  // sidebar is a slide-out drawer: an edge-swipe from the left
   // OPENS it; a left-swipe on the open sidebar CLOSES it. setOpen drives the
   // same data-open attribute the hamburger/backdrop use; prefers-reduced-motion
   // collapses the slide transition via CSS, so no JS motion branch is needed.
@@ -2331,15 +2358,20 @@ var appScriptSrc = staticJS("app", `
   var sbX = 0, sbY = 0, sbMode = null; // 'open' | 'close' | null for this gesture
   var SB_EDGE = 28;     // px from the left edge that begins an open-swipe
   var SB_MIN_X = 45;    // px of horizontal travel to open/close the sidebar
-  function sbMobile() { return window.innerWidth < 1024; }
-  // ownsSideways: the touch began on something that takes a sideways swipe for
-  // itself — an element marked [data-own-swipe] (the recent-agents strip, which
-  // starts 12px from the edge at a phone's width) or any ancestor that scrolls
-  // sideways — so a swipe there is that thing's, never the sidebar's.
+  // ownsSideways: the OPEN swipe's stand-down. The touch began on something
+  // that takes a sideways swipe for itself — an element marked
+  // [data-own-swipe] (the recent-agents strip, which starts 12px from the edge
+  // at a phone's width), always; or an ancestor that scrolls sideways AND can
+  // still scroll left — so a swipe there is that thing's, never the sidebar's.
+  // 🔴 A SCROLLER AT ITS START (scrollLeft <= 0) DOES NOT OWN IT: the open
+  // swipe moves the finger rightwards, which scrolls a scroller back towards
+  // its start, and one already there has nowhere to go. Without this a
+  // terminal wider than the page (#term-scroll) shut the edge swipe off at
+  // every width.
   function ownsSideways(t) {
     for (var el = t; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
       if (el.hasAttribute('data-own-swipe')) return true;
-      if (el.scrollWidth > el.clientWidth + 1) {
+      if (el.scrollWidth > el.clientWidth + 1 && el.scrollLeft > 0) {
         var ox = getComputedStyle(el).overflowX;
         if (ox === 'auto' || ox === 'scroll') return true;
       }
@@ -2367,11 +2399,13 @@ var appScriptSrc = staticJS("app", `
     var t = e.target;
     var x = e.touches[0].clientX, y = e.touches[0].clientY;
     // Close: the gesture starts inside the open sidebar panel. Open: it starts
-    // within SB_EDGE px of the left edge while the sidebar is closed.
-    if (sbMobile()) {
+    // within SB_EDGE px of the left edge while the sidebar is closed. Only
+    // while the sidebar is a drawer (musterNavDrawer): a phone, or any width
+    // on an overlay page — a tablet's chat and terminal included.
+    if (window.musterNavDrawer()) {
       if (sbIsOpen()) {
         if (t && t.closest && t.closest('#sidebar') && !sbTabSwipe(t, x)) sbMode = 'close';
-      } else if (x <= SB_EDGE && !ownsSideways(t)) {
+      } else if (x <= SB_EDGE && !window.musterModalOpen() && !ownsSideways(t)) {
         sbMode = 'open';
       }
     }

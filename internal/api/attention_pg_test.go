@@ -28,12 +28,13 @@ import (
 
 type attnFixture struct {
 	*connFixture
-	attn    *attention.PGStore
-	plugins *plugins.PGStore
-	notes   notes.Store
-	pusher  *payloadPusher
-	mirror  *fakeMirror
-	tokens  fakeMirrorTokens
+	attn      *attention.PGStore
+	plugins   *plugins.PGStore
+	notes     notes.Store
+	pusher    *payloadPusher
+	pushStore *memPush
+	mirror    *fakeMirror
+	tokens    fakeMirrorTokens
 	// The operator's (user 1's) two non-chief agents: the asker, and another.
 	op, op2       agents.Agent
 	opTok, op2Tok string
@@ -57,6 +58,7 @@ func newAttnFixture(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *att
 	f := &attnFixture{pusher: &payloadPusher{}, tokens: fakeMirrorTokens{},
 		mirror: &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: attnWindows(mirror.StatusWaiting)}}
 	store := &memPush{}
+	f.pushStore = store
 	f.connFixture = newConnFixtureWith(t, func(ext *Extensions, pool *pgxpool.Pool) {
 		f.attn, f.plugins, f.notes = attention.NewPG(pool), plugins.NewPG(pool), notes.NewPG(pool)
 		ext.Attention, ext.Plugins, ext.Notes, ext.Focus, ext.Mirror = f.attn, f.plugins, f.notes, focus.NewPG(pool), f.mirror

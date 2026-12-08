@@ -682,10 +682,10 @@ export const chatPreviewS3Port = port + 508;
 export const chiefReplyPort = port + 510;
 export const chiefReplyFakePort = port + 511;
 // tests/chief-failed-notice.spec.ts: the chief's failed-turn notice — its own
-// e2eterm server (+770: clear of the blocks above) and the fake chief runtime
-// its turns go to (+771).
-export const chiefNoticePort = port + 770;
-export const chiefNoticeFakePort = port + 771;
+// e2eterm server (+790: clear of the blocks above) and the fake chief runtime
+// its turns go to (+791).
+export const chiefNoticePort = port + 790;
+export const chiefNoticeFakePort = port + 791;
 // tests/chat-search.spec.ts: Search this chat on a Rendered view and a
 // claude-code agent's page — its own mirror server (+650: clear of the blocks
 // above and of in-flight branches' ports).
@@ -700,6 +700,20 @@ export const pagesDisplayConnectPort = port + 676;
 // listener). +765: clear of the blocks above.
 export const pagesFleetPort = port + 765;
 export const pagesFleetConnectPort = port + 766;
+// tests/chat-time.spec.ts: a Rendered view's messages' time labels, live —
+// its own server (mirror plugin on) and one mirrored Claude Code window.
+// +780: clear of the blocks above.
+export const chatTimePort = port + 780;
+// tests/terminal-back.spec.ts: a mirrored window's terminal back arrow going
+// back — its own server (mirror plugin on), a Claude Code window and a shell
+// one. +775: clear of the blocks above.
+export const termBackPort = port + 775;
+// tests/chief-chat-attach.spec.ts: attaching a file in the chief's chat — its
+// own e2eterm server with an upload store (+840), the fake chief runtime its
+// turns go to (+841) and its fake S3 (+842): clear of the blocks above.
+export const chiefAttachPort = port + 840;
+export const chiefAttachFakePort = port + 841;
+export const chiefAttachS3Port = port + 842;
 // tests/chat-keyboard-bar.spec.ts: the recent-sessions strip steps aside for
 // the keyboard on every chat screen — its own mirror rig's server. +788: clear
 // of the blocks above (and of the next free offsets a parallel spec would take).
@@ -746,6 +760,11 @@ export const responsiveConnectPort = port + 751;
 export const responsiveGotrueMainPort = port + 755;
 export const responsiveGotrueBrowserPort = port + 756;
 export const responsiveGotruePort = Number(process.env.MUSTER_E2E_RESPONSIVE_GOTRUE_PORT ?? port + 757);
+// tests/sidebar-edge-swipe.spec.ts: the sidebar's edge swipe on the overlay
+// views at tablet sizes — its mirror rig's server (+770) and an e2eterm server
+// with a session wider than the page (+771), clear of the blocks above.
+export const edgeSwipeMirrorPort = port + 770;
+export const edgeSwipeTermPort = port + 771;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

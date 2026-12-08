@@ -252,7 +252,7 @@ type Agent struct {
 	// seen by the owner); nil while untold. Every transition clears it.
 	OutcomeToldAt *time.Time `json:"-"`
 	// OutcomeDismissedAt is when the owner dismissed the current failure's
-	// notice (migration 0220); nil while nobody did. Every failed turn's write
+	// notice (migration 0222); nil while nobody did. Every failed turn's write
 	// clears it, so it only ever names the failure being shown.
 	OutcomeDismissedAt *time.Time `json:"-"`
 	// DispatchedBy is the chief agent that started this one (agent_dispatch);

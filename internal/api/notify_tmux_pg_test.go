@@ -233,7 +233,8 @@ func TestAMirroredAsksPushAndRowAreTitledByTheSessionsName(t *testing.T) {
 				t.Fatalf("the ask's push titles %q, want one %q", titles, c.want+" asks")
 			}
 			page := f.page(t, "/attention")
-			row := `data-attention-title data-attention-name>` + c.want + `</span>`
+			// The card's sender line is the push's title (ask_headline.go).
+			row := `data-ask-sender data-attention-title>` + c.want + ` asks</span>`
 			if !strings.Contains(page, row) || !strings.Contains(page, `data-attention-source>on ws</span>`) {
 				i := strings.Index(page, "data-attention-source")
 				t.Fatalf("the Asks list does not title the ask %q:\n%s", c.want, page[max(0, i-100):min(len(page), max(0, i)+300)])

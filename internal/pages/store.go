@@ -155,9 +155,10 @@ type Store interface {
 	// AddOwnerResponse records one response the caller — page id's OWNER, or
 	// on a team's page a member of the team (0165), from their own view —
 	// sent at version v (ByOwner, no link), recorded as the caller
-	// (ResponderUser). The same caps as a link's, counted over the page's
-	// owner-view responses (every member's together); ErrNotFound for a
-	// page the caller cannot see, ErrClosing for one being deleted.
+	// (ResponderUser). No lifetime cap applies (MaxResponsesPerLink,
+	// MaxUploadsPerLink, MaxResponseBytesPerLink are a link's alone); only
+	// the API's rate limit bounds it. ErrNotFound for a page the caller
+	// cannot see, ErrClosing for one being deleted.
 	AddOwnerResponse(ctx context.Context, id int64, v int, component string, kind ResponseKind, data []byte, uploadID string) (Response, error)
 	// Responses is page id's responses with an id above after, oldest first,
 	// at most limit.
@@ -1254,7 +1255,12 @@ func (s *PGStore) AddOwnerResponse(ctx context.Context, id int64, v int, compone
 //
 // 🔴 ONE RESPONDER PER ROW: linkID > 0 is that link's response; 0 is the
 // owner's (by_owner, link_id NULL — 0152's page_responses_one_responder).
-// The owner's caps are a link's caps, so their own view is no bigger a hole.
+//
+// 🔴 ONLY A LINK'S RESPONSES ARE CAPPED (linkCapsLocked): the owner's own,
+// signed in from their view, count toward no lifetime cap and are stopped by
+// none — they are the page's owner writing to their own page, bounded by
+// their rate limit (internal/api pages.go) alone. So no count is read for
+// them at all.
 //
 // owner is the PAGE's owner, named on the row: a team member's response on a
 // team's page is the team's row (0165), recorded as theirs by responder_user.
@@ -1264,42 +1270,11 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 	}
 	byOwner := linkID == 0
 	var link any
-	// 🔴 FEEDBACK HAS ITS OWN BUDGET (MaxFeedbackPerLink), and is not counted
-	// against the form's (MaxResponsesPerLink): a viewer's messages from the
-	// Feedback pill never use up the room a page's own form has.
-	// The bytes a responder's submits hold (their data as JSON text) are
-	// capped too (MaxResponseBytesPerLink): a review's Save may be 1216 KiB.
-	const counts = `SELECT count(*) FILTER (WHERE kind <> 'feedback'), count(*) FILTER (WHERE kind = 'upload'),
-		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)),
-		coalesce(sum(octet_length(data::text)) FILTER (WHERE kind = 'submit'), 0) FROM page_responses WHERE `
-	who, count := "this link", counts+`link_id = $1`
-	arg := any(linkID)
-	if byOwner {
-		who, count = "you have", counts+`page_id = $1 AND by_owner`
-		arg = page
-	} else {
+	if !byOwner {
 		link = linkID
-		who += " has"
-	}
-	var all, files, feedback int
-	var stored int64
-	if err := tx.QueryRow(ctx, count, arg, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback, &stored); err != nil {
-		return Response{}, err
-	}
-	if kind == KindFeedback {
-		// A link's feedback is capped; the owner's own is bounded only by
-		// its rate limit (internal/api page_feedback.go).
-		if !byOwner && feedback >= MaxFeedbackPerLink {
-			return Response{}, fmt.Errorf("%w: %d feedback messages in %s", ErrFeedbackFull, feedback, FeedbackCapWindow)
+		if err := linkCapsLocked(ctx, tx, linkID, kind, len(data)); err != nil {
+			return Response{}, err
 		}
-	} else if all >= MaxResponsesPerLink {
-		return Response{}, fmt.Errorf("%w: %s recorded %d responses, the most one link may", ErrTooMany, who, all)
-	}
-	if kind == KindUpload && files >= MaxUploadsPerLink {
-		return Response{}, fmt.Errorf("%w: %s recorded %d files, the most one link may", ErrTooMany, who, files)
-	}
-	if kind == KindSubmit && stored+int64(len(data)) > MaxResponseBytesPerLink {
-		return Response{}, fmt.Errorf("%w: %s stored %d KiB of responses; this one would pass the %s one link may hold", ErrLinkDataFull, who, stored>>10, CapWords(MaxResponseBytesPerLink))
 	}
 	out, err := scanResponse(tx.QueryRow(ctx, `INSERT INTO page_responses (owner_id, page_id, link_id, by_owner, version, component, kind, data, upload_public_id)
 		VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+responseCols, page, link, byOwner, v, component, string(kind), data, uploadID, owner))
@@ -1314,6 +1289,41 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 	}
 	_, err = tx.Exec(ctx, `UPDATE pages SET updated_at = now() WHERE id = $1`, page)
 	return out, err
+}
+
+// linkCapsLocked refuses a response of kind (dataLen bytes of data) that would
+// take link linkID past one of its caps, counted over that link's rows under
+// its row lock (AddResponse): MaxResponsesPerLink, MaxUploadsPerLink,
+// MaxResponseBytesPerLink, and MaxFeedbackPerLink in FeedbackCapWindow.
+//
+// 🔴 FEEDBACK HAS ITS OWN BUDGET (MaxFeedbackPerLink), and is not counted
+// against the form's (MaxResponsesPerLink): a viewer's messages from the
+// Feedback pill never use up the room a page's own form has. The bytes a
+// link's submits hold (their data as JSON text) are capped too
+// (MaxResponseBytesPerLink): a review's Save may be 1216 KiB.
+func linkCapsLocked(ctx context.Context, tx pgx.Tx, linkID int64, kind ResponseKind, dataLen int) error {
+	var all, files, feedback int
+	var stored int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind <> 'feedback'), count(*) FILTER (WHERE kind = 'upload'),
+		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)),
+		coalesce(sum(octet_length(data::text)) FILTER (WHERE kind = 'submit'), 0) FROM page_responses WHERE link_id = $1`,
+		linkID, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback, &stored); err != nil {
+		return err
+	}
+	if kind == KindFeedback {
+		if feedback >= MaxFeedbackPerLink {
+			return fmt.Errorf("%w: %d feedback messages in %s", ErrFeedbackFull, feedback, FeedbackCapWindow)
+		}
+	} else if all >= MaxResponsesPerLink {
+		return fmt.Errorf("%w: this link has recorded %d responses, the most one link may", ErrTooMany, all)
+	}
+	if kind == KindUpload && files >= MaxUploadsPerLink {
+		return fmt.Errorf("%w: this link has recorded %d files, the most one link may", ErrTooMany, files)
+	}
+	if kind == KindSubmit && stored+int64(dataLen) > MaxResponseBytesPerLink {
+		return fmt.Errorf("%w: this link has stored %d KiB of responses; this one would pass the %s one link may hold", ErrLinkDataFull, stored>>10, CapWords(MaxResponseBytesPerLink))
+	}
+	return nil
 }
 
 // Responses reads a page's responses after an id.

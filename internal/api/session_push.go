@@ -396,7 +396,7 @@ func (s *Server) episodeNotification(octx context.Context, ep sessionstate.Episo
 		verb = " needs you"
 	}
 	n := RouterNotification{Type: attentionNotificationType, ID: key, Title: who + verb, Body: episodeBody(ep.State, idle),
-		Tag: attentionTag(key), Data: map[string]string{"url": attentionOpenURL(key)}, TitleKeep: keep}
+		Tag: attentionTag(key), Data: map[string]string{"url": attentionOpenURL(key)}, TitleKeep: keep, pushKind: push.KindSession}
 	// "Start notification titles with the tmux name": the codename before the
 	// HUMAN name, never before notifyName's decorated who (goNotify decides).
 	n.CodenameTitle, n.CodenameKeep = codenameTitle(human, verb, at)

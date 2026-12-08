@@ -532,7 +532,7 @@ func (s *Server) handlePluginAutostart(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, pluginsPath, http.StatusSeeOther)
 		return
 	}
-	if !stepup.Fresh(ctx, s.stepUpNow()) {
+	if !stepup.Admit(ctx, s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderPluginsPage(w, r, http.StatusForbidden, "", "Turning on auto-start needs a recent sign-in. Confirm it's you, then turn it on again.")

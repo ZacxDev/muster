@@ -215,6 +215,13 @@ const (
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
+	// An ask's headline summary (internal/suggest headline.go, internal/api
+	// ask_headline.go): "off" is the kill switch — no summary is asked for,
+	// and an ask with no headline shows its question's first sentence. The
+	// model is MUSTER_ASK_HEADLINE_MODEL (suggest.DefaultHeadlineModel when
+	// unset), spelled as OpenRouter's model list names it.
+	envAskHeadlines     = "MUSTER_ASK_HEADLINES"
+	envAskHeadlineModel = "MUSTER_ASK_HEADLINE_MODEL"
 	// The Idle section (internal/ui/idle_section.go): how long an entry must
 	// have had no activity to be drawn in the sidebar's collapsed "Idle" group. Days ("14d") or a Go duration, 14d when unset, "0"/"off" turns it
 	// off, refused outside 1h–365d otherwise.
@@ -352,9 +359,15 @@ const (
 	// unknown entry still refuses to boot.
 	envChiefSessionRuntimes = "MUSTER_CHIEF_SESSION_RUNTIMES"
 	// How long a sign-in stays fresh enough to TYPE into a mirrored session
-	// (internal/stepup): a Go duration, 30m when unset, refused outside
-	// 1m–24h. Freshness is per browser session, never per user.
+	// (internal/stepup): a Go duration, 1h when unset, refused outside
+	// 1m–24h. It slides: every step-up action that succeeds resets it.
+	// Freshness is per browser session, never per user.
 	envStepUpWindow = "MUSTER_STEPUP_WINDOW"
+	// The hard cap on the sliding step-up window (internal/stepup MaxAge): how
+	// long after a sign-in or confirm a step-up action can still be fresh,
+	// however busy the session. A Go duration, 12h when unset (or the window,
+	// if that is longer), refused outside 1m–168h or below the window.
+	envStepUpMaxAge = "MUSTER_STEPUP_MAX_AGE"
 	// How often every live socket and event stream a page holds sends a
 	// heartbeat (internal/ui/live.go): a Go duration, 15s when unset, refused
 	// outside 250ms–5m. A page replaces a stream silent for about two of them.
@@ -535,6 +548,9 @@ const (
 	envChiefSessionsKey        = "MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY"
 	envChiefSessionsDailyUSD   = "MUSTER_CHIEF_SESSIONS_DAILY_USD"
 	envChiefSessionsSessionUSD = "MUSTER_CHIEF_SESSIONS_SESSION_USD"
+	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
+	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
+	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"
@@ -955,6 +971,11 @@ type config struct {
 	UsagePingDeploy string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
+	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
+	// made. AskHeadlineModel is MUSTER_ASK_HEADLINE_MODEL
+	// (suggest.DefaultHeadlineModel unset).
+	AskHeadlinesOff  bool
+	AskHeadlineModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
 	// when unset; 0 = no Idle section). AgentsIdleAfterRaw is the value as
 	// set ("" unset), for the banner.
@@ -1087,6 +1108,10 @@ type config struct {
 	// StepUpWindow is internal/stepup's freshness window (MUSTER_STEPUP_WINDOW;
 	// stepup.DefaultWindow when unset). loadConfig refuses an out-of-bounds one.
 	StepUpWindow time.Duration
+	// StepUpMaxAge is the sliding window's hard cap (MUSTER_STEPUP_MAX_AGE; 0
+	// when unset: stepup.MaxAge's default). loadConfig refuses one out of
+	// bounds or shorter than the window.
+	StepUpMaxAge time.Duration
 	// LiveHeartbeat is MUSTER_LIVE_HEARTBEAT (0 when unset: ui's default).
 	// loadConfig refuses an out-of-bounds one.
 	LiveHeartbeat time.Duration
@@ -2068,6 +2093,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("invalid %s: %w", envStepUpWindow, err)
 	}
 	c.StepUpWindow = w
+	ma, err := stepup.ParseMaxAge(getenv(envStepUpMaxAge), w)
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %s: %w", envStepUpMaxAge, err)
+	}
+	c.StepUpMaxAge = ma
 	hb, err := ui.ParseLiveHeartbeat(strings.TrimSpace(getenv(envLiveHeartbeat)))
 	if err != nil {
 		return config{}, fmt.Errorf("invalid %s: %w", envLiveHeartbeat, err)
@@ -2158,6 +2188,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off (the kill switch) or on", envSuggest, v)
 	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv(envAskHeadlines))); v {
+	case "", "on", "1", "true":
+	case "off", "0", "false":
+		c.AskHeadlinesOff = true
+	default:
+		return config{}, fmt.Errorf("invalid %s %q: want off or on", envAskHeadlines, v)
+	}
 	switch v := strings.ToLower(strings.TrimSpace(getenv(envCharterSummary))); v {
 	case "", "on", "1", "true":
 	case "off", "0", "false":
@@ -2184,6 +2221,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.SuggestModel = strings.TrimSpace(getenv(envSuggestModel))
 	if c.SuggestModel == "" {
 		c.SuggestModel = suggest.DefaultModel
+	}
+	c.AskHeadlineModel = strings.TrimSpace(getenv(envAskHeadlineModel))
+	if c.AskHeadlineModel == "" {
+		c.AskHeadlineModel = suggest.DefaultHeadlineModel
 	}
 	// 🔴 A ROUTE MUST OUTLAST ITS OWN PASTE. A routed message is pasted only
 	// once the window has been idle for MUSTER_SEND_QUEUE_IDLE, so a deadline

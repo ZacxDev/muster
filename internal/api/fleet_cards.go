@@ -86,7 +86,7 @@ func (s *Server) fleetCardGate(w http.ResponseWriter, r *http.Request, send bool
 		http.Error(w, why, http.StatusForbidden)
 		return false
 	}
-	if send && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if send && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		refuseStale(w)
 		return false
 	}

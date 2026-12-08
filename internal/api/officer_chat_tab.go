@@ -97,6 +97,9 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		`" hx-swap="innerHTML" data-officer-chat-log="` + src + `">`)
 	b.WriteString(s.officerChatLogHTML(r.Context(), sc, v, o))
 	b.WriteString(`</div>`)
+	// The messages' time labels, kept current in the reader's own zone, and
+	// a tap's date and time (ui chat_time.go): this is a chat view too.
+	b.WriteString(ui.ChatTimeScriptHTML())
 	name := ui.OfficerPlainName(v.Name, v.ID)
 	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/chat") + `" class="flex flex-col gap-2" data-chat-form>` + sc.ownerField() + `
 <label for="officer-chat-message" class="sr-only">Message to ` + esc(name) + `</label>

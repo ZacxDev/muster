@@ -696,7 +696,7 @@ func (s *Server) fleetDeliver(ctx context.Context, a fleet.Action, body string, 
 			// 🔴 THE OWNER'S OWN TEXT: a person's row, gated as one — the
 			// sign-in of the request that sent it (the caller checked it is
 			// fresh), no origin, editable and retryable like any other.
-			it.StepUpAt, _ = stepup.AuthTime(ctx)
+			it.StepUpAt, _ = stepup.GateStamp(ctx, s.stepUpNow())
 		} else {
 			// 🔴 A FLEET ROW: its origin gates it (sendQueueFleetGate), with
 			// a server-stamped sign-in time; never edited, never retried.
@@ -1447,7 +1447,7 @@ func fleetPushNotification(n int, newest fleet.Action) RouterNotification {
 		title = strconv.Itoa(n) + " proposals waiting"
 	}
 	return RouterNotification{Type: attentionNotificationType, ID: fleetPushTag, Title: title,
-		Body: fleetPushBody(n, newest), Tag: fleetPushTag, Data: map[string]string{"url": ui.FleetProposalsURL(newest.ID)}}
+		Body: fleetPushBody(n, newest), Tag: fleetPushTag, Data: map[string]string{"url": ui.FleetProposalsURL(newest.ID)}, pushKind: push.KindFleet}
 }
 
 // fleetPushGeneric is the push's body when the newest proposal could not be

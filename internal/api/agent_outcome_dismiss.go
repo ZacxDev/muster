@@ -34,7 +34,7 @@ import (
 //     passes: chief_usage.go finish). Decided by timestamps, never by the
 //     reason's text;
 //   - the owner's ×: POST /agents/{id}/outcome/dismiss hides THAT failure
-//     (agentoutcome.Store.Dismiss, migration 0220) — persisted, keyed to the
+//     (agentoutcome.Store.Dismiss, migration 0222) — persisted, keyed to the
 //     failure: the next failed turn shows a notice again.
 // ---------------------------------------------------------------------------
 

@@ -203,7 +203,8 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   const askItem = page.locator(`#ask-${id}`);
   await expect(askItem).toBeVisible();
   await expect(askItem.locator('[data-attention-text]')).toHaveText('Deploy the importer to production now?');
-  await expect(askItem.locator('[data-attention-source]')).toHaveText(agentName);
+  // The card's sender line: its push's own title (internal/api ask_headline.go).
+  await expect(askItem.locator('[data-ask-sender]')).toHaveText(`${agentName} asks`);
   const session = page.locator('[data-attention-item][data-kind="session"]');
   await expect(session).toHaveCount(1);
   await expect(session.locator('[data-attention-source]')).toContainText(host);

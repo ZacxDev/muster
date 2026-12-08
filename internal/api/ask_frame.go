@@ -69,7 +69,7 @@ var askFrameOrder = []string{askPartWho, askPartSource, askPartHeadline, askPart
 var askFrameMarkers = map[string][]string{
 	askPartWho:      {"data-attention-title", "data-ask-source"},
 	askPartSource:   {`data-ask-part="source"`},
-	askPartHeadline: {"data-attention-text", "data-ask-question", "data-stepup-title"},
+	askPartHeadline: {"data-ask-headline=", "data-attention-text", "data-ask-question", "data-stepup-title"},
 	askPartWhy:      {"data-asks-context", "data-stepup-why"},
 	askPartRefs:     {`data-ask-part="refs"`},
 	askPartAnswer:   {"data-attention-answer", "data-asks-stepup-row"},

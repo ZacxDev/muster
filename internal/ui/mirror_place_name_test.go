@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionname"
 )
 
@@ -86,7 +87,7 @@ func TestAChiefChatSessionCardsInfoSheetIsHeadedByItsName(t *testing.T) {
 // TestAPlaceSheetWithNoNameIsHeadedWhereItRuns: a surface that has no name for
 // the session keeps the generic heading (an invariant guard for the "" arm).
 func TestAPlaceSheetWithNoNameIsHeadedWhereItRuns(t *testing.T) {
-	if got := SessionPlaceSheet("p", "", "h", "tmux a:1 @ h").Heading; got != "Where it runs" {
+	if got := SessionPlaceSheet("p", "", mirror.Place{Host: "h"}, "tmux a:1 @ h").Heading; got != "Where it runs" {
 		t.Errorf("heading %q; want %q", got, "Where it runs")
 	}
 }

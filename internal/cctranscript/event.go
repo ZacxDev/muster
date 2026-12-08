@@ -118,6 +118,11 @@ type Event struct {
 	// verify" (an ask, never a nudge). Set on prompts only, so an events batch
 	// grows by one small number per prompt.
 	PromptAt int64 `json:"promptAt,omitempty"`
+	// TextAt is a reply TEXT's timestamp (its record's, Unix ms), 0 when the
+	// record has none: the time label under the reply's bubble (internal/ui
+	// chat_time.go; a prompt's is PromptAt). Backward-compatible both ways, as
+	// PromptAt is: an older host sends none and its replies draw no time.
+	TextAt int64 `json:"textAt,omitempty"`
 	// Usage is the context an assistant turn used (usage.go), on the FIRST
 	// event its record contributes; nil on every other event, and from a host
 	// that predates it.
@@ -242,7 +247,7 @@ func Events(r Record) []Event {
 			switch b.Type {
 			case "text":
 				if strings.TrimSpace(b.Text) != "" {
-					out = append(out, Event{Kind: KindText, Text: Cap(b.Text, MaxText)})
+					out = append(out, Event{Kind: KindText, Text: Cap(b.Text, MaxText), TextAt: r.Time()})
 				}
 			case "tool_use":
 				ev := Event{Kind: KindToolCall, ToolID: b.ID, Tool: b.Name,

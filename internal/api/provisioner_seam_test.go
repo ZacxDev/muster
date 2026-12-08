@@ -175,6 +175,10 @@ var provisionerDeps = []provisionerDep{
 			// A side chat continued in a new session (chief_continue.go
 			// continueSession): two chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/{sid}/continue",
+			// Continue on OpenRouter, and back (chief_limit.go
+			// carryConversation): a chief turn, runUserTurn → chatTurn.
+			"POST /agents/{id}/sessions/{sid}/fallback",
+			"POST /agents/{id}/sessions/{sid}/switch-back",
 		},
 		callers: []string{
 			"(*Server).chatTurn",         // Chat for a team's gateway agent (teamGatewayToolless); reached from every chat door, as runTurnWithTools is

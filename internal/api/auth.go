@@ -302,7 +302,14 @@ func (s *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
 			if at, ok := sess.SignedInAt(); ok {
 				r = r.WithContext(stepup.WithAuthTime(r.Context(), at))
 			}
-			s.admit(w, r, next, s.principalFor(r.Context(), s.sessionUserID(r), authz.ViaSession))
+			// The sliding window's record is this cookie's (stepup_slide.go).
+			var key string
+			if ck, err := r.Cookie(s.auth.cookieName(sessionCookieName)); err == nil {
+				key = stepUpCookieKey(ck.Value)
+			}
+			s.withStepUpSlide(w, r, key, func(w http.ResponseWriter, r *http.Request) {
+				s.admit(w, r, next, s.principalFor(r.Context(), s.sessionUserID(r), authz.ViaSession))
+			})
 			return
 		}
 		s.refuseUnauthenticated(w, r)

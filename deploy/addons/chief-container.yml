@@ -58,7 +58,7 @@ services:
   # 1000 the agent's), the instructions volume's included: it is mounted on
   # files/etc/claude-code.
   chief-init:
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.345.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.349.0}
     user: "0:0"
     entrypoint:
       - sh
@@ -74,7 +74,7 @@ services:
     restart: "no"
 
   chief:
-    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.345.0}
+    image: ${CHIEF_IMAGE:-ghcr.io/zacxdev/claude-code-agent}:${MUSTER_VERSION:-0.349.0}
     restart: unless-stopped
     depends_on:
       chief-init:

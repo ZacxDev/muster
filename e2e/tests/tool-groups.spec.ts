@@ -77,6 +77,8 @@ const shapeJS = (root: Element) => {
   for (const c of Array.from(root.children)) {
     const el = c as HTMLElement;
     if (el.hidden || el.id === 'chat-working' || el.id === 'chat-provisioning' || el.classList.contains('hidden')) continue;
+    // A message's time label (chat_time.go) is its message's, not a row.
+    if (el.hasAttribute('data-chat-time')) continue;
     if (el.hasAttribute('data-tool-row')) out.push('R:' + target(el));
     else if (el.hasAttribute('data-tool-group')) {
       const body = el.querySelector(':scope > [data-tool-group-body]')!;

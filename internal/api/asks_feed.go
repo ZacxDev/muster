@@ -210,8 +210,14 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	b.WriteString(`<li id="` + esc(it.Key) + `" class="` + ui.AsksFeedCardClass + `" data-attention-item data-kind="` + esc(it.Kind) +
 		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" tabindex="-1">
 `)
-	// THE HEAD: badge, who, how long — one toggle.
+	// THE HEAD: badge, who, how long — one toggle. An ask leads with its
+	// SENDER LINE (ask_headline.go): its push's own title, bold and wrapping,
+	// with its kind's icon; how long and where under it.
+	plain := askHeadlined(it)
 	who := attentionHeadLines(it, now)
+	if plain {
+		who = askSenderHeadHTML(it, askSenderOf(it), now)
+	}
 	text := askTextHTML(it.Text)
 	if it.upstreamText {
 		text = ui.AskTextUpstreamHTML(it.Text)
@@ -232,6 +238,13 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// THE MORE REGION's content, drawn below — known now, so the toggle names
 	// it only when there is one (no empty region, no dangling aria-controls).
 	var m strings.Builder
+	// An ask's FULL QUESTION is the more region's first part — what the
+	// card's expand reveals — when it says more than the headline
+	// (askHasMore).
+	readMore := plain && askHasMore(it)
+	if readMore {
+		m.WriteString(`<div class="` + ui.AskFullQuestionClass + `" data-ask-full-question data-attention-text>` + text + `</div>`)
+	}
 	if it.Detail != "" && textplain.Title(it.Focus) != "" || it.Detail != "" && it.Kind == attentionKindAsk {
 		// The second line the context slot did not draw.
 		m.WriteString(`<p class="break-words text-sm text-fg2"><span data-attention-detail>` + itemDetailHTML(it) + `</span></p>`)
@@ -291,8 +304,20 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		info = ""
 	}
 	b.WriteString(askSourceRowHTML(sources, ""))
-	// THE QUESTION (what a waiting session waits on: its pending call).
-	b.WriteString(askCardQuestionHTML(it, text))
+	// THE QUESTION (what a waiting session waits on: its pending call). An
+	// ask draws its HEADLINE instead, then the more region — the full
+	// question first — right under it: the card's OWN expand (its chevron, a
+	// tap on Enter) is its "Read more" (operator decision: "on the list the
+	// existing expand"), so the full question opens where the headline is and
+	// the card gains no row (the phone's fold, e2e asks-feed).
+	if plain {
+		b.WriteString(askHeadlineHTML(it, ui.AskHeadlineClass) + "\n")
+		if m.Len() > 0 {
+			b.WriteString(askCardMoreHTML(more, m.String()))
+		}
+	} else {
+		b.WriteString(askCardQuestionHTML(it, text))
+	}
 	b.WriteString(asksCardContextRow(inner, info))
 	b.WriteString(asksCardMediaSlot(it))
 	// THE REFERENCE CARDS (ask_refs.go): what the ask names, as it is now.
@@ -370,9 +395,8 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// (Its old first line, "Waiting since <UTC>", said the head's age again.)
 	// The card's error slot is not drawn here: the feed's script adds it when
 	// a post is refused (ui asks_card.go errorSlot).
-	if m.Len() > 0 {
-		b.WriteString(`<div id="` + esc(more) + `" class="` + ui.AsksCardMoreClass + `" data-asks-card-more><div class="` + ui.AsksCardMoreInnerClass + `">` + m.String() + `</div></div>
-`)
+	if m.Len() > 0 && !plain {
+		b.WriteString(askCardMoreHTML(more, m.String()))
 	}
 	footDismiss := dismiss
 	if inRow {
@@ -388,6 +412,29 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	}
 	b.WriteString("</li>\n")
 	return b.String()
+}
+
+// askCardMoreHTML is a card's more region (id), holding inner: shown only
+// expanded (the feed's script, input.css .asks-more).
+func askCardMoreHTML(id, inner string) string {
+	return `<div id="` + html.EscapeString(id) + `" class="` + ui.AsksCardMoreClass + `" data-asks-card-more><div class="` + ui.AsksCardMoreInnerClass + `">` + inner + `</div></div>
+`
+}
+
+// askHeadlined reports whether item it is drawn with a sender line and a
+// headline (ask_headline.go): an attention ask, but never a step-up card or a
+// scheduled job's notice, which draw their own cards.
+func askHeadlined(it attentionItem) bool {
+	return it.Kind == attentionKindAsk && it.stepUp == nil && it.hostJob == nil && it.openCode == nil
+}
+
+// askSenderOf is ask it's sender line as its card draws it: the one the page
+// read for its reader (withAskSenders), else askSenderTitle's default.
+func askSenderOf(it attentionItem) string {
+	if it.sender != "" {
+		return it.sender
+	}
+	return askSenderTitle(it, false, "")
 }
 
 // askCardQuestionHTML is THE body of an ask's card — what it asks, or what a

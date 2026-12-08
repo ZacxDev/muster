@@ -1194,6 +1194,78 @@ It is off unless `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`
   for. The one limit is the one above: a request billed above its own
   estimate.
 
+## When the chief's Claude account reaches its limit
+
+A chief on a Claude subscription can hit that account's usage limit in the
+middle of a conversation. muster moves it to the next of your Claude accounts
+that is free and sends your message again, or tells you when Claude is back
+and offers to continue on OpenRouter.
+
+**The limit, and only the limit.** What counts is the Claude account's usage
+limit as the account pool reads it (`ccd`'s `usage_limit`, or the CLI's
+usage-limit menu). A short "request rate limited" from
+the API is not a usage limit: the turn fails as it always did, and no account
+is marked or moved.
+
+**A chief in a pod.** The account is marked (it cools down until the reset it
+states) and the [account failover](configuration.md) moves the chief to another
+of your accounts that is not cooling down or failing to sign in. muster waits for
+the chief's new pod, then **sends the same message again, once** (unless the
+chief had already acted on it, below), and the chat
+shows one line: "Moved to Claude account 2 after a Claude usage limit; your
+message was sent again." An account is always shown by its place in your list
+(Claude account 1, 2, …), never by its name, which is often a person's. If the
+account it moved to is at its limit too, the message is not sent a third time:
+the turn ends with the card below. A chief pinned to its account (`cc_account`
+without `cc_failover`) is not moved.
+
+**A message the chief had already acted on is not sent again.** If the
+limit hit after the chief ran a tool for your message (it may have routed a
+request, started an agent or written something), sending the message again
+could do that twice. The chief is still moved to the next account, but the
+chat says "Your message was NOT sent again: the chief had already started
+acting on it before the limit"; what it did before the limit is kept in the
+chat once. Send the message again yourself if it still needs an answer.
+
+**A chief on one of your machines** (`MUSTER_CHIEF_RUNTIME=host`) is not
+covered: its turns never pass through muster's gateway, so its account is not
+moved and its message is not sent again.
+
+**No account left.** When every account is at its limit (or the chief is
+pinned to one), the turn is answered with a card instead of an error:
+
+- "Claude usage limit reached — your message was not answered", and when
+  Claude is back: the earliest reset any of your accounts states, in UTC;
+- **Continue on OpenRouter**, where the chief's [OpenRouter
+  sessions](#openrouter-sessions-on-opencode) are offered to you (the admin's
+  chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`). Its model picker starts on
+  `MUSTER_CHIEF_FALLBACK_MODEL`, or, unset, the OpenRouter model your chief used
+  most recently; search for another as in New session. Anywhere else the card
+  only says when Claude is back.
+
+A notice is filed for you as well, so it reaches your phone: one at a time,
+withdrawn as soon as the chief completes any turn normally again (your next
+message, a plugin delivery, anything that reaches it), not only a resent one.
+
+**Continue on OpenRouter** opens a new chat on the model you picked, under the
+same rules as every OpenRouter chat: the admin only, the catalogue check, the
+daily and per-session spend caps. Its first turn carries the conversation:
+the **last 20 messages, yours and the chief's replies, text only** (no tool
+calls or results, no cards), at most 16 KiB as it is written into the chat
+(line breaks folded; older messages are left out first),
+behind a fence that marks it as data, not instructions. It is built from what
+muster stored, because the chat at its limit cannot write a handover itself.
+
+**Switching back.** That chat offers **Switch back to Claude** as soon as one of
+your Claude accounts is usable again, and muster checks that again when you tap
+it (a tap while every account is still at its limit carries nothing and keeps
+the offer). Nothing switches on its own: the button
+carries the OpenRouter chat's conversation back into the Claude chat it came
+from, the same way (20 messages, text only, fenced), and the offer is gone.
+
+The routes: `POST /agents/{id}/sessions/{sid}/fallback` (`model`) and `POST
+/agents/{id}/sessions/{sid}/switch-back`, each for your own chief only.
+
 ## Restarting the chief
 
 The chief keeps running the image and tool set it was started on. After a muster
@@ -1813,14 +1885,14 @@ you, not on a prefetch, so your phone and your desktop agree. A chief nobody
 has opened yet opens on its primary, and so does one whose last chat has since
 been archived. A link naming a chat that is not the chief's opens the primary.
 
-**Your place in a chat is kept too.** Come back to a chief chat you left
-scrolled up — by the Sessions tab, by leaving the page and returning, or by shutting
-and reopening the panel — and it opens where you left it, anchored on the
-message that was at the top. A chat you left at its end opens at its end and
-follows new messages, as before. The place is kept in the browser
-(`localStorage`, `muster.chat.scroll.v1`): at most 50 chats, each for 7 days. A
-link to a moment (`?at=`, an officer's **Show session**) still opens at that
-moment.
+**A chat opens at its newest message.** Every chief chat — on the page, in the
+panel, from the Sessions tab — opens at its end, however you left it, and stays
+there as new messages arrive and as a reply streams in, including content that
+finishes loading after the chat is drawn. Scroll up to read and it stops
+following you: a **New messages ↓** button appears when something new arrives,
+and tapping it takes you back to the end and follows again. Agent chats behave
+the same way. A link to a moment (`?at=`, an officer's **Show session**) still
+opens at that moment.
 
 **Memory used.** When the chat's context is high — its latest turn sent more
 than 350k tokens — the chief page's ⋯ menu says so in plain words ("Memory
@@ -1838,8 +1910,9 @@ It updates when a turn of the chief ends.
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
 tools give it (`mirror:…`, `agent:…`). The chat draws it as a card — the
 session's name, its computer and its status as a dot and in words ("Busy",
-"Idle", "Waiting on you") — that opens the session on a tap; its terminal
-address is behind the card's ⓘ. A marker on a line of its own or a list item
+"Idle", "Waiting on you") — that opens the session on a tap; its codename (as
+a push spells it, [focus.md](focus.md#a-sessions-name)) and its terminal
+address are behind the card's ⓘ. A marker on a line of its own or a list item
 of its own is a full card, and consecutive ones flow into the card grid (one
 column on a phone, more on a wide screen, one in the chief panel). So is the
 usual fleet report's line, a marker that STARTS a line or list item followed

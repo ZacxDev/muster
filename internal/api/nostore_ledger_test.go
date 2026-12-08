@@ -60,6 +60,8 @@ var noStoreWriters = map[string]string{
 var noStoreLiterals = map[string]string{
 	"noStore":                   "the helper itself",
 	"writeDocumentHeaders":      "the header set of both document writers",
+	"handlePushAnswer":          "an ask answered from its notification's button: the state the worker shows",
+	"handlePushStaleTags":       "which of a worker's notifications are about settled items: read at each sweep",
 	"handleAppAlive":            "an app tab's alive poll: whether the plugin is live now",
 	"handlePluginTaskMedia":     "a task's file served to a draft's plugin: muster re-checks it on every read, so a copy is never reused",
 	"handlePaletteFind":         "the command palette's search: the caller's asks and pages by title",

@@ -185,7 +185,7 @@ services:
   muster:
     # MUSTER_IMAGE exists so a locally built image can be tested with this
     # exact file; leave it unset to run the published release.
-    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.345.0}
+    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.349.0}
     restart: unless-stopped
     depends_on:
       # The secrets directory is muster's (see secrets-owner).
@@ -317,6 +317,8 @@ services:
       MUSTER_AGENT_OPENROUTER_KEY: ${MUSTER_AGENT_OPENROUTER_KEY:-}
       MUSTER_SUGGEST: ${MUSTER_SUGGEST:-}
       MUSTER_SUGGEST_MODEL: ${MUSTER_SUGGEST_MODEL:-}
+      MUSTER_ASK_HEADLINES: ${MUSTER_ASK_HEADLINES:-}
+      MUSTER_ASK_HEADLINE_MODEL: ${MUSTER_ASK_HEADLINE_MODEL:-}
       MUSTER_CHARTER_SUMMARY: ${MUSTER_CHARTER_SUMMARY:-}
       MUSTER_FOCUS_INTERVAL: ${MUSTER_FOCUS_INTERVAL:-}
       MUSTER_FOCUS_RETENTION: ${MUSTER_FOCUS_RETENTION:-}
@@ -438,6 +440,7 @@ services:
       # Tuning and the rest (docs/features.md#other-settings).
       MUSTER_SERVICE_TOKEN: ${MUSTER_SERVICE_TOKEN:-}
       MUSTER_STEPUP_WINDOW: ${MUSTER_STEPUP_WINDOW:-}
+      MUSTER_STEPUP_MAX_AGE: ${MUSTER_STEPUP_MAX_AGE:-}
       MUSTER_LIVE_HEARTBEAT: ${MUSTER_LIVE_HEARTBEAT:-}
       MUSTER_SEND_QUEUE_IDLE: ${MUSTER_SEND_QUEUE_IDLE:-}
       MUSTER_TASK_REAP_AFTER: ${MUSTER_TASK_REAP_AFTER:-}
@@ -484,7 +487,7 @@ services:
   # --- dictation, GPU (profile stt-cohere) ----------------------------------
   stt-cohere:
     profiles: ["stt-cohere"]
-    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.345.0}
+    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.349.0}
     restart: unless-stopped
     environment:
       # muster's MUSTER_STT_TOKEN is this server's bearer: one value, both sides.

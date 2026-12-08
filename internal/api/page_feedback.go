@@ -27,8 +27,9 @@ import (
 //
 //   - refused (429) past pageFeedbackLimit messages per pageLimitWindow from
 //     one VIEWER of a link (the link and their client address, clientIP: the
-//     trusted-proxy rule), or from the owner on one page, and past
-//     pageFeedbackLinkLimit from all of a link's viewers together; refused
+//     trusted-proxy rule), past pageFeedbackLinkLimit from all of a link's
+//     viewers together, and past pageFeedbackOwnerLimit from the owner on
+//     one page; refused
 //     (409) past pages.MaxFeedbackPerLink messages through one link in the
 //     last pages.FeedbackCapWindow (a budget of its own, so feedback never
 //     uses up the page form's responses, and rolling, so one viewer cannot
@@ -53,14 +54,21 @@ import (
 // owner's session is reachable is not a stranger's to learn.
 // ---------------------------------------------------------------------------
 
-// pageFeedbackLimit is how many feedback messages one responder (a link, or
-// the owner on one page) may send per pageLimitWindow (a minute): a burst of
-// that many, then 429 until the window turns. A var so a test can lower it.
-var pageFeedbackLimit = 5
+// pageFeedbackLimit is how many feedback messages one VIEWER of a link (the
+// link and their client address) may send per pageLimitWindow (a minute): a
+// burst of that many, then 429 until the window turns. Below the link's own
+// ceiling (pageFeedbackLinkLimit), so one viewer cannot spend a shared link's
+// whole minute. A var so a test can change it.
+var pageFeedbackLimit = 30
 
 // pageFeedbackLinkLimit is how many feedback messages ALL of one link's
-// viewers together may send per pageLimitWindow. A var so a test can lower it.
-var pageFeedbackLinkLimit = 30
+// viewers together may send per pageLimitWindow. A var so a test can change it.
+var pageFeedbackLinkLimit = 300
+
+// pageFeedbackOwnerLimit is how many feedback messages the page's OWNER may
+// send from their own view of one page per pageLimitWindow: their own key,
+// the same 300 as their submits. A var so a test can change it.
+var pageFeedbackOwnerLimit = 300
 
 // pageFeedbackAllowed takes one message from p's rate limits: the owner's per
 // page; a link viewer's per (link, client address) and then the link's own
@@ -68,7 +76,7 @@ var pageFeedbackLinkLimit = 30
 func (s *Server) pageFeedbackAllowed(r *http.Request, p pageResponder) bool {
 	now := s.now()
 	if p.owner {
-		return s.pageState.feedback.take(p.rateKey(), now, pageLimitWindow, pageFeedbackLimit)
+		return s.pageState.feedback.take(p.rateKey(), now, pageLimitWindow, pageFeedbackOwnerLimit)
 	}
 	return s.pageState.feedback.take("viewer-"+p.rateKey()+"-"+clientIP(r), now, pageLimitWindow, pageFeedbackLimit) &&
 		s.pageState.feedback.take("link-"+p.rateKey(), now, pageLimitWindow, pageFeedbackLinkLimit)

@@ -20,9 +20,9 @@ import (
 // nothing; any other type shows Title/Body and opens Data["url"] on a tap.
 //
 // Ask is the NATIVE device's extra for an attention ask (its id, the asker's
-// options and the suggested replies), carried in payload v2 only: the browser
-// worker has no chips to draw (and keeps `actions: []`), so it is never in the
-// browser's JSON.
+// options and the suggested replies), carried in payload v2 only, so it is
+// never in the browser's JSON: a browser's buttons are WebActions (kinds.go),
+// at most two option buttons for an ask answerable in place, else Open.
 type Payload struct {
 	Type  string            `json:"type"`
 	ID    string            `json:"id,omitempty"`
@@ -65,6 +65,28 @@ type Payload struct {
 	// what the Android app reads (setOnlyAlertOnce, and setSilent when
 	// nothing is showing under the tag) — Silent alone is no field it knows.
 	Silent bool `json:"silent,omitempty"`
+	// Kind, Badge and WebActions are what the notification looks like and
+	// which buttons it carries in a browser: its kind, its kind's badge and
+	// buttons from the one table (kinds.go Kinds, through WebPresentation).
+	// BROWSER ONLY: payload v2 carries its own `actions` (Actions, the signed
+	// ones), and the Android app draws its own icons.
+	Kind       Kind        `json:"kind,omitempty"`
+	Badge      string      `json:"badge,omitempty"`
+	WebActions []WebAction `json:"actions,omitempty"`
+}
+
+// browserBody is p as a browser's service worker receives it. A body that
+// would not fit one record (NativeMaxPlaintext: the browser push is padded to
+// the same record) drops its answer buttons for Open, which never costs the
+// notification itself — the same order as nativeBody's: the text outlives
+// every button.
+func browserBody(p Payload) ([]byte, error) {
+	b, err := json.Marshal(p)
+	if err != nil || len(b) <= NativeMaxPlaintext || len(p.WebActions) == 0 {
+		return b, err
+	}
+	p.WebActions = openOnly()
+	return json.Marshal(p)
 }
 
 // PayloadV2 is what a NATIVE device (KindAndroid) receives in place of
@@ -462,7 +484,7 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 	if len(devs) == 0 {
 		return rep
 	}
-	body, err := json.Marshal(p)
+	body, err := browserBody(p)
 	if err != nil {
 		s.logger.Printf("push: marshal payload tag=%s: %v", p.Tag, err)
 		return rep

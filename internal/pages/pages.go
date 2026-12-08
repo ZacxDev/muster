@@ -111,9 +111,12 @@ var (
 	// MaxOpenLinksPerPage bounds a page's pending and live links together.
 	MaxOpenLinksPerPage = 10
 	// MaxResponsesPerLink bounds what one link may record, uploads included.
+	// The link caps here (this, MaxResponseBytesPerLink, MaxUploadsPerLink)
+	// are a share link's only: the owner's own responses from their view
+	// count toward none and are stopped by none (insertResponse).
 	MaxResponsesPerLink = 1000
 	// MaxResponseBytesPerLink bounds the bytes one link's submits may hold in
-	// all (their data as JSON text), and so do the owner's own: 64 MiB. A
+	// all (their data as JSON text): 64 MiB. A
 	// review's Save may be MaxReviewSubmitBytes (1216 KiB), and
 	// MaxResponsesPerLink of those would be 1.2 GiB from one stranger's
 	// link; 64 MiB is 53 worst-case Saves, or thousands of real ones (a
@@ -166,8 +169,8 @@ var (
 	// ErrClosing is a new link asked of a page whose delete has begun
 	// (CloseLinks ran): it gets none — press Delete again to finish it.
 	ErrClosing = errors.New("pages: this page is being deleted; it takes no new link")
-	// ErrLinkDataFull is a submit that would take its link (or the owner's
-	// own view) past MaxResponseBytesPerLink of stored responses.
+	// ErrLinkDataFull is a submit that would take its link past
+	// MaxResponseBytesPerLink of stored responses.
 	ErrLinkDataFull = errors.New("pages: this link holds as much as it may")
 	// ErrResponseTooLarge is a response its stored form is too large to keep
 	// (the data column's CHECK), whatever its JSON text's size.

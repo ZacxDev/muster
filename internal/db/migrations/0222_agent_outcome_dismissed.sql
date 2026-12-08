@@ -1,4 +1,4 @@
--- muster 0220 — THE OWNER CAN DISMISS THEIR CHIEF'S FAILED-TURN NOTICE
+-- muster 0222 — THE OWNER CAN DISMISS THEIR CHIEF'S FAILED-TURN NOTICE
 -- (internal/agentoutcome store.go Dismiss; internal/api agent_outcome_dismiss.go;
 -- internal/ui agent_outcome.go).
 --
@@ -18,13 +18,13 @@
 -- an agent they can see, and the route checks the owner on top.
 --
 -- Inert without its code: an older image never reads or writes it. Idempotent
--- (IF NOT EXISTS). Must apply after its predecessor, 0219_api_token_approved_for (the
+-- (IF NOT EXISTS). Must apply after its predecessor, 0221_chief_limit_failover (the
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
 -- column, and a dismissed failure is simply shown again):
 --   ALTER TABLE public.agents DROP COLUMN IF EXISTS outcome_dismissed_at;
---   DELETE FROM schema_migrations WHERE version = 220;
+--   DELETE FROM schema_migrations WHERE version = 222;
 
 SET LOCAL lock_timeout = '3s';
 

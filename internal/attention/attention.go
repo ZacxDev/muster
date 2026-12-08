@@ -322,6 +322,13 @@ type Ask struct {
 	StepUp *StepUpCard `json:"-"`
 	// Refs are the ask's references (New.Refs, migration 0206), nil for none.
 	Refs []askref.Ref `json:"-"`
+	// Headline is the asker's own one-line headline (New.Headline, migration
+	// 0220), "" for none; HeadlineSummary muster's one-line summary of the
+	// question, made by a model when the asker gave none (SetHeadlineSummary),
+	// "" for none. Untrusted, and always shown marked as a summary
+	// (headline.go).
+	Headline        string `json:"headline,omitempty"`
+	HeadlineSummary string `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -421,6 +428,10 @@ type New struct {
 	// is about (migration 0206; internal/askref): pointers only, drawn as
 	// live cards of what they name NOW. Clean checks each (askref.CleanAll).
 	Refs []askref.Ref
+	// Headline is the asker's one-line headline (migration 0220; headline.go):
+	// Clean folds it to one line and cuts it to MaxHeadlineRunes. "" for none
+	// (muster then shows the question's first sentence, or its summary).
+	Headline string
 	// With is an audit row written in Create's OWN transaction, as the
 	// caller's principal, naming the new ask (Detail is called with its id):
 	// nil for none. Set ONLY by internal/api's agent_dispatch, for a held
@@ -443,6 +454,7 @@ func Clean(n New) (New, error) {
 		return n, err
 	}
 	n.Asker.Label = truncateRunes(strings.TrimSpace(n.Asker.Label), MaxLabelRunes)
+	n.Headline = CleanHeadline(n.Headline)
 	if n.StepUp != nil {
 		if !n.Asker.System || n.Notice {
 			return n, fmt.Errorf("%w: a step-up card is muster's own question", ErrInvalid)
@@ -652,6 +664,12 @@ type Store interface {
 	// suggested, or left with no suggestion once cleaned (CleanSuggestions);
 	// ErrNotFound for another owner's or a missing one.
 	SetSuggestions(ctx context.Context, id int64, suggestions []string) (a Ask, ok bool, err error)
+	// SetHeadlineSummary stores muster's one-line summary of the caller's ask
+	// id (migration 0220; headline.go) and returns the ask — ONLY while it is
+	// open, unexpired and has no headline of either kind: ok is false, with
+	// nothing written, otherwise; ErrNotFound for another owner's or a missing
+	// one.
+	SetHeadlineSummary(ctx context.Context, id int64, summary string) (a Ask, ok bool, err error)
 
 	// --- the answer's delivery (migration 0031) ---
 
@@ -746,7 +764,8 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(task_id, 0),
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
-	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs`
+	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
+	headline, headline_summary`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -757,7 +776,8 @@ func scan(row pgx.Row) (Ask, error) {
 		&a.Question, &opts, &status, &a.Answer, &a.AnsweredBy, &a.CreatedAt, &a.ExpiresAt, &resolved,
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
-		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs); err != nil {
+		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
+		&a.Headline, &a.HeadlineSummary); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -926,10 +946,10 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		refs = raw
 	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline))
 	if err != nil {
 		return Ask{}, err
 	}
