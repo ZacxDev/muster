@@ -27,8 +27,8 @@ import (
 // and stop: the gateway marked the account and, for a chief in a pod, moved it
 // to another account (internal/ccfailover) — but the turn the owner typed was
 // not sent again, nothing said so, and with every account at its limit nothing
-// at all reached the owner. This is the chief in a pod; a chief on a machine
-// (MUSTER_CHIEF_RUNTIME=host) is not covered here.
+// at all reached the owner. This is the chief in a pod and the shared pieces;
+// chief_limit_host.go is the chief on a machine (MUSTER_CHIEF_RUNTIME=host).
 //
 //  1. MOVED, AND SENT AGAIN ONCE (recoverChiefLimit). A chief chat turn that
 //     failed on the account's USAGE limit (chatTurnUsageLimit: ccpool's rule,
@@ -229,6 +229,11 @@ const chiefLimitNoticeLabel = "chief"
 type chiefLimitState struct {
 	mu      sync.Mutex
 	notices map[int64]int64
+	// host is the limit record each owner's chief on a machine was last
+	// acted on for, and pasted the last text muster pasted into its window
+	// (chief_limit_host.go).
+	host   map[int64]hostLimitSeen
+	pasted map[int64]hostChiefPasted
 }
 
 // raiseChiefLimitNotice files owner's notice q unless one is open already.
