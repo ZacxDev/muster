@@ -40,8 +40,10 @@ async function hostWith(page: Page, sessions: string, transcript: string) {
       async () => {
         if (!rig.log.includes('muster-mirror: connected to ')) return 'muster-mirror not connected yet';
         const rows = mirroredEntries(await (await page.request.get(origin + '/ui/nav/agents')).text()).filter((e) => e.markup.includes(`host=${encodeURIComponent(host)}&`));
-        if (rows.some((e) => e.state === 'offline')) return 'the host is listed offline';
-        const main = rows.filter((e) => entryMatches(e.markup, 'data-f-session="main"'));
+        if (!rows.some((e) => e.state === 'online')) return 'the host is not listed online';
+        // (A session that just went away may linger as an offline row: only
+        // an ONLINE main counts.)
+        const main = rows.filter((e) => e.state === 'online' && entryMatches(e.markup, 'data-f-session="main"'));
         if (wantMain !== main.length > 0) return wantMain ? 'main not listed yet' : 'main still listed';
         return 'ready';
       },
