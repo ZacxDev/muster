@@ -233,6 +233,12 @@ func TestAnUnconfirmedAnswerIsNeverQueuedUpstreamWhenItsTaskBecameAReference(t *
 			t.Fatalf("route %s answered: state %s unconfirmed %v, want answered %v", id, got.State, got.AnsweredUnconfirmed, marked)
 		}
 		f.makeReference(t, task.ID, external)
+		// Past plugins.RelayGrace: the sweep retries an answered route's relay
+		// only once its relay could no longer be merely in progress.
+		if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET answered_at = now() - interval '5 minutes'
+			WHERE route_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
 		for i := 0; i < 2; i++ {
 			if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 				t.Fatal(err)
