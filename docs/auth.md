@@ -1924,6 +1924,7 @@ The device routes:
 | `POST /api/device/actions/connectors/requests/{id}/deny` | Denies it, signed the same way — the tab's own Deny. |
 | `PUT /api/device/push` | Registers the phone's UnifiedPush endpoint `{endpoint, p256dh, auth}`. The endpoint must be on an allowed push host ([push.md](push.md#which-push-services)), and muster keeps it only after a test push to it succeeds. A phone holds one registration; a new one replaces it. |
 | `DELETE /api/device/push` | Removes the phone's push registration. |
+| `POST /api/device/push/stale-tags` | The [stale-notification sweep](push.md#when-a-notification-is-withdrawn): `{"tags": [...]}`, the `attention-…` tags of the notifications the app is showing, answered `{"stale": [...]}`, the ones about an ask or an episode that is no longer open. The same handler as the browser's `POST /api/push/stale-tags`, judged under the phone's owner. |
 | `DELETE /api/device` | Unpairs the phone. |
 
 The signed actions' wire contract (the message format, the signature, the

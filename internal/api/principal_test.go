@@ -874,6 +874,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/device/config",
 		"PUT /api/device/push",
 		"DELETE /api/device/push",
+		"POST /api/device/push/stale-tags",
 		"POST /api/device/challenge",
 		"POST /api/device/actions/attention/asks/{id}/answer",
 		"POST /api/device/actions/attention/asks/{id}/cancel",

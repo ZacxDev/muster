@@ -354,6 +354,7 @@ POST /api/device/actions/connectors/requests/{id}/approve
 POST /api/device/actions/connectors/requests/{id}/deny
 POST /api/device/challenge
 POST /api/device/pair
+POST /api/device/push/stale-tags
 POST /api/flows/jobs
 POST /api/flows/jobs/{id}/cancel
 POST /api/host-jobs/{name}/pause
