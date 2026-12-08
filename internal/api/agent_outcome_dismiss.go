@@ -82,7 +82,7 @@ func (s *Server) handleAgentOutcomeDismiss(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "at is the failure's time", http.StatusBadRequest)
 		return
 	}
-	if !s.outcomesOn() {
+	if s.ext.Agents == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -103,7 +103,10 @@ func (s *Server) handleAgentOutcomeDismiss(w http.ResponseWriter, r *http.Reques
 	}
 	// A failure already gone (recovered, or replaced by a newer one whose time
 	// differs) dismisses nothing: the page is redrawn with what is current.
-	if a.Outcome == agentoutcome.Failed {
+	// The owner is decided BEFORE whether anything can be dismissed: a server
+	// with no outcome store has nothing to dismiss and answers its owner the
+	// same way back, never "not found" about their own chief.
+	if a.Outcome == agentoutcome.Failed && s.outcomesOn() {
 		octx, cancel := outcomeCtx(ctx)
 		defer cancel()
 		if _, err := s.ext.Outcomes.Dismiss(octx, a.ID, time.UnixMicro(at), s.now()); err != nil {
