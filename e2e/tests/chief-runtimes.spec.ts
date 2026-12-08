@@ -4,15 +4,15 @@ import { signIn } from '../lib/signin';
 import { chiefRuntimesPort, versionTerm } from '../lib/env';
 import { mkchat } from '../lib/mirrorhost';
 import { startServer, Running } from '../lib/server';
-import { bar, openSessions, sessionsTab } from '../lib/chief-sessions';
+import { bar, openSessions, sessionsTab, trigger } from '../lib/chief-sessions';
 
 // THE CHIEF'S SESSIONS ON MORE THAN ONE RUNTIME (internal/api/session_runtime.go),
-// in a real browser, against a real muster-server: the Sessions tab's "+ New
+// in a real browser, against a real muster-server: the sessions dropdown's "+ New
 // session" menu offers Claude Code's models, and a session started there is
 // listed with its model; one chat is the PRIMARY (where plugin messages and
 // `chief ask` go), and a row's ⋯ "Make primary" moves it. (These were the chief
 // panel's thread list's — its "New session" picker and "Make default" — until
-// the list was folded into the Sessions tab.)
+// the list was folded into the sessions dropdown.)
 //
 // The chief is a claude-code agent of this spec's own (e2e/mkchat), on a server
 // of its own over the noop driver. Its MUSTER_CHIEF_SESSION_RUNTIMES still names
@@ -56,7 +56,7 @@ test.afterAll(async () => {
 });
 
 // openPanelTab opens the chief panel (its toggle is delegated on the document)
-// and then its sheet's Sessions tab.
+// and then its sessions dropdown.
 async function openPanelTab(page: Page, hasTouch = true) {
   if ((await page.locator('#chief-panel').getAttribute('data-chief-panel-open')) !== '1') {
     await page.evaluate(() => {
@@ -72,11 +72,11 @@ async function openPanelTab(page: Page, hasTouch = true) {
   await openSessions(sessionsTab(page, 'panel'), hasTouch);
 }
 
-// row is a chat's row in the panel's Sessions tab, by its title.
+// row is a chat's row in the panel's sessions dropdown, by its title.
 const row = (page: Page, title: string): Locator =>
   sessionsTab(page, 'panel').locator('[data-chief-chip]').filter({ has: page.locator(`[data-chief-chat-row][title="${title}"]`) });
 
-test('a session is started on a picked Claude model from the panel\'s Sessions tab, listed with it, and can be made the primary', async ({ page }) => {
+test('a session is started on a picked Claude model from the panel\'s sessions dropdown, listed with it, and can be made the primary', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/tasks');
   await openPanelTab(page);
@@ -147,7 +147,7 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 });
 
 // "Continue in a new session" (internal/api chief_continue.go): on a SIDE chat
-// the Sessions tab offers it — on the chief page and in the panel (it was under
+// the sessions dropdown offers it — on the chief page and in the panel (it was under
 // the panel's thread list, the panel only) — with the "+" menu's runtime and
 // models, posting to that chat's continue route the way each surface answers.
 // Nothing is submitted here (no turn is sent on this server); the route itself
@@ -158,7 +158,7 @@ for (const vp of [
 ]) {
   test.describe(`Continue on a ${vp.name}`, () => {
     test.use(vp.use);
-    test('a side chat offers Continue in a new session in the Sessions tab, on the page and in the panel', async ({ page }) => {
+    test('a side chat offers Continue in a new session in the sessions dropdown, on the page and in the panel', async ({ page }) => {
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       await signIn(page, origin);
       // The page, on a side chat.
@@ -197,7 +197,7 @@ for (const vp of [
 }
 
 // THE SIDE CHAT "+" MODEL MENU (internal/ui chiefNewChatChip): with the
-// runtimes gate on, "+ New session" in the chief page's Sessions tab opens a
+// runtimes gate on, "+ New session" in the chief page's sessions dropdown opens a
 // small menu
 // (Default, Opus, Sonnet, Haiku), not a modal. Sonnet opens a new side chat on
 // sonnet: its row is current and tagged "sonnet" (so is the bar naming the chat
@@ -242,7 +242,7 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   expect(before, 'Sonnet opened a NEW chat').not.toContain(sid);
   await expect(strip().locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
   await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveText('sonnet');
-  await expect(bar(page, 'page').locator('[data-chief-chip-model]'), 'the bar names the chat on screen, with its model').toHaveText('sonnet');
+  await expect(trigger(page, 'page').locator('[data-chief-chip-model]'), 'the trigger names the chat on screen, with its model').toHaveText('sonnet');
   await expect(page.locator('#chat-input'), "the cursor is in the new chat's message box").toBeFocused();
   // The Default chat, on the chief's own model, is still untagged beside it.
   await expect(strip().locator(`[data-chief-chip="${def}"] [data-chief-chip-model]`)).toHaveCount(0);

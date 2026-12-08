@@ -237,16 +237,21 @@ func TestTheMovedEntriesKeepTheirWiring(t *testing.T) {
 	ci := entry(t, chief, HeaderEntryIndex)
 	wantAttrs(t, "chief index", ci, map[string]string{
 		"id": "chat-index-open", chatIndexOpenAttr: "", "data-chat-index-log": "chat-log", "aria-controls": "chat-index",
-		"aria-label": chiefIndexLabel + chiefIndexUnreadName, "data-menu-close": ""})
-	// The chief's unread dot: on its entry and over the ⋯.
-	if len(ccWithAttr(ci, chiefSessionsUnreadAttr, "")) != 1 {
-		t.Error("the chief's index entry lost its unread dot")
+		"aria-label": "Your messages and what it worked on", "data-menu-close": ""})
+	// The chief's sessions are the bar's dropdown now, not this sheet's: the
+	// entry says nothing of them (its words are the mirrored view's), and
+	// neither it nor the ⋯ carries the unread mark — with chat 4 unread, the
+	// count is on the dropdown's trigger, outside the header's row and menu.
+	if got := focusNodeText(ci); got != "Your messages and what it worked on" {
+		t.Errorf("the chief's index entry reads %q", got)
 	}
-	if dots := ccWithAttr(chief.doc, "data-header-menu-unread", ""); len(dots) != 1 || !ccInside(dots[0], chief.row) {
-		t.Errorf("%d unread dots over the chief's ⋯ in the row, want 1", len(dots))
+	for _, mark := range []string{"data-chief-sessions-unread", "data-header-menu-unread", "data-chief-sessions-count"} {
+		if n := len(ccWithAttr(chief.row, mark, "")) + len(ccWithAttr(chief.menu, mark, "")); n != 0 {
+			t.Errorf("the chief's header carries %d %s", n, mark)
+		}
 	}
-	if n := len(ccWithAttr(worker.doc, "data-header-menu-unread", "")); n != 0 {
-		t.Errorf("a worker's ⋯ carries %d unread dots", n)
+	if trig := byID(chief.doc, "chief-sessions-picker-open"); trig == nil || len(ccWithAttr(trig, "data-chief-sessions-count", "")) != 1 {
+		t.Error("control: the chief's unread chat is not counted on the sessions dropdown's trigger")
 	}
 	for _, hc := range []headerCase{chief, mirror} {
 		if byID(hc.doc, "chat-index") == nil {

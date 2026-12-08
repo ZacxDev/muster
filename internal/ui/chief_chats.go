@@ -17,13 +17,16 @@ import (
 // docs/chief.md#primary-and-side-chats), as the chief page and the chief panel
 // draw them.
 //
-// 🔴 A "SESSIONS" TAB IN THE SHEET THE LIST ICON OPENS, NOT A DRAWER OF ITS OWN
-// (an operator ask: "make it part of the same button that opens the slide up
-// that shows the focus and the user messages, and just make it another tab";
-// it replaced the drawer from the right edge, which had replaced a strip of
-// pills, which had replaced a sheet). The list icon — the chief page's header,
-// the panel's title bar — opens the sheet (chat_index.go) whose FIRST tab is
-// every chat of the chief's (chiefSessionsTab):
+// 🔴 A DROPDOWN ON THE BAR THAT NAMES THE CHAT ON SCREEN, A SECTION OF ITS OWN
+// (an operator ask: the sessions deserve their own place, not a tab beside
+// "Your messages" and "What it worked on"). History: a sheet, then a strip of
+// pills, then a drawer from the right edge, then the first tab of the sheet
+// the list icon opens (chat_index.go) — and now this. The bar over the
+// transcript (chiefCurrentChat) is a native <details>: its <summary> is the
+// trigger, labelled with the chat on screen and a chevron, and its body — ONE
+// list with a titled row per chat, never a collapsible per chat — overlays the
+// transcript (absolute, a max height, its own scroll), so nothing under the bar
+// moves when it opens. Every chat of the chief's (chiefSessionsPanel):
 //
 //	[ Search sessions…                     ]
 //	(All) (Unread) (Archived) (qwen3-coder) …  filter chips, one pressed
@@ -36,21 +39,21 @@ import (
 //	  a chat's title / "…the words around the match…"
 //	No sessions match     (only while the filters hide every row)
 //
-// Over the transcript, where the Sessions button was, is the chat on screen
-// as PLAIN TEXT (chiefCurrentChat): ★ "Primary" on the primary, else its title
-// ("New chat" until its first line titles it), and its model tag. The dot that
-// said ANOTHER chat has an unread reply is on the list icon now
-// (chiefIndexButton), and the tab's label counts those chats.
+// The trigger names the chat on screen: ★ "Primary" on the primary, else its
+// title ("New chat" until its first line titles it), and its model tag; and it
+// counts the OTHER chats with an unread reply (chiefUnreadElsewhere). Escape
+// and a click outside close the list (chiefSessionsScript), Escape putting the
+// focus back on the trigger, whose aria-expanded follows the <details>.
 //
 // The order is agents.SwitcherOrder's (the server's chiefChatViews hands the
 // sessions over in it); the renderer only places them. A tap on a row switches
-// to its chat and shuts the sheet; the row of the chat on screen is
+// to its chat and shuts the list; the row of the chat on screen is
 // aria-current="true". Each row's actions are in its ⋯ menu (a popover,
 // floatingMenuScript): Fresh primary (with its confirm) on the primary; Make
 // primary and Archive on a side chat; Unarchive on an archived one — and after
-// one of them the sheet is open again on the Sessions tab, so the next action
-// is one tap away. A member in a team's shared room (ChiefChatBar.SharedRoom)
-// gets the rows to switch with, and nothing else.
+// one of them the list is open again, so the next action is one tap away. A
+// member in a team's shared room (ChiefChatBar.SharedRoom) gets the rows to
+// switch with, and nothing else.
 //
 // 🔴 THE SEARCH IS TWO SEARCHES, AND THE CHIPS ARE THE BROWSER'S. The rows
 // are filtered INSTANTLY in the browser, on the rows the page drew: a row's
@@ -70,7 +73,7 @@ import (
 //
 // 🔴 ONE LIST OF THE CHIEF'S CHATS, ON BOTH SURFACES (an operator decision:
 // the chief panel's own thread list, a second list with its own search, "New
-// session" picker and "Continue", was folded into this tab). Its message search
+// session" picker and "Continue", was folded into this list). Its message search
 // is the one above; "+ New session" offers the runtimes and models its picker
 // did; "Continue in a new session" is here for the side chat on screen; "Make
 // primary" is each row's ⋯; and a list read that failed says so here.
@@ -85,8 +88,8 @@ import (
 //
 // 🔴 "+" MUST VISIBLY LAND (the operator's "New side chat doesn't work": the
 // server opened the chat and the page moved to it, but nothing on screen said
-// so). The bar and the tab are drawn with the page, so the chat "+" lands on
-// is named over the transcript and current in the tab from the first paint;
+// so). The bar and the dropdown are drawn with the page, so the chat "+" lands on
+// is named over the transcript and current in the list from the first paint;
 // and the composer is focused on arrival (the side chat route's answer carries
 // the flag: ComposerFocusParam), on the new chat or on the empty one the server
 // reused.
@@ -100,7 +103,7 @@ import (
 // chief-panel), so the operator never leaves the grid.
 
 // ChiefChatBar is the chief chat a page or panel is on: set on a chief's chat
-// only. (Named for the bar it used to draw; it now feeds the Sessions tab, the
+// only. (Named for the bar it used to draw; it now feeds the sessions dropdown, the
 // bar naming the chat on screen, the header's memory line and the panel's
 // Continue picker.)
 type ChiefChatBar struct {
@@ -115,7 +118,7 @@ type ChiefChatBar struct {
 	// shared conversation (internal/api memberOnTeamAgent). The server refuses
 	// a member every chat-making and chat-managing route on it (New side chat,
 	// Fresh primary, Make primary, Archive, Unarchive: internal/api
-	// teamAgentRoutes), so the chief PAGE's Sessions tab draws none of them:
+	// teamAgentRoutes), so the chief PAGE's sessions dropdown draws none of them:
 	// no "+", no ⋯; the rows switch, and that is all. (The chief PANEL never opens a
 	// team's chief: it is the viewer's own, chiefAgent.)
 	SharedRoom bool
@@ -135,12 +138,12 @@ type ChiefChatBar struct {
 	// runtime, the Claude Code one offering NewChatModels. None: no Continue.
 	Runtimes []SessionRuntimeView
 	// SessionsFailed: the read of the chief's chats broke (internal/api
-	// resolveSessions' error), so the Sessions tab's rows may be INCOMPLETE.
+	// resolveSessions' error), so the sessions dropdown's rows may be INCOMPLETE.
 	// The tab says so above them, in the warning colour (chiefSessionsTab).
 	SessionsFailed bool
 	// MessageSearch: the chief is the VIEWER'S OWN chief (internal/api
 	// chiefChatBarFor: the one GET /ui/chief/threads/search resolves, chiefAgent),
-	// so the Sessions tab's box also searches the chats' messages there. Off —
+	// so the sessions dropdown's box also searches the chats' messages there. Off —
 	// a member in a team's shared room, an admin on another owner's chief — the
 	// box filters the rows by title only: that route would answer the VIEWER's
 	// chief's messages, not this one's.
@@ -158,7 +161,7 @@ type ChiefChatBar struct {
 
 // The chats' data attributes: what both test tiers read.
 const (
-	// chiefChatsAttr marks the Sessions tab's panel, chiefChatStripAttr the bar
+	// chiefChatsAttr marks the sessions dropdown's panel, chiefChatStripAttr the bar
 	// naming the chat on screen; chiefChatKindAttr on both names the chat the
 	// view is on.
 	chiefChatsAttr       = "data-chief-chats"
@@ -287,18 +290,21 @@ func chiefArchivedChipText(n int) string {
 	return chiefArchivedLabel + " (" + strconv.Itoa(n) + ")"
 }
 
-// The Sessions tab's own vocabulary.
+// The sessions list's own vocabulary.
 const (
-	// chiefSessionsUnreadAttr marks the list icon's dot: another chat has an
-	// unread reply.
-	chiefSessionsUnreadAttr = "data-chief-sessions-unread"
-	// chiefSessionsCountAttr marks the tab label's count of those chats,
-	// valued with it.
+	// chiefSessionsPickerAttr marks the bar's <details> (the dropdown);
+	// chiefSessionsTriggerAttr its <summary>, the trigger; chiefSessionsListAttr
+	// the body that overlays the transcript while it is open.
+	chiefSessionsPickerAttr  = "data-chief-sessions-picker"
+	chiefSessionsTriggerAttr = "data-chief-sessions-trigger"
+	chiefSessionsListAttr    = "data-chief-sessions-list"
+	// chiefSessionsCountAttr marks the trigger's count of the other chats with
+	// an unread reply, valued with it.
 	chiefSessionsCountAttr = "data-chief-sessions-count"
-	// chiefCurrentChatAttr marks the bar's plain-text name of the chat on
-	// screen, valued with its id.
+	// chiefCurrentChatAttr marks the trigger's name of the chat on screen,
+	// valued with its id.
 	chiefCurrentChatAttr = "data-chief-current-chat"
-	// chiefSessionsSearchAttr marks the tab's search box; chiefSessionsFilterAttr
+	// chiefSessionsSearchAttr marks the dropdown's search box; chiefSessionsFilterAttr
 	// each filter chip, valued with its filter ("all", "unread", "archived",
 	// "model:<model>"); chiefSessionsNoneAttr the line shown when they hide
 	// every row.
@@ -315,7 +321,7 @@ const (
 	chiefMessageMatchesAttr      = "data-chief-message-matches"
 	chiefMessageMatchesStateAttr = "data-chief-message-matches-state"
 	chiefMessageMatchAttr        = "data-chief-message-match"
-	// chiefSessionsFailedAttr marks the tab's "may be incomplete" line.
+	// chiefSessionsFailedAttr marks the dropdown's "may be incomplete" line.
 	chiefSessionsFailedAttr = "data-chief-sessions-failed"
 )
 
@@ -336,21 +342,14 @@ const ChiefThreadSearchPath = "/ui/chief/threads/search"
 // ChiefMessageMatchesLabel is the message matches' heading.
 const ChiefMessageMatchesLabel = "Matches in messages"
 
-// ChiefSessionsFailedText is the tab's line when the read of its chats broke.
+// ChiefSessionsFailedText is the dropdown's line when the read of its chats broke.
 const ChiefSessionsFailedText = "Could not read every session just now: this list may be incomplete. Reopen to try again."
 
 // ChiefMessageSearchFailedText is the message search's answer when its read
 // broke: not an empty result.
 const ChiefMessageSearchFailedText = "Could not search the messages just now — this is not an empty result. Try again."
 
-// ChiefSessionsLabel is the Sessions tab's label.
-const ChiefSessionsLabel = "Sessions"
-
-// chiefSessionsTabID is the Sessions tab's ID in the sheet's tablist (what the
-// tab choice stores, and what a ⋯ action's answer selects again).
-const chiefSessionsTabID = "sessions"
-
-// ChiefSessionsNoMatch is the tab's line when the search and chips hide every
+// ChiefSessionsNoMatch is the list's line when the search and chips hide every
 // row.
 const ChiefSessionsNoMatch = "No sessions match"
 
@@ -363,9 +362,18 @@ func chiefIndexID(surface ChatSurface) string {
 	return chatIndexPageID
 }
 
+// chiefSessionsPickerID is the sessions dropdown's id on surface: the page's
+// and the panel's are their own, so a document holding both opens each alone
+// (every part's id is built from it).
+func chiefSessionsPickerID(surface ChatSurface) string {
+	if surface == ChatSurfaceChiefPanel {
+		return "chief-panel-sessions-picker"
+	}
+	return "chief-sessions-picker"
+}
+
 // chiefUnreadElsewhere is how many of sessions other than the one on screen
-// have an unread reply: the Sessions tab's count, and (above 0) the list
-// icon's dot. One count, so the two cannot disagree.
+// have an unread reply: the count on the dropdown's trigger.
 func chiefUnreadElsewhere(sessions []SessionView) int {
 	n := 0
 	for _, s := range sessions {
@@ -376,63 +384,107 @@ func chiefUnreadElsewhere(sessions []SessionView) int {
 	return n
 }
 
-// chiefCurrentChat is the bar over the transcript where the Sessions button
-// was: the chat on screen, as plain text — ★ and "Primary" on the primary,
-// else its title, and its model tag. Not a control: the list icon opens the
-// chats. Nothing off a chief's chat.
+// chiefSessionsFallbackLabel is the trigger's words when no chat of the list is
+// the one on screen (a read that missed it).
+const chiefSessionsFallbackLabel = "Sessions"
+
+// chiefCurrentChat is the bar over the transcript on v's surface: the
+// sessions dropdown (see the file's header), a native <details> whose
+// <summary> names the chat on screen — ★ and "Primary" on the primary, else its
+// title, and its model tag — then the count of the other chats with an unread
+// reply and a chevron; its body is every chat (chiefSessionsPanel). Nothing off
+// a chief's chat.
 //
-// 🔴 THE BAR IS ITS FINAL HEIGHT FROM ITS OPENING TAG (h-10), and the sheet is
-// out of the flow (fixed on the page, absolute over the panel's column), so
-// nothing under the bar moves when the sheet opens, a tab is switched or a
-// filter narrows the rows.
-func chiefCurrentChat(b *ChiefChatBar, sessions []SessionView, surface ChatSurface) g.Node {
+// 🔴 THE BAR IS ITS FINAL HEIGHT FROM ITS OPENING TAG (h-10), AND THE OPEN LIST
+// IS OUT OF THE FLOW: absolute under the trigger, over the transcript, at most
+// 70dvh (never more than the screen under the bar) with a scroll of its own —
+// so nothing under the bar moves when it opens or a filter narrows the rows. In
+// the panel its containing block chain ends at the panel body's relative,
+// overflow-hidden column, which clips it to the panel.
+func chiefCurrentChat(v AgentDetailView) g.Node {
+	b := v.ChiefChat
 	if b == nil {
 		return nil
 	}
+	surface := v.Surface
 	kind, _ := chiefChatKind(*b)
 	var current *SessionView
-	for i := range sessions {
-		if sessions[i].Active {
-			current = &sessions[i]
+	for i := range v.Sessions {
+		if v.Sessions[i].Active {
+			current = &v.Sessions[i]
 		}
 	}
-	var name g.Node
+	label, primary, curID := chiefSessionsFallbackLabel, false, ""
+	var model g.Node
 	if current != nil {
-		label := textplain.Title(current.Title)
+		label = textplain.Title(current.Title)
 		if label == "" {
 			label = ChiefNewChatLabel
 		}
-		primary := current.IsDefault
+		primary = current.IsDefault
 		if primary {
 			label = "Primary"
 		}
-		name = P(
-			g.Attr(chiefCurrentChatAttr, strconv.FormatInt(current.ID, 10)),
-			Class("flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm font-medium text-fg"),
-			Span(Class("sr-only"), g.Text("Session: ")),
-			g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
-			Span(Class("min-w-0 truncate"), g.Text(label)),
-			chiefChipModelTag(*current),
+		curID = strconv.FormatInt(current.ID, 10)
+		model = chiefChipModelTag(*current)
+	}
+	id := chiefSessionsPickerID(surface)
+	var count g.Node
+	if n := chiefUnreadElsewhere(v.Sessions); n > 0 {
+		ns := strconv.Itoa(n)
+		count = Span(
+			g.Attr(chiefSessionsCountAttr, ns),
+			Class("inline-flex h-5 min-w-[1.25rem] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold tabular-nums text-on-accent"),
+			Span(g.Attr("aria-hidden", "true"), g.Text(ns)),
+			Span(Class("sr-only"), g.Text(", "+ns+" unread in other sessions")),
 		)
 	}
 	pad := "px-2 sm:px-4"
+	list := "inset-x-2 sm:inset-x-4"
 	if surface == ChatSurfaceChiefPanel {
-		pad = "px-1"
+		pad, list = "px-1", "inset-x-1"
 	}
 	return Div(
 		g.Attr(chiefChatStripAttr, ""),
 		g.Attr(chiefChatKindAttr, kind),
-		Class("flex h-10 min-w-0 flex-none items-center "+pad),
-		name,
+		Class("relative flex h-10 min-w-0 flex-none items-center "+pad),
+		g.El("details",
+			ID(id),
+			g.Attr(chiefSessionsPickerAttr, ""),
+			Class("group/sessions min-w-0 max-w-full"),
+			// A 44px target in the 40px bar: it overhangs the bar by 2px above and
+			// below (items-center), which moves nothing — the bar's height is its
+			// own class, not its content's.
+			g.El("summary",
+				ID(id+"-open"),
+				g.Attr(chiefSessionsTriggerAttr, ""),
+				g.If(curID != "", g.Attr(chiefCurrentChatAttr, curID)),
+				// Kept in step with the <details> by chiefSessionsScript.
+				g.Attr("aria-expanded", "false"),
+				g.Attr("aria-controls", id+"-list"),
+				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
+				Span(Class("sr-only"), g.Text("Session: ")),
+				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
+				Span(Class("min-w-0 truncate"), g.Text(label)),
+				model,
+				count,
+				g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition group-open/sessions:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
+			),
+			Div(
+				ID(id+"-list"),
+				g.Attr(chiefSessionsListAttr, ""),
+				Class("absolute top-full z-30 mt-1 flex max-h-[min(70dvh,calc(100dvh-8rem))] flex-col overflow-y-auto overscroll-contain rounded-xl bg-s1 shadow-2xl ring-1 ring-line sm:right-auto sm:w-[28rem] sm:max-w-[calc(100%-2rem)] "+list),
+				chiefSessionsPanel(b, v.Name, v.Sessions, surface, id),
+			),
+		),
 	)
 }
 
-// chiefSessionsTab is the sheet's Sessions tab on surface, in the sheet
-// sheetID: name is the chief's agent name, sessions its chats in
+// chiefSessionsPanel is the sessions dropdown's body on surface, in the
+// dropdown pickerID: name is the chief's agent name, sessions its chats in
 // agents.SwitcherOrder (primary, side chats by activity, archived), b the chat
-// the view is on. Its label counts the chats with an unread reply other than
-// the one on screen.
-func chiefSessionsTab(b *ChiefChatBar, name string, sessions []SessionView, surface ChatSurface, sheetID string) Tab {
+// the view is on.
+func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, surface ChatSurface, pickerID string) g.Node {
 	kind, _ := chiefChatKind(*b)
 	var rows, archived []g.Node
 	var archivedIDs, models []string
@@ -500,14 +552,14 @@ func chiefSessionsTab(b *ChiefChatBar, name string, sessions []SessionView, surf
 	for _, m := range models {
 		chips = append(chips, chip("model:"+m, chipModelText(m), "Model: "+strings.TrimPrefix(m, OpenRouterModelPrefix), false))
 	}
-	searchID := sheetID + "-search"
-	listID := sheetID + "-sessions"
-	matchesID := sheetID + "-messages"
-	panel := Div(
+	searchID := pickerID + "-search"
+	listID := pickerID + "-sessions"
+	matchesID := pickerID + "-messages"
+	return Div(
 		g.Attr(chiefChatsAttr, ""),
 		g.Attr(chiefChatKindAttr, kind),
 		Class("flex flex-col"),
-		// 🔴 PINNED OVER THE ROWS (sticky in the tab's own scroll), so a long
+		// 🔴 PINNED OVER THE ROWS (sticky in the dropdown's own scroll), so a long
 		// list scrolls under the search and the chips instead of taking them
 		// away.
 		Div(
@@ -582,22 +634,11 @@ func chiefSessionsTab(b *ChiefChatBar, name string, sessions []SessionView, surf
 		// per document, so a second copy is a no-op).
 		g.If(surface == ChatSurfaceChiefPanel && !b.SharedRoom, floatingMenuScript()),
 	)
-	var count g.Node
-	if n := chiefUnreadElsewhere(sessions); n > 0 {
-		ns := strconv.Itoa(n)
-		count = Span(
-			g.Attr(chiefSessionsCountAttr, ns),
-			Class("ml-1.5 inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold tabular-nums text-on-accent"),
-			Span(g.Attr("aria-hidden", "true"), g.Text(ns)),
-			Span(Class("sr-only"), g.Text(", "+ns+" unread")),
-		)
-	}
-	return Tab{ID: chiefSessionsTabID, Label: ChiefSessionsLabel, Count: count, Panel: panel}
 }
 
 // ChiefMessageMatchesView is the message search's answer (internal/api
 // handleChiefThreadSearch): the chats whose MESSAGES hold the words, for the
-// Sessions tab on Surface.
+// sessions dropdown on Surface.
 type ChiefMessageMatchesView struct {
 	// Surface is where the matches link: the panel's body (ChatSurfaceChiefPanel)
 	// or the chief's page (any other), whose agent is AgentName.
@@ -605,7 +646,7 @@ type ChiefMessageMatchesView struct {
 	AgentName string
 	// Matches are the matching chats, best first (agents.PGStore.SearchSessions'
 	// rank). Only a chat with a Snippet — its MESSAGES matched — is drawn: a
-	// chat matched by its title alone is already a row of the tab above.
+	// chat matched by its title alone is already a row of the list above.
 	Matches []SessionView
 	// Failed: the search's read broke, which is not an empty answer; Reason
 	// replaces the sentence when a retry cannot help (no database).
@@ -674,25 +715,25 @@ func chiefMessageMatches(v ChiefMessageMatchesView) g.Node {
 	)
 }
 
-// chiefIndexSheet is the chief's sheet on v's surface (chat_index.go): its
-// Sessions tab first, then Your messages and What it worked on, and its
-// script. The page's is #chat-index, fixed over the screen; the panel's is its
-// own, absolute in the panel body's column. Nothing off a chief's chat.
+// chiefIndexSheet is the chief's sheet on v's surface (chat_index.go): Your
+// messages and What it worked on — the sessions are the bar's dropdown
+// (chiefCurrentChat), not a tab here — and its script. The page's is
+// #chat-index, fixed over the screen; the panel's is its own, absolute in the
+// panel body's column. Nothing off a chief's chat.
 func chiefIndexSheet(v AgentDetailView) g.Node {
 	if v.ChiefChat == nil {
 		return nil
 	}
 	id := chiefIndexID(v.Surface)
-	tab := chiefSessionsTab(v.ChiefChat, v.Name, v.Sessions, v.Surface, id)
-	sp := chatIndexSpec{ID: id, Label: chiefIndexLabel, HistoryPath: v.FocusHistory,
-		TabsKey: "agent-chats:" + v.Name, Partial: chatIndexPartialPage, Sessions: &tab}
+	sp := chatIndexSpec{ID: id, Label: chatIndexLabel, HistoryPath: v.FocusHistory,
+		TabsKey: "agent-chats:" + v.Name, Partial: chatIndexPartialPage}
 	if v.Surface == ChatSurfaceChiefPanel {
 		sp.TabsKey, sp.Partial, sp.InPanel = "chief-panel-chats:"+v.Name, chatIndexPartialPanel, true
 	}
 	return g.Group{chatIndexSheetOf(sp), chatIndexScript()}
 }
 
-// chiefChip is one chat's row in the Sessions tab: a tap switches to it (a boosted
+// chiefChip is one chat's row in the sessions dropdown: a tap switches to it (a boosted
 // link on the page, an hx-get of the panel body in the panel), current when it
 // is the chat on screen, with the ★ on the primary, its model tag and the
 // unread dot — and, unless the viewer is in a team's shared room, its ⋯ menu
@@ -785,7 +826,7 @@ func chiefChipID(surface ChatSurface, sid int64) string {
 // primary; Make primary (where the deployment offers it) and Archive on a side
 // chat; Unarchive on an archived one. Every action names the chat on screen
 // (ChiefCurrentParam), so acting on another chat leaves the operator where they
-// are. A popover in the top layer, placed by floatingMenuScript, so the tab's
+// are. A popover in the top layer, placed by floatingMenuScript, so the dropdown's
 // scroller never clips it; Escape and a tap outside close it (the browser's).
 //
 // label is the chip's own (its chat's title, or "Primary"): the ⋯ is named
@@ -834,7 +875,7 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	}
 }
 
-// chiefPopoverMenu is the Sessions tab's popover menu (a chip's ⋯, the "+" menu): in
+// chiefPopoverMenu is the sessions dropdown's popover menu (a chip's ⋯, the "+" menu): in
 // the top layer, placed beside its popovertarget by floatingMenuScript, closed
 // by Escape and a tap outside (the browser's). attr marks it.
 func chiefPopoverMenu(id, attr, name string, items []g.Node) g.Node {
@@ -883,10 +924,10 @@ func chipModelText(model string) string {
 	return model
 }
 
-// ChiefNewSessionLabel is the Sessions tab's new-chat control's words (and name).
+// ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and name).
 const ChiefNewSessionLabel = "New session"
 
-// chiefNewChatChip is the Sessions tab's "+ New session": a new side chat (or the newest one,
+// chiefNewChatChip is the sessions dropdown's "+ New session": a new side chat (or the newest one,
 // reused while it is still empty and on the same model: internal/api
 // openSideChat). Its answer moves the view to that chat, with the cursor in its
 // message box (the route's answer asks for it: ComposerFocusParam).
@@ -989,13 +1030,29 @@ const ComposerFocusParam = "focus"
 
 // chiefSessionsReopenKey is the sessionStorage key a ⋯ action sets as its
 // request starts, so the answer — a reload of the page (HX-Redirect), a new
-// panel body — opens the sheet again on its Sessions tab (chiefSessionsScript).
+// panel body — opens the sessions dropdown again (chiefSessionsScript).
 const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 
-// chiefSessionsScript is the Sessions tab's behaviour, bound once per document
-// (htmx re-executes it on every swap that brings a tab; the guard leaves it
-// bound once). The sheet itself — open, ✕, the backdrop, Escape, Tab kept
-// inside — is chatIndexScript's.
+// chiefSessionsScript is the sessions dropdown's behaviour, bound once per
+// document (htmx re-executes it on every swap that brings a dropdown; the
+// guard leaves it bound once). Opening and closing on the trigger is the
+// browser's own (<details>); every handler finds a dropdown from the element
+// the event is on (closest), never by a document-wide id, so the page's and the
+// panel's on one document each work alone.
+//
+//   - THE TRIGGER'S aria-expanded FOLLOWS THE <details> (its toggle event,
+//     which does not bubble: a capture listener).
+//
+//   - ESCAPE CLOSES AN OPEN DROPDOWN AND PUTS THE FOCUS ON ITS TRIGGER. A
+//     capture listener on document, so it runs before the chief panel's (which
+//     shuts the whole panel): it steps aside while a popover is open (a row's
+//     ⋯, the "+" menu — the top layer, whose Escape is the browser's), else it
+//     takes the key (preventDefault, stopPropagation). A dropdown inside an
+//     inert ancestor (a shut panel) holds no key.
+//
+//   - A CLICK OUTSIDE AN OPEN DROPDOWN CLOSES IT. A ⋯ menu is a popover in the
+//     top layer but a DOM descendant of the dropdown, so a click in it is not
+//     outside.
 //
 //   - THE SEARCH AND THE CHIPS FILTER THE ROWS (see the file's header): a row
 //     is shown when its words hold the search (its link's textContent and its
@@ -1003,8 +1060,10 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     search and All pressed the archived rows are behind "Archived (n)" as
 //     before; with either they are listed with the others and the toggle's row
 //     is hidden. When nothing is left, "No sessions match".
+//
 //   - A chip is a toggle (aria-pressed), one pressed at a time: pressing the
 //     pressed one (other than All) goes back to All.
+//
 //   - The message search's answer (htmx, into the matches) re-applies the
 //     filters, so "No sessions match" shows only when neither the rows nor
 //     the messages hold the words — counting only the answer to the words in
@@ -1012,29 +1071,66 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     data-answered): a previous query's matches are hidden and count for
 //     nothing while the new one is asked, and the line is never drawn beside a
 //     failed search's own sentence.
-//   - A TAP ON A ROW (or a message match) SHUTS THE SHEET as the switch starts (the answer replaces
-//     the page or the panel body anyway; shutting at once is what makes the
-//     pick feel immediate).
+//
+//   - A TAP ON A ROW (or a message match) SHUTS THE DROPDOWN as the switch
+//     starts (the answer replaces the page or the panel body, whose bar names
+//     the new chat; shutting at once is what makes the pick feel immediate).
+//
 //   - "Archived (n)" toggles its chats' rows inline (aria-expanded).
-//   - A ⋯ ACTION'S ANSWER OPENS THE SHEET AGAIN ON SESSIONS: the action's
-//     request records the sheet (chiefSessionsReopenKey, sessionStorage, with
-//     the time), and the page or panel body that answers opens it. A record
+//
+//   - A ⋯ ACTION'S ANSWER OPENS THE DROPDOWN AGAIN: the action's request
+//     records the dropdown (chiefSessionsReopenKey, sessionStorage, with the
+//     time), and the page or panel body that answers opens it. A record
 //     older than 15s, or one whose request failed, is dropped, so a later load
 //     never opens it unasked.
 func chiefSessionsScript() g.Node {
 	return Script(g.Raw(`
 (function () {
-  var TAB = '[` + chiefChatsAttr + `]', SHEET = '` + chatIndexSheetAttr + `';
+  var TAB = '[` + chiefChatsAttr + `]', PICKER = 'details[` + chiefSessionsPickerAttr + `]', TRIGGER = '` + chiefSessionsTriggerAttr + `';
   var ROW = '` + chiefChatRowAttr + `', CHIP = '` + chiefChipAttr + `', KIND = '` + chiefChipKindAttr + `';
   var MENU = '` + chiefChatMenuAttr + `', UNREAD = '` + chiefUnreadAttr + `', MODEL = '` + chiefChipModelAttr + `';
   var ARCH = '` + chiefArchivedAttr + `', ARCH_ROW = '` + chiefArchivedChipAttr + `', ARCH_LI = '` + chiefArchivedToggleRowAttr + `';
   var SEARCH = '` + chiefSessionsSearchAttr + `', FILTER = '` + chiefSessionsFilterAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
-  var SESSIONS_TAB = '` + chiefSessionsTabID + `', KEY = '` + chiefSessionsReopenKey + `';
+  var KEY = '` + chiefSessionsReopenKey + `';
   var MATCH = '` + chiefMessageMatchAttr + `', MATCHES = '` + chiefMessageMatchesAttr + `', STATE = '` + chiefMessageMatchesStateAttr + `';
   if (window.__musterChiefSessions) return;
   window.__musterChiefSessions = true;
   function ss() { try { return window.sessionStorage; } catch (e) { return null; } }
   function clearReopen() { var s = ss(); if (s) { try { s.removeItem(KEY); } catch (e) {} } }
+  function trigger(d) { return d.querySelector('summary[' + TRIGGER + ']'); }
+  // shut closes dropdown d; focus: the focus goes back to its trigger.
+  function shut(d, focus) {
+    d.open = false;
+    var s = trigger(d);
+    if (s) s.setAttribute('aria-expanded', 'false');
+    if (focus && s) { try { s.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  // openOnes is every open dropdown that can take a key (none in an inert
+  // ancestor: a shut panel).
+  function openOnes() {
+    var out = [], ds = document.querySelectorAll(PICKER + '[open]');
+    for (var i = 0; i < ds.length; i++) if (!ds[i].closest('[inert]')) out.push(ds[i]);
+    return out;
+  }
+  document.addEventListener('toggle', function (e) {
+    var d = e.target;
+    if (!d || !d.matches || !d.matches(PICKER)) return;
+    var s = trigger(d);
+    if (s) s.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    var ds = openOnes();
+    if (!ds.length) return;
+    try { if (document.querySelector(':popover-open')) return; } catch (err) {}
+    e.preventDefault();
+    e.stopPropagation();
+    for (var i = 0; i < ds.length; i++) shut(ds[i], i === 0);
+  }, true);
+  document.addEventListener('click', function (e) {
+    var t = e.target, ds = document.querySelectorAll(PICKER + '[open]');
+    for (var i = 0; i < ds.length; i++) if (!(t && t.nodeType === 1 && ds[i].contains(t))) shut(ds[i], false);
+  }, true);
 
   // words: what a row's search matches — its link's text and its title (the
   // chat's own, which the primary's "Primary" label hides), by textContent
@@ -1118,7 +1214,10 @@ func chiefSessionsScript() g.Node {
       apply(tab);
       return;
     }
-    if (t.closest('[' + ROW + '], [' + MATCH + ']') && window.muIndex) window.muIndex.close({ focus: false });
+    if (t.closest('[' + ROW + '], [' + MATCH + ']')) {
+      var d = t.closest(PICKER);
+      if (d) shut(d, false);
+    }
   });
   // The message search: the words each request asks for, and — when its answer
   // lands — that the answer is theirs; the none line follows it.
@@ -1149,10 +1248,10 @@ func chiefSessionsScript() g.Node {
   }
   document.addEventListener('htmx:sendError', noAnswer);
   document.addEventListener('htmx:responseError', noAnswer);
-  // reopen: a ⋯ action's answer has landed; its sheet opens again on Sessions.
-  // evt: the settle that brought it, when one did — only a settle whose target
-  // holds the sheet is the answer (a transcript refresh settling meanwhile is
-  // not, and must not spend the record on the sheet about to be replaced).
+  // reopen: a ⋯ action's answer has landed; its dropdown opens again. evt: the
+  // settle that brought it, when one did — only a settle whose target holds the
+  // dropdown is the answer (a transcript refresh settling meanwhile is not, and
+  // must not spend the record on the dropdown about to be replaced).
   function reopen(evt) {
     var s = ss(), raw = null;
     if (s) { try { raw = s.getItem(KEY); } catch (e) {} }
@@ -1161,30 +1260,29 @@ func chiefSessionsScript() g.Node {
     try { v = JSON.parse(raw); } catch (e) {}
     if (!v || !(Date.now() - v.t < 15000)) { clearReopen(); return; }
     var d = v.id && document.getElementById(v.id);
-    if (!d || !window.muIndex) return;
+    if (!d || !d.matches(PICKER)) return;
     var t = evt && evt.target;
     if (t && t !== document && t !== document.body && !(t.contains && t.contains(d))) return;
     clearReopen();
-    var tab = d.querySelector('[role="tab"][data-tab="' + SESSIONS_TAB + '"]');
-    if (tab && window.muTabs) window.muTabs.select(tab.closest('[data-tabs]'), tab, { persist: true });
-    window.muIndex.open(d);
+    d.open = true;
+    var s = trigger(d);
+    if (s) s.setAttribute('aria-expanded', 'true');
   }
   document.addEventListener('htmx:beforeRequest', function (e) {
     var el = e.target;
     if (!el || !el.closest || !el.closest('[' + MENU + ']')) return;
-    var d = el.closest('[' + SHEET + ']');
+    var d = el.closest(PICKER);
     var s = ss();
     if (!d || !s) return;
     try { s.setItem(KEY, JSON.stringify({ id: d.id, t: Date.now() })); } catch (err) {}
   });
   document.addEventListener('htmx:responseError', clearReopen);
   document.addEventListener('htmx:sendError', clearReopen);
-  // 🔴 A SWAPPED-IN SHEET IS OPENED AFTER THE SWAP SETTLES, NOT WHEN THIS
+  // 🔴 A SWAPPED-IN DROPDOWN IS OPENED AFTER THE SWAP SETTLES, NOT WHEN THIS
   // SCRIPT RUNS INSIDE IT: htmx's settle puts back the attributes the server
-  // drew (hidden) over whatever ran in between, so a sheet opened here would be
-  // open by the script's account and hidden by its attribute. afterSettle does
-  // it; a full load, DOMContentLoaded (chatIndexScript, later in the document,
-  // has run by then).
+  // drew (no open) over whatever ran in between, so a dropdown opened here
+  // would be open by the script's account and shut by its attribute.
+  // afterSettle does it; a full load, DOMContentLoaded.
   document.addEventListener('htmx:afterSettle', reopen);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { reopen(); });
 })();
@@ -1192,8 +1290,8 @@ func chiefSessionsScript() g.Node {
 }
 
 // chiefPageStrip is the chief PAGE's bar: a row of its own under the header,
-// in the chat column's width, naming the chat on screen. Nothing off a chief's
-// chat.
+// in the chat column's width — the sessions dropdown, its trigger naming the
+// chat on screen (chiefCurrentChat). Nothing off a chief's chat.
 func chiefPageStrip(v AgentDetailView) g.Node {
 	if v.ChiefChat == nil || v.Surface != ChatSurfacePage {
 		return nil
@@ -1201,7 +1299,7 @@ func chiefPageStrip(v AgentDetailView) g.Node {
 	return Div(
 		g.Attr("data-chief-strip-row", ""),
 		Class("flex-none border-b border-line bg-bg lg:pl-72"),
-		Div(Class(contentMaxW()), chiefCurrentChat(v.ChiefChat, v.Sessions, ChatSurfacePage)),
+		Div(Class(contentMaxW()), chiefCurrentChat(v)),
 	)
 }
 
@@ -1223,12 +1321,12 @@ const ContinueConfirm = "Continue this chat in a new session? This chat writes a
 	"starts from that handover, and this chat is then archived (Unarchive brings it back)."
 
 // chiefContinuePicker is "Continue in a new session" for the side chat b is
-// on, in the Sessions tab on surface: a collapsed group (a native <details>,
+// on, in the sessions dropdown on surface: a collapsed group (a native <details>,
 // so it opens without script) holding a runtime + model form per runtime the
 // deployment offers (b.Runtimes; the Claude Code one offering b.NewChatModels,
 // the "+" menu's), each posting to the chat's continue route. Nothing where no
 // runtime is offered. (It was under the chief panel's thread list, the panel
-// only; the list was folded into the Sessions tab, so the page has it too.)
+// only; the list was folded into the sessions dropdown, so the page has it too.)
 //
 // PENDING AND FAILED ARE VISIBLE: the form's controls are disabled while its
 // request is in flight (hx-disabled-elt); the answer is the NEW chat — the page

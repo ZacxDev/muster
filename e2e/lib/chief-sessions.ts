@@ -1,51 +1,45 @@
 import { Locator, Page, expect } from '@playwright/test';
-import { openHeaderMenu } from './agent-menu';
 
-// THE CHIEF'S SESSIONS TAB (internal/ui chief_chats.go chiefSessionsTab), on
-// either surface: the first tab of the sheet the list icon opens — the chief
-// page's #chat-index-open (a gateway chief's header list icon; a claude-code
-// chief's header ⋯ entry) → #chat-index, the chief panel's title bar's
-// #chief-panel-index-open → #chief-panel-index. It replaced the Sessions drawer,
-// so the specs that drove the drawer read the tab through these.
+// THE CHIEF'S SESSIONS DROPDOWN (internal/ui chief_chats.go chiefCurrentChat),
+// on either surface: a native <details> on the bar over the transcript, its
+// <summary> the trigger naming the chat on screen — the chief page's
+// #chief-sessions-picker, the chief panel's #chief-panel-sessions-picker. It
+// replaced the Sessions tab of the list icon's sheet (which had replaced the
+// Sessions drawer), so the specs that drove the tab read the dropdown through
+// these. The sheet the list icon opens (#chat-index, #chief-panel-index) is
+// Your messages and What it worked on only.
 
 export type ChiefSurface = 'page' | 'panel';
 
 export const sheetID = (s: ChiefSurface) => (s === 'panel' ? 'chief-panel-index' : 'chat-index');
-// sheet is the surface's sheet; icon its list icon; tab the Sessions tab's
-// panel (its rows, New session, the search and the chips); bar the plain-text
-// name of the chat on screen over the transcript.
+export const pickerID = (s: ChiefSurface) => (s === 'panel' ? 'chief-panel-sessions-picker' : 'chief-sessions-picker');
+// sheet is the surface's index sheet and icon its list icon; picker the
+// sessions dropdown, trigger its <summary>; sessionsTab the dropdown's list of
+// chats (its rows, New session, the search and the chips) — named for the tab
+// it was; bar the bar over the transcript that holds the dropdown.
 export const sheet = (page: Page, s: ChiefSurface) => page.locator('#' + sheetID(s));
 export const icon = (page: Page, s: ChiefSurface) => page.locator('#' + sheetID(s) + '-open');
-export const sessionsTab = (page: Page, s: ChiefSurface) => page.locator(`#${sheetID(s)} [data-chief-chats]`);
+export const picker = (page: Page, s: ChiefSurface) => page.locator('#' + pickerID(s));
+export const trigger = (page: Page, s: ChiefSurface) => page.locator('#' + pickerID(s) + '-open');
+export const sessionsTab = (page: Page, s: ChiefSurface) => page.locator(`#${pickerID(s)} [data-chief-chats]`);
 export const bar = (page: Page, s: ChiefSurface) =>
   s === 'panel' ? page.locator('#chief-panel [data-chief-chat-strip]') : page.locator('body > [data-chief-strip-row] [data-chief-chat-strip]');
 
-// surfaceOf is the surface whose sheet holds tab (a sessionsTab locator).
+// surfaceOf is the surface whose dropdown holds tab (a sessionsTab locator).
 async function surfaceOf(tab: Locator): Promise<ChiefSurface> {
-  const id = await tab.evaluate((el) => el.closest('[data-chat-index-sheet]')?.id ?? '');
-  expect(id, 'the Sessions tab is inside a sheet').not.toBe('');
-  return id === 'chief-panel-index' ? 'panel' : 'page';
+  const id = await tab.evaluate((el) => el.closest('[data-chief-sessions-picker]')?.id ?? '');
+  expect(id, 'the sessions list is inside a dropdown').not.toBe('');
+  return id === 'chief-panel-sessions-picker' ? 'panel' : 'page';
 }
 
-// openSessions opens the sheet that holds tab on its Sessions tab (unless it is
-// open there already — after a row's ⋯ action the answer opens it again), the
-// way a person does: the list icon, then the tab.
+// openSessions opens the dropdown that holds tab (unless it is open already —
+// after a row's ⋯ action the answer opens it again), the way a person does:
+// the trigger on the bar.
 export async function openSessions(tab: Locator, hasTouch?: boolean): Promise<void> {
   const page = tab.page();
   const s = await surfaceOf(tab);
-  const press = (l: Locator) => (hasTouch ? l.tap() : l.click());
-  const sh = sheet(page, s);
-  if (!(await sh.isVisible())) {
-    // A claude-code chief's PAGE has its opener as an entry of the header's ⋯
-    // menu (header_menu.go); a gateway chief's header and the panel's title
-    // bar keep the list icon.
-    if (s === 'page' && (await icon(page, s).evaluate((el) => !!el.closest('[popover]')))) await openHeaderMenu(page, hasTouch ? 'tap' : 'click');
-    await press(icon(page, s));
-  }
-  await expect(sh).toBeVisible();
-  await expect(icon(page, s)).toHaveAttribute('aria-expanded', 'true');
-  const t = sh.locator('[role="tab"][data-tab="sessions"]');
-  if ((await t.getAttribute('aria-selected')) !== 'true') await press(t);
-  await expect(t).toHaveAttribute('aria-selected', 'true');
+  const t = trigger(page, s);
+  if (!(await tab.isVisible())) await (hasTouch ? t.tap() : t.click());
+  await expect(t).toHaveAttribute('aria-expanded', 'true');
   await expect(tab).toBeVisible();
 }

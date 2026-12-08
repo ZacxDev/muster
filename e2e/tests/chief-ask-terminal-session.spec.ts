@@ -21,7 +21,7 @@ import { openSessions, sessionsTab } from '../lib/chief-sessions';
 // no buttons. And the Terminal took no session at all: it attached the chief
 // pod's ORIGINAL CLI, a different conversation.
 //
-// Here: a chief with two chats; the NEWER one is picked in the Sessions tab; it
+// Here: a chief with two chats; the NEWER one is picked in the sessions dropdown; it
 // asks the real question's shape; the owner answers it in the Rendered view
 // (the answer must reach THAT chat's runtime, by its own session header); then
 // the Terminal is opened from the ⋯ menu and must be the same chat — an
@@ -192,7 +192,7 @@ async function chips(page: Page): Promise<{ ids: string[]; primary: string; crea
   return { ids, primary, create };
 }
 
-// newChat starts a chat of the chief's on runtime/model (the Sessions tab's
+// newChat starts a chat of the chief's on runtime/model (the sessions dropdown's
 // "+ New session" form's POST) and returns its id: the one chat not there before.
 async function newChat(page: Page, runtime: string, model: string): Promise<string> {
   const before = await chips(page);
@@ -216,7 +216,7 @@ for (const vp of [
     const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
 
     // pickAndAsk opens the chief page on the primary, picks chat `id` in the
-    // Sessions tab, has it ask the question, and returns its card and the
+    // sessions dropdown, has it ask the question, and returns its card and the
     // session header the asking turn carried.
     async function pickAndAsk(page: Page, primary: string, id: string, key: string) {
       await page.goto(`${origin}/agents/${chief}?session=${primary}`);

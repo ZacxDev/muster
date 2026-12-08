@@ -11,9 +11,9 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE CHIEF'S MESSAGE SEARCH (the Sessions tab's "Matches in messages", ui
+// THE CHIEF'S MESSAGE SEARCH (the sessions dropdown's "Matches in messages", ui
 // chiefSessionsTab), on the chief page and in the chief panel. It was the chief
-// panel's thread-list search; the list was folded into the Sessions tab (an
+// panel's thread-list search; the list was folded into the sessions dropdown (an
 // operator decision), which filters its rows by title in the browser and asks
 // this route only for the words in the chats' MESSAGES.
 //
@@ -71,7 +71,7 @@ func (s *Server) handleChiefThreadSearch(w http.ResponseWriter, r *http.Request)
 	// 🔴 A NO-DATABASE BOOT IS NOT A READ THAT MIGHT WORK NEXT TIME, AND THE DEFAULT
 	// FAILURE SENTENCE ENDS "Try again." There is no store to ask, so the sentence
 	// says so instead. ⚠ Reachable only by hitting this route directly: a
-	// no-database chief page or panel draws no Sessions tab to search from.
+	// no-database chief page or panel draws no sessions dropdown to search from.
 	if s.ext.Agents == nil {
 		write(ui.ChiefMessageMatchesView{Failed: true,
 			Reason: "This muster is running without a database, so it has no messages to search."})

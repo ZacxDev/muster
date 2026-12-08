@@ -1584,7 +1584,7 @@ func (s *Server) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	// ⚠ THE LIST-READ FAILURE IS DROPPED FOR A WORKER'S PAGE, AND THAT IS ITS
 	// EXISTING BEHAVIOUR RATHER THAN AN OVERSIGHT: sessionDrawer renders no failure
 	// state, so there is nothing to hand it. A CHIEF's page hands it to its
-	// Sessions tab (ChiefChatBar.SessionsFailed, below), which says the list may be
+	// sessions dropdown (ChiefChatBar.SessionsFailed, below), which says the list may be
 	// incomplete. resolveSessions logs the read for every caller.
 	ctx = op.begin("sessions")
 	active, sessions, listErr := s.resolveSessions(ctx, a, sessionParam)

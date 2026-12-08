@@ -67,27 +67,23 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 	}
 }
 
-// TestThePanelsSessionsTabIsAnsweredIntoItsBody: the chief PANEL's sheet has
-// the page's Sessions tab — a row switches with an hx-get of the panel body
-// (never a navigation), the "+" and every ⋯ action post with
+// TestThePanelsSessionsDropdownIsAnsweredIntoItsBody: the chief PANEL's bar
+// has the page's sessions dropdown — a row switches with an hx-get of the panel
+// body (never a navigation), the "+" and every ⋯ action post with
 // ?surface=chief-panel into #chief-panel-body — and its thread list keeps no
 // chat action but "Continue in a new session"; its title bar carries no
 // context chip.
-func TestThePanelsSessionsTabIsAnsweredIntoItsBody(t *testing.T) {
+func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 	for _, c := range chiefKinds {
 		chat := chiefChatView(ChatSurfaceChiefPanel, c.bar, chiefSheetSessions(c.bar.SessionID))
 		p := ChiefPanelView{Configured: true, Chat: chat}
 		body := renderString(t, chiefPanelBody(p))
-		// The Sessions tab: from its panel to the next tab's.
-		strip := ""
-		if i := strings.Index(body, `id="chief-panel-index-tabs-panel-sessions"`); i >= 0 {
-			if j := strings.Index(body[i:], `id="chief-panel-index-tabs-panel-messages"`); j >= 0 {
-				strip = body[i : i+j]
-			}
+		// The dropdown: the panel's own <details>, whole.
+		dd := byID(parseFragment(t, body), "chief-panel-sessions-picker")
+		if dd == nil {
+			t.Fatalf("%s: the panel body has no sessions dropdown", c.kind)
 		}
-		if strip == "" {
-			t.Fatalf("%s: the panel body has no Sessions tab", c.kind)
-		}
+		strip := htmlOf(t, dd)
 		if !strings.Contains(strip, chiefChatKindAttr+`="`+c.kind+`"`) {
 			t.Errorf("%s: the tab does not name the chat's kind", c.kind)
 		}
@@ -162,7 +158,7 @@ func TestTheChiefHeaderHasTheChatIndexButtonOnly(t *testing.T) {
 	if !strings.Contains(html, `id="chat-index-open"`) || !strings.Contains(html, `data-chat-index-log="chat-log"`) {
 		t.Errorf("the chief's header has no chat index button onto #chat-log:\n%s", html)
 	}
-	if !strings.Contains(html, `aria-label="`+chiefIndexLabel+`"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
+	if !strings.Contains(html, `aria-label="Your messages and what it worked on"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
 		t.Errorf("the chat index button does not name the chief's sheet")
 	}
 	for _, banned := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`, `for="` + sessionDrawerID + `"`} {
@@ -321,7 +317,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		}
 	}
 	// Not a chief's chat: no strip.
-	if chiefCurrentChat(nil, nil, ChatSurfacePage) != nil || chiefPageStrip(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefIndexSheet(AgentDetailView{ID: 1, Name: "w"}) != nil {
+	if chiefCurrentChat(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefPageStrip(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefIndexSheet(AgentDetailView{ID: 1, Name: "w"}) != nil {
 		t.Error("a worker's chat has a chief's bar or sheet")
 	}
 }
@@ -659,16 +655,16 @@ func TestThePanelsEscapeStepsAsideForAnOpenPopover(t *testing.T) {
 	}
 }
 
-// sessionsPanel is the Sessions tab's panel for b on surface (in that
-// surface's sheet).
+// sessionsPanel is the sessions dropdown's body for b on surface (in that
+// surface's dropdown).
 func sessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, surface ChatSurface) g.Node {
-	return chiefSessionsTab(b, name, sessions, surface, chiefIndexID(surface)).Panel
+	return chiefSessionsPanel(b, name, sessions, surface, chiefSessionsPickerID(surface))
 }
 
-// TestTheSessionsScriptReadsTextNotMarkup: the Sessions tab's filter reads a
-// row's words by textContent and an attribute's value — never innerHTML or
+// TestTheSessionsScriptReadsTextNotMarkup: the sessions dropdown's filter reads
+// a row's words by textContent and an attribute's value — never innerHTML or
 // innerText's markup-sensitive cousins — and a ⋯ action's answer reopens the
-// sheet the action was in (its closest sheet), on the Sessions tab. A spelled
+// dropdown the action was in (its closest dropdown). A spelled
 // guard on the script's source, paired with e2e's behaviour; a title carrying
 // markup is escaped where it is drawn (TestFocusTextIsEscapedEverywhereItIsDrawn's
 // rule, textplain).
@@ -679,7 +675,7 @@ func TestTheSessionsScriptReadsTextNotMarkup(t *testing.T) {
 			t.Errorf("the Sessions script uses %s", banned)
 		}
 	}
-	for _, want := range []string{"a.textContent", "el.closest('[' + SHEET + ']')", `[data-tab="' + SESSIONS_TAB + '"]`, "window.muIndex.open(d)"} {
+	for _, want := range []string{"a.textContent", "var d = el.closest(PICKER);", "if (!d || !d.matches(PICKER)) return;", "d.open = true;"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the Sessions script lacks %s", want)
 		}
