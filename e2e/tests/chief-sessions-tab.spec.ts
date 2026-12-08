@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { mkchat } from '../lib/mirrorhost';
-import { bar, icon, openSessions, picker, sessionsTab, sheet, trigger } from '../lib/chief-sessions';
+import { bar, icon, openSessions, picker, sessionsTab, sheet, trigger, triggerVisible } from '../lib/chief-sessions';
 
 // THE CHIEF'S SESSIONS, AS THE OPERATOR ASKED FOR THEM (docs/chief.md
 // "Primary and side chats"), in a real browser on the shared server:
@@ -280,8 +280,9 @@ for (const vp of [
       await expect(tr.locator('[data-chief-sessions-count]')).toHaveAttribute('data-chief-sessions-count', '1');
       await expect(tab).toBeHidden();
       await expect(page.locator('button[data-chief-sessions-open], [data-chief-sessions-drawer]')).toHaveCount(0);
-      // The list icon carries no unread mark and says nothing of sessions.
-      await expect(icon(page, 'page').locator('[data-chief-sessions-unread]')).toHaveCount(0);
+      // The list icon holds its svg alone and says nothing of sessions.
+      await expect(icon(page, 'page').locator(':scope > *')).toHaveCount(1);
+      await expect(icon(page, 'page').locator(':scope > svg')).toHaveCount(1);
       await expect(icon(page, 'page')).toHaveAccessibleName('Your messages and what it worked on');
       const barBox = (await b.boundingBox())!;
       const logTop = (await log.boundingBox())!.y;
@@ -362,6 +363,31 @@ for (const vp of [
       await expect(tab).toBeHidden();
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
 
+      // 🔴 ESCAPE IS THE DROPDOWN'S ONLY WHEN PRESSED INSIDE IT. With the list
+      // open, an Escape aimed at the composer (as its own handlers, or the chat
+      // search's, receive one) is not taken: it reaches the composer, not
+      // prevented, and the list stays as it was. (The chief's composer has no
+      // slash menu — that is the mirrored view's — so the key is sent at the
+      // composer itself, without moving the focus, which would shut the list.)
+      await tap(tr);
+      await expect(tab).toBeVisible();
+      const esc = await page.locator('#chat-input').evaluate((el) => {
+        let reached = false;
+        const mine = () => { reached = true; };
+        el.addEventListener('keydown', mine);
+        const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        el.removeEventListener('keydown', mine);
+        return { reached, prevented: ev.defaultPrevented };
+      });
+      expect(esc, 'an Escape outside the dropdown is the composer\'s').toEqual({ reached: true, prevented: false });
+      await expect(tab, 'and the list is left as it was').toBeVisible();
+      // Focus that leaves for a control outside (Tab on to the composer) shuts it.
+      await tab.getByRole('searchbox', { name: 'Search sessions' }).focus();
+      await page.locator('#chat-input').focus();
+      await expect(tab).toBeHidden();
+      await expect(tr).toHaveAttribute('aria-expanded', 'false');
+
       // A pick switches through the same link, shuts the list and renames the
       // trigger.
       await tap(tr);
@@ -425,6 +451,13 @@ for (const vp of [
       await expect(panel(page).locator('button[data-chief-sessions-open], [data-chief-sessions-drawer]')).toHaveCount(0);
       await expect(tr).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
+      // 🔴 THE PANEL BODY'S COLUMN CLIPS ITS OVERFLOW: the whole 44px trigger is
+      // inside it, nothing laid over its edges.
+      // (Polled: the panel may still be sliding in.)
+      await expect.poll(async () => {
+        const tv = await triggerVisible(page, 'panel');
+        return tv.h >= 44 && tv.topOwn && tv.bottomOwn;
+      }, { message: 'the panel\'s trigger is a 44px target, unclipped, nothing over its edges' }).toBe(true);
       // The panel slides in sideways, so the bar's own vertical place and
       // height are what an overlay must not move.
       const barBox = (await bar(page, 'panel').boundingBox())!;

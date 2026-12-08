@@ -6,7 +6,7 @@ import { signIn } from '../lib/signin';
 import { chiefUxConnectPort, chiefUxFakePort, chiefUxPort, dsn, hookToken, repoRoot, versionTerm } from '../lib/env';
 import { startServer, Running } from '../lib/server';
 import { clsInit, readCls, settle } from '../lib/cls';
-import { bar, openSessions, sessionsTab, trigger } from '../lib/chief-sessions';
+import { bar, openSessions, sessionsTab, trigger, triggerVisible } from '../lib/chief-sessions';
 import path from 'node:path';
 
 // THE CHIEF'S CHAT, AS AN OPERATOR REPORTED IT (the four complaints, one each):
@@ -637,17 +637,17 @@ async function noSheet(page: Page, scope = 'page') {
 async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label: string, under?: ReturnType<Page['locator']>) {
   const surface = (await strip.evaluate((el) => el.closest('[data-chief-sessions-picker]')?.id)) === 'chief-panel-sessions-picker' ? 'panel' : 'page';
   const sb = (await bar(page, surface).boundingBox())!;
-  expect.soft(sb.height, `${label}: the bar is one 40px row`).toBeLessThanOrEqual(40.5);
+  expect.soft(sb.height, `${label}: the bar is one 44px row`).toBeLessThanOrEqual(44.5);
   if (under) {
     const hb = (await under.boundingBox())!;
     expect.soft(sb.y, `${label}: the bar starts below the header`).toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
     const ctx = await under.locator('#chief-context').boundingBox();
     if (ctx) expect.soft(ctx.y + ctx.height, `${label}: the context chip is in the header, above the bar`).toBeLessThanOrEqual(sb.y + 0.5);
   }
-  // Its LAYOUT size (offsetHeight): just after a tap the press feedback
-  // (a scale transform) shrinks its bounding box for a moment.
-  const th = await trigger(page, surface).evaluate((el) => (el as HTMLElement).offsetHeight);
-  expect.soft(th, `${label}: the trigger is a 44px target`).toBeGreaterThanOrEqual(44);
+  // What of it can be seen and tapped: nothing clipped, nothing over it.
+  const tv = await triggerVisible(page, surface);
+  expect.soft(tv.h, `${label}: the trigger is a 44px target, unclipped`).toBeGreaterThanOrEqual(44);
+  expect.soft(tv.topOwn && tv.bottomOwn, `${label}: nothing is laid over the trigger's edges`).toBe(true);
   if (await strip.isVisible()) {
     const vw = page.viewportSize()!.width;
     const boxes = await strip

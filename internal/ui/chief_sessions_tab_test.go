@@ -12,8 +12,8 @@ import (
 // chiefSessionsScript) on the bar over the transcript, and the list icon's
 // sheet (chiefIndexButton, chiefIndexSheet) it left: Your messages and What it
 // worked on. On the chief's page and in the chief panel. (The file keeps the
-// name of the Sessions tab the dropdown replaced, which had replaced the
-// Sessions drawer.) e2e chief-sessions-tab.spec.ts drives them in a browser.
+// name of the sheet's tab the dropdown replaced, which had replaced a
+// drawer.) e2e chief-sessions-tab.spec.ts drives them in a browser.
 //
 // 🔴 THE PAGE-LEVEL TESTS HERE NAME ONLY WHAT main HAD TOO (AgentDetailPage,
 // chiefPanelBody, MirrorViewPage) AND SPELL EVERY MARK AS A LITERAL, so each
@@ -95,7 +95,7 @@ func firstElement(n *html.Node) *html.Node {
 
 // TestTheChiefsSessionsAreTheBarsDropdown: on the chief's page (both headers)
 // and in the chief panel, the bar over the transcript (data-chief-chat-strip,
-// h-10) holds ONE native <details> — drawn closed — whose first child is the
+// h-11) holds ONE native <details> — drawn closed — whose first child is the
 // <summary> trigger (aria-expanded="false", aria-controls naming the list
 // inside the same <details>); the list is OUT OF THE FLOW (absolute, a max
 // height, its own scroll) and holds every chat (5, 6, 8, 7 in the order given)
@@ -107,8 +107,8 @@ func TestTheChiefsSessionsAreTheBarsDropdown(t *testing.T) {
 	for surface, markup := range chiefSurfaces(t, 5, chiefSheetSessions(5)) {
 		doc := parseFragment(t, markup)
 		bars := allAttr(doc, "data-chief-chat-strip")
-		if len(bars) != 1 || !nodeHasClass(bars[0], "h-10") {
-			t.Fatalf("%s: %d bars (want 1, h-10)", surface, len(bars))
+		if len(bars) != 1 || !nodeHasClass(bars[0], "h-11") {
+			t.Fatalf("%s: %d bars (want 1, h-11)", surface, len(bars))
 		}
 		pickers := allAttr(doc, "data-chief-sessions-picker")
 		if len(pickers) != 1 {
@@ -357,7 +357,7 @@ func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 // #chat-index-open — on a claude-code chief's page an entry of its ⋯ menu —
 // the panel title bar's #chief-panel-index-open) opens its own sheet, named
 // "Your messages and what it worked on" whatever is unread, with no dot. RED at
-// main: the count was on the sheet's Sessions tab and the dot on the icon.
+// main: the count was on the sheet's first tab and the dot on the icon.
 func TestTheTriggerCountsUnreadChatsElsewhere(t *testing.T) {
 	for _, c := range []struct {
 		on     int64
@@ -391,8 +391,20 @@ func TestTheTriggerCountsUnreadChatsElsewhere(t *testing.T) {
 			if got := attrOf(icon, "aria-label"); got != "Your messages and what it worked on" {
 				t.Errorf("%s on %d: the icon is named %q", surface, c.on, got)
 			}
-			if findAttr(icon, "data-chief-sessions-unread") != nil || findAttr(icon, "data-chief-sessions-count") != nil {
-				t.Errorf("%s on %d: the list icon carries an unread mark", surface, c.on)
+			// The icon holds its svg and nothing else (a ⋯ menu entry, its svg
+			// and its label): no mark rides on it.
+			var kids []string
+			for k := icon.FirstChild; k != nil; k = k.NextSibling {
+				if k.Type == html.ElementNode {
+					kids = append(kids, k.Data)
+				}
+			}
+			want := "svg"
+			if attrOf(icon, "role") == "menuitem" {
+				want = "svg,span"
+			}
+			if strings.Join(kids, ",") != want {
+				t.Errorf("%s on %d: the list icon holds %v, want %s", surface, c.on, kids, want)
 			}
 			trig := chiefTrigger(t, surface, markup)
 			cnt := findAttr(trig, "data-chief-sessions-count")
@@ -504,10 +516,13 @@ func TestInvariantTwoSheetsOnOneDocumentEachOpenTheirOwn(t *testing.T) {
 // (1) keeps the trigger's aria-expanded in step with the <details> from its
 // toggle event (a capture listener: toggle does not bubble); (2) takes Escape
 // in a CAPTURE listener on document (before the chief panel's, which would
-// shut the whole panel), returning while a popover (a row's ⋯, the "+" menu)
-// is open, and only then preventDefault, stopPropagation and the shut that
-// puts the focus back on the trigger; (3) shuts an open dropdown on a click
-// whose target it does not contain, without moving the focus. A spelled guard
+// shut the whole panel) only when the key's TARGET is inside an open dropdown
+// (an Escape in the composer's slash menu or the chat search is theirs),
+// returning while a popover (a row's ⋯, the "+" menu) is open, and only then
+// preventDefault, stopPropagation and the shut that puts the focus back on the
+// trigger; (3) shuts an open dropdown on a click whose target it does not
+// contain, and on focus moving to a control outside it, without moving the
+// focus. A spelled guard
 // on the source; e2e chief-sessions-tab.spec.ts drives the keys and clicks.
 func TestTheDropdownsKeysAndClicksAreItsOwn(t *testing.T) {
 	js := renderString(t, chiefSessionsScript())
@@ -532,9 +547,15 @@ func TestTheDropdownsKeysAndClicksAreItsOwn(t *testing.T) {
 	guard := strings.Index(kd, `try { if (document.querySelector(':popover-open')) return; } catch (err) {}`)
 	pd := strings.Index(kd, `e.preventDefault();`)
 	sp := strings.Index(kd, `e.stopPropagation();`)
-	shut := strings.Index(kd, `shut(ds[i], i === 0);`)
-	if !(esc >= 0 && esc < guard && guard < pd && pd < shut && guard < sp && sp < shut) {
-		t.Errorf("Escape: want the popover guard, then preventDefault and stopPropagation, then the shut (%d %d %d %d %d)", esc, guard, pd, sp, shut)
+	inside := strings.Index(kd, `var d = t && t.closest ? t.closest(PICKER + '[open]') : null;`)
+	mine := strings.Index(kd, `if (!d || d.closest('[inert]')) return;`)
+	shut := strings.Index(kd, `shut(d, true);`)
+	if !(esc >= 0 && esc < inside && inside < mine && mine < guard && guard < pd && pd < shut && guard < sp && sp < shut) {
+		t.Errorf("Escape: want the dropdown found from the key's target and returned on when there is none, the popover guard, then preventDefault and stopPropagation, then the shut (%d %d %d %d %d %d %d)", esc, inside, mine, guard, pd, sp, shut)
+	}
+	fo := listener(`document.addEventListener('focusout', function (e) {`)
+	if !strings.Contains(fo, `if (!d || !to || d.contains(to)) return;`) || !strings.Contains(fo, `shut(d, false);`) {
+		t.Error("focus leaving for a control outside does not shut the dropdown")
 	}
 	if !strings.Contains(js, `if (focus && s) { try { s.focus({ preventScroll: true }); } catch (e) {} }`) {
 		t.Error("the shut does not put the focus back on the trigger")

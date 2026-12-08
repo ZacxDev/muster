@@ -6,6 +6,7 @@ import { chiefMobilePort, dsn, repoRoot, sttToken, versionA } from '../lib/env';
 import { Running, startServer } from '../lib/server';
 import { signIn } from '../lib/signin';
 import { agentMenu, openAgentMenu, openMessageIndex } from '../lib/agent-menu';
+import { triggerVisible } from '../lib/chief-sessions';
 
 // A CLAUDE-CODE AGENT'S PAGE ON A PHONE (an operator report: "the layout is
 // unintuitive and looks broken on mobile"). The agent the chief usually is: a
@@ -424,20 +425,21 @@ for (const vp of [
       await expect(page.locator('[data-chief-chat-bar]')).toHaveCount(0);
       expect.soft((await page.locator('header').boundingBox())!.height, 'the header is the one row (+1px border)').toBeLessThanOrEqual(57);
 
-      // The bar: under the header, one 40px row whose one control is the
+      // The bar: under the header, one 44px row whose one control is the
       // dropdown's trigger, named for the chat on screen (★ Primary), shut.
       const hb = (await page.locator('header').boundingBox())!;
       const sb = (await strip.boundingBox())!;
       expect.soft(sb.y, 'the bar starts under the header').toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
-      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(40.5);
+      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
       const trig = page.locator('#chief-sessions-picker-open');
       await expect(strip.locator('summary')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');
-      // Its layout size: a press's scale transform would shrink the box.
-      const tb = await trig.evaluate((el) => ({ h: (el as HTMLElement).offsetHeight, w: (el as HTMLElement).offsetWidth }));
-      expect.soft(tb.h, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
-      expect.soft(tb.w, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
+      // What of it can be seen and tapped: nothing clipped, nothing over it.
+      const tb = await triggerVisible(page, 'page');
+      expect.soft(tb.h, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.w, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.topOwn && tb.bottomOwn, 'nothing is laid over the trigger\'s edges').toBe(true);
       await shot(page, `chief-chips-${vp.name}.png`);
 
       // Open: the ★ Primary row current with its ⋯, and "+ New session"; every

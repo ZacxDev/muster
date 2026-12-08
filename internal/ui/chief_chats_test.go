@@ -106,7 +106,7 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 			`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
 		} {
 			if !strings.Contains(strip, want) {
-				t.Errorf("%s: the panel's Sessions tab lacks %s", c.kind, want)
+				t.Errorf("%s: the panel's sessions dropdown lacks %s", c.kind, want)
 			}
 		}
 		if strings.Contains(strip, `hx-swap="none"`) {
@@ -118,10 +118,10 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 		// The menus are placed: the shell the panel lives in has no
 		// floatingMenuScript of its own.
 		if !strings.Contains(strip, "__musterFloatingMenu") {
-			t.Errorf("%s: the panel's Sessions tab does not bring floatingMenuScript", c.kind)
+			t.Errorf("%s: the panel's sessions dropdown does not bring floatingMenuScript", c.kind)
 		}
 		// One list of the chats: the panel's thread list is gone (folded into
-		// the Sessions tab).
+		// the sessions dropdown).
 		for _, banned := range []string{`for="chief-threads"`, `id="chief-thread-search"`, "data-chief-thread=", "data-session-picker"} {
 			if strings.Contains(body, banned) {
 				t.Errorf("%s: the panel still draws its thread list (%s)", c.kind, banned)
@@ -424,7 +424,7 @@ func TestTheChiefHeaderHasNoTokenChipButItsMenuHasTheMemorySlot(t *testing.T) {
 	}
 }
 
-// TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots: the Sessions tab, on
+// TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots: the sessions dropdown, on
 // both surfaces, draws the chats in the order given — the server's
 // agents.SwitcherOrder — with the primary marked on the primary, an unread dot
 // only on an unread chat, and the archived ones last.
@@ -523,7 +523,7 @@ func TestTheMemoryLineShowsOnlyAboveTheThreshold(t *testing.T) {
 }
 
 // TestTheContinuePickerIsOnASideChatOnly: "Continue in a new session" is in the
-// Sessions tab, on BOTH surfaces, when the chat on screen is a SIDE chat — one
+// sessions dropdown, on BOTH surfaces, when the chat on screen is a SIDE chat — one
 // form per runtime the bar offers (ChiefChatBar.Runtimes), the Claude Code one
 // with the "+" menu's models (NewChatModels), each posting runtime + model to
 // that chat's continue route the way its surface answers (HX-Redirect on the

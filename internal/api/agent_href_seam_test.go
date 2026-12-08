@@ -353,7 +353,7 @@ var agentHrefCallLedger = map[string]int{
 	"AgentSessionHref ← internal/ui/agent_href.go:AgentMomentHref":               1,
 	"AgentSessionHref ← internal/api/officer_origin.go:Server.officerOriginHref": 1,
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefChip":                    1,
-	// The Sessions tab's message search, on the chief page: a match's link.
+	// The sessions dropdown's message search, on the chief page: a match's link.
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefMessageMatches": 1,
 	"AgentSessionHref ← internal/ui/notifications.go:activeRow":         1,
 	"AgentSessionHref ← internal/ui/notifications.go:notifRow":          1,

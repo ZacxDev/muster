@@ -43,3 +43,30 @@ export async function openSessions(tab: Locator, hasTouch?: boolean): Promise<vo
   await expect(t).toHaveAttribute('aria-expanded', 'true');
   await expect(tab).toBeVisible();
 }
+
+// triggerVisible is the part of surface s's trigger a person can SEE and tap:
+// its layout box (a press's scale transform set aside: offsetWidth/Height
+// about its centre), clipped by every ancestor that clips its overflow and by
+// the viewport; and whether the element painted at its top and bottom edges
+// is the trigger itself (nothing — a sticky header — laid over it).
+export async function triggerVisible(page: Page, s: ChiefSurface): Promise<{ w: number; h: number; topOwn: boolean; bottomOwn: boolean }> {
+  return trigger(page, s).evaluate((el) => {
+    const e = el as HTMLElement;
+    const r = e.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let left = cx - e.offsetWidth / 2, right = cx + e.offsetWidth / 2;
+    let top = cy - e.offsetHeight / 2, bottom = cy + e.offsetHeight / 2;
+    for (let a = e.parentElement; a; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const b = a.getBoundingClientRect();
+        left = Math.max(left, b.left); right = Math.min(right, b.right);
+        top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+      }
+    }
+    left = Math.max(left, 0); right = Math.min(right, innerWidth);
+    top = Math.max(top, 0); bottom = Math.min(bottom, innerHeight);
+    const own = (y: number) => { const at = document.elementFromPoint(cx, y); return !!at && e.contains(at); };
+    return { w: Math.max(0, right - left), h: Math.max(0, bottom - top), topOwn: own(top + 1), bottomOwn: own(bottom - 1) };
+  });
+}

@@ -245,9 +245,17 @@ func TestTheMovedEntriesKeepTheirWiring(t *testing.T) {
 	if got := focusNodeText(ci); got != "Your messages and what it worked on" {
 		t.Errorf("the chief's index entry reads %q", got)
 	}
-	for _, mark := range []string{"data-chief-sessions-unread", "data-header-menu-unread", "data-chief-sessions-count"} {
-		if n := len(ccWithAttr(chief.row, mark, "")) + len(ccWithAttr(chief.menu, mark, "")); n != 0 {
-			t.Errorf("the chief's header carries %d %s", n, mark)
+	if n := len(ccWithAttr(chief.row, "data-chief-sessions-count", "")) + len(ccWithAttr(chief.menu, "data-chief-sessions-count", "")); n != 0 {
+		t.Errorf("the chief's header carries %d unread counts", n)
+	}
+	// The ⋯ slot holds the menu's own parts and nothing laid over them.
+	if slot := byID(chief.doc, AgentMenuSlot); slot == nil {
+		t.Error("control: no ⋯ slot in the chief's header")
+	} else {
+		for k := slot.FirstChild; k != nil; k = k.NextSibling {
+			if k.Type == html.ElementNode && k.Data == "span" {
+				t.Errorf("the chief's ⋯ slot carries an extra <span> (%v)", k.Attr)
+			}
 		}
 	}
 	if trig := byID(chief.doc, "chief-sessions-picker-open"); trig == nil || len(ccWithAttr(trig, "data-chief-sessions-count", "")) != 1 {

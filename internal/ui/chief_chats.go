@@ -139,7 +139,7 @@ type ChiefChatBar struct {
 	Runtimes []SessionRuntimeView
 	// SessionsFailed: the read of the chief's chats broke (internal/api
 	// resolveSessions' error), so the sessions dropdown's rows may be INCOMPLETE.
-	// The tab says so above them, in the warning colour (chiefSessionsTab).
+	// The list says so above them, in the warning colour (chiefSessionsPanel).
 	SessionsFailed bool
 	// MessageSearch: the chief is the VIEWER'S OWN chief (internal/api
 	// chiefChatBarFor: the one GET /ui/chief/threads/search resolves, chiefAgent),
@@ -395,7 +395,7 @@ const chiefSessionsFallbackLabel = "Sessions"
 // reply and a chevron; its body is every chat (chiefSessionsPanel). Nothing off
 // a chief's chat.
 //
-// 🔴 THE BAR IS ITS FINAL HEIGHT FROM ITS OPENING TAG (h-10), AND THE OPEN LIST
+// 🔴 THE BAR IS ITS FINAL HEIGHT FROM ITS OPENING TAG (h-11), AND THE OPEN LIST
 // IS OUT OF THE FLOW: absolute under the trigger, over the transcript, at most
 // 70dvh (never more than the screen under the bar) with a scroll of its own —
 // so nothing under the bar moves when it opens or a filter narrows the rows. In
@@ -447,14 +447,14 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 	return Div(
 		g.Attr(chiefChatStripAttr, ""),
 		g.Attr(chiefChatKindAttr, kind),
-		Class("relative flex h-10 min-w-0 flex-none items-center "+pad),
+		Class("relative flex h-11 min-w-0 flex-none items-center "+pad),
 		g.El("details",
 			ID(id),
 			g.Attr(chiefSessionsPickerAttr, ""),
 			Class("group/sessions min-w-0 max-w-full"),
-			// A 44px target in the 40px bar: it overhangs the bar by 2px above and
-			// below (items-center), which moves nothing — the bar's height is its
-			// own class, not its content's.
+			// A 44px target that fills the 44px bar, its focus ring INSET: nothing
+			// of it overhangs the bar, so neither the panel body's overflow-hidden
+			// column nor the sticky header above the page's bar clips it.
 			g.El("summary",
 				ID(id+"-open"),
 				g.Attr(chiefSessionsTriggerAttr, ""),
@@ -462,7 +462,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				// Kept in step with the <details> by chiefSessionsScript.
 				g.Attr("aria-expanded", "false"),
 				g.Attr("aria-controls", id+"-list"),
-				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
+				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
 				Span(Class("sr-only"), g.Text("Session: ")),
 				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
 				Span(Class("min-w-0 truncate"), g.Text(label)),
@@ -1043,12 +1043,18 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //   - THE TRIGGER'S aria-expanded FOLLOWS THE <details> (its toggle event,
 //     which does not bubble: a capture listener).
 //
-//   - ESCAPE CLOSES AN OPEN DROPDOWN AND PUTS THE FOCUS ON ITS TRIGGER. A
-//     capture listener on document, so it runs before the chief panel's (which
-//     shuts the whole panel): it steps aside while a popover is open (a row's
-//     ⋯, the "+" menu — the top layer, whose Escape is the browser's), else it
-//     takes the key (preventDefault, stopPropagation). A dropdown inside an
-//     inert ancestor (a shut panel) holds no key.
+//   - ESCAPE PRESSED INSIDE AN OPEN DROPDOWN CLOSES IT AND PUTS THE FOCUS ON
+//     ITS TRIGGER. A capture listener on document, so it runs before the chief
+//     panel's (which shuts the whole panel): it steps aside while a popover is
+//     open (a row's ⋯, the "+" menu — the top layer, whose Escape is the
+//     browser's), else it takes the key (preventDefault, stopPropagation). An
+//     Escape whose target is outside the dropdown is not its own (the
+//     composer's slash menu, the chat search), nor is one in an inert ancestor
+//     (a shut panel).
+//
+//   - FOCUS MOVING TO A CONTROL OUTSIDE AN OPEN DROPDOWN SHUTS IT.
+//
+//   - THE OPEN LIST IS CAPPED AT THE VISUAL VIEWPORT (an on-screen keyboard).
 //
 //   - A CLICK OUTSIDE AN OPEN DROPDOWN CLOSES IT. A ⋯ menu is a popover in the
 //     top layer but a DOM descendant of the dropdown, so a click in it is not
@@ -1091,7 +1097,7 @@ func chiefSessionsScript() g.Node {
   var MENU = '` + chiefChatMenuAttr + `', UNREAD = '` + chiefUnreadAttr + `', MODEL = '` + chiefChipModelAttr + `';
   var ARCH = '` + chiefArchivedAttr + `', ARCH_ROW = '` + chiefArchivedChipAttr + `', ARCH_LI = '` + chiefArchivedToggleRowAttr + `';
   var SEARCH = '` + chiefSessionsSearchAttr + `', FILTER = '` + chiefSessionsFilterAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
-  var KEY = '` + chiefSessionsReopenKey + `';
+  var KEY = '` + chiefSessionsReopenKey + `', LIST = '` + chiefSessionsListAttr + `';
   var MATCH = '` + chiefMessageMatchAttr + `', MATCHES = '` + chiefMessageMatchesAttr + `', STATE = '` + chiefMessageMatchesStateAttr + `';
   if (window.__musterChiefSessions) return;
   window.__musterChiefSessions = true;
@@ -1105,27 +1111,50 @@ func chiefSessionsScript() g.Node {
     if (s) s.setAttribute('aria-expanded', 'false');
     if (focus && s) { try { s.focus({ preventScroll: true }); } catch (e) {} }
   }
-  // openOnes is every open dropdown that can take a key (none in an inert
-  // ancestor: a shut panel).
-  function openOnes() {
-    var out = [], ds = document.querySelectorAll(PICKER + '[open]');
-    for (var i = 0; i < ds.length; i++) if (!ds[i].closest('[inert]')) out.push(ds[i]);
-    return out;
+  // fit caps open dropdown d's list at the VISUAL viewport: an on-screen
+  // keyboard (iOS) shrinks it while the layout viewport, which the list's own
+  // max-height reads, stays put. Nothing without visualViewport.
+  function fit(d) {
+    var vv = window.visualViewport, l = d.querySelector('[' + LIST + ']');
+    if (!vv || !l) return;
+    var room = vv.offsetTop + vv.height - l.getBoundingClientRect().top - 8;
+    l.style.maxHeight = Math.round(Math.max(120, Math.min(room, vv.height * 0.7))) + 'px';
+  }
+  function fitOpen() {
+    var ds = document.querySelectorAll(PICKER + '[open]');
+    for (var i = 0; i < ds.length; i++) fit(ds[i]);
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitOpen);
+    window.visualViewport.addEventListener('scroll', fitOpen);
   }
   document.addEventListener('toggle', function (e) {
     var d = e.target;
     if (!d || !d.matches || !d.matches(PICKER)) return;
     var s = trigger(d);
     if (s) s.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+    if (d.open) fit(d);
   }, true);
+  // Escape is the dropdown's only when it is pressed INSIDE it: with the focus
+  // elsewhere (the composer's slash menu, the chat search) it is theirs.
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    var ds = openOnes();
-    if (!ds.length) return;
+    var t = e.target;
+    var d = t && t.closest ? t.closest(PICKER + '[open]') : null;
+    if (!d || d.closest('[inert]')) return;
     try { if (document.querySelector(':popover-open')) return; } catch (err) {}
     e.preventDefault();
     e.stopPropagation();
-    for (var i = 0; i < ds.length; i++) shut(ds[i], i === 0);
+    shut(d, true);
+  }, true);
+  // Focus that leaves an open dropdown for a control outside it shuts it (Tab
+  // out to the composer). Focus going nowhere (a tap on the list's padding, a
+  // confirm dialog) leaves it open: a click outside is the click listener's.
+  document.addEventListener('focusout', function (e) {
+    var t = e.target, to = e.relatedTarget;
+    var d = t && t.closest ? t.closest(PICKER + '[open]') : null;
+    if (!d || !to || d.contains(to)) return;
+    shut(d, false);
   }, true);
   document.addEventListener('click', function (e) {
     var t = e.target, ds = document.querySelectorAll(PICKER + '[open]');
@@ -1278,11 +1307,10 @@ func chiefSessionsScript() g.Node {
   });
   document.addEventListener('htmx:responseError', clearReopen);
   document.addEventListener('htmx:sendError', clearReopen);
-  // 🔴 A SWAPPED-IN DROPDOWN IS OPENED AFTER THE SWAP SETTLES, NOT WHEN THIS
-  // SCRIPT RUNS INSIDE IT: htmx's settle puts back the attributes the server
-  // drew (no open) over whatever ran in between, so a dropdown opened here
-  // would be open by the script's account and shut by its attribute.
-  // afterSettle does it; a full load, DOMContentLoaded.
+  // A swapped-in dropdown is opened once the swap has settled (afterSettle,
+  // whose target says which swap it was), so a transcript refresh settling
+  // meanwhile cannot spend the record; a full load, DOMContentLoaded. (htmx's
+  // settle itself restores only class, style, width and height, never open.)
   document.addEventListener('htmx:afterSettle', reopen);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { reopen(); });
 })();

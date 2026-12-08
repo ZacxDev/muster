@@ -12,7 +12,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // THE CHIEF'S MESSAGE SEARCH (the sessions dropdown's "Matches in messages", ui
-// chiefSessionsTab), on the chief page and in the chief panel. It was the chief
+// chiefSessionsPanel), on the chief page and in the chief panel. It was the chief
 // panel's thread-list search; the list was folded into the sessions dropdown (an
 // operator decision), which filters its rows by title in the browser and asks
 // this route only for the words in the chats' MESSAGES.
