@@ -650,6 +650,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, statu
 `+s.accountDevicesSection(r)+`
 `+s.accountNotificationsSection(r)+`
 `+s.accountPagesSection(r)+`
+`+s.accountSessionsSection(r)+`
 `+s.accountJobsSection(r)+`
 `+s.accountChiefSection(r)+`
 `+s.accountSuggestSection(r)+`</div></div>`)

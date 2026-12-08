@@ -66,8 +66,12 @@ import (
 // clear its own window's dispatch tag, or read the host's token and call this
 // door directly — from anywhere, with a connection of its own: whichever
 // window a call names, with such a token it proves nothing about who decided.
-// The one carve-out (operator decision): route_reply to the route the chief
-// sent to the calling session itself files no card on such a machine.
+// The one carve-out (routeReplySpared): route_reply to the route the chief
+// sent to the calling session itself files no card on such a machine while no
+// agent muster started there runs (operator decision) — and, by the owner's
+// own switch (on by default, never for a team), on ANY covered machine when
+// its answer stays inside muster (the chief's chat, a local task's comment),
+// each such skip audited.
 //
 // What is NOT gated: the owner deciding in muster's own web UI (the Reply
 // drafts tab, Connectors, Attention), which is the owner's signed-in browser;
@@ -438,12 +442,12 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if !covered {
 		return "", false
 	}
-	if len(ids) == 0 && !c.remote {
-		// The one carve-out on a machine that only starts agents: a reply to a
-		// route the chief sent to THIS session (operator decision).
-		if name == routeReplyToolName && s.routeReplyToItsOwnSession(ctx, c, args) {
-			return "", false
-		}
+	// The one carve-out, and its one predicate (routeReplySpared): a
+	// route_reply to a route the chief sent to THIS session, on a machine
+	// that only starts agents and runs none now, or — the owner's switch —
+	// whose answer stays inside muster.
+	if name == routeReplyToolName && s.routeReplySpared(ctx, c, args, len(ids) > 0) {
+		return "", false
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
 	held := ""
@@ -812,14 +816,51 @@ func (s *Server) hostSpawnStepUp(ctx context.Context, host string) string {
 	return ""
 }
 
-// routeReplyToItsOwnSession reports whether args name a route still known to
-// this owner that was routed to c's own session ON c's own host (the route
-// records both: plugins.Route.SentToMirrorSessionOn; route_reply checks the
-// binding again), and no agent muster started is still running on that host.
-// Such a reply files no card on a machine that starts agents (operator
-// decision); every other owner-authority call from it still does.
-func (s *Server) routeReplyToItsOwnSession(ctx context.Context, c toolCaller, args string) bool {
-	if !routesOn(s.ext) {
+// routeReplySpare is what the owner's switch let through without a card
+// (routeReplySpared's rule 2), for its audit row: the route and its
+// destination kind.
+type routeReplySpare struct {
+	route plugins.Route
+	// dest is the destination kind the switch allowed: routeDestRequest,
+	// routeDestOneWay or routeDestTask.
+	dest string
+}
+
+// The internal destinations of a route's answer (routeReplyInternalDest).
+const (
+	routeDestRequest = "request" // the owner's own request: the chief's chat
+	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
+	routeDestTask    = "task"    // a comment on a task that is not a reference
+)
+
+// routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
+// on a machine the step-up gate covers (hostOfficers: the machine runs a host
+// officer). Both rules need the same binding first: args name a route still
+// known to this owner that was routed to c's own session ON c's own host (the
+// route records both: plugins.Route.SentToMirrorSessionOn; route_reply checks
+// the binding again), and c is not a remote caller (its machine is not
+// mirrored here, so nothing about it can be read). Then either:
+//
+//  1. THE MACHINE ONLY STARTS AGENTS AND RUNS NONE NOW (operator decision):
+//     no host officer on it, and no agent muster started there is still
+//     running. Any destination.
+//  2. THE OWNER'S SWITCH, "Let sessions answer routed requests without
+//     confirming" (route_reply_pref.go; on by default, never for a team), and
+//     the answer stays INSIDE muster (routeReplyInternalDest): the chief's
+//     chat, or a comment on a task that is not a reference. On ANY covered
+//     machine — a host officer's, or one with spawned agents running — which
+//     is the deliberate exception to "a covered caller always asks"
+//     (docs/decisions.md). Each such skip writes an audit_log row first, and a
+//     skip whose row cannot be written is not made.
+//
+// 🔴 NEVER SPARED BY RULE 2: a reply to an outside sender's plugin message
+// (its answer leaves muster; where it goes is still answerRoute's allowlist
+// rule), and a comment on a reference task (it is sent to the task's
+// upstream). NEVER SPARED BY EITHER: a remote caller, a route sent to another
+// session or another host, and every other gated tool (only route_reply
+// reaches here).
+func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) bool {
+	if c.remote || !routesOn(s.ext) {
 		return false
 	}
 	var in struct {
@@ -832,16 +873,67 @@ func (s *Server) routeReplyToItsOwnSession(ctx context.Context, c toolCaller, ar
 	if err != nil || !r.SentToMirrorSessionOn(c.asker.MirrorHost, c.asker.MirrorSession) {
 		return false
 	}
-	// 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The session a
-	// caller names is its claim, and a spawned agent on this very host can
-	// name the routed (owner's) pane: while any host dispatch on it is open,
-	// the reply is carded like every other decision.
-	st := s.hostDispatches()
-	if st == nil {
-		return true
+	// Rule 1. 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The
+	// session a caller names is its claim, and a spawned agent on this very
+	// host can name the routed (owner's) pane: while any host dispatch on it
+	// is open, rule 1 does not apply.
+	if !hostOfficers {
+		st := s.hostDispatches()
+		if st == nil {
+			return true
+		}
+		if open, err := st.OpenHostDispatchesOnHost(ctx, c.asker.MirrorHost); err == nil && len(open) == 0 {
+			return true
+		}
 	}
-	open, err := st.OpenHostDispatchesOnHost(ctx, c.asker.MirrorHost)
-	return err == nil && len(open) == 0
+	// Rule 2. 🔴 THE ACCEPTED RISK (operator decision): on a covered machine,
+	// a process that names the routed session's pane (a host officer, a
+	// spawned agent) can answer this one route in its place. The answer only
+	// reaches the owner's own chief or a local task's comments — no one
+	// outside muster — and is audited.
+	dest := s.routeReplyInternalDest(ctx, r)
+	if dest == "" {
+		return false
+	}
+	p, _ := authz.From(ctx)
+	if !s.routeReplyNoConfirmOn(ctx, p.UserID) {
+		return false
+	}
+	sp := routeReplySpare{route: r, dest: dest}
+	if !s.auditRouteReplyNoConfirm(ctx, c, sp) {
+		return false
+	}
+	s.logger.Printf("step-up: route %s: route_reply from %s/%s files no card (%s; the owner's answer-without-confirming switch is on)",
+		r.RouteID, c.asker.MirrorHost, c.asker.MirrorSession, dest)
+	return true
+}
+
+// routeReplyInternalDest is where r's answer goes when it stays inside muster
+// — routeDestRequest or routeDestOneWay (Route.AnswersToChief: the chief's
+// chat), routeDestTask (a comment on a task that is NOT a reference) — or ""
+// when it may leave muster: a plugin message's reply to its sender, or a
+// comment on a reference task (queued for the task's upstream: the plugin
+// that synced it, queueIfReference). A task that cannot be read is "" (the
+// card is filed).
+func (s *Server) routeReplyInternalDest(ctx context.Context, r plugins.Route) string {
+	switch {
+	case r.IsTask():
+		// First: a task route is internal only when its task is not a
+		// reference, whatever else it is.
+		if s.ext.Notes == nil {
+			return ""
+		}
+		n, err := s.ext.Notes.Get(ctx, r.TaskID)
+		if err != nil || n.IsReference() {
+			return ""
+		}
+		return routeDestTask
+	case r.IsRequest():
+		return routeDestRequest
+	case r.AnswersToChief():
+		return routeDestOneWay
+	}
+	return ""
 }
 
 // stepUpHoldSummary is what a dispatch_approve card says it starts: the held

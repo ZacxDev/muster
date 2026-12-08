@@ -188,6 +188,46 @@ not carded for the owner's. The cost: the owner's own sessions on such a
 machine get a card for each other owner-authority call.
 [mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated).
 
+## A routed reply that stays inside muster skips the card, by your own switch
+
+The rule above has one deliberate exception, in the style of `chief_restart`'s:
+**a covered caller always asks — except a session answering what its owner's
+chief routed to it, when the answer never leaves muster.** The operator did
+not want to approve these: a covered machine is exactly one that runs host
+officers or has spawned agents running, so every answer a working session gave
+to a routed request became a phone confirmation.
+
+- **What is skipped.** With the owner's switch on (Account → Sessions, **Let
+  sessions answer routed requests without confirming**,
+  `notify_preferences.route_reply_no_confirm`, migration 0222), a
+  `route_reply` files no card when all of these hold: the route was sent to
+  this very session on this very host (`SentToMirrorSessionOn`); its answer is
+  internal — a request or one-way route, answered to the chief's chat
+  (`AnswersToChief`), or a task route whose task is not a reference (a task
+  synced from a tracker queues its comment upstream); and the caller is not a
+  session mirrored to another muster. On a covered machine of any kind.
+- **What is never skipped.** A reply to an outside sender's plugin message
+  (where it goes is still the allowlist's rule), a comment on a reference
+  task, a remote caller, a route sent to another session or host, and every
+  other gated tool. A team owner never has it on, whatever is stored: nobody
+  signs in as a team to turn it off.
+- **On by default**, existing owners included (the operator's decision): the
+  column is `NOT NULL DEFAULT true`, and a person with no row reads on.
+- **Audited.** Every skip writes one `audit_log` row,
+  `stepup.route_reply_auto_confirmed`: the owner, the route, the destination
+  kind, the session and host, and that the switch allowed it. A skip whose
+  row cannot be written is not made; the card is filed.
+- 🔴 **The accepted risk.** On a covered machine the session a call names is
+  the caller's claim, so a host officer or a spawned agent there that names
+  the routed session's pane can answer that one route in its place. The
+  answer only reaches the owner's own chief or a local task's comments, never
+  anyone outside muster, and a session muster recorded as a spawned agent is
+  still refused by the tool. An owner who does not accept it turns the switch
+  off and confirms each answer.
+- **One rule, one place.** The gate asks one predicate
+  (`routeReplySpared`, `internal/api/host_stepup.go`), which holds both this
+  rule and the older one for a machine that only starts agents and runs none.
+
 ## Step-up: twelve hours, per browser session
 
 Typing into a mirrored session can run commands on a host, so it needs a recent

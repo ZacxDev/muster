@@ -1099,6 +1099,9 @@ func (s *Server) registerAll(mux Mux) {
 	// "Show tmux sessions" on the Account page (notify_prefs.go).
 	mux.HandleFunc("POST "+accountNotifyTmuxPath, s.requireOperatorWrite(s.handleAccountNotifySwitch))
 	mux.HandleFunc("POST "+accountNotifyCodenamePath, s.requireOperatorWrite(s.handleAccountNotifySwitch))
+	// "Let sessions answer routed requests without confirming" on the Account
+	// page (route_reply_pref.go).
+	mux.HandleFunc("POST "+accountRouteReplyNoConfirmPath, s.requireOperatorWrite(s.handleAccountRouteReplyNoConfirm))
 
 	s.registerNotesRoutes(mux)
 	s.registerAgentRoutes(mux)
@@ -1296,7 +1299,8 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 // session-share guest has no account page, so no settings at all.
 func (s *Server) settingsAccess(p authz.Principal) ui.SettingsAccess {
 	return ui.SettingsAccess{Guest: p.Guest, GoTrue: s.auth.goTrueMode() && s.gt != nil, Teams: s.accountTeams() != nil,
-		HostJoin: s.hostJoinServed(), Apps: s.adminAppsServed(), Appearance: s.appearanceServed()}
+		HostJoin: s.hostJoinServed(), Apps: s.adminAppsServed(), Appearance: s.appearanceServed(),
+		Routing: s.ext.NotifyPrefs != nil && routesOn(s.ext)}
 }
 
 // settingsFeatures is the part of shellFeatures the settings tiles read —

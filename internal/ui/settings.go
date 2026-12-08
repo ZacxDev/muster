@@ -57,6 +57,7 @@ const (
 	needAppearance                  // the server's appearance page
 	needTeamOfficers                // a team's officers (the officer store)
 	needTeamConnectors              // a team's connector requests (the connector store)
+	needRouting                     // session routing, with a store for its switch
 )
 
 // SettingsAccess is what the settings registry reads about this server, on
@@ -74,6 +75,9 @@ type SettingsAccess struct {
 	Apps bool
 	// Appearance: the server's appearance page is served.
 	Appearance bool
+	// Routing: session routing is on, with a store for the Account page's
+	// Sessions switch.
+	Routing bool
 }
 
 // The settings sections, in their order on the page.
@@ -118,6 +122,8 @@ var settingsRegistry = []SettingsPage{
 		Words: "push alerts notify", Href: "/account#notifications", Icon: "info", Card: true},
 	{ID: "account-chief-card", Section: SettingsSectionSetup, Title: "Your chief", Description: "Turn your chief on or off.",
 		Words: "chief assistant", Href: "/account#chief", Icon: "chat", Card: true},
+	{ID: "account-sessions-card", Section: SettingsSectionSetup, Title: "Sessions", Description: "Let sessions answer what your chief hands them without asking you.",
+		Words: "routed requests tasks answer confirm approve card chief", Href: "/account#sessions", Icon: "check", Need: needRouting, Card: true},
 	{ID: "account-credentials", Section: SettingsSectionSetup, Title: "Your AI accounts", Description: "The AI accounts your agents use.",
 		Words: "credentials claude openrouter models usage", Href: "/account/credentials", Icon: "spark"},
 	{ID: "account-features", Section: SettingsSectionSetup, Title: "Features", Description: "What this server can do.",
@@ -177,6 +183,8 @@ func settingsVisible(p SettingsPage, feat Features) bool {
 		return a.Apps
 	case needAppearance:
 		return a.Appearance
+	case needRouting:
+		return a.Routing
 	}
 	return true
 }

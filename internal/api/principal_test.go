@@ -478,6 +478,9 @@ var routeVias = map[authz.Via][]string{
 		// the session tier.
 		"POST /account/notifications/codename",
 		"POST /account/pages/agent-share",
+		// "Let sessions answer routed requests without confirming"
+		// (route_reply_pref.go): the session tier.
+		"POST /account/sessions/route-reply",
 		// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): the
 		// session's own job by id.
 		"POST /account/jobs/{id}",

@@ -31,6 +31,38 @@ type memNotifyPrefs struct {
 	// acting principal reading its own). A read by any principal but the
 	// owner's own or the system scope is refused, as notifypref.PG refuses it.
 	teams map[int64]bool
+	// routed is "Let sessions answer routed requests without confirming",
+	// owner → on; a missing owner reads on (migration 0222), a team off.
+	routed map[int64]bool
+}
+
+func (m *memNotifyPrefs) RouteReplyNoConfirm(ctx context.Context, owner int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return false, m.err
+	}
+	pr, ok := authz.From(ctx)
+	if !ok || (!pr.All() && pr.UserID != owner) {
+		return false, notifypref.ErrNotOwner
+	}
+	if m.teams[owner] || (pr.Team && pr.UserID == owner) {
+		return false, nil
+	}
+	if on, ok := m.routed[owner]; ok {
+		return on, nil
+	}
+	return true, nil
+}
+
+func (m *memNotifyPrefs) SetRouteReplyNoConfirm(ctx context.Context, owner int64, on bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.routed == nil {
+		m.routed = map[int64]bool{}
+	}
+	m.routed[owner] = on
+	return nil
 }
 
 func (m *memNotifyPrefs) PagesAgentShare(ctx context.Context, owner int64) (bool, error) {
