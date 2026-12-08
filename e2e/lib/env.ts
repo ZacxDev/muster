@@ -755,6 +755,11 @@ export const responsiveConnectPort = port + 751;
 export const responsiveGotrueMainPort = port + 755;
 export const responsiveGotrueBrowserPort = port + 756;
 export const responsiveGotruePort = Number(process.env.MUSTER_E2E_RESPONSIVE_GOTRUE_PORT ?? port + 757);
+// tests/sidebar-edge-swipe.spec.ts: the sidebar's edge swipe on the overlay
+// views at tablet sizes — its mirror rig's server (+770) and an e2eterm server
+// with a session wider than the page (+771), clear of the blocks above.
+export const edgeSwipeMirrorPort = port + 770;
+export const edgeSwipeTermPort = port + 771;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

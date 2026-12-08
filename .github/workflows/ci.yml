@@ -643,6 +643,13 @@ jobs:
       - name: sw.js opens only this origin's paths from a notification
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/sw-notify-url.test.mjs
+      # A notification's buttons are the server's: an ask's option button
+      # answers it once through its own route and says what happened; Open
+      # and the body tap focus the open tab (web/static/sw.js answerFromShade).
+      # Node only, < 1 s.
+      - name: sw.js answers an ask from its notification once, and opens the rest
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/sw-notify-actions.test.mjs
       # The server switcher's list rules (web/static/servers.js): addresses
       # (https only but loopback, no credentials, origin only), dedupe, the
       # cap, labels, the logo path, and that the script makes no request of

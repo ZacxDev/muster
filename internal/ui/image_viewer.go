@@ -224,6 +224,10 @@ var imageViewerScriptSrc = staticJS("image-viewer", `
     dl.textContent = 'Download'; dl.setAttribute('data-image-viewer-download', ''); dl.setAttribute('hx-boost', 'false');
     var x = button('min-width:44px;min-height:44px;padding:0 12px;font-size:24px;line-height:1;background:transparent;color:rgb(var(--mu-text));border:1px solid rgb(var(--mu-edge));border-radius:10px;cursor:pointer', 'Close full size', '×', right);
     var tr = el('div', 'flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;touch-action:pan-x;scrollbar-width:none', d);
+    // A sideways swipe on the strip is the strip's, never the sidebar's edge
+    // swipe (appScript's ownsSideways) — even on the first image, where the
+    // strip is at scrollLeft 0.
+    tr.setAttribute('data-own-swipe', '');
     var arrow = 'position:absolute;top:50%;transform:translateY(-50%);width:48px;height:64px;padding:0;font-size:32px;line-height:1;background:rgb(var(--mu-bg) / .6);color:rgb(var(--mu-text));border:0;border-radius:10px;cursor:pointer;';
     var pv = button(arrow + 'left:8px', 'Previous image', '‹', d), nx = button(arrow + 'right:8px', 'Next image', '›', d);
     var cap = el('p', 'flex:none;margin:0;padding:8px 16px calc(12px + env(safe-area-inset-bottom));overflow-wrap:anywhere;min-height:1.5em', d);

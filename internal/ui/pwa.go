@@ -658,6 +658,18 @@ var pwaScriptSrc = staticJS("pwa", `
     location.assign(u.href);
   });
   navigator.serviceWorker.startMessages();
+  // --- notifications about things no longer open ------------------------------
+  // A withdrawal can be lost on its way to this device; each time a muster
+  // page opens or comes back to the front, the worker closes the attention
+  // notifications the server says are settled (sw.js sweepStale).
+  function sweepNotifications() {
+    var c = navigator.serviceWorker.controller;
+    if (c) c.postMessage({ type: 'SWEEP_NOTIFICATIONS' });
+  }
+  sweepNotifications();
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') sweepNotifications();
+  });
   // 🔴 RELOAD ASKS THE REGISTRATION WHAT IS WAITING *NOW*, AND ALWAYS RELOADS.
   // This used to post SKIP_WAITING to the worker captured when the toast was
   // shown, and then wait for a controllerchange. When ANOTHER client — a second

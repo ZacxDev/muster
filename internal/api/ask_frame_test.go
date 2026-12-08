@@ -132,6 +132,18 @@ func TestEveryAskKindIsDrawnInTheOneFrame(t *testing.T) {
 	}
 }
 
+// headlineAt is where h's headline part begins (its first marker), or
+// len(h) when it draws none.
+func headlineAt(h string) int {
+	at := len(h)
+	for _, m := range askFrameMarkers[askPartHeadline] {
+		if i := strings.Index(h, m); i >= 0 && i < at {
+			at = i
+		}
+	}
+	return at
+}
+
 // TestTheOfficerSourceDumpIsInAClosedDetails (h): the outside message an
 // officer's ask is about — the raw dump that used to be drawn open under the
 // question — is inside the frame's Details, which is closed, on both cards;
@@ -154,7 +166,9 @@ func TestTheOfficerSourceDumpIsInAClosedDetails(t *testing.T) {
 		if strings.Count(h, "RAW SOURCE BODY") != 1 {
 			t.Errorf("%s: the source body is drawn outside Details too", face)
 		}
-		if !strings.Contains(h, `data-attention-text>Post the launch thread again?</`) {
+		// The feed card draws the headline (ask_headline.go: this one-line
+		// question is its own); the card drawn with a return, the question.
+		if !strings.Contains(h, `data-attention-text>Post the launch thread again?</`) && !strings.Contains(h, `data-ask-headline-text>Post the launch thread again?</`) {
 			t.Errorf("%s: the headline is not the question alone:\n%s", face, h)
 		}
 		// The escalation's mechanics line sits under the answer, the item's
@@ -162,7 +176,7 @@ func TestTheOfficerSourceDumpIsInAClosedDetails(t *testing.T) {
 		if !strings.Contains(h, "Answering sends your reply to Marketing officer (Example). Dismissing leaves it waiting.") {
 			t.Errorf("%s: no line saying what answering and dismissing do", face)
 		}
-		head := h[:strings.Index(h, `data-attention-text`)]
+		head := h[:headlineAt(h)]
 		if strings.Contains(head, "746") || strings.Contains(head, "plugin.note") {
 			t.Errorf("%s: an id or item kind above the headline", face)
 		}

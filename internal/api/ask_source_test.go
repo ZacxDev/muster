@@ -254,7 +254,7 @@ func TestTheAskPageDrawsItsSourceRowAfterWho(t *testing.T) {
 	if strings.Count(body, "Open task #12") != 1 || strings.Contains(body, "data-asks-footer") {
 		t.Errorf("the task is drawn twice, or the footer of links is still there")
 	}
-	if strings.Index(body, `data-ask-part="source"`) > strings.Index(body, `data-ask-question`) {
+	if strings.Index(body, `data-ask-part="source"`) > headlineAt(body) {
 		t.Errorf("the source row is not above the question")
 	}
 }

@@ -274,12 +274,13 @@ test('an attention notification is shown with its tag and link, and its resolved
     await navigator.serviceWorker.ready;
   });
   await worker.evaluate(() => {
-    type Note = { title: string; body: string; tag: string; url: string; icon: string; open: boolean; close: () => void };
+    type Note = { title: string; body: string; tag: string; url: string; icon: string; badge: string; actions: string[]; open: boolean; close: () => void };
     const sink: Note[] = [];
     (self as unknown as { __notes: Note[] }).__notes = sink;
     const reg = (self as unknown as { registration: ServiceWorkerRegistration }).registration;
     reg.showNotification = async (title: string, o?: NotificationOptions) => {
-      const n: Note = { title, body: o?.body ?? '', tag: o?.tag ?? '', url: (o?.data || {}).url, icon: o?.icon ?? '', open: true, close: () => (n.open = false) };
+      const acts = ((o as { actions?: { action: string; title: string }[] } | undefined)?.actions || []).map((a) => a.action + '=' + a.title);
+      const n: Note = { title, body: o?.body ?? '', tag: o?.tag ?? '', url: (o?.data || {}).url, icon: o?.icon ?? '', badge: o?.badge ?? '', actions: acts, open: true, close: () => (n.open = false) };
       sink.push(n);
     };
     reg.getNotifications = (async (f?: { tag?: string }) =>
@@ -293,16 +294,17 @@ test('an attention notification is shown with its tag and link, and its resolved
   const registrationId = regs.find((r) => r.scopeURL === origin + '/' && !r.isDeleted)!.registrationId;
   const shown = () =>
     worker.evaluate(() =>
-      (self as unknown as { __notes: { title: string; body: string; tag: string; url: string; icon: string; open: boolean }[] }).__notes.map((n) => ({
-        title: n.title, body: n.body, tag: n.tag, url: n.url, icon: n.icon, open: n.open,
+      (self as unknown as { __notes: { title: string; body: string; tag: string; url: string; icon: string; badge: string; actions: string[]; open: boolean }[] }).__notes.map((n) => ({
+        title: n.title, body: n.body, tag: n.tag, url: n.url, icon: n.icon, badge: n.badge, actions: n.actions, open: n.open,
       })),
     );
   const deliver = (data: string) => cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId, data });
 
   await deliver(
-    '{"type":"attention","id":"ask-41","title":"worker-7 is asking","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/attention/open/ask-41"},"icon":"/static/icons/icon-192.png"}',
+    '{"type":"attention","id":"ask-41","title":"worker-7 asks","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/attention/open/ask-41"},"icon":"/static/icons/icon-192.png","kind":"ask","badge":"/static/badges/ask-96.png","actions":[{"action":"open","title":"Open"}]}',
   );
-  const note = { title: 'worker-7 is asking', body: 'Deploy the importer now? More detail below.', tag: 'attention-ask-41', url: '/attention/open/ask-41', icon: '/static/icons/icon-192.png' };
+  // Its kind's badge and its one button (internal/push/kinds.go).
+  const note = { title: 'worker-7 asks', body: 'Deploy the importer now? More detail below.', tag: 'attention-ask-41', url: '/attention/open/ask-41', icon: '/static/icons/icon-192.png', badge: '/static/badges/ask-96.png', actions: ['open=Open'] };
   await expect.poll(shown).toEqual([{ ...note, open: true }]);
   await deliver('{"type":"resolved","id":"ask-41","tag":"attention-ask-41"}');
   await expect.poll(shown).toEqual([{ ...note, open: false }]);
@@ -312,6 +314,11 @@ test('an attention notification is shown with its tag and link, and its resolved
     '{"type":"attention","id":"ask-42","title":"t","body":"b","tag":"attention-ask-42","data":{"url":"/attention/open/ask-42"},"icon":"/brand/icon-192.png?v=0123456789abcdef"}',
   );
   await expect.poll(async () => (await shown()).find((n) => n.tag === 'attention-ask-42')?.icon).toBe('/brand/icon-192.png?v=0123456789abcdef');
+  // A plain ask answerable in place: its two options are its buttons.
+  await deliver(
+    '{"type":"attention","id":"ask-43","title":"t","body":"b","tag":"attention-ask-43","data":{"url":"/attention/open/ask-43"},"kind":"ask","badge":"/static/badges/ask-96.png","actions":[{"action":"answer-0","title":"Ship","ask":43,"answer":"Ship"},{"action":"answer-1","title":"Hold","ask":43,"answer":"Hold"}]}',
+  );
+  await expect.poll(async () => (await shown()).find((n) => n.tag === 'attention-ask-43')?.actions).toEqual(['answer-0=Ship', 'answer-1=Hold']);
 });
 
 // "N PROPOSALS WAITING" FOLLOWS ITS PROPOSALS, the worker's half
@@ -510,7 +517,8 @@ test('tapping an attention notification follows its tap route in the open tab', 
   await tap.deliverAndTap(
     'session-0011223344556677',
     '{"type":"attention","id":"session-0011223344556677","title":"A session is waiting on you","body":"Waiting: build @ ws",' +
-      '"tag":"attention-session-0011223344556677","data":{"url":"/attention/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png"}',
+      '"tag":"attention-session-0011223344556677","data":{"url":"/attention/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png",' +
+      '"kind":"session","badge":"/static/badges/session-96.png","actions":[{"action":"open","title":"Open"}]}',
   );
   await page.waitForURL(origin + '/attention#session-0011223344556677');
   expect(tap.opened, 'the tab went through the tap route').toContain('/attention/open/session-0011223344556677');

@@ -353,7 +353,8 @@ func TestCardTextIsEscapedEverywhere(t *testing.T) {
 		t.Fatalf("a raw tag reached the page:\n%s", out)
 	}
 	for name, frag := range map[string]string{
-		"title": `data-attention-name>Name ` + want + `</span>`,
+		// The sender line (ask_headline.go): the push's title, escaped.
+		"title": `data-ask-sender data-attention-title>Name ` + want + ` asks</span>`,
 		// The place is words ("on <host>"); the exact target is the ⓘ's.
 		"place":   `data-attention-source>on atlas ` + placeWant + `</span>`,
 		"address": `data-info-code="">tmux fern:1 @ atlas ` + placeWant + `</code>`,
