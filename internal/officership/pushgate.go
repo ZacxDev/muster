@@ -136,8 +136,9 @@ type PushGate struct {
 	// COMPLETED (done or no_action) is not gone: the officer may complete its
 	// item once its create is queued. An error (a list unreadable, or not
 	// read to its end) means not known: the drain waits. nil: the drain opens
-	// nothing (fail closed).
-	ItemGone func(ctx context.Context, item int) (gone bool, why string, err error)
+	// nothing (fail closed). An item not gone is answered as HQ listed it:
+	// its CreatedAt bounds the drain's per-item count (limitCounts).
+	ItemGone func(ctx context.Context, item int) (it officers.Item, gone bool, why string, err error)
 
 	// createSem serialises a draft officer's creates (draftCreate holds it
 	// from the rate-limit read until afterCreate); built once by createOnce.

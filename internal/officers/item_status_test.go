@@ -70,7 +70,7 @@ func TestStatusesOfFollowsPagingToTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Of[last] != officers.StatusEscalated {
+	if got.Item[last].Status != officers.StatusEscalated {
 		t.Fatalf("the last item of %d was not found: %v", n, got)
 	}
 	wantPages := (n + officers.StatusPageLimit - 1) / officers.StatusPageLimit
@@ -111,7 +111,7 @@ func TestStatusesOfHalvesAPageOverTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id := range want {
-		if got.Of[id] != officers.StatusEscalated {
+		if got.Item[id].Status != officers.StatusEscalated {
 			t.Fatalf("item %s not found over the cap: %v (requests %v)", id, got, p.calls)
 		}
 	}
@@ -131,7 +131,7 @@ func TestStatusesOfStopsOnceEveryItemIsFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Of["101"] != officers.StatusEscalated || got.Of["201"] != officers.StatusDone {
+	if got.Item["101"].Status != officers.StatusEscalated || got.Item["201"].Status != officers.StatusDone {
 		t.Fatalf("statuses %v", got)
 	}
 	// escalated: three pages of 25 (60 items); done: the first page holds 201.
@@ -146,7 +146,7 @@ func TestStatusesOfReturnsAReadFailure(t *testing.T) {
 	boom := errors.New("HQ unavailable")
 	p := &pagedList{fail: fmt.Errorf("%w: GET items", boom)}
 	got, err := officers.StatusesOf(context.Background(), p.items, []string{officers.StatusEscalated}, map[officers.ItemID]bool{"1": true})
-	if !errors.Is(err, boom) || got.Of != nil {
+	if !errors.Is(err, boom) || got.Item != nil {
 		t.Fatalf("got %v, %v; want the failure", got, err)
 	}
 	// One item alone over the cap is an error too.
@@ -170,7 +170,7 @@ func TestStatusesOfReportsThePageBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.Of[beyond]; ok || len(got.Bounded) != 1 || got.Bounded[0] != officers.StatusDone {
+	if _, ok := got.Item[beyond]; ok || len(got.Bounded) != 1 || got.Bounded[0] != officers.StatusDone {
 		t.Fatalf("got %+v; want %s absent and Bounded [done]", got, beyond)
 	}
 	if len(p.calls) != 400+1 || p.calls[400] != "waiting/25/" {
@@ -204,7 +204,7 @@ func TestStatusesOfGrowsThePageBackAfterAHalving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Of["99"] != officers.StatusEscalated {
+	if got.Item["99"].Status != officers.StatusEscalated {
 		t.Fatalf("item 99 not found: %+v", got)
 	}
 	want := []string{

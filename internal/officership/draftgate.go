@@ -32,9 +32,11 @@ import (
 //     (ItemClaimed), and the rate limits hold: officers.MaxOpenPRsPerRepo open
 //     in this repository, Ship.NewPRsPerDay opened this UTC day across
 //     the officer's repositories, officers.MaxPRsPerItem for the item, in any
-//     state — counted from EVERY pull request the officer's App opened
-//     (GitHub.OfficerPRs, every page; too many pages is a refusal, never a
-//     truncated count). One create of an officer runs at a time (createSem);
+//     state — each counted from EVERY pull request the officer's App opened
+//     that the limit can see (GitHub.OfficerPRs, every page back to the
+//     limit's bound: the open list, today's UTC midnight, the item's creation;
+//     too many pages is a refusal, never a truncated count). One create of an
+//     officer runs at a time (createSem);
 //   - GitHub's comparison base...head passes ForbiddenFiles (forbidden paths,
 //     removed or renamed volume/database/canary manifests, secret shapes,
 //     unverifiable files) and checkComparison's kustomization rule.
@@ -94,13 +96,14 @@ func (g *PushGate) draftCreate(ctx context.Context, sr officers.ShipRepo, gh Git
 	} else if why != "" {
 		return g.contentRefusal(ctx, sr, 0, "", head, nil, why)
 	}
-	if err := g.claimed(ctx, item); err != nil {
+	it, err := g.claimed(ctx, item)
+	if err != nil {
 		return err
 	}
 	if err := g.acquireCreate(ctx); err != nil {
 		return err
 	}
-	err = g.rateLimits(ctx, sr, item)
+	err = g.rateLimits(ctx, sr, item, itemCreated(it))
 	switch {
 	case err == nil && g.Queue != nil:
 		// 🔴 NO QUEUE-JUMPING (prqueue.go): with a slot free but creates of
@@ -154,27 +157,36 @@ func (g *PushGate) createTextWhy(sr officers.ShipRepo, title, body string, item 
 
 // claimed refuses a new pull request for item unless HQ shows the requesting
 // instance holding it (fail closed: no caller, no checker, or HQ's answer
-// unreadable is a refusal).
-func (g *PushGate) claimed(ctx context.Context, item int) error {
+// unreadable is a refusal). It answers the item as HQ read it.
+func (g *PushGate) claimed(ctx context.Context, item int) (officers.Item, error) {
 	c, ok := connectors.CallerOf(ctx)
 	if !ok || c.AgentName == "" {
-		return refused("a pull request for item %d from an unknown instance: its claim on the item cannot be checked", item)
+		return officers.Item{}, refused("a pull request for item %d from an unknown instance: its claim on the item cannot be checked", item)
 	}
 	if g.ItemClaimed == nil {
-		return refused("a pull request for item %d: muster cannot check HQ's claim on it", item)
+		return officers.Item{}, refused("a pull request for item %d: muster cannot check HQ's claim on it", item)
 	}
 	it, err := g.ItemClaimed(ctx, c.AgentName, item)
 	if err != nil {
-		return refused("a pull request for item %d, which HQ does not show %s holding (claim it with %s first): %v", item, c.AgentName,
+		return officers.Item{}, refused("a pull request for item %d, which HQ does not show %s holding (claim it with %s first): %v", item, c.AgentName,
 			officers.ToolClaim, err)
 	}
 	// 🔴 A FIX ITEM OPENS NOTHING (fixpush.go): its fix goes to the pull
 	// request it names.
 	if IsPRFix(it.Kind) {
-		return refused("a pull request for item %d, a fix item (%s): a fix item pushes to the pull request's existing branch (%s), it never opens a new one",
+		return officers.Item{}, refused("a pull request for item %d, a fix item (%s): a fix item pushes to the pull request's existing branch (%s), it never opens a new one",
 			item, it.Kind, it.SubjectKey)
 	}
-	return nil
+	return it, nil
+}
+
+// itemCreated is when HQ created it (its created_at), zero when HQ did not
+// say.
+func itemCreated(it officers.Item) time.Time {
+	if it.CreatedAt == nil {
+		return time.Time{}
+	}
+	return *it.CreatedAt
 }
 
 // acquireCreate takes the officer's create lock, waiting at most CreateWait.
@@ -309,42 +321,120 @@ func (g *PushGate) officerNamedWhy(sr officers.ShipRepo, what, text string) stri
 	return ""
 }
 
-// rateLimits refuses a new pull request for item in sr over a limit. EVERY
-// pull request the officer's App opened in each ship repository is read
-// (OfficerPRs: GitHub's pulls list kept by author, every page). Only the
-// officer's own count (its App's bot, typed Bot), each by its item: the body's
-// first line when it names one for this officer (the gate enforces that line
-// on every create and body edit), else the branch, read from the pull request
-// itself (a human may have edited the body); a pull request whose item
-// resolves neither way is not the officer's shape and is not counted.
-func (g *PushGate) rateLimits(ctx context.Context, sr officers.ShipRepo, item int) error {
-	open, today, forItem, err := g.limitCounts(ctx, sr, item)
+// rateLimits refuses a new pull request for item (created by HQ at
+// created; zero: not known) in sr over a limit. Each limit counts EVERY pull
+// request the officer's App opened that it can see (OfficerPRs: GitHub's
+// pulls list kept by author, every page back to the bound limitCounts names).
+// Only the officer's own count (its App's bot, typed Bot), each by its item:
+// the body's first line when it names one for this officer (the gate
+// enforces that line on every create and body edit), else the branch, read
+// from the pull request itself (a human may have edited the body); a pull
+// request whose item resolves neither way is not the officer's shape and is
+// not counted.
+func (g *PushGate) rateLimits(ctx context.Context, sr officers.ShipRepo, item int, created time.Time) error {
+	open, today, forItem, err := g.limitCounts(ctx, sr, item, created)
 	if err != nil {
 		return err
 	}
 	// Each refusal is a limitError of its kind: the open cap queues a create
 	// (queueCreate) and the drain waits on it (prqueue.go).
-	switch {
-	case forItem >= officers.MaxPRsPerItem:
+	if forItem >= officers.MaxPRsPerItem {
 		return limit(limitItem, "item %d already has %d pull request(s) (any state); the limit is %d per item", item, forItem, officers.MaxPRsPerItem)
+	}
+	return roomLimit(sr, open, today, g.Ship.NewPRsPerDay())
+}
+
+// roomLimits refuses a new pull request in sr over the open cap or the
+// daily limit — the two that say whether there is ROOM now, whatever the
+// item (the drain's first read, prqueue.go). It reads no item's count.
+func (g *PushGate) roomLimits(ctx context.Context, sr officers.ShipRepo) error {
+	open, today, err := g.roomCounts(ctx, sr)
+	if err != nil {
+		return err
+	}
+	return roomLimit(sr, open, today, g.Ship.NewPRsPerDay())
+}
+
+func roomLimit(sr officers.ShipRepo, open, today, perDay int) error {
+	switch {
 	case open >= officers.MaxOpenPRsPerRepo:
 		return limit(limitOpen, "%d of this officer's pull requests are open in %s; the limit is %d", open, sr.Repo, officers.MaxOpenPRsPerRepo)
-	case today >= g.Ship.NewPRsPerDay():
-		return limit(limitDay, "this officer opened %d pull request(s) today (UTC); the limit is %d a day", today, g.Ship.NewPRsPerDay())
+	case today >= perDay:
+		return limit(limitDay, "this officer opened %d pull request(s) today (UTC); the limit is %d a day", today, perDay)
 	}
 	return nil
 }
 
-// limitCounts is what rateLimits counts for a new pull request for item in
-// sr: the officer's open pull requests in sr, the ones it opened this UTC day
-// across its repositories, and item's in any state (see rateLimits).
-func (g *PushGate) limitCounts(ctx context.Context, sr officers.ShipRepo, item int) (open, today, forItem int, err error) {
+// itemClockSlack is how much earlier than HQ's created_at the per-item count
+// reads: HQ's clock and GitHub's are not the same clock. A pull request for
+// an item follows its claim and a push, so it is never within seconds of the
+// item's creation; an hour is far more than any skew.
+const itemClockSlack = time.Hour
+
+// limitCounts is what rateLimits counts for a new pull request for item
+// (created by HQ at created; zero: not known) in sr: the officer's open pull
+// requests in sr, the ones it opened this UTC day across its repositories,
+// and item's in any state across them. 🔴 EACH COUNT IS READ BACK ONLY AS FAR
+// AS IT CAN REACH, never cut short of that: a repository's whole pulls list
+// since the App was created grows without end (past maxPages*100 every create
+// would be refused), but
+//   - the open count reads sr's OPEN list (state open);
+//   - the daily count needs nothing created before today's UTC midnight;
+//   - the per-item count needs nothing created before the item: no pull
+//     request for an item predates it (less itemClockSlack, for the clocks).
+//     An item whose creation HQ did not give is read back to the App's
+//     creation, as before.
+//
+// One list per repository (state all, back to the earlier of the last two
+// bounds) serves both; sr's open list is a second read. A list that still
+// has more than maxPages pages within its bound is an error: the limits
+// refuse (fail closed), never a truncated count.
+func (g *PushGate) limitCounts(ctx context.Context, sr officers.ShipRepo, item int, created time.Time) (open, today, forItem int, err error) {
+	midnight := g.utcMidnight()
+	back := midnight
+	if created.IsZero() {
+		back = time.Time{}
+	} else if c := created.Add(-itemClockSlack); c.Before(back) {
+		back = c
+	}
+	open, today, forItem, err = g.countSince(ctx, sr, &item, back, midnight)
+	if errors.Is(err, ErrTooManyPRs) && back.Before(midnight) {
+		// The list read back to the item's creation (or the App's) is what
+		// ran past maxPages: a refusal for THIS item, not for the repository.
+		err = fmt.Errorf("%w: %w", ErrItemWindowBounded, err)
+	}
+	return open, today, forItem, err
+}
+
+// ErrItemWindowBounded is limitCounts' error when the list read back to the
+// item's creation (or, without one, the App's) has more than maxPages pages:
+// the per-item count cannot be vouched for, so the create is refused (fail
+// closed) — but the item is the cause, not the repository: the drain keeps
+// that queued create in its place and goes on to the ones behind it.
+var ErrItemWindowBounded = errors.New("the item is older than the pull requests muster can read back to")
+
+// roomCounts is limitCounts' open and daily counts, without an item's: each
+// repository's list read back to today's UTC midnight only.
+func (g *PushGate) roomCounts(ctx context.Context, sr officers.ShipRepo) (open, today int, err error) {
+	midnight := g.utcMidnight()
+	open, today, _, err = g.countSince(ctx, sr, nil, midnight, midnight)
+	return open, today, err
+}
+
+func (g *PushGate) utcMidnight() time.Time {
 	now := time.Now
 	if g.Now != nil {
 		now = g.Now
 	}
 	t := now().UTC()
-	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// countSince counts the officer's open pull requests in sr (sr's open list,
+// read whole), and, from each repository's list read back to back (zero: to
+// the App's creation), those created at or after midnight and those for
+// *item (nil: none counted).
+func (g *PushGate) countSince(ctx context.Context, sr officers.ShipRepo, item *int, back, midnight time.Time) (open, today, forItem int, err error) {
 	for _, r := range g.Ship.RepoList(g.Repo) {
 		gh := g.ghFor(r.Repo)
 		if gh == nil {
@@ -354,25 +444,37 @@ func (g *PushGate) limitCounts(ctx context.Context, sr officers.ShipRepo, item i
 		if err != nil {
 			return 0, 0, 0, fmt.Errorf("could not read the officer App's identity: %v", err)
 		}
-		prs, err := g.officerPRs(ctx, r, gh, BotLogin(slug), "all")
+		login := BotLogin(slug)
+		own := func(p PR) (int, bool) {
+			if !strings.EqualFold(p.Author, login) || p.AuthorType != "Bot" {
+				return 0, false
+			}
+			return g.itemOf(ctx, r, gh, p)
+		}
+		if strings.EqualFold(r.Repo, sr.Repo) {
+			prs, err := g.officerPRs(ctx, r, gh, login, "open", time.Time{})
+			if err != nil {
+				return 0, 0, 0, fmt.Errorf("could not list %s's open pull requests by this officer: %v", r.Repo, err)
+			}
+			for _, p := range prs {
+				if _, ok := own(p); ok && p.State == "open" {
+					open++
+				}
+			}
+		}
+		prs, err := g.officerPRs(ctx, r, gh, login, "all", back)
 		if err != nil {
-			return 0, 0, 0, fmt.Errorf("could not list %s's pull requests by this officer: %v", r.Repo, err)
+			return 0, 0, 0, fmt.Errorf("could not list %s's pull requests by this officer: %w", r.Repo, err)
 		}
 		for _, p := range prs {
-			if !strings.EqualFold(p.Author, BotLogin(slug)) || p.AuthorType != "Bot" {
-				continue
-			}
-			n, ok := g.itemOf(ctx, r, gh, p)
+			n, ok := own(p)
 			if !ok {
 				continue
-			}
-			if strings.EqualFold(r.Repo, sr.Repo) && p.State == "open" {
-				open++
 			}
 			if !p.CreatedAt.Before(midnight) {
 				today++
 			}
-			if n == item {
+			if item != nil && n == *item {
 				forItem++
 			}
 		}
@@ -947,7 +1049,7 @@ func (g *PushGate) sweepAnnounce(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// officerPRs is OfficerPRs(login, state) of sr, CROSS-CHECKED by the
+// officerPRs is OfficerPRs(login, state, since) of sr, CROSS-CHECKED by the
 // officer's branches. 🔴 OfficerPRs keeps the pulls list's entries whose
 // author is login, and an author filter that stopped matching the officer's
 // App (a login spelled otherwise than GitHub reports it) answers an EMPTY
@@ -958,9 +1060,11 @@ func (g *PushGate) sweepAnnounce(ctx context.Context) error {
 // added to the answer AND makes it an error (fail closed: rateLimits refuses;
 // Sweep reports it and checks what was found). A branch already deleted
 // (a merged or closed pull request's) cannot be cross-checked, so this is a
-// positive control while the officer has a branch, not a proof.
-func (g *PushGate) officerPRs(ctx context.Context, sr officers.ShipRepo, gh GitHub, login, state string) ([]PR, error) {
-	prs, err := gh.OfficerPRs(ctx, login, state)
+// positive control while the officer has a branch, not a proof. A pull
+// request a branch finds that was created before since is not one the list
+// had to name (OfficerPRs reads back to since only), and is left out.
+func (g *PushGate) officerPRs(ctx context.Context, sr officers.ShipRepo, gh GitHub, login, state string, since time.Time) ([]PR, error) {
+	prs, err := gh.OfficerPRs(ctx, login, state, since)
 	if err != nil {
 		return nil, err
 	}
@@ -980,6 +1084,9 @@ func (g *PushGate) officerPRs(ctx context.Context, sr officers.ShipRepo, gh GitH
 		}
 		for _, p := range found {
 			if listed[p.Number] || !strings.EqualFold(p.Author, login) || (p.HeadRepo != "" && !strings.EqualFold(p.HeadRepo, sr.Repo)) {
+				continue
+			}
+			if !p.CreatedAt.IsZero() && p.CreatedAt.Before(since) {
 				continue
 			}
 			listed[p.Number] = true
@@ -1104,7 +1211,7 @@ func (g *PushGate) Sweep(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: the officer App's identity: %v", sr.Repo, err))
 			continue
 		}
-		prs, err := g.officerPRs(ctx, sr, gh, BotLogin(slug), "open")
+		prs, err := g.officerPRs(ctx, sr, gh, BotLogin(slug), "open", time.Time{})
 		if err != nil {
 			// The pull requests the branches found are still checked.
 			errs = append(errs, fmt.Errorf("%s: listing this officer's open pull requests: %v", sr.Repo, err))

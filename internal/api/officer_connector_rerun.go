@@ -430,7 +430,6 @@ func (s *Server) rerunBlocked(ctx context.Context, rt *officerRuntime, o officer
 	if err != nil {
 		return fmt.Errorf("HQ's items: %w", err)
 	}
-	status := read.Of
 	if len(read.Bounded) > 0 {
 		rt.noteBounded(o.ID, g.ID)
 	}
@@ -447,7 +446,7 @@ func (s *Server) rerunBlocked(ctx context.Context, rt *officerRuntime, o officer
 	}
 	sent, left := 0, 0
 	for _, b := range blocks {
-		switch status[b.Item] {
+		switch read.Item[b.Item].Status {
 		case officers.StatusEscalated:
 		case "":
 			if len(read.Bounded) > 0 {
@@ -465,7 +464,7 @@ func (s *Server) rerunBlocked(ctx context.Context, rt *officerRuntime, o officer
 			// The operator's rule (2026-11-17, "only escalated ones"): an item
 			// that finished done / no_action, or is still being worked, is not
 			// re-run — and is settled, so it is never looked at again.
-			s.logger.Printf("officers: grant %d approved: %s item %s is %s, not escalated: not re-run", g.ID, o.ID, b.Item, status[b.Item])
+			s.logger.Printf("officers: grant %d approved: %s item %s is %s, not escalated: not re-run", g.ID, o.ID, b.Item, read.Item[b.Item].Status)
 			settle(b.Item)
 			continue
 		}
