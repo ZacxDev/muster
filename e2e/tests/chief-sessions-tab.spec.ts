@@ -22,15 +22,17 @@ import { bar, icon, openSessions, sessionsTab, sheet } from '../lib/chief-sessio
 //      menu's Escape is the menu's, and the sheet's is not the panel's); the
 //      chat on screen named in plain text where the Sessions button was, the
 //      unread dot on the list icon. On a phone and a desktop.
-//   3. "when I navigate back to a Chief session after navigating away, it
-//      should restore my scroll position" — per chat, on the page and in the
-//      panel; a chat left at its end opens at its end.
+//   3. Superseded by a later owner decision: every chat opens at its newest
+//      message, however it was left — on the page and in the panel (the per-chat
+//      scroll memory that answered "restore my scroll position" opened the
+//      chief part-way up; chat-scroll-bottom.spec.ts holds the rest).
 //
 // 🔴 REGRESSION: tests 1 and 3 move between chats only by ways that exist on
 // main too (a URL, the sidebar row, home, a row of the panel's list of chats,
 // closing and reopening the panel), so each fails there for its own reason: main opened
 // the sidebar row and home on the chat touched last, the bare page and the
-// panel on the primary, and every chat at its end. The Sessions tab tests fail
+// panel on the primary. Test 3 fails on the scroll memory this replaced: a chat
+// read back to its middle reopened there. The Sessions tab tests fail
 // on main because there is no Sessions tab (the sheet was Your messages and
 // What it worked on; the chats were a drawer), and the two-sheets test because
 // the panel had no sheet. The message-search tests fail before the fold of the
@@ -140,7 +142,7 @@ async function place(log: Locator) {
   });
 }
 // scrollToMiddle scrolls a log as a reader would (a scroll event), and lets
-// the memory's beat pass.
+// a beat pass.
 async function scrollToMiddle(page: Page, log: Locator) {
   await log.evaluate((el) => {
     el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.4);
@@ -218,26 +220,24 @@ for (const vp of [
   test.describe(`on a ${vp.name}`, () => {
     test.use(vp.use);
 
-    test('a chat comes back where it was left — on the page and in the panel — and one left at its end at its end', async ({ page }) => {
+    test('a chat read back to its middle reopens at its end — on the page and in the panel', async ({ page }) => {
       test.setTimeout(90_000);
       const c = await makeChief(page);
       const log = page.locator('#chat-log');
 
-      // The page: alpha read back to its middle, beta at its end.
+      // The page: alpha read back to its middle, then left for beta.
       await onPage(page, `/agents/${c.name}?session=${c.alpha}`);
-      const alphaAt = await scrollToMiddle(page, log);
+      await scrollToMiddle(page, log);
       await onPage(page, `/agents/${c.name}?session=${c.beta}`);
       expect((await place(log)).atEnd, 'a chat never scrolled opens at its end').toBe(true);
-      // Back to alpha: where it was left.
+      // Back to alpha: at its end, not where it was left.
       await onPage(page, `/agents/${c.name}?session=${c.alpha}`);
-      await expect.poll(async () => (await place(log)).first, { message: 'alpha opens where it was left' }).toBe(alphaAt);
-      expect((await place(log)).atEnd).toBe(false);
-      // Left at its end: opens at its end.
-      await log.evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
-      await page.waitForTimeout(500);
+      await expect.poll(async () => (await place(log)).atEnd, { message: 'alpha reopens at its end' }).toBe(true);
+      // Left by a full navigation while read back: at its end again.
+      await scrollToMiddle(page, log);
       await page.goto('/tasks');
       await onPage(page, `/agents/${c.name}?session=${c.alpha}`);
-      expect((await place(log)).atEnd, 'a chat left at its end opens at its end').toBe(true);
+      await expect.poll(async () => (await place(log)).atEnd, { message: 'a chat left read back opens at its end' }).toBe(true);
 
       // The panel: beta (the chat viewed last) read back, the panel shut and
       // reopened.
@@ -248,13 +248,13 @@ for (const vp of [
       const plog = panel(page).locator('#chat-log');
       await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.beta);
       await expect.poll(async () => (await place(plog)).atEnd).toBe(true);
-      const betaAt = await scrollToMiddle(page, plog);
+      await scrollToMiddle(page, plog);
       await closePanel(page);
       await openPanel(page);
-      await expect.poll(async () => (await place(plog)).first, { message: 'the reopened panel is where it was left' }).toBe(betaAt);
+      await expect.poll(async () => (await place(plog)).atEnd, { message: 'the reopened panel is at its end' }).toBe(true);
       // And the page, on the same chat, too.
       await onPage(page, `/agents/${c.name}?session=${c.beta}`);
-      await expect.poll(async () => (await place(log)).first, { message: 'the page is where the panel left it' }).toBe(betaAt);
+      await expect.poll(async () => (await place(log)).atEnd, { message: 'the page is at its end, wherever the panel was left' }).toBe(true);
     });
 
     test('the Sessions tab on the page: first in the list icon\'s sheet, search, chips, a pick switches, a ⋯ action reopens it, Escape', async ({ page }) => {

@@ -162,7 +162,7 @@ func TestAStaleSendTheBrowserSubmitsIsConfirmedOnAPlainPageAndThenDelivered(t *t
 	}
 	page := w.Body.String()
 	for _, want := range []string{`name="kind" value="view"`, `name="host" value="ws"`, `name="session" value="main"`,
-		`name="text" value="a message typed before the confirm"`, `name="nonce" value="0123456789abcdef0123456789abcdef"`, "from the last 30 minutes."} {
+		`name="text" value="a message typed before the confirm"`, `name="nonce" value="0123456789abcdef0123456789abcdef"`, "from the last 1 hour."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the confirm page does not carry %s", want)
 		}

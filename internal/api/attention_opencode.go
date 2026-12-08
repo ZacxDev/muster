@@ -224,7 +224,7 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 		return
 	}
 	att.a.Shape = attentionOpenCodeShape(h, e)
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		att.end("step-up")
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderAttentionPage(w, r, http.StatusForbidden, stepup.ErrStale.Error())

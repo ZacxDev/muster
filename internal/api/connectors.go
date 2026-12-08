@@ -1011,7 +1011,7 @@ func (s *Server) handleConnectorCreate(w http.ResponseWriter, r *http.Request) {
 	s.auditGrant(ctx, connectors.Grant{Connector: c.Name}, "connector created by the operator")
 	notice := "Connector " + c.Name + " saved."
 	refused := ""
-	if f.RequestID != 0 && !stepup.Fresh(ctx, s.stepUpNow()) {
+	if f.RequestID != 0 && !stepup.Admit(ctx, s.stepUpNow()) {
 		// 🔴 THE APPROVAL A CREATE CARRIES NEEDS A FRESH SIGN-IN, as the card's
 		// Approve does (connectorApproveGate, stepup_gate.go). The connector is
 		// saved — entering a credential is not the step-up action — and the

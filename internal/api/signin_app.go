@@ -699,7 +699,7 @@ func (s *Server) handleAppSignInDecide(w http.ResponseWriter, r *http.Request) {
 		// for the whole step-up window, so a stale one approving (a laptop left
 		// unlocked, a copied cookie jar) would launder itself into a fresh
 		// session. A denial needs nothing.
-		if step == "approve" && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+		if step == "approve" && !stepup.Admit(r.Context(), s.stepUpNow()) {
 			req, err := s.ext.SignInRequests.Open(r.Context(), code)
 			if errors.Is(err, signinreq.ErrNotFound) {
 				invalid()

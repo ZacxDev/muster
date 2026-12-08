@@ -48,7 +48,7 @@ const contentCardShown = 10
 // CHECKED HERE, as for every approval (handleOutreachBatchDecide).
 func (s *Server) handleContentSetDecide(w http.ResponseWriter, r *http.Request) {
 	back, onOfficer := officerReturn(r)
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			if onOfficer && s.renderOfficerReturn(w, r, back, http.StatusForbidden, ContentSetNeedsStepUp) {

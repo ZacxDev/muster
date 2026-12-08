@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -316,6 +317,7 @@ var morningReturn = regexp.MustCompile(`^` + morningPathPrefix + `[0-9]{4}-[0-9]
 // attentionReturnPage names, that page again with a notice saying why;
 // given on the queue, the queue page with its problem, as before.
 func (s *Server) attentionFormFailed(w http.ResponseWriter, r *http.Request, err error, cur attention.Ask) {
+	stepup.Abandon(r.Context()) // a failed answer slides nothing, even as a redirect
 	if asksCardRequest(r) {
 		// An Asks page card's htmx post: its status and a small fragment.
 		asksCardFailed(w, err, cur)
