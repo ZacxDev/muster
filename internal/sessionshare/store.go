@@ -211,13 +211,6 @@ func callerOwner(ctx context.Context) (int64, bool) {
 	return p.UserID, true
 }
 
-// boundAccountLive is the SQL that a re-pointable link's bound account, if it
-// has one, is not removed (migration 0218): a full link bound to a guest that
-// was removed — under the pre-0224 rule, which counted a window's end, or by
-// an older replica during a rolling deploy — can bind nobody again, so it is
-// neither listed nor re-pointed.
-const boundAccountLive = `(redeemed_by IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = redeemed_by AND u.removed_at IS NULL))`
-
 // ListRepointable lists the caller's re-pointable links on one session (see
 // Store). It reads under the system principal (users' row-level security
 // shows nobody another person's row, and whether the bound account was
@@ -240,9 +233,15 @@ func (st *PGStore) ListRepointableAll(ctx context.Context) ([]Share, error) {
 	return st.repointable(ctx, owner, ``)
 }
 
+// repointable is owner's re-pointable links matching where. 🔴 NOT ONE BOUND
+// TO A REMOVED ACCOUNT (migration 0218): a full link whose guest was removed
+// — under the pre-0224 rule, which counted a window's end, or by an older
+// replica during a rolling deploy — can bind nobody again, so it is not
+// offered (Repoint refuses it too, ErrBoundAccountRemoved).
 func (st *PGStore) repointable(ctx context.Context, owner int64, where string, args ...any) ([]Share, error) {
 	rows, err := st.pool.Query(sys(ctx), `SELECT `+shareCols+` FROM session_shares
-		WHERE owner_id = $1 `+where+` AND `+repointableWhere+` AND `+boundAccountLive+`
+		WHERE owner_id = $1 `+where+` AND `+repointableWhere+`
+		  AND (redeemed_by IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = redeemed_by AND u.removed_at IS NULL))
 		ORDER BY created_at DESC, id DESC LIMIT 100`, append([]any{owner}, args...)...)
 	if err != nil {
 		return nil, err

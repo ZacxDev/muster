@@ -122,6 +122,12 @@ var usersReads = map[string]string{
 	// A full link's binding holds the redeemer's row FOR KEY SHARE and
 	// refuses a removed guest; it returns no new user.
 	"internal/sessionshare PGStore.BindTx": readByID,
+	// A re-point holds the link's bound account FOR KEY SHARE, as BindTx
+	// does, and refuses a removed one; it returns no user.
+	"internal/sessionshare PGStore.Repoint": readByID,
+	// The re-pointable lists leave out a link whose bound account (the id on
+	// the link) was removed; they return links, never a user.
+	"internal/sessionshare PGStore.repointable": readByID,
 }
 
 const (
