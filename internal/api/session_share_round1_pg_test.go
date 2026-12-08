@@ -122,6 +122,16 @@ func TestAnEndedLinkOnAGoneSessionIsRevokedFromAnySharePage(t *testing.T) {
 	if strings.Contains(page, `data-share-gone="`+itoa(back.ID)+`"`) {
 		t.Errorf("CONTROL: an ended link whose session is listed again is in the gone section")
 	}
+	// Exactly one place each: on its own session's page, the ended link whose
+	// session is back is listed once, as re-pointable, and not as gone; the
+	// gone session's link is listed there once, as gone.
+	own := w.do(w.h, "GET", sessionSharesPath+"?"+shareQuery("build-01", f.sibling, "").Encode(), "", cred{sessionUser: w.a.uid}).Body.String()
+	if n, g := strings.Count(own, `data-share-ended="`+itoa(back.ID)+`"`), strings.Count(own, `data-share-gone="`+itoa(back.ID)+`"`); n != 1 || g != 0 {
+		t.Errorf("its own session's page lists the ended link %d time(s) as re-pointable and %d as gone; want 1 and 0", n, g)
+	}
+	if n, g := strings.Count(own, `data-share-ended="`+itoa(l.ID)+`"`), strings.Count(own, `data-share-gone="`+itoa(l.ID)+`"`); n != 0 || g != 1 {
+		t.Errorf("another page lists the gone session's link %d time(s) as re-pointable and %d as gone; want 0 and 1", n, g)
+	}
 	ids, err := f.store.GuestsDue(context.Background(), 0, 0, 1000)
 	if err != nil || slices.Contains(ids, guest) {
 		t.Errorf("before the revoke the guest is due (%v); want kept while its link is re-pointable", err)

@@ -91,6 +91,16 @@ test('a link whose window went away is pointed at the window again, and the same
   const transcript = rig.transcript(cc.prompt('Fix the login page') + cc.reply(line));
   await rig.login(page);
   await hostWith(page, 'main', transcript);
+  // The test above left its 14-day link on this same session, on this same
+  // server: it would end with main too and be listed beside this one. Revoke
+  // whatever works here first, so this test's link is the only one.
+  await page.goto(sharePage);
+  const leftover = page.locator('#session-share-links [data-share-link]');
+  while ((await leftover.count()) > 0) {
+    const n = await leftover.count();
+    await leftover.first().getByRole('button', { name: 'Revoke' }).click();
+    await expect(leftover).toHaveCount(n - 1);
+  }
   const { link, until } = await makeLink(page, '8h');
 
   const stranger = await browser.newContext({ storageState: { cookies: [], origins: [] } });
