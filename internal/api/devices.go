@@ -63,6 +63,7 @@ const (
 	devicePairPath         = deviceAPIPrefix + "/pair"
 	deviceConfigPath       = deviceAPIPrefix + "/config"
 	devicePushPath         = deviceAPIPrefix + "/push"
+	deviceStaleTagsPath    = devicePushPath + "/stale-tags"
 
 	// maxDeviceBody bounds every device-tier JSON body (a pairing request with
 	// its step-up key, or a push subscription, is well under 2 KB).
@@ -125,6 +126,10 @@ func (s *Server) registerDeviceRoutes(mux Mux) {
 	mux.HandleFunc("GET "+deviceConfigPath, s.requireDeviceToken(s.handleDeviceConfig))
 	mux.HandleFunc("PUT "+devicePushPath, s.requireDeviceToken(s.handleDevicePushPut))
 	mux.HandleFunc("DELETE "+devicePushPath, s.requireDeviceToken(s.handleDevicePushDelete))
+	// The stale-notification sweep's device door (push_sweep.go): the SAME
+	// handler as the browser's POST /api/push/stale-tags, under the device
+	// owner's principal.
+	mux.HandleFunc("POST "+deviceStaleTagsPath, s.requireDeviceToken(s.handlePushStaleTags))
 	// The signed actions (Phase 2, asks: device_actions.go).
 	s.registerDeviceActionRoutes(mux)
 }

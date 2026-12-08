@@ -37,6 +37,7 @@ bearer-only POST /api/device/actions/attention/asks/{id}/cancel
 bearer-only POST /api/device/actions/connectors/requests/{id}/approve
 bearer-only POST /api/device/actions/connectors/requests/{id}/deny
 bearer-only POST /api/device/challenge
+bearer-only POST /api/device/push/stale-tags
 bearer-only POST /api/flows/jobs
 bearer-only POST /api/flows/jobs/{id}/cancel
 bearer-only POST /api/host-jobs/{name}/pause

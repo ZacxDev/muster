@@ -322,7 +322,10 @@ open; it closes those (`{"stale": [...]}`). Only asks and episodes are
 judged, under your own row-level security; a waiting session's tag (which can
 wait again under the same tag) and every other family are never reported, so
 a sweep can only close too little. At most one sweep per 10 seconds. The
-Android app does not run this sweep: it gets the re-sent withdrawal above.
+Android app runs the same sweep when it opens or comes back to the front,
+through its device credential: `POST /api/device/push/stale-tags`, the same
+question and answer, judged under the paired phone's owner
+([auth.md](auth.md#paired-devices)).
 
 Every other notification only reports something (a page published, an agent
 finished, the morning report, a routed message, `notify_owner`, a new session

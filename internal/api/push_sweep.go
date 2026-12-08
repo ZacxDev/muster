@@ -22,6 +22,17 @@ import (
 // is showing and asks POST /api/push/stale-tags which of them are about
 // something that is no longer open; it closes those.
 //
+// TWO DOORS, ONE HANDLER. The browser's worker asks through the session tier
+// (POST /api/push/stale-tags, requireOperatorWrite); a paired phone, whose
+// notifications no service worker can see, asks the same question when the
+// app opens or comes to the front through the DEVICE tier (POST
+// /api/device/push/stale-tags, requireDeviceToken, devices.go). Both run
+// handlePushStaleTags under the caller's own principal: the session's user,
+// or the device's owner (authz.ViaDevice). The device door is in
+// /api/device/*, so the device credential still opens that tier only, and
+// the shared hook token, which requireDeviceToken never compares, is
+// refused there.
+//
 // 🔴 OWNER-SCOPED, AND IT CLOSES ONLY WHAT IT KNOWS IS SETTLED. Each tag is
 // judged under the caller's own principal (row-level security) by
 // attentionKeySettled — the same predicate attentionClear's re-check uses —
