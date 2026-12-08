@@ -2531,7 +2531,7 @@ sessions**: its screen, or its conversation with everything said so far, live.
 
 1. Open the session, then **⋯ → Share**.
 2. Pick how long the link works: **1 hour**, **8 hours**, **24 hours** (the
-   default) or **7 days**, and **Make a link**.
+   default), **7 days** or **14 days**, and **Make a link**.
 3. **Copy link**, and send it to them. It is shown this once; muster keeps
    only a fingerprint of it.
 
@@ -2546,7 +2546,12 @@ There is no message box, no menu, and no way from that page to anything else
 of yours. A link stops working when it expires, when you revoke it, or when the
 window closes, and an open page notices within seconds. A `/clear` or a
 restart of Claude Code in that window keeps the link working. A restart of tmux itself, or of the computer, ends it: tmux numbers its windows
-afresh, and the link was made for the old one. Sharing needs an up-to-date
+afresh, and the link was made for the old one. Such a link is not lost: until
+it expires it stays on the session's Share page under "Links that stopped
+when their window went away". Once the session is back, open its Share page
+and press **Point at this window** (muster asks you to confirm it's you if
+your sign-in is not recent): the same link works again, for the same person,
+until the same time. Sharing needs an up-to-date
 `muster-mirror` on that computer; with an older one the Share page says so
 and makes no link. Anyone holding the link can watch until then:
 treat it like the conversation itself.
@@ -2559,11 +2564,17 @@ link stops working; the Share page says so when you pick it. They type with
 their own "Confirm it's you", only into this window, only while its computer
 runs `muster-mirror -interactive`, and never through the send queue; they can
 also answer the questions this window's conversation asks you. Nothing else of
-yours is open to them. A guest account made for your links does not outlive
-them: about an hour after the last link it held stops working, muster removes
-it (its sign-in and email go; your history of what they did stays), and you
-get a line in your audit log saying so. An account a person already had is
-never removed this way.
+yours is open to them. Their link's page also offers **Continue without an
+account**: anyone holding the link can watch it that way, read-only, as with a
+**Watch** link, and that takes nothing from the person who joins to type. The
+Share page tells the two apart ("<name> is here now", "1 person is watching
+without an account"). A guest account made for your links does not outlive
+them: about an hour after the last link it held expires or is revoked, muster
+removes it (its sign-in and email go; your history of what they did stays),
+and you get a line in your audit log saying so. A link whose window went away
+keeps its guest until it expires, so you can point it at the window again;
+revoke it if you will not. An account a person already had is never removed
+this way.
 
 What a link is as a credential, and the limits on it, are in
 [auth.md](auth.md#sharing-one-session) (and [full-access

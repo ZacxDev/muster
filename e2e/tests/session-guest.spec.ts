@@ -20,7 +20,8 @@ import { mirroredEntries } from '../lib/mirrorhost';
 // <transcript>.pasted by the fake host (internal/cmd/host/e2emirror.go).
 //
 // The owner claims the admin account, opens main, ⋯ → Share → Watch and type
-// → Make a link. A stranger's browser opens the link, makes a GUEST account on
+// → Make a link. Someone holding it watches WITHOUT an account (read-only,
+// binding nothing). A stranger's browser opens the link, makes a GUEST account on
 // its join page, lands on the shared session, reads its conversation and
 // types into it; the message reaches the pane. The guest's home is their
 // shared session, and the board is not theirs (404). Every name is invented.
@@ -151,6 +152,24 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   let link = await made.locator('input[type="text"]').inputValue();
   if (link.startsWith('/')) link = browserURL + link;
 
+  // Someone else holding the link, with no account: "Continue without an
+  // account" watches the session READ-ONLY and binds nothing — the link is
+  // still there for the stranger below to claim.
+  const watcher = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const wp = await watcher.newPage();
+  await wp.goto(link);
+  await expect(wp.locator('#shared-join')).toBeVisible();
+  await wp.locator('#shared-watch').click();
+  await expect(wp).toHaveURL(/\/w\/[A-Za-z0-9_-]{43}\/watch$/);
+  await expect(wp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
+  await expect(wp.locator('#mv-input, #mv-send, textarea, #shared-asks')).toHaveCount(0);
+  await expect(wp.locator('#share-note')).toContainText('You can watch this session until');
+  await expect(wp.locator('#share-join')).toContainText('Make an account to type');
+  // The owner's Share page tells that watcher apart from an account.
+  const sharesPage = browserURL + `/session-shares?host=${encodeURIComponent(host)}&session=main`;
+  await page.goto(sharesPage);
+  await expect(page.locator('#session-share-links [data-share-link]')).toContainText('1 person is watching without an account', { timeout: 15_000 });
+
   // The stranger: no cookie. The link opens its join page, not the session.
   const stranger = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const gp = await stranger.newPage();
@@ -218,5 +237,16 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   await op.locator('#shared-join form').first().locator('button[type="submit"]').click();
   await expect(op.locator('body')).toContainText('already in use by someone else');
   await other.close();
+
+  // Once claimed, the link still lets anyone holding it watch without an
+  // account — read-only, and no longer offering to make an account.
+  await wp.reload();
+  await expect(wp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
+  await expect(wp.locator('#share-join, #mv-send, textarea')).toHaveCount(0);
+  await page.goto(sharesPage);
+  const row = page.locator('#session-share-links [data-share-link]');
+  await expect(row).toContainText('Example Guest');
+  await expect(row).toContainText('1 person is watching without an account', { timeout: 15_000 });
+  await watcher.close();
   await stranger.close();
 });

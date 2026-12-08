@@ -11,25 +11,28 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// GUEST REMOVAL (migration 0218; docs/auth.md "Full-access links and guest
-// accounts"). A guest account is made for a full-access link and reaches
-// nothing but the links bound to it, so once every one of them has ended —
-// expired, revoked, or its window closed (sessionShareEnded records that the
-// moment muster sees it) — the account is removed: its GoTrue user deleted,
-// its email and sign-in cleared, its sessions ended, and one audit row
-// written for each owner whose link it held.
+// GUEST REMOVAL (migrations 0218, 0224; docs/auth.md "Full-access links and
+// guest accounts"). A guest account is made for a full-access link and
+// reaches nothing but the links bound to it, so once every one of them has
+// ended FOR GOOD — expired, revoked, or pointed at another window (whose new
+// row then holds the guest) — the account is removed: its GoTrue user
+// deleted, its email and sign-in cleared, its sessions ended, and one audit
+// row written for each owner whose link it held.
+//
+// 🔴 A LINK WHOSE WINDOW WENT AWAY HAS NOT ENDED FOR GOOD (sessionshare
+// guestEnded): until it expires its owner can point it at the session's
+// window (session_share_repoint.go), the same link bound to the same account,
+// so its guest is kept until then — 14 days at most — or until the owner
+// revokes it.
 //
 // THE BOUND: a guest is removed within GuestCleanupGrace + GuestCleanupInterval
-// (1 h 10 min) of its last link ending, while GoTrue answers for it and fewer
-// than guestCleanupPages * guestCleanupBatch (2000) guests are due. A window that
-// closes while its computer is offline is not seen to close (the one liveness
-// rule every share door uses counts an offline host's link as live), so such a
-// link ends at the latest at its expiry, 7 days at most.
+// (1 h 10 min) of its last link's revoke, expiry or re-point, while GoTrue
+// answers for it and fewer than guestCleanupPages * guestCleanupBatch (2000)
+// guests are due.
 //
-// WHY A GRACE: a link ends for reasons the owner did not mean — a tmux
-// restart ends every link on that computer — and within the hour the owner can
-// send the same person a new link, which they redeem with the account they
-// have (POST /shared/redeem) instead of making another.
+// WHY A GRACE: within the hour after a revoke or an expiry the owner can send
+// the same person a new link, which they redeem with the account they have
+// (POST /shared/redeem) instead of making another.
 // ---------------------------------------------------------------------------
 
 const (

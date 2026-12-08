@@ -41,19 +41,19 @@ import (
 // noStoreWriters is every function that marks a response no-store through a
 // helper (noStore, formDocument, writeDocumentHeaders), with what it serves.
 var noStoreWriters = map[string]string{
-	"writeAuthDocument":     "the bare pages: sign-in, claim, invite, reset, notices",
-	"writeNavDocument":      "every signed-in server-written page: account, tokens, credentials, passkeys, plugins, flows, admin, Asks",
-	"handleAppPage":         "an app tab's page: its frame mints a one-time hand-off at load, so a cached copy is never reused",
-	"formDocument":          "the helper the no-script confirm pages share",
-	"mirrorStepUpPage":      "the Rendered view's no-script step-up confirm, carrying the message",
-	"sendQueueStepUpPage":   "the send queue's no-script step-up confirm, carrying the message",
-	"sendAgainPage":         "the no-script Send again for a message that may already have been delivered, carrying the message",
-	"sendQueueRetry":        "the send queue's Retry confirm page",
-	"handleSessionLinkPage": "a session share link's page: the token is in its address, and the session's transcript is on it",
-	"handleSharedSession":   "a shared session's page: its transcript, to the one person its grant is bound to",
-	"handleSharedAsks":      "a shared session's own open questions, now",
-	"sendQueueEdit":         "the send queue's edit form, the queued message in it",
-	"handleSendQueueList":   "the send queue: the queued messages",
+	"writeAuthDocument":      "the bare pages: sign-in, claim, invite, reset, notices",
+	"writeNavDocument":       "every signed-in server-written page: account, tokens, credentials, passkeys, plugins, flows, admin, Asks",
+	"handleAppPage":          "an app tab's page: its frame mints a one-time hand-off at load, so a cached copy is never reused",
+	"formDocument":           "the helper the no-script confirm pages share",
+	"mirrorStepUpPage":       "the Rendered view's no-script step-up confirm, carrying the message",
+	"sendQueueStepUpPage":    "the send queue's no-script step-up confirm, carrying the message",
+	"sendAgainPage":          "the no-script Send again for a message that may already have been delivered, carrying the message",
+	"sendQueueRetry":         "the send queue's Retry confirm page",
+	"renderSessionLinkWatch": "a session share link's page (and /watch): the token is in its address, and the session's transcript is on it",
+	"handleSharedSession":    "a shared session's page: its transcript, to the one person its grant is bound to",
+	"handleSharedAsks":       "a shared session's own open questions, now",
+	"sendQueueEdit":          "the send queue's edit form, the queued message in it",
+	"handleSendQueueList":    "the send queue: the queued messages",
 }
 
 // noStoreLiterals is every function holding a "no-store" literal of its own.

@@ -765,6 +765,10 @@ export const responsiveGotruePort = Number(process.env.MUSTER_E2E_RESPONSIVE_GOT
 // with a session wider than the page (+771), clear of the blocks above.
 export const edgeSwipeMirrorPort = port + 770;
 export const edgeSwipeTermPort = port + 771;
+// tests/session-share-repoint.spec.ts: a session link of 14 days, and an ended
+// link pointed at its session's window again — its own mirror rig's server:
+// +845, clear of the blocks above.
+export const sessionShareRepointPort = port + 845;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

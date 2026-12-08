@@ -222,5 +222,6 @@ GET /usage	csp1	pp2
 GET /w/{token}	csp1	pp2
 GET /w/{token}/subagent	csp1	pp2
 GET /w/{token}/terminal/ws	csp1	pp2
+GET /w/{token}/watch	csp1	pp2
 GET /w/{token}/ws	csp1	pp2
 GET /{$}	csp1	pp2

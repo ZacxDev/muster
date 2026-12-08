@@ -74,25 +74,33 @@ var errShareEnded = errors.New("previewgw: the session share ended")
 type shareState struct {
 	owner                 int64
 	host, session, window string
-	role                  string
-	expires               time.Time
-	ctx                   context.Context
-	cancel                context.CancelCauseFunc
+	// roles is every role muster has handed this share's holders: a
+	// full-access share is held by its one account (full) and, apart, by
+	// anyone watching it without an account (read), so one share id may be
+	// admitted under both. A page token's role must be one of them.
+	roles   map[string]bool
+	expires time.Time
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
 }
 
 // admitShareLocked records share id (from a redeemed hand-off), or finds it
-// already recorded for this owner and window; false for one already dead,
-// past its expiry, or recorded for another owner or window. An already
-// recorded share keeps the expiry it was first admitted with.
+// already recorded for this owner and window and adds role to it; false for
+// one already dead, past its expiry, or recorded for another owner or window.
+// An already recorded share keeps the expiry it was first admitted with.
 func (g *Gateway) admitShareLocked(id, owner int64, host, session, window, role string, expires, now time.Time) bool {
 	if id <= 0 || (role != ShareRead && role != ShareFull) || !now.Before(expires) {
 		return false
 	}
 	if s, ok := g.shares[id]; ok {
-		return s.ctx.Err() == nil && s.owner == owner && s.window == window
+		if s.ctx.Err() != nil || s.owner != owner || s.window != window {
+			return false
+		}
+		s.roles[role] = true
+		return true
 	}
 	ctx, cancel := context.WithCancelCause(g.ctx)
-	g.shares[id] = &shareState{owner: owner, host: host, session: session, window: window, role: role, expires: expires, ctx: ctx, cancel: cancel}
+	g.shares[id] = &shareState{owner: owner, host: host, session: session, window: window, roles: map[string]bool{role: true}, expires: expires, ctx: ctx, cancel: cancel}
 	return true
 }
 

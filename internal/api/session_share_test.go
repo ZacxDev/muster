@@ -25,6 +25,7 @@ func TestTheSessionLinkDoorOpensExactlyItsRoutes(t *testing.T) {
 		"GET /w/{token}",
 		"GET /w/{token}/subagent",
 		"GET /w/{token}/terminal/ws",
+		"GET /w/{token}/watch",
 		"GET /w/{token}/ws",
 		"POST /w/{token}/preview-handoff",
 	}

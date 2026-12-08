@@ -325,3 +325,53 @@ func TestAShareHasItsOwnEntryCodeBudget(t *testing.T) {
 		t.Errorf("another share's code: %v", err)
 	}
 }
+
+// TestOneShareHeldByItsAccountAndByAnAnonymousWatcher: a full-access share is
+// held by its one account (role full) and, apart, by anyone watching it
+// without an account (role read), under ONE share id. Entered as read first
+// and then as full, on the same window: both pages list. The account opens a
+// preview from an offer. The read page may then use THAT already-open
+// preview — its entry sets a share cookie that reaches the app (a click
+// inside it) — but its Open on another offer and its Close of the open
+// preview are 403 read_only, and the preview stays open. An entry on another
+// window is still refused.
+//
+// 🔴 RED at origin/main (one role per share): the page entered second was
+// refused 401, so whoever watched without an account first locked the account
+// out of previews.
+func TestOneShareHeldByItsAccountAndByAnAnonymousWatcher(t *testing.T) {
+	e := newGW(t, gwOpts{})
+	e.hostWithOffers(t, wire.Listener{Port: 5173, Process: "vite", Window: "@1"}, wire.Listener{Port: 9000, Process: "docs", Window: "@1"})
+	exp := e.clock.Now().Add(time.Hour)
+	read := e.shareSession(t, "@1", 45, ShareRead, exp)
+	full := e.shareSession(t, "@1", 45, ShareFull, exp)
+	for name, tok := range map[string]string{"read": read, "full": full} {
+		if l := e.do(t, http.MethodGet, webHost(), listPath, bearer(tok), ""); l.status != http.StatusOK {
+			t.Errorf("the %s page of share 45: HTTP %d; want 200", name, l.status)
+		}
+	}
+	u, id, a := e.openURL(t, full, `{"port":5173}`)
+	if u == "" {
+		t.Fatalf("the full page's Open on an offer: HTTP %d %s; want it opened", a.status, a.body)
+	}
+	if _, _, a := e.openURL(t, read, `{"port":9000}`); a.status != http.StatusForbidden || strings.TrimSpace(a.body) != codeReadOnly {
+		t.Errorf("the read page's Open on an offer: HTTP %d %q; want 403 %s", a.status, a.body, codeReadOnly)
+	}
+	if a := e.do(t, http.MethodPost, webHost(), closePath, bearer(read), `{"preview":"`+id+`"}`); a.status != http.StatusForbidden || strings.TrimSpace(a.body) != codeReadOnly {
+		t.Errorf("the read page's Close of the open preview: HTTP %d %q; want 403 %s", a.status, a.body, codeReadOnly)
+	}
+	ru, _, ra := e.openURL(t, read, `{"preview":"`+id+`"}`)
+	if ru == "" {
+		t.Fatalf("the read page's Open on the already-open preview: HTTP %d %s; want its entry", ra.status, ra.body)
+	}
+	cookie := cookieNamed(e.useEntry(t, id, entryCodeOf(t, ru, id), "document"), SessionShareCookie)
+	if r := e.do(t, http.MethodGet, pHost(id), "/", withShareCookie(id, cookie), ""); r.status != http.StatusOK || r.body != appBody+"/" {
+		t.Errorf("the read page's cookie on the open preview: HTTP %d %q; want the app", r.status, r.body)
+	}
+	if l := e.do(t, http.MethodGet, webHost(), listPath, bearer(full), ""); !strings.Contains(l.body, `data-preview="`+id+`"`) {
+		t.Errorf("the preview is gone after the read page's refused Close:\n%s", l.body)
+	}
+	if a := e.enter(t, e.fm.shareHandoff("mpl_owner1", 1, "alpha", "main", "@2", 45, ShareRead, exp), 10); a.status == http.StatusOK {
+		t.Errorf("share 45 entered on another window: HTTP %d; want it refused", a.status)
+	}
+}

@@ -63,7 +63,18 @@ import (
 // EVERY live link of an owner whenever one of their hosts connects, changes
 // its list or drops (sessionSharesHostsChanged) — opened or not — and on
 // every lookup. A link holds at most sessionLinkMaxViews open views at once,
-// so its holder cannot take the host's view slots from its owner.
+// its anonymous watchers and its bound account's together, with one of them
+// kept for the account (shareViewAllowed), so one link's holders cannot take
+// all of the host's view slots from its owner.
+//
+// A link that ended because its window went away is not lost: its owner can
+// point it at the session's current window (session_share_repoint.go), which
+// writes a new row for it, so a link's id still names one window for good.
+//
+// A FULL-ACCESS link is watched here too, read-only and without an account
+// (its join page's "Continue without an account"): the door hands every
+// handler its read-only view (sessionshare.Share.ReadOnlyView), which binds
+// nothing.
 // ---------------------------------------------------------------------------
 
 // The owner's routes.
@@ -102,7 +113,8 @@ func (s *Server) sessionSharesOn() bool { return s.ext.SessionShares != nil && s
 // does. TestTheSessionLinkDoorOpensExactlyItsRoutes pins it to the routes
 // registered with requireSessionLink, both ways.
 var sessionLinkRoutes = map[string]string{
-	"GET " + sessionshare.Prefix + "{token}":                  "the holder's page: the window's transcript or screen",
+	"GET " + sessionshare.Prefix + "{token}":                  "the holder's page: the window's transcript or screen (a full-access link's: its join page)",
+	"GET " + sessionshare.Prefix + "{token}/watch":            "watching read-only without an account (a full-access link's join page offers it; a read link's page again)",
 	"GET " + sessionshare.Prefix + "{token}/ws":               "the window's Rendered stream",
 	"GET " + sessionshare.Prefix + "{token}/terminal/ws":      "the window's screen, read-only",
 	"GET " + sessionshare.Prefix + "{token}/subagent":         "an opened subagent card's steps",
@@ -112,6 +124,7 @@ var sessionLinkRoutes = map[string]string{
 func (s *Server) registerSessionShareRoutes(mux Mux) {
 	// The holder's: the link is the credential (requireSessionLink).
 	mux.HandleFunc("GET "+sessionshare.Prefix+"{token}", s.requireSessionLink(s.handleSessionLinkPage))
+	mux.HandleFunc("GET "+sessionshare.Prefix+"{token}/watch", s.requireSessionLink(s.handleSessionLinkWatch))
 	mux.HandleFunc("GET "+sessionshare.Prefix+"{token}/ws", s.requireSessionLink(s.handleSessionLinkViewWS))
 	mux.HandleFunc("GET "+sessionshare.Prefix+"{token}/terminal/ws", s.requireSessionLink(s.handleSessionLinkTerminalWS))
 	mux.HandleFunc("GET "+sessionshare.Prefix+"{token}/subagent", s.requireSessionLink(s.handleSessionLinkSubagent))
@@ -119,6 +132,7 @@ func (s *Server) registerSessionShareRoutes(mux Mux) {
 	mux.HandleFunc("GET "+sessionSharesPath, s.requireSession(s.handleSessionSharesPage))
 	mux.HandleFunc("POST "+sessionSharesPath, s.requireOperatorWrite(s.handleSessionShareCreate))
 	mux.HandleFunc("POST "+sessionSharesPath+"/{id}/revoke", s.requireOperatorWrite(s.handleSessionShareRevoke))
+	mux.HandleFunc(sessionShareRepointGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleSessionShareRepoint, sessionShareRepointGate)))
 }
 
 // --- the link door ------------------------------------------------------------
@@ -186,12 +200,15 @@ func (s *Server) requireSessionLink(next http.HandlerFunc) http.HandlerFunc {
 			miss()
 			return
 		}
-		// 🔴 A FULL-ACCESS LINK IS NOT A BEARER LINK: it opens its join page
-		// and nothing else here. What it grants is reached as the account it
-		// binds to (session_guest.go), never by holding the link.
-		if l.Kind == sessionshare.KindFull && r.Pattern != "GET "+sessionshare.Prefix+"{token}" {
-			miss()
-			return
+		// 🔴 A FULL-ACCESS LINK IS A BEARER LINK ONLY FOR WATCHING. Behind
+		// this door it is its READ-ONLY VIEW (Share.ReadOnlyView: kind read,
+		// bound to nobody) on every route, so each handler here serves it
+		// exactly as a read link — no live keys, the read role on a preview
+		// hand-off, an anonymous audit row — and nothing here ever binds it.
+		// Typing, its questions and a full preview are reached as the account
+		// it binds to (session_guest.go), never by holding the link.
+		if l.Kind == sessionshare.KindFull {
+			l = l.ReadOnlyView()
 		}
 		ctx := context.WithValue(r.Context(), sessionLinkCtxKey{}, l)
 		s.admit(w, r.WithContext(ctx), func(w http.ResponseWriter, r *http.Request) {
@@ -297,22 +314,39 @@ type shareLive struct {
 	link   sessionshare.Share
 	ctx    context.Context
 	cancel context.CancelCauseFunc
+	// anonymous: a view through the link door (a read link's holder, or a
+	// full link watched without an account), not the bound account's.
+	anonymous bool
 }
 
 // shareLiveOpen registers an open view of l and returns the context to serve
 // it under — ended at l's expiry, by shareLiveClose, or by the sweep — and its
-// unregister; ok is false, and nothing is registered, when l already holds
-// sessionLinkMaxViews open views.
+// unregister; ok is false, and nothing is registered, when l's view budget is
+// spent (shareViewAllowed). A view through the link door (l.Kind read: a read
+// link, or a full link's read-only view) is anonymous; one through a grant is
+// its bound account's.
 func (s *Server) shareLiveOpen(ctx context.Context, l sessionshare.Share) (context.Context, func(), bool) {
 	t := &s.shareLive
+	anonymous := l.Kind == sessionshare.KindRead
 	t.mu.Lock()
-	if len(t.open[l.ID]) >= sessionLinkMaxViews {
+	var v shareViews
+	for e := range t.open[l.ID] {
+		if e.anonymous {
+			v.Anonymous++
+		} else {
+			v.Account++
+		}
+	}
+	// A link has an account to keep a slot for once a full link is bound: a
+	// grant's own view (RedeemedBy), or a read-only view of a claimed link.
+	bound := l.Claimed || (!anonymous && l.RedeemedBy != 0)
+	if !shareViewAllowed(v, anonymous, bound) {
 		t.mu.Unlock()
 		return nil, nil, false
 	}
 	ctx, cancelDeadline := context.WithDeadlineCause(ctx, l.ExpiresAt, errSessionShareExpired)
 	ctx, cancel := context.WithCancelCause(ctx)
-	e := &shareLive{link: l, ctx: ctx, cancel: cancel}
+	e := &shareLive{link: l, ctx: ctx, cancel: cancel, anonymous: anonymous}
 	if t.open == nil {
 		t.open = map[int64]map[*shareLive]struct{}{}
 	}
@@ -344,14 +378,26 @@ func (s *Server) shareLiveClose(id int64, cause error) {
 	}
 }
 
-// shareWatching is how many views each of ids has open now.
-func (s *Server) shareWatching(ids []int64) map[int64]int {
+// shareViews is how many views one link has open now: its bound account's
+// (through its grant) and anonymous ones (through the link door).
+type shareViews struct{ Account, Anonymous int }
+
+// shareWatching is how many views each of ids has open now, of each kind.
+func (s *Server) shareWatching(ids []int64) map[int64]shareViews {
 	t := &s.shareLive
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make(map[int64]int, len(ids))
+	out := make(map[int64]shareViews, len(ids))
 	for _, id := range ids {
-		out[id] = len(t.open[id])
+		var v shareViews
+		for e := range t.open[id] {
+			if e.anonymous {
+				v.Anonymous++
+			} else {
+				v.Account++
+			}
+		}
+		out[id] = v
 	}
 	return out
 }
@@ -440,33 +486,61 @@ func sessionLinkHeaders(w http.ResponseWriter) {
 	h.Set("X-Content-Type-Options", "nosniff")
 }
 
-// handleSessionLinkPage is GET /w/{token}: the holder's page.
+// handleSessionLinkPage is GET /w/{token}: the holder's page — for a
+// full-access link, its join page.
 func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 	l, _ := sessionLinkOf(r.Context())
-	if l.Kind == sessionshare.KindFull {
-		// A full-access link's page: make a guest account, or continue with
-		// an account (session_guest.go). The session itself is not shown here.
+	if l.Anonymous {
+		// A full-access link's page: make a guest account, continue with an
+		// account (session_guest.go), or watch without one (/watch). The
+		// session itself is not shown here.
 		sessionLinkHeaders(w)
 		writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(l.Token, "", "", ""), keepSignedIn)
 		return
 	}
+	s.renderSessionLinkWatch(w, r, l)
+}
+
+// handleSessionLinkWatch is GET /w/{token}/watch: the window, read-only,
+// without an account — what a read link's page shows, for a full-access link
+// too (its join page's "Watch without an account"). 🔴 It never binds the
+// link: the door handed it the link's read-only view.
+func (s *Server) handleSessionLinkWatch(w http.ResponseWriter, r *http.Request) {
+	l, _ := sessionLinkOf(r.Context())
+	s.renderSessionLinkWatch(w, r, l)
+}
+
+// renderSessionLinkWatch draws the read-only holder's page of l (a read link,
+// or a full link's read-only view), recording its first open.
+func (s *Server) renderSessionLinkWatch(w http.ResponseWriter, r *http.Request, l sessionshare.Share) {
 	h, e, _, _, ok := s.mirrorEntry(sessionLinkRequest(r, l), l.Host, l.Session, l.Window)
 	if !ok {
 		refuseSessionLink(w)
 		return
 	}
-	if l.Kind == sessionshare.KindRead {
+	base := sessionshare.Path(l.Token)
+	self := base
+	switch {
+	case l.Anonymous:
+		if err := s.ext.SessionShares.MarkWatched(r.Context(), l.ID); err != nil {
+			s.logger.Printf("session share: record link %d's first watch without an account: %v", l.ID, err)
+		}
+		self = base + "/watch"
+	case l.Kind == sessionshare.KindRead:
 		if err := s.ext.SessionShares.MarkOpened(r.Context(), l.ID); err != nil {
 			s.logger.Printf("session share: record link %d's first open: %v", l.ID, err)
 		}
 	}
-	base := sessionshare.Path(l.Token)
 	v := ui.SessionLinkView{
 		Brand:   s.uiBrand(r.Context()),
 		Title:   s.sessionLinkTitle(r.Context(), e),
 		Until:   l.ExpiresAt,
-		Self:    base,
+		Self:    self,
 		Offline: !h.Online,
+	}
+	if l.Anonymous && !l.Claimed {
+		// Nobody has taken it yet: its join page can still bind it, to them.
+		v.JoinPath = base
 	}
 	if e.HasRenderedView() {
 		v.ViewWS, v.SubagentSrc = base+"/ws", base+"/subagent"
@@ -541,10 +615,29 @@ func (s *Server) handleSessionLinkSubagent(w http.ResponseWriter, r *http.Reques
 // --- the owner's routes ----------------------------------------------------------
 
 // sessionLinkMaxViews is how many views one link may hold open at once (its
-// page's stream or screen, in any number of tabs): well under the host's own
-// caps (mirror.MaxWatchesPerHost, MaxStreamsPerHost), so a link's holder can
-// never take its owner's view slots.
+// page's stream or screen, in any number of tabs), anonymous and the bound
+// account's together: under the host's own caps (mirror.MaxWatchesPerHost,
+// MaxStreamsPerHost, 8 each), so ONE link's holders cannot take all of its
+// owner's view slots. It is a per-link bound, not a per-host one: several
+// links to one host's windows can together reach the host's caps.
 const sessionLinkMaxViews = 3
+
+// shareViewAllowed is THE rule for one more view of a link that holds v now:
+// one budget of sessionLinkMaxViews for the link, of which, once a full link
+// is bound to an account, ONE slot is kept for that account — anonymous
+// viewers then get at most sessionLinkMaxViews-1, and the account always
+// opens its first view. (A link claimed while sessionLinkMaxViews anonymous
+// views were already open lets its account's first view past the budget, so
+// such a link holds at most one view more until one of them closes.)
+func shareViewAllowed(v shareViews, anonymous, bound bool) bool {
+	if !anonymous && v.Account == 0 {
+		return true
+	}
+	if v.Account+v.Anonymous >= sessionLinkMaxViews {
+		return false
+	}
+	return !(anonymous && bound && v.Anonymous >= sessionLinkMaxViews-1)
+}
 
 // SessionLinkTooManyViews is what the view past sessionLinkMaxViews is
 // answered (429).
@@ -556,6 +649,7 @@ var sessionShareLifetimes = []ui.SessionShareChoice{
 	{Value: "8h", Words: "8 hours", D: 8 * time.Hour},
 	{Value: "24h", Words: "24 hours", D: 24 * time.Hour},
 	{Value: "7d", Words: "7 days", D: 7 * 24 * time.Hour},
+	{Value: "14d", Words: "14 days", D: 14 * 24 * time.Hour},
 }
 
 // sessionShareLifetime is the form value v's duration, false for none of them.
@@ -601,6 +695,11 @@ func (s *Server) handleSessionSharesPage(w http.ResponseWriter, r *http.Request)
 // renderSessionShares draws the owner's Share page; made is the link just
 // made, shown once (its address is in no other answer).
 func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, notice string, made *sessionshare.Share) {
+	s.renderSessionSharesStatus(w, r, http.StatusOK, notice, made)
+}
+
+// renderSessionSharesStatus is renderSessionShares answering status.
+func (s *Server) renderSessionSharesStatus(w http.ResponseWriter, r *http.Request, status int, notice string, made *sessionshare.Share) {
 	h, e, ok := s.sessionShareTarget(r)
 	if !ok {
 		http.NotFound(w, r)
@@ -616,21 +715,50 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 	for _, l := range links {
 		ids = append(ids, l.ID)
 	}
+	ended, err := s.ext.SessionShares.ListRepointable(r.Context(), e.Host, e.Session)
+	if err != nil {
+		s.logger.Printf("session share: list ended links of %s/%s: %v", e.Host, e.Session, err)
+		http.Error(w, "the links could not be read just now; retry shortly", http.StatusServiceUnavailable)
+		return
+	}
+	gone, err := s.sessionSharesGone(r.Context(), e)
+	if err != nil {
+		s.logger.Printf("session share: list ended links on gone sessions: %v", err)
+		http.Error(w, "the links could not be read just now; retry shortly", http.StatusServiceUnavailable)
+		return
+	}
 	watching := s.shareWatching(ids)
 	v := ui.SessionSharesView{
 		Title: s.mirrorWindowName(r.Context(), e), Back: mirrorRef(e).ViewPath(),
 		Host: e.Host, Session: e.Session, Window: e.Window, Interactive: h.Interactive,
 		Choices: sessionShareLifetimes, Default: "24h", Notice: notice, Action: sessionSharesPath,
 		FullOffered: s.fullLinksOn(),
-		HostTooOld: e.TmuxServer == "", TmuxServer: e.TmuxServer,
+		HostTooOld:  e.TmuxServer == "", TmuxServer: e.TmuxServer,
 	}
 	if !e.HasRenderedView() {
 		v.Back = mirrorRef(e).TerminalPath()
 	}
 	for _, l := range links {
-		v.Links = append(v.Links, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt, Opened: !l.RedeemedAt.IsZero(),
-			Watching: watching[l.ID], Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke",
-			Guest: s.sessionShareGuestName(r.Context(), l)})
+		row := ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt, Opened: !l.RedeemedAt.IsZero(),
+			Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke",
+			Guest:  s.sessionShareGuestName(r.Context(), l)}
+		// A read link's every view is anonymous; a full link's are its bound
+		// account's and, apart, those watching it without an account.
+		if wv := watching[l.ID]; l.Kind == sessionshare.KindFull {
+			row.Watching, row.Anonymous, row.AnonOpened = wv.Account, wv.Anonymous, !l.AnonOpenedAt.IsZero()
+		} else {
+			row.Watching = wv.Anonymous
+		}
+		v.Links = append(v.Links, row)
+	}
+	for _, l := range ended {
+		idp := sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10)
+		v.Ended = append(v.Ended, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt,
+			Revoke: idp + "/revoke", Repoint: idp + "/repoint", Guest: s.sessionShareGuestName(r.Context(), l)})
+	}
+	for _, l := range gone {
+		v.Gone = append(v.Gone, ui.SessionShareRow{ID: l.ID, Kind: string(l.Kind), Until: l.ExpiresAt,
+			Revoke: sessionSharesPath + "/" + strconv.FormatInt(l.ID, 10) + "/revoke", Guest: s.sessionShareGuestName(r.Context(), l)})
 	}
 	if made != nil {
 		v.Made = &ui.SessionShareMade{Kind: string(made.Kind), Until: made.ExpiresAt, URL: s.sessionLinkURL(*made)}
@@ -641,7 +769,42 @@ func (s *Server) renderSessionShares(w http.ResponseWriter, r *http.Request, not
 		http.Error(w, "the page could not be drawn", http.StatusInternalServerError)
 		return
 	}
-	s.writeNavDocument(w, r, http.StatusOK, "Share this session", "", true, inner.String())
+	if len(v.Ended) > 0 && !v.HostTooOld {
+		// "Point at this window" is a step-up form (sessionShareRepointGate):
+		// a stale sign-in confirms in place before it posts.
+		inner.WriteString(s.stepUpFormsHTML(r, SessionShareRepointStepUpWhy()))
+	}
+	s.writeNavDocument(w, r, status, "Share this session", "", true, inner.String())
+}
+
+// sessionSharesGone is the owner's re-pointable links whose own session's
+// Share page cannot be drawn now — its host lists no such session (it, or the
+// host, is gone) — other than e's own: every Share page offers to REVOKE
+// them. 🔴 Without this a link whose session went away for good could be
+// neither revoked nor re-pointed, and the guest account it holds
+// (sessionshare guestEnded) would stay until the link expired.
+func (s *Server) sessionSharesGone(ctx context.Context, e mirror.SessionView) ([]sessionshare.Share, error) {
+	all, err := s.ext.SessionShares.ListRepointableAll(ctx)
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	listed := map[[2]string]bool{}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		if !h.Online {
+			continue
+		}
+		for _, x := range h.Entries() {
+			listed[[2]string{h.Host, x.Session}] = true
+		}
+	}
+	var out []sessionshare.Share
+	for _, l := range all {
+		if (l.Host == e.Host && l.Session == e.Session) || listed[[2]string{l.Host, l.Session}] {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 // fullLinksOn reports whether full-access links can be made here: GoTrue

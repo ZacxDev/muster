@@ -211,7 +211,7 @@ same **Preview** button and panel on their page as you do, for **that one
 window**, on **your** viewer plugin. Its **New tab** works with no muster
 account. What they can do there depends on the link:
 
-| | read-only link (anyone holding it) | full-access link (its one account) |
+| | read-only link, or a full-access link watched without an account (anyone holding it) | full-access link (its one account) |
 |---|---|---|
 | open and use a preview that is **already open** in that window (any method, WebSockets) | yes | yes |
 | **Open** a new preview from an offer | no (`403 read_only`; offers are not listed) | yes |
@@ -234,6 +234,20 @@ How it works:
   new gateway takes `view` only with no share attached and `share_view` only
   with one. The database keeps the two together (a CHECK on
   `plugin_handoffs`).
+- **One share, two roles.** A full-access link is held by its one account
+  (role `full`) and, apart, by anyone watching it without an account (role
+  `read`, minted through `/w/<token>/preview-handoff` exactly as a read-only
+  link's). Both carry the same share id, so the gateway admits a share under
+  each role it has been handed (`shareState.roles`), and each page keeps the
+  role its hand-off carried: the account's opens and closes, the anonymous
+  one does not; both spend the share's budgets below. 🔴 A gateway built
+  before this records one role per share and
+  refuses the second (401 on its page), so on such a gateway whichever of the
+  two opens previews second cannot; the account's typing is unaffected.
+- **A re-pointed link is a new share.** Pointing an ended link at its
+  session's window ([auth.md](auth.md#sharing-one-session)) gives it a new
+  share id; the old id never comes back live, so a code or a cookie issued
+  for the old window redeems to nothing and is cut at the next check.
 - **Budgets of their own.** A link's holder spends the share's budget, never
   the owner's: 10 hand-offs a minute per share
   (`HandoffMintsPerSharePerMinute`; the owner's own 60 a minute are counted

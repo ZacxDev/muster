@@ -273,6 +273,7 @@ cookie POST /send-queue/{id}/retry/confirm
 cookie POST /send-queue/{id}/send-now
 cookie POST /send-queue/{id}/send-now/confirm
 cookie POST /session-shares
+cookie POST /session-shares/{id}/repoint
 cookie POST /session-shares/{id}/revoke
 cookie POST /sessions/name
 cookie POST /sessions/name/drift-dismiss

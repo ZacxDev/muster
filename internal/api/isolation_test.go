@@ -1014,10 +1014,14 @@ var isolationClasses = map[string]routeClass{
 	"GET /session-shares":              classParam,
 	"POST /session-shares":             classParam,
 	"POST /session-shares/{id}/revoke": classParam,
-	"GET /w/{token}":                   classPublic,
-	"GET /w/{token}/ws":                classPublic,
-	"GET /w/{token}/terminal/ws":       classPublic,
-	"GET /w/{token}/subagent":          classPublic,
+	// Pointing an ended link at the page's window: the link id is RLS-scoped
+	// and the window is the owner's own (sessionShareTarget).
+	"POST /session-shares/{id}/repoint": classParam,
+	"GET /w/{token}":                    classPublic,
+	"GET /w/{token}/watch":              classPublic,
+	"GET /w/{token}/ws":                 classPublic,
+	"GET /w/{token}/terminal/ws":        classPublic,
+	"GET /w/{token}/subagent":           classPublic,
 	// Full-access links and guest accounts (session_guest.go).
 	"GET /shared":                         classList,
 	"GET /shared/{id}":                    classParam,
@@ -2490,6 +2494,11 @@ var sideEffectControlled = map[string]string{
 	// LISTED mirrored window, which the walk has none of: controlled in
 	// TestAnotherOwnersLinkCannotBeRevokedOrListed (404, and the link stays live).
 	"POST /session-shares/{id}/revoke": "needs a listed session: controlled in TestAnotherOwnersLinkCannotBeRevokedOrListed",
+	// Its re-point (session_share_repoint.go) names an ENDED link and the
+	// listed window of the page it is pressed on: controlled in
+	// TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners (another owner's
+	// link is 404, and B gets no row).
+	"POST /session-shares/{id}/repoint": "needs an ended link and a listed session: controlled in TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners",
 	// A shared session's routes name a GRANT id (a link the caller redeemed),
 	// which the walk has none of: controlled in session_guest_pg_test.go
 	// (another person's grant, and a grant's other window, are 404).
@@ -2543,6 +2552,7 @@ var sideEffectControlled = map[string]string{
 	"GET /w/{token}/ws":               "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
 	"GET /w/{token}/terminal/ws":      "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
 	"GET /w/{token}/subagent":         "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/watch":            "a session share link: its token is the credential no walker holds; controlled in session_share_repoint_pg_test.go",
 	"POST /w/{token}/preview-handoff": "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
 	// 🔴 A DOOR NO WALKER HOLDS, AS GET /f/{id}: the job API is the SERVICE tier
 	// only (requireServiceToken), which acts as user 1, so no credential of a

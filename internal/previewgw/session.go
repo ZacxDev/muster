@@ -313,7 +313,7 @@ func (g *Gateway) pageClaimOf(r *http.Request) (pageClaim, bool) {
 	if live && c.Share != 0 {
 		// A share's page lives only while its share does.
 		s, ok := g.liveShareLocked(c.Share, g.clock.Now())
-		live = ok && s.owner == c.Owner && s.host == c.Host && s.window == c.Window && s.role == c.Role
+		live = ok && s.owner == c.Owner && s.host == c.Host && s.window == c.Window && s.roles[c.Role]
 	}
 	g.mu.Unlock()
 	return c, live

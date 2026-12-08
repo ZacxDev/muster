@@ -193,6 +193,7 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /w/{token}/ws': 'websocket',
   'GET /w/{token}/terminal/ws': 'websocket',
   'GET /w/{token}/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
+  'GET /w/{token}/watch': 'the same document as GET /w/{token} (one renderer, renderSessionLinkWatch), measured there; a full link watched without an account is driven in session-guest.spec.ts',
   // A guest's pages need GoTrue and a guest account: measured where those are.
   'GET /shared': 'measured in session-guest.spec.ts (a guest with one link is sent on to /shared/{id})',
   'GET /shared/{id}': 'measured in session-guest.spec.ts (a guest\'s shared session)',

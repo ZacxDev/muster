@@ -103,6 +103,14 @@ type browserWalk struct {
 func newBrowserWalk(t *testing.T, cfg AuthConfig) *browserWalk {
 	t.Helper()
 	s, h, seen := newPrincipalTestServerWith(t, cfg)
+	// Every drive of a /w/ route here ends as a link-door MISS after the door
+	// admitted it (this server has no mirror, so the window check refuses),
+	// and the walk drives each of those routes many times from one address:
+	// past sessionLinkMissLimit the later ones would be the throttle's 429,
+	// never reaching the door this walk is about. (The throttle has its own
+	// test, TestLinkGuessingIsThrottledBeforeTheLookup.)
+	defer func(n int) { t.Cleanup(func() { sessionLinkMissLimit = n }) }(sessionLinkMissLimit)
+	sessionLinkMissLimit = 1 << 20
 	nobody := new(int)
 	s.serverNobodyProbe = func(*http.Request) { *nobody++; panic(errProbeAbort) }
 	return &browserWalk{t: t, s: s, main: h, browser: BrowserListener(h), seen: seen, nobody: nobody}

@@ -35,11 +35,20 @@ type RemovedGuest struct {
 	Owners []int64
 }
 
-// guestEnded is the moment grant g stopped working: the earliest of its
-// revoke, its recorded end (its window closed) and its expiry. It is later
-// than now() exactly when liveWhere holds for g, so "ended at least grace
-// ago" for every grant includes "none is live".
-const guestEnded = `least(coalesce(g.revoked_at, 'infinity'), coalesce(g.ended_at, 'infinity'), g.expires_at)`
+// guestEnded is the moment grant g stopped holding its guest: the earliest of
+// its revoke, its re-point (its successor row holds the guest from then on)
+// and its expiry. It is later than now() exactly when g is live OR
+// RE-POINTABLE, so "ended at least grace ago" for every grant includes "none
+// is live, and none can be pointed at a window again".
+//
+// 🔴 NOT ITS RECORDED END (ended_at, its window went away): such a link stays
+// on its owner's Share page until it expires, and the owner can point it at
+// the session's current window (Repoint) — the SAME link, bound to the SAME
+// account, which must still be there to type through it. So a guest whose
+// every link ended that way is kept until the last of them expires or is
+// revoked (14 days at most), not an hour after the end; revoking the ended
+// link (on the Share page) is how its owner lets it go sooner.
+const guestEnded = `least(coalesce(g.revoked_at, 'infinity'), coalesce(g.repointed_at, 'infinity'), g.expires_at)`
 
 // guestDue is users row u being a guest due for removal, grace ($1, seconds)
 // after the last of its links ended: a GUEST, not yet removed, with no full
