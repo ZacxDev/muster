@@ -607,6 +607,10 @@ func (s *Server) agentPageCard(ctx context.Context, a agents.Agent, idx map[stri
 	v := s.cardViewIndexed(a, idx, time.Time{}, 0, chiefPredicate(list), pins.Set{}, nil)
 	v.DeleteProtected = s.deleteProtection(list)(a)
 	v.CanRotateCredentials = s.canRotateCredentials(ctx, a)
+	// The viewer is this agent's person-owner (a team's agent has none): what
+	// the chief's failed-turn × needs, since only its owner can use it
+	// (agent_outcome_dismiss.go).
+	v.ViewerOwns = requestOwner(ctx) > 0 && a.OwnerID == requestOwner(ctx)
 	return v
 }
 
@@ -2618,12 +2622,9 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx, turn := s.outcomeTurn(ctx, a)
 	defer turn.close(&reply, &err)
 	// A turn of the chief that COMPLETED withdraws its owner's open "every
-	// Claude account at its limit" notice (chief_limit.go): Claude answered.
-	defer func() {
-		if err == nil && strings.TrimSpace(reply) != "" {
-			s.settleChiefLimitAfterTurn(context.WithoutCancel(ctx), a)
-		}
-	}()
+	// Claude account at its limit" notice (chief_limit.go): through the chief
+	// turn recorder below (chief_usage.go finish → chiefTurnAnswered), the one
+	// recovery point every door's chief turn passes.
 	// "working…" for any page that opens this conversation while the turn runs.
 	// 🔴 DEFERRED BEFORE THE TELEMETRY BELOW, SO IT ENDS AFTER IT: the end tells
 	// open pages (EventChatTurn), and the context chip they then re-read is the
@@ -2634,7 +2635,7 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	// (the tools it called) and the tokens its runtime reported.
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(emit)
-		defer func() { usage.finish(ctx, err) }()
+		defer func() { usage.finish(ctx, reply, err) }()
 	}
 	// The session's runtime and model ride on the requests (session_runtime.go);
 	// a legacy session carries nothing, exactly as before.

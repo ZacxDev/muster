@@ -91,6 +91,10 @@ type AgentCardView struct {
 	// 0222), so neither the notice, the badge nor the sidebar marker is drawn.
 	// A newer failure clears it.
 	OutcomeDismissed bool
+	// ViewerOwns: the viewer is this agent's own person-owner (never true for
+	// a team's agent). The chief's failed-turn × is drawn only then, since
+	// only the owner can use it.
+	ViewerOwns bool
 	// Namespace is the agent's stored namespace, used only to spell the log command
 	// in the failed-kickoff remedy.
 	Namespace string

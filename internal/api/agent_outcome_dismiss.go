@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,22 +25,51 @@ import (
 //
 // 🔴 MEASURED GAP THIS CLOSES: only chatTurn's outcome bracket cleared that
 // outcome (outcomeAnswered), so a chief that recovered through any OTHER door
-// — the stall check (askChiefForNudge), which calls the gateway directly —
-// kept the notice until the owner happened to chat with it, and nothing let
-// the owner remove it. Now it ends in two ways:
+// — the stall check (askChiefForNudge) and a scheduled job (runJobTurn), which
+// call the gateway directly — kept the notice until the owner happened to chat
+// with it, and nothing let the owner remove it. Now it ends in two ways:
 //
-//   - the chief's recovery: the first chief turn from ANY door that began
-//     after the failure was recorded and answered clears it
-//     (outcomeChiefRecovered, called by the one recorder every chief turn
-//     passes: chief_usage.go finish). Decided by timestamps, never by the
-//     reason's text;
+//   - the chief's recovery, at ONE point (chiefTurnAnswered): a chief turn that
+//     answered (no error) clears a failure recorded at or before the moment that
+//     turn BEGAN, and withdraws the owner's open usage-limit notice when its
+//     reply is not empty (chief_limit.go). Called by the chief turn recorder
+//     (chief_usage.go finish), which every door's chief turn passes — the chat
+//     doors, the machine door, the stall check — and by a scheduled job's turn
+//     (runJobTurn), the one chief turn that does not. Decided by timestamps,
+//     never by the reason's text;
 //   - the owner's ×: POST /agents/{id}/outcome/dismiss hides THAT failure
 //     (agentoutcome.Store.Dismiss, migration 0222) — persisted, keyed to the
 //     failure: the next failed turn shows a notice again.
 // ---------------------------------------------------------------------------
 
-// outcomeChiefRecovered: a turn of chief that began at began answered. A
-// failure recorded at or before began is over; one recorded since stays.
+// chiefTurnAnswered is THE recovery point of chief's turns: one that began at
+// began and answered reply without an error. A failure recorded at or before
+// began is cleared (one recorded while the turn ran is newer than its answer
+// and stays); a non-empty reply also withdraws the owner's open usage-limit
+// notice. The caller knows chief is its owner's chief.
+func (s *Server) chiefTurnAnswered(ctx context.Context, chief agents.Agent, began time.Time, reply string) {
+	s.outcomeChiefRecovered(ctx, chief, began)
+	if strings.TrimSpace(reply) != "" {
+		s.settleChiefLimitAfterTurn(context.WithoutCancel(ctx), chief)
+	}
+}
+
+// jobChiefAnswered is chiefTurnAnswered for a scheduled job's turn of a, when
+// a is its owner's chief. Read only when there is something to settle — a
+// failed outcome, or an open usage-limit notice — so a job of any other agent
+// costs no chief lookup.
+func (s *Server) jobChiefAnswered(ctx context.Context, a agents.Agent, began time.Time, reply string) {
+	if a.Outcome != agentoutcome.Failed && !s.chiefLimitNoticeOpen(a.OwnerID) {
+		return
+	}
+	if !s.isChiefAgent(ctx, a) {
+		return
+	}
+	s.chiefTurnAnswered(ctx, a, began, reply)
+}
+
+// outcomeChiefRecovered is chiefTurnAnswered's outcome half: a failure of chief
+// recorded at or before began is over.
 func (s *Server) outcomeChiefRecovered(ctx context.Context, chief agents.Agent, began time.Time) {
 	if !s.outcomesOn() {
 		return

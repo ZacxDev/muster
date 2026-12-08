@@ -84,7 +84,15 @@ func TestTheOwnerDismissesTheChiefsFailedNoticeUntilANewFailure(t *testing.T) {
 	if rec := dismissOutcome(o, o.asOwner, o.chief.ID, at); rec.Code != http.StatusSeeOther || failedNoticeDrawn(chiefHeader(t, o, o.asOwner, o.chief.ID)) {
 		t.Fatalf("second dismiss = %d, or the notice is still drawn", rec.Code)
 	}
-	o.srv.outcomeAnswered(o.asOwner, o.agent(t, o.chief.ID), "back")
+	o.srv.ext.Provisioner = nil
+	o.clock.Add(time.Minute)
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "back", nil }}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err != nil {
+		t.Fatalf("instrument check: the recovering stall check: %v", err)
+	}
+	if got := o.agent(t, o.chief.ID); got.Outcome != "" {
+		t.Fatalf("instrument check: the recovery left outcome %q", got.Outcome)
+	}
 	o.clock.Add(time.Minute)
 	o.srv.outcomeFailed(o.asOwner, o.agent(t, o.chief.ID), chiefRateLimitFailure)
 	got := o.agent(t, o.chief.ID)

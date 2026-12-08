@@ -106,17 +106,16 @@ func (u *chiefTurnUsage) observe(emit agents.StreamEmit) agents.StreamEmit {
 // the runtime refused as busy (another holds the session) ran nothing and is
 // not recorded: the wait sends it again, and that send is the turn.
 //
-// 🔴 AN ANSWER IS ALSO THE CHIEF'S RECOVERY (outcomeChiefRecovered): this is
-// the one recorder every door's chief turn passes — the stall check and the
-// machine door included, which never reach chatTurn's outcome bracket — so a
-// failed-turn notice left by an earlier failure is cleared here by the first
-// turn that began after it and answered, from whichever door.
-func (u *chiefTurnUsage) finish(ctx context.Context, err error) {
+// 🔴 AN ANSWER IS ALSO THE CHIEF'S RECOVERY (chiefTurnAnswered, the one
+// recovery point): this is the recorder every door's chief turn passes — the
+// chat doors, the machine door and the stall check — so the failed-turn notice
+// and the usage-limit notice are settled here, whichever door answered.
+func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	if _, busy := agentgateway.TurnInFlight(err); busy {
 		return
 	}
 	if err == nil {
-		u.s.outcomeChiefRecovered(ctx, u.chief, u.began)
+		u.s.chiefTurnAnswered(ctx, u.chief, u.began, reply)
 	}
 	in, out, read, create, known := u.usage.Snapshot()
 	fill, _ := u.usage.Context()

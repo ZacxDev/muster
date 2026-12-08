@@ -12,6 +12,8 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/jobs"
 )
 
 // chiefRateLimitFailure is a failed chief turn's reason in the shape a
@@ -120,5 +122,103 @@ func TestAChiefTurnFromAnyDoorThatAnswersClearsItsFailedNotice(t *testing.T) {
 	}
 	if h := chiefHeader(t, o, o.asOwner, o.chief.ID); strings.Contains(h, "data-agent-outcome") {
 		t.Fatalf("the recovered chief's page still draws an outcome:\n%s", h)
+	}
+}
+
+// chiefJob runs one scheduled job's turn of the chief (runJobTurn): a chief
+// turn that never passes the chief turn recorder.
+func chiefJob(t *testing.T, o *outcomeFixture) jobs.Outcome {
+	t.Helper()
+	sess, err := agents.NewPG(o.pool).LatestOrCreateSession(o.asOwner, o.chief.ID, o.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o.srv.runJobTurn(o.asOwner, o.agent(t, o.chief.ID), sess,
+		jobs.Job{ID: 77, AgentID: o.chief.ID, Agent: o.chief.Name, Prompt: "run the nightly check"})
+}
+
+// TestAChiefJobThatAnswersClearsItsFailedNotice: a scheduled job's turn of the
+// chief calls the gateway directly, never through the chief turn recorder; its
+// answer is the chief's recovery all the same, and a job that fails is not.
+//
+// Before this guard's change only the recorder called the recovery point, so a
+// chief that recovered through a job kept the notice (red there by reading; not
+// run against that code).
+func TestAChiefJobThatAnswersClearsItsFailedNotice(t *testing.T) {
+	o := newOutcomeFixture(t, stubModelCatalog{})
+	o.srv.outcomeFailed(o.asOwner, o.chief, chiefRateLimitFailure)
+	o.clock.Add(time.Minute)
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "", errors.New("provider unavailable") }}
+	if out := chiefJob(t, o); out.Status == jobs.StatusSucceeded {
+		t.Fatal("instrument check: the failing job succeeded")
+	}
+	if got := o.agent(t, o.chief.ID); got.Outcome != agentoutcome.Failed {
+		t.Fatalf("a failed job cleared the chief's failure (outcome %q)", got.Outcome)
+	}
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "Nightly check: all green.", nil }}
+	if out := chiefJob(t, o); out.Status != jobs.StatusSucceeded {
+		t.Fatalf("instrument check: the job ended %q (%s)", out.Status, out.Reason+" "+out.Error)
+	}
+	if got := o.agent(t, o.chief.ID); got.Outcome != "" {
+		t.Fatalf("after a chief job that answered: outcome %q; want cleared", got.Outcome)
+	}
+}
+
+// TestTheStallCheckAndAJobWithdrawTheUsageLimitNotice: the owner's "every
+// Claude account at its limit" notice (chief_limit.go) is withdrawn by the
+// same one recovery point as the failed-turn notice: a stall check that
+// answers, and a scheduled job that answers — neither of which passes
+// chatTurn. A stall check that fails withdraws nothing.
+//
+// Before this guard's change only chatTurn withdrew the notice (red there by
+// reading; not run against that code).
+func TestTheStallCheckAndAJobWithdrawTheUsageLimitNotice(t *testing.T) {
+	o := newOutcomeFixture(t, stubModelCatalog{})
+	o.srv.ext.Provisioner = nil
+	if o.srv.ext.Attention == nil {
+		t.Fatal("instrument check: the fixture has no attention store")
+	}
+	raise := func() int64 {
+		t.Helper()
+		o.srv.raiseChiefLimitNotice(o.asOwner, o.owner, "every Claude account the chief can use is at its usage limit (a test notice)")
+		o.srv.chiefLimit.mu.Lock()
+		id := o.srv.chiefLimit.notices[o.owner]
+		o.srv.chiefLimit.mu.Unlock()
+		if id <= 0 {
+			t.Fatal("instrument check: the notice was not filed")
+		}
+		return id
+	}
+	status := func(id int64) attention.Status {
+		t.Helper()
+		a, err := o.srv.ext.Attention.Get(o.srv.attentionPrincipal(context.Background(), o.owner), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Status
+	}
+
+	id := raise()
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "", errors.New("provider unavailable") }}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err == nil {
+		t.Fatal("instrument check: the failing stall check answered")
+	}
+	if status(id) != attention.Open {
+		t.Fatal("a FAILED stall check withdrew the notice")
+	}
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "nothing is stalled", nil }}
+	if err := stallCheck(o, o.agent(t, o.chief.ID)); err != nil {
+		t.Fatalf("instrument check: the stall check: %v", err)
+	}
+	if status(id) == attention.Open {
+		t.Fatal("the stall check answered and the limit notice is still open")
+	}
+
+	id = raise()
+	if out := chiefJob(t, o); out.Status != jobs.StatusSucceeded {
+		t.Fatalf("instrument check: the job ended %q (%s)", out.Status, out.Reason+" "+out.Error)
+	}
+	if status(id) == attention.Open {
+		t.Fatal("a chief job answered and the limit notice is still open")
 	}
 }

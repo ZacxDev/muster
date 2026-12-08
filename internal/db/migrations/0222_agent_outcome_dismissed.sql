@@ -13,13 +13,17 @@
 -- on the outcome still being 'failed' at the outcome_at the page showed, so a
 -- page drawn before a recovery and a new failure dismisses nothing.
 --
--- Like the other outcome columns (0088) it does NOT write updated_at, and it
--- inherits agents' row-level security: an owner can dismiss only a failure of
--- an agent they can see, and the route checks the owner on top.
+-- Like the other outcome columns (0088) it does NOT write updated_at. 🔴 THE
+-- WRITE RUNS AS THE SYSTEM (internal/api outcomeCtx), so row-level security is
+-- NOT what guards it: the guard is the dismiss handler's own read of the row
+-- AS THE PRINCIPAL (another owner's agent is not found) followed by its check
+-- that the row's owner IS the principal and the agent is their chief; only
+-- then is the system write made.
 --
 -- Inert without its code: an older image never reads or writes it. Idempotent
 -- (IF NOT EXISTS). Must apply after its predecessor, 0221_chief_limit_failover (the
--- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
+-- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved: another
+-- open change also uses 0222, and whichever merges second takes 0223.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
 -- column, and a dismissed failure is simply shown again):

@@ -98,10 +98,12 @@ func outcomeNotice(a AgentCardView) g.Node {
 		head, move = "Stuck: ", " It has shown no activity muster can see. Send it a message, or Stop and Start it from ⋯."
 		tone = "bg-st-warning-bg text-st-warning-fg ring-st-warning-fg/40"
 	}
-	dismissible := a.IsChief && a.Outcome == outcomeFailed && a.OutcomeAt > 0
-	if dismissible {
+	if a.IsChief && a.Outcome == outcomeFailed {
 		move = ChiefFailedMove
 	}
+	// The × only for the chief's own person-owner: nobody else can use it (a
+	// team's chief has none), so it is not drawn for them.
+	dismissible := a.IsChief && a.ViewerOwns && a.Outcome == outcomeFailed && a.OutcomeAt > 0
 	reason := a.OutcomeReason
 	if reason == "" {
 		reason = "no reason was recorded."

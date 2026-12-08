@@ -12,7 +12,7 @@ import (
 // internal/api cardViewIndexed composes it. Its key and id are distinct from
 // every other number the assertions name.
 func failedChief() AgentCardView {
-	return AgentCardView{ID: 41, Name: "chief-41", IsChief: true, Status: "running", Outcome: outcomeFailed,
+	return AgentCardView{ID: 41, Name: "chief-41", IsChief: true, ViewerOwns: true, Status: "running", Outcome: outcomeFailed,
 		OutcomeReason: "a turn failed: runtime turn failed (rate_limit): API Error: 429 rate limited", OutcomeAt: 1765000000123456}
 }
 
@@ -91,13 +91,16 @@ func TestADismissedChiefFailureIsDrawnNowhere(t *testing.T) {
 
 // TestOnlyTheChiefsFailedNoticeIsDismissible: a dispatched agent's failure is
 // the end of its work, with its own remedy — no ×; nor is a stuck chief's (it
-// recovers by its own activity).
+// recovers by its own activity); nor is a chief the viewer does not own — a
+// team's chief, which has no person-owner, so nobody's × could work.
 func TestOnlyTheChiefsFailedNoticeIsDismissible(t *testing.T) {
 	worker := failedChief()
 	worker.IsChief = false
 	stuck := failedChief()
 	stuck.Outcome = outcomeStuck
-	for name, a := range map[string]AgentCardView{"worker": worker, "stuck chief": stuck} {
+	team := failedChief()
+	team.ViewerOwns = false
+	for name, a := range map[string]AgentCardView{"worker": worker, "stuck chief": stuck, "team chief": team} {
 		doc := outcomeSurfaces(t, a)
 		if len(pinFind(doc, pinHas("data-agent-outcome-notice"))) != 1 {
 			t.Fatalf("%s: control: no notice drawn", name)
