@@ -97,6 +97,13 @@ func (c *ccdTurns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": "rate_limited", "code": "rate_limit",
 			"upstream_status": 429, "message": c.limit, "usage_limit": true}})
+	case "tool":
+		// The chief calls a tool: the turn ACTED before what comes next.
+		w.Header().Set("Content-Type", "text/event-stream")
+		ev := map[string]any{"type": "response.completed", "response": map[string]any{"status": "completed",
+			"output": []any{map[string]any{"type": "function_call", "call_id": "call-limit-1", "name": "tasks_list", "arguments": "{}"}}}}
+		eb, _ := json.Marshal(ev)
+		_, _ = io.WriteString(w, "event: response.completed\ndata: "+string(eb)+"\n\n")
 	case "throttle":
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -218,11 +225,12 @@ var limitChief = agents.Agent{ID: 41, Name: "chief", Kind: agents.KindClaudeCode
 func runLimited(t *testing.T, s *Server) chiefLimitOutcome {
 	t.Helper()
 	const text = "what is blocked on the release?"
-	reply, err := s.chatTurn(context.Background(), limitChief, "sess-limit", text, nil)
+	pc := &agents.PartCollector{}
+	reply, err := s.chatTurn(context.Background(), limitChief, "sess-limit", text, pc.Observe)
 	if err == nil {
 		return chiefLimitOutcome{reply: reply}
 	}
-	return s.recoverChiefLimit(context.Background(), limitChief, err, func(ctx context.Context, next agents.Agent) (string, error) {
+	return s.recoverChiefLimit(context.Background(), limitChief, err, partsCallTools(pc.Parts()), func(ctx context.Context, next agents.Agent) (string, error) {
 		return s.chatTurn(ctx, next, "sess-limit", text, nil)
 	})
 }
@@ -247,6 +255,27 @@ func TestALimitedChiefTurnIsMovedAndSentAgainOnce(t *testing.T) {
 	if len(out.lead) != 1 || out.lead[0].Kind != ui.ChatKindAccountMoved || !strings.Contains(out.lead[0].Content, "Claude account 2") ||
 		strings.Contains(out.lead[0].Content, "acct-south") {
 		t.Fatalf("lead %+v, want one note naming Claude account 2 and not the account's name", out.lead)
+	}
+}
+
+// TestALimitedTurnThatActedIsNotSentAgain: the limit hit after the chief had
+// run a tool call (ccd answered the call, then the next request hit the
+// limit). The chief is still moved, but the text is NOT sent again — it could
+// act twice — and the note says so.
+func TestALimitedTurnThatActedIsNotSentAgain(t *testing.T) {
+	turns := &ccdTurns{script: []string{"tool", "limit", "a resend that must never be asked for"}, limit: limitFixtureLine(t)}
+	f := &limitFailover{res: ccfailover.Result{Moved: true, To: "acct-south", AgentName: "chief"}, allowed: true}
+	s := limitServer(t, turns, f, limitKinds{names: []string{"acct-north", "acct-south"}}, nil)
+	out := runLimited(t, s)
+	if turns.calls != 2 {
+		t.Fatalf("ccd got %d requests, want 2 (the tool call's turn and its follow-up): the text must not be sent again", turns.calls)
+	}
+	if !out.final || len(out.lead) != 1 || out.lead[0].Kind != ui.ChatKindAccountMoved ||
+		!strings.Contains(out.lead[0].Content, "NOT sent again") || !strings.Contains(out.lead[0].Content, "Claude account 2") {
+		t.Fatalf("outcome %+v, want the move's note saying the message was not sent again", out)
+	}
+	if len(f.asked) != 1 {
+		t.Fatalf("failover asked %q, want the move all the same", f.asked)
 	}
 }
 
@@ -335,8 +364,7 @@ func TestATransientRateLimitIsNotAUsageLimit(t *testing.T) {
 // regression coverage of a behaviour): the recovery runs from the one way a
 // typed line becomes a turn (runEnteredTurn), so every chat door has it; the
 // behaviour through that door is TestAChiefChatTurnAtItsLimitIsSentAgainThroughTheChatDoor
-// (Postgres). The host chief's check runs from its reconciler alone
-// (TestTheHostChiefSeamsAreALedger).
+// (Postgres).
 func TestTheChiefLimitRecoveryHasOneDoor(t *testing.T) {
 	assertCallers(t, ".", "recoverChiefLimit", []string{"agents.go:runEnteredTurn"})
 	assertCallers(t, ".", "carryConversation", []string{"chief_limit.go:handleChiefFallback", "chief_limit.go:handleChiefSwitchBack"})

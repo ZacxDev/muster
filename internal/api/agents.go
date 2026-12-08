@@ -2445,12 +2445,19 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	// OpenRouter chat's failure is not a Claude limit), only the usage limit.
 	var lead []agents.TurnPart
 	if err != nil && session.Runtime != agents.SessionRuntimeOpencode && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
-		out := s.recoverChiefLimit(ctx, a, err, func(ctx context.Context, next agents.Agent) (string, error) {
+		// What the limited attempt already did: a tool call means it acted, so
+		// it is not sent again (chief_limit.go).
+		tried := pc.Parts()
+		out := s.recoverChiefLimit(ctx, a, err, partsCallTools(tried), func(ctx context.Context, next agents.Agent) (string, error) {
+			// The resend's parts alone are the turn's: the limited attempt
+			// ran no tool, and its words (if any) are not stored twice.
+			pc = &agents.PartCollector{}
 			return s.chatTurnWhenFree(ctx, next, session.SessionKey, sent, collect)
 		})
 		if out.final {
 			s.markAgentIdle(a.Name)
-			return out.lead, nil
+			// The limited attempt's own parts (once), then muster's note or card.
+			return append(tried, out.lead...), nil
 		}
 		lead, reply, err = out.lead, out.reply, out.err
 	}
@@ -2603,6 +2610,13 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx, emit = addressAskerOnAccept(ctx, emit)
 	ctx, turn := s.outcomeTurn(ctx, a)
 	defer turn.close(&reply, &err)
+	// A turn of the chief that COMPLETED withdraws its owner's open "every
+	// Claude account at its limit" notice (chief_limit.go): Claude answered.
+	defer func() {
+		if err == nil && strings.TrimSpace(reply) != "" {
+			s.settleChiefLimitAfterTurn(context.WithoutCancel(ctx), a)
+		}
+	}()
 	// "working…" for any page that opens this conversation while the turn runs.
 	// 🔴 DEFERRED BEFORE THE TELEMETRY BELOW, SO IT ENDS AFTER IT: the end tells
 	// open pages (EventChatTurn), and the context chip they then re-read is the

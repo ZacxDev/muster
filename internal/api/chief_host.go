@@ -252,10 +252,7 @@ func (s *Server) startHostChief(ctx context.Context, owner int64, host string) (
 		return chiefpref.HostChief{}, fmt.Errorf("record the chief's spawn: %w", err)
 	}
 	s.hostChiefSpawnSent(owner, rec.SpawnID, host)
-	// On the Claude account the chief last moved to after a usage limit
-	// (chief_limit_host.go), where the machine takes one; else its own login.
-	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true,
-		Credential: s.hostChiefCredential(ctx, owner, rec)}
+	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true}
 	sctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief spawn", func() {
 		defer end()

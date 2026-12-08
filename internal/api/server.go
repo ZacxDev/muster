@@ -451,8 +451,7 @@ type Server struct {
 	// new session, handover included (chief_continue.go handleChiefContinue).
 	continuing sync.Map
 	// chiefLimit is each owner's open "every Claude account at its limit"
-	// notice (chief_limit.go), and the host chief's limit handling
-	// (chief_limit_host.go).
+	// notice (chief_limit.go).
 	chiefLimit chiefLimitState
 	// turnSessions is the chat session of each agent's running turn
 	// (turn_session.go): where an owner card it raises is answered.

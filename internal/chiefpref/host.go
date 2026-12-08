@@ -50,11 +50,6 @@ type HostChief struct {
 	Refusal string
 	// SpawnedAt is when the spawn was recorded (zero for none).
 	SpawnedAt time.Time
-	// Account is the Claude account (a pool NAME, never a token) the chief
-	// runs on, "" for the machine's own Claude Code login (migration 0221).
-	// muster moves it when the chief's window hits its usage limit
-	// (internal/api chief_limit_host.go); a new spawn keeps it.
-	Account string
 }
 
 // MaxRefusal bounds a stored refusal, in runes (the column's CHECK).
@@ -84,10 +79,6 @@ type HostStore interface {
 	// HostChiefs is every owner's chosen host ("" never listed), for the host
 	// chief's sweep (PR 5b). ctx must see every row (authz.System).
 	HostChiefs(ctx context.Context) (map[int64]string, error)
-	// RecordChiefAccount records that owner's chief, spawn id on host, now runs
-	// on Claude account account ("" the machine's own login), ONLY while that
-	// spawn is still the record on host: reporting whether it wrote.
-	RecordChiefAccount(ctx context.Context, owner, id int64, host, account string) (bool, error)
 	// ClearHostChief forgets owner's host chief (no machine chosen, no spawn
 	// record: the zero value) ONLY while spawn id is still the record,
 	// reporting whether it wrote (PR 5c round 1: the record of a row that is
@@ -121,8 +112,8 @@ func (p *PG) HostChief(ctx context.Context, owner int64) (HostChief, error) {
 	}
 	var h HostChief
 	var at *time.Time
-	err := p.pool.QueryRow(ctx, `SELECT host, coalesce(spawn_id, 0), spawn_window, spawn_session, spawn_refusal, spawned_at, cc_account
-		FROM chief_preferences WHERE owner_id = $1`, owner).Scan(&h.Host, &h.SpawnID, &h.Window, &h.Session, &h.Refusal, &at, &h.Account)
+	err := p.pool.QueryRow(ctx, `SELECT host, coalesce(spawn_id, 0), spawn_window, spawn_session, spawn_refusal, spawned_at
+		FROM chief_preferences WHERE owner_id = $1`, owner).Scan(&h.Host, &h.SpawnID, &h.Window, &h.Session, &h.Refusal, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostChief{}, nil
 	}
@@ -143,7 +134,7 @@ func (p *PG) BeginChiefSpawn(ctx context.Context, owner int64, host string) (Hos
 		VALUES ($1, true, $2, nextval('public.host_dispatches_id_seq'), '', '', '', now())
 		ON CONFLICT (owner_id) DO UPDATE SET host = EXCLUDED.host, spawn_id = EXCLUDED.spawn_id, spawn_window = '',
 			spawn_session = '', spawn_refusal = '', spawned_at = EXCLUDED.spawned_at, updated_at = now()
-		RETURNING spawn_id, spawned_at, cc_account`, owner, host).Scan(&h.SpawnID, &h.SpawnedAt, &h.Account)
+		RETURNING spawn_id, spawned_at`, owner, host).Scan(&h.SpawnID, &h.SpawnedAt)
 	if err != nil {
 		return HostChief{}, err
 	}
@@ -181,16 +172,6 @@ func (p *PG) RecordChiefSpawnSession(ctx context.Context, owner, id int64, host,
 	return tag.RowsAffected() == 1, nil
 }
 
-// RecordChiefAccount implements HostStore.
-func (p *PG) RecordChiefAccount(ctx context.Context, owner, id int64, host, account string) (bool, error) {
-	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET cc_account = $4, updated_at = now()
-		WHERE owner_id = $1 AND spawn_id = $2 AND host = $3`, owner, id, host, account)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
-}
-
 // HostChiefs implements HostStore.
 func (p *PG) HostChiefs(ctx context.Context) (map[int64]string, error) {
 	if pr, ok := authz.From(ctx); !ok || !pr.All() {
@@ -216,7 +197,7 @@ func (p *PG) HostChiefs(ctx context.Context) (map[int64]string, error) {
 // ClearHostChief implements HostStore.
 func (p *PG) ClearHostChief(ctx context.Context, owner, id int64) (bool, error) {
 	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET host = '', spawn_id = NULL, spawn_window = '', spawn_session = '',
-			spawn_refusal = '', spawned_at = NULL, cc_account = '', updated_at = now()
+			spawn_refusal = '', spawned_at = NULL, updated_at = now()
 		WHERE owner_id = $1 AND spawn_id = $2`, owner, id)
 	if err != nil {
 		return false, err
@@ -257,8 +238,7 @@ func (m *MemHost) BeginChiefSpawn(_ context.Context, owner int64, host string) (
 	if m.Now != nil {
 		now = m.Now()
 	}
-	// The account is kept, as the store's upsert keeps cc_account.
-	h := HostChief{Host: host, SpawnID: m.NextID, SpawnedAt: now, Account: m.rows[owner].Account}
+	h := HostChief{Host: host, SpawnID: m.NextID, SpawnedAt: now}
 	m.rows[owner] = h
 	return h, nil
 }
@@ -282,19 +262,6 @@ func (m *MemHost) RecordChiefSpawnSession(_ context.Context, owner, id int64, ho
 		return false, nil
 	}
 	h.Session = session
-	m.rows[owner] = h
-	return true, nil
-}
-
-// RecordChiefAccount implements HostStore.
-func (m *MemHost) RecordChiefAccount(_ context.Context, owner, id int64, host, account string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	h, ok := m.rows[owner]
-	if !ok || h.SpawnID != id || h.Host != host {
-		return false, nil
-	}
-	h.Account = account
 	m.rows[owner] = h
 	return true, nil
 }

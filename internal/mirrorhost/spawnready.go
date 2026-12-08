@@ -49,10 +49,7 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 		// runs on its own goroutine); the next re-read (spawnReadyEvery)
 		// sends the change.
 		Chief: sc.Enabled && mcpUp, ChiefNoMCP: sc.Enabled && !mcpUp,
-		// The chief's account failover (AgentSpawnReq.Credential and
-		// Relaunch): wherever the chief itself is started.
-		ChiefAccount: sc.Enabled && mcpUp,
-		Claude:       mirror.ClaudeMissing, Login: mirror.LoginUnknown}
+		Claude: mirror.ClaudeMissing, Login: mirror.LoginUnknown}
 	if r.Repos == nil {
 		r.Repos = []string{}
 	}

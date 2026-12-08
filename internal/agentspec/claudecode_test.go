@@ -260,12 +260,7 @@ func TestTheClaudeTokenNameAppearsOnlyInTheClaudeCodeKindsSecret(t *testing.T) {
 	}
 
 	// 2. The source ledger.
-	// internal/mirrorhost/agentspawn_mcp.go is the CHIEF ON A MACHINE's: when
-	// muster moves it to another Claude account after a usage limit, the
-	// host's constant wrapper reads the token from a 0600 file into this
-	// variable of the chief's claude alone (chiefCredentialEnv; the host
-	// binary does not import this package).
-	want := []string{"cmd/ccd/server.go", "internal/agentspec/claudecode.go", "internal/mirrorhost/agentspawn_mcp.go"}
+	want := []string{"cmd/ccd/server.go", "internal/agentspec/claudecode.go"}
 	got := sourcesSpelling(t, `"CLAUDE_CODE_OAUTH_TOKEN"`)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("non-test Go files spelling \"CLAUDE_CODE_OAUTH_TOKEN\":\n got %v\nwant %v\n"+

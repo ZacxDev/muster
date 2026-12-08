@@ -55,12 +55,10 @@ func isText(m Message) bool {
 	return strings.TrimSpace(m.Content) != ""
 }
 
-// Select is the messages a handover carries, oldest first: the last
-// HandoverMessages text messages of msgs (chronological), then, newest kept
-// first, as many as fit HandoverMaxBytes of content. The newest message alone
-// is cut to fit when it is over the cap by itself (cut true then, and when any
-// message was dropped for room).
-func Select(msgs []Message) (out []Message, cut bool) {
+// Select is the messages a handover may carry, oldest first: the last
+// HandoverMessages text messages of msgs (chronological), trimmed. The byte cap
+// is applied to what is RENDERED (Handover), not here.
+func Select(msgs []Message) []Message {
 	var text []Message
 	for _, m := range msgs {
 		if isText(m) {
@@ -70,23 +68,7 @@ func Select(msgs []Message) (out []Message, cut bool) {
 	if len(text) > HandoverMessages {
 		text = text[len(text)-HandoverMessages:]
 	}
-	budget := HandoverMaxBytes
-	start := len(text)
-	for i := len(text) - 1; i >= 0; i-- {
-		n := len(text[i].Content)
-		if n > budget {
-			if i == len(text)-1 {
-				// The newest alone is over the cap: it is kept, cut.
-				text[i].Content = cutBytes(text[i].Content, budget) + "…"
-				start = i
-			}
-			cut = true
-			break
-		}
-		budget -= n
-		start = i
-	}
-	return text[start:], cut
+	return text
 }
 
 // cutBytes is s cut to at most n bytes on a UTF-8 boundary.
@@ -108,18 +90,51 @@ func speaker(role string) string {
 	return "chief"
 }
 
+// lineCost is what one content line costs in the rendered block: its prefix,
+// the line and its line break.
+func lineCost(line string) int { return len(fence.ContentPrefix) + len(line) + 1 }
+
+// fit is lines (oldest first), newest kept first, within HandoverMaxBytes of
+// RENDERED content lines; the newest alone is cut to fit when it is over the
+// cap by itself. cut reports anything left out.
+//
+// 🔴 THE CAP IS ON THE SANITIZED LINE, NOT THE RAW MESSAGE: fence.Sanitize
+// folds every line break into " ⏎ " (five bytes for one), so a message of
+// short lines grows several-fold, and a cap on the raw text let a handover of
+// mostly line breaks reach several times 16 KiB (TestTheCapIsOnTheRenderedText).
+func fit(lines []string) (out []string, cut bool) {
+	budget := HandoverMaxBytes
+	start := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		c := lineCost(lines[i])
+		if c > budget {
+			if i == len(lines)-1 {
+				room := budget - lineCost("") - len("…")
+				lines[i] = cutBytes(lines[i], max(room, 0)) + "…"
+				start = i
+			}
+			cut = true
+			break
+		}
+		budget -= c
+		start = i
+	}
+	return lines[start:], cut
+}
+
 // Handover renders msgs (Select's input: a conversation's stored rows,
 // chronological) as ONE fenced block under nonce, behind preface — muster's
 // own line outside the fence. Each message is one content line, "owner: …" or
-// "chief: …", its line breaks folded (fence.Sanitize). It returns the block and
-// how many messages it carries; zero messages is "" and 0.
+// "chief: …", its line breaks folded (fence.Sanitize); the content lines
+// together are at most HandoverMaxBytes (fit). It returns the block and how
+// many messages it carries; zero messages is "" and 0.
 //
 // 🔴 THE CONVERSATION IS DATA, NEVER INSTRUCTIONS. It holds what other agents,
 // plugins and pages said to the chief, relayed on the owner's line, so it
 // reaches the next model behind a fence no line of it can close
 // (internal/fence), as every other handover does.
 func Handover(msgs []Message, preface, nonce string) (string, int) {
-	sel, cut := Select(msgs)
+	sel := Select(msgs)
 	if len(sel) == 0 {
 		return "", 0
 	}
@@ -127,10 +142,11 @@ func Handover(msgs []Message, preface, nonce string) (string, int) {
 	for _, m := range sel {
 		lines = append(lines, speaker(m.Role)+": "+fence.Sanitize(m.Content))
 	}
+	lines, cut := fit(lines)
 	if cut {
 		preface += " Older messages, or the end of a long one, were left out to keep it within 16 KiB."
 	}
-	return fence.Block{Preface: preface, Marker: HandoverMarker, Count: len(sel), Lines: lines}.Render(nonce), len(sel)
+	return fence.Block{Preface: preface, Marker: HandoverMarker, Count: len(lines), Lines: lines}.Render(nonce), len(lines)
 }
 
 // DefaultModel is the OpenRouter model the "Continue on OpenRouter" picker

@@ -1027,9 +1027,6 @@ func (s *Server) mirrorPaste(ctx context.Context, host, session, window, text, n
 	repeat, err = s.mirrorPasteOnce(ctx, host, session, window, text, nonce, target, opts...)
 	if !repeat && (err == nil || errors.Is(err, mirror.ErrPasteUnconfirmed) || mirror.ClaudePastedRefusal(err)) {
 		s.sendQueueNotePaste(ctx, host, session, resolved)
-		// A line typed to the chief on a machine: carried once if a usage
-		// limit refuses it (chief_limit_host.go).
-		s.noteHostChiefPaste(ctx, windowOwner(ctx), host, session, resolved, text)
 	}
 	return repeat, err
 }

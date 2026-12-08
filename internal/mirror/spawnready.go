@@ -77,12 +77,6 @@ type SpawnReadiness struct {
 	// (-mcp-listen) is not up, without which it refuses the chief's spawn
 	// (Chief is false). An older muster-mirror never sends it.
 	ChiefNoMCP bool `json:"chiefNoMCP,omitempty"`
-	// ChiefAccount: the host starts the chief on a Claude account muster
-	// sends (AgentSpawnReq.Credential) and restarts its window in place on
-	// another one (AgentSpawnReq.Relaunch) — what the chief's account failover
-	// needs. An older muster-mirror never sends it, and muster then sends
-	// neither.
-	ChiefAccount bool `json:"chiefAccount,omitempty"`
 	// Claude is ClaudeFound or ClaudeMissing; ClaudeDetail why it is missing.
 	Claude       string `json:"claude"`
 	ClaudeDetail string `json:"claudeDetail,omitempty"`
@@ -102,7 +96,7 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if r == nil {
 		return nil
 	}
-	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, ChiefNoMCP: r.ChiefNoMCP, ChiefAccount: r.ChiefAccount, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
+	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, ChiefNoMCP: r.ChiefNoMCP, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
 		Claude: r.Claude, ClaudeDetail: capText(r.ClaudeDetail, MaxReadyDetail), Login: r.Login}
 	for _, e := range r.Repos {
 		e = strings.ToLower(strings.TrimSpace(e))

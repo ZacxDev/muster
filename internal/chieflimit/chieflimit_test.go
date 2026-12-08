@@ -154,3 +154,37 @@ func TestAnAccountIsShownByItsPlaceNeverItsName(t *testing.T) {
 		}
 	}
 }
+
+// TestTheCapIsOnTheRenderedText: a message of short lines grows several-fold
+// when its line breaks are folded (" ⏎ ", five bytes for one); the 16 KiB cap
+// holds for the RENDERED block, not the raw text. Two messages of 5 KiB raw
+// (10 KiB, under the cap) render to ~30 KiB, so a raw-text cap would keep both.
+func TestTheCapIsOnTheRenderedText(t *testing.T) {
+	lines := strings.Repeat("a\n", 2500) // 5000 raw bytes, ~15 KiB folded
+	msgs := []Message{
+		{Role: "user", Content: "older " + lines},
+		{Role: "assistant", Content: "newer " + lines},
+	}
+	raw := 0
+	for _, m := range msgs {
+		raw += len(m.Content)
+	}
+	if raw > HandoverMaxBytes {
+		t.Fatalf("fixture: %d raw bytes, want under the cap so only the rendered size can exceed it", raw)
+	}
+	got, n := Handover(msgs, "p", testNonce)
+	b, _, ok := fence.Parse(got)
+	if !ok {
+		t.Fatalf("not a fenced block")
+	}
+	content := 0
+	for _, l := range b.Lines {
+		content += len(fence.ContentPrefix) + len(l) + 1
+	}
+	if content > HandoverMaxBytes {
+		t.Fatalf("the rendered content is %d bytes (%d messages), over the %d cap", content, n, HandoverMaxBytes)
+	}
+	if n != 1 || !strings.HasPrefix(b.Lines[0], "chief: newer a ⏎ a") {
+		t.Fatalf("want the newest message alone (the older one left out for room): %d messages, %q…", n, b.Lines[0][:30])
+	}
+}

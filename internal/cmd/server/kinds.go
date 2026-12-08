@@ -25,10 +25,6 @@ type kindSet struct {
 // interface; losing it here would silently drop that refusal.
 var _ api.ClaudeAccountHealth = kindSet{}
 
-// The chief on a machine moves to another Claude account only through this
-// optional interface (api chief_limit_host.go).
-var _ api.ChiefAccountSwitch = kindSet{}
-
 // Enabled is in agents.Kinds order — gateway first — whatever order
 // MUSTER_AGENT_KINDS was written in: the picker checks its first option, and
 // the default must be the kind every deployment had before kinds existed.
@@ -84,31 +80,4 @@ func (k kindSet) Unavailable(ctx context.Context, owner int64) map[string]string
 		return map[string]string{}
 	}
 	return k.plane.Unavailable(ctx, owner, k.Enabled())
-}
-
-// MarkClaudeLimit is api.ChiefAccountSwitch's: the chief on a machine hit
-// owner's account's usage limit, recorded as a turn's usage limit is.
-func (k kindSet) MarkClaudeLimit(ctx context.Context, owner int64, account, detail string) error {
-	if k.pool == nil {
-		return ccpool.ErrNoUsableAccount
-	}
-	return k.pool.MarkFailure(ctx, owner, account, ccpool.FailureRateLimited, detail)
-}
-
-// ClaudeFailoverTarget is api.ChiefAccountSwitch's: ccpool's failover choice
-// over owner's accounts. With no pool there is none.
-func (k kindSet) ClaudeFailoverTarget(ctx context.Context, owner int64, from string) (string, bool, error) {
-	if k.pool == nil {
-		return "", false, nil
-	}
-	return k.pool.FailoverTarget(ctx, owner, from)
-}
-
-// ClaudeAccountToken is api.ChiefAccountSwitch's: owner's account's token,
-// for the chief on a machine to be started on. Never logged.
-func (k kindSet) ClaudeAccountToken(ctx context.Context, owner int64, account string) (string, error) {
-	if k.pool == nil {
-		return "", ccpool.ErrNoUsableAccount
-	}
-	return k.pool.Token(ctx, owner, account)
 }

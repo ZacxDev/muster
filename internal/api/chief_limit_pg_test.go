@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/ccfailover"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/chieflimit"
@@ -167,7 +168,25 @@ func TestContinueOnOpenRouterAndBack(t *testing.T) {
 	if b := s.chiefChatBarFor(admin, chief, fbSess); b.ClaudeBack {
 		t.Fatal("Switch back is offered while every account is at its limit")
 	}
+	// The server re-checks: a tap while every account is still at its limit
+	// carries nothing and leaves the record.
+	if rec := fallbackPost(t, s, admin, s.handleChiefSwitchBack, p.adminChief, fb, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("Switch back while Claude is at its limit: %d, want 409", rec.Code)
+	}
+	if of, _ := s.fallbackChatsOf(t, admin, p.adminChief, fb); of != src {
+		t.Fatalf("a refused Switch back cleared the record (%d)", of)
+	}
 	s.ext.Kinds = limitKinds{states: map[string]ccpool.AccountState{"acct-one": {}}}
+	// Busy (a carry from this chat in flight): refused BEFORE the record is
+	// cleared, so the offer survives the lost race.
+	s.continuing.Store(fb, struct{}{})
+	if rec := fallbackPost(t, s, admin, s.handleChiefSwitchBack, p.adminChief, fb, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("Switch back while busy: %d, want 409", rec.Code)
+	}
+	s.continuing.Delete(fb)
+	if of, _ := s.fallbackChatsOf(t, admin, p.adminChief, fb); of != src {
+		t.Fatalf("a busy Switch back cleared the record (%d)", of)
+	}
 	if b := s.chiefChatBarFor(admin, chief, fbSess); !b.ClaudeBack {
 		t.Fatal("Switch back is not offered once an account is usable")
 	}
@@ -194,4 +213,60 @@ func TestContinueOnOpenRouterAndBack(t *testing.T) {
 	if rec := fallbackPost(t, s, admin, s.handleChiefSwitchBack, p.adminChief, fb, ""); rec.Code != http.StatusConflict {
 		t.Fatalf("a second Switch back: %d, want 409", rec.Code)
 	}
+}
+
+// TestAnyCompletedChiefTurnWithdrawsTheLimitNotice: the owner's "every Claude
+// account at its limit" notice is withdrawn by the chief's next turn that
+// completes NORMALLY, whatever started it — here an ordinary turn, with no
+// failover or resend involved — and not by a turn that failed.
+func TestAnyCompletedChiefTurnWithdrawsTheLimitNotice(t *testing.T) {
+	f := newChatsFixture(t, agents.KindClaudeCode)
+	f.srv.ext.Attention = attention.NewPG(f.pool)
+	turns := &ccdTurns{script: []string{"throttle", "still here"}}
+	srv := httptest.NewServer(turns)
+	t.Cleanup(srv.Close)
+	f.srv.ext.Gateway = ccdGateway{url: srv.URL + "/v1/responses"}
+	ctx := asUser(1)
+	sess, err := f.srv.primarySession(ctx, f.chief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.raiseChiefLimitNotice(ctx, 1, "every Claude account the chief can use is at its usage limit (a test notice)")
+	f.srv.chiefLimit.mu.Lock()
+	id := f.srv.chiefLimit.notices[1]
+	f.srv.chiefLimit.mu.Unlock()
+	status := func() attention.Status {
+		t.Helper()
+		a, err := f.srv.ext.Attention.Get(f.srv.attentionPrincipal(context.Background(), 1), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Status
+	}
+	if id <= 0 || status() != attention.Open {
+		t.Fatalf("the notice was not filed (id %d)", id)
+	}
+	// A turn that fails withdraws nothing.
+	if _, err := f.srv.chatTurn(ctx, f.chief, sess.SessionKey, "are you there?", nil); err == nil {
+		t.Fatal("control: the failing turn answered")
+	}
+	if status() != attention.Open {
+		t.Fatal("a FAILED turn withdrew the notice")
+	}
+	if _, err := f.srv.chatTurn(ctx, f.chief, sess.SessionKey, "are you there?", nil); err != nil {
+		t.Fatalf("the turn failed: %v", err)
+	}
+	if st := status(); st == attention.Open {
+		t.Fatal("the chief completed a turn and the limit notice is still open")
+	}
+}
+
+// fallbackChatsOf is FallbackOf of agent's chat sid, read as ctx.
+func (s *Server) fallbackChatsOf(t *testing.T, ctx context.Context, agent, sid int64) (int64, error) {
+	t.Helper()
+	fb, ok := s.fallbackChats()
+	if !ok {
+		t.Fatal("no fallback store")
+	}
+	return fb.FallbackOf(ctx, agent, sid)
 }

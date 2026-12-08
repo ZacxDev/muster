@@ -27,8 +27,8 @@ import (
 // and stop: the gateway marked the account and, for a chief in a pod, moved it
 // to another account (internal/ccfailover) — but the turn the owner typed was
 // not sent again, nothing said so, and with every account at its limit nothing
-// at all reached the owner. This file is the pod chief's half and the shared
-// pieces; chief_limit_host.go is the chief on a machine.
+// at all reached the owner. This is the chief in a pod; a chief on a machine
+// (MUSTER_CHIEF_RUNTIME=host) is not covered here.
 //
 //  1. MOVED, AND SENT AGAIN ONCE (recoverChiefLimit). A chief chat turn that
 //     failed on the account's USAGE limit (chatTurnUsageLimit: ccpool's rule,
@@ -42,6 +42,12 @@ import (
 //     function that does not recurse. If it fails on a limit too, the turn ends
 //     with the card below; nothing loops (TestALimitedResendIsNotSentAThirdTime).
 //
+//     🔴 NEVER AFTER THE CHIEF ACTED. A limited attempt that already ran a tool
+//     call may have changed something (routed a message, started an agent);
+//     sending the text again would do it twice. Then the chief is still moved,
+//     but the message is NOT sent again: the note says so, and the attempt's
+//     own parts are stored once (TestALimitedTurnThatActedIsNotSentAgain).
+//
 //  2. NO ACCOUNT LEFT: A CARD AND A NOTICE. With no other account usable (or a
 //     chief pinned to its one account), the turn's answer is the limit card
 //     (ui.ChatKindClaudeLimit): when the earliest account resets, and — where
@@ -50,7 +56,8 @@ import (
 //     opencodeOffered gate every OpenRouter door uses) — "Continue on
 //     OpenRouter" with the picker on its default (chieflimit.DefaultModel). A
 //     notice is filed for the owner (askFiled: it reaches the phone), one at a
-//     time, withdrawn by the chief's next answered turn.
+//     time, withdrawn as soon as the chief completes any turn normally
+//     (settleChiefLimitAfterTurn, from chatTurn: every chat door).
 //
 //  3. CONTINUE ON OPENROUTER (handleChiefFallback). A new opencode chat on the
 //     model picked, through createRuntimeSession — the same admin-only gate,
@@ -90,10 +97,16 @@ type chiefLimitOutcome struct {
 // chiefTurnSend sends the turn again on next (the chief after its move).
 type chiefTurnSend func(ctx context.Context, next agents.Agent) (string, error)
 
+// actedNote is the move's note when the limited attempt had already run a
+// tool call, so the message was not sent again.
+const actedNote = " after a Claude usage limit. Your message was NOT sent again: the chief had already started acting on it " +
+	"before the limit, and sending it again could do that twice. Send it again yourself if it still needs an answer."
+
 // recoverChiefLimit is the recovery of a CHIEF turn on a Claude-account chat
-// (the caller checked both) that failed with err; send sends the same text
-// again. Any err that is not the usage limit comes back untouched.
-func (s *Server) recoverChiefLimit(ctx context.Context, a agents.Agent, err error, send chiefTurnSend) chiefLimitOutcome {
+// (the caller checked both) that failed with err; acted says the failed
+// attempt already ran a tool call; send sends the same text again. Any err
+// that is not the usage limit comes back untouched.
+func (s *Server) recoverChiefLimit(ctx context.Context, a agents.Agent, err error, acted bool, send chiefTurnSend) chiefLimitOutcome {
 	if !chatTurnUsageLimit(err) {
 		return chiefLimitOutcome{err: err}
 	}
@@ -107,15 +120,20 @@ func (s *Server) recoverChiefLimit(ctx context.Context, a agents.Agent, err erro
 				s.logger.Printf("chief: %s moved from account %s to %s after its usage limit; its new instance: %v (sending the turn again anyway)",
 					a.Name, a.CCAccount, res.To, werr)
 			}
+			label := s.accountLabel(ctx, a.OwnerID, res.To)
+			if acted {
+				s.logger.Printf("chief: %s moved from account %s to %s after its usage limit; NOT sending the turn again: it had already run a tool call",
+					a.Name, a.CCAccount, res.To)
+				return chiefLimitOutcome{lead: []agents.TurnPart{{Kind: ui.ChatKindAccountMoved, Content: "Moved to " + label + actedNote}}, final: true}
+			}
 			s.logger.Printf("chief: %s moved from account %s to %s after its usage limit; sending the turn again, once", a.Name, a.CCAccount, res.To)
 			next := a
 			next.CCAccount = res.To
-			note := agents.TurnPart{Kind: ui.ChatKindAccountMoved, Content: "Moved to " + s.accountLabel(ctx, a.OwnerID, res.To) +
+			note := agents.TurnPart{Kind: ui.ChatKindAccountMoved, Content: "Moved to " + label +
 				" after a Claude usage limit; your message was sent again."}
 			reply, rerr := send(ctx, next)
 			switch {
 			case rerr == nil:
-				s.settleChiefLimitNotice(ctx, a.OwnerID)
 				return chiefLimitOutcome{lead: []agents.TurnPart{note}, reply: reply}
 			case chatTurnUsageLimit(rerr):
 				// 🔴 NOT SENT A THIRD TIME: the account it moved to is at its
@@ -133,6 +151,16 @@ func (s *Server) recoverChiefLimit(ctx context.Context, a agents.Agent, err erro
 		}
 	}
 	return chiefLimitOutcome{lead: []agents.TurnPart{s.chiefLimitCard(ctx, a, rt, pinned)}, final: true}
+}
+
+// partsCallTools reports whether parts hold a tool call: the turn acted.
+func partsCallTools(parts []agents.TurnPart) bool {
+	for _, p := range parts {
+		if p.Kind == "tool_call" {
+			return true
+		}
+	}
+	return false
 }
 
 // chiefLimitCard is the limit card for chief a, whose turn failed with rt
@@ -197,15 +225,10 @@ func chiefLimitNoticeText(at, now time.Time, openRouter bool) string {
 const chiefLimitNoticeLabel = "chief"
 
 // chiefLimitState is the open limit notice of each owner (by ask id): one at a
-// time, withdrawn once the chief answers again.
+// time, withdrawn once the chief completes a turn again.
 type chiefLimitState struct {
 	mu      sync.Mutex
 	notices map[int64]int64
-	// host is the limit record each owner's chief on a machine was last
-	// acted on for, and pasted the last text muster pasted into its window
-	// (chief_limit_host.go).
-	host   map[int64]hostLimitSeen
-	pasted map[int64]hostChiefPasted
 }
 
 // raiseChiefLimitNotice files owner's notice q unless one is open already.
@@ -236,8 +259,23 @@ func (s *Server) raiseChiefLimitNotice(ctx context.Context, owner int64, q strin
 	s.askFiled(a)
 }
 
+// settleChiefLimitAfterTurn withdraws a's owner's open limit notice when a,
+// whose turn just completed normally, is that owner's chief. chatTurn calls it
+// after every completed turn of every agent, so it reads nothing unless a
+// notice is open for that owner.
+func (s *Server) settleChiefLimitAfterTurn(ctx context.Context, a agents.Agent) {
+	st := &s.chiefLimit
+	st.mu.Lock()
+	open := st.notices[a.OwnerID] > 0
+	st.mu.Unlock()
+	if !open || !s.isChiefAgent(ctx, a) {
+		return
+	}
+	s.settleChiefLimitNotice(ctx, a.OwnerID)
+}
+
 // settleChiefLimitNotice withdraws owner's open limit notice: the chief
-// answered again.
+// completed a turn again.
 func (s *Server) settleChiefLimitNotice(ctx context.Context, owner int64) {
 	st := &s.chiefLimit
 	st.mu.Lock()
@@ -266,6 +304,10 @@ const (
 // errFallbackNotClaude refuses Continue on OpenRouter from a chat that is not
 // on a Claude account (an OpenRouter chat is not at a Claude limit).
 var errFallbackNotClaude = errors.New("only a chat on Claude continues on OpenRouter")
+
+// errClaudeNotBack refuses Switch back while no Claude account this chief can
+// run on is usable.
+var errClaudeNotBack = errors.New("no Claude account this chief can use is free yet; switch back once one is")
 
 // handoverReadRows is how many of a chat's newest rows a handover reads.
 const handoverReadRows = 400
@@ -393,18 +435,29 @@ func (s *Server) handleChiefSwitchBack(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the Claude chat this continued is gone", http.StatusConflict)
 		return
 	}
-	// 🔴 ONE CARRY PER TAP: the record is cleared first, conditionally, so a
-	// second tap (or a second replica) finds nothing to carry.
-	if won, err := fb.ClearFallbackChat(ctx, a.ID, src.ID, of); err != nil || !won {
-		http.Error(w, "this chat was already carried back", http.StatusConflict)
+	// 🔴 THE OFFER IS RE-CHECKED HERE, not trusted from the page: a tap on a
+	// card drawn while an account was free, or a hand-made request, must not
+	// carry the conversation onto an account that is at its limit again.
+	if !s.claudeUsableFor(ctx, a) {
+		http.Error(w, errClaudeNotBack.Error(), http.StatusConflict)
 		return
 	}
+	// Busy FIRST, then the record: a tap that loses to a carry in flight
+	// leaves the record (and the offer) as it was.
 	if _, busy := s.continuing.LoadOrStore(src.ID, struct{}{}); busy {
 		http.Error(w, errContinueBusy.Error(), http.StatusConflict)
 		return
 	}
+	release := func() { s.continuing.Delete(src.ID) }
+	// 🔴 ONE CARRY PER TAP: the record is cleared, conditionally, so a second
+	// tap (or a second replica) finds nothing to carry.
+	if won, err := fb.ClearFallbackChat(ctx, a.ID, src.ID, of); err != nil || !won {
+		release()
+		http.Error(w, "this chat was already carried back", http.StatusConflict)
+		return
+	}
 	s.logger.Printf("chief chats: %s: OpenRouter chat %d carried back to Claude chat %d", a.Name, src.ID, back.ID)
-	s.carryConversation(ctx, a, src, back, switchBackHandoverPreface, true, func() { s.continuing.Delete(src.ID) })
+	s.carryConversation(ctx, a, src, back, switchBackHandoverPreface, true, release)
 	s.answerSessionOpened(ctx, w, r, a, back)
 }
 

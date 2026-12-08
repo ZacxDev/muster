@@ -80,12 +80,7 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 	// 🔴 The third is the host chief's own spawn (chief_host.go
 	// startHostChief), reached only from the owner's Runs on form
 	// (TestTheHostChiefSeamsAreALedger).
-	// 🔴 The fourth is the host chief's restart in place on another Claude
-	// account after its usage limit (chief_limit_host.go
-	// checkHostChiefLimit), reached only from the host chief's reconciler
-	// (TestTheHostChiefSeamsAreALedger).
-	assertCallers(t, ".", "SpawnAgent", []string{"host_dispatch.go:spawnReserved", "officer_host.go:hostStart", "chief_host.go:startHostChief",
-		"chief_limit_host.go:checkHostChiefLimit"})
+	assertCallers(t, ".", "SpawnAgent", []string{"host_dispatch.go:spawnReserved", "officer_host.go:hostStart", "chief_host.go:startHostChief"})
 	// 🔴 The second caller is the owner's TAP on a succession's card (operator
 	// decision, chief-in-agent-view phase 2): an HTTP route reaches a host
 	// spawn there, but only through the owner's own door (answerAskFrom's
