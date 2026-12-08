@@ -1,4 +1,4 @@
--- muster 0222 — "LET SESSIONS ANSWER ROUTED REQUESTS WITHOUT CONFIRMING"
+-- muster 0223 — "LET SESSIONS ANSWER ROUTED REQUESTS WITHOUT CONFIRMING"
 -- (docs/sending-and-step-up.md, docs/mirroring.md; internal/notifypref).
 --
 --   notify_preferences.route_reply_no_confirm   each owner's own switch, on
@@ -34,7 +34,7 @@
 -- ROLLBACK (after rolling the image back: an older image never reads it):
 --   ALTER TABLE public.notify_preferences DROP COLUMN IF EXISTS route_reply_no_confirm;
 --   ALTER TABLE public.session_routes DROP COLUMN IF EXISTS answered_unconfirmed;
---   DELETE FROM schema_migrations WHERE version = 222;
+--   DELETE FROM schema_migrations WHERE version = 223;
 
 SET LOCAL lock_timeout = '3s';
 

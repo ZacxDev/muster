@@ -16,7 +16,7 @@ import (
 // ---------------------------------------------------------------------------
 // "LET SESSIONS ANSWER ROUTED REQUESTS WITHOUT CONFIRMING" — EACH OWNER'S OWN
 // SWITCH (Account → Sessions; notify_preferences.route_reply_no_confirm,
-// migration 0222; docs/sending-and-step-up.md, docs/decisions.md).
+// migration 0223; docs/sending-and-step-up.md, docs/decisions.md).
 //
 // On — every person until they turn it off, existing owners included (the
 // operator's decision) — a route_reply from the session the chief routed a

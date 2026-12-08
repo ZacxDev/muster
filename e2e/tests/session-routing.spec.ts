@@ -244,7 +244,7 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
 
 // ACCOUNT → SESSIONS (internal/api/route_reply_pref.go): "Let sessions answer
 // routed requests without confirming" is ON for an owner who never chose
-// (migration 0222's default), turns off and stays off across a reload, and
+// (migration 0223's default), turns off and stays off across a reload, and
 // turns back on. It is drawn only on a server with session routing on, which
 // this one is. The owner's stored choice is cleared before and after, so no
 // other spec on the shared database sees one.

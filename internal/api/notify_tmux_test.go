@@ -32,7 +32,7 @@ type memNotifyPrefs struct {
 	// owner's own or the system scope is refused, as notifypref.PG refuses it.
 	teams map[int64]bool
 	// routed is "Let sessions answer routed requests without confirming",
-	// owner → on; a missing owner reads on (migration 0222), a team off.
+	// owner → on; a missing owner reads on (migration 0223), a team off.
 	routed map[int64]bool
 }
 

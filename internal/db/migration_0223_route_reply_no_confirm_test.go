@@ -5,28 +5,28 @@ import (
 	"testing"
 )
 
-// routeReplyNoConfirmVersion is 0222_route_reply_no_confirm's number:
+// routeReplyNoConfirmVersion is 0223_route_reply_no_confirm's number:
 // renumber the file and this together.
-const routeReplyNoConfirmVersion = 222
+const routeReplyNoConfirmVersion = 223
 
-// TestMigration0222RouteReplyNoConfirmIsOnForEveryOwner: a database just
-// before 0222 holds two owners' rows, written by other switches (one with
-// every other switch off, one with them on). After 0222 both read
+// TestMigration0223RouteReplyNoConfirmIsOnForEveryOwner: a database just
+// before 0223 holds two owners' rows, written by other switches (one with
+// every other switch off, one with them on). After 0223 both read
 // route_reply_no_confirm TRUE (the operator's decision: on by default, for
 // existing owners too), and a row written afterwards with no value for it
 // reads true as well. Then the header's ROLLBACK block, run as written,
 // removes the column and the version row.
-func TestMigration0222RouteReplyNoConfirmIsOnForEveryOwner(t *testing.T) {
+func TestMigration0223RouteReplyNoConfirmIsOnForEveryOwner(t *testing.T) {
 	v := routeReplyNoConfirmVersion
 	ctx := ctx0006(t)
-	pool := freshAt(ctx, t, "ms_0222_route_reply_no_confirm", predecessorOf(t, v))
+	pool := freshAt(ctx, t, "ms_0223_route_reply_no_confirm", predecessorOf(t, v))
 	mustExec(ctx, t, pool, `INSERT INTO users (id, role) OVERRIDING SYSTEM VALUE VALUES (2, 'member'), (3, 'member'), (4, 'member') ON CONFLICT (id) DO NOTHING`)
 	mustExec(ctx, t, pool, `INSERT INTO notify_preferences (owner_id, tmux_address, pages_agent_share) VALUES (2, false, false), (3, true, true)`)
-	// Control: before 0222 there is no such column.
+	// Control: before 0223 there is no such column.
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name = 'notify_preferences' AND column_name = 'route_reply_no_confirm'`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("control: before 0222 the column exists (%d, %v)", n, err)
+		t.Fatalf("control: before 0223 the column exists (%d, %v)", n, err)
 	}
 
 	applyThroughFrom(ctx, t, pool, v)
@@ -39,11 +39,11 @@ func TestMigration0222RouteReplyNoConfirmIsOnForEveryOwner(t *testing.T) {
 		return on
 	}
 	if !read(2) || !read(3) {
-		t.Fatalf("after 0222 the existing rows read user 2 %v, user 3 %v; want both true", read(2), read(3))
+		t.Fatalf("after 0223 the existing rows read user 2 %v, user 3 %v; want both true", read(2), read(3))
 	}
 	mustExec(ctx, t, pool, `INSERT INTO notify_preferences (owner_id, tmux_address) VALUES (4, true)`)
 	if !read(4) {
-		t.Fatal("after 0222 a row written by another switch reads it off, want on")
+		t.Fatal("after 0223 a row written by another switch reads it off, want on")
 	}
 	// A stored false is kept (the owner's own choice).
 	mustExec(ctx, t, pool, `UPDATE notify_preferences SET route_reply_no_confirm = false WHERE owner_id = 3`)

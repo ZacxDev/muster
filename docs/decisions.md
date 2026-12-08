@@ -199,7 +199,7 @@ to a routed request became a phone confirmation.
 
 - **What is skipped.** With the owner's switch on (Account → Sessions, **Let
   sessions answer routed requests without confirming**,
-  `notify_preferences.route_reply_no_confirm`, migration 0222), a
+  `notify_preferences.route_reply_no_confirm`, migration 0223), a
   `route_reply` files no card when all of these hold: the route was sent to
   this very session on this very host (`SentToMirrorSessionOn`); its answer is
   internal — a request or one-way route, answered to the chief's chat
