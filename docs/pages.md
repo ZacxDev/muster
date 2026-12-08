@@ -1027,7 +1027,10 @@ a number there.
 signed in as you. **What you send from it is recorded**, as yours: a form, an
 answer, a file go through the same checks, size limits and rate limits as a
 link's, and show on the page's screen and in `page_responses` as yours
-(`by_owner`), not a link's. A response from an older version (`?v=N`) answers
+(`by_owner`), not a link's. A link's lifetime caps (its 1000 responses, 50
+files and 64 MiB of responses' data, [below](#limits)) are not yours: what
+you send from your own view counts toward none of them and is never stopped
+by one; only the rate limits bound it. A response from an older version (`?v=N`) answers
 that version: it is checked against version N's components and recorded with
 its number. Your own responses do not notify you.
 
@@ -1650,12 +1653,12 @@ A share link's viewer can **type only**: the microphone posts to
 goes through the link like a submit (`POST /s/<token>/feedback`, no cookie):
 a revoked, pending, denied or expired link takes none. Each viewer of a link
 (by client address, read by the same trusted-proxy rule as every other
-limit) may send **5 messages a minute**, and all of a link's viewers together
-**30 a minute**. A link takes at most **200 feedback messages in any 24
+limit) may send **30 messages a minute**, and all of a link's viewers
+together **300 a minute**. A link takes at most **200 feedback messages in any 24
 hours** (a rolling window, so one viewer cannot close a shared link for
 good), a budget of its own: feedback never counts toward the link's 1000 form
 responses, nor they toward it. Yours goes to `POST
-/pages/{id}/versions/{v}/feedback` with your session: **5 a minute** per page,
+/pages/{id}/versions/{v}/feedback` with your session: **300 a minute** per page,
 no count cap. Every message is refused over **4000 characters** (refused
 whole, never cut). A [team's
 page](#a-teams-pages) draws no pill in a member's own view (a team's pages
@@ -1725,17 +1728,17 @@ means a push service accepted it, not that the device showed it.
 | a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters; a `callout` title 120 characters and text 8 KiB; a `stats` 6 items, its label 120 characters, each value 24, label 80 and change 24 characters; a `sections` 30 items, each title 120 characters and text 64 KiB; a `session` 200 messages, each 4000 characters; a `fleet` 200 sessions; an `officers` block 50 officers |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |
-| responses' data per link | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |
+| responses' data per link (not yours) | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |
 | one `page_responses` read | 100 responses and 2 MiB, whichever comes first (the largest Save fits whole) |
-| responses per link | 1000, files included ([feedback](#feedback) apart) |
-| files per link | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
+| responses per link (not yours) | 1000, files included ([feedback](#feedback) apart) |
+| files per link (not yours) | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
 | a page's files in all | `MUSTER_PAGES_UPLOAD_BYTES` (500 MiB) |
 | one author asset | 15 MiB; PNG, JPEG, WebP, GIF, MP4 or WebM |
 | a page's author assets | 100 MiB and 200 assets in all |
 | page uploads in flight | 2 per link, 8 on the server (apart from the composer's), 1 minute each |
-| submits per link | 20 a minute |
-| [feedback](#feedback) messages | 5 a minute per viewer (client address) of a link, 30 a minute per link, 200 per link in any 24 hours (not counted in its 1000 responses); yours 5 a minute per page, no count cap; each at most 4000 characters |
-| uploads per link | 10 a minute |
+| submits per link | 300 a minute (yours: per page) |
+| [feedback](#feedback) messages | 30 a minute per viewer (client address) of a link, 300 a minute per link, 200 per link in any 24 hours (not counted in its 1000 responses); yours 300 a minute per page, no count cap; each at most 4000 characters |
+| uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute |
 | failed link lookups per client address | 60 a minute, then 429 |
