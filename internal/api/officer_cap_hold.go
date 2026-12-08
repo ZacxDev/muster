@@ -28,7 +28,7 @@ func (s *Server) officerCapHoldNotice(o officers.Officer, h officers.CapHold) {
 		return
 	}
 	// A decision (officer_push.go): it opens the officer's page.
-	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag,
+	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 		Title: fmt.Sprintf("Officer %s: judgement pool withheld", o.ID),
 		Body:  capHoldBody(o, h),
 		Data:  map[string]string{"url": officerDecisionCard(officerPushCapHold, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
@@ -54,7 +54,7 @@ func (s *Server) officerBudgetNotice(o officers.Officer, a officers.BudgetAlert)
 	if !s.officerPushSends(kind, o.Owner, tag) {
 		return
 	}
-	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag,
+	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 		Title: title, Body: budgetBody(a),
 		Data: map[string]string{"url": officerDecisionCard(kind, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
 }

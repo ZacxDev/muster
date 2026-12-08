@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askq"
+	"github.com/ZacxDev/muster/internal/attention"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
@@ -63,7 +64,7 @@ import (
 	"github.com/ZacxDev/muster/internal/repeatlog"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sse"
-	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/web"
 )
@@ -359,6 +360,13 @@ type Server struct {
 	// freshTurns: which owner turns were typed on a fresh sign-in
 	// (stepup_gate.go, dispatchTurnFor).
 	freshTurns freshOwnerTurns
+	// stepUpActivity is the step-up window's sliding record: per browser
+	// session, its last step-up action that succeeded (stepup.Activity,
+	// stepup_slide.go). In memory, like freshTurns.
+	stepUpActivity stepup.Activity
+	// stepUpClock is the password-mode step-up clock (stepUpNow; nil:
+	// time.Now). A test sets it to walk a session through its window.
+	stepUpClock func() time.Time
 	// features is the evaluated feature registry (features.go; UseFeatures).
 	features features.Set
 
@@ -727,6 +735,19 @@ type RouterNotification struct {
 	// recipient's devices (or refused): the disable sweep waits on it before
 	// the disable deletes the person's phones (team_withdraw.go).
 	wait *sync.WaitGroup
+	// unmuted: a withdrawal no toggle can silence (withdrawSettled). Read
+	// only for push.EventResolved.
+	unmuted bool
+	// pushKind is the notification's kind (push.Kinds) when its event's
+	// default (push.EventKinds) is not it: set by the attention sends, whose
+	// one event carries asks, confirmations, waiting sessions and officers'
+	// notices. "" for the event's default.
+	pushKind push.Kind
+	// inlineAsk is the ask this notification is about when it may draw
+	// option buttons (an attention ask, not a confirmation): goNotify asks
+	// askAnswersInline — the chief chat's ask cards' own rule — for EACH
+	// recipient, so a team's ask or one not plain draws Open alone.
+	inlineAsk *attention.Ask
 	// outcome, when set, is told what became of this notification for each
 	// recipient — delivered to n devices, or the drop's reason
 	// (pushDrop*) — by goNotify, the one place that decides it. Set with
@@ -1922,24 +1943,31 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			// Each recipient decides on its own copy (a declared
 			// RouterNotification, so the push-title ledgers see it).
 			var m RouterNotification = n
-			if m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to) {
-				m.Title, m.TitleKeep = m.CodenameTitle, m.CodenameKeep
-			}
 			// The team's prefix goes on whichever title that member's switch
 			// picked (the same as prefixing both), and before the title rule.
-			// A withdrawal has no title, and gets none.
-			if m.Title != "" {
-				m.Title = prefix + m.Title
-			}
-			m.Title = textplain.TitleKeeping(m.Title, m.TitleKeep)
+			// A withdrawal has no title, and gets none. pushTitleFor is the
+			// one rule (ask_headline.go): an ask's sender line on the Asks
+			// card and its page is this same title.
+			m.Title = pushTitleFor(m, m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to), prefix)
 			// drop is this recipient's reason for getting nothing from
 			// muster's own push ("" when it was delivered, or not ours to
 			// send); it is logged only if the router does not take it either.
 			drop := ""
 			if s.pushServed() {
-				if drop = s.pushAllowed(ctx, to, event); drop == "" {
-					rep := s.sendPush(ctx, to, push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
-						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Silent: m.Silent})
+				if m.unmuted && event == push.EventResolved {
+					drop = ""
+				} else {
+					drop = s.pushAllowed(ctx, to, event)
+				}
+				if drop == "" {
+					p := push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
+						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Silent: m.Silent}
+					if p.Type != push.TypeResolved {
+						// Its kind's badge and buttons (push_kinds.go); a
+						// withdrawal shows nothing, and carries neither.
+						p.Kind, p.Badge, p.WebActions = webPresentation(event, m, to)
+					}
+					rep := s.sendPush(ctx, to, p)
 					n.outcome.addDelivered(rep.Devices, rep.Delivered)
 					switch {
 					case event == push.EventResolved:

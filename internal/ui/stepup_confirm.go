@@ -608,6 +608,11 @@ function mpkFresh(p) { return p && (Date.now() - p.at) < mpkMaxAge; }
 //     not-called) and verify (/verify's status, ” when not sent).
 //
 // No credential, challenge or account value is in either.
+// StepUpFreshForHeader names the response header a step-up action that
+// succeeded carries (internal/api stepup_slide.go): how many milliseconds the
+// session now stays fresh. stepUpScript reads it.
+const StepUpFreshForHeader = "X-Muster-Fresh-For"
+
 func stepUpScript() g.Node {
 	return Script(g.Raw(PasskeyJS + PasskeyPrefetchJS + `
 window.musterStepUp = (function () {
@@ -1023,6 +1028,31 @@ window.musterStepUp = (function () {
       }
     }
   });
+
+  // 🔴 THE SLIDING WINDOW (internal/stepup): a step-up action that succeeded
+  // answers with ` + StepUpFreshForHeader + ` (milliseconds of freshness left
+  // from now), so this page's belief moves with the server's instead of asking
+  // again at the sign-in's old end. Read from every htmx answer and every
+  // fetch this page makes; an answer without it changes nothing.
+  function slid(v) {
+    if (v === null || v === undefined || v === '' || isNaN(+v)) return;
+    freshUntil = performance.now() + (+v);
+  }
+  document.addEventListener('htmx:afterRequest', function (ev) {
+    var x = ev.detail && ev.detail.xhr;
+    if (x && x.getResponseHeader) slid(x.getResponseHeader('` + StepUpFreshForHeader + `'));
+  });
+  if (typeof window.fetch === 'function' && !window.fetch.musterSlid) {
+    var plainFetch = window.fetch;
+    var slidFetch = function () {
+      return plainFetch.apply(this, arguments).then(function (res) {
+        try { slid(res.headers.get('` + StepUpFreshForHeader + `')); } catch (e) {}
+        return res;
+      });
+    };
+    slidFetch.musterSlid = true;
+    window.fetch = slidFetch;
+  }
 
   return {
     // A margin, so an action is not tried in the last seconds of freshness.

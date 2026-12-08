@@ -1813,14 +1813,14 @@ you, not on a prefetch, so your phone and your desktop agree. A chief nobody
 has opened yet opens on its primary, and so does one whose last chat has since
 been archived. A link naming a chat that is not the chief's opens the primary.
 
-**Your place in a chat is kept too.** Come back to a chief chat you left
-scrolled up — by the Sessions tab, by leaving the page and returning, or by shutting
-and reopening the panel — and it opens where you left it, anchored on the
-message that was at the top. A chat you left at its end opens at its end and
-follows new messages, as before. The place is kept in the browser
-(`localStorage`, `muster.chat.scroll.v1`): at most 50 chats, each for 7 days. A
-link to a moment (`?at=`, an officer's **Show session**) still opens at that
-moment.
+**A chat opens at its newest message.** Every chief chat — on the page, in the
+panel, from the Sessions tab — opens at its end, however you left it, and stays
+there as new messages arrive and as a reply streams in, including content that
+finishes loading after the chat is drawn. Scroll up to read and it stops
+following you: a **New messages ↓** button appears when something new arrives,
+and tapping it takes you back to the end and follows again. Agent chats behave
+the same way. A link to a moment (`?at=`, an officer's **Show session**) still
+opens at that moment.
 
 **Memory used.** When the chat's context is high — its latest turn sent more
 than 350k tokens — the chief page's ⋯ menu says so in plain words ("Memory

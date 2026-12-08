@@ -39,6 +39,41 @@ import (
 // carries (uploadReply.Chip, AttachmentChipHTML), and a message Claude Code
 // holds in its queue is drawn with it too (cc_queued.go) — never the raw line.
 
+// attachIDs names the elements of ONE composer's attachments, so the same
+// control, chips box and script serve every composer that has a paperclip
+// (one rule, one place): the mirrored and Terminal views' composer
+// (composerAttach) and the chief's chat form (chatAttach, agents_detail.go).
+type attachIDs struct {
+	// Form is the composer's form: the script binds once per form, and
+	// hangs its API on it (form.musterAttach), which that composer's own send
+	// script reads at the press.
+	Form string
+	// Button and Picker are the paperclip and its hidden file input; Off is
+	// the muted paperclip drawn when attachments are off on this server.
+	Button, Picker, Off string
+	// Box holds the chips, above the input; Input is the message box (a
+	// paste of a file into it attaches the file); Drop is the element a
+	// dropped file lands on.
+	Box, Input, Drop string
+	// Note is the status line the script says a refusal or "still
+	// uploading" in. OwnNote: the composer has no such line of its own, so
+	// attachNote draws one (the chief's chat form; the mirrored composer's is
+	// its #mv-note).
+	Note    string
+	OwnNote bool
+}
+
+// composerAttach is the mirrored and Terminal views' composer
+// (mirror_compose.go).
+var composerAttach = attachIDs{Form: "mv-form", Button: "mv-attach", Picker: "mv-file", Off: "mv-attach-off",
+	Box: "mv-attachments", Input: "mv-input", Drop: "mv-compose", Note: "mv-note"}
+
+// chatAttach is the chief's chat form (agentChatPane): the same button, the
+// same chips and the same script as composerAttach, on the chat form's own
+// elements.
+var chatAttach = attachIDs{Form: "chat-form", Button: "chat-attach", Picker: "chat-file", Off: "chat-attach-off",
+	Box: "chat-attachments", Input: "chat-input", Drop: "chat-form", Note: "chat-attach-note", OwnNote: true}
+
 // UploadPath is where the composer posts a file.
 const UploadPath = "/uploads"
 
@@ -71,11 +106,11 @@ const attachButtonClass = "press inline-flex min-h-[40px] min-w-[40px] shrink-0 
 // attachControl, or — when attachments are off on this server (path "" and
 // off) — a MUTED paperclip in its place, linking to the feature's ⓘ sheet on the
 // Features page. Nothing for neither.
-func attachControlOrOff(path string, off bool) g.Node {
+func attachControlOrOff(ids attachIDs, path string, off bool) g.Node {
 	if path == "" && off {
-		return attachOffControl()
+		return attachOffControl(ids)
 	}
-	return attachControl(path)
+	return attachControl(ids, path)
 }
 
 // AttachOffLabel is the muted paperclip's accessible name and tooltip: that
@@ -87,8 +122,8 @@ func attachControlOrOff(path string, off bool) g.Node {
 const AttachOffLabel = features.AttachmentsName + " aren't turned on. An admin turns them on under Features."
 
 // attachOffControl is the muted paperclip: a link, not a button.
-func attachOffControl() g.Node {
-	return A(ID("mv-attach-off"), Href(FeatureHref(features.Attachments)), g.Attr("data-feature-off", features.Attachments),
+func attachOffControl(ids attachIDs) g.Node {
+	return A(ID(ids.Off), Href(FeatureHref(features.Attachments)), g.Attr("data-feature-off", features.Attachments),
 		g.Attr("aria-label", AttachOffLabel), g.Attr("title", AttachOffLabel),
 		Class(attachButtonClass+" opacity-40 hover:opacity-100"),
 		g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`))
@@ -96,16 +131,16 @@ func attachOffControl() g.Node {
 
 // attachControl is the paperclip and its hidden file input. Nothing when path
 // is "" (uploads are not configured).
-func attachControl(path string) g.Node {
+func attachControl(ids attachIDs, path string) g.Node {
 	if path == "" {
 		return nil
 	}
 	return g.Group([]g.Node{
 		// Outside the form's submitted fields: no name, and the script posts it
 		// itself (a native submit never carries a file).
-		Input(ID("mv-file"), Type("file"), g.Attr("multiple", ""), g.Attr("hidden", ""), g.Attr("tabindex", "-1"),
+		Input(ID(ids.Picker), Type("file"), g.Attr("multiple", ""), g.Attr("hidden", ""), g.Attr("tabindex", "-1"),
 			g.Attr("aria-hidden", "true")),
-		Button(ID("mv-attach"), Type("button"), g.Attr("data-upload", path),
+		Button(ID(ids.Button), Type("button"), g.Attr("data-upload", path),
 			g.Attr("aria-label", attachLabel), g.Attr("title", attachLabel), Class(attachButtonClass),
 			g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`)),
 	})
@@ -113,12 +148,28 @@ func attachControl(path string) g.Node {
 
 // attachBox is where the composer's chips sit, above the input. Hidden while
 // empty. Nothing when path is "".
-func attachBox(path string) g.Node {
+func attachBox(ids attachIDs, path string) g.Node {
 	if path == "" {
 		return nil
 	}
-	return Div(ID("mv-attachments"), g.Attr("hidden", ""), g.Attr("aria-label", "Attachments"),
-		Class("flex flex-wrap gap-2 px-3 pt-2"))
+	pad := "px-3 pt-2"
+	if ids.OwnNote {
+		// Inside the chat form, which has its own gutter: only room below.
+		pad = "pb-2"
+	}
+	return Div(ID(ids.Box), g.Attr("hidden", ""), g.Attr("aria-label", "Attachments"),
+		Class("flex flex-wrap gap-2 "+pad))
+}
+
+// attachNote is the status line a composer with no line of its own
+// (attachIDs.OwnNote) says an attachment's refusal in: hidden while empty.
+// Nothing for a composer that has one, or when path is "".
+func attachNote(ids attachIDs, path string) g.Node {
+	if path == "" || !ids.OwnNote {
+		return nil
+	}
+	return P(ID(ids.Note), g.Attr("role", "status"), g.Attr("aria-live", "polite"), g.Attr("hidden", ""),
+		Class("pb-2 text-xs break-words text-st-error-fg"))
 }
 
 // chipClass is a chip's frame, in the composer and in a transcript alike.
@@ -216,6 +267,16 @@ func pasteText(body string) (string, []uploads.Ref) {
 	}
 	rest.WriteString(body[at:])
 	return strings.Trim(rest.String(), "\n"), refs
+}
+
+// WithoutAttachmentLines is text with every attachment line (uploads.AgentLine,
+// read by uploads.FindRefs) taken out and its edge newlines trimmed: what is
+// given back to a chat's box when a message was not sent (internal/api
+// wsTurnError), so the box never shows a signed link — the files are attached
+// again with the paperclip.
+func WithoutAttachmentLines(text string) string {
+	out, _ := pasteText(text)
+	return out
 }
 
 // pasteLines is how many lines a paste block's text has (0 for none).
@@ -354,27 +415,34 @@ func AttachmentChipHTML(line string) string {
 	return b.String()
 }
 
-// attachScript wires the composer's attachments: the paperclip, paste, drop,
-// the chips, and window.musterAttach for mirrorComposerScript. It also wires
+// attachScript wires one composer's attachments: the paperclip, paste, drop,
+// the chips, and the form's musterAttach for that composer's send script
+// (mirrorComposerScript; agentChatScript on the chief's chat). It also wires
 // Revoke on every transcript chip of the page. Nothing when path is "".
-func attachScript(path string) g.Node {
+//
+// 🔴 THE API IS THE FORM'S, NOT THE WINDOW'S. It was window.musterAttach while
+// only one composer had a paperclip; a page that holds two (the chief panel's
+// chat over a view with its own composer) would then have one composer send
+// the other's files.
+func attachScript(ids attachIDs, path string) g.Node {
 	if path == "" {
 		return nil
 	}
+	el := func(id string) string { return "document.getElementById(" + jsString(id) + ")" }
 	msgs := `{"uploading":` + jsString(AttachUploading) + `,"failed":` + jsString(AttachFailed) +
 		`,"remove":` + jsString(AttachRemoveLabel) + `,"revoked":` + jsString(AttachRevoked) +
 		`,"pending":` + jsString(AttachStillUploading) + `}`
 	return Script(g.Raw(`
 (function () {
   var M = ` + msgs + `;
-  var form = document.getElementById('mv-form');
-  var btn = document.getElementById('mv-attach');
-  var picker = document.getElementById('mv-file');
-  var box = document.getElementById('mv-attachments');
-  var note = document.getElementById('mv-note');
+  var form = ` + el(ids.Form) + `;
+  var btn = ` + el(ids.Button) + `;
+  var picker = ` + el(ids.Picker) + `;
+  var box = ` + el(ids.Box) + `;
+  var note = ` + el(ids.Note) + `;
   if (!form || !btn || !picker || !box || form.hasAttribute('data-attach-bound')) return;
   form.setAttribute('data-attach-bound', '');
-  var input = document.getElementById('mv-input');
+  var input = ` + el(ids.Input) + `;
   var path = btn.getAttribute('data-upload');
   var items = [];
   // composed is what the last compose() put in a message.
@@ -464,12 +532,14 @@ func attachScript(path string) g.Node {
     var files = e.clipboardData && e.clipboardData.files;
     if (files && files.length) { e.preventDefault(); addAll(files); }
   });
-  var drop = document.getElementById('mv-compose') || form;
+  var drop = ` + el(ids.Drop) + ` || form;
   drop.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) e.preventDefault(); });
   drop.addEventListener('drop', function (e) {
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); addAll(e.dataTransfer.files); }
   });
-  window.musterAttach = {
+  form.musterAttach = {
+    // say puts msg on the composer's status line ("" clears it).
+    say: say,
     // count is how many attachments are on the composer (uploaded or not).
     count: function () { return items.length; },
     // pending is true while any is still uploading: Send waits for it.

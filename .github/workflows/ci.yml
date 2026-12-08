@@ -643,6 +643,13 @@ jobs:
       - name: sw.js opens only this origin's paths from a notification
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/sw-notify-url.test.mjs
+      # A notification's buttons are the server's: an ask's option button
+      # answers it once through its own route and says what happened; Open
+      # and the body tap focus the open tab (web/static/sw.js answerFromShade).
+      # Node only, < 1 s.
+      - name: sw.js answers an ask from its notification once, and opens the rest
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/sw-notify-actions.test.mjs
       # The server switcher's list rules (web/static/servers.js): addresses
       # (https only but loopback, no credentials, origin only), dedupe, the
       # cap, labels, the logo path, and that the script makes no request of
@@ -677,6 +684,14 @@ jobs:
       - name: the chat search matcher folds, orders and bounds its typos
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/chat-search.test.mjs
+      # A chat message's time label (the rendered script,
+      # e2e/testdata/chat-time.js, kept current by internal/ui
+      # TestTheChatTimeScriptFixtureIsCurrent): the server's ladder table at
+      # its boundaries, the title, and no label for a missing or garbage
+      # time. Node only, < 1 s.
+      - name: the chat time label reads the server's ladder
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/chat-time.test.mjs
       # A page's chat block in the content document's SDK (the rendered
       # script, e2e/testdata/pages-chat-sdk.js, kept current by internal/pages
       # TestTheChatSDKFixtureIsCurrent): Ctrl+Enter in its feedback note sends

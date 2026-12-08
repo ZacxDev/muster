@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/web"
 )
 
 // touchListenerBodies returns the source of every document-level touch
@@ -249,4 +252,178 @@ func TestNoTabSwitchSwipe(t *testing.T) {
 			}
 		}
 	})
+}
+
+// jsBlock is the `{ … }` block that follows the first `marker` in js, braces
+// balanced and string literals skipped (comments are stripped already), its
+// whitespace collapsed to single spaces. "" when marker or its block is
+// missing.
+func jsBlock(js, marker string) string {
+	at := strings.Index(js, marker)
+	if at < 0 {
+		return ""
+	}
+	open := strings.IndexByte(js[at:], '{')
+	if open < 0 {
+		return ""
+	}
+	open += at
+	depth := 0
+	for i := open; i < len(js); i++ {
+		switch c := js[i]; c {
+		case '\'', '"', '`':
+			for i++; i < len(js) && js[i] != c; i++ {
+				if js[i] == '\\' {
+					i++
+				}
+			}
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.Join(strings.Fields(js[open:i+1]), " ")
+			}
+		}
+	}
+	return ""
+}
+
+// TestSidebarDrawerOneAnswer: whether the sidebar is a DRAWER (a slide-out that
+// opens over the page) is asked in one place, musterNavDrawer, and that answer
+// is "the viewport is below lg OR the page keeps the sidebar an overlay at
+// every width" (data-overlay: the mirrored views, the terminal, an app's page).
+//
+// 🔴 A REGRESSION TEST. The edge swipe asked the WIDTH alone (innerWidth <
+// 1024), so on a tablet's chat or terminal — a drawer at 1280px, closed — the
+// swipe never armed; on a phone it did. setOpen's scroll lock and the Asks
+// feed's overlayOpen carried the same width-only copy.
+//
+// THE LEDGER: the lg width (1024) appears exactly once in appScript and not
+// at all in the Asks feed's script; every consumer (the touchstart arm,
+// setOpen's scroll lock, musterNavShown, overlayOpen) calls musterNavDrawer.
+// A new width-only copy is a second 1024, and red.
+//
+// And the open swipe's stand-down (ownsSideways): a horizontal scroller owns
+// the swipe only while it can still scroll left (scrollLeft > 0); a terminal
+// wider than the page sat at scrollLeft 0 and shut the edge swipe off at
+// every width. data-own-swipe stays an unconditional opt-out.
+//
+// The behaviour is pinned in a browser too (sidebar-edge-swipe.spec.ts).
+func TestSidebarDrawerOneAnswer(t *testing.T) {
+	forEachFeatureShape(t, func(t *testing.T, shape string, feat Features) {
+		js := mustStripJSComments(t, jsSource(t, appScript(feat)))
+		asks := mustStripJSComments(t, asksFeedJS)
+
+		// THE ANSWER, whole: a reworded predicate is a changed predicate.
+		const wantDrawer = "{ var root = document.getElementById('sidebar-root'); if (!root) return false; " +
+			"return window.innerWidth < 1024 || 'overlay' in root.dataset; }"
+		if got := jsBlock(js, "window.musterNavDrawer = function"); got != wantDrawer {
+			t.Errorf("%s: musterNavDrawer =\n%q\nwant\n%q\n(the sidebar is a drawer below lg OR on a data-overlay page)", shape, got, wantDrawer)
+		}
+
+		// THE LEDGER of the width rule.
+		if n := strings.Count(js, "1024"); n != 1 {
+			t.Errorf("%s: appScript names the lg width %d times, want 1 (musterNavDrawer's): a second copy asks the width alone", shape, n)
+		}
+		if strings.Contains(asks, "1024") {
+			t.Errorf("%s: the Asks feed's script names the lg width: its overlayOpen must ask musterNavDrawer", shape)
+		}
+		if strings.Contains(js, "sbMobile") {
+			t.Errorf("%s: appScript still defines sbMobile, the edge swipe's width-only predicate", shape)
+		}
+
+		// EVERY CONSUMER asks it.
+		bodies := touchListenerBodies(t, js)
+		for name, body := range map[string]string{
+			"the edge swipe's touchstart": bodies["touchstart"],
+			"setOpen's scroll lock":       jsBlock(js, "function setOpen(open)"),
+			"musterNavShown":              jsBlock(js, "window.musterNavShown = function"),
+			"the Asks feed's overlayOpen": jsBlock(asks, "function overlayOpen()"),
+		} {
+			if len(body) < 40 {
+				t.Errorf("%s: %s was not found (%q): nothing here is a claim about it", shape, name, body)
+				continue
+			}
+			if !strings.Contains(body, "musterNavDrawer()") {
+				t.Errorf("%s: %s does not ask musterNavDrawer():\n%s", shape, name, body)
+			}
+			if strings.Contains(body, "innerWidth") {
+				t.Errorf("%s: %s reads the width itself:\n%s", shape, name, body)
+			}
+		}
+		if got := jsBlock(js, "window.musterNavShown = function"); !strings.Contains(got, "return !window.musterNavDrawer();") {
+			t.Errorf("%s: musterNavShown no longer says the rail is shown exactly when the sidebar is not a drawer:\n%s", shape, got)
+		}
+		if got := jsBlock(js, "function setOpen(open)"); !strings.Contains(got, "(open && window.musterNavDrawer()) ? 'hidden' : ''") {
+			t.Errorf("%s: setOpen no longer locks the page's scroll exactly while an open drawer covers it:\n%s", shape, got)
+		}
+
+		// THE STAND-DOWN, whole.
+		const wantOwns = "{ for (var el = t; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) { " +
+			"if (el.hasAttribute('data-own-swipe')) return true; " +
+			"if (el.scrollWidth > el.clientWidth + 1 && el.scrollLeft > 0) { var ox = getComputedStyle(el).overflowX; " +
+			"if (ox === 'auto' || ox === 'scroll') return true; } } return false; }"
+		if got := jsBlock(js, "function ownsSideways(t)"); got != wantOwns {
+			t.Errorf("%s: ownsSideways =\n%q\nwant\n%q\n(a scroller at scrollLeft 0 cannot take a rightward swipe; data-own-swipe always can)", shape, got, wantOwns)
+		}
+	})
+}
+
+// TestEdgeSwipeStandsDownUnderAModal: the sidebar's open swipe never arms
+// while something modal is over the page. musterModalOpen is the one answer
+// (an open <dialog>, or a shown aria-modal element), asked by the swipe's
+// touchstart and by the Asks feed's overlayOpen; and the image viewer's photo
+// strip is marked data-own-swipe.
+//
+// 🔴 A REGRESSION TEST. Once a sideways scroller at scrollLeft 0 stopped
+// owning the open swipe, a left-edge swipe on the image viewer's FIRST image
+// (its strip at scrollLeft 0) opened the sidebar BEHIND the modal viewer.
+// Either half alone closes that case; both are pinned, because each also
+// covers what the other cannot: the modal check covers every dialog, the
+// strip's mark covers the strip wherever it is drawn.
+//
+// The behaviour is pinned in a browser too (sidebar-edge-swipe.spec.ts).
+func TestEdgeSwipeStandsDownUnderAModal(t *testing.T) {
+	viewerSrc, err := fs.ReadFile(web.Files, strings.TrimPrefix(imageViewerScriptSrc, "/"))
+	if err != nil {
+		t.Fatalf("reading the image viewer's script: %v", err)
+	}
+	viewer := mustStripJSComments(t, string(viewerSrc))
+	asks := mustStripJSComments(t, asksFeedJS)
+	forEachFeatureShape(t, func(t *testing.T, shape string, feat Features) {
+		js := mustStripJSComments(t, jsSource(t, appScript(feat)))
+
+		const wantModal = "{ if (document.querySelector('dialog[open]')) return true; " +
+			"var m = document.querySelectorAll('[aria-modal=\"true\"]'); " +
+			"for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true; " +
+			"return false; }"
+		if got := jsBlock(js, "window.musterModalOpen = function"); got != wantModal {
+			t.Errorf("%s: musterModalOpen =\n%q\nwant\n%q", shape, got, wantModal)
+		}
+
+		// The open swipe arms only with no modal showing.
+		start := strings.Join(strings.Fields(touchListenerBodies(t, js)["touchstart"]), " ")
+		if !strings.Contains(start, "} else if (x <= SB_EDGE && !window.musterModalOpen() && !ownsSideways(t)) { sbMode = 'open'; }") {
+			t.Errorf("%s: the open swipe arms without asking musterModalOpen():\n%s", shape, start)
+		}
+
+		// THE LEDGER: the modal test is written once, in appScript.
+		if n := strings.Count(js, "dialog[open]") + strings.Count(asks, "dialog[open]"); n != 1 {
+			t.Errorf("%s: dialog[open] is written %d times across appScript and the Asks feed, want 1 (musterModalOpen's)", shape, n)
+		}
+		if got := jsBlock(asks, "function overlayOpen()"); !strings.Contains(got, "if (window.musterModalOpen && musterModalOpen()) return true;") {
+			t.Errorf("%s: the Asks feed's overlayOpen does not ask musterModalOpen:\n%s", shape, got)
+		}
+	})
+
+	// The strip: built as `tr`, the scroll-snap track, and marked at once.
+	strip := "var tr = el('div', 'flex:1;min-height:0;display:flex;overflow-x:auto;"
+	at := strings.Index(viewer, strip)
+	if at < 0 {
+		t.Fatalf("the image viewer's strip (%q) was not found: nothing below is a claim about it", strip)
+	}
+	if next := viewer[at:min(len(viewer), at+400)]; !strings.Contains(next, "tr.setAttribute('data-own-swipe', '');") {
+		t.Errorf("the image viewer's strip is not marked data-own-swipe right where it is built:\n%s", next)
+	}
 }

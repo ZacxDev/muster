@@ -202,9 +202,20 @@ func (o *OpenRouter) RequestBody(prompt string) []byte {
 
 // Generate implements Generator.
 func (o *OpenRouter) Generate(ctx context.Context, owner int64, prompt string) (Generation, error) {
-	key, err := o.keyFor(ctx, owner)
+	raw, err := o.post(ctx, owner, o.RequestBody(prompt))
 	if err != nil {
 		return Generation{}, err
+	}
+	return ParseCompletion(raw)
+}
+
+// post is ONE chat completion on owner's key: body posted, the raw answer
+// read (bounded) and a non-2xx mapped to its error. Generate's and
+// Headline's (headline.go) one HTTP path.
+func (o *OpenRouter) post(ctx context.Context, owner int64, body []byte) ([]byte, error) {
+	key, err := o.keyFor(ctx, owner)
+	if err != nil {
+		return nil, err
 	}
 	url := o.URL
 	if url == "" {
@@ -212,9 +223,9 @@ func (o *OpenRouter) Generate(ctx context.Context, owner int64, prompt string) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, generateTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(o.RequestBody(prompt)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return Generation{}, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
@@ -224,27 +235,27 @@ func (o *OpenRouter) Generate(ctx context.Context, owner int64, prompt string) (
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Generation{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return Generation{}, fmt.Errorf("%w: read the answer: %v", ErrUnreachable, err)
+		return nil, fmt.Errorf("%w: read the answer: %v", ErrUnreachable, err)
 	}
 	if len(raw) > maxResponseBytes {
-		return Generation{}, ErrOversized
+		return nil, ErrOversized
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return Generation{}, ErrRateLimited
+		return nil, ErrRateLimited
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body := strings.Join(strings.Fields(string(raw)), " ")
-		if len(body) > 200 {
-			body = strings.ToValidUTF8(body[:200], "")
+		msg := strings.Join(strings.Fields(string(raw)), " ")
+		if len(msg) > 200 {
+			msg = strings.ToValidUTF8(msg[:200], "")
 		}
-		return Generation{}, &HTTPError{Status: resp.StatusCode, Body: body}
+		return nil, &HTTPError{Status: resp.StatusCode, Body: msg}
 	}
-	return ParseCompletion(raw)
+	return raw, nil
 }
 
 // ParseCompletion reads a chat completion into a Generation.

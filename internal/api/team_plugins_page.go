@@ -157,7 +157,7 @@ func TeamPluginsStepUpWhy() string {
 // teamPluginsFresh is the step-up check of the page's writes: false has
 // answered (403, with the step-up header).
 func (s *Server) teamPluginsFresh(w http.ResponseWriter, r *http.Request, team int64, tctx context.Context) bool {
-	if stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if stepup.Admit(r.Context(), s.stepUpNow()) {
 		return true
 	}
 	if isDocumentNavigation(r) {

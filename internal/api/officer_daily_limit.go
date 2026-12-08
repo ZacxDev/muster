@@ -158,7 +158,7 @@ func (s *Server) handleOfficerDailyLimit(w http.ResponseWriter, r *http.Request)
 	// 🔴 A CHANGE THAT LETS IT SPEND MORE NEEDS A FRESH SIGN-IN (the same
 	// step-up as a draft's Approve: stepup.Fresh, 403 + X-Muster-Step-Up, the
 	// page's "Confirm it's you" dialog); lowering it does not.
-	if dailyLimitRaises(s.officerBudgetOf(ctx, sc.Owner, id, s.officerNow()), usd) && !stepup.Fresh(ctx, s.stepUpNow()) {
+	if dailyLimitRaises(s.officerBudgetOf(ctx, sc.Owner, id, s.officerNow()), usd) && !stepup.Admit(ctx, s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderOfficerDetail(w, r, sc, id, http.StatusForbidden, DailyLimitStepUp)

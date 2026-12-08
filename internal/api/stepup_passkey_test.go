@@ -32,7 +32,7 @@ const (
 	pkConfirmVerify  = "/auth/confirm/passkey/verify"
 	// The default window, restated here on purpose (a literal, never
 	// stepup.DefaultWindow: a default that moved must fail these tests).
-	defaultWindow = 30 * time.Minute
+	defaultWindow = time.Hour
 	// What the dialog says to a passkey that verified for somebody else.
 	otherAccountRefusal = "That passkey belongs to a different account. Use a passkey for the account you are signed in to, or your password."
 )
@@ -348,19 +348,26 @@ func TestThePasskeyConfirmIsThrottledUnderTheAccount(t *testing.T) {
 	}
 }
 
-// TestTheGateStaysOpenForThirtyMinutesAndNoLonger: the default window, at the
-// gate, on an INJECTED clock (the fake GoTrue's, which muster's verifier and
-// step-up clock share — nothing sleeps). Measured at four points: six minutes
-// (stale under the old five-minute window), fifteen minutes and one minute
-// short of thirty are FRESH — rw attaches, a send is pasted; one minute past
-// thirty is STALE — both refused — while the session itself still works.
-func TestTheGateStaysOpenForThirtyMinutesAndNoLonger(t *testing.T) {
+// TestTheGateStaysOpenForAnHourAndSlidesWithEachAction: the default window,
+// at the gate, on an INJECTED clock (the fake GoTrue's, which muster's verifier
+// and step-up clock share — nothing sleeps), in gotrue mode (the sliding record
+// keyed by the GoTrue session id). 59 minutes after sign-in is FRESH — rw
+// attaches, a send is pasted — and those actions restart the window: 1h58m
+// after sign-in is fresh again. With nothing done for an hour and a minute
+// after that, rw and a send are both refused — while the session itself still
+// works. A SECOND session minted at the same instant, which did nothing, is
+// stale at 1h01m: one session's actions slide only its own window.
+func TestTheGateStaysOpenForAnHourAndSlidesWithEachAction(t *testing.T) {
 	r := newStepUpRig(t)
 	r.mirror.v2 = &fakeMirrorV2{}
 	at, rt, _ := r.fake.Mint(r.owner)
+	other, otherRT, _ := r.fake.Mint(r.owner)
 	sent := 0
-	for _, since := range []time.Duration{6 * time.Minute, 15 * time.Minute, defaultWindow - time.Minute} {
+	for _, since := range []time.Duration{defaultWindow - time.Minute, 2*defaultWindow - 2*time.Minute} {
 		r.fake.Advance(since - r.sinceSignIn(t, at))
+		if since > defaultWindow {
+			r.mustRefuse(t, other, otherRT, "rw", http.StatusForbidden, "the other session, idle since sign-in")
+		}
 		if got := r.mustAttach(t, at, rt, "rw"); got != "rw" {
 			t.Fatalf("%v after sign-in: attached %q, want rw", since, got)
 		}
@@ -370,13 +377,13 @@ func TestTheGateStaysOpenForThirtyMinutesAndNoLonger(t *testing.T) {
 			t.Fatalf("%v after sign-in: send %d %s, %d pasted (want %d)", since, w.Code, w.Body, len(pastes), sent)
 		}
 	}
-	r.fake.Advance(2 * time.Minute) // thirty minutes and one
-	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "31m after sign-in")
+	r.fake.Advance(defaultWindow + time.Minute) // an hour and a minute after the last action
+	r.mustRefuse(t, at, rt, "rw", http.StatusForbidden, "61m after the last action")
 	w := r.send(at, rt, "too late")
 	if _, pastes := r.mirror.v2.snapshot(); w.Code != http.StatusForbidden || w.Header().Get("X-Muster-Step-Up") != "required" || len(pastes) != sent {
-		t.Fatalf("31m after sign-in: send %d, %d pasted; want 403 + X-Muster-Step-Up and nothing more pasted", w.Code, len(pastes))
+		t.Fatalf("61m after the last action: send %d, %d pasted; want 403 + X-Muster-Step-Up and nothing more pasted", w.Code, len(pastes))
 	}
-	if !strings.Contains(w.Body.String(), "from the last 30 minutes") {
+	if !strings.Contains(w.Body.String(), "from the last 1 hour") {
 		t.Fatalf("the refusal does not name the window: %q", w.Body)
 	}
 	if got := r.mustAttach(t, at, rt, ""); got != "ro" {
@@ -414,8 +421,8 @@ func TestTheDialogNamesTheDefaultWindowAndOffersBothWays(t *testing.T) {
 			t.Fatalf("%s: no confirm dialog", name)
 		}
 		dlg := page[i : i+strings.Index(page[i:], "</dialog>")]
-		if !strings.Contains(dlg, "Typing into this session needs a sign-in from the last 30 minutes.") {
-			t.Errorf("%s: the dialog does not name the 30 minute default window", name)
+		if !strings.Contains(dlg, "Typing into this session needs a sign-in from the last 1 hour.") {
+			t.Errorf("%s: the dialog does not name the one-hour default window", name)
 		}
 		if strings.Contains(page, "5 minutes") {
 			t.Errorf("%s: the page still says \"5 minutes\"", name)

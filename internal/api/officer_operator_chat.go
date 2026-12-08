@@ -616,7 +616,7 @@ func (s *Server) handleOfficerChatCard(w http.ResponseWriter, r *http.Request, a
 			needFresh = true
 		}
 	}
-	if needFresh && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if needFresh && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderOfficerDetail(w, r, sc, id, http.StatusForbidden, DraftStepUpRequired)

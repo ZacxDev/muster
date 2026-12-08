@@ -833,6 +833,67 @@ password mode has one login, the operator's, so it offers read-only links only.)
 - **A Share page lists only its owner's links**, even for a person who
   redeemed someone else's link to a window of the same name.
 
+## The step-up window slides under a hard cap
+
+Some actions need a **recent** sign-in, not just a valid session: typing into
+a mirrored session or an agent's terminal, minting an access key, pairing a
+phone, approving a connector request or an agent start, and the others listed
+in [sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you).
+A session that is not recent is asked to "Confirm it's you" (its password or
+a passkey) first.
+
+- **The window** (`MUSTER_STEPUP_WINDOW`, default `1h`, `1m`–`24h`): a session
+  is recent for this long after its last real authorization — a password or
+  passkey sign-in, or a "Confirm it's you".
+- **It slides.** Each of those actions that the session **performs and that
+  succeeds** while it is recent restarts the window: a full hour from that
+  action. Only that counts. These move nothing:
+  - reading a page, a page's polling or live updates (event streams, sockets
+    that only watch);
+  - a refused action (the session was not recent) or a failed one (the action
+    answered an error);
+  - a request arriving or shown to you (a card, a push to your phone) that you
+    did not act on, or that you denied or cancelled;
+  - anything done without your browser: an agent's tool call, a retry, the
+    send queue delivering a message you queued earlier.
+
+  Opening an interactive terminal needs a recent session but does not slide
+  it (the page re-opens its terminal by itself on load and on reconnect, so an
+  idle open tab would otherwise stay recent), and keys typed into an open
+  terminal do not either. The terminal loses its live keys when the window
+  ends. Sending a message from the message box does slide it.
+- **The hard cap** (`MUSTER_STEPUP_MAX_AGE`, default `12h`, `1m`–`168h`, never
+  shorter than the window): however busy the session has been, once this long
+  has passed since its last real authorization the next action asks again.
+  Sliding never extends past it. Unset, it is `12h`, or the window when the
+  window is longer. Either variable out of range, or a cap shorter than the
+  window, refuses to boot.
+- **Per session.** The window and its slides belong to one browser session on
+  one device. Your action on a laptop does not extend your phone's session,
+  and nobody else's. A "Confirm it's you" starts a new session record (in
+  gotrue mode it is a new GoTrue session).
+- **Stricter rules are unchanged.** Adding a passkey needs a sign-in from the
+  last **5 minutes** ([Adding a passkey](#adding-a-passkey)), fixed, and an
+  action does not extend that. A browser signed in with "Sign in with the
+  muster app" is never recent, so nothing it does slides. A step-up action
+  your paired phone signs counts as a fresh authorization at that moment, as
+  before.
+- **A decision checked later is held to the same rule.** An answer to an Ask
+  or a queued message records when it was decided, with the cap folded in,
+  so a line held for delivery cannot be typed into a session past the cap any
+  more than a direct send could.
+- **Durability.** The sign-in time itself is in the session's credential (the
+  GoTrue token's `amr`, or the password-mode session cookie), so it survives a
+  restart as it always did. ⚠ **The slides are in muster's memory**: after a
+  restart each session is recent only until its sign-in time plus the window,
+  as if it had done nothing since. A restart can shorten a window, never
+  lengthen one. (A single sign-on's provider `auth_time` was already in memory
+  only: [Single sign-on](#single-sign-on).) A message you queue records when
+  your window started, in the database, so the queue judges it as the gate did.
+- **The page keeps up.** The answer to an action that slid the window carries
+  `X-Muster-Fresh-For` (milliseconds left), and the "Confirm it's you" dialog's
+  script reads it, so the page does not ask again at the old end.
+
 ## Passkeys
 
 Passkeys are GoTrue's own WebAuthn passkeys, proxied through muster. They are
@@ -1390,7 +1451,7 @@ cannot change where the provider sends the browser back.
     reports an old `auth_time`, confirms nothing. Then a "fresh" single sign-on proves that this browser holds a live
     session at the provider, not that a credential was just typed. A stolen
     muster cookie alone still cannot pass it. Shorten `MUSTER_STEPUP_WINDOW`
-    if that is not enough for your provider.
+    and `MUSTER_STEPUP_MAX_AGE` if that is not enough for your provider.
   - ⚠ The record is in muster's memory: after a restart the session is stale
     and confirms again.
 - **The role is re-checked about daily.** Every 15 minutes muster looks for

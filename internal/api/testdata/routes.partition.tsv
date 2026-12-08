@@ -83,10 +83,13 @@
 #
 # THIS FILE'S OWN COUNTS (re-derived, not copied from the plan)
 #
-# counts: muster=69 router=63 shared=14 total=146
+# counts: muster=70 router=63 shared=14 total=147
 #
-#   muster + router + shared = 69 + 63 + 14 = 146
-#   muster's projected post-carve registration count = 69 + 14 = 83
+#   muster + router + shared = 70 + 63 + 14 = 147
+#   muster's projected post-carve registration count = 70 + 14 = 84
+#
+#   ⚠ 69 / 146 / 83 UNTIL THE STALE-NOTIFICATION SWEEP. POST
+#   /api/push/stale-tags (push_sweep.go) is a muster row.
 #
 #   ⚠ 71 / 148 / 85 UNTIL THE DISPATCH FORM WAS DELETED (docs/design/chief-dispatch.md
 #   phase 2). GET /ui/agents/new, GET /ui/agents/notes and POST /agents went with
@@ -279,6 +282,7 @@ muster	server.go:registerRoutes	POST /api/chief/replace
 router	layout.go:registerLayoutRoutes	POST /api/layout/views
 router	layout.go:registerLayoutRoutes	POST /api/layout/views/{name}/panels
 router	server.go:registerRoutes	POST /api/notify
+muster	server.go:registerRoutes	POST /api/push/stale-tags
 muster	server.go:registerRoutes	POST /api/push/subscribe
 muster	server.go:registerRoutes	POST /api/push/unsubscribe
 router	server.go:registerRoutes	POST /api/send

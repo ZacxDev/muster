@@ -401,6 +401,8 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// The tool groups' open/close animation (tool_groups.go).
 				toolGroupScript(),
 				bubbleClampScript(),
+				// The messages' time labels, kept current (chat_time.go).
+				chatTimeScript(),
 				// The subagent cards' tails and elapsed time.
 				subagentCardScript(),
 				chatIndexSheet(v.FocusHistory, "mirror-view:"+ref.query()),
@@ -690,6 +692,9 @@ type MirrorTranscript struct {
 	// (mentions.go), as the agent chat does; nil links none. It is the index
 	// as it stood when the socket opened (internal/api handleMirrorViewWS).
 	Mentions *MentionIndex
+	// Now is the clock the messages' time labels are drawn against
+	// (chat_time.go); nil is time.Now. A test's fixed clock.
+	Now func() time.Time
 
 	calls map[string]ChatLine
 	order []string
@@ -1134,6 +1139,24 @@ func render(n g.Node) string {
 	return b.String()
 }
 
+// timeHTML is the time label of a message by role written at ms (Unix ms; 0
+// from a host that sends none, which draws none), appended with its bubble:
+// the next sibling, under it (chat_time.go).
+func (t *MirrorTranscript) timeHTML(role string, ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	now := time.Now
+	if t.Now != nil {
+		now = t.Now
+	}
+	lbl := chatTime(role, time.UnixMilli(ms), now())
+	if lbl == nil {
+		return ""
+	}
+	return render(lbl)
+}
+
 // Ops renders events as the page's DOM operations, in order.
 func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 	if t.calls == nil {
@@ -1197,10 +1220,10 @@ func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 				// markdown draws it — what the composer's pending bubble is
 				// matched against (composer_pending.go), since a link drawn as
 				// its label or a fence drawn as code no longer reads as typed.
-				g.Attr("data-prompt", promptHead(ev.Text)), promptBody(ev.Text)))})
+				g.Attr("data-prompt", promptHead(ev.Text)), promptBody(ev.Text))) + t.timeHTML("user", ev.PromptAt)})
 		case cctranscript.KindText:
 			t.endRun()
-			ops = append(ops, MirrorOp{Op: "append", HTML: render(chatBubbleOf("assistant", g.Attr("data-md-rendered", ""), renderMarkdownWith(ev.Text, t.Mentions)))})
+			ops = append(ops, MirrorOp{Op: "append", HTML: render(chatBubbleOf("assistant", g.Attr("data-md-rendered", ""), renderMarkdownWith(ev.Text, t.Mentions))) + t.timeHTML("assistant", ev.TextAt)})
 		case cctranscript.KindError:
 			t.endRun()
 			ops = append(ops, MirrorOp{Op: "append", HTML: render(Div(

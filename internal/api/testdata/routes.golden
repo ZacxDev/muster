@@ -365,6 +365,7 @@ POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
 POST /api/plugins/{plugin}/content-sets
 POST /api/pr-sessions
+POST /api/push/stale-tags
 POST /api/push/subscribe
 POST /api/push/unsubscribe
 POST /api/routes/{id}/reply

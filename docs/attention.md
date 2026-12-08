@@ -224,7 +224,8 @@ frame, on the Asks feed's card, the compact card drawn elsewhere (the
 morning report, an officer page's **Needs you**) and the ask's own page
 alike, its parts in this order (each marked `data-ask-part`):
 
-1. **who** is asking, by its plain name (the card's head);
+1. **who** is asking: on an ask's Asks card and at the top of its page, the
+   [sender line](#the-sender-line) — exactly its notification's title;
 2. **where it came from**: one row of chips under the head, each a link —
    **View in session** (the asking session or agent; on the compact card the
    head is that link already), **Open task #N**, an officer's ask's
@@ -241,8 +242,11 @@ alike, its parts in this order (each marked `data-ask-part`):
    without dimming the page, which closes when the pointer leaves the chip
    and the card (a click pins it as the sheet). An officer's own page's
    **Needs you** draws no **Officer's page** chip;
-3. the **headline**: the question — or the kind's own body in its place (a
-   step-up card's post preview, a scheduled job's card);
+3. the **headline**: one line that says what the ask needs
+   ([below](#the-headline)), with the full question behind the card's
+   expand (the page's **Read more**) — or
+   the kind's own body in its place (a step-up card's post preview, a
+   scheduled job's card);
 4. **why**: one line of why it is here;
 5. **reference cards** (below);
 6. the **answer** buttons and box, where the ask takes one — and, on an
@@ -264,6 +268,64 @@ A kind keeps what it already draws (a step-up card's confirm flow, a job's
 live card, a chief proposal's body, a draft's decision controls): the frame
 orders the parts, it does not flatten them. The top layer carries no ids: an
 officer's and an item's ids are behind an ⓘ or inside the closed Details.
+
+#### The sender line
+
+An ask's card on the Asks page, and the heading of its own page, lead with
+**the same words its notification is titled with** — "Billing migration
+asks", "Product officer (Acme) asks" — in bold, beside a small icon for who
+is asking: an officer, an agent, one of your own sessions, or muster itself.
+One function makes all three, so your phone, the list and the page cannot
+name an ask differently:
+
+- a session is called by its name, with its tmux window after it when you
+  turned on **Show tmux sessions**, and with the window's codename first
+  ("mango:1@atlas · Billing migration asks") when you turned on **Start
+  notification titles with the tmux name** (Account → Notifications);
+- the name **wraps** on the card, never truncated; only a name longer than
+  60 characters is cut, with "…", in the notification and on the card alike;
+- how long it has waited, and on which computer, are on a quieter line under
+  it;
+- one exception, for the screen's rule that its top layer spells no tmux
+  address: a window with **no name** is titled on the lock screen by its
+  address ("tmux build:7 @ atlas asks", which you can type), and on the card
+  and the page by its words ("build asks"), the address behind the card's ⓘ.
+
+#### The headline
+
+Under the sender line, an ask shows **one line** (at most 80 characters) that
+says what it needs, above its option buttons; the full question is one tap
+away: on the card, the card's own expand (its chevron) shows it in place
+under the headline, with no extra button; on the ask's page, a **Read more**
+disclosure opens it under the headline. The line is, in order:
+
+1. the asker's own **`headline`**, which `attention_ask` and a builtin
+   officer's `officer_ask_person` take ([the agent tools](#the-agent-tools));
+2. a **summary** muster asks a small model for, when the asker gave no
+   headline and the question does not fit one line. It is made in the
+   background after the ask is filed — the first notification never waits
+   for it — on the ask owner's OpenRouter key, only for an owner who turned
+   **suggested replies** on (the question's text goes to OpenRouter just as a
+   suggestion's input does). It is stored apart from the asker's words
+   (`attention_asks.headline_summary`, migration 0220) and always marked
+   **Summary**, on the card, the page and the phone ("Summary: …"), so it is
+   never read as the asker's. It is untrusted text: escaped, one line, and a
+   line carrying a link, code, an options list or anything shaped like a
+   secret is not kept. It never adds an option: the buttons are always the
+   asker's. When it arrives, the ask's notification is re-pushed **once**, as
+   an update (no second alert), together with any suggested replies;
+3. until then (or with summaries off, or no key): the question itself when it
+   fits one line, else its first sentence, cut with "…".
+
+An officer item's subject is not used: what the ask stores is the item's
+internal subject key, which the screen's top layer does not spell. A step-up
+card keeps its own card, led by what it asks to do.
+
+A question that is already one plain line is its own headline: there is no
+more to show, and no summary is asked for. `MUSTER_ASK_HEADLINES=off`
+turns the summary off everywhere, and so does `MUSTER_SUGGEST=off` (which
+stops all text going to OpenRouter for suggestions); `MUSTER_ASK_HEADLINE_MODEL` names its model
+([configuration](configuration.md)).
 
 #### Reference cards
 
@@ -941,7 +1003,7 @@ claude-code agent — whenever muster has a database.
 
 | tool | does |
 |---|---|
-| `attention_ask {question, options?, timeout_seconds?, context?, attachments?, attachment_ids?}` | Files a question. `options` (at most 10) become buttons; you can still answer in free text. Open for 24 hours by default (60 s to 7 days), then it expires. `context` is one short line on why the agent asks (at most 500 characters, one line, refused past that); without it muster shows the session's focus title and its last message instead. `attachments` are file paths (a mirrored Claude Code session: its host uploads them) and `attachment_ids` files already uploaded (`ccd ask-attach` in a dispatched pod): at most 4 in all, 10 MiB each, images, PDF, text, XML/SVG or ZIP — see [Attachments and context](#attachments-and-context). Returns `{id, status: "pending", next}` (and `attachments`, their count, when there are any). A dispatched agent's answer is [delivered to it](#delivery) as a new message, so it need not wait; a mirrored session must call `attention_wait`. |
+| `attention_ask {question, headline, options?, timeout_seconds?, context?, attachments?, attachment_ids?}` | Files a question. `headline` is one plain line (at most 80 characters, cut with "…" past that) saying what you need decided — shown in bold above the options on the card and as the first line of the notification ([The headline](#the-headline)). The schema marks it required; a call without one is still filed, and muster stands in with the question's first sentence or its summary. `options` (at most 10) become buttons; you can still answer in free text. Open for 24 hours by default (60 s to 7 days), then it expires. `context` is one short line on why the agent asks (at most 500 characters, one line, refused past that); without it muster shows the session's focus title and its last message instead. `attachments` are file paths (a mirrored Claude Code session: its host uploads them) and `attachment_ids` files already uploaded (`ccd ask-attach` in a dispatched pod): at most 4 in all, 10 MiB each, images, PDF, text, XML/SVG or ZIP — see [Attachments and context](#attachments-and-context). Returns `{id, status: "pending", next}` (and `attachments`, their count, when there are any). A dispatched agent's answer is [delivered to it](#delivery) as a new message, so it need not wait; a mirrored session must call `attention_wait`. |
 | `attention_wait {id, wait_seconds?}` | Blocks until the ask is answered (`status: "answered"`, `answer`), answered in the session (`status: "answered_in_session"`, `answer` — see [Answering](#answering)), cancelled (muster also withdraws a chief's question about a session once the chief proposed something for that session — [chief.md](chief.md#asking-the-chief-from-a-sessions-view)) or expired, or `wait_seconds` (default 240, at most 600) pass — then answers `status: "pending"` and the agent calls it again. `wait_seconds: 0` reads it without waiting. At most 2 waits per agent and 20 per owner are open at once; past that a wait is refused at once. |
 | `attention_cancel {id}` | Withdraws an open ask. |
 | `notify_owner {title, body?, url?}` | Sends the owner a notification that opens `url` (a muster path, or an `https` address on an allowed host) when tapped, labelled with the sender. With muster's own push on. At most 6 per 10 minutes per sender. Returns `status`: `delivered`, `suppressed` (with `reason`), `no_device`, `failed` or `not_configured`. See [push.md](push.md#an-agent-notifies-you). Also offered to mirrored Claude Code and opencode sessions. |

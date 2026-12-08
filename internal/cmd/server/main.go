@@ -712,6 +712,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The counts and the auto-pause survive a restart (migration 0049).
 		ext.Suggest.Usage = suggest.NewPGUsage(a.pool)
 	}
+	// An ask's headline summary (migration 0220; internal/api
+	// ask_headline.go): the same per-owner OpenRouter key, its own (small)
+	// model, and only for an owner who turned suggested replies on — the
+	// question's text leaves muster for OpenRouter just as a suggestion's
+	// input does. MUSTER_ASK_HEADLINES=off kills it everywhere.
+	ext.AskHeadlines = &suggest.Headliner{Off: cfg.AskHeadlinesOff, Logger: logger, OptedIn: ext.Suggest.OwnerOptedIn,
+		Gen: &suggest.OpenRouter{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential, Model: cfg.AskHeadlineModel}}
 	if a.pool != nil {
 		// The chief's per-user on/off toggle (migration 0060). Off by default
 		// for a user with no chief agent; see internal/api chief_toggle.go.
@@ -891,6 +898,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	// a test's — leaves it zero, which keeps stepup.DefaultWindow).
 	if cfg.StepUpWindow != 0 {
 		if err := stepup.SetWindow(cfg.StepUpWindow); err != nil {
+			return nil, err
+		}
+	}
+	// The sliding window's cap, after the window (SetMaxAge refuses one
+	// shorter than it). Zero keeps stepup.MaxAge's default.
+	if cfg.StepUpMaxAge != 0 {
+		if err := stepup.SetMaxAge(cfg.StepUpMaxAge); err != nil {
 			return nil, err
 		}
 	}
@@ -2252,8 +2266,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("mirrored sessions: ENABLED (%s=1) — hosts running muster-mirror dial GET %s with a "+
 			"per-host mirror token (mint one with `muster-server mirror token create <host>`), and their "+
 			"tmux sessions are shown (in memory, to the token owner only) as Mirrored cards whose terminal attaches through that tunnel. "+
-			"Typing into one needs a sign-in from the last %s in that same browser session (%s)",
-			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow)
+			"Typing into one needs a sign-in, or a step-up action, from the last %s in that same browser session (%s), "+
+			"and a sign-in from the last %s whatever it did since (%s)",
+			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow, stepup.HumanDuration(stepup.MaxAge()), envStepUpMaxAge)
 	} else {
 		l.Printf("mirrored sessions: OFF — %s is unset (or there is no database), so GET %s answers 404, "+
 			"no mirrored session is listed and the plugin's UI is not drawn", envMirror, mirror.ConnectPath)

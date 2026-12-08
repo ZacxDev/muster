@@ -113,7 +113,7 @@ func (s *Server) teamEndCardRefusal(ctx context.Context, a attention.Ask, x plug
 		return TeamEndCardBrowserOnly
 	case !s.teamOperatorNow(ctx, p.UserID, a.Owner):
 		return TeamEndCardOperatorOnly
-	case !stepup.Fresh(ctx, s.stepUpNow()):
+	case !stepup.Admit(ctx, s.stepUpNow()):
 		return TeamEndCardStepUp
 	}
 	return ""

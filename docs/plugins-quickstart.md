@@ -275,7 +275,8 @@ Open the Asks page's **Drafts** tab, `$MUSTER/attention?tab=drafts`. The card
 quotes the message, and shows the reply **exactly as it will be sent**, drawn
 as the post reads, with every hidden or bidi character marked by a visible
 flag (`U+202E`). Press **Approve and send**. It
-needs a recent sign-in: from the last 30 minutes by default, a window the
+needs a recent sign-in: from the last hour by default (each step-up action
+you perform restarts that hour, up to 12 hours after the sign-in), a window the
 server's `MUSTER_STEPUP_WINDOW` can change
 ([configuration.md](configuration.md#muster-server-sign-in-and-machine-credentials)). An
 older one asks you to confirm it is you first. **Reject** needs none.

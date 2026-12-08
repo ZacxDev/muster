@@ -175,6 +175,8 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 					floatingMenuScript(),
 					toolGroupScript(),
 					bubbleClampScript(),
+					// The messages' time labels, kept current (chat_time.go).
+					chatTimeScript(),
 					subagentCardScript(),
 				}),
 				g.If(v.TerminalWS != "", Script(g.Raw(sessionLinkTerminalJS))),

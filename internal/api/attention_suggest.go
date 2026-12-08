@@ -80,19 +80,46 @@ func (s *Server) askPushItem(ctx context.Context, a attention.Ask) attentionItem
 	return s.teamDispatchCardPush(ctx, a, items[0])
 }
 
-// startAskSuggestions generates ask a's suggested replies in the background
-// (suggestAsk). Nothing for a question to the chief (not the owner's) or
-// without an engine.
+// startAskSuggestions generates ask a's HEADLINE SUMMARY (summarizeAsk,
+// ask_headline.go: only for an ask with no headline) and then its suggested
+// replies (suggestAsk) in the background, and re-pushes it ONCE, as an
+// update, when either was stored. Nothing for a question to the chief (not
+// the owner's) or a notice; each half only with its own engine.
+//
+// 🔴 ONE RE-PUSH FOR BOTH: the summary and the chips each arriving would be
+// two updates of one notification; the phone shows the last, so the first is
+// a wasted push. They run one after the other on one goroutine, and the
+// update goes out once, carrying both.
 func (s *Server) startAskSuggestions(a attention.Ask) {
 	// A notice has no answer, so no suggested reply either.
-	if s.ext.Suggest == nil || s.ext.Attention == nil || a.ToChief || a.Owner <= 0 || a.Kind == attention.KindNotice {
+	if s.ext.Attention == nil || a.ToChief || a.Owner <= 0 || a.Kind == attention.KindNotice {
+		return
+	}
+	headline := s.ext.AskHeadlines != nil && askNeedsSummary(a)
+	if s.ext.Suggest == nil && !headline {
 		return
 	}
 	s.attention.suggesting.Add(1)
 	safeGoDone(s.logger, "ask suggestions "+strconv.FormatInt(a.ID, 10), &s.attention.suggesting, func() {
-		ctx, cancel := context.WithTimeout(s.attentionPrincipal(context.Background(), a.Owner), askSuggestTimeout)
-		defer cancel()
-		s.suggestAsk(ctx, a)
+		moved := false
+		if headline {
+			hctx, cancel := context.WithTimeout(s.attentionPrincipal(context.Background(), a.Owner), askHeadlineTimeout)
+			if stored, ok := s.summarizeAsk(hctx, a); ok {
+				a, moved = stored, true
+				s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+			}
+			cancel()
+		}
+		if s.ext.Suggest != nil {
+			ctx, cancel := context.WithTimeout(s.attentionPrincipal(context.Background(), a.Owner), askSuggestTimeout)
+			if stored, ok := s.suggestAsk(ctx, a); ok {
+				a, moved = stored, true
+			}
+			cancel()
+		}
+		if moved {
+			s.repushAsk(a)
+		}
 	})
 }
 
@@ -113,11 +140,12 @@ func askSuggestInput(a attention.Ask) (suggest.Built, bool) {
 }
 
 // suggestAsk is one ask's generation, under ctx (its owner's principal): the
-// switches, the call, the conditional store, and the re-push.
-func (s *Server) suggestAsk(ctx context.Context, a attention.Ask) {
+// switches, the call and the conditional store. It returns the ask as stored
+// and whether the store moved it — the caller re-pushes it then.
+func (s *Server) suggestAsk(ctx context.Context, a attention.Ask) (attention.Ask, bool) {
 	b, ok := askSuggestInput(a)
 	if !ok {
-		return
+		return a, false
 	}
 	// The switches (MUSTER_SUGGEST=off, the owner's toggle and auto-pause, no
 	// OpenRouter key) are the engine's own first checks, before any call.
@@ -126,7 +154,7 @@ func (s *Server) suggestAsk(ctx context.Context, a attention.Ask) {
 		s.logger.Printf("attention: suggestions for ask %d: %s", a.ID, suggest.Reason(err))
 	}
 	if (out != suggest.OutcomeGenerated && out != suggest.OutcomeCached) || len(set.Suggestions) == 0 {
-		return
+		return a, false
 	}
 	texts := make([]string, 0, len(set.Suggestions))
 	for _, x := range set.Suggestions {
@@ -135,13 +163,13 @@ func (s *Server) suggestAsk(ctx context.Context, a attention.Ask) {
 	stored, moved, err := s.ext.Attention.SetSuggestions(ctx, a.ID, texts)
 	if err != nil {
 		s.logger.Printf("attention: store the suggestions for ask %d: %v", a.ID, err)
-		return
+		return a, false
 	}
 	if !moved {
-		return // settled meanwhile (or nothing survived the cleaning): no re-push
+		return a, false // settled meanwhile (or nothing survived the cleaning): no re-push
 	}
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
-	s.repushAsk(stored)
+	return stored, true
 }
 
 // repushAsk sends open ask a's notification again under its own tag, now with

@@ -425,6 +425,13 @@ request of yours relayed by your chief) is drawn as a **From …** card, not as
 your own bubble; the exact text the session received is in the card's ⓘ. The
 session itself still receives it in full.
 
+Under each of your messages and each reply is how long ago it was sent ("now",
+"3m ago", "2h ago", "4d ago", then the date), kept current while the page is
+open; hover or tap it for the date and time. A tool row has none of its own.
+The time is the one Claude Code wrote into the transcript, so a reply from a
+host running an older muster-mirror shows none. The chief's chat and an
+agent's chat page show the same label.
+
 A conversation too short to fill the screen sits at the bottom, next to the
 composer. A bubble longer than about 15 lines is shortened, with a **Show more** control.
 A reply from the agent shows its **last** lines, because the end of a reply is
@@ -587,6 +594,11 @@ terminal of the host's limits below. Opening another window, going back to the
 list or reloading closes both connections. Reloading opens the view you were
 on, and Back leaves the window, because a switch does not add a history entry.
 A dispatched claude-code agent's chat and Terminal switch the same way.
+
+The Terminal view's back arrow goes back to where you were: the Rendered view
+under it, or the muster page you came from. Opened with nothing before it (a
+notification, a link from another app, a new tab), it opens the window's
+Rendered view, or, for a window with none, your home.
 
 ![A mirrored terminal view with the message box (the screenshot's host is the e2e harness's fake tmux; the shell lines are canned text it draws, not commands muster sent)](img/mirror-terminal.png)
 
