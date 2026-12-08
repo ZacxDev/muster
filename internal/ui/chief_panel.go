@@ -331,9 +331,10 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 			Class("relative flex min-h-0 flex-1 flex-col overflow-hidden"),
 			// The session the SERVER resolved. See chiefActiveSessionAttr.
 			g.Attr(chiefActiveSessionAttr, strconv.FormatInt(v.Chat.ActiveSessionID, 10)),
-			// The chat on screen, named over the transcript, where the page names
-			// it (chief_chats.go chiefCurrentChat).
-			chiefCurrentChat(v.Chat.ChiefChat, v.Chat.Sessions, ChatSurfaceChiefPanel),
+			// The chat on screen, named over the transcript where the page names
+			// it — the trigger of the sessions dropdown, whose open list overlays
+			// the transcript inside this column (chief_chats.go chiefCurrentChat).
+			chiefCurrentChat(v.Chat),
 			// The EXISTING chat pane, unmodified: #chat-log fed by
 			// /ui/agents/{name}/chat-log on sse:chat.reply, plus #chat-form's WebSocket.
 			agentChatPane(v.Chat),
@@ -362,8 +363,8 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 			agentChatScript(v.Chat.Name),
 			DispatchCardGuard(),
 			chiefPrefill(v.Prefill),
-			// 🔴 THE PANEL'S OWN SHEET, IN THIS COLUMN (chiefIndexSheet): Sessions,
-			// Your messages and What it worked on, opened by the list icon in the
+			// 🔴 THE PANEL'S OWN SHEET, IN THIS COLUMN (chiefIndexSheet): Your
+			// messages and What it worked on, opened by the list icon in the
 			// title bar (chiefPanelActions). `absolute` here, never `fixed` — the
 			// panel's transform would place a fixed one by the panel — so this
 			// relative, overflow-hidden column is its containing block; and its ids
@@ -375,7 +376,7 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 
 // chiefPanelActions renders the TITLE-BAR launcher, out of band: the chief's
 // list icon (chiefIndexButton, the page header's own control, opening the
-// panel's sheet), or — a panel with no chief chat bar — the new-thread control,
+// panel's sheet of Your messages and What it worked on), or — a panel with no chief chat bar — the new-thread control,
 // which reuses POST /agents/{id}/sessions, the route the page surfaces already
 // post to, so its empty-session reuse comes along rather than being re-derived.
 func chiefPanelActions(v ChiefPanelView) g.Node {
@@ -385,12 +386,12 @@ func chiefPanelActions(v ChiefPanelView) g.Node {
 		Class("ml-auto flex min-w-0 items-center gap-0.5"),
 		// No context chip (removed in #871: the page says it in its ⋯ menu,
 		// and only when it is high). The chief's chats — switching, New session,
-		// Continue, the search through their messages — are the Sessions tab of
-		// the sheet the list icon here opens (chiefIndexButton, with the dot when
-		// another chat has an unread reply): the ONE list of them, on the page and
-		// here (it replaced the panel's own thread list, an operator decision).
+		// Continue, the search through their messages — are the sessions
+		// dropdown on the bar over the transcript (chiefCurrentChat, which counts
+		// the other chats with an unread reply): the ONE list of them, on the page
+		// and here (it replaced the panel's own thread list, an operator decision).
 		g.If(v.Configured && v.Chat.ChiefChat == nil, chiefNewThreadButton(v.Chat.ID)),
-		g.If(v.Configured && v.Chat.ChiefChat != nil, chiefIndexButton(chiefPanelIndexID, chiefUnreadElsewhere(v.Chat.Sessions) > 0)),
+		g.If(v.Configured && v.Chat.ChiefChat != nil, chiefIndexButton(chiefPanelIndexID)),
 	)
 }
 
@@ -639,6 +640,12 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     if (!open && window.muIndex) {
       var s = window.muIndex.current();
       if (s && p.contains(s)) window.muIndex.close({ focus: false });
+    }
+    // Its sessions dropdown too (chief_chats.go): a shut panel shows nothing
+    // open when it is opened again.
+    if (!open) {
+      var ds = p.querySelectorAll('details[` + chiefSessionsPickerAttr + `][open]');
+      for (var di = 0; di < ds.length; di++) ds[di].open = false;
     }
     if (open) { p.removeAttribute('inert'); } else { p.setAttribute('inert', 'inert'); }
     p.setAttribute('` + chiefPanelOpenAttr + `', open ? '1' : '0');

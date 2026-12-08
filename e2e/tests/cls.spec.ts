@@ -285,7 +285,7 @@ const pluginfix = (...args: string[]) =>
   execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
 
 // A chief agent with threads, so the panel's open state is a real one (intro,
-// the chat on screen named, the Sessions tab), not the "no chief" notice. Its own agent, removed afterwards.
+// the chat on screen named, the sessions dropdown), not the "no chief" notice. Its own agent, removed afterwards.
 const chiefName = 'e2e-cls-chief-' + Date.now().toString(36);
 function mkchief(del: boolean) {
   execFileSync('go', ['run', './e2e/mkchat'], {

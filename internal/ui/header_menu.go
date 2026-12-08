@@ -16,8 +16,8 @@ import (
 //
 //   - Search this chat (chatSearchMenuItem, chat_search.go) — new, both;
 //   - New chat, Chat history and What it worked on — a dispatched agent's;
-//   - the message index (the chief's Sessions sheet, a mirrored session's "Your
-//     messages") — chatIndexMenuItem;
+//   - the message index ("Your messages" and "What it worked on", on the
+//     chief's page and a mirrored session's) — chatIndexMenuItem;
 //   - Terminal — the Rendered | Terminal switch's view-swap link, so the
 //     terminal still opens in the kept frame (view_swap.go).
 //
@@ -91,7 +91,7 @@ func mirrorHeaderMenu(logID, terminalHref string, share ...string) g.Node {
 			g.Attr("data-floating-menu", ""),
 			Class("invisible hidden [&:popover-open]:flex m-0 w-72 max-w-[calc(100vw-16px)] flex-col gap-1 rounded-xl border border-line bg-s1 p-1.5 text-fg shadow-2xl ring-1 ring-black/20"),
 			chatSearchMenuItem(),
-			chatIndexMenuItem(chatIndexPageID, logID, chatIndexLabel, false),
+			chatIndexMenuItem(chatIndexPageID, logID, chatIndexLabel),
 			terminalMenuItem(terminalHref),
 			shareMenuItem(shareHref),
 		),
@@ -197,20 +197,8 @@ func focusHistoryMenuItem() g.Node {
 
 // chatIndexMenuItem is the list icon (chatIndexOpener) as a menu entry: the
 // same id, aria-controls and log, so chatIndexScript opens the same sheet; it
-// closes its menu as it is picked. label is what it says and is named;
-// unread (the chief's: another chat has an unread reply) adds the dot and the
-// words that say so.
-func chatIndexMenuItem(sheetID, logID, label string, unread bool) g.Node {
-	name := label
-	var dot g.Node
-	if unread {
-		name += chiefIndexUnreadName
-		dot = Span(
-			g.Attr(chiefSessionsUnreadAttr, ""),
-			g.Attr("aria-hidden", "true"),
-			Class("ml-auto h-2 w-2 shrink-0 rounded-full bg-accent"),
-		)
-	}
+// closes its menu as it is picked. label is what it says and is named.
+func chatIndexMenuItem(sheetID, logID, label string) g.Node {
 	return Button(
 		Type("button"),
 		ID(sheetID+"-open"),
@@ -219,25 +207,12 @@ func chatIndexMenuItem(sheetID, logID, label string, unread bool) g.Node {
 		g.Attr(HeaderEntryAttr, HeaderEntryIndex),
 		g.Attr(chatIndexOpenAttr, ""),
 		g.Attr("data-chat-index-log", logID),
-		g.Attr("aria-label", name),
+		g.Attr("aria-label", label),
 		g.Attr("aria-haspopup", "dialog"),
 		g.Attr("aria-controls", sheetID),
 		g.Attr("aria-expanded", "false"),
 		Class(headerMenuItemClass),
 		headerMenuIcon(`<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>`),
 		Span(Class("min-w-0"), g.Text(label)),
-		dot,
-	)
-}
-
-// headerMenuUnreadDot is the dot over a header's ⋯ while an entry inside it
-// carries one (the chief's message index: another chat has an unread reply),
-// so the row still says it with the list icon in the menu. Placed over the
-// trigger by its relative slot.
-func headerMenuUnreadDot() g.Node {
-	return Span(
-		g.Attr("data-header-menu-unread", ""),
-		g.Attr("aria-hidden", "true"),
-		Class("pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full bg-accent ring-2 ring-bg"),
 	)
 }

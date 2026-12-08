@@ -25,9 +25,9 @@ func chiefPanelWithSessions() ChiefPanelView {
 }
 
 // TestThePanelHasOneListOfTheChiefsChats: the chief panel draws its chats ONCE
-// — the Sessions tab of its sheet — and no thread list beside it: no clock
+// — its sessions dropdown — and no thread list beside it: no clock
 // launcher in its title bar, no checkbox sub-view, no "New session" runtime
-// picker, no server-ranked rows. What the thread list did is in the tab: each
+// picker, no server-ranked rows. What the thread list did is in the dropdown: each
 // chat's row with its model tag, the primary's ★ on exactly one row, Make
 // primary in every OTHER row's ⋯ menu (keeping the panel on the chat it is
 // on), and the "+" menu's Claude Code models. RED before the fold: the panel
@@ -54,7 +54,7 @@ func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 		`data-chief-new-chat-model="opus"`, `data-chief-new-chat-model="sonnet"`,
 	} {
 		if !strings.Contains(html, want) {
-			t.Errorf("the Sessions tab lacks %s", want)
+			t.Errorf("the sessions dropdown lacks %s", want)
 		}
 	}
 	if strings.Contains(html, "/sessions/92/default") {

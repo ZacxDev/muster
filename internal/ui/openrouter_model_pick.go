@@ -12,7 +12,7 @@ import (
 // THE OPENROUTER MODEL PICK: any OpenRouter model, found by a fuzzy search of
 // OpenRouter's catalogue (the operator's decision), in every place a chief
 // session's model is picked on the opencode runtime — New session, Continue in
-// a new session (runtimeModelForms) and the Sessions tab's "+" menu
+// a new session (runtimeModelForms) and the sessions dropdown's "+" menu
 // (chiefNewChatChip).
 //
 // The field is a text input named `model`: what it holds is what is posted,

@@ -9,14 +9,14 @@ import (
 
 // THE CHIEF'S SESSIONS ON MORE THAN ONE RUNTIME (internal/api/session_runtime.go):
 // a session is started on a runtime and a model, fixed for its life — from the
-// Sessions tab's "+ New session" menu (chiefNewChatChip), or by "Continue in a
+// sessions dropdown's "+ New session" menu (chiefNewChatChip), or by "Continue in a
 // new session" (chiefContinuePicker, runtimeModelForms below) — its row's model
 // tag names the model, and one chat is the PRIMARY (where plugin messages and
 // `chief ask` go), made so from another row's ⋯ menu (Make primary).
 //
 // The panel's own thread list, which held a "New session" runtime picker, a
 // runtime line on each row and a "Make default" button beside it, is gone: the
-// Sessions tab is the one list of the chief's chats (an operator decision), and
+// sessions dropdown is the one list of the chief's chats (an operator decision), and
 // its "+" menu offers the same runtimes and models (ChiefChatBar.NewChatModels
 // and .OpenRouter come from the same gate, internal/api chiefChatBarFor).
 

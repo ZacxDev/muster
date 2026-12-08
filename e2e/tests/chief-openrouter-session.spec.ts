@@ -9,7 +9,7 @@ import { startServer, Running } from '../lib/server';
 
 // A CHIEF SIDE CHAT ON ANY OPENROUTER MODEL (the opencode runtime,
 // docs/chief.md "OpenRouter sessions on opencode"), in a real browser, against
-// a real muster-server with the spend door on: the Sessions tab's "+ New
+// a real muster-server with the spend door on: the sessions dropdown's "+ New
 // session" menu offers OpenRouter with a search of the catalogue (the chief
 // panel's thread list had a picker of its own until it was folded into the
 // tab); a model is found by part of its name, picked with a tap, and the
@@ -108,7 +108,7 @@ async function openPanel(page: Page) {
   await expect(page.locator('#chief-panel-index-open')).toBeVisible({ timeout: 15_000 });
 }
 
-// openPlus opens the panel's Sessions tab and its "+ New session" menu, and
+// openPlus opens the panel's sessions dropdown and its "+ New session" menu, and
 // answers the menu's OpenRouter form.
 async function openPlus(page: Page) {
   await openPanel(page);
@@ -119,7 +119,7 @@ async function openPlus(page: Page) {
   return menu.locator('form[data-chief-new-chat-openrouter]');
 }
 
-test('New session: search OpenRouter, pick a model, and the session is on it — listed in the Sessions tab, stored; the next one lists it as recent', async ({ page }) => {
+test('New session: search OpenRouter, pick a model, and the session is on it — listed in the sessions dropdown, stored; the next one lists it as recent', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/tasks');
   const oc = await openPlus(page);
@@ -149,7 +149,7 @@ test('New session: search OpenRouter, pick a model, and the session is on it —
   const tag = sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`);
   await expect(tag).toHaveText('deepseek-v4.1-flash');
   await expect(tag).toHaveAttribute('title', 'Model: deepseek/deepseek-v4.1-flash');
-  await expect(page.locator('#chief-panel [data-chief-chat-strip] [data-chief-chip-model]')).toHaveText('deepseek-v4.1-flash');
+  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveText('deepseek-v4.1-flash');
 
   // The next New session lists it under "Recent" BEFORE anything is typed (an
   // operator ask: "when I start a new session, it should show most recently
@@ -188,10 +188,10 @@ test('New session: search OpenRouter, pick a model, and the session is on it —
   await expect(sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveAttribute('title', 'Model: deepseek/deepseek-v4.1-flash');
 });
 
-test('"+": an OpenRouter model picked in the Sessions tab\'s New session menu opens a side chat on it', async ({ page }) => {
+test('"+": an OpenRouter model picked in the sessions dropdown\'s New session menu opens a side chat on it', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/tasks');
-  // The panel's Sessions tab.
+  // The panel's sessions dropdown.
   await openPanel(page);
   await openSessions(sessionsTab(page, 'panel'));
   const plus = page.locator('#chief-panel button[popovertarget="chief-panel-new-chat-menu"]');
@@ -259,7 +259,7 @@ test('the usage-limit card: Continue on OpenRouter opens a chat on the default m
   await form.getByRole('button', { name: 'Continue on OpenRouter' }).click();
   await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
   await expect(active).not.toHaveAttribute('data-chief-active-session', '');
-  await expect(page.locator('#chief-panel [data-chief-chat-strip] [data-chief-chip-model]')).toHaveText('qwen3-coder');
+  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveText('qwen3-coder');
   // Its first message is the conversation, owner and chief lines only, fenced.
   const log = page.locator('#chief-panel #chat-log');
   await expect(log).toContainText('owner: which reviews block the release?', { timeout: 15_000 });
