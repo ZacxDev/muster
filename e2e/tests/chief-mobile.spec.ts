@@ -434,9 +434,10 @@ for (const vp of [
       await expect(strip.locator('summary')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');
-      const tb = (await trig.boundingBox())!;
-      expect.soft(tb.height, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
-      expect.soft(tb.width, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
+      // Its layout size: a press's scale transform would shrink the box.
+      const tb = await trig.evaluate((el) => ({ h: (el as HTMLElement).offsetHeight, w: (el as HTMLElement).offsetWidth }));
+      expect.soft(tb.h, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.w, 'the trigger is a 44px target').toBeGreaterThanOrEqual(44);
       await shot(page, `chief-chips-${vp.name}.png`);
 
       // Open: the ★ Primary row current with its ⋯, and "+ New session"; every

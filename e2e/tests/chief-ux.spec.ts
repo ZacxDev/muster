@@ -644,8 +644,10 @@ async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label
     const ctx = await under.locator('#chief-context').boundingBox();
     if (ctx) expect.soft(ctx.y + ctx.height, `${label}: the context chip is in the header, above the bar`).toBeLessThanOrEqual(sb.y + 0.5);
   }
-  const tb = (await trigger(page, surface).boundingBox())!;
-  expect.soft(tb.height, `${label}: the trigger is a 44px target`).toBeGreaterThanOrEqual(44);
+  // Its LAYOUT size (offsetHeight): just after a tap the press feedback
+  // (a scale transform) shrinks its bounding box for a moment.
+  const th = await trigger(page, surface).evaluate((el) => (el as HTMLElement).offsetHeight);
+  expect.soft(th, `${label}: the trigger is a 44px target`).toBeGreaterThanOrEqual(44);
   if (await strip.isVisible()) {
     const vw = page.viewportSize()!.width;
     const boxes = await strip
