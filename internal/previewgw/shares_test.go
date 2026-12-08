@@ -325,3 +325,35 @@ func TestAShareHasItsOwnEntryCodeBudget(t *testing.T) {
 		t.Errorf("another share's code: %v", err)
 	}
 }
+
+// TestOneShareHeldByItsAccountAndByAnAnonymousWatcher: a full-access share is
+// held by its one account (role full) and, apart, by anyone watching it
+// without an account (role read), under ONE share id. Entered as read first
+// and then as full, on the same window: both pages list; the read page's Open
+// on an offer is 403 read_only; the full page's Open goes through. A third
+// entry on another window is still refused.
+//
+// 🔴 RED with one role per share: the page entered second was refused (its
+// role did not match the share's first), so whoever watched without an
+// account first locked the account out of previews.
+func TestOneShareHeldByItsAccountAndByAnAnonymousWatcher(t *testing.T) {
+	e := newGW(t, gwOpts{})
+	e.hostWithOffers(t, wire.Listener{Port: 5173, Process: "vite", Window: "@1"})
+	exp := e.clock.Now().Add(time.Hour)
+	read := e.shareSession(t, "@1", 45, ShareRead, exp)
+	full := e.shareSession(t, "@1", 45, ShareFull, exp)
+	for name, tok := range map[string]string{"read": read, "full": full} {
+		if l := e.do(t, http.MethodGet, webHost(), listPath, bearer(tok), ""); l.status != http.StatusOK {
+			t.Errorf("the %s page of share 45: HTTP %d; want 200", name, l.status)
+		}
+	}
+	if _, _, a := e.openURL(t, read, `{"port":5173}`); a.status != http.StatusForbidden || strings.TrimSpace(a.body) != codeReadOnly {
+		t.Errorf("the read page's Open on an offer: HTTP %d %q; want 403 %s", a.status, a.body, codeReadOnly)
+	}
+	if u, _, a := e.openURL(t, full, `{"port":5173}`); u == "" {
+		t.Errorf("the full page's Open on an offer: HTTP %d %s; want it opened", a.status, a.body)
+	}
+	if a := e.enter(t, e.fm.shareHandoff("mpl_owner1", 1, "alpha", "main", "@2", 45, ShareRead, exp), 10); a.status == http.StatusOK {
+		t.Errorf("share 45 entered on another window: HTTP %d; want it refused", a.status)
+	}
+}

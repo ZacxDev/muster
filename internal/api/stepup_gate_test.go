@@ -122,6 +122,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /admin/users/{id}/reset-link",
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
+		"POST /session-shares/{id}/repoint",
 		"POST /ui/connector-requests/{id}/approve",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -149,7 +150,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// Single sign-on's two gates need GoTrue and a provider: driven stale and
 		// fresh by TestLinkNeedsASessionAndAFreshSignIn and
 		// TestAnAdminRemovesALinkWithAFreshSignIn (oidc_signin_test.go).
-		oidcLinkGate.route: true, oidcAdminUnlinkGate.route: true}
+		oidcLinkGate.route: true, oidcAdminUnlinkGate.route: true,
+		// Pointing an ended share link at its session's window needs a real
+		// mirror and Postgres: driven stale and fresh by
+		// TestARepointNeedsAFreshSignIn (session_share_repoint_pg_test.go).
+		sessionShareRepointGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {

@@ -249,6 +249,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /session-shares",
 		"POST /session-shares",
 		"POST /session-shares/{id}/revoke",
+		"POST /session-shares/{id}/repoint",
 		"POST /pages/{id}/share/rotate",
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
@@ -858,6 +859,7 @@ var routeVias = map[authz.Via][]string{
 	// routes (session_share.go sessionLinkRoutes); the token is in the path.
 	authz.ViaSessionLink: {
 		"GET /w/{token}",
+		"GET /w/{token}/watch",
 		"GET /w/{token}/ws",
 		"GET /w/{token}/terminal/ws",
 		"GET /w/{token}/subagent",

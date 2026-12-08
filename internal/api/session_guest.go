@@ -30,6 +30,14 @@ import (
 // member's, or a new GUEST account made through the link the way an invite
 // makes a member — so every keystroke is one person's.
 //
+// Holding a full-access link WITHOUT an account (its join page's "Continue
+// without an account", GET /w/<token>/watch) is watching it READ-ONLY,
+// exactly as a read link's holder does (operator decision): the link door
+// hands every handler the link's read-only view (Share.ReadOnlyView), so it
+// binds nothing — redeemed_by is never written there — and the link can
+// still be claimed afterwards, by whoever claims it first. A claimed link
+// stays watchable that way too; typing stays with the one account.
+//
 // What the grant opens, it opens THROUGH THE TEAM PATH'S OWN MACHINERY:
 //
 //   - the mirror routes a grant may reach are mirrorTeamRoutes' — ONE table
@@ -624,5 +632,14 @@ func sharedJoinForm(token, email, name, problem string) string {
 ` + tok + `
 <button type="submit" class="press min-h-[44px] rounded-md bg-s2 px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-line">Continue with my account</button>
 </form>
+<div class="flex flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">
+<p class="text-sm text-fg2">` + html.EscapeString(SharedWatchWords) + `</p>
+<a id="shared-watch" href="` + html.EscapeString(sessionshare.Path(token)+"/watch") + `" class="press flex min-h-[44px] items-center justify-center rounded-md bg-s2 px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-line">Continue without an account</a>
+</div>
 </div>`
 }
+
+// SharedWatchWords is the join page's line beside "Continue without an
+// account": watching read-only binds nothing, so the link can still be
+// claimed afterwards (by them, or by whoever claims it first).
+const SharedWatchWords = "Just want to watch? Continue without an account: you can watch, but not type or answer its questions. You can still make an account here later, if nobody has taken the link."

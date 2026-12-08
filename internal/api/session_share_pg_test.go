@@ -627,18 +627,18 @@ func TestAnotherOwnersLinkCannotBeRevokedOrListed(t *testing.T) {
 	}
 }
 
-// TestALinkLastsOnlyAChosenWindow: a lifetime outside the four choices is
-// refused 400, and each of the four sets an expiry that far out.
+// TestALinkLastsOnlyAChosenWindow: a lifetime outside the five choices is
+// refused 400, and each of the five sets an expiry that far out.
 func TestALinkLastsOnlyAChosenWindow(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
-	for _, bad := range []string{"", "2h", "30d", "24"} {
+	for _, bad := range []string{"", "2h", "15d", "30d", "24"} {
 		form := url.Values{"host": {"build-01"}, "session": {f.shared}, "lifetime": {bad}}
 		if rec := w.do(w.h, "POST", sessionSharesPath, form.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusBadRequest {
 			t.Errorf("lifetime %q: %d; want 400", bad, rec.Code)
 		}
 	}
-	for v, d := range map[string]time.Duration{"1h": time.Hour, "8h": 8 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour} {
+	for v, d := range map[string]time.Duration{"1h": time.Hour, "8h": 8 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "14d": 14 * 24 * time.Hour} {
 		tok := f.makeLink(t, w.a.uid, f.shared, v)
 		var got time.Duration
 		if err := w.pool.QueryRow(w.sys, `SELECT extract(epoch FROM expires_at - created_at)::bigint * 1000000000 FROM session_shares WHERE id = $1`, f.linkID(t, tok)).Scan(&got); err != nil {
@@ -808,7 +808,7 @@ func TestALinkHoldsAtMostThreeOpenViews(t *testing.T) {
 			c.CloseNow()
 		}
 	}()
-	shareWaitFor(t, "three open views", 3*time.Second, func() bool { return f.w.srv.shareWatching([]int64{f.linkID(t, tok)})[f.linkID(t, tok)] == 3 })
+	shareWaitFor(t, "three open views", 3*time.Second, func() bool { return f.w.srv.shareWatching([]int64{f.linkID(t, tok)})[f.linkID(t, tok)].Anonymous == 3 })
 	c, resp, err := dial()
 	if err == nil {
 		c.CloseNow()
@@ -823,7 +823,7 @@ func TestALinkHoldsAtMostThreeOpenViews(t *testing.T) {
 	}
 	open[0].CloseNow()
 	open = open[1:]
-	shareWaitFor(t, "a slot to free", 3*time.Second, func() bool { return f.w.srv.shareWatching([]int64{f.linkID(t, tok)})[f.linkID(t, tok)] == 2 })
+	shareWaitFor(t, "a slot to free", 3*time.Second, func() bool { return f.w.srv.shareWatching([]int64{f.linkID(t, tok)})[f.linkID(t, tok)].Anonymous == 2 })
 	if c, _, err := dial(); err != nil {
 		t.Errorf("CONTROL: a view after one closed: %v", err)
 	} else {

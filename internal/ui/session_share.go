@@ -60,6 +60,9 @@ type SessionLinkView struct {
 	// Previews is the owner's Preview button and panel, for this window
 	// only (nil: no viewer plugin).
 	Previews *PluginChips
+	// JoinPath, on a full-access link watched without an account that nobody
+	// has claimed yet, is its join page: the way to make an account and type.
+	JoinPath string
 }
 
 // The holder's words.
@@ -78,6 +81,11 @@ const (
 	SharedReadOnlyHostNote = "This session's computer doesn't accept typing from here, so you can't type into it. You can still watch it and answer the questions it asks."
 	// SharedFullWords is what a full-access link lets its first holder do.
 	SharedFullWords = "Only the first person to open this link can watch and type in this session."
+	// SessionLinkWatchOnlyNote is the line on a full-access link watched
+	// without an account, while nobody has claimed it.
+	SessionLinkWatchOnlyNote = "You're watching without an account, so you can't type here."
+	// SessionLinkJoinWords is its way to the join page.
+	SessionLinkJoinWords = "Make an account to type"
 )
 
 // SessionLinkPage is the holder's page: the session's transcript (or, for a
@@ -136,6 +144,8 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 					g.Text(sessionLinkNoteWords(v.Full)+" "), g.Raw(PlainUntilHTML(v.Until, now)), g.Text("."),
 				),
 				g.If(v.Note != "", P(ID("share-host-note"), Class("border-b border-line px-3 py-2 text-xs text-fg"), g.Text(v.Note))),
+				g.If(v.JoinPath != "", P(ID("share-join"), Class("border-b border-line px-3 py-2 text-xs text-muted"),
+					g.Text(SessionLinkWatchOnlyNote+" "), A(Href(v.JoinPath), Class("font-semibold text-accent underline"), g.Text(SessionLinkJoinWords)))),
 				g.If(v.AsksSrc != "", Div(ID("shared-asks"), g.Attr("data-src", v.AsksSrc), Class("border-b border-line px-3 empty:hidden"))),
 				g.If(v.Offline, P(Class("border-b border-line bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(SessionLinkOfflineNote))),
 				Div(
@@ -333,14 +343,24 @@ type SessionShareChoice struct {
 	D            time.Duration
 }
 
-// SessionShareRow is one live link on the Share page.
+// SessionShareRow is one link on the Share page.
 type SessionShareRow struct {
-	ID       int64
-	Kind     string
-	Until    time.Time
-	Opened   bool
+	ID    int64
+	Kind  string
+	Until time.Time
+	// Opened: a read link was opened at least once.
+	Opened bool
+	// Watching is how many views are open now: a read link's (all anonymous),
+	// or a full link's bound account's.
 	Watching int
-	Revoke   string
+	// Anonymous is how many views a FULL link has open now WITHOUT AN ACCOUNT
+	// (read-only), and AnonOpened whether it was ever watched that way.
+	Anonymous  int
+	AnonOpened bool
+	Revoke     string
+	// Repoint is the "Point at this window" form's action, on an ended link
+	// (SessionSharesView.Ended).
+	Repoint string
 	// Guest is the name of the account a full-access link bound to, "" for
 	// none yet (or a read-only link).
 	Guest string
@@ -366,6 +386,9 @@ type SessionSharesView struct {
 	Notice      string
 	Made        *SessionShareMade
 	Links       []SessionShareRow
+	// Ended is the session's links that stopped when their window went away
+	// (a tmux restart, a reboot) and can still be pointed at this window.
+	Ended []SessionShareRow
 	// FullOffered: full-access links can be made here (GoTrue accounts).
 	FullOffered bool
 	// HostTooOld: the window's host does not report its tmux server (an
@@ -399,7 +422,47 @@ const (
 	// SessionShareWindowChanged is the Share page's answer to a form drawn
 	// before the window's tmux server changed (a tmux restart).
 	SessionShareWindowChanged = "This window changed since you opened this page. Open Share again."
+	// SessionShareEndedHeading heads the links whose window went away.
+	SessionShareEndedHeading = "Links that stopped when their window went away"
+	// SessionShareEndedIntro says what re-pointing one does.
+	SessionShareEndedIntro = "The window these links showed is gone (its computer or tmux restarted). Point one at this window and the same link works again, for the same person, until the same time."
+	// SessionShareRepointWords is the button.
+	SessionShareRepointWords = "Point at this window"
 )
+
+// sessionShareState is a live link's line on the Share page: who is there.
+// A full link's bound account and the people watching it without one are
+// told apart.
+func sessionShareState(l SessionShareRow) string {
+	state := "Not opened yet"
+	switch {
+	case l.Guest != "" && l.Watching > 0:
+		state = l.Guest + " is here now"
+	case l.Guest != "":
+		state = l.Guest + " joined"
+	case l.Kind == "full":
+		// Nobody has claimed it: Watching counts the bound account's views,
+		// so it is 0 here.
+	case l.Watching == 1:
+		state = "Someone is watching now"
+	case l.Watching > 1:
+		state = strconv.Itoa(l.Watching) + " people are watching now"
+	case l.Opened:
+		state = "Opened, nobody watching now"
+	}
+	if l.Kind != "full" {
+		return state
+	}
+	switch {
+	case l.Anonymous == 1:
+		state += " · 1 person is watching without an account"
+	case l.Anonymous > 1:
+		state += " · " + strconv.Itoa(l.Anonymous) + " people are watching without an account"
+	case l.AnonOpened:
+		state += " · watched without an account before"
+	}
+	return state
+}
 
 // SessionShareWords is the plain sentence for a link of kind until until, as
 // HTML (the time is drawn in the reader's zone).
@@ -420,19 +483,7 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 	target := g.Group{hidden("host", v.Host), hidden("session", v.Session), g.If(v.Window != "", hidden("window", v.Window))}
 	var rows []g.Node
 	for _, l := range v.Links {
-		state := "Not opened yet"
-		switch {
-		case l.Guest != "" && l.Watching > 0:
-			state = l.Guest + " is here now"
-		case l.Guest != "":
-			state = l.Guest + " joined"
-		case l.Watching == 1:
-			state = "Someone is watching now"
-		case l.Watching > 1:
-			state = strconv.Itoa(l.Watching) + " people are watching now"
-		case l.Opened:
-			state = "Opened, nobody watching now"
-		}
+		state := sessionShareState(l)
 		rows = append(rows, Li(
 			g.Attr("data-share-link", strconv.FormatInt(l.ID, 10)),
 			Class("flex items-center gap-3 rounded-lg border border-line bg-s1 px-3 py-2"),
@@ -440,6 +491,32 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 				P(Class("text-sm"), g.Raw(SessionShareWords(l.Kind, l.Until, now))),
 				P(Class("text-xs text-muted"), g.Text(state)),
 			),
+			Form(Method("post"), Action(l.Revoke), Class("contents"),
+				target,
+				Button(Type("submit"), Class("press min-h-[44px] shrink-0 rounded-lg bg-s2 px-3 text-xs font-semibold text-fg ring-1 ring-inset ring-line"), g.Text("Revoke")),
+			),
+		))
+	}
+	var ended []g.Node
+	for _, l := range v.Ended {
+		who := "Nobody had joined it"
+		if l.Kind != "full" {
+			who = "Anyone with it could watch"
+		} else if l.Guest != "" {
+			who = l.Guest + " had joined it"
+		}
+		ended = append(ended, Li(
+			g.Attr("data-share-ended", strconv.FormatInt(l.ID, 10)),
+			Class("flex flex-wrap items-center gap-3 rounded-lg border border-line bg-s1 px-3 py-2"),
+			Div(Class("min-w-0 flex-1"),
+				P(Class("text-sm"), g.Raw(SessionShareWords(l.Kind, l.Until, now))),
+				P(Class("text-xs text-muted"), g.Text(who+".")),
+			),
+			g.If(!v.HostTooOld, Form(Method("post"), Action(l.Repoint), Class("contents"), g.Attr("data-step-up-form", ""),
+				target,
+				hidden("tmux_server", v.TmuxServer),
+				Button(Type("submit"), Class("press min-h-[44px] shrink-0 rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent"), g.Text(SessionShareRepointWords)),
+			)),
 			Form(Method("post"), Action(l.Revoke), Class("contents"),
 				target,
 				Button(Type("submit"), Class("press min-h-[44px] shrink-0 rounded-lg bg-s2 px-3 text-xs font-semibold text-fg ring-1 ring-inset ring-line"), g.Text("Revoke")),
@@ -487,6 +564,11 @@ func SessionSharesMain(v SessionSharesView) g.Node {
 		H2(Class("text-sm font-semibold"), g.Text("Links that work now")),
 		g.If(len(rows) == 0, P(Class("text-sm text-muted"+pw), g.Text("None. A link you make shows here until it stops working."))),
 		g.If(len(rows) > 0, Ul(ID("session-share-links"), Class("flex flex-col gap-2"+pw), g.Group(rows))),
+		g.If(len(ended) > 0, g.Group{
+			H2(Class("text-sm font-semibold"), g.Text(SessionShareEndedHeading)),
+			P(Class("text-sm text-muted"+pw), g.Text(SessionShareEndedIntro)),
+			Ul(ID("session-share-ended"), Class("flex flex-col gap-2"+pw), g.Group(ended)),
+		}),
 	)
 }
 
