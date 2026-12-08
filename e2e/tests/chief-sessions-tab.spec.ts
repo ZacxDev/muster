@@ -503,6 +503,7 @@ for (const vp of [
       await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
       await expect(tab, 'the list is open again').toBeVisible();
       await expect(tr).toHaveAttribute('aria-expanded', 'true');
+      await expect(tr, 'the focus is back on the trigger, so Escape is the list\'s').toBeFocused();
       await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.alpha);
       expect(page.url(), 'the grid stays').toBe(grid);
       // Escape with the list open is the list's; then the panel's again.

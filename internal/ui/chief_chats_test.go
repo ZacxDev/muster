@@ -675,7 +675,7 @@ func TestTheSessionsScriptReadsTextNotMarkup(t *testing.T) {
 			t.Errorf("the Sessions script uses %s", banned)
 		}
 	}
-	for _, want := range []string{"a.textContent", "var d = el.closest(PICKER);", "if (!d || !d.matches(PICKER)) return;", "d.open = true;"} {
+	for _, want := range []string{"a.textContent", "var d = el.closest(PICKER);", "if (!d || !d.matches(PICKER)) return;", "d.open = true;", "if (s) { try { s.focus({ preventScroll: true }); } catch (e) {} }"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the Sessions script lacks %s", want)
 		}

@@ -1084,9 +1084,10 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //
 //   - "Archived (n)" toggles its chats' rows inline (aria-expanded).
 //
-//   - A ⋯ ACTION'S ANSWER OPENS THE DROPDOWN AGAIN: the action's request
-//     records the dropdown (chiefSessionsReopenKey, sessionStorage, with the
-//     time), and the page or panel body that answers opens it. A record
+//   - A ⋯ ACTION'S ANSWER OPENS THE DROPDOWN AGAIN, THE FOCUS ON ITS TRIGGER:
+//     the action's request records the dropdown (chiefSessionsReopenKey,
+//     sessionStorage, with the time), and the page or panel body that answers
+//     opens it. A record
 //     older than 15s, or one whose request failed, is dropped, so a later load
 //     never opens it unasked.
 func chiefSessionsScript() g.Node {
@@ -1296,6 +1297,9 @@ func chiefSessionsScript() g.Node {
     d.open = true;
     var s = trigger(d);
     if (s) s.setAttribute('aria-expanded', 'true');
+    // The action's menu item went with the swap, and the focus with it: give
+    // it to the trigger, so the keys (Escape, Tab) are the dropdown's again.
+    if (s) { try { s.focus({ preventScroll: true }); } catch (e) {} }
   }
   document.addEventListener('htmx:beforeRequest', function (e) {
     var el = e.target;
