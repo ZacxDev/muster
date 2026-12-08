@@ -81,10 +81,17 @@ type AgentTerminalView struct {
 	// Unavailable, when set, is why this deployment cannot attach a terminal;
 	// the page says so instead of opening a socket that would be refused.
 	Unavailable string
-	// BackHref is where the back arrow goes ("" = the agent's own page). A
-	// mirrored session has no agent page — its terminal is its page — so it goes
-	// back to the list.
+	// BackHref is where the back arrow goes ("" = the agent's own page): the
+	// link's own href, so it works with no script, in a new tab, framed. A
+	// mirrored window's is its Rendered view (MirrorTerminalBack), or home
+	// leaving the window when it has none.
 	BackHref string
+	// BackLabel is the back arrow's accessible name ("" = "Back to the agent").
+	BackLabel string
+	// BackHistory upgrades a plain click on the back arrow to history.back()
+	// when the entry before this page is one of this origin's (termBackScript):
+	// back to where the reader was. Anywhere else BackHref is followed.
+	BackHistory bool
 	// Badge is a short label beside the title ("On <host>", MirrorBadgeText); "" = none.
 	Badge string
 	// BadgeHost and BadgeHostIcon are the mirrored host the badge names and its
@@ -308,9 +315,12 @@ const AgentSendFromTerminal = "terminal"
 // size and says so in-band; the page renders that size inside #term-scroll,
 // which scrolls both ways and can be pinch-zoomed, and offers "Fit width".
 func AgentTerminalPage(v AgentTerminalView) g.Node {
-	back := v.BackHref
+	back, backLabel := v.BackHref, v.BackLabel
 	if back == "" {
 		back = AgentSessionHref(v.Name, 0)
+	}
+	if backLabel == "" {
+		backLabel = "Back to the agent"
 	}
 	return Doctype(
 		HTML(Class("dark"), Lang("en"),
@@ -348,10 +358,12 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 					A(
 						ID("term-back"),
 						Href(back),
-						g.Attr("aria-label", "Back to the agent"),
+						g.Attr("aria-label", backLabel),
+						g.If(v.BackHistory, g.Attr(termBackHistoryAttr, "")),
 						Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-fg2 transition hover:bg-s2"),
 						g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`),
 					),
+					g.If(v.BackHistory, termBackScript()),
 					Div(
 						// relative: a restore's Updating… chip (restore.go) sits at
 						// the right of the status line, taking none of its width.

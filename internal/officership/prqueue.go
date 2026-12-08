@@ -81,7 +81,9 @@ import (
 // so a drain that cannot open anything reads nothing from HQ.
 //
 // ONE ROW DOES NOT STOP THE DRAIN: one whose item HQ's lists do not name
-// while one of them ran past its page bound (ErrItemStateBounded: not known).
+// while one of them ran past its page bound (ErrItemStateBounded: not known),
+// or whose item is so old that its per-item count ran past the pulls list's
+// bound (ErrItemWindowBounded: not counted).
 // It is never opened or dropped; it keeps its place and is read again at
 // every drain, HQ is told ONCE (PRQueue.Mark), and the drain goes on to the
 // rows behind it — a row that may wait for good must not hold back the rest.
@@ -231,7 +233,7 @@ func (g *PushGate) queueCreate(ctx context.Context, sr officers.ShipRepo, gh Git
 	// (q.Fresh) closes a draft; a repeat create of a queued branch would
 	// otherwise close one more each time it is asked.
 	if capped && q.Fresh {
-		if closed, ok := g.closeOldestDraftIfUsable(ctx, sr, gh, item); ok {
+		if closed, ok := g.closeOldestDraftIfUsable(ctx, sr, gh); ok {
 			freed = fmt.Sprintf(" muster closed your oldest idle draft, #%d, to free a slot, so the queue is opened now.", closed.Number)
 		}
 	}
@@ -311,18 +313,20 @@ func (g *PushGate) drainOne(ctx context.Context, sr officers.ShipRepo, gh GitHub
 	// history, so it runs only for a row that could open NOW. With the open
 	// cap or the daily limit full the drain waits here having read nothing
 	// from HQ (this runs on the create path too, before its 202). The
-	// per-item limit is left to the check under the lock below.
-	if err := g.rateLimits(ctx, sr, q.Item); isLimit(err, limitOpen) || isLimit(err, limitDay) {
+	// per-item limit is left to the check under the lock below, once HQ
+	// has said when the item was created (its count reads back that far).
+	if err := g.roomLimits(ctx, sr); isLimit(err, limitOpen) || isLimit(err, limitDay) {
 		return true, nil
-	} else if err != nil && !isLimit(err, limitItem) {
+	} else if err != nil {
 		return true, err
 	}
-	gone, why, err := g.ItemGone(ctx, q.Item)
+	it, gone, why, err := g.ItemGone(ctx, q.Item)
 	if errors.Is(err, ErrItemStateBounded) {
 		// Not known, so never opened or dropped — but not a wait for the
 		// rows behind it either: it keeps its place, is read again at every
 		// drain, and the drain goes on to the next row.
-		g.waitAtBound(ctx, sr, q, err)
+		g.waitAtBound(ctx, sr, q, err, boundNote, "muster cannot tell whether its item is still in HQ, "+
+			"because one of the officer's item lists is longer than muster's page bound")
 		return false, nil
 	}
 	if err != nil {
@@ -352,12 +356,20 @@ func (g *PushGate) drainOne(ctx context.Context, sr officers.ShipRepo, gh GitHub
 		g.skipQueued(ctx, sr, q, fmt.Sprintf("a pull request is already open from its branch (#%d)", open[0].Number), nil, false)
 		return false, nil
 	}
-	if err := g.rateLimits(ctx, sr, q.Item); err != nil {
+	if err := g.rateLimits(ctx, sr, q.Item, itemCreated(it)); err != nil {
 		switch {
 		case isLimit(err, limitOpen), isLimit(err, limitDay):
 			return true, nil
 		case isLimit(err, limitItem):
 			g.skipQueued(ctx, sr, q, limitWhy(err), nil, true)
+			return false, nil
+		case errors.Is(err, ErrItemWindowBounded):
+			// 🔴 THIS ROW ONLY: its item is so old that more pull requests
+			// than muster reads were opened here since, so its per-item
+			// count is not known. Never opened (fail closed), never dropped:
+			// it keeps its place, and the creates behind it go on.
+			g.waitAtBound(ctx, sr, q, err, windowNote, fmt.Sprintf("its item is so old that more than %d pull requests were opened in %s "+
+				"since it was created, so muster cannot count the item's pull requests", maxPages*100, sr.Repo))
 			return false, nil
 		}
 		return true, err
@@ -430,13 +442,18 @@ func prAlreadyExists(err error) bool {
 // page bound (PRQueue.Mark): its presence is what makes the notice once.
 const boundNote = "HQ was told: it waits, its item's state unknown past the page bound"
 
-// waitAtBound logs that q waits at ItemGone's page bound (err) and — the
-// first time for this row and head only (PRQueue.Mark) — tells HQ, so a row
-// that may wait for good is not silent. q stays queued, in its place.
-func (g *PushGate) waitAtBound(ctx context.Context, sr officers.ShipRepo, q officers.QueuedPR, err error) {
+// windowNote is boundNote for a row whose item's pull requests cannot be
+// counted (ErrItemWindowBounded).
+const windowNote = "HQ was told: it waits, its item's pull requests past the page bound"
+
+// waitAtBound logs that q waits at a page bound (err: ItemGone's, or the
+// per-item count's) and — the first time for this row and head only
+// (PRQueue.Mark, with note) — tells HQ why (because), so a row that may wait
+// for good is not silent. q stays queued, in its place.
+func (g *PushGate) waitAtBound(ctx context.Context, sr officers.ShipRepo, q officers.QueuedPR, err error, note, because string) {
 	g.logf("officers: %s: the queued pull request from %s in %s WAITS AT THE PAGE BOUND (kept in its place; the creates behind it go on): %v",
 		g.OfficerID, q.Branch, sr.Repo, err)
-	ok, merr := g.Queue.Mark(ctx, q.ID, q.HeadSHA, boundNote)
+	ok, merr := g.Queue.Mark(ctx, q.ID, q.HeadSHA, note)
 	if merr != nil {
 		g.logf("officers: %s: the queued pull request from %s in %s could not be marked told (%v); HQ is told at a later drain", g.OfficerID, q.Branch, sr.Repo, merr)
 		return
@@ -445,10 +462,9 @@ func (g *PushGate) waitAtBound(ctx context.Context, sr officers.ShipRepo, q offi
 		return
 	}
 	g.announce(ctx, officers.Notice{HeadSHA: q.HeadSHA, Channel: g.Ship.NoticeChannel, Summary: fmt.Sprintf(
-		"officer %s: the queued draft pull request from %s in %s (item %d) WAITS: muster cannot tell whether its item is still in HQ, "+
-			"because one of the officer's item lists is longer than muster's page bound. muster keeps it in its place and tries it again at every "+
+		"officer %s: the queued draft pull request from %s in %s (item %d) WAITS: %s. muster keeps it in its place and tries it again at every "+
 			"drain, and the creates queued behind it are opened without waiting for it. This notice is sent once.",
-		g.OfficerID, q.Branch, sr.Repo, q.Item)})
+		g.OfficerID, q.Branch, sr.Repo, q.Item, because)})
 }
 
 // skipQueued settles q skipped, with why, logs it and — notify — tells HQ
@@ -503,11 +519,11 @@ func IdleDraftComment(days int) string {
 
 // closeOldestDraftIfUsable is closeOldestDraft, unless the daily limit is full
 // too (the freed slot could not open anything today) or it cannot be read.
-func (g *PushGate) closeOldestDraftIfUsable(ctx context.Context, sr officers.ShipRepo, gh GitHub, item int) (PR, bool) {
+func (g *PushGate) closeOldestDraftIfUsable(ctx context.Context, sr officers.ShipRepo, gh GitHub) (PR, bool) {
 	if g.Ship.CloseOldestDraft == nil {
 		return PR{}, false
 	}
-	_, today, _, err := g.limitCounts(ctx, sr, item)
+	_, today, err := g.roomCounts(ctx, sr)
 	switch {
 	case err != nil:
 		g.logf("officers: %s: no idle draft closed in %s: the daily count could not be read: %v", g.OfficerID, sr.Repo, err)
@@ -537,7 +553,7 @@ func (g *PushGate) closeOldestDraft(ctx context.Context, sr officers.ShipRepo, g
 		return PR{}, false
 	}
 	login := BotLogin(slug)
-	prs, err := g.officerPRs(ctx, sr, gh, login, "open")
+	prs, err := g.officerPRs(ctx, sr, gh, login, "open", time.Time{})
 	if err != nil {
 		g.logf("officers: %s: no idle draft closed in %s: its open pull requests could not be listed: %v", g.OfficerID, sr.Repo, err)
 		return PR{}, false

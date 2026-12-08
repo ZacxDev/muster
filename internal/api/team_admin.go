@@ -227,7 +227,7 @@ func (s *Server) handleAgentRotateCredentials(w http.ResponseWriter, r *http.Req
 	// rotation, so rotation takes the step-up the plan gives a manager's other
 	// credential decision (approving a team agent's grants): a new identity for
 	// an agent is worth more than an ordinary signed-in request.
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if doc {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			answer(http.StatusForbidden, RotateStepUp)

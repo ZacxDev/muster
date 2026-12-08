@@ -101,7 +101,7 @@ func (s *Server) teamCardRefusal(ctx context.Context, id int64) (bool, error) {
 		return true, errReleaseRefused(TeamCardBrowserOnly)
 	case !s.teamOperatorNow(ctx, p.UserID, team):
 		return true, errReleaseRefused(TeamCardOperatorOnly)
-	case !stepup.Fresh(ctx, s.stepUpNow()):
+	case !stepup.Admit(ctx, s.stepUpNow()):
 		return true, errStepUpRefused(TeamCardStepUp)
 	}
 	return true, nil

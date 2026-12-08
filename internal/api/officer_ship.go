@@ -156,7 +156,7 @@ func (s *Server) buildShip(cfg OfficersConfig, o officers.Officer) (*shipRuntime
 		Loops:          s.prLoopsFor(cfg, o),
 		PublicBranches: s.publicBranchesFor(cfg, o),
 		Queue:          s.prQueueFor(cfg, o),
-		ItemGone: func(ctx context.Context, item int) (bool, string, error) {
+		ItemGone: func(ctx context.Context, item int) (officers.Item, bool, string, error) {
 			return itemGone(ctx, hq.c, item)
 		},
 		FixItems: func(ctx context.Context, instance string) ([]officers.Item, error) {
@@ -327,21 +327,24 @@ func itemClaimedBy(ctx context.Context, c officers.Backend, officerID, instance 
 //   - a page could not be read;
 //   - a list still had pages after officers.MaxStatusPages (StatusRead's
 //     Bounded): the item may be beyond it, so its absence proves nothing.
-func itemGone(ctx context.Context, c officers.Backend, item int) (bool, string, error) {
+//
+// An item not gone is answered as HQ listed it (the drain reads its
+// created_at: officership.limitCounts).
+func itemGone(ctx context.Context, c officers.Backend, item int) (officers.Item, bool, string, error) {
 	id := officers.ItemID(strconv.Itoa(item))
 	read, err := officers.StatusesOf(ctx, c.Items, blockStatuses, map[officers.ItemID]bool{id: true})
 	if err != nil {
-		return false, "", fmt.Errorf("HQ's items could not be read: %v", err)
+		return officers.Item{}, false, "", fmt.Errorf("HQ's items could not be read: %v", err)
 	}
-	if _, ok := read.Of[id]; ok {
-		return false, "", nil
+	if it, ok := read.Item[id]; ok {
+		return it, false, "", nil
 	}
 	if len(read.Bounded) > 0 {
-		return false, "", fmt.Errorf("%w: item %d is in none of HQ's lists, but the %s list(s) still had pages after muster's bound of %d pages, "+
+		return officers.Item{}, false, "", fmt.Errorf("%w: item %d is in none of HQ's lists, but the %s list(s) still had pages after muster's bound of %d pages, "+
 			"so whether it is gone is not known: the queued pull request waits", officership.ErrItemStateBounded, item, strings.Join(read.Bounded, ", "),
 			officers.MaxStatusPages)
 	}
-	return true, fmt.Sprintf("item %d is no longer in HQ (cancelled or removed), so its pull request is moot", item), nil
+	return officers.Item{}, true, fmt.Sprintf("item %d is no longer in HQ (cancelled or removed), so its pull request is moot", item), nil
 }
 
 // fixItemsHeld is the draft gate's FixItems: the pull-request fix items

@@ -421,8 +421,8 @@ func TestTheRateLimits(t *testing.T) {
 	if err := r.create(goodCreate()); err != nil {
 		t.Fatalf("control: within every limit: %v", err)
 	}
-	if r.web.listCalls != 1 || r.infra.listCalls != 1 {
-		t.Fatalf("listed web %d, infra %d times; want each repository read once", r.web.listCalls, r.infra.listCalls)
+	if r.web.listCalls != 1 || r.infra.listCalls != 2 {
+		t.Fatalf("listed web %d, infra %d times; want each repository's list read once, and this one's open list once more", r.web.listCalls, r.infra.listCalls)
 	}
 	// An own pull request whose body no longer names an item (a human edited
 	// it) is counted by its branch, read from the pull request itself.

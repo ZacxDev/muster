@@ -819,13 +819,11 @@ var asksFeedJS = `(function () {
   // shown aria-modal element, the notifications panel, the mobile sidebar.
   // The feed's keys stand down while it is.
   function overlayOpen() {
-    if (document.querySelector('dialog[open]')) return true;
-    var m = document.querySelectorAll('[aria-modal="true"]');
-    for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true;
+    if (window.musterModalOpen && musterModalOpen()) return true;
     var np = document.getElementById('notif-panel');
     if (np && !np.classList.contains('hidden')) return true;
     var sb = document.getElementById('sidebar-root');
-    if (sb && sb.getAttribute('data-open') === 'true' && window.innerWidth < 1024) return true;
+    if (sb && sb.getAttribute('data-open') === 'true' && window.musterNavDrawer && musterNavDrawer()) return true;
     return false;
   }
   document.addEventListener('keydown', function (e) {

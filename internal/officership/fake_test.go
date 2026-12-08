@@ -57,8 +57,10 @@ type fakeGH struct {
 	// would hold (nothing reads it any more: a test sets it to show the gate
 	// no longer depends on one); listCalls counts OfficerPRs calls;
 	// commitTimes is what CommitTime answers.
-	listed      []PR
-	listCalls   int
+	listed    []PR
+	listCalls int
+	// listSince is each OfficerPRs call's state and since bound, in order.
+	listSince   []string
 	commitTimes map[string]time.Time
 	// closed is every pull request ClosePR closed; closeErr fails it.
 	closed   []int
@@ -335,10 +337,14 @@ func (f *fakeGH) PRsForBranch(_ context.Context, branch, state string) ([]PR, er
 	return out, nil
 }
 
-func (f *fakeGH) OfficerPRs(_ context.Context, login, state string) ([]PR, error) {
+// OfficerPRs answers every listed pull request of login in state, older than
+// since or not (GitHub's last page read reaches past it too); since is
+// recorded, per state.
+func (f *fakeGH) OfficerPRs(_ context.Context, login, state string, since time.Time) ([]PR, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listCalls++
+	f.listSince = append(f.listSince, state+"@"+since.UTC().Format(time.RFC3339))
 	if f.creatorBlind {
 		return nil, nil
 	}

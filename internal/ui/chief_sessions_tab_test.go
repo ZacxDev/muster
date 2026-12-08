@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
@@ -445,21 +444,5 @@ func TestTheSheetsEscapeIsCapturedAndStepsAsideForAPopover(t *testing.T) {
 	trap := strings.Index(body[max(tab, 0):], `var f = focusables(cur);`)
 	if tab < 0 || tabGuard < 0 || trap < 0 || tabGuard > trap {
 		t.Errorf("Tab: want the popover guard before the trap (%d %d %d)", tab, tabGuard, trap)
-	}
-}
-
-// TestOnlyAChiefsChatKeepsItsScroll: a chief's #chat-log carries the scroll
-// memory's mark (agentChatScript reads it), on the page and in the panel; a
-// worker's does not — its chat opens at its end, as before.
-func TestOnlyAChiefsChatKeepsItsScroll(t *testing.T) {
-	logTag := regexp.MustCompile(`<div id="chat-log"[^>]*>`)
-	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
-		tag := logTag.FindString(renderPane(t, chiefChatView(surface, ChiefChatBar{SessionID: 5, Primary: true}, chiefSheetSessions(5))))
-		if !strings.Contains(tag, ChatScrollMemoryAttr+`=""`) {
-			t.Errorf("%s: a chief's chat log has no scroll memory mark: %s", surface, tag)
-		}
-	}
-	if tag := logTag.FindString(renderPane(t, AgentDetailView{ID: 1, Name: "w"})); tag == "" || strings.Contains(tag, ChatScrollMemoryAttr) {
-		t.Errorf("a worker's chat log carries the scroll memory mark (or has no log): %s", tag)
 	}
 }

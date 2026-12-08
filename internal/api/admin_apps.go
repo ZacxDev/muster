@@ -211,7 +211,7 @@ func (s *Server) adminAppInstallForm(nonce string) string {
 // adminAppStale answers a gated form whose sign-in is not fresh: the page's
 // own 403 with the step-up header (the dialog asks, then resubmits).
 func (s *Server) adminAppStale(w http.ResponseWriter, r *http.Request, what string) bool {
-	if stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if stepup.Admit(r.Context(), s.stepUpNow()) {
 		return false
 	}
 	w.Header().Set("X-Muster-Step-Up", "required")

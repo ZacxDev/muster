@@ -55,7 +55,7 @@ func (f *draftFakeGH) Compare(context.Context, string, string) (officership.Comp
 func (f *draftFakeGH) PRsForBranch(context.Context, string, string) ([]officership.PR, error) {
 	return nil, nil
 }
-func (f *draftFakeGH) OfficerPRs(context.Context, string, string) ([]officership.PR, error) {
+func (f *draftFakeGH) OfficerPRs(context.Context, string, string, time.Time) ([]officership.PR, error) {
 	return nil, nil
 }
 func (f *draftFakeGH) Branches(context.Context, string) ([]officership.Branch, error) {
