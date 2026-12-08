@@ -111,6 +111,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"GET /agents/{name}/terminal/ws":               teamAgentTerminal,
 	"POST /agents/{id}/model":                      teamAgentRefused,
 	"POST /agents/{id}/name":                       teamAgentRefused,
+	"POST /agents/{id}/outcome/dismiss":            teamAgentRefused, // the owner's own chief only (a.OwnerID == the principal)
 	"POST /agents/{id}/sessions":                   teamAgentRefused,
 	"POST /agents/{id}/sessions/side":              teamAgentRefused,
 	"POST /agents/{id}/sessions/fresh-primary":     teamAgentRefused,

@@ -1300,7 +1300,7 @@ func (s *Server) askChiefForNudge(ctx context.Context, chief agents.Agent, key, 
 		// Synchronous: a slow database can hold the check up to finish's 5 s
 		// write timeout; a failed write is only logged and never changes the
 		// decision.
-		usage.finish(ctx, err)
+		usage.finish(ctx, reply, err)
 	}
 	switch {
 	case agentgateway.LanesFull(err):

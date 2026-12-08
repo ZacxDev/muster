@@ -681,6 +681,11 @@ export const chatPreviewS3Port = port + 508;
 // (+511).
 export const chiefReplyPort = port + 510;
 export const chiefReplyFakePort = port + 511;
+// tests/chief-failed-notice.spec.ts: the chief's failed-turn notice — its own
+// e2eterm server (+790: clear of the blocks above) and the fake chief runtime
+// its turns go to (+791).
+export const chiefNoticePort = port + 790;
+export const chiefNoticeFakePort = port + 791;
 // tests/chat-search.spec.ts: Search this chat on a Rendered view and a
 // claude-code agent's page — its own mirror server (+650: clear of the blocks
 // above and of in-flight branches' ports).
