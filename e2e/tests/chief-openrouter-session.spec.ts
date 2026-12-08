@@ -59,8 +59,16 @@ test.beforeAll(async () => {
     MUSTER_CHIEF_SESSIONS_OPENROUTER: '1',
     MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY: 'sk-or-v1-FAKE-e2e-chief-sessions-key',
     MUSTER_E2E_OPENROUTER_MODELS: `http://127.0.0.1:${chiefOpenRouterCatalogPort}/models`,
-    // The model "Continue on OpenRouter" starts on (the last test).
+    // The model "Continue on OpenRouter" starts on (the last test), and the
+    // agent gateway its route needs: the new chat's first turn carries the
+    // conversation. Nothing answers on the noop driver, so that turn fails
+    // and says so; what is under test is the chat it opened and its first
+    // message.
     MUSTER_CHIEF_FALLBACK_MODEL: 'qwen/qwen3-coder',
+    MUSTER_AGENT_GATEWAY: 'hooks-sha256',
+    MUSTER_AGENT_GATEWAY_MODEL: 'e2e-sentinel',
+    MUSTER_AGENT_RUNTIME_CONFIG: '{}',
+    MUSTER_AGENT_RUNTIME_INSTALL: 'exec true',
   });
   mkchat(chief, null);
   // The original chat ends in the card a turn gets when every Claude account
