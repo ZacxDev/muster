@@ -450,13 +450,29 @@ type authDocOpt int
 // background cache clear every signed-out page runs.
 const keepSignedIn authDocOpt = 1
 
+// authDocTop holds the page's card at a fixed distance from the top instead
+// of centring it: for a card that changes height in place (a session link's
+// join page, whose Sign up opens a taller form in the same card), so its
+// heading does not move when it does.
+const authDocTop authDocOpt = 2
+
+// The body's layout: centred, or held at the top (authDocTop).
+const (
+	authDocBodyCentred = "flex min-h-dvh items-center justify-center bg-bg px-4 text-fg antialiased"
+	authDocBodyTop     = "flex min-h-dvh items-start justify-center bg-bg px-4 pb-8 pt-[12dvh] text-fg antialiased"
+)
+
 func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, inner string, opts ...authDocOpt) {
 	signedOut := `
 ` + ui.SnapPurgeHTML() + `
 ` + clearCachesHTML()
+	body := authDocBodyCentred
 	for _, o := range opts {
-		if o == keepSignedIn {
+		switch o {
+		case keepSignedIn:
 			signedOut = ""
+		case authDocTop:
+			body = authDocBodyTop
 		}
 	}
 	doc := `<!doctype html>
@@ -472,7 +488,7 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 <link rel="stylesheet" href="` + html.EscapeString(web.Asset("/static/app.css")) + `">` + signedOut + `
 ` + ui.ServerHandoffKeepHTML() + `
 </head>
-<body class="flex min-h-dvh items-center justify-center bg-bg px-4 text-fg antialiased">
+<body class="` + body + `">
 <main class="w-full max-w-sm">
 ` + inner + `
 </main>

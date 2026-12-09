@@ -2,9 +2,9 @@ import { execFileSync, spawn, ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Page } from '@playwright/test';
+import { BrowserContext, Page } from '@playwright/test';
 import { headerEntry, openHeaderMenu } from '../lib/agent-menu';
-import { clsInit, readCls, settle } from '../lib/cls';
+import { clsInit, readCls, resetCls, settle } from '../lib/cls';
 import { revealBox } from '../lib/composer';
 import { test, expect } from '../lib/fixtures';
 import { binDir, dsn, e2eRoot, gotrueSecret, repoRoot, guestBrowserPort, guestGotruePort, guestMainPort, versionA } from '../lib/env';
@@ -20,11 +20,16 @@ import { mirroredEntries } from '../lib/mirrorhost';
 // <transcript>.pasted by the fake host (internal/cmd/host/e2emirror.go).
 //
 // The owner claims the admin account, opens main, ⋯ → Share → Watch and type
-// → Make a link. Someone holding it watches WITHOUT an account (read-only,
-// binding nothing). A stranger's browser opens the link, makes a GUEST account on
-// its join page, lands on the shared session, reads its conversation and
-// types into it; the message reaches the pane. The guest's home is their
-// shared session, and the board is not theirs (404). Every name is invented.
+// → Make a link. Its join page is ONE card of three choices — Sign up, Log in,
+// Continue as guest — measured at a phone and a desktop size, and Sign up /
+// Back switch the card in place without moving its heading. Someone holding
+// it continues as a guest (read-only, binding nothing). A stranger's browser
+// opens the link, signs up in the card, lands on the shared session, reads
+// its conversation and types into it; the message reaches the pane. The
+// guest's home is their shared session, and the board is not theirs (404).
+// Then, on further links: the guest logs in from a join page and comes back
+// to it to continue as themselves (desktop), and a browser without
+// JavaScript signs up through the page's own links. Every name is invented.
 
 const compose = path.join(e2eRoot, 'gotrue', 'compose.yml');
 const project = `muster-e2e-gotrue-${guestGotruePort}`;
@@ -124,6 +129,87 @@ function startMirror(): ChildProcess {
 
 const viewPath = `/mirror/view?host=${encodeURIComponent(host)}&session=main`;
 
+// The tests below run in order: the later ones use the owner, the host and
+// the guest account the first one makes.
+test.describe.configure({ mode: 'serial' });
+let ownerState: Awaited<ReturnType<BrowserContext['storageState']>> | undefined;
+// A desktop: the phone emulation test.use sets (touch, mobile) off.
+const desktop = { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false };
+const BAR = 0.01;
+
+// makeFullLink is the owner's ⋯ → Share → Watch and type → Make a link, on
+// the mirrored session: the link's absolute URL.
+async function makeFullLink(page: Page): Promise<string> {
+  await page.goto(browserURL + viewPath);
+  await expect(page.locator('#mv-status')).toHaveText('Live', { timeout: 15_000 });
+  await openHeaderMenu(page);
+  await headerEntry(page, 'share').click();
+  await page.locator('input[name="kind"][value="full"]').check();
+  await page.locator('#session-share-new button[type="submit"]').click();
+  const made = page.locator('#session-share-made');
+  await expect(made).toContainText('Only the first person to open this link can watch and type in this session.');
+  await made.locator('summary').click();
+  const link = await made.locator('input[type="text"]').inputValue();
+  return link.startsWith('/') ? browserURL + link : link;
+}
+
+// expectOneCardOfThree: the join page, signed out, is one card — its heading
+// and exactly three choices, each an icon and its words — with no sign-up
+// field showing, and the small line under Continue as guest.
+async function expectOneCardOfThree(p: Page) {
+  await expect(p.locator('main > :not(script)')).toHaveCount(1);
+  await expect(p.locator('main > #shared-join')).toBeVisible();
+  await expect(p.locator('#shared-join h1')).toHaveText("You've been invited to a session");
+  const shown = p.locator('#shared-join :is(a, button):visible');
+  await expect(shown).toHaveText(['Sign up', 'Log in', 'Continue as guest']);
+  for (const id of ['#shared-signup', '#shared-login', '#shared-watch']) {
+    await expect(p.locator(`${id} svg.mu-icon`), `${id} draws its icon`).toHaveCount(1);
+  }
+  await expect(p.locator('#shared-join input:visible')).toHaveCount(0);
+  await expect(p.locator('#shared-watch-words')).toHaveText("Watch only: you can't type or answer.");
+}
+
+// toggleWithoutShift: Sign up opens the form in the card and Back returns to
+// the choices, IN PLACE (no page load), and neither moves the card's heading
+// or shifts the layout. The page must have been loaded with clsInit. Each
+// switch is clicked by SCRIPT, which is not input, so every shift it causes
+// is counted (a tap's would be excluded). The positive control then makes a
+// real shift on the same page and watches the meter move; the page is
+// reloaded after it.
+async function toggleWithoutShift(p: Page, label: string) {
+  await settle(p);
+  await p.evaluate(() => ((window as any).__joinLoaded = 1));
+  const heading = p.locator('#shared-join h1');
+  const at = (await heading.boundingBox())!;
+  for (const [press, shows, hides] of [
+    ['#shared-signup', '#shared-join-form', '#shared-join-choices'],
+    ['#shared-join-back', '#shared-join-choices', '#shared-join-form'],
+  ]) {
+    await resetCls(p);
+    await p.locator(press).evaluate((a) => (a as HTMLElement).click());
+    await expect(p.locator(shows), `${label}: ${press} shows ${shows}`).toBeVisible();
+    await expect(p.locator(hides), `${label}: ${press} hides ${hides}`).toBeHidden();
+    expect(await p.evaluate(() => (window as any).__joinLoaded), `${label}: ${press} switched in place`).toBe(1);
+    await settle(p, 500);
+    expect(await heading.boundingBox(), `${label}: ${press} moved the heading`).toEqual(at);
+    const c = await readCls(p);
+    expect(c.total, `${label}: ${press} shifted the layout ${JSON.stringify(c.shifts)}`).toBeLessThan(BAR);
+  }
+  await expect(p.locator('#shared-signup')).toBeFocused();
+  // Positive control: the meter sees a shift on this page.
+  await resetCls(p);
+  await p.evaluate(() => {
+    const d = document.createElement('div');
+    d.style.height = '300px';
+    document.getElementById('shared-join')!.before(d);
+  });
+  await settle(p, 500);
+  const c = await readCls(p);
+  console.log(`[join card ${label}] positive control ${c.total}`);
+  expect(c.total, `${label}: the positive control (an injected shift) is seen`).toBeGreaterThan(BAR);
+  await p.reload();
+}
+
 test('a full-access link: a stranger makes a guest account, watches the session and types into it', async ({ page, browser }) => {
   test.setTimeout(180_000);
   await claimAndSignIn(page);
@@ -152,13 +238,18 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   let link = await made.locator('input[type="text"]').inputValue();
   if (link.startsWith('/')) link = browserURL + link;
 
-  // Someone else holding the link, with no account: "Continue without an
-  // account" watches the session READ-ONLY and binds nothing — the link is
+  // Someone else holding the link, with no account. Its join page is one
+  // card of three choices (at this phone size; the desktop size below), and
+  // Sign up / Back switch the card in place without a shift. "Continue as
+  // guest" watches the session READ-ONLY and binds nothing — the link is
   // still there for the stranger below to claim.
   const watcher = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  await watcher.addInitScript(clsInit);
   const wp = await watcher.newPage();
   await wp.goto(link);
-  await expect(wp.locator('#shared-join')).toBeVisible();
+  await expectOneCardOfThree(wp);
+  await toggleWithoutShift(wp, 'phone');
+  await expectOneCardOfThree(wp);
   await wp.locator('#shared-watch').click();
   await expect(wp).toHaveURL(/\/w\/[A-Za-z0-9_-]{43}\/watch$/);
   await expect(wp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
@@ -171,15 +262,24 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   await expect(page.locator('#session-share-links [data-share-link]')).toContainText('1 person is watching without an account', { timeout: 15_000 });
 
   // The stranger: no cookie. The link opens its join page, not the session.
+  // Sign up opens the form in the card; Back returns to the three choices;
+  // Sign up again, and the account is made.
   const stranger = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const gp = await stranger.newPage();
   await gp.goto(link);
-  await expect(gp.locator('#shared-join')).toBeVisible();
+  await expectOneCardOfThree(gp);
+  await gp.locator('#shared-signup').tap();
+  await expect(gp.locator('#shared-join #join-name')).toBeVisible();
+  await expect(gp.locator('#shared-join-choices')).toBeHidden();
+  await expect(gp).toHaveURL(link);
+  await gp.locator('#shared-join-back').tap();
+  await expectOneCardOfThree(gp);
+  await gp.locator('#shared-signup').tap();
   await gp.fill('#join-name', 'Example Guest');
   await gp.fill('#join-email', guestEmail);
   await gp.fill('#join-password', guestPW);
   await gp.fill('#join-password2', guestPW);
-  await Promise.all([gp.waitForURL(/\/shared\/\d+$/), gp.locator('#shared-join form').first().locator('button[type="submit"]').click()]);
+  await Promise.all([gp.waitForURL(/\/shared\/\d+$/), gp.locator('#shared-join-form button[type="submit"]').tap()]);
 
   // The shared session: its conversation, and a message box.
   await expect(gp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
@@ -230,11 +330,12 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const op = await other.newPage();
   await op.goto(link);
+  await op.locator('#shared-signup').click();
   await op.fill('#join-name', 'Another Person');
   await op.fill('#join-email', 'another-' + guestEmail);
   await op.fill('#join-password', guestPW);
   await op.fill('#join-password2', guestPW);
-  await op.locator('#shared-join form').first().locator('button[type="submit"]').click();
+  await op.locator('#shared-join-form button[type="submit"]').click();
   await expect(op.locator('body')).toContainText('already in use by someone else');
   await other.close();
 
@@ -249,4 +350,74 @@ test('a full-access link: a stranger makes a guest account, watches the session 
   await expect(row).toContainText('1 person is watching without an account', { timeout: 15_000 });
   await watcher.close();
   await stranger.close();
+  ownerState = await page.context().storageState();
+});
+
+test('a join page at a desktop size: Log in comes back to it, to continue as yourself; Continue as guest watches', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const owner = await browser.newContext({ storageState: ownerState });
+  const link = await makeFullLink(await owner.newPage());
+
+  // The guest from the test above, at a desktop size, signed out.
+  const ctx = await browser.newContext({ ...desktop, storageState: { cookies: [], origins: [] } });
+  await ctx.addInitScript(clsInit);
+  const dp = await ctx.newPage();
+  await dp.goto(link);
+  await expectOneCardOfThree(dp);
+  await toggleWithoutShift(dp, 'desktop');
+
+  // Log in → the sign-in page, whose next is this join page.
+  await Promise.all([dp.waitForURL(/\/login\?next=/), dp.locator('#shared-login').click()]);
+  expect(new URL(dp.url()).searchParams.get('next')).toBe(new URL(link).pathname);
+  await dp.fill('#muster-email', guestEmail);
+  await dp.fill('#muster-password', guestPW);
+  await Promise.all([dp.waitForURL(link), dp.click('button[type=submit]')]);
+
+  // Back on the join page, signed in: Continue as them, and the guest choice.
+  await expect(dp.locator('#shared-join :is(a, button):visible')).toHaveText(['Continue as Example Guest', 'Continue as guest']);
+  await expect(dp.locator('#shared-login, #shared-signup, #shared-join-form')).toHaveCount(0);
+  await Promise.all([dp.waitForURL(/\/shared\/\d+$/), dp.locator('#shared-continue').click()]);
+  await expect(dp.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
+  await expect(dp.locator('#share-note')).toContainText('You can watch and type in this session until');
+
+  // Continue as guest, at this size too: the read-only watch page.
+  const anon = await browser.newContext({ ...desktop, storageState: { cookies: [], origins: [] } });
+  const ap = await anon.newPage();
+  await ap.goto(link);
+  await Promise.all([ap.waitForURL(/\/w\/[A-Za-z0-9_-]{43}\/watch$/), ap.locator('#shared-watch').click()]);
+  await expect(ap.locator('#mv-log')).toContainText('Guest-visible reply about the login page', { timeout: 15_000 });
+  await expect(ap.locator('#mv-input, #mv-send, textarea')).toHaveCount(0);
+  await anon.close();
+  await ctx.close();
+  await owner.close();
+});
+
+test('a join page without JavaScript: Sign up and Back are links, and the account is made', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const owner = await browser.newContext({ storageState: ownerState });
+  const link = await makeFullLink(await owner.newPage());
+
+  const ctx = await browser.newContext({ javaScriptEnabled: false, storageState: { cookies: [], origins: [] } });
+  const np = await ctx.newPage();
+  await np.goto(link);
+  await expectOneCardOfThree(np);
+  await Promise.all([np.waitForURL(link + '?signup=1'), np.locator('#shared-signup').click()]);
+  await expect(np.locator('#shared-join #join-name')).toBeVisible();
+  await expect(np.locator('#shared-join-choices')).toBeHidden();
+  await Promise.all([np.waitForURL(link), np.locator('#shared-join-back').click()]);
+  await expectOneCardOfThree(np);
+  await Promise.all([np.waitForURL(link + '?signup=1'), np.locator('#shared-signup').click()]);
+  await np.fill('#join-name', 'Example Scriptless');
+  await np.fill('#join-email', 'noscript-' + guestEmail);
+  await np.fill('#join-password', guestPW);
+  await np.fill('#join-password2', guestPW);
+  await Promise.all([np.waitForURL(/\/shared\/\d+$/), np.locator('#shared-join-form button[type="submit"]').click()]);
+  await expect(np.locator('#share-note')).toContainText('You can watch and type in this session until');
+
+  // The owner's Share page names them as the link's account.
+  const op = await owner.newPage();
+  await op.goto(browserURL + `/session-shares?host=${encodeURIComponent(host)}&session=main`);
+  await expect(op.locator('#session-share-links [data-share-link]', { hasText: 'Example Scriptless' })).toHaveCount(1);
+  await ctx.close();
+  await owner.close();
 });
