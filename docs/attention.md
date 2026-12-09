@@ -1012,8 +1012,13 @@ next run.
 | `POST /api/token-pages/{id}/versions` | `{title?, blocks}` | 201 the same: the page's next version (no title keeps the page's) |
 
 - **It is muster's own ask, labelled with the key's name.** The card and its
-  push read like any ask, with the key's name (for example
-  `zavria-account-health`) as who is asking, so you can see which job asks.
+  push read like any ask, with `access key ` and the key's name (for example
+  `access key zavria-account-health`) as who is asking, so you can see which
+  job asks. The prefix is fixed: a key's name can never pass for an officer,
+  a step-up card or muster itself.
+- **One key holds at most 5 open asks** (a sixth is 409 until one is
+  answered, cancelled or expires), so a runaway job cannot fill your queue and
+  lock every other asker out.
   It is filed with its push and without generated suggested replies or a
   generated headline: the job writes its own headline.
 - 🔴 **A key reaches only what IT made.** The ask stores the key that raised

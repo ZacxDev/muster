@@ -151,6 +151,9 @@ const (
 	// MaxOpenPerOwner bounds one owner's open asks: an agent asking in a loop
 	// would otherwise fill the view (and the owner's lock screen) without limit.
 	MaxOpenPerOwner = 50
+	// MaxOpenPerKey bounds one owner-asks key's open asks (New.APITokenID):
+	// well under MaxOpenPerOwner, so a runaway job leaves room for the rest.
+	MaxOpenPerKey = 5
 	// DefaultTimeout is how long an ask waits for an answer when the asker
 	// names no timeout; MinTimeout and MaxTimeout clamp one it does name.
 	DefaultTimeout = 24 * time.Hour
@@ -180,6 +183,10 @@ var (
 	// a sibling pane. A per-session "not your own ask" rule would rest on that
 	// claim; a per-host rule rests only on the token.
 	ErrSameHost = errors.New("attention: a mirrored session cannot answer an ask raised by a session on its own host")
+	// ErrTooManyForKey: the owner-asks key already has MaxOpenPerKey open
+	// asks (migration 0225): one looping job cannot fill its owner's queue
+	// and lock every other asker out with ErrTooMany.
+	ErrTooManyForKey = fmt.Errorf("attention: this key already has %d open asks; cancel or wait for one", MaxOpenPerKey)
 	// ErrTooMany: the owner already has MaxOpenPerOwner open asks.
 	ErrTooMany = fmt.Errorf("attention: there are already %d open asks; wait for some to be answered", MaxOpenPerOwner)
 	// ErrNotice: an answer to a notice (KindNotice). A notice points at a
@@ -914,6 +921,16 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		if open >= MaxOpenPerOwner {
 			return Ask{}, ErrTooMany
+		}
+		if n.APITokenID > 0 {
+			var mine int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE api_token_id = $1
+				AND status = 'open' AND expires_at > now()`, n.APITokenID).Scan(&mine); err != nil {
+				return Ask{}, err
+			}
+			if mine >= MaxOpenPerKey {
+				return Ask{}, ErrTooManyForKey
+			}
 		}
 	}
 	var task, message any

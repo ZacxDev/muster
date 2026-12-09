@@ -104,13 +104,21 @@ func (s *Server) tokenAskKey(w http.ResponseWriter, r *http.Request) (apitokens.
 	return tok, true
 }
 
-// tokenAskLabel is the asker the owner sees: the key's name, or which key.
+// tokenAskLabel is the asker the owner sees: "access key <name>", or which
+// key. 🔴 ALWAYS UNDER ITS OWN PREFIX: older code recognises muster's own
+// asks by label alone (an officer's "officer …", a step-up card's
+// "step-up", muster's "muster"), and a key's name is the requesting
+// machine's words, so a bare name could pass for any of them (audit #1326
+// round 1).
 func tokenAskLabel(tok apitokens.Token) string {
 	if n := strings.TrimSpace(tok.Name); n != "" {
-		return n
+		return tokenAskLabelPrefix + n
 	}
-	return "access key " + strconv.FormatInt(tok.ID, 10)
+	return tokenAskLabelPrefix + strconv.FormatInt(tok.ID, 10)
 }
+
+// tokenAskLabelPrefix starts every key's ask label.
+const tokenAskLabelPrefix = "access key "
 
 // decodeStrict reads one JSON object of v's fields under max bytes: 413 past
 // it, 400 for anything else that is not exactly that.
@@ -165,7 +173,7 @@ func (s *Server) handleTokenAskCreate(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, attention.ErrInvalid):
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": strings.TrimPrefix(err.Error(), attention.ErrInvalid.Error()+": ")})
 		return
-	case errors.Is(err, attention.ErrTooMany):
+	case errors.Is(err, attention.ErrTooMany), errors.Is(err, attention.ErrTooManyForKey):
 		s.writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), "attention: ")})
 		return
 	case err != nil:

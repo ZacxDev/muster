@@ -54,8 +54,8 @@ func TestAnOwnerAsksKeyAsksReadsBackAndCancels(t *testing.T) {
 		Scan(&label, &system, &keyID); err != nil {
 		t.Fatal(err)
 	}
-	if label != "zavria-account-health" || !system || keyID != tokID {
-		t.Fatalf("the stored ask: label %q system %v key %d; want zavria-account-health, true, %d", label, system, keyID, tokID)
+	if label != "access key zavria-account-health" || !system || keyID != tokID {
+		t.Fatalf("the stored ask: label %q system %v key %d; want access key zavria-account-health, true, %d", label, system, keyID, tokID)
 	}
 	path := "/api/token-asks/" + strconv.FormatInt(id, 10)
 	rec = w.apiJSON(http.MethodGet, path, "", tok)
@@ -80,6 +80,22 @@ func TestAnOwnerAsksKeyAsksReadsBackAndCancels(t *testing.T) {
 	rec = w.apiJSON(http.MethodPost, path+"/cancel", "", tok)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no longer open (it is answered)") {
 		t.Fatalf("cancel an answered ask: %d %s; want 409", rec.Code, rec.Body)
+	}
+	// One key holds at most 5 open asks: its sixth is refused 409 while the
+	// owner's other askers are untouched. (id2 was cancelled, the first is
+	// answered: none of these count.)
+	for i := 1; i <= 5; i++ {
+		if rec := w.apiJSON(http.MethodPost, "/api/token-asks", `{"question":"open ask `+strconv.Itoa(i)+`"}`, tok); rec.Code != http.StatusCreated {
+			t.Fatalf("open ask %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if rec := w.apiJSON(http.MethodPost, "/api/token-asks", `{"question":"the sixth"}`, tok); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "this key already has 5 open asks") {
+		t.Fatalf("a key's sixth open ask: %d %s; want 409", rec.Code, rec.Body)
+	}
+	other, _ := w.mintFor(t, w.a, "another-job", apitokens.ScopeOwnerAsks)
+	if rec := w.apiJSON(http.MethodPost, "/api/token-asks", `{"question":"another key still asks"}`, other); rec.Code != http.StatusCreated {
+		t.Fatalf("another key of the same owner: %d %s; want 201", rec.Code, rec.Body)
 	}
 	// A body field the route does not know is refused, not ignored.
 	rec = w.apiJSON(http.MethodPost, "/api/token-asks", `{"question":"x","task_id":7}`, tok)

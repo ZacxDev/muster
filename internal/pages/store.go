@@ -250,7 +250,9 @@ func creatorClause(c Creator, n int) (string, []any) {
 	if c.APITokenID > 0 {
 		return fmt.Sprintf(" AND p.api_token_id = $%d", n), []any{c.APITokenID}
 	}
-	return fmt.Sprintf(" AND p.agent_id IS NULL AND p.mirror_host = $%d", n), []any{c.MirrorHost}
+	// api_token_id IS NULL: a key's page has mirror_host '' too (0225), so an
+	// empty host must never select it (audit #1326 round 1).
+	return fmt.Sprintf(" AND p.agent_id IS NULL AND p.api_token_id IS NULL AND p.mirror_host = $%d", n), []any{c.MirrorHost}
 }
 
 func (s *PGStore) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
