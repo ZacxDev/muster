@@ -1,14 +1,17 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 
+	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/sessionshare"
 )
 
@@ -177,13 +180,30 @@ func jcSame(a, b []string) bool {
 // TestTheJoinPageIsOneCardOfThreeChoices: signed out, the page is ONE card —
 // its heading, one line, and exactly three choices, in order: Sign up, Log in,
 // Continue as guest, each with its kit icon, and the small line under the
-// guest one. The sign-up form is in the card but hidden: no field shows.
+// guest one. The sign-up form is in the card but hidden: no field shows, nor
+// its line on what the account reaches. In password mode, where no guest
+// account can be made, there is no Sign up: Log in and Continue as guest.
 //
 // RED at the base (three stacked cards, the sign-up form open on the page).
 func TestTheJoinPageIsOneCardOfThreeChoices(t *testing.T) {
 	f := newShareFix(t)
+	gt := f.gotrueTwin()
 	l := f.fullLink(t)
-	rec := f.anon("GET", sessionshare.Path(l.Token))
+	if pw := f.anon("GET", sessionshare.Path(l.Token)); pw.Code != http.StatusOK {
+		t.Errorf("password mode: the join page: %d", pw.Code)
+	} else {
+		doc := joinDoc(t, pw)
+		shown := jcAll(doc, func(n *html.Node) bool { return (n.Data == "a" || n.Data == "button") && jcShown(n) })
+		if got, want := jcIDs(shown), []string{"shared-login|Log in", "shared-watch|Continue as guest"}; !jcSame(got, want) {
+			t.Errorf("password mode: the controls shown: %q; want exactly %q", got, want)
+		}
+		for _, gone := range []string{"shared-signup", "shared-join-form"} {
+			if jcByID(doc, gone) != nil {
+				t.Errorf("password mode: the page carries #%s", gone)
+			}
+		}
+	}
+	rec := anonOn(gt, "GET", sessionshare.Path(l.Token), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the join page: %d", rec.Code)
 	}
@@ -221,7 +241,7 @@ func TestTheJoinPageIsOneCardOfThreeChoices(t *testing.T) {
 	if got := jcIDs(shown); !jcSame(got, want) {
 		t.Errorf("the controls shown: %q; want exactly %q", got, want)
 	}
-	for id, icon := range map[string]string{"shared-signup": "user-plus", "shared-login": "log-in", "shared-watch": "eye"} {
+	for id, icon := range map[string]string{"shared-signup": "person-plus", "shared-login": "log-in", "shared-watch": "eye"} {
 		if n := jcByID(doc, id); n == nil || !jcHasIcon(t, n, icon) {
 			t.Errorf("#%s draws no %s icon", id, icon)
 		}
@@ -248,6 +268,9 @@ func TestTheJoinPageIsOneCardOfThreeChoices(t *testing.T) {
 	if form := jcByID(doc, "shared-join-form"); form == nil || jcShown(form) {
 		t.Error("the sign-up form is not in the card, hidden")
 	}
+	if words := jcByID(doc, "shared-join-account-words"); words == nil || jcShown(words) {
+		t.Error("the line on what the account reaches is not in the hidden form")
+	}
 	if href, _ := jcAttr(jcByID(doc, "shared-signup"), "href"); href != sessionshare.Path(l.Token)+"?signup=1" {
 		t.Errorf("Sign up's link: %q; want the page's no-JavaScript sign-up route", href)
 	}
@@ -260,8 +283,9 @@ func TestTheJoinPageIsOneCardOfThreeChoices(t *testing.T) {
 // RED at the base (no sign-up state, no Back).
 func TestTheJoinPagesSignUpRouteOpensTheForm(t *testing.T) {
 	f := newShareFix(t)
+	gt := f.gotrueTwin()
 	l := f.fullLink(t)
-	rec := f.anon("GET", sessionshare.Path(l.Token)+"?signup=1")
+	rec := anonOn(gt, "GET", sessionshare.Path(l.Token)+"?signup=1", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sign-up route: %d", rec.Code)
 	}
@@ -275,6 +299,9 @@ func TestTheJoinPagesSignUpRouteOpensTheForm(t *testing.T) {
 	}
 	if a, _ := jcAttr(form, "action"); a != sharedPath+"/join" {
 		t.Errorf("the form posts to %q; want %s/join", a, sharedPath)
+	}
+	if words := jcByID(form, "shared-join-account-words"); words == nil || !jcShown(words) || jcText(words) != SharedJoinAccountWords {
+		t.Errorf("the open form does not say what the account reaches (%q)", SharedJoinAccountWords)
 	}
 	for _, id := range []string{"join-name", "join-email", "join-password", "join-password2"} {
 		if n := jcByID(form, id); n == nil || !jcShown(n) {
@@ -338,23 +365,33 @@ func TestAFailedSignUpComesBackWithTheFormOpen(t *testing.T) {
 	}
 }
 
-// TestASignedInVisitorContinuesAsThemselves: a browser signed in — gotrue
-// mode and password mode alike — sees Continue as <their name> (a POST to
-// /shared/redeem with the link) and Continue as guest, and no Log in, no
-// Sign up and no sign-up form. The Continue posts redeem the link to them.
+// TestASignedInVisitorContinuesAsThemselves: a browser signed in (GoTrue
+// mode: full-access links are GoTrue-only) sees Continue as <their name> (a
+// POST to /shared/redeem with the link) and Continue as guest, and no Log in,
+// no Sign up and no sign-up form. The Continue posts redeem the link to them.
+// The name is text: one with markup in it (<b>&") is its literal words in
+// the button, and draws no element.
 //
-// RED at the base ("Continue with my account" beside a sign-up form).
+// RED at the base ("Continue with my account" beside a sign-up form). RED
+// with the name not escaped.
 func TestASignedInVisitorContinuesAsThemselves(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
 	gt := f.gotrueTwin()
+	const marked = `Example <b>&" Name`
+	if _, err := w.pool.Exec(w.sys, `UPDATE users SET display_name = $2 WHERE id = $1`, w.b.uid, marked); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(w.sys, `UPDATE users SET display_name = $2 WHERE id = $1`, w.b.uid, "b"+w.suffix)
+	})
+	w.gtSrv.gt.forgetUser(w.b.uid)
 	for _, c := range []struct {
 		mode string
 		h    http.Handler
 		cred cred
 	}{
 		{"gotrue", gt, cred{gotrueUser: w.b.uid}},
-		{"password", w.h, cred{sessionUser: w.b.uid}},
 	} {
 		l := f.fullLink(t)
 		rec := w.do(c.h, "GET", sessionshare.Path(l.Token), "", c.cred)
@@ -363,9 +400,25 @@ func TestASignedInVisitorContinuesAsThemselves(t *testing.T) {
 		}
 		doc := joinDoc(t, rec)
 		shown := jcAll(doc, func(n *html.Node) bool { return (n.Data == "a" || n.Data == "button") && jcShown(n) })
-		want := []string{"shared-continue|Continue as b" + w.suffix, "shared-watch|Continue as guest"}
+		want := []string{"shared-continue|Continue as " + marked, "shared-watch|Continue as guest"}
 		if got := jcIDs(shown); !jcSame(got, want) {
 			t.Errorf("%s: the controls shown signed in: %q; want exactly %q", c.mode, got, want)
+		}
+		if btn := jcByID(doc, "shared-continue"); btn != nil {
+			var texts []string
+			for _, span := range jcAll(btn, func(n *html.Node) bool { return n.Data == "span" }) {
+				for ch := span.FirstChild; ch != nil; ch = ch.NextSibling {
+					if ch.Type == html.TextNode {
+						texts = append(texts, ch.Data)
+					}
+				}
+			}
+			if !jcSame(texts, []string{"Continue as " + marked}) {
+				t.Errorf("%s: the button's text nodes: %q; want the one literal %q", c.mode, texts, "Continue as "+marked)
+			}
+			if b := jcAll(btn, func(n *html.Node) bool { return n.Data == "b" }); len(b) != 0 {
+				t.Errorf("%s: the name drew %d <b> elements", c.mode, len(b))
+			}
 		}
 		for _, gone := range []string{"shared-signup", "shared-login", "shared-join-form"} {
 			if jcByID(doc, gone) != nil {
@@ -463,4 +516,104 @@ func TestTheJoinPagesLogInComesBackToTheLink(t *testing.T) {
 			t.Errorf("%s: signed in at %s: %d → %q; want 303 to %q", c.mode, href, back.Code, back.Header().Get("Location"), page)
 		}
 	}
+}
+
+// TestTheJoinPageReadsOnlyAWorkingGoTrueSession: the join page's Continue as
+// <name> is drawn for a GoTrue session that works, and for nothing else. No
+// cookie, a disabled account and a revoked session each get Sign up and Log
+// in, and no Continue. An expired access token with a good refresh token is
+// refreshed: the new pair is set on the answer, and the page continues as
+// them.
+//
+// RED with sharedJoinVisitorOf's error branch answering SignedIn.
+func TestTheJoinPageReadsOnlyAWorkingGoTrueSession(t *testing.T) {
+	f := newShareFix(t)
+	w := f.w
+	gt := f.gotrueTwin()
+	page := func(cookie string) *httptest.ResponseRecorder {
+		l := f.fullLink(t)
+		r := httptest.NewRequest("GET", sessionshare.Path(l.Token), nil)
+		r.Host = "muster.test"
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		rec := httptest.NewRecorder()
+		gt.ServeHTTP(rec, r)
+		return rec
+	}
+	pair := func(at, rt string) string { return accessCookieName + "=" + at + "; " + refreshCookieName + "=" + rt }
+	signedOut := []string{"shared-signup|Sign up", "shared-login|Log in", "shared-watch|Continue as guest"}
+	shown := func(rec *httptest.ResponseRecorder) []string {
+		return jcIDs(jcAll(joinDoc(t, rec), func(n *html.Node) bool { return (n.Data == "a" || n.Data == "button") && jcShown(n) }))
+	}
+
+	for _, c := range []struct {
+		name   string
+		cookie func(t *testing.T) string
+	}{
+		{"no cookie", func(*testing.T) string { return "" }},
+		{"a disabled account", func(t *testing.T) string {
+			at, rt, _ := w.gtFake.Mint(w.bSub)
+			if _, err := w.pool.Exec(w.sys, `UPDATE users SET disabled_at = now() WHERE id = $1`, w.b.uid); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = w.pool.Exec(w.sys, `UPDATE users SET disabled_at = NULL WHERE id = $1`, w.b.uid)
+				w.gtSrv.gt.forgetUser(w.b.uid)
+			})
+			w.gtSrv.gt.forgetUser(w.b.uid)
+			return pair(at, rt)
+		}},
+		{"a revoked session", func(t *testing.T) string {
+			at, rt, _ := w.gtFake.Mint(w.bSub)
+			c, err := w.gtFake.Verifier().Verify(at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.gtSrv.gt.revoke(w.b.uid, c, gotrue.ScopeLocal)
+			return pair(at, rt)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := page(c.cookie(t))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("the join page: %d", rec.Code)
+			}
+			if got := shown(rec); !jcSame(got, signedOut) {
+				t.Errorf("the controls shown: %q; want the signed-out %q", got, signedOut)
+			}
+			if strings.Contains(rec.Body.String(), `id="shared-continue"`) {
+				t.Error("the page offers to continue as someone")
+			}
+		})
+	}
+
+	// CONTROL, and the refresh: a working session's access token, expired.
+	t.Run("an expired access token with a good refresh token", func(t *testing.T) {
+		at, rt, _ := w.gtFake.Mint(w.bSub)
+		w.gtFake.Advance(20 * time.Minute)
+		if _, err := w.gtFake.Verifier().Verify(at); !errors.Is(err, gotrue.ErrExpired) {
+			t.Fatalf("the access token is not expired: %v", err)
+		}
+		rec := page(pair(at, rt))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the join page: %d", rec.Code)
+		}
+		want := []string{"shared-continue|Continue as b" + w.suffix, "shared-watch|Continue as guest"}
+		if got := shown(rec); !jcSame(got, want) {
+			t.Errorf("the controls shown: %q; want %q", got, want)
+		}
+		set := map[string]string{}
+		for _, ck := range rec.Result().Cookies() {
+			set[ck.Name] = ck.Value
+		}
+		for name, old := range map[string]string{accessCookieName: at, refreshCookieName: rt} {
+			if v, ok := set[name]; !ok || v == "" || v == old {
+				t.Errorf("the refreshed %s: set %v, %q; want a new value", name, ok, v)
+			}
+		}
+		if _, err := w.gtFake.Verifier().Verify(set[accessCookieName]); err != nil {
+			t.Errorf("the refreshed access token does not verify: %v", err)
+		}
+	})
 }

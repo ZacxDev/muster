@@ -558,7 +558,7 @@ func (s *Server) handleSharedJoin(w http.ResponseWriter, r *http.Request) {
 	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
 	form := func(code int, problem string) {
 		writeAuthDocument(w, code, s.uiBrand(r.Context()), "Join this session",
-			sharedJoinForm(sharedJoinView{Token: token, Email: email, Name: name, Problem: problem, Visitor: s.sharedJoinVisitorOf(w, r)}), authDocTop)
+			sharedJoinForm(sharedJoinView{Token: token, Email: email, Name: name, Problem: problem, Visitor: s.sharedJoinVisitorOf(w, r), SignUpOn: s.auth.goTrueMode()}), authDocTop)
 	}
 	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
 		form(http.StatusBadRequest, "Enter a valid email address.")
@@ -620,6 +620,9 @@ type sharedJoinView struct {
 	SignUp bool
 	// Visitor is who this browser is signed in as (sharedJoinVisitorOf).
 	Visitor sharedJoinVisitor
+	// SignUpOn draws Sign up and its form: GoTrue mode only, where a guest
+	// account can be made (handleSharedJoin).
+	SignUpOn bool
 }
 
 // sharedJoinVisitor is who opened a join page: SignedIn, and the name its
@@ -646,33 +649,22 @@ func sharedJoinLoginHref(token string) string {
 
 // sharedJoinVisitorOf is who r's browser is signed in as, read from its own
 // session cookies — NOT from the request's principal, which on a link's page
-// is the link door's (the owner's). GoTrue mode: the session the login page
-// reads (resolveGoTrueSession; a refreshed pair is set on w, as every reader
-// of it does). Password mode: the session cookie, and its user's name.
+// is the link door's (the owner's): the session the login page reads
+// (resolveGoTrueSession; a refreshed pair is set on w, as every reader of it
+// does). GoTrue mode only: a full-access link is (fullLinksOn), so in password
+// mode nobody is read and the page offers Log in.
 func (s *Server) sharedJoinVisitorOf(w http.ResponseWriter, r *http.Request) sharedJoinVisitor {
-	if s.auth.goTrueMode() {
-		if s.gt == nil {
-			return sharedJoinVisitor{}
-		}
-		sess, err := s.resolveGoTrueSession(r)
-		if err != nil {
-			return sharedJoinVisitor{}
-		}
-		if sess.refreshed != nil {
-			s.setGoTrueCookies(w, *sess.refreshed)
-		}
-		return sharedJoinVisitor{SignedIn: true, Name: sharedJoinName(sess.user)}
-	}
-	if !s.hasValidSession(r) {
+	if !s.auth.goTrueMode() || s.gt == nil {
 		return sharedJoinVisitor{}
 	}
-	v := sharedJoinVisitor{SignedIn: true}
-	if pn, ok := s.ext.Users.(personNamer); ok {
-		if u, err := pn.ByID(r.Context(), s.sessionUserID(r)); err == nil {
-			v.Name = sharedJoinName(u)
-		}
+	sess, err := s.resolveGoTrueSession(r)
+	if err != nil {
+		return sharedJoinVisitor{}
 	}
-	return v
+	if sess.refreshed != nil {
+		s.setGoTrueCookies(w, *sess.refreshed)
+	}
+	return sharedJoinVisitor{SignedIn: true, Name: sharedJoinName(sess.user)}
 }
 
 // sharedJoinName is the name a visitor's Continue button says: their display
@@ -690,6 +682,9 @@ const (
 	SharedJoinHeading = "You've been invited to a session"
 	// SharedJoinGuestWords is the line under Continue as guest.
 	SharedJoinGuestWords = "Watch only: you can't type or answer."
+	// SharedJoinAccountWords is the sign-up form's first line: what the
+	// account it makes reaches.
+	SharedJoinAccountWords = "Make an account to join: it lets you into this session and nothing else."
 )
 
 // sharedJoinIcon is ui kit icon name, inline, sized for a button's label.
@@ -721,7 +716,7 @@ func sharedJoinForm(v sharedJoinView) string {
 	}
 	tok := `<input type="hidden" name="token" value="` + html.EscapeString(v.Token) + `">`
 	page := sessionshare.Path(v.Token)
-	open := v.Problem != "" || (v.SignUp && !v.Visitor.SignedIn)
+	open := v.SignUpOn && (v.Problem != "" || (v.SignUp && !v.Visitor.SignedIn))
 	hidden := func(h bool) string {
 		if h {
 			return " hidden"
@@ -739,8 +734,11 @@ func sharedJoinForm(v sharedJoinView) string {
 <button id="shared-continue" type="submit" class="` + sharedJoinPrimary + `">` + sharedJoinIcon("log-in") + `<span class="min-w-0 truncate">` + html.EscapeString(words) + `</span></button>
 </form>`
 	} else {
-		account = `<a id="shared-signup" href="` + html.EscapeString(page+"?"+sharedJoinSignUpQuery+"=1") + `" data-join-open class="` + sharedJoinPrimary + `">` + sharedJoinIcon("user-plus") + `Sign up</a>
-<a id="shared-login" href="` + html.EscapeString(sharedJoinLoginHref(v.Token)) + `" class="` + sharedJoinSecondary + `">` + sharedJoinIcon("log-in") + `Log in</a>`
+		if v.SignUpOn {
+			account = `<a id="shared-signup" href="` + html.EscapeString(page+"?"+sharedJoinSignUpQuery+"=1") + `" data-join-open class="` + sharedJoinPrimary + `">` + sharedJoinIcon("person-plus") + `Sign up</a>
+`
+		}
+		account += `<a id="shared-login" href="` + html.EscapeString(sharedJoinLoginHref(v.Token)) + `" class="` + sharedJoinSecondary + `">` + sharedJoinIcon("log-in") + `Log in</a>`
 	}
 	out := `<div id="shared-join" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">` + html.EscapeString(SharedJoinHeading) + `</h1>
@@ -754,16 +752,17 @@ func sharedJoinForm(v sharedJoinView) string {
 </div>`
 	// The sign-up form: drawn for a browser that may use it (signed out, or
 	// one whose sign-up just failed), hidden until opened.
-	if !v.Visitor.SignedIn || open {
+	if v.SignUpOn && (!v.Visitor.SignedIn || open) {
 		out += `
 <form id="shared-join-form" method="POST" action="` + sharedPath + `/join" class="flex flex-col gap-4"` + hidden(!open) + `>
+<p id="shared-join-account-words" class="text-sm text-fg2">` + html.EscapeString(SharedJoinAccountWords) + `</p>
 ` + problemNode(v.Problem) + `
 ` + field("join-name", "display_name", "Your name", "text", "name", v.Name) + `
 ` + field("join-email", "email", "Email", "email", "username", v.Email) + `
 ` + field("join-password", "password", "Password (at least 12 characters)", "password", "new-password", "") + `
 ` + field("join-password2", "password2", "Password again", "password", "new-password", "") + `
 ` + tok + `
-<button type="submit" class="` + sharedJoinPrimary + `">` + sharedJoinIcon("user-plus") + `Sign up</button>
+<button type="submit" class="` + sharedJoinPrimary + `">` + sharedJoinIcon("person-plus") + `Sign up</button>
 <a id="shared-join-back" href="` + html.EscapeString(page) + `" data-join-back class="` + sharedJoinSecondary + `">` + sharedJoinIcon("chevron-left") + `Back</a>
 </form>`
 	}

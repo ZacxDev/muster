@@ -363,7 +363,7 @@ or `MusterKit.icon("mic")`. An icon is decoration (`aria-hidden`): the button's
 | `shield` | a shield: roles and officers (1.1) |
 | `puzzle` | a puzzle piece: plugins (1.1) |
 | `log-in` | an arrow into a door: sign in (1.2) |
-| `user-plus` | one person with a plus: make an account (1.2) |
+| `person-plus` | one person with a plus: make an account (1.2) |
 | `eye` | an eye: watch only (1.2) |
 
 ## muster's own pages: settings tiles, the settings filter and the page width

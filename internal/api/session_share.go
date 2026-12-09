@@ -500,7 +500,8 @@ func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 		// this page's URL reaches muster's own requests' Referer, and no other
 		// site's (TestTheJoinPagesLogInComesBackToTheLink).
 		sessionLinkHeaders(w)
-		v := sharedJoinView{Token: l.Token, SignUp: r.URL.Query().Get(sharedJoinSignUpQuery) == "1", Visitor: s.sharedJoinVisitorOf(w, r)}
+		v := sharedJoinView{Token: l.Token, SignUp: r.URL.Query().Get(sharedJoinSignUpQuery) == "1", Visitor: s.sharedJoinVisitorOf(w, r),
+			SignUpOn: s.auth.goTrueMode()}
 		writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(v), keepSignedIn, authDocTop)
 		return
 	}

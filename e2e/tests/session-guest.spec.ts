@@ -190,6 +190,7 @@ async function toggleWithoutShift(p: Page, label: string) {
     await expect(p.locator(shows), `${label}: ${press} shows ${shows}`).toBeVisible();
     await expect(p.locator(hides), `${label}: ${press} hides ${hides}`).toBeHidden();
     expect(await p.evaluate(() => (window as any).__joinLoaded), `${label}: ${press} switched in place`).toBe(1);
+    if (press === '#shared-signup') await expect(p.locator('#join-name'), `${label}: Sign up focuses the name field`).toBeFocused();
     await settle(p, 500);
     expect(await heading.boundingBox(), `${label}: ${press} moved the heading`).toEqual(at);
     const c = await readCls(p);

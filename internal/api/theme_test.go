@@ -220,12 +220,8 @@ func TestTheKitCarriesNoSessionOrUserData(t *testing.T) {
 				}
 			}
 		}
-		// The one kit word that spells "user" and names no one: the user-plus
-		// icon's own id (a make-an-account glyph). Cut exactly it, so any
-		// other "user" still fails.
-		scanned := strings.ReplaceAll(strings.ToLower(bodies[0]), `id="mu-user-plus"`, "")
 		for _, leak := range []string{"user", "session", "operator", "csrf", "password"} {
-			if path != uikit.KitJSPath && strings.Contains(scanned, leak) {
+			if path != uikit.KitJSPath && strings.Contains(strings.ToLower(bodies[0]), leak) {
 				t.Errorf("%s mentions %q", path, leak)
 			}
 		}
